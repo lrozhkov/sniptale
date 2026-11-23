@@ -48,6 +48,7 @@ function createResolvedWorkerRequest(params: {
     protocolVersion: EFFECT_RUNTIME_PROTOCOL_VERSION,
     renderHeight: fields.renderDimensions.height,
     renderWidth: fields.renderDimensions.width,
+    ...(fields.sceneScale ? { sceneScale: fields.sceneScale } : {}),
     time: fields.timing.time,
     type: EFFECT_RUNTIME_WORKER_REQUEST,
     width: fields.dimensions.width,

@@ -59,6 +59,44 @@ const objectLayout = z.strictObject({
       shaftScaleSlot: id,
       headPositionSlot: id,
       headScaleSlot: id,
+      widthSpace: z.enum(['local', 'scene-px']).optional(),
+      marker: z
+        .strictObject({
+          sizeControl: id,
+          scaleSlot: id,
+        })
+        .optional(),
+      connector: z
+        .strictObject({
+          sideControl: id,
+          bendControl: id,
+          boxWidth: positive.max(LIMITS.dimension),
+          boxHeight: positive.max(LIMITS.dimension),
+          segment2PositionSlot: id,
+          segment2RotationSlot: id,
+          segment2ScaleSlot: id,
+          extraSegments: z
+            .array(
+              z.strictObject({
+                positionSlot: id,
+                rotationSlot: id,
+                scaleSlot: id,
+                joinPositionSlot: id,
+                joinScaleSlot: id,
+              })
+            )
+            .length(2),
+        })
+        .optional(),
+      motion: z
+        .strictObject({
+          styleControl: id.optional(),
+          enterStart: z.number().finite().min(0),
+          enterEnd: z.number().finite().positive(),
+          exitStart: z.number().finite().min(0),
+          exitEnd: z.number().finite().positive(),
+        })
+        .optional(),
     })
     .optional(),
   handles: z
@@ -222,6 +260,17 @@ export function listAnimationTemplateSlots(template: AnimationTemplate): Animati
     arrow?.shaftScaleSlot,
     arrow?.headPositionSlot,
     arrow?.headScaleSlot,
+    arrow?.marker?.scaleSlot,
+    arrow?.connector?.segment2PositionSlot,
+    arrow?.connector?.segment2RotationSlot,
+    arrow?.connector?.segment2ScaleSlot,
+    ...(arrow?.connector?.extraSegments ?? []).flatMap((segment) => [
+      segment.positionSlot,
+      segment.rotationSlot,
+      segment.scaleSlot,
+      segment.joinPositionSlot,
+      segment.joinScaleSlot,
+    ]),
     reflow?.textSlot,
     reflow?.boxSizeSlot,
     reflow?.boxPositionSlot,
@@ -358,6 +407,7 @@ function inspectProfile(template: AnimationTemplate, diagnostics: AnimationDiagn
     }
   }
   const pending: { value: unknown; path: string }[] = [{ value: animation, path: '$.animation' }];
+  const sidCounts = new Map<string, number>();
   let layers = 0,
     paths = 0,
     keyframes = 0;
@@ -370,6 +420,8 @@ function inspectProfile(template: AnimationTemplate, diagnostics: AnimationDiagn
     }
     if (!isPlainRecord(entry.value)) continue;
     const value = entry.value;
+    if (typeof value['sid'] === 'string')
+      sidCounts.set(value['sid'], (sidCounts.get(value['sid']) ?? 0) + 1);
     for (const [key, child] of Object.entries(value)) {
       if (
         [
@@ -567,19 +619,115 @@ function inspectProfile(template: AnimationTemplate, diagnostics: AnimationDiagn
   const arrow = template.objectLayout?.arrow;
   if (arrow) {
     const width = controls.get(arrow.widthControl);
+    const connector = arrow.connector;
+    const extraSegments = connector?.extraSegments ?? [];
     const outputs = [
       arrow.positionSlot,
       arrow.rotationSlot,
       arrow.shaftScaleSlot,
       arrow.headPositionSlot,
       arrow.headScaleSlot,
+      ...(arrow.marker ? [arrow.marker.scaleSlot] : []),
+      ...(connector
+        ? [
+            connector.segment2PositionSlot,
+            connector.segment2RotationSlot,
+            connector.segment2ScaleSlot,
+            ...extraSegments.flatMap((segment) => [
+              segment.positionSlot,
+              segment.rotationSlot,
+              segment.scaleSlot,
+              ...(segment.joinPositionSlot ? [segment.joinPositionSlot] : []),
+              ...(segment.joinScaleSlot ? [segment.joinScaleSlot] : []),
+            ]),
+          ]
+        : []),
     ];
+    const rotationSlots = new Set([
+      arrow.rotationSlot,
+      ...(connector
+        ? [connector.segment2RotationSlot, ...extraSegments.map((segment) => segment.rotationSlot)]
+        : []),
+    ]);
     const endpoints = [arrow.start, arrow.end];
     const matchedHandles = endpoints.map((point) =>
       handles.find(
         (handle) => handle.xControl === point.xControl && handle.yControl === point.yControl
       )
     );
+    const connectorSides = new Set(['left', 'right', 'top', 'bottom']);
+    const motionStyles = new Set(['draw', 'fade']);
+    const sideControl = connector ? controls.get(connector.sideControl) : undefined;
+    const bendControl = connector ? controls.get(connector.bendControl) : undefined;
+    const marker = arrow.marker;
+    const markerControl = marker ? controls.get(marker.sizeControl) : undefined;
+    const motion = arrow.motion;
+    const motionStyleControl = motion?.styleControl ? controls.get(motion.styleControl) : undefined;
+    const connectorControlIds = [
+      arrow.start.xControl,
+      arrow.start.yControl,
+      arrow.end.xControl,
+      arrow.end.yControl,
+      arrow.widthControl,
+      ...(connector ? [connector.sideControl, connector.bendControl] : []),
+      ...(marker ? [marker.sizeControl] : []),
+      ...(motion?.styleControl ? [motion.styleControl] : []),
+    ];
+    const motionPhaseFrames = motion
+      ? Math.ceil(motion.enterEnd) -
+        Math.floor(motion.enterStart) +
+        (Math.ceil(motion.exitEnd) - Math.floor(motion.exitStart))
+      : 0;
+    const markerInvalid =
+      marker !== undefined &&
+      (new Set(connectorControlIds).size !== connectorControlIds.length ||
+        markerControl?.kind !== 'number' ||
+        markerControl.min === undefined ||
+        markerControl.max === undefined ||
+        markerControl.min < 0 ||
+        markerControl.max <= 0 ||
+        markerControl.max > 128 ||
+        markerControl.min > markerControl.max ||
+        markerControl.defaultValue < markerControl.min ||
+        markerControl.defaultValue > markerControl.max);
+    const motionInvalid =
+      motion !== undefined &&
+      (typeof ip !== 'number' ||
+        typeof op !== 'number' ||
+        ip < 0 ||
+        op > Number.MAX_SAFE_INTEGER ||
+        !Number.isSafeInteger(Math.ceil(op)) ||
+        motion.enterStart < ip ||
+        motion.enterEnd <= motion.enterStart ||
+        motion.exitStart < motion.enterEnd ||
+        motion.exitEnd <= motion.exitStart ||
+        motion.exitEnd > op ||
+        motionPhaseFrames > LIMITS.arrowMotionPhaseFrames ||
+        new Set(connectorControlIds).size !== connectorControlIds.length ||
+        (motion.styleControl !== undefined &&
+          (motionStyleControl?.kind !== 'text' ||
+            !motionStyleControl.options?.length ||
+            !motionStyles.has(motionStyleControl.defaultValue) ||
+            motionStyleControl.options.some(
+              (option) => typeof option.value !== 'string' || !motionStyles.has(option.value)
+            ))));
+    const connectorInvalid =
+      connector !== undefined &&
+      (new Set(connectorControlIds).size !== connectorControlIds.length ||
+        sideControl?.kind !== 'text' ||
+        !sideControl.options?.length ||
+        !connectorSides.has(sideControl.defaultValue) ||
+        sideControl.options.some(
+          (option) => typeof option.value !== 'string' || !connectorSides.has(option.value)
+        ) ||
+        bendControl?.kind !== 'number' ||
+        bendControl.min === undefined ||
+        bendControl.max === undefined ||
+        bendControl.min < 0 ||
+        bendControl.max > 100 ||
+        bendControl.min > bendControl.max ||
+        bendControl.defaultValue < bendControl.min ||
+        bendControl.defaultValue > bendControl.max);
     if (
       template.objectLayout?.reflow ||
       new Set(endpoints.flatMap((point) => [point.xControl, point.yControl])).size !== 4 ||
@@ -593,17 +741,43 @@ function inspectProfile(template: AnimationTemplate, diagnostics: AnimationDiagn
           !handle ||
           (handle.padding ?? 16) < (width.kind === 'number' ? (width.max ?? 128) * 1.5 : 192)
       ) ||
-      new Set(outputs).size !== 5 ||
+      new Set(outputs).size !== outputs.length ||
       outputs.some((slot) => bound.has(slot)) ||
       outputs.some(
-        (slot) => slotKind(animation, slot) !== (slot === arrow.rotationSlot ? 'scalar' : 'vector')
-      )
+        (slot) => slotKind(animation, slot) !== (rotationSlots.has(slot) ? 'scalar' : 'vector')
+      ) ||
+      connectorInvalid ||
+      markerInvalid ||
+      motionInvalid
     )
       error(
         'ANIMATION_ARROW_BINDING',
         '$.objectLayout.arrow',
         'Arrow geometry requires distinct typed slots, two bounded handles and sufficient stroke padding.'
       );
+    if (motion && !motionInvalid && keyframes <= LIMITS.keyframes) {
+      const motionSlots = connector
+        ? [
+            arrow.shaftScaleSlot,
+            arrow.headScaleSlot,
+            connector.segment2ScaleSlot,
+            ...extraSegments.flatMap((segment) => [
+              segment.scaleSlot,
+              ...(segment.joinScaleSlot ? [segment.joinScaleSlot] : []),
+            ]),
+          ]
+        : [arrow.shaftScaleSlot, arrow.headPositionSlot, arrow.headScaleSlot];
+      const synthesized = motionSlots.reduce(
+        (sum, slot) => sum + (sidCounts.get(slot) ?? 0) * (motionPhaseFrames + 4),
+        0
+      );
+      if (keyframes + synthesized > LIMITS.keyframes)
+        error(
+          'ANIMATION_COMPLEXITY',
+          '$.animation',
+          'Animation complexity exceeds the supported budget.'
+        );
+    }
   }
   const layout = template.objectLayout?.reflow;
   if (

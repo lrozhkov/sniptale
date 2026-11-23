@@ -9,6 +9,13 @@ export type {
   LottieAnimation,
   AnimationSlotBinding,
   AnimationResource,
+  AnimationArrowConnectorSide,
+  AnimationArrowMotionStyle,
+  AnimationArrowWidthSpace,
+  AnimationArrowMarker,
+  AnimationArrowMotion,
+  AnimationArrowConnectorSegmentSlots,
+  AnimationArrowConnectorLayout,
   AnimationObjectLayout,
   AnimationObjectHandle,
   AnimationDiagnostic,
@@ -25,9 +32,16 @@ export {
   layoutAnimationText,
   layoutAnimationPointer,
   layoutAnimationArrow,
+  layoutAnimationConnector,
+  resolveAnimationPathProgress,
+  resolveAnimationConnectorProgress,
   resolveAnimationObjectRenderBounds,
   resolveAnimationObjectBitmapBounds,
   mapAnimationScenePoint,
   mapAnimationObjectPoint,
 } from './layout.js';
-export type { AnimationTextMeasure, AnimationTextLayout } from './layout.js';
+export type {
+  AnimationTextMeasure,
+  AnimationTextLayout,
+  AnimationConnectorSegmentInterval,
+} from './layout.js';

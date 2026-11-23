@@ -74,6 +74,9 @@ async function createRenderMessage(
     renderHeight: command.renderHeight,
     renderWidth: command.renderWidth,
     requestId: command.requestId,
+    ...(command.sceneScale
+      ? { sceneScale: { x: command.sceneScale.x, y: command.sceneScale.y } }
+      : {}),
     sequenceId: command.sequenceId,
     snapshotId: command.snapshotId,
     time: command.time,

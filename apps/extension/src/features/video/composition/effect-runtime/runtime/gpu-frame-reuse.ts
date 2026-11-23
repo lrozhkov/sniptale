@@ -119,6 +119,7 @@ export function createEffectRuntimeGpuFrameReuse() {
           progress: plan.progress,
           fps: plan.fps,
           frameIndex: plan.frameIndex,
+          ...(plan.sceneScale !== undefined ? { sceneScale: plan.sceneScale } : {}),
         },
         document
       )
@@ -138,6 +139,7 @@ export function createEffectRuntimeGpuFrameReuse() {
         plan.dimensions,
         plan.renderDimensions,
         plan.bitmapBounds,
+        plan.sceneScale ? [plan.sceneScale.x, plan.sceneScale.y] : null,
         contentKey(animationRuntimeFrameIndex(document.animation, plan.time)),
       ]),
     };

@@ -181,8 +181,11 @@ afterEach(() => {
 const outlineDimensions: Record<string, readonly string[]> = {
   frame: ['stroke', 'radius'],
   corners: ['stroke'],
-  arrow: ['stroke'],
-  'leader-labels': ['lineWidth'],
+  arrow: ['stroke', 'radius'],
+  'leader-labels': ['lineWidth', 'radius'],
+  chapters: ['radius', 'accentWidth'],
+  title: ['radius', 'accentWidth'],
+  'lower-third': ['radius'],
 };
 
 it.each([
@@ -696,30 +699,60 @@ it('uses the shared exact pixel stepper for both stored Frame dimensions', () =>
   }
 });
 
-it('preserves the published Arrow geometry scales in the inspector layout', () => {
-  const value = fixture('arrow');
-  act(() =>
-    root.render(
-      <InspectorLayout>
-        <ReviewAnnotationInspector
-          editor={value.editor}
-          id="selected"
-          source={value.source}
-          duration={4}
-          busy={false}
-        />
-      </InspectorLayout>
-    )
-  );
-  const authored = value.document.controls.filter(
-    (control) =>
-      control.kind === 'number' && control.presentation === 'slider' && control.group === 'geometry'
-  );
-  expect(authored.length).toBeGreaterThan(0);
-  for (const control of authored) {
-    const label = resolveEffectLocaleText(control.label, getCurrentLocale());
-    const slider = input(`${label} range`);
-    expect(slider.type).toBe('range');
+it('renders grouped compact endpoint steppers for Arrow and Callout geometry', () => {
+  for (const [name, expectedGroups] of [
+    ['arrow', ['start', 'end']],
+    ['leader-labels', ['connector', 'tip', 'label']],
+  ] as const) {
+    const value = fixture(name);
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewAnnotationInspector
+            editor={value.editor}
+            id="selected"
+            source={value.source}
+            duration={4}
+            busy={false}
+          />
+        </InspectorLayout>
+      )
+    );
+    openSection('sdk:geometry');
+    const rootGroup = host.querySelector<HTMLElement>('[data-effect-control-group="geometry"]');
+    expect(rootGroup).not.toBeNull();
+    const renderedGroups = [
+      ...rootGroup!.querySelectorAll<HTMLElement>('[data-effect-control-group]'),
+    ].map((node) => node.getAttribute('data-effect-control-group'));
+    expect(renderedGroups).toEqual(expectedGroups);
+    if (name === 'leader-labels') {
+      const groups = new Map(
+        (value.document.controlGroups ?? []).map((group) => [group.id, group])
+      );
+      expect(groups.get('connector')?.collapsed).not.toBe(true);
+      expect(groups.get('tip')?.collapsed).toBe(true);
+      expect(groups.get('label')?.collapsed).toBe(true);
+      const bend = value.document.controls.find((control) => control.id === 'bend');
+      expect(bend).toMatchObject({ kind: 'number', min: 0, max: 100, unit: 'percent' });
+      const marker = value.document.controls.find((control) => control.id === 'markerSize');
+      expect(marker).toMatchObject({ kind: 'number', min: 0, max: 24, unit: 'px' });
+      for (const trigger of rootGroup!.querySelectorAll<HTMLElement>(
+        'button[aria-expanded="false"], details:not([open]) > summary'
+      )) {
+        act(() => trigger.click());
+      }
+    }
+    const geometryNumbers = value.document.controls.filter(
+      (control) =>
+        control.kind === 'number' &&
+        resolveEffectControlGroup(control.group, value.document.controlGroups) === 'geometry'
+    );
+    expect(geometryNumbers.length).toBeGreaterThan(0);
+    for (const control of geometryNumbers) {
+      const label = resolveEffectLocaleText(control.label, getCurrentLocale());
+      expect(input(label).closest('[data-stepper-placement="sides"]')).not.toBeNull();
+      expect(host.querySelector(`input[aria-label="${label} range"]`)).toBeNull();
+    }
   }
 });
 
@@ -845,4 +878,17 @@ it('starts with SDK text and omits identity, timing, and proportional-scale hint
   expect(enabled).not.toBeNull();
   act(() => enabled.click());
   expect(value.editor.change).toHaveBeenCalledWith(value.instance.id, { enabled: false });
+});
+
+it('renders multiline textareas for Callout title and subtitle and exposes motion choice', () => {
+  const value = fixture('leader-labels');
+  render(value);
+  openSection('sdk:content');
+  for (const id of ['title', 'subtitle']) {
+    const control = value.document.controls.find((item) => item.id === id)!;
+    const label = resolveEffectLocaleText(control.label, getCurrentLocale());
+    expect(host.querySelector(`textarea[aria-label="${label}"]`)).not.toBeNull();
+  }
+  openSection('sdk:animation');
+  expect(host.querySelector('[data-section="sdk:animation"]')).not.toBeNull();
 });

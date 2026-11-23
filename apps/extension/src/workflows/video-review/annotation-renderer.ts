@@ -2,6 +2,7 @@ import { createEffectRuntimeGpuFrameReuse } from '../../features/video/compositi
 import {
   animationRuntimeDuration,
   effectRuntimeFrameIndex,
+  resolveRuntimeAnimationSceneScale,
 } from '../../contracts/effect-runtime/animation';
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
 import { prepareEffectRuntimeGpuFramePlans } from '../../features/video/composition/effect-runtime/runtime/gpu-driver';
@@ -85,7 +86,8 @@ export function planReviewAnnotationFrame(args: {
   if (!clock) return null;
   const box = resolveReviewAnnotationEffectBox(instance.transform, plane);
   const controls = resolveReviewAnnotationEffectControls(document, instance, plane);
-  const bounds = resolveAnimationObjectRenderBounds(document, controls);
+  const sceneScale = resolveRuntimeAnimationSceneScale(document, box);
+  const bounds = resolveAnimationObjectRenderBounds(document, controls, sceneScale);
   const bitmapBounds = resolveAnimationObjectBitmapBounds(document, bounds);
   const dimensions = { width: bounds.width, height: bounds.height };
   const renderDimensions = {
@@ -98,6 +100,7 @@ export function planReviewAnnotationFrame(args: {
     controls,
     dimensions,
     renderDimensions,
+    ...(sceneScale ? { sceneScale } : {}),
     documentSha256: args.snapshot.sha256,
     documentSource: args.snapshot.source,
     duration: animationRuntimeDuration(document),
@@ -317,6 +320,7 @@ export async function createReviewAnnotationRenderer(
           entry.plan.dimensions,
           entry.plan.renderDimensions,
           entry.plan.bitmapBounds,
+          entry.plan.sceneScale ? [entry.plan.sceneScale.x, entry.plan.sceneScale.y] : null,
           entry.instance.attachment,
         ])
     );
@@ -459,6 +463,7 @@ export async function createReviewAnnotationRenderer(
           plan.dimensions,
           plan.renderDimensions,
           plan.bitmapBounds,
+          plan.sceneScale ? [plan.sceneScale.x, plan.sceneScale.y] : null,
           plan.time,
           plan.progress,
           plan.fps,

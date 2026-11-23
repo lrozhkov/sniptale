@@ -81,11 +81,16 @@ const catalogFixture = await vi.hoisted(async (): Promise<EffectBundleCatalogEnt
     ],
   };
 });
+const catalogState = vi.hoisted(() => ({
+  items: [] as Array<{ status: 'ready'; entry: EffectBundleCatalogEntry }>,
+  reload: vi.fn(),
+}));
+catalogState.items = [{ status: 'ready', entry: catalogFixture }];
 vi.mock('./use-annotation-effects-catalog', () => ({
   useReviewAnnotationCatalog: () => ({
-    items: [{ status: 'ready', entry: catalogFixture }],
+    items: catalogState.items,
     phase: 'ready',
-    reload: vi.fn(),
+    reload: catalogState.reload,
   }),
 }));
 
@@ -199,6 +204,7 @@ function BindingHarness({
   beforeAction,
   onState,
   onAdd,
+  onAddText,
   failure,
   clock,
   commands,
@@ -207,6 +213,7 @@ function BindingHarness({
   beforeAction?: (action: () => void) => void;
   onState(state: ReturnType<typeof useReviewEditorState>): void;
   onAdd?: ReturnType<typeof useReviewEditorState>['annotationEffects']['add'];
+  onAddText?: ReturnType<typeof useReviewEditorState>['annotationEffects']['addText'];
   failure?: ReturnType<typeof useReviewEditorState>['annotationEffects']['failure'];
   clock?: ReviewPlaybackPresentationClock;
   commands?: ReviewCommandPort;
@@ -218,10 +225,11 @@ function BindingHarness({
       <ReviewTimelineBinding
         commands={commands ?? state.commands}
         annotationEffects={
-          onAdd
+          onAdd || onAddText
             ? {
                 ...state.annotationEffects,
-                add: onAdd,
+                ...(onAdd ? { add: onAdd } : {}),
+                ...(onAddText ? { addText: onAddText } : {}),
                 failure: failure ?? state.annotationEffects.failure,
               }
             : state.annotationEffects
@@ -883,6 +891,149 @@ it('keeps newer navigation when an attachment publishes its captured selection',
     await act(async () => root.unmount());
     await loaded.session.dispose();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('filters Gallery picker choices and routes imported add, Add text, and catalog reload', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const baseDoc = catalogFixture.documents[0]!;
+  const makeDoc = (id: string, label: string, enabled?: boolean) => ({
+    ...baseDoc,
+    id,
+    ...(enabled === undefined ? {} : { enabled }),
+    presentation: { label: { en: label, ru: label }, duration: 3 },
+  });
+  const previous = catalogState.items;
+  catalogState.reload.mockClear();
+  catalogState.items = [
+    {
+      status: 'ready',
+      entry: {
+        ...catalogFixture,
+        source: 'builtin',
+        documents: [
+          makeDoc('sniptale-leader-labels', 'Callout'),
+          makeDoc('sniptale-arrow', 'Arrow'),
+          makeDoc('sniptale-chapters', 'Chapter'),
+          makeDoc('sniptale-title', 'Title'),
+          makeDoc('sniptale-lower-third', 'Name and role'),
+          makeDoc('sniptale-frame', 'Hidden Frame'),
+          makeDoc('sniptale-corners', 'Hidden Corners'),
+        ],
+      },
+    },
+    {
+      status: 'ready',
+      entry: {
+        ...catalogFixture,
+        packId: 'imported-pack',
+        source: 'sniptale-animation',
+        documents: [
+          makeDoc('custom-imported-badge', 'Imported Badge', true),
+          makeDoc('disabled-imported-badge', 'Disabled Imported', false),
+        ],
+      },
+    },
+  ];
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = resource('picker-filter');
+  const add = vi
+    .fn<ReturnType<typeof useReviewEditorState>['annotationEffects']['add']>()
+    .mockResolvedValue(null);
+  const addText = vi.fn<ReturnType<typeof useReviewEditorState>['annotationEffects']['addText']>();
+  const render = () =>
+    act(async () =>
+      root.render(
+        <BindingHarness loaded={loaded} onState={() => {}} onAdd={add} onAddText={addText} />
+      )
+    );
+  try {
+    await render();
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          '[data-review-header-track="annotationEffects"] [data-review-track-select]'
+        )!
+        .click()
+    );
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.annotationEffectsAdd')}"]`
+        )!
+        .click()
+    );
+    const options = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    const labels = options.map((node) => node.textContent);
+    expect(labels).toEqual([
+      'Callout',
+      'Arrow',
+      'Chapter',
+      'Title',
+      'Name and role',
+      'Imported Badge',
+    ]);
+    await act(async () => options.find((node) => node.textContent === 'Imported Badge')!.click());
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        catalog: expect.objectContaining({
+          packId: 'imported-pack',
+          source: 'sniptale-animation',
+        }),
+        documentId: 'custom-imported-badge',
+      }),
+      expect.anything()
+    );
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.annotationTextAdd')}"]`
+        )!
+        .click()
+    );
+    expect(addText).toHaveBeenCalledWith(
+      { kind: 'range', start: 0, end: 3 },
+      translate('gallery.videoReview.annotationTextStarter'),
+      expect.anything()
+    );
+    catalogState.items = [
+      {
+        status: 'ready',
+        entry: {
+          ...catalogFixture,
+          source: 'builtin',
+          documents: [makeDoc('sniptale-frame', 'Hidden Frame')],
+        },
+      },
+    ];
+    await render();
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.retry')}"]`
+        )!
+        .click()
+    );
+    expect(catalogState.reload).toHaveBeenCalledTimes(1);
+  } finally {
+    catalogState.items = previous;
+    catalogState.reload.mockClear();
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
     vi.unstubAllGlobals();
   }
 });

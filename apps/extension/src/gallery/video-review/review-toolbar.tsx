@@ -383,7 +383,13 @@ function ReviewAnnotationToolControl(props: {
         aria-label={translate('gallery.videoReview.annotationEffectsAdd')}
         dataUi="gallery.videoReview.annotationType"
         controlSize="sm"
-        className={`${reviewTextButtonClassName} sniptale-inspector-select !min-w-0 !py-0 !font-normal`}
+        className={[
+          reviewTextButtonClassName,
+          'max-w-full !min-w-0 !py-0 !pl-2 !pr-7 !font-normal',
+          '[&_.sniptale-select-placeholder]:min-w-0 [&_.sniptale-select-placeholder]:truncate',
+          '[&_.sniptale-select-chevron]:!right-2 [&_.sniptale-select-chevron]:!h-3.5',
+          '[&_.sniptale-select-chevron]:!w-3.5',
+        ].join(' ')}
         containerClassName="!w-auto !min-w-0 max-w-64 shrink-0"
         menuWidth={280}
         value=""

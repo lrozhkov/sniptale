@@ -101,6 +101,10 @@ it('annotation addition is advanced-only, admitted through the note owner and bl
     await render('advanced');
     const trigger = button()!;
     expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(trigger.className).not.toContain('sniptale-inspector-select');
+    expect(trigger.className).toContain('!pl-2');
+    expect(trigger.className).toContain('!pr-7');
+    expect(trigger.className).toContain('[&_.sniptale-select-chevron]:!right-2');
     expect(
       host.querySelector(`[aria-label="${translate('gallery.videoReview.pointerTool')}"]`)
     ).toBeNull();

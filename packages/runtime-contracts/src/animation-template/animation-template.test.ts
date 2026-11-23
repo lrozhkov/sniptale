@@ -489,3 +489,1108 @@ it('describes only checked static slots as editable and leaves animated or unsup
     })
   ).toEqual([]);
 });
+
+it('computes continuous exterior connector geometry for front, adjacent, opposite and inside-panel tips', async () => {
+  const { layoutAnimationConnector } = await import('./index.js');
+  const boxCenter = { x: 400, y: 160 };
+  const box = { width: 272, height: 72 };
+  const hw = box.width / 2;
+  const hh = box.height / 2;
+  const sides = ['left', 'right', 'top', 'bottom'] as const;
+  const outwardNormal = {
+    left: { x: -1, y: 0 },
+    right: { x: 1, y: 0 },
+    top: { x: 0, y: -1 },
+    bottom: { x: 0, y: 1 },
+  } as const;
+  const segmentEntersPlateInterior = (a: { x: number; y: number }, b: { x: number; y: number }) => {
+    const left = boxCenter.x - hw + 1e-6;
+    const right = boxCenter.x + hw - 1e-6;
+    const top = boxCenter.y - hh + 1e-6;
+    const bottom = boxCenter.y + hh - 1e-6;
+    let t0 = 0;
+    let t1 = 1;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    for (const [p, q] of [
+      [-dx, a.x - left],
+      [dx, right - a.x],
+      [-dy, a.y - top],
+      [dy, bottom - a.y],
+    ] as const) {
+      if (Math.abs(p) < 1e-12) {
+        if (q < 0) return false;
+      } else {
+        const t = q / p;
+        if (p < 0) t0 = Math.max(t0, t);
+        else t1 = Math.min(t1, t);
+      }
+    }
+    return t0 < t1;
+  };
+  const tips = [
+    { x: 160, y: 240 },
+    { x: 720, y: 168 },
+    { x: 720, y: 160 },
+    { x: 540, y: 160 },
+    { x: 400, y: 210 },
+    { x: 400, y: 310 },
+    { x: 400, y: 40 },
+    { x: 120, y: 160 },
+  ];
+  for (const side of sides) {
+    const n = outwardNormal[side];
+    for (const tip of tips) {
+      for (const bend of [0, 50, 100]) {
+        const g = layoutAnimationConnector({ tip, boxCenter, box, width: 2, side, bend });
+        const segs = [
+          { pos: g.position, rot: g.rotation, scale: g.shaftScale },
+          { pos: g.segment2Position, rot: g.segment2Rotation, scale: g.segment2Scale },
+          ...g.extraSegments.map((s) => ({ pos: s.position, rot: s.rotation, scale: s.scale })),
+        ].filter((s) => s.scale.y > 0);
+        expect(segs.length).toBeGreaterThanOrEqual(1);
+        expect(segs.length).toBeLessThanOrEqual(4);
+        let prevEnd = g.position;
+        for (const seg of segs) {
+          expect(seg.pos.x).toBeCloseTo(prevEnd.x, 9);
+          expect(seg.pos.y).toBeCloseTo(prevEnd.y, 9);
+          const rad = ((seg.rot + 90) * Math.PI) / 180;
+          const len = seg.scale.y / 100;
+          const nextEnd = {
+            x: seg.pos.x + Math.cos(rad) * len,
+            y: seg.pos.y + Math.sin(rad) * len,
+          };
+          expect(segmentEntersPlateInterior(seg.pos, nextEnd)).toBe(false);
+          prevEnd = nextEnd;
+        }
+        expect(prevEnd.x).toBeCloseTo(tip.x, 9);
+        expect(prevEnd.y).toBeCloseTo(tip.y, 9);
+        if (g.shaftScale.y > 0) {
+          const rad1 = ((g.rotation + 90) * Math.PI) / 180;
+          expect(Math.cos(rad1) * n.x + Math.sin(rad1) * n.y).toBeCloseTo(1, 9);
+        }
+      }
+    }
+  }
+  // Exact defect scenario: opposite-side tip routes strictly outward and around nearer corner at all bends
+  const defect0 = layoutAnimationConnector({
+    tip: { x: 720, y: 168 },
+    boxCenter,
+    box,
+    width: 2,
+    side: 'left',
+    bend: 0,
+  });
+  const defect50 = layoutAnimationConnector({
+    tip: { x: 720, y: 168 },
+    boxCenter,
+    box,
+    width: 2,
+    side: 'left',
+    bend: 50,
+  });
+  const defect100 = layoutAnimationConnector({
+    tip: { x: 720, y: 168 },
+    boxCenter,
+    box,
+    width: 2,
+    side: 'left',
+    bend: 100,
+  });
+  expect(defect0.shaftScale.y / 100).toBeGreaterThanOrEqual(12);
+  expect(defect50.shaftScale.y).toBeGreaterThan(defect0.shaftScale.y);
+  expect(defect100.shaftScale.y).toBeGreaterThan(defect50.shaftScale.y);
+  expect(defect50.headScale).toEqual({ x: 200, y: 200 });
+  expect(defect50.extraSegments[0]!.scale.y).toBeGreaterThan(0);
+  expect(defect50.extraSegments[0]!.joinScale).toEqual({ x: 200, y: 200 });
+  expect(defect50.extraSegments[1]!.scale.y).toBeGreaterThan(0);
+  expect(defect50.extraSegments[1]!.joinScale).toEqual({ x: 200, y: 200 });
+  // Ordinary front-side bend=0 preserves single straight segment
+  const front0 = layoutAnimationConnector({
+    tip: { x: 160, y: 240 },
+    boxCenter,
+    box,
+    width: 2,
+    side: 'left',
+    bend: 0,
+  });
+  expect(front0.shaftScale).toEqual({ x: 0, y: 0 });
+  expect(front0.extraSegments.every((s) => s.scale.y === 0)).toBe(true);
+  // Inside-panel tip collapses completely
+  const inside = layoutAnimationConnector({
+    tip: { x: 400, y: 160 },
+    boxCenter,
+    box,
+    width: 2,
+    side: 'left',
+    bend: 50,
+  });
+  expect(inside.shaftScale).toEqual({ x: 0, y: 0 });
+  expect(inside.segment2Scale).toEqual({ x: 0, y: 0 });
+  expect(inside.headScale).toEqual({ x: 0, y: 0 });
+  expect(inside.extraSegments.every((s) => s.scale.y === 0 && s.joinScale.y === 0)).toBe(true);
+  expect(() =>
+    layoutAnimationConnector({
+      tip: { x: 60, y: 220 },
+      boxCenter,
+      box,
+      width: 2,
+      side: 'left',
+      bend: 105,
+    })
+  ).toThrow('invalid');
+  expect(() =>
+    layoutAnimationConnector({
+      tip: { x: NaN, y: 0 },
+      boxCenter,
+      box,
+      width: 2,
+      side: 'left',
+      bend: 50,
+    })
+  ).toThrow('invalid');
+});
+
+it('validates arrow.connector slots, extraSegments, side/bend, and render bounds', async () => {
+  const { resolveAnimationObjectRenderBounds } = await import('./index.js');
+  const base = fixture();
+  const input = {
+    ...base,
+    controls: [
+      ...base.controls,
+      ...['sx', 'sy', 'ex', 'ey'].map((id) => ({
+        id,
+        kind: 'number',
+        defaultValue: 0,
+        min: -1000,
+        max: 1000,
+      })),
+      { id: 'width', kind: 'number', defaultValue: 2, min: 1, max: 8 },
+      {
+        id: 'side',
+        kind: 'text',
+        defaultValue: 'left',
+        options: [
+          { value: 'left', label: { en: 'Left' } },
+          { value: 'right', label: { en: 'Right' } },
+          { value: 'top', label: { en: 'Top' } },
+          { value: 'bottom', label: { en: 'Bottom' } },
+        ],
+      },
+      { id: 'bend', kind: 'number', defaultValue: 50, min: 0, max: 100 },
+    ],
+    animation: {
+      ...base.animation,
+      slots: {
+        ...base.animation.slots,
+        position: { p: { a: 0, k: [0, 0] } },
+        rotation: { p: { a: 0, k: 0 } },
+        shaft: { p: { a: 0, k: [200, 1000] } },
+        headPosition: { p: { a: 0, k: [0, 10] } },
+        headScale: { p: { a: 0, k: [200, 200] } },
+        segment2Position: { p: { a: 0, k: [10, 0] } },
+        segment2Rotation: { p: { a: 0, k: 0 } },
+        segment2Scale: { p: { a: 0, k: [200, 1000] } },
+        segment3Position: { p: { a: 0, k: [10, 0] } },
+        segment3Rotation: { p: { a: 0, k: 0 } },
+        segment3Scale: { p: { a: 0, k: [0, 0] } },
+        segment3JoinPosition: { p: { a: 0, k: [10, 0] } },
+        segment3JoinScale: { p: { a: 0, k: [0, 0] } },
+        segment4Position: { p: { a: 0, k: [10, 0] } },
+        segment4Rotation: { p: { a: 0, k: 0 } },
+        segment4Scale: { p: { a: 0, k: [0, 0] } },
+        segment4JoinPosition: { p: { a: 0, k: [10, 0] } },
+        segment4JoinScale: { p: { a: 0, k: [0, 0] } },
+      },
+    },
+    objectLayout: {
+      handles: [
+        { id: 'start', label: { en: 'Start' }, xControl: 'sx', yControl: 'sy', padding: 16 },
+        { id: 'end', label: { en: 'End' }, xControl: 'ex', yControl: 'ey', padding: 144 },
+      ],
+      arrow: {
+        start: { xControl: 'sx', yControl: 'sy' },
+        end: { xControl: 'ex', yControl: 'ey' },
+        widthControl: 'width',
+        positionSlot: 'position',
+        rotationSlot: 'rotation',
+        shaftScaleSlot: 'shaft',
+        headPositionSlot: 'headPosition',
+        headScaleSlot: 'headScale',
+        connector: {
+          sideControl: 'side',
+          bendControl: 'bend',
+          boxWidth: 272,
+          boxHeight: 72,
+          segment2PositionSlot: 'segment2Position',
+          segment2RotationSlot: 'segment2Rotation',
+          segment2ScaleSlot: 'segment2Scale',
+        },
+      },
+    },
+  };
+  // Requires two complete extraSegments entries (absent or single extra is refused)
+  expect(validateAnimationTemplate(input).ok).toBe(false);
+  const seg3 = {
+    positionSlot: 'segment3Position',
+    rotationSlot: 'segment3Rotation',
+    scaleSlot: 'segment3Scale',
+    joinPositionSlot: 'segment3JoinPosition',
+    joinScaleSlot: 'segment3JoinScale',
+  };
+  const seg4 = {
+    positionSlot: 'segment4Position',
+    rotationSlot: 'segment4Rotation',
+    scaleSlot: 'segment4Scale',
+    joinPositionSlot: 'segment4JoinPosition',
+    joinScaleSlot: 'segment4JoinScale',
+  };
+  const withExtra = {
+    ...input,
+    objectLayout: {
+      ...input.objectLayout,
+      arrow: {
+        ...input.objectLayout.arrow,
+        connector: { ...input.objectLayout.arrow.connector, extraSegments: [seg3, seg4] },
+      },
+    },
+  };
+  const admittedExtra = validateAnimationTemplate(withExtra);
+  expect(admittedExtra.ok).toBe(true);
+  if (!admittedExtra.ok) throw new Error(JSON.stringify(admittedExtra.diagnostics));
+  expect(
+    listAnimationTemplateSlots(admittedExtra.template).filter(
+      (slot) => slot.unavailable === 'layout'
+    )
+  ).toHaveLength(18);
+  const bounds = resolveAnimationObjectRenderBounds(admittedExtra.template, {
+    sx: 720,
+    sy: 168,
+    ex: 100,
+    ey: 40,
+    width: 2,
+    side: 'left',
+    bend: 100,
+  });
+  expect(Object.values(bounds).every(Number.isFinite)).toBe(true);
+  expect(bounds.x).toBeLessThanOrEqual(100 - 136 - 48);
+  // Refusals: 1 extra, 3 extras (must be exactly two), missing joins, duplicate slot, bend > 100, invalid side option
+  const seg5 = {
+    positionSlot: 'segment5Position',
+    rotationSlot: 'segment5Rotation',
+    scaleSlot: 'segment5Scale',
+    joinPositionSlot: 'segment5JoinPosition',
+    joinScaleSlot: 'segment5JoinScale',
+  };
+  expect(
+    validateAnimationTemplate({
+      ...withExtra,
+      animation: {
+        ...withExtra.animation,
+        slots: {
+          ...withExtra.animation.slots,
+          segment5Position: { p: { a: 0, k: [10, 0] } },
+          segment5Rotation: { p: { a: 0, k: 0 } },
+          segment5Scale: { p: { a: 0, k: [0, 0] } },
+          segment5JoinPosition: { p: { a: 0, k: [10, 0] } },
+          segment5JoinScale: { p: { a: 0, k: [0, 0] } },
+        },
+      },
+      objectLayout: {
+        ...withExtra.objectLayout,
+        arrow: {
+          ...withExtra.objectLayout.arrow,
+          connector: {
+            ...withExtra.objectLayout.arrow.connector,
+            extraSegments: [seg3, seg4, seg5],
+          },
+        },
+      },
+    }).ok
+  ).toBe(false);
+  for (const extraSegments of [
+    [seg3],
+    [{ ...seg3, positionSlot: 'position' }, seg4],
+    [
+      {
+        positionSlot: 'segment3Position',
+        rotationSlot: 'segment3Rotation',
+        scaleSlot: 'segment3Scale',
+        joinPositionSlot: 'segment3JoinPosition',
+      },
+      seg4,
+    ],
+    [
+      {
+        positionSlot: 'segment3Position',
+        rotationSlot: 'segment3Rotation',
+        scaleSlot: 'segment3Scale',
+      },
+      seg4,
+    ],
+  ])
+    expect(
+      validateAnimationTemplate({
+        ...withExtra,
+        objectLayout: {
+          ...withExtra.objectLayout,
+          arrow: {
+            ...withExtra.objectLayout.arrow,
+            connector: { ...withExtra.objectLayout.arrow.connector, extraSegments },
+          },
+        },
+      }).ok
+    ).toBe(false);
+  expect(
+    validateAnimationTemplate({
+      ...withExtra,
+      objectLayout: {
+        ...withExtra.objectLayout,
+        arrow: {
+          ...withExtra.objectLayout.arrow,
+          connector: {
+            ...withExtra.objectLayout.arrow.connector,
+            segment2PositionSlot: 'position',
+          },
+        },
+      },
+    }).ok
+  ).toBe(false);
+  expect(
+    validateAnimationTemplate({
+      ...withExtra,
+      controls: withExtra.controls.map((control) =>
+        control.id === 'bend' ? { ...control, max: 120 } : control
+      ),
+    }).ok
+  ).toBe(false);
+  expect(
+    validateAnimationTemplate({
+      ...withExtra,
+      controls: withExtra.controls.map((control) =>
+        control.id === 'side'
+          ? { ...control, options: [{ value: 'diagonal', label: { en: 'Diagonal' } }] }
+          : control
+      ),
+    }).ok
+  ).toBe(false);
+});
+
+it('coordinates connector drawing across nonzero segments and validates arrow.motion', async () => {
+  const { resolveAnimationPathProgress, resolveAnimationConnectorProgress } =
+    await import('./index.js');
+  const timing = { enterStart: 6, enterEnd: 22, exitStart: 130, exitEnd: 142 };
+  expect(resolveAnimationPathProgress(0, timing)).toBe(0);
+  expect(resolveAnimationPathProgress(6, timing)).toBe(0);
+  expect(resolveAnimationPathProgress(22, timing)).toBe(1);
+  expect(resolveAnimationPathProgress(75, timing)).toBe(1);
+  expect(resolveAnimationPathProgress(130, timing)).toBe(1);
+  expect(resolveAnimationPathProgress(142, timing)).toBe(0);
+  expect(resolveAnimationPathProgress(150, timing)).toBe(0);
+  let prev = 0;
+  for (let frame = 7; frame <= 22; frame++) {
+    const cur = resolveAnimationPathProgress(frame, timing);
+    expect(cur).toBeGreaterThan(prev);
+    prev = cur;
+  }
+  for (let frame = 131; frame <= 142; frame++) {
+    const cur = resolveAnimationPathProgress(frame, timing);
+    expect(cur).toBeLessThan(prev);
+    prev = cur;
+  }
+  // 4-segment opposite-side progression: arc-length proportional intervals, continuous monotonic traversal
+  const fourSeg = resolveAnimationConnectorProgress([40, 100, 200, 60]);
+  expect(fourSeg.totalLength).toBe(400);
+  expect(fourSeg.segments).toEqual([
+    { active: true, start: 0, end: 0.1 },
+    { active: true, start: 0.1, end: 0.35 },
+    { active: true, start: 0.35, end: 0.85 },
+    { active: true, start: 0.85, end: 1 },
+  ]);
+  expect(fourSeg.sample(0)).toEqual({ segments: [0, 0, 0, 0], joins: [false, false, false] });
+  expect(fourSeg.sample(0.05)).toEqual({ segments: [0.5, 0, 0, 0], joins: [false, false, false] });
+  expect(fourSeg.sample(0.1)).toEqual({ segments: [1, 0, 0, 0], joins: [true, false, false] });
+  expect(fourSeg.sample(0.35)).toEqual({ segments: [1, 1, 0, 0], joins: [true, true, false] });
+  expect(fourSeg.sample(0.85)).toEqual({ segments: [1, 1, 1, 0], joins: [true, true, true] });
+  expect(fourSeg.sample(1)).toEqual({ segments: [1, 1, 1, 1], joins: [true, true, true] });
+  // 1-segment straight route (seg 1 collapsed, seg 2 active)
+  const straight = resolveAnimationConnectorProgress([0, 180, 0, 0]);
+  expect(straight.sample(0.5)).toEqual({ segments: [0, 0.5, 0, 0], joins: [false, false, false] });
+  // Validate arrow.motion acceptance and refusals
+  const base = fixture();
+  const arrowWithMotion = {
+    ...base,
+    controls: [
+      ...base.controls,
+      ...['sx', 'sy', 'ex', 'ey'].map((id) => ({
+        id,
+        kind: 'number',
+        defaultValue: 0,
+        min: -1000,
+        max: 1000,
+      })),
+      { id: 'width', kind: 'number', defaultValue: 6, min: 1, max: 64 },
+      {
+        id: 'motionStyle',
+        kind: 'text',
+        defaultValue: 'draw',
+        options: [
+          { value: 'draw', label: { en: 'Draw' } },
+          { value: 'fade', label: { en: 'Fade' } },
+        ],
+      },
+    ],
+    animation: {
+      ...base.animation,
+      slots: {
+        ...base.animation.slots,
+        position: { p: { a: 0, k: [0, 0] } },
+        rotation: { p: { a: 0, k: 0 } },
+        shaft: { p: { a: 0, k: [600, 10000] } },
+        headPosition: { p: { a: 0, k: [0, 100] } },
+        headScale: { p: { a: 0, k: [1800, 2400] } },
+      },
+    },
+    objectLayout: {
+      handles: [
+        { id: 'start', label: { en: 'Start' }, xControl: 'sx', yControl: 'sy', padding: 96 },
+        { id: 'end', label: { en: 'End' }, xControl: 'ex', yControl: 'ey', padding: 96 },
+      ],
+      arrow: {
+        start: { xControl: 'sx', yControl: 'sy' },
+        end: { xControl: 'ex', yControl: 'ey' },
+        widthControl: 'width',
+        positionSlot: 'position',
+        rotationSlot: 'rotation',
+        shaftScaleSlot: 'shaft',
+        headPositionSlot: 'headPosition',
+        headScaleSlot: 'headScale',
+        motion: {
+          styleControl: 'motionStyle',
+          enterStart: 6,
+          enterEnd: 20,
+          exitStart: 40,
+          exitEnd: 55,
+        },
+      },
+    },
+  };
+  expect(validateAnimationTemplate(arrowWithMotion).ok).toBe(true);
+  expect(
+    validateAnimationTemplate({
+      ...arrowWithMotion,
+      objectLayout: {
+        ...arrowWithMotion.objectLayout,
+        arrow: {
+          ...arrowWithMotion.objectLayout.arrow,
+          motion: { enterStart: 6, enterEnd: 20, exitStart: 40, exitEnd: 55 },
+        },
+      },
+    }).ok
+  ).toBe(true);
+  // Invalid frame ordering, out-of-range exitEnd, invalid styleControl option
+  for (const invalidMotion of [
+    { styleControl: 'motionStyle', enterStart: 20, enterEnd: 20, exitStart: 40, exitEnd: 55 },
+    { styleControl: 'motionStyle', enterStart: 6, enterEnd: 20, exitStart: 15, exitEnd: 55 },
+    { styleControl: 'motionStyle', enterStart: 6, enterEnd: 20, exitStart: 40, exitEnd: 65 },
+  ]) {
+    expect(
+      validateAnimationTemplate({
+        ...arrowWithMotion,
+        objectLayout: {
+          ...arrowWithMotion.objectLayout,
+          arrow: { ...arrowWithMotion.objectLayout.arrow, motion: invalidMotion },
+        },
+      }).ok
+    ).toBe(false);
+  }
+  expect(
+    validateAnimationTemplate({
+      ...arrowWithMotion,
+      controls: arrowWithMotion.controls.map((control) =>
+        control.id === 'motionStyle'
+          ? { ...control, options: [{ value: 'bounce', label: { en: 'Bounce' } }] }
+          : control
+      ),
+    }).ok
+  ).toBe(false);
+  // Bounded motion phase synthesis cap: reject excessive active phase frames even when frame order & clip op are valid
+  const longClipMotion = {
+    ...arrowWithMotion,
+    animation: { ...arrowWithMotion.animation, ip: 0, op: 600 },
+    objectLayout: {
+      ...arrowWithMotion.objectLayout,
+      arrow: {
+        ...arrowWithMotion.objectLayout.arrow,
+        motion: {
+          styleControl: 'motionStyle',
+          enterStart: 0,
+          enterEnd: 180,
+          exitStart: 300,
+          exitEnd: 420,
+        },
+      },
+    },
+  };
+  expect(validateAnimationTemplate(longClipMotion).ok).toBe(false);
+  // Exact boundary (120 + 120 = 240 active phase frames) is accepted
+  const maxPhaseMotion = {
+    ...longClipMotion,
+    objectLayout: {
+      ...longClipMotion.objectLayout,
+      arrow: {
+        ...longClipMotion.objectLayout.arrow,
+        motion: {
+          styleControl: 'motionStyle',
+          enterStart: 0,
+          enterEnd: 120,
+          exitStart: 300,
+          exitEnd: 420,
+        },
+      },
+    },
+  };
+  expect(validateAnimationTemplate(maxPhaseMotion).ok).toBe(true);
+  // Safe absolute frame-clock bounds for opt-in motion (no-motion templates remain unchanged)
+  const safeBase = Number.MAX_SAFE_INTEGER - 60;
+  expect(
+    validateAnimationTemplate({
+      ...arrowWithMotion,
+      animation: { ...arrowWithMotion.animation, ip: safeBase, op: Number.MAX_SAFE_INTEGER },
+      objectLayout: {
+        ...arrowWithMotion.objectLayout,
+        arrow: {
+          ...arrowWithMotion.objectLayout.arrow,
+          motion: {
+            styleControl: 'motionStyle',
+            enterStart: safeBase + 6,
+            enterEnd: safeBase + 20,
+            exitStart: safeBase + 40,
+            exitEnd: safeBase + 55,
+          },
+        },
+      },
+    }).ok
+  ).toBe(true);
+  expect(
+    validateAnimationTemplate({
+      ...arrowWithMotion,
+      animation: { ...arrowWithMotion.animation, ip: 1e16, op: 1e16 + 60 },
+      objectLayout: {
+        ...arrowWithMotion.objectLayout,
+        arrow: {
+          ...arrowWithMotion.objectLayout.arrow,
+          motion: {
+            styleControl: 'motionStyle',
+            enterStart: 1e16 + 6,
+            enterEnd: 1e16 + 20,
+            exitStart: 1e16 + 40,
+            exitEnd: 1e16 + 55,
+          },
+        },
+      },
+    }).ok
+  ).toBe(false);
+  expect(
+    validateAnimationTemplate({
+      ...base,
+      animation: { ...base.animation, ip: 1e16, op: 1e16 + 60 },
+    }).ok
+  ).toBe(true);
+  // Post-synthesis keyframe budget across repeated motion slot references (409 * 244 <= 100k < 410 * 244)
+  const withShaftRefs = (count: number, keepMotion = true) => ({
+    ...maxPhaseMotion,
+    animation: {
+      ...maxPhaseMotion.animation,
+      layers: [
+        {
+          ty: 4,
+          ind: 1,
+          ddd: 0,
+          sr: 1,
+          ip: 0,
+          op: 600,
+          st: 0,
+          bm: 0,
+          ao: 0,
+          ks: {
+            p: { a: 0, k: [0, 0] },
+            a: { a: 0, k: [0, 0] },
+            s: { a: 0, k: [100, 100] },
+            r: { a: 0, k: 0 },
+            o: { a: 0, k: 100 },
+          },
+          shapes: Array.from({ length: count }, () => ({
+            ty: 'rc',
+            d: 1,
+            p: { a: 0, k: [0, 0], sid: 'shaft' },
+            s: { a: 0, k: [10, 10] },
+            r: { a: 0, k: 0 },
+          })),
+        },
+      ],
+    },
+    objectLayout: keepMotion
+      ? maxPhaseMotion.objectLayout
+      : {
+          ...maxPhaseMotion.objectLayout,
+          arrow: Object.fromEntries(
+            Object.entries(maxPhaseMotion.objectLayout.arrow).filter(([key]) => key !== 'motion')
+          ),
+        },
+  });
+  expect(validateAnimationTemplate(withShaftRefs(409)).ok).toBe(true);
+  expect(validateAnimationTemplate(withShaftRefs(410)).ok).toBe(false);
+  expect(validateAnimationTemplate(withShaftRefs(410, false)).ok).toBe(true);
+});
+
+it('applies directional scene-px width compensation and validates widthSpace/marker', async () => {
+  const { layoutAnimationConnector } = await import('./index.js');
+  const boxCenter = { x: 400, y: 160 };
+  const box = { width: 272, height: 72 };
+  const width = 2;
+
+  // 1x matches omitted sceneScale identically
+  const base = layoutAnimationConnector({
+    tip: { x: 160, y: 240 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+  });
+  const at1x = layoutAnimationConnector({
+    tip: { x: 160, y: 240 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+    sceneScale: { x: 1, y: 1 },
+  });
+  expect(at1x).toEqual(base);
+
+  // 2x uniform: local widths halve so logical rendered stroke stays 2px
+  const at2x = layoutAnimationConnector({
+    tip: { x: 160, y: 240 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+    sceneScale: { x: 2, y: 2 },
+  });
+  expect(at2x.shaftScale.x).toBeCloseTo(100, 9);
+  expect(at2x.segment2Scale.x).toBeCloseTo(100, 9);
+  expect(at2x.headScale.x).toBeCloseTo(100, 9);
+  expect(at2x.headScale.y).toBeCloseTo(100, 9);
+
+  // Nonuniform sceneScale { x: 2, y: 1 } on opposite-side 4-segment route (H + V + H + V)
+  const nonUniform = layoutAnimationConnector({
+    tip: { x: 720, y: 168 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+    sceneScale: { x: 2, y: 1 },
+  });
+  // Seg 1 is horizontal (normal along Y, stretch = sy = 1) -> local width = 2 -> scale.x = 200
+  expect(nonUniform.shaftScale.x).toBeCloseTo(200, 9);
+  // Seg 2 is vertical (normal along X, stretch = sx = 2) -> local width = 1 -> scale.x = 100
+  expect(nonUniform.segment2Scale.x).toBeCloseTo(100, 9);
+  // Seg 3 is horizontal (normal along Y, stretch = 1) -> scale.x = 200
+  expect(nonUniform.extraSegments[0]!.scale.x).toBeCloseTo(200, 9);
+  // Seg 4 is diagonal/vertical: verify exact formula width * hypot(sx*ux, sy*uy) / (sx*sy)
+  const p3 = nonUniform.points[3]!;
+  const p4 = nonUniform.points[4]!;
+  const len4 = Math.hypot(p4.x - p3.x, p4.y - p3.y);
+  const ux4 = (p4.x - p3.x) / len4;
+  const uy4 = (p4.y - p3.y) / len4;
+  const expectedWidth4 = (width * Math.hypot(2 * ux4, 1 * uy4)) / (2 * 1);
+  expect(nonUniform.extraSegments[1]!.scale.x).toBeCloseTo(expectedWidth4 * 100, 9);
+  // Circular joins: headScale uses rotated seg1 (x->Y, y->X); extra joinScale is unrotated (x->X, y->Y)
+  expect(nonUniform.headScale).toEqual({ x: 200, y: 100 });
+  expect(nonUniform.extraSegments[0]!.joinScale).toEqual({ x: 100, y: 200 });
+  expect(nonUniform.extraSegments[1]!.joinScale).toEqual({ x: 100, y: 200 });
+
+  // Diagonal front-side segment under nonuniform { x: 2, y: 1 }
+  const diag = layoutAnimationConnector({
+    tip: { x: 160, y: 240 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+    sceneScale: { x: 2, y: 1 },
+  });
+  const e = diag.points[1]!;
+  const t = diag.points[2]!;
+  const dlen = Math.hypot(t.x - e.x, t.y - e.y);
+  const dux = (t.x - e.x) / dlen;
+  const duy = (t.y - e.y) / dlen;
+  const expectedDiagWidth = (width * Math.hypot(2 * dux, 1 * duy)) / 2;
+  expect(diag.segment2Scale.x).toBeCloseTo(expectedDiagWidth * 100, 9);
+
+  // Invalid or out-of-range sceneScale throws; full transport range [1/8192, 8192] applies without clamping
+  for (const badScale of [
+    { x: 0, y: 1 },
+    { x: Number.NaN, y: 1 },
+    { x: 1 / 16384, y: 1 },
+    { x: 1, y: 16384 },
+  ]) {
+    expect(() =>
+      layoutAnimationConnector({
+        tip: { x: 160, y: 240 },
+        boxCenter,
+        box,
+        width,
+        side: 'left',
+        bend: 50,
+        sceneScale: badScale,
+      })
+    ).toThrow('invalid');
+  }
+  const smallGallery = layoutAnimationConnector({
+    tip: { x: 160, y: 240 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+    sceneScale: { x: 0.0024, y: 0.0024 },
+  });
+  expect(smallGallery.shaftScale.x).toBeCloseTo((width / 0.0024) * 100, 6);
+  expect(smallGallery.headScale.x).toBeCloseTo((width / 0.0024) * 100, 6);
+  const boundary = layoutAnimationConnector({
+    tip: { x: 160, y: 240 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+    sceneScale: { x: 1 / 8192, y: 8192 },
+  });
+  expect(boundary.shaftScale.x).toBeCloseTo((width / 8192) * 100, 9);
+  expect(boundary.headScale.x).toBeCloseTo((width / 8192) * 100, 9);
+  expect(boundary.headScale.y).toBeCloseTo(width * 8192 * 100, 3);
+
+  // markerRadius trims only the final segment ending at tip in scene pixels (leaving hollow marker center open)
+  const trimmedFront = layoutAnimationConnector({
+    tip: { x: 160, y: 240 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+    markerRadius: 4,
+  });
+  expect(trimmedFront.shaftScale.y).toBeCloseTo(base.shaftScale.y, 9);
+  expect(base.segment2Scale.y - trimmedFront.segment2Scale.y).toBeCloseTo(400, 9);
+  const trimmedOpposite = layoutAnimationConnector({
+    tip: { x: 720, y: 168 },
+    boxCenter,
+    box,
+    width,
+    side: 'left',
+    bend: 50,
+    sceneScale: { x: 2, y: 1 },
+    markerRadius: 4,
+  });
+  expect(trimmedOpposite.shaftScale.y).toBeCloseTo(nonUniform.shaftScale.y, 9);
+  const expectedTrim4 = (4 / Math.hypot(2 * ux4, 1 * uy4)) * 100;
+  expect(
+    nonUniform.extraSegments[1]!.scale.y - trimmedOpposite.extraSegments[1]!.scale.y
+  ).toBeCloseTo(expectedTrim4, 9);
+
+  // Validate widthSpace and marker metadata acceptance and refusals
+  const baseDoc = fixture();
+  const validMarkerDoc = {
+    ...baseDoc,
+    controls: [
+      ...baseDoc.controls,
+      ...['sx', 'sy', 'ex', 'ey'].map((id) => ({
+        id,
+        kind: 'number',
+        defaultValue: 0,
+        min: -1000,
+        max: 1000,
+      })),
+      { id: 'width', kind: 'number', defaultValue: 2, min: 1, max: 8 },
+      { id: 'markerSize', kind: 'number', defaultValue: 10, min: 0, max: 24 },
+    ],
+    animation: {
+      ...baseDoc.animation,
+      slots: {
+        ...baseDoc.animation.slots,
+        position: { p: { a: 0, k: [0, 0] } },
+        rotation: { p: { a: 0, k: 0 } },
+        shaft: { p: { a: 0, k: [200, 1000] } },
+        headPosition: { p: { a: 0, k: [0, 10] } },
+        headScale: { p: { a: 0, k: [200, 200] } },
+        markerScale: { p: { a: 0, k: [1000, 1000] } },
+      },
+    },
+    objectLayout: {
+      handles: [
+        { id: 'start', label: { en: 'Start' }, xControl: 'sx', yControl: 'sy', padding: 16 },
+        { id: 'end', label: { en: 'End' }, xControl: 'ex', yControl: 'ey', padding: 16 },
+      ],
+      arrow: {
+        start: { xControl: 'sx', yControl: 'sy' },
+        end: { xControl: 'ex', yControl: 'ey' },
+        widthControl: 'width',
+        positionSlot: 'position',
+        rotationSlot: 'rotation',
+        shaftScaleSlot: 'shaft',
+        headPositionSlot: 'headPosition',
+        headScaleSlot: 'headScale',
+        widthSpace: 'scene-px',
+        marker: { sizeControl: 'markerSize', scaleSlot: 'markerScale' },
+      },
+    },
+  };
+  expect(validateAnimationTemplate(validMarkerDoc).ok).toBe(true);
+  expect(
+    validateAnimationTemplate({
+      ...validMarkerDoc,
+      objectLayout: {
+        ...validMarkerDoc.objectLayout,
+        arrow: { ...validMarkerDoc.objectLayout.arrow, widthSpace: 'viewport' },
+      },
+    }).ok
+  ).toBe(false);
+  expect(
+    validateAnimationTemplate({
+      ...validMarkerDoc,
+      controls: validMarkerDoc.controls.map((c) => (c.id === 'markerSize' ? { ...c, min: -2 } : c)),
+    }).ok
+  ).toBe(false);
+});
+
+it('expands scene-px render bounds for scaled ink and caps dimensions at 1_000_000', async () => {
+  const { resolveAnimationObjectRenderBounds } = await import('./index.js');
+  const baseDoc = fixture();
+  const makeConnectorDoc = (widthSpace?: 'local' | 'scene-px') => {
+    const result = validateAnimationTemplate({
+      ...baseDoc,
+      controls: [
+        ...baseDoc.controls,
+        ...['tipX', 'tipY', 'labelX', 'labelY'].map((id) => ({
+          id,
+          kind: 'number',
+          defaultValue: 0,
+          min: -1000,
+          max: 1000,
+        })),
+        { id: 'lineWidth', kind: 'number', defaultValue: 2, min: 1, max: 8 },
+        { id: 'markerSize', kind: 'number', defaultValue: 24, min: 0, max: 128 },
+        {
+          id: 'side',
+          kind: 'text',
+          defaultValue: 'left',
+          options: [
+            { value: 'left', label: { en: 'Left' } },
+            { value: 'right', label: { en: 'Right' } },
+            { value: 'top', label: { en: 'Top' } },
+            { value: 'bottom', label: { en: 'Bottom' } },
+          ],
+        },
+        { id: 'bend', kind: 'number', defaultValue: 50, min: 0, max: 100 },
+      ],
+      animation: {
+        ...baseDoc.animation,
+        w: 800,
+        h: 320,
+        slots: {
+          ...baseDoc.animation.slots,
+          position: { p: { a: 0, k: [0, 0] } },
+          rotation: { p: { a: 0, k: 0 } },
+          shaft: { p: { a: 0, k: [200, 1000] } },
+          headPosition: { p: { a: 0, k: [0, 10] } },
+          headScale: { p: { a: 0, k: [200, 200] } },
+          segment2Position: { p: { a: 0, k: [10, 0] } },
+          segment2Rotation: { p: { a: 0, k: 0 } },
+          segment2Scale: { p: { a: 0, k: [200, 1000] } },
+          ...Object.fromEntries(
+            [3, 4].flatMap((n) => [
+              [`segment${n}Position`, { p: { a: 0, k: [10, 0] } }],
+              [`segment${n}Rotation`, { p: { a: 0, k: 0 } }],
+              [`segment${n}Scale`, { p: { a: 0, k: [0, 0] } }],
+              [`segment${n}JoinPosition`, { p: { a: 0, k: [10, 0] } }],
+              [`segment${n}JoinScale`, { p: { a: 0, k: [0, 0] } }],
+            ])
+          ),
+          markerScale: { p: { a: 0, k: [2400, 2400] } },
+        },
+      },
+      objectLayout: {
+        handles: [
+          { id: 'tip', label: { en: 'Tip' }, xControl: 'tipX', yControl: 'tipY', padding: 16 },
+          {
+            id: 'label',
+            label: { en: 'Label' },
+            xControl: 'labelX',
+            yControl: 'labelY',
+            padding: 144,
+          },
+        ],
+        arrow: {
+          start: { xControl: 'tipX', yControl: 'tipY' },
+          end: { xControl: 'labelX', yControl: 'labelY' },
+          widthControl: 'lineWidth',
+          positionSlot: 'position',
+          rotationSlot: 'rotation',
+          shaftScaleSlot: 'shaft',
+          headPositionSlot: 'headPosition',
+          headScaleSlot: 'headScale',
+          ...(widthSpace ? { widthSpace } : {}),
+          marker: { sizeControl: 'markerSize', scaleSlot: 'markerScale' },
+          connector: {
+            sideControl: 'side',
+            bendControl: 'bend',
+            boxWidth: 272,
+            boxHeight: 72,
+            segment2PositionSlot: 'segment2Position',
+            segment2RotationSlot: 'segment2Rotation',
+            segment2ScaleSlot: 'segment2Scale',
+            extraSegments: [3, 4].map((n) => ({
+              positionSlot: `segment${n}Position`,
+              rotationSlot: `segment${n}Rotation`,
+              scaleSlot: `segment${n}Scale`,
+              joinPositionSlot: `segment${n}JoinPosition`,
+              joinScaleSlot: `segment${n}JoinScale`,
+            })),
+          },
+        },
+      },
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    return result.template;
+  };
+
+  const scenePxDoc = makeConnectorDoc('scene-px');
+  const localDoc = makeConnectorDoc('local');
+  const legacyDoc = makeConnectorDoc();
+  const controls = {
+    tipX: -100,
+    tipY: 160,
+    labelX: 400,
+    labelY: 160,
+    lineWidth: 2,
+    markerSize: 24,
+    side: 'left',
+    bend: 50,
+  };
+
+  // Without sceneScale or for non-scene-px templates, existing bounds are preserved exactly
+  const unscaled = resolveAnimationObjectRenderBounds(scenePxDoc, controls);
+  expect(unscaled).toEqual({ x: -116, y: 0, width: 916, height: 320 });
+  expect(resolveAnimationObjectRenderBounds(localDoc, controls, { x: 0.25, y: 0.25 })).toEqual(
+    unscaled
+  );
+  expect(resolveAnimationObjectRenderBounds(legacyDoc, controls, { x: 0.15, y: 0.5 })).toEqual(
+    unscaled
+  );
+
+  // Concrete browser failure cases: 1x, 0.25x0.25, and 0.15x0.5 cover full 12px ring radius + 2px AA
+  const at1x = resolveAnimationObjectRenderBounds(scenePxDoc, controls, { x: 1, y: 1 });
+  expect(at1x).toEqual(unscaled);
+  expect((-100 - at1x.x) * 1).toBeGreaterThanOrEqual(14);
+
+  const atQuarter = resolveAnimationObjectRenderBounds(scenePxDoc, controls, { x: 0.25, y: 0.25 });
+  expect(atQuarter.x).toBe(-156);
+  expect(atQuarter.width).toBe(956);
+  expect((-100 - atQuarter.x) * 0.25).toBeGreaterThanOrEqual(14);
+
+  const atUnequal = resolveAnimationObjectRenderBounds(scenePxDoc, controls, { x: 0.15, y: 0.5 });
+  expect(atUnequal.x).toBe(-194);
+  expect(atUnequal.width).toBe(994);
+  expect((-100 - atUnequal.x) * 0.15).toBeGreaterThanOrEqual(14);
+
+  // Diagonal connector segment under extreme aspect ratio includes directional stroke extent
+  const diagControls = { ...controls, tipX: -100, tipY: 0, lineWidth: 8, markerSize: 0, bend: 0 };
+  const diagBounds = resolveAnimationObjectRenderBounds(scenePxDoc, diagControls, { x: 1, y: 0.1 });
+  expect(diagBounds.x).toBeLessThan(-116);
+
+  // Plain scene-px arrow expands head/shaft bounds at small scale without altering local plain arrows
+  const makePlainArrowDoc = (widthSpace?: 'local' | 'scene-px') => {
+    const result = validateAnimationTemplate({
+      ...baseDoc,
+      controls: [
+        ...baseDoc.controls,
+        ...['sx', 'sy', 'ex', 'ey'].map((id) => ({
+          id,
+          kind: 'number',
+          defaultValue: 0,
+          min: -1000,
+          max: 1000,
+        })),
+        { id: 'width', kind: 'number', defaultValue: 10, min: 1, max: 64 },
+      ],
+      animation: {
+        ...baseDoc.animation,
+        slots: {
+          ...baseDoc.animation.slots,
+          position: { p: { a: 0, k: [0, 0] } },
+          rotation: { p: { a: 0, k: 0 } },
+          shaft: { p: { a: 0, k: [1000, 10000] } },
+          headPosition: { p: { a: 0, k: [0, 100] } },
+          headScale: { p: { a: 0, k: [3000, 4000] } },
+        },
+      },
+      objectLayout: {
+        handles: [
+          { id: 'start', label: { en: 'Start' }, xControl: 'sx', yControl: 'sy', padding: 96 },
+          { id: 'end', label: { en: 'End' }, xControl: 'ex', yControl: 'ey', padding: 96 },
+        ],
+        arrow: {
+          start: { xControl: 'sx', yControl: 'sy' },
+          end: { xControl: 'ex', yControl: 'ey' },
+          widthControl: 'width',
+          positionSlot: 'position',
+          rotationSlot: 'rotation',
+          shaftScaleSlot: 'shaft',
+          headPositionSlot: 'headPosition',
+          headScaleSlot: 'headScale',
+          ...(widthSpace ? { widthSpace } : {}),
+        },
+      },
+    });
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    return result.template;
+  };
+  const plainScenePx = makePlainArrowDoc('scene-px');
+  const plainLocal = makePlainArrowDoc('local');
+  const arrowControls = { sx: 0, sy: 90, ex: 320, ey: 90, width: 10 };
+  const plainUnscaled = resolveAnimationObjectRenderBounds(plainScenePx, arrowControls);
+  const plainSmall = resolveAnimationObjectRenderBounds(plainScenePx, arrowControls, {
+    x: 0.1,
+    y: 0.1,
+  });
+  expect(plainSmall.height).toBeGreaterThan(plainUnscaled.height);
+  expect(resolveAnimationObjectRenderBounds(plainLocal, arrowControls, { x: 0.1, y: 0.1 })).toEqual(
+    plainUnscaled
+  );
+
+  // Bounded logical cap: extreme 1/8192 scale with max markerSize=128 stays <= 1_000_000
+  const extreme = resolveAnimationObjectRenderBounds(
+    scenePxDoc,
+    { ...controls, markerSize: 128, lineWidth: 8 },
+    { x: 1 / 8192, y: 1 / 8192 }
+  );
+  expect(extreme.width).toBeLessThanOrEqual(1_000_000);
+  expect(extreme.height).toBeLessThanOrEqual(1_000_000);
+
+  // Invalid sceneScale throws
+  for (const badScale of [
+    { x: 0, y: 1 },
+    { x: 1 / 16384, y: 1 },
+    { x: 1, y: 16384 },
+    { x: Number.NaN, y: 1 },
+  ]) {
+    expect(() => resolveAnimationObjectRenderBounds(scenePxDoc, controls, badScale)).toThrow(
+      'invalid'
+    );
+  }
+});

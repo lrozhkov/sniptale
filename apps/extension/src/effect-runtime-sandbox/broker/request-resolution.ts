@@ -95,6 +95,7 @@ function createAcceptedRequest(args: {
   identity: ResolveEffectRuntimeRequestPayloadParams['identity'];
   inputFrames: EffectRuntimeFrameInputs;
   renderDimensions: { height: number; width: number };
+  sceneScale?: EffectRuntimeRenderRequest['sceneScale'];
   kind: EffectRuntimeRenderRequest['kind'];
   timing: Pick<EffectRuntimeRenderRequest, 'duration' | 'fps' | 'frameIndex' | 'progress' | 'time'>;
 }): EffectRuntimeRequestParseResult {
@@ -115,6 +116,7 @@ function createAcceptedRequest(args: {
       protocolVersion: EFFECT_RUNTIME_PROTOCOL_VERSION,
       renderHeight: args.renderDimensions.height,
       renderWidth: args.renderDimensions.width,
+      ...(args.sceneScale ? { sceneScale: args.sceneScale } : {}),
       width: args.dimensions.width,
       ...args.timing,
     },

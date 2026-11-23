@@ -3,25 +3,25 @@
   "sources": [
     {
       "path": "apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json",
-      "sha256": "0b23846279cf41b337b736409832c7ceefe02a7db4a11c88b294c19f62165ada",
+      "sha256": "b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb",
       "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
       "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
     },
     {
       "path": "apps/extension/public/video-effects/animations/chapters.sniptale-animation.json",
-      "sha256": "9176438d26bf430e0765fe3ff037d83637c2c409f79b0e4f8e4df79ef3f676c5",
+      "sha256": "5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156",
       "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
       "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
     },
     {
       "path": "apps/extension/public/video-effects/animations/title.sniptale-animation.json",
-      "sha256": "aab7218def19c9e193d290e7d09d5fb7d283bd851386f5193cce9cb6f60c5379",
+      "sha256": "b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5",
       "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
       "sourceSha256": "7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff"
     },
     {
       "path": "apps/extension/public/video-effects/animations/arrow.sniptale-animation.json",
-      "sha256": "e043da3ec8123dc47414ebf2c9bf164273dc62634b5fef1b2e0ba34bc7d90d72",
+      "sha256": "79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0",
       "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
       "sourceSha256": "c2cb9e7c430c51666be1bdb15e0afed1a5be8fd6085dbf3ca5d9a50f847ae4a6"
     },
@@ -45,7 +45,7 @@
     },
     {
       "path": "apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json",
-      "sha256": "c7c904870f7e9d41d3d2cc3e999dc3f9fa40ec5c71784499ccedd798b98861dc",
+      "sha256": "d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1",
       "sourceUrl": "https://github.com/GovinduSasanka/opus-motion-library",
       "sourceSha256": "e09eee6432facf8f5cfa08719a4acb36e0abe807624ec1a810658ade0718f9fd"
     }

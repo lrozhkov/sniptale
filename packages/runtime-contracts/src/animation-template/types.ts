@@ -19,6 +19,8 @@ export const ANIMATION_TEMPLATE_LIMITS = {
   dimension: 8192,
   frameRate: 240,
   durationSeconds: 3600,
+  /** Explicit cap on synthesized active arrow motion phase frames (enter + exit) to prevent keyframe blowup. */
+  arrowMotionPhaseFrames: 240,
 } as const;
 
 export type AnimationSlotBinding =
@@ -59,6 +61,37 @@ export type AnimationObjectHandle = {
   label: LocaleText & { en: string };
   padding?: number | undefined;
 };
+export type AnimationArrowConnectorSide = 'left' | 'right' | 'top' | 'bottom';
+export type AnimationArrowMotionStyle = 'draw' | 'fade';
+export type AnimationArrowWidthSpace = 'local' | 'scene-px';
+export type AnimationArrowMarker = {
+  sizeControl: string;
+  scaleSlot: string;
+};
+export type AnimationArrowMotion = {
+  styleControl?: string | undefined;
+  enterStart: number;
+  enterEnd: number;
+  exitStart: number;
+  exitEnd: number;
+};
+export type AnimationArrowConnectorSegmentSlots = {
+  positionSlot: string;
+  rotationSlot: string;
+  scaleSlot: string;
+  joinPositionSlot?: string | undefined;
+  joinScaleSlot?: string | undefined;
+};
+export type AnimationArrowConnectorLayout = {
+  sideControl: string;
+  bendControl: string;
+  boxWidth: number;
+  boxHeight: number;
+  segment2PositionSlot: string;
+  segment2RotationSlot: string;
+  segment2ScaleSlot: string;
+  extraSegments?: AnimationArrowConnectorSegmentSlots[] | undefined;
+};
 export type AnimationObjectLayout = {
   arrow?:
     | {
@@ -70,6 +103,10 @@ export type AnimationObjectLayout = {
         shaftScaleSlot: string;
         headPositionSlot: string;
         headScaleSlot: string;
+        widthSpace?: AnimationArrowWidthSpace | undefined;
+        marker?: AnimationArrowMarker | undefined;
+        connector?: AnimationArrowConnectorLayout | undefined;
+        motion?: AnimationArrowMotion | undefined;
       }
     | undefined;
   handles?: AnimationObjectHandle[] | undefined;

@@ -49,6 +49,7 @@ export async function createEffectRuntimeRenderMessage(args: {
     renderHeight: plan.renderDimensions.height,
     renderWidth: plan.renderDimensions.width,
     requestId: args.requestId,
+    ...(plan.sceneScale ? { sceneScale: { x: plan.sceneScale.x, y: plan.sceneScale.y } } : {}),
     sequenceId: args.sequenceId,
     snapshotId: plan.snapshotId,
     time: plan.time,

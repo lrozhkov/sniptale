@@ -15,7 +15,10 @@ import {
   createEffectRuntimeAssetSelectionCache,
   type EffectRuntimeAssetSelectionCache,
 } from './cache/asset-selections';
-import { EFFECT_RUNTIME_MESSAGE_KEYS } from './request-policy';
+import {
+  EFFECT_RUNTIME_MESSAGE_KEYS,
+  EFFECT_RUNTIME_MESSAGE_KEYS_WITH_SCENE_SCALE,
+} from './request-policy';
 import {
   resolveEffectRuntimeRequestPayload,
   type EffectRuntimeRequestParseResult,
@@ -28,7 +31,11 @@ export async function parseEffectRuntimeRenderRequest(
 ): Promise<EffectRuntimeRequestParseResult> {
   const identity = getEffectRuntimeIdentity(value);
   try {
-    if (!isRecord(value) || !hasExactKeys(value, EFFECT_RUNTIME_MESSAGE_KEYS)) {
+    if (
+      !isRecord(value) ||
+      (!hasExactKeys(value, EFFECT_RUNTIME_MESSAGE_KEYS) &&
+        !hasExactKeys(value, EFFECT_RUNTIME_MESSAGE_KEYS_WITH_SCENE_SCALE))
+    ) {
       return reject(value, 'malformed');
     }
     const parsedIdentity = parseEffectRuntimeIdentity(value);

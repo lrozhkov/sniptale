@@ -4,9 +4,13 @@ import { expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import {
   mapAnimationObjectPoint,
+  resolveAnimationObjectBitmapBounds,
   resolveAnimationObjectRenderBounds,
 } from '@sniptale/runtime-contracts/animation-template';
-import { animationRuntimeDuration } from '../../contracts/effect-runtime/animation';
+import {
+  animationRuntimeDuration,
+  parseRuntimeAnimationFrame,
+} from '../../contracts/effect-runtime/animation';
 import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
 import type {
   EffectRuntimeFrameResult,
@@ -1002,4 +1006,268 @@ it('reuses owned unchanged GPU contents across clock ticks and retires them afte
     renderer.dispose();
     vi.unstubAllGlobals();
   }
+});
+
+it('derives sceneScale for scene-px arrows across scales independently of density', async () => {
+  const f = await fixture(['title']);
+  const snapshot = f.scene.snapshots[0]!;
+  const baseDocument = readReviewAnnotationEffectDocument(snapshot.source)!;
+  const instance = structuredClone(f.scene.lane.instances[0]!);
+  const plane = f.scene.planes.content;
+
+  const nonConnector = planReviewAnnotationFrame({
+    snapshot,
+    document: baseDocument,
+    instance,
+    segments: f.scene.segments,
+    time: 6,
+    plane,
+    density: { width: 1, height: 1 },
+    fps: 30,
+  })!;
+  expect('sceneScale' in nonConnector.plan).toBe(false);
+
+  const arrowBase = {
+    start: { xControl: 'tipX', yControl: 'tipY' },
+    end: { xControl: 'boxX', yControl: 'boxY' },
+    widthControl: 'strokeWidth',
+    positionSlot: 'pos',
+    rotationSlot: 'rot',
+    shaftScaleSlot: 'shaft',
+    headPositionSlot: 'headPos',
+    headScaleSlot: 'headScale',
+  };
+  const connector = {
+    sideControl: 'side',
+    bendControl: 'bend',
+    boxWidth: 160,
+    boxHeight: 60,
+    segment2PositionSlot: 'seg2Pos',
+    segment2RotationSlot: 'seg2Rot',
+    segment2ScaleSlot: 'seg2Scale',
+  };
+  const legacyConnectorDocument = {
+    ...baseDocument,
+    objectLayout: { arrow: { ...arrowBase, connector } },
+  };
+  const localConnectorDocument = {
+    ...baseDocument,
+    objectLayout: { arrow: { ...arrowBase, widthSpace: 'local' as const, connector } },
+  };
+  const scenePxConnectorDocument = {
+    ...baseDocument,
+    objectLayout: { arrow: { ...arrowBase, widthSpace: 'scene-px' as const, connector } },
+  };
+  const scenePxArrowDocument = {
+    ...baseDocument,
+    objectLayout: { arrow: { ...arrowBase, widthSpace: 'scene-px' as const } },
+  };
+
+  const planFor = (
+    document: typeof baseDocument,
+    scaleX: number,
+    scaleY: number,
+    rasterDensity = { width: 0.5, height: 0.5 }
+  ) =>
+    planReviewAnnotationFrame({
+      snapshot,
+      document,
+      instance: {
+        ...instance,
+        transform: {
+          ...instance.transform,
+          width: (baseDocument.animation.w * scaleX) / plane.width,
+          height: (baseDocument.animation.h * scaleY) / plane.height,
+        },
+      },
+      segments: f.scene.segments,
+      time: 6,
+      plane,
+      density: rasterDensity,
+      fps: 30,
+    })!;
+
+  expect('sceneScale' in planFor(legacyConnectorDocument, 2, 0.5).plan).toBe(false);
+  expect('sceneScale' in planFor(localConnectorDocument, 2, 0.5).plan).toBe(false);
+
+  const plainArrow = planFor(scenePxArrowDocument, 2, 0.5);
+  expect(plainArrow.plan.sceneScale?.x).toBeCloseTo(2, 8);
+  expect(plainArrow.plan.sceneScale?.y).toBeCloseTo(0.5, 8);
+
+  const at1x = planFor(scenePxConnectorDocument, 1, 1, { width: 0.5, height: 0.5 });
+  const at1xHiDpi = planFor(scenePxConnectorDocument, 1, 1, { width: 2, height: 2 });
+  const at2x = planFor(scenePxConnectorDocument, 2, 2, { width: 0.5, height: 0.5 });
+  const unequal = planFor(scenePxConnectorDocument, 2, 0.5, { width: 0.5, height: 0.5 });
+
+  expect(at1x.plan.sceneScale?.x).toBeCloseTo(1, 8);
+  expect(at1x.plan.sceneScale?.y).toBeCloseTo(1, 8);
+  expect(at1xHiDpi.plan.sceneScale?.x).toBeCloseTo(1, 8);
+  expect(at1xHiDpi.plan.sceneScale?.y).toBeCloseTo(1, 8);
+  expect(at1xHiDpi.plan.renderDimensions).not.toEqual(at1x.plan.renderDimensions);
+  expect(at2x.plan.sceneScale?.x).toBeCloseTo(2, 8);
+  expect(at2x.plan.sceneScale?.y).toBeCloseTo(2, 8);
+  expect(unequal.plan.sceneScale?.x).toBeCloseTo(2, 8);
+  expect(unequal.plan.sceneScale?.y).toBeCloseTo(0.5, 8);
+});
+
+it('expands scene-px leader-labels bounds for scaled ink and tiny transforms', async () => {
+  const f = await fixture(['leader-labels']);
+  const snapshot = f.scene.snapshots[0]!;
+  const document = readReviewAnnotationEffectDocument(snapshot.source)!;
+  const baseInstance = structuredClone(f.scene.lane.instances[0]!);
+  const plane = { width: 2560, height: 1440 };
+  const tipHandle = document.objectLayout!.handles!.find((handle) => handle.xControl === 'tipX')!;
+  const labelHandle = document.objectLayout!.handles!.find(
+    (handle) => handle.xControl === 'labelX'
+  );
+
+  for (const scale of [
+    { x: 0.25, y: 0.25, expectedX: -156 },
+    { x: 0.15, y: 0.5, expectedX: -194 },
+  ]) {
+    const transform = {
+      x: 0.2,
+      y: 0.2,
+      width: (document.animation.w * scale.x) / plane.width,
+      height: (document.animation.h * scale.y) / plane.height,
+      rotation: 0,
+    };
+    const box = {
+      x: transform.x * plane.width,
+      y: transform.y * plane.height,
+      width: transform.width * plane.width,
+      height: transform.height * plane.height,
+      rotation: 0,
+    };
+    const tipScene = mapAnimationObjectPoint(document, box, { x: -100, y: 160 });
+    const labelScene = mapAnimationObjectPoint(document, box, { x: 400, y: 160 });
+    const planned = planReviewAnnotationFrame({
+      snapshot,
+      document,
+      instance: {
+        ...baseInstance,
+        transform,
+        controls: {
+          ...baseInstance.controls,
+          side: 'left',
+          bend: 50,
+          lineWidth: 2,
+          markerSize: 24,
+        },
+        anchors: {
+          ...baseInstance.anchors,
+          [tipHandle.id]: { x: tipScene.x / plane.width, y: tipScene.y / plane.height },
+          ...(labelHandle
+            ? {
+                [labelHandle.id]: {
+                  x: labelScene.x / plane.width,
+                  y: labelScene.y / plane.height,
+                },
+              }
+            : {}),
+        },
+      },
+      segments: f.scene.segments,
+      time: 6,
+      plane,
+      density: { width: 0.5, height: 0.5 },
+      fps: 30,
+    })!;
+    const expectedBounds = resolveAnimationObjectRenderBounds(
+      document,
+      planned.plan.controls,
+      planned.plan.sceneScale
+    );
+    expect(planned.plan.sceneScale?.x).toBeCloseTo(scale.x, 8);
+    expect(planned.plan.sceneScale?.y).toBeCloseTo(scale.y, 8);
+    expect(expectedBounds.x).toBe(scale.expectedX);
+    expect(planned.plan.dimensions).toEqual({
+      width: expectedBounds.width,
+      height: expectedBounds.height,
+    });
+    expect(planned.bitmapBounds).toEqual(
+      resolveAnimationObjectBitmapBounds(document, expectedBounds)
+    );
+    expect(
+      parseRuntimeAnimationFrame(
+        {
+          width: planned.plan.dimensions.width,
+          height: planned.plan.dimensions.height,
+          inputFrames: {},
+          controls: planned.plan.controls,
+          sceneScale: planned.plan.sceneScale,
+          duration: planned.plan.duration,
+          time: planned.plan.time,
+          progress: planned.plan.progress,
+          fps: planned.plan.fps,
+          frameIndex: planned.plan.frameIndex,
+        },
+        document
+      )
+    ).not.toBeNull();
+  }
+
+  // Tiny normalized Gallery transform (1e-6 on 2560x1440) saturates sceneScale to 1/8192 without failing
+  const tinyTransform = { x: 0.2, y: 0.2, width: 1e-6, height: 1e-6, rotation: 0 };
+  const tinyBox = {
+    x: tinyTransform.x * plane.width,
+    y: tinyTransform.y * plane.height,
+    width: tinyTransform.width * plane.width,
+    height: tinyTransform.height * plane.height,
+    rotation: 0,
+  };
+  const tinyTip = mapAnimationObjectPoint(document, tinyBox, { x: -100, y: 160 });
+  const tinyLabel = mapAnimationObjectPoint(document, tinyBox, { x: 400, y: 160 });
+  const tinyPlanned = planReviewAnnotationFrame({
+    snapshot,
+    document,
+    instance: {
+      ...baseInstance,
+      transform: tinyTransform,
+      controls: {
+        ...baseInstance.controls,
+        side: 'left',
+        bend: 50,
+        lineWidth: 2,
+        markerSize: 24,
+      },
+      anchors: {
+        ...baseInstance.anchors,
+        [tipHandle.id]: { x: tinyTip.x / plane.width, y: tinyTip.y / plane.height },
+        ...(labelHandle
+          ? {
+              [labelHandle.id]: {
+                x: tinyLabel.x / plane.width,
+                y: tinyLabel.y / plane.height,
+              },
+            }
+          : {}),
+      },
+    },
+    segments: f.scene.segments,
+    time: 6,
+    plane,
+    density: { width: 0.5, height: 0.5 },
+    fps: 30,
+  })!;
+  expect(tinyPlanned.plan.sceneScale).toEqual({ x: 1 / 8192, y: 1 / 8192 });
+  expect(tinyPlanned.plan.dimensions.width).toBeLessThanOrEqual(1_000_000);
+  expect(tinyPlanned.plan.dimensions.height).toBeLessThanOrEqual(1_000_000);
+  expect(
+    parseRuntimeAnimationFrame(
+      {
+        width: tinyPlanned.plan.dimensions.width,
+        height: tinyPlanned.plan.dimensions.height,
+        inputFrames: {},
+        controls: tinyPlanned.plan.controls,
+        sceneScale: tinyPlanned.plan.sceneScale,
+        duration: tinyPlanned.plan.duration,
+        time: tinyPlanned.plan.time,
+        progress: tinyPlanned.plan.progress,
+        fps: tinyPlanned.plan.fps,
+        frameIndex: tinyPlanned.plan.frameIndex,
+      },
+      document
+    )
+  ).not.toBeNull();
 });

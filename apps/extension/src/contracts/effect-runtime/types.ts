@@ -73,6 +73,11 @@ export interface EffectRuntimeImmutableAcknowledgement {
   documentId: string;
 }
 
+export interface EffectRuntimeSceneScale {
+  x: number;
+  y: number;
+}
+
 interface EffectRuntimeFrameRequestFields extends EffectRuntimeFrameIdentity {
   controls: Record<string, number | string>;
   duration: number;
@@ -83,6 +88,7 @@ interface EffectRuntimeFrameRequestFields extends EffectRuntimeFrameIdentity {
   progress: number;
   renderHeight: number;
   renderWidth: number;
+  sceneScale?: EffectRuntimeSceneScale;
   time: number;
   width: number;
 }

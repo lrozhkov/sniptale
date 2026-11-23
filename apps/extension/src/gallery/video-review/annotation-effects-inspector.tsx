@@ -67,10 +67,16 @@ function isOutlineDimension(templateId: string, controlId: string): boolean {
     case 'sniptale-frame':
       return controlId === 'stroke' || controlId === 'radius';
     case 'sniptale-corners':
-    case 'sniptale-arrow':
       return controlId === 'stroke';
+    case 'sniptale-arrow':
+      return controlId === 'stroke' || controlId === 'radius';
     case 'sniptale-leader-labels':
-      return controlId === 'lineWidth';
+      return controlId === 'lineWidth' || controlId === 'radius';
+    case 'sniptale-chapters':
+    case 'sniptale-title':
+      return controlId === 'radius' || controlId === 'accentWidth';
+    case 'sniptale-lower-third':
+      return controlId === 'radius';
     default:
       return false;
   }
@@ -595,6 +601,11 @@ function AnnotationControl(props: AnnotationControlProps) {
       control.max !== undefined &&
       !bound;
     const authoredSlider = control.presentation === 'slider' && !outlineDimension;
+    const compactGeometry =
+      !authoredSlider &&
+      resolveEffectControlGroup(control.group, props.document.controlGroups) === 'geometry' &&
+      control.min !== undefined &&
+      control.max !== undefined;
     const range = authoredSlider ? effectControlSliderRange(control, value) : control;
     const layout = props.document.objectLayout;
     const handle = layout?.handles?.find(
@@ -628,7 +639,7 @@ function AnnotationControl(props: AnnotationControlProps) {
             ? 'field'
             : undefined
         }
-        stepperPlacement={outlineDimension ? 'sides' : undefined}
+        stepperPlacement={outlineDimension || compactGeometry ? 'sides' : undefined}
         patch={patch}
         scrub={
           authoredSlider

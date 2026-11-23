@@ -161,23 +161,6 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 | `apps/extension/src/editor/raster-editing/vendor/bezier-line.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/bb/math/line.ts | `6336d91fcc70507bb67765310b7bbb3d6e77bbb316e0c0ff9fb443444c6815d0` | `52cf50f07c10807a44b8b3b36a1738f0e5ee9b96a9bc1e1a4e7fe21efa7b6568` |
 | `apps/extension/src/editor/raster-editing/vendor/flood-fill.ts` | https://github.com/bitbof/klecks/blob/b86ba7d0edb2c48ad21ca58aae4775fccf329632/src/app/script/klecks/image-operations/flood-fill.ts | `c571c4fbc0ff4f4f1df1aedd01af02aadabc7226af187d1001fd26487875a5c0` | `c6ddb53f4aaee036d8395d948db7f66ad1d0b12c614270aa2fc625dceaa8941c` |
 
-## caveat renamed static Lottie fonts
-
-- Attribution: Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat)
-- Source: https://github.com/google/fonts/tree/main/ofl/caveat
-- License: `OFL-1.1`
-- License text: [`apps/extension/public/video-effects/notices/opus-caveat-OFL.txt`](apps/extension/public/video-effects/notices/opus-caveat-OFL.txt)
-- License SHA-256: `1f9d81d094273d82f3898a1ee8b598a717d050ecbf5ff7bede105b704880157b`
-- Notice text: [`apps/extension/public/video-effects/notices/opus-motion-caveat-NOTICE.txt`](apps/extension/public/video-effects/notices/opus-motion-caveat-NOTICE.txt)
-- Notice SHA-256: `99a057d0f23008fbe33306d351bcfdd0531faba792cf4c359e0fd57177b3fb76`
-- Provenance record: [`apps/extension/public/video-effects/notices/opus-fonts.json`](apps/extension/public/video-effects/notices/opus-fonts.json)
-- Provenance SHA-256: `7e02012daa470663268b9263498ade0b75196f8918e962e5e3fd21c61798ed61`
-- Local changes: Static weight instances with renamed Sniptale family names. Original copyright and OFL records are retained. Font bytes are embedded in self-contained animation packages.
-
-| Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
-| --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/caveat | `0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988` | `8d7662b65baa97e0407219b121691e793a72dcb7b98d07fb38c08eded2cd13cd` |
-
 ## cormorantgaramond renamed static Lottie fonts
 
 - Attribution: Copyright 2015 the Cormorant Project Authors (github.com/CatharsisFonts/Cormorant)
@@ -210,29 +193,14 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `a3e0a09b9f3b8480f1ffbe292996bb6d834dce7b6de8405049511b864414cea7` |
+| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0` |
+| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156` |
 | `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be` |
 | `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5` |
 | `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d` |
-| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `4b25c244870d368632e9390c9c33dad1a619f448920d59857a15fce60803aab1` |
-| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `ef5c2089af74d188e9d723ff043f0409b07db7218ad9c88452b9ff3ac0f09d40` |
-
-## jetbrainsmono renamed static Lottie fonts
-
-- Attribution: Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
-- Source: https://github.com/google/fonts/tree/main/ofl/jetbrainsmono
-- License: `OFL-1.1`
-- License text: [`apps/extension/public/video-effects/notices/opus-jetbrainsmono-OFL.txt`](apps/extension/public/video-effects/notices/opus-jetbrainsmono-OFL.txt)
-- License SHA-256: `b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d`
-- Notice text: [`apps/extension/public/video-effects/notices/opus-motion-jetbrainsmono-NOTICE.txt`](apps/extension/public/video-effects/notices/opus-motion-jetbrainsmono-NOTICE.txt)
-- Notice SHA-256: `1e1a008f557f30a3a1b603f87883da443db9e1449f120eebffae9cd8b3b1ae4a`
-- Provenance record: [`apps/extension/public/video-effects/notices/opus-fonts.json`](apps/extension/public/video-effects/notices/opus-fonts.json)
-- Provenance SHA-256: `7e02012daa470663268b9263498ade0b75196f8918e962e5e3fd21c61798ed61`
-- Local changes: Static weight instances with renamed Sniptale family names. Original copyright and OFL records are retained. Font bytes are embedded in self-contained animation packages.
-
-| Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
-| --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/jetbrainsmono | `48715a42ec242c21e9f02692891e147d022299a52e48d5e413e1a942193ffeda` | `d36fbf97defb0bcf8b9a560355228dcd6db4afbb3fa0d5277811da65e75f71eb` |
+| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1` |
+| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb` |
+| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/google/fonts/tree/main/ofl/inter | `29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031` | `b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5` |
 
 ## Opus Motion animation adaptations
 
@@ -244,19 +212,19 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - Notice text: [`apps/extension/public/video-effects/notices/opus-motion-reference-adaptations-NOTICE.txt`](apps/extension/public/video-effects/notices/opus-motion-reference-adaptations-NOTICE.txt)
 - Notice SHA-256: `0b726c8b6de3e0b005f773036c75476b27e55c27358500e436e6a21789446059`
 - Provenance record: [`apps/extension/public/video-effects/notices/opus-motion-reference-adaptations-identity.json`](apps/extension/public/video-effects/notices/opus-motion-reference-adaptations-identity.json)
-- Provenance SHA-256: `c89b641a89acdbfef9355392558db7fe0b783ed98617ae2b1fcbdf82eb04ce98`
+- Provenance SHA-256: `863886c4b03b013d12d5727ab04663e88a4e0b7eeac6b90b3fb80ae8c0b456ea`
 - Local changes: Adapted reference choreography and layouts to local parameterized Lottie animation packages. No Remotion runtime is included.
 
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
-| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `c2cb9e7c430c51666be1bdb15e0afed1a5be8fd6085dbf3ca5d9a50f847ae4a6` | `8d7662b65baa97e0407219b121691e793a72dcb7b98d07fb38c08eded2cd13cd` |
-| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `a3e0a09b9f3b8480f1ffbe292996bb6d834dce7b6de8405049511b864414cea7` |
+| `apps/extension/public/video-effects/animations/arrow.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `c2cb9e7c430c51666be1bdb15e0afed1a5be8fd6085dbf3ca5d9a50f847ae4a6` | `79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0` |
+| `apps/extension/public/video-effects/animations/chapters.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156` |
 | `apps/extension/public/video-effects/animations/interview-center.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `4a5cbfe04c12fab3543faa7a7d5cc9720d72957e28b0f6cad73fc4cdea92a7be` |
 | `apps/extension/public/video-effects/animations/interview-rule.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `e2451fec7f6b7b4e045ff89f7f6eed80cf5fa28884254c281f1d6e883a90bec5` |
 | `apps/extension/public/video-effects/animations/interview-tag.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `7b91ef1e0b0bb3d21852ef0b11277a21398afd577d758382d4995eab0383114d` |
-| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `e09eee6432facf8f5cfa08719a4acb36e0abe807624ec1a810658ade0718f9fd` | `d36fbf97defb0bcf8b9a560355228dcd6db4afbb3fa0d5277811da65e75f71eb` |
-| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `4b25c244870d368632e9390c9c33dad1a619f448920d59857a15fce60803aab1` |
-| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `ef5c2089af74d188e9d723ff043f0409b07db7218ad9c88452b9ff3ac0f09d40` |
+| `apps/extension/public/video-effects/animations/leader-labels.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `e09eee6432facf8f5cfa08719a4acb36e0abe807624ec1a810658ade0718f9fd` | `d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1` |
+| `apps/extension/public/video-effects/animations/lower-third.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb` |
+| `apps/extension/public/video-effects/animations/title.sniptale-animation.json` | https://github.com/GovinduSasanka/opus-motion-library | `7896424884be0704e586474824f2814a414d5c49a930b1ff5ff9f23583c5d4ff` | `b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5` |
 
 ## Pixi Filters source image kernels v6.1.5
 

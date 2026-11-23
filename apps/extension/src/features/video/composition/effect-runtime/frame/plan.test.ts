@@ -1,11 +1,16 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
+  mapAnimationObjectPoint,
   parseAnimationTemplateSource,
+  resolveAnimationObjectBitmapBounds,
   resolveAnimationObjectRenderBounds,
 } from '@sniptale/runtime-contracts/animation-template';
-import { parseRuntimeAnimationDocument } from '../../../../../contracts/effect-runtime/animation';
+import {
+  parseRuntimeAnimationDocument,
+  parseRuntimeAnimationFrame,
+} from '../../../../../contracts/effect-runtime/animation';
 import { createGlTransitionSelection } from '../../../project/transition/gl-catalog';
 import {
   createEmptyVideoProject,
@@ -31,7 +36,7 @@ import {
 } from '../../../project/factories/recording';
 import { isHydratableVideoProject } from '../../../project/validation/root';
 import { hydrateVideoProject } from '../../../project/hydration';
-import { parseEffectRuntimeSnapshotDocument } from '../runtime/snapshot-document';
+import * as snapshotDocument from '../runtime/snapshot-document';
 import { resolveEffectRuntimeFramePlans } from './plan';
 
 function createSnapshot(name?: string) {
@@ -70,7 +75,7 @@ function createSnapshot(name?: string) {
 }
 function replaceSnapshot(project: VideoProject, name?: string) {
   const snapshot = createSnapshot(name),
-    document = parseEffectRuntimeSnapshotDocument(snapshot);
+    document = snapshotDocument.parseEffectRuntimeSnapshotDocument(snapshot);
   project.effectSnapshots = [snapshot];
   project.effectInstances![0]!.snapshotId = snapshot.id;
   project.effectInstances![0]!.controls = Object.fromEntries(
@@ -420,4 +425,202 @@ it('changes physical extent and retains logical target and external bounds', asy
   expect(() =>
     applyEffectRuntimeRasterDimensions(plan, { width: 100_000, height: 100_000 })
   ).toThrow();
+});
+
+it('derives sceneScale only for scene-px arrows at 1x, 2x, and unequal axes', async () => {
+  const { applyEffectRuntimeRasterDimensions } = await import('./plan');
+  const project = createProject();
+  const neutralPlan = resolveEffectRuntimeFramePlans(project, 1)[0]!;
+  expect('sceneScale' in neutralPlan).toBe(false);
+
+  const baseDocument = snapshotDocument.parseEffectRuntimeSnapshotDocument(
+    project.effectSnapshots![0]!
+  );
+  const arrowBase = {
+    start: { xControl: 'tipX', yControl: 'tipY' },
+    end: { xControl: 'boxX', yControl: 'boxY' },
+    widthControl: 'strokeWidth',
+    positionSlot: 'pos',
+    rotationSlot: 'rot',
+    shaftScaleSlot: 'shaft',
+    headPositionSlot: 'headPos',
+    headScaleSlot: 'headScale',
+  };
+  const connector = {
+    sideControl: 'side',
+    bendControl: 'bend',
+    boxWidth: 160,
+    boxHeight: 60,
+    segment2PositionSlot: 'seg2Pos',
+    segment2RotationSlot: 'seg2Rot',
+    segment2ScaleSlot: 'seg2Scale',
+  };
+  const legacyConnectorDocument = {
+    ...baseDocument,
+    objectLayout: { arrow: { ...arrowBase, connector } },
+  };
+  const localConnectorDocument = {
+    ...baseDocument,
+    objectLayout: { arrow: { ...arrowBase, widthSpace: 'local' as const, connector } },
+  };
+  const scenePxConnectorDocument = {
+    ...baseDocument,
+    objectLayout: { arrow: { ...arrowBase, widthSpace: 'scene-px' as const, connector } },
+  };
+  const scenePxArrowDocument = {
+    ...baseDocument,
+    objectLayout: { arrow: { ...arrowBase, widthSpace: 'scene-px' as const } },
+  };
+  const spy = vi.spyOn(snapshotDocument, 'parseEffectRuntimeSnapshotDocument');
+  try {
+    const host = project.clips.find((clip) => clip.id === 'standalone-host')!;
+    host.transform = { ...host.transform, width: 640, height: 90 };
+
+    spy.mockReturnValue(legacyConnectorDocument);
+    expect('sceneScale' in resolveEffectRuntimeFramePlans(project, 1)[0]!).toBe(false);
+
+    spy.mockReturnValue(localConnectorDocument);
+    expect('sceneScale' in resolveEffectRuntimeFramePlans(project, 1)[0]!).toBe(false);
+
+    spy.mockReturnValue(scenePxArrowDocument);
+    expect(resolveEffectRuntimeFramePlans(project, 1)[0]!.sceneScale).toEqual({ x: 2, y: 0.5 });
+
+    spy.mockReturnValue(scenePxConnectorDocument);
+    host.transform = { ...host.transform, width: 320, height: 180 };
+    const at1x = resolveEffectRuntimeFramePlans(project, 1)[0]!;
+    expect(at1x.sceneScale).toEqual({ x: 1, y: 1 });
+
+    host.transform = { ...host.transform, width: 640, height: 360 };
+    const at2x = resolveEffectRuntimeFramePlans(project, 1)[0]!;
+    expect(at2x.sceneScale).toEqual({ x: 2, y: 2 });
+
+    host.transform = { ...host.transform, width: 640, height: 90 };
+    const unequal = resolveEffectRuntimeFramePlans(project, 1)[0]!;
+    expect(unequal.sceneScale).toEqual({ x: 2, y: 0.5 });
+
+    const resampled = applyEffectRuntimeRasterDimensions(unequal, { width: 160, height: 90 });
+    expect(resampled.renderDimensions).toEqual({ width: 160, height: 90 });
+    expect(resampled.sceneScale).toEqual({ x: 2, y: 0.5 });
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it('expands scene-px leader-labels bounds for scaled ink and saturates tiny transforms', () => {
+  const project = createProject();
+  const document = replaceSnapshot(project, 'leader-labels');
+  const instance = project.effectInstances![0]!;
+  const host = project.clips.find((clip) => clip.id === 'standalone-host')!;
+  const tipHandle = document.objectLayout!.handles!.find((handle) => handle.xControl === 'tipX')!;
+  const labelHandle = document.objectLayout!.handles!.find(
+    (handle) => handle.xControl === 'labelX'
+  );
+  instance.controls = {
+    ...instance.controls,
+    side: 'left',
+    bend: 50,
+    lineWidth: 2,
+    markerSize: 24,
+  };
+
+  for (const scale of [
+    { x: 0.25, y: 0.25, expectedX: -156 },
+    { x: 0.15, y: 0.5, expectedX: -194 },
+  ]) {
+    host.transform = {
+      ...host.transform,
+      x: 300,
+      y: 200,
+      width: document.animation.w * scale.x,
+      height: document.animation.h * scale.y,
+      rotation: 0,
+    };
+    const placement = {
+      x: host.transform.x,
+      y: host.transform.y,
+      width: host.transform.width,
+      height: host.transform.height,
+      rotation: 0,
+    };
+    instance.sceneAnchors = {
+      [tipHandle.id]: mapAnimationObjectPoint(document, placement, { x: -100, y: 160 }),
+      ...(labelHandle
+        ? { [labelHandle.id]: mapAnimationObjectPoint(document, placement, { x: 400, y: 160 }) }
+        : {}),
+    };
+    const plan = resolveEffectRuntimeFramePlans(project, 1)[0]!;
+    const expectedBounds = resolveAnimationObjectRenderBounds(
+      document,
+      plan.controls,
+      plan.sceneScale
+    );
+    expect(plan.sceneScale).toEqual({ x: scale.x, y: scale.y });
+    expect(expectedBounds.x).toBe(scale.expectedX);
+    expect(plan.dimensions).toEqual({
+      width: expectedBounds.width,
+      height: expectedBounds.height,
+    });
+    expect(plan.bitmapBounds).toEqual(resolveAnimationObjectBitmapBounds(document, expectedBounds));
+    expect(
+      parseRuntimeAnimationFrame(
+        {
+          width: plan.dimensions.width,
+          height: plan.dimensions.height,
+          inputFrames: {},
+          controls: plan.controls,
+          sceneScale: plan.sceneScale,
+          duration: plan.duration,
+          time: plan.time,
+          progress: plan.progress,
+          fps: plan.fps,
+          frameIndex: plan.frameIndex,
+        },
+        document
+      )
+    ).not.toBeNull();
+  }
+
+  // Supported tiny transform (normalized 1e-6 on 2560x1440) saturates sceneScale to 1/8192 and stays admissible
+  host.transform = {
+    ...host.transform,
+    x: 400,
+    y: 200,
+    width: 2560 * 1e-6,
+    height: 1440 * 1e-6,
+    rotation: 0,
+  };
+  const tinyPlacement = {
+    x: host.transform.x,
+    y: host.transform.y,
+    width: host.transform.width,
+    height: host.transform.height,
+    rotation: 0,
+  };
+  instance.sceneAnchors = {
+    [tipHandle.id]: mapAnimationObjectPoint(document, tinyPlacement, { x: -100, y: 160 }),
+    ...(labelHandle
+      ? { [labelHandle.id]: mapAnimationObjectPoint(document, tinyPlacement, { x: 400, y: 160 }) }
+      : {}),
+  };
+  const tinyPlan = resolveEffectRuntimeFramePlans(project, 1)[0]!;
+  expect(tinyPlan.sceneScale).toEqual({ x: 1 / 8192, y: 1 / 8192 });
+  expect(tinyPlan.dimensions.width).toBeLessThanOrEqual(1_000_000);
+  expect(tinyPlan.dimensions.height).toBeLessThanOrEqual(1_000_000);
+  expect(
+    parseRuntimeAnimationFrame(
+      {
+        width: tinyPlan.dimensions.width,
+        height: tinyPlan.dimensions.height,
+        inputFrames: {},
+        controls: tinyPlan.controls,
+        sceneScale: tinyPlan.sceneScale,
+        duration: tinyPlan.duration,
+        time: tinyPlan.time,
+        progress: tinyPlan.progress,
+        fps: tinyPlan.fps,
+        frameIndex: tinyPlan.frameIndex,
+      },
+      document
+    )
+  ).not.toBeNull();
 });

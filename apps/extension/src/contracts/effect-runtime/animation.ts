@@ -12,6 +12,7 @@ import { parseEffectControlValues } from '@sniptale/runtime-contracts/effect-con
 import { isEffectRuntimeImmutableId } from './immutable-refs';
 import { parseEffectLogicalDimensions } from './dimensions';
 import { hasExactKeys, isRecord } from './identity';
+import type { EffectRuntimeSceneScale } from './types';
 
 /** The source clock is intrinsic to the immutable animation, including a nonzero in-point. */
 export function animationRuntimeDuration(document: AnimationTemplate): number {
@@ -99,6 +100,45 @@ export async function verifyRuntimeAnimationSource(
   return result.template;
 }
 
+const MAX_RUNTIME_SCENE_SCALE = ANIMATION_TEMPLATE_LIMITS.dimension;
+const MIN_RUNTIME_SCENE_SCALE = 1 / ANIMATION_TEMPLATE_LIMITS.dimension;
+
+/**
+ * Derive and saturate trusted host sceneScale to [1 / dimension, dimension] for scene-px arrows.
+ * Subpixel placements below 1 / dimension saturate to the lower wire bound without weakening receiving validation.
+ */
+export function resolveRuntimeAnimationSceneScale(
+  document: AnimationTemplate,
+  placement: { width: number; height: number }
+): EffectRuntimeSceneScale | undefined {
+  if (document.objectLayout?.arrow?.widthSpace !== 'scene-px') return undefined;
+  const rawX = placement.width / document.animation.w;
+  const rawY = placement.height / document.animation.h;
+  if (!Number.isFinite(rawX) || !Number.isFinite(rawY) || rawX <= 0 || rawY <= 0) return undefined;
+  return {
+    x: Math.min(MAX_RUNTIME_SCENE_SCALE, Math.max(MIN_RUNTIME_SCENE_SCALE, rawX)),
+    y: Math.min(MAX_RUNTIME_SCENE_SCALE, Math.max(MIN_RUNTIME_SCENE_SCALE, rawY)),
+  };
+}
+
+function parseRuntimeSceneScale(value: unknown): EffectRuntimeSceneScale | null {
+  if (!isRecord(value) || !hasExactKeys(value, ['x', 'y'])) return null;
+  const x = value['x'],
+    y = value['y'];
+  if (
+    typeof x !== 'number' ||
+    typeof y !== 'number' ||
+    !Number.isFinite(x) ||
+    !Number.isFinite(y) ||
+    x < MIN_RUNTIME_SCENE_SCALE ||
+    y < MIN_RUNTIME_SCENE_SCALE ||
+    x > MAX_RUNTIME_SCENE_SCALE ||
+    y > MAX_RUNTIME_SCENE_SCALE
+  )
+    return null;
+  return { x, y };
+}
+
 /** Both receiving runtimes use the same complete control set, logical bounds and frame clock. */
 export function parseRuntimeAnimationFrame(
   value: Record<string, unknown>,
@@ -113,7 +153,13 @@ export function parseRuntimeAnimationFrame(
     !hasExactKeys(value['inputFrames'], [])
   )
     return null;
-  const bounds = resolveAnimationObjectRenderBounds(document, controls);
+  let sceneScale: EffectRuntimeSceneScale | undefined;
+  if ('sceneScale' in value) {
+    const parsed = parseRuntimeSceneScale(value['sceneScale']);
+    if (!parsed) return null;
+    sceneScale = parsed;
+  }
+  const bounds = resolveAnimationObjectRenderBounds(document, controls, sceneScale);
   if (dimensions.width !== bounds.width || dimensions.height !== bounds.height) return null;
   const duration = animationRuntimeDuration(document);
   const time = value['time'],
@@ -140,10 +186,24 @@ export function parseRuntimeAnimationFrame(
     frameIndex < 0
   )
     return null;
-  return {
+  const parsed: {
+    controls: typeof controls;
+    dimensions: typeof dimensions;
+    inputs: Record<string, never>;
+    sceneScale?: EffectRuntimeSceneScale;
+    timing: {
+      duration: number;
+      time: number;
+      progress: number;
+      fps: number;
+      frameIndex: number;
+    };
+  } = {
     controls,
     dimensions,
     inputs: {},
     timing: { duration, time, progress, fps, frameIndex },
   };
+  if (sceneScale) parsed.sceneScale = sceneScale;
+  return parsed;
 }

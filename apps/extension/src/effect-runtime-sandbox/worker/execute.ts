@@ -121,6 +121,7 @@ export function createEffectRuntimeWorkerExecutionState(
         height: request.renderHeight,
         values: request.controls,
         signal: lifetime.signal,
+        ...(request.sceneScale ? { sceneScale: request.sceneScale } : {}),
       });
       if (disposed || model.retired) {
         bitmap.close();
