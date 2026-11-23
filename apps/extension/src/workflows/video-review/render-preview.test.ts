@@ -3238,3 +3238,69 @@ it('admits Canvas after a text edit with retained GPU artwork and front leases',
     resources.dispose();
   }
 });
+
+it('admits shader-only GL warmup without exclusive execution or boundary graph work', async () => {
+  const fixture = await annotationsFixture();
+  const { resources } = setup();
+  const output = {
+    canvas: { ...dimensions.backing } as HTMLCanvasElement,
+    outputKind: 'gpu-surface' as const,
+    retainedProviderBytes: () => 0,
+    isRetiredProvider: () => false,
+    release: vi.fn(),
+  };
+  const started = Promise.withResolvers<void>();
+  const releaseFrame = Promise.withResolvers<void>();
+  const renderPresentation = vi.fn(async () => {
+    started.resolve();
+    await releaseFrame.promise;
+    return output;
+  });
+  const prepareBoundaryPipelines = vi.fn();
+  const prepareGlTransition = vi.fn(() => true);
+  io.gpu.mockReturnValue({
+    fallbackReason: undefined,
+    allocatedBytes: 0,
+    render: vi.fn(),
+    renderPresentation,
+    prepareBoundaryPipelines,
+    prepareGlTransition,
+    releaseScene: vi.fn(),
+    dispose: vi.fn(),
+  });
+  vi.stubGlobal('navigator', { gpu: {} });
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    renderer: 'gpu',
+    maximumInFlight: 2,
+    allowBoundaryStaging: true,
+    annotationExecutor: () => fixture.executor,
+  });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(fixture.input, dimensions, signal);
+  const selection = createGlTransitionSelection('DefocusBlur')!;
+  const source = { ...frame().source, videoFrame: () => ({}) as VideoFrame };
+  const inFlight = renderer.renderPresentation(
+    prepared,
+    { ...frame(), source, playback: true },
+    signal,
+    vi.fn()
+  );
+  try {
+    await started.promise;
+    expect(renderer.prepareGlTransition(prepared, selection, signal)).toBe(true);
+    expect(prepareGlTransition).toHaveBeenCalledOnce();
+    expect(prepareGlTransition).toHaveBeenCalledWith(selection, expect.any(AbortSignal));
+    expect(prepareBoundaryPipelines).not.toHaveBeenCalled();
+    releaseFrame.resolve();
+    const presented = await inFlight;
+    expect(presented.renderer.backend).toBe('gpu');
+    presented.release();
+    prepared.release();
+    expect(renderer.prepareGlTransition(prepared, selection, signal)).toBe(false);
+  } finally {
+    releaseFrame.resolve();
+    prepared.release();
+    renderer.dispose();
+  }
+});

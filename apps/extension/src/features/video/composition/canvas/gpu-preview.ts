@@ -1,3 +1,4 @@
+import type { GlTransitionSelection } from '../../project/transition/gl-catalog';
 import { createGlTransitionGpu, loadLocalGlTransitionAsset } from './gl-transition';
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
 export { GpuPreviewDeviceError } from './gpu-preview-device-error';
@@ -196,38 +197,65 @@ export async function createGpuPreviewRenderer(
       if (disposed) throw new Error('GPU preview is disposed.');
       if (failure) throw failure;
     };
+    const prepareGlProgram = async (selection: GlTransitionSelection, signal: AbortSignal) => {
+      pendingPreparations++;
+      try {
+        try {
+          await glTransitions.prepareProgram(selection, signal);
+        } catch (error) {
+          check(signal);
+          throw error;
+        }
+        check(signal);
+      } finally {
+        pendingPreparations--;
+        cleanAll();
+      }
+    };
     const compilePreparedVariants = async (
       variants: ReadonlyMap<string, PreviewPipelineVariant>,
+      transitions: readonly GlTransitionSelection[],
       signal: AbortSignal
     ) => {
       pendingPreparations++;
-      const encoding = enterEncoding();
       try {
-        if (encoding.wait) await encoding.wait;
-        check(signal);
-        device.pushErrorScope('validation');
-        let compiling: ReturnType<typeof preparePipelines>;
-        let validation: Promise<GPUError | null>;
-        try {
-          compiling = preparePipelines(variants);
-        } finally {
+        const ordinary = async () => {
+          if (!variants.size) return;
+          const encoding = enterEncoding();
           try {
-            validation = device.popErrorScope();
-          } catch (error) {
-            validation = Promise.reject(error);
+            if (encoding.wait) await encoding.wait;
+            check(signal);
+            device.pushErrorScope('validation');
+            let compiling: ReturnType<typeof preparePipelines>;
+            let validation: Promise<GPUError | null>;
+            try {
+              compiling = preparePipelines(variants);
+            } finally {
+              try {
+                validation = device.popErrorScope();
+              } catch (error) {
+                validation = Promise.reject(error);
+              } finally {
+                // Only the synchronous launch uses the device error-scope stack.
+                encoding.release();
+              }
+            }
+            const [programs, checked] = await Promise.allSettled([compiling, validation]);
+            if (programs.status === 'rejected') throw programs.reason;
+            if (checked.status === 'rejected') throw checked.reason;
+            if (checked.value)
+              throw new GpuPreviewValidationError(checked.value.message, { cause: checked.value });
+            check(signal);
           } finally {
-            // Only the synchronous launch uses the device error-scope stack.
             encoding.release();
           }
-        }
-        const [programs, checked] = await Promise.allSettled([compiling, validation]);
-        if (programs.status === 'rejected') throw programs.reason;
-        if (checked.status === 'rejected') throw checked.reason;
-        if (checked.value)
-          throw new GpuPreviewValidationError(checked.value.message, { cause: checked.value });
-        check(signal);
+        };
+        const results = await Promise.allSettled([
+          ordinary(),
+          ...transitions.map((selection) => prepareGlProgram(selection, signal)),
+        ]);
+        for (const result of results) if (result.status === 'rejected') throw result.reason;
       } finally {
-        encoding.release();
         pendingPreparations--;
         cleanAll();
       }
@@ -258,6 +286,7 @@ export async function createGpuPreviewRenderer(
       format,
       load: loadLocalGlTransitionAsset,
       reserve,
+      deviceFailure: () => (disposed ? new Error('GPU preview is disposed.') : failure),
     });
     const createSlot = () =>
       createGpuPreviewSlot({
@@ -317,7 +346,15 @@ export async function createGpuPreviewRenderer(
         const normalized = omitLeadingGroupCopies(request);
         if (normalized !== request)
           plan = validateGpuPreviewFrame(normalized, device.limits.maxTextureDimension2D);
-        return compilePreparedVariants(plan.pipelines, request.signal);
+        const transitions = new Map<string, GlTransitionSelection>();
+        for (const composition of plan.glTransitions.values())
+          if (!transitions.has(composition.selection.name))
+            transitions.set(composition.selection.name, composition.selection);
+        return compilePreparedVariants(plan.pipelines, [...transitions.values()], request.signal);
+      },
+      prepareGlTransition(selection, signal) {
+        check(signal);
+        return prepareGlProgram(selection, signal);
       },
       createSurface: (canvas, options) => presentationOwner.create(canvas, options),
       async render(request) {

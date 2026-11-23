@@ -1,4 +1,10 @@
 // @vitest-environment jsdom
+import {
+  createGlTransitionSelection,
+  GL_TRANSITIONS,
+  GL_TRANSITION_RESOURCES,
+  resolveGlTransition,
+} from '../../project/transition/gl-catalog';
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
@@ -9,6 +15,7 @@ import {
   type GpuPreviewLayer,
   type GpuPreviewRenderer,
 } from './gpu-preview';
+import * as glTransition from './gl-transition';
 import { deferred, graphics } from './gpu-preview.test-support';
 import { gpuPreviewShader } from './gpu-preview-shaders';
 
@@ -2798,3 +2805,238 @@ it.each(['css', 'image'] as const)(
     expect(g.pass.draw.mock.calls.length - first).toBe(first);
   }
 );
+
+function glTransitionFixture(g: ReturnType<typeof graphics>) {
+  const writeTexture = vi.fn();
+  Object.assign(g.queue, { writeTexture });
+  const descriptor = GL_TRANSITIONS.find((item) => item.textures.length > 0)!;
+  const selection = createGlTransitionSelection(descriptor.name)!;
+  const wgsl = new TextEncoder().encode(`// gl-transition:${descriptor.name}\n`);
+  const hex = (sha: string) =>
+    Uint8Array.from(sha.match(/../gu)!.map((byte) => Number.parseInt(byte, 16))).buffer;
+  const digests = new Map<number, string>([
+    [wgsl.byteLength, descriptor.implementation.wgsl.sha256],
+  ]);
+  const assets = new Map<string, Uint8Array<ArrayBuffer>>([
+    [descriptor.implementation.wgsl.path, wgsl],
+  ]);
+  for (const name of descriptor.textures) {
+    const resource = GL_TRANSITION_RESOURCES.find((entry) => entry.name === name)!;
+    const pixels = new Uint8Array(resource.width * resource.height * 4);
+    assets.set(resource.path, pixels);
+    digests.set(pixels.byteLength, resource.sha256);
+  }
+  const digest = vi.fn(async (_algorithm: AlgorithmIdentifier, data: BufferSource) => {
+    const length = data.byteLength;
+    const expected = digests.get(length);
+    if (!expected) throw new Error('Unexpected GL asset digest.');
+    return hex(expected);
+  });
+  vi.stubGlobal('crypto', { subtle: { digest } });
+  const fetcher = vi.fn(async (input: URL | RequestInfo) => {
+    const path = new URL(String(input)).pathname.slice(1);
+    const bytes = assets.get(path);
+    if (!bytes) return new Response(null, { status: 404 });
+    return new Response(bytes);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const transitionGroup = (source = raster()): GpuPreviewGroup => ({
+    kind: 'group',
+    output: { width: 64, height: 36 },
+    logical: { width: 64, height: 36 },
+    layers: [layer(source), layer(source)],
+    composition: { kind: 'gl-transition', selection, progress: 0.5 },
+  });
+  const glShaderCalls = () =>
+    g.device.createShaderModule.mock.calls.filter(([descriptor]) =>
+      descriptor.code.includes(`// gl-transition:${resolveGlTransition(selection)!.name}`)
+    );
+  return { descriptor, selection, wgsl, writeTexture, fetcher, transitionGroup, glShaderCalls };
+}
+
+it('warms GL shaders without retaining sources or uploading lookup textures', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner({ reserve: g.reserve });
+  const source = raster();
+  const pending = prepareOnly(renderer, request([layer(gl.transitionGroup(source))]));
+  Object.defineProperty(source, 'width', {
+    get: () => {
+      throw new Error('source released');
+    },
+  });
+  await pending;
+  expect(gl.glShaderCalls()).toHaveLength(1);
+  expect(g.device.createTexture).not.toHaveBeenCalled();
+  expect(gl.writeTexture).not.toHaveBeenCalled();
+  expect(g.device.createBuffer).not.toHaveBeenCalled();
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  expect(g.reserve).not.toHaveBeenCalled();
+  await renderer.render(request([layer(gl.transitionGroup())]));
+  expect(gl.glShaderCalls()).toHaveLength(1);
+  expect(gl.writeTexture).toHaveBeenCalledTimes(gl.descriptor.textures.length);
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+});
+
+it('renders unrelated frames during pending GL asset loads and compilation', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner();
+  const fetchGate = deferred<Response>();
+  const compileGate = deferred<void>();
+  gl.fetcher.mockImplementationOnce(() => fetchGate.promise);
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code.includes(`// gl-transition:${gl.descriptor.name}`)) await compileGate.promise;
+    return originalCompile(descriptor);
+  });
+  const pending = renderer.prepareGlTransition!(gl.selection, new AbortController().signal);
+  await vi.waitFor(() => expect(gl.fetcher).toHaveBeenCalledOnce());
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+  await renderer.render(request());
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+  fetchGate.resolve(new Response(gl.wgsl));
+  await vi.waitFor(() => expect(gl.glShaderCalls()).toHaveLength(1));
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+  await renderer.render(request());
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+  compileGate.resolve();
+  await pending;
+});
+
+it('shares in-flight advisory GL assets with foreground rendering', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner();
+  const fetchGate = deferred<Response>();
+  const defaultFetch = gl.fetcher.getMockImplementation()!;
+  gl.fetcher.mockImplementation((input) => {
+    const path = new URL(String(input)).pathname.slice(1);
+    return path === gl.descriptor.implementation.wgsl.path
+      ? fetchGate.promise
+      : defaultFetch(input);
+  });
+  const advisory = renderer.prepareGlTransition!(gl.selection, new AbortController().signal);
+  await vi.waitFor(() => expect(gl.fetcher).toHaveBeenCalledOnce());
+  const foreground = renderer.render(request([layer(gl.transitionGroup())]));
+  await Promise.resolve();
+  fetchGate.resolve(new Response(gl.wgsl));
+  await Promise.all([foreground, advisory]);
+  const wgslFetches = gl.fetcher.mock.calls.filter(
+    ([input]) => new URL(String(input)).pathname.slice(1) === gl.descriptor.implementation.wgsl.path
+  );
+  expect(wgslFetches).toHaveLength(1);
+  expect(gl.glShaderCalls()).toHaveLength(1);
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+});
+
+it('blocks same-program foreground until GL validation settles and retries after rejection', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const foregroundJoined = deferred<void>();
+  const createTransitionGpu = glTransition.createGlTransitionGpu;
+  vi.spyOn(glTransition, 'createGlTransitionGpu').mockImplementation((args) => {
+    const backend = createTransitionGpu(args);
+    return {
+      ...backend,
+      prepare(selection) {
+        const prepared = backend.prepare(selection);
+        foregroundJoined.resolve();
+        return prepared;
+      },
+    };
+  });
+  const renderer = await owner();
+  const scope = deferred<{ message: string } | null>();
+  g.device.popErrorScope.mockReturnValueOnce(scope.promise);
+  const advisory = renderer.prepareGlTransition!(gl.selection, new AbortController().signal);
+  await vi.waitFor(() => expect(g.device.popErrorScope).toHaveBeenCalledOnce());
+  const foreground = renderer.render(request([layer(gl.transitionGroup())]));
+  await foregroundJoined.promise;
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  expect(gl.fetcher).toHaveBeenCalledTimes(1);
+  const advisoryError = expect(advisory).rejects.toMatchObject({
+    name: 'GpuPreviewValidationError',
+    message: 'invalid GL shader',
+  });
+  const foregroundError = expect(foreground).rejects.toMatchObject({
+    name: 'GpuPreviewValidationError',
+    message: 'invalid GL shader',
+  });
+  scope.resolve({ message: 'invalid GL shader' });
+  await Promise.all([advisoryError, foregroundError]);
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  await renderer.render(request());
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+  await renderer.render(request([layer(gl.transitionGroup())]));
+  expect(gl.glShaderCalls()).toHaveLength(2);
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+});
+
+it('preserves the original GL compiler rejection and retries on the same GPU', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  class PipelineFailure extends Error {
+    readonly reason = 'internal';
+  }
+  vi.stubGlobal('GPUPipelineError', PipelineFailure);
+  const renderer = await owner();
+  const failure = new PipelineFailure('transition compilation failed');
+  const original = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  let rejectGl = true;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    if (rejectGl && descriptor.fragment?.entryPoint === 'main') {
+      rejectGl = false;
+      throw failure;
+    }
+    return original(descriptor);
+  });
+
+  const transition = request([layer(gl.transitionGroup())]);
+  await expect(renderer.render(transition)).rejects.toBe(failure);
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  (await renderer.render(request())).close();
+  (await renderer.render(transition)).close();
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+});
+
+it('preserves typed device loss while a foreground GL shader is loading', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner();
+  const fetchGate = deferred<Response>();
+  gl.fetcher.mockImplementationOnce(() => fetchGate.promise);
+  const pending = renderer.render(request([layer(gl.transitionGroup())]));
+  await vi.waitFor(() => expect(gl.fetcher).toHaveBeenCalledOnce());
+  g.lost.resolve({ message: 'device removed' });
+  await g.lost.promise;
+  fetchGate.resolve(new Response(gl.wgsl));
+
+  await expect(pending).rejects.toMatchObject({
+    name: 'GpuPreviewDeviceError',
+    message: 'device removed',
+  });
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  expect(gl.glShaderCalls()).toHaveLength(0);
+});
+
+it('coordinates device disposal with pending advisory GL asset load without compiling after disposal', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner();
+  const fetchGate = deferred<Response>();
+  gl.fetcher.mockImplementationOnce(() => fetchGate.promise);
+  const pending = renderer.prepareGlTransition!(gl.selection, new AbortController().signal);
+  const rejected = expect(pending).rejects.toThrow('GPU preview is disposed.');
+  await vi.waitFor(() => expect(gl.fetcher).toHaveBeenCalledOnce());
+  renderer.dispose();
+  expect(g.device.destroy).not.toHaveBeenCalled();
+  fetchGate.resolve(new Response(gl.wgsl));
+  await rejected;
+  expect(gl.glShaderCalls()).toHaveLength(0);
+  expect(g.device.destroy).toHaveBeenCalledOnce();
+});

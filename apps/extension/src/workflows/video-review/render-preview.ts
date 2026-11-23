@@ -1,6 +1,7 @@
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { hasMagnificationDemand } from '../../features/video/composition/export-enhancement/prepared-source';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
+import type { GlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { createGlTransitionCanvas } from '../../features/video/composition/canvas/gl-transition';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import { createReviewPreviewFrameExecution } from './preview-frame-execution';
@@ -1668,6 +1669,24 @@ export function createReviewPreviewRenderer(args: {
       acquireOutput: PreviewGpuCanvasFactory
     ) {
       return renderFrame(prepared, frame, signal, acquireOutput);
+    },
+    /** Start advisory GL shader compilation on the active GPU device for the current prepared scene. */
+    prepareGlTransition(
+      prepared: Prepared,
+      selection: GlTransitionSelection,
+      signal: AbortSignal
+    ): boolean {
+      if (
+        disposed ||
+        !leases.has(prepared) ||
+        current?.prepared.generation !== prepared.generation ||
+        current.assets.retired ||
+        !current.assets.gpu ||
+        signal.aborted
+      )
+        return false;
+      const warmSignal = AbortSignal.any([signal, current.assets.lifetime.signal]);
+      return current.assets.gpu.prepareGlTransition(selection, warmSignal);
     },
     cancelWarmAnnotations() {
       current?.assets.annotations?.cancelWarm(true);

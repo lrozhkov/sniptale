@@ -4,6 +4,7 @@ import {
   resolveGlTransition,
   type GlTransitionSelection,
 } from '../../project/transition/gl-catalog';
+import { GpuPreviewValidationError } from './gpu-preview-device-error';
 
 const VERTEX = `
 struct Vertex { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> };
@@ -24,9 +25,18 @@ export function createGlTransitionGpu(args: {
   format: GPUTextureFormat;
   load: AssetLoader;
   reserve(bytes: number): Reservation;
+  deviceFailure?: () => Error | null;
 }) {
   const { device } = args;
-  const pipelines = new Map<string, Promise<Prepared>>();
+  const programs = new Map<
+    string,
+    {
+      promise: Promise<GPURenderPipeline>;
+      signals: Set<AbortSignal | undefined>;
+      settled: boolean;
+    }
+  >();
+  const prepared = new Map<string, Promise<Prepared>>();
   const textures = new Map<string, Promise<{ texture: GPUTexture; reservation: Reservation }>>();
   const sampler = device.createSampler({
     minFilter: 'linear',
@@ -35,15 +45,21 @@ export function createGlTransitionGpu(args: {
     addressModeV: 'clamp-to-edge',
   });
   let disposed = false;
+  const unavailable = () =>
+    disposed ? new Error('GL transition backend is disposed.') : args.deviceFailure?.();
+  const checkAvailable = () => {
+    const error = unavailable();
+    if (error) throw error;
+  };
   const load = async (path: string, sha256: string, maximum: number) => {
     const bytes = await args.load(path);
-    if (disposed) throw new Error('GL transition backend is disposed.');
+    checkAvailable();
     if (bytes.byteLength > maximum) throw new Error('GL transition asset exceeds its budget.');
     const digest = Array.from(
       new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
       (value) => value.toString(16).padStart(2, '0')
     ).join('');
-    if (disposed) throw new Error('GL transition backend is disposed.');
+    checkAvailable();
     if (digest !== sha256) throw new Error('GL transition asset identity differs.');
     return bytes;
   };
@@ -85,53 +101,127 @@ export function createGlTransitionGpu(args: {
     });
     return pending;
   };
-  const prepare = (selection: GlTransitionSelection): Promise<Prepared> => {
-    if (disposed) return Promise.reject(new Error('GL transition backend is disposed.'));
+  const prepareProgram = (
+    selection: GlTransitionSelection,
+    signal?: AbortSignal
+  ): Promise<GPURenderPipeline> => {
+    const error = unavailable();
+    if (error) return Promise.reject(error);
+    if (signal?.aborted) {
+      try {
+        signal.throwIfAborted();
+      } catch (error) {
+        return Promise.reject(error);
+      }
+    }
     const descriptor = resolveGlTransition(selection);
     if (!descriptor)
       return Promise.reject(new Error('GL transition implementation is unavailable.'));
-    let pending = pipelines.get(descriptor.name);
+    const existing = programs.get(descriptor.name);
+    if (existing) {
+      if (!existing.settled) existing.signals.add(signal);
+      return existing.promise;
+    }
+    const signals = new Set<AbortSignal | undefined>([signal]);
+    let entry!: {
+      promise: Promise<GPURenderPipeline>;
+      signals: Set<AbortSignal | undefined>;
+      settled: boolean;
+    };
+    const promise = (async () => {
+      try {
+        const bytes = await load(
+          descriptor.implementation.wgsl.path,
+          descriptor.implementation.wgsl.sha256,
+          1024 * 1024
+        );
+        const code = new TextDecoder('utf-8', { fatal: true }).decode(bytes) + VERTEX;
+        checkAvailable();
+        if ([...signals].every((item) => item?.aborted))
+          throw new Error('GL transition preparation was aborted.');
+        // Keep the nested validation scope synchronous so async reads never hold the device stack.
+        device.pushErrorScope('validation');
+        let compiling: Promise<GPURenderPipeline>;
+        let validation: Promise<GPUError | null>;
+        try {
+          const module = device.createShaderModule({ code });
+          compiling = device.createRenderPipelineAsync({
+            layout: 'auto',
+            vertex: { module, entryPoint: 'vertex' },
+            fragment: {
+              module,
+              entryPoint: 'main',
+              targets: [
+                {
+                  format: args.format,
+                  blend: {
+                    color: { srcFactor: 'src-alpha', dstFactor: 'zero' },
+                    alpha: { srcFactor: 'one', dstFactor: 'zero' },
+                  },
+                },
+              ],
+            },
+            primitive: { topology: 'triangle-list' },
+          });
+        } catch (error) {
+          compiling = Promise.reject(error);
+        } finally {
+          try {
+            validation = device.popErrorScope();
+          } catch (error) {
+            validation = Promise.reject(error);
+          }
+        }
+        const [program, checked] = await Promise.allSettled([compiling, validation]);
+        if (program.status === 'rejected') throw program.reason;
+        if (checked.status === 'rejected') throw checked.reason;
+        if (checked.value)
+          throw new GpuPreviewValidationError(checked.value.message, { cause: checked.value });
+        checkAvailable();
+        entry.settled = true;
+        signals.clear();
+        return program.value;
+      } catch (error) {
+        if (programs.get(descriptor.name) === entry) programs.delete(descriptor.name);
+        throw error;
+      }
+    })();
+    entry = { promise, signals, settled: false };
+    programs.set(descriptor.name, entry);
+    void promise.catch(() => {});
+    return promise;
+  };
+  const prepare = (selection: GlTransitionSelection): Promise<Prepared> => {
+    const error = unavailable();
+    if (error) return Promise.reject(error);
+    const descriptor = resolveGlTransition(selection);
+    if (!descriptor)
+      return Promise.reject(new Error('GL transition implementation is unavailable.'));
+    let pending = prepared.get(descriptor.name);
     if (pending) return pending;
     pending = (async () => {
-      const bytes = await load(
-        descriptor.implementation.wgsl.path,
-        descriptor.implementation.wgsl.sha256,
-        1024 * 1024
-      );
-      const module = device.createShaderModule({
-        code: new TextDecoder('utf-8', { fatal: true }).decode(bytes) + VERTEX,
-      });
-      const [pipeline, resources] = await Promise.all([
-        device.createRenderPipelineAsync({
-          layout: 'auto',
-          vertex: { module, entryPoint: 'vertex' },
-          fragment: {
-            module,
-            entryPoint: 'main',
-            targets: [
-              {
-                format: args.format,
-                blend: {
-                  color: { srcFactor: 'src-alpha', dstFactor: 'zero' },
-                  alpha: { srcFactor: 'one', dstFactor: 'zero' },
-                },
-              },
-            ],
-          },
-          primitive: { topology: 'triangle-list' },
-        }),
-        Promise.all(descriptor.textures.map((name) => texture(name))),
-      ]);
-      if (disposed) throw new Error('GL transition backend is disposed.');
-      return { name: descriptor.name, pipeline, textures: resources.map((entry) => entry.texture) };
+      try {
+        const pipeline = await prepareProgram(selection);
+        const resources = descriptor.textures.length
+          ? await Promise.all(descriptor.textures.map((name) => texture(name)))
+          : [];
+        checkAvailable();
+        return {
+          name: descriptor.name,
+          pipeline,
+          textures: resources.map((entry) => entry.texture),
+        };
+      } catch (error) {
+        if (prepared.get(descriptor.name) === pending) prepared.delete(descriptor.name);
+        throw error;
+      }
     })();
-    pipelines.set(descriptor.name, pending);
-    void pending.catch(() => {
-      if (pipelines.get(descriptor.name) === pending) pipelines.delete(descriptor.name);
-    });
+    prepared.set(descriptor.name, pending);
+    void pending.catch(() => {});
     return pending;
   };
   return {
+    prepareProgram,
     prepare,
     /** The frame slot releases this buffer only after its existing GPU completion barrier. */
     encode(request: {
@@ -201,14 +291,18 @@ export function createGlTransitionGpu(args: {
     async dispose() {
       if (disposed) return;
       disposed = true;
-      const results = await Promise.allSettled(textures.values());
+      const [results] = await Promise.all([
+        Promise.allSettled(textures.values()),
+        Promise.allSettled(Array.from(programs.values(), (entry) => entry.promise)),
+      ]);
       for (const result of results)
         if (result.status === 'fulfilled') {
           result.value.texture.destroy();
           result.value.reservation.release();
         }
       textures.clear();
-      pipelines.clear();
+      prepared.clear();
+      programs.clear();
     },
   };
 }

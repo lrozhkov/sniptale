@@ -1,5 +1,8 @@
 import { createSceneSpotlightMaterialOwner } from '../../features/video/composition/draw/spotlight-material';
-import { glTransitionUniforms } from '../../features/video/project/transition/gl-catalog';
+import {
+  glTransitionUniforms,
+  type GlTransitionSelection,
+} from '../../features/video/project/transition/gl-catalog';
 import { createPreparedSourceBudget } from '../../features/video/composition/export-enhancement/prepared-source';
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 import { prepareReviewExportSourceSampling } from './export-source-sampling';
@@ -826,6 +829,18 @@ export function createReviewGpuPreview(args: {
     /** Compile the sampled graph against the live device without acquiring a presentation surface. */
     prepareBoundaryPipelines(input: ReviewGpuSceneInput) {
       return execute(input, { kind: 'pipelines' });
+    },
+    /** Start advisory GL shader compilation on the active GPU device without acquiring a frame slot. */
+    prepareGlTransition(selection: GlTransitionSelection, signal: AbortSignal): boolean {
+      if (disabled || disposed || !renderer?.prepareGlTransition || signal.aborted) return false;
+      const combined = AbortSignal.any([signal, lifetime.signal, sceneLifetime.signal]);
+      if (combined.aborted) return false;
+      try {
+        void renderer.prepareGlTransition(selection, combined).catch(() => {});
+        return true;
+      } catch {
+        return false;
+      }
     },
     /** The caller attaches each nonfront destination before the GPU writes its completed image. */
     renderPresentation(input: ReviewGpuPresentationInput) {

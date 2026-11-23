@@ -914,6 +914,26 @@ class ManualPresentationSession {
     };
   }
 
+  private upcomingAnnotatedGlTransition(frame: RenderFrame) {
+    if (!this.playing || !this.boundaryPlan || !this.current?.scene.annotationEffects?.lane.enabled)
+      return;
+    const period = 1 / (frame.fps ?? 30);
+    for (const candidate of this.boundaryPlan.boundaries) {
+      if (
+        candidate.kind !== 'gl' ||
+        candidate.time < frame.resultTime + period * 2 ||
+        candidate.time > frame.resultTime + SOURCE_PREPARATION_LEAD ||
+        this.warmedBoundaries.has(candidate)
+      )
+        continue;
+      const plan = this.boundaryPlan.transitions.find(
+        (entry) => entry.type === 'gl' && candidate.time === entry.seam - entry.before
+      );
+      if (plan?.type === 'gl') return { boundary: candidate, selection: plan.selection };
+    }
+    return undefined;
+  }
+
   private render = async (
     prepared: Prepared,
     frame: RenderFrame,
@@ -943,6 +963,14 @@ class ManualPresentationSession {
         }
       })
     ).finally(() => boundary?.release?.());
+    if (completed.outputKind === 'gpu-surface' && !signal.aborted && !this.disposed) {
+      const glTransition = this.upcomingAnnotatedGlTransition(frame);
+      if (
+        glTransition &&
+        this.renderer.prepareGlTransition?.(prepared, glTransition.selection, signal)
+      )
+        this.warmedBoundaries.add(glTransition.boundary);
+    }
     let transferred = false;
     return {
       value: {

@@ -77,6 +77,11 @@ export interface GpuPreviewRenderer {
    */
   preparePipelines?(args: Pick<Request, 'output' | 'logical' | 'layers' | 'signal'>): Promise<void>;
   /**
+   * Validates, loads, and compiles one packaged GL transition shader without acquiring
+   * a frame slot, uploading lookup textures, or sampling pixels.
+   */
+  prepareGlTransition?(selection: GlTransitionSelection, signal: AbortSignal): Promise<void>;
+  /**
    * The caller leases a nonfront canvas and publishes matching geometry after completion.
    * Offscreen mode moves completed GPU images into a fixed-size HTML bitmaprenderer.
    * Callers release each transferred image when their output lease ends. They must not resize

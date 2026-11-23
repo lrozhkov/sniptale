@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import type { useReviewCutTransitionProvider } from './cut-transition-preview';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { reviewPreviewSceneKey } from '../../workflows/video-review/preview-scene';
 import * as cameraSources from './webcam-preview';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
@@ -31,6 +34,8 @@ const io = vi.hoisted(() => ({
   legacy: vi.fn<typeof import('./preview-presentation-frame').captureReviewPreviewFrame>(),
   disposeRenderer: vi.fn(),
   prepareRenderer: vi.fn<(scene: Description['scene']) => void>(),
+  prepareGlTransition: vi.fn(),
+  renderPresentation: vi.fn(),
 }));
 vi.mock('../../workflows/video/preview-source', async (original) => ({
   ...(await original<typeof import('../../workflows/video/preview-source')>()),
@@ -52,6 +57,8 @@ vi.mock('../../workflows/video-review/render-preview', () => ({
   createReviewPreviewRenderer: () => ({
     maximumInFlight: () => 2,
     dispose: io.disposeRenderer,
+    prepareGlTransition: io.prepareGlTransition,
+    renderPresentation: io.renderPresentation,
     prepare: async (scene: Description['scene']) => {
       io.prepareRenderer(scene);
       return {
@@ -153,11 +160,18 @@ function sourceSession(
     cameraTransform: undefined,
     sourceTime: 1.25,
   };
+  const cut: ReturnType<typeof useReviewCutTransitionProvider> = {
+    plans: [],
+    blend: null,
+    read: () => null,
+    retry: vi.fn(),
+    current: null,
+  };
   const report = vi.fn<(status: ReviewPreviewPresentationStatus) => void>();
   const session = createManualPresentationOwner(
     () => ({
       input,
-      cut: { plans: [], blend: null, read: () => null, retry: vi.fn(), current: null },
+      cut,
       placement: null,
     }),
     report,
@@ -171,6 +185,7 @@ function sourceSession(
     hooks.prepare({ scene: description, generation: '1', quality: 'selected', time: 1 }, signal);
   return {
     session,
+    cut,
     report,
     hooks,
     input,
@@ -968,5 +983,121 @@ it('keeps the admitted description and sequence while a compatible drag replaces
   expect(io.decoded.mock.calls.at(-1)![0]).toMatchObject({ description: first, sequence: 1 });
   expect(io.decoded.mock.calls.at(-1)![0].description).toBe(first);
   captured.release();
+  prepared.release();
+});
+
+it('starts shader-only GL warmup for annotated scenes without endpoint assets or blocking frames', async () => {
+  const f = sourceSession();
+  f.input.scene = {
+    ...f.input.scene,
+    zoomRegions: [createQuickEditZoomRegion({ id: 'zoom', at: 5.2, duration: 1, endMax: 20 })],
+    annotationEffects: {
+      lane: { enabled: true, instances: [] },
+      snapshots: [],
+      segments: [],
+    },
+  };
+  f.description.scene = f.input.scene;
+  const glPlan = {
+    id: 'gl-cut',
+    type: 'gl' as const,
+    easing: 'LINEAR' as const,
+    selection: createGlTransitionSelection('DefocusBlur')!,
+    seam: 6,
+    before: 0.5,
+    after: 0.5,
+    left: { start: 0, end: 6 },
+    right: { start: 10, end: 20 },
+  };
+  f.cut.plans = [glPlan];
+  const readCut = vi.fn(() => null);
+  f.cut.read = readCut;
+  f.input.cut = {
+    file: new File([], 'clip.webm'),
+    duration: 20,
+    edits: [{ kind: 'cut', id: 'skip', start: 6, end: 10, requestedStart: 6, requestedEnd: 10 }],
+    time: 5,
+  };
+  f.input.readPosition = () => ({
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 5,
+    source: { kind: 'video', sourceTime: 5, mediaTime: 5, segmentId: 'video:0' },
+    media: null,
+  });
+  io.renderPresentation.mockImplementation(async () => ({
+    canvas: document.createElement('canvas'),
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  }));
+  const warmGate = Promise.withResolvers<void>();
+  let warmSettled = false;
+  io.prepareGlTransition.mockReturnValueOnce(false).mockImplementation(() => {
+    void warmGate.promise.then(() => {
+      warmSettled = true;
+    });
+    return true;
+  });
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  f.hooks.sampleTime();
+  readCut.mockClear();
+  const unready = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5, sourceTime: 5 },
+    { scene: f.description, generation: '1', quality: 'selected', time: 5 },
+    f.signal
+  );
+  unready.release();
+  expect(io.renderPresentation.mock.calls[0]![1].boundary).toBeUndefined();
+  expect(io.prepareGlTransition).toHaveBeenCalledTimes(1);
+  expect(io.prepareGlTransition).toHaveBeenCalledWith(prepared.value, glPlan.selection, f.signal);
+
+  const admitted = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5.02, sourceTime: 5.02 },
+    { scene: f.description, generation: '1', quality: 'selected', time: 5.02 },
+    f.signal
+  );
+  admitted.release();
+  expect(warmSettled).toBe(false);
+  expect(io.renderPresentation.mock.calls[1]![1].boundary).toBeUndefined();
+  expect(io.prepareGlTransition).toHaveBeenCalledTimes(2);
+
+  const next = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5.05, sourceTime: 5.05 },
+    { scene: f.description, generation: '1', quality: 'selected', time: 5.05 },
+    f.signal
+  );
+  next.release();
+  expect(warmSettled).toBe(false);
+  expect(io.renderPresentation.mock.calls[2]![1].boundary).toBeUndefined();
+  expect(io.prepareGlTransition).toHaveBeenCalledTimes(2);
+  expect(readCut).not.toHaveBeenCalled();
+
+  f.cut.plans = [
+    {
+      id: 'dissolve-cut',
+      type: 'dissolve',
+      seam: 6,
+      before: 0.5,
+      after: 0.5,
+      left: { start: 0, end: 6 },
+      right: { start: 10, end: 20 },
+    },
+  ];
+  f.hooks.sampleTime();
+  const nonGl = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5, sourceTime: 5 },
+    { scene: f.description, generation: '1', quality: 'selected', time: 5 },
+    f.signal
+  );
+  nonGl.release();
+  expect(io.renderPresentation.mock.calls[3]![1].boundary).toBeUndefined();
+  expect(io.prepareGlTransition).toHaveBeenCalledTimes(2);
+  warmGate.resolve();
   prepared.release();
 });
