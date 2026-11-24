@@ -7,6 +7,7 @@ import { createGpuPreviewSlot } from './gpu-preview-slot';
 import { createGpuPreviewPresentationOwner } from './gpu-preview-presentation';
 import {
   MAX_TEXTURE_BYTES,
+  previewPipelineKey,
   validateGpuPreviewFrame,
   omitLeadingGroupCopies,
   type PreviewPipelineVariant,
@@ -22,9 +23,22 @@ export type {
   GpuPreviewPresentationSurface,
 } from './gpu-preview-types';
 type Reservation = { release(): void };
+const RASTER_EFFECTS_VARIANT: PreviewPipelineVariant = {
+  blend: 0,
+  external: false,
+  effects: true,
+  masked: false,
+  clip: false,
+  tint: false,
+};
+const RASTER_EFFECTS_KEY = previewPipelineKey(RASTER_EFFECTS_VARIANT);
+const RASTER_EFFECTS_VARIANTS: ReadonlyMap<string, PreviewPipelineVariant> = new Map([
+  [RASTER_EFFECTS_KEY, RASTER_EFFECTS_VARIANT],
+]);
 function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat) {
+  type Entry = { advisory: boolean; promise: Promise<GPURenderPipeline> };
   const modules = new Map<string, GPUShaderModule>();
-  const pipelines = new Map<string, Promise<GPURenderPipeline>>();
+  const pipelines = new Map<string, Entry>();
   const components: GPUBlendComponent[] = [
     { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
     { srcFactor: 'one', dstFactor: 'one' },
@@ -42,47 +56,71 @@ function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat)
       alpha: { srcFactor: 'dst-alpha', dstFactor: 'one-minus-src-alpha' },
     },
   ];
-  return async (variants: ReadonlyMap<string, PreviewPipelineVariant>) => {
-    const required = [...variants].map(async ([key, variant]) => {
-      let pipeline = pipelines.get(key);
-      if (!pipeline) {
-        const { blend: _blend, ...shader } = variant;
-        const shaderKey = JSON.stringify(shader);
-        let module = modules.get(shaderKey);
-        if (!module) {
-          module = device.createShaderModule({
-            code: gpuPreviewShader(variant.external, variant.effects, variant.masked, {
-              clip: variant.clip,
-              tint: variant.tint,
-            }),
+  const createEntry = (key: string, variant: PreviewPipelineVariant, advisory: boolean): Entry => {
+    const { blend: _blend, ...shader } = variant;
+    const shaderKey = JSON.stringify(shader);
+    let module = modules.get(shaderKey);
+    if (!module) {
+      module = device.createShaderModule({
+        code: gpuPreviewShader(variant.external, variant.effects, variant.masked, {
+          clip: variant.clip,
+          tint: variant.tint,
+        }),
+      });
+      modules.set(shaderKey, module);
+    }
+    const blend = blends[variant.blend];
+    if (!blend) throw new Error('GPU preview blend is unavailable.');
+    let entry!: Entry;
+    const promise = device
+      .createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module, entryPoint: 'vertex' },
+        fragment: { module, entryPoint: 'fragment', targets: [{ format, blend }] },
+        primitive: { topology: 'triangle-list' },
+      })
+      .catch((error: unknown) => {
+        if (pipelines.get(key) === entry) pipelines.delete(key);
+        if (
+          typeof GPUPipelineError !== 'undefined' &&
+          error instanceof GPUPipelineError &&
+          error.reason === 'internal'
+        )
+          throw new GpuPreviewDeviceError('GPU preview pipeline device failure.', {
+            cause: error,
           });
-          modules.set(shaderKey, module);
-        }
-        const blend = blends[variant.blend];
-        if (!blend) throw new Error('GPU preview blend is unavailable.');
-        pipeline = device
-          .createRenderPipelineAsync({
-            layout: 'auto',
-            vertex: { module, entryPoint: 'vertex' },
-            fragment: { module, entryPoint: 'fragment', targets: [{ format, blend }] },
-            primitive: { topology: 'triangle-list' },
-          })
-          .catch((error: unknown) => {
-            if (
-              typeof GPUPipelineError !== 'undefined' &&
-              error instanceof GPUPipelineError &&
-              error.reason === 'internal'
-            )
-              throw new GpuPreviewDeviceError('GPU preview pipeline device failure.', {
-                cause: error,
-              });
-            throw error;
-          });
-        pipelines.set(key, pipeline);
+        throw error;
+      });
+    entry = { advisory, promise };
+    pipelines.set(key, entry);
+    return entry;
+  };
+  return {
+    has: (key: string) => pipelines.has(key),
+    prepare: async (
+      variants: ReadonlyMap<string, PreviewPipelineVariant>,
+      options?: { advisory?: boolean; retryAdvisory?: () => void }
+    ) => {
+      let settled = false;
+      try {
+        const required = [...variants].map(async ([key, variant]) => {
+          let entry = pipelines.get(key);
+          if (!entry) entry = createEntry(key, variant, options?.advisory ?? false);
+          try {
+            return [key, await entry.promise] as const;
+          } catch (error) {
+            if (settled || !entry.advisory || !options?.retryAdvisory) throw error;
+            options.retryAdvisory();
+            let retry = pipelines.get(key);
+            if (!retry) retry = createEntry(key, variant, false);
+            return [key, await retry.promise] as const;
+          }
+        });
+        return new Map(await Promise.all(required));
+      } finally {
+        settled = true;
       }
-      return pipeline.then((value) => [key, value] as const);
-    });
-    return new Map(await Promise.all(required));
+    },
   };
 }
 
@@ -136,7 +174,8 @@ export async function createGpuPreviewRenderer(
   }
   try {
     const format = navigator.gpu.getPreferredCanvasFormat();
-    const preparePipelines = createPreviewPipelineCache(device, format);
+    const pipelineCache = createPreviewPipelineCache(device, format);
+    const preparePipelines = pipelineCache.prepare;
     const sampler = device.createSampler({
       minFilter: 'linear',
       magFilter: 'linear',
@@ -149,6 +188,8 @@ export async function createGpuPreviewRenderer(
     let presentation: ReturnType<typeof createGpuPreviewPresentationOwner> | null = null;
     let encodingTail: Promise<void> | null = null;
     let pendingPreparations = 0;
+    let rasterEffectsWarmRequested = false;
+    let rasterEffectsWarmTimer: ReturnType<typeof setTimeout> | null = null;
     type Slot = Awaited<ReturnType<typeof createSlot>>;
     const slots: { busy: boolean; value?: Slot }[] = [{ busy: false }];
     const cleanAll = () => {
@@ -307,7 +348,8 @@ export async function createGpuPreviewRenderer(
         reserve,
         check,
         drain,
-        preparePipelines,
+        preparePipelines: (variants, signal) =>
+          preparePipelines(variants, { retryAdvisory: () => check(signal) }),
         glTransitions,
         imageFilterPrograms,
         fuseBloom,
@@ -373,6 +415,27 @@ export async function createGpuPreviewRenderer(
         check(signal);
         return prepareGlProgram(selection, signal);
       },
+      warmRasterEffectsPipeline() {
+        if (
+          disposed ||
+          failure ||
+          rasterEffectsWarmRequested ||
+          pipelineCache.has(RASTER_EFFECTS_KEY)
+        )
+          return;
+        rasterEffectsWarmRequested = true;
+        rasterEffectsWarmTimer = setTimeout(() => {
+          rasterEffectsWarmTimer = null;
+          if (disposed || failure || pipelineCache.has(RASTER_EFFECTS_KEY)) return;
+          pendingPreparations++;
+          void preparePipelines(RASTER_EFFECTS_VARIANTS, { advisory: true })
+            .catch(() => {})
+            .finally(() => {
+              pendingPreparations--;
+              cleanAll();
+            });
+        }, 0);
+      },
       createSurface: (canvas, options) => presentationOwner.create(canvas, options),
       async render(request) {
         const bitmap = await execute(request);
@@ -382,6 +445,10 @@ export async function createGpuPreviewRenderer(
       dispose() {
         if (disposed) return;
         disposed = true;
+        if (rasterEffectsWarmTimer !== null) {
+          clearTimeout(rasterEffectsWarmTimer);
+          rasterEffectsWarmTimer = null;
+        }
         presentationOwner.dispose();
         cleanAll();
       },

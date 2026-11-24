@@ -3152,3 +3152,213 @@ it('forwards static-program reuse only for live playback presentation without tr
     f.owner.dispose();
   }
 });
+
+it('warms raster effects once after first surface present when opted in with a magnify cue', async () => {
+  const magnifyScene: PreviewScene = {
+    ...scene,
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.70925,
+        start: 1.25925,
+        end: 2.0,
+      },
+    ],
+  };
+  const presentGate = Promise.withResolvers<void>();
+  const present = vi.fn(() => presentGate.promise);
+  const warmRasterEffectsPipeline = vi.fn();
+  const createSurface = vi.fn((canvas: HTMLCanvasElement) => ({
+    canvas,
+    present,
+    dispose: vi.fn(),
+  }));
+  const f = fixture();
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface,
+    warmRasterEffectsPipeline,
+  });
+  const acquireOutput = vi.fn(
+    (_size: { width: number; height: number }, provider: GpuPreviewRenderer) => {
+      const canvas = {} as HTMLCanvasElement;
+      return { canvas, surface: provider.createSurface!(canvas), release: vi.fn() };
+    }
+  );
+  const optedIn = createReviewGpuPreview({
+    resources: f.resources,
+    reserve: f.resources.bytes.bind(null, 'gpu'),
+    allowEarlyEffectsWarm: true,
+  });
+  try {
+    const pending = optedIn.renderPresentation({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+      acquireOutput,
+      playback: true,
+    });
+    await vi.waitFor(() => expect(present).toHaveBeenCalledOnce());
+    expect(warmRasterEffectsPipeline).not.toHaveBeenCalled();
+    presentGate.resolve();
+    const first = await pending;
+    expect(first).not.toBe(false);
+    if (first) first.release();
+    expect(warmRasterEffectsPipeline).toHaveBeenCalledOnce();
+
+    present.mockResolvedValue(undefined);
+    const second = await optedIn.renderPresentation({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0.1),
+      sourceTime: 0.1,
+      acquireOutput,
+      playback: true,
+    });
+    if (second) second.release();
+    expect(warmRasterEffectsPipeline).toHaveBeenCalledOnce();
+  } finally {
+    optedIn.dispose();
+    f.owner.dispose();
+  }
+});
+
+it('skips early raster-effects warm-up for generic, bitmap, export, and unreachable cues', async () => {
+  const magnifyScene: PreviewScene = {
+    ...scene,
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.70925,
+        start: 1.25925,
+        end: 2.0,
+      },
+    ],
+  };
+  const present = vi.fn(async () => undefined);
+  const warmRasterEffectsPipeline = vi.fn();
+  const preparePipelines = vi.fn(async () => {});
+  const createSurface = vi.fn((canvas: HTMLCanvasElement) => ({
+    canvas,
+    present,
+    dispose: vi.fn(),
+  }));
+  const f = fixture();
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface,
+    preparePipelines,
+    warmRasterEffectsPipeline,
+  });
+  const acquireOutput = vi.fn(
+    (_size: { width: number; height: number }, provider: GpuPreviewRenderer) => {
+      const canvas = {} as HTMLCanvasElement;
+      return { canvas, surface: provider.createSurface!(canvas), release: vi.fn() };
+    }
+  );
+  const generic = createReviewGpuPreview({
+    resources: f.resources,
+    reserve: f.resources.bytes.bind(null, 'gpu'),
+  });
+  const optedIn = createReviewGpuPreview({
+    resources: f.resources,
+    reserve: f.resources.bytes.bind(null, 'gpu'),
+    allowEarlyEffectsWarm: true,
+  });
+  const samplingSpy = vi
+    .spyOn(sourceSampling, 'prepareReviewExportSourceSampling')
+    .mockResolvedValue(null);
+  try {
+    const genericOut = await generic.renderPresentation({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+      acquireOutput,
+    });
+    if (genericOut) genericOut.release();
+
+    await optedIn.render({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+    });
+    await optedIn.prepareBoundaryPipelines({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+    });
+    Object.assign(f.frame, {
+      displayWidth: scene.source.width,
+      displayHeight: scene.source.height,
+    });
+    const exportOut = await optedIn.renderPresentation({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+      acquireOutput,
+      exportEnhancer: { withEnhancedRegion: vi.fn(), dispose: vi.fn() },
+      sourceSample: { timestamp: 0, draw: vi.fn() },
+    });
+    if (exportOut) exportOut.release();
+
+    const excludedClicks: PreviewScene['clicks'] = [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.5,
+        start: 1.0,
+        end: 2.0,
+      },
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.5,
+        start: 1.0,
+        end: 2.0,
+      },
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.5,
+        start: 1.5,
+        end: 1.5,
+      },
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.5,
+        start: 1.0,
+        end: 2.0,
+        gesture: { path: [{ time: 1.0, x: 0.5, y: 0.5 }] },
+      },
+    ];
+    for (const click of excludedClicks) {
+      const excluded: PreviewScene = { ...scene, clicks: [click] };
+      const out = await optedIn.renderPresentation({
+        ...f.input,
+        scene: excluded,
+        geometry: reviewPresentedGeometry(excluded, dimensions, 0),
+        sourceTime: 0,
+        acquireOutput,
+      });
+      if (out) out.release();
+    }
+    expect(warmRasterEffectsPipeline).not.toHaveBeenCalled();
+  } finally {
+    samplingSpy.mockRestore();
+    generic.dispose();
+    optedIn.dispose();
+    f.owner.dispose();
+  }
+});

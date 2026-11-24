@@ -90,6 +90,11 @@ export interface GpuPreviewRenderer {
    */
   prepareGlTransition?(selection: GlTransitionSelection, signal: AbortSignal): Promise<void>;
   /**
+   * Advisory background warm-up of the ordinary source-over raster effects pipeline on this device.
+   * Defers compilation to a later task without acquiring a frame slot, encoding lock, or surface.
+   */
+  warmRasterEffectsPipeline?(): void;
+  /**
    * The caller leases a nonfront canvas and publishes matching geometry after completion.
    * Offscreen mode moves completed GPU images into a fixed-size HTML bitmaprenderer.
    * Callers release each transferred image when their output lease ends. They must not resize

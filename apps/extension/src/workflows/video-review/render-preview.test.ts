@@ -3958,3 +3958,57 @@ it('falls back to exclusive Canvas2D for both overlapping GL frames without dead
     g.close();
   }
 });
+
+it('opts into early effects pipeline warm-up only for mounted GPU staging without export enhancement', async () => {
+  const { resources } = setup();
+  const makeGpu = () => ({
+    fallbackReason: undefined,
+    allocatedBytes: 0,
+    render: vi.fn(),
+    renderPresentation: vi.fn(),
+    prepareBoundaryPipelines: vi.fn(),
+    prepareGlTransition: vi.fn(() => true),
+    releaseScene: vi.fn(),
+    dispose: vi.fn(),
+  });
+  io.gpu.mockImplementation(makeGpu);
+  vi.stubGlobal('navigator', { gpu: {} });
+  const signal = new AbortController().signal;
+
+  const mounted = createReviewPreviewRenderer({
+    resources,
+    renderer: 'gpu',
+    allowBoundaryStaging: true,
+  });
+  const generic = createReviewPreviewRenderer({
+    resources,
+    renderer: 'gpu',
+  });
+  const exporting = createReviewPreviewRenderer({
+    resources,
+    renderer: 'gpu',
+    allowBoundaryStaging: true,
+    exportEnhancer: { withEnhancedRegion: vi.fn(), dispose: vi.fn() },
+  });
+  try {
+    const p1 = await mounted.prepare(scene(), dimensions, signal);
+    const p2 = await generic.prepare(scene(), dimensions, signal);
+    const p3 = await exporting.prepare(scene(), dimensions, signal);
+    expect(io.gpu).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        maximumPresentationSurfaces: 5,
+        allowEarlyEffectsWarm: true,
+      })
+    );
+    expect(io.gpu.mock.calls[1]![0]).not.toHaveProperty('allowEarlyEffectsWarm', true);
+    expect(io.gpu.mock.calls[2]![0]).not.toHaveProperty('allowEarlyEffectsWarm', true);
+    p1.release();
+    p2.release();
+    p3.release();
+  } finally {
+    mounted.dispose();
+    generic.dispose();
+    exporting.dispose();
+  }
+});

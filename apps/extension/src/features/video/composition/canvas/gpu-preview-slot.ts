@@ -167,7 +167,8 @@ export async function createGpuPreviewSlot({
   check(signal: AbortSignal): void;
   drain(): Promise<void>;
   preparePipelines(
-    variants: ReadonlyMap<string, PreviewPipelineVariant>
+    variants: ReadonlyMap<string, PreviewPipelineVariant>,
+    signal: AbortSignal
   ): Promise<Map<string, GPURenderPipeline>>;
 }) {
   const surface = new OffscreenCanvas(1, 1);
@@ -689,7 +690,7 @@ export async function createGpuPreviewSlot({
       let scopeOpen = true;
       let completed = false;
       try {
-        const pipelines = await preparePipelines(plan.pipelines);
+        const pipelines = await preparePipelines(plan.pipelines, request.signal);
         const transitionPlans = new Map(
           await Promise.all(
             [...plan.glTransitions].map(

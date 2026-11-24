@@ -114,6 +114,19 @@ const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 type Captions = Awaited<ReturnType<typeof prepareReviewCaptions>>;
 type Dimensions = PreviewSceneDimensions;
 
+function hasReachableMagnifyCue(scene: PreviewScene): boolean {
+  return scene.clicks.some(
+    (cue) =>
+      !cue.gesture &&
+      cue.settings.effect === 'magnify' &&
+      Number.isFinite(cue.start) &&
+      Number.isFinite(cue.end) &&
+      cue.end > cue.start &&
+      Number.isFinite(cue.settings.magnification ?? 1.6) &&
+      (cue.settings.magnification ?? 1.6) > 1
+  );
+}
+
 /** Request-owned artwork permits authored camera and overlay motion between pending frames. */
 export function reviewGpuPreviewConcurrency(
   scene: PreviewScene,
@@ -185,6 +198,7 @@ export function createReviewGpuPreview(args: {
   reserve(bytes: number): { release(): void };
   maximumInFlight?: 1 | 2;
   maximumPresentationSurfaces?: 5;
+  allowEarlyEffectsWarm?: boolean;
 }) {
   let renderer: GpuPreviewRenderer | null = null;
   let initialization: Promise<GpuPreviewRenderer | null> | null = null;
@@ -194,6 +208,7 @@ export function createReviewGpuPreview(args: {
   let active = 0;
   let publicationHolds = 0;
   const failedProviders = new WeakSet<GpuPreviewRenderer>();
+  const warmedEffectsProviders = new WeakSet<GpuPreviewRenderer>();
   const fixedSampleTokens = new WeakMap<ReviewTransitionSample, object>();
   const fixedSampleToken = (sample: ReviewTransitionSample) => {
     let token = fixedSampleTokens.get(sample);
@@ -846,6 +861,17 @@ export function createReviewGpuPreview(args: {
         acquiredOutput = lease;
         await lease.surface.present(request);
         signal.throwIfAborted();
+        if (
+          args.allowEarlyEffectsWarm &&
+          !input.exportEnhancer &&
+          !disposed &&
+          !warmedEffectsProviders.has(provider) &&
+          provider.warmRasterEffectsPipeline &&
+          hasReachableMagnifyCue(input.scene)
+        ) {
+          warmedEffectsProviders.add(provider);
+          provider.warmRasterEffectsPipeline();
+        }
         warmUpcoming(input, provider);
         publicationHolds++;
         acquiredOutput = null;

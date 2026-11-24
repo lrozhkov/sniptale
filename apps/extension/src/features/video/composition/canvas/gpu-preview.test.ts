@@ -3869,3 +3869,232 @@ it.each(['encode', 'validation', 'cancel'] as const)(
     expect(renderer.allocatedBytes).toBe(0);
   }
 );
+
+it('defers advisory raster-effects warm-up to the next task, shares in-flight compile, and runs once', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  expect(renderer.warmRasterEffectsPipeline).toBeTypeOf('function');
+  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
+  const effectsGate = deferred<void>();
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  let effectsCompiles = 0;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      effectsCompiles++;
+      await effectsGate.promise;
+    }
+    return originalCompile(descriptor);
+  });
+
+  renderer.warmRasterEffectsPipeline!();
+  renderer.warmRasterEffectsPipeline!();
+  expect(effectsCompiles).toBe(0);
+  expect(g.device.pushErrorScope).not.toHaveBeenCalled();
+
+  await vi.waitFor(() => expect(effectsCompiles).toBe(1));
+  expect(g.device.pushErrorScope).not.toHaveBeenCalled();
+  expect(g.device.popErrorScope).not.toHaveBeenCalled();
+
+  await renderer.render(request());
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+
+  const lensLayer: GpuPreviewLayer = {
+    ...layer(),
+    lens: {
+      bounds: { x: 0, y: 0, width: 32, height: 18 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  };
+  const foregroundLens = renderer.render(request([lensLayer]));
+  await Promise.resolve();
+  expect(effectsCompiles).toBe(1);
+
+  effectsGate.resolve();
+  await foregroundLens;
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+
+  renderer.warmRasterEffectsPipeline!();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await renderer.render(request([lensLayer]));
+  expect(effectsCompiles).toBe(1);
+});
+
+it('evicts only a rejected advisory raster-effects entry for foreground retry and disposes safely', async () => {
+  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
+  const lensLayer = (): GpuPreviewLayer => ({
+    ...layer(),
+    lens: {
+      bounds: { x: 0, y: 0, width: 32, height: 18 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  });
+
+  // 1. Rejected advisory compile evicts only its own entry; ordinary cache stays intact and foreground retries.
+  const g1 = graphics();
+  const renderer1 = await owner();
+  await renderer1.render(request());
+  const ordinaryCompilesBefore = g1.device.createRenderPipelineAsync.mock.calls.length;
+  const originalCompile1 = g1.device.createRenderPipelineAsync.getMockImplementation()!;
+  let effectsAttempts = 0;
+  g1.device.createRenderPipelineAsync.mockImplementation((descriptor) => {
+    const module = g1.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g1.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      effectsAttempts++;
+      if (effectsAttempts === 1) return Promise.reject(new Error('transient advisory failure'));
+    }
+    return originalCompile1(descriptor);
+  });
+  renderer1.warmRasterEffectsPipeline!();
+  await vi.waitFor(() => expect(effectsAttempts).toBe(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await renderer1.render(request());
+  expect(g1.device.createRenderPipelineAsync).toHaveBeenCalledTimes(ordinaryCompilesBefore + 1);
+  await renderer1.render(request([lensLayer()]));
+  expect(effectsAttempts).toBe(2);
+  renderer1.dispose();
+
+  // 2. Disposal before the scheduled task fires destroys immediately without compiling.
+  const g2 = graphics();
+  const renderer2 = await owner();
+  const compilesBefore2 = g2.device.createRenderPipelineAsync.mock.calls.length;
+  renderer2.warmRasterEffectsPipeline!();
+  renderer2.dispose();
+  expect(g2.device.destroy).toHaveBeenCalledOnce();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(g2.device.createRenderPipelineAsync).toHaveBeenCalledTimes(compilesBefore2);
+
+  // 3. Disposal while advisory compile is in flight waits for settlement before destroying the device.
+  const g3 = graphics();
+  const renderer3 = await owner();
+  const inFlightGate = deferred<void>();
+  const originalCompile3 = g3.device.createRenderPipelineAsync.getMockImplementation()!;
+  let started3 = false;
+  g3.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g3.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g3.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      started3 = true;
+      await inFlightGate.promise;
+    }
+    return originalCompile3(descriptor);
+  });
+  renderer3.warmRasterEffectsPipeline!();
+  await vi.waitFor(() => expect(started3).toBe(true));
+  renderer3.dispose();
+  expect(g3.device.destroy).not.toHaveBeenCalled();
+  inFlightGate.reject(new Error('cancelled during dispose'));
+  await vi.waitFor(() => expect(g3.device.destroy).toHaveBeenCalledOnce());
+});
+
+it('retries once on foreground when a joined advisory raster-effects compile rejects', async () => {
+  const g = graphics();
+  class PipelineFailure extends Error {
+    constructor(readonly reason: GPUPipelineErrorReason) {
+      super(`Pipeline ${reason} failure`);
+    }
+  }
+  vi.stubGlobal('GPUPipelineError', PipelineFailure);
+  const renderer = await owner();
+  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
+  const advisoryGate = deferred<void>();
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  let effectsAttempts = 0;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      effectsAttempts++;
+      if (effectsAttempts === 1) await advisoryGate.promise;
+    }
+    return originalCompile(descriptor);
+  });
+  const lensLayer = (): GpuPreviewLayer => ({
+    ...layer(),
+    lens: {
+      bounds: { x: 0, y: 0, width: 32, height: 18 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  });
+
+  renderer.warmRasterEffectsPipeline!();
+  await vi.waitFor(() => expect(effectsAttempts).toBe(1));
+
+  const foreground = renderer.render(request([lensLayer()]));
+  await Promise.resolve();
+  expect(effectsAttempts).toBe(1);
+  expect(g.queue.submit).not.toHaveBeenCalled();
+
+  advisoryGate.reject(new PipelineFailure('internal'));
+  await foreground;
+  expect(effectsAttempts).toBe(2);
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+
+  await renderer.render(request([lensLayer()]));
+  expect(effectsAttempts).toBe(2);
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+});
+
+it('does not retry a joined advisory raster-effects compile after foreground abort', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
+  const advisoryGate = deferred<void>();
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  let effectsAttempts = 0;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      effectsAttempts++;
+      if (effectsAttempts === 1) await advisoryGate.promise;
+    }
+    return originalCompile(descriptor);
+  });
+  const lensLayer: GpuPreviewLayer = {
+    ...layer(),
+    lens: {
+      bounds: { x: 0, y: 0, width: 32, height: 18 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  };
+
+  renderer.warmRasterEffectsPipeline!();
+  await vi.waitFor(() => expect(effectsAttempts).toBe(1));
+
+  const controller = new AbortController();
+  const foreground = renderer.render(request([lensLayer], controller.signal));
+  const settled = expect(foreground).rejects.toThrow(/abort/i);
+  await Promise.resolve();
+  expect(effectsAttempts).toBe(1);
+
+  controller.abort();
+  advisoryGate.reject(new Error('transient advisory failure'));
+  await settled;
+  expect(effectsAttempts).toBe(1);
+  expect(g.queue.submit).not.toHaveBeenCalled();
+});

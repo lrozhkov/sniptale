@@ -1517,7 +1517,12 @@ export function createReviewPreviewRenderer(args: {
           resources: args.resources,
           reserve: (bytes) => args.resources.bytes('preview-gpu', bytes),
           maximumInFlight: args.maximumInFlight ?? 1,
-          ...(args.allowBoundaryStaging ? { maximumPresentationSurfaces: 5 } : {}),
+          ...(args.allowBoundaryStaging
+            ? {
+                maximumPresentationSurfaces: 5,
+                ...(!args.exportEnhancer ? { allowEarlyEffectsWarm: true } : {}),
+              }
+            : {}),
         });
       const assets: Assets = {
         borrowers: 0,
