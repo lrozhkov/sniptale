@@ -1,3 +1,8 @@
+import {
+  createSourceImageFilter,
+  hasSourceImageFilters,
+  type SourceImageFilterStack,
+} from '../../../apps/extension/src/features/image-filters/contract';
 import { DEFAULT_WINDOW_HEADER } from '../../../packages/runtime-contracts/src/window-header';
 import { createReviewGpuPreview } from '../../../apps/extension/src/workflows/video-review/gpu-preview';
 import {
@@ -48,6 +53,7 @@ import type { QuickEditHomography } from '../../../apps/extension/src/features/v
 import type { PreviewScene } from '../../../apps/extension/src/workflows/video-review/preview-scene';
 import type { PreviewSceneRenderInput } from '../../../apps/extension/src/video-editor/preview/stage/scene/types';
 
+type GalleryVariant = 'direct' | 'filtered';
 type NativeVariant = 'direct' | 'orientation' | 'depth' | 'crop-orientation' | 'crop-inner';
 interface JoinRegion {
   name: 'internal-join' | 'header-interior' | 'video-interior';
@@ -62,6 +68,10 @@ interface ColorRegion {
   wrongPixels: number;
   maxExpectedDifference: number;
 }
+interface SourceFilterReceipt {
+  filterKinds: string[];
+  submissions: number;
+}
 interface HeaderAlpha {
   minimum: number;
   maximum: number;
@@ -72,7 +82,7 @@ interface HeaderAlpha {
 export interface GpuWindowJoinReport {
   rows: Array<{
     editor: 'Gallery' | 'Native';
-    variant: 'direct' | NativeVariant;
+    variant: GalleryVariant | NativeVariant;
     activeDepth: boolean;
     activeCrop: boolean;
     activeOrientation: boolean;
@@ -80,6 +90,7 @@ export interface GpuWindowJoinReport {
     uploadedHeaderAlpha: HeaderAlpha | null;
     headerUploads: number;
     maxHeaderSourcesPerRender: number;
+    sourceFilterReceipts?: SourceFilterReceipt[];
     logicalJoin?: { x: number; y: number; width: number };
     fixedWindow?: { x: number; y: number; width: number; height: number };
     transformedJoinMidpoint?: { x: number; y: number } | null;
@@ -119,6 +130,23 @@ const perspective = {
 };
 const pose = { scale: 1.173, centerX: 0.53, centerY: 0.47, perspective };
 const backdrops = ['#000000', '#ffffff'] as const;
+const filteredStack: SourceImageFilterStack = {
+  version: 1,
+  filters: [
+    createSourceImageFilter('blur', 'join-blur'),
+    { ...createSourceImageFilter('bloom', 'join-bloom'), intensity: 0.12 },
+  ],
+};
+function activeVideoFilterKinds(layers: readonly GpuPreviewLayer[]): string[] {
+  return layers.flatMap((layer) => {
+    const source = layer.source;
+    if ('kind' in source && source.kind === 'group') return activeVideoFilterKinds(source.layers);
+    if (!(source instanceof VideoFrame) || !layer.imageFilters) return [];
+    return layer.imageFilters.stack.filters
+      .filter((filter) => hasSourceImageFilters({ version: 1, filters: [filter] }))
+      .map((filter) => filter.kind);
+  });
+}
 function canvas(size = output) {
   return Object.assign(document.createElement('canvas'), size);
 }
@@ -296,12 +324,13 @@ function background(color: string) {
     layout: { padding: 40.13, cornerRadius: 18, shadow: { intensity: 0, color: '#000000' } },
   } as const;
 }
-function scene(): PreviewScene {
+function scene(variant: GalleryVariant = 'direct'): PreviewScene {
   return {
     source: sourceSize,
     canvas: output,
     windowHeader: header,
     background: background('#000000'),
+    ...(variant === 'filtered' ? { sourceFilters: filteredStack } : {}),
     zoomRegions: [
       {
         ...createQuickEditZoomRegion({ id: 'pose', at: 0, duration: 8 }),
@@ -317,7 +346,8 @@ function scene(): PreviewScene {
   };
 }
 async function galleryJoin(
-  source: HTMLCanvasElement
+  source: HTMLCanvasElement,
+  variant: GalleryVariant
 ): Promise<GpuWindowJoinReport['rows'][number]> {
   const signal = new AbortController().signal;
   const bitmapHeader = await loadReviewWindowHeader(
@@ -328,37 +358,69 @@ async function galleryJoin(
   const painter = createReviewBackgroundPainter(resources);
   const frame = new VideoFrame(source, { timestamp: 1_000_000 });
   const dimensions = { canonical: output, backing: output };
+  const baseScene = scene(variant);
   const geometry = reviewPresentedGeometry(
-    { ...scene(), background: background('#000000') },
+    { ...baseScene, background: background('#000000') },
     dimensions,
     1
   );
   const images: Uint8ClampedArray[] = [];
+  const sourceFilterReceipts: SourceFilterReceipt[] = [];
+  const galleryBackdrops = variant === 'filtered' ? ['#000000', '#00ff00'] : backdrops;
   try {
-    for (const color of backdrops) {
-      const target = canvas();
-      const ok = await owner.render({
-        scene: { ...scene(), background: background(color) },
+    for (const color of galleryBackdrops) {
+      const evidence: SourceFilterReceipt = { filterKinds: [], submissions: 0 };
+      const receipt = await owner.renderPresentation({
+        scene: { ...baseScene, background: background(color) },
         dimensions,
         geometry,
         frame,
         sourceTime: 1,
-        context: context2d(target),
         header: bitmapHeader,
         image: null,
         painter,
         captions: null,
         signal,
+        acquireOutput(size, provider) {
+          const target = canvas(size);
+          const surface = provider.createSurface?.(target, { offscreen: true });
+          if (!surface) throw new Error('E_JOIN_GALLERY_SURFACE');
+          return {
+            canvas: target,
+            surface: {
+              ...surface,
+              async present(request) {
+                evidence.filterKinds = activeVideoFilterKinds(request.layers);
+                await surface.present({
+                  ...request,
+                  onSubmitted() {
+                    evidence.submissions++;
+                    request.onSubmitted?.();
+                  },
+                });
+              },
+            },
+            release: () => surface.dispose(),
+          };
+        },
       });
-      if (!ok) throw new Error('E_JOIN_GALLERY_GPU');
-      images.push(pixels(target));
-      target.width = target.height = 0;
+      if (!receipt || receipt.outputKind !== 'gpu-surface' || owner.fallbackReason)
+        throw new Error('E_JOIN_GALLERY_GPU');
+      const target = canvas();
+      try {
+        context2d(target).drawImage(receipt.canvas, 0, 0);
+        images.push(pixels(target));
+        sourceFilterReceipts.push(evidence);
+      } finally {
+        receipt.release();
+        target.width = target.height = 0;
+      }
     }
     const plane = reviewGpuSourcePlane(geometry.layout, background('#000000'));
     return {
       editor: 'Gallery',
       colors: [],
-      variant: 'direct',
+      variant,
       activeDepth: false,
       activeCrop: false,
       activeOrientation: false,
@@ -366,6 +428,7 @@ async function galleryJoin(
       uploadedHeaderAlpha: null,
       headerUploads: 0,
       maxHeaderSourcesPerRender: 0,
+      sourceFilterReceipts,
       metrics: compare(images[0]!, images[1]!, plane.outerInverse, {
         x: plane.header.x,
         y: plane.header.y + plane.header.height,
@@ -728,7 +791,7 @@ export function installGpuWindowJoinFixture() {
       context.fillStyle = '#dbdcdd';
       context.fillRect(0, 0, source.width, source.height);
       try {
-        const rows = [await galleryJoin(source)];
+        const rows = [await galleryJoin(source, 'direct'), await galleryJoin(source, 'filtered')];
         for (const variant of [
           'direct',
           'orientation',

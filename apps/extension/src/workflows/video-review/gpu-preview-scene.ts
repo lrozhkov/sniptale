@@ -1,4 +1,7 @@
-import { sourceImageFilterPlaneSize } from '../../features/image-filters/contract';
+import {
+  hasSourceImageFilters,
+  sourceImageFilterPlaneSize,
+} from '../../features/image-filters/contract';
 import { cursorMotionArtwork } from '../../features/video/project/cursor-motion/paint';
 import { resolveGpuPreviewGroupRasters } from '../../features/video/composition/canvas/gpu-preview-plan';
 import { preparedSourceGpuLayers } from '../../features/video/composition/export-enhancement/prepared-source';
@@ -30,6 +33,7 @@ import {
   type ReviewPresentedGeometry,
 } from './gpu-preview-geometry';
 const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const videoTopTextureEdge = { 0: 'top', 90: 'left', 180: 'bottom', 270: 'right' } as const;
 
 /** Admit a retained base only when drift is the sole time-dependent paint operation. */
 export function reviewGpuStaticBackgroundDrift(background: PreviewScene['background']) {
@@ -172,6 +176,12 @@ export async function buildReviewGpuScene(args: {
     currentScene.source.height,
     currentGeometry.resultTime
   );
+  const visibleVideo = base.visibleVideoRect ?? base.videoRect;
+  const clampVideoTop =
+    header &&
+    base.videoRect.y === visibleVideo.y &&
+    currentScene.sourceFilters &&
+    hasSourceImageFilters(currentScene.sourceFilters);
   const originalLayers: GpuPreviewLayer[] = [
     ...(artwork.decoration
       ? [
@@ -191,7 +201,7 @@ export async function buildReviewGpuScene(args: {
               x: base.windowRect.x,
               y: base.windowRect.y,
               width: base.windowRect.width,
-              height: (base.visibleVideoRect ?? base.videoRect).y - base.windowRect.y,
+              height: visibleVideo.y - base.windowRect.y,
             },
             inverse: identity,
             clampSourceEdges: ['bottom'] as const,
@@ -222,6 +232,10 @@ export async function buildReviewGpuScene(args: {
       rect: base.videoRect,
       inverse: identity,
       ...(orientation ? { orientation } : {}),
+      // The adjacent header owns the other side of this filtered texture edge.
+      ...(clampVideoTop
+        ? { clampSourceEdges: [videoTopTextureEdge[orientation?.rotation ?? 0]] }
+        : {}),
       clip: { rect: base.windowRect, radius },
     },
   ];

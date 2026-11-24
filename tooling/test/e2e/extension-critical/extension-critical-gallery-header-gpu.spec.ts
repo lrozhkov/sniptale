@@ -30,6 +30,7 @@ test('GPU header joins remain opaque under fractional 3D projection in both edit
     });
     expect(report.rows.map((row) => `${row.editor}:${row.variant}`)).toEqual([
       'Gallery:direct',
+      'Gallery:filtered',
       'Native:direct',
       'Native:orientation',
       'Native:depth',
@@ -38,6 +39,13 @@ test('GPU header joins remain opaque under fractional 3D projection in both edit
     ]);
     for (const row of report.rows) {
       expect(row.headerAlpha.samples).toBeGreaterThan(0);
+      if (row.editor === 'Gallery') {
+        const filterKinds = row.variant === 'filtered' ? ['blur', 'bloom'] : [];
+        expect(row.sourceFilterReceipts).toEqual([
+          { filterKinds, submissions: 1 },
+          { filterKinds, submissions: 1 },
+        ]);
+      }
       if (row.editor === 'Native') {
         expect(row.headerUploads).toBeGreaterThan(0);
         expect(row.maxHeaderSourcesPerRender).toBe(1);
@@ -71,12 +79,18 @@ test('GPU header joins remain opaque under fractional 3D projection in both edit
         'video-interior',
       ]);
       for (const metric of row.metrics) {
-        expect(metric.pixels, `${row.editor} ${metric.name} sample count`).toBeGreaterThan(0);
+        expect(
+          metric.pixels,
+          `${row.editor}:${row.variant} ${metric.name} sample count`
+        ).toBeGreaterThan(0);
         expect(
           metric.maxBackdropDifference,
-          `${row.editor} ${metric.name} backdrop delta`
+          `${row.editor}:${row.variant} ${metric.name} backdrop delta`
         ).toBeLessThanOrEqual(1);
-        expect(metric.changedPixels, `${row.editor} ${metric.name} contaminated pixels`).toBe(0);
+        expect(
+          metric.changedPixels,
+          `${row.editor}:${row.variant} ${metric.name} contaminated pixels`
+        ).toBe(0);
       }
     }
     expect(report.sampler.map((row) => row.filtered)).toEqual([false, true]);
