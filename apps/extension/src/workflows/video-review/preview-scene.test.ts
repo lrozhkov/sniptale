@@ -3,6 +3,7 @@ import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import {
   createReviewPreviewSceneCapture,
+  isRecordedCameraPathRefresh,
   reviewPreviewPreparationKey,
   sameReviewPreviewSceneKey,
   reviewPreviewSceneKey,
@@ -291,4 +292,86 @@ it('excludes source filters from preparation key while keeping full scene identi
       false
     )
   ).not.toBe(basePrep);
+});
+
+it('detects recorded camera refreshes and rejects authored path, metadata, context, or scene edits', () => {
+  const base = annotationScene();
+  const makePath = (x: number, smoothing = 0.5) => ({
+    version: 1 as const,
+    mode: 'follow' as const,
+    smoothing,
+    sensitivity: 0.5,
+    gapPolicy: 'hold' as const,
+    segments: [
+      {
+        id: 'native',
+        start: 0,
+        end: 4,
+        binding: { kind: 'project' as const },
+        keys: [
+          {
+            id: 'point',
+            time: 0,
+            x,
+            y: 0.5,
+            anchor: 'movement' as const,
+            interpolation: 'linear' as const,
+          },
+        ],
+      },
+    ],
+  });
+  const camera = {
+    ...base.zoomRegions[0]!,
+    cursorFocus: { path: makePath(0.5), observed: makePath(0.5) },
+  };
+  const context = { epoch: 1, mapRevision: 2, seekRevision: 0, playing: true };
+  const scene = (region: PreviewScene['zoomRegions'][number] = camera): PreviewScene => ({
+    ...base,
+    zoomRegions: [region],
+  });
+  const before = scene();
+  const beforeKey = reviewPreviewSceneKey(before, context);
+  const isRefresh = (after: PreviewScene, nextContext = context) =>
+    isRecordedCameraPathRefresh(beforeKey, reviewPreviewSceneKey(after, nextContext));
+  const after = scene({
+    ...camera,
+    cursorFocus: { path: makePath(0.75), observed: makePath(0.75) },
+  });
+
+  expect(isRefresh(before)).toBe(false);
+  expect(isRefresh(after)).toBe(true);
+  expect(
+    isRefresh(scene({ ...camera, cursorFocus: { ...camera.cursorFocus, path: makePath(0.75) } }))
+  ).toBe(false);
+  expect(
+    isRefresh(
+      scene({ ...camera, cursorFocus: { ...camera.cursorFocus, observed: makePath(0.25) } })
+    )
+  ).toBe(true);
+
+  for (const cursorFocus of [
+    { ...camera.cursorFocus, path: makePath(0.75, 0.8) },
+    { ...camera.cursorFocus, observed: makePath(0.75, 0.7) },
+    { path: makePath(0.75) },
+  ])
+    expect(isRefresh(scene({ ...camera, cursorFocus }))).toBe(false);
+
+  expect(isRefresh(scene({ ...camera, transform: { ...camera.transform, scale: 2.2 } }))).toBe(
+    false
+  );
+  expect(
+    isRefresh({
+      ...after,
+      zoomRegions: [...after.zoomRegions, createQuickEditZoomRegion({ id: 'extra', at: 6 })],
+    })
+  ).toBe(false);
+
+  expect(isRefresh(after, { ...context, seekRevision: 1 })).toBe(false);
+  expect(isRefresh(after, { ...context, epoch: 2 })).toBe(false);
+  expect(isRefresh(after, { ...context, mapRevision: 3 })).toBe(false);
+  expect(isRefresh({ ...after, source: { width: 1280, height: 720 } })).toBe(false);
+  const annotationChanged = structuredClone(after);
+  annotationChanged.annotationEffects!.snapshots[0]!.source += ' ';
+  expect(isRefresh(annotationChanged)).toBe(false);
 });

@@ -187,6 +187,37 @@ export function sameReviewPreviewSceneKey(left: PreviewSceneKey, right: PreviewS
   );
 }
 
+/** Admit recorder refreshes only when the path delta carries a changed observation. */
+export function isRecordedCameraPathRefresh(
+  left: PreviewSceneKey,
+  right: PreviewSceneKey
+): boolean {
+  if (
+    left.content !== right.content ||
+    left.context !== right.context ||
+    left.camera.value !== right.camera.value ||
+    left.camera.paths.length !== right.camera.paths.length ||
+    left.annotationSources.length !== right.annotationSources.length ||
+    !left.annotationSources.every((source, index) => source === right.annotationSources[index])
+  )
+    return false;
+  let observationsChanged = false;
+  for (let index = 0; index < left.camera.paths.length; index++) {
+    const previous = left.camera.paths[index];
+    const next = right.camera.paths[index];
+    if (previous === next) continue;
+    if (!previous || !next) return false;
+    if (previous.path.metadata !== next.path.metadata) return false;
+    if ((previous.observed === undefined) !== (next.observed === undefined)) return false;
+    if (previous.observed && next.observed && previous.observed.metadata !== next.observed.metadata)
+      return false;
+    const observedChanged = previous.observed?.segments !== next.observed?.segments;
+    if (previous.path.segments !== next.path.segments && !observedChanged) return false;
+    if (observedChanged) observationsChanged = true;
+  }
+  return observationsChanged;
+}
+
 /** Disabled annotation instances do not participate in preparation or scene identity. */
 export function activeReviewPreviewScene(source: PreviewScene): PreviewScene {
   const annotations = source.annotationEffects;

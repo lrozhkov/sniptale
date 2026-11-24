@@ -122,6 +122,7 @@ export function createPresentationFrameStatistics() {
 export type Description = {
   annotationMove?: { instance: ReviewAnnotationEffect; baseline: Scene } | undefined;
   interactionKey?: PreviewSceneKey | undefined;
+  sceneKey?: PreviewSceneKey | undefined;
   renderer?: VideoPreviewRenderer;
   scene: Scene;
   dimensions: { canonical: Size; backing: Size };
@@ -199,6 +200,7 @@ export function resolvePresentationDescription(
           interacting && !input.playing
             ? annotationInteractionKey(scene, input.annotationGesture, context)
             : undefined,
+        sceneKey: key,
         renderer: input.preferences.renderer,
         scene,
         dimensions: { canonical: input.canonical, backing },

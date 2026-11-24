@@ -3,8 +3,15 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import { canCoalescePresentationInteraction } from './preview-presentation-state';
 import type { VideoPreviewRenderer } from '../../features/video/preview/preferences';
 import { prepareReviewCameraPlans } from '../../features/video/review/advanced/camera-plan-preparation';
+import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import { quickEditMotionBlurCameras } from '../../features/video/review/advanced/motion-blur';
+import type { QuickEditCameraTransform } from '../../features/video/review/advanced/types';
 import { createEffectRuntimeSandboxExecutor } from '../../workflows/video/effect-runtime-sandbox';
 import { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
+import {
+  isRecordedCameraPathRefresh,
+  sameReviewPreviewSceneKey,
+} from '../../workflows/video-review/preview-scene';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import {
   quickEditWebcamFrameAt,
@@ -94,6 +101,13 @@ type Publication = {
   decodedGpuSource: boolean;
   retain(): void;
 };
+type RequestCaptureReceipt = {
+  readonly description: Description;
+  readonly resultTime: number;
+  readonly epoch: number;
+  readonly mapRevision: number;
+  readonly segmentId: string;
+};
 
 export function createManualPresentationOwner(
   latest: () => PresentationSnapshot,
@@ -111,6 +125,7 @@ class ManualPresentationSession {
     object,
     ReturnType<NonNullable<PresentationInput['readPosition']>>
   >();
+  private readonly requestReceipts = new WeakMap<object, RequestCaptureReceipt>();
   private readonly cameraCaptionScenes = new WeakMap<Description['scene'], Description['scene']>();
   private requestGeneration = 0;
   private movementBase: Description | null = null;
@@ -193,6 +208,7 @@ class ManualPresentationSession {
       ...createReviewPresentationPaintClock(),
       allowPreparedPlayingFrames: true,
       canCoalesceInteraction: canCoalescePresentationInteraction,
+      canAdoptPlayingScene: this.canAdoptPlayingScene,
       maximumInFlight: (description) =>
         description.renderer === 'legacy' ? 1 : this.maximumInFlight(description.scene),
       now: () => performance.now(),
@@ -203,7 +219,7 @@ class ManualPresentationSession {
       prepare: this.prepare,
       capture: this.capture,
       render: this.render,
-      publish: this.publish,
+      publish: (value, _request, fromPreviousScene) => this.publish(value, fromPreviousScene),
       onError: this.onError,
     });
     this.connectSources();
@@ -623,9 +639,86 @@ class ManualPresentationSession {
     return { value: prepared, release: () => prepared.release() };
   };
 
-  private capture = (prepared: Prepared, time: number, signal: AbortSignal) => {
+  private canAdoptPlayingScene = (
+    previous: Description,
+    next: Description,
+    active: readonly { scene: Description; generation: string; time: number }[]
+  ): boolean => {
+    const { input, cut } = this.latest();
+    if (
+      this.disposed ||
+      this.contextLost ||
+      this.waiting ||
+      this.diagnosed ||
+      !this.playing ||
+      !input.playing ||
+      this.interacting ||
+      input.interacting ||
+      !!input.annotationGesture ||
+      input.webcam !== undefined ||
+      previous.scene.webcam?.enabled ||
+      next.scene.webcam?.enabled ||
+      input.backgroundPending ||
+      this.rendererPreference !== 'gpu' ||
+      (previous.renderer ?? 'gpu') !== 'gpu' ||
+      (next.renderer ?? 'gpu') !== 'gpu' ||
+      !this.canDecodeSource() ||
+      !this.sourceReady ||
+      this.sourceUnsupported ||
+      this.front?.outputKind !== 'gpu-surface' ||
+      !!previous.cameraTransform ||
+      !!next.cameraTransform ||
+      previous.dimensions.backing.width !== next.dimensions.backing.width ||
+      previous.dimensions.backing.height !== next.dimensions.backing.height ||
+      !previous.sceneKey ||
+      !next.sceneKey ||
+      !isRecordedCameraPathRefresh(previous.sceneKey, next.sceneKey)
+    )
+      return false;
+    if (
+      next.scene.captions?.settings?.enabled &&
+      next.scene.comments.some((comment) => comment.renderToVideo)
+    )
+      return false;
+    const live = input.readPosition?.();
+    if (
+      !live ||
+      live.source?.kind !== 'video' ||
+      live.resultTime === null ||
+      !Number.isFinite(live.resultTime) ||
+      !Number.isFinite(live.epoch) ||
+      !Number.isFinite(live.mapRevision)
+    )
+      return false;
+    if (cut.read(live.resultTime, false)) return false;
+    for (const request of active) {
+      const receipt = this.requestReceipts.get(request);
+      if (
+        !receipt ||
+        receipt.description !== request.scene ||
+        receipt.epoch !== live.epoch ||
+        receipt.mapRevision !== live.mapRevision ||
+        receipt.segmentId !== live.source.segmentId ||
+        !receipt.description.sceneKey ||
+        !(
+          sameReviewPreviewSceneKey(receipt.description.sceneKey, next.sceneKey) ||
+          isRecordedCameraPathRefresh(receipt.description.sceneKey, next.sceneKey)
+        ) ||
+        !sameExactCameraPoseAtTime(receipt.description, next, receipt.resultTime)
+      )
+        return false;
+    }
+    return true;
+  };
+
+  private capture = (
+    prepared: Prepared,
+    time: number,
+    signal: AbortSignal,
+    request?: { scene: Description; generation: string; time: number }
+  ) => {
     const video = this.video;
-    const description = this.current;
+    const description = request?.scene ?? this.current;
     if (
       !description ||
       !video ||
@@ -641,6 +734,41 @@ class ManualPresentationSession {
     if (transition?.failed) throw new Error('Transition preview unavailable');
     if (transition && (!transition.frames || !transition.lease?.active))
       throw new PendingPresentation();
+    if (request) {
+      const input = this.latest().input;
+      const sampled = this.requestPositions.get(request);
+      if (
+        !transition &&
+        !this.deadlineRequests.has(request) &&
+        !description.cameraTransform &&
+        this.playing &&
+        input.playing &&
+        !this.interacting &&
+        !input.interacting &&
+        this.rendererPreference === 'gpu' &&
+        (description.renderer ?? 'gpu') === 'gpu' &&
+        this.canDecodeSource() &&
+        this.sourceReady &&
+        !this.sourceUnsupported &&
+        this.front?.outputKind === 'gpu-surface' &&
+        Number.isFinite(time) &&
+        sampled?.source?.kind === 'video' &&
+        sampled.resultTime === time &&
+        Number.isFinite(sampled.epoch) &&
+        Number.isFinite(sampled.mapRevision) &&
+        typeof sampled.source.segmentId === 'string'
+      ) {
+        this.requestReceipts.set(request, {
+          description,
+          resultTime: time,
+          epoch: sampled.epoch,
+          mapRevision: sampled.mapRevision,
+          segmentId: sampled.source.segmentId,
+        });
+      } else {
+        this.requestReceipts.delete(request);
+      }
+    }
     const borrow = transition?.lease?.retain();
     if (!borrow) return this.captureFrame(description, video, prepared, time, transition, signal);
     const attach = (frame: { value: RenderFrame; release(): void }) => ({
@@ -1216,7 +1344,14 @@ class ManualPresentationSession {
     previous?.release();
   }
 
-  private publish = (value: Publication) => {
+  private publish(value: Publication, fromPreviousScene = false) {
+    if (
+      fromPreviousScene &&
+      (!value.decodedGpuSource ||
+        value.completed.outputKind !== 'gpu-surface' ||
+        value.completed.renderer?.backend !== 'gpu')
+    )
+      return false as const;
     const position = this.latest().input.readPosition?.();
     if (
       value.position &&
@@ -1272,7 +1407,7 @@ class ManualPresentationSession {
     );
     this.reportBounds(value.prepared.watermarkBounds);
     this.status('ready');
-  };
+  }
 
   private onError = (error: unknown) => {
     this.waiting = error instanceof PendingPresentation;
@@ -1516,13 +1651,6 @@ class ManualPresentationSession {
         this.movementInstance = null;
       }
     }
-    if (
-      this.current !== description ||
-      this.sequence !== generation ||
-      !active ||
-      !this.latest().input.playing
-    )
-      this.renderer.cancelWarmAnnotations?.();
     const input = this.latest().input;
     const coalescing =
       active &&
@@ -1531,7 +1659,21 @@ class ManualPresentationSession {
       this.interacting &&
       this.current &&
       canCoalescePresentationInteraction(this.current, description);
-    if (!coalescing) {
+    const deferFrames = !input.playing && !!input.deferFrames;
+    const adopted = this.scheduler.update({
+      scene: description,
+      generation: String(generation),
+      visible: active && !deferFrames,
+      playing: input.playing,
+      interacting,
+      frameRate:
+        input.preferences.frameRate === 'current' ? null : Number(input.preferences.frameRate),
+      detailedPaused: input.preferences.pausedQuality === 'detailed',
+      pausedTime: input.pausedResultTime,
+    });
+    if (this.current !== description || this.sequence !== generation || !active || !input.playing)
+      this.renderer.cancelWarmAnnotations?.();
+    if (!coalescing && !adopted) {
       if (this.current !== description) {
         this.releasePreparedSource();
         this.boundaryPlan = null;
@@ -1541,7 +1683,6 @@ class ManualPresentationSession {
       this.sequence = generation;
     }
     this.interacting = interacting;
-    const deferFrames = !input.playing && !!input.deferFrames;
     if (this.playing !== input.playing || !active) this.publications.length = 0;
     this.playing = active && input.playing;
     if (!this.playing) {
@@ -1570,17 +1711,6 @@ class ManualPresentationSession {
     )
       this.reportDecodedSurface(null);
     this.reportClock(this.playing && !this.waiting && !this.diagnosed && !this.contextLost);
-    this.scheduler.update({
-      scene: description,
-      generation: String(generation),
-      visible: active && !deferFrames,
-      playing: input.playing,
-      interacting,
-      frameRate:
-        input.preferences.frameRate === 'current' ? null : Number(input.preferences.frameRate),
-      detailedPaused: input.preferences.pausedQuality === 'detailed',
-      pausedTime: input.pausedResultTime,
-    });
     if (!active) {
       this.clearFront();
       this.cancelSourceFrameCallback();
@@ -1590,7 +1720,9 @@ class ManualPresentationSession {
     } else if (!this.cameraSource) {
       this.connectCamera();
     }
-    this.status(active ? (deferFrames && this.front ? 'ready' : 'pending') : 'inactive');
+    this.status(
+      active ? ((deferFrames || adopted) && this.front ? 'ready' : 'pending') : 'inactive'
+    );
   }
 
   retry() {
@@ -1624,6 +1756,116 @@ class ManualPresentationSession {
     this.renderer.dispose();
     this.admission.resources.dispose();
   }
+}
+
+/** Strict render-value equality without numeric tolerances. */
+function exactSameSpatialFrame(
+  left: QuickEditCameraTransform['spatial'],
+  right: QuickEditCameraTransform['spatial']
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    Object.is(left.perspective, right.perspective) &&
+    Object.is(left.windowMotion, right.windowMotion) &&
+    left.lockBackground === right.lockBackground &&
+    left.rotation.length === right.rotation.length &&
+    left.rotation.every((value, index) => Object.is(value, right.rotation[index])) &&
+    left.focus.length === right.focus.length &&
+    left.focus.every((entry, index) => {
+      const other = right.focus[index];
+      return (
+        !!other &&
+        Object.is(entry.weight, other.weight) &&
+        entry.settings.enabled === other.settings.enabled &&
+        entry.settings.mode === other.settings.mode &&
+        Object.is(entry.settings.x, other.settings.x) &&
+        Object.is(entry.settings.y, other.settings.y) &&
+        Object.is(entry.settings.width, other.settings.width) &&
+        Object.is(entry.settings.softness, other.settings.softness) &&
+        Object.is(entry.settings.strength, other.settings.strength)
+      );
+    })
+  );
+}
+
+function exactSameCameraTransform(
+  left: QuickEditCameraTransform,
+  right: QuickEditCameraTransform
+): boolean {
+  return (
+    Object.is(left.scale, right.scale) &&
+    Object.is(left.centerX, right.centerX) &&
+    Object.is(left.centerY, right.centerY) &&
+    exactSameSpatialFrame(left.spatial, right.spatial)
+  );
+}
+
+function exactSameMotionBlurCameras(
+  left: ReturnType<typeof quickEditMotionBlurCameras>,
+  right: ReturnType<typeof quickEditMotionBlurCameras>
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((sample, index) => {
+      const other = right[index];
+      return (
+        !!other &&
+        Object.is(sample.alpha, other.alpha) &&
+        exactSameCameraTransform(sample.camera, other.camera)
+      );
+    })
+  );
+}
+
+function sameExactCameraPoseAtTime(
+  previous: Description,
+  next: Description,
+  resultTime: number
+): boolean {
+  // A cursor-following magnifier also samples the path outside the camera transform.
+  const previousPaths = previous.sceneKey?.camera.paths;
+  const nextPaths = next.sceneKey?.camera.paths;
+  if (
+    next.scene.zoomRegions.some(
+      (region, index) =>
+        region.spotlight?.effect === 'magnify' &&
+        (region.followCursor ?? region.cursorFocus?.path.mode === 'follow') &&
+        previousPaths?.[index]?.path.segments !== nextPaths?.[index]?.path.segments
+    )
+  )
+    return false;
+  const canonicalPrevious = { ...previous.scene, output: previous.dimensions.canonical };
+  const canonicalNext = { ...next.scene, output: next.dimensions.canonical };
+  if (
+    !exactSameCameraTransform(
+      evaluateQuickEditCameraAtTime(previous.scene.zoomRegions, resultTime, canonicalPrevious),
+      evaluateQuickEditCameraAtTime(next.scene.zoomRegions, resultTime, canonicalNext)
+    )
+  )
+    return false;
+  if (
+    !exactSameMotionBlurCameras(
+      quickEditMotionBlurCameras(previous.scene.zoomRegions, resultTime, canonicalPrevious),
+      quickEditMotionBlurCameras(next.scene.zoomRegions, resultTime, canonicalNext)
+    )
+  )
+    return false;
+  if (
+    previous.dimensions.backing.width !== previous.dimensions.canonical.width ||
+    previous.dimensions.backing.height !== previous.dimensions.canonical.height
+  ) {
+    const backingPrevious = { ...previous.scene, output: previous.dimensions.backing };
+    const backingNext = { ...next.scene, output: next.dimensions.backing };
+    if (
+      !exactSameCameraTransform(
+        evaluateQuickEditCameraAtTime(previous.scene.zoomRegions, resultTime, backingPrevious),
+        evaluateQuickEditCameraAtTime(next.scene.zoomRegions, resultTime, backingNext)
+      )
+    )
+      return false;
+  }
+  return true;
 }
 
 /** Only closed cause codes and operation names can leave the presentation owner. */

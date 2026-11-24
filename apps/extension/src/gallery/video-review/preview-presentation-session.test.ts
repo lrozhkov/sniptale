@@ -1,6 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createManualPresentationOwner } from './preview-presentation-session';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
+import { sameQuickEditCamera } from '../../features/video/review/advanced/motion-blur';
+import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
+import {
+  reviewPreviewSceneKey,
+  type PreviewScene,
+} from '../../workflows/video-review/preview-scene';
+import type { Description, PresentationInput } from './preview-presentation-state';
 import type { GpuPreviewRenderer } from '../../features/video/composition/canvas/gpu-preview';
 import type { PreviewGpuCanvasFactory } from '../../workflows/video-review/preview-render-resources';
 const io = vi.hoisted(() => ({
@@ -16,6 +27,10 @@ const io = vi.hoisted(() => ({
     vi.fn<
       typeof import('../../workflows/video/effect-runtime-sandbox').createEffectRuntimeSandboxExecutor
     >(),
+  sourceProvider:
+    vi.fn<typeof import('../../workflows/video/preview-source').createPreviewSourceProvider>(),
+  decodedFrame:
+    vi.fn<typeof import('./preview-presentation-frame').captureDecodedReviewPreviewFrame>(),
   dispose: vi.fn(),
   presentation: vi.fn<typeof import('./preview-presentation').createReviewPreviewPresentation>(),
 }));
@@ -25,6 +40,21 @@ vi.mock('../../workflows/video-review/render-preview', () => ({
 vi.mock('../../workflows/video/effect-runtime-sandbox', () => ({
   createEffectRuntimeSandboxExecutor: io.executor,
 }));
+vi.mock('../../workflows/video/preview-source', () => ({
+  createPreviewSourceProvider: io.sourceProvider,
+}));
+vi.mock('./preview-presentation-frame', async (original) => {
+  const actual = await original<typeof import('./preview-presentation-frame')>();
+  return {
+    ...actual,
+    captureDecodedReviewPreviewFrame: (
+      ...args: Parameters<typeof actual.captureDecodedReviewPreviewFrame>
+    ) =>
+      io.decodedFrame.getMockImplementation()
+        ? io.decodedFrame(...args)
+        : actual.captureDecodedReviewPreviewFrame(...args),
+  };
+});
 vi.mock('./preview-presentation', () => ({
   createReviewPresentationPaintClock: () => ({}),
   createReviewPreviewPresentation: io.presentation.mockImplementation(() => ({
@@ -39,8 +69,11 @@ afterEach(() => {
   io.presentation.mockClear();
   io.dispose.mockClear();
   io.executor.mockClear();
+  io.sourceProvider.mockReset();
+  io.decodedFrame.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 it.each([
@@ -516,5 +549,585 @@ it('revokes decoded GPU ownership synchronously when presentation is lost', asyn
     expect.anything(),
     expect.objectContaining({ sourceIdentity: expect.any(String) })
   );
+  host.remove();
+});
+
+function createCameraWindowScene(args: {
+  pastX: number;
+  activeEndX: number;
+  futureX: number;
+  pathSmoothing?: number;
+  commentText?: string;
+  magnifier?: boolean;
+}): PreviewScene {
+  const makePath = (start: number, end: number, startX: number, endX: number) => ({
+    version: 1 as const,
+    mode: 'follow' as const,
+    smoothing: args.pathSmoothing ?? 0,
+    sensitivity: 1,
+    gapPolicy: 'hold' as const,
+    segments: [
+      {
+        id: `seg:${start}`,
+        start,
+        end,
+        binding: { kind: 'project' as const },
+        keys: [
+          {
+            id: `k1:${start}`,
+            time: start,
+            x: startX,
+            y: 0.5,
+            anchor: 'movement' as const,
+            interpolation: 'linear' as const,
+          },
+          {
+            id: `k2:${end}`,
+            time: end,
+            x: endX,
+            y: 0.5,
+            anchor: 'movement' as const,
+            interpolation: 'linear' as const,
+          },
+        ],
+      },
+    ],
+  });
+  const makeFocus = (...sample: Parameters<typeof makePath>) => {
+    const path = makePath(...sample);
+    return { path, observed: path };
+  };
+  const past = {
+    ...createQuickEditZoomRegion({ id: 'past', at: 15, duration: 5, endMax: 60 }),
+    transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+    enter: { type: 'none' as const, duration: 0 },
+    exit: { type: 'none' as const, duration: 0 },
+    followCursor: true,
+    cursorFocus: makeFocus(15, 20, 0.2, args.pastX),
+  };
+  const active = {
+    ...createQuickEditZoomRegion({ id: 'active', at: 34, duration: 4, endMax: 60 }),
+    cursorComposition: { mode: 'off' as const, amount: 0.5, smoothness: 0.6 },
+    transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+    enter: { type: 'none' as const, duration: 0 },
+    exit: { type: 'none' as const, duration: 0 },
+    followCursor: true,
+    cursorFocus: makeFocus(34, 38, 0.2, args.activeEndX),
+    ...(args.magnifier
+      ? { spotlight: { ...createQuickEditSpotlight(), effect: 'magnify' as const } }
+      : {}),
+  };
+  const future = {
+    ...createQuickEditZoomRegion({ id: 'future', at: 45, duration: 5, endMax: 60 }),
+    transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+    enter: { type: 'none' as const, duration: 0 },
+    exit: { type: 'none' as const, duration: 0 },
+    followCursor: true,
+    cursorFocus: makeFocus(45, 50, 0.2, args.futureX),
+  };
+  return {
+    source: { width: 1920, height: 1080 },
+    background: { enabled: false },
+    zoomRegions: [past, active, future],
+    comments: args.commentText
+      ? [
+          {
+            id: 'c1',
+            text: args.commentText,
+            resolvedText: args.commentText,
+            position: { x: 0.5, y: 0.5 },
+            renderToVideo: false,
+            attachment: 'viewport' as const,
+            style: 'card' as const,
+            theme: 'dark' as const,
+          } as unknown as PreviewScene['comments'][number],
+        ]
+      : [],
+    keys: [],
+    clicks: [],
+  };
+}
+
+function makeDescription(scene: PreviewScene, context: Record<string, unknown>): Description {
+  return {
+    renderer: 'gpu',
+    scene,
+    sceneKey: reviewPreviewSceneKey(scene, context),
+    dimensions: {
+      canonical: { width: 1280, height: 720 },
+      backing: { width: 1280, height: 720 },
+    },
+    cameraTransform: undefined,
+    sourceTime: 35.8,
+    fps: 30,
+  };
+}
+
+function createCameraWindowGpuFixture() {
+  vi.stubGlobal('VideoDecoder', class {});
+  vi.stubGlobal('VideoFrame', class {});
+  const host = document.createElement('div');
+  document.body.append(host);
+  const video = document.createElement('video');
+  Object.defineProperty(video, 'readyState', { configurable: true, value: 2 });
+  Object.defineProperty(video, 'duration', { configurable: true, value: 60 });
+  const cancelWarm = vi.fn();
+  const backend: GpuPreviewRenderer = {
+    allocatedBytes: 0,
+    render: vi.fn<GpuPreviewRenderer['render']>(),
+    dispose: vi.fn(),
+    createSurface: (canvas) => ({ canvas, present: async () => {}, dispose: vi.fn() }),
+  };
+  const renderPresentation = vi.fn(
+    async (
+      _prepared: unknown,
+      _frame: unknown,
+      _signal: AbortSignal,
+      acquire: PreviewGpuCanvasFactory
+    ) => {
+      const target = acquire({ width: 1280, height: 720 }, backend);
+      return {
+        canvas: target.canvas,
+        release: target.release,
+        outputKind: 'gpu-surface' as const,
+        retainedProviderBytes: () => 400,
+        isRetiredProvider: () => false,
+        geometry: null,
+        sourceTime: 35.8,
+        captionConflicts: [],
+        renderer: { backend: 'gpu' as const },
+      };
+    }
+  );
+  io.renderer.mockReturnValue(
+    Object.assign(
+      {
+        dispose: vi.fn(),
+        maximumInFlight: () => 2 as const,
+        cancelWarmAnnotations: cancelWarm,
+        prepare: vi.fn(async () => ({
+          release: vi.fn(),
+          allocationAssets: {
+            headerBitmap: null,
+            backgroundBitmap: null,
+            watermark: null,
+            previousWatermarkCache: null,
+          },
+          watermarkBounds: null,
+          captionConflicts: [],
+        })),
+      },
+      { renderPresentation }
+    )
+  );
+  io.sourceProvider.mockImplementation(
+    () =>
+      ({
+        acquire: vi.fn(async () => ({
+          bindings: new Map([['source', { target: 35.8, timestamp: 35.8, source: {} }]]),
+          release: vi.fn(),
+        })),
+        dispose: vi.fn(),
+      }) as unknown as ReturnType<typeof io.sourceProvider>
+  );
+  io.decodedFrame.mockImplementation((args) => ({
+    value: {
+      generation: args.sequence,
+      fps: 30,
+      sourceTime: args.time,
+      resultTime: args.time,
+      source: { backing: { width: 1280, height: 720 }, draw: vi.fn() },
+    },
+    release: args.releaseSource,
+  }));
+  return { host, video, cancelWarm };
+}
+
+it('requires exact pose equality for recorded camera updates during GPU playback', async () => {
+  const { host, video, cancelWarm } = createCameraWindowGpuFixture();
+  const report = vi.fn();
+  const position = {
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 35.8,
+    source: { kind: 'video' as const, sourceTime: 35.8, mediaTime: 35.8, segmentId: 'video:0' },
+    media: { sourceId: 'src', time: 35.8 },
+  };
+  const ctx = { epoch: 1, mapRevision: 1, seekRevision: 0, playing: true };
+  const d0 = makeDescription(
+    createCameraWindowScene({ pastX: 0.4, activeEndX: 0.8, futureX: 0.6 }),
+    ctx
+  );
+  const input = {
+    video: { current: video },
+    host: { current: host },
+    sourceIdentity: 'src',
+    playing: true,
+    interacting: false,
+    scene: d0.scene,
+    preferences: {
+      renderer: 'gpu' as const,
+      frameRate: '30' as const,
+      pausedQuality: 'same' as const,
+    },
+    readPosition: () => position,
+    pausedSourceTime: 35.8,
+    pausedResultTime: 35.8,
+    sourceToResult: (t: number) => t,
+  };
+  const cut = { read: vi.fn(() => null), retry: vi.fn(), current: null, plans: [] };
+  let activeRequests: {
+    scene: Description;
+    generation: string;
+    time: number;
+    quality: 'selected';
+  }[] = [];
+  let lastScene: Description | null = null;
+  let capturedHooks!: Parameters<typeof io.presentation>[0];
+  io.presentation.mockImplementationOnce((hooks) => {
+    capturedHooks = hooks;
+    return {
+      dispose: vi.fn(),
+      invalidate: vi.fn(),
+      update: vi.fn((next: { scene: unknown }) => {
+        const scene = next.scene as Description;
+        const adopted = lastScene
+          ? capturedHooks.canAdoptPlayingScene?.(lastScene, scene, activeRequests)
+          : false;
+        lastScene = scene;
+        return adopted ?? false;
+      }),
+    };
+  });
+  const owner = createManualPresentationOwner(
+    (() => ({ input, cut, placement: null })) as unknown as Parameters<
+      typeof createManualPresentationOwner
+    >[0],
+    report,
+    vi.fn(),
+    vi.fn()
+  );
+  io.renderer.mock.lastCall![0].allocation!.replaceLimits({
+    maximumManagedBytes: 100_000_000,
+    maximumCanvases: 4,
+  });
+  owner.update(d0, 1, false);
+
+  // Warm initial GPU surface front frame.
+  const initReq = { scene: d0, generation: '1', quality: 'selected' as const, time: 35.8 };
+  const initPrepared = await capturedHooks.prepare(initReq, new AbortController().signal);
+  initReq.time = capturedHooks.sampleTime(initReq);
+  const initCaptured = await capturedHooks.capture(
+    initPrepared.value,
+    initReq.time,
+    new AbortController().signal,
+    initReq
+  );
+  const initRendered = await capturedHooks.render(
+    initPrepared.value,
+    initCaptured.value,
+    initReq,
+    new AbortController().signal
+  );
+  capturedHooks.publish(initRendered.value, initReq);
+  initRendered.release();
+  initCaptured.release();
+  initPrepared.release();
+
+  // Admit an in-flight ordinary GPU request at 35.8 s.
+  const req1 = { scene: d0, generation: '1', quality: 'selected' as const, time: 35.8 };
+  const prep1 = await capturedHooks.prepare(req1, new AbortController().signal);
+  req1.time = capturedHooks.sampleTime(req1);
+  const cap1 = await capturedHooks.capture(
+    prep1.value,
+    req1.time,
+    new AbortController().signal,
+    req1
+  );
+  activeRequests = [req1];
+
+  // Past + future region segments refresh while active pose at 35.8 s is strictly identical -> adopt.
+  const d1 = makeDescription(
+    createCameraWindowScene({ pastX: 0.9, activeEndX: 0.8, futureX: 0.95 }),
+    ctx
+  );
+  expect(capturedHooks.canAdoptPlayingScene?.(d0, d1, [req1])).toBe(true);
+
+  cancelWarm.mockClear();
+  report.mockClear();
+  owner.update(d1, 2, false);
+  // Warm annotations are still cancelled because camera segments can change future cohorts.
+  expect(cancelWarm).toHaveBeenCalledOnce();
+  // Status stays ready rather than flashing pending during non-aborting drain.
+  expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'ready' }));
+
+  // Sub-tolerance (1e-8) pose delta: tolerance-based sameQuickEditCamera says true, strict gate rejects.
+  const dTiny = makeDescription(
+    createCameraWindowScene({ pastX: 0.9, activeEndX: 0.8 + 1e-8, futureX: 0.95 }),
+    ctx
+  );
+  const camBefore = evaluateQuickEditCameraAtTime(d0.scene.zoomRegions, 35.8, {
+    ...d0.scene,
+    output: d0.dimensions.canonical,
+  });
+  const camTiny = evaluateQuickEditCameraAtTime(dTiny.scene.zoomRegions, 35.8, {
+    ...dTiny.scene,
+    output: dTiny.dimensions.canonical,
+  });
+  expect(sameQuickEditCamera(camBefore, camTiny)).toBe(true);
+  expect(Object.is(camBefore.centerX, camTiny.centerX)).toBe(false);
+  expect(capturedHooks.canAdoptPlayingScene?.(d1, dTiny, [req1])).toBe(false);
+
+  // Unprepared / not-yet-captured request without receipt -> rejects.
+  const unpreparedReq = { scene: d0, generation: '1', quality: 'selected' as const, time: 35.8 };
+  expect(capturedHooks.canAdoptPlayingScene?.(d0, d1, [unpreparedReq])).toBe(false);
+
+  // Missing optional sceneKey on Description -> normal hard rejection.
+  expect(capturedHooks.canAdoptPlayingScene?.(d0, { ...d1, sceneKey: undefined }, [req1])).toBe(
+    false
+  );
+
+  cap1.release();
+  prep1.release();
+  owner.dispose();
+  host.remove();
+});
+
+it('keeps hard camera updates for unsupported routes and invalidated transport', async () => {
+  const { host, video } = createCameraWindowGpuFixture();
+  let position: {
+    epoch: number;
+    mapRevision: number;
+    resultTime: number;
+    source: { kind: 'video' | 'freeze'; sourceTime: number; mediaTime: number; segmentId: string };
+    media: { sourceId: string; time: number };
+  } = {
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 35.8,
+    source: { kind: 'video', sourceTime: 35.8, mediaTime: 35.8, segmentId: 'video:0' },
+    media: { sourceId: 'src', time: 35.8 },
+  };
+  const ctx = { epoch: 1, mapRevision: 1, seekRevision: 0, playing: true };
+  const d0 = makeDescription(
+    createCameraWindowScene({ pastX: 0.4, activeEndX: 0.8, futureX: 0.6 }),
+    ctx
+  );
+  const d1 = makeDescription(
+    createCameraWindowScene({ pastX: 0.9, activeEndX: 0.8, futureX: 0.95 }),
+    ctx
+  );
+  const input = {
+    video: { current: video },
+    host: { current: host },
+    sourceIdentity: 'src',
+    playing: true,
+    interacting: false,
+    scene: d0.scene,
+    webcam: undefined as PresentationInput['webcam'],
+    preferences: {
+      renderer: 'gpu' as const,
+      frameRate: '30' as const,
+      pausedQuality: 'same' as const,
+    },
+    readPosition: () => position,
+    pausedSourceTime: 35.8,
+    pausedResultTime: 35.8,
+    sourceToResult: (t: number) => t,
+  };
+  let activeTransition: unknown = null;
+  const cut = {
+    read: vi.fn((time: number) => (time >= 35.88 ? activeTransition : null)),
+    retry: vi.fn(),
+    current: null,
+    plans: [],
+  };
+  const owner = createManualPresentationOwner(
+    (() => ({ input, cut, placement: null })) as unknown as Parameters<
+      typeof createManualPresentationOwner
+    >[0],
+    vi.fn(),
+    vi.fn(),
+    vi.fn()
+  );
+  io.renderer.mock.lastCall![0].allocation!.replaceLimits({
+    maximumManagedBytes: 100_000_000,
+    maximumCanvases: 4,
+  });
+  const hooks = io.presentation.mock.lastCall![0];
+  owner.update(d0, 1, false);
+
+  // Establish decoded GPU front frame.
+  const initReq = { scene: d0, generation: '1', quality: 'selected' as const, time: 35.8 };
+  const initPrep = await hooks.prepare(initReq, new AbortController().signal);
+  initReq.time = hooks.sampleTime(initReq);
+  const initCap = await hooks.capture(
+    initPrep.value,
+    initReq.time,
+    new AbortController().signal,
+    initReq
+  );
+  const initRen = await hooks.render(
+    initPrep.value,
+    initCap.value,
+    initReq,
+    new AbortController().signal
+  );
+  hooks.publish(initRen.value, initReq);
+  initRen.release();
+  initCap.release();
+  initPrep.release();
+
+  // Ordinary captured request (valid baseline).
+  const req = { scene: d0, generation: '1', quality: 'selected' as const, time: 35.8 };
+  const prep = await hooks.prepare(req, new AbortController().signal);
+  req.time = hooks.sampleTime(req);
+  const cap = await hooks.capture(prep.value, req.time, new AbortController().signal, req);
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(true);
+
+  const lensBefore = makeDescription(
+    createCameraWindowScene({ pastX: 0.4, activeEndX: 0.8, futureX: 0.6, magnifier: true }),
+    ctx
+  );
+  const lensAfter = makeDescription(
+    createCameraWindowScene({ pastX: 0.4, activeEndX: 0.9, futureX: 0.6, magnifier: true }),
+    ctx
+  );
+  const lensTime = position.resultTime;
+  const lensOutput = lensBefore.dimensions.canonical;
+  const cameraAtLens = ({ scene }: Description) =>
+    evaluateQuickEditCameraAtTime(scene.zoomRegions, lensTime, { ...scene, output: lensOutput });
+  const spotlights = ({ scene }: Description) =>
+    evaluateQuickEditSpotlightsAtTime({
+      regions: scene.zoomRegions,
+      time: lensTime,
+      output: lensOutput,
+      video: { x: 0, y: 0, ...lensOutput },
+      scale: 1,
+    });
+  expect(cameraAtLens(lensBefore)).toEqual(cameraAtLens(lensAfter));
+  expect(spotlights(lensBefore)).not.toEqual(spotlights(lensAfter));
+  const lensRequest = { ...req, scene: lensBefore };
+  const lensSignal = new AbortController().signal;
+  const lensPrepared = await hooks.prepare(lensRequest, lensSignal);
+  lensRequest.time = hooks.sampleTime(lensRequest);
+  const lensFrame = await hooks.capture(
+    lensPrepared.value,
+    lensRequest.time,
+    lensSignal,
+    lensRequest
+  );
+  expect(hooks.canAdoptPlayingScene?.(lensBefore, lensAfter, [lensRequest])).toBe(false);
+  lensFrame.release();
+  lensPrepared.release();
+
+  // Enter the pre-seam blend on the same source segment with an earlier ordinary request active.
+  const priorPosition = position;
+  position = {
+    ...position,
+    resultTime: 35.9,
+    source: { ...position.source, sourceTime: 35.9, mediaTime: 35.9 },
+  };
+  activeTransition = {
+    failed: false,
+    blend: {
+      plan: { type: 'dissolve', seam: 35.93, before: 0.05, after: 0.1 },
+      incoming: 0.5,
+      beforeSeam: true,
+    },
+    frames: { left: {}, right: {} },
+    lease: { active: true, retain: () => vi.fn() },
+  };
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+  expect(cut.read).toHaveBeenLastCalledWith(position.resultTime, false);
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [])).toBe(false);
+
+  // A request captured during the blend also cannot be retained after the blend ends.
+  const cutReq = { scene: d0, generation: '1', quality: 'selected' as const, time: 35.8 };
+  const cutPrep = await hooks.prepare(cutReq, new AbortController().signal);
+  cutReq.time = hooks.sampleTime(cutReq);
+  const cutCap = await hooks.capture(
+    cutPrep.value,
+    cutReq.time,
+    new AbortController().signal,
+    cutReq
+  );
+  activeTransition = null;
+  position = priorPosition;
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [cutReq])).toBe(false);
+  cutCap.release();
+  cutPrep.release();
+
+  // Freeze -> rejected.
+  position = { ...position, source: { ...position.source, kind: 'freeze' } };
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+  position = { ...position, source: { ...position.source, kind: 'video' } };
+  position = { ...position, source: { ...position.source, segmentId: 'video:1' } };
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+  position = { ...position, source: { ...position.source, segmentId: 'video:0' } };
+
+  const webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 160, height: 90 },
+    d0.dimensions.canonical
+  );
+  input.webcam = {
+    settings: webcam,
+    disabled: false,
+    onResourceReady: vi.fn(),
+    editor: {
+      selection: { kind: 'webcam' },
+      placement: webcam.placement,
+      crop: { zoom: 1, panX: 0, panY: 0 },
+      resourceAttempt: 0,
+      place: vi.fn(),
+      retry: vi.fn(),
+      selectVisible: vi.fn(),
+      time: position.resultTime,
+      sourceTime: position.resultTime,
+    },
+  };
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+  input.webcam = undefined;
+
+  // Legacy renderer -> rejected.
+  expect(hooks.canAdoptPlayingScene?.(d0, { ...d1, renderer: 'legacy' }, [req])).toBe(false);
+
+  // Paused / interacting -> rejected.
+  input.playing = false;
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+  input.playing = true;
+  input.interacting = true;
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+  input.interacting = false;
+
+  // Epoch / mapRevision / seekRevision change -> rejected.
+  position = { ...position, epoch: 2 };
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+  position = { ...position, epoch: 1, mapRevision: 2 };
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+  position = { ...position, mapRevision: 1 };
+  const dSeek = makeDescription(d1.scene, { ...ctx, seekRevision: 1 });
+  expect(hooks.canAdoptPlayingScene?.(d0, dSeek, [req])).toBe(false);
+
+  // Path metadata or non-camera comment change -> rejected.
+  const dMeta = makeDescription(
+    createCameraWindowScene({ pastX: 0.9, activeEndX: 0.8, futureX: 0.95, pathSmoothing: 0.4 }),
+    ctx
+  );
+  expect(hooks.canAdoptPlayingScene?.(d0, dMeta, [req])).toBe(false);
+  const dComment = makeDescription(
+    createCameraWindowScene({ pastX: 0.9, activeEndX: 0.8, futureX: 0.95, commentText: 'edited' }),
+    ctx
+  );
+  expect(hooks.canAdoptPlayingScene?.(d0, dComment, [req])).toBe(false);
+
+  // GPU context loss -> rejected.
+  io.renderer.mock.lastCall![0].onContextLost!();
+  expect(hooks.canAdoptPlayingScene?.(d0, d1, [req])).toBe(false);
+
+  cap.release();
+  prep.release();
+  owner.dispose();
   host.remove();
 });
