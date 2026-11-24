@@ -283,8 +283,9 @@ class ManualPresentationSession {
         ? {
             annotationWarmExecutor: (primary, canAdopt) =>
               this.playing
-                ? (primary?.createWarmExecutor?.(canAdopt) ??
-                  createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene-plan' }))
+                ? primary?.createWarmExecutor
+                  ? primary.createWarmExecutor(canAdopt)
+                  : createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene-plan' })
                 : undefined,
           }
         : {}),

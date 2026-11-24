@@ -315,7 +315,7 @@ it('uses the explicit plan-only factory only while GPU playback is active', () =
   owner.dispose();
 });
 
-it.each([true, false])('uses the primary startup capability or isolated fallback (%s)', (ready) => {
+it.each([true, false])('respects primary warm refusal without unowned fallback (%s)', (ready) => {
   io.renderer.mockReturnValue({ dispose: vi.fn(), maximumInFlight: () => 2 });
   const warm = { dispose: vi.fn(), renderFrame: vi.fn() };
   const primary = {
@@ -343,11 +343,13 @@ it.each([true, false])('uses the primary startup capability or isolated fallback
   expect(args.annotationWarmExecutor!(foreground)).toBeUndefined();
   expect(primary.createWarmExecutor).not.toHaveBeenCalled();
   owner.update({} as Parameters<typeof owner.update>[0], 1, false);
-  expect(args.annotationWarmExecutor!(foreground)).toBe(ready ? warm : primary);
+  expect(args.annotationWarmExecutor!(foreground)).toBe(ready ? warm : undefined);
   expect(primary.createWarmExecutor).toHaveBeenCalledOnce();
-  expect(io.executor).toHaveBeenCalledTimes(ready ? 1 : 2);
-  if (!ready)
-    expect(io.executor).toHaveBeenLastCalledWith({ compositionBackend: 'gpu-scene-plan' });
+  expect(io.executor).toHaveBeenCalledTimes(1);
+  const withoutWarmCapability = { dispose: vi.fn(), renderFrame: vi.fn() };
+  expect(args.annotationWarmExecutor!(withoutWarmCapability)).toBe(primary);
+  expect(io.executor).toHaveBeenCalledTimes(2);
+  expect(io.executor).toHaveBeenLastCalledWith({ compositionBackend: 'gpu-scene-plan' });
   owner.dispose();
 });
 

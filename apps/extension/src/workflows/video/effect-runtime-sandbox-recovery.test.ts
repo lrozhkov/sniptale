@@ -2,11 +2,15 @@
 
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type {
-  EffectRuntimeFrameResult,
-  EffectRuntimeRenderCommand,
-  EffectRuntimeRenderMessage,
+import {
+  EFFECT_RUNTIME_SANDBOX_READY_MESSAGE,
+  type EffectRuntimeFrameResult,
+  type EffectRuntimeRenderCommand,
+  type EffectRuntimeRenderMessage,
+  type EffectRuntimeSceneResult,
 } from '../../contracts/effect-runtime/types';
+import { isRecord } from '../../contracts/effect-runtime/identity';
+import { createEffectRuntimeSandboxExecutor } from './effect-runtime-sandbox';
 import { EffectRuntimeSandboxSessionManager } from './effect-runtime-sandbox-session';
 import {
   createSandboxInputBitmap,
@@ -271,4 +275,186 @@ it('closes returned inputs from a stale response instead of retrying another req
   expect(requests).toHaveLength(1);
   manager.dispose();
   ports.forEach((port) => port.close());
+});
+
+function installGpuSceneResponder(
+  iframe: HTMLIFrameElement,
+  ports: MessagePort[],
+  respond: (request: EffectRuntimeRenderMessage, index: number) => unknown
+): EffectRuntimeRenderMessage[] {
+  const requests: EffectRuntimeRenderMessage[] = [];
+  vi.spyOn(iframe.contentWindow!, 'postMessage').mockImplementation((message, options) => {
+    if (!isRecord(message) || typeof message['connectionNonce'] !== 'string') {
+      throw new Error('Expected sandbox connection nonce');
+    }
+    const transfer =
+      isRecord(options) && Array.isArray(options['transfer']) ? options['transfer'] : [];
+    const control = transfer[0] as MessagePort;
+    ports.push(control);
+    control.onmessage = (event) => {
+      if (!isRecord(event.data) || !isRecord(event.data['request'])) {
+        throw new Error('Expected sandbox render request');
+      }
+      const request = event.data['request'] as unknown as EffectRuntimeRenderMessage;
+      requests.push(request);
+      const response = respond(request, requests.length);
+      if (response !== undefined) event.ports[0]?.postMessage(response);
+    };
+    control.start();
+    control.postMessage({
+      connectionNonce: message['connectionNonce'],
+      type: EFFECT_RUNTIME_SANDBOX_READY_MESSAGE,
+    });
+  });
+  return requests;
+}
+
+it('reuses loaded idle sessions across canAdopt and cache-miss retries', async () => {
+  const primary = createEffectRuntimeSandboxExecutor({
+    ownerDocument: document,
+    compositionBackend: 'gpu-scene',
+    timeoutMs: 100,
+  });
+  const ports: MessagePort[] = [];
+  const release = (result: EffectRuntimeSceneResult) => {
+    if (result.kind === 'frame') result.bitmap.close();
+  };
+  try {
+    const iframe0 = document.querySelectorAll('iframe')[0];
+    if (!iframe0?.contentWindow) throw new Error('Expected foreground iframe');
+    const r0 = installGpuSceneResponder(iframe0, ports, (request, index) =>
+      index === 1 ? failureResponse(request, 'cacheMiss', 'document') : frameResponse(request)
+    );
+    iframe0.dispatchEvent(new Event('load'));
+    const first = await primary.prepareGpuFrame!(commandWithRefs(0));
+    expect(first.kind).toBe('frame');
+    release(first);
+    expect(r0).toHaveLength(2);
+    const reuseContext = primary.gpuFrameReuseContext;
+
+    const warm1 = primary.createWarmExecutor!(() => true)!;
+    const iframe1 = document.querySelectorAll('iframe')[1];
+    if (!iframe1?.contentWindow) throw new Error('Expected warm iframe');
+    installGpuSceneResponder(iframe1, ports, (request) => frameResponse(request));
+    iframe1.dispatchEvent(new Event('load'));
+    release(await warm1.prepareGpuFrame!(commandWithRefs(1)));
+    warm1.dispose();
+
+    release(await primary.prepareGpuFrame!(commandWithRefs(2)));
+    expect(primary.gpuFrameReuseContext).toBe(reuseContext);
+    expect(document.querySelectorAll('iframe')).toHaveLength(2);
+    expect(iframe0.isConnected).toBe(true);
+
+    const warm2 = primary.createWarmExecutor!(() => true)!;
+    expect(document.querySelectorAll('iframe')).toHaveLength(2);
+    release(await warm2.prepareGpuFrame!(commandWithRefs(3)));
+    warm2.dispose();
+    expect(r0).toHaveLength(3);
+    release(await primary.prepareGpuFrame!(commandWithRefs(4)));
+    expect(primary.gpuFrameReuseContext).toBe(reuseContext);
+  } finally {
+    primary.dispose();
+    ports.forEach((port) => port.close());
+  }
+  expect(document.querySelectorAll('iframe')).toHaveLength(0);
+});
+
+it('keeps sticky unhealthy foreground out of recycle and preserves first error', async () => {
+  const primary = createEffectRuntimeSandboxExecutor({
+    ownerDocument: document,
+    compositionBackend: 'gpu-scene',
+    timeoutMs: 100,
+  });
+  const ports: MessagePort[] = [];
+  const release = (result: EffectRuntimeSceneResult) => {
+    if (result.kind === 'frame') result.bitmap.close();
+  };
+  try {
+    const iframe0 = document.querySelectorAll('iframe')[0];
+    if (!iframe0?.contentWindow) throw new Error('Expected foreground iframe');
+    installGpuSceneResponder(iframe0, ports, (request, index) =>
+      index === 1 ? failureResponse(request, 'resourceLimit') : frameResponse(request)
+    );
+    iframe0.dispatchEvent(new Event('load'));
+
+    await expect(primary.prepareGpuFrame!(commandWithRefs(0))).resolves.toMatchObject({
+      kind: 'error',
+      code: 'resourceLimit',
+    });
+    const recovered = await primary.prepareGpuFrame!(commandWithRefs(1));
+    expect(recovered.kind).toBe('frame');
+    release(recovered);
+
+    const warm1 = primary.createWarmExecutor!(() => true)!;
+    const iframe1 = document.querySelectorAll('iframe')[1];
+    if (!iframe1?.contentWindow) throw new Error('Expected warm iframe');
+    installGpuSceneResponder(iframe1, ports, (request) => frameResponse(request));
+    iframe1.dispatchEvent(new Event('load'));
+    release(await warm1.prepareGpuFrame!(commandWithRefs(2)));
+    warm1.dispose();
+
+    release(await primary.prepareGpuFrame!(commandWithRefs(3)));
+    expect(iframe0.isConnected).toBe(false);
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
+
+    const warm2 = primary.createWarmExecutor!(() => true)!;
+    const iframes = document.querySelectorAll('iframe');
+    expect(iframes).toHaveLength(2);
+    expect(iframes[1]).not.toBe(iframe0);
+    warm2.dispose();
+  } finally {
+    primary.dispose();
+    ports.forEach((port) => port.close());
+  }
+  expect(document.querySelectorAll('iframe')).toHaveLength(0);
+});
+
+it('does not recycle an unloaded session and preserves foreground circuitOpen', async () => {
+  const primary = createEffectRuntimeSandboxExecutor({
+    ownerDocument: document,
+    compositionBackend: 'gpu-scene',
+    timeoutMs: 100,
+  });
+  const ports: MessagePort[] = [];
+  const release = (result: EffectRuntimeSceneResult) => {
+    if (result.kind === 'frame') result.bitmap.close();
+  };
+  try {
+    const iframe0 = document.querySelectorAll('iframe')[0];
+    if (!iframe0) throw new Error('Expected unloaded foreground iframe');
+    const warm1 = primary.createWarmExecutor!(() => true)!;
+    const iframe1 = document.querySelectorAll('iframe')[1];
+    if (!iframe1?.contentWindow) throw new Error('Expected warm iframe');
+    installGpuSceneResponder(iframe1, ports, (request) => frameResponse(request));
+    iframe1.dispatchEvent(new Event('load'));
+    release(await warm1.prepareGpuFrame!(commandWithRefs(0)));
+    warm1.dispose();
+
+    release(await primary.prepareGpuFrame!(commandWithRefs(1)));
+    expect(iframe0.isConnected).toBe(false);
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
+  } finally {
+    primary.dispose();
+    ports.forEach((port) => port.close());
+  }
+  expect(document.querySelectorAll('iframe')).toHaveLength(0);
+
+  const failedPrimary = createEffectRuntimeSandboxExecutor({
+    ownerDocument: document,
+    compositionBackend: 'gpu-scene',
+    timeoutMs: 100,
+  });
+  try {
+    const brokenIframe = document.querySelectorAll('iframe')[0];
+    if (!brokenIframe) throw new Error('Expected failing iframe');
+    brokenIframe.dispatchEvent(new Event('error'));
+    await Promise.resolve();
+    await expect(failedPrimary.prepareGpuFrame!(commandWithRefs(2))).resolves.toMatchObject({
+      kind: 'error',
+      code: 'circuitOpen',
+    });
+  } finally {
+    failedPrimary.dispose();
+  }
+  expect(document.querySelectorAll('iframe')).toHaveLength(0);
 });
