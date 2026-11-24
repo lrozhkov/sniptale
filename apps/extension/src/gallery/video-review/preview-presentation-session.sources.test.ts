@@ -8,6 +8,7 @@ import { createQuickEditWebcam } from '../../features/video/review/advanced/webc
 import { afterEach, expect, it, vi } from 'vitest';
 import { VideoSample } from 'mediabunny';
 import { createManualPresentationOwner } from './preview-presentation-session';
+import { ReviewObsoletePresentation } from './preview-presentation';
 import type {
   PresentationInput,
   Description,
@@ -44,7 +45,8 @@ vi.mock('../../workflows/video/preview-source', async (original) => ({
 vi.mock('../../workflows/video/preview-html-source', () => ({
   createPreviewHtmlSourceProvider: io.htmlProvider,
 }));
-vi.mock('./preview-presentation', () => ({
+vi.mock('./preview-presentation', async (original) => ({
+  ...(await original<typeof import('./preview-presentation')>()),
   createReviewPresentationPaintClock: () => ({}),
   createReviewPreviewPresentation: io.scheduler,
 }));
@@ -1099,5 +1101,194 @@ it('starts shader-only GL warmup for annotated scenes without endpoint assets or
   expect(io.renderPresentation.mock.calls[3]![1].boundary).toBeUndefined();
   expect(io.prepareGlTransition).toHaveBeenCalledTimes(2);
   warmGate.resolve();
+  prepared.release();
+});
+
+it('gates only older cross-segment GPU deadline frames before draw', async () => {
+  const f = sourceSession();
+  const zoom = createQuickEditZoomRegion({ id: 'after-cut', at: 6.94, duration: 1, endMax: 20 });
+  f.input.scene = { ...f.input.scene, zoomRegions: [zoom] };
+  f.description.scene = f.input.scene;
+  const incoming = {
+    acquire: vi.fn<PreviewSourceProvider['acquire']>().mockResolvedValue(f.lease),
+    dispose: vi.fn(),
+    retainSources: vi.fn(),
+  };
+  io.provider.mockReturnValueOnce(f.provider).mockReturnValueOnce(incoming);
+  f.description.fps = 30;
+  f.input.cut = {
+    file: new File([], 'clip.webm'),
+    duration: 20,
+    edits: [{ kind: 'cut', id: 'skip', start: 6, end: 10, requestedStart: 6, requestedEnd: 10 }],
+    time: 5.9,
+  };
+  let live = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 5.9,
+    source: { kind: 'video' as const, sourceTime: 5.9, mediaTime: 5.9, segmentId: 'video:0' },
+    media: null,
+  };
+  f.input.readPosition = () => live;
+  const rendered = vi.fn();
+  io.renderPresentation.mockImplementation(
+    async (_prepared: unknown, frame: { beforePresentationDraw?: () => void }) => {
+      frame.beforePresentationDraw?.();
+      rendered();
+      return {
+        canvas: document.createElement('canvas'),
+        outputKind: 'gpu-surface',
+        renderer: { backend: 'gpu' },
+        release: vi.fn(),
+      };
+    }
+  );
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const initialRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.9,
+  };
+  f.hooks.sampleTime(initialRequest);
+  await vi.waitFor(() => expect(incoming.acquire).toHaveBeenCalledOnce());
+  await Promise.resolve();
+  await Promise.resolve();
+  const initial = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5.9, sourceTime: 5.9 },
+    initialRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.calls[0]![1].beforePresentationDraw).toBeUndefined();
+  f.hooks.publish(initial.value, initialRequest);
+  initial.release();
+
+  const outgoingRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.9,
+  };
+  const midRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.9,
+  };
+  const futureRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.9,
+  };
+  const outgoingTime = f.hooks.sampleTime(outgoingRequest);
+  const midTime = f.hooks.sampleTime(midRequest);
+  const futureTime = f.hooks.sampleTime(futureRequest);
+  expect(outgoingTime).toBeLessThan(6);
+  expect(midTime).toBeGreaterThan(outgoingTime);
+  expect(futureTime).toBe(6);
+
+  live = {
+    ...live,
+    resultTime: 5.98,
+    source: { kind: 'video', sourceTime: 5.98, mediaTime: 5.98, segmentId: 'video:0' },
+  };
+  const sameSegment = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: outgoingTime, sourceTime: outgoingTime },
+    outgoingRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.lastCall![1].beforePresentationDraw).toEqual(
+    expect.any(Function)
+  );
+  sameSegment.release();
+
+  const execution = Promise.withResolvers<void>();
+  io.renderPresentation.mockImplementationOnce(
+    async (_prepared: unknown, frame: { beforePresentationDraw?: () => void }) => {
+      await execution.promise;
+      frame.beforePresentationDraw?.();
+      throw new Error('The obsolete frame reached draw.');
+    }
+  );
+  const obsolete = f.hooks
+    .render(
+      prepared.value,
+      { ...f.captured.value, fps: 30, resultTime: midTime, sourceTime: midTime },
+      midRequest,
+      f.signal
+    )
+    .catch((error: unknown) => error);
+  const warmTime = zoom.start + 1 / 60;
+  expect(io.renderPresentation.mock.lastCall![1].boundary?.resultTime).toBe(warmTime);
+
+  const projectedIncoming = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: futureTime, sourceTime: 10 },
+    futureRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.lastCall![1].beforePresentationDraw).toEqual(
+    expect.any(Function)
+  );
+  expect(io.renderPresentation.mock.lastCall![1].boundary).toBeUndefined();
+  projectedIncoming.release();
+
+  live = {
+    ...live,
+    resultTime: 6.02,
+    source: { kind: 'video', sourceTime: 10.02, mediaTime: 10.02, segmentId: 'video:2' },
+  };
+  rendered.mockClear();
+  execution.resolve();
+  const rejection = await obsolete;
+  expect(rejection).toBeInstanceOf(ReviewObsoletePresentation);
+  expect(rejection).toMatchObject({ name: 'AbortError' });
+  expect(rendered).not.toHaveBeenCalled();
+
+  const successor = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: futureTime, sourceTime: 10 },
+    futureRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.lastCall![1].boundary?.resultTime).toBe(warmTime);
+  successor.release();
+  rendered.mockClear();
+
+  live = { ...live, epoch: 3 };
+  const afterSeek = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: outgoingTime, sourceTime: outgoingTime },
+    outgoingRequest,
+    f.signal
+  );
+  expect(rendered).toHaveBeenCalledOnce();
+  afterSeek.release();
+
+  live = { ...live, epoch: 2, mapRevision: 4 };
+  const afterMapChange = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: outgoingTime, sourceTime: outgoingTime },
+    outgoingRequest,
+    f.signal
+  );
+  expect(rendered).toHaveBeenCalledTimes(2);
+  afterMapChange.release();
+
+  live = { ...live, epoch: 2 };
+  f.input.playing = false;
+  f.session.update(f.description, 2, false);
+  const paused = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: outgoingTime, sourceTime: outgoingTime },
+    outgoingRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.lastCall![1].beforePresentationDraw).toBeUndefined();
+  paused.release();
   prepared.release();
 });

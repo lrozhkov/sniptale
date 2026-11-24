@@ -1,3 +1,10 @@
+/** Signals that an admitted presentation frame became obsolete before drawing. */
+export class ReviewObsoletePresentation extends DOMException {
+  constructor(message = 'Presentation frame became obsolete before draw.') {
+    super(message, 'AbortError');
+  }
+}
+
 /** A scheduler-owned value. Publication must copy or independently retain its front frame. */
 interface ReviewPresentationLease<T> {
   value: T;
@@ -247,6 +254,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           cancelTick();
       }
     } catch (error) {
+      if (error instanceof ReviewObsoletePresentation) return;
       if (current(version)) {
         failed = true;
         for (const request of active.keys()) request.abort();

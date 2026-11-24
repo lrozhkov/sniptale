@@ -3304,3 +3304,104 @@ it('admits shader-only GL warmup without exclusive execution or boundary graph w
     renderer.dispose();
   }
 });
+
+it('runs beforePresentationDraw after exclusive admission and skips allocation on refusal', async () => {
+  const fixture = await annotationsFixture();
+  const { resources } = setup();
+  const replaceLimits = vi.fn();
+  const makeOutput = () => ({
+    canvas: { ...dimensions.backing } as HTMLCanvasElement,
+    outputKind: 'gpu-surface' as const,
+    retainedProviderBytes: () => 0,
+    isRetiredProvider: () => false,
+    release: vi.fn(),
+  });
+  const started = Promise.withResolvers<void>();
+  const releaseFirst = Promise.withResolvers<void>();
+  const renderPresentation = vi.fn(async () => {
+    if (renderPresentation.mock.calls.length === 1) {
+      started.resolve();
+      await releaseFirst.promise;
+    }
+    return makeOutput();
+  });
+  io.gpu.mockReturnValue({
+    fallbackReason: undefined,
+    allocatedBytes: 0,
+    render: vi.fn(),
+    renderPresentation,
+    prepareBoundaryPipelines: vi.fn(),
+    prepareGlTransition: vi.fn(() => true),
+    releaseScene: vi.fn(),
+    dispose: vi.fn(),
+  });
+  vi.stubGlobal('navigator', { gpu: {} });
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    renderer: 'gpu',
+    maximumInFlight: 2,
+    allowBoundaryStaging: true,
+    annotationExecutor: () => fixture.executor,
+    allocation: { describe: allocationInput, replaceLimits },
+  });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(fixture.input, dimensions, signal);
+  const blend = reviewCutTransitionAt(2, [
+    {
+      id: 'cut',
+      type: 'dissolve',
+      seam: 2,
+      before: 0.5,
+      after: 0.5,
+      left: { start: 0, end: 1 },
+      right: { start: 3, end: 5 },
+    },
+  ])!;
+  const endpoint = { timestamp: 0.99, draw: vi.fn(), close: vi.fn() };
+  const transition = { blend, frames: { left: endpoint, right: { ...endpoint, timestamp: 3 } } };
+  const source = { ...frame().source, videoFrame: () => ({}) as VideoFrame };
+  const acquireOutput = vi.fn();
+  const first = renderer.renderPresentation(
+    prepared,
+    { ...frame(), source, playback: true, deadlineSlots: 4, transition },
+    signal,
+    acquireOutput
+  );
+  try {
+    await started.promise;
+    replaceLimits.mockClear();
+    const skip = new DOMException('Presentation frame became obsolete before draw.', 'AbortError');
+    const beforePresentationDraw = vi.fn(() => {
+      throw skip;
+    });
+    const skippedFrame = Object.assign(
+      { ...frame(), source, playback: true, deadlineSlots: 4 as const, transition },
+      { beforePresentationDraw }
+    );
+    const second = renderer.renderPresentation(prepared, skippedFrame, signal, acquireOutput);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(beforePresentationDraw).not.toHaveBeenCalled();
+    releaseFirst.resolve();
+    const firstResult = await first;
+    firstResult.release();
+    await expect(second).rejects.toBe(skip);
+    expect(beforePresentationDraw).toHaveBeenCalledOnce();
+    expect(replaceLimits).not.toHaveBeenCalled();
+    expect(renderPresentation).toHaveBeenCalledOnce();
+    const next = await renderer.renderPresentation(
+      prepared,
+      { ...frame(), source, playback: true, deadlineSlots: 4, transition },
+      signal,
+      acquireOutput
+    );
+    expect(next.renderer.backend).toBe('gpu');
+    expect(renderPresentation).toHaveBeenCalledTimes(2);
+    expect(replaceLimits).toHaveBeenCalled();
+    next.release();
+  } finally {
+    releaseFirst.resolve();
+    prepared.release();
+    renderer.dispose();
+  }
+});

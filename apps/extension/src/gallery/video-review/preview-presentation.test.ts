@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
+  ReviewObsoletePresentation,
   type ReviewPresentationState,
 } from './preview-presentation';
 
@@ -868,5 +869,77 @@ it('retains publication order when an intake tick skips a frame between two read
   for (let turn = 0; turn < 12; turn++) await flush();
   expect(f.dependencies.render).toHaveBeenCalledTimes(4);
   expect(f.dependencies.publish).toHaveBeenCalledTimes(4);
+  f.scheduler.dispose();
+});
+
+it('skips obsolete presentation without failing siblings or breaking publication order', async () => {
+  const f = fixture(
+    true,
+    3,
+    false,
+    () => true,
+    () => true
+  );
+  f.scheduler.update({ ...f.state, frameRate: 60 });
+  await f.step(0);
+  expect(f.dependencies.publish).toHaveBeenCalledOnce();
+  f.dependencies.prepare.mockClear();
+  f.dependencies.capture.mockClear();
+  f.dependencies.render.mockClear();
+  f.dependencies.publish.mockClear();
+  const prepared1 = f.lease('prepared-1');
+  const prepared2 = f.lease('prepared-2');
+  const prepared3 = f.lease('prepared-3');
+  const captured1 = f.lease('captured-1');
+  const captured2 = f.lease('captured-2');
+  const captured3 = f.lease('captured-3');
+  const completed1 = f.lease('one');
+  const completed3 = f.lease('three');
+  const one = deferred<typeof f.completed>();
+  const two = deferred<typeof f.completed>();
+  const three = deferred<typeof f.completed>();
+  f.dependencies.prepare
+    .mockResolvedValueOnce(prepared1)
+    .mockResolvedValueOnce(prepared2)
+    .mockResolvedValueOnce(prepared3);
+  f.dependencies.capture
+    .mockReturnValueOnce(captured1)
+    .mockReturnValueOnce(captured2)
+    .mockReturnValueOnce(captured3);
+  f.dependencies.render
+    .mockReturnValueOnce(one.promise)
+    .mockReturnValueOnce(two.promise)
+    .mockReturnValueOnce(three.promise);
+  await f.step(16);
+  await f.step(32);
+  await f.step(48);
+  expect(f.dependencies.render).toHaveBeenCalledTimes(3);
+  const signal1 = f.dependencies.render.mock.calls[0]![3];
+  const signal3 = f.dependencies.render.mock.calls[2]![3];
+  three.resolve(completed3);
+  await flush();
+  expect(f.dependencies.publish).not.toHaveBeenCalled();
+  two.reject(new ReviewObsoletePresentation());
+  await flush();
+  await flush();
+  expect(f.dependencies.onError).not.toHaveBeenCalled();
+  expect(signal1.aborted).toBe(false);
+  expect(signal3.aborted).toBe(false);
+  expect(prepared2.release).toHaveBeenCalledOnce();
+  expect(captured2.release).toHaveBeenCalledOnce();
+  expect(f.dependencies.publish).not.toHaveBeenCalled();
+  one.resolve(completed1);
+  for (let turn = 0; turn < 8; turn++) await flush();
+  expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['one', 'three']);
+  expect(completed1.release).toHaveBeenCalledOnce();
+  expect(captured1.release).toHaveBeenCalledOnce();
+  expect(prepared1.release).toHaveBeenCalledOnce();
+  expect(completed3.release).toHaveBeenCalledOnce();
+  expect(captured3.release).toHaveBeenCalledOnce();
+  expect(prepared3.release).toHaveBeenCalledOnce();
+  const realAbort = new DOMException('Render aborted.', 'AbortError');
+  f.dependencies.render.mockRejectedValueOnce(realAbort);
+  await f.step(64);
+  expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(realAbort);
   f.scheduler.dispose();
 });

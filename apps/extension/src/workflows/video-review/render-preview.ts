@@ -130,6 +130,8 @@ type Drawable = Pick<VideoCompositionFrameSource, 'orientation'> & {
 type Frame = {
   /** Deadline requests may wait in the bounded output queue while GPU work keeps its own limit. */
   deadlineSlots?: 3 | 4;
+  /** Optional caller gate run once after execution admission and before render allocation or draw. */
+  beforePresentationDraw?(): void;
   /** A nearby composition sample for pipeline compilation with the captured source borrow. */
   boundary?: { resultTime: number; transition?: Frame['transition'] };
   /** Set by the mounted Gallery session during playback. */
@@ -1289,6 +1291,7 @@ export function createReviewPreviewRenderer(args: {
     try {
       releaseExecution = await execution.acquire(exclusive, renderingSignal);
       checkCurrent();
+      frame.beforePresentationDraw?.();
       admitRender(
         args.allocation,
         captured.prepared,

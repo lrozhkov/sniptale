@@ -14,6 +14,7 @@ import {
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
+  ReviewObsoletePresentation,
 } from './preview-presentation';
 import type { useReviewCutTransitionProvider } from './cut-transition-preview';
 import { createReviewWebcamPreviewSource } from './webcam-preview';
@@ -902,7 +903,8 @@ class ManualPresentationSession {
     const resultTime = candidate.time + period / 2;
     const transition = this.latest().cut.read(resultTime, false);
     if (transition && (!transition.frames || !transition.lease?.active)) return;
-    this.warmedBoundaries.add(candidate);
+    const claims = this.warmedBoundaries;
+    claims.add(candidate);
     return {
       value: {
         resultTime,
@@ -910,6 +912,7 @@ class ManualPresentationSession {
           ? { transition: { blend: transition.blend, frames: transition.frames } }
           : {}),
       },
+      releaseClaim: () => claims.delete(candidate),
       release: transition?.lease?.retain(),
     };
   }
@@ -934,6 +937,30 @@ class ManualPresentationSession {
     return undefined;
   }
 
+  private beforePresentationDraw(
+    request: object,
+    releaseWarmupClaim?: () => void
+  ): (() => void) | undefined {
+    if (!this.playing || this.interacting || this.rendererPreference !== 'gpu') return undefined;
+    if (!this.deadlineRequests.has(request)) return undefined;
+    const sampled = this.requestPositions.get(request);
+    const sampledSegment = sampled?.source?.segmentId;
+    const sampledResultTime = sampled?.resultTime;
+    if (!sampled || !sampledSegment || sampledResultTime == null) return undefined;
+    return () => {
+      if (!this.playing || this.interacting || this.rendererPreference !== 'gpu') return;
+      const live = this.latest().input.readPosition?.();
+      const liveSegment = live?.source?.segmentId;
+      if (!live || !liveSegment || live.resultTime === null) return;
+      if (live.epoch !== sampled.epoch || live.mapRevision !== sampled.mapRevision) return;
+      if (sampledSegment === liveSegment) return;
+      if (sampledResultTime < live.resultTime) {
+        releaseWarmupClaim?.();
+        throw new ReviewObsoletePresentation();
+      }
+    };
+  }
+
   private render = async (
     prepared: Prepared,
     frame: RenderFrame,
@@ -941,11 +968,13 @@ class ManualPresentationSession {
     signal: AbortSignal
   ) => {
     const boundary = this.upcomingGpuBoundary(frame);
+    const beforePresentationDraw = this.beforePresentationDraw(request, boundary?.releaseClaim);
     const presentationFrame = {
       ...frame,
       playback: this.playing,
       ...(request.deadlineSlots ? { deadlineSlots: request.deadlineSlots } : {}),
       ...(boundary ? { boundary: boundary.value } : {}),
+      ...(beforePresentationDraw ? { beforePresentationDraw } : {}),
     };
     const completed = await reviewExportPhase(signal, 'compose', () =>
       this.renderer.renderPresentation(prepared, presentationFrame, signal, (size, backend) => {
