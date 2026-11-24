@@ -39,8 +39,10 @@ export async function createGpuPreviewSlot({
   drain,
   preparePipelines,
   glTransitions,
+  fuseBloom,
 }: {
   glTransitions: ReturnType<typeof createGlTransitionGpu>;
+  fuseBloom: boolean;
   device: GPUDevice;
   format: GPUTextureFormat;
   sampler: GPUSampler;
@@ -73,8 +75,7 @@ export async function createGpuPreviewSlot({
     string,
     { texture: GPUTexture; reservation: Reservation; bytes: number }
   >();
-  const filter = await createGpuPreviewFilter(device, reserve).catch((error: unknown) => {
-    context.unconfigure();
+  const adaptPipelineError = (error: unknown): never => {
     if (
       typeof GPUPipelineError !== 'undefined' &&
       error instanceof GPUPipelineError &&
@@ -82,6 +83,10 @@ export async function createGpuPreviewSlot({
     )
       throw new GpuPreviewDeviceError('GPU preview pipeline device failure.', { cause: error });
     throw error;
+  };
+  const filter = await createGpuPreviewFilter(device, reserve).catch((error: unknown) => {
+    context.unconfigure();
+    return adaptPipelineError(error);
   });
   let cssFilter: Awaited<ReturnType<typeof createGpuPreviewCssFilter>> | null = null;
   let imageFilter: Awaited<ReturnType<typeof createSourceImageFilterGpu>> | null = null;
@@ -465,11 +470,11 @@ export async function createGpuPreviewSlot({
       outputTexture?: () => GPUTexture
     ) {
       check(request.signal);
-      let plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D);
+      let plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D, fuseBloom);
       const normalized = omitLeadingGroupCopies(request);
       if (normalized !== request) {
         request = normalized;
-        plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D);
+        plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D, fuseBloom);
       }
       device.pushErrorScope('validation');
       let scopeOpen = true;
@@ -488,31 +493,14 @@ export async function createGpuPreviewSlot({
           )
         );
         if (!cssFilter && plan.hasCssFilter)
-          cssFilter = await createGpuPreviewCssFilter(device, reserve).catch((error: unknown) => {
-            if (
-              typeof GPUPipelineError !== 'undefined' &&
-              error instanceof GPUPipelineError &&
-              error.reason === 'internal'
-            )
-              throw new GpuPreviewDeviceError('GPU preview pipeline device failure.', {
-                cause: error,
-              });
-            throw error;
-          });
-        if (!imageFilter && plan.imageFilters.size)
-          imageFilter = await createSourceImageFilterGpu(device, reserve).catch(
-            (error: unknown) => {
-              if (
-                typeof GPUPipelineError !== 'undefined' &&
-                error instanceof GPUPipelineError &&
-                error.reason === 'internal'
-              )
-                throw new GpuPreviewDeviceError('GPU preview pipeline device failure.', {
-                  cause: error,
-                });
-              throw error;
-            }
-          );
+          cssFilter = await createGpuPreviewCssFilter(device, reserve).catch(adaptPipelineError);
+        if (plan.imageFilters.size) {
+          if (!imageFilter)
+            imageFilter = await createSourceImageFilterGpu(device, reserve).catch(
+              adaptPipelineError
+            );
+          await imageFilter.prepare(plan.imageFilters.values()).catch(adaptPipelineError);
+        }
         check(request.signal);
         filter.beginFrame();
         cssFilter?.beginFrame();

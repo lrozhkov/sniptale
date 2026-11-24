@@ -2781,6 +2781,44 @@ it.each(['encode', 'validation', 'cancel'] as const)(
   }
 );
 
+it.each([
+  {
+    scenario: 'verified Intel Gen9',
+    info: { vendor: 'intel', architecture: 'gen-9', isFallbackAdapter: false },
+    fused: true,
+  },
+  {
+    scenario: 'fallback with the same adapter identity',
+    info: { vendor: 'intel', architecture: 'gen-9', isFallbackAdapter: true },
+    fused: false,
+  },
+  {
+    scenario: 'another hardware architecture',
+    info: { vendor: 'intel', architecture: 'gen-12', isFallbackAdapter: false },
+    fused: false,
+  },
+  { scenario: 'adapter without identity', info: undefined, fused: false },
+])('selects the exact Bloom plan for $scenario', async ({ info, fused }) => {
+  const g = graphics();
+  const adapter = await g.gpu.requestAdapter();
+  if (info && adapter) Object.assign(adapter, { info });
+  const renderer = await owner();
+  const input: GpuPreviewLayer = {
+    ...layer(),
+    imageFilters: {
+      stack: { version: 1, filters: [createSourceImageFilter('bloom', 'bloom')] },
+      logical: { width: 64, height: 36 },
+    },
+  };
+
+  (await renderer.render(request([input]))).close();
+  const pipelines = g.device.createRenderPipelineAsync.mock.calls.map(
+    ([descriptor]) => descriptor.fragment?.entryPoint
+  );
+  expect(pipelines.includes('fragmentKawaseBloom')).toBe(fused);
+  renderer.dispose();
+});
+
 it.each(['css', 'image'] as const)(
   'regenerates mips after changing an outer %s filter on a static group',
   async (kind) => {

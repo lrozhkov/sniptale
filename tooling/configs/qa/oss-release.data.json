@@ -471,7 +471,7 @@
     },
     {
       "archivePath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "6e94db6b20a7a78685c763046481b50970ebc08d0d60a6b6ef44d3ce46fa5857",
+      "sha256": "fc351f5f6f644d23b7aadb5ff5615f1e4713054a4425f674b9af5fbb3a3a34a1",
       "source": "THIRD_PARTY_NOTICES.md"
     },
     {
@@ -956,7 +956,7 @@
         "artifacts": [
           {
             "path": "apps/extension/src/features/image-filters/shader.ts",
-            "sha256": "9fb7c0b9376d24ffff124c75659cda8ae074cc3c48af2da01d3370319ab41437",
+            "sha256": "dfce4d19182b2868ecc847067ae72d9b3bbf48333fcf24e1b9936f34c92d2205",
             "sourceUrl": "https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de",
             "sourceSha256": "35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9"
           },

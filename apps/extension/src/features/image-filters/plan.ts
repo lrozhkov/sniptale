@@ -11,6 +11,7 @@ export interface SourceFilterStep {
     | 'kawase'
     | 'threshold'
     | 'bloom'
+    | 'kawase-bloom'
     | 'mix'
     | 'monochrome'
     | 'sepia'
@@ -22,6 +23,10 @@ export interface SourceFilterStep {
   base: SourceFilterTexture;
   output: 0 | 1 | 2;
   values: readonly number[];
+}
+interface SourceImageFilterCompileOptions {
+  /** Fuse positive-radius Bloom's final Kawase pass with its composite for GPU execution. */
+  fuseBloom?: boolean;
 }
 export interface SourceImageFilterProgram {
   logical: Readonly<SourceImageFilterSize>;
@@ -39,10 +44,12 @@ export function sourceImageFilterTick(projectTime: number): number {
 export function compileSourceImageFilters(
   value: unknown,
   logical: SourceImageFilterSize,
-  projectTime = 0
+  projectTime = 0,
+  options?: SourceImageFilterCompileOptions
 ): SourceImageFilterProgram {
   const stack = parseSourceImageFilterStack(value);
   const tick = sourceImageFilterTick(projectTime);
+  const fuseBloom = options?.fuseBloom === true;
   if (
     !stack ||
     ![logical.width, logical.height].every(
@@ -114,17 +121,27 @@ export function compileSourceImageFilters(
       ]);
       continue;
     }
-    if (entry.kind === 'bloom')
+    const bloom = entry.kind === 'bloom';
+    const mergeBloom = bloom && fuseBloom && entry.parameters.radius > 0;
+    if (bloom) {
       result = emit('threshold', base, base, [entry.parameters.threshold]);
-    if (entry.parameters.radius > 0)
-      for (let pass = 0; pass < 4; pass++)
+    }
+    if (entry.parameters.radius > 0) {
+      const passes = mergeBloom ? 3 : 4;
+      for (let pass = 0; pass < passes; pass++)
         result = emit('kawase', result, base, [entry.parameters.radius * (1 - pass / 4) + 0.5]);
-    result =
-      entry.kind === 'bloom'
-        ? emit('bloom', result, base, [entry.parameters.gain, entry.intensity])
-        : entry.intensity === 1
-          ? result
-          : emit('mix', result, base, [entry.intensity]);
+    }
+    if (bloom) {
+      if (mergeBloom)
+        result = emit('kawase-bloom', result, base, [
+          entry.parameters.radius * (1 - 3 / 4) + 0.5,
+          entry.parameters.gain,
+          entry.intensity,
+        ]);
+      else result = emit('bloom', result, base, [entry.parameters.gain, entry.intensity]);
+    } else if (entry.intensity !== 1) {
+      result = emit('mix', result, base, [entry.intensity]);
+    }
   }
   return Object.freeze({
     logical: Object.freeze({ ...logical }),

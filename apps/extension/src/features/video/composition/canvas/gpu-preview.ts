@@ -120,9 +120,15 @@ export async function createGpuPreviewRenderer(
   assertPresentationLimits(args);
   if (!navigator.gpu) return null;
   let device: GPUDevice;
+  let fuseBloom: boolean;
   try {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) return null;
+    const info = adapter.info;
+    // Fusion replaces the intermediate linear lookup with a half-float value at the texel center.
+    // Intel Gen9 preserves that value in validation. Other adapters keep the separate passes.
+    fuseBloom =
+      info?.vendor === 'intel' && info.architecture === 'gen-9' && info.isFallbackAdapter === false;
     device = await adapter.requestDevice();
   } catch (error) {
     throw new GpuPreviewDeviceError('GPU preview device is unavailable.', { cause: error });
@@ -298,6 +304,7 @@ export async function createGpuPreviewRenderer(
         drain,
         preparePipelines,
         glTransitions,
+        fuseBloom,
       });
     slots[0]!.value = await createSlot();
     const execute = async (request: GpuPreviewRequest, outputTexture?: () => GPUTexture) => {
@@ -342,10 +349,14 @@ export async function createGpuPreviewRenderer(
       },
       preparePipelines(request) {
         check(request.signal);
-        let plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D);
+        let plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D, fuseBloom);
         const normalized = omitLeadingGroupCopies(request);
         if (normalized !== request)
-          plan = validateGpuPreviewFrame(normalized, device.limits.maxTextureDimension2D);
+          plan = validateGpuPreviewFrame(
+            normalized,
+            device.limits.maxTextureDimension2D,
+            fuseBloom
+          );
         const transitions = new Map<string, GlTransitionSelection>();
         for (const composition of plan.glTransitions.values())
           if (!transitions.has(composition.selection.name))

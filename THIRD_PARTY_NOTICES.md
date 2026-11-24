@@ -242,7 +242,7 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 | Bundled file | Source URL | Source SHA-256 | Bundled SHA-256 |
 | --- | --- | --- | --- |
 | `apps/extension/src/features/image-filters/reference.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `450a1a4383b8472e4be3fca49ad42c266f0694647d236ce316640a16a7597186` |
-| `apps/extension/src/features/image-filters/shader.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `9fb7c0b9376d24ffff124c75659cda8ae074cc3c48af2da01d3370319ab41437` |
+| `apps/extension/src/features/image-filters/shader.ts` | https://codeload.github.com/pixijs/filters/tar.gz/e9d1ca987864f121680bb0d7e9612c05b37748de | `35a9c08c1a245f97181f62ed89e7ebe06b8559f4973f34abe47dd910a9fcc0b9` | `dfce4d19182b2868ecc847067ae72d9b3bbf48333fcf24e1b9936f34c92d2205` |
 
 ## Production dependency licenses
 

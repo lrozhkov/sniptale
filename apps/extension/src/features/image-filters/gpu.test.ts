@@ -85,3 +85,131 @@ it('releases partial allocation after refusal and permits a later retry', async 
   owner.dispose();
   expect(owner.allocatedBytes).toBe(0);
 });
+function viewTextureId(value: unknown): number {
+  if (typeof value === 'object' && value !== null && 'textureId' in value) {
+    const id = value.textureId;
+    if (typeof id === 'number') return id;
+  }
+  throw new Error('Expected mocked texture view.');
+}
+function pipelineEntryPoints(mock: ReturnType<typeof graphics>) {
+  return mock.device.createRenderPipelineAsync.mock.calls.map(
+    ([desc]) => desc.fragment?.entryPoint
+  );
+}
+it('skips fused pipeline for Sharpen, Blur-only, and zero-radius Bloom', async () => {
+  const { mock, device, owner, source } = await fixture();
+  const zeroBloom = createSourceImageFilter('bloom', 'zero');
+  if (zeroBloom.kind !== 'bloom') throw new Error('Expected Bloom.');
+  zeroBloom.parameters.radius = 0;
+  const programs = [
+    createSourceImageFilter('sharpen', 's'),
+    createSourceImageFilter('blur', 'b'),
+    zeroBloom,
+  ].map((entry) =>
+    compileSourceImageFilters({ version: 1, filters: [entry] }, { width: 64, height: 48 }, 0, {
+      fuseBloom: true,
+    })
+  );
+  await owner.prepare(programs);
+  expect(pipelineEntryPoints(mock)).toEqual(['fragment']);
+  owner.beginFrame();
+  programs.forEach((program, index) => {
+    owner.encode(device.createCommandEncoder(), source, `p-${index}`, program);
+  });
+  const basePipeline = await mock.device.createRenderPipelineAsync.mock.results[0]?.value;
+  expect(mock.pass.setPipeline.mock.calls.every(([pipeline]) => pipeline === basePipeline)).toBe(
+    true
+  );
+  owner.endFrame();
+  owner.dispose();
+});
+it('compiles fused Bloom lazily and encodes non-aliasing targets', async () => {
+  const { mock, device, owner, source } = await fixture();
+  const fused = compileSourceImageFilters(
+    { version: 1, filters: [createSourceImageFilter('bloom', 'a')] },
+    { width: 64, height: 48 },
+    0,
+    { fuseBloom: true }
+  );
+  expect(fused.steps).toHaveLength(5);
+  expect(pipelineEntryPoints(mock)).toEqual(['fragment']);
+  owner.beginFrame();
+  expect(() => owner.encode(device.createCommandEncoder(), source, 'video', fused)).toThrow();
+  expect(owner.allocatedBytes).toBe(0);
+  owner.endFrame();
+  await owner.prepare([fused]);
+  await owner.prepare([fused]);
+  expect(pipelineEntryPoints(mock)).toEqual(['fragment', 'fragmentKawaseBloom']);
+  owner.beginFrame();
+  const result = owner.encode(device.createCommandEncoder(), source, 'video', fused);
+  expect(result).not.toBe(source);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(5);
+  expect(owner.allocatedBytes).toBe(fused.scratchCount * 64 * 48 * 8 + fused.steps.length * 64);
+  const basePipeline = await mock.device.createRenderPipelineAsync.mock.results[0]?.value;
+  const fusedPipeline = await mock.device.createRenderPipelineAsync.mock.results[1]?.value;
+  expect(mock.pass.setPipeline.mock.calls.map(([pipeline]) => pipeline)).toEqual([
+    basePipeline,
+    basePipeline,
+    basePipeline,
+    basePipeline,
+    fusedPipeline,
+  ]);
+  const encoderResult = mock.device.createCommandEncoder.mock.results.at(-1);
+  if (encoderResult?.type !== 'return') throw new Error('Expected encoder.');
+  const passes = encoderResult.value.beginRenderPass.mock.calls;
+  const binds = mock.device.createBindGroup.mock.calls;
+  const sourceId = viewTextureId(source.createView());
+  expect(passes).toHaveLength(5);
+  expect(binds).toHaveLength(5);
+  for (let i = 0; i < 5; i++) {
+    const attachment = [...passes[i]![0].colorAttachments][0];
+    const entries = [...binds[i]![0].entries];
+    const outputId = viewTextureId(attachment?.view);
+    const inputId = viewTextureId(entries[1]?.resource);
+    const baseId = viewTextureId(entries[2]?.resource);
+    expect(outputId).not.toBe(inputId);
+    expect(outputId).not.toBe(baseId);
+    if (i === 4) {
+      expect(inputId).not.toBe(sourceId);
+      expect(baseId).toBe(sourceId);
+    }
+  }
+  owner.endFrame();
+  owner.dispose();
+  expect(owner.allocatedBytes).toBe(0);
+});
+it('retries fused Bloom compilation after failure', async () => {
+  const { mock, device, owner, source } = await fixture();
+  const fused = compileSourceImageFilters(
+    { version: 1, filters: [createSourceImageFilter('bloom', 'a')] },
+    { width: 64, height: 48 },
+    0,
+    { fuseBloom: true }
+  );
+  const blur = compileSourceImageFilters(
+    { version: 1, filters: [createSourceImageFilter('blur', 'b')] },
+    { width: 64, height: 48 },
+    0,
+    { fuseBloom: true }
+  );
+  mock.device.createRenderPipelineAsync.mockRejectedValueOnce(new Error('Compile failed.'));
+  await expect(owner.prepare([fused])).rejects.toThrow('Compile failed.');
+  owner.beginFrame();
+  expect(() => owner.encode(device.createCommandEncoder(), source, 'fused', fused)).toThrow();
+  owner.encode(device.createCommandEncoder(), source, 'blur', blur);
+  owner.endFrame();
+  await owner.prepare([fused]);
+  expect(pipelineEntryPoints(mock)).toEqual([
+    'fragment',
+    'fragmentKawaseBloom',
+    'fragmentKawaseBloom',
+  ]);
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'fused', fused);
+  expect(mock.pass.setPipeline.mock.calls.at(-1)?.[0]).toBe(
+    await mock.device.createRenderPipelineAsync.mock.results[2]?.value
+  );
+  owner.endFrame();
+  owner.dispose();
+});

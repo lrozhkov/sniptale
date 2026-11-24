@@ -312,7 +312,8 @@ export function requiresGpuPreviewFilter(layer: GpuPreviewLayer) {
 /** Validate the complete graph before any resource mutation or command encoding. */
 export function validateGpuPreviewFrame(
   request: GpuPreviewRequest,
-  maximumTextureDimension: number
+  maximumTextureDimension: number,
+  fuseBloom = false
 ) {
   if (request.layers.length > MAX_LAYERS) throw new Error('GPU preview layer budget exceeded.');
   validSize(request.output, maximumTextureDimension);
@@ -376,7 +377,8 @@ export function validateGpuPreviewFrame(
         const program = compileSourceImageFilters(
           layer.imageFilters.stack,
           layer.imageFilters.logical,
-          layer.imageFilters.projectTime
+          layer.imageFilters.projectTime,
+          { fuseBloom }
         );
         if (program.steps.length) imageFilters.set(layer, program);
       }

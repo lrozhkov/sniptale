@@ -27,6 +27,7 @@ const modes = {
   pixelate: 8,
   vignette: 9,
   grain: 10,
+  'kawase-bloom': 11,
 };
 /** Borrows the existing compositor device. endFrame follows GPU completion, including aborted work. */
 export async function createSourceImageFilterGpu(
@@ -34,12 +35,16 @@ export async function createSourceImageFilterGpu(
   reserve: (bytes: number) => Reservation
 ) {
   const module = device.createShaderModule({ code: SOURCE_IMAGE_FILTER_SHADER });
-  const pipeline = await device.createRenderPipelineAsync({
-    layout: 'auto',
-    vertex: { module, entryPoint: 'vertex' },
-    fragment: { module, entryPoint: 'fragment', targets: [{ format: 'rgba16float' }] },
-    primitive: { topology: 'triangle-list' },
-  });
+  const createPipeline = (entryPoint: 'fragment' | 'fragmentKawaseBloom') =>
+    device.createRenderPipelineAsync({
+      layout: 'auto',
+      vertex: { module, entryPoint: 'vertex' },
+      fragment: { module, entryPoint, targets: [{ format: 'rgba16float' }] },
+      primitive: { topology: 'triangle-list' },
+    });
+  const pipeline = await createPipeline('fragment');
+  let kawaseBloomPipeline: GPURenderPipeline | null = null;
+  let kawaseBloomPending: Promise<GPURenderPipeline> | null = null;
   const sampler = device.createSampler({
     minFilter: 'linear',
     magFilter: 'linear',
@@ -82,6 +87,34 @@ export async function createSourceImageFilterGpu(
     get allocatedBytes() {
       return allocatedBytes;
     },
+    async prepare(programs: Iterable<SourceImageFilterProgram>) {
+      if (disposed) throw new SourceImageFilterError();
+      if (kawaseBloomPipeline) return;
+      let needsKawaseBloom = false;
+      for (const program of programs) {
+        if (program.steps.some((step) => step.kind === 'kawase-bloom')) {
+          needsKawaseBloom = true;
+          break;
+        }
+      }
+      if (!needsKawaseBloom) return;
+      if (!kawaseBloomPending) {
+        const pending = createPipeline('fragmentKawaseBloom').then(
+          (created) => {
+            if (kawaseBloomPending === pending) kawaseBloomPending = null;
+            if (!disposed) kawaseBloomPipeline = created;
+            return created;
+          },
+          (error: unknown) => {
+            if (kawaseBloomPending === pending) kawaseBloomPending = null;
+            throw error;
+          }
+        );
+        kawaseBloomPending = pending;
+      }
+      await kawaseBloomPending;
+      if (disposed) throw new SourceImageFilterError();
+    },
     beginFrame() {
       if (active || disposed) throw new SourceImageFilterError();
       active = true;
@@ -102,7 +135,8 @@ export async function createSourceImageFilterGpu(
         source.width <= 0 ||
         source.height <= 0 ||
         program.scratchCount < 1 ||
-        program.scratchCount > 3
+        program.scratchCount > 3 ||
+        (!kawaseBloomPipeline && program.steps.some((step) => step.kind === 'kawase-bloom'))
       )
         throw new SourceImageFilterError();
       used.add(key);
@@ -179,11 +213,12 @@ export async function createSourceImageFilterGpu(
               },
             ],
           });
-          pass.setPipeline(pipeline);
+          const activePipeline = step.kind === 'kawase-bloom' ? kawaseBloomPipeline! : pipeline;
+          pass.setPipeline(activePipeline);
           pass.setBindGroup(
             0,
             device.createBindGroup({
-              layout: pipeline.getBindGroupLayout(0),
+              layout: activePipeline.getBindGroupLayout(0),
               entries: [
                 { binding: 0, resource: { buffer: uniform.buffer } },
                 { binding: 1, resource: texture(step.input).createView() },
@@ -227,6 +262,8 @@ export async function createSourceImageFilterGpu(
     dispose() {
       if (disposed) return;
       disposed = true;
+      kawaseBloomPipeline = null;
+      kawaseBloomPending = null;
       if (!active) dropAll();
     },
   };
