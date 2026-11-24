@@ -56,7 +56,13 @@ export interface GpuPreviewLayer {
   };
   blend?: 'over' | 'add' | 'mask' | 'erase' | 'screen' | 'atop';
   /** Source-plane processing precedes camera, masks, and independent overlay layers. */
-  imageFilters?: { stack: SourceImageFilterStack; logical: Size; projectTime?: number | undefined };
+  imageFilters?: {
+    stack: SourceImageFilterStack;
+    logical: Size;
+    projectTime?: number | undefined;
+    /** Stable identity shared only by clones of the same retained decoded sample. */
+    reuseToken?: object | undefined;
+  };
   cssFilter?: { blur?: number; brightness?: number; saturate?: number };
   tint?: readonly [number, number, number, number];
   /** Coverage of the destination operation, not a mask in the source plane. */

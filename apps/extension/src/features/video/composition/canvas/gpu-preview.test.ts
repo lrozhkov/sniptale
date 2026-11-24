@@ -3391,3 +3391,214 @@ it('coordinates abort and disposal while shared source-filter compilation is pen
   expect(renderer2.allocatedBytes).toBe(0);
   expect(g2.device.destroy).toHaveBeenCalledOnce();
 });
+
+function fixedSharpenGlRequest(
+  selection: NonNullable<ReturnType<typeof createGlTransitionSelection>>,
+  options: {
+    reuseToken?: object;
+    fixedFilters?: NonNullable<GpuPreviewLayer['imageFilters']>['stack']['filters'];
+    progress?: number;
+    alphaMask?: GpuPreviewLayer['alphaMask'];
+    gl?: boolean;
+    signal?: AbortSignal;
+  } = {}
+) {
+  const movingFilters = [createSourceImageFilter('sharpen', 'moving')];
+  const fixedFilters = options.fixedFilters ?? [createSourceImageFilter('sharpen', 'fixed')];
+  const movingLayer: GpuPreviewLayer = {
+    ...layer(new VideoFrame(raster())),
+    imageFilters: {
+      stack: { version: 1, filters: movingFilters },
+      logical: { width: 32, height: 18 },
+    },
+  };
+  const fixedLayer: GpuPreviewLayer = {
+    ...layer(new VideoFrame(raster())),
+    imageFilters: {
+      stack: { version: 1, filters: fixedFilters },
+      logical: { width: 32, height: 18 },
+      ...(options.reuseToken ? { reuseToken: options.reuseToken } : {}),
+    },
+    ...(options.alphaMask ? { alphaMask: options.alphaMask } : {}),
+  };
+  const compositionGroup: GpuPreviewGroup = {
+    kind: 'group',
+    output: { width: 64, height: 36 },
+    logical: { width: 64, height: 36 },
+    layers: [movingLayer, fixedLayer],
+    ...(options.gl === false
+      ? {}
+      : {
+          composition: {
+            kind: 'gl-transition' as const,
+            selection,
+            progress: options.progress ?? 0.4,
+          },
+        }),
+  };
+  return request([layer(compositionGroup)], options.signal);
+}
+
+it('reuses a fixed plane only for a single Sharpen on GL presentation', async () => {
+  const g = graphics();
+  nativeFrames();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner({ reserve: g.reserve });
+  const surface = renderer.createSurface!(presentationCanvas().canvas);
+  const token = Object.freeze({});
+
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token, progress: 0.3 }));
+  const firstDraws = g.pass.draw.mock.calls.length;
+  const firstWrites = g.queue.writeBuffer.mock.calls.length;
+  const allocations = g.device.createTexture.mock.calls.length;
+
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token, progress: 0.6 }));
+  expect(g.pass.draw.mock.calls.length - firstDraws).toBe(firstDraws - 1);
+  expect(g.queue.writeBuffer.mock.calls.length - firstWrites).toBe(firstWrites - 1);
+  expect(g.device.createTexture).toHaveBeenCalledTimes(allocations);
+
+  // Downstream mask change still reuses the fixed source-plane Sharpen pass.
+  const beforeMask = g.pass.draw.mock.calls.length;
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, {
+      reuseToken: token,
+      progress: 0.7,
+      alphaMask: { source: raster(), rect: { x: 0, y: 0, width: 32, height: 18 } },
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeMask).toBe(firstDraws - 1);
+
+  // Changed Sharpen strength or any grain entry in the stack recomputes.
+  const stronger = createSourceImageFilter('sharpen', 'fixed');
+  if (stronger.kind !== 'sharpen') throw new Error('Expected Sharpen.');
+  stronger.parameters.strength = 0.9;
+  const beforeStrength = g.pass.draw.mock.calls.length;
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, { reuseToken: token, fixedFilters: [stronger] })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeStrength).toBe(firstDraws);
+
+  const neutralSepia = { ...createSourceImageFilter('sepia', 'neutral'), intensity: 0 };
+  const beforeSecond = g.pass.draw.mock.calls.length;
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, {
+      reuseToken: token,
+      fixedFilters: [stronger, neutralSepia],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeSecond).toBe(firstDraws);
+
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, { reuseToken: token, fixedFilters: [stronger] })
+  );
+  const disabledGrain = createSourceImageFilter('grain', 'grain');
+  disabledGrain.enabled = false;
+  const beforeGrain = g.pass.draw.mock.calls.length;
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, {
+      reuseToken: token,
+      fixedFilters: [stronger, disabledGrain],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeGrain).toBe(firstDraws);
+
+  // Re-warm on presentation, then verify bitmap render() and non-GL groups never reuse.
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+  const beforeBitmap = g.pass.draw.mock.calls.length;
+  (await renderer.render(fixedSharpenGlRequest(gl.selection, { reuseToken: token }))).close();
+  expect(g.pass.draw.mock.calls.length - beforeBitmap).toBe(firstDraws);
+
+  const beforeNonGl1 = g.pass.draw.mock.calls.length;
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token, gl: false }));
+  const nonGlDraws = g.pass.draw.mock.calls.length - beforeNonGl1;
+  const beforeNonGl2 = g.pass.draw.mock.calls.length;
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token, gl: false }));
+  expect(g.pass.draw.mock.calls.length - beforeNonGl2).toBe(nonGlDraws);
+});
+
+it('keeps fixed-side single-Sharpen reuse isolated across concurrent slots', async () => {
+  const g = graphics();
+  nativeFrames();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner({ maximumInFlight: 2, reserve: g.reserve });
+  const surfaces = [
+    renderer.createSurface!(presentationCanvas().canvas),
+    renderer.createSurface!(presentationCanvas().canvas),
+  ];
+  const token = Object.freeze({});
+  const slot0Fence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(slot0Fence.promise);
+
+  const slot0Warm = surfaces[0]!.present(
+    fixedSharpenGlRequest(gl.selection, { reuseToken: token })
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledOnce());
+  const coldDraws = g.pass.draw.mock.calls.length;
+
+  // Slot 1 warms independently while Slot 0 is in flight, then hits on its own second frame.
+  await surfaces[1]!.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - coldDraws).toBe(coldDraws);
+  const beforeSlot1Hit = g.pass.draw.mock.calls.length;
+  await surfaces[1]!.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - beforeSlot1Hit).toBe(coldDraws - 1);
+
+  slot0Fence.resolve();
+  await slot0Warm;
+  const beforeSlot0Hit = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - beforeSlot0Hit).toBe(coldDraws - 1);
+});
+
+it.each(['encode', 'validation', 'cancel'] as const)(
+  'invalidates fixed-side single-Sharpen reuse after %s failure',
+  async (failure) => {
+    const g = graphics();
+    nativeFrames();
+    const gl = glTransitionFixture(g);
+    const renderer = await owner();
+    const surface = renderer.createSurface!(presentationCanvas().canvas);
+    const token = Object.freeze({});
+
+    await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+    const coldDraws = g.pass.draw.mock.calls.length;
+
+    const controller = new AbortController();
+    const fence = deferred<void>();
+    if (failure === 'encode') {
+      let count = 0;
+      g.pass.draw.mockImplementation(() => {
+        if (++count === 3) throw new Error('partial sharpen encode');
+      });
+    } else if (failure === 'validation') {
+      g.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid sharpen output' });
+    } else {
+      g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+    }
+
+    const failed = surface.present(
+      fixedSharpenGlRequest(gl.selection, { reuseToken: token, signal: controller.signal })
+    );
+    const rejected = expect(failed).rejects.toThrow(
+      failure === 'cancel'
+        ? /abort/i
+        : failure === 'encode'
+          ? 'partial sharpen encode'
+          : 'invalid sharpen output'
+    );
+    if (failure === 'cancel') {
+      await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(2));
+      controller.abort();
+      fence.resolve();
+    }
+    await rejected;
+    g.pass.draw.mockImplementation(() => {});
+
+    const beforeRecovery = g.pass.draw.mock.calls.length;
+    await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+    expect(g.pass.draw.mock.calls.length - beforeRecovery).toBe(coldDraws);
+
+    const beforeHit = g.pass.draw.mock.calls.length;
+    await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+    expect(g.pass.draw.mock.calls.length - beforeHit).toBe(coldDraws - 1);
+  }
+);

@@ -193,6 +193,15 @@ export function createReviewGpuPreview(args: {
   let active = 0;
   let publicationHolds = 0;
   const failedProviders = new WeakSet<GpuPreviewRenderer>();
+  const fixedSampleTokens = new WeakMap<ReviewTransitionSample, object>();
+  const fixedSampleToken = (sample: ReviewTransitionSample) => {
+    let token = fixedSampleTokens.get(sample);
+    if (!token) {
+      token = Object.freeze({});
+      fixedSampleTokens.set(sample, token);
+    }
+    return token;
+  };
   let activeScene: PreviewScene | null = null;
   let activeDimensions: Dimensions | null = null;
   let activePainter: ReturnType<typeof createReviewBackgroundPainter> | null = null;
@@ -655,13 +664,28 @@ export function createReviewGpuPreview(args: {
           geometry.resultTime,
           input.transition.resultOffset
         );
+        const allowFixedSourceFilterReuse =
+          output.kind === 'presentation' && !input.exportEnhancer && transition.plan.type === 'gl';
+        const fixedSideIndex = transition.beforeSeam ? 1 : 0;
+        const expectedFixedSample = transition.beforeSeam
+          ? input.transition.frames.right
+          : input.transition.frames.left;
         const sources: Array<GpuPreviewGroup | ImageBitmap> = [];
-        for (const side of sides) {
+        for (const [sideIndex, side] of sides.entries()) {
           const frame = side.sample === moving ? input.frame : side.sample.toVideoFrame?.();
           if (!frame) throw new Error('Transition GPU pixels are unavailable.');
           if (frame !== input.frame) ownedFrames.push(frame);
           const currentScene =
             (await input.sceneAt?.(side.resultTime, side.sample.timestamp)) ?? scene;
+          const sourceFilterReuseToken =
+            currentScene.sourceFilters &&
+            allowFixedSourceFilterReuse &&
+            sideIndex === fixedSideIndex &&
+            side.sample !== moving &&
+            side.sample === expectedFixedSample &&
+            frame !== input.frame
+              ? fixedSampleToken(expectedFixedSample)
+              : undefined;
           const pose = reviewPresentedGeometry(
             currentScene,
             dimensions,
@@ -680,6 +704,7 @@ export function createReviewGpuPreview(args: {
                 side.sample === moving
                   ? input.orientation
                   : { rotation: side.sample.rotation ?? 0, flip: side.sample.flip ?? false },
+              ...(sourceFilterReuseToken ? { sourceFilterReuseToken } : {}),
             },
             side.sample
           );

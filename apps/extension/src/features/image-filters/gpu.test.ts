@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { graphics } from '../video/composition/canvas/gpu-preview.test-support';
-import { createSourceImageFilterGpu } from './gpu';
+import { createSourceImageFilterGpu, type SourceImageFilterReuseKey } from './gpu';
 import { createSourceImageFilter } from './contract';
 import { compileSourceImageFilters } from './plan';
 afterEach(() => {
@@ -264,5 +264,147 @@ it('retains the validated base shader on a fused Bloom validation failure', asyn
     await mock.device.createRenderPipelineAsync.mock.results[2]?.value
   );
   owner.endFrame();
+  owner.dispose();
+});
+function sharpenReuseKey(
+  sampleToken: object,
+  program: ReturnType<typeof compileSourceImageFilters>,
+  overrides?: Partial<SourceImageFilterReuseKey>
+): SourceImageFilterReuseKey {
+  const step = program.steps[0]!;
+  return {
+    sampleToken,
+    textureWidth: 64,
+    textureHeight: 48,
+    textureFormat: undefined,
+    preparedNative: false,
+    codedWidth: 64,
+    codedHeight: 48,
+    displayWidth: 64,
+    displayHeight: 48,
+    frameFormat: 'RGBA',
+    timestamp: 4_000_000,
+    duration: 33_333,
+    hasVisibleRect: false,
+    visibleX: 0,
+    visibleY: 0,
+    visibleWidth: 0,
+    visibleHeight: 0,
+    colorPrimaries: 'bt709',
+    colorTransfer: 'bt709',
+    colorMatrix: 'bt709',
+    colorFullRange: false,
+    strength: step.values[0]!,
+    intensity: step.values[1]!,
+    logicalWidth: program.logical.width,
+    logicalHeight: program.logical.height,
+    ...overrides,
+  };
+}
+it('reuses a validated single-Sharpen output on matching key without extra passes or allocations', async () => {
+  const { mock, device, owner, source } = await fixture();
+  const sharpen = compileSourceImageFilters(
+    { version: 1, filters: [createSourceImageFilter('sharpen', 's')] },
+    { width: 64, height: 48 }
+  );
+  const token = Object.freeze({});
+  const key = sharpenReuseKey(token, sharpen);
+  owner.beginFrame();
+  const first = owner.encode(device.createCommandEncoder(), source, 'video', sharpen, key);
+  owner.endFrame(true);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(1);
+  expect(mock.queue.writeBuffer).toHaveBeenCalledTimes(1);
+  const allocations = mock.device.createTexture.mock.calls.length;
+  const bytes = owner.allocatedBytes;
+
+  owner.beginFrame();
+  const second = owner.encode(device.createCommandEncoder(), source, 'video', sharpen, { ...key });
+  owner.endFrame(true);
+  expect(second).toBe(first);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(1);
+  expect(mock.queue.writeBuffer).toHaveBeenCalledTimes(1);
+  expect(mock.device.createTexture).toHaveBeenCalledTimes(allocations);
+  expect(owner.allocatedBytes).toBe(bytes);
+  owner.dispose();
+  expect(owner.allocatedBytes).toBe(0);
+});
+it('invalidates retained Sharpen output after changes or failures', async () => {
+  const { mock, device, owner, source } = await fixture();
+  const filter = createSourceImageFilter('sharpen', 's');
+  if (filter.kind !== 'sharpen') throw new Error('Expected Sharpen.');
+  const sharpen = compileSourceImageFilters(
+    { version: 1, filters: [filter] },
+    { width: 64, height: 48 }
+  );
+  const token = Object.freeze({});
+  const key = sharpenReuseKey(token, sharpen);
+
+  // Default endFrame() and endFrame(false) never commit reuse.
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', sharpen, key);
+  owner.endFrame();
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', sharpen, key);
+  owner.endFrame(false);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(2);
+
+  // Commit, hit once, then clear completed reuse on an incomplete frame.
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', sharpen, key);
+  owner.endFrame(true);
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', sharpen, key);
+  owner.endFrame(false);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(3);
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', sharpen, key);
+  owner.endFrame(true);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(4);
+
+  // Changed sample token, descriptor, or Sharpen program misses.
+  const otherTokenKey = sharpenReuseKey(Object.freeze({}), sharpen);
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', sharpen, otherTokenKey);
+  owner.endFrame(true);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(5);
+
+  const otherColorKey = sharpenReuseKey(otherTokenKey.sampleToken, sharpen, {
+    colorPrimaries: 'smpte170m',
+  });
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', sharpen, otherColorKey);
+  owner.endFrame(true);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(6);
+
+  filter.parameters.strength = 0.9;
+  const stronger = compileSourceImageFilters(
+    { version: 1, filters: [filter] },
+    { width: 64, height: 48 }
+  );
+  const strongerKey = sharpenReuseKey(otherTokenKey.sampleToken, stronger);
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', stronger, strongerKey);
+  owner.endFrame(true);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(7);
+
+  // Ineligible overwrite clears reuse so returning to the prior key recomputes.
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', stronger);
+  owner.endFrame(true);
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', stronger, strongerKey);
+  owner.endFrame(true);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(9);
+
+  // Encode failure and resize drop the entry cleanly.
+  mock.pass.draw.mockImplementationOnce(() => {
+    throw new Error('encode failed');
+  });
+  owner.beginFrame();
+  expect(() => owner.encode(device.createCommandEncoder(), source, 'video', stronger, key)).toThrow(
+    'encode failed'
+  );
+  owner.endFrame(false);
+  expect(owner.allocatedBytes).toBe(0);
   owner.dispose();
 });

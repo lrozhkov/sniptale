@@ -3,6 +3,100 @@ import type { SourceImageFilterProgram, SourceFilterTexture } from './plan';
 import { SOURCE_IMAGE_FILTER_SHADER } from './shader';
 type Reservation = { release(): void };
 type Uniform = { buffer: GPUBuffer; reservation: Reservation };
+export interface SourceImageFilterReuseKey {
+  readonly sampleToken: object;
+  readonly textureWidth: number;
+  readonly textureHeight: number;
+  readonly textureFormat: GPUTextureFormat | undefined;
+  readonly preparedNative: boolean;
+  readonly codedWidth: number;
+  readonly codedHeight: number;
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+  readonly frameFormat: VideoPixelFormat | null;
+  readonly timestamp: number;
+  readonly duration: number | null;
+  readonly hasVisibleRect: boolean;
+  readonly visibleX: number;
+  readonly visibleY: number;
+  readonly visibleWidth: number;
+  readonly visibleHeight: number;
+  readonly colorPrimaries: VideoColorPrimaries | null;
+  readonly colorTransfer: VideoTransferCharacteristics | null;
+  readonly colorMatrix: VideoMatrixCoefficients | null;
+  readonly colorFullRange: boolean | null;
+  readonly strength: number;
+  readonly intensity: number;
+  readonly logicalWidth: number;
+  readonly logicalHeight: number;
+}
+function isSingleSharpenProgram(program: SourceImageFilterProgram): boolean {
+  if (
+    program.steps.length !== 1 ||
+    program.scratchCount !== 1 ||
+    program.result !== 0 ||
+    !Number.isFinite(program.logical.width) ||
+    program.logical.width <= 0 ||
+    !Number.isFinite(program.logical.height) ||
+    program.logical.height <= 0
+  )
+    return false;
+  const step = program.steps[0]!;
+  return (
+    step.kind === 'sharpen' &&
+    step.input === -1 &&
+    step.base === -1 &&
+    step.output === 0 &&
+    step.values.length === 2 &&
+    Number.isFinite(step.values[0]) &&
+    Number.isFinite(step.values[1])
+  );
+}
+function matchesReuseKey(
+  key: SourceImageFilterReuseKey,
+  source: GPUTexture,
+  program: SourceImageFilterProgram
+): boolean {
+  const step = program.steps[0]!;
+  return (
+    Object.is(key.textureWidth, source.width) &&
+    Object.is(key.textureHeight, source.height) &&
+    Object.is(key.textureFormat, source.format) &&
+    Object.is(key.strength, step.values[0]) &&
+    Object.is(key.intensity, step.values[1]) &&
+    Object.is(key.logicalWidth, program.logical.width) &&
+    Object.is(key.logicalHeight, program.logical.height)
+  );
+}
+function sameReuseKey(a: SourceImageFilterReuseKey, b: SourceImageFilterReuseKey): boolean {
+  return (
+    a.sampleToken === b.sampleToken &&
+    Object.is(a.textureWidth, b.textureWidth) &&
+    Object.is(a.textureHeight, b.textureHeight) &&
+    Object.is(a.textureFormat, b.textureFormat) &&
+    a.preparedNative === b.preparedNative &&
+    Object.is(a.codedWidth, b.codedWidth) &&
+    Object.is(a.codedHeight, b.codedHeight) &&
+    Object.is(a.displayWidth, b.displayWidth) &&
+    Object.is(a.displayHeight, b.displayHeight) &&
+    Object.is(a.frameFormat, b.frameFormat) &&
+    Object.is(a.timestamp, b.timestamp) &&
+    Object.is(a.duration, b.duration) &&
+    a.hasVisibleRect === b.hasVisibleRect &&
+    Object.is(a.visibleX, b.visibleX) &&
+    Object.is(a.visibleY, b.visibleY) &&
+    Object.is(a.visibleWidth, b.visibleWidth) &&
+    Object.is(a.visibleHeight, b.visibleHeight) &&
+    Object.is(a.colorPrimaries, b.colorPrimaries) &&
+    Object.is(a.colorTransfer, b.colorTransfer) &&
+    Object.is(a.colorMatrix, b.colorMatrix) &&
+    Object.is(a.colorFullRange, b.colorFullRange) &&
+    Object.is(a.strength, b.strength) &&
+    Object.is(a.intensity, b.intensity) &&
+    Object.is(a.logicalWidth, b.logicalWidth) &&
+    Object.is(a.logicalHeight, b.logicalHeight)
+  );
+}
 type Entry = {
   width: number;
   height: number;
@@ -12,6 +106,8 @@ type Entry = {
   wantedTextures: number;
   wantedUniforms: number;
   failed: boolean;
+  completedReuseKey?: SourceImageFilterReuseKey | undefined;
+  pendingReuseKey?: SourceImageFilterReuseKey | undefined;
 };
 const BYTES_LIMIT = 256 * 1024 * 1024;
 const UNIFORM_BYTES = 64;
@@ -170,7 +266,8 @@ export async function createSourceImageFilterGpu(
       encoder: GPUCommandEncoder,
       source: GPUTexture,
       key: string,
-      program: SourceImageFilterProgram
+      program: SourceImageFilterProgram,
+      reuseKey?: SourceImageFilterReuseKey
     ): GPUTexture {
       if (!active || disposed) throw new SourceImageFilterError();
       if (!program.steps.length) return source;
@@ -201,11 +298,28 @@ export async function createSourceImageFilterGpu(
           wantedTextures: program.scratchCount,
           wantedUniforms: program.steps.length,
           failed: false,
+          completedReuseKey: undefined,
+          pendingReuseKey: undefined,
         };
         entries.set(key, entry);
       }
       entry.wantedTextures = program.scratchCount;
       entry.wantedUniforms = program.steps.length;
+      const effectiveReuseKey =
+        reuseKey && isSingleSharpenProgram(program) && matchesReuseKey(reuseKey, source, program)
+          ? reuseKey
+          : undefined;
+      if (
+        effectiveReuseKey &&
+        entry.completedReuseKey &&
+        entry.textures.length === 1 &&
+        sameReuseKey(entry.completedReuseKey, effectiveReuseKey)
+      ) {
+        entry.pendingReuseKey = undefined;
+        return entry.textures[0]!;
+      }
+      entry.completedReuseKey = undefined;
+      entry.pendingReuseKey = effectiveReuseKey;
       try {
         while (entry.textures.length < program.scratchCount) {
           const reservation = admit(source.width * source.height * 8);
@@ -279,10 +393,12 @@ export async function createSourceImageFilterGpu(
         return texture(program.result);
       } catch (error) {
         entry.failed = true;
+        entry.completedReuseKey = undefined;
+        entry.pendingReuseKey = undefined;
         throw error;
       }
     },
-    endFrame() {
+    endFrame(completed = false) {
       if (!active) return;
       active = false;
       if (disposed) {
@@ -303,6 +419,14 @@ export async function createSourceImageFilterGpu(
           uniform.buffer.destroy();
           uniform.reservation.release();
         }
+        if (completed) {
+          if (entry.pendingReuseKey !== undefined) {
+            entry.completedReuseKey = entry.pendingReuseKey;
+          }
+        } else {
+          entry.completedReuseKey = undefined;
+        }
+        entry.pendingReuseKey = undefined;
       }
     },
     dispose() {

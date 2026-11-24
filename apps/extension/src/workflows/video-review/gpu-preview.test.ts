@@ -2824,3 +2824,220 @@ it('keeps future boundary pipeline preparation from canceling active annotation 
     f.owner.dispose();
   }
 });
+
+function collectFilteredLayers(layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] {
+  const found: GpuPreviewLayer[] = [];
+  const seen = new Set<object>();
+  const visit = (items: readonly GpuPreviewLayer[]) => {
+    for (const layer of items) {
+      if (layer.imageFilters) found.push(layer);
+      if ('kind' in layer.source && layer.source.kind === 'group' && !seen.has(layer.source)) {
+        seen.add(layer.source);
+        visit(layer.source.layers);
+      }
+    }
+  };
+  visit(layers);
+  return found;
+}
+
+it('identifies the retained fixed side of a live GL transition', async () => {
+  const f = fixture();
+  const base = await dissolveInput(f);
+  const selection = createGlTransitionSelection('BowTie')!;
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const glPlan = { ...timing, type: 'gl' as const, selection, easing: 'LINEAR' as const };
+  const sharpenScene: PreviewScene = {
+    ...scene,
+    sourceFilters: { version: 1, filters: [createSourceImageFilter('sharpen', 's')] },
+  };
+  const requests: Parameters<GpuPreviewRenderer['render']>[0][] = [];
+  const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    requests.push(request);
+  });
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => ({ canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() }),
+  });
+  const acquireOutput = () => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: { canvas, present, dispose: vi.fn() }, release: vi.fn() };
+  };
+  try {
+    const glInput = {
+      ...base,
+      scene: sharpenScene,
+      geometry: reviewPresentedGeometry(sharpenScene, dimensions, 1.8),
+      transition: { ...base.transition, blend: { ...base.transition.blend, plan: glPlan } },
+      acquireOutput,
+      playback: true,
+    };
+    const out1 = await f.owner.renderPresentation(glInput);
+    const out2 = await f.owner.renderPresentation(glInput);
+    if (out1) out1.release();
+    if (out2) out2.release();
+    expect(requests).toHaveLength(2);
+    const sideLayers = (req: Parameters<GpuPreviewRenderer['render']>[0]) => {
+      const main = req.layers[0]!.source;
+      if (!('kind' in main) || main.kind !== 'group') throw new Error('Expected GL group.');
+      return [
+        collectFilteredLayers([main.layers[0]!]),
+        collectFilteredLayers([main.layers[1]!]),
+      ] as const;
+    };
+    const [moving1, fixed1] = sideLayers(requests[0]!);
+    const [moving2, fixed2] = sideLayers(requests[1]!);
+    expect(moving1[0]?.imageFilters?.reuseToken).toBeUndefined();
+    expect(moving2[0]?.imageFilters?.reuseToken).toBeUndefined();
+    const token1 = fixed1[0]?.imageFilters?.reuseToken;
+    const token2 = fixed2[0]?.imageFilters?.reuseToken;
+    expect(typeof token1).toBe('object');
+    expect(token1).not.toBeNull();
+    expect(token2).toBe(token1);
+
+    // Replacing the retained fixed sample mints a distinct token.
+    const replacementRight = { ...base.transition.frames.right };
+    const out3 = await f.owner.renderPresentation({
+      ...glInput,
+      transition: {
+        ...glInput.transition,
+        frames: { ...base.transition.frames, right: replacementRight },
+      },
+    });
+    if (out3) out3.release();
+    const [, fixed3] = sideLayers(requests[2]!);
+    expect(fixed3[0]?.imageFilters?.reuseToken).toBeDefined();
+    expect(fixed3[0]?.imageFilters?.reuseToken).not.toBe(token1);
+
+    // After crossing the seam, side 0 (left) becomes fixed and side 1 (right) becomes moving.
+    Object.assign(f.frame, { timestamp: 4_200_000 });
+    const afterSeam = await f.owner.renderPresentation({
+      ...glInput,
+      sourceTime: 4.2,
+      geometry: reviewPresentedGeometry(sharpenScene, dimensions, 2.2),
+      transition: {
+        ...glInput.transition,
+        blend: { ...glInput.transition.blend, beforeSeam: false, incoming: 0.7 },
+      },
+    });
+    if (afterSeam) afterSeam.release();
+    const [fixedLeft, movingRight] = sideLayers(requests[3]!);
+    expect(fixedLeft[0]?.imageFilters?.reuseToken).toBeDefined();
+    expect(fixedLeft[0]?.imageFilters?.reuseToken).not.toBe(token1);
+    expect(movingRight[0]?.imageFilters?.reuseToken).toBeUndefined();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('excludes other render routes from fixed GL source reuse', async () => {
+  const f = fixture();
+  const base = await dissolveInput(f);
+  const selection = createGlTransitionSelection('BowTie')!;
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const glPlan = { ...timing, type: 'gl' as const, selection, easing: 'LINEAR' as const };
+  const fadePlan = { ...timing, type: 'fade-black' as const, color: '#000000' };
+  const sharpenScene: PreviewScene = {
+    ...scene,
+    sourceFilters: { version: 1, filters: [createSourceImageFilter('sharpen', 's')] },
+  };
+  const presented: Parameters<GpuPreviewRenderer['render']>[0][] = [];
+  const prepared: Parameters<NonNullable<GpuPreviewRenderer['preparePipelines']>>[0][] = [];
+  const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    presented.push(request);
+  });
+  const preparePipelines = vi.fn(
+    async (request: Parameters<NonNullable<GpuPreviewRenderer['preparePipelines']>>[0]) => {
+      prepared.push(request);
+    }
+  );
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    preparePipelines,
+    createSurface: () => ({ canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() }),
+  });
+  const acquireOutput = () => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: { canvas, present, dispose: vi.fn() }, release: vi.fn() };
+  };
+  const samplingSpy = vi
+    .spyOn(sourceSampling, 'prepareReviewExportSourceSampling')
+    .mockResolvedValue(null);
+  io.render.mockImplementation(
+    async ({ output }) =>
+      ({
+        width: output.width,
+        height: output.height,
+        close: vi.fn(),
+      }) as unknown as ImageBitmap
+  );
+  try {
+    const glTransition = { ...base.transition, blend: { ...base.transition.blend, plan: glPlan } };
+    const glBase = {
+      ...base,
+      scene: sharpenScene,
+      geometry: reviewPresentedGeometry(sharpenScene, dimensions, 1.8),
+      transition: glTransition,
+    };
+    await f.owner.render(glBase);
+    expect(
+      collectFilteredLayers(io.render.mock.calls[0]![0].layers).every(
+        (layer) => layer.imageFilters?.reuseToken === undefined
+      )
+    ).toBe(true);
+
+    await f.owner.prepareBoundaryPipelines(glBase);
+    expect(
+      collectFilteredLayers(prepared[0]!.layers).every(
+        (layer) => layer.imageFilters?.reuseToken === undefined
+      )
+    ).toBe(true);
+
+    const frameSize = { displayWidth: scene.source.width, displayHeight: scene.source.height };
+    Object.assign(f.frame, frameSize);
+    Object.assign(base.transition.frames.right.toVideoFrame(), frameSize);
+    const exportOut = await f.owner.renderPresentation({
+      ...glBase,
+      acquireOutput,
+      exportEnhancer: { withEnhancedRegion: vi.fn(), dispose: vi.fn() },
+      sourceSample: { timestamp: 1.8, draw: vi.fn() },
+    });
+    if (exportOut) exportOut.release();
+    const dissolveOut = await f.owner.renderPresentation({
+      ...glBase,
+      transition: base.transition,
+      acquireOutput,
+    });
+    if (dissolveOut) dissolveOut.release();
+    const fadeOut = await f.owner.renderPresentation({
+      ...glBase,
+      transition: { ...base.transition, blend: { ...base.transition.blend, plan: fadePlan } },
+      acquireOutput,
+    });
+    if (fadeOut) fadeOut.release();
+    const rendersBeforeAnnotation = io.render.mock.calls.length;
+    const annotatedOut = await f.owner.renderPresentation({
+      ...glBase,
+      annotations: borrowedAnnotations().annotations,
+      acquireOutput,
+    });
+    expect(io.render.mock.calls.length).toBeGreaterThan(rendersBeforeAnnotation);
+    if (annotatedOut) annotatedOut.release();
+
+    expect(presented).toHaveLength(4);
+    for (const req of presented) {
+      expect(
+        collectFilteredLayers(req.layers).every(
+          (layer) => layer.imageFilters?.reuseToken === undefined
+        )
+      ).toBe(true);
+    }
+  } finally {
+    samplingSpy.mockRestore();
+    f.owner.dispose();
+  }
+});

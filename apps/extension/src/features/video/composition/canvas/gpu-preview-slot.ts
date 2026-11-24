@@ -2,6 +2,7 @@ import { createGpuPreviewGroupContents } from './gpu-preview-content';
 import {
   createSourceImageFilterGpu,
   type SourceImageFilterGpuPrograms,
+  type SourceImageFilterReuseKey,
 } from '../../../image-filters/gpu';
 import type { SourceImageFilterProgram } from '../../../image-filters/plan';
 import type { createGlTransitionGpu } from './gl-transition';
@@ -33,6 +34,58 @@ type Reservation = { release(): void };
 // WebGPU IDL flag values; the DOM types omit the GPU*Usage namespace constants.
 const TEXTURE_USAGE = 0x02 | 0x04 | 0x10;
 const UNIFORM_USAGE = 0x08 | 0x40;
+function fixedSingleSharpenReuseKey(
+  layer: GpuPreviewLayer,
+  sourceTexture: GPUTexture,
+  program: SourceImageFilterProgram,
+  preparedNative: boolean
+): SourceImageFilterReuseKey | undefined {
+  const imageFilters = layer.imageFilters;
+  const sampleToken = imageFilters?.reuseToken;
+  const frame = layer.source;
+  if (
+    !sampleToken ||
+    typeof sampleToken !== 'object' ||
+    !(frame instanceof VideoFrame) ||
+    !Number.isFinite(frame.timestamp)
+  )
+    return undefined;
+  const filters = imageFilters.stack.filters;
+  if (filters.some((entry) => entry.kind === 'grain')) return undefined;
+  const enabled = filters.filter((entry) => entry.enabled);
+  if (enabled.length !== 1 || enabled[0]?.kind !== 'sharpen') return undefined;
+  const [strength, intensity] = program.steps[0]?.values ?? [];
+  if (strength === undefined || intensity === undefined) return undefined;
+  const visible = frame.visibleRect;
+  const colorSpace = frame.colorSpace;
+  return {
+    sampleToken,
+    textureWidth: sourceTexture.width,
+    textureHeight: sourceTexture.height,
+    textureFormat: sourceTexture.format,
+    preparedNative,
+    codedWidth: frame.codedWidth,
+    codedHeight: frame.codedHeight,
+    displayWidth: frame.displayWidth,
+    displayHeight: frame.displayHeight,
+    frameFormat: frame.format ?? null,
+    timestamp: frame.timestamp,
+    duration: frame.duration ?? null,
+    hasVisibleRect: visible !== null && visible !== undefined,
+    visibleX: visible?.x ?? 0,
+    visibleY: visible?.y ?? 0,
+    visibleWidth: visible?.width ?? 0,
+    visibleHeight: visible?.height ?? 0,
+    colorPrimaries: colorSpace?.primaries ?? null,
+    colorTransfer: colorSpace?.transfer ?? null,
+    colorMatrix: colorSpace?.matrix ?? null,
+    colorFullRange: colorSpace?.fullRange ?? null,
+    strength,
+    intensity,
+    logicalWidth: program.logical.width,
+    logicalHeight: program.logical.height,
+  };
+}
 export async function createGpuPreviewSlot({
   device,
   format,
@@ -262,7 +315,8 @@ export async function createGpuPreviewSlot({
       logical: Size,
       prefix: string,
       destination: GPUTexture,
-      startIndex = 0
+      startIndex = 0,
+      inGlTransition = false
     ) => {
       const sources = layers.map((layer, index) => {
         const path = `${prefix}/${index + startIndex}`;
@@ -275,8 +329,8 @@ export async function createGpuPreviewSlot({
             if (transition) {
               const from = targetFor(`${path}/gl-from`, group.output),
                 to = targetFor(`${path}/gl-to`, group.output);
-              renderLayers([group.layers[0]!], group.output, group.logical, path, from);
-              renderLayers([group.layers[1]!], group.output, group.logical, path, to, 1);
+              renderLayers([group.layers[0]!], group.output, group.logical, path, from, 0, true);
+              renderLayers([group.layers[1]!], group.output, group.logical, path, to, 1, true);
               transitionResources.push(
                 glTransitions.encode({
                   encoder,
@@ -289,7 +343,16 @@ export async function createGpuPreviewSlot({
                   destination: source,
                 })
               );
-            } else renderLayers(group.layers, group.output, group.logical, path, source);
+            } else
+              renderLayers(
+                group.layers,
+                group.output,
+                group.logical,
+                path,
+                source,
+                0,
+                inGlTransition
+              );
             renderedGroups.set(group, source);
           }
         } else if (layer.source instanceof VideoFrame) {
@@ -328,7 +391,16 @@ export async function createGpuPreviewSlot({
         const imageFilterPlan = imageFilterPlans.get(layer);
         if (imageFilterPlan) {
           if (!imageFilter) throw new Error('GPU source image filter is unavailable.');
-          source = imageFilter.encode(encoder, source, path, imageFilterPlan);
+          const reuseKey =
+            outputTexture && inGlTransition
+              ? fixedSingleSharpenReuseKey(
+                  layer,
+                  source,
+                  imageFilterPlan,
+                  layer.source instanceof VideoFrame && preparedFrames.has(layer.source)
+                )
+              : undefined;
+          source = imageFilter.encode(encoder, source, path, imageFilterPlan, reuseKey);
         }
         if (layer.cssFilter) {
           if (!cssFilter) throw new Error('GPU preview CSS filter is unavailable.');
@@ -588,7 +660,7 @@ export async function createGpuPreviewSlot({
             }
             filter.endFrame(completed);
             cssFilter?.endFrame();
-            imageFilter?.endFrame();
+            imageFilter?.endFrame(completed);
           }
         }
       }
