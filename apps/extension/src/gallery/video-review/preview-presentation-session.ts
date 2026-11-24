@@ -937,6 +937,18 @@ class ManualPresentationSession {
     }
   }
 
+  private canReuseFreezeSource() {
+    const input = this.latest().input;
+    return (
+      !this.sourceUnsupported &&
+      this.playing &&
+      input.playing &&
+      !this.interacting &&
+      !input.interacting &&
+      this.rendererPreference === 'gpu'
+    );
+  }
+
   private async captureDecoded(
     args: Parameters<typeof captureReviewPreviewFrame>[0],
     sourceTime: number,
@@ -973,11 +985,22 @@ class ManualPresentationSession {
       if (predecessor) await predecessor;
       signal.throwIfAborted();
       const usingCompatibilitySource = this.sourceUnsupported;
+      const freezeCandidate =
+        !usingCompatibilitySource &&
+        !args.transition &&
+        sampled?.source?.kind === 'freeze' &&
+        sampled.source.mediaTime === sourceTime &&
+        sampled.resultTime === args.time &&
+        this.canReuseFreezeSource();
       if (usingCompatibilitySource) {
         if (!html) throw new PendingPresentation();
         lease = await html.acquire([this.sourceDemand(sourceTime)], signal);
       } else
-        lease = await provider.acquire([this.sourceDemand(sourceTime)], signal, { discontinuity });
+        lease = await provider.acquire(
+          [this.sourceDemand(sourceTime)],
+          signal,
+          freezeCandidate ? { discontinuity, sampleIdentity: true } : { discontinuity }
+        );
       signal.throwIfAborted();
       if (
         this.disposed ||
@@ -989,11 +1012,20 @@ class ManualPresentationSession {
         throw new PendingPresentation();
       const binding = lease?.bindings.get('source');
       if (!binding || !lease) throw new Error('Preview source frame is unavailable.');
+      const freezeSampleIdentity =
+        freezeCandidate &&
+        this.canReuseFreezeSource() &&
+        'sampleIdentity' in binding &&
+        typeof binding.sampleIdentity === 'object' &&
+        binding.sampleIdentity !== null
+          ? binding.sampleIdentity
+          : undefined;
       const ownedSource = lease;
       lease = null;
       const captured = captureDecodedReviewPreviewFrame({
         ...args,
         binding,
+        ...(freezeSampleIdentity ? { freezeSampleIdentity } : {}),
         releaseSource: () => ownedSource.release(),
         captureCamera: () => undefined,
       });

@@ -331,6 +331,12 @@ export function validateGpuPreviewFrame(
   let layerCount = 0;
   const pipelines = new Map<string, PreviewPipelineVariant>();
   const nativeFrames = new Set<VideoFrame>();
+  let staticFilterFrames:
+    | Map<
+        VideoFrame,
+        { layer: GpuPreviewLayer; path: string; inGlTransition: boolean; unique: boolean }
+      >
+    | undefined;
   const imageFilters = new Map<GpuPreviewLayer, SourceImageFilterProgram>();
   const glTransitions = new Map<GpuPreviewGroup, NonNullable<GpuPreviewGroup['composition']>>();
   const retainRaster = (
@@ -361,7 +367,8 @@ export function validateGpuPreviewFrame(
     output: Size,
     logical: Size,
     prefix: string,
-    depth: number
+    depth: number,
+    inGlTransition = false
   ) => {
     if (
       layers.length > MAX_LAYERS ||
@@ -432,10 +439,30 @@ export function validateGpuPreviewFrame(
           targetKeys.add(`${path}/gl-from`);
           targetKeys.add(`${path}/gl-to`);
         }
-        validateLayers(group.layers, group.output, group.logical, path, depth + 1);
+        validateLayers(
+          group.layers,
+          group.output,
+          group.logical,
+          path,
+          depth + 1,
+          inGlTransition || !!group.composition
+        );
         visiting.delete(group);
         validatedGroups.add(group);
       } else if (layer.source instanceof VideoFrame) {
+        const existing = staticFilterFrames?.get(layer.source);
+        if (existing) {
+          existing.unique = false;
+          existing.inGlTransition ||= inGlTransition;
+        } else if (layer.imageFilters?.reuseMode === 'static-program') {
+          staticFilterFrames ??= new Map();
+          staticFilterFrames.set(layer.source, {
+            layer,
+            path,
+            inGlTransition,
+            unique: !nativeFrames.has(layer.source),
+          });
+        }
         nativeFrames.add(layer.source);
       } else {
         retainRaster({ source: layer.source, cache: layer.cache }, path);
@@ -455,6 +482,7 @@ export function validateGpuPreviewFrame(
     imageFilters,
     pipelines,
     nativeFrames,
+    staticFilterFrames,
     glTransitions,
   };
 }

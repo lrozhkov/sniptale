@@ -3602,3 +3602,270 @@ it.each(['encode', 'validation', 'cancel'] as const)(
     expect(g.pass.draw.mock.calls.length - beforeHit).toBe(coldDraws - 1);
   }
 );
+
+function staticFreezeRequest(
+  filters: NonNullable<GpuPreviewLayer['imageFilters']>['stack']['filters'],
+  options: {
+    reuseToken?: object;
+    frame?: VideoFrame;
+    projectTime?: number;
+    alphaMask?: GpuPreviewLayer['alphaMask'];
+    extraLayers?: readonly GpuPreviewLayer[];
+    signal?: AbortSignal;
+  } = {}
+) {
+  const frame = options.frame ?? new VideoFrame(raster());
+  const mainLayer: GpuPreviewLayer = {
+    ...layer(frame),
+    imageFilters: {
+      stack: { version: 1, filters },
+      logical: { width: 32, height: 18 },
+      ...(options.projectTime === undefined ? {} : { projectTime: options.projectTime }),
+      ...(options.reuseToken
+        ? { reuseToken: options.reuseToken, reuseMode: 'static-program' as const }
+        : {}),
+    },
+    ...(options.alphaMask ? { alphaMask: options.alphaMask } : {}),
+  };
+  return request([mainLayer, ...(options.extraLayers ?? [])], options.signal);
+}
+
+it('reuses static source filter programs across single and multistep passes on both slots', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ maximumInFlight: 2, reserve: g.reserve });
+  const surfaces = [
+    renderer.createSurface!(presentationCanvas().canvas),
+    renderer.createSurface!(presentationCanvas().canvas),
+  ];
+  const token = Object.freeze({});
+  const blurBloom = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const slot0Fence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(slot0Fence.promise);
+
+  const slot0Warm = surfaces[0]!.present(
+    staticFreezeRequest(blurBloom, { reuseToken: token, projectTime: 1 })
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledOnce());
+  const coldDraws = g.pass.draw.mock.calls.length;
+  expect(coldDraws).toBeGreaterThan(3);
+
+  await surfaces[1]!.present(staticFreezeRequest(blurBloom, { reuseToken: token, projectTime: 1 }));
+  expect(g.pass.draw.mock.calls.length - coldDraws).toBe(coldDraws);
+  const allocations = g.device.createTexture.mock.calls.length;
+  const bytes = renderer.allocatedBytes;
+
+  // Slot 1 hits with only the final composite draw (0 native copy draws, 0 filter draws).
+  const beforeSlot1Hit = g.pass.draw.mock.calls.length;
+  await surfaces[1]!.present(
+    staticFreezeRequest(blurBloom, {
+      reuseToken: token,
+      projectTime: 2,
+      alphaMask: { source: raster(), rect: { x: 0, y: 0, width: 32, height: 18 } },
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeSlot1Hit).toBe(1);
+  expect(renderer.allocatedBytes).toBeGreaterThanOrEqual(bytes);
+
+  slot0Fence.resolve();
+  await slot0Warm;
+  const beforeSlot0Hit = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(staticFreezeRequest(blurBloom, { reuseToken: token, projectTime: 2 }));
+  expect(g.pass.draw.mock.calls.length - beforeSlot0Hit).toBe(1);
+  expect(g.device.createTexture.mock.calls.length).toBeLessThanOrEqual(allocations + 1);
+
+  // Disabled grain preserves static reuse when the effective compiled program is identical.
+  const disabledGrain = createSourceImageFilter('grain', 'g');
+  disabledGrain.enabled = false;
+  const beforeDisabledGrain = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(
+    staticFreezeRequest([...blurBloom, disabledGrain], { reuseToken: token, projectTime: 3 })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDisabledGrain).toBe(1);
+
+  // Active grain never reuses and always executes native copy + filter passes.
+  const activeGrain = createSourceImageFilter('grain', 'g-on');
+  const beforeGrain1 = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(
+    staticFreezeRequest([...blurBloom, activeGrain], { reuseToken: token, projectTime: 4 })
+  );
+  const grainDraws = g.pass.draw.mock.calls.length - beforeGrain1;
+  const beforeGrain2 = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(
+    staticFreezeRequest([...blurBloom, activeGrain], { reuseToken: token, projectTime: 4.1 })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeGrain2).toBe(grainDraws);
+
+  // Single-pass Sharpen warms and hits, then misses on changed duration or token.
+  const sharpen = [createSourceImageFilter('sharpen', 's')];
+  const beforeSharpenWarm = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+  const sharpenCold = g.pass.draw.mock.calls.length - beforeSharpenWarm;
+  const beforeSharpenHit = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - beforeSharpenHit).toBe(1);
+
+  const differentDuration = new VideoFrame(raster());
+  Object.assign(differentDuration, { duration: 16_667 });
+  const beforeDurationMiss = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(
+    staticFreezeRequest(sharpen, { reuseToken: token, frame: differentDuration })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDurationMiss).toBe(sharpenCold);
+
+  const beforeTokenMiss = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(staticFreezeRequest(sharpen, { reuseToken: Object.freeze({}) }));
+  expect(g.pass.draw.mock.calls.length - beforeTokenMiss).toBe(sharpenCold);
+});
+
+it('skips cropped NV12 native copy only for sole non-GL static-program consumers', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const surface = renderer.createSurface!(presentationCanvas().canvas);
+  const token = Object.freeze({});
+  const sharpen = [createSourceImageFilter('sharpen', 's')];
+
+  // Sole cropped NV12 consumer: warm = native(1) + sharpen(1) + final(1) = 3; hit = final(1).
+  await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+  expect(g.pass.draw).toHaveBeenCalledTimes(3);
+  const beforeSoleHit = g.pass.draw.mock.calls.length;
+  await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - beforeSoleHit).toBe(1);
+
+  // Aliased cropped NV12 (filtered + unfiltered layer): native(1) must still run, sharpen skipped.
+  const aliasedToken = Object.freeze({});
+  const sharedFrame = new VideoFrame(raster());
+  const beforeAliasedWarm = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, {
+      reuseToken: aliasedToken,
+      frame: sharedFrame,
+      extraLayers: [layer(sharedFrame)],
+    })
+  );
+  const aliasedWarmDraws = g.pass.draw.mock.calls.length - beforeAliasedWarm;
+  expect(aliasedWarmDraws).toBe(4);
+  const beforeAliasedHit = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, {
+      reuseToken: aliasedToken,
+      frame: sharedFrame,
+      extraLayers: [layer(sharedFrame)],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeAliasedHit).toBe(3);
+
+  // Shared GpuPreviewGroup referencing one VideoFrame twice deduplicates as count === 1.
+  const sharedGroupToken = Object.freeze({});
+  const wrapped = group([
+    {
+      ...layer(new VideoFrame(raster())),
+      imageFilters: {
+        stack: { version: 1, filters: sharpen },
+        logical: { width: 32, height: 18 },
+        reuseToken: sharedGroupToken,
+        reuseMode: 'static-program',
+      },
+    },
+  ]);
+  const sharedGroupReq = () => request([layer(wrapped), { ...layer(wrapped), opacity: 0.5 }]);
+  const beforeSharedGroupWarm = g.pass.draw.mock.calls.length;
+  await surface.present(sharedGroupReq());
+  const sharedGroupWarmDraws = g.pass.draw.mock.calls.length - beforeSharedGroupWarm;
+  const beforeSharedGroupHit = g.pass.draw.mock.calls.length;
+  await surface.present(sharedGroupReq());
+  expect(g.pass.draw.mock.calls.length - beforeSharedGroupHit).toBe(sharedGroupWarmDraws - 2);
+
+  // Conservative alias behavior on direct non-native VideoFrame (needsNativeRgbSource === false):
+  // sole consumer skips decoded copy + sharpen; aliased consumer keeps decoded copy and reuses sharpen.
+  const directFrame = () => Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const directToken = Object.freeze({});
+  const beforeDirectWarm = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, { reuseToken: directToken, frame: directFrame() })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDirectWarm).toBe(3);
+  const beforeDirectHit = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, { reuseToken: directToken, frame: directFrame() })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDirectHit).toBe(1);
+
+  const aliasedDirectToken = Object.freeze({});
+  const sharedDirect = directFrame();
+  const beforeAliasedDirectWarm = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, {
+      reuseToken: aliasedDirectToken,
+      frame: sharedDirect,
+      extraLayers: [layer(sharedDirect)],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeAliasedDirectWarm).toBe(4);
+  const beforeAliasedDirectHit = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, {
+      reuseToken: aliasedDirectToken,
+      frame: sharedDirect,
+      extraLayers: [layer(sharedDirect)],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeAliasedDirectHit).toBe(3);
+});
+
+it.each(['encode', 'validation', 'cancel'] as const)(
+  'invalidates static-program reuse after %s failure and clears on disposal',
+  async (failure) => {
+    const g = graphics();
+    nativeFrames();
+    const renderer = await owner({ reserve: g.reserve });
+    const surface = renderer.createSurface!(presentationCanvas().canvas);
+    const token = Object.freeze({});
+    const sharpen = [createSourceImageFilter('sharpen', 's')];
+
+    await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+    const coldDraws = g.pass.draw.mock.calls.length;
+
+    const controller = new AbortController();
+    const fence = deferred<void>();
+    if (failure === 'encode') {
+      g.pass.draw.mockImplementationOnce(() => {
+        throw new Error('static filter encode failed');
+      });
+    } else if (failure === 'validation') {
+      g.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid static filter output' });
+    } else {
+      g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+    }
+
+    const failed = surface.present(
+      staticFreezeRequest(sharpen, { reuseToken: token, signal: controller.signal })
+    );
+    const rejected = expect(failed).rejects.toThrow(
+      failure === 'cancel'
+        ? /abort/i
+        : failure === 'encode'
+          ? 'static filter encode failed'
+          : 'invalid static filter output'
+    );
+    if (failure === 'cancel') {
+      await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(2));
+      controller.abort();
+      fence.resolve();
+    }
+    await rejected;
+    g.pass.draw.mockImplementation(() => {});
+
+    const beforeRecovery = g.pass.draw.mock.calls.length;
+    await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+    expect(g.pass.draw.mock.calls.length - beforeRecovery).toBe(coldDraws);
+
+    const beforeHit = g.pass.draw.mock.calls.length;
+    await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+    expect(g.pass.draw.mock.calls.length - beforeHit).toBe(1);
+
+    renderer.dispose();
+    expect(renderer.allocatedBytes).toBe(0);
+  }
+);

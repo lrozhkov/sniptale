@@ -51,6 +51,7 @@ export async function buildReviewGpuScene(args: {
   sourceTime: number;
   orientation?: GpuPreviewLayer['orientation'];
   sourceFilterReuseToken?: object | undefined;
+  sourceFilterReuseMode?: NonNullable<GpuPreviewLayer['imageFilters']>['reuseMode'];
   dimensions: PreviewSceneDimensions;
   playback?: boolean;
   base: ReviewPresentedGeometry['layout'];
@@ -207,7 +208,14 @@ export async function buildReviewGpuScene(args: {
               stack: currentScene.sourceFilters,
               projectTime: args.resultTime,
               logical: sourceImageFilterPlaneSize(currentScene.source, orientation?.rotation),
-              ...(args.sourceFilterReuseToken ? { reuseToken: args.sourceFilterReuseToken } : {}),
+              ...(args.sourceFilterReuseToken
+                ? {
+                    reuseToken: args.sourceFilterReuseToken,
+                    ...(args.sourceFilterReuseMode
+                      ? { reuseMode: args.sourceFilterReuseMode }
+                      : {}),
+                  }
+                : {}),
             },
           }
         : {}),

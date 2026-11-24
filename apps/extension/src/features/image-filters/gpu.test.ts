@@ -269,7 +269,7 @@ it('retains the validated base shader on a fused Bloom validation failure', asyn
 function sharpenReuseKey(
   sampleToken: object,
   program: ReturnType<typeof compileSourceImageFilters>,
-  overrides?: Partial<SourceImageFilterReuseKey>
+  overrides?: Partial<Extract<SourceImageFilterReuseKey, { staticProgram?: false }>>
 ): SourceImageFilterReuseKey {
   const step = program.steps[0]!;
   return {
@@ -406,5 +406,187 @@ it('invalidates retained Sharpen output after changes or failures', async () => 
   );
   owner.endFrame(false);
   expect(owner.allocatedBytes).toBe(0);
+  owner.dispose();
+});
+
+function staticProgramKey(
+  sampleToken: object,
+  program: ReturnType<typeof compileSourceImageFilters>,
+  overrides?: Partial<Extract<SourceImageFilterReuseKey, { staticProgram: true }>>
+): SourceImageFilterReuseKey {
+  return {
+    sampleToken,
+    textureWidth: 64,
+    textureHeight: 48,
+    textureFormat: undefined,
+    preparedNative: true,
+    codedWidth: 64,
+    codedHeight: 56,
+    displayWidth: 64,
+    displayHeight: 48,
+    frameFormat: 'NV12',
+    timestamp: 4_000_000,
+    duration: 33_333,
+    hasVisibleRect: true,
+    visibleX: 0,
+    visibleY: 0,
+    visibleWidth: 64,
+    visibleHeight: 48,
+    colorPrimaries: 'bt709',
+    colorTransfer: 'bt709',
+    colorMatrix: 'bt709',
+    colorFullRange: false,
+    logicalWidth: program.logical.width,
+    logicalHeight: program.logical.height,
+    staticProgram: true,
+    programResult: program.result,
+    programScratchCount: program.scratchCount,
+    programSteps: program.steps,
+    ...overrides,
+  };
+}
+
+it('reuses validated multistep static programs via tryReuse and encode', async () => {
+  const { mock, device, owner, source } = await fixture();
+  const program = compileSourceImageFilters(
+    {
+      version: 1,
+      filters: [
+        createSourceImageFilter('blur', 'b'),
+        createSourceImageFilter('bloom', 'bl'),
+        createSourceImageFilter('sharpen', 's'),
+      ],
+    },
+    { width: 64, height: 48 },
+    1,
+    { fuseBloom: true }
+  );
+  await owner.prepare([program]);
+  expect(program.scratchCount).toBeGreaterThan(1);
+  expect(program.result).not.toBe(0);
+  const token = Object.freeze({});
+  const key = staticProgramKey(token, program);
+
+  owner.beginFrame();
+  expect(owner.tryReuse('video', 64, 48, undefined, program, key)).toBeUndefined();
+  const unvalidated = owner.encode(device.createCommandEncoder(), source, 'video', program, key);
+  owner.endFrame(false);
+  expect(unvalidated).toBeDefined();
+
+  owner.beginFrame();
+  expect(owner.tryReuse('video', 64, 48, undefined, program, key)).toBeUndefined();
+  const warm = owner.encode(device.createCommandEncoder(), source, 'video', program, key);
+  owner.endFrame(true);
+  const drawsAfterWarm = mock.pass.draw.mock.calls.length;
+  const writesAfterWarm = mock.queue.writeBuffer.mock.calls.length;
+  const texturesAfterWarm = mock.device.createTexture.mock.calls.length;
+  const bytesAfterWarm = owner.allocatedBytes;
+
+  owner.beginFrame();
+  const hit = owner.tryReuse('video', 64, 48, undefined, program, { ...key });
+  owner.endFrame(true);
+  expect(hit).toBe(warm);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(drawsAfterWarm);
+  expect(mock.queue.writeBuffer).toHaveBeenCalledTimes(writesAfterWarm);
+  expect(mock.device.createTexture).toHaveBeenCalledTimes(texturesAfterWarm);
+  expect(owner.allocatedBytes).toBe(bytesAfterWarm);
+
+  // encode() also reuses on the aliased-frame path.
+  owner.beginFrame();
+  const encodeHit = owner.encode(device.createCommandEncoder(), source, 'video', program, {
+    ...key,
+  });
+  owner.endFrame(true);
+  expect(encodeHit).toBe(warm);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(drawsAfterWarm);
+
+  owner.dispose();
+  expect(owner.allocatedBytes).toBe(0);
+});
+
+it('rejects grain, unknown steps, key mismatches, and failed frames for static reuse', async () => {
+  const { mock, device, owner, source } = await fixture();
+  const sharpen = compileSourceImageFilters(
+    { version: 1, filters: [createSourceImageFilter('sharpen', 's')] },
+    { width: 64, height: 48 }
+  );
+  const token = Object.freeze({});
+  const staticKey = staticProgramKey(token, sharpen);
+  const glKey = sharpenReuseKey(token, sharpen);
+
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'video', sharpen, staticKey);
+  owner.endFrame(true);
+  expect(mock.pass.draw).toHaveBeenCalledTimes(1);
+
+  // GL-sharpen key cannot cross-match static-program key, and field changes miss.
+  owner.beginFrame();
+  expect(owner.tryReuse('video', 64, 48, undefined, sharpen, glKey)).toBeUndefined();
+  expect(
+    owner.tryReuse(
+      'video',
+      64,
+      48,
+      undefined,
+      sharpen,
+      staticProgramKey(token, sharpen, { preparedNative: false })
+    )
+  ).toBeUndefined();
+  expect(
+    owner.tryReuse(
+      'video',
+      64,
+      48,
+      undefined,
+      sharpen,
+      staticProgramKey(token, sharpen, { duration: 16_667 })
+    )
+  ).toBeUndefined();
+  expect(
+    owner.tryReuse(
+      'video',
+      64,
+      48,
+      'bgra8unorm',
+      sharpen,
+      staticProgramKey(token, sharpen, { textureFormat: 'bgra8unorm' })
+    )
+  ).toBeUndefined();
+  // Incomplete frame clears completedReuseKey even after a tryReuse hit.
+  expect(owner.tryReuse('video', 64, 48, undefined, sharpen, staticKey)).toBeDefined();
+  owner.endFrame(false);
+
+  owner.beginFrame();
+  expect(owner.tryReuse('video', 64, 48, undefined, sharpen, staticKey)).toBeUndefined();
+  owner.endFrame(true);
+
+  // Active grain never caches.
+  const grain = compileSourceImageFilters(
+    { version: 1, filters: [createSourceImageFilter('grain', 'g')] },
+    { width: 64, height: 48 },
+    1
+  );
+  const grainKey = staticProgramKey(token, grain);
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'grain', grain, grainKey);
+  owner.endFrame(true);
+  owner.beginFrame();
+  expect(owner.tryReuse('grain', 64, 48, undefined, grain, grainKey)).toBeUndefined();
+  owner.endFrame(true);
+
+  // Unknown step kind is rejected by the static allowlist.
+  const unknownProgram = {
+    ...sharpen,
+    steps: [
+      {
+        ...sharpen.steps[0]!,
+        kind: 'custom-time-effect' as unknown as (typeof sharpen.steps)[number]['kind'],
+      },
+    ],
+  };
+  const unknownKey = staticProgramKey(token, unknownProgram);
+  owner.beginFrame();
+  expect(owner.tryReuse('video', 64, 48, undefined, unknownProgram, unknownKey)).toBeUndefined();
+  owner.endFrame(true);
   owner.dispose();
 });

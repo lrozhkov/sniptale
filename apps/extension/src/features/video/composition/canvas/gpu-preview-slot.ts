@@ -34,35 +34,22 @@ type Reservation = { release(): void };
 // WebGPU IDL flag values; the DOM types omit the GPU*Usage namespace constants.
 const TEXTURE_USAGE = 0x02 | 0x04 | 0x10;
 const UNIFORM_USAGE = 0x08 | 0x40;
-function fixedSingleSharpenReuseKey(
-  layer: GpuPreviewLayer,
-  sourceTexture: GPUTexture,
+function reuseKeyBase(
+  frame: VideoFrame,
+  sampleToken: object,
+  textureWidth: number,
+  textureHeight: number,
+  textureFormat: GPUTextureFormat | undefined,
   program: SourceImageFilterProgram,
   preparedNative: boolean
-): SourceImageFilterReuseKey | undefined {
-  const imageFilters = layer.imageFilters;
-  const sampleToken = imageFilters?.reuseToken;
-  const frame = layer.source;
-  if (
-    !sampleToken ||
-    typeof sampleToken !== 'object' ||
-    !(frame instanceof VideoFrame) ||
-    !Number.isFinite(frame.timestamp)
-  )
-    return undefined;
-  const filters = imageFilters.stack.filters;
-  if (filters.some((entry) => entry.kind === 'grain')) return undefined;
-  const enabled = filters.filter((entry) => entry.enabled);
-  if (enabled.length !== 1 || enabled[0]?.kind !== 'sharpen') return undefined;
-  const [strength, intensity] = program.steps[0]?.values ?? [];
-  if (strength === undefined || intensity === undefined) return undefined;
+) {
   const visible = frame.visibleRect;
   const colorSpace = frame.colorSpace;
   return {
     sampleToken,
-    textureWidth: sourceTexture.width,
-    textureHeight: sourceTexture.height,
-    textureFormat: sourceTexture.format,
+    textureWidth,
+    textureHeight,
+    textureFormat,
     preparedNative,
     codedWidth: frame.codedWidth,
     codedHeight: frame.codedHeight,
@@ -80,10 +67,82 @@ function fixedSingleSharpenReuseKey(
     colorTransfer: colorSpace?.transfer ?? null,
     colorMatrix: colorSpace?.matrix ?? null,
     colorFullRange: colorSpace?.fullRange ?? null,
-    strength,
-    intensity,
     logicalWidth: program.logical.width,
     logicalHeight: program.logical.height,
+  };
+}
+function fixedSingleSharpenReuseKey(
+  layer: GpuPreviewLayer,
+  sourceTexture: GPUTexture,
+  program: SourceImageFilterProgram,
+  preparedNative: boolean
+): SourceImageFilterReuseKey | undefined {
+  const imageFilters = layer.imageFilters;
+  const sampleToken = imageFilters?.reuseToken;
+  const frame = layer.source;
+  if (
+    imageFilters?.reuseMode === 'static-program' ||
+    !sampleToken ||
+    typeof sampleToken !== 'object' ||
+    !(frame instanceof VideoFrame) ||
+    !Number.isFinite(frame.timestamp)
+  )
+    return undefined;
+  const filters = imageFilters.stack.filters;
+  if (filters.some((entry) => entry.kind === 'grain')) return undefined;
+  const enabled = filters.filter((entry) => entry.enabled);
+  if (enabled.length !== 1 || enabled[0]?.kind !== 'sharpen') return undefined;
+  const [strength, intensity] = program.steps[0]?.values ?? [];
+  if (strength === undefined || intensity === undefined) return undefined;
+  return {
+    ...reuseKeyBase(
+      frame,
+      sampleToken,
+      sourceTexture.width,
+      sourceTexture.height,
+      sourceTexture.format,
+      program,
+      preparedNative
+    ),
+    strength,
+    intensity,
+  };
+}
+function staticProgramReuseKey(
+  layer: GpuPreviewLayer,
+  textureWidth: number,
+  textureHeight: number,
+  textureFormat: GPUTextureFormat | undefined,
+  program: SourceImageFilterProgram,
+  preparedNative: boolean
+): SourceImageFilterReuseKey | undefined {
+  const imageFilters = layer.imageFilters;
+  const sampleToken = imageFilters?.reuseToken;
+  const frame = layer.source;
+  if (
+    imageFilters?.reuseMode !== 'static-program' ||
+    !sampleToken ||
+    typeof sampleToken !== 'object' ||
+    !(frame instanceof VideoFrame) ||
+    !Number.isFinite(frame.timestamp) ||
+    !program.steps.length ||
+    program.steps.some((step) => step.kind === 'grain')
+  )
+    return undefined;
+  return {
+    ...reuseKeyBase(
+      frame,
+      sampleToken,
+      textureWidth,
+      textureHeight,
+      textureFormat,
+      program,
+      preparedNative
+    ),
+    staticProgram: true,
+    programResult: program.result,
+    programScratchCount: program.scratchCount,
+    programSteps: program.steps,
   };
 }
 export async function createGpuPreviewSlot({
@@ -252,6 +311,7 @@ export async function createGpuPreviewSlot({
     request: GpuPreviewRequest,
     pipelines: ReadonlyMap<string, GPURenderPipeline>,
     nativeFrames: ReadonlySet<VideoFrame>,
+    staticFilterFrames: ReturnType<typeof validateGpuPreviewFrame>['staticFilterFrames'],
     transitionPlans: ReadonlyMap<
       GpuPreviewGroup,
       {
@@ -268,6 +328,7 @@ export async function createGpuPreviewSlot({
     const renderedGroups = new Map<GpuPreviewGroup, GPUTexture>();
     const contentKey = groupContents();
     const preparedFrames = new Map<VideoFrame, GPUTexture>();
+    let reusedStaticFilters: Map<GpuPreviewLayer, GPUTexture> | undefined;
     const frameRasters = new Map<GpuPreviewLayer['source'], GPUTexture>();
     const rasterFor = (layer: Pick<GpuPreviewLayer, 'source' | 'cache'>, path: string) => {
       const previous = !layer.cache && frameRasters.get(layer.source);
@@ -309,6 +370,36 @@ export async function createGpuPreviewSlot({
         throw error;
       }
     };
+    const tryReuseStaticFilter = (
+      layer: GpuPreviewLayer,
+      frame: VideoFrame,
+      path: string,
+      sourceTargetKey: string,
+      program: SourceImageFilterProgram,
+      preparedNative: boolean
+    ): GPUTexture | undefined => {
+      if (!outputTexture || !imageFilter) return undefined;
+      const sourceTarget = targets.get(sourceTargetKey);
+      const expectedFormat = sourceTarget ? sourceTarget.texture.format : format;
+      const reuseKey = staticProgramReuseKey(
+        layer,
+        frame.displayWidth,
+        frame.displayHeight,
+        expectedFormat,
+        program,
+        preparedNative
+      );
+      return reuseKey
+        ? imageFilter.tryReuse(
+            path,
+            frame.displayWidth,
+            frame.displayHeight,
+            expectedFormat,
+            program,
+            reuseKey
+          )
+        : undefined;
+    };
     const renderLayers = (
       layers: readonly GpuPreviewLayer[],
       output: Size,
@@ -320,8 +411,34 @@ export async function createGpuPreviewSlot({
     ) => {
       const sources = layers.map((layer, index) => {
         const path = `${prefix}/${index + startIndex}`;
+        const imageFilterPlan = imageFilterPlans.get(layer);
+        let reusedStatic = reusedStaticFilters?.get(layer);
+        if (
+          !reusedStatic &&
+          !inGlTransition &&
+          imageFilterPlan &&
+          layer.source instanceof VideoFrame &&
+          !preparedFrames.has(layer.source)
+        ) {
+          const usage = staticFilterFrames?.get(layer.source);
+          if (
+            usage?.unique &&
+            !usage.inGlTransition &&
+            usage.layer === layer &&
+            usage.path === path
+          )
+            reusedStatic = tryReuseStaticFilter(
+              layer,
+              layer.source,
+              path,
+              `${path}/decoded`,
+              imageFilterPlan,
+              false
+            );
+        }
         let source: GPUTexture;
-        if (isGroup(layer.source)) {
+        if (reusedStatic) source = reusedStatic;
+        else if (isGroup(layer.source)) {
           const group = layer.source;
           source = renderedGroups.get(group) ?? targetFor(path, group.output);
           if (!renderedGroups.has(group)) {
@@ -388,18 +505,22 @@ export async function createGpuPreviewSlot({
             );
           }
         } else source = rasterFor(layer, path);
-        const imageFilterPlan = imageFilterPlans.get(layer);
-        if (imageFilterPlan) {
+        if (!reusedStatic && imageFilterPlan) {
           if (!imageFilter) throw new Error('GPU source image filter is unavailable.');
-          const reuseKey =
-            outputTexture && inGlTransition
-              ? fixedSingleSharpenReuseKey(
+          const preparedNative =
+            layer.source instanceof VideoFrame && preparedFrames.has(layer.source);
+          const reuseKey = outputTexture
+            ? inGlTransition
+              ? fixedSingleSharpenReuseKey(layer, source, imageFilterPlan, preparedNative)
+              : staticProgramReuseKey(
                   layer,
-                  source,
+                  source.width,
+                  source.height,
+                  source.format,
                   imageFilterPlan,
-                  layer.source instanceof VideoFrame && preparedFrames.has(layer.source)
+                  preparedNative
                 )
-              : undefined;
+            : undefined;
           source = imageFilter.encode(encoder, source, path, imageFilterPlan, reuseKey);
         }
         if (layer.cssFilter) {
@@ -514,18 +635,29 @@ export async function createGpuPreviewSlot({
     let nativeIndex = 0;
     for (const source of nativeFrames) {
       if (needsNativeRgbSource(source)) {
-        const size = { width: source.displayWidth, height: source.displayHeight };
-        validSize(size, device.limits.maxTextureDimension2D);
         const path = `native:${nativeIndex}`;
-        const target = targetFor(path, size);
-        renderLayers(
-          [{ source, rect: { x: 0, y: 0, ...size }, inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1] }],
-          size,
-          size,
-          path,
-          target
-        );
-        preparedFrames.set(source, target);
+        const usage = staticFilterFrames?.get(source);
+        const program =
+          usage?.unique && !usage.inGlTransition ? imageFilterPlans.get(usage.layer) : undefined;
+        const reused = program
+          ? tryReuseStaticFilter(usage!.layer, source, usage!.path, path, program, true)
+          : undefined;
+        if (reused) {
+          reusedStaticFilters ??= new Map();
+          reusedStaticFilters.set(usage!.layer, reused);
+        } else {
+          const size = { width: source.displayWidth, height: source.displayHeight };
+          validSize(size, device.limits.maxTextureDimension2D);
+          const target = targetFor(path, size);
+          renderLayers(
+            [{ source, rect: { x: 0, y: 0, ...size }, inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1] }],
+            size,
+            size,
+            path,
+            target
+          );
+          preparedFrames.set(source, target);
+        }
       }
       nativeIndex++;
     }
@@ -611,6 +743,7 @@ export async function createGpuPreviewSlot({
             request,
             pipelines,
             plan.nativeFrames,
+            plan.staticFilterFrames,
             transitionPlans,
             plan.imageFilters,
             outputTexture

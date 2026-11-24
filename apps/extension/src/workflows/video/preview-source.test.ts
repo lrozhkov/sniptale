@@ -919,3 +919,74 @@ it('opens an ordinary real source with a fractional container resolution', async
   lease?.release();
   provider.dispose();
 });
+
+it('shares an opaque identity per retained sample only on opt-in', async () => {
+  const stream: PreviewSourceStream = {
+    end: 0.5,
+    samples: vi.fn(() => {
+      const items = [sample(0), sample(0.1), sample(0.2)];
+      let index = 0;
+      return {
+        async next(): Promise<IteratorResult<VideoSample>> {
+          const value = items[index++];
+          return value ? { done: false, value } : { done: true, value: undefined };
+        },
+        async return(): Promise<IteratorResult<VideoSample>> {
+          for (const remaining of items.slice(index)) remaining.close();
+          index = items.length;
+          return { done: true, value: undefined };
+        },
+        [Symbol.asyncIterator]() {
+          return this;
+        },
+      };
+    }),
+    dispose: vi.fn(),
+  };
+  const provider = createPreviewSourceProvider({ open: vi.fn(async () => stream) });
+  try {
+    // Ordinary moving acquire advances the sample without allocating or exposing sampleIdentity.
+    const ordinary = await provider.acquire([demand(0.02)], signal());
+    expect('sampleIdentity' in binding(ordinary)).toBe(false);
+    expect(binding(ordinary).sampleIdentity).toBeUndefined();
+    ordinary?.release();
+
+    // Opt-in on the already-retained sample lazily allocates and shares one frozen opaque token.
+    const first = await provider.acquire([demand(0.02)], signal(), { sampleIdentity: true });
+    const second = await provider.acquire([demand(0.05)], signal(), { sampleIdentity: true });
+    const token1 = binding(first).sampleIdentity;
+    const token2 = binding(second).sampleIdentity;
+    expect(typeof token1).toBe('object');
+    expect(token1).not.toBeNull();
+    expect(Object.isFrozen(token1)).toBe(true);
+    expect(Object.keys(token1!)).toEqual([]);
+    expect(token2).toBe(token1);
+    expect(binding(first).source).not.toBe(binding(second).source);
+    first?.release();
+    second?.release();
+
+    // Ordinary acquire on the same retained sample still omits sampleIdentity.
+    const ordinaryAfter = await provider.acquire([demand(0.05)], signal());
+    expect('sampleIdentity' in binding(ordinaryAfter)).toBe(false);
+    ordinaryAfter?.release();
+
+    const restarted = await provider.acquire([demand(0.02)], signal(), {
+      discontinuity: true,
+      sampleIdentity: true,
+    });
+    const token3 = binding(restarted).sampleIdentity;
+    expect(binding(restarted).timestamp).toBe(0);
+    expect(token3).toBe(token1);
+    restarted?.release();
+
+    provider.retainSources(new Set());
+    const reopened = await provider.acquire([demand(0.02)], signal(), { sampleIdentity: true });
+    const token4 = binding(reopened).sampleIdentity;
+    expect(binding(reopened).timestamp).toBe(0);
+    expect(token4).toBeDefined();
+    expect(token4).not.toBe(token3);
+    reopened?.release();
+  } finally {
+    provider.dispose();
+  }
+});

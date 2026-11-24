@@ -65,6 +65,7 @@ interface ReviewGpuRenderInput {
   geometry: ReviewPresentedGeometry;
   frame: VideoFrame;
   exportEnhancer?: ExportEnhancer | undefined;
+  freezeSampleIdentity?: object | undefined;
   sourceSample?: Pick<ReviewTransitionSample, 'timestamp' | 'draw'> | undefined;
   orientation?: VideoCompositionFrameSource['orientation'];
   sourceTime: number;
@@ -778,6 +779,17 @@ export function createReviewGpuPreview(args: {
             orientation = { rotation: sample.rotation ?? 0, flip: sample.flip ?? false };
           }
         }
+        const freezeReuseToken =
+          !input.transition &&
+          output.kind === 'presentation' &&
+          output.playback &&
+          !input.exportEnhancer &&
+          scene.sourceFilters &&
+          source === input.frame &&
+          input.freezeSampleIdentity &&
+          typeof input.freezeSampleIdentity === 'object'
+            ? input.freezeSampleIdentity
+            : undefined;
         main = await buildScene(
           {
             ...sceneInputs,
@@ -786,6 +798,12 @@ export function createReviewGpuPreview(args: {
             geometry,
             sourceTime,
             orientation,
+            ...(freezeReuseToken
+              ? {
+                  sourceFilterReuseToken: freezeReuseToken,
+                  sourceFilterReuseMode: 'static-program' as const,
+                }
+              : {}),
           },
           selectedSample
         );

@@ -3041,3 +3041,114 @@ it('excludes other render routes from fixed GL source reuse', async () => {
     f.owner.dispose();
   }
 });
+
+it('forwards static-program reuse only for live playback presentation without transitions or export', async () => {
+  const f = fixture();
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const fadePlan = { ...timing, type: 'fade-black' as const, color: '#000000' };
+  const filterScene: PreviewScene = {
+    ...scene,
+    sourceFilters: {
+      version: 1,
+      filters: [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')],
+    },
+  };
+  const presented: Parameters<GpuPreviewRenderer['render']>[0][] = [];
+  const prepared: Parameters<NonNullable<GpuPreviewRenderer['preparePipelines']>>[0][] = [];
+  const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    presented.push(request);
+  });
+  const preparePipelines = vi.fn(
+    async (request: Parameters<NonNullable<GpuPreviewRenderer['preparePipelines']>>[0]) => {
+      prepared.push(request);
+    }
+  );
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    preparePipelines,
+    createSurface: () => ({ canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() }),
+  });
+  const acquireOutput = () => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: { canvas, present, dispose: vi.fn() }, release: vi.fn() };
+  };
+  const samplingSpy = vi
+    .spyOn(sourceSampling, 'prepareReviewExportSourceSampling')
+    .mockResolvedValue(null);
+  const token = Object.freeze({});
+  try {
+    const liveInput = {
+      ...f.input,
+      scene: filterScene,
+      geometry: reviewPresentedGeometry(filterScene, dimensions, 1.8),
+      freezeSampleIdentity: token,
+      acquireOutput,
+      playback: true,
+    };
+    const liveOut = await f.owner.renderPresentation(liveInput);
+    if (liveOut) liveOut.release();
+    const liveFiltered = collectFilteredLayers(presented[0]!.layers);
+    expect(liveFiltered).toHaveLength(1);
+    expect(liveFiltered[0]?.imageFilters?.reuseToken).toBe(token);
+    expect(liveFiltered[0]?.imageFilters?.reuseMode).toBe('static-program');
+
+    const pausedOut = await f.owner.renderPresentation({ ...liveInput, playback: false });
+    if (pausedOut) pausedOut.release();
+    const noTokenOut = await f.owner.renderPresentation({
+      ...liveInput,
+      freezeSampleIdentity: undefined,
+    });
+    if (noTokenOut) noTokenOut.release();
+    Object.assign(f.frame, {
+      displayWidth: scene.source.width,
+      displayHeight: scene.source.height,
+    });
+    const exportOut = await f.owner.renderPresentation({
+      ...liveInput,
+      exportEnhancer: { withEnhancedRegion: vi.fn(), dispose: vi.fn() },
+      sourceSample: { timestamp: 1.8, draw: vi.fn() },
+    });
+    if (exportOut) exportOut.release();
+    const fadeOut = await f.owner.renderPresentation({
+      ...liveInput,
+      transition: { ...base.transition, blend: { ...base.transition.blend, plan: fadePlan } },
+    });
+    if (fadeOut) fadeOut.release();
+
+    for (const req of presented.slice(1)) {
+      const filtered = collectFilteredLayers(req.layers);
+      expect(filtered.every((layer) => layer.imageFilters?.reuseToken === undefined)).toBe(true);
+      expect(filtered.every((layer) => layer.imageFilters?.reuseMode === undefined)).toBe(true);
+    }
+
+    await f.owner.render({
+      ...f.input,
+      scene: filterScene,
+      geometry: reviewPresentedGeometry(filterScene, dimensions, 1.8),
+      freezeSampleIdentity: token,
+    });
+    expect(
+      collectFilteredLayers(io.render.mock.calls[0]![0].layers).every(
+        (layer) => layer.imageFilters?.reuseToken === undefined
+      )
+    ).toBe(true);
+
+    await f.owner.prepareBoundaryPipelines({
+      ...f.input,
+      scene: filterScene,
+      geometry: reviewPresentedGeometry(filterScene, dimensions, 1.8),
+      freezeSampleIdentity: token,
+    });
+    expect(
+      collectFilteredLayers(prepared[0]!.layers).every(
+        (layer) => layer.imageFilters?.reuseToken === undefined
+      )
+    ).toBe(true);
+  } finally {
+    samplingSpy.mockRestore();
+    f.owner.dispose();
+  }
+});

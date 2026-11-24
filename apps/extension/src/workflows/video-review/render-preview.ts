@@ -147,6 +147,8 @@ type Frame = {
   source: Drawable & {
     /** Actual source PTS, absent only for a draw-only RGB compatibility snapshot. */
     timestamp?: number;
+    /** Opaque identity shared only by live GPU Freeze frames from the same retained sample. */
+    freezeSampleIdentity?: object | undefined;
     backing: Size;
     prepare?(signal: AbortSignal): Promise<void>;
   };
@@ -569,6 +571,9 @@ async function drawPreparedFrame(
       geometry,
       frame: raw,
       exportEnhancer: frame.exportEnhancer,
+      ...(frame.source.freezeSampleIdentity
+        ? { freezeSampleIdentity: frame.source.freezeSampleIdentity }
+        : {}),
       sourceSample: {
         ...frame.source,
         timestamp: frame.source.timestamp ?? frame.sourceTime,
@@ -606,7 +611,11 @@ async function drawPreparedFrame(
         const boundary = frame.boundary;
         if (boundary && !signal.aborted) {
           const future = reviewPresentedGeometry(scene, dimensions, boundary.resultTime);
-          const { transition: _transition, ...source } = input;
+          const {
+            transition: _transition,
+            freezeSampleIdentity: _freezeSampleIdentity,
+            ...source
+          } = input;
           // Resource or decode contention here cannot cancel foreground publication.
           await assets.gpu
             .prepareBoundaryPipelines({

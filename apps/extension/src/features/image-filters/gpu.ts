@@ -1,9 +1,9 @@
 import { SourceImageFilterError } from './contract';
-import type { SourceImageFilterProgram, SourceFilterTexture } from './plan';
+import type { SourceFilterStep, SourceImageFilterProgram, SourceFilterTexture } from './plan';
 import { SOURCE_IMAGE_FILTER_SHADER } from './shader';
 type Reservation = { release(): void };
 type Uniform = { buffer: GPUBuffer; reservation: Reservation };
-export interface SourceImageFilterReuseKey {
+interface SourceImageFilterReuseKeyBase {
   readonly sampleToken: object;
   readonly textureWidth: number;
   readonly textureHeight: number;
@@ -25,11 +25,34 @@ export interface SourceImageFilterReuseKey {
   readonly colorTransfer: VideoTransferCharacteristics | null;
   readonly colorMatrix: VideoMatrixCoefficients | null;
   readonly colorFullRange: boolean | null;
-  readonly strength: number;
-  readonly intensity: number;
   readonly logicalWidth: number;
   readonly logicalHeight: number;
 }
+interface FixedSingleSharpenReuseKey extends SourceImageFilterReuseKeyBase {
+  readonly staticProgram?: false;
+  readonly strength: number;
+  readonly intensity: number;
+}
+interface StaticProgramReuseKey extends SourceImageFilterReuseKeyBase {
+  readonly staticProgram: true;
+  readonly programResult: number;
+  readonly programScratchCount: number;
+  readonly programSteps: readonly SourceFilterStep[];
+}
+export type SourceImageFilterReuseKey = FixedSingleSharpenReuseKey | StaticProgramReuseKey;
+const STATIC_STEP_KINDS = new Set<string>([
+  'color',
+  'kawase',
+  'threshold',
+  'bloom',
+  'kawase-bloom',
+  'mix',
+  'monochrome',
+  'sepia',
+  'sharpen',
+  'pixelate',
+  'vignette',
+]);
 function isSingleSharpenProgram(program: SourceImageFilterProgram): boolean {
   if (
     program.steps.length !== 1 ||
@@ -52,49 +75,123 @@ function isSingleSharpenProgram(program: SourceImageFilterProgram): boolean {
     Number.isFinite(step.values[1])
   );
 }
-function matchesReuseKey(
-  key: SourceImageFilterReuseKey,
-  source: GPUTexture,
-  program: SourceImageFilterProgram
-): boolean {
-  const step = program.steps[0]!;
-  return (
-    Object.is(key.textureWidth, source.width) &&
-    Object.is(key.textureHeight, source.height) &&
-    Object.is(key.textureFormat, source.format) &&
-    Object.is(key.strength, step.values[0]) &&
-    Object.is(key.intensity, step.values[1]) &&
-    Object.is(key.logicalWidth, program.logical.width) &&
-    Object.is(key.logicalHeight, program.logical.height)
+function isStaticSourceImageFilterProgram(program: SourceImageFilterProgram): boolean {
+  if (
+    !program.steps.length ||
+    !Number.isSafeInteger(program.scratchCount) ||
+    program.scratchCount < 1 ||
+    program.scratchCount > 3 ||
+    !Number.isSafeInteger(program.result) ||
+    program.result < 0 ||
+    program.result >= program.scratchCount ||
+    !Number.isFinite(program.logical.width) ||
+    program.logical.width <= 0 ||
+    !Number.isFinite(program.logical.height) ||
+    program.logical.height <= 0
+  )
+    return false;
+  return program.steps.every(
+    (step) =>
+      STATIC_STEP_KINDS.has(step.kind) &&
+      (step.input === -1 ||
+        (Number.isSafeInteger(step.input) &&
+          step.input >= 0 &&
+          step.input < program.scratchCount)) &&
+      (step.base === -1 ||
+        (Number.isSafeInteger(step.base) && step.base >= 0 && step.base < program.scratchCount)) &&
+      Number.isSafeInteger(step.output) &&
+      step.output >= 0 &&
+      step.output < program.scratchCount &&
+      step.values.length <= 8 &&
+      step.values.every(Number.isFinite)
   );
 }
+function sameProgramStep(a: SourceFilterStep, b: SourceFilterStep): boolean {
+  if (
+    a.kind !== b.kind ||
+    !Object.is(a.input, b.input) ||
+    !Object.is(a.base, b.base) ||
+    !Object.is(a.output, b.output) ||
+    a.values.length !== b.values.length
+  )
+    return false;
+  for (let index = 0; index < a.values.length; index++) {
+    if (!Object.is(a.values[index], b.values[index])) return false;
+  }
+  return true;
+}
+function sameProgramSteps(a: readonly SourceFilterStep[], b: readonly SourceFilterStep[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let index = 0; index < a.length; index++) {
+    if (!sameProgramStep(a[index]!, b[index]!)) return false;
+  }
+  return true;
+}
+function matchesReuseKey(
+  key: SourceImageFilterReuseKey,
+  width: number,
+  height: number,
+  textureFormat: GPUTextureFormat | undefined,
+  program: SourceImageFilterProgram
+): boolean {
+  if (
+    !Object.is(key.textureWidth, width) ||
+    !Object.is(key.textureHeight, height) ||
+    !Object.is(key.textureFormat, textureFormat) ||
+    !Object.is(key.logicalWidth, program.logical.width) ||
+    !Object.is(key.logicalHeight, program.logical.height)
+  )
+    return false;
+  if (key.staticProgram) {
+    return (
+      isStaticSourceImageFilterProgram(program) &&
+      Object.is(key.programResult, program.result) &&
+      Object.is(key.programScratchCount, program.scratchCount) &&
+      sameProgramSteps(key.programSteps, program.steps)
+    );
+  }
+  if (!isSingleSharpenProgram(program)) return false;
+  const step = program.steps[0]!;
+  return Object.is(key.strength, step.values[0]) && Object.is(key.intensity, step.values[1]);
+}
 function sameReuseKey(a: SourceImageFilterReuseKey, b: SourceImageFilterReuseKey): boolean {
+  if (
+    a.sampleToken !== b.sampleToken ||
+    !Object.is(a.textureWidth, b.textureWidth) ||
+    !Object.is(a.textureHeight, b.textureHeight) ||
+    !Object.is(a.textureFormat, b.textureFormat) ||
+    a.preparedNative !== b.preparedNative ||
+    !Object.is(a.codedWidth, b.codedWidth) ||
+    !Object.is(a.codedHeight, b.codedHeight) ||
+    !Object.is(a.displayWidth, b.displayWidth) ||
+    !Object.is(a.displayHeight, b.displayHeight) ||
+    !Object.is(a.frameFormat, b.frameFormat) ||
+    !Object.is(a.timestamp, b.timestamp) ||
+    !Object.is(a.duration, b.duration) ||
+    a.hasVisibleRect !== b.hasVisibleRect ||
+    !Object.is(a.visibleX, b.visibleX) ||
+    !Object.is(a.visibleY, b.visibleY) ||
+    !Object.is(a.visibleWidth, b.visibleWidth) ||
+    !Object.is(a.visibleHeight, b.visibleHeight) ||
+    !Object.is(a.colorPrimaries, b.colorPrimaries) ||
+    !Object.is(a.colorTransfer, b.colorTransfer) ||
+    !Object.is(a.colorMatrix, b.colorMatrix) ||
+    !Object.is(a.colorFullRange, b.colorFullRange) ||
+    !Object.is(a.logicalWidth, b.logicalWidth) ||
+    !Object.is(a.logicalHeight, b.logicalHeight)
+  )
+    return false;
+  if (a.staticProgram) {
+    return (
+      b.staticProgram === true &&
+      Object.is(a.programResult, b.programResult) &&
+      Object.is(a.programScratchCount, b.programScratchCount) &&
+      sameProgramSteps(a.programSteps, b.programSteps)
+    );
+  }
   return (
-    a.sampleToken === b.sampleToken &&
-    Object.is(a.textureWidth, b.textureWidth) &&
-    Object.is(a.textureHeight, b.textureHeight) &&
-    Object.is(a.textureFormat, b.textureFormat) &&
-    a.preparedNative === b.preparedNative &&
-    Object.is(a.codedWidth, b.codedWidth) &&
-    Object.is(a.codedHeight, b.codedHeight) &&
-    Object.is(a.displayWidth, b.displayWidth) &&
-    Object.is(a.displayHeight, b.displayHeight) &&
-    Object.is(a.frameFormat, b.frameFormat) &&
-    Object.is(a.timestamp, b.timestamp) &&
-    Object.is(a.duration, b.duration) &&
-    a.hasVisibleRect === b.hasVisibleRect &&
-    Object.is(a.visibleX, b.visibleX) &&
-    Object.is(a.visibleY, b.visibleY) &&
-    Object.is(a.visibleWidth, b.visibleWidth) &&
-    Object.is(a.visibleHeight, b.visibleHeight) &&
-    Object.is(a.colorPrimaries, b.colorPrimaries) &&
-    Object.is(a.colorTransfer, b.colorTransfer) &&
-    Object.is(a.colorMatrix, b.colorMatrix) &&
-    Object.is(a.colorFullRange, b.colorFullRange) &&
-    Object.is(a.strength, b.strength) &&
-    Object.is(a.intensity, b.intensity) &&
-    Object.is(a.logicalWidth, b.logicalWidth) &&
-    Object.is(a.logicalHeight, b.logicalHeight)
+    !b.staticProgram && Object.is(a.strength, b.strength) && Object.is(a.intensity, b.intensity)
   );
 }
 type Entry = {
@@ -262,6 +359,44 @@ export async function createSourceImageFilterGpu(
       active = true;
       used.clear();
     },
+    tryReuse(
+      key: string,
+      width: number,
+      height: number,
+      textureFormat: GPUTextureFormat | undefined,
+      program: SourceImageFilterProgram,
+      reuseKey?: SourceImageFilterReuseKey
+    ): GPUTexture | undefined {
+      if (!active || disposed) throw new SourceImageFilterError();
+      if (
+        used.has(key) ||
+        !reuseKey?.staticProgram ||
+        !Number.isSafeInteger(width) ||
+        !Number.isSafeInteger(height) ||
+        width <= 0 ||
+        height <= 0 ||
+        (!kawaseBloomPipeline && program.steps.some((step) => step.kind === 'kawase-bloom')) ||
+        !matchesReuseKey(reuseKey, width, height, textureFormat, program)
+      )
+        return undefined;
+      const entry = entries.get(key);
+      if (
+        !entry ||
+        entry.failed ||
+        entry.width !== width ||
+        entry.height !== height ||
+        !entry.completedReuseKey ||
+        !sameReuseKey(entry.completedReuseKey, reuseKey) ||
+        entry.textures.length < program.scratchCount ||
+        !entry.textures[program.result]
+      )
+        return undefined;
+      used.add(key);
+      entry.wantedTextures = program.scratchCount;
+      entry.wantedUniforms = program.steps.length;
+      entry.pendingReuseKey = undefined;
+      return entry.textures[program.result]!;
+    },
     encode(
       encoder: GPUCommandEncoder,
       source: GPUTexture,
@@ -306,17 +441,19 @@ export async function createSourceImageFilterGpu(
       entry.wantedTextures = program.scratchCount;
       entry.wantedUniforms = program.steps.length;
       const effectiveReuseKey =
-        reuseKey && isSingleSharpenProgram(program) && matchesReuseKey(reuseKey, source, program)
+        reuseKey && matchesReuseKey(reuseKey, source.width, source.height, source.format, program)
           ? reuseKey
           : undefined;
       if (
         effectiveReuseKey &&
         entry.completedReuseKey &&
-        entry.textures.length === 1 &&
+        (effectiveReuseKey.staticProgram
+          ? entry.textures.length >= program.scratchCount && Boolean(entry.textures[program.result])
+          : entry.textures.length === 1) &&
         sameReuseKey(entry.completedReuseKey, effectiveReuseKey)
       ) {
         entry.pendingReuseKey = undefined;
-        return entry.textures[0]!;
+        return entry.textures[effectiveReuseKey.staticProgram ? program.result : 0]!;
       }
       entry.completedReuseKey = undefined;
       entry.pendingReuseKey = effectiveReuseKey;

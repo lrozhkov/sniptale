@@ -187,6 +187,7 @@ export function captureReviewPreviewFrame(args: {
 /** Takes ownership of a decoded source lease, including every failed capture attempt. */
 export function captureDecodedReviewPreviewFrame(args: {
   binding: Pick<PreviewSourceBinding, 'source' | 'target' | 'timestamp'>;
+  freezeSampleIdentity?: object | undefined;
   releaseSource(): void;
   description: Description;
   sequence: number;
@@ -231,6 +232,7 @@ export function captureDecodedReviewPreviewFrame(args: {
       args.binding.target,
       {
         timestamp: args.binding.timestamp,
+        ...(args.freezeSampleIdentity ? { freezeSampleIdentity: args.freezeSampleIdentity } : {}),
         ...(args.binding.source.orientation
           ? { orientation: args.binding.source.orientation }
           : {}),

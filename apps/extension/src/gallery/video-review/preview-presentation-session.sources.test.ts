@@ -1940,3 +1940,127 @@ it('refuses decoded GPU surface lease when source falls back to HTML or webcam i
   prepared.release();
   f.session.dispose();
 });
+
+it('forwards freezeSampleIdentity only during live GPU freeze without transitions or fallback', async () => {
+  const f = sourceSession();
+  const token = Object.freeze({});
+  const identityLease = {
+    ...f.lease,
+    bindings: new Map([['source', { ...f.binding, sampleIdentity: token }]]),
+  };
+  f.acquire.mockResolvedValue(identityLease);
+  let position: ReturnType<NonNullable<PresentationInput['readPosition']>> = {
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 1,
+    source: { kind: 'freeze', sourceTime: 1.25, mediaTime: 1.25, segmentId: 'freeze:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 1.25 },
+  };
+  f.input.readPosition = () => position;
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const captureOnce = async () => {
+    io.decoded.mockClear();
+    const request = {
+      scene: f.description,
+      generation: '1',
+      quality: 'selected' as const,
+      time: position.resultTime ?? 1,
+    };
+    const time = f.hooks.sampleTime(request);
+    const frame = await f.hooks.capture(prepared.value, time, f.signal);
+    frame.release();
+    return io.decoded.mock.calls[0]?.[0]?.freezeSampleIdentity;
+  };
+
+  expect(await captureOnce()).toBe(token);
+  expect(f.acquire.mock.lastCall?.[2]).toMatchObject({ sampleIdentity: true });
+
+  // Eligibility recheck after await drops freezeSampleIdentity if interaction starts mid-acquire.
+  let releasePending!: () => void;
+  const pendingAcquire = new Promise<PreviewSourceLease | null>((resolve) => {
+    releasePending = () => resolve(identityLease);
+  });
+  const capturesBeforePending = f.acquire.mock.calls.length;
+  f.acquire.mockReturnValueOnce(pendingAcquire);
+  const inFlight = captureOnce();
+  await vi.waitFor(() => expect(f.acquire.mock.calls).toHaveLength(capturesBeforePending + 1));
+  expect(f.acquire.mock.lastCall?.[2]).toEqual({ discontinuity: false, sampleIdentity: true });
+  f.input.interacting = true;
+  releasePending();
+  expect(await inFlight).toBeUndefined();
+  f.input.interacting = false;
+
+  position = {
+    ...position,
+    source: { kind: 'video', sourceTime: 1.25, mediaTime: 1.25, segmentId: 'video:0' },
+  };
+  expect(await captureOnce()).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]).toEqual({ discontinuity: false });
+
+  position = {
+    ...position,
+    source: { kind: 'freeze', sourceTime: 1.25, mediaTime: 1.25, segmentId: 'freeze:0' },
+  };
+  const originalRead = f.cut.read;
+  f.cut.read = (() => ({
+    blend: {} as NonNullable<ReturnType<typeof f.cut.read>>['blend'],
+    frames: {} as NonNullable<ReturnType<typeof f.cut.read>>['frames'],
+    lease: { active: true, retain: () => () => {} },
+    failed: false,
+  })) as unknown as typeof f.cut.read;
+  expect(await captureOnce()).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
+  f.cut.read = originalRead;
+
+  f.input.interacting = true;
+  expect(await captureOnce()).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
+  f.input.interacting = false;
+
+  f.input.playing = false;
+  f.session.update(f.description, 2, false);
+  expect(await captureOnce()).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
+  f.input.playing = true;
+  f.session.update(f.description, 3, false);
+
+  f.session.update({ ...f.description, renderer: 'legacy' }, 4, false);
+  const legacyPrepared = await f.hooks.prepare(
+    {
+      scene: { ...f.description, renderer: 'legacy' },
+      generation: '4',
+      quality: 'selected',
+      time: 1,
+    },
+    f.signal
+  );
+  io.decoded.mockClear();
+  const legacyTime = f.hooks.sampleTime({
+    scene: { ...f.description, renderer: 'legacy' },
+    generation: '4',
+    quality: 'selected',
+    time: 1,
+  });
+  const legacyFrame = await f.hooks.capture(legacyPrepared.value, legacyTime, f.signal);
+  legacyFrame.release();
+  expect(io.decoded.mock.calls[0]?.[0]?.freezeSampleIdentity).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
+  legacyPrepared.release();
+
+  f.session.update(f.description, 5, false);
+  f.acquire.mockResolvedValue(null);
+  const htmlPrepared = await f.prepare();
+  io.decoded.mockClear();
+  const htmlTime = f.hooks.sampleTime({
+    scene: f.description,
+    generation: '5',
+    quality: 'selected',
+    time: 1,
+  });
+  const htmlFrame = await f.hooks.capture(htmlPrepared.value, htmlTime, f.signal);
+  htmlFrame.release();
+  expect(io.decoded.mock.calls[0]?.[0]?.freezeSampleIdentity).toBeUndefined();
+  htmlPrepared.release();
+  prepared.release();
+});

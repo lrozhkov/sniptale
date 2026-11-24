@@ -1,4 +1,5 @@
 import { createSourceImageFilter } from '../../../image-filters/contract';
+import { createGlTransitionSelection } from '../../project/transition/gl-catalog';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   omitLeadingGroupCopies,
@@ -202,4 +203,130 @@ it('keeps active source filters on wrapper groups while neutral stacks preserve 
   expect(compiled?.steps[0]?.values[0]).toBe(2);
   color.parameters.exposure = 0;
   expect(compiled?.steps[0]?.values[0]).toBe(2);
+});
+
+it('tracks lazily-created staticFilterFrames aliases, group dedup, GL membership, and omits regular plans', () => {
+  const f = fixture();
+  const vf = f.video.source as VideoFrame;
+  const regular = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [f.video],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(regular.staticFilterFrames).toBeUndefined();
+
+  const taggedVideo = {
+    ...f.video,
+    imageFilters: {
+      stack: { version: 1 as const, filters: [createSourceImageFilter('sharpen', 's')] },
+      logical: f.request.logical,
+      reuseToken: Object.freeze({}),
+      reuseMode: 'static-program' as const,
+    },
+  };
+  const sole = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [taggedVideo],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(sole.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/0',
+    inGlTransition: false,
+    unique: true,
+  });
+
+  // Tagged first, repeated with an untagged entry marks aliased.
+  const taggedThenUntagged = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [taggedVideo, { ...f.video }],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(taggedThenUntagged.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/0',
+    inGlTransition: false,
+    unique: false,
+  });
+
+  // Untagged first, tagged late derives unique: false from nativeFrames.
+  const taggedLate = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [f.video, taggedVideo],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(taggedLate.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/1',
+    inGlTransition: false,
+    unique: false,
+  });
+
+  const taggedGroup: GpuPreviewGroup = {
+    kind: 'group',
+    output: f.request.output,
+    logical: f.request.logical,
+    layers: [taggedVideo],
+  };
+  const sharedGroup = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [
+        { ...f.wrapper, source: taggedGroup },
+        { ...f.wrapper, source: taggedGroup, opacity: 0.5 },
+      ],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(sharedGroup.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/0/0',
+    inGlTransition: false,
+    unique: true,
+  });
+
+  const glGroup: GpuPreviewGroup = {
+    kind: 'group',
+    output: f.request.output,
+    logical: f.request.logical,
+    layers: [taggedVideo, f.background],
+    composition: {
+      kind: 'gl-transition',
+      selection: createGlTransitionSelection('BowTie')!,
+      progress: 0.5,
+    },
+  };
+  const glPlan = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [{ ...f.wrapper, source: glGroup }],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(glPlan.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/0/0',
+    inGlTransition: true,
+    unique: true,
+  });
 });

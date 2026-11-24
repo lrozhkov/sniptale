@@ -62,6 +62,8 @@ export interface GpuPreviewLayer {
     projectTime?: number | undefined;
     /** Stable identity shared only by clones of the same retained decoded sample. */
     reuseToken?: object | undefined;
+    /** Narrow reuse scope: default GL endpoint single-Sharpen vs live Freeze static program. */
+    reuseMode?: 'gl-sharpen' | 'static-program' | undefined;
   };
   cssFilter?: { blur?: number; brightness?: number; saturate?: number };
   tint?: readonly [number, number, number, number];
