@@ -29,20 +29,66 @@ const modes = {
   grain: 10,
   'kawase-bloom': 11,
 };
+type SourceImageFilterEntryPoint = 'fragment' | 'fragmentKawaseBloom';
+export type SourceImageFilterGpuPrograms = {
+  get(entryPoint: SourceImageFilterEntryPoint): Promise<GPURenderPipeline>;
+};
+/** Lazily compiles and validates source-filter pipelines once per GPUDevice lifetime. */
+export function createSourceImageFilterGpuPrograms(
+  device: GPUDevice,
+  createValidationError: (error: GPUError) => Error = (error) =>
+    new Error(error.message, { cause: error })
+): SourceImageFilterGpuPrograms {
+  let validatedModule: GPUShaderModule | null = null;
+  const pipelines = new Map<SourceImageFilterEntryPoint, Promise<GPURenderPipeline>>();
+  return {
+    get(entryPoint) {
+      const existing = pipelines.get(entryPoint);
+      if (existing) return existing;
+      device.pushErrorScope('validation');
+      let activeModule: GPUShaderModule | null = null;
+      let compiling: Promise<GPURenderPipeline>;
+      let validation: Promise<GPUError | null>;
+      try {
+        activeModule =
+          validatedModule ?? device.createShaderModule({ code: SOURCE_IMAGE_FILTER_SHADER });
+        compiling = device.createRenderPipelineAsync({
+          layout: 'auto',
+          vertex: { module: activeModule, entryPoint: 'vertex' },
+          fragment: { module: activeModule, entryPoint, targets: [{ format: 'rgba16float' }] },
+          primitive: { topology: 'triangle-list' },
+        });
+      } catch (error) {
+        compiling = Promise.reject(error);
+      } finally {
+        try {
+          validation = device.popErrorScope();
+        } catch (error) {
+          validation = Promise.reject(error);
+        }
+      }
+      const pending = Promise.allSettled([compiling, validation]).then(([program, checked]) => {
+        if (program.status === 'rejected') throw program.reason;
+        if (checked.status === 'rejected') throw checked.reason;
+        if (checked.value) throw createValidationError(checked.value);
+        validatedModule ??= activeModule;
+        return program.value;
+      });
+      pipelines.set(entryPoint, pending);
+      void pending.catch(() => {
+        if (pipelines.get(entryPoint) === pending) pipelines.delete(entryPoint);
+      });
+      return pending;
+    },
+  };
+}
 /** Borrows the existing compositor device. endFrame follows GPU completion, including aborted work. */
 export async function createSourceImageFilterGpu(
   device: GPUDevice,
-  reserve: (bytes: number) => Reservation
+  reserve: (bytes: number) => Reservation,
+  compiledPrograms: SourceImageFilterGpuPrograms = createSourceImageFilterGpuPrograms(device)
 ) {
-  const module = device.createShaderModule({ code: SOURCE_IMAGE_FILTER_SHADER });
-  const createPipeline = (entryPoint: 'fragment' | 'fragmentKawaseBloom') =>
-    device.createRenderPipelineAsync({
-      layout: 'auto',
-      vertex: { module, entryPoint: 'vertex' },
-      fragment: { module, entryPoint, targets: [{ format: 'rgba16float' }] },
-      primitive: { topology: 'triangle-list' },
-    });
-  const pipeline = await createPipeline('fragment');
+  const pipeline = await compiledPrograms.get('fragment');
   let kawaseBloomPipeline: GPURenderPipeline | null = null;
   let kawaseBloomPending: Promise<GPURenderPipeline> | null = null;
   const sampler = device.createSampler({
@@ -99,7 +145,7 @@ export async function createSourceImageFilterGpu(
       }
       if (!needsKawaseBloom) return;
       if (!kawaseBloomPending) {
-        const pending = createPipeline('fragmentKawaseBloom').then(
+        const pending = compiledPrograms.get('fragmentKawaseBloom').then(
           (created) => {
             if (kawaseBloomPending === pending) kawaseBloomPending = null;
             if (!disposed) kawaseBloomPipeline = created;

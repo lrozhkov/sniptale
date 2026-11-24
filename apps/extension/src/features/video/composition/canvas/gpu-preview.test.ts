@@ -6,6 +6,7 @@ import {
   resolveGlTransition,
 } from '../../project/transition/gl-catalog';
 import { createSourceImageFilter } from '../../../image-filters/contract';
+import { SOURCE_IMAGE_FILTER_SHADER } from '../../../image-filters/shader';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   createGpuPreviewRenderer,
@@ -3077,4 +3078,316 @@ it('coordinates device disposal with pending advisory GL asset load without comp
   await rejected;
   expect(gl.glShaderCalls()).toHaveLength(0);
   expect(g.device.destroy).toHaveBeenCalledOnce();
+});
+
+function filterShaderCalls(g: ReturnType<typeof graphics>) {
+  return g.device.createShaderModule.mock.calls.filter(
+    ([descriptor]) => descriptor.code === SOURCE_IMAGE_FILTER_SHADER
+  );
+}
+
+function filterPipelineCalls(g: ReturnType<typeof graphics>) {
+  return g.device.createRenderPipelineAsync.mock.calls.filter(([descriptor]) => {
+    const index = g.device.createShaderModule.mock.results.findIndex(
+      (result) => result.type === 'return' && result.value === descriptor.vertex.module
+    );
+    return (
+      index >= 0 &&
+      g.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER
+    );
+  });
+}
+
+function filterLayer(
+  filters: NonNullable<GpuPreviewLayer['imageFilters']>['stack']['filters']
+): GpuPreviewLayer {
+  return {
+    ...layer(),
+    imageFilters: {
+      stack: { version: 1, filters },
+      logical: { width: 64, height: 36 },
+    },
+  };
+}
+
+async function enableGen9Adapter(g: ReturnType<typeof graphics>) {
+  const adapter = await g.gpu.requestAdapter();
+  if (!adapter) throw new Error('Expected adapter.');
+  Object.assign(adapter, {
+    info: { vendor: 'intel', architecture: 'gen-9', isFallbackAdapter: false },
+  });
+}
+
+it('shares source-filter programs across slots and keeps scratch ownership separate', async () => {
+  const g = graphics();
+  await enableGen9Adapter(g);
+  const fences = [deferred<void>(), deferred<void>()];
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(fences[0]!.promise)
+    .mockReturnValueOnce(fences[1]!.promise);
+  const renderer = await owner({ maximumInFlight: 2, reserve: g.reserve });
+  const scratchTextures = () =>
+    g.device.createTexture.mock.calls.flatMap(([descriptor], index) => {
+      if (descriptor.format !== 'rgba16float') return [];
+      const result = g.device.createTexture.mock.results[index];
+      return result?.type === 'return' ? [result.value] : [];
+    });
+  const first = renderer.render(
+    request([filterLayer([createSourceImageFilter('bloom', 'slot-a')])])
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledOnce());
+  const firstScratch = scratchTextures();
+  expect(firstScratch.length).toBeGreaterThan(0);
+
+  const second = renderer.render(
+    request([filterLayer([createSourceImageFilter('bloom', 'slot-b')])])
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(2));
+  const secondScratch = scratchTextures().slice(firstScratch.length);
+  expect(secondScratch.length).toBe(firstScratch.length);
+  expect(filterShaderCalls(g)).toHaveLength(1);
+  expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+    'fragment',
+    'fragmentKawaseBloom',
+  ]);
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+
+  fences[1]!.resolve();
+  expect(await second).toBe(g.bitmaps[1]);
+  // Reuse the completed second slot for a plain frame while the first slot stays in flight.
+  expect(await renderer.render(request())).toBe(g.bitmaps[1]);
+  for (const texture of secondScratch) expect(texture.destroy).toHaveBeenCalledOnce();
+  for (const texture of firstScratch) expect(texture.destroy).not.toHaveBeenCalled();
+
+  fences[0]!.resolve();
+  expect(await first).toBe(g.bitmap);
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+  for (const texture of [...firstScratch, ...secondScratch])
+    expect(texture.destroy).toHaveBeenCalledOnce();
+  for (const admission of g.reserve.mock.results)
+    expect(admission.value.release).toHaveBeenCalledOnce();
+});
+
+it('compiles source-filter programs only when an active pass needs them', async () => {
+  const g = graphics();
+  await enableGen9Adapter(g);
+  const renderer = await owner({ maximumInFlight: 2 });
+  const disabled = createSourceImageFilter('blur', 'off');
+  disabled.enabled = false;
+  (await renderer.render(request())).close();
+  (await renderer.render(request([filterLayer([disabled])]))).close();
+  expect(filterShaderCalls(g)).toHaveLength(0);
+  expect(filterPipelineCalls(g)).toHaveLength(0);
+
+  const fences = [deferred<void>(), deferred<void>()];
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(fences[0]!.promise)
+    .mockReturnValueOnce(fences[1]!.promise);
+  const first = renderer.render(
+    request([filterLayer([createSourceImageFilter('blur', 'plain-a')])])
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(3));
+  const second = renderer.render(
+    request([filterLayer([createSourceImageFilter('blur', 'plain-b')])])
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(4));
+  fences[0]!.resolve();
+  fences[1]!.resolve();
+  await Promise.all([first, second]);
+  expect(filterShaderCalls(g)).toHaveLength(1);
+  expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+    'fragment',
+  ]);
+});
+
+it.each(['compile', 'validation'] as const)(
+  'retries a source-filter %s failure and retains the validated base shader',
+  async (mode) => {
+    const g = graphics();
+    await enableGen9Adapter(g);
+    const renderer = await owner({ maximumInFlight: 2 });
+    const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+    const originalPop = g.device.popErrorScope.getMockImplementation()!;
+    let failBase = true;
+    let failFused = false;
+    let pendingValidationError: { message: string } | null = null;
+    g.device.createRenderPipelineAsync.mockImplementation((descriptor) => {
+      const index = g.device.createShaderModule.mock.results.findIndex(
+        (result) => result.type === 'return' && result.value === descriptor.vertex.module
+      );
+      const isFilter =
+        index >= 0 &&
+        g.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER;
+      if (isFilter && failBase && descriptor.fragment?.entryPoint === 'fragment') {
+        failBase = false;
+        if (mode === 'compile') return Promise.reject(new Error('base filter compile failed'));
+        pendingValidationError = { message: 'base filter validation failed' };
+      }
+      if (isFilter && failFused && descriptor.fragment?.entryPoint === 'fragmentKawaseBloom') {
+        failFused = false;
+        if (mode === 'compile') return Promise.reject(new Error('fused filter compile failed'));
+        pendingValidationError = { message: 'fused filter validation failed' };
+      }
+      return originalCompile(descriptor);
+    });
+    g.device.popErrorScope.mockImplementation(() => {
+      if (pendingValidationError) {
+        const error = pendingValidationError;
+        pendingValidationError = null;
+        return Promise.resolve(error);
+      }
+      return originalPop();
+    });
+
+    const baseAttempt = renderer.render(
+      request([filterLayer([createSourceImageFilter('blur', 'b1')])])
+    );
+    await expect(baseAttempt).rejects.toThrow(
+      mode === 'compile' ? 'base filter compile failed' : 'base filter validation failed'
+    );
+    if (mode === 'validation') {
+      await expect(baseAttempt).rejects.toHaveProperty('name', 'GpuPreviewValidationError');
+      await expect(baseAttempt).rejects.not.toBeInstanceOf(GpuPreviewDeviceError);
+    }
+    expect(g.queue.submit).not.toHaveBeenCalled();
+
+    (
+      await renderer.render(request([filterLayer([createSourceImageFilter('blur', 'b2')])]))
+    ).close();
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+    expect(filterShaderCalls(g)).toHaveLength(2);
+    expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+      'fragment',
+      'fragment',
+    ]);
+
+    failFused = true;
+    const fusedAttempt = renderer.render(
+      request([filterLayer([createSourceImageFilter('bloom', 'f1')])])
+    );
+    await expect(fusedAttempt).rejects.toThrow(
+      mode === 'compile' ? 'fused filter compile failed' : 'fused filter validation failed'
+    );
+    if (mode === 'validation') {
+      await expect(fusedAttempt).rejects.toHaveProperty('name', 'GpuPreviewValidationError');
+      await expect(fusedAttempt).rejects.not.toBeInstanceOf(GpuPreviewDeviceError);
+    }
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+
+    // Already validated base remains reusable without recompiling after a fused-only failure.
+    (
+      await renderer.render(request([filterLayer([createSourceImageFilter('blur', 'b3')])]))
+    ).close();
+    expect(g.queue.submit).toHaveBeenCalledTimes(2);
+    expect(filterShaderCalls(g)).toHaveLength(2);
+    expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+      'fragment',
+      'fragment',
+      'fragmentKawaseBloom',
+    ]);
+
+    (
+      await renderer.render(request([filterLayer([createSourceImageFilter('bloom', 'f2')])]))
+    ).close();
+    expect(g.queue.submit).toHaveBeenCalledTimes(3);
+    expect(filterShaderCalls(g)).toHaveLength(2);
+    expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+      'fragment',
+      'fragment',
+      'fragmentKawaseBloom',
+      'fragmentKawaseBloom',
+    ]);
+    expect(g.device.pushErrorScope.mock.calls.length).toBe(
+      g.device.popErrorScope.mock.calls.length
+    );
+  }
+);
+
+it('reports a device failure for an internal source-filter compile error', async () => {
+  const g = graphics();
+  class PipelineFailure extends Error {
+    readonly reason = 'internal';
+  }
+  vi.stubGlobal('GPUPipelineError', PipelineFailure);
+  const renderer = await owner({ maximumInFlight: 2 });
+  const failure = new PipelineFailure('filter device pipeline failed');
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  g.device.createRenderPipelineAsync.mockImplementation((descriptor) => {
+    const index = g.device.createShaderModule.mock.results.findIndex(
+      (result) => result.type === 'return' && result.value === descriptor.vertex.module
+    );
+    const isFilter =
+      index >= 0 &&
+      g.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER;
+    if (isFilter && descriptor.fragment?.entryPoint === 'fragment') return Promise.reject(failure);
+    return originalCompile(descriptor);
+  });
+  const pending = renderer.render(request([filterLayer([createSourceImageFilter('blur', 'b')])]));
+  await expect(pending).rejects.toBeInstanceOf(GpuPreviewDeviceError);
+  await expect(pending).rejects.toMatchObject({ cause: failure });
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+});
+
+it('coordinates abort and disposal while shared source-filter compilation is pending', async () => {
+  const g1 = graphics();
+  const renderer1 = await owner({ maximumInFlight: 2, reserve: g1.reserve });
+  const gate1 = deferred<void>();
+  const originalCompile1 = g1.device.createRenderPipelineAsync.getMockImplementation()!;
+  g1.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const index = g1.device.createShaderModule.mock.results.findIndex(
+      (result) => result.type === 'return' && result.value === descriptor.vertex.module
+    );
+    const isFilter =
+      index >= 0 &&
+      g1.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER;
+    if (isFilter && descriptor.fragment?.entryPoint === 'fragment') await gate1.promise;
+    return originalCompile1(descriptor);
+  });
+  const controller = new AbortController();
+  const aborted = renderer1.render(
+    request([filterLayer([createSourceImageFilter('blur', 'aborted')])], controller.signal)
+  );
+  await vi.waitFor(() => expect(filterPipelineCalls(g1)).toHaveLength(1));
+  controller.abort();
+  gate1.resolve();
+  await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
+  expect(g1.queue.submit).not.toHaveBeenCalled();
+  expect(g1.transfer).not.toHaveBeenCalled();
+  expect(renderer1.allocatedBytes).toBe(0);
+  (
+    await renderer1.render(request([filterLayer([createSourceImageFilter('blur', 'recovered')])]))
+  ).close();
+  expect(filterShaderCalls(g1)).toHaveLength(1);
+  expect(filterPipelineCalls(g1)).toHaveLength(1);
+  expect(g1.queue.submit).toHaveBeenCalledOnce();
+  renderer1.dispose();
+
+  const g2 = graphics();
+  const renderer2 = await owner({ maximumInFlight: 2, reserve: g2.reserve });
+  const gate2 = deferred<void>();
+  const originalCompile2 = g2.device.createRenderPipelineAsync.getMockImplementation()!;
+  g2.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const index = g2.device.createShaderModule.mock.results.findIndex(
+      (result) => result.type === 'return' && result.value === descriptor.vertex.module
+    );
+    const isFilter =
+      index >= 0 &&
+      g2.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER;
+    if (isFilter && descriptor.fragment?.entryPoint === 'fragment') await gate2.promise;
+    return originalCompile2(descriptor);
+  });
+  const disposedRender = renderer2.render(
+    request([filterLayer([createSourceImageFilter('blur', 'disposed')])])
+  );
+  const rejected = expect(disposedRender).rejects.toThrow('disposed');
+  await vi.waitFor(() => expect(filterPipelineCalls(g2)).toHaveLength(1));
+  renderer2.dispose();
+  expect(g2.device.destroy).not.toHaveBeenCalled();
+  gate2.resolve();
+  await rejected;
+  expect(g2.queue.submit).not.toHaveBeenCalled();
+  expect(renderer2.allocatedBytes).toBe(0);
+  expect(g2.device.destroy).toHaveBeenCalledOnce();
 });

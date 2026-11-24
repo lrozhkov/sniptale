@@ -1,5 +1,8 @@
 import { createGpuPreviewGroupContents } from './gpu-preview-content';
-import { createSourceImageFilterGpu } from '../../../image-filters/gpu';
+import {
+  createSourceImageFilterGpu,
+  type SourceImageFilterGpuPrograms,
+} from '../../../image-filters/gpu';
 import type { SourceImageFilterProgram } from '../../../image-filters/plan';
 import type { createGlTransitionGpu } from './gl-transition';
 import { rasterizeGpuPreviewPaint } from './gpu-preview-primitive';
@@ -39,9 +42,11 @@ export async function createGpuPreviewSlot({
   drain,
   preparePipelines,
   glTransitions,
+  imageFilterPrograms,
   fuseBloom,
 }: {
   glTransitions: ReturnType<typeof createGlTransitionGpu>;
+  imageFilterPrograms: SourceImageFilterGpuPrograms;
   fuseBloom: boolean;
   device: GPUDevice;
   format: GPUTextureFormat;
@@ -496,9 +501,11 @@ export async function createGpuPreviewSlot({
           cssFilter = await createGpuPreviewCssFilter(device, reserve).catch(adaptPipelineError);
         if (plan.imageFilters.size) {
           if (!imageFilter)
-            imageFilter = await createSourceImageFilterGpu(device, reserve).catch(
-              adaptPipelineError
-            );
+            imageFilter = await createSourceImageFilterGpu(
+              device,
+              reserve,
+              imageFilterPrograms
+            ).catch(adaptPipelineError);
           await imageFilter.prepare(plan.imageFilters.values()).catch(adaptPipelineError);
         }
         check(request.signal);

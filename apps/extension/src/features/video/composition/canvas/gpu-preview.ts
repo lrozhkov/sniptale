@@ -1,4 +1,5 @@
 import type { GlTransitionSelection } from '../../project/transition/gl-catalog';
+import { createSourceImageFilterGpuPrograms } from '../../../image-filters/gpu';
 import { createGlTransitionGpu, loadLocalGlTransitionAsset } from './gl-transition';
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
 export { GpuPreviewDeviceError } from './gpu-preview-device-error';
@@ -294,6 +295,10 @@ export async function createGpuPreviewRenderer(
       reserve,
       deviceFailure: () => (disposed ? new Error('GPU preview is disposed.') : failure),
     });
+    const imageFilterPrograms = createSourceImageFilterGpuPrograms(
+      device,
+      (error) => new GpuPreviewValidationError(error.message, { cause: error })
+    );
     const createSlot = () =>
       createGpuPreviewSlot({
         device,
@@ -304,6 +309,7 @@ export async function createGpuPreviewRenderer(
         drain,
         preparePipelines,
         glTransitions,
+        imageFilterPrograms,
         fuseBloom,
       });
     slots[0]!.value = await createSlot();

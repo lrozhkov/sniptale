@@ -213,3 +213,56 @@ it('retries fused Bloom compilation after failure', async () => {
   owner.endFrame();
   owner.dispose();
 });
+it('rejects base pipeline validation failure with synchronous error scopes', async () => {
+  const mock = graphics();
+  const adapter = await navigator.gpu.requestAdapter();
+  if (!adapter) throw new Error('Expected adapter.');
+  const device = await adapter.requestDevice();
+  mock.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid base shader' });
+  await expect(createSourceImageFilterGpu(device, mock.reserve)).rejects.toThrow(
+    'invalid base shader'
+  );
+  expect(mock.device.pushErrorScope).toHaveBeenCalledExactlyOnceWith('validation');
+  expect(mock.device.popErrorScope).toHaveBeenCalledOnce();
+  expect(mock.device.pushErrorScope.mock.invocationCallOrder[0]!).toBeLessThan(
+    mock.device.createShaderModule.mock.invocationCallOrder[0]!
+  );
+  expect(mock.device.createRenderPipelineAsync.mock.invocationCallOrder[0]!).toBeLessThan(
+    mock.device.popErrorScope.mock.invocationCallOrder[0]!
+  );
+});
+it('retains the validated base shader on a fused Bloom validation failure', async () => {
+  const { mock, device, owner, source } = await fixture();
+  const fused = compileSourceImageFilters(
+    { version: 1, filters: [createSourceImageFilter('bloom', 'a')] },
+    { width: 64, height: 48 },
+    0,
+    { fuseBloom: true }
+  );
+  const blur = compileSourceImageFilters(
+    { version: 1, filters: [createSourceImageFilter('blur', 'b')] },
+    { width: 64, height: 48 },
+    0,
+    { fuseBloom: true }
+  );
+  mock.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid fused shader' });
+  await expect(owner.prepare([fused])).rejects.toThrow('invalid fused shader');
+  owner.beginFrame();
+  expect(() => owner.encode(device.createCommandEncoder(), source, 'fused', fused)).toThrow();
+  owner.encode(device.createCommandEncoder(), source, 'blur', blur);
+  owner.endFrame();
+  await owner.prepare([fused]);
+  expect(mock.device.createShaderModule).toHaveBeenCalledOnce();
+  expect(pipelineEntryPoints(mock)).toEqual([
+    'fragment',
+    'fragmentKawaseBloom',
+    'fragmentKawaseBloom',
+  ]);
+  owner.beginFrame();
+  owner.encode(device.createCommandEncoder(), source, 'fused', fused);
+  expect(mock.pass.setPipeline.mock.calls.at(-1)?.[0]).toBe(
+    await mock.device.createRenderPipelineAsync.mock.results[2]?.value
+  );
+  owner.endFrame();
+  owner.dispose();
+});
