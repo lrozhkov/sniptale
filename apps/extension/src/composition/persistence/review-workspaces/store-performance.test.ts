@@ -551,6 +551,75 @@ it('derives retained usage keys for every workspace writer without accepting imp
     expect(Object.keys(result ?? {}).sort()).toEqual(['draft', 'workspace']);
 });
 
+it('uses transient previous admission and retains redo across a buffered save retry', async () => {
+  const previous = { ...workspace(2), cursor: 1 };
+  replaceLegacyWorkspaceFixture(rows, id, previous);
+  const candidate = structuredClone(previous);
+  const request = {
+    ...identity(previous),
+    expectedDraftRevision: null,
+    workspace: candidate,
+    draft: null,
+  };
+  const before = structuredClone(rows);
+  observed.failWrite = true;
+  await expect(saveVideoWorkspaceSnapshot(request)).rejects.toThrow('No space');
+  expect(rows).toEqual(before);
+  expect(observed.inspect.mock.calls[0]?.[1]).toBe('transient');
+
+  observed.failWrite = false;
+  observed.inspect.mockClear();
+  const saved = await saveVideoWorkspaceSnapshot(request);
+
+  expect(observed.inspect.mock.calls[0]?.[0]).toMatchObject({ revision: previous.revision });
+  expect(observed.inspect.mock.calls[0]?.[1]).toBe('transient');
+  expect(saved.workspace.revision).toBe(previous.revision + 1);
+  expect(saved.workspace.cursor).toBe(1);
+  expect(saved.workspace.history.map(({ id }) => id)).toEqual(['operation-0', 'operation-1']);
+  assertSameRetainedProjections(candidate, saved.workspace);
+  for (const [index, operation] of saved.workspace.history.entries()) {
+    expect(operation).not.toBe(candidate.history[index]);
+    expect(Object.isFrozen(operation)).toBe(true);
+    expect(Object.isFrozen(operation.before)).toBe(true);
+    expect(Object.isFrozen(operation.after)).toBe(true);
+  }
+  expect(fixtureWorkspaceValue(rows, id)).toEqual(withReviewWorkspaceUsage(saved.workspace));
+  const reopened = await readVideoWorkspace(id);
+  expect(reopened?.workspace).toEqual(saved.workspace);
+  expect(reopened?.workspace.history.every((operation) => Object.isFrozen(operation))).toBe(true);
+});
+
+it('refuses corrupt stored redo during a valid buffered save without writing', async () => {
+  const candidate = workspace(2);
+  replaceLegacyWorkspaceFixture(rows, id, {
+    ...candidate,
+    cursor: 0,
+    history: [...candidate.history, { ...candidate.history[0], id: 'invalid-redo' }],
+  });
+  const before = structuredClone(rows);
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      ...identity(candidate),
+      expectedDraftRevision: null,
+      workspace: candidate,
+      draft: null,
+    })
+  ).rejects.toMatchObject({
+    code: 'invalid',
+    diagnostic: {
+      check: 'history-replay',
+      reason: 'before-mismatch',
+      operationIndex: 2,
+      target: 'advancedContent',
+      cursor: 0,
+      historyLength: 3,
+    },
+  });
+  expect(observed.inspect).toHaveBeenCalledTimes(1);
+  expect(observed.writes).toBe(0);
+  expect(rows).toEqual(before);
+});
+
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.
 vi.mock('../../../features/editor-history/policy', async (load) => ({
   ...(await load<typeof import('../../../features/editor-history/policy')>()),
