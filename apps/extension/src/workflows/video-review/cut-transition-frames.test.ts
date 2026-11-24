@@ -17,6 +17,7 @@ import {
   createReviewTransitionFrames,
   isReviewTransitionFrame,
   paintReviewCutTransition,
+  reviewCutTransitionResultTimes,
   reviewCutTransitionSides,
   paintReviewCutDissolve,
   paintReviewCutBlackout,
@@ -501,4 +502,30 @@ it('keeps each CUT transition side on its authored visual phase', () => {
       8
     );
   }
+});
+
+it('projects canonical transition endpoint result times with resultOffset and rejects non-finite inputs', () => {
+  const endpoints = { left: frame(1.9), right: frame(4) };
+  const before = reviewCutTransitionAt(1.75, [plan])!;
+  const after = reviewCutTransitionAt(2.1, [plan])!;
+  const beforeTimes = reviewCutTransitionResultTimes(before, 11.75, 10);
+  const afterTimes = reviewCutTransitionResultTimes(after, 12.1, 10);
+  expect(beforeTimes).toEqual(
+    reviewCutTransitionSides(before, endpoints, frame(1.75), 11.75, 10).map(
+      (side) => side.resultTime
+    )
+  );
+  expect(afterTimes).toEqual(
+    reviewCutTransitionSides(after, endpoints, frame(4.1), 12.1, 10).map((side) => side.resultTime)
+  );
+  expect(afterTimes![0]).toBeLessThan(12);
+  expect(afterTimes![0]).toBeCloseTo(12, 12);
+  expect(afterTimes![1]).toBe(12.1);
+  const fade = reviewCutTransitionAt(2.1, [{ ...plan, type: 'fade-black' }])!;
+  expect(reviewCutTransitionResultTimes(fade, 12.1, 10)).toEqual([12.1]);
+  expect(reviewCutTransitionResultTimes(after, Number.NaN, 0)).toBeNull();
+  expect(reviewCutTransitionResultTimes(after, 2.1, Infinity)).toBeNull();
+  expect(
+    reviewCutTransitionResultTimes({ ...after, plan: { ...plan, seam: 0 } }, 0.1, 0)
+  ).toBeNull();
 });

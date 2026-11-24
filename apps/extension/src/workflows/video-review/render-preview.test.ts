@@ -3547,3 +3547,414 @@ it('keeps the previous ready scene intact when source filter admission fails', a
   expect(f.executor.dispose).toHaveBeenCalledOnce();
   expect(painter.dispose).toHaveBeenCalledOnce();
 });
+
+async function glAnnotatedCutFixture(range: { start: number; end: number }) {
+  const f = await annotationsFixture();
+  f.input.annotationEffects!.lane.instances = [
+    {
+      ...f.input.annotationEffects!.lane.instances[0]!,
+      start: range.start,
+      end: range.end,
+    },
+  ];
+  const { resources } = setup();
+  const gates = Array.from({ length: 4 }, () => Promise.withResolvers<boolean>());
+  const started = gates.map(() => Promise.withResolvers<void>());
+  const renderPresentation = vi.fn(
+    async (_input: {
+      annotations?: { prepareGpu: (...args: unknown[]) => Promise<{ release(): void }> } | null;
+      geometry: { resultTime: number };
+      signal: AbortSignal;
+    }) => {
+      const index = renderPresentation.mock.calls.length - 1;
+      started[index]!.resolve();
+      const ok = await gates[index]!.promise;
+      if (!ok) return false;
+      return {
+        canvas: {} as HTMLCanvasElement,
+        outputKind: 'gpu-surface' as const,
+        retainedProviderBytes: () => 0,
+        isRetiredProvider: () => false,
+        release: vi.fn(),
+      };
+    }
+  );
+  const gpu = {
+    allocatedBytes: 0,
+    render: vi.fn(async () => true),
+    renderPresentation,
+    prepareBoundaryPipelines: vi.fn(async () => true),
+    releaseScene: vi.fn(),
+    dispose: vi.fn(),
+  };
+  io.gpu.mockReturnValue(gpu);
+  vi.stubGlobal('navigator', { gpu: {} });
+  const executor = {
+    maximumGpuFramesInFlight: 2 as const,
+    renderFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    dispose: vi.fn(),
+  };
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    maximumInFlight: 2,
+    allowBoundaryStaging: true,
+    annotationExecutor: () => executor,
+  });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(f.input, dimensions, signal);
+  const acquireOutput = vi.fn();
+  const source = { ...frame().source, videoFrame: () => ({ timestamp: 1_800_000 }) as VideoFrame };
+  const endpoint = { timestamp: 0.99, draw: vi.fn(), close: vi.fn() };
+  const makeTransition = (
+    type: 'gl' | 'dissolve' | 'fade-black',
+    resultTime = 1.8,
+    resultOffset = 0
+  ) => {
+    const plan =
+      type === 'gl'
+        ? {
+            id: 'cut',
+            type: 'gl' as const,
+            selection: createGlTransitionSelection('BowTie')!,
+            easing: 'LINEAR' as const,
+            seam: 2,
+            before: 0.5,
+            after: 0.5,
+            left: { start: 0, end: 1 },
+            right: { start: 3, end: 5 },
+          }
+        : {
+            id: 'cut',
+            type,
+            seam: 2,
+            before: 0.5,
+            after: 0.5,
+            left: { start: 0, end: 1 },
+            right: { start: 3, end: 5 },
+          };
+    const blend = reviewCutTransitionAt(resultTime - resultOffset, [plan])!;
+    return {
+      blend,
+      frames: { left: endpoint, right: { ...endpoint, timestamp: 3 } },
+      ...(resultOffset ? { resultOffset } : {}),
+    };
+  };
+  // Warm executor once so annotations.maximumInFlight transitions from 1 to 2.
+  const initPromise = renderer.renderPresentation(
+    prepared,
+    { ...frame(), resultTime: 0.5, source, playback: true, deadlineSlots: 4 },
+    signal,
+    acquireOutput
+  );
+  await started[0]!.promise;
+  const gpuInput = renderPresentation.mock.calls[0]![0];
+  const warmBatch = await gpuInput.annotations!.prepareGpu(
+    0.5,
+    { content: { width: 1, height: 1 }, viewport: { width: 1, height: 1 } },
+    30,
+    signal
+  );
+  warmBatch.release();
+  gates[0]!.resolve(true);
+  const initOut = await initPromise;
+  initOut.release();
+  renderPresentation.mockClear();
+  const nextGates = Array.from({ length: 4 }, () => Promise.withResolvers<boolean>());
+  const nextStarted = nextGates.map(() => Promise.withResolvers<void>());
+  renderPresentation.mockImplementation(async () => {
+    const index = renderPresentation.mock.calls.length - 1;
+    nextStarted[index]!.resolve();
+    const ok = await nextGates[index]!.promise;
+    if (!ok) return false;
+    return {
+      canvas: {} as HTMLCanvasElement,
+      outputKind: 'gpu-surface' as const,
+      retainedProviderBytes: () => 0,
+      isRetiredProvider: () => false,
+      release: vi.fn(),
+    };
+  });
+  return {
+    renderer,
+    prepared,
+    signal,
+    acquireOutput,
+    source,
+    makeTransition,
+    renderPresentation,
+    gates: nextGates,
+    started: nextStarted,
+    close() {
+      for (const gate of nextGates) gate.resolve(true);
+      prepared.release();
+      renderer.dispose();
+    },
+  };
+}
+
+it('overlaps queued single-batch GL cuts and normal siblings at exact endpoint times', async () => {
+  const g = await glAnnotatedCutFixture({ start: 0, end: 2 });
+  try {
+    const transition = g.makeTransition('gl', 1.8);
+    const first = g.renderer.renderPresentation(
+      g.prepared,
+      {
+        ...frame(),
+        resultTime: 1.8,
+        source: g.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      g.signal,
+      g.acquireOutput
+    );
+    await g.started[0]!.promise;
+    const second = g.renderer.renderPresentation(
+      g.prepared,
+      {
+        ...frame(),
+        resultTime: 1.85,
+        source: g.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      g.signal,
+      g.acquireOutput
+    );
+    await flushCutExecution();
+    const drawsBeforeRelease = g.renderPresentation.mock.calls.length;
+    g.gates[0]!.resolve(true);
+    g.gates[1]!.resolve(true);
+    (await first).release();
+    (await second).release();
+    expect(drawsBeforeRelease).toBe(2);
+  } finally {
+    g.close();
+  }
+
+  const offsetCase = await glAnnotatedCutFixture({ start: 0, end: 12 });
+  try {
+    const transition = offsetCase.makeTransition('gl', 12.1, 10);
+    const first = offsetCase.renderer.renderPresentation(
+      offsetCase.prepared,
+      {
+        ...frame(),
+        resultTime: 12.1,
+        source: offsetCase.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      offsetCase.signal,
+      offsetCase.acquireOutput
+    );
+    await offsetCase.started[0]!.promise;
+    const sibling = offsetCase.renderer.renderPresentation(
+      offsetCase.prepared,
+      {
+        ...frame(),
+        resultTime: 12.15,
+        source: offsetCase.source,
+        playback: true,
+        deadlineSlots: 4,
+      },
+      offsetCase.signal,
+      offsetCase.acquireOutput
+    );
+    await flushCutExecution();
+    const drawsBeforeRelease = offsetCase.renderPresentation.mock.calls.length;
+    offsetCase.gates[0]!.resolve(true);
+    offsetCase.gates[1]!.resolve(true);
+    (await first).release();
+    (await sibling).release();
+    expect(drawsBeforeRelease).toBe(2);
+  } finally {
+    offsetCase.close();
+  }
+});
+
+it('keeps two-batch GL, dissolve, non-queued, boundary, and non-playback annotated cuts serialized', async () => {
+  const twoBatch = await glAnnotatedCutFixture({ start: 0, end: 6 });
+  try {
+    const transition = twoBatch.makeTransition('gl', 1.8);
+    const first = twoBatch.renderer.renderPresentation(
+      twoBatch.prepared,
+      {
+        ...frame(),
+        resultTime: 1.8,
+        source: twoBatch.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      twoBatch.signal,
+      twoBatch.acquireOutput
+    );
+    await twoBatch.started[0]!.promise;
+    const second = twoBatch.renderer.renderPresentation(
+      twoBatch.prepared,
+      {
+        ...frame(),
+        resultTime: 1.85,
+        source: twoBatch.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      twoBatch.signal,
+      twoBatch.acquireOutput
+    );
+    await flushCutExecution();
+    expect(twoBatch.renderPresentation).toHaveBeenCalledTimes(1);
+    twoBatch.gates[0]!.resolve(true);
+    await twoBatch.started[1]!.promise;
+    twoBatch.gates[1]!.resolve(true);
+    (await first).release();
+    (await second).release();
+  } finally {
+    twoBatch.close();
+  }
+
+  const single = await glAnnotatedCutFixture({ start: 0, end: 2 });
+  try {
+    const excludedFrames = [
+      {
+        ...frame(),
+        resultTime: 1.8,
+        source: single.source,
+        playback: true,
+        deadlineSlots: 4 as const,
+        transition: single.makeTransition('dissolve', 1.8),
+      },
+      {
+        ...frame(),
+        resultTime: 1.8,
+        source: single.source,
+        playback: true,
+        transition: single.makeTransition('gl', 1.8),
+      },
+      {
+        ...frame(),
+        resultTime: 1.8,
+        source: single.source,
+        playback: false,
+        deadlineSlots: 4 as const,
+        transition: single.makeTransition('gl', 1.8),
+      },
+      {
+        ...frame(),
+        resultTime: 1.8,
+        source: single.source,
+        playback: true,
+        deadlineSlots: 4 as const,
+        transition: single.makeTransition('gl', 1.8),
+        boundary: { resultTime: 2.5 },
+      },
+    ];
+    for (const excluded of excludedFrames) {
+      let calls = 0;
+      const g1 = Promise.withResolvers<boolean>();
+      const g2 = Promise.withResolvers<boolean>();
+      const s1 = Promise.withResolvers<void>();
+      const s2 = Promise.withResolvers<void>();
+      single.renderPresentation.mockImplementation(async () => {
+        calls++;
+        if (calls === 1) {
+          s1.resolve();
+          await g1.promise;
+        } else {
+          s2.resolve();
+          await g2.promise;
+        }
+        return {
+          canvas: {} as HTMLCanvasElement,
+          outputKind: 'gpu-surface' as const,
+          retainedProviderBytes: () => 0,
+          isRetiredProvider: () => false,
+          release: vi.fn(),
+        };
+      });
+      const a = single.renderer.renderPresentation(
+        single.prepared,
+        excluded,
+        single.signal,
+        single.acquireOutput
+      );
+      await s1.promise;
+      const b = single.renderer.renderPresentation(
+        single.prepared,
+        excluded,
+        single.signal,
+        single.acquireOutput
+      );
+      await flushCutExecution();
+      expect(calls).toBe(1);
+      g1.resolve(true);
+      await s2.promise;
+      g2.resolve(true);
+      (await a).release();
+      (await b).release();
+    }
+  } finally {
+    single.close();
+  }
+});
+
+it('falls back to exclusive Canvas2D for both overlapping GL frames without deadlock', async () => {
+  const glCanvas = {
+    width: 0,
+    height: 0,
+    getContext: vi.fn(() => ({ getExtension: vi.fn(() => ({ loseContext: vi.fn() })) })),
+  };
+  vi.stubGlobal('document', { fonts: document.fonts, createElement: vi.fn(() => glCanvas) });
+  io.gl.mockReturnValue({
+    render: vi.fn(async () => undefined),
+    dispose: vi.fn(async () => undefined),
+  });
+  const g = await glAnnotatedCutFixture({ start: 0, end: 2 });
+  try {
+    const transition = g.makeTransition('gl', 1.8);
+    const first = g.renderer.renderPresentation(
+      g.prepared,
+      {
+        ...frame(),
+        resultTime: 1.8,
+        source: g.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      g.signal,
+      g.acquireOutput
+    );
+    await g.started[0]!.promise;
+    const second = g.renderer.renderPresentation(
+      g.prepared,
+      {
+        ...frame(),
+        resultTime: 1.85,
+        source: g.source,
+        playback: true,
+        deadlineSlots: 4,
+        transition,
+      },
+      g.signal,
+      g.acquireOutput
+    );
+    await flushCutExecution();
+    const drawsBeforeRelease = g.renderPresentation.mock.calls.length;
+    g.gates[0]!.resolve(false);
+    g.gates[1]!.resolve(false);
+    const [out1, out2] = await Promise.all([first, second]);
+    expect(out1.outputKind).toBe('canvas2d');
+    expect(out2.outputKind).toBe('canvas2d');
+    out1.release();
+    out2.release();
+    expect(drawsBeforeRelease).toBe(2);
+  } finally {
+    g.close();
+  }
+});

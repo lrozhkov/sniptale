@@ -154,6 +154,28 @@ export function createReviewTransitionFrames(sink: FrameSink, signal: AbortSigna
   };
 }
 
+function cutTransitionSideTimes(
+  beforeSeam: boolean,
+  resultTime: number,
+  seam: number
+): readonly [number, number] {
+  return beforeSeam ? [resultTime, seam] : [beforeEndpoint(seam), resultTime];
+}
+
+/** Canonical rendered endpoint result times for a transition, or null when timing inputs are invalid. */
+export function reviewCutTransitionResultTimes(
+  blend: NonNullable<ReturnType<typeof reviewCutTransitionAt>>,
+  resultTime: number,
+  resultOffset = 0
+): readonly [number] | readonly [number, number] | null {
+  if (!Number.isFinite(resultTime) || !Number.isFinite(resultOffset)) return null;
+  const seam = blend.plan.seam + resultOffset;
+  if (!Number.isFinite(seam)) return null;
+  if (blend.plan.type === 'fade-black') return [resultTime];
+  if (!blend.beforeSeam && !(seam > 0)) return null;
+  return cutTransitionSideTimes(blend.beforeSeam, resultTime, seam);
+}
+
 /** Each side holds its own retained source frame and result-clock camera at the seam. */
 export function reviewCutTransitionSides(
   blend: NonNullable<ReturnType<typeof reviewCutTransitionAt>>,
@@ -169,14 +191,15 @@ export function reviewCutTransitionSides(
     : blend.beforeSeam
       ? frames.left
       : frames.right;
+  const [leftTime, rightTime] = cutTransitionSideTimes(blend.beforeSeam, resultTime, seam);
   return [
     {
       sample: blend.beforeSeam ? current : frames.left,
-      resultTime: blend.beforeSeam ? resultTime : beforeEndpoint(seam),
+      resultTime: leftTime,
     },
     {
       sample: blend.beforeSeam ? frames.right : current,
-      resultTime: blend.beforeSeam ? seam : resultTime,
+      resultTime: rightTime,
     },
   ] as const;
 }

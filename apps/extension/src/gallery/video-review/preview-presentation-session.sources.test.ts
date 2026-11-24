@@ -1214,14 +1214,14 @@ it('gates only older cross-segment GPU deadline frames before draw', async () =>
       throw new Error('The obsolete frame reached draw.');
     }
   );
-  const obsolete = f.hooks
-    .render(
+  const obsolete = Promise.resolve(
+    f.hooks.render(
       prepared.value,
       { ...f.captured.value, fps: 30, resultTime: midTime, sourceTime: midTime },
       midRequest,
       f.signal
     )
-    .catch((error: unknown) => error);
+  ).catch((error: unknown) => error);
   const warmTime = zoom.start + 1 / 60;
   expect(io.renderPresentation.mock.lastCall![1].boundary?.resultTime).toBe(warmTime);
 

@@ -195,8 +195,22 @@ export async function createReviewAnnotationRenderer(
         start: number;
       }
     | undefined;
+  let warmClock:
+    | {
+        time: number;
+        context: object;
+        signal: AbortSignal;
+        inputs: readonly object[];
+        instances: readonly ReviewAnnotationEffect[];
+        fps: number;
+      }
+    | undefined;
   const cancelWarm = (resetAttempt = false) => {
-    if (resetAttempt) attempted = undefined;
+    if (resetAttempt) {
+      attempted = undefined;
+      foregroundTime = -Infinity;
+      warmClock = undefined;
+    }
     const flight = warm;
     warm = undefined;
     if (!flight) return;
@@ -212,8 +226,7 @@ export async function createReviewAnnotationRenderer(
     if (disposed) return;
     disposed = true;
     gpuFrameReuse.dispose();
-    cancelWarm();
-    attempted = undefined;
+    cancelWarm(true);
     executor?.dispose();
     executor = undefined;
     for (const release of releases) release();
@@ -426,10 +439,29 @@ export async function createReviewAnnotationRenderer(
           !captured ||
           !captured.lane.enabled ||
           !deps.createWarmExecutor ||
-          args.signal.aborted
+          args.signal.aborted ||
+          !Number.isFinite(args.time)
         )
           return;
         const instances = args.instances ?? captured.lane.instances;
+        const sameWarmScope = Boolean(
+          warmClock &&
+          warmClock.context === args.context &&
+          warmClock.signal === args.signal &&
+          warmClock.instances === instances &&
+          warmClock.fps === args.fps &&
+          warmClock.inputs.length === (args.inputs?.length ?? 0) &&
+          warmClock.inputs.every((value, index) => value === args.inputs?.[index])
+        );
+        if (sameWarmScope && warmClock && args.time < warmClock.time) return;
+        warmClock = {
+          time: args.time,
+          context: args.context,
+          signal: args.signal,
+          inputs: args.inputs ?? [],
+          instances,
+          fps: args.fps,
+        };
         const unchanged = matchesWarmInput(args, instances);
         if (
           unchanged &&
@@ -527,12 +559,14 @@ export async function createReviewAnnotationRenderer(
       density: Record<Plane, Size>,
       fps: number,
       signal: AbortSignal,
-      instances?: readonly ReviewAnnotationEffect[]
+      instances?: readonly ReviewAnnotationEffect[],
+      options?: { advanceClock?: boolean }
     ) {
       signal.throwIfAborted();
-      foregroundTime = time;
+      const advanceClock = options?.advanceClock !== false;
+      if (advanceClock && Number.isFinite(time) && time > foregroundTime) foregroundTime = time;
       const planned = describe(time, density, fps, instances);
-      if (warm && time >= warm.start) cancelWarm();
+      if (advanceClock && warm && foregroundTime >= warm.start) cancelWarm();
       executor ??= (deps.createExecutor ?? createEffectRuntimeSandboxExecutor)();
       if (!executor.prepareGpuFrame) {
         const legacy = await owner.render(time, density, fps, signal, instances);
@@ -546,6 +580,21 @@ export async function createReviewAnnotationRenderer(
         (bytes) => deps.resources.bytes('annotation-gpu-plan-resources', bytes),
         owner.maximumInFlight
       );
+      if (!planned.length) {
+        let released = false;
+        const release = () => {
+          released = true;
+        };
+        return {
+          independent: true,
+          entries: [],
+          release,
+          retain() {
+            if (released || disposed) throw new Error('Annotation GPU batch is released.');
+            return { release() {} };
+          },
+        };
+      }
       const frames = await gpuFrameReuse.prepare({
         executor,
         plans: planned.map((entry) => entry.plan),

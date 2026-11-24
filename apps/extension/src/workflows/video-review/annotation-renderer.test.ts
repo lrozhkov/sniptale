@@ -1271,3 +1271,159 @@ it('expands scene-px leader-labels bounds for scaled ink and tiny transforms', a
     )
   ).not.toBeNull();
 });
+
+it('preserves documents, executor initialization, and warm cancellation on empty batches', async () => {
+  const f = await fixture(['title', 'frame']);
+  f.scene.lane.instances[1]!.start = 9;
+  f.scene.lane.instances[1]!.end = 10;
+  const context = {};
+  vi.stubGlobal('ImageBitmap', class {});
+  let contextReads = 0;
+  const executor: EffectRuntimeSandboxExecutor = {
+    maximumGpuFramesInFlight: 2,
+    get gpuFrameReuseContext() {
+      contextReads++;
+      return context;
+    },
+    renderFrame: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    dispose: vi.fn(),
+  };
+  const warm: EffectRuntimeSandboxExecutor = {
+    renderFrame: vi.fn(),
+    prepareGpuFrame: vi.fn(() => new Promise<EffectRuntimeGpuPlanResult>(() => {})),
+    dispose: vi.fn(),
+  };
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => executor,
+    createWarmExecutor: vi.fn(() => warm),
+  });
+  try {
+    expect(renderer.maximumInFlight).toBe(1);
+    const empty = await renderer.prepareGpu(0.5, density, 30, f.deps.signal);
+    expect(renderer.maximumInFlight).toBe(2);
+    expect(empty.independent).toBe(true);
+    expect(empty.entries).toEqual([]);
+    expect(contextReads).toBe(0);
+    const borrow = empty.retain();
+    borrow.release();
+    empty.release();
+    expect(() => empty.retain()).toThrow('Annotation GPU batch is released.');
+
+    const active = await renderer.prepareGpu(6, density, 30, f.deps.signal);
+    expect(active.entries).toHaveLength(1);
+    const readsAfterActive = contextReads;
+    expect(readsAfterActive).toBeGreaterThan(0);
+
+    const siblingEmpty = await renderer.prepareGpu(0.5, density, 30, f.deps.signal);
+    expect(contextReads).toBe(readsAfterActive);
+    siblingEmpty.release();
+    active.release();
+
+    renderer.warmUpcomingGpu({
+      time: 8.1,
+      fps: 30,
+      context: {},
+      signal: f.deps.signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+    });
+    const readsBeforePastEnd = contextReads;
+    const pastEnd = await renderer.prepareGpu(11, density, 30, f.deps.signal);
+    expect(warm.dispose).toHaveBeenCalledOnce();
+    expect(contextReads).toBe(readsBeforePastEnd);
+    pastEnd.release();
+  } finally {
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps adoption and warm speculation monotonic until the playback clock resets', async () => {
+  const f = await fixture(['title', 'frame']);
+  f.scene.lane.instances[0]!.start = 2;
+  f.scene.lane.instances[0]!.end = 3;
+  f.scene.lane.instances[1]!.start = 5;
+  f.scene.lane.instances[1]!.end = 8;
+  const executor: EffectRuntimeSandboxExecutor = {
+    maximumGpuFramesInFlight: 2,
+    renderFrame: vi.fn(),
+    prepareGpuFrame: vi.fn(async (request: EffectRuntimeRenderCommand) => f.success(request)),
+    dispose: vi.fn(),
+  };
+  const warmExecutors: EffectRuntimeSandboxExecutor[] = [];
+  let latestCanAdopt: (() => boolean) | undefined;
+  const createWarmExecutor = vi.fn((_primary, canAdopt?: () => boolean) => {
+    latestCanAdopt = canAdopt;
+    const isolated: EffectRuntimeSandboxExecutor = {
+      renderFrame: vi.fn(),
+      prepareGpuFrame: vi.fn(() => new Promise<EffectRuntimeGpuPlanResult>(() => {})),
+      dispose: vi.fn(),
+    };
+    warmExecutors.push(isolated);
+    return isolated;
+  });
+  const renderer = await createReviewAnnotationRenderer(f.scene, {
+    ...f.deps,
+    createExecutor: () => executor,
+    createWarmExecutor,
+  });
+  const warmContext = {};
+  try {
+    renderer.warmUpcomingGpu({
+      time: 1.5,
+      fps: 30,
+      context: warmContext,
+      signal: f.deps.signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+    });
+    expect(createWarmExecutor).toHaveBeenCalledTimes(1);
+    const firstCanAdopt = latestCanAdopt!;
+    const later = await renderer.prepareGpu(2.2, density, 30, f.deps.signal);
+    expect(firstCanAdopt()).toBe(true);
+    const olderEndpoint = await renderer.prepareGpu(1.9, density, 30, f.deps.signal);
+    expect(firstCanAdopt()).toBe(true);
+    later.release();
+    olderEndpoint.release();
+
+    renderer.warmUpcomingGpu({
+      time: 3.5,
+      fps: 30,
+      context: warmContext,
+      signal: f.deps.signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+    });
+    expect(createWarmExecutor).toHaveBeenCalledTimes(2);
+    const secondWarm = warmExecutors[1]!;
+    renderer.warmUpcomingGpu({
+      time: 2.5,
+      fps: 30,
+      context: warmContext,
+      signal: f.deps.signal,
+      densityAt: () => density,
+      prepare: vi.fn(),
+    });
+    expect(secondWarm.dispose).not.toHaveBeenCalled();
+    expect(createWarmExecutor).toHaveBeenCalledTimes(2);
+
+    renderer.cancelWarm(true);
+    expect(secondWarm.dispose).toHaveBeenCalledOnce();
+    renderer.warmUpcomingGpu({
+      time: 0.5,
+      fps: 30,
+      context: warmContext,
+      signal: f.deps.signal,
+      densityAt: () => ({
+        content: { width: 2, height: 2 },
+        viewport: { width: 2, height: 2 },
+      }),
+      prepare: vi.fn(),
+    });
+    expect(createWarmExecutor).toHaveBeenCalledTimes(3);
+  } finally {
+    renderer.dispose();
+  }
+});

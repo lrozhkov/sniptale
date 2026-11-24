@@ -50,7 +50,9 @@ import {
   type reviewGpuContentLayers,
   type ReviewGpuCamera,
 } from './gpu-preview-layers';
+import { hasActiveReviewAnnotationEffectAt } from '../../features/video/review/annotation-effects/timing';
 import {
+  reviewCutTransitionResultTimes,
   reviewCutTransitionSides,
   type ReviewTransitionFrames,
   type ReviewTransitionSample,
@@ -79,6 +81,7 @@ interface ReviewGpuRenderInput {
   admit?(bitmaps: readonly { width: number; height: number }[]): void;
   sceneAt?(resultTime: number, sourceTime: number): Promise<PreviewScene>;
   cameraOverride?: QuickEditCameraTransform;
+  allowAnnotatedGlOverlap?: boolean;
   transition?: {
     blend: NonNullable<ReturnType<typeof reviewCutTransitionAt>>;
     frames: ReviewTransitionFrames;
@@ -130,6 +133,51 @@ export function reviewGpuPreviewConcurrency(
     : 2;
 }
 
+/** True only when a live GL presentation cut proves at most one non-empty raster annotation batch. */
+export function canShareReviewGpuGlTransition(args: {
+  scene: PreviewScene;
+  transition: NonNullable<ReviewGpuRenderInput['transition']>;
+  resultTime: number;
+  annotationMaximumInFlight?: 1 | 2;
+  presentation: boolean;
+  playback: boolean;
+  exportEnhancer?: boolean;
+  camera?: boolean;
+  cameraOverride?: boolean;
+  recordingHistory?: boolean;
+  boundary?: boolean;
+}): boolean {
+  if (
+    !args.presentation ||
+    !args.playback ||
+    args.exportEnhancer ||
+    args.camera ||
+    args.cameraOverride ||
+    args.recordingHistory ||
+    args.boundary ||
+    args.transition.blend.plan.type !== 'gl' ||
+    args.annotationMaximumInFlight !== 2 ||
+    reviewGpuPreviewConcurrency(args.scene, args.annotationMaximumInFlight) !== 2
+  )
+    return false;
+  const annotations = args.scene.annotationEffects;
+  if (!annotations?.lane.enabled) return false;
+  const times = reviewCutTransitionResultTimes(
+    args.transition.blend,
+    args.resultTime,
+    args.transition.resultOffset
+  );
+  if (!times) return false;
+  let activeEndpoints = 0;
+  for (const time of times) {
+    if (hasActiveReviewAnnotationEffectAt(annotations.lane, annotations.segments, time)) {
+      activeEndpoints++;
+      if (activeEndpoints > 1) return false;
+    }
+  }
+  return true;
+}
+
 /** One Gallery preview session owns its GPU resources and failure fallback. */
 export function createReviewGpuPreview(args: {
   resources: RenderResources;
@@ -151,6 +199,7 @@ export function createReviewGpuPreview(args: {
   let activeHeader: ImageBitmap | null = null;
   let activeImage: ImageBitmap | null = null;
   let activeWatermark: Parameters<typeof reviewGpuFinishLayers>[0]['watermark'] | undefined;
+  let activeAnnotations: ReviewGpuSceneInput['annotations'] = undefined;
   let overlapSafe = false;
   let sceneReleased = false;
   let artworkRevision = 0;
@@ -279,10 +328,18 @@ export function createReviewGpuPreview(args: {
     if (disabled || disposed) return false;
     const { scene, dimensions, geometry } = input;
     // Caption layout is immutable; each request slot owns its caption canvas and GPU texture.
+    const canShareTransition =
+      !input.transition ||
+      (output.kind === 'presentation' &&
+        (!input.annotations ||
+          (output.playback &&
+            input.allowAnnotatedGlOverlap === true &&
+            input.transition.blend.plan.type === 'gl' &&
+            !input.exportEnhancer)));
     const safe =
       reviewGpuPreviewConcurrency(scene, input.annotations?.maximumInFlight) === 2 &&
       !input.camera &&
-      (!input.transition || (output.kind === 'presentation' && !input.annotations)) &&
+      canShareTransition &&
       !input.cameraOverride &&
       (!input.annotations || input.annotations.maximumInFlight === 2);
     if (
@@ -296,7 +353,8 @@ export function createReviewGpuPreview(args: {
         activePainter !== input.painter ||
         activeHeader !== input.header ||
         activeImage !== input.image ||
-        activeWatermark !== input.watermark)
+        activeWatermark !== input.watermark ||
+        activeAnnotations !== input.annotations)
     )
       throw new Error('GPU preview overlap is unavailable.');
     if (!active) {
@@ -306,6 +364,7 @@ export function createReviewGpuPreview(args: {
       activeHeader = input.header;
       activeImage = input.image;
       activeWatermark = input.watermark;
+      activeAnnotations = input.annotations;
       overlapSafe = safe;
     }
     const slot = slots.find((candidate) => !candidate.active);
@@ -496,6 +555,17 @@ export function createReviewGpuPreview(args: {
         transformMain && lane?.enabled
           ? reviewActiveAnnotationText(lane.textClips ?? [], geometry.resultTime)
           : [];
+      const { annotations } = input;
+      const sceneAnnotations: ReviewGpuSceneInput['annotations'] =
+        output.kind === 'pipelines' && annotations
+          ? {
+              ...annotations,
+              prepareGpu: (time, density, fps, prepareSignal, instances) =>
+                annotations.prepareGpu(time, density, fps, prepareSignal, instances, {
+                  advanceClock: false,
+                }),
+            }
+          : annotations;
       const sceneInputs = {
         dimensions,
         playback: output.kind === 'presentation' && output.playback && !input.exportEnhancer,
@@ -518,7 +588,7 @@ export function createReviewGpuPreview(args: {
         primitives,
         cameraOverride: input.cameraOverride,
         fps: input.fps,
-        annotations: input.annotations,
+        annotations: sceneAnnotations,
         retainAnnotationBatch(
           batch: Awaited<ReturnType<NonNullable<typeof input.annotations>['prepareGpu']>>
         ) {
@@ -809,6 +879,7 @@ export function createReviewGpuPreview(args: {
           activeHeader = null;
           activeImage = null;
           activeWatermark = undefined;
+          activeAnnotations = undefined;
           overlapSafe = false;
           if (disposed || sceneReleased) clear();
         }

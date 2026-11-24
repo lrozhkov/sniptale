@@ -58,6 +58,14 @@ export function projectReviewAnnotationEffect(
   return { slices, duration };
 }
 
+function activeReviewAnnotationSlice(
+  projection: ReturnType<typeof projectReviewAnnotationEffect>,
+  resultTime: number
+): ReviewAnnotationEffectSlice | undefined {
+  if (projection.duration <= 0) return undefined;
+  return projection.slices.find((slice) => resultTime >= slice.start && resultTime < slice.end);
+}
+
 /** Samples the full main-video clock; callers shift/filter fragments only after this calculation. */
 export function sampleReviewAnnotationEffect(
   projection: ReturnType<typeof projectReviewAnnotationEffect>,
@@ -66,10 +74,7 @@ export function sampleReviewAnnotationEffect(
 ): { time: number; progress: number; playbackRate: number } | null {
   if (!(documentDuration > 0) || !Number.isFinite(documentDuration))
     throw new Error('Invalid annotation document duration.');
-  if (projection.duration <= 0) return null;
-  const slice = projection.slices.find(
-    (part) => globalResultTime >= part.start && globalResultTime < part.end
-  );
+  const slice = activeReviewAnnotationSlice(projection, globalResultTime);
   if (!slice) return null;
   const rate = slice.rate ?? 1;
   const progress = (slice.offset + (globalResultTime - slice.start) * rate) / projection.duration;
@@ -115,4 +120,27 @@ export function resolveUpcomingReviewAnnotationEffectSlice<
       a.instance.id.localeCompare(b.instance.id)
   );
   return candidates[0] ?? null;
+}
+
+/** True when at least one enabled raster annotation slice covers the half-open result timestamp. */
+export function hasActiveReviewAnnotationEffectAt(
+  lane:
+    | {
+        enabled: boolean;
+        instances: readonly Pick<
+          ReviewAnnotationEffect,
+          'enabled' | 'start' | 'end' | 'timeDomain' | 'visualAnchor'
+        >[];
+      }
+    | undefined,
+  segments: readonly ReviewTimeSegment[],
+  resultTime: number
+): boolean {
+  if (!lane?.enabled || !Number.isFinite(resultTime)) return false;
+  for (const instance of lane.instances) {
+    if (!instance.enabled) continue;
+    if (activeReviewAnnotationSlice(projectReviewAnnotationEffect(instance, segments), resultTime))
+      return true;
+  }
+  return false;
 }

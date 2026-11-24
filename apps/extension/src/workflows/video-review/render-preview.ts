@@ -8,6 +8,7 @@ import { createReviewPreviewFrameExecution } from './preview-frame-execution';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
 import { planReviewExportSource } from './export-source-plan';
 import {
+  canShareReviewGpuGlTransition,
   createReviewGpuPreview,
   reviewGpuPreviewConcurrency,
   type ReviewGpuPresentedFrame,
@@ -540,7 +541,8 @@ async function drawPreparedFrame(
   signal: AbortSignal,
   admit: (frame: Frame, bitmaps: readonly Size[]) => void,
   acquireOutput: PreviewGpuCanvasFactory | undefined,
-  beforeCanvas: () => Promise<void>
+  beforeCanvas: () => Promise<void>,
+  allowAnnotatedGlOverlap: boolean
 ): Promise<{
   output: PublicationOutput;
   geometry?: ReviewPresentedGeometry;
@@ -588,6 +590,7 @@ async function drawPreparedFrame(
       ...(frame.camera ? { camera: frame.camera } : {}),
       ...(frame.cameraTransform ? { cameraOverride: frame.cameraTransform } : {}),
       ...(frame.transition ? { transition: frame.transition } : {}),
+      ...(allowAnnotatedGlOverlap ? { allowAnnotatedGlOverlap: true } : {}),
       admit: (bitmaps: readonly Size[]) => admit(frame, bitmaps),
       sceneAt: (resultTime: number, sourceTime: number) =>
         recordingHistoryScene(prepared, { ...frame, resultTime, sourceTime }, signal),
@@ -1248,6 +1251,32 @@ export function createReviewPreviewRenderer(args: {
       if (disposed || current !== captured || !leases.has(prepared))
         throw new Error('Preview scene is stale.');
     };
+    const shareAnnotatedTransition =
+      !!frame.transition &&
+      !!captured.assets.annotations &&
+      !!queued &&
+      capacity === 2 &&
+      !frame.boundary &&
+      !!captured.assets.gpu &&
+      frame.source.videoFrame !== undefined &&
+      supportsReviewGpuAnnotationText(
+        captured.prepared.scene,
+        captured.prepared.dimensions,
+        captured.assets.maximumInFlight
+      ) &&
+      canShareReviewGpuGlTransition({
+        scene: captured.prepared.scene,
+        transition: frame.transition,
+        resultTime: frame.resultTime,
+        annotationMaximumInFlight: captured.assets.annotations.maximumInFlight,
+        presentation: !!acquireOutput,
+        playback: frame.playback === true,
+        exportEnhancer: !!(frame.exportEnhancer || args.exportEnhancer),
+        camera: !!frame.camera,
+        cameraOverride: !!frame.cameraTransform,
+        recordingHistory: !!frame.recordingHistory,
+        boundary: !!frame.boundary,
+      });
     let exclusive =
       capacity === 1 ||
       !!frame.recordingHistory ||
@@ -1257,7 +1286,8 @@ export function createReviewPreviewRenderer(args: {
       !!frame.cameraTransform ||
       // Transition pipeline preparation uses an exclusive slot in the GPU owner.
       (!!acquireOutput && !!frame.boundary?.transition) ||
-      (!!frame.transition && (!queued || !!captured.assets.annotations));
+      (!!frame.transition &&
+        (!queued || (!!captured.assets.annotations && !shareAnnotatedTransition)));
     captured.assets.borrowers++;
     rendering++;
     let releaseExecution: (() => void) | undefined;
@@ -1323,7 +1353,8 @@ export function createReviewPreviewRenderer(args: {
           );
         },
         acquireOutput,
-        beforeCanvas
+        beforeCanvas,
+        shareAnnotatedTransition
       );
       output = presentation.output;
       renderingSignal.throwIfAborted();

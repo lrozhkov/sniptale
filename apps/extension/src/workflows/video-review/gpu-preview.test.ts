@@ -37,6 +37,7 @@ import {
   sceneBackgroundDriftRect,
 } from '../../features/video/project/scene/background-motion';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 
 const io = vi.hoisted(() => ({
   create: vi.fn(),
@@ -2529,6 +2530,296 @@ it('validates and starts boundary pipeline preparation without rendering an outp
     expect(preparePipelines).toHaveBeenCalledOnce();
     expect(io.render).not.toHaveBeenCalled();
     expect(f.context.drawImage).not.toHaveBeenCalled();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+async function glAnnotatedPresentationFixture(range: { start: number; end: number }) {
+  const f = fixture(2);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const glPlan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  const annotatedScene: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      lane: {
+        enabled: true,
+        instances: [
+          {
+            id: 'note-1',
+            snapshotId: 'snap-1',
+            start: range.start,
+            end: range.end,
+            enabled: true,
+            attachment: 'content',
+            order: 0,
+            transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+            controls: {},
+          },
+        ],
+      },
+      snapshots: [],
+      segments: buildReviewTimeMap(10, []),
+    },
+  };
+  const packets: { close: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> }[] = [];
+  const annotations: NonNullable<Parameters<typeof f.owner.render>[0]['annotations']> = {
+    ...borrowedAnnotations().annotations,
+    maximumInFlight: 2,
+    describe: vi.fn((time: number) =>
+      time >= range.start && time < range.end
+        ? [
+            {
+              instance: annotatedScene.annotationEffects!.lane.instances[0]!,
+              box: { x: 10, y: 10, width: 40, height: 40, rotation: 0 },
+              bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
+              plan: { renderDimensions: { width: 40, height: 40 } },
+            },
+          ]
+        : []
+    ) as unknown as NonNullable<Parameters<typeof f.owner.render>[0]['annotations']>['describe'],
+    prepareGpu: vi.fn(async (time: number) => {
+      if (!(time >= range.start && time < range.end)) {
+        return {
+          independent: true,
+          entries: [],
+          release: vi.fn(),
+          retain: () => ({ release: vi.fn() }),
+        };
+      }
+      const owned = borrowedAnnotations();
+      const batch = await owned.annotations.prepareGpu(
+        time,
+        { content: { width: 1, height: 1 }, viewport: { width: 1, height: 1 } },
+        30,
+        new AbortController().signal
+      );
+      const release = vi.spyOn(batch, 'release');
+      packets.push({ close: owned.bitmaps[0]!.close, release });
+      return { ...batch, independent: true };
+    }) as unknown as NonNullable<Parameters<typeof f.owner.render>[0]['annotations']>['prepareGpu'],
+    warmUpcomingGpu: vi.fn(),
+    cancelWarm: vi.fn(),
+    dispose: vi.fn(),
+  };
+  const gates = [deferred<void>(), deferred<void>()];
+  const entered = [deferred<void>(), deferred<void>()];
+  const present = vi.fn(() => {
+    const index = present.mock.calls.length - 1;
+    entered[index]!.resolve();
+    return gates[index]!.promise;
+  });
+  const surfaceReleased = vi.fn();
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => ({ present, dispose: vi.fn() }),
+  });
+  const acquireOutput = vi.fn(() => {
+    const canvas = {} as HTMLCanvasElement;
+    return {
+      canvas,
+      surface: { canvas, present, dispose: vi.fn() },
+      release: surfaceReleased,
+    };
+  });
+  const transition = {
+    ...base.transition,
+    blend: { ...base.transition.blend, plan: glPlan },
+  };
+  const input = {
+    ...base,
+    scene: annotatedScene,
+    geometry: reviewPresentedGeometry(annotatedScene, dimensions, 1.8),
+    annotations,
+    transition,
+    acquireOutput,
+    playback: true,
+    allowAnnotatedGlOverlap:
+      [1.8, glPlan.seam].filter((time) => time >= range.start && time < range.end).length <= 1,
+  };
+  return { f, input, annotations, packets, gates, entered, present, surfaceReleased, base };
+}
+
+it('overlaps two single-batch GL presentation frames and a single-batch GL frame with a normal sibling', async () => {
+  const g = await glAnnotatedPresentationFixture({ start: 0, end: 2 });
+  try {
+    const first = g.f.owner.renderPresentation(g.input);
+    await g.entered[0]!.promise;
+    const second = g.f.owner.renderPresentation(g.input);
+    const secondResult = second.then(
+      (value) => value,
+      (error: unknown) => error
+    );
+    await Promise.race([g.entered[1]!.promise, secondResult]);
+    expect(g.present).toHaveBeenCalledTimes(2);
+    expect(g.packets).toHaveLength(2);
+    g.gates[0]!.resolve();
+    g.gates[1]!.resolve();
+    const out1 = await first;
+    const out2 = await second;
+    expect(out1).toBeTruthy();
+    expect(out2).toBeTruthy();
+    if (out1) out1.release();
+    if (out2) out2.release();
+    expect(g.packets.every((packet) => packet.close.mock.calls.length === 1)).toBe(true);
+  } finally {
+    g.f.owner.dispose();
+  }
+
+  const sibling = await glAnnotatedPresentationFixture({ start: 2, end: 4 });
+  try {
+    const first = sibling.f.owner.renderPresentation(sibling.input);
+    await sibling.entered[0]!.promise;
+    const { transition: _transition, ...normalInput } = sibling.input;
+    const second = sibling.f.owner.renderPresentation(normalInput);
+    const secondResult = second.then(
+      (value) => value,
+      (error: unknown) => error
+    );
+    await Promise.race([sibling.entered[1]!.promise, secondResult]);
+    expect(sibling.present).toHaveBeenCalledTimes(2);
+    sibling.gates[0]!.resolve();
+    sibling.gates[1]!.resolve();
+    const out1 = await first;
+    const out2 = await second;
+    if (out1) out1.release();
+    if (out2) out2.release();
+  } finally {
+    sibling.f.owner.dispose();
+  }
+});
+
+it('rejects overlap for two-batch GL, dissolve, non-playing, bitmap, and distinct owners', async () => {
+  const twoBatch = await glAnnotatedPresentationFixture({ start: 0, end: 6 });
+  try {
+    const first = twoBatch.f.owner.renderPresentation(twoBatch.input);
+    await twoBatch.entered[0]!.promise;
+    await expect(twoBatch.f.owner.renderPresentation(twoBatch.input)).rejects.toThrow('overlap');
+    twoBatch.gates[0]!.resolve();
+    const out = await first;
+    if (out) out.release();
+  } finally {
+    twoBatch.f.owner.dispose();
+  }
+
+  const single = await glAnnotatedPresentationFixture({ start: 0, end: 2 });
+  try {
+    const first = single.f.owner.renderPresentation(single.input);
+    await single.entered[0]!.promise;
+    await expect(
+      single.f.owner.renderPresentation({
+        ...single.input,
+        transition: single.base.transition,
+      })
+    ).rejects.toThrow('overlap');
+    await expect(
+      single.f.owner.renderPresentation({ ...single.input, playback: false })
+    ).rejects.toThrow('overlap');
+    await expect(
+      single.f.owner.render({
+        ...single.input,
+        context: single.f.context as unknown as CanvasRenderingContext2D,
+      })
+    ).rejects.toThrow('overlap');
+    await expect(
+      single.f.owner.renderPresentation({
+        ...single.input,
+        annotations: { ...single.annotations },
+      })
+    ).rejects.toThrow('overlap');
+    single.gates[0]!.resolve();
+    const out = await first;
+    if (out) out.release();
+  } finally {
+    single.f.owner.dispose();
+  }
+});
+
+it.each(['abort', 'device'] as const)(
+  'settles both overlapping single-batch GL presentation frames and releases borrows on %s',
+  async (outcome) => {
+    const g = await glAnnotatedPresentationFixture({ start: 0, end: 2 });
+    const controller = new AbortController();
+    try {
+      const first = g.f.owner.renderPresentation({ ...g.input, signal: controller.signal });
+      await g.entered[0]!.promise;
+      const second = g.f.owner.renderPresentation(g.input);
+      const secondObserved = second.then(
+        (value) => value,
+        (error: unknown) => error
+      );
+      await Promise.race([g.entered[1]!.promise, secondObserved]);
+      expect(g.present).toHaveBeenCalledTimes(2);
+      if (outcome === 'abort') {
+        controller.abort();
+        g.gates[0]!.reject(new DOMException('Aborted', 'AbortError'));
+        await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+        expect(g.packets[0]!.close).toHaveBeenCalledOnce();
+        expect(g.packets[1]!.close).not.toHaveBeenCalled();
+        g.gates[1]!.resolve();
+        const out2 = await second;
+        expect(out2).toBeTruthy();
+        if (out2) out2.release();
+        expect(g.packets[1]!.close).toHaveBeenCalledOnce();
+      } else {
+        g.gates[0]!.reject(new GpuPreviewDeviceError('Device lost'));
+        await expect(first).resolves.toBe(false);
+        expect(g.f.owner.fallbackReason).toBe('device-failed');
+        g.gates[1]!.reject(new DOMException('Aborted', 'AbortError'));
+        await expect(second).resolves.toBe(false);
+        expect(g.packets[0]!.close).toHaveBeenCalledOnce();
+        expect(g.packets[1]!.close).toHaveBeenCalledOnce();
+      }
+    } finally {
+      g.f.owner.dispose();
+    }
+  }
+);
+
+it('keeps future boundary pipeline preparation from canceling active annotation warm speculation', async () => {
+  const f = fixture();
+  const preparePipelines = vi.fn<NonNullable<GpuPreviewRenderer['preparePipelines']>>(
+    async () => {}
+  );
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    preparePipelines,
+  });
+  const prepareGpu = vi.fn(async () => ({
+    independent: true,
+    entries: [],
+    release: vi.fn(),
+    retain: () => ({ release: vi.fn() }),
+  }));
+  const annotations: NonNullable<Parameters<typeof f.owner.render>[0]['annotations']> = {
+    ...borrowedAnnotations().annotations,
+    maximumInFlight: 2,
+    describe: vi.fn(() => []),
+    prepareGpu: prepareGpu as unknown as NonNullable<
+      Parameters<typeof f.owner.render>[0]['annotations']
+    >['prepareGpu'],
+    warmUpcomingGpu: vi.fn(),
+    cancelWarm: vi.fn(),
+    dispose: vi.fn(),
+  };
+  try {
+    await f.owner.prepareBoundaryPipelines({
+      ...f.input,
+      geometry: reviewPresentedGeometry(scene, dimensions, 5),
+      annotations,
+    });
+    expect(prepareGpu).toHaveBeenCalledOnce();
+    expect((prepareGpu.mock.calls[0] as unknown[])[5]).toEqual({ advanceClock: false });
   } finally {
     f.owner.dispose();
   }

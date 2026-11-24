@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildReviewTimeMap } from '../timeline';
+import { anchorReviewVisual } from '../visual-anchor';
 import {
+  hasActiveReviewAnnotationEffectAt,
   projectReviewAnnotationEffect,
   sampleReviewAnnotationEffect,
   resolveUpcomingReviewAnnotationEffectSlice,
@@ -115,4 +117,43 @@ it('allows a bounded two-second preparation window without changing the default 
   expect(resolveUpcomingReviewAnnotationEffectSlice(instances, segments, 2, 2)?.start).toBe(4);
   expect(resolveUpcomingReviewAnnotationEffectSlice(instances, segments, 1.9, 2)).toBeNull();
   expect(resolveUpcomingReviewAnnotationEffectSlice(instances, segments, 2, Infinity)).toBeNull();
+});
+
+it('detects active raster annotations on half-open projected slices including freeze and visualAnchor', () => {
+  const original = buildReviewTimeMap(10, []);
+  const segments = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 4, end: 6, requestedStart: 4, requestedEnd: 6 },
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 1,
+      frameTime: 2,
+      frameDuration: 0.04,
+    },
+  ]);
+  const anchored = anchorReviewVisual(
+    { start: 6, end: 8, timeDomain: 'result' as const },
+    original
+  );
+  const lane = {
+    enabled: true,
+    instances: [
+      { enabled: true, start: 1, end: 3 },
+      { enabled: true, ...anchored },
+      { enabled: false, start: 0, end: 10 },
+      { enabled: true, start: 4.5, end: 5.5 },
+    ],
+  };
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, 2.5)).toBe(true);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, 4)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, 5)).toBe(true);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, 7)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt({ ...lane, enabled: false }, segments, 2.5)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt(undefined, segments, 2.5)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, Number.NaN)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, Infinity)).toBe(false);
 });
