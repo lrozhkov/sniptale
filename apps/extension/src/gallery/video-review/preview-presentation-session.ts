@@ -1141,20 +1141,53 @@ class ManualPresentationSession {
     }
   };
 
+  private isFreezeEntryNativeSeek(position: Position) {
+    const plan = this.boundaryPlan;
+    const resultTime = position.resultTime;
+    const nativeTime = this.video?.currentTime;
+    if (
+      !plan ||
+      plan.mapRevision !== position.mapRevision ||
+      resultTime === null ||
+      !Number.isFinite(resultTime) ||
+      nativeTime === undefined ||
+      !Number.isFinite(nativeTime)
+    )
+      return false;
+    return plan.segments.some((segment) => {
+      if (segment.kind !== 'freeze') return false;
+      const { frameTime, frameDuration, resultStart, resultEnd } = segment;
+      if (frameTime === undefined || frameDuration === undefined) return false;
+      if (
+        ![frameTime, frameDuration, resultStart, resultEnd].every(Number.isFinite) ||
+        frameTime < 0 ||
+        frameDuration <= 0 ||
+        resultEnd <= resultStart
+      )
+        return false;
+      return (
+        Math.abs(nativeTime - frameTime) <= SOURCE_TIMESTAMP_TOLERANCE &&
+        resultTime >= resultStart - frameDuration &&
+        resultTime < resultEnd
+      );
+    });
+  }
+
   private seeking = () => {
-    const position = this.latest().input.readPosition?.();
+    const input = this.latest().input;
+    const position = input.readPosition?.();
     const captured = this.clockSample?.position;
     // The decoded preview follows the transport. Correcting its native audio element cannot
     // invalidate a frame request from the same transport command and map.
     if (
       this.playing &&
       this.rendererPreference === 'gpu' &&
-      !this.video?.paused &&
       this.sourceReady &&
       !this.sourceUnsupported &&
       position?.source &&
       captured?.epoch === position.epoch &&
-      captured.mapRevision === position.mapRevision
+      captured.mapRevision === position.mapRevision &&
+      (!this.video?.paused || (input.playing && this.isFreezeEntryNativeSeek(position)))
     )
       return;
     if (

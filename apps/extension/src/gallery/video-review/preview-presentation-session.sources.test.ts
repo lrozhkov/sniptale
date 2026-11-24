@@ -1292,3 +1292,181 @@ it('gates only older cross-segment GPU deadline frames before draw', async () =>
   paused.release();
   prepared.release();
 });
+
+it('preserves decoded playback on paused freeze-entry seek', async () => {
+  const f = sourceSession();
+  const freeze = {
+    kind: 'freeze' as const,
+    id: 'hold',
+    requestedStart: 28.986226,
+    requestedEnd: 28.986226,
+    start: 28.986226,
+    end: 28.986226,
+    duration: 2,
+    frameTime: 28.983333,
+    frameDuration: 1 / 30,
+  };
+  f.input.cut = { file: new File([], 'clip.webm'), duration: 40, edits: [freeze], time: 28.96 };
+  let position: ReturnType<NonNullable<PresentationInput['readPosition']>> = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 28.96,
+    source: { kind: 'video', sourceTime: 28.96, mediaTime: 28.96, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 28.96 },
+  };
+  f.input.readPosition = () => position;
+  Object.defineProperty(f.video, 'paused', { configurable: true, value: false });
+  f.video.currentTime = 28.96;
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const initial = await f.hooks.capture(prepared.value, f.hooks.sampleTime(), f.signal);
+  initial.release();
+  const invalidate = io.scheduler.mock.results[0]!.value.invalidate;
+  vi.mocked(invalidate).mockClear();
+  f.report.mockClear();
+
+  Object.defineProperty(f.video, 'paused', { configurable: true, value: true });
+  f.video.currentTime = freeze.frameTime;
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(f.report).not.toHaveBeenCalled();
+  const kept = await f.hooks.capture(prepared.value, f.hooks.sampleTime(), f.signal);
+  expect(f.acquire.mock.lastCall?.[2]).toEqual({ discontinuity: false });
+  kept.release();
+
+  position = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 29.5,
+    source: {
+      kind: 'freeze',
+      sourceTime: freeze.frameTime,
+      mediaTime: freeze.frameTime,
+      segmentId: 'hold',
+    },
+    media: { sourceId: f.input.sourceIdentity, time: freeze.frameTime },
+  };
+  f.video.currentTime = freeze.frameTime + 0.0004;
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(f.report).not.toHaveBeenCalled();
+
+  position = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 28.96,
+    source: { kind: 'video', sourceTime: 28.96, mediaTime: 28.96, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 28.96 },
+  };
+  f.video.currentTime = 28.985;
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).toHaveBeenCalledOnce();
+  expect(f.report).toHaveBeenCalledWith(expect.objectContaining({ phase: 'pending' }));
+
+  vi.mocked(invalidate).mockClear();
+  position = {
+    ...position,
+    resultTime: 28.94,
+    source: { kind: 'video', sourceTime: 28.94, mediaTime: 28.94, segmentId: 'video:0' },
+  };
+  f.video.currentTime = freeze.frameTime;
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).toHaveBeenCalledOnce();
+
+  vi.mocked(invalidate).mockClear();
+  position = {
+    epoch: 3,
+    mapRevision: 3,
+    resultTime: 28.96,
+    source: { kind: 'video', sourceTime: 28.96, mediaTime: 28.96, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 28.96 },
+  };
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).toHaveBeenCalledOnce();
+
+  vi.mocked(invalidate).mockClear();
+  position = { ...position, epoch: 2, mapRevision: 4 };
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).toHaveBeenCalledOnce();
+
+  position = { ...position, epoch: 2, mapRevision: 3 };
+  const reset = await f.hooks.capture(prepared.value, f.hooks.sampleTime(), f.signal);
+  expect(f.acquire.mock.lastCall?.[2]).toEqual({ discontinuity: true });
+  reset.release();
+  prepared.release();
+});
+
+it.each(['paused', 'legacy', 'unsupported', 'missing-map', 'invalid-map'] as const)(
+  'invalidates paused freeze-entry seek when %s',
+  async (mode) => {
+    const f = sourceSession();
+    const freeze = {
+      kind: 'freeze' as const,
+      id: 'hold',
+      requestedStart: 28.986226,
+      requestedEnd: 28.986226,
+      start: 28.986226,
+      end: 28.986226,
+      duration: 2,
+      frameTime: 28.983333,
+      frameDuration: 1 / 30,
+    };
+    if (mode === 'legacy') {
+      f.input.preferences = { ...f.input.preferences, renderer: 'legacy' };
+      f.description.renderer = 'legacy';
+    }
+    if (mode === 'unsupported') f.acquire.mockResolvedValue(null);
+    if (mode !== 'missing-map')
+      f.input.cut = {
+        file: new File([], 'clip.webm'),
+        duration: 40,
+        edits: [freeze],
+        time: 28.96,
+        ...(mode === 'invalid-map'
+          ? {
+              readTimeMap: () => ({
+                mapRevision: 3,
+                duration: 40,
+                edits: [freeze],
+                segments: [
+                  {
+                    sourceStart: freeze.start,
+                    sourceEnd: freeze.end,
+                    resultStart: freeze.start,
+                    resultEnd: freeze.start + freeze.duration,
+                    kind: 'freeze' as const,
+                    rate: 0,
+                    freezeId: freeze.id,
+                    frameTime: freeze.frameTime,
+                    frameDuration: 0,
+                  },
+                ],
+              }),
+            }
+          : {}),
+      };
+    f.input.readPosition = () => ({
+      epoch: 2,
+      mapRevision: 3,
+      resultTime: 28.96,
+      source: { kind: 'video', sourceTime: 28.96, mediaTime: 28.96, segmentId: 'video:0' },
+      media: { sourceId: f.input.sourceIdentity, time: 28.96 },
+    });
+    Object.defineProperty(f.video, 'paused', { configurable: true, value: false });
+    f.video.currentTime = 28.96;
+    f.session.update(f.description, 1, false);
+    const prepared = await f.prepare();
+    f.hooks.sampleTime();
+    if (mode === 'paused') {
+      f.input.playing = false;
+      f.session.update(f.description, 2, false);
+    }
+    const invalidate = io.scheduler.mock.results[0]!.value.invalidate;
+    vi.mocked(invalidate).mockClear();
+    Object.defineProperty(f.video, 'paused', { configurable: true, value: true });
+    f.video.currentTime = freeze.frameTime;
+    f.video.dispatchEvent(new Event('seeking'));
+    expect(invalidate).toHaveBeenCalledOnce();
+    prepared.release();
+  }
+);
