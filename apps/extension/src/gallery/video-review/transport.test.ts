@@ -1666,3 +1666,362 @@ describe('Gallery mapped-original freeze resume', () => {
     expect(drained.controller.getStatusSnapshot().mode).toBe('playing');
   });
 });
+
+describe('Gallery revocable native decoder suspension', () => {
+  function suspensionFixture(
+    edits: readonly ReviewEdit[] = [
+      hold('hold', 4, 2),
+      { id: 'cut', kind: 'cut', start: 6, end: 8, requestedStart: 6, requestedEnd: 8 },
+    ],
+    patch: Partial<ReviewTransportConfiguration> = {}
+  ) {
+    const f = fixture({ duration: 12, edits, ...patch });
+    let sample: {
+      identity: object;
+      graphTime: number;
+      outputTime: number | null | undefined;
+      ownsMappedOriginal: boolean | undefined;
+      nativeDryMuted: boolean | undefined;
+    } = {
+      identity: {},
+      graphTime: 10,
+      outputTime: 9.95,
+      ownsMappedOriginal: true,
+      nativeDryMuted: true,
+    };
+    Object.assign(f.dependencies.audio, { readClock: vi.fn(() => sample) });
+    const owner = {};
+    const grantLease = (
+      override?: Partial<{
+        owner: object;
+        sourceIdentity: string;
+        epoch: number;
+        mapRevision: number;
+      }>
+    ) => {
+      const position = f.controller.readPosition();
+      const token = override?.owner ?? owner;
+      f.controller.setDecodedSurfaceOwnership(token, {
+        owner: token,
+        sourceIdentity: override?.sourceIdentity ?? 'source',
+        epoch: override?.epoch ?? position.epoch,
+        mapRevision: override?.mapRevision ?? position.mapRevision,
+      });
+      return token;
+    };
+    return {
+      ...f,
+      owner,
+      grantLease,
+      clock(
+        graphTime: number,
+        outputTime: number | null | undefined,
+        options?: { identity?: object; ownsMappedOriginal?: boolean; nativeDryMuted?: boolean }
+      ) {
+        sample = {
+          identity: options?.identity ?? sample.identity,
+          graphTime,
+          outputTime,
+          ownsMappedOriginal:
+            options && 'ownsMappedOriginal' in options
+              ? options.ownsMappedOriginal
+              : sample.ownsMappedOriginal,
+          nativeDryMuted:
+            options && 'nativeDryMuted' in options ? options.nativeDryMuted : sample.nativeDryMuted,
+        };
+      },
+    };
+  }
+
+  it('suspends native play and seeks across cuts and Freeze with accepted GPU and audio ownership', async () => {
+    const f = suspensionFixture();
+    await f.controller.play();
+    expect(f.media.paused).toBe(false);
+    vi.mocked(f.dependencies.media.seek).mockClear();
+    vi.mocked(f.dependencies.media.play).mockClear();
+    vi.mocked(f.dependencies.media.pause).mockClear();
+
+    // Without lease, native stays running.
+    f.advance(500);
+    f.clock(10.5, 10.45);
+    f.media.time = 0.5;
+    f.controller.tick();
+    expect(f.media.paused).toBe(false);
+
+    // Wrong epoch or sourceIdentity is refused.
+    f.grantLease({ epoch: 99 });
+    f.advance(600);
+    f.clock(10.6, 10.55);
+    f.media.time = 0.6;
+    f.controller.tick();
+    expect(f.media.paused).toBe(false);
+
+    // Exact lease activates suspension and pauses native video once.
+    f.grantLease();
+    f.advance(700);
+    f.clock(10.7, 10.65);
+    f.controller.tick();
+    expect(f.media.paused).toBe(true);
+    expect(f.dependencies.media.pause).toHaveBeenCalledOnce();
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(f.dependencies.media.play).not.toHaveBeenCalled();
+
+    // Native pause event from suspension must not pause logical playback; stray play re-pauses.
+    f.controller.observeMedia('pause');
+    expect(f.controller.getStatusSnapshot().mode).toBe('playing');
+    f.media.paused = false;
+    f.controller.observeMedia('play');
+    expect(f.media.paused).toBe(true);
+
+    // Advance through Freeze and the cut while the native decoder is suspended.
+    for (const elapsed of [4.2, 5.5, 6.2, 8.5]) {
+      f.advance(elapsed * 1000);
+      f.clock(10 + elapsed, 9.95 + elapsed);
+      f.controller.tick();
+    }
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(f.dependencies.media.play).not.toHaveBeenCalled();
+    expect(f.media.paused).toBe(true);
+    expect(f.controller.getStatusSnapshot().mode).toBe('playing');
+    expect(f.controller.readSchedulingPosition().source?.sourceTime).toBeCloseTo(8.5, 6);
+  });
+
+  it.each([
+    'noDryMute',
+    'unmapped',
+    'mutedOriginal',
+    'silent',
+    'retainCutTime',
+    'staleMap',
+  ] as const)('refuses native suspension when %s fails eligibility', async (reason) => {
+    const f = suspensionFixture(
+      [hold('hold', 4, 2)],
+      reason === 'mutedOriginal'
+        ? { original: { muted: true, volume: 1 } }
+        : reason === 'silent'
+          ? { silent: true }
+          : reason === 'retainCutTime'
+            ? { retainCutTime: true }
+            : {}
+    );
+    if (reason === 'noDryMute') f.clock(10, 9.95, { nativeDryMuted: false });
+    if (reason === 'unmapped') f.clock(10, 9.95, { ownsMappedOriginal: false });
+    await f.controller.play();
+    f.grantLease(reason === 'staleMap' ? { mapRevision: 99 } : undefined);
+    f.advance(500);
+    f.clock(10.5, 10.45);
+    f.media.time = 0.5;
+    f.controller.tick();
+    expect(f.media.paused).toBe(false);
+  });
+
+  it('ignores stale old owner revocations while active owner remains valid', async () => {
+    const f = suspensionFixture();
+    await f.controller.play();
+    const firstOwner = {};
+    const secondOwner = {};
+    f.grantLease({ owner: firstOwner });
+    f.grantLease({ owner: secondOwner });
+    f.advance(500);
+    f.clock(10.5, 10.45);
+    f.controller.tick();
+    expect(f.media.paused).toBe(true);
+    vi.mocked(f.dependencies.media.seek).mockClear();
+    vi.mocked(f.dependencies.media.play).mockClear();
+
+    // Old owner revoking must be ignored.
+    f.controller.setDecodedSurfaceOwnership(firstOwner, null);
+    f.grantLease({ owner: firstOwner, epoch: f.controller.readPosition().epoch + 1 });
+    expect(f.controller.isNativeVisualGated()).toBe(true);
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(f.dependencies.media.play).not.toHaveBeenCalled();
+    expect(f.media.paused).toBe(true);
+  });
+
+  it('keeps stale native pixels hidden until an explicit seek receives the new frame', async () => {
+    const f = suspensionFixture();
+    await f.controller.play();
+    f.grantLease();
+    f.advance(1000);
+    f.clock(11, 10.95);
+    f.controller.tick();
+    expect(f.controller.isNativeVisualGated()).toBe(true);
+    const previousTime = f.media.time;
+    vi.mocked(f.dependencies.media.seek).mockImplementationOnce(() => {
+      f.media.seeking = true;
+    });
+    f.controller.seekSource(3, false);
+    expect(f.media.time).toBe(previousTime);
+    expect(f.controller.isNativeVisualGated()).toBe(true);
+    f.media.seeking = false;
+    f.controller.observeMedia('ready');
+    expect(f.controller.isNativeVisualGated()).toBe(true);
+    f.media.time = 3;
+    f.controller.observeMedia('seeked');
+    expect(f.controller.isNativeVisualGated()).toBe(false);
+  });
+
+  it('waits for native seek and play to settle and prevents another suspension in the same play', async () => {
+    const f = suspensionFixture();
+    await f.controller.play();
+    f.grantLease();
+    f.advance(2000);
+    f.clock(12, 11.95);
+    f.controller.tick();
+    expect(f.media.paused).toBe(true);
+    vi.mocked(f.dependencies.media.seek).mockClear();
+    vi.mocked(f.dependencies.media.play).mockClear();
+
+    const gatedChanges = vi.fn();
+    const unsubscribe = f.controller.subscribeNativeVisualGated(gatedChanges);
+    const nativePlay = deferred<void>();
+    vi.mocked(f.dependencies.media.play).mockReturnValueOnce(nativePlay.promise);
+    vi.mocked(f.dependencies.media.seek).mockImplementationOnce((time) => {
+      f.media.time = time;
+      f.media.seeking = true;
+      f.media.readyState = 1;
+    });
+
+    const onAligned = vi.fn();
+    const onFailed = vi.fn();
+    expect(f.controller.alignNativeOriginal({ onAligned, onFailed })).toBe('pending');
+    expect(f.controller.isNativeVisualGated()).toBe(true);
+    expect(gatedChanges).not.toHaveBeenCalled();
+    expect(f.dependencies.media.seek).toHaveBeenCalledWith(expect.closeTo(2, 6));
+    expect(f.dependencies.media.play).toHaveBeenCalledOnce();
+    expect(onAligned).not.toHaveBeenCalled();
+
+    // Play settles while seek is still in progress -> must stay gated and not invoke onAligned.
+    f.media.paused = false;
+    nativePlay.resolve();
+    await Promise.resolve();
+    expect(f.controller.isNativeVisualGated()).toBe(true);
+    expect(onAligned).not.toHaveBeenCalled();
+
+    // Seek settles with readyState >= 2 -> alignment completes and visual gate clears.
+    f.media.seeking = false;
+    f.media.readyState = 4;
+    f.controller.observeMedia('seeked');
+    expect(f.controller.isNativeVisualGated()).toBe(false);
+    expect(onAligned).toHaveBeenCalledOnce();
+    expect(onFailed).not.toHaveBeenCalled();
+    expect(gatedChanges).toHaveBeenCalledOnce();
+
+    // Re-granting lease during the same play must not re-suspend after route loss.
+    f.grantLease();
+    f.advance(2100);
+    f.clock(12.1, 12.05);
+    f.media.time = 2.1;
+    f.controller.tick();
+    expect(f.media.paused).toBe(false);
+    unsubscribe();
+  });
+
+  it('parks exact frame and stays paused during Freeze fallback until seeked and ready', async () => {
+    const f = suspensionFixture();
+    await f.controller.play();
+    f.grantLease();
+    f.advance(4500);
+    f.clock(14.5, 14.45);
+    f.controller.tick();
+    expect(f.controller.readPosition().source?.kind).toBe('freeze');
+    expect(f.media.paused).toBe(true);
+    vi.mocked(f.dependencies.media.seek).mockClear();
+    vi.mocked(f.dependencies.media.play).mockClear();
+
+    vi.mocked(f.dependencies.media.seek).mockImplementationOnce((time) => {
+      f.media.time = time;
+      f.media.seeking = true;
+      f.media.readyState = 1;
+    });
+    const onAligned = vi.fn();
+    const onFailed = vi.fn();
+    expect(f.controller.alignNativeOriginal({ onAligned, onFailed })).toBe('pending');
+    expect(f.controller.isNativeVisualGated()).toBe(true);
+    expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(3.98);
+    expect(f.dependencies.media.play).not.toHaveBeenCalled();
+    expect(f.media.paused).toBe(true);
+
+    f.media.seeking = false;
+    f.media.readyState = 3;
+    f.controller.observeMedia('seeked');
+    expect(f.controller.isNativeVisualGated()).toBe(false);
+    expect(onAligned).toHaveBeenCalledOnce();
+    expect(f.dependencies.media.play).not.toHaveBeenCalled();
+    expect(f.media.paused).toBe(true);
+  });
+
+  it('fails native alignment on timeout and discards callbacks after Pause', async () => {
+    const f = suspensionFixture();
+    await f.controller.play();
+    f.grantLease();
+    f.advance(1000);
+    f.clock(11, 10.95);
+    f.controller.tick();
+
+    const stalledPlay = deferred<void>();
+    vi.mocked(f.dependencies.media.play).mockReturnValueOnce(stalledPlay.promise);
+    const onAligned = vi.fn();
+    const onFailed = vi.fn();
+    expect(f.controller.alignNativeOriginal({ onAligned, onFailed })).toBe('pending');
+    expect(f.controller.isNativeVisualGated()).toBe(true);
+
+    // Bounded timeout fails alignment and transport cleanly.
+    f.advance(6000);
+    expect(f.controller.isNativeVisualGated()).toBe(false);
+    expect(onFailed).toHaveBeenCalledOnce();
+    expect(onAligned).not.toHaveBeenCalled();
+    expect(f.controller.getStatusSnapshot().mode).toBe('failed');
+
+    // Fresh play -> cancel alignment via explicit pause -> late play resolve never invokes callbacks.
+    const f2 = suspensionFixture();
+    await f2.controller.play();
+    f2.grantLease();
+    f2.advance(1000);
+    f2.clock(11, 10.95);
+    f2.controller.tick();
+    const latePlay = deferred<void>();
+    vi.mocked(f2.dependencies.media.play).mockReturnValueOnce(latePlay.promise);
+    const cb = { onAligned: vi.fn(), onFailed: vi.fn() };
+    expect(f2.controller.alignNativeOriginal(cb)).toBe('pending');
+    f2.controller.pause();
+    expect(f2.controller.isNativeVisualGated()).toBe(false);
+    latePlay.resolve();
+    await Promise.resolve();
+    expect(cb.onAligned).not.toHaveBeenCalled();
+    expect(cb.onFailed).not.toHaveBeenCalled();
+  });
+
+  it('preserves explicit transport commands and synchronous alignment outside suspension', async () => {
+    const f = suspensionFixture();
+    await f.controller.play();
+    // Synchronous no-suspension align behavior preserved.
+    const syncCb = { onAligned: vi.fn(), onFailed: vi.fn() };
+    expect(f.controller.alignNativeOriginal(syncCb)).toBe('ready');
+    expect(syncCb.onAligned).not.toHaveBeenCalled();
+    expect(f.controller.isNativeVisualGated()).toBe(false);
+
+    // Fresh play allows suspension, and explicit pause seeks native to exact logical frame.
+    f.controller.pause();
+    await f.controller.play();
+    f.grantLease();
+    f.advance(2500);
+    f.clock(12.5, 12.45);
+    f.controller.tick();
+    expect(f.media.paused).toBe(true);
+    vi.mocked(f.dependencies.media.seek).mockClear();
+    f.controller.pause();
+    expect(f.dependencies.media.seek).toHaveBeenCalledWith(expect.closeTo(2.45, 6));
+    expect(f.controller.getStatusSnapshot().mode).toBe('paused');
+
+    // Explicit seek and fresh play re-enter suspension cleanly.
+    f.controller.seekSource(1, false);
+    expect(f.media.time).toBe(1);
+    await f.controller.play();
+    f.grantLease();
+    f.advance(2600);
+    f.clock(12.6, 12.55);
+    f.controller.tick();
+    expect(f.media.paused).toBe(true);
+  });
+});

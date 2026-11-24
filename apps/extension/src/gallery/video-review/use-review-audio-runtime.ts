@@ -3,6 +3,8 @@ import type { ReviewEdit } from '../../features/video/review/types';
 import type {
   ReviewTransportAudioClock,
   ReviewTransportAudioRequest,
+  ReviewTransportNativeAlignmentCallbacks,
+  ReviewTransportNativeAlignmentResult,
   ReviewTransportPosition,
   ReviewTransportTimeMapSnapshot,
 } from './transport';
@@ -64,7 +66,9 @@ interface ReviewAudioTransportControl {
   readPosition(): ReviewTransportPosition;
   readSchedulingPosition?(): ReviewTransportPosition;
   readTimeMap?(): ReviewTransportTimeMapSnapshot;
-  alignNativeOriginal?(): boolean;
+  alignNativeOriginal?: (
+    callbacks: ReviewTransportNativeAlignmentCallbacks
+  ) => boolean | ReviewTransportNativeAlignmentResult;
 }
 interface ReviewAudioRuntimeProps {
   /** Gallery commands own playback; React updates only supply the accepted audio plan. */
@@ -219,6 +223,7 @@ class ReviewAudioPlaybackSession {
   private stagedSourceFile: Blob | undefined;
   private mappedOriginalFile: Blob | undefined;
   private mappedOriginalReady = false;
+  private pendingNativeFallback: { generation: number; source: Blob } | null = null;
   private unavailableMappedOriginals = new WeakSet<Blob>();
   private actionBuffers = new Map<ActionSoundSampleId, ReviewAudioClipBuffer>();
   private planKey = '';
@@ -261,6 +266,7 @@ class ReviewAudioPlaybackSession {
     this.stagedProcessingKey = '';
     this.mappedOriginalFile = undefined;
     this.mappedOriginalReady = false;
+    this.pendingNativeFallback = null;
     if (this.processedTimer !== null) clearTimeout(this.processedTimer);
     this.processedTimer = null;
     for (const value of this.processed.values())
@@ -745,9 +751,42 @@ class ReviewAudioPlaybackSession {
     const source = current.originalSource?.file;
     if (!source) return false;
     if (this.unavailableMappedOriginals.has(source)) return true;
-    if (!this.latest.current.transportControl?.alignNativeOriginal?.()) return false;
+    const align = this.latest.current.transportControl?.alignNativeOriginal;
+    if (!align) return false;
+    const generation = this.generation;
+    const sessionKey = current.sessionKey;
+    let pending: { generation: number; source: Blob } | null = null;
+    const isCurrent = () =>
+      pending !== null &&
+      this.pendingNativeFallback === pending &&
+      this.generation === generation &&
+      this.latest.current.sessionKey === sessionKey &&
+      this.latest.current.originalSource?.file === source;
+    const callbacks: ReviewTransportNativeAlignmentCallbacks = {
+      onAligned: () => {
+        if (!isCurrent()) return;
+        this.pendingNativeFallback = null;
+        const activeEngine = this.engines.peek();
+        if (activeEngine === engine) this.configureOriginal(engine, this.latest.current);
+      },
+      onFailed: () => {
+        if (!isCurrent()) return;
+        this.pendingNativeFallback = null;
+        this.stop();
+        this.latest.current.onFailure();
+      },
+    };
+    const result = align(callbacks);
+    if (result === false || result === 'failed') return false;
     this.unavailableMappedOriginals.add(source);
     this.discardMappedOriginal();
+    if (result === 'pending') {
+      pending = { generation, source };
+      this.pendingNativeFallback = pending;
+      // Keep the dry media gate at zero until suspension-specific native alignment completes.
+      this.configureOriginal(engine, this.latest.current);
+      return true;
+    }
     this.configureOriginal(engine, this.latest.current);
     return true;
   }
@@ -788,6 +827,9 @@ class ReviewAudioPlaybackSession {
   usesOriginalProcessing(current: ReviewAudioRuntimeProps) {
     return (
       (this.mappedOriginalReady && this.mapsOriginal(current)) ||
+      (this.pendingNativeFallback !== null &&
+        this.pendingNativeFallback.generation === this.generation &&
+        this.pendingNativeFallback.source === current.originalSource?.file) ||
       hasReviewAudioProcessing(current.original.audioProcessing)
     );
   }

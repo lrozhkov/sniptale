@@ -553,3 +553,122 @@ it.each(['video', 'freeze'] as const)(
     }
   }
 );
+
+it('keeps the canvas visible and hides stale native video while alignment is pending', () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(800);
+  const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(450);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onDecodedSurfaceOwnership = vi.fn();
+  let gated = false;
+  const listeners = new Set<() => void>();
+  const setGated = (next: boolean) => {
+    gated = next;
+    for (const listener of listeners) listener();
+  };
+  const nativeVisualGated = {
+    read: () => gated,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+  const video = { current: null as HTMLVideoElement | null };
+  const source = { width: 640, height: 360, duration: 10, mimeType: 'video/webm', size: 1 };
+  const setManual = (active: boolean) => {
+    io.present.mockReturnValue({
+      active,
+      status: {
+        phase: active ? 'ready' : 'inactive',
+        actualRaster: active ? { width: 800, height: 450 } : null,
+      },
+      retry: vi.fn(),
+      onCommentPreview: vi.fn(),
+      onWebcamPreview: vi.fn(),
+      webcamManual: { phase: 'ready', duration: 10, ready: true, onPreviewPlacement: vi.fn() },
+      watermarkManual: { bounds: null },
+    });
+  };
+  const renderStage = () =>
+    act(() =>
+      root.render(
+        <ReviewStage
+          source={source}
+          url="blob:source"
+          video={video}
+          drawing={false}
+          region={undefined}
+          scene={{
+            background: { enabled: false },
+            camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+          }}
+          preview={{
+            playing: true,
+            preferences: {
+              renderer: 'gpu',
+              rasterPreset: 'current',
+              frameRate: 'current',
+              pausedQuality: 'same',
+              showFrameRate: false,
+            },
+            sourceToResult: (time) => time,
+            onDecodedSurfaceOwnership,
+            nativeVisualGated,
+          }}
+          onRegion={vi.fn()}
+          onReady={vi.fn()}
+          onTime={vi.fn()}
+          onPlaying={vi.fn()}
+          onError={vi.fn()}
+        />
+      )
+    );
+  try {
+    setManual(true);
+    renderStage();
+    expect(io.present.mock.lastCall![0].onDecodedSurfaceOwnership).toBe(onDecodedSurfaceOwnership);
+    const manualHost = () =>
+      host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.manualPreview"]')!;
+    const videoContainer = () => video.current!.parentElement as HTMLElement;
+    expect(manualHost().style.display).not.toBe('none');
+    expect(videoContainer().style.opacity).toBe('0');
+
+    // While manual canvas is still valid and native is gated, keep old canvas visible.
+    act(() => setGated(true));
+    expect(manualHost().style.display).not.toBe('none');
+    expect(videoContainer().style.opacity).toBe('0');
+
+    // When manual deactivates while native is still gated, keep stale native video hidden and show waiting overlay.
+    setManual(false);
+    renderStage();
+    expect(manualHost().style.display).toBe('none');
+    expect(videoContainer().style.opacity).toBe('0');
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).not.toBeNull();
+
+    // Once native alignment completes, reveal native video and clear waiting overlay.
+    act(() => setGated(false));
+    expect(videoContainer().style.opacity).toBe('');
+    expect(host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    width.mockRestore();
+    height.mockRestore();
+    vi.useRealTimers();
+  }
+});

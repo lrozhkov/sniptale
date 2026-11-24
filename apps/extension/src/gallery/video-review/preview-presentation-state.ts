@@ -11,7 +11,7 @@ import {
   type PreviewSceneKey,
 } from '../../workflows/video-review/preview-scene';
 import type { RefObject } from 'react';
-import type { ReviewTransportPosition } from './transport';
+import type { ReviewTransportDecodedSurfaceOwnership, ReviewTransportPosition } from './transport';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { resolveQuickPreviewRasterSize } from '../../features/video/preview/raster';
 import type { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
@@ -25,6 +25,8 @@ type Scene = Parameters<Renderer['prepare']>[0];
 export type Prepared = Awaited<ReturnType<Renderer['prepare']>>;
 export type RenderFrame = Parameters<Renderer['render']>[1];
 type Size = { width: number; height: number };
+
+export type DecodedGpuSurfaceOwnership = ReviewTransportDecodedSurfaceOwnership;
 
 /** Stage geometry and transport remain caller-owned; scene regions already include editor drafts. */
 export interface PresentationInput {
@@ -61,6 +63,9 @@ export interface PresentationInput {
     sourceIdentity?: string
   ): void;
   onPresentationActive?(sourceIdentity: string, active: boolean): void;
+  onDecodedSurfaceOwnership?:
+    | ((owner: object, state: DecodedGpuSurfaceOwnership | null) => void)
+    | undefined;
   onStatistics?(status: ReviewPreviewPresentationStatus): void;
 }
 

@@ -57,6 +57,7 @@ type PresentationProps = {
         preferences: PreviewInput['preferences'];
         playing: boolean;
         onPresentationActive?: PreviewInput['onPresentationActive'];
+        onDecodedSurfaceOwnership?: PreviewInput['onDecodedSurfaceOwnership'];
         interacting?: boolean;
         sourceToResult: PreviewInput['sourceToResult'];
         readPosition?: PreviewInput['readPosition'];
@@ -156,6 +157,9 @@ export function useStagePresentation(
     ...(props.preview?.onPresentationActive
       ? { onPresentationActive: props.preview.onPresentationActive }
       : {}),
+    ...(props.preview?.onDecodedSurfaceOwnership
+      ? { onDecodedSurfaceOwnership: props.preview.onDecodedSurfaceOwnership }
+      : {}),
     ...(props.readAsset ? { readAsset: props.readAsset } : {}),
     sourceFrameRate: props.preview?.sourceFrameRate,
     backgroundPending: props.backgroundPending,
@@ -227,6 +231,7 @@ export function ReviewStagePresentationFeedback({
   presentation,
   showFrameRate,
   waitingReason,
+  nativeWaiting,
   captions,
   onCaptionSelect,
 }: {
@@ -240,6 +245,7 @@ export function ReviewStagePresentationFeedback({
   };
   showFrameRate: boolean;
   waitingReason?: string | undefined;
+  nativeWaiting?: boolean | undefined;
   captions?: PresentationProps['captions'];
   onCaptionSelect?: PresentationProps['onCaptionSelect'];
 }) {
@@ -254,9 +260,13 @@ export function ReviewStagePresentationFeedback({
       ? translate(
           replacing ? 'gallery.videoReview.previewUpdating' : 'gallery.videoReview.previewLoading'
         )
-      : null,
+      : nativeWaiting && !failed
+        ? translate('gallery.videoReview.previewLoading')
+        : null,
   ]
-    .filter(Boolean)
+    .filter(
+      (value, index, items): value is string => Boolean(value) && items.indexOf(value) === index
+    )
     .join('\n');
   return (
     <>

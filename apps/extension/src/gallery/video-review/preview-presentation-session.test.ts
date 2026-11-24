@@ -398,3 +398,123 @@ it('cancels annotation preparation on seek and resumes the source clock only aft
   video.dispatchEvent(new Event('seeking'));
   expect(cancelWarm).toHaveBeenCalledTimes(previous);
 });
+
+it('revokes decoded GPU ownership synchronously when presentation is lost', async () => {
+  const host = document.createElement('div');
+  document.body.append(host);
+  const onDecodedSurfaceOwnership = vi.fn();
+  const video = document.createElement('video');
+  const surfaceDispose = vi.fn();
+  const backend: GpuPreviewRenderer = {
+    allocatedBytes: 0,
+    render: vi.fn<GpuPreviewRenderer['render']>(),
+    dispose: vi.fn(),
+    createSurface: (canvas) => ({ canvas, present: async () => {}, dispose: surfaceDispose }),
+  };
+  const renderPresentation = vi.fn(
+    async (
+      _prepared: unknown,
+      _frame: unknown,
+      _signal: AbortSignal,
+      acquire: PreviewGpuCanvasFactory
+    ) => {
+      const target = acquire({ width: 10, height: 10 }, backend);
+      return {
+        canvas: target.canvas,
+        release: target.release,
+        outputKind: 'gpu-surface' as const,
+        retainedProviderBytes: () => 400,
+        isRetiredProvider: () => false,
+        geometry: null,
+        sourceTime: 1,
+        captionConflicts: [],
+        renderer: { backend: 'gpu' as const },
+      };
+    }
+  );
+  io.renderer.mockReturnValue(
+    Object.assign(
+      {
+        dispose: vi.fn(),
+        maximumInFlight: () => 2,
+        prepare: vi.fn(async () => ({
+          release: vi.fn(),
+          allocationAssets: [],
+          watermarkBounds: null,
+        })),
+      },
+      { renderPresentation }
+    )
+  );
+  let playing = true;
+  const input = {
+    video: { current: video },
+    host: { current: host },
+    sourceIdentity: 'lease-source',
+    playing,
+    scene: { webcam: undefined },
+    preferences: {
+      renderer: 'gpu' as 'gpu' | 'legacy',
+      frameRate: 'current',
+      pausedQuality: 'same',
+    },
+    readPosition: () => ({
+      epoch: 2,
+      mapRevision: 3,
+      resultTime: 1,
+      source: { kind: 'video' as const, sourceTime: 1, mediaTime: 1, segmentId: 'video:0' },
+      media: { sourceId: 'lease-source', time: 1 },
+    }),
+    onDecodedSurfaceOwnership,
+  };
+  const owner = createManualPresentationOwner(
+    (() => ({ input: { ...input, playing }, placement: null })) as unknown as Parameters<
+      typeof createManualPresentationOwner
+    >[0],
+    vi.fn(),
+    vi.fn(),
+    vi.fn()
+  );
+  const hooks = io.presentation.mock.lastCall![0];
+  owner.update(
+    {
+      renderer: 'gpu',
+      scene: { webcam: undefined },
+      dimensions: { canonical: { width: 10, height: 10 }, backing: { width: 10, height: 10 } },
+      sourceTime: 1,
+    } as unknown as Parameters<typeof owner.update>[0],
+    1,
+    false
+  );
+  // Without sourceReady (decoded provider), publish must not grant a lease.
+  const request = { scene: {}, generation: '1', quality: 'selected' as const, time: 1 };
+  const rendered = await hooks.render(
+    { watermarkBounds: null },
+    {},
+    request,
+    new AbortController().signal
+  );
+  hooks.publish(rendered.value, request);
+  rendered.release();
+  expect(onDecodedSurfaceOwnership).not.toHaveBeenCalled();
+
+  // Context loss and error never emit spurious grants and stay safe before grant.
+  io.renderer.mock.lastCall![0].onContextLost!();
+  hooks.onError(new Error('Preview source frame is unavailable.'));
+  video.dispatchEvent(new Event('seeking'));
+  playing = false;
+  owner.update(
+    { renderer: 'legacy', scene: { webcam: undefined } } as unknown as Parameters<
+      typeof owner.update
+    >[0],
+    2,
+    false
+  );
+  input.sourceIdentity = 'switched-source';
+  owner.dispose();
+  expect(onDecodedSurfaceOwnership).not.toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({ sourceIdentity: expect.any(String) })
+  );
+  host.remove();
+});

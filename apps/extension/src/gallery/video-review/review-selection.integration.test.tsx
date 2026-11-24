@@ -228,6 +228,7 @@ it('advances the real Gallery playhead without rendering the editor, inspector o
     expect(integration.editorRender).not.toHaveBeenCalled();
     expect(integration.inspectorRender).not.toHaveBeenCalled();
     expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).toBeNull();
   } finally {
     await fixture.cleanup();
     integration.useSilentMediaFixture = false;

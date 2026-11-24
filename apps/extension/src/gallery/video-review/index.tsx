@@ -1150,6 +1150,13 @@ export function useReviewPreviewInputs(
       clock: state.playheadClock,
       readPosition: state.readPosition,
       readTimeMap: state.transport?.getTimeMapSnapshot,
+      onDecodedSurfaceOwnership: state.transport?.setDecodedSurfaceOwnership,
+      nativeVisualGated: state.transport
+        ? {
+            read: state.transport.isNativeVisualGated,
+            subscribe: state.transport.subscribeNativeVisualGated,
+          }
+        : undefined,
       timeMap: state.timeline.timeMap,
       resultDuration: state.timeline.resultDuration,
       seekRevision: state.seekRevision,

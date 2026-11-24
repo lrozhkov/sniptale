@@ -1024,3 +1024,24 @@ it('leaves clock subscription to the fullscreen rail and admits explicit seeks i
     vi.useRealTimers();
   }
 });
+
+it('forwards transport decoded-surface lease and native visual gate without destabilizing request ports', async () => {
+  const setDecodedSurfaceOwnership = vi.fn();
+  const isNativeVisualGated = vi.fn(() => false);
+  const subscribeNativeVisualGated = vi.fn(() => () => {});
+  state.transport = {
+    getTimeMapSnapshot: vi.fn(),
+    setDecodedSurfaceOwnership,
+    isNativeVisualGated,
+    subscribeNativeVisualGated,
+  } as unknown as NonNullable<typeof state.transport>;
+  await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+  const first = io.inputs.mock.lastCall![0] as ReviewPreviewInputs;
+  expect(stage().preview?.onDecodedSurfaceOwnership).toBe(setDecodedSurfaceOwnership);
+  expect(stage().preview?.nativeVisualGated?.read).toBe(isNativeVisualGated);
+  expect(stage().preview?.nativeVisualGated?.subscribe).toBe(subscribeNativeVisualGated);
+  state = { ...state, message: 'updated' };
+  await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+  const next = io.inputs.mock.lastCall![0] as ReviewPreviewInputs;
+  expect(next.request).toBe(first.request);
+});

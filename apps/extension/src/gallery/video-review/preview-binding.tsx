@@ -1,4 +1,7 @@
-import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
+import type {
+  DecodedGpuSurfaceOwnership,
+  ReviewPreviewRendererStatus,
+} from './preview-presentation-state';
 import type { ReviewWatermarkEditingAvailability } from './watermark-overlay';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import { startTransition, useLayoutEffect, useRef, type ReactNode } from 'react';
@@ -58,6 +61,10 @@ interface ReviewPreviewRequest {
   clock: ReviewPlaybackPresentationClock;
   readPosition(): ReviewTransportPosition;
   readTimeMap?: (() => import('./transport').ReviewTransportTimeMapSnapshot) | undefined;
+  onDecodedSurfaceOwnership?:
+    | ((owner: object, state: DecodedGpuSurfaceOwnership | null) => void)
+    | undefined;
+  nativeVisualGated?: { read(): boolean; subscribe(listener: () => void): () => void } | undefined;
   timeMap: ReturnType<typeof createReviewTimeMap>;
   resultDuration: number;
   seekRevision: number;
@@ -314,6 +321,8 @@ function ReviewPreviewStage(
           ? {
               preferences: props.previewPreferences,
               playing: status.playing,
+              onDecodedSurfaceOwnership: request.onDecodedSurfaceOwnership,
+              nativeVisualGated: request.nativeVisualGated,
               onPresentedTime: props.onPresentedTime,
               interacting: props.focusInteracting,
               sourceToResult: request.sourceToResult,

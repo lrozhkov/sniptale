@@ -1801,3 +1801,142 @@ it.each([
   pendingGate.resolve(null);
   prepared.release();
 });
+
+it('grants decoded GPU ownership after live publication and revokes it on loss', async () => {
+  const f = sourceSession();
+  const onDecodedSurfaceOwnership = vi.fn();
+  f.input.onDecodedSurfaceOwnership = onDecodedSurfaceOwnership;
+  const live: ReturnType<NonNullable<PresentationInput['readPosition']>> = {
+    epoch: 4,
+    mapRevision: 2,
+    resultTime: 1,
+    source: { kind: 'video', sourceTime: 1, mediaTime: 1, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 1 },
+  };
+  f.input.readPosition = () => live;
+  io.renderPresentation.mockImplementation(async () => ({
+    canvas: document.createElement('canvas'),
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  }));
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const request = { scene: f.description, generation: '1', quality: 'selected' as const, time: 1 };
+  const render = async (request: {
+    scene: Description;
+    generation: string;
+    quality: 'selected';
+    time: number;
+  }) => {
+    const time = f.hooks.sampleTime(request);
+    const frame = await f.hooks.capture(prepared.value, time, f.signal);
+    try {
+      return await f.hooks.render(prepared.value, frame.value, request, f.signal);
+    } finally {
+      frame.release();
+    }
+  };
+  const rendered = await render(request);
+  expect(onDecodedSurfaceOwnership).not.toHaveBeenCalled();
+  f.hooks.publish(rendered.value, request);
+  rendered.release();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(1);
+  const [ownerToken, lease] = onDecodedSurfaceOwnership.mock.calls[0]!;
+  expect(lease).toEqual({
+    owner: ownerToken,
+    sourceIdentity: f.input.sourceIdentity,
+    epoch: 4,
+    mapRevision: 2,
+  });
+
+  // Repeated publish on the same source+epoch+mapRevision does not re-emit per tick.
+  const secondRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 1.03,
+  };
+  const second = await render(secondRequest);
+  f.hooks.publish(second.value, secondRequest);
+  second.release();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(1);
+
+  // Switching to legacy revokes synchronously with the same owner token.
+  f.session.update({ ...f.description, renderer: 'legacy' }, 2, false);
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(2);
+  expect(onDecodedSurfaceOwnership).toHaveBeenLastCalledWith(ownerToken, null);
+
+  // Re-grant on GPU, then verify non-gpu-surface output and webcam refuse grant.
+  f.session.update(f.description, 3, false);
+  const thirdRequest = {
+    scene: f.description,
+    generation: '3',
+    quality: 'selected' as const,
+    time: 1.06,
+  };
+  io.renderPresentation.mockResolvedValueOnce({
+    canvas: document.createElement('canvas'),
+    outputKind: 'canvas',
+    renderer: { backend: 'legacy' },
+    release: vi.fn(),
+  });
+  const canvasFrame = await render(thirdRequest);
+  f.hooks.publish(canvasFrame.value, thirdRequest);
+  canvasFrame.release();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(2);
+
+  // Real GPU publish re-grants, then dispose revokes synchronously.
+  const fourthRequest = {
+    scene: f.description,
+    generation: '3',
+    quality: 'selected' as const,
+    time: 1.1,
+  };
+  const fourth = await render(fourthRequest);
+  f.hooks.publish(fourth.value, fourthRequest);
+  fourth.release();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(3);
+  expect(onDecodedSurfaceOwnership).toHaveBeenLastCalledWith(ownerToken, {
+    owner: ownerToken,
+    sourceIdentity: f.input.sourceIdentity,
+    epoch: 4,
+    mapRevision: 2,
+  });
+  f.session.dispose();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(4);
+  expect(onDecodedSurfaceOwnership).toHaveBeenLastCalledWith(ownerToken, null);
+  prepared.release();
+});
+
+it('refuses decoded GPU surface lease when source falls back to HTML or webcam is enabled', async () => {
+  const f = sourceSession();
+  const onDecodedSurfaceOwnership = vi.fn();
+  f.input.onDecodedSurfaceOwnership = onDecodedSurfaceOwnership;
+  f.input.readPosition = () => ({
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 1,
+    source: { kind: 'video', sourceTime: 1, mediaTime: 1, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 1 },
+  });
+  f.acquire.mockResolvedValue(null);
+  io.renderPresentation.mockResolvedValue({
+    canvas: document.createElement('canvas'),
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  });
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const request = { scene: f.description, generation: '1', quality: 'selected' as const, time: 1 };
+  const time = f.hooks.sampleTime(request);
+  const frame = await f.hooks.capture(prepared.value, time, f.signal);
+  const rendered = await f.hooks.render(prepared.value, frame.value, request, f.signal);
+  frame.release();
+  f.hooks.publish(rendered.value, request);
+  rendered.release();
+  expect(onDecodedSurfaceOwnership).not.toHaveBeenCalled();
+  prepared.release();
+  f.session.dispose();
+});

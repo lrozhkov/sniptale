@@ -44,6 +44,7 @@ import {
   reviewExportPhase,
 } from '../../workflows/video-review/export-diagnostics';
 import type {
+  DecodedGpuSurfaceOwnership,
   PresentationInput,
   PresentationCameraState,
   Description,
@@ -90,6 +91,7 @@ type Publication = {
   completed: PresentedFrame;
   prepared: Prepared;
   position?: ReturnType<NonNullable<PresentationInput['readPosition']>> | undefined;
+  decodedGpuSource: boolean;
   retain(): void;
 };
 
@@ -104,6 +106,7 @@ export function createManualPresentationOwner(
 
 /** One mounted lifetime owns renderer, publication, camera and scheduler teardown. */
 class ManualPresentationSession {
+  private readonly decodedSourceFrames = new WeakSet<RenderFrame>();
   private readonly requestPositions = new WeakMap<
     object,
     ReturnType<NonNullable<PresentationInput['readPosition']>>
@@ -129,6 +132,12 @@ class ManualPresentationSession {
   private readonly publications: number[] = [];
   private readonly video: HTMLVideoElement | null;
   private readonly sourceIdentity: string;
+  private readonly surfaceOwner = {};
+  private decodedSurface: {
+    epoch: number;
+    mapRevision: number;
+    callback: NonNullable<PresentationInput['onDecodedSurfaceOwnership']>;
+  } | null = null;
   private clockActive = false;
   private readonly admission: ReturnType<typeof createPresentationAdmission>;
   private contextLost = false;
@@ -206,7 +215,34 @@ class ManualPresentationSession {
     this.latest().input.onPresentationActive?.(this.sourceIdentity, active);
   }
 
+  private reportDecodedSurface(
+    position: Pick<DecodedGpuSurfaceOwnership, 'epoch' | 'mapRevision'> | null
+  ) {
+    const previous = this.decodedSurface;
+    const callback = position ? this.latest().input.onDecodedSurfaceOwnership : undefined;
+    if (previous && callback !== previous.callback) {
+      this.decodedSurface = null;
+      previous.callback(this.surfaceOwner, null);
+    }
+    if (!position || !callback) return;
+    const { epoch, mapRevision } = position;
+    if (
+      previous?.callback === callback &&
+      previous.epoch === epoch &&
+      previous.mapRevision === mapRevision
+    )
+      return;
+    this.decodedSurface = { epoch, mapRevision, callback };
+    callback(this.surfaceOwner, {
+      owner: this.surfaceOwner,
+      sourceIdentity: this.sourceIdentity,
+      epoch,
+      mapRevision,
+    });
+  }
+
   private clearFront() {
+    this.reportDecodedSurface(null);
     this.front?.canvas.parentElement?.replaceChildren();
     this.front?.release();
     this.front = null;
@@ -300,6 +336,7 @@ class ManualPresentationSession {
           this.diagnostics.reportFailure(error, 'compose');
           this.diagnosed = true;
           this.contextLost = true;
+          this.reportDecodedSurface(null);
           this.reportClock(false);
           this.scheduler.invalidate();
           this.status('failed');
@@ -839,6 +876,7 @@ class ManualPresentationSession {
   }
 
   private resetSource() {
+    this.reportDecodedSurface(null);
     this.releasePreparedSource();
     this.warmedBoundaries = new WeakSet();
     this.sourceProvider?.dispose();
@@ -934,7 +972,8 @@ class ManualPresentationSession {
       // The provider replaces queued interest. Give each admitted frame its turn to decode.
       if (predecessor) await predecessor;
       signal.throwIfAborted();
-      if (this.sourceUnsupported) {
+      const usingCompatibilitySource = this.sourceUnsupported;
+      if (usingCompatibilitySource) {
         if (!html) throw new PendingPresentation();
         lease = await html.acquire([this.sourceDemand(sourceTime)], signal);
       } else
@@ -958,6 +997,7 @@ class ManualPresentationSession {
         releaseSource: () => ownedSource.release(),
         captureCamera: () => undefined,
       });
+      if (!usingCompatibilitySource) this.decodedSourceFrames.add(captured.value);
       this.cancelSourceFrameCallback();
       return captured;
     } finally {
@@ -1096,6 +1136,7 @@ class ManualPresentationSession {
         completed,
         prepared,
         position: this.requestPositions.get(request),
+        decodedGpuSource: this.decodedSourceFrames.has(frame),
         retain() {
           transferred = true;
         },
@@ -1168,6 +1209,24 @@ class ManualPresentationSession {
       this.diagnosed = false;
     }
     const input = this.latest().input;
+    if (
+      input.onDecodedSurfaceOwnership &&
+      !this.disposed &&
+      this.playing &&
+      input.playing &&
+      this.rendererPreference === 'gpu' &&
+      this.sourceReady &&
+      !this.sourceUnsupported &&
+      !this.contextLost &&
+      value.decodedGpuSource &&
+      value.completed.outputKind === 'gpu-surface' &&
+      value.completed.renderer?.backend === 'gpu' &&
+      !this.current?.scene?.webcam?.enabled &&
+      !input.scene?.webcam?.enabled &&
+      value.position?.source != null
+    )
+      this.reportDecodedSurface(value.position);
+    else this.reportDecodedSurface(null);
     const cadenceRequested = input.preferences.showFrameRate || input.onStatistics !== undefined;
     if (this.playing && cadenceRequested) this.publications.push(performance.now());
     if (!cadenceRequested) this.publications.length = 0;
@@ -1185,6 +1244,7 @@ class ManualPresentationSession {
 
   private onError = (error: unknown) => {
     this.waiting = error instanceof PendingPresentation;
+    this.reportDecodedSurface(null);
     this.reportClock(false);
     if (!this.waiting) {
       this.reportFailureContext(error);
@@ -1288,6 +1348,7 @@ class ManualPresentationSession {
     this.renderer.cancelWarmAnnotations?.();
     this.publications.length = 0;
     this.waiting = true;
+    this.reportDecodedSurface(null);
     this.reportClock(false);
     this.scheduler.invalidate();
     this.status('pending');
@@ -1464,6 +1525,18 @@ class ManualPresentationSession {
         !this.matchesPreparation(this.preparedSource, position))
     )
       this.releasePreparedSource();
+    if (
+      !active ||
+      !this.playing ||
+      (description.renderer ?? 'gpu') !== 'gpu' ||
+      this.rendererPreference !== 'gpu' ||
+      description.scene?.webcam?.enabled ||
+      input.scene?.webcam?.enabled ||
+      !this.sourceReady ||
+      this.sourceUnsupported ||
+      this.contextLost
+    )
+      this.reportDecodedSurface(null);
     this.reportClock(this.playing && !this.waiting && !this.diagnosed && !this.contextLost);
     this.scheduler.update({
       scene: description,
@@ -1506,6 +1579,7 @@ class ManualPresentationSession {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.reportDecodedSurface(null);
     this.reportClock(false);
     this.cancelSourceFrameCallback();
     this.scheduler.dispose();
