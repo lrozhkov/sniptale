@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import type { useReviewCutTransitionProvider } from './cut-transition-preview';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { reviewCutTransitionAt } from '../../features/video/review/cuts';
 import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { reviewPreviewSceneKey } from '../../workflows/video-review/preview-scene';
@@ -1470,3 +1472,332 @@ it.each(['paused', 'legacy', 'unsupported', 'missing-map', 'invalid-map'] as con
     prepared.release();
   }
 );
+
+async function defocusSeamFixture(options?: {
+  transitionName?: 'DefocusBlur' | 'Crumple';
+  sourceFilters?: Description['scene']['sourceFilters'];
+  incomingAcquire?: PreviewSourceProvider['acquire'];
+  framesReady?: boolean;
+  leaseActive?: boolean;
+  outgoingHoldDuration?: number;
+}) {
+  const f = sourceSession();
+  if (options?.sourceFilters) {
+    f.input.scene = { ...f.input.scene, sourceFilters: options.sourceFilters };
+    f.description.scene = f.input.scene;
+  }
+  f.description.fps = 30;
+  f.input.seekRevision = 1;
+  const incoming = {
+    acquire: vi.fn<PreviewSourceProvider['acquire']>(
+      options?.incomingAcquire ?? (() => Promise.resolve(f.lease))
+    ),
+    dispose: vi.fn(),
+    retainSources: vi.fn(),
+  };
+  io.provider.mockReturnValueOnce(f.provider).mockReturnValueOnce(incoming);
+  const holdDuration = options?.outgoingHoldDuration ?? 0;
+  const cutStart = 6 - holdDuration;
+  const heldFrame = cutStart - 0.04;
+  const glPlan = {
+    id: 'gl-cut',
+    type: 'gl' as const,
+    easing: 'LINEAR' as const,
+    selection: createGlTransitionSelection(options?.transitionName ?? 'DefocusBlur')!,
+    seam: 6,
+    before: holdDuration || 0.5,
+    after: 0.5,
+    left: holdDuration
+      ? { start: heldFrame, end: cutStart, frameTime: heldFrame }
+      : { start: 0, end: cutStart },
+    right: { start: 10, end: 20 },
+  };
+  f.cut.plans = [glPlan];
+  const sample = (timestamp: number) => ({ timestamp, draw: vi.fn(), close: vi.fn() });
+  const frames = { left: sample(heldFrame), right: sample(10) };
+  const releaseLease = vi.fn();
+  const lease = {
+    active: options?.leaseActive ?? true,
+    retain: vi.fn(() => (lease.active ? releaseLease : undefined)),
+  };
+  const readCut = vi.fn((time: number) => {
+    const blend = reviewCutTransitionAt(time, f.cut.plans);
+    if (!blend) return null;
+    return {
+      blend,
+      allocationBytes: [16, 16] as readonly [number, number],
+      frames: (options?.framesReady ?? true) ? frames : null,
+      lease,
+      failed: false,
+    };
+  });
+  f.cut.read = readCut;
+  f.input.cut = {
+    file: new File([], 'clip.webm'),
+    duration: 20,
+    edits: [
+      {
+        kind: 'cut',
+        id: 'skip',
+        start: cutStart,
+        end: 10,
+        requestedStart: cutStart,
+        requestedEnd: 10,
+      },
+      ...(holdDuration
+        ? [
+            {
+              kind: 'freeze' as const,
+              id: 'hold',
+              start: cutStart,
+              end: cutStart,
+              requestedStart: cutStart,
+              requestedEnd: cutStart,
+              duration: holdDuration,
+              frameTime: heldFrame,
+              frameDuration: 0.04,
+            },
+          ]
+        : []),
+    ],
+    time: 5.05,
+  };
+  let live: ReturnType<NonNullable<PresentationInput['readPosition']>> = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 5.05,
+    source: { kind: 'video', sourceTime: 5.05, mediaTime: 5.05, segmentId: 'video:0' },
+    media: null,
+  };
+  f.input.readPosition = () => live;
+  const initialCanvas = document.createElement('canvas');
+  io.renderPresentation.mockImplementationOnce(async () => ({
+    canvas: initialCanvas,
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  }));
+  io.renderPresentation.mockImplementation(async () => ({
+    canvas: document.createElement('canvas'),
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  }));
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const initialRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.05,
+  };
+  f.hooks.sampleTime(initialRequest);
+  await vi.waitFor(() => expect(incoming.acquire).toHaveBeenCalledOnce());
+  await Promise.resolve();
+  await Promise.resolve();
+  const initial = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5.05, sourceTime: 5.05 },
+    initialRequest,
+    f.signal
+  );
+  f.hooks.publish(initial.value, initialRequest);
+  initial.release();
+  readCut.mockClear();
+  const setLive = (resultTime: number) => {
+    const incomingSegment = resultTime >= 6;
+    const sourceTime = incomingSegment ? resultTime + 4 : resultTime;
+    const held = holdDuration > 0 && resultTime >= cutStart && !incomingSegment;
+    live = {
+      ...live,
+      resultTime,
+      source: held
+        ? { kind: 'freeze', sourceTime: cutStart, mediaTime: heldFrame, segmentId: 'freeze:hold' }
+        : {
+            kind: 'video',
+            sourceTime,
+            mediaTime: sourceTime,
+            segmentId: incomingSegment ? (holdDuration ? 'video:3' : 'video:2') : 'video:0',
+          },
+    };
+  };
+  return { f, incoming, prepared, initialCanvas, readCut, lease, setLive, heldFrame };
+}
+
+it('prioritizes late Defocus seam once and preserves publication gating and grid', async () => {
+  const { f, incoming, prepared, initialCanvas, readCut, setLive } = await defocusSeamFixture();
+  setLive(5.93);
+  const seamRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  const seamTime = f.hooks.sampleTime(seamRequest);
+  expect(seamTime).toBe(6);
+  expect(readCut).toHaveBeenCalledTimes(1);
+  expect(readCut).toHaveBeenCalledWith(6, false);
+
+  seamRequest.time = seamTime;
+  const captured = await f.hooks.capture(prepared.value, seamTime, f.signal);
+  expect(incoming.acquire).toHaveBeenCalledTimes(2);
+  expect(incoming.acquire.mock.lastCall?.[0][0]?.time).toBeCloseTo(10.0005, 6);
+  const rendered = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: seamTime, sourceTime: 10 },
+    seamRequest,
+    f.signal
+  );
+
+  expect(f.hooks.publicationReady?.(seamRequest)).toBe(false);
+  expect(f.hooks.publish(rendered.value, seamRequest)).toBe(false);
+  expect(initialCanvas.dataset['previewFront']).toBe('true');
+
+  const nextRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  expect(f.hooks.sampleTime(nextRequest)).toBeCloseTo(6 + 1 / 30, 10);
+
+  setLive(6);
+  expect(f.hooks.publicationReady?.(seamRequest)).toBe(true);
+  expect(f.hooks.publish(rendered.value, seamRequest)).toBeUndefined();
+  expect(f.input.host.current?.querySelector('canvas[data-preview-front="true"]')).toBeInstanceOf(
+    HTMLCanvasElement
+  );
+  expect(initialCanvas.dataset['previewFront']).toBe('false');
+  rendered.release();
+  captured.release();
+  prepared.release();
+});
+
+it.each([
+  { duration: 0.25, time: 5.92, beforeHold: false },
+  { duration: 0.04, time: 5.975, beforeHold: true },
+])(
+  'keeps publishing the live Defocus transition during a $duration second hold',
+  async ({ duration, time, beforeHold }) => {
+    const { f, incoming, prepared, initialCanvas, setLive, heldFrame } = await defocusSeamFixture({
+      outgoingHoldDuration: duration,
+    });
+    const request = { scene: f.description, generation: '1', quality: 'selected' as const, time };
+    if (beforeHold) {
+      setLive(5.92);
+      expect(f.hooks.sampleTime({ ...request, time: 5.92 })).toBeCloseTo(6 - 2 / 30, 10);
+    }
+    setLive(time);
+    expect(f.hooks.sampleTime(request)).toBe(time);
+    const captured = await f.hooks.capture(prepared.value, time, f.signal);
+    expect(incoming.acquire).toHaveBeenCalledOnce();
+    const rendered = await f.hooks.render(
+      prepared.value,
+      { ...f.captured.value, fps: 30, resultTime: time, sourceTime: heldFrame },
+      request,
+      f.signal
+    );
+    expect(f.hooks.publicationReady?.(request)).toBe(true);
+    expect(f.hooks.publish(rendered.value, request)).toBeUndefined();
+    expect(initialCanvas.dataset['previewFront']).toBe('false');
+    rendered.release();
+    captured.release();
+    prepared.release();
+  }
+);
+
+it('keeps warm Defocus deadlines on the original cadence grid', async () => {
+  const warm = await defocusSeamFixture();
+  warm.setLive(5.88);
+  const first = {
+    scene: warm.f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.88,
+  };
+  expect(warm.f.hooks.sampleTime(first)).toBeCloseTo(5.9, 10);
+  warm.setLive(5.9);
+  const second = { ...first, time: 5.9 };
+  expect(warm.f.hooks.sampleTime(second)).toBeCloseTo(6 - 2 / 30, 10);
+  warm.setLive(5.93);
+  const third = { ...first, time: 5.93 };
+  expect(warm.f.hooks.sampleTime(third)).toBeCloseTo(6 - 1 / 30, 10);
+  const fourth = { ...first, time: 5.93 };
+  expect(warm.f.hooks.sampleTime(fourth)).toBeCloseTo(6, 10);
+  const fifth = { ...first, time: 5.93 };
+  expect(warm.f.hooks.sampleTime(fifth)).toBeCloseTo(6 + 1 / 30, 10);
+  warm.prepared.release();
+});
+
+it('keeps non-Defocus GL seams on the original deadline cadence', async () => {
+  const crumple = await defocusSeamFixture({ transitionName: 'Crumple' });
+  crumple.setLive(5.93);
+  const lateCrumple = {
+    scene: crumple.f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  expect(crumple.f.hooks.sampleTime(lateCrumple)).toBeCloseTo(6 - 2 / 30, 10);
+  crumple.prepared.release();
+});
+
+it('bypasses Defocus seam priority when any source video filter is enabled', async () => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    sourceFilters: { version: 1, filters: [createSourceImageFilter('sharpen', 'sharpen-1')] },
+  });
+  setLive(5.93);
+  const request = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  const sampled = f.hooks.sampleTime(request);
+  expect(sampled).toBeCloseTo(6 - 2 / 30, 10);
+  const captured = await f.hooks.capture(prepared.value, sampled, f.signal);
+  expect(incoming.acquire).toHaveBeenCalledOnce();
+  captured.release();
+  prepared.release();
+});
+
+it.each([
+  'unready-source',
+  'stale-seek',
+  'missing-frames',
+  'inactive-lease',
+  'interacting',
+] as const)('falls back to the original Defocus deadline when %s', async (mode) => {
+  const pendingGate = Promise.withResolvers<PreviewSourceLease | null>();
+  const pendingAcquire = vi
+    .fn<PreviewSourceProvider['acquire']>()
+    .mockReturnValue(pendingGate.promise);
+  const { f, prepared, initialCanvas, setLive } = await defocusSeamFixture({
+    ...(mode === 'unready-source' ? { incomingAcquire: pendingAcquire } : {}),
+    ...(mode === 'missing-frames' ? { framesReady: false } : {}),
+    ...(mode === 'inactive-lease' ? { leaseActive: false } : {}),
+  });
+  if (mode === 'stale-seek') {
+    io.provider.mockReturnValueOnce({
+      acquire: pendingAcquire,
+      dispose: vi.fn(),
+      retainSources: vi.fn(),
+    });
+    f.input.seekRevision = 2;
+  }
+  if (mode === 'interacting') f.session.update(f.description, 2, true);
+  setLive(5.93);
+  const request = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  const sampled = f.hooks.sampleTime(request);
+  if (mode === 'missing-frames') expect(sampled).toBe(5.93);
+  else expect(sampled).toBeCloseTo(6 - 2 / 30, 10);
+  expect(sampled).toBeLessThan(6);
+  expect(initialCanvas.dataset['previewFront']).toBe('true');
+  pendingGate.resolve(null);
+  prepared.release();
+});

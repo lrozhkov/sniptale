@@ -75,6 +75,8 @@ const SOURCE_HANDOFF_WINDOW = 0.25;
 const CUT_DEADLINE_WINDOW = 0.9;
 const CUT_RENDER_LEAD = 0.126;
 const TRANSITION_RENDER_LEAD = 0.175;
+const DEFOCUS_SEAM_PRIORITY_WINDOW = 0.09;
+const DEFOCUS_SEAM_LEAD_EPSILON = 1e-6;
 // Millisecond-quantized PTS can round 30 FPS source times up by half a tick.
 const SOURCE_TIMESTAMP_TOLERANCE = 0.0005;
 type CameraSource = ReturnType<typeof createReviewWebcamPreviewSource>;
@@ -366,6 +368,80 @@ class ManualPresentationSession {
     if (cut) return cut.kind === 'cut' ? 3 : 4;
   };
 
+  private prioritizeDefocusSeam(
+    plan: NonNullable<ManualPresentationSession['boundaryPlan']>,
+    cut: Boundaries[number],
+    live: Position,
+    proposedTime: number,
+    fps: number,
+    validLast: number | null
+  ) {
+    const resultTime = live.resultTime;
+    if (
+      cut.kind !== 'gl' ||
+      resultTime === null ||
+      !Number.isFinite(fps) ||
+      fps <= 0 ||
+      resultTime >= cut.time ||
+      proposedTime >= cut.time ||
+      cut.time - resultTime > DEFOCUS_SEAM_PRIORITY_WINDOW ||
+      proposedTime - resultTime > 1 / fps + DEFOCUS_SEAM_LEAD_EPSILON ||
+      (validLast !== null && validLast >= cut.time)
+    )
+      return null;
+    const snapshot = this.latest();
+    const input = snapshot.input;
+    if (
+      !this.playing ||
+      !input.playing ||
+      this.interacting ||
+      input.interacting ||
+      !this.sourceReady ||
+      this.current?.scene.sourceFilters?.filters.some((filter) => filter.enabled) ||
+      input.scene.sourceFilters?.filters.some((filter) => filter.enabled)
+    )
+      return null;
+    const targetSegmentId = cut.incoming?.segmentId;
+    const incoming = this.preparedSource;
+    if (
+      !targetSegmentId ||
+      live.source?.segmentId === targetSegmentId ||
+      !incoming?.ready ||
+      incoming.boundary.time !== cut.time ||
+      incoming.boundary.incoming?.segmentId !== targetSegmentId ||
+      !this.matchesPreparation(incoming, live)
+    )
+      return null;
+    if (
+      !plan.transitions.some(
+        (transition) =>
+          transition.type === 'gl' &&
+          transition.seam === cut.time &&
+          transition.selection.name === 'DefocusBlur'
+      )
+    )
+      return null;
+    const seamIndex = plan.segments.findIndex(
+      (segment) =>
+        segment.kind !== 'cut' && segment.resultStart <= cut.time && cut.time < segment.resultEnd
+    );
+    const seamSegment = plan.segments[seamIndex];
+    if (!seamSegment || seamSegment.kind === 'freeze' || `video:${seamIndex}` !== targetSegmentId)
+      return null;
+    const seamBlend = snapshot.cut.read(cut.time, false);
+    if (
+      !seamBlend ||
+      seamBlend.failed ||
+      !seamBlend.frames ||
+      !seamBlend.lease?.active ||
+      seamBlend.blend.plan.type !== 'gl' ||
+      seamBlend.blend.plan.seam !== cut.time ||
+      seamBlend.blend.plan.selection.name !== 'DefocusBlur'
+    )
+      return null;
+    return { time: cut.time, index: seamIndex, blend: seamBlend };
+  }
+
   private sampleCutDeadline(request: object, live: Position, resultTime: number): Position {
     const last = this.deadlineSample;
     const validLast =
@@ -376,17 +452,30 @@ class ManualPresentationSession {
       this.deadlineRequests.add(request);
       const fps = this.current?.fps ?? 30;
       const lead = cut.kind === 'cut' ? CUT_RENDER_LEAD : TRANSITION_RENDER_LEAD;
-      const time = nextReviewCutDeadline(resultTime, cut.time, fps, lead, validLast);
-      if (time === null) {
+      const proposedTime = nextReviewCutDeadline(resultTime, cut.time, fps, lead, validLast);
+      if (proposedTime === null) {
         this.skippedRequests.add(request);
         return live;
       }
-      const index = plan.segments.findIndex(
+      const proposedIndex = plan.segments.findIndex(
         (segment) =>
-          segment.kind !== 'cut' && segment.resultStart <= time && time < segment.resultEnd
+          segment.kind !== 'cut' &&
+          segment.resultStart <= proposedTime &&
+          proposedTime < segment.resultEnd
       );
+      const proposedSegment = plan.segments[proposedIndex];
+      const promoted =
+        proposedSegment &&
+        proposedSegment.kind !== 'freeze' &&
+        proposedSegment.resultEnd === cut.time &&
+        live.source?.kind === 'video' &&
+        live.source.segmentId === `video:${proposedIndex}`
+          ? this.prioritizeDefocusSeam(plan, cut, live, proposedTime, fps, validLast)
+          : null;
+      const time = promoted?.time ?? proposedTime;
+      const index = promoted?.index ?? proposedIndex;
       const segment = plan.segments[index];
-      const blend = this.latest().cut.read(time, false);
+      const blend = promoted?.blend ?? this.latest().cut.read(time, false);
       if (segment && segment.kind !== 'freeze' && (!blend || blend.frames)) {
         const segmentId = `video:${index}`;
         if (
