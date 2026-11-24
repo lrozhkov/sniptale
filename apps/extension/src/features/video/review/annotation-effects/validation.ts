@@ -1,6 +1,7 @@
 import { parseReviewVisualAnchor } from '../visual-anchor';
 import {
   readVerifiedRuntimeAnimationSource,
+  readVerifiedRuntimeAnimationSourceProof,
   verifyRuntimeAnimationSource,
 } from '../../../../contracts/effect-runtime/animation';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -295,9 +296,12 @@ function parseSnapshot(raw: unknown): ReviewAnnotationEffectSnapshot | null {
     raw['assets'].length !== 0
   )
     return null;
-  const sourceBytes = new TextEncoder().encode(raw['source']).byteLength;
+  const verified = readVerifiedRuntimeAnimationSourceProof(raw['source'], raw['sha256']);
+  const sourceBytes = verified
+    ? verified.byteLength
+    : new TextEncoder().encode(raw['source']).byteLength;
   if (sourceBytes !== raw['retainedByteLength']) return null;
-  const document = readReviewAnnotationEffectDocument(raw['source'], raw['sha256']);
+  const document = verified ? verified.document : readReviewAnnotationEffectDocument(raw['source']);
   if (!document || document.id !== raw['documentId']) return null;
   return {
     id: raw['id'],

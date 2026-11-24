@@ -43,23 +43,39 @@ export function parseRuntimeAnimationDocument(value: unknown): AnimationTemplate
   return result.ok ? result.template : null;
 }
 
-const verifiedPackages = new WeakMap<AnimationTemplate, { source: string; digest: string }>();
+export interface VerifiedRuntimeAnimationSourceProof {
+  readonly document: AnimationTemplate;
+  readonly byteLength: number;
+}
+
+const verifiedPackages = new WeakMap<
+  AnimationTemplate,
+  { source: string; digest: string; proof: VerifiedRuntimeAnimationSourceProof }
+>();
 const verifiedIndex = new Map<string, WeakRef<AnimationTemplate>>();
 const MAX_VERIFIED_IDENTITIES = 512;
 
-/** Reuse only a completely verified, immutable package with exactly the same source bytes. */
-export function readVerifiedRuntimeAnimationSource(
+/** Reuse only a completely verified, immutable package and its exact UTF-8 byte length. */
+export function readVerifiedRuntimeAnimationSourceProof(
   source: unknown,
   digest: string
-): AnimationTemplate | null {
+): VerifiedRuntimeAnimationSourceProof | null {
   if (typeof source !== 'string' || !isEffectRuntimeImmutableId(digest)) return null;
   const document = verifiedIndex.get(digest)?.deref();
   if (!document) {
     verifiedIndex.delete(digest);
     return null;
   }
-  const proof = verifiedPackages.get(document);
-  return proof?.source === source && proof.digest === digest ? document : null;
+  const entry = verifiedPackages.get(document);
+  return entry?.source === source && entry.digest === digest ? entry.proof : null;
+}
+
+/** Reuse only a completely verified, immutable package with exactly the same source bytes. */
+export function readVerifiedRuntimeAnimationSource(
+  source: unknown,
+  digest: string
+): AnimationTemplate | null {
+  return readVerifiedRuntimeAnimationSourceProof(source, digest)?.document ?? null;
 }
 function freezeVerifiedPackage(value: unknown): void {
   if (!value || typeof value !== 'object' || Object.isFrozen(value)) return;
@@ -90,7 +106,11 @@ export async function verifyRuntimeAnimationSource(
   const completed = readVerifiedRuntimeAnimationSource(source, expectedSha256);
   if (completed) return completed;
   freezeVerifiedPackage(result.template);
-  verifiedPackages.set(result.template, { source, digest: expectedSha256 });
+  const proof: VerifiedRuntimeAnimationSourceProof = Object.freeze({
+    document: result.template,
+    byteLength: bytes.byteLength,
+  });
+  verifiedPackages.set(result.template, { source, digest: expectedSha256, proof });
   if (!verifiedIndex.has(expectedSha256) && verifiedIndex.size >= MAX_VERIFIED_IDENTITIES) {
     const oldest = verifiedIndex.keys().next().value;
     if (oldest !== undefined) verifiedIndex.delete(oldest);

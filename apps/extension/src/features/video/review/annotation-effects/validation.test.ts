@@ -348,6 +348,132 @@ describe('immutable byte verification', () => {
     await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
     expect(read).not.toHaveBeenCalled();
   });
+
+  it('reuses verified source byteLength without re-encoding on exact snapshot hits', async () => {
+    const base = readReviewAnnotationEffectDocument(source('frame'))!;
+    const multibyteText = JSON.stringify({
+      ...base,
+      label: { ...base.label, en: 'Frame Привет 😀' },
+    });
+    const surrogateText = JSON.stringify({
+      ...base,
+      label: { ...base.label, en: 'Frame-TAG' },
+    }).replace('Frame-TAG', 'Frame-\uD800');
+    const read = vi.fn();
+
+    for (const text of [multibyteText, surrogateText]) {
+      const retained = await byteSnapshot(text);
+      expect(retained.retainedByteLength).toBeGreaterThan(text.length);
+      const first = await verifyReviewAnnotationEffectSnapshot(
+        retained,
+        read,
+        new AbortController().signal
+      );
+      const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode');
+      try {
+        expect(parseReviewAnnotationEffectSnapshots([retained])).toEqual([retained]);
+        const second = await verifyReviewAnnotationEffectSnapshot(
+          retained,
+          read,
+          new AbortController().signal
+        );
+        expect(second.snapshot).toEqual(retained);
+        expect(second.document).toBe(first.document);
+        expect(encodeSpy.mock.calls.length).toBe(0);
+      } finally {
+        encodeSpy.mockRestore();
+      }
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('rejects mismatches and recomputes cold or mutated sources with exact errors', async () => {
+    const base = readReviewAnnotationEffectDocument(source('frame'))!;
+    const verifiedText = JSON.stringify({
+      ...base,
+      label: { ...base.label, en: 'Check-TAG-A' },
+    }).replace('Check-TAG-A', 'Check-\uD800-A');
+    const retained = await byteSnapshot(verifiedText);
+    const read = vi.fn();
+    await verifyReviewAnnotationEffectSnapshot(retained, read, new AbortController().signal);
+
+    expect(
+      parseReviewAnnotationEffectSnapshots([
+        { ...retained, retainedByteLength: retained.retainedByteLength - 1 },
+      ])
+    ).toBeNull();
+    await expect(
+      verifyReviewAnnotationEffectSnapshot(
+        { ...retained, retainedByteLength: retained.retainedByteLength + 1 },
+        read,
+        new AbortController().signal
+      )
+    ).rejects.toMatchObject({ code: 'invalid' });
+
+    expect(
+      parseReviewAnnotationEffectSnapshots([{ ...retained, documentId: 'other-doc' }])
+    ).toBeNull();
+    await expect(
+      verifyReviewAnnotationEffectSnapshot(
+        { ...retained, documentId: 'other-doc' },
+        read,
+        new AbortController().signal
+      )
+    ).rejects.toMatchObject({ code: 'invalid' });
+
+    const sameSizeMutated = verifiedText.replace('Check-\uD800-A', 'Check-\uD801-A');
+    expect(sameSizeMutated.length).toBe(verifiedText.length);
+    expect(new TextEncoder().encode(sameSizeMutated).byteLength).toBe(retained.retainedByteLength);
+    const differentBytes = verifiedText.replace('Check-', 'Ch3ck-');
+    const wrongDigest = retained.sha256.startsWith('0')
+      ? `1${retained.sha256.slice(1)}`
+      : `0${retained.sha256.slice(1)}`;
+    const coldText = JSON.stringify({
+      ...base,
+      label: { ...base.label, en: 'Cold Привет 😀' },
+    });
+    const coldRetained = await byteSnapshot(coldText);
+
+    const encodeSpy = vi.spyOn(TextEncoder.prototype, 'encode');
+    try {
+      expect(
+        parseReviewAnnotationEffectSnapshots([{ ...retained, source: sameSizeMutated }])
+      ).toEqual([{ ...retained, source: sameSizeMutated }]);
+      expect(encodeSpy.mock.calls.length).toBe(1);
+      expect(
+        parseReviewAnnotationEffectSnapshots([
+          { ...retained, id: `effect:${wrongDigest}`, sha256: wrongDigest },
+        ])
+      ).toEqual([{ ...retained, id: `effect:${wrongDigest}`, sha256: wrongDigest }]);
+      expect(encodeSpy.mock.calls.length).toBe(2);
+      expect(parseReviewAnnotationEffectSnapshots([coldRetained])).toEqual([coldRetained]);
+      expect(encodeSpy.mock.calls.length).toBe(3);
+      expect(
+        parseReviewAnnotationEffectSnapshots([
+          { ...coldRetained, retainedByteLength: coldText.length },
+        ])
+      ).toBeNull();
+      expect(encodeSpy.mock.calls.length).toBe(4);
+    } finally {
+      encodeSpy.mockRestore();
+    }
+
+    await expect(
+      verifyReviewAnnotationEffectSnapshot(
+        { ...retained, source: differentBytes },
+        read,
+        new AbortController().signal
+      )
+    ).rejects.toMatchObject({ code: 'source-integrity' });
+    await expect(
+      verifyReviewAnnotationEffectSnapshot(
+        { ...retained, id: `effect:${wrongDigest}`, sha256: wrongDigest },
+        read,
+        new AbortController().signal
+      )
+    ).rejects.toMatchObject({ code: 'source-integrity' });
+    expect(read).not.toHaveBeenCalled();
+  });
 });
 
 it('admits native text and phases in schema 35 and rejects malformed or downgraded data', () => {

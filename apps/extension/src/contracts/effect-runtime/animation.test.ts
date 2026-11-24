@@ -9,6 +9,7 @@ import {
   resolveRuntimeAnimationSceneScale,
   verifyRuntimeAnimationSource,
   readVerifiedRuntimeAnimationSource,
+  readVerifiedRuntimeAnimationSourceProof,
 } from './animation';
 
 function template() {
@@ -162,6 +163,63 @@ it('reuses only exact immutable verified bytes and honors cancellation on cache 
   await expect(verifyRuntimeAnimationSource(source, sha, controller.signal)).rejects.toMatchObject({
     name: 'AbortError',
   });
+});
+
+it('caches frozen proof byteLength only for exact verified UTF-16 source and digest', async () => {
+  const multibyte = JSON.stringify({
+    ...template(),
+    id: 'runtime-proof-utf8',
+    label: { en: 'Proof Привет 漢字 😀' },
+  });
+  const multibyteSha = await digest(multibyte);
+  expect(readVerifiedRuntimeAnimationSourceProof(multibyte, multibyteSha)).toBeNull();
+  const multibyteDoc = await verifyRuntimeAnimationSource(multibyte, multibyteSha);
+  const multibyteProof = readVerifiedRuntimeAnimationSourceProof(multibyte, multibyteSha);
+  expect(multibyteProof).not.toBeNull();
+  expect(Object.isFrozen(multibyteProof)).toBe(true);
+  expect(multibyteProof!.document).toBe(multibyteDoc);
+  expect(multibyteProof!.byteLength).toBe(new TextEncoder().encode(multibyte).byteLength);
+  expect(multibyteProof!.byteLength).toBeGreaterThan(multibyte.length);
+  expect(readVerifiedRuntimeAnimationSourceProof(multibyte, multibyteSha)).toBe(multibyteProof);
+  expect(readVerifiedRuntimeAnimationSource(multibyte, multibyteSha)).toBe(multibyteDoc);
+  expect(readVerifiedRuntimeAnimationSourceProof(multibyte, '0'.repeat(64))).toBeNull();
+  expect(
+    readVerifiedRuntimeAnimationSourceProof(multibyte.replace('Proof', 'Pr00f'), multibyteSha)
+  ).toBeNull();
+
+  const surrogate = JSON.stringify({
+    ...template(),
+    id: 'runtime-proof-surrogate',
+    label: { en: 'Proof-TAG' },
+  }).replace('Proof-TAG', 'Proof-\uD800');
+  const surrogateSha = await digest(surrogate);
+  expect(readVerifiedRuntimeAnimationSourceProof(surrogate, surrogateSha)).toBeNull();
+  const surrogateDoc = await verifyRuntimeAnimationSource(surrogate, surrogateSha);
+  const surrogateProof = readVerifiedRuntimeAnimationSourceProof(surrogate, surrogateSha);
+  expect(surrogateProof).not.toBeNull();
+  expect(surrogateProof!.document).toBe(surrogateDoc);
+  expect(surrogateProof!.byteLength).toBe(new TextEncoder().encode(surrogate).byteLength);
+  expect(surrogateProof!.byteLength).toBeGreaterThan(surrogate.length);
+  const sameSizeSurrogate = surrogate.replace('Proof-\uD800', 'Proof-\uD801');
+  expect(sameSizeSurrogate.length).toBe(surrogate.length);
+  expect(new TextEncoder().encode(sameSizeSurrogate).byteLength).toBe(surrogateProof!.byteLength);
+  expect(await digest(sameSizeSurrogate)).toBe(surrogateSha);
+  expect(readVerifiedRuntimeAnimationSourceProof(sameSizeSurrogate, surrogateSha)).toBeNull();
+
+  const poisoned = template();
+  poisoned.id = 'runtime-proof-poisoned';
+  poisoned.resources.push({
+    path: 'fonts/proof.ttf',
+    mimeType: 'font/ttf',
+    fontFamily: 'Proof',
+    base64: 'AAEAAAECAwQ=',
+    byteLength: 8,
+    sha256: '0'.repeat(64),
+  });
+  const poisonedSource = JSON.stringify(poisoned);
+  const poisonedSha = await digest(poisonedSource);
+  expect(await verifyRuntimeAnimationSource(poisonedSource, poisonedSha)).toBeNull();
+  expect(readVerifiedRuntimeAnimationSourceProof(poisonedSource, poisonedSha)).toBeNull();
 });
 
 it('saturates trusted host sceneScale to [1/8192, 8192] while validating scaled scene-px bounds on the wire', () => {
