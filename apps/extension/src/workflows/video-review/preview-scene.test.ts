@@ -1,7 +1,9 @@
 import { expect, it } from 'vitest';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import {
   createReviewPreviewSceneCapture,
+  reviewPreviewPreparationKey,
   sameReviewPreviewSceneKey,
   reviewPreviewSceneKey,
   type PreviewScene,
@@ -227,4 +229,66 @@ it('keeps annotation metadata source ordering and live context in scene identity
     snapshots: [...input.annotationEffects.snapshots].reverse(),
   };
   expect(sameReviewPreviewSceneKey(ordered, reviewPreviewSceneKey(input))).toBe(false);
+});
+
+it('excludes source filters from preparation key while keeping full scene identity', () => {
+  const base = annotationScene();
+  const dims = {
+    canonical: { width: 1904, height: 984 },
+    backing: { width: 640, height: 360 },
+  };
+  const blur = createSourceImageFilter('blur', 'blur-1');
+  if (blur.kind !== 'blur') throw new Error('Expected a blur filter.');
+  const enabled: PreviewScene = { ...base, sourceFilters: { version: 1, filters: [blur] } };
+  const edited: PreviewScene = {
+    ...base,
+    sourceFilters: { version: 1, filters: [{ ...blur, parameters: { radius: 24 } }] },
+  };
+  const disabled: PreviewScene = {
+    ...base,
+    sourceFilters: { version: 1, filters: [{ ...blur, enabled: false }] },
+  };
+  const basePrep = reviewPreviewPreparationKey(base, dims, false);
+  expect(reviewPreviewPreparationKey(enabled, dims, false)).toBe(basePrep);
+  expect(reviewPreviewPreparationKey(edited, dims, false)).toBe(basePrep);
+  expect(reviewPreviewPreparationKey(disabled, dims, false)).toBe(basePrep);
+  expect(
+    sameReviewPreviewSceneKey(
+      reviewPreviewSceneKey(base, dims),
+      reviewPreviewSceneKey(enabled, dims)
+    )
+  ).toBe(false);
+  expect(
+    sameReviewPreviewSceneKey(
+      reviewPreviewSceneKey(enabled, dims),
+      reviewPreviewSceneKey(edited, dims)
+    )
+  ).toBe(false);
+  expect(
+    sameReviewPreviewSceneKey(
+      reviewPreviewSceneKey(edited, dims),
+      reviewPreviewSceneKey(disabled, dims)
+    )
+  ).toBe(false);
+  expect(
+    sameReviewPreviewSceneKey(
+      reviewPreviewSceneKey(base, dims),
+      reviewPreviewSceneKey({ ...base }, dims)
+    )
+  ).toBe(true);
+  expect(
+    reviewPreviewPreparationKey(
+      {
+        ...enabled,
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#000000',
+          layout: { padding: 0, cornerRadius: 0 },
+        },
+      },
+      dims,
+      false
+    )
+  ).not.toBe(basePrep);
 });

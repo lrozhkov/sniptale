@@ -215,7 +215,19 @@ export function activeReviewPreviewScene(source: PreviewScene): PreviewScene {
   };
 }
 
-/** Camera poses and annotation geometry refresh the scene without replacing unchanged preparation. */
+/** Compare authored source-filter stacks using the scene key's canonical object ordering. */
+export function sameReviewPreviewSourceFilters(
+  left: PreviewScene['sourceFilters'],
+  right: PreviewScene['sourceFilters']
+): boolean {
+  return (
+    left === right ||
+    JSON.stringify(left ?? null, orderedSceneValue) ===
+      JSON.stringify(right ?? null, orderedSceneValue)
+  );
+}
+
+/** Camera poses, source filters and annotation geometry refresh the scene without replacing unchanged preparation. */
 export function reviewPreviewPreparationKey(
   scene: PreviewScene,
   dimensions: PreviewSceneDimensions,
@@ -226,6 +238,7 @@ export function reviewPreviewPreparationKey(
     [
       {
         ...scene,
+        sourceFilters: undefined,
         zoomRegions: [],
         ...(annotationEffects
           ? {

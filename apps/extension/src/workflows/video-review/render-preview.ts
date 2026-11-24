@@ -32,6 +32,7 @@ import {
   reviewPreviewPreparationKey,
   activeReviewPreviewScene,
   sameReviewPreviewSceneKey,
+  sameReviewPreviewSourceFilters,
   type PreviewSceneKey,
   type PreviewScene as Scene,
   type PreviewSceneDimensions as Dimensions,
@@ -1407,6 +1408,10 @@ export function createReviewPreviewRenderer(args: {
         beforeSources.every((snapshot, index) => snapshot.source === nextSources[index]?.source);
       if (current?.preparationKey === assetsKey && sameSources) {
         const captured = current;
+        const sourceFiltersChanged = !sameReviewPreviewSourceFilters(
+          captured.prepared.scene.sourceFilters,
+          scene.sourceFilters
+        );
         const prepared = {
           generation: ++generation,
           scene: captureScene(scene),
@@ -1434,7 +1439,7 @@ export function createReviewPreviewRenderer(args: {
           ]);
           controller.signal.throwIfAborted();
           if (disposed || current !== captured) throw new Error('Preview scene is stale.');
-          if (refresh)
+          if (refresh || sourceFiltersChanged)
             admitRender(
               args.allocation,
               prepared,

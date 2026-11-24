@@ -1,3 +1,4 @@
+import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { createGlTransitionCanvas } from '../../features/video/composition/canvas/gl-transition';
 import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
@@ -3404,4 +3405,145 @@ it('runs beforePresentationDraw after exclusive admission and skips allocation o
     prepared.release();
     renderer.dispose();
   }
+});
+
+it('retains static resources and annotation executor across source filter edits', async () => {
+  const f = await annotationsFixture();
+  const { resources } = setup();
+  const bitmap = { width: 100, height: 50, close: vi.fn() };
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn(async () => bitmap)
+  );
+  f.input.background = {
+    enabled: true,
+    type: 'image',
+    assetId: 'bg-logo',
+    imageFit: 'contain',
+    layout: { padding: 0, cornerRadius: 0 },
+  };
+  const createExecutor = vi.fn(() => f.executor);
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    readAsset: async () => new Blob(['image']),
+    annotationExecutor: createExecutor,
+  });
+  const signal = new AbortController().signal;
+  const initial = await renderer.prepare(f.input, dimensions, signal);
+  const painter = io.background.mock.results[0]!.value;
+  const watermark = await io.watermark.mock.results[0]!.value;
+  try {
+    const initialOut = await renderer.render(initial, frame());
+    expect(initialOut.sceneGeneration).toBe(initial.generation);
+    expect(io.frame.mock.lastCall![1].sourceFilters).toBeUndefined();
+    initialOut.release();
+
+    const blur = createSourceImageFilter('blur', 'blur-1');
+    if (blur.kind !== 'blur') throw new Error('Expected a blur filter.');
+    const enabledScene = { ...f.input, sourceFilters: { version: 1 as const, filters: [blur] } };
+    const enabled = await renderer.prepare(enabledScene, dimensions, signal);
+    expect(enabled.generation).toBeGreaterThan(initial.generation);
+    const enabledOut = await renderer.render(enabled, frame());
+    expect(enabledOut.sceneGeneration).toBe(enabled.generation);
+    expect(io.frame.mock.lastCall![1].sourceFilters).toEqual(enabledScene.sourceFilters);
+    enabledOut.release();
+
+    const editedScene = {
+      ...f.input,
+      sourceFilters: { version: 1 as const, filters: [{ ...blur, parameters: { radius: 24 } }] },
+    };
+    const edited = await renderer.prepare(editedScene, dimensions, signal);
+    expect(edited.generation).toBeGreaterThan(enabled.generation);
+    const editedOut = await renderer.render(edited, frame());
+    expect(editedOut.sceneGeneration).toBe(edited.generation);
+    expect(io.frame.mock.lastCall![1].sourceFilters).toEqual(editedScene.sourceFilters);
+    editedOut.release();
+
+    const restored = await renderer.prepare(f.input, dimensions, signal);
+    expect(restored.generation).toBeGreaterThan(edited.generation);
+    const restoredOut = await renderer.render(restored, frame());
+    expect(restoredOut.sceneGeneration).toBe(restored.generation);
+    expect(io.frame.mock.lastCall![1].sourceFilters).toBeUndefined();
+    restoredOut.release();
+
+    expect(createExecutor).toHaveBeenCalledOnce();
+    expect(f.executor.dispose).not.toHaveBeenCalled();
+    expect(createImageBitmap).toHaveBeenCalledOnce();
+    expect(bitmap.close).not.toHaveBeenCalled();
+    expect(io.background).toHaveBeenCalledOnce();
+    expect(painter.dispose).not.toHaveBeenCalled();
+    expect(io.watermark).toHaveBeenCalledOnce();
+    expect(watermark.dispose).not.toHaveBeenCalled();
+  } finally {
+    renderer.dispose();
+  }
+  expect(f.executor.dispose).toHaveBeenCalledOnce();
+  expect(bitmap.close).toHaveBeenCalledOnce();
+  expect(painter.dispose).toHaveBeenCalledOnce();
+  expect(watermark.dispose).toHaveBeenCalledOnce();
+});
+
+it('keeps the previous ready scene intact when source filter admission fails', async () => {
+  const f = await annotationsFixture();
+  const { resources } = setup();
+  const replaceLimits = vi.fn();
+  let activeFilter: { raster: typeof size; scratchCount: number } | undefined;
+  const describe = () => ({
+    ...allocationInput(),
+    scene: {
+      ...allocationInput().scene,
+      ...(activeFilter ? { sourceFilter: activeFilter } : {}),
+    },
+  });
+  const createExecutor = vi.fn(() => f.executor);
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    annotationExecutor: createExecutor,
+    allocation: { describe, replaceLimits },
+  });
+  const signal = new AbortController().signal;
+  const initial = await renderer.prepare(f.input, dimensions, signal);
+  const painter = io.background.mock.results[0]!.value;
+  const baseBytes = replaceLimits.mock.calls.at(-1)![0].maximumManagedBytes;
+  try {
+    const warm = await renderer.render(initial, frame());
+    warm.release();
+    const filtered = {
+      ...f.input,
+      sourceFilters: { version: 1 as const, filters: [createSourceImageFilter('blur', 'blur-1')] },
+    };
+    activeFilter = { raster: size, scratchCount: 2 };
+    let refused = false;
+    replaceLimits.mockImplementation((limits) => {
+      if (!refused && limits.maximumManagedBytes > baseBytes) {
+        refused = true;
+        throw new Error('filter admission refused');
+      }
+    });
+    await expect(renderer.prepare(filtered, dimensions, signal)).rejects.toThrow(
+      'filter admission refused'
+    );
+    expect(refused).toBe(true);
+    expect(painter.dispose).not.toHaveBeenCalled();
+    expect(f.executor.dispose).not.toHaveBeenCalled();
+    expect(createExecutor).toHaveBeenCalledOnce();
+
+    const kept = await renderer.render(initial, frame());
+    expect(kept.sceneGeneration).toBe(initial.generation);
+    expect(io.frame.mock.lastCall![1].sourceFilters).toBeUndefined();
+    kept.release();
+
+    const admitted = await renderer.prepare(filtered, dimensions, signal);
+    expect(admitted.generation).toBeGreaterThan(initial.generation);
+    expect(replaceLimits.mock.calls.at(-1)![0].maximumManagedBytes).toBeGreaterThan(baseBytes);
+    expect(createExecutor).toHaveBeenCalledOnce();
+    const nextOut = await renderer.render(admitted, frame());
+    expect(nextOut.sceneGeneration).toBe(admitted.generation);
+    expect(io.frame.mock.lastCall![1].sourceFilters).toEqual(filtered.sourceFilters);
+    nextOut.release();
+  } finally {
+    renderer.dispose();
+  }
+  expect(f.executor.dispose).toHaveBeenCalledOnce();
+  expect(painter.dispose).toHaveBeenCalledOnce();
 });
