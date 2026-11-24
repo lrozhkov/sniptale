@@ -339,17 +339,25 @@ function freezeOperationValue(value: unknown): void {
   Object.freeze(value);
 }
 
+/** Finds a detached immutable operation already admitted for this exact source duration. */
+export function getAdmittedReviewOperation(
+  value: unknown,
+  duration: number
+): ReviewOperation | null {
+  if (!isRecord(value)) return null;
+  // Only this parser's outputs enter the memo. External frozen objects are not admitted.
+  const admitted = admittedOperations.get(value);
+  return admitted?.duration === duration ? admitted.operation : null;
+}
+
 /** Reuses only detached immutable outputs admitted for the same source duration. */
 export function parseReviewOperation(
   value: unknown,
   duration: number,
   lifetime: ReviewOperationLifetime = 'retained'
 ): ReviewOperation | null {
-  if (isRecord(value)) {
-    // Only this parser's outputs enter the memo; external frozen objects are not trusted.
-    const admitted = admittedOperations.get(value);
-    if (admitted?.duration === duration) return admitted.operation;
-  }
+  const admitted = getAdmittedReviewOperation(value, duration);
+  if (admitted) return admitted;
   const parsed = parseReviewOperationValue(value, duration);
   if (!parsed || lifetime === 'transient') return parsed;
   const detached = structuredClone(parsed);

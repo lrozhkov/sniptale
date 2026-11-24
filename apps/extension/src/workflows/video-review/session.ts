@@ -77,6 +77,7 @@ import {
   replayReviewHistory,
   reviewDocumentBaseline,
 } from '../../features/video/review/document';
+import { getAdmittedReviewOperation } from '../../features/video/review/validation';
 
 type BufferCapture = { version: number; snapshot: VideoWorkspaceSnapshot };
 type BufferAttempt = {
@@ -182,8 +183,14 @@ class VideoReviewSession {
     private original: VideoWorkspaceOpening['original']
   ) {
     this.initial = this.consumeCheckpointAcknowledgement(this.initial);
+    const snapshot = structuredClone(this.initial);
+    const { history, source } = this.initial.workspace;
+    for (const [index, operation] of history.entries()) {
+      const admitted = getAdmittedReviewOperation(operation, source.duration);
+      if (admitted) snapshot.workspace.history[index] = admitted;
+    }
     this.state = {
-      snapshot: structuredClone(this.initial),
+      snapshot,
       document: projectReviewWorkspace(this.initial),
       autosaveEnabled: true,
       saving: false,
