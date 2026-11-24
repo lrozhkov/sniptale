@@ -73,10 +73,14 @@ type PreparedSourcePosition = {
   boundary: Boundaries[number];
   provider: PreviewSourceProvider;
   controller: AbortController;
+  sourceIdentity: string;
+  file: File;
+  demand: PreviewSourceDemand;
   mapRevision: number;
   epoch: number;
   seekRevision: number | undefined;
   ready: boolean;
+  retainedAcrossRefresh: boolean;
 };
 const SOURCE_PREPARATION_LEAD = 1;
 const SOURCE_HANDOFF_WINDOW = 0.25;
@@ -352,6 +356,7 @@ class ManualPresentationSession {
           this.diagnostics.reportFailure(error, 'compose');
           this.diagnosed = true;
           this.contextLost = true;
+          this.releasePreparedSource();
           this.reportDecodedSurface(null);
           this.reportClock(false);
           this.scheduler.invalidate();
@@ -880,11 +885,18 @@ class ManualPresentationSession {
     })();
   }
 
-  private releasePreparedSource() {
+  private releasePreparedSource(disposal: 'cancel' | 'drain' = 'cancel') {
     const prepared = this.preparedSource;
     this.preparedSource = null;
     prepared?.controller.abort();
-    prepared?.provider.dispose();
+    if (!prepared) return;
+    if (disposal === 'drain') this.retireSourceProvider(prepared.provider);
+    else prepared.provider.dispose();
+  }
+
+  private retireSourceProvider(provider: PreviewSourceProvider) {
+    if (this.borrowedSources.has(provider)) this.retiringSources.add(provider);
+    else provider.dispose();
   }
 
   private matchesPreparation(prepared: PreparedSourcePosition, position: Position) {
@@ -895,13 +907,103 @@ class ManualPresentationSession {
     );
   }
 
+  private matchesPreparedSource(
+    prepared: PreparedSourcePosition,
+    input: PresentationInput,
+    binding: NonNullable<PresentationInput['cut']>,
+    segments: Readonly<ReturnType<typeof buildReviewTimeMap>>
+  ): boolean {
+    if (
+      input.sourceIdentity !== this.sourceIdentity ||
+      prepared.sourceIdentity !== this.sourceIdentity ||
+      binding.file !== prepared.file
+    )
+      return false;
+    const incoming = prepared.boundary.incoming;
+    if (!incoming || !incoming.segmentId.startsWith('video:')) return false;
+    const index = Number(incoming.segmentId.slice(6));
+    if (!Number.isInteger(index) || index < 1 || `video:${index}` !== incoming.segmentId)
+      return false;
+    const previous = segments[index - 1];
+    const next = segments[index];
+    if (
+      previous?.kind !== 'cut' ||
+      !next ||
+      next.kind === 'cut' ||
+      next.kind === 'freeze' ||
+      !Object.is(next.resultStart, prepared.boundary.time) ||
+      !Object.is(next.sourceStart, incoming.time)
+    )
+      return false;
+    return samePreviewSourceDemand(prepared.demand, this.sourceDemand(incoming.time));
+  }
+
+  private retainReadyPreparedSource(
+    description: Description,
+    input: PresentationInput,
+    active: boolean,
+    interacting: boolean
+  ): boolean {
+    const prepared = this.preparedSource;
+    if (
+      !prepared?.ready ||
+      this.disposed ||
+      this.contextLost ||
+      !this.playing ||
+      !active ||
+      !input.playing ||
+      this.interacting ||
+      interacting ||
+      this.rendererPreference !== 'gpu' ||
+      (description.renderer ?? 'gpu') !== 'gpu' ||
+      this.front?.outputKind !== 'gpu-surface' ||
+      this.front.renderer?.backend !== 'gpu' ||
+      !this.canDecodeSource() ||
+      !this.sourceReady ||
+      this.sourceUnsupported
+    )
+      return false;
+    const position = input.readPosition?.();
+    const now = position?.resultTime;
+    if (
+      !position?.source ||
+      now === null ||
+      now === undefined ||
+      !Number.isFinite(now) ||
+      !this.matchesPreparation(prepared, position) ||
+      now < prepared.boundary.time - SOURCE_PREPARATION_LEAD ||
+      now > prepared.boundary.time + SOURCE_HANDOFF_WINDOW
+    )
+      return false;
+    const binding = input.cut;
+    if (!binding) return false;
+    const acceptedMap = binding.readTimeMap?.();
+    if (acceptedMap && acceptedMap.mapRevision !== position.mapRevision) return false;
+    const edits = acceptedMap?.edits ?? binding.edits;
+    const duration = acceptedMap?.duration ?? binding.duration;
+    const segments =
+      acceptedMap?.segments ??
+      (this.boundaryPlan &&
+      this.boundaryPlan.mapRevision === position.mapRevision &&
+      this.boundaryPlan.edits === edits &&
+      this.boundaryPlan.duration === duration
+        ? this.boundaryPlan.segments
+        : buildReviewTimeMap(duration, edits));
+    if (!this.matchesPreparedSource(prepared, input, binding, segments)) return false;
+    prepared.retainedAcrossRefresh = true;
+    return true;
+  }
+
   private prepareIncomingSource(position: Position) {
     const { input, cut } = this.latest();
     const binding = input.cut;
     const now = position.resultTime;
     if (
+      this.disposed ||
+      this.contextLost ||
       !input.playing ||
       !binding ||
+      input.sourceIdentity !== this.sourceIdentity ||
       now === null ||
       !this.sourceReady ||
       this.sourceUnsupported ||
@@ -940,7 +1042,9 @@ class ManualPresentationSession {
     const prepared = this.preparedSource;
     if (
       prepared &&
+      this.boundaryPlan &&
       this.matchesPreparation(prepared, position) &&
+      this.matchesPreparedSource(prepared, input, binding, this.boundaryPlan.segments) &&
       now <= prepared.boundary.time + SOURCE_HANDOFF_WINDOW
     )
       return;
@@ -949,27 +1053,30 @@ class ManualPresentationSession {
       (item) => item.incoming && item.time > now && item.time <= now + SOURCE_PREPARATION_LEAD
     );
     if (!boundary?.incoming) return;
+    const demand = this.sourceDemand(boundary.incoming.time);
     const owner: PreparedSourcePosition = {
       boundary,
       provider: createPreviewSourceProvider(),
       controller: new AbortController(),
+      sourceIdentity: input.sourceIdentity,
+      file: binding.file,
+      demand,
       mapRevision: position.mapRevision,
       epoch: position.epoch,
       seekRevision: input.seekRevision,
       ready: false,
+      retainedAcrossRefresh: false,
     };
     this.preparedSource = owner;
-    void owner.provider
-      .acquire([this.sourceDemand(boundary.incoming.time)], owner.controller.signal)
-      .then(
-        (lease) => {
-          if (this.preparedSource === owner) owner.ready = lease !== null;
-          lease?.release();
-        },
-        () => {
-          // A speculative decoder failure leaves the current decoder responsible for capture.
-        }
-      );
+    void owner.provider.acquire([demand], owner.controller.signal).then(
+      (lease) => {
+        if (this.preparedSource === owner) owner.ready = lease !== null;
+        lease?.release();
+      },
+      () => {
+        // A speculative decoder failure leaves the current decoder responsible for capture.
+      }
+    );
   }
 
   private promotePreparedSource(time: number) {
@@ -995,8 +1102,7 @@ class ManualPresentationSession {
     const previous = this.sourceProvider;
     this.sourceProvider = prepared.provider;
     this.sourceDiscontinuity = false;
-    if (previous && this.borrowedSources.has(previous)) this.retiringSources.add(previous);
-    else previous?.dispose();
+    if (previous) this.retireSourceProvider(previous);
   }
 
   private canDecodeSource() {
@@ -1345,13 +1451,9 @@ class ManualPresentationSession {
   }
 
   private publish(value: Publication, fromPreviousScene = false) {
-    if (
-      fromPreviousScene &&
-      (!value.decodedGpuSource ||
-        value.completed.outputKind !== 'gpu-surface' ||
-        value.completed.renderer?.backend !== 'gpu')
-    )
-      return false as const;
+    const gpuSurface =
+      value.completed.outputKind === 'gpu-surface' && value.completed.renderer?.backend === 'gpu';
+    if (fromPreviousScene && (!value.decodedGpuSource || !gpuSurface)) return false as const;
     const position = this.latest().input.readPosition?.();
     if (
       value.position &&
@@ -1371,6 +1473,8 @@ class ManualPresentationSession {
     if (!host) throw new PendingPresentation();
     this.publishCanvas(host, value);
     this.waiting = false;
+    if (!gpuSurface && this.preparedSource?.retainedAcrossRefresh)
+      this.releasePreparedSource('drain');
     if (this.diagnosed) {
       this.diagnostics = createReviewExportDiagnostics({ destination: 'preview', route: 'render' });
       this.diagnosed = false;
@@ -1386,8 +1490,7 @@ class ManualPresentationSession {
       !this.sourceUnsupported &&
       !this.contextLost &&
       value.decodedGpuSource &&
-      value.completed.outputKind === 'gpu-surface' &&
-      value.completed.renderer?.backend === 'gpu' &&
+      gpuSurface &&
       !this.current?.scene?.webcam?.enabled &&
       !input.scene?.webcam?.enabled &&
       value.position?.source != null
@@ -1414,6 +1517,7 @@ class ManualPresentationSession {
     this.reportDecodedSurface(null);
     this.reportClock(false);
     if (!this.waiting) {
+      this.releasePreparedSource();
       this.reportFailureContext(error);
       this.diagnostics.reportFailure(error);
       this.diagnosed = true;
@@ -1675,7 +1779,8 @@ class ManualPresentationSession {
       this.renderer.cancelWarmAnnotations?.();
     if (!coalescing && !adopted) {
       if (this.current !== description) {
-        this.releasePreparedSource();
+        if (!this.retainReadyPreparedSource(description, input, active, interacting))
+          this.releasePreparedSource();
         this.boundaryPlan = null;
         this.deadlineSample = null;
       }
@@ -1693,7 +1798,8 @@ class ManualPresentationSession {
     if (
       this.preparedSource &&
       (!this.playing ||
-        description.renderer === 'legacy' ||
+        this.contextLost ||
+        (description.renderer ?? 'gpu') !== 'gpu' ||
         !position ||
         !this.matchesPreparation(this.preparedSource, position))
     )
@@ -1756,6 +1862,19 @@ class ManualPresentationSession {
     this.renderer.dispose();
     this.admission.resources.dispose();
   }
+}
+
+function samePreviewSourceDemand(left: PreviewSourceDemand, right: PreviewSourceDemand): boolean {
+  return (
+    left.id === right.id &&
+    left.url === right.url &&
+    Object.is(left.time, right.time) &&
+    Object.is(left.rangeStart, right.rangeStart) &&
+    Object.is(left.rangeEnd, right.rangeEnd) &&
+    left.holdEnd === right.holdEnd &&
+    left.endpoint === right.endpoint &&
+    left.holdSourceEnd === right.holdSourceEnd
+  );
 }
 
 /** Strict render-value equality without numeric tolerances. */

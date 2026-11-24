@@ -35,6 +35,7 @@ const io = vi.hoisted(() => ({
   scheduler: vi.fn<typeof import('./preview-presentation').createReviewPreviewPresentation>(),
   decoded: vi.fn<typeof import('./preview-presentation-frame').captureDecodedReviewPreviewFrame>(),
   legacy: vi.fn<typeof import('./preview-presentation-frame').captureReviewPreviewFrame>(),
+  contextLost: vi.fn<(callback: (() => void) | undefined) => void>(),
   disposeRenderer: vi.fn(),
   prepareRenderer: vi.fn<(scene: Description['scene']) => void>(),
   prepareGlTransition: vi.fn(),
@@ -58,26 +59,29 @@ vi.mock('./preview-presentation-frame', async (original) => ({
   captureDecodedReviewPreviewFrame: io.decoded,
 }));
 vi.mock('../../workflows/video-review/render-preview', () => ({
-  createReviewPreviewRenderer: () => ({
-    maximumInFlight: () => 2,
-    dispose: io.disposeRenderer,
-    prepareGlTransition: io.prepareGlTransition,
-    renderPresentation: io.renderPresentation,
-    prepare: async (scene: Description['scene']) => {
-      io.prepareRenderer(scene);
-      return {
-        generation: 1,
-        watermarkBounds: null,
-        allocationAssets: {
-          headerBitmap: null,
-          backgroundBitmap: null,
-          watermark: null,
-          previousWatermarkCache: null,
-        },
-        release: vi.fn(),
-      };
-    },
-  }),
+  createReviewPreviewRenderer: (options: { onContextLost?: () => void }) => {
+    io.contextLost(options.onContextLost);
+    return {
+      maximumInFlight: () => 2,
+      dispose: io.disposeRenderer,
+      prepareGlTransition: io.prepareGlTransition,
+      renderPresentation: io.renderPresentation,
+      prepare: async (scene: Description['scene']) => {
+        io.prepareRenderer(scene);
+        return {
+          generation: 1,
+          watermarkBounds: null,
+          allocationAssets: {
+            headerBitmap: null,
+            backgroundBitmap: null,
+            watermark: null,
+            previousWatermarkCache: null,
+          },
+          release: vi.fn(),
+        };
+      },
+    };
+  },
 }));
 
 const cleanups: Array<() => void> = [];
@@ -1480,6 +1484,7 @@ async function defocusSeamFixture(options?: {
   framesReady?: boolean;
   leaseActive?: boolean;
   outgoingHoldDuration?: number;
+  initialBackend?: 'legacy';
 }) {
   const f = sourceSession();
   if (options?.sourceFilters) {
@@ -1573,8 +1578,8 @@ async function defocusSeamFixture(options?: {
   const initialCanvas = document.createElement('canvas');
   io.renderPresentation.mockImplementationOnce(async () => ({
     canvas: initialCanvas,
-    outputKind: 'gpu-surface',
-    renderer: { backend: 'gpu' },
+    outputKind: options?.initialBackend === 'legacy' ? 'canvas' : 'gpu-surface',
+    renderer: { backend: options?.initialBackend ?? 'gpu' },
     release: vi.fn(),
   }));
   io.renderPresentation.mockImplementation(async () => ({
@@ -2062,5 +2067,264 @@ it('forwards freezeSampleIdentity only during live GPU freeze without transition
   htmlFrame.release();
   expect(io.decoded.mock.calls[0]?.[0]?.freezeSampleIdentity).toBeUndefined();
   htmlPrepared.release();
+  prepared.release();
+});
+
+it('retains ready incoming decoder across render-only playing refresh', async () => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    transitionName: 'Crumple',
+  });
+  setLive(5.77);
+  const resized = {
+    ...f.description,
+    dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+  };
+  f.session.update(resized, 2, false);
+  expect(incoming.dispose).not.toHaveBeenCalled();
+  expect(incoming.acquire.mock.calls[0]![1].aborted).toBe(false);
+  expect(vi.mocked(io.scheduler.mock.results[0]!.value.update)).toHaveBeenLastCalledWith(
+    expect.objectContaining({ scene: resized, generation: '2', playing: true })
+  );
+
+  const again = {
+    ...resized,
+    dimensions: { ...resized.dimensions, backing: { width: 140, height: 70 } },
+  };
+  f.session.update(again, 3, false);
+  expect(incoming.dispose).not.toHaveBeenCalled();
+  const request = { scene: again, generation: '3', quality: 'selected' as const, time: 5.77 };
+  const nextPrepared = await f.hooks.prepare(request, f.signal);
+  f.hooks.sampleTime(request);
+  expect(io.provider).toHaveBeenCalledTimes(2);
+  expect(incoming.acquire).toHaveBeenCalledOnce();
+
+  setLive(6);
+  const seamRequest = { ...request, time: 6 };
+  const seamTime = f.hooks.sampleTime(seamRequest);
+  expect(seamTime).toBe(6);
+  const captured = await f.hooks.capture(nextPrepared.value, seamTime, f.signal);
+  expect(incoming.acquire).toHaveBeenCalledTimes(2);
+  expect(incoming.acquire.mock.lastCall?.[0][0]?.time).toBeCloseTo(10.0005, 6);
+  expect(incoming.dispose).not.toHaveBeenCalled();
+  expect(f.provider.dispose).toHaveBeenCalledOnce();
+  expect(io.provider).toHaveBeenCalledTimes(2);
+  captured.release();
+  nextPrepared.release();
+  prepared.release();
+});
+
+it.each([
+  'source-identity',
+  'file',
+  'map-revision',
+  'edits',
+  'freeze',
+  'demand',
+  'before-preparation-window',
+  'handoff-window',
+  'seek-revision',
+  'renderer',
+  'canvas-fallback',
+  'interaction',
+  'pause',
+  'inactive',
+] as const)('releases ready incoming decoder on refresh mismatch (%s)', async (mode) => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    transitionName: 'Crumple',
+    ...(mode === 'canvas-fallback' ? { initialBackend: 'legacy' } : {}),
+  });
+  if (mode === 'before-preparation-window') setLive(4.9);
+  else if (mode === 'handoff-window') setLive(6.3);
+  else setLive(5.77);
+  let next: Description = {
+    ...f.description,
+    dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+  };
+  if (mode === 'source-identity') f.input.sourceIdentity = 'blob:other-source';
+  if (mode === 'file') f.input.cut = { ...f.input.cut!, file: new File([], 'other.webm') };
+  if (mode === 'map-revision')
+    f.input.cut = {
+      ...f.input.cut!,
+      readTimeMap: () => ({
+        mapRevision: 99,
+        duration: 20,
+        edits: f.input.cut!.edits,
+        segments: [],
+      }),
+    };
+  if (mode === 'edits')
+    f.input.cut = {
+      ...f.input.cut!,
+      edits: [{ kind: 'cut', id: 'skip', start: 6, end: 11, requestedStart: 6, requestedEnd: 11 }],
+    };
+  if (mode === 'freeze')
+    f.input.cut = {
+      ...f.input.cut!,
+      edits: [
+        ...f.input.cut!.edits,
+        {
+          kind: 'freeze',
+          id: 'hold',
+          start: 10,
+          end: 10,
+          requestedStart: 10,
+          requestedEnd: 10,
+          duration: 1,
+          frameTime: 10,
+          frameDuration: 0.04,
+        },
+      ],
+    };
+  if (mode === 'demand')
+    Object.defineProperty(f.video, 'duration', { configurable: true, value: 20 });
+  if (mode === 'seek-revision') f.input.seekRevision = 2;
+  if (mode === 'renderer') next = { ...next, renderer: 'legacy' };
+  if (mode === 'pause') f.input.playing = false;
+
+  f.session.update(next, 2, mode === 'interaction', mode !== 'inactive');
+  expect(incoming.acquire.mock.calls[0]![1].aborted).toBe(true);
+  expect(incoming.dispose).toHaveBeenCalledOnce();
+  expect(f.provider.dispose).not.toHaveBeenCalled();
+  prepared.release();
+});
+
+it.each(['context-loss', 'terminal-render-error'] as const)(
+  'releases the retained decoder on %s without a new refresh',
+  async (failure) => {
+    const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+      transitionName: 'Crumple',
+    });
+    setLive(5.77);
+    f.session.update(
+      {
+        ...f.description,
+        dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+      },
+      2,
+      false
+    );
+    const signal = incoming.acquire.mock.calls[0]![1];
+    expect(signal.aborted).toBe(false);
+    expect(incoming.dispose).not.toHaveBeenCalled();
+
+    if (failure === 'context-loss') io.contextLost.mock.lastCall![0]!();
+    else f.hooks.onError(new Error('GPU device lost'));
+
+    expect(signal.aborted).toBe(true);
+    expect(incoming.dispose).toHaveBeenCalledOnce();
+    expect(f.provider.dispose).not.toHaveBeenCalled();
+    prepared.release();
+  }
+);
+
+it('releases a retained decoder when the refreshed preview publishes Canvas', async () => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    transitionName: 'Crumple',
+  });
+  setLive(5.77);
+  const resized = {
+    ...f.description,
+    dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+  };
+  f.session.update(resized, 2, false);
+  expect(incoming.dispose).not.toHaveBeenCalled();
+
+  const canvas = document.createElement('canvas');
+  io.renderPresentation.mockResolvedValueOnce({
+    canvas,
+    outputKind: 'canvas',
+    renderer: { backend: 'legacy' },
+    release: vi.fn(),
+  });
+  const request = { scene: resized, generation: '2', quality: 'selected' as const, time: 5.77 };
+  const nextPrepared = await f.hooks.prepare(request, f.signal);
+  const time = f.hooks.sampleTime(request);
+  const captured = await f.hooks.capture(nextPrepared.value, time, f.signal, request);
+  const rendered = await f.hooks.render(nextPrepared.value, captured.value, request, f.signal);
+  f.hooks.publish(rendered.value, request);
+
+  expect(canvas.dataset['previewFront']).toBe('true');
+  expect(incoming.acquire.mock.calls[0]![1].aborted).toBe(true);
+  expect(incoming.dispose).toHaveBeenCalledOnce();
+  expect(f.provider.dispose).not.toHaveBeenCalled();
+  rendered.release();
+  captured.release();
+  nextPrepared.release();
+  prepared.release();
+});
+
+it('drains an admitted incoming read after the refreshed preview falls back to Canvas', async () => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    transitionName: 'Crumple',
+  });
+  setLive(5.77);
+  const resized = {
+    ...f.description,
+    dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+  };
+  f.session.update(resized, 2, false);
+  const request = { scene: resized, generation: '2', quality: 'selected' as const, time: 5.77 };
+  const nextPrepared = await f.hooks.prepare(request, f.signal);
+  request.time = f.hooks.sampleTime(request);
+  const gpuCapture = await f.hooks.capture(nextPrepared.value, request.time, f.signal, request);
+  const gpuFrame = await f.hooks.render(nextPrepared.value, gpuCapture.value, request, f.signal);
+  setLive(5.93);
+  f.hooks.publish(gpuFrame.value, request);
+
+  const outgoingRequest = { ...request };
+  outgoingRequest.time = f.hooks.sampleTime(outgoingRequest);
+  expect(outgoingRequest.time).toBeLessThan(6);
+  const outgoing = await f.hooks.capture(
+    nextPrepared.value,
+    outgoingRequest.time,
+    f.signal,
+    outgoingRequest
+  );
+  const canvas = document.createElement('canvas');
+  io.renderPresentation.mockResolvedValueOnce({
+    canvas,
+    outputKind: 'canvas',
+    renderer: { backend: 'legacy' },
+    release: vi.fn(),
+  });
+  const canvasFrame = await f.hooks.render(
+    nextPrepared.value,
+    outgoing.value,
+    outgoingRequest,
+    f.signal
+  );
+
+  setLive(5.99);
+  const incomingRequest = { ...request };
+  incomingRequest.time = f.hooks.sampleTime(incomingRequest);
+  expect(incomingRequest.time).toBe(6);
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<PreviewSourceLease | null>();
+  incoming.acquire.mockImplementationOnce(() => {
+    entered.resolve();
+    return gate.promise;
+  });
+  incoming.dispose.mockImplementation(() =>
+    gate.reject(new DOMException('Disposed', 'AbortError'))
+  );
+  const incomingCapture = Promise.resolve(
+    f.hooks.capture(nextPrepared.value, incomingRequest.time, f.signal, incomingRequest)
+  );
+  void incomingCapture.catch(() => {});
+  await entered.promise;
+  f.hooks.publish(canvasFrame.value, outgoingRequest);
+
+  expect(canvas.dataset['previewFront']).toBe('true');
+  expect(incoming.dispose).not.toHaveBeenCalled();
+  expect(f.signal.aborted).toBe(false);
+  gate.resolve(f.lease);
+  (await incomingCapture).release();
+  expect(incoming.dispose).toHaveBeenCalledOnce();
+  expect(f.provider.dispose).not.toHaveBeenCalled();
+  canvasFrame.release();
+  outgoing.release();
+  gpuFrame.release();
+  gpuCapture.release();
+  nextPrepared.release();
   prepared.release();
 });
