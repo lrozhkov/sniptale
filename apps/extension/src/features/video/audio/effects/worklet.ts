@@ -165,6 +165,7 @@ class ProcessingWorklet extends AudioWorkletProcessor {
         processors,
         rate: message.rate,
         durationFrames: message.durationFrames,
+        allowDirectIdentity: true,
         checkCancelled: () => this.check(),
         cooperate: async () => {
           this.check();

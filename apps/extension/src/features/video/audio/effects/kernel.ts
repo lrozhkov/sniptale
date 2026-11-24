@@ -6,6 +6,7 @@ export const AUDIO_DSP_QUANTUM = 128;
 export interface AudioBlockKernel {
   readonly channels: 1 | 2;
   readonly latencyFrames: number;
+  readonly identity?: true;
   process(input: readonly Float32Array[], output: readonly Float32Array[]): void;
   reset(): void;
   dispose(): void;
@@ -91,6 +92,7 @@ export function composeAudioKernels(
   return {
     channels,
     latencyFrames: stages.reduce((sum, stage) => sum + stage.kernel.latencyFrames, 0),
+    ...(stages.length === 0 ? { identity: true as const } : {}),
     process(input, output) {
       if (disposed) throw new Error('Audio kernel is disposed.');
       checkBlock(input);
