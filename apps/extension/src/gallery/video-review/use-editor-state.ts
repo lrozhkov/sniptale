@@ -290,7 +290,8 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     }
   );
   const history = {
-    ...previewHistory,
+    telemetry: previewHistory.telemetry,
+    incomplete: previewHistory.incomplete,
     failed: previewHistory.failed || timelineHistory.failed,
     pending: previewHistory.pending || timelineHistory.pending,
     initialLoading: previewHistory.initialLoading || timelineHistory.initialLoading,
@@ -396,10 +397,10 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
   const features = useMemo(
     () =>
       resolveQuickEditEffectiveState(base.advanced, {
-        facts: previewHistory.telemetry,
+        facts: previewHistory.cameraTelemetry,
         source: resource.source,
       }),
-    [base.advanced, previewHistory.telemetry, resource.source]
+    [base.advanced, previewHistory.cameraTelemetry, resource.source]
   );
   presentationPending.current = presentation.pending;
   const annotationEffects = useReviewAnnotationEffects({

@@ -285,6 +285,8 @@ export function useReviewRecordingHistory(
   ]);
   return {
     telemetry,
+    // Keep camera facts on the admitted prepared window while public telemetry drops unproved events.
+    cameraTelemetry: prepared?.telemetry ?? retainedCursor ?? telemetry,
     pending: !!owner && !prepared && !owner.failed,
     initialLoading: !!owner && !owner.failed && !(view?.owner === owner && view.prepared),
     failed: !!owner && view?.owner === owner && view.failed,
