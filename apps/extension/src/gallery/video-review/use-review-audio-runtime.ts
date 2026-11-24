@@ -1,6 +1,7 @@
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { ReviewEdit } from '../../features/video/review/types';
 import type {
+  ReviewTransportAudioClock,
   ReviewTransportAudioRequest,
   ReviewTransportPosition,
   ReviewTransportTimeMapSnapshot,
@@ -770,6 +771,20 @@ class ReviewAudioPlaybackSession {
       this.mappedOriginalFile === current.originalSource?.file
     );
   }
+  ownsMappedOriginal(current: ReviewAudioRuntimeProps) {
+    return (
+      !current.silent &&
+      current.mappedOriginal === true &&
+      !current.original.muted &&
+      current.original.volume > 0 &&
+      this.mappedOriginalReady &&
+      this.mapsOriginal(current) &&
+      this.anchor !== null &&
+      !this.auditionActive &&
+      this.preparation !== null &&
+      !this.preparation.signal.aborted
+    );
+  }
   usesOriginalProcessing(current: ReviewAudioRuntimeProps) {
     return (
       (this.mappedOriginalReady && this.mapsOriginal(current)) ||
@@ -1173,9 +1188,13 @@ export function useReviewAudioRuntime(props: ReviewAudioRuntimeProps) {
     [planKey]
   );
   const stopPlayback = useCallback(() => session.current?.stop(), []);
-  const readAudioClock = useCallback(
-    () => (latest.current.silent ? null : (peek()?.readActiveClock?.() ?? null)),
-    [peek]
-  );
+  const readAudioClock = useCallback((): ReviewTransportAudioClock | null => {
+    if (latest.current.silent) return null;
+    const sample = peek()?.readActiveClock?.() ?? null;
+    if (!sample) return null;
+    return session.current?.ownsMappedOriginal(latest.current)
+      ? { ...sample, ownsMappedOriginal: true }
+      : sample;
+  }, [peek]);
   return { audition, stopAudition, preparePlayback, startPlayback, stopPlayback, readAudioClock };
 }

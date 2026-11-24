@@ -87,6 +87,7 @@ export interface ReviewTransportAudioClock {
   readonly identity: object;
   readonly graphTime: number;
   readonly outputTime?: number | null;
+  readonly ownsMappedOriginal?: boolean;
 }
 export interface ReviewTransportDependencies {
   now(): number;
@@ -126,11 +127,20 @@ interface Recovery {
   cancelDeadline(): void;
 }
 
+interface HoldResumeCohort {
+  readonly epoch: number;
+  readonly mapRevision: number;
+  readonly segmentId: string;
+  readonly referenceIdentity: object;
+  readonly frameDuration: number;
+}
+
 interface NativePlayRequest {
   revision: number;
   sourceId: string;
   promise: Promise<void>;
   interruptedByPause: boolean;
+  holdResume?: HoldResumeCohort | undefined;
 }
 
 interface RunningReference {
@@ -147,6 +157,16 @@ interface RunningReference {
 const NATIVE_DRIFT_SECONDS = 0.15;
 /** Native seek receipts can round by a fraction of one 48 kHz audio sample. */
 const NATIVE_RECEIPT_SECONDS = 1 / 48000;
+
+function outsidePlaybackRange(
+  range: ReviewPlaybackRange | null,
+  resultTime: number,
+  source: ReviewTransportPosition['source']
+): boolean {
+  if (!range) return false;
+  if (range.result) return resultTime < range.result.start - 1e-7 || resultTime >= range.result.end;
+  return !!source && (source.sourceTime < range.start || source.sourceTime >= range.end);
+}
 
 /** Gallery-local transport authority; React and native resource lifecycles are adapters. */
 export function createReviewTransportController(
@@ -334,6 +354,7 @@ class ReviewTransportController {
 
   /** Align the native original before restoring its gain on the still-running graph. */
   alignNativeOriginal = (): boolean => {
+    if (this.nativePlay) this.nativePlay.holdResume = undefined;
     const observation = this.observe();
     const clock = this.readAudioClock();
     const reference = this.reference;
@@ -507,10 +528,15 @@ class ReviewTransportController {
     if (!observation) return;
     const now = this.dependencies.now();
     const audioClock = this.readAudioClock();
-    this.updateReference(observation, now, audioClock);
+    const restartedAudio = this.updateReference(observation, now, audioClock);
     if (!this.desiredPlaying || this.mode !== 'playing') return;
     if (this.reference) {
-      this.tickReference(observation, now, audioClock);
+      // Restart can return original audio to native playback before this tick resumes the video.
+      const currentClock =
+        restartedAudio && audioClock?.ownsMappedOriginal
+          ? { ...audioClock, ownsMappedOriginal: false }
+          : audioClock;
+      this.tickReference(observation, now, currentClock);
       return;
     }
     if (this.hold) {
@@ -713,10 +739,10 @@ class ReviewTransportController {
     observation: ReviewTransportMediaObservation,
     now: number,
     audioClock: ReviewTransportAudioClock | null
-  ) {
+  ): boolean {
     if (this.configuration.retainCutTime || this.configuration.silent) {
       this.reference = null;
-      return;
+      return false;
     }
     const reference = this.reference;
     if (!reference) {
@@ -730,7 +756,7 @@ class ReviewTransportController {
           identity: audioClock.identity,
           projection: this.newProjection(position.resultTime, audioClock),
         };
-      return;
+      return false;
     }
     const resultTime = this.referenceTime(now, audioClock);
     const resuming =
@@ -753,15 +779,29 @@ class ReviewTransportController {
       };
     }
     if (resuming && !reference.drain && resultTime < this.resultDuration()) {
+      const position = this.positionAtResult(resultTime, observation);
+      const nativePlay = this.nativePlay;
+      if (nativePlay?.holdResume && this.current(nativePlay.revision, nativePlay.sourceId)) {
+        nativePlay.holdResume = undefined;
+        const source = position.source;
+        if (
+          source?.kind === 'video' &&
+          !outsidePlaybackRange(this.range, resultTime, source) &&
+          Math.abs(observation.time - source.mediaTime) > NATIVE_RECEIPT_SECONDS
+        )
+          this.dependencies.media.seek(source.mediaTime);
+      }
       try {
         this.dependencies.audio.start({
-          position: this.positionAtResult(resultTime, observation),
+          position,
           seekRevision: this.seekRevision,
         });
       } catch {
         this.fail({ kind: 'audio' });
       }
+      return true;
     }
+    return false;
   }
 
   private newProjection(start: number, clock: ReviewTransportAudioClock) {
@@ -831,12 +871,7 @@ class ReviewTransportController {
       return;
     }
     for (const part of this.holds()) if (part.resultEnd <= result) this.played.add(part.freezeId!);
-    if (
-      this.range &&
-      (this.range.result
-        ? result < this.range.result.start - 1e-7 || result >= this.range.result.end
-        : source && (source.sourceTime < this.range.start || source.sourceTime >= this.range.end))
-    ) {
+    if (this.range && outsidePlaybackRange(this.range, result, source)) {
       const end = this.range.result?.end ?? this.rangeResultEnd(this.range.end);
       if (result >= end) this.drainReference(end, true, graphResult, observation, audioClock);
       else this.restartRange();
@@ -852,19 +887,28 @@ class ReviewTransportController {
       if (this.hold?.segment !== segment)
         this.enterHold(segment, result - segment.resultStart, true);
     } else {
-      const leavingHold = this.hold !== null;
+      const leaving = this.hold;
+      const leavingHold = leaving !== null;
       this.hold = null;
-      const part = this.segments.find((_item, index) => `video:${index}` === source.segmentId)!;
+      const partIndex = this.segments.findIndex(
+        (_item, index) => `video:${index}` === source.segmentId
+      );
+      const part = this.segments[partIndex]!;
+      const holdResume =
+        leaving && !alignNativeOriginal
+          ? this.createHoldResumeCohort(leaving, observation, audioClock, source, partIndex, part)
+          : undefined;
       const sameSegment = observation.time >= part.sourceStart && observation.time < part.sourceEnd;
       const tolerance = alignNativeOriginal ? NATIVE_RECEIPT_SECONDS : NATIVE_DRIFT_SECONDS;
       if (
+        !holdResume &&
         (alignNativeOriginal || (!observation.seeking && !this.nativePlay)) &&
         (leavingHold || !sameSegment || Math.abs(observation.time - source.mediaTime) > tolerance)
       )
         this.dependencies.media.seek(source.mediaTime);
       this.applySource(source.sourceTime, false);
       this.previousSource = source.sourceTime;
-      if (observation.paused && !observation.seeking) void this.resumeNative();
+      if (observation.paused && !observation.seeking) void this.resumeNative(holdResume);
       if (leavingHold) this.publishStatus();
     }
     this.publishPosition(
@@ -1174,7 +1218,103 @@ class ReviewTransportController {
     }
   }
 
-  private resumeNative(): Promise<void> {
+  private createHoldResumeCohort(
+    leaving: Hold,
+    observation: ReviewTransportMediaObservation,
+    audioClock: ReviewTransportAudioClock | null,
+    source: NonNullable<ReviewTransportPosition['source']>,
+    partIndex: number,
+    part: ReviewTimeSegment
+  ): HoldResumeCohort | undefined {
+    const reference = this.reference;
+    const frameTime = leaving.segment.frameTime;
+    const frameDuration = leaving.segment.frameDuration;
+    const holdIndex = this.segments.indexOf(leaving.segment);
+    if (
+      !reference ||
+      reference.kind !== 'audio' ||
+      reference.drain ||
+      reference.identity === null ||
+      audioClock === null ||
+      audioClock.identity !== reference.identity ||
+      audioClock.ownsMappedOriginal !== true ||
+      this.nativePlay !== null ||
+      !observation.paused ||
+      observation.seeking ||
+      observation.ended ||
+      observation.readyState < 3 ||
+      typeof frameTime !== 'number' ||
+      !Number.isFinite(frameTime) ||
+      frameTime < 0 ||
+      typeof frameDuration !== 'number' ||
+      !Number.isFinite(frameDuration) ||
+      frameDuration <= 0 ||
+      holdIndex < 0 ||
+      partIndex !== holdIndex + 1 ||
+      part.kind !== 'keep' ||
+      part.rate !== 1 ||
+      part.resultStart !== leaving.segment.resultEnd ||
+      part.sourceStart !== leaving.segment.sourceEnd ||
+      Math.abs(observation.time - frameTime) > NATIVE_RECEIPT_SECONDS ||
+      Math.abs(observation.time - source.mediaTime) > NATIVE_DRIFT_SECONDS ||
+      source.mediaTime < frameTime - NATIVE_RECEIPT_SECONDS ||
+      source.mediaTime >= frameTime + frameDuration ||
+      part.sourceEnd <= frameTime + frameDuration ||
+      this.configuration.duration <= frameTime + frameDuration
+    )
+      return undefined;
+    return {
+      epoch: this.epoch,
+      mapRevision: this.mapRevision,
+      segmentId: source.segmentId,
+      referenceIdentity: reference.identity,
+      frameDuration,
+    };
+  }
+
+  private canSkipPostPlaySeek(
+    request: NativePlayRequest,
+    observation: ReviewTransportMediaObservation,
+    now: number,
+    audioClock: ReviewTransportAudioClock | null,
+    source: NonNullable<ReviewTransportPosition['source']>
+  ): boolean {
+    const resume = request.holdResume;
+    const reference = this.reference;
+    if (
+      !resume ||
+      !reference ||
+      !this.current(request.revision, request.sourceId) ||
+      this.hold !== null ||
+      this.epoch !== resume.epoch ||
+      this.mapRevision !== resume.mapRevision ||
+      source.segmentId !== resume.segmentId ||
+      reference.kind !== 'audio' ||
+      reference.drain ||
+      reference.identity !== resume.referenceIdentity ||
+      audioClock === null ||
+      audioClock.identity !== resume.referenceIdentity ||
+      audioClock.ownsMappedOriginal !== true ||
+      this.audioInterrupted(now, audioClock) ||
+      observation.paused ||
+      observation.seeking ||
+      observation.ended ||
+      observation.readyState < 3
+    )
+      return false;
+    const part = this.segments.find((_item, index) => `video:${index}` === source.segmentId);
+    return (
+      part !== undefined &&
+      part.kind === 'keep' &&
+      part.rate === 1 &&
+      observation.time >= part.sourceStart &&
+      observation.time < part.sourceEnd &&
+      Math.abs(observation.time - source.mediaTime) <=
+        Math.min(resume.frameDuration, NATIVE_DRIFT_SECONDS)
+    );
+  }
+
+  private resumeNative(holdResume?: HoldResumeCohort): Promise<void> {
     const revision = this.intentRevision;
     const sourceId = this.configuration.sourceId;
     if (this.nativePlay?.revision === revision && this.nativePlay.sourceId === sourceId)
@@ -1184,6 +1324,7 @@ class ReviewTransportController {
       sourceId,
       promise: Promise.resolve(),
       interruptedByPause: false,
+      holdResume,
     };
     this.nativePlay = request;
     request.promise = this.completeNativePlay(request);
@@ -1208,13 +1349,16 @@ class ReviewTransportController {
       const observation = this.observe();
       if (this.reference && observation) {
         this.tickReference(observation, this.dependencies.now(), this.readAudioClock());
-        if (!this.current(revision, sourceId) || !this.reference) return;
+        if (!this.current(revision, sourceId) || !this.reference || this.reference.drain) return;
+        const now = this.dependencies.now();
+        const audioClock = this.readAudioClock();
         const source = this.positionAtResult(
-          this.referenceTime(this.dependencies.now(), this.readAudioClock()),
+          this.referenceTime(now, audioClock),
           observation
         ).source;
         if (
           source?.kind === 'video' &&
+          !this.canSkipPostPlaySeek(request, observation, now, audioClock, source) &&
           Math.abs(observation.time - source.mediaTime) > NATIVE_RECEIPT_SECONDS
         )
           this.dependencies.media.seek(source.mediaTime);

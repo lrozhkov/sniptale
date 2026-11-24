@@ -1391,3 +1391,278 @@ describe('Gallery transport cancellation and recovery', () => {
     expect(f.dependencies.schedule).not.toHaveBeenCalled();
   });
 });
+
+describe('Gallery mapped-original freeze resume', () => {
+  function mappedHoldFixture(
+    edits: readonly ReviewEdit[] = [hold()],
+    patch: Partial<ReviewTransportConfiguration> = {}
+  ) {
+    const f = fixture({ edits, ...patch });
+    let sample: {
+      identity: object;
+      graphTime: number;
+      outputTime: number | null | undefined;
+      ownsMappedOriginal?: boolean;
+    } = {
+      identity: {},
+      graphTime: 10,
+      outputTime: 9.95,
+      ownsMappedOriginal: true,
+    };
+    Object.assign(f.dependencies.audio, { readClock: vi.fn(() => sample) });
+    return {
+      ...f,
+      clock(
+        graphTime: number,
+        outputTime: number | null | undefined,
+        options?: { identity?: object; ownsMappedOriginal?: boolean }
+      ) {
+        const ownsMappedOriginal =
+          options && 'ownsMappedOriginal' in options
+            ? options.ownsMappedOriginal
+            : sample.ownsMappedOriginal;
+        sample = {
+          identity: options?.identity ?? sample.identity,
+          graphTime,
+          outputTime,
+          ...(ownsMappedOriginal !== undefined ? { ownsMappedOriginal } : {}),
+        };
+      },
+    };
+  }
+
+  it('skips both hold-exit seeks when mapped original owns the active audio clock', async () => {
+    const f = mappedHoldFixture();
+    f.controller.seekResult(5.9);
+    await f.controller.play();
+    vi.mocked(f.dependencies.media.seek).mockClear();
+    vi.mocked(f.dependencies.media.play).mockClear();
+    const native = deferred<void>();
+    vi.mocked(f.dependencies.media.play).mockReturnValueOnce(native.promise);
+    f.advance(105);
+    f.clock(10.105, 10.055);
+    f.controller.tick();
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(f.dependencies.media.play).toHaveBeenCalledOnce();
+    expect(f.media.time).toBe(3.98);
+    expect(f.controller.readPosition().resultTime).toBeCloseTo(5.955, 8);
+    f.advance(125);
+    f.clock(10.125, 10.075);
+    f.media.paused = false;
+    f.media.time = 4.01;
+    native.resolve();
+    await Promise.resolve();
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(f.controller.readPosition().resultTime).toBeCloseTo(5.975, 8);
+    expect(f.dependencies.audio.start).toHaveBeenCalledOnce();
+  });
+
+  it.each(['stalled', 'unavailable'] as const)(
+    'seeks before native Play when audio clock restarts as Freeze ends (%s)',
+    async (interruption) => {
+      const f = mappedHoldFixture();
+      f.controller.seekResult(5.8);
+      await f.controller.play();
+      vi.mocked(f.dependencies.media.seek).mockClear();
+      vi.mocked(f.dependencies.media.play).mockClear();
+      const native = deferred<void>();
+      vi.mocked(f.dependencies.media.play).mockReturnValueOnce(native.promise);
+      vi.mocked(f.dependencies.audio.start).mockImplementationOnce(() => {
+        f.clock(10.02, 9.97, { ownsMappedOriginal: false });
+      });
+      if (interruption === 'unavailable') {
+        f.advance(100);
+        vi.mocked(f.dependencies.audio.readClock!).mockReturnValueOnce(null);
+        f.controller.tick();
+      }
+
+      f.advance(205);
+      f.clock(10.02, 9.97);
+      f.controller.tick();
+
+      expect(f.dependencies.audio.start).toHaveBeenCalledTimes(2);
+      expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(4.005, 8));
+      expect(f.dependencies.media.play).toHaveBeenCalledOnce();
+      expect(vi.mocked(f.dependencies.media.seek).mock.invocationCallOrder[0]).toBeLessThan(
+        vi.mocked(f.dependencies.media.play).mock.invocationCallOrder[0]!
+      );
+      native.resolve();
+      await Promise.resolve();
+    }
+  );
+
+  it.each([
+    { scenario: 'inside the range', atRangeEnd: false },
+    { scenario: 'past the range end', atRangeEnd: true },
+  ])('handles a pending Freeze resume during audio restart $scenario', async ({ atRangeEnd }) => {
+    const f = mappedHoldFixture();
+    if (atRangeEnd)
+      f.controller.setRange({ start: 3.8, end: 4.2, result: { start: 3.8, end: 6.2 } });
+    f.controller.seekResult(5.9);
+    await f.controller.play();
+    vi.mocked(f.dependencies.media.seek).mockClear();
+    const native = deferred<void>();
+    vi.mocked(f.dependencies.media.play).mockReturnValueOnce(native.promise);
+    f.advance(105);
+    f.clock(10.105, 10.055);
+    f.controller.tick();
+    expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+
+    const audioStart = vi.mocked(f.dependencies.audio.start);
+    audioStart.mockClear();
+    audioStart.mockImplementationOnce(() => {
+      f.clock(10.105, 10.055, { ownsMappedOriginal: false });
+    });
+    f.advance(325);
+    f.controller.tick();
+
+    if (atRangeEnd) {
+      expect(f.dependencies.media.seek).not.toHaveBeenCalledWith(expect.closeTo(4.225, 8));
+    } else {
+      expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(4.225, 8));
+      expect(audioStart).toHaveBeenCalledOnce();
+      expect(vi.mocked(f.dependencies.media.seek).mock.invocationCallOrder[0]).toBeLessThan(
+        audioStart.mock.invocationCallOrder[0]!
+      );
+    }
+    native.resolve();
+    await Promise.resolve();
+  });
+
+  it.each(['alignNativeOriginal', 'routeLoss'] as const)(
+    'seeks on forced alignment and prevents post-Play skip after %s',
+    async (trigger) => {
+      const f = mappedHoldFixture();
+      f.controller.seekResult(5.9);
+      await f.controller.play();
+      vi.mocked(f.dependencies.media.seek).mockClear();
+      const native = deferred<void>();
+      vi.mocked(f.dependencies.media.play).mockReturnValueOnce(native.promise);
+      f.advance(105);
+      f.clock(10.105, 10.055);
+      f.controller.tick();
+      expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+      if (trigger === 'alignNativeOriginal') {
+        f.advance(115);
+        f.clock(10.115, 10.065);
+        expect(f.controller.alignNativeOriginal()).toBe(true);
+        expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(4.015, 8));
+        vi.mocked(f.dependencies.media.seek).mockClear();
+      } else {
+        f.clock(10.125, 10.075, { ownsMappedOriginal: false });
+      }
+      f.advance(125);
+      f.clock(10.125, 10.075);
+      f.media.paused = false;
+      f.media.time = 4.01;
+      native.resolve();
+      await Promise.resolve();
+      expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(4.025, 8));
+    }
+  );
+
+  it.each(['unmapped', 'driftedPark', 'pastFrame', 'lowReadyState', 'shortTail'] as const)(
+    'keeps hold-exit seek when %s makes mapped no-seek ineligible',
+    async (reason) => {
+      const f = mappedHoldFixture([hold()], reason === 'shortTail' ? { duration: 4.01 } : {});
+      if (reason === 'unmapped') f.clock(10, 9.95, { ownsMappedOriginal: false });
+      f.controller.seekResult(5.9);
+      await f.controller.play();
+      vi.mocked(f.dependencies.media.seek).mockClear();
+      if (reason === 'driftedPark') f.media.time = 3.97;
+      if (reason === 'lowReadyState') f.media.readyState = 2;
+      const elapsed = reason === 'pastFrame' ? 0.13 : 0.105;
+      f.advance(elapsed * 1000);
+      f.clock(10 + elapsed, 9.95 + elapsed);
+      f.controller.tick();
+      expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(
+        expect.closeTo(reason === 'pastFrame' ? 4.03 : 4.005, 8)
+      );
+    }
+  );
+
+  it.each([
+    { reason: 'pastOneFrame', elapsed: 0.16, nativeTime: 4.01, target: 4.06 },
+    { reason: 'beforeSegmentStart', elapsed: 0.115, nativeTime: 3.99, target: 4.015 },
+    { reason: 'pastDriftTolerance', elapsed: 0.28, nativeTime: 4.01, target: 4.18 },
+  ])(
+    'keeps post-Play seek when Play settles $reason',
+    async ({ reason, elapsed, nativeTime, target }) => {
+      const edit = hold();
+      if (edit.kind === 'freeze' && reason === 'pastDriftTolerance') edit.frameDuration = 0.5;
+      const f = mappedHoldFixture([edit]);
+      f.controller.seekResult(5.9);
+      await f.controller.play();
+      vi.mocked(f.dependencies.media.seek).mockClear();
+      const native = deferred<void>();
+      vi.mocked(f.dependencies.media.play).mockReturnValueOnce(native.promise);
+      f.advance(105);
+      f.clock(10.105, 10.055);
+      f.controller.tick();
+      expect(f.dependencies.media.seek).not.toHaveBeenCalled();
+      f.advance(elapsed * 1000);
+      f.clock(10 + elapsed, 9.95 + elapsed);
+      f.media.paused = false;
+      f.media.time = nativeTime;
+      native.resolve();
+      await Promise.resolve();
+      expect(f.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(target, 8));
+    }
+  );
+
+  it('keeps exact seek across adjacent cut or speed and avoids post-drain seeks', async () => {
+    const cut = mappedHoldFixture([
+      hold(),
+      { id: 'cut', kind: 'cut', start: 4, end: 6, requestedStart: 4, requestedEnd: 6 },
+    ]);
+    cut.controller.seekResult(5.9);
+    await cut.controller.play();
+    vi.mocked(cut.dependencies.media.seek).mockClear();
+    cut.advance(105);
+    cut.clock(10.105, 10.055);
+    cut.controller.tick();
+    expect(cut.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(6.005, 8));
+
+    const speed = mappedHoldFixture([
+      hold(),
+      {
+        id: 'fast',
+        kind: 'speed',
+        start: 4,
+        end: 8,
+        requestedStart: 4,
+        requestedEnd: 8,
+        rate: 2,
+        audio: 'speed',
+      },
+    ]);
+    speed.controller.seekResult(5.9);
+    await speed.controller.play();
+    vi.mocked(speed.dependencies.media.seek).mockClear();
+    speed.advance(105);
+    speed.clock(10.105, 10.055);
+    speed.controller.tick();
+    expect(speed.dependencies.media.seek).toHaveBeenCalledExactlyOnceWith(expect.closeTo(4.01, 8));
+
+    const drained = mappedHoldFixture();
+    drained.controller.setRange({ start: 3.865, end: 4.105, result: { start: 3.865, end: 6.105 } });
+    drained.controller.seekResult(5.9);
+    await drained.controller.play();
+    vi.mocked(drained.dependencies.media.seek).mockClear();
+    const native = deferred<void>();
+    vi.mocked(drained.dependencies.media.play).mockReturnValueOnce(native.promise);
+    drained.advance(105);
+    drained.clock(10.105, 10.055);
+    drained.controller.tick();
+    expect(drained.dependencies.media.seek).not.toHaveBeenCalled();
+    drained.advance(220);
+    drained.clock(10.22, 10.17);
+    drained.media.paused = false;
+    drained.media.time = 4.02;
+    native.resolve();
+    await Promise.resolve();
+    expect(drained.dependencies.media.seek).not.toHaveBeenCalled();
+    expect(drained.media.paused).toBe(true);
+    expect(drained.controller.getStatusSnapshot().mode).toBe('playing');
+  });
+});
