@@ -4,9 +4,9 @@ import {
   sameEffectRuntimeIdentity,
 } from '../../contracts/effect-runtime/identity';
 import type {
-  EffectRuntimeErrorCode,
   EffectRuntimeFrameFailure,
   EffectRuntimeFrameResult,
+  EffectRuntimeRendererResetCode,
   EffectRuntimeSceneResult,
   EffectRuntimeStartupFailureCode,
   EffectRuntimeWorkerMessage,
@@ -26,12 +26,12 @@ import {
 } from './worker-startup';
 
 interface WorkerOptions {
-  onReset?(): void;
+  onReset?(cause: EffectRuntimeRendererResetCode, unavailable?: boolean): void;
   timeoutMs?: number;
   workerFactory(): EffectRuntimeWorkerLike;
 }
 interface EffectRuntimeWorkerLease {
-  onReset?(): void;
+  onReset?(cause: EffectRuntimeRendererResetCode, unavailable?: boolean): void;
   startup: EffectRuntimeWorkerStartup | null;
   unavailable: boolean;
   startupFailure?: EffectRuntimeStartupFailureCode;
@@ -41,10 +41,15 @@ interface EffectRuntimeWorkerSession {
   takeUnavailableFailure(value: unknown): EffectRuntimeFrameFailure;
   /** Start trusted worker modules without posting a user frame or consuming queue admission. */
   preload(): void;
-  execute(request: EffectRuntimeWorkerMessage): Promise<EffectRuntimeFrameResult>;
   execute(
     request: EffectRuntimeWorkerMessage,
-    output: 'gpu-scene'
+    output?: 'bitmap',
+    admit?: () => boolean
+  ): Promise<EffectRuntimeFrameResult>;
+  execute(
+    request: EffectRuntimeWorkerMessage,
+    output: 'gpu-scene',
+    admit?: () => boolean
   ): Promise<EffectRuntimeSceneResult>;
 }
 
@@ -76,7 +81,7 @@ function ensureWorkerStartup(
       lease.unavailable = true;
       lease.startupFailure = failure;
     }
-    lease.onReset?.();
+    lease.onReset?.(failure === 'initializationFailed' ? 'crashed' : failure, lease.unavailable);
   });
   lease.startup = startup;
   return startup;
@@ -101,18 +106,29 @@ export function createEffectRuntimeWorkerSession(
     }
   };
   let queue = Promise.resolve();
-  function execute(request: EffectRuntimeWorkerMessage): Promise<EffectRuntimeFrameResult>;
   function execute(
     request: EffectRuntimeWorkerMessage,
-    output: 'gpu-scene'
+    output?: 'bitmap',
+    admit?: () => boolean
+  ): Promise<EffectRuntimeFrameResult>;
+  function execute(
+    request: EffectRuntimeWorkerMessage,
+    output: 'gpu-scene',
+    admit?: () => boolean
   ): Promise<EffectRuntimeSceneResult>;
   function execute(
     request: EffectRuntimeWorkerMessage,
-    output: 'bitmap' | 'gpu-scene' = 'bitmap'
+    output: 'bitmap' | 'gpu-scene' = 'bitmap',
+    admit?: () => boolean
   ): Promise<EffectRuntimeSceneResult> {
-    const operation = queue.then(() =>
-      startWorkerOperation(request, options, lease, false, output)
-    );
+    const operation = queue.then(() => {
+      if (!admit || admit()) return startWorkerOperation(request, options, lease, false, output);
+      closeEffectRuntimeWorkerRequestBitmaps(request);
+      return {
+        result: Promise.resolve(createEffectRuntimeFailure(request, 'stale')),
+        drained: Promise.resolve(),
+      };
+    });
     queue = operation
       .then(({ drained }) => drained)
       .then(
@@ -181,7 +197,7 @@ function startWorkerOperation(
   const checkDrain = () => {
     if (settled) releaseDrain();
   };
-  const finish = (value: EffectRuntimeSceneResult, terminate = terminateAfterResult) => {
+  const finish = (value: EffectRuntimeSceneResult, resetCause?: EffectRuntimeRendererResetCode) => {
     if (settled) {
       closeEffectRuntimeWorkerResponse(value);
       return;
@@ -193,17 +209,17 @@ function startWorkerOperation(
       worker.onmessage = null;
       worker.onmessageerror = null;
       worker.onerror = null;
-      if (terminate) {
+      if (terminateAfterResult || resetCause !== undefined) {
         worker.terminate();
         if (lease.startup?.worker === worker) lease.startup = null;
-        lease.onReset?.();
+        if (resetCause !== undefined) lease.onReset?.(resetCause);
       }
     }
     publish(value);
     checkDrain();
   };
-  function fail(code: Exclude<EffectRuntimeErrorCode, 'cacheMiss'>) {
-    finish(createEffectRuntimeFailure(original, code), true);
+  function fail(code: EffectRuntimeRendererResetCode) {
+    finish(createEffectRuntimeFailure(original, code), code);
   }
   const send = (value: EffectRuntimeWorkerMessage) => {
     if (settled || !worker) return false;
@@ -270,7 +286,7 @@ function startWorkerOperation(
   };
   try {
     if (lease.unavailable) {
-      finish(takeUnavailableFailure(lease, original), true);
+      finish(takeUnavailableFailure(lease, original));
       return { result, drained };
     }
     const startup = ensureWorkerStartup(lease, options, !terminateAfterResult);
@@ -285,9 +301,9 @@ function startWorkerOperation(
   } catch {
     if (!worker && !terminateAfterResult) {
       lease.unavailable = true;
-      finish(startupRefusal(original, 'crashed'), true);
+      finish(startupRefusal(original, 'crashed'));
     } else fail('crashed');
-    if (!worker) lease.onReset?.();
+    if (!worker) lease.onReset?.('crashed');
   }
   return { result, drained };
 }

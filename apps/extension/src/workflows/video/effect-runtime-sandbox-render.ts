@@ -198,6 +198,8 @@ function acceptRenderResult(
       result.acknowledged.assetSelectionId,
       64
     );
+  } else if (result.code !== 'cacheMiss' && result.rendererReset === true) {
+    return result;
   } else if (['crashed', 'malformed', 'stale'].includes(result.code)) {
     authority.clearSession(current);
   } else if (result.code === 'timeout' || result.code === 'outputRejected') {

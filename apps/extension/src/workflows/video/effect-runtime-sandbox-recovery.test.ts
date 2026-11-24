@@ -458,3 +458,258 @@ it('does not recycle an unloaded session and preserves foreground circuitOpen', 
   }
   expect(document.querySelectorAll('iframe')).toHaveLength(0);
 });
+
+interface CapturedSandboxRequest {
+  port: MessagePort;
+  request: EffectRuntimeRenderMessage;
+}
+
+function errorResponse(
+  request: EffectRuntimeRenderMessage,
+  code: 'crashed' | 'malformed' | 'outputRejected' | 'resourceLimit' | 'stale' | 'timeout',
+  rendererReset?: true
+): Record<string, unknown> {
+  return {
+    code,
+    effectInstanceId: request.effectInstanceId,
+    kind: 'error',
+    ...(rendererReset ? { rendererReset } : {}),
+    requestId: request.requestId,
+    sequenceId: request.sequenceId,
+    snapshotId: request.snapshotId,
+  };
+}
+
+function installControlledSandbox(iframe: HTMLIFrameElement, ports: MessagePort[]) {
+  const requests: EffectRuntimeRenderMessage[] = [];
+  const captured = new Map<string, CapturedSandboxRequest>();
+  const waiters = new Map<
+    string,
+    ReturnType<typeof Promise.withResolvers<CapturedSandboxRequest>>
+  >();
+  installSandboxResponder(iframe, requests, ports, (request, _index, responsePort) => {
+    if (!responsePort) throw new Error('Expected per-request response port');
+    const entry = { port: responsePort, request };
+    captured.set(request.requestId, entry);
+    const waiter = waiters.get(request.requestId);
+    if (waiter) {
+      waiters.delete(request.requestId);
+      waiter.resolve(entry);
+    }
+    return undefined;
+  });
+  return {
+    requests,
+    waitFor(requestId: string): Promise<CapturedSandboxRequest> {
+      const existing = captured.get(requestId);
+      if (existing) return Promise.resolve(existing);
+      let waiter = waiters.get(requestId);
+      if (!waiter) {
+        waiter = Promise.withResolvers<CapturedSandboxRequest>();
+        waiters.set(requestId, waiter);
+      }
+      return waiter.promise;
+    },
+  };
+}
+
+it('keeps the active sandbox and frame reuse after a collateral reset', async () => {
+  const manager = new EffectRuntimeSandboxSessionManager(document, {
+    loadTimeoutMs: 100,
+    requestTimeoutMs: 100,
+  });
+  const ports: MessagePort[] = [];
+  try {
+    const warm = manager.renderFrame(commandWithRefs(0));
+    const iframe = document.querySelector('iframe');
+    if (!iframe?.contentWindow) throw new Error('Expected sandbox iframe');
+    const sandbox = installControlledSandbox(iframe, ports);
+    iframe.dispatchEvent(new Event('load'));
+    const warmEntry = await sandbox.waitFor('request-0');
+    warmEntry.port.postMessage(frameResponse(warmEntry.request));
+    await expect(warm).resolves.toMatchObject({ kind: 'frame' });
+    const contextBeforeTimeout = manager.gpuFrameReuseContext;
+
+    const promiseA = manager.renderFrame(commandWithRefs(1));
+    const promiseB = manager.renderFrame(commandWithRefs(2));
+    const promiseC = manager.renderFrame(commandWithRefs(3));
+    const entryA = await sandbox.waitFor('request-1');
+    const entryB = await sandbox.waitFor('request-2');
+    expect(sandbox.requests).toHaveLength(3);
+
+    entryA.port.postMessage(errorResponse(entryA.request, 'timeout'));
+    const resultA = await promiseA;
+    expect(resultA).toMatchObject({ code: 'timeout', kind: 'error', requestId: 'request-1' });
+    expect(resultA).not.toHaveProperty('rendererReset');
+    const contextAfterA = manager.gpuFrameReuseContext;
+    expect(contextAfterA).not.toBe(contextBeforeTimeout);
+
+    const entryC = await sandbox.waitFor('request-3');
+    expect(iframe.isConnected).toBe(true);
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
+    expect(entryC.request.documentRef.source).toBe('{}');
+    entryC.port.postMessage(frameResponse(entryC.request));
+    await expect(promiseC).resolves.toMatchObject({ kind: 'frame', requestId: 'request-3' });
+
+    entryB.port.postMessage(errorResponse(entryB.request, 'timeout', true));
+    await expect(promiseB).resolves.toMatchObject({
+      code: 'timeout',
+      kind: 'error',
+      rendererReset: true,
+      requestId: 'request-2',
+    });
+    expect(iframe.isConnected).toBe(true);
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
+    expect(manager.gpuFrameReuseContext).toBe(contextAfterA);
+
+    const promiseD = manager.renderFrame({ ...commandWithRefs(3), requestId: 'request-4' });
+    const entryD = await sandbox.waitFor('request-4');
+    expect(entryD.request.documentRef.source).toBeUndefined();
+    expect(entryD.request.assetSelectionRef.assets).toBeUndefined();
+    entryD.port.postMessage(frameResponse(entryD.request));
+    await expect(promiseD).resolves.toMatchObject({ kind: 'frame', requestId: 'request-4' });
+    expect(manager.gpuFrameReuseContext).toBe(contextAfterA);
+  } finally {
+    manager.dispose();
+    ports.forEach((port) => port.close());
+  }
+});
+
+it('preserves initiating A diagnostic and active C when marked collateral B resolves first', async () => {
+  const manager = new EffectRuntimeSandboxSessionManager(document, {
+    loadTimeoutMs: 100,
+    requestTimeoutMs: 100,
+  });
+  const ports: MessagePort[] = [];
+  try {
+    const warm = manager.renderFrame(commandWithRefs(0));
+    const iframe = document.querySelector('iframe');
+    if (!iframe?.contentWindow) throw new Error('Expected sandbox iframe');
+    const sandbox = installControlledSandbox(iframe, ports);
+    iframe.dispatchEvent(new Event('load'));
+    const warmEntry = await sandbox.waitFor('request-0');
+    warmEntry.port.postMessage(frameResponse(warmEntry.request));
+    await expect(warm).resolves.toMatchObject({ kind: 'frame' });
+    const contextBeforeTimeout = manager.gpuFrameReuseContext;
+
+    const promiseA = manager.renderFrame(commandWithRefs(1));
+    const promiseB = manager.renderFrame(commandWithRefs(2));
+    const promiseC = manager.renderFrame(commandWithRefs(3));
+    const entryA = await sandbox.waitFor('request-1');
+    const entryB = await sandbox.waitFor('request-2');
+
+    entryB.port.postMessage(errorResponse(entryB.request, 'timeout', true));
+    await expect(promiseB).resolves.toMatchObject({
+      code: 'timeout',
+      kind: 'error',
+      rendererReset: true,
+      requestId: 'request-2',
+    });
+    expect(iframe.isConnected).toBe(true);
+    expect(manager.gpuFrameReuseContext).toBe(contextBeforeTimeout);
+
+    const entryC = await sandbox.waitFor('request-3');
+    expect(document.querySelectorAll('iframe')).toHaveLength(1);
+
+    entryA.port.postMessage(errorResponse(entryA.request, 'timeout'));
+    const resultA = await promiseA;
+    expect(resultA).toMatchObject({ code: 'timeout', kind: 'error', requestId: 'request-1' });
+    expect(resultA).not.toHaveProperty('rendererReset');
+    const contextAfterA = manager.gpuFrameReuseContext;
+    expect(contextAfterA).not.toBe(contextBeforeTimeout);
+    expect(iframe.isConnected).toBe(true);
+
+    entryC.port.postMessage(frameResponse(entryC.request));
+    await expect(promiseC).resolves.toMatchObject({ kind: 'frame', requestId: 'request-3' });
+    expect(iframe.isConnected).toBe(true);
+    expect(manager.gpuFrameReuseContext).toBe(contextAfterA);
+  } finally {
+    manager.dispose();
+    ports.forEach((port) => port.close());
+  }
+});
+
+it('fails closed on unmarked stale or invalid renderer-reset markers from the sandbox port', async () => {
+  const manager = new EffectRuntimeSandboxSessionManager(document, {
+    loadTimeoutMs: 100,
+    requestTimeoutMs: 100,
+  });
+  const ports: MessagePort[] = [];
+  try {
+    const promiseA = manager.renderFrame(commandWithRefs(1));
+    const promiseB = manager.renderFrame(commandWithRefs(2));
+    const firstIframe = document.querySelector('iframe');
+    if (!firstIframe?.contentWindow) throw new Error('Expected first sandbox iframe');
+    const firstSandbox = installControlledSandbox(firstIframe, ports);
+    firstIframe.dispatchEvent(new Event('load'));
+    const entryA = await firstSandbox.waitFor('request-1');
+    await firstSandbox.waitFor('request-2');
+
+    entryA.port.postMessage(errorResponse(entryA.request, 'stale'));
+    const resultA = await promiseA;
+    expect(resultA).toMatchObject({ code: 'stale', kind: 'error', requestId: 'request-1' });
+    expect(resultA).not.toHaveProperty('rendererReset');
+    const resultB = await promiseB;
+    expect(resultB).toMatchObject({ code: 'stale', requestId: 'request-2' });
+    expect(resultB).not.toHaveProperty('rendererReset');
+    expect(firstIframe.isConnected).toBe(false);
+
+    const promiseInvalid = manager.renderFrame(commandWithRefs(3));
+    const secondIframe = document.querySelector('iframe');
+    if (!secondIframe?.contentWindow) throw new Error('Expected replacement sandbox iframe');
+    const secondSandbox = installControlledSandbox(secondIframe, ports);
+    secondIframe.dispatchEvent(new Event('load'));
+    const entryInvalid = await secondSandbox.waitFor('request-3');
+
+    entryInvalid.port.postMessage(errorResponse(entryInvalid.request, 'resourceLimit', true));
+    const resultInvalid = await promiseInvalid;
+    expect(resultInvalid).toMatchObject({
+      code: 'malformed',
+      kind: 'error',
+      requestId: 'request-3',
+    });
+    expect(resultInvalid).not.toHaveProperty('rendererReset');
+    expect(secondIframe.isConnected).toBe(false);
+  } finally {
+    manager.dispose();
+    ports.forEach((port) => port.close());
+  }
+});
+
+it('keeps warm requests live until the primary renderer failure arrives', async () => {
+  const executor = createEffectRuntimeSandboxExecutor({
+    ownerDocument: document,
+    compositionBackend: 'gpu-scene',
+    timeoutMs: 1000,
+  });
+  const ports: MessagePort[] = [];
+  try {
+    const warm = executor.createWarmExecutor?.(() => true);
+    if (!warm?.prepareGpuFrame) throw new Error('Expected warm GPU preparation');
+    const iframe = Array.from(document.querySelectorAll('iframe')).at(-1);
+    if (!iframe?.contentWindow) throw new Error('Expected warm sandbox iframe');
+    const sandbox = installControlledSandbox(iframe, ports);
+    iframe.dispatchEvent(new Event('load'));
+    const primary = warm.prepareGpuFrame(commandWithRefs(1));
+    const collateral = warm.prepareGpuFrame(commandWithRefs(2));
+    const current = warm.prepareGpuFrame(commandWithRefs(3));
+    const entryA = await sandbox.waitFor('request-1');
+    const entryB = await sandbox.waitFor('request-2');
+
+    entryB.port.postMessage(errorResponse(entryB.request, 'timeout', true));
+    await expect(collateral).resolves.toMatchObject({ code: 'timeout', rendererReset: true });
+    expect(iframe.isConnected).toBe(true);
+    const entryC = await sandbox.waitFor('request-3');
+    entryC.port.postMessage(frameResponse(entryC.request));
+    await expect(current).resolves.toMatchObject({ kind: 'frame', requestId: 'request-3' });
+
+    entryA.port.postMessage(errorResponse(entryA.request, 'timeout'));
+    const result = await primary;
+    expect(result).toMatchObject({ code: 'timeout', requestId: 'request-1' });
+    expect(result).not.toHaveProperty('rendererReset');
+    expect(iframe.isConnected).toBe(false);
+  } finally {
+    executor.dispose();
+    ports.forEach((port) => port.close());
+  }
+});

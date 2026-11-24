@@ -377,6 +377,8 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
       'apps/extension/src/effect-runtime-sandbox/broker/runtime.test.ts',
       'apps/extension/src/effect-runtime-sandbox/broker/session.test.ts',
       'apps/extension/src/effect-runtime-sandbox/broker/index-entry.test.ts',
+      'apps/extension/src/effect-runtime-sandbox/broker/document-verifier.test.ts',
+      'apps/extension/src/effect-runtime-sandbox/verifier/index.test.ts',
       'apps/extension/src/effect-runtime-sandbox/worker/execute.test.ts',
       'apps/extension/src/effect-runtime-sandbox/worker/index.test.ts',
       'apps/extension/src/effect-runtime-sandbox/worker/protocol/request.test.ts',

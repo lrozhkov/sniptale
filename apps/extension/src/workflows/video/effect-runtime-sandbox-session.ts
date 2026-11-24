@@ -158,7 +158,10 @@ export class EffectRuntimeSandboxSessionManager {
           this.requestCount++;
           try {
             const result = await operation();
-            if (result.kind === 'error') {
+            if (
+              result.kind === 'error' &&
+              (result.code === 'cacheMiss' || result.rendererReset !== true)
+            ) {
               if (result.code !== 'stale') this.sessionHealthy = false;
               if (result.code !== 'stale' && result.code !== 'queueDepthExceeded')
                 this.frameReuseContext = {};

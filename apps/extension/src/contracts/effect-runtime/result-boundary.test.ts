@@ -66,3 +66,52 @@ it('requires exact immutable-ref acknowledgements on successful frames', () => {
     })
   ).toBeNull();
 });
+
+it('admits collateral renderer-reset markers only for known worker faults on the broker boundary', () => {
+  const resetCodes = ['crashed', 'malformed', 'outputRejected', 'stale', 'timeout'] as const;
+  for (const code of resetCodes) {
+    const packet = { ...identity, code, kind: 'error', rendererReset: true } as const;
+    expect(parseEffectRuntimeFrameResult(packet)).toBeNull();
+    expect(parseEffectRuntimeFrameResult(packet, { allowRendererReset: false })).toBeNull();
+    expect(parseEffectRuntimeFrameResult(packet, { allowRendererReset: true })).toEqual(packet);
+  }
+
+  const invalidCases: unknown[] = [
+    { ...identity, code: 'timeout', kind: 'error', rendererReset: false },
+    { ...identity, code: 'timeout', kind: 'error', rendererReset: undefined },
+    { ...identity, code: 'timeout', kind: 'error', rendererReset: 1 },
+    { ...identity, code: 'timeout', kind: 'error', rendererReset: 'true' },
+    { ...identity, code: 'timeout', kind: 'error', rendererReset: true, extra: true },
+    {
+      ...identity,
+      code: 'cacheMiss',
+      kind: 'error',
+      missingRef: 'document',
+      rendererReset: true,
+    },
+    { ...identity, code: 'circuitOpen', kind: 'error', rendererReset: true },
+    {
+      ...identity,
+      code: 'circuitOpen',
+      kind: 'error',
+      rendererReset: true,
+      startupFailureCode: 'crashed',
+    },
+    { ...identity, code: 'inputRejected', kind: 'error', rendererReset: true },
+    { ...identity, code: 'mediaDecodeFailed', kind: 'error', rendererReset: true },
+    { ...identity, code: 'queueDepthExceeded', kind: 'error', rendererReset: true },
+    { ...identity, code: 'resourceLimit', kind: 'error', rendererReset: true },
+    {
+      ...identity,
+      acknowledged: { assetSelectionId: 'b'.repeat(64), documentId: 'a'.repeat(64) },
+      bitmap: { close() {}, height: 20, width: 20 } as ImageBitmap,
+      height: 20,
+      kind: 'frame',
+      rendererReset: true,
+      width: 20,
+    },
+  ];
+  for (const invalid of invalidCases) {
+    expect(parseEffectRuntimeFrameResult(invalid, { allowRendererReset: true })).toBeNull();
+  }
+});

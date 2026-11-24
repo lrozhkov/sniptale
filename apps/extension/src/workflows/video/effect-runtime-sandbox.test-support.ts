@@ -98,7 +98,7 @@ function isEffectRuntimeRenderMessage(value: unknown): value is EffectRuntimeRen
     'width',
   ];
   return (
-    value['kind'] === 'renderFrame' &&
+    (value['kind'] === 'renderFrame' || value['kind'] === 'prepareGpuFrame') &&
     value['protocolVersion'] === EFFECT_RUNTIME_PROTOCOL_VERSION &&
     typeof value['assetSelectionRef']['id'] === 'string' &&
     typeof value['documentRef']['id'] === 'string' &&

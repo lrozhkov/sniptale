@@ -148,8 +148,13 @@ export function createEffectRuntimeSandboxExecutor(
       warm.ready = false;
       try {
         const result = await render();
-        if (result.kind === 'error' || (warm.canAdopt && signal?.aborted)) retire(warm);
-        else if (!warm.retired) warm.ready = true;
+        if (
+          (warm.canAdopt && signal?.aborted) ||
+          (result.kind === 'error' &&
+            (result.code === 'cacheMiss' || result.rendererReset !== true))
+        )
+          retire(warm);
+        else if (result.kind !== 'error' && !warm.retired) warm.ready = true;
         return result;
       } catch (error) {
         retire(warm);

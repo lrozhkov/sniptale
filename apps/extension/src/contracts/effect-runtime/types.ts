@@ -27,6 +27,13 @@ export type EffectRuntimeErrorCode =
 
 export type EffectRuntimeStartupFailureCode = 'crashed' | 'malformed';
 
+export type EffectRuntimeRendererResetCode =
+  | 'crashed'
+  | 'malformed'
+  | 'outputRejected'
+  | 'stale'
+  | 'timeout';
+
 export interface EffectRuntimeFrameIdentity {
   effectInstanceId: string;
   requestId: string;
@@ -181,6 +188,8 @@ export interface EffectRuntimeFrameSuccess extends EffectRuntimeFrameIdentity {
 export interface EffectRuntimeFrameFailure extends EffectRuntimeFrameIdentity {
   code: Exclude<EffectRuntimeErrorCode, 'cacheMiss'>;
   kind: 'error';
+  /** Collateral failure from an earlier broker epoch after a renderer worker reset. */
+  rendererReset?: true;
   /** Diagnostic cause of the first terminal worker startup refusal. */
   startupFailureCode?: EffectRuntimeStartupFailureCode;
 }

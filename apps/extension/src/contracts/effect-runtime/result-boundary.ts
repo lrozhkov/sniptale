@@ -3,7 +3,15 @@ import { parseEffectRuntimeRetryInputs } from './retry-inputs';
 import { hasExactKeys, isRecord, parseEffectRuntimeIdentity } from './identity';
 import { isImageBitmap } from './bitmap-lifetime';
 import { isEffectRuntimeImmutableId } from './immutable-refs';
-import { type EffectRuntimeErrorCode, type EffectRuntimeFrameResult } from './types';
+import {
+  type EffectRuntimeErrorCode,
+  type EffectRuntimeFrameResult,
+  type EffectRuntimeRendererResetCode,
+} from './types';
+
+interface ParseEffectRuntimeFrameResultOptions {
+  allowRendererReset?: boolean;
+}
 
 const FAILURE_CODES = new Set<EffectRuntimeErrorCode>([
   'circuitOpen',
@@ -17,6 +25,13 @@ const FAILURE_CODES = new Set<EffectRuntimeErrorCode>([
   'stale',
   'timeout',
 ]);
+const RENDERER_RESET_CODES = new Set<EffectRuntimeRendererResetCode>([
+  'crashed',
+  'malformed',
+  'outputRejected',
+  'stale',
+  'timeout',
+]);
 const FAILURE_KEYS = [
   'code',
   'effectInstanceId',
@@ -26,6 +41,7 @@ const FAILURE_KEYS = [
   'snapshotId',
 ] as const;
 const CACHE_MISS_KEYS = [...FAILURE_KEYS, 'missingRef'] as const;
+const RENDERER_RESET_FAILURE_KEYS = [...FAILURE_KEYS, 'rendererReset'] as const;
 const STARTUP_FAILURE_KEYS = [...FAILURE_KEYS, 'startupFailureCode'] as const;
 const SUCCESS_KEYS = [
   'acknowledged',
@@ -40,19 +56,40 @@ const SUCCESS_KEYS = [
 ] as const;
 const ACKNOWLEDGEMENT_KEYS = ['assetSelectionId', 'documentId'] as const;
 
-export function parseEffectRuntimeFrameResult(value: unknown): EffectRuntimeFrameResult | null {
+export function parseEffectRuntimeFrameResult(
+  value: unknown,
+  options?: ParseEffectRuntimeFrameResultOptions
+): EffectRuntimeFrameResult | null {
   if (!isRecord(value)) return null;
   const identity = parseEffectRuntimeIdentity(value);
   if (!identity) return null;
   return value['kind'] === 'error'
-    ? parseEffectRuntimeErrorResult(value, identity)
+    ? parseEffectRuntimeErrorResult(value, identity, options?.allowRendererReset === true)
     : parseEffectRuntimeFrame(value, identity);
 }
 
 function parseEffectRuntimeErrorResult(
   value: Record<string, unknown>,
-  identity: NonNullable<ReturnType<typeof parseEffectRuntimeIdentity>>
+  identity: NonNullable<ReturnType<typeof parseEffectRuntimeIdentity>>,
+  allowRendererReset: boolean
 ): EffectRuntimeFrameResult | null {
+  if ('rendererReset' in value) {
+    if (
+      !allowRendererReset ||
+      value['rendererReset'] !== true ||
+      !hasExactKeys(value, RENDERER_RESET_FAILURE_KEYS) ||
+      typeof value['code'] !== 'string' ||
+      !RENDERER_RESET_CODES.has(value['code'] as EffectRuntimeRendererResetCode)
+    ) {
+      return null;
+    }
+    return {
+      ...identity,
+      code: value['code'] as EffectRuntimeRendererResetCode,
+      kind: 'error',
+      rendererReset: true,
+    };
+  }
   if ('startupFailureCode' in value) {
     const startupFailureCode = value['startupFailureCode'];
     if (
