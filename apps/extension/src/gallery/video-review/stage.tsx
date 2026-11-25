@@ -774,8 +774,8 @@ function ReviewStageGeometryLayers({
           />
           <ReviewAnnotationTextOverlay
             binding={props.annotationEditing}
+            geometry={annotationGeometry}
             size={size}
-            plane={annotationGeometry.viewport}
           />
         </>
       )}

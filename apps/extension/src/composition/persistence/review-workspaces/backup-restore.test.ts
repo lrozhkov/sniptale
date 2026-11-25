@@ -754,7 +754,7 @@ it('preserves recording-bound focus history across archived-source aliases and r
   });
 });
 
-it('restores native annotation text, geometry and phase settings from the portable workspace', async () => {
+it('restores attached native text and phases through portable redo history', async () => {
   const title = applyReviewTextTemplate(
     createReviewAnnotationTextClip('title', 'Восстановлено', 2, 5, 0),
     reviewBuiltinTextTemplates.marker
@@ -762,16 +762,27 @@ it('restores native annotation text, geometry and phase settings from the portab
   title.entrance.preset = 'words';
   title.loop = { preset: 'sway', amount: 0.5, period: 2.2 };
   title.exit.preset = 'blur';
+  title.attachment = 'content';
   title.transform.y = 0.63;
   const annotationEffects = { enabled: true, instances: [], textClips: [title] };
+  const before = reviewAdvancedContentBaseline(workspace.advanced);
   const input: VideoWorkspace = {
     ...workspace,
-    advanced: { ...workspace.advanced, annotationEffects },
+    history: [
+      {
+        id: 'add-title',
+        at: 1,
+        target: 'advancedContent',
+        before,
+        after: { ...before, annotationEffects },
+      },
+    ],
+    cursor: 0,
   };
   const portable = await readVideoReviewForBackup({
     aggregateId: input.aggregateId,
     sourceAssetId: input.sourceAssetId,
-    db: snapshotDatabase(input, undefined),
+    db: snapshotDatabase(workspaceStorageHead(input, []), undefined, workspaceStorageRows(input)),
   });
   if (!portable) throw new Error('Missing portable workspace');
   const restored = prepareVideoReviewRestore({
@@ -780,5 +791,14 @@ it('restores native annotation text, geometry and phase settings from the portab
     targetAggregateId: 'recording:restored',
     sourceAssetId: 'restored-source',
   });
-  expect(restored.workspace.advanced.annotationEffects).toEqual(annotationEffects);
+  const retained = restored.workspace;
+  expect(retained.cursor).toBe(0);
+  expect(
+    replayReviewHistory(
+      retained.history,
+      1,
+      retained.source,
+      reviewAdvancedContentBaseline(retained.advanced)
+    ).advancedContent.annotationEffects
+  ).toEqual(annotationEffects);
 });

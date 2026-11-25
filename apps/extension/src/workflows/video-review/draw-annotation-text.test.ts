@@ -10,7 +10,7 @@ import {
 } from './annotation-text-layout';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
-import { drawReviewAnnotationText, reviewViewportAnnotationLayers } from './draw-annotation-text';
+import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
 
 it('keeps combined accents and joined emoji intact and measures against the full line', () => {
   const measure = (text: string) => Array.from(text).length * 10;
@@ -69,12 +69,12 @@ it('interleaves native text with packages and excludes text at its end boundary'
   const a = createReviewAnnotationTextClip('earlier', 'A', 1, 2, 0);
   const b = createReviewAnnotationTextClip('later', 'B', 1, 3, 2);
   const packageFrame = { instance: { order: 1 } };
-  expect(
-    reviewViewportAnnotationLayers([packageFrame], [b, a], 1).map((layer) => layer.order)
-  ).toEqual([0, 1, 2]);
-  expect(
-    reviewViewportAnnotationLayers([packageFrame], [b, a], 2).map((layer) => layer.order)
-  ).toEqual([1, 2]);
+  expect(reviewAnnotationLayers([packageFrame], [b, a], 1).map((layer) => layer.order)).toEqual([
+    0, 1, 2,
+  ]);
+  expect(reviewAnnotationLayers([packageFrame], [b, a], 2).map((layer) => layer.order)).toEqual([
+    1, 2,
+  ]);
 });
 
 it.each([0.000001, 16])(

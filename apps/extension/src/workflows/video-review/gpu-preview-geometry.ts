@@ -189,18 +189,22 @@ export function reviewGpuArtworkGeometry(scene: PreviewScene, dimensions: Dimens
   return { base, scale, background, decor };
 }
 
-function reviewGpuTextRuns(scene: PreviewScene): number {
+function reviewGpuTextStack(scene: PreviewScene, attachment: 'content' | 'viewport') {
   const lane = scene.annotationEffects?.lane;
-  if (!lane?.enabled || !lane.textClips?.length) return 0;
+  if (!lane?.enabled || !lane.textClips?.length) return { runs: 0, packages: 0 };
+  const packages = lane.instances.filter((item) => item.enabled && item.attachment === attachment);
   const layers = [
-    ...lane.instances
-      .filter((item) => item.enabled && item.attachment === 'viewport')
-      .map(({ order }) => ({ order, text: false })),
+    ...packages.map(({ order }) => ({ order, text: false })),
     ...lane.textClips
-      .filter((item) => item.enabled && item.text.trim())
+      .filter(
+        (item) => item.enabled && item.text.trim() && (item.attachment ?? 'viewport') === attachment
+      )
       .map(({ order }) => ({ order, text: true })),
   ].sort((left, right) => left.order - right.order);
-  return layers.filter((layer, index) => layer.text && !layers[index - 1]?.text).length;
+  return {
+    runs: layers.filter((layer, index) => layer.text && !layers[index - 1]?.text).length,
+    packages: packages.length,
+  };
 }
 
 /** Dense mixed stacks use the ordered Canvas painter before leasing GPU text rasters. */
@@ -209,19 +213,19 @@ export function supportsReviewGpuAnnotationText(
   dimensions: Dimensions,
   maximumInFlight: 1 | 2
 ) {
-  const runs = reviewGpuTextRuns(scene);
-  if (!runs) return true;
-  const packages =
-    scene.annotationEffects?.lane.instances.filter(
-      (item) => item.enabled && item.attachment === 'viewport'
-    ).length ?? 0;
+  const content = reviewGpuTextStack(scene, 'content');
+  const viewport = reviewGpuTextStack(scene, 'viewport');
   // Leave space for the viewport comment layer, scene composition and finish passes.
   const annotationLayerLimit = GPU_PREVIEW_LIMITS.layersPerPass - 16;
-  // Two transition endpoints can each retain a backing raster and its upload.
+  // Two transition endpoints can each retain a raster and its upload per text run.
   const bytes =
-    dimensions.backing.width * dimensions.backing.height * 4 * runs * 4 * maximumInFlight;
+    (dimensions.backing.width * dimensions.backing.height * viewport.runs +
+      dimensions.canonical.width * dimensions.canonical.height * content.runs) *
+    16 *
+    maximumInFlight;
   return (
-    packages + runs <= annotationLayerLimit &&
+    (!viewport.runs || viewport.packages + viewport.runs <= annotationLayerLimit) &&
+    (!content.runs || content.packages + content.runs <= annotationLayerLimit) &&
     bytes <= EFFECT_RUNTIME_RESOURCE_LIMITS.maxDecodedRasterBytes
   );
 }
@@ -234,18 +238,18 @@ export function reviewGpuPreviewAllocation(
 ) {
   const { decor } = reviewGpuArtworkGeometry(scene, dimensions);
   const outputBytes = dimensions.backing.width * dimensions.backing.height * 4;
+  const canonicalBytes = dimensions.canonical.width * dimensions.canonical.height * 4;
+  const textAdmitted = supportsReviewGpuAnnotationText(scene, dimensions, maximumInFlight);
+  const viewportTextSurfaces = textAdmitted ? 2 * reviewGpuTextStack(scene, 'viewport').runs : 0;
+  const contentTextSurfaces = textAdmitted ? 2 * reviewGpuTextStack(scene, 'content').runs : 0;
   const hasAnnotations =
-    scene.annotationEffects?.lane.enabled &&
-    scene.annotationEffects.lane.instances.some((instance) => instance.enabled);
+    contentTextSurfaces > 0 ||
+    (scene.annotationEffects?.lane.enabled &&
+      scene.annotationEffects.lane.instances.some((instance) => instance.enabled));
   // Annotated dissolve endpoints retain two GPU outputs and two primitive coverage masks.
-  const annotationBytes = hasAnnotations
-    ? outputBytes * 2 + dimensions.canonical.width * dimensions.canonical.height * 4 * 2
-    : 0;
+  const annotationBytes = hasAnnotations ? outputBytes * 2 + canonicalBytes * 2 : 0;
   // A Canvas successor can coexist with a retained GPU front and its artwork.
   // Only an admitted GPU title pass can add a bitmap and upload per endpoint and run.
-  const textSurfaces = supportsReviewGpuAnnotationText(scene, dimensions, maximumInFlight)
-    ? 2 * reviewGpuTextRuns(scene)
-    : 0;
   const retainedRasterBytes = decor.width * decor.height * 4 + outputBytes * 2;
   // Each destination owns its painter. Static blur replacement can coexist with the old
   // cache, a source raster, and Gaussian edge padding; motion uses the same bounded sizes.
@@ -288,11 +292,16 @@ export function reviewGpuPreviewAllocation(
       (retainedRasterBytes * 2 +
         painterBytes +
         annotationBytes +
-        textSurfaces * outputBytes * 2 +
+        2 * (viewportTextSurfaces * outputBytes + contentTextSurfaces * canonicalBytes) +
         256 * 1024 * 1024 +
         dimensions.canonical.width * dimensions.canonical.height * 4 * 24 +
         GPU_PREVIEW_UNIFORM_BYTES * 512),
     maximumCanvases:
-      maximumInFlight * (48 + painterCanvases + (hasAnnotations ? 2 : 0) + textSurfaces),
+      maximumInFlight *
+      (48 +
+        painterCanvases +
+        (hasAnnotations ? 2 : 0) +
+        viewportTextSurfaces +
+        contentTextSurfaces),
   };
 }

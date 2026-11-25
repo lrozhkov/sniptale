@@ -22,7 +22,7 @@ import {
   spatialReviewCommentSpace,
 } from './scene-frame';
 import { drawReviewAnnotationFrame } from './annotation-renderer';
-import { drawReviewAnnotationText, reviewViewportAnnotationLayers } from './draw-annotation-text';
+import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
 import { drawReviewClicks } from './render-click-animation';
 import { reviewSpatialOverlayBounds } from './spatial-overlay-bounds';
@@ -53,8 +53,10 @@ export function drawReviewSceneOverlays(args: {
   annotationFrames?: readonly Parameters<typeof drawReviewAnnotationFrame>[1][];
   annotationText?: {
     clips: readonly ReviewAnnotationTextClip[];
-    plane: { width: number; height: number };
+    viewport: { width: number; height: number };
+    content: { width: number; height: number };
     resultTime: number;
+    includeViewport: boolean;
   };
   exportSampling?: ReviewExportSamplingFrame;
   sharpPaint?: (
@@ -138,11 +140,18 @@ export function drawReviewSceneOverlays(args: {
       (scene.sourceTime === undefined || isCanvasCommentVisibleAt(comment, scene.sourceTime))
   );
   const annotationFrames = args.annotationFrames ?? [];
+  const text = args.annotationText;
+  const contentLayers = reviewAnnotationLayers(
+    annotationFrames.filter((frame) => frame.instance.attachment === 'content'),
+    text?.clips ?? [],
+    text?.resultTime ?? args.globalResultTime,
+    'content'
+  );
   const paintViewport = () => {
-    const layers = reviewViewportAnnotationLayers(
+    const layers = reviewAnnotationLayers(
       annotationFrames.filter((frame) => frame.instance.attachment === 'viewport'),
-      args.annotationText?.clips ?? [],
-      args.annotationText?.resultTime ?? args.globalResultTime
+      text?.includeViewport ? text.clips : [],
+      text?.resultTime ?? args.globalResultTime
     );
     for (const layer of layers) {
       if (layer.kind === 'package')
@@ -152,14 +161,8 @@ export function drawReviewSceneOverlays(args: {
           width: canvas.width,
           height: canvas.height,
         });
-      else if (args.annotationText)
-        drawReviewAnnotationText(
-          context,
-          layer.clip,
-          args.annotationText.resultTime,
-          args.annotationText.plane,
-          canvas
-        );
+      else if (text)
+        drawReviewAnnotationText(context, layer.clip, text.resultTime, text.viewport, canvas);
     }
   };
   if (
@@ -168,7 +171,7 @@ export function drawReviewSceneOverlays(args: {
     !clicks.length &&
     !hasContentComment &&
     !cursor &&
-    !annotationFrames.some((frame) => frame.instance.attachment === 'content')
+    !contentLayers.length
   ) {
     drawReviewSceneComments(context, {
       ...scene,
@@ -274,15 +277,22 @@ export function drawReviewSceneOverlays(args: {
         overlayContext.restore();
       }
     }
-    const contentFrames = annotationFrames.filter(
-      (frame) => frame.instance.attachment === 'content'
-    );
-    if (contentFrames.length) {
+    if (contentLayers.length) {
       overlayContext.save();
       try {
         clipReviewSceneContent(overlayContext, overlayLayout, overlayBackground);
-        for (const frame of contentFrames)
-          drawReviewAnnotationFrame(overlayContext, frame, overlayLayout.videoTransform);
+        for (const layer of contentLayers) {
+          if (layer.kind === 'package')
+            drawReviewAnnotationFrame(overlayContext, layer.frame, overlayLayout.videoTransform);
+          else if (text)
+            drawReviewAnnotationText(
+              overlayContext,
+              layer.clip,
+              text.resultTime,
+              text.content,
+              overlayLayout.videoTransform
+            );
+        }
       } finally {
         overlayContext.restore();
       }

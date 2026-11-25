@@ -5,6 +5,7 @@ import { drawReviewSceneOverlays } from './render-scene-overlays';
 import { drawSceneSpotlights } from '../../features/video/composition/draw/spotlight';
 import {
   computeQuickEditSceneLayout,
+  computeQuickEditSpatialRasterLayout,
   computeQuickEditSpatialWindow,
 } from '../../features/video/review/advanced/scene';
 import { quickEditSpatialTargetCamera } from '../../features/video/review/advanced/spatial';
@@ -12,6 +13,8 @@ import { DEFAULT_CAMERA_PERSPECTIVE as DEFAULT_QUICK_EDIT_PERSPECTIVE } from '..
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import type { ReviewSpatialRenderer } from '../../features/video/composition/canvas/spatial-renderer';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import * as annotationText from './draw-annotation-text';
 vi.mock('../../features/video/composition/draw/spotlight', () => ({
   drawSceneSpotlights: vi.fn(),
 }));
@@ -109,6 +112,73 @@ it.each([false, true])(
     expect(renderer.draw).toHaveBeenCalledTimes(spatial ? 1 : 0);
   }
 );
+
+it('paints result-time content text inside the scene projection when viewport text is deferred', () => {
+  const events: string[] = [];
+  const context = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(() => events.push('clip')),
+    translate: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+  const main = {} as CanvasRenderingContext2D;
+  const canvas = { width: 640, height: 480 } as HTMLCanvasElement;
+  const source = { width: 640, height: 360 };
+  const background = { enabled: false as const };
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'text-zoom', at: 0 }),
+    transform: { scale: 2, centerX: 0.4, centerY: 0.5 },
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateY: 30 },
+  };
+  const layout = computeQuickEditSceneLayout({
+    output: canvas,
+    source,
+    background,
+    camera: quickEditSpatialTargetCamera(region),
+  });
+  const viewport = createReviewAnnotationTextClip('fixed', 'Fixed', 2, 4, 0);
+  const content = { ...viewport, id: 'attached', order: 1, attachment: 'content' as const };
+  const paint = vi.spyOn(annotationText, 'drawReviewAnnotationText').mockImplementation(() => {
+    events.push('text');
+  });
+  try {
+    drawReviewSceneOverlays({
+      scene: { canvas, layout, background, image: null, sample: { draw: vi.fn() } },
+      renderer: {
+        validateSizes: vi.fn(),
+        surface: vi.fn(() => ({ canvas, context })),
+        draw: vi.fn(() => events.push('projection')),
+        dispose: vi.fn(),
+      },
+      context: main,
+      canvas,
+      spotlightScratch: null,
+      regions: [region],
+      globalResultTime: 0.5,
+      cameraScale: 2,
+      sourceWidth: source.width,
+      annotationText: {
+        clips: [viewport, content],
+        viewport: canvas,
+        content: source,
+        resultTime: 3,
+        includeViewport: false,
+      },
+    });
+    expect(events).toEqual(['clip', 'text', 'projection']);
+    expect(paint).toHaveBeenCalledExactlyOnceWith(
+      context,
+      content,
+      3,
+      source,
+      computeQuickEditSpatialRasterLayout(layout, background).videoTransform
+    );
+  } finally {
+    paint.mockRestore();
+  }
+});
 
 it.each([false, true])(
   'clips spotlight corners to the same decorated window with perspective=%s',

@@ -22,6 +22,7 @@ import {
   initializeReviewAnnotationEffectAnchors,
   resolveReviewAnnotationEffectControls,
 } from '../../features/video/review/annotation-effects/layout';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import type { QuickEditBackgroundSettings } from '../../features/video/review/advanced/types';
 import {
@@ -29,6 +30,9 @@ import {
   reviewAnnotationPlanePoint,
   reviewAnnotationBodyGeometry,
   convertReviewAnnotationAttachment,
+  convertReviewAnnotationTextAttachment,
+  reviewAnnotationTextAttachment,
+  reviewAnnotationTextSelectionCorners,
   changeReviewAnnotationBoundControl,
   previewReviewAnnotationDrag,
 } from './annotation-effects-geometry';
@@ -383,3 +387,63 @@ it.each(['start', 'end'])(
     closePoint(drawn.point, projected);
   }
 );
+
+it('round-trips native text attachment on flat zoom preserving center, apparent size and font scale', () => {
+  const geometry = createReviewAnnotationGeometry({
+    source,
+    output,
+    camera,
+    background: { enabled: false },
+  })!;
+  const legacy = {
+    ...createReviewAnnotationTextClip('title', 'Title', 0, 4, 0),
+    transform: { x: 0.2, y: 0.25, width: 0.4, height: 0.2, rotation: Math.PI / 6 },
+    fontSize: 0.1,
+  };
+  expect(reviewAnnotationTextAttachment(legacy)).toBe('viewport');
+
+  const toContent = convertReviewAnnotationTextAttachment(legacy, 'content', geometry)!;
+  expect(toContent).not.toBeNull();
+  expect(toContent.attachment).toBe('content');
+  // Under 2x flat zoom (source 640x360 -> output 1280x720, scale 4px/src-px), viewport fractions halve on content.
+  expect(toContent.transform.width).toBeCloseTo(legacy.transform.width / 2, 8);
+  expect(toContent.transform.height).toBeCloseTo(legacy.transform.height / 2, 8);
+  expect(toContent.transform.rotation).toBeCloseTo(legacy.transform.rotation, 8);
+  expect(toContent.fontSize).toBeCloseTo(legacy.fontSize / 2, 8);
+
+  const bounds = { x: -40, y: -15, width: 80, height: 30 };
+  const viewportCorners = reviewAnnotationTextSelectionCorners(
+    legacy.transform,
+    bounds,
+    'viewport',
+    geometry
+  )!;
+  const contentCorners = reviewAnnotationTextSelectionCorners(
+    toContent.transform,
+    { x: bounds.x / 4, y: bounds.y / 4, width: bounds.width / 4, height: bounds.height / 4 },
+    'content',
+    geometry
+  )!;
+  viewportCorners.forEach((point, index) => closePoint(contentCorners[index], point));
+
+  const restored = convertReviewAnnotationTextAttachment(toContent, 'viewport', geometry)!;
+  expect(restored.attachment).toBe('viewport');
+  for (const key of ['x', 'y', 'width', 'height', 'rotation'] as const)
+    expect(restored.transform[key]).toBeCloseTo(legacy.transform[key], 8);
+  expect(restored.fontSize).toBeCloseTo(legacy.fontSize, 8);
+
+  // Rejects out-of-range fontSize without mutating the source clip.
+  const oversized = { ...toContent, fontSize: 0.4 };
+  const snapshot = structuredClone(oversized);
+  expect(convertReviewAnnotationTextAttachment(oversized, 'viewport', geometry)).toBeNull();
+  expect(oversized).toEqual(snapshot);
+
+  // Rejects invalid projection corners behind the camera plane.
+  const behind = {
+    ...geometry,
+    contentToViewport: [1, 0, 0, 0, 1, 0, 0, 0, -1] as typeof geometry.contentToViewport,
+  };
+  expect(
+    reviewAnnotationTextSelectionCorners(toContent.transform, bounds, 'content', behind)
+  ).toBeNull();
+});

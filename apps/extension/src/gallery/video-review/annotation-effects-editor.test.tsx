@@ -53,7 +53,7 @@ let advanced: ReturnType<typeof useReviewAdvanced>;
 let session: ReturnType<typeof createVideoReviewSession>;
 let blocked = false;
 let holdFlush: (() => Promise<void>) | null = null;
-function setup(inspect = false, withCommands = false) {
+function setup(inspect = false, withCommands = false, retainedSnapshot = snapshot) {
   const renders = vi.fn();
   const initial = createQuickEditAdvancedState();
   initial.ui.mode = 'advanced';
@@ -68,7 +68,7 @@ function setup(inspect = false, withCommands = false) {
       cursor: 0,
       history: [],
       advanced: initial,
-      effectSnapshots: [snapshot],
+      effectSnapshots: [retainedSnapshot],
       createdAt: 1,
       updatedAt: 1,
     },
@@ -116,7 +116,7 @@ function setup(inspect = false, withCommands = false) {
     const id = args.instanceId ?? crypto.randomUUID();
     await args.session.applyAnnotationEffect({
       expectedSourceAssetId: 'source',
-      snapshot,
+      snapshot: retainedSnapshot,
       instance: { ...structuredClone(instance), id, start: args.start, end: args.end ?? 4 },
       resources: [],
       signal: args.signal,
@@ -149,7 +149,7 @@ function setup(inspect = false, withCommands = false) {
       <ReviewAnnotationInspector
         editor={editor}
         id="first"
-        source={source}
+        source={retainedSnapshot.source}
         duration={4}
         busy={false}
       />
@@ -862,12 +862,36 @@ it('commits exact inspector edits once, restores Undo/Redo and cancels without h
 });
 
 it('derives preset presentation through canonical history, rejected edits and persisted reopen', async () => {
-  const { save, render } = setup(true);
+  const theme = { id: 'midnight', label: { en: 'Midnight' } };
+  const preset = {
+    id: 'blue',
+    label: { en: 'Blue' },
+    theme,
+    style: { id: 'blue', label: { en: 'Blue' } },
+    values: { accent: '#73acff' },
+  };
+  const presetSource = JSON.stringify({
+    ...readReviewAnnotationEffectDocument(source),
+    controlPresets: [
+      {
+        id: 'amber',
+        label: { en: 'Amber' },
+        theme,
+        style: { id: 'amber', label: { en: 'Amber' } },
+        values: { accent: '#F2B705' },
+      },
+      preset,
+    ],
+    defaultControlPresetId: 'amber',
+  });
+  const { save, render } = setup(true, false, {
+    ...snapshot,
+    source: presetSource,
+    retainedByteLength: new TextEncoder().encode(presetSource).byteLength,
+  });
   act(() =>
     host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-sdk:appearance"]')!.click()
   );
-  const document = readReviewAnnotationEffectDocument(source)!;
-  const preset = document.controlPresets![1]!;
   const label = () =>
     host.querySelector<HTMLButtonElement>(
       `button[aria-label="${translate('gallery.videoReview.annotationPresets')}"]`
@@ -1337,6 +1361,7 @@ it('keeps an editable text clip with its identity after refusal and saves it onc
     editor.changeText(title.id, (clip) => ({
       ...clip,
       text: 'After refusal',
+      attachment: 'content',
       exit: { ...clip.exit, preset: 'blur' },
     }))
   );
@@ -1345,7 +1370,7 @@ it('keeps an editable text clip with its identity after refusal and saves it onc
     expect(saved.workspace.history).toHaveLength(2);
   });
   expect(editor.lane?.textClips).toMatchObject([
-    { id: title.id, text: 'After refusal', exit: { preset: 'blur' } },
+    { id: title.id, text: 'After refusal', attachment: 'content', exit: { preset: 'blur' } },
   ]);
   expect(editor.lane?.instances).toEqual([instance]);
 });

@@ -89,7 +89,7 @@ import { selectReviewCutTransitionSource } from './cut-transition-frames';
 import {
   drawReviewAnnotationText,
   reviewActiveAnnotationText,
-  reviewViewportAnnotationLayers,
+  reviewAnnotationLayers,
 } from './draw-annotation-text';
 import { drawReviewSceneOverlays } from './render-scene-overlays';
 import { drawReviewWebcam } from './render-webcam';
@@ -672,9 +672,8 @@ async function drawPreparedCanvasFrame(
   const lane = scene.annotationEffects?.lane;
   const nativeText = lane?.enabled ? lane.textClips : undefined;
   const finalAnnotationText = transformMain
-    ? reviewActiveAnnotationText(nativeText ?? [], annotationTextTime)
+    ? reviewActiveAnnotationText(nativeText ?? [], annotationTextTime, 'viewport')
     : [];
-  const endpointText = finalAnnotationText.length ? undefined : nativeText;
   let geometry: ReviewPresentedGeometry;
   await frame.source.prepare?.(signal);
   await frame.camera?.drawable.prepare?.(signal);
@@ -765,7 +764,7 @@ async function drawPreparedCanvasFrame(
         assets.annotations?.describe(frame.resultTime, density, fps, lane?.instances) ?? [];
       const viewportPlans = allPlans.filter((entry) => entry.instance.attachment === 'viewport');
       const streamViewport =
-        !!nativeText?.length &&
+        !!nativeText?.some((clip) => (clip.attachment ?? 'viewport') === 'viewport') &&
         viewportPlans.length > 0 &&
         allPlans.length > EFFECT_RUNTIME_RESOURCE_LIMITS.maxLiveCanvases;
       const plans = streamViewport
@@ -851,12 +850,14 @@ async function drawPreparedCanvasFrame(
                   }
                 : {}),
               ...(annotations ? { annotationFrames: annotations.entries } : {}),
-              ...(endpointText && !streamViewport
+              ...(nativeText
                 ? {
                     annotationText: {
-                      clips: endpointText,
-                      plane: dimensions.canonical,
+                      clips: nativeText,
+                      viewport: dimensions.canonical,
+                      content: scene.source,
                       resultTime: annotationTextTime,
+                      includeViewport: !streamViewport && !transformMain,
                     },
                   }
                 : {}),
@@ -868,9 +869,9 @@ async function drawPreparedCanvasFrame(
         annotations?.release();
       }
       if (streamViewport && assets.annotations) {
-        const layers = reviewViewportAnnotationLayers(
+        const layers = reviewAnnotationLayers(
           viewportPlans,
-          endpointText ?? [],
+          transformMain ? [] : (nativeText ?? []),
           annotationTextTime
         );
         const target = { x: 0, y: 0, width: canvas.width, height: canvas.height };

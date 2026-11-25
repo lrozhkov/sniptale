@@ -28,6 +28,8 @@ import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advan
 import { reviewPresentedGeometry } from './gpu-preview-geometry';
 import { createReviewExportDiagnostics } from './export-diagnostics';
 import { EffectRuntimeFrameError } from '../../features/video/composition/effect-runtime/runtime/frame-error';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { reviewAnnotationLayers } from './draw-annotation-text';
 
 const io = vi.hoisted(() => ({
   order: [] as string[],
@@ -2869,19 +2871,41 @@ it('admits the GPU resource ledger for an enhanced export before submitting its 
 });
 
 it('reuses the pinned GLSL fallback for decorated endpoints and releases it with the scene', async () => {
-  const { resources } = setup();
+  const { resources, leases } = setup();
   const lose = vi.fn();
   const getExtension = vi.fn(() => ({ loseContext: lose }));
   const glCanvas = { width: 0, height: 0, getContext: vi.fn(() => ({ getExtension })) };
   vi.stubGlobal('document', { fonts: document.fonts, createElement: vi.fn(() => glCanvas) });
   const backend = {
-    render: vi.fn(async (_request: unknown) => undefined),
+    render: vi.fn(async (_request: unknown) => {
+      io.order.push('join');
+    }),
     dispose: vi.fn(async () => undefined),
   };
   io.gl.mockReturnValue(backend);
   const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
   const signal = new AbortController().signal;
-  const prepared = await renderer.prepare(scene(), dimensions, signal);
+  const viewport = createReviewAnnotationTextClip('screen', 'Screen', 1.7, 1.9, 0);
+  const content = { ...viewport, id: 'content', attachment: 'content' as const, order: 1 };
+  const titled = scene();
+  titled.annotationEffects = {
+    lane: { enabled: true, instances: [], textClips: [viewport, content] },
+    segments: [],
+    snapshots: [],
+  };
+  io.frame.mockImplementation((_context, request) => request.drawOverlays(null));
+  io.overlays.mockImplementation(({ annotationText }) => {
+    expect(annotationText.includeViewport).toBe(false);
+    const layers = reviewAnnotationLayers(
+      [],
+      annotationText.clips,
+      annotationText.resultTime,
+      'content'
+    );
+    expect(layers).toEqual([{ kind: 'text', order: content.order, clip: content }]);
+    io.order.push('content');
+  });
+  const prepared = await renderer.prepare(titled, dimensions, signal);
   const selection = createGlTransitionSelection('BowTie')!;
   const blend = reviewCutTransitionAt(1.8, [
     {
@@ -2918,6 +2942,19 @@ it('reuses the pinned GLSL fallback for decorated endpoints and releases it with
     height: 360,
   });
   expect(io.frame).toHaveBeenCalledTimes(4);
+  expect(io.overlays).toHaveBeenCalledTimes(4);
+  expect(io.order.filter((event) => ['content', 'join', 'captions'].includes(event))).toEqual([
+    'content',
+    'content',
+    'join',
+    'captions',
+    'content',
+    'content',
+    'join',
+    'captions',
+  ]);
+  const glyphs = leases.flatMap(({ context }) => vi.mocked(context.fillText).mock.calls);
+  expect(glyphs.map(([text]) => text)).toEqual(['Screen', 'Screen']);
   expect(io.transition).not.toHaveBeenCalled();
   expect(resources.bytes).toHaveBeenCalledWith('preview-gl-transition', 640 * 360 * 12 + 32768);
   expect(lose).not.toHaveBeenCalled();

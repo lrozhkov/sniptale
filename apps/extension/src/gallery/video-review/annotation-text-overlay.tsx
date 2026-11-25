@@ -1,5 +1,14 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent,
+} from 'react';
 import { translate } from '../../platform/i18n';
+import { projectQuickEditPoint } from '../../features/video/composition/motion/spatial-geometry';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
 import type { ReviewAnnotationEffectTransform } from '../../features/video/review/annotation-effects/types';
 import {
@@ -10,22 +19,36 @@ import {
   prepareReviewAnnotationTextLayout,
   reviewAnnotationTextSelectionBounds,
 } from '../../workflows/video-review/annotation-text-layout';
+import {
+  reviewAnnotationClipPolygons,
+  reviewAnnotationPlanePoint,
+  reviewAnnotationTextAttachment,
+  reviewAnnotationTextSelectionCorners,
+  type ReviewAnnotationGeometry,
+} from './annotation-effects-geometry';
 import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import { deferReviewGesture } from './note-transitions';
 
+type Point = { x: number; y: number };
+type Size = { width: number; height: number };
 type Drag = {
-  node: SVGRectElement;
+  node: SVGGeometryElement;
   pointerId: number;
-  start: { x: number; y: number };
-  delta: { x: number; y: number };
+  start: Point;
+  delta: Point;
   transform: ReviewAnnotationEffectTransform;
-  size: { width: number; height: number };
+  size: Size;
+  content?: {
+    geometry: ReviewAnnotationGeometry;
+    startPlane: Point;
+    point: Point;
+    valid: boolean;
+  };
   ready: boolean;
   ended: boolean;
   moved: boolean;
   admission?: ReturnType<typeof deferReviewGesture>;
 };
-type Size = { width: number; height: number };
 
 function move(transform: ReviewAnnotationEffectTransform, x: number, y: number) {
   return {
@@ -35,16 +58,30 @@ function move(transform: ReviewAnnotationEffectTransform, x: number, y: number) 
   };
 }
 
-/** Selected native text uses the viewport plane and the annotation gesture transaction. */
+function canonicalPointer(
+  svg: SVGSVGElement,
+  geometry: ReviewAnnotationGeometry,
+  event: Pick<PointerEvent, 'clientX' | 'clientY'>
+): Point | null {
+  const bounds = svg.getBoundingClientRect();
+  if (!(bounds.width > 0 && bounds.height > 0)) return null;
+  return {
+    x: ((event.clientX - bounds.left) * geometry.viewport.width) / bounds.width,
+    y: ((event.clientY - bounds.top) * geometry.viewport.height) / bounds.height,
+  };
+}
+
+/** Selected native text uses its attachment plane and the annotation gesture transaction. */
 export function ReviewAnnotationTextOverlay({
   binding,
+  geometry,
   size,
-  plane = size,
 }: {
   binding: ReviewAnnotationEditing;
+  geometry: ReviewAnnotationGeometry;
   size: Size;
-  plane?: Size;
 }) {
+  const clipPathId = useId();
   const drag = useRef<Drag | null>(null);
   const measurement = useRef<CanvasRenderingContext2D | null | undefined>(undefined);
   const editorRef = useRef(binding.editor);
@@ -95,11 +132,18 @@ export function ReviewAnnotationTextOverlay({
       cancel();
     };
   }, [clipId]);
+  const { window: windowClip, crop: cropClip } = useMemo(
+    () => reviewAnnotationClipPolygons(geometry),
+    [geometry]
+  );
   if (!clip?.enabled || binding.time < clip.start || binding.time >= clip.end) return null;
+  const attachment = reviewAnnotationTextAttachment(clip);
+  const { viewport } = geometry;
+  const textPlane = geometry[attachment];
   const { transform } = clip;
-  const centerX = (transform.x + transform.width / 2) * plane.width;
-  const centerY = (transform.y + transform.height / 2) * plane.height;
-  const fontSize = clip.fontSize * plane.height;
+  const centerX = (transform.x + transform.width / 2) * textPlane.width;
+  const centerY = (transform.y + transform.height / 2) * textPlane.height;
+  const fontSize = clip.fontSize * textPlane.height;
   if (text.trim() && measurement.current === undefined)
     measurement.current = document.createElement('canvas').getContext('2d');
   const context = measurement.current;
@@ -108,15 +152,33 @@ export function ReviewAnnotationTextOverlay({
       prepareReviewAnnotationTextLayout(
         context,
         clip,
-        transform.width * plane.width,
+        transform.width * textPlane.width,
         fontSize,
         appearance
       ),
       appearance,
       fontSize
     )) ?? { x: -fontSize / 2, y: -fontSize / 2, width: fontSize, height: fontSize };
+  const corners =
+    attachment === 'content'
+      ? reviewAnnotationTextSelectionCorners(transform, bounds, 'content', geometry)
+      : null;
+  if (attachment === 'content' && !corners) return null;
   const preview = (current: Drag) => {
     if (!current.ready || !current.moved) return;
+    if (current.content) {
+      if (!current.content.valid) return;
+      editorRef.current.previewGesture({
+        transform: move(
+          current.transform,
+          (current.content.point.x - current.content.startPlane.x) /
+            current.content.geometry.content.width,
+          (current.content.point.y - current.content.startPlane.y) /
+            current.content.geometry.content.height
+        ),
+      });
+      return;
+    }
     editorRef.current.previewGesture({
       transform: move(
         current.transform,
@@ -125,19 +187,32 @@ export function ReviewAnnotationTextOverlay({
       ),
     });
   };
-  const update = (event: PointerEvent<SVGRectElement>, current: Drag) => {
+  const update = (event: PointerEvent<SVGGeometryElement>, current: Drag) => {
     const x = event.clientX - current.start.x;
     const y = event.clientY - current.start.y;
     current.delta = { x, y };
+    if (current.content) {
+      const svg = current.node.ownerSVGElement;
+      const canonical = svg && canonicalPointer(svg, current.content.geometry, event);
+      const projected =
+        canonical && reviewAnnotationPlanePoint(current.content.geometry, 'content', canonical);
+      if (!projected) {
+        current.content.valid = false;
+        return;
+      }
+      current.content.valid = true;
+      current.content.point = projected;
+    }
     if (Math.hypot(x, y) >= 2) current.moved = true;
     preview(current);
   };
-  const finish = (event: PointerEvent<SVGRectElement>, cancelled: boolean) => {
+  const finish = (event: PointerEvent<SVGGeometryElement>, cancelled: boolean) => {
     const current = drag.current;
     if (!current || current.ended || current.pointerId !== event.pointerId) return;
     current.ended = true;
     if (!cancelled) update(event, current);
-    if (cancelled || !current.moved) {
+    const invalid = Boolean(current.content && !current.content.valid);
+    if (cancelled || invalid || !current.moved) {
       drag.current = null;
       current.admission?.cancel();
       if (current.ready) editorRef.current.cancelGesture();
@@ -151,97 +226,146 @@ export function ReviewAnnotationTextOverlay({
     if (current.node.hasPointerCapture(current.pointerId))
       current.node.releasePointerCapture(current.pointerId);
   };
+  const interactiveProps = {
+    fill: 'transparent',
+    stroke: 'var(--sniptale-color-accent)',
+    vectorEffect: 'non-scaling-stroke' as const,
+    className: binding.busy ? undefined : 'pointer-events-auto touch-none cursor-move',
+    role: 'button' as const,
+    tabIndex: binding.busy ? -1 : 0,
+    'aria-label': translate('gallery.videoReview.annotationTextMove'),
+    'aria-disabled': binding.busy,
+    onPointerDown: (event: PointerEvent<SVGGeometryElement>) => {
+      if (binding.busy || event.button !== 0) return;
+      const pending = drag.current;
+      if (pending && !pending.ended) return;
+      // Save admission can drop an ended gesture without invoking its continuation.
+      pending?.admission?.cancel();
+      drag.current = null;
+      const node = event.currentTarget;
+      const svg = node.ownerSVGElement;
+      const rectBounds = svg?.getBoundingClientRect();
+      if (!svg || !rectBounds?.width || !rectBounds.height) return;
+      let content: Drag['content'];
+      if (attachment === 'content') {
+        const canonical = canonicalPointer(svg, geometry, event);
+        const startPlane = canonical && reviewAnnotationPlanePoint(geometry, 'content', canonical);
+        if (!startPlane) return;
+        content = { geometry, startPlane, point: startPlane, valid: true };
+      }
+      event.stopPropagation();
+      const current: Drag = {
+        node,
+        pointerId: event.pointerId,
+        start: { x: event.clientX, y: event.clientY },
+        delta: { x: 0, y: 0 },
+        transform,
+        size: { width: rectBounds.width, height: rectBounds.height },
+        ...(content ? { content } : {}),
+        ready: false,
+        ended: false,
+        moved: false,
+      };
+      drag.current = current;
+      node.setPointerCapture(event.pointerId);
+      current.admission = deferReviewGesture(binding.beforeAction, () => {
+        if (drag.current !== current) return;
+        current.ready = editorRef.current.beginGesture(clip.id);
+        preview(current);
+      });
+    },
+    onPointerMove: (event: PointerEvent<SVGGeometryElement>) => {
+      const current = drag.current;
+      if (current?.pointerId === event.pointerId && !current.ended) update(event, current);
+    },
+    onPointerUp: (event: PointerEvent<SVGGeometryElement>) => finish(event, false),
+    onPointerCancel: (event: PointerEvent<SVGGeometryElement>) => finish(event, true),
+    onLostPointerCapture: (event: PointerEvent<SVGGeometryElement>) => finish(event, true),
+    onKeyDown: (event: ReactKeyboardEvent<SVGGeometryElement>) => {
+      const delta = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      };
+      const key = event.key;
+      if (
+        binding.busy ||
+        !(key === 'ArrowLeft' || key === 'ArrowRight' || key === 'ArrowUp' || key === 'ArrowDown')
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (!(size.width > 0 && size.height > 0)) return;
+      const step = event.shiftKey ? 10 : 1;
+      const [x, y] = delta[key];
+      let nextTransform: ReviewAnnotationEffectTransform;
+      if (attachment === 'content') {
+        const center = projectQuickEditPoint(geometry.contentToViewport, {
+          x: centerX,
+          y: centerY,
+        });
+        const startPlane = center && reviewAnnotationPlanePoint(geometry, 'content', center);
+        const endPlane =
+          center &&
+          reviewAnnotationPlanePoint(geometry, 'content', {
+            x: center.x + (x! * step * geometry.viewport.width) / size.width,
+            y: center.y + (y! * step * geometry.viewport.height) / size.height,
+          });
+        if (!startPlane || !endPlane) return;
+        nextTransform = move(
+          transform,
+          (endPlane.x - startPlane.x) / geometry.content.width,
+          (endPlane.y - startPlane.y) / geometry.content.height
+        );
+      } else {
+        nextTransform = move(transform, (x! * step) / size.width, (y! * step) / size.height);
+      }
+      const apply = () => {
+        if (!editorRef.current.beginGesture(clip.id)) return;
+        editorRef.current.previewGesture({ transform: nextTransform });
+        void editorRef.current.commitGesture();
+      };
+      if (binding.beforeAction) binding.beforeAction(apply);
+      else apply();
+    },
+  };
   return (
     <svg
       className="pointer-events-none absolute inset-0 h-full w-full"
-      viewBox={`0 0 ${plane.width} ${plane.height}`}
+      viewBox={`0 0 ${viewport.width} ${viewport.height}`}
       preserveAspectRatio="none"
       data-ui="gallery.videoReview.annotationTextOverlay"
     >
-      <rect
-        x={centerX + bounds.x}
-        y={centerY + bounds.y}
-        width={bounds.width}
-        height={bounds.height}
-        transform={`rotate(${(transform.rotation * 180) / Math.PI} ${centerX} ${centerY})`}
-        fill="transparent"
-        stroke="var(--sniptale-color-accent)"
-        vectorEffect="non-scaling-stroke"
-        className={binding.busy ? undefined : 'pointer-events-auto touch-none cursor-move'}
-        role="button"
-        tabIndex={binding.busy ? -1 : 0}
-        aria-label={translate('gallery.videoReview.annotationTextMove')}
-        aria-disabled={binding.busy}
-        onPointerDown={(event) => {
-          if (binding.busy || event.button !== 0) return;
-          const pending = drag.current;
-          if (pending && !pending.ended) return;
-          // Save admission can drop an ended gesture without invoking its continuation.
-          pending?.admission?.cancel();
-          drag.current = null;
-          const node = event.currentTarget;
-          const bounds = node.ownerSVGElement?.getBoundingClientRect();
-          if (!bounds?.width || !bounds.height) return;
-          event.stopPropagation();
-          const current: Drag = {
-            node,
-            pointerId: event.pointerId,
-            start: { x: event.clientX, y: event.clientY },
-            delta: { x: 0, y: 0 },
-            transform,
-            size: { width: bounds.width, height: bounds.height },
-            ready: false,
-            ended: false,
-            moved: false,
-          };
-          drag.current = current;
-          node.setPointerCapture(event.pointerId);
-          current.admission = deferReviewGesture(binding.beforeAction, () => {
-            if (drag.current !== current) return;
-            current.ready = editorRef.current.beginGesture(clip.id);
-            preview(current);
-          });
-        }}
-        onPointerMove={(event) => {
-          const current = drag.current;
-          if (current?.pointerId === event.pointerId && !current.ended) update(event, current);
-        }}
-        onPointerUp={(event) => finish(event, false)}
-        onPointerCancel={(event) => finish(event, true)}
-        onLostPointerCapture={(event) => finish(event, true)}
-        onKeyDown={(event) => {
-          const delta = {
-            ArrowLeft: [-1, 0],
-            ArrowRight: [1, 0],
-            ArrowUp: [0, -1],
-            ArrowDown: [0, 1],
-          };
-          const key = event.key;
-          if (
-            binding.busy ||
-            !(
-              key === 'ArrowLeft' ||
-              key === 'ArrowRight' ||
-              key === 'ArrowUp' ||
-              key === 'ArrowDown'
-            )
-          )
-            return;
-          event.preventDefault();
-          event.stopPropagation();
-          const step = event.shiftKey ? 10 : 1;
-          const [x, y] = delta[key];
-          const apply = () => {
-            if (!editorRef.current.beginGesture(clip.id)) return;
-            editorRef.current.previewGesture({
-              transform: move(transform, (x! * step) / size.width, (y! * step) / size.height),
-            });
-            void editorRef.current.commitGesture();
-          };
-          if (binding.beforeAction) binding.beforeAction(apply);
-          else apply();
-        }}
-      />
+      {attachment === 'content' && windowClip && (
+        <defs>
+          <clipPath id={clipPathId}>
+            <polygon points={windowClip} />
+          </clipPath>
+          {cropClip ? (
+            <clipPath id={`${clipPathId}-crop`}>
+              <polygon points={cropClip} clipPath={`url(#${clipPathId})`} />
+            </clipPath>
+          ) : null}
+        </defs>
+      )}
+      {attachment === 'content' && corners ? (
+        <g clipPath={windowClip ? `url(#${clipPathId}${cropClip ? '-crop' : ''})` : undefined}>
+          <polygon
+            points={corners.map((point) => `${point.x},${point.y}`).join(' ')}
+            {...interactiveProps}
+          />
+        </g>
+      ) : (
+        <rect
+          x={centerX + bounds.x}
+          y={centerY + bounds.y}
+          width={bounds.width}
+          height={bounds.height}
+          transform={`rotate(${(transform.rotation * 180) / Math.PI} ${centerX} ${centerY})`}
+          {...interactiveProps}
+        />
+      )}
     </svg>
   );
 }

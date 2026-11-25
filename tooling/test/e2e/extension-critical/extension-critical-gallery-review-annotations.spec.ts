@@ -1042,7 +1042,7 @@ for (const locale of ['en', 'ru'] as const) {
 
       await selectCatalogOption(
         button('gallery.videoReview.annotationEffectsAdd'),
-        templates[4][locale]
+        templates[2][locale]
       );
       await expect(plates).toHaveCount(2);
       await expect(
@@ -1050,6 +1050,39 @@ for (const locale of ['en', 'ru'] as const) {
       ).toBeVisible();
       await plates.filter({ hasText: 'Заголовок' }).click();
       await expect(inspector).toBeVisible();
+      const placement = inspector.getByRole('tab', {
+        name: label('gallery.videoReview.annotationPlacement'),
+      });
+      const attachment = inspector.getByRole('button', {
+        name: label('gallery.videoReview.annotationAttachment'),
+        exact: true,
+      });
+      const screen = label('gallery.videoReview.annotationViewportAttachment');
+      const content = label('gallery.videoReview.annotationContentAttachment');
+      const beforeAttachment = await clip();
+      await placement.click();
+      await expect(attachment).toHaveText(screen);
+      await selectCatalogOption(attachment, content);
+      await expect.poll(async () => (await clip())?.attachment).toBe('content');
+      await expect(attachment).toHaveText(content);
+      const firstContent = await clip();
+      await button('gallery.videoReview.undo').click();
+      await expect.poll(clip).toEqual(beforeAttachment);
+      await button('gallery.videoReview.redo').click();
+      await expect.poll(clip).toEqual(firstContent);
+      if (!(await attachment.isVisible())) await placement.click();
+      await selectCatalogOption(attachment, screen);
+      await expect.poll(async () => (await clip())?.attachment).toBe('viewport');
+      await selectCatalogOption(attachment, content);
+      await expect.poll(async () => (await clip())?.attachment).toBe('content');
+      const positionX = inspector.getByRole('textbox', {
+        name: label('gallery.videoReview.annotationX'),
+        exact: true,
+      });
+      await positionX.fill('25');
+      await positionX.press('Enter');
+      await expect.poll(async () => (await clip())?.transform.x).toBeCloseTo(0.25, 4);
+      await page.screenshot({ path: info.outputPath('text-placement.png'), fullPage: false });
       const saved = await clip();
       const savedProject = projectId();
       await page.goto(
@@ -1059,6 +1092,8 @@ for (const locale of ['en', 'ru'] as const) {
       await plates.filter({ hasText: 'Заголовок' }).click();
       await expect(inspector).toBeVisible();
       await expect.poll(clip).toEqual(saved);
+      await placement.click();
+      await expect(attachment).toHaveText(content);
 
       if (await appearanceTab.isVisible()) await appearanceTab.click();
       await selectCatalogOption(

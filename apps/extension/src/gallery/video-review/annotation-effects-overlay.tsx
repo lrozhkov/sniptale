@@ -24,10 +24,10 @@ import {
   projectReviewAnnotationEffect,
   sampleReviewAnnotationEffect,
 } from '../../features/video/review/annotation-effects/timing';
-import { projectQuickEditPoint } from '../../features/video/composition/motion/spatial-geometry';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import {
   reviewAnnotationBodyGeometry,
+  reviewAnnotationClipPolygons,
   setReviewAnnotationBodyBounds,
   reviewAnnotationBodyMeasurementKey,
   previewReviewAnnotationDrag,
@@ -408,43 +408,12 @@ export function ReviewAnnotationOverlay({
       void latest.current.editor.commitGesture();
     });
   };
-  const clip = useMemo(() => {
-    const { rect, radius, projection } = geometry.clip;
-    const r = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2));
-    const points: Point[] = [];
-    for (const [x, y, start] of [
-      [rect.x + rect.width - r, rect.y + r, -Math.PI / 2],
-      [rect.x + rect.width - r, rect.y + rect.height - r, 0],
-      [rect.x + r, rect.y + rect.height - r, Math.PI / 2],
-      [rect.x + r, rect.y + r, Math.PI],
-    ]) {
-      if (x === undefined || y === undefined || start === undefined) continue;
-      for (let index = 0; index <= 12; index++) {
-        const angle = start + (index * Math.PI) / 24;
-        const point = projectQuickEditPoint(projection, {
-          x: x + r * Math.cos(angle),
-          y: y + r * Math.sin(angle),
-        });
-        if (point) points.push(point);
-      }
-    }
-    return points.map((point) => `${point.x},${point.y}`).join(' ');
-  }, [geometry]);
+  const { window: clip, crop: cropClip } = useMemo(
+    () => reviewAnnotationClipPolygons(geometry),
+    [geometry]
+  );
   const rx = (5 * geometry.viewport.width) / Math.max(1, size.width),
     ry = (5 * geometry.viewport.height) / Math.max(1, size.height);
-  const crop = geometry.clip.crop;
-  const cropClip = crop
-    ? [
-        { x: crop.x, y: crop.y },
-        { x: crop.x + crop.width, y: crop.y },
-        { x: crop.x + crop.width, y: crop.y + crop.height },
-        { x: crop.x, y: crop.y + crop.height },
-      ]
-        .map((point) => projectQuickEditPoint(geometry.clip.projection, point))
-        .filter((point) => point !== null)
-        .map((point) => `${point.x},${point.y}`)
-        .join(' ')
-    : null;
   return (
     <svg
       data-ui="gallery.videoReview.annotationOverlay"

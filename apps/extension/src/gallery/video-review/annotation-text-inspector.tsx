@@ -1,5 +1,5 @@
-import { Clapperboard, Copy, Paintbrush, Trash2, Type } from 'lucide-react';
-import { useRef } from 'react';
+import { Clapperboard, Copy, Move, Paintbrush, Trash2, Type } from 'lucide-react';
+import { useRef, useSyncExternalStore } from 'react';
 import {
   REVIEW_TEXT_DIRECTIONS,
   REVIEW_TEXT_LOOPS,
@@ -12,6 +12,11 @@ import { applyReviewTextTemplate } from '../../features/video/review/annotation-
 import { ReviewAnnotationTextAppearance } from './annotation-text-appearance';
 import { useReviewAnnotationTextTemplates } from './annotation-text-templates';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
+import {
+  convertReviewAnnotationTextAttachment,
+  reviewAnnotationTextAttachment,
+} from './annotation-effects-geometry';
+import { AnnotationNumeric } from './annotation-effects-numeric';
 import {
   ReviewButton,
   reviewDeleteButtonClassName,
@@ -73,6 +78,12 @@ export function ReviewAnnotationTextInspector({ editor, clip, busy }: Props) {
           />
         </>
       ),
+    },
+    {
+      id: 'placement',
+      label: translate('gallery.videoReview.annotationPlacement'),
+      icon: Move,
+      content: <ReviewAnnotationTextPlacement editor={editor} clip={visible} disabled={disabled} />,
     },
     {
       id: 'appearance',
@@ -142,6 +153,127 @@ export function ReviewAnnotationTextInspector({ editor, clip, busy }: Props) {
       )}
       <ReviewInspectorSections sections={sections} rememberSection={false} />
     </div>
+  );
+}
+
+function ReviewAnnotationTextPlacement({
+  editor,
+  clip,
+  disabled,
+}: Pick<Props, 'editor' | 'clip'> & { disabled: boolean }) {
+  const geometry = useSyncExternalStore(editor.geometry.subscribe, editor.geometry.read);
+  const attachment = reviewAnnotationTextAttachment(clip);
+  const opposite = attachment === 'content' ? 'viewport' : 'content';
+  const converted = geometry
+    ? convertReviewAnnotationTextAttachment(clip, opposite, geometry)
+    : null;
+  const place = (patch: Partial<ReviewAnnotationTextClip['transform']>) => ({
+    transform: { ...clip.transform, ...patch },
+  });
+  const placementNumber = (
+    key: string,
+    label: string,
+    value: number,
+    patch: (next: number) => { transform: ReviewAnnotationTextClip['transform'] },
+    min: number,
+    max: number,
+    unit: '%' | 'deg'
+  ) => (
+    <AnnotationNumeric
+      editor={editor}
+      id={clip.id}
+      patch={patch}
+      key={key}
+      label={label}
+      value={value}
+      disabled={disabled}
+      min={min}
+      max={max}
+      step={1}
+      unit={unit}
+      stepperPlacement="sides"
+    />
+  );
+  return (
+    <>
+      <SelectField
+        className={reviewSelectFieldClassName}
+        label={translate('gallery.videoReview.annotationAttachment')}
+        value={attachment}
+        disabled={disabled}
+        options={[
+          {
+            value: 'content',
+            label: translate('gallery.videoReview.annotationContentAttachment'),
+            disabled: attachment !== 'content' && !converted,
+          },
+          {
+            value: 'viewport',
+            label: translate('gallery.videoReview.annotationViewportAttachment'),
+            disabled: attachment !== 'viewport' && !converted,
+          },
+        ]}
+        onChange={(nextAttachment) => {
+          if (!geometry || nextAttachment === attachment) return;
+          editor.changeText(clip.id, (current) => {
+            const acceptedGeometry = editor.geometry.read();
+            if (!acceptedGeometry) return current;
+            return (
+              convertReviewAnnotationTextAttachment(current, nextAttachment, acceptedGeometry) ??
+              current
+            );
+          });
+        }}
+      />
+      {!converted && (
+        <div role="status">{translate('gallery.videoReview.annotationAttachmentUnavailable')}</div>
+      )}
+      {placementNumber(
+        'x',
+        translate('gallery.videoReview.annotationX'),
+        clip.transform.x * 100,
+        (x) => place({ x: x / 100 }),
+        -1600,
+        1600,
+        '%'
+      )}
+      {placementNumber(
+        'y',
+        translate('gallery.videoReview.annotationY'),
+        clip.transform.y * 100,
+        (y) => place({ y: y / 100 }),
+        -1600,
+        1600,
+        '%'
+      )}
+      {placementNumber(
+        'width',
+        translate('gallery.videoReview.annotationWidth'),
+        clip.transform.width * 100,
+        (width) => place({ width: width / 100 }),
+        0.01,
+        1600,
+        '%'
+      )}
+      {placementNumber(
+        'height',
+        translate('gallery.videoReview.annotationHeight'),
+        clip.transform.height * 100,
+        (height) => place({ height: height / 100 }),
+        0.01,
+        1600,
+        '%'
+      )}
+      {placementNumber(
+        'rotation',
+        translate('gallery.videoReview.annotationRotation'),
+        (clip.transform.rotation * 180) / Math.PI,
+        (rotation) => place({ rotation: (rotation * Math.PI) / 180 }),
+        -360,
+        360,
+        'deg'
+      )}
+    </>
   );
 }
 

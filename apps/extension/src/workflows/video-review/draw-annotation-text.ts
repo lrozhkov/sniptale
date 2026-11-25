@@ -56,7 +56,7 @@ export function drawReviewAnnotationText(
   clip: ReviewAnnotationTextClip,
   time: number,
   plane: Size,
-  output: Size
+  output: Size & { x?: number; y?: number }
 ) {
   const sample = sampleReviewAnnotationText(clip, time);
   if (!sample || !clip.text.trim()) return;
@@ -72,6 +72,7 @@ export function drawReviewAnnotationText(
   const viewport = localViewport(plane, x, y, angle, motion.scaleX, motion.scaleY);
   context.save();
   try {
+    if (output.x || output.y) context.translate(output.x ?? 0, output.y ?? 0);
     context.scale(output.width / plane.width, output.height / plane.height);
     context.translate(x, y);
     context.rotate(angle);
@@ -247,15 +248,16 @@ function paintTextBackground(
   }
 }
 
-/** Both backends composite viewport text and package graphics in authored stacking order. */
-export function reviewViewportAnnotationLayers<T extends { instance: { order: number } }>(
+/** Both backends composite text and package graphics in authored stacking order per plane. */
+export function reviewAnnotationLayers<T extends { instance: { order: number } }>(
   packages: readonly T[],
   clips: readonly ReviewAnnotationTextClip[],
-  time: number
+  time: number,
+  attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport'
 ) {
   return [
     ...packages.map((frame) => ({ kind: 'package' as const, order: frame.instance.order, frame })),
-    ...reviewActiveAnnotationText(clips, time).map((clip) => ({
+    ...reviewActiveAnnotationText(clips, time, attachment).map((clip) => ({
       kind: 'text' as const,
       order: clip.order,
       clip,
@@ -265,9 +267,17 @@ export function reviewViewportAnnotationLayers<T extends { instance: { order: nu
 
 export function reviewActiveAnnotationText(
   clips: readonly ReviewAnnotationTextClip[],
-  time: number
+  time: number,
+  attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport'
 ) {
   return clips
-    .filter((clip) => clip.enabled && !!clip.text.trim() && time >= clip.start && time < clip.end)
+    .filter(
+      (clip) =>
+        (clip.attachment ?? 'viewport') === attachment &&
+        clip.enabled &&
+        !!clip.text.trim() &&
+        time >= clip.start &&
+        time < clip.end
+    )
     .sort((a, b) => a.order - b.order);
 }

@@ -476,17 +476,31 @@ describe('immutable byte verification', () => {
   });
 });
 
-it('admits native text and phases in schema 35 and rejects malformed or downgraded data', () => {
+it('admits legacy native text in schema 35 and requires schema 36 for attachment', () => {
   const content = createQuickEditAdvancedContent();
   const text = createReviewAnnotationTextClip('title', 'Результат 👩🏽‍💻', 5, 7, 1);
   text.entrance.preset = 'cascade';
   text.loop.preset = 'sway';
   text.exit.preset = 'fade';
   const lane = { enabled: true, instances: [instance()], textClips: [text] };
-  expect(loadQuickEditAdvancedContentState({ ...content, annotationEffects: lane })).toEqual({
-    ...content,
-    annotationEffects: lane,
-  });
+  expect(
+    loadQuickEditAdvancedContentState({ ...content, schemaVersion: 35, annotationEffects: lane })
+  ).toEqual({ ...content, schemaVersion: 36, annotationEffects: lane });
+  for (const attachment of ['content', 'viewport'] as const) {
+    const attached = { ...lane, textClips: [{ ...text, attachment }] };
+    expect(loadQuickEditAdvancedContentState({ ...content, annotationEffects: attached })).toEqual({
+      ...content,
+      schemaVersion: 36,
+      annotationEffects: attached,
+    });
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...content,
+        schemaVersion: 35,
+        annotationEffects: attached,
+      })
+    ).toBeNull();
+  }
   expect(loadQuickEditAdvancedContentState({ ...content, schemaVersion: 34 })).toEqual(content);
   expect(
     loadQuickEditAdvancedContentState({ ...content, schemaVersion: 34, annotationEffects: lane })
@@ -496,6 +510,8 @@ it('admits native text and phases in schema 35 and rejects malformed or downgrad
     { ...text, order: 0 },
     { ...text, end: text.start },
     { ...text, color: 'url(https://example.test)' },
+    { ...text, attachment: 'unknown' },
+    { ...text, attachment: null },
     { ...text, loop: { ...text.loop, period: 0 } },
     { ...text, exit: { ...text.exit, preset: 'unknown' } },
   ]) {

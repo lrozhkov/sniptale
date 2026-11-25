@@ -1436,6 +1436,7 @@ it('publishes native text atomically through conflict, retry, history and reopen
   const { workspace } = await openVideoWorkspace(id, source);
   const before = reviewAdvancedContentBaseline(workspace.advanced);
   const title = createReviewAnnotationTextClip('title', 'Результат 👩🏽‍💻', 5, 8, 0);
+  title.attachment = 'content';
   title.entrance.preset = 'cascade';
   title.loop.preset = 'shine';
   title.exit.preset = 'fade';
@@ -1453,6 +1454,13 @@ it('publishes native text atomically through conflict, retry, history and reopen
       after: { ...before, annotationEffects: lane },
     },
   };
+  await expect(
+    commitVideoWorkspace({
+      ...args,
+      operation: { ...args.operation, after: { ...args.operation.after, schemaVersion: 35 } },
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect((await readVideoWorkspace(id))?.workspace).toEqual(workspace);
   harness.failure = true;
   await expect(commitVideoWorkspace(args)).rejects.toMatchObject({ name: 'QuotaExceededError' });
   expect((await readVideoWorkspace(id))?.workspace).toEqual(workspace);

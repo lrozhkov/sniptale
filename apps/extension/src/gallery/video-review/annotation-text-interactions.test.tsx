@@ -11,6 +11,11 @@ import { reviewBuiltinTextTemplates } from '../../features/video/review/annotati
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { prepareTranslations, translate, type AppLocale } from '../../platform/i18n';
 import { catalogFixtureMessages } from '../../platform/i18n/catalog-fixture.test-support';
+import {
+  createReviewAnnotationGeometry,
+  reviewAnnotationTextAttachment,
+  type ReviewAnnotationGeometry,
+} from './annotation-effects-geometry';
 import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import { ReviewAnnotationTextInspector } from './annotation-text-inspector';
 import { ReviewAnnotationTextOverlay } from './annotation-text-overlay';
@@ -695,8 +700,14 @@ it('cancels or confirms a text draft and routes retry through the editor', () =>
 });
 
 function renderOverlay(binding: ReviewAnnotationEditing, plane = size) {
+  const geometry = createReviewAnnotationGeometry({
+    source: size,
+    output: plane,
+    background: { enabled: false },
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  })!;
   act(() =>
-    root.render(<ReviewAnnotationTextOverlay binding={binding} size={size} plane={plane} />)
+    root.render(<ReviewAnnotationTextOverlay binding={binding} size={size} geometry={geometry} />)
   );
   const view = host.querySelector('svg');
   const target = view?.querySelector('rect');
@@ -867,3 +878,219 @@ it.each([false, true])(
     expect(editor.commitGesture).toHaveBeenCalledOnce();
   }
 );
+
+it('switches text attachment in Placement and rejects unavailable conversions', async () => {
+  const { editor } = fixture();
+  let currentGeometry: ReviewAnnotationGeometry | null = null;
+  const listeners = new Set<() => void>();
+  const setGeometry = (next: ReviewAnnotationGeometry | null) => {
+    currentGeometry = next;
+    for (const listener of listeners) listener();
+  };
+  let value = title;
+  const previewGesture = vi.fn();
+  const commitGesture = vi.fn(async () => true);
+  function Harness() {
+    const [clip, setClip] = useState(title);
+    value = clip;
+    const lane = { ...editor.lane, textClips: [clip] };
+    return (
+      <ReviewInspectorPresentation value="all">
+        <ReviewAnnotationTextInspector
+          clip={clip}
+          busy={false}
+          editor={{
+            ...editor,
+            lane,
+            previewLane: lane,
+            geometry: {
+              read: () => currentGeometry,
+              subscribe: (listener) => {
+                listeners.add(listener);
+                return () => {
+                  listeners.delete(listener);
+                };
+              },
+            },
+            changeText: (_id, edit) => setClip(edit),
+            previewGesture,
+            commitGesture,
+          }}
+        />
+      </ReviewInspectorPresentation>
+    );
+  }
+  act(() => root.render(<Harness />));
+
+  // Unavailable feedback when geometry is absent.
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    labels('gallery.videoReview.annotationAttachmentUnavailable')
+  );
+
+  // Publishing valid zoomed geometry enables attachment switching and preserves visual placement.
+  const zoomGeometry = createReviewAnnotationGeometry({
+    source: { width: 640, height: 360 },
+    output: { width: 1280, height: 720 },
+    camera: { scale: 2, centerX: 0.5, centerY: 0.5 },
+    background: { enabled: false },
+  })!;
+  act(() => setGeometry(zoomGeometry));
+  expect(host.querySelector('[role="status"]')).toBeNull();
+
+  await choose(
+    'gallery.videoReview.annotationAttachment',
+    'gallery.videoReview.annotationContentAttachment'
+  );
+  expect(reviewAnnotationTextAttachment(value)).toBe('content');
+  expect(value.transform.width).toBeCloseTo(title.transform.width / 2, 8);
+  expect(value.transform.height).toBeCloseTo(title.transform.height / 2, 8);
+  expect(value.fontSize).toBeCloseTo(title.fontSize / 2, 8);
+
+  // Editing canonical placement fields previews and commits transform updates.
+  setValue('gallery.videoReview.annotationX', '25');
+  setValue('gallery.videoReview.annotationRotation', '45');
+  expect(previewGesture).toHaveBeenCalledWith({
+    transform: expect.objectContaining({ x: 0.25 }),
+  });
+  expect(previewGesture).toHaveBeenCalledWith({
+    transform: expect.objectContaining({ rotation: Math.PI / 4 }),
+  });
+  expect(commitGesture).toHaveBeenCalledTimes(2);
+
+  // Out-of-range geometry disables switching and shows placement feedback without mutating clip.
+  const reflected = {
+    ...zoomGeometry,
+    contentToViewport: [-2, 0, 0, 0, 2, 0, 0, 0, 1] as typeof zoomGeometry.contentToViewport,
+    viewportToContent: [-0.5, 0, 0, 0, 0.5, 0, 0, 0, 1] as typeof zoomGeometry.viewportToContent,
+  };
+  act(() => setGeometry(reflected));
+  expect(host.querySelector('[role="status"]')?.textContent).toContain(
+    labels('gallery.videoReview.annotationAttachmentUnavailable')
+  );
+  expect(reviewAnnotationTextAttachment(value)).toBe('content');
+});
+
+it('moves projected content text with pointer and keyboard and cancels invalid projections', () => {
+  const zoomGeometry = createReviewAnnotationGeometry({
+    source: { width: 640, height: 360 },
+    output: { width: 1280, height: 720 },
+    camera: { scale: 2, centerX: 0.5, centerY: 0.5 },
+    background: { enabled: false },
+  })!;
+  const { binding, editor } = fixture();
+  const contentClip = {
+    ...title,
+    attachment: 'content' as const,
+    transform: { x: 0.3, y: 0.3, width: 0.2, height: 0.1, rotation: 0 },
+  };
+  const lane = { ...editor.lane, textClips: [contentClip] };
+  const contentBinding: ReviewAnnotationEditing = {
+    ...binding,
+    editor: { ...editor, lane, previewLane: lane },
+  };
+
+  // With geometry, content overlay renders a projected polygon.
+  act(() =>
+    root.render(
+      <ReviewAnnotationTextOverlay binding={contentBinding} geometry={zoomGeometry} size={size} />
+    )
+  );
+  const svg = host.querySelector('svg')!;
+  const polygon = svg.querySelector<SVGPolygonElement>('polygon[role="button"]')!;
+  expect(polygon).not.toBeNull();
+  expect(svg.getAttribute('viewBox')).toBe('0 0 1280 720');
+  vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 360));
+  Object.assign(polygon, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: vi.fn(() => true),
+    releasePointerCapture: vi.fn(),
+  });
+
+  // Dragging 64 CSS px right (= 128 viewport px = 32 content px = +0.05 normalized x under 2x zoom).
+  const dispatch = (type: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+    Object.defineProperty(event, 'pointerId', { value: 1 });
+    act(() => polygon.dispatchEvent(event));
+  };
+  dispatch('pointerdown', 320, 180);
+  dispatch('pointermove', 384, 216);
+  dispatch('pointerup', 384, 216);
+  expect(editor.previewGesture).toHaveBeenLastCalledWith({
+    transform: {
+      ...contentClip.transform,
+      x: contentClip.transform.x + 0.05,
+      y: contentClip.transform.y + 0.05,
+    },
+  });
+  expect(editor.commitGesture).toHaveBeenCalledOnce();
+
+  // Keyboard Shift+ArrowRight (10 CSS px = 20 viewport px = 5 content px = 5/640 normalized x).
+  act(() => key(polygon, 'ArrowRight', true));
+  expect(editor.previewGesture).toHaveBeenLastCalledWith({
+    transform: {
+      ...contentClip.transform,
+      x: contentClip.transform.x + 5 / 640,
+    },
+  });
+  expect(editor.commitGesture).toHaveBeenCalledTimes(2);
+
+  // Invalid inverse projection refuses both pointer and keyboard commits, including mid-drag release.
+  const horizonGeometry: ReviewAnnotationGeometry = {
+    ...zoomGeometry,
+    viewportToContent: [1, 0, 0, 0, 1, 0, -0.002, 0, 1.5],
+  };
+  act(() =>
+    root.render(
+      <ReviewAnnotationTextOverlay
+        binding={contentBinding}
+        geometry={horizonGeometry}
+        size={size}
+      />
+    )
+  );
+  const horizonSvg = host.querySelector('svg')!;
+  const horizonPolygon = horizonSvg.querySelector<SVGPolygonElement>('polygon[role="button"]')!;
+  vi.spyOn(horizonSvg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 360));
+  Object.assign(horizonPolygon, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: vi.fn(() => true),
+    releasePointerCapture: vi.fn(),
+  });
+  const horizonDispatch = (type: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+    Object.defineProperty(event, 'pointerId', { value: 2 });
+    act(() => horizonPolygon.dispatchEvent(event));
+  };
+  horizonDispatch('pointerdown', 320, 180);
+  horizonDispatch('pointermove', 340, 180);
+  horizonDispatch('pointerup', 400, 180);
+  expect(editor.cancelGesture).toHaveBeenCalledOnce();
+  expect(editor.commitGesture).toHaveBeenCalledTimes(2);
+
+  const invalidInverse: ReviewAnnotationGeometry = {
+    ...zoomGeometry,
+    viewportToContent: [0, 0, 0, 0, 0, 0, 0, 0, 0],
+  };
+  act(() =>
+    root.render(
+      <ReviewAnnotationTextOverlay binding={contentBinding} geometry={invalidInverse} size={size} />
+    )
+  );
+  const badSvg = host.querySelector('svg')!;
+  const badPolygon = badSvg.querySelector<SVGPolygonElement>('polygon[role="button"]')!;
+  vi.spyOn(badSvg, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 360));
+  Object.assign(badPolygon, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: vi.fn(() => true),
+    releasePointerCapture: vi.fn(),
+  });
+  const badDispatch = (type: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+    Object.defineProperty(event, 'pointerId', { value: 3 });
+    act(() => badPolygon.dispatchEvent(event));
+  };
+  badDispatch('pointerdown', 320, 180);
+  badDispatch('pointerup', 384, 216);
+  act(() => key(badPolygon, 'ArrowRight', true));
+  expect(editor.commitGesture).toHaveBeenCalledTimes(2);
+});

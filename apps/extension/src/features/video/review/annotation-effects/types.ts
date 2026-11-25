@@ -75,13 +75,15 @@ export interface ReviewTextLoop {
   amount: number;
 }
 
-/** Native text on the result clock, in normalized coordinates of the final canvas. */
+/** Native text on the result clock, in normalized coordinates of its attachment plane. */
 export interface ReviewAnnotationTextClip {
   id: string;
   enabled: boolean;
   text: string;
   start: number;
   end: number;
+  /** An absent attachment preserves the original viewport placement. */
+  attachment?: ReviewAnnotationEffect['attachment'];
   transform: ReviewAnnotationEffectTransform;
   color: string;
   fontSize: number;

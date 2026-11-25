@@ -38,6 +38,8 @@ import {
 } from '../../features/video/project/scene/background-motion';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import * as annotationText from './draw-annotation-text';
 
 const io = vi.hoisted(() => ({
   create: vi.fn(),
@@ -1169,6 +1171,75 @@ async function dissolveInput(f: ReturnType<typeof fixture>) {
     transition: { blend, frames: { left: { ...retained, timestamp: 1.9 }, right: retained } },
   };
 }
+
+it('projects content text inside both GPU GL endpoints and paints screen text after the join', async () => {
+  const f = fixture();
+  const base = await dissolveInput(f);
+  const viewport = createReviewAnnotationTextClip('screen', 'Screen', 1.7, 1.9, 0);
+  const content = { ...viewport, id: 'content', attachment: 'content' as const, order: 1 };
+  const titled: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      lane: { enabled: true, instances: [], textClips: [viewport, content] },
+      segments: [],
+      snapshots: [],
+    },
+  };
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  const paint = vi.spyOn(annotationText, 'drawReviewAnnotationText').mockImplementation(() => {});
+  try {
+    expect(
+      await f.owner.render({
+        ...base,
+        scene: titled,
+        geometry: reviewPresentedGeometry(titled, dimensions, 1.8, {
+          scale: 2,
+          centerX: 0.5,
+          centerY: 0.5,
+        }),
+        transition: { ...base.transition, blend: { ...base.transition.blend, plan } },
+      })
+    ).toBe(true);
+    expect(paint.mock.calls.map(([, clip, time]) => [clip.id, time])).toEqual([
+      ['content', 1.8],
+      ['content', 1.8],
+      ['screen', 1.8],
+    ]);
+    const rasters = paint.mock.calls.map(([context]) => {
+      const resource = f.allocate.mock.results.find(({ value }) => value.context === context);
+      if (!resource) throw new Error('Expected the text raster lease.');
+      return resource.value.canvas;
+    });
+    const request: Parameters<GpuPreviewRenderer['render']>[0] = io.render.mock.calls[0]![0];
+    const join = request.layers[0]!.source;
+    if (!('kind' in join) || join.kind !== 'group') throw new Error('Expected the GL join.');
+    expect(join.composition?.kind).toBe('gl-transition');
+    expect(join.layers).toHaveLength(2);
+    for (const [index, layer] of join.layers.entries()) {
+      const endpoint = layer.source;
+      if (!('kind' in endpoint) || endpoint.kind !== 'group')
+        throw new Error('Expected a composed GL endpoint.');
+      const projected = endpoint.layers.find(
+        ({ source }) =>
+          'kind' in source &&
+          source.kind === 'group' &&
+          source.layers.some((item) => item.source === rasters[index] && item.operationClip)
+      );
+      expect(projected?.inverse).toBeDefined();
+    }
+    expect(request.layers.filter((layer) => layer.source === rasters[2])).toHaveLength(1);
+  } finally {
+    paint.mockRestore();
+    f.owner.dispose();
+  }
+});
+
 it('keeps raw annotation outputs through a controlled fence and disposes without a late publication', async () => {
   const f = fixture();
   const annotation = borrowedAnnotations();

@@ -580,7 +580,7 @@ export function createReviewGpuPreview(args: {
         );
       const finalAnnotationText =
         transformMain && lane?.enabled
-          ? reviewActiveAnnotationText(lane.textClips ?? [], geometry.resultTime)
+          ? reviewActiveAnnotationText(lane.textClips ?? [], geometry.resultTime, 'viewport')
           : [];
       const { annotations } = input;
       const sceneAnnotations: ReviewGpuSceneInput['annotations'] =

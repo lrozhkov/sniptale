@@ -49,13 +49,9 @@ import {
 } from '../../features/video/composition/draw/pointer-feedback';
 import { drawReviewKeys } from './render-key-animation';
 import { type createReviewAnnotationRenderer } from './annotation-renderer';
-import { drawReviewAnnotationText, reviewViewportAnnotationLayers } from './draw-annotation-text';
+import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
-import {
-  reviewGpuAnnotationLayer,
-  reviewGpuAnnotationGroup,
-  reviewGpuAnnotationDensity,
-} from './gpu-preview-annotations';
+import { reviewGpuAnnotationLayer, reviewGpuAnnotationDensity } from './gpu-preview-annotations';
 import { reviewSplitScreenAt, reviewSplitCameraStyle } from './camera-split-screen';
 import type { createWatermarkRenderer } from '../../features/video/composition/canvas/watermark';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
@@ -163,6 +159,37 @@ function clipCroppedContent(
   context.beginPath();
   context.rect(visible.x, visible.y, visible.width, visible.height);
   context.clip();
+}
+
+function gpuAnnotationStack<T extends { instance: { order: number } }>(
+  layers: ReturnType<typeof reviewAnnotationLayers<T>>,
+  primitives: ReviewGpuPrimitives,
+  time: number,
+  plane: Size,
+  backing: Size,
+  textTarget: Size & { x?: number; y?: number },
+  logicalTarget: Rect,
+  packageLayer: (frame: T) => GpuPreviewLayer
+) {
+  const stack: GpuPreviewLayer[] = [];
+  const textRun: ReviewAnnotationTextClip[] = [];
+  const flushText = () => {
+    if (!textRun.length) return;
+    const raster = primitives.raster('preview-gpu-annotation-text', backing, (context) => {
+      for (const clip of textRun) drawReviewAnnotationText(context, clip, time, plane, textTarget);
+    });
+    stack.push(texture(raster, logicalTarget));
+    textRun.length = 0;
+  };
+  for (const layer of layers) {
+    if (layer.kind === 'text') textRun.push(layer.clip);
+    else {
+      flushText();
+      stack.push(packageLayer(layer.frame));
+    }
+  }
+  flushText();
+  return stack;
 }
 
 /** Draw sharp authored content in the original plane; GPU alone applies camera projection. */
@@ -366,7 +393,16 @@ export async function reviewGpuContentLayers(args: {
       overflowLayers.add(layer);
     }
     flushClicks();
-    if (content.length) {
+    const lane = scene.annotationEffects?.lane;
+    const nativeText = lane?.enabled ? (lane.textClips ?? []) : [];
+    const annotationTextTime = args.annotationTextTime ?? geometry.resultTime;
+    const contentAnnotations = reviewAnnotationLayers(
+      content,
+      nativeText,
+      annotationTextTime,
+      'content'
+    );
+    if (contentAnnotations.length) {
       const mask = primitives.material(
         'preview-gpu-annotation-mask',
         JSON.stringify([dimensions.canonical, clip, base.sourceCrop, base.visibleVideoRect]),
@@ -391,16 +427,22 @@ export async function reviewGpuContentLayers(args: {
           ? { cache: { key: 'gallery-annotation-coverage', revision: mask.revision } }
           : {}),
       };
-      // Scene coverage applies to each draw, so overlapping edge pixels retain Canvas clip semantics.
-      contentLayers.push(
-        reviewGpuAnnotationGroup(
-          content.map((entry) => ({ ...entry, source: entry.source })),
-          base.videoRect,
-          dimensions.canonical,
-          geometry.inverse,
-          operationClip
-        )
-      );
+      // Scene coverage applies before projection, as in the Canvas content overlay.
+      const layers = gpuAnnotationStack(
+        contentAnnotations,
+        primitives,
+        annotationTextTime,
+        scene.source,
+        dimensions.canonical,
+        base.videoRect,
+        full,
+        (frame) => reviewGpuAnnotationLayer(frame, base.videoRect, frame.source)
+      ).map((layer) => ({ ...layer, operationClip }));
+      contentLayers.push({
+        source: group(layers, { canonical: dimensions.canonical, backing: dimensions.canonical }),
+        rect: full,
+        inverse: geometry.inverse,
+      });
     }
     if (contentComments.length) {
       const raster = primitives.raster('preview-gpu-content', dimensions.canonical, (context) => {
@@ -434,41 +476,23 @@ export async function reviewGpuContentLayers(args: {
       });
       viewportLayers.push(texture(raster, full));
     }
-    const lane = scene.annotationEffects?.lane;
-    const annotationTextTime = args.annotationTextTime ?? geometry.resultTime;
-    const viewportAnnotations = reviewViewportAnnotationLayers(
+    const viewportAnnotations = reviewAnnotationLayers(
       viewport,
-      lane?.enabled && args.includeAnnotationText !== false ? (lane.textClips ?? []) : [],
+      args.includeAnnotationText !== false ? nativeText : [],
       annotationTextTime
     );
-    const textRun: ReviewAnnotationTextClip[] = [];
-    const flushText = () => {
-      if (!textRun.length) return;
-      const raster = primitives.raster(
-        'preview-gpu-annotation-text',
+    viewportLayers.push(
+      ...gpuAnnotationStack(
+        viewportAnnotations,
+        primitives,
+        annotationTextTime,
+        dimensions.canonical,
         dimensions.backing,
-        (context) => {
-          for (const clip of textRun)
-            drawReviewAnnotationText(
-              context,
-              clip,
-              annotationTextTime,
-              dimensions.canonical,
-              dimensions.backing
-            );
-        }
-      );
-      viewportLayers.push(texture(raster, full));
-      textRun.length = 0;
-    };
-    for (const layer of viewportAnnotations) {
-      if (layer.kind === 'text') textRun.push(layer.clip);
-      else {
-        flushText();
-        viewportLayers.push(reviewGpuAnnotationLayer(layer.frame, full, layer.frame.source));
-      }
-    }
-    flushText();
+        dimensions.backing,
+        full,
+        (frame) => reviewGpuAnnotationLayer(frame, full, frame.source)
+      )
+    );
     const sourceClip = args.sourceClip;
     return {
       contentLayers: sourceClip

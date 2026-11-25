@@ -731,7 +731,9 @@ it('refuses unsupported source filters and declared historical versions without 
   for (const schemaVersion of [1, 2, 29])
     expect(loadQuickEditAdvancedContentState({ ...content, schemaVersion })).toBeNull();
   const older = { ...createQuickEditAdvancedContent(), schemaVersion: 29 };
-  expect(loadQuickEditAdvancedContentState(older)?.schemaVersion).toBe(35);
+  expect(loadQuickEditAdvancedContentState(older)?.schemaVersion).toBe(
+    QUICK_EDIT_ADVANCED_SCHEMA_VERSION
+  );
 });
 
 it.each(['keyboard', 'mouse'] as const)(

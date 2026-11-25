@@ -186,6 +186,9 @@ function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     !/^#[a-f0-9]{6}$/iu.test(raw['color'])
   )
     return null;
+  const attachment = raw['attachment'];
+  if (attachment !== undefined && attachment !== 'content' && attachment !== 'viewport')
+    return null;
   const transform = parseTransform(raw['transform']);
   const entrance = parseTextTransition(raw['entrance']);
   const exit = parseTextTransition(raw['exit']);
@@ -199,6 +202,7 @@ function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     text: raw['text'],
     start: raw['start'],
     end: raw['end'],
+    ...(attachment ? { attachment } : {}),
     transform,
     color: raw['color'],
     fontSize: raw['fontSize'],
