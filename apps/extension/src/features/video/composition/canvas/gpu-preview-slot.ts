@@ -330,7 +330,7 @@ export async function createGpuPreviewSlot({
     const contentKey = groupContents();
     const preparedFrames = new Map<VideoFrame, GPUTexture>();
     const frameFiltered = new Map<
-      GPUTexture,
+      VideoFrame,
       Map<NonNullable<GpuPreviewLayer['imageFilters']>, GPUTexture>
     >();
     let reusedStaticFilters: Map<GpuPreviewLayer, GPUTexture> | undefined;
@@ -417,15 +417,17 @@ export async function createGpuPreviewSlot({
       const sources = layers.map((layer, index) => {
         const path = `${prefix}/${index + startIndex}`;
         const imageFilterPlan = imageFilterPlans.get(layer);
+        const filterFrame = layer.source instanceof VideoFrame ? layer.source : undefined;
+        const filterDescriptor = imageFilterPlan && filterFrame ? layer.imageFilters : undefined;
         let reusedStatic = reusedStaticFilters?.get(layer);
         if (
           !reusedStatic &&
           !inGlTransition &&
           imageFilterPlan &&
-          layer.source instanceof VideoFrame &&
-          !preparedFrames.has(layer.source)
+          filterFrame &&
+          !preparedFrames.has(filterFrame)
         ) {
-          const usage = staticFilterFrames?.get(layer.source);
+          const usage = staticFilterFrames?.get(filterFrame);
           if (
             usage?.unique &&
             !usage.inGlTransition &&
@@ -434,15 +436,20 @@ export async function createGpuPreviewSlot({
           )
             reusedStatic = tryReuseStaticFilter(
               layer,
-              layer.source,
+              filterFrame,
               path,
               `${path}/decoded`,
               imageFilterPlan,
               false
             );
         }
+        const reusedFrameFilter =
+          !reusedStatic && filterFrame && filterDescriptor
+            ? frameFiltered.get(filterFrame)?.get(filterDescriptor)
+            : undefined;
         let source: GPUTexture;
         if (reusedStatic) source = reusedStatic;
+        else if (reusedFrameFilter) source = reusedFrameFilter;
         else if (isGroup(layer.source)) {
           const group = layer.source;
           source = renderedGroups.get(group) ?? targetFor(path, group.output);
@@ -510,38 +517,32 @@ export async function createGpuPreviewSlot({
             );
           }
         } else source = rasterFor(layer, path);
-        if (!reusedStatic && imageFilterPlan) {
+        if (!reusedStatic && !reusedFrameFilter && imageFilterPlan) {
           if (!imageFilter) throw new Error('GPU source image filter is unavailable.');
           const preparedNative =
             layer.source instanceof VideoFrame && preparedFrames.get(layer.source) === source;
-          const descriptor = preparedNative ? layer.imageFilters : undefined;
-          const memoized = descriptor ? frameFiltered.get(source)?.get(descriptor) : undefined;
-          if (memoized) {
-            source = memoized;
-          } else {
-            const reuseKey = outputTexture
-              ? inGlTransition
-                ? fixedSingleSharpenReuseKey(layer, source, imageFilterPlan, preparedNative)
-                : staticProgramReuseKey(
-                    layer,
-                    source.width,
-                    source.height,
-                    source.format,
-                    imageFilterPlan,
-                    preparedNative
-                  )
-              : undefined;
-            const filtered = imageFilter.encode(encoder, source, path, imageFilterPlan, reuseKey);
-            if (descriptor) {
-              let byDescriptor = frameFiltered.get(source);
-              if (!byDescriptor) {
-                byDescriptor = new Map();
-                frameFiltered.set(source, byDescriptor);
-              }
-              byDescriptor.set(descriptor, filtered);
+          const reuseKey = outputTexture
+            ? inGlTransition
+              ? fixedSingleSharpenReuseKey(layer, source, imageFilterPlan, preparedNative)
+              : staticProgramReuseKey(
+                  layer,
+                  source.width,
+                  source.height,
+                  source.format,
+                  imageFilterPlan,
+                  preparedNative
+                )
+            : undefined;
+          const filtered = imageFilter.encode(encoder, source, path, imageFilterPlan, reuseKey);
+          if (filterFrame && filterDescriptor) {
+            let byDescriptor = frameFiltered.get(filterFrame);
+            if (!byDescriptor) {
+              byDescriptor = new Map();
+              frameFiltered.set(filterFrame, byDescriptor);
             }
-            source = filtered;
+            byDescriptor.set(filterDescriptor, filtered);
           }
+          source = filtered;
         }
         if (layer.cssFilter) {
           if (!cssFilter) throw new Error('GPU preview CSS filter is unavailable.');

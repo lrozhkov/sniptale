@@ -4203,7 +4203,148 @@ it('shares source filters across placements of the same prepared frame', async (
   expect(renderer.allocatedBytes).toBe(0);
 });
 
-it('keeps frame-local filters separate for distinct and unprepared inputs', async () => {
+it('shares decoded copy and source filters across placements of the same direct VideoFrame', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const filters = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const directFrame = Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const sharedDescriptor: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+
+  // Measure single-layer filter graph draws on one unprepared direct VideoFrame.
+  const beforeBaseline = g.pass.draw.mock.calls.length;
+  await renderer.render(request([{ ...layer(directFrame), imageFilters: sharedDescriptor }]));
+  const singleFilterDraws = g.pass.draw.mock.calls.length - beforeBaseline - 2;
+  expect(singleFilterDraws).toBeGreaterThan(3);
+
+  const placementA: GpuPreviewLayer = {
+    ...layer(directFrame),
+    rect: { x: 4, y: 2, width: 48, height: 27 },
+    inverse: [0.75, 0, 2, 0, 0.75, 1, 0, 0, 1],
+    opacity: 0.75,
+    imageFilters: sharedDescriptor,
+  };
+  const placementB: GpuPreviewLayer = {
+    ...layer(directFrame),
+    rect: { x: 8, y: 4, width: 24, height: 14 },
+    inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    opacity: 0.5,
+    imageFilters: sharedDescriptor,
+  };
+
+  const beforeShared = g.pass.draw.mock.calls.length;
+  const beforeImports = g.device.importExternalTexture.mock.calls.length;
+  const beforeBindGroups = g.device.createBindGroup.mock.calls.length;
+  const beforeWrites = g.queue.writeBuffer.mock.calls.length;
+  await renderer.render(request([placementA, placementB]));
+  // 1 decoded copy + 1x filter graph + 2 final placement draws.
+  expect(g.device.importExternalTexture.mock.calls.length - beforeImports).toBe(1);
+  expect(g.pass.draw.mock.calls.length - beforeShared).toBe(1 + singleFilterDraws + 2);
+
+  // Both placements bind the exact same filtered texture view while keeping distinct layer uniforms.
+  const filterTextureIds = new Set(
+    g.device.createTexture.mock.calls
+      .map(([desc], index) =>
+        desc.format === 'rgba16float'
+          ? (g.device.createTexture.mock.results[index]?.value as { textureId: number } | undefined)
+              ?.textureId
+          : undefined
+      )
+      .filter((id): id is number => id !== undefined)
+  );
+  const sampledFilteredTextureIds = g.device.createBindGroup.mock.calls
+    .slice(beforeBindGroups)
+    .map(([desc]) => {
+      const entries = Array.from(desc.entries);
+      const sourceEntry = entries.find((entry) => entry.binding === 2);
+      const resource = sourceEntry?.resource as { textureId?: number } | undefined;
+      return entries.length === 3 &&
+        resource?.textureId !== undefined &&
+        filterTextureIds.has(resource.textureId)
+        ? resource.textureId
+        : undefined;
+    })
+    .filter((id): id is number => id !== undefined);
+  expect(sampledFilteredTextureIds).toHaveLength(2);
+  expect(sampledFilteredTextureIds[0]).toBe(sampledFilteredTextureIds[1]);
+
+  const previewWrites = g.queue.writeBuffer.mock.calls
+    .slice(beforeWrites)
+    .map(([, , data]) => data)
+    .filter((data): data is Float32Array => data instanceof Float32Array);
+  expect(
+    previewWrites.some(
+      (values) => values[0] === 0.75 && values[16] === 4 && values[18] === 48 && values[25] === 0.75
+    )
+  ).toBe(true);
+  expect(
+    previewWrites.some(
+      (values) => values[0] === 1 && values[16] === 8 && values[18] === 24 && values[25] === 0.5
+    )
+  ).toBe(true);
+
+  // Next frame encodes independently (no cross-frame retention).
+  const beforeNextFrame = g.pass.draw.mock.calls.length;
+  const beforeNextImports = g.device.importExternalTexture.mock.calls.length;
+  await renderer.render(request([placementA, placementB]));
+  expect(g.device.importExternalTexture.mock.calls.length - beforeNextImports).toBe(1);
+  expect(g.pass.draw.mock.calls.length - beforeNextFrame).toBe(1 + singleFilterDraws + 2);
+
+  // Mixed filtered + unfiltered placements of the same direct VideoFrame:
+  // filtered placements share 1 decoded copy + 1 filter graph, while unfiltered retains external texture pipeline.
+  const unfilteredPlacement: GpuPreviewLayer = {
+    ...layer(directFrame),
+    rect: { x: 12, y: 6, width: 16, height: 9 },
+  };
+  const beforeMixedDraws = g.pass.draw.mock.calls.length;
+  const beforeMixedImports = g.device.importExternalTexture.mock.calls.length;
+  const beforeMixedWrites = g.queue.writeBuffer.mock.calls.length;
+  await renderer.render(request([placementA, placementB, unfilteredPlacement]));
+  // 2 external imports: 1 for the shared decoded copy + 1 for the unfiltered external placement.
+  expect(g.device.importExternalTexture.mock.calls.length - beforeMixedImports).toBe(2);
+  // 1 decoded copy + 1x filter graph + 3 final placement draws.
+  expect(g.pass.draw.mock.calls.length - beforeMixedDraws).toBe(1 + singleFilterDraws + 3);
+
+  const pipelineForShader = async (code: string) => {
+    const index = g.device.createRenderPipelineAsync.mock.calls.findIndex(([desc]) => {
+      const module = g.device.createShaderModule.mock.calls.find(
+        (_, modIndex) =>
+          g.device.createShaderModule.mock.results[modIndex]?.value === desc.vertex.module
+      )?.[0];
+      return module?.code === code;
+    });
+    expect(index).toBeGreaterThanOrEqual(0);
+    return await g.device.createRenderPipelineAsync.mock.results[index]!.value;
+  };
+  const sampled2dPipeline = await pipelineForShader(
+    gpuPreviewShader(false, false, false, { clip: false, tint: false })
+  );
+  const externalPipeline = await pipelineForShader(
+    gpuPreviewShader(true, false, false, { clip: false, tint: false })
+  );
+  const finalPipelines = g.pass.setPipeline.mock.calls.slice(-3).map(([pipeline]) => pipeline);
+  expect(finalPipelines).toEqual([sampled2dPipeline, sampled2dPipeline, externalPipeline]);
+
+  // Unfiltered direct placement must not inherit preparedFrames edge clamping (flags === 0).
+  const mixedWrites = g.queue.writeBuffer.mock.calls
+    .slice(beforeMixedWrites)
+    .map(([, , data]) => data)
+    .filter((data): data is Float32Array => data instanceof Float32Array);
+  const unfilteredUniform = mixedWrites.find(
+    (values) => values[16] === 12 && values[17] === 6 && values[18] === 16 && values[19] === 9
+  );
+  expect(unfilteredUniform).toBeDefined();
+  expect(unfilteredUniform![71]).toBe(0);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+});
+
+it('keeps frame-local filters separate for distinct inputs and descriptors', async () => {
   const g = graphics();
   nativeFrames();
   const renderer = await owner({ reserve: g.reserve });
@@ -4248,20 +4389,41 @@ it('keeps frame-local filters separate for distinct and unprepared inputs', asyn
   );
   expect(g.pass.draw.mock.calls.length - beforeDistinctFrames).toBe(2 + singleFilterDraws * 2 + 2);
 
-  // Non-prepared direct VideoFrame (needsNativeRgbSource === false) -> declines frame-local reuse.
-  const directFrame = Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
-  const beforeDirect = g.pass.draw.mock.calls.length;
+  // Same direct VideoFrame + distinct descriptors -> 2x decoded copies + 2x filter graphs.
+  const directA = Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const directB = Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const beforeDirectDescriptors = g.pass.draw.mock.calls.length;
+  const beforeDirectDescriptorImports = g.device.importExternalTexture.mock.calls.length;
   await renderer.render(
     request([
-      { ...layer(directFrame), imageFilters: descriptorA },
+      { ...layer(directA), imageFilters: descriptorA },
       {
-        ...layer(directFrame),
+        ...layer(directA),
+        rect: { x: 4, y: 2, width: 32, height: 18 },
+        imageFilters: descriptorB,
+      },
+    ])
+  );
+  expect(g.device.importExternalTexture.mock.calls.length - beforeDirectDescriptorImports).toBe(2);
+  expect(g.pass.draw.mock.calls.length - beforeDirectDescriptors).toBe(
+    2 + singleFilterDraws * 2 + 2
+  );
+
+  // Distinct direct VideoFrames + same shared descriptor -> 2x decoded copies + 2x filter graphs.
+  const beforeDirectFrames = g.pass.draw.mock.calls.length;
+  const beforeDirectFrameImports = g.device.importExternalTexture.mock.calls.length;
+  await renderer.render(
+    request([
+      { ...layer(directA), imageFilters: descriptorA },
+      {
+        ...layer(directB),
         rect: { x: 4, y: 2, width: 32, height: 18 },
         imageFilters: descriptorA,
       },
     ])
   );
-  expect(g.pass.draw.mock.calls.length - beforeDirect).toBe(2 + singleFilterDraws * 2 + 2);
+  expect(g.device.importExternalTexture.mock.calls.length - beforeDirectFrameImports).toBe(2);
+  expect(g.pass.draw.mock.calls.length - beforeDirectFrames).toBe(2 + singleFilterDraws * 2 + 2);
 
   renderer.dispose();
   expect(renderer.allocatedBytes).toBe(0);
