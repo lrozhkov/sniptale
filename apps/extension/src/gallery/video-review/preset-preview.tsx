@@ -1,12 +1,23 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { Film, Shapes } from 'lucide-react';
+import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
+import {
+  applyEffectControlPreset,
+  resolveEffectControlDefault,
+} from '@sniptale/runtime-contracts/effect-controls';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import type {
+  ReviewAnnotationEffectSnapshot,
   ReviewAnnotationTextClip,
   ReviewTextTransition,
 } from '../../features/video/review/annotation-effects/types';
 import { translate } from '../../platform/i18n';
 import { drawReviewAnnotationText } from '../../workflows/video-review/draw-annotation-text';
+import {
+  readReviewAnnotationInkBounds,
+  renderReviewAnnotationReferenceFrame,
+} from '../../workflows/video-review/annotation-body-bounds';
+import { useEffectCatalogPreviewQueue } from '../../ui/effect-catalog-preview';
 
 const size = { width: 192, height: 108 };
 const runMs = 900;
@@ -103,6 +114,95 @@ export function ReviewTextPresetPreview({
 
   return (
     <span className="review-preset-sample review-preset-text" aria-hidden>
+      <canvas ref={canvas} width={size.width} height={size.height} />
+    </span>
+  );
+}
+
+function drawAnnotationThumbnail(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
+  const { width, height } = bitmap;
+  const raster = new OffscreenCanvas(width, height);
+  const source = raster.getContext('2d', { willReadFrequently: true });
+  const target = canvas.getContext('2d');
+  if (!source || !target) return;
+  source.drawImage(bitmap, 0, 0);
+  const ink = readReviewAnnotationInkBounds(
+    source.getImageData(0, 0, width, height).data,
+    width,
+    height
+  );
+  if (!ink) return;
+  const inkWidth = ink.right - ink.left;
+  const inkHeight = ink.bottom - ink.top;
+  const scale = Math.min((size.width - 28) / inkWidth, (size.height - 24) / inkHeight);
+  const fitWidth = inkWidth * scale;
+  const fitHeight = inkHeight * scale;
+  target.clearRect(0, 0, size.width, size.height);
+  target.drawImage(
+    raster,
+    ink.left,
+    ink.top,
+    inkWidth,
+    inkHeight,
+    (size.width - fitWidth) / 2,
+    (size.height - fitHeight) / 2,
+    fitWidth,
+    fitHeight
+  );
+  canvas.dataset['previewState'] = 'ready';
+}
+
+/** Use one static reference pose per visible appearance card, independent of the editor transport. */
+export function ReviewAnnotationAppearancePreview({
+  document,
+  locale,
+  preset,
+  snapshot,
+}: {
+  document: AnimationTemplate;
+  locale: string;
+  preset: string;
+  snapshot: ReviewAnnotationEffectSnapshot | undefined;
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const queue = useEffectCatalogPreviewQueue();
+  useEffect(() => {
+    const target = canvas.current;
+    if (!target || !queue || !snapshot || typeof OffscreenCanvas === 'undefined') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      observer.disconnect();
+      queue.enqueue(async (getExecutor) => {
+        if (signal.aborted) return;
+        const defaults = Object.fromEntries(
+          document.controls.map((control) => [
+            control.id,
+            resolveEffectControlDefault(control, locale),
+          ])
+        );
+        const controls = applyEffectControlPreset(document, defaults, preset);
+        const { bitmap } = await renderReviewAnnotationReferenceFrame(
+          { executor: getExecutor(), document, snapshot, controls, signal },
+          320
+        );
+        try {
+          if (!signal.aborted) drawAnnotationThumbnail(target, bitmap);
+        } finally {
+          bitmap.close();
+        }
+      });
+    });
+    observer.observe(target);
+    return () => {
+      observer.disconnect();
+      controller.abort();
+    };
+  }, [document, locale, preset, queue, snapshot]);
+  return (
+    <span className="review-preset-sample review-preset-annotation" aria-hidden>
+      <Shapes size={22} />
       <canvas ref={canvas} width={size.width} height={size.height} />
     </span>
   );

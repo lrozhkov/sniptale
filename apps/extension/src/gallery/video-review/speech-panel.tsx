@@ -52,6 +52,7 @@ export function ReviewOriginalSpeechPanel(
     onMasterVolumeChange(volume: number): void;
     masterDisabled: boolean;
     recognitionEnabled?: boolean;
+    readAuditionPosition?: (() => number) | undefined;
   }
 ) {
   const {
@@ -60,10 +61,17 @@ export function ReviewOriginalSpeechPanel(
     onMasterVolumeChange,
     masterDisabled,
     recognitionEnabled = true,
+    readAuditionPosition,
     ...speech
   } = props;
   const ownerKey = JSON.stringify(['gallery-original', props.original?.sourceAssetId]);
   const presets = useAudioPresets(ownerKey, masterAudio.audioProcessing);
+  const audition = props.original && {
+    asset: props.original.file,
+    start: () =>
+      props.selection?.start ?? readAuditionPosition?.() ?? props.mainVideo?.currentTime ?? 0,
+    ...(props.selection ? { end: props.selection.end } : {}),
+  };
   const volume = (applying: boolean) => (
     <NumericRow
       appearance="plain"
@@ -102,6 +110,7 @@ export function ReviewOriginalSpeechPanel(
                 <ReviewAudioPresetControls
                   key={ownerKey}
                   {...presets}
+                  audition={audition}
                   hasValue={!!masterAudio.audioProcessing}
                   disabled={masterDisabled || applying}
                   onApply={onProcessingChange}
@@ -109,7 +118,9 @@ export function ReviewOriginalSpeechPanel(
                 <AudioProcessingFields
                   key={props.original?.sourceAssetId}
                   createDefaultProcessing={presets.createDefaultProcessing}
-                  renderAdd={renderReviewAudioEffectAdd}
+                  renderAdd={(controls) =>
+                    renderReviewAudioEffectAdd(controls, audition, masterAudio.audioProcessing)
+                  }
                   value={masterAudio.audioProcessing}
                   disabled={masterDisabled || applying}
                   onChange={onProcessingChange}
@@ -673,6 +684,7 @@ export function ReviewSourceSpeechBinding({
   onEnableAdvanced?: (() => void) | undefined;
   media: {
     readVideo(): HTMLVideoElement | null;
+    readPosition?(): { sourceTime: number };
     pause(): void;
     seek(time: number, playing?: boolean): void;
   };
@@ -684,6 +696,9 @@ export function ReviewSourceSpeechBinding({
     <ReviewOriginalSpeechPanel
       renderInspectorSections={renderInspectorSections}
       recognitionEnabled={recognitionEnabled}
+      readAuditionPosition={() =>
+        media.readPosition?.().sourceTime ?? media.readVideo()?.currentTime ?? 0
+      }
       mainVideo={media.readVideo() ?? undefined}
       masterAudio={originalAudio}
       masterDisabled={disabled}

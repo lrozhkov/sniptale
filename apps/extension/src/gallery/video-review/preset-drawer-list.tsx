@@ -32,7 +32,7 @@ type Props<T extends ReviewPresetOption> = {
   onApply(value: string | null): void;
   onCancel(): void;
   renderPreview(option: T, playing: boolean): ReactNode;
-  accessories?: { render(option: T): ReactNode; notice?: string | null; toolbar?: ReactNode };
+  accessories?: { render(option: T): ReactNode; notice?: string | null; footerStart?: ReactNode };
   favorites: ReadonlySet<string>;
   onFavorite(value: string): void;
 };
@@ -337,7 +337,6 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
             />
           </div>
         ) : null}
-        {props.accessories?.toolbar}
         {props.accessories?.notice ? (
           <p className="review-preset-notice" role="status">
             {props.accessories.notice}
@@ -371,6 +370,7 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
         {hasMore ? <div ref={tail} className="review-preset-tail" aria-hidden /> : null}
       </div>
       <footer className="review-preset-footer">
+        {props.accessories?.footerStart}
         <button type="button" onClick={props.onCancel}>
           {translate('common.actions.cancel')}
         </button>

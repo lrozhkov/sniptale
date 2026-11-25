@@ -4,7 +4,13 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { drawReviewAnnotationText } from '../../workflows/video-review/draw-annotation-text';
+import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
+import type { EffectRuntimeSandboxExecutor } from '../../contracts/effect-runtime/types';
+import { useEffectCatalogPreviewQueue } from '../../ui/effect-catalog-preview';
+import { renderReviewAnnotationReferenceFrame } from '../../workflows/video-review/annotation-body-bounds';
 import {
+  ReviewAnnotationAppearancePreview,
   ReviewAnnotationPresetPreview,
   ReviewMediaPresetPreview,
   ReviewTextPresetPreview,
@@ -12,6 +18,11 @@ import {
 
 vi.mock('../../workflows/video-review/draw-annotation-text', () => ({
   drawReviewAnnotationText: vi.fn(),
+}));
+vi.mock('../../ui/effect-catalog-preview', () => ({ useEffectCatalogPreviewQueue: vi.fn() }));
+vi.mock('../../workflows/video-review/annotation-body-bounds', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/annotation-body-bounds')>()),
+  renderReviewAnnotationReferenceFrame: vi.fn(),
 }));
 
 let host: HTMLDivElement;
@@ -95,6 +106,105 @@ it('does not show a built-in reel for a retained document with different bytes',
   };
   act(() => root.render(<ReviewAnnotationPresetPreview {...imported} />));
   expect(host.querySelector('img')).toBeNull();
+});
+
+it('renders an appearance only when visible and closes a late frame after dismissal', async () => {
+  const jobs: Parameters<
+    NonNullable<ReturnType<typeof useEffectCatalogPreviewQueue>>['enqueue']
+  >[0][] = [];
+  vi.mocked(useEffectCatalogPreviewQueue).mockReturnValue({ enqueue: (job) => jobs.push(job) });
+  let intersect!: (visible: boolean) => void;
+  const disconnect = vi.fn();
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
+        intersect = (visible) => callback([{ isIntersecting: visible }]);
+      }
+      observe() {}
+      disconnect = disconnect;
+    }
+  );
+  const pixels = new Uint8ClampedArray(8 * 6 * 4);
+  pixels[(8 * 2 + 2) * 4 + 3] = 255;
+  pixels[(8 * 3 + 5) * 4 + 3] = 255;
+  const raster = { drawImage: vi.fn(), getImageData: () => ({ data: pixels }) };
+  vi.stubGlobal(
+    'OffscreenCanvas',
+    class {
+      getContext() {
+        return raster;
+      }
+    }
+  );
+  const paint = { drawImage: vi.fn(), clearRect: vi.fn() };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    paint as unknown as CanvasRenderingContext2D
+  );
+  const source = readFileSync(
+    'apps/extension/public/video-effects/animations/frame.sniptale-animation.json',
+    'utf8'
+  );
+  const template = readReviewAnnotationEffectDocument(source)!;
+  const snapshot: ReviewAnnotationEffectSnapshot = {
+    id: 'frame-snapshot',
+    kind: 'standalone',
+    schemaVersion: 'sniptale.animation.v1',
+    documentId: template.id,
+    source,
+    sha256: 'a'.repeat(64),
+    retainedByteLength: Buffer.byteLength(source),
+    assets: [],
+  };
+  const executor: EffectRuntimeSandboxExecutor = { renderFrame: vi.fn(), dispose: vi.fn() };
+  const render = vi.mocked(renderReviewAnnotationReferenceFrame);
+  const bitmap = { width: 8, height: 6, close: vi.fn() };
+  const frame = { bitmap, width: 8, height: 6, bounds: { x: 0, y: 0, width: 8, height: 6 } };
+  render.mockResolvedValueOnce(frame);
+  const show = (preset: string) =>
+    act(() =>
+      root.render(
+        <ReviewAnnotationAppearancePreview
+          key={preset}
+          document={template}
+          locale="en"
+          preset={preset}
+          snapshot={snapshot}
+        />
+      )
+    );
+  show('midnight-blue');
+  intersect(false);
+  expect(jobs).toHaveLength(0);
+  intersect(true);
+  expect(disconnect).toHaveBeenCalledOnce();
+  await jobs.shift()!(() => executor);
+  expect(render).toHaveBeenCalledWith(
+    expect.objectContaining({
+      snapshot,
+      controls: expect.objectContaining({ accent: '#73acff' }),
+    }),
+    320
+  );
+  expect(bitmap.close).toHaveBeenCalledOnce();
+  expect(paint.drawImage).toHaveBeenCalledWith(expect.anything(), 1, 1, 6, 4, 33, 12, 126, 84);
+  expect(host.querySelector('canvas')?.dataset['previewState']).toBe('ready');
+
+  let finish!: (value: typeof frame) => void;
+  render.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+  );
+  show('midnight-amber');
+  intersect(true);
+  const pending = jobs.shift()!(() => executor);
+  act(() => root.render(null));
+  finish(frame);
+  await pending;
+  expect(bitmap.close).toHaveBeenCalledTimes(2);
+  expect(paint.drawImage).toHaveBeenCalledOnce();
 });
 
 it('samples entrance and exit times on the Gallery canvas and cancels unfinished frames', () => {

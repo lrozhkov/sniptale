@@ -5,7 +5,7 @@ import {
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { parseAnimationTemplateSource } from '@sniptale/runtime-contracts/animation-template';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
@@ -459,26 +459,27 @@ async function verifyAnnotationControls(
       async () => (await persistedReviewContent(page))!.annotationEffects!.instances[0]!.transform.x
     )
     .toBe(next);
-  const preset = inspector
-    .locator('[data-ui="shared.ui.compact-inspector.select-field"]')
-    .getByRole('button', {
-      name: label('gallery.videoReview.annotationPresets'),
-      exact: true,
-    });
+  const preset = inspector.getByRole('button', {
+    name: label('gallery.videoReview.annotationPresets'),
+    exact: true,
+  });
+  const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
   const previousLabel = await preset.textContent();
   await preset.click();
-  const chosen = page.getByRole('option').nth(2);
+  const chosen = drawer.locator('.review-preset-card[aria-pressed="false"]').first();
   const selectedLabel = await chosen.textContent();
-  await chosen.click();
+  await chosen.dblclick();
   await expect(preset).toHaveText(selectedLabel!);
   await expect.poll(async () => (await workspace())!.cursor).toBe(cursor + 2);
   await preset.click();
-  await expect(page.getByRole('option', { selected: true })).toHaveText(selectedLabel!);
+  await expect(drawer.locator('.review-preset-card[aria-pressed="true"]')).toHaveText(
+    selectedLabel!
+  );
   await page.screenshot({
     path: info.outputPath('annotation-preset-selected.png'),
     fullPage: false,
   });
-  await preset.press('Escape');
+  await drawer.getByRole('searchbox').press('Escape');
   await dialog
     .getByRole('button', { name: label('gallery.videoReview.undo'), exact: true })
     .click();
@@ -1216,3 +1217,192 @@ for (const locale of ['en', 'ru'] as const) {
     }
   });
 }
+
+test('previews localized text motion and keeps the visual preset after editing an annotation', async ({
+  page,
+}, info) => {
+  const host = await startHostServer();
+  const locale = page.viewportSize()!.width === 1280 ? 'ru' : 'en';
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+  const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+  const button = (key: Parameters<typeof translate>[0]) =>
+    dialog.getByRole('button', { name: label(key), exact: true });
+  const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+  const fixtureTitle = 'Frame preset proof';
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': locale },
+    });
+    await page.addInitScript(() => {
+      const original = CanvasRenderingContext2D.prototype.fillText;
+      CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+        if (this.canvas.closest('.review-preset-text')) this.canvas.dataset['sampleText'] = text;
+        if (maxWidth === undefined) original.call(this, text, x, y);
+        else original.call(this, text, x, y, maxWidth);
+      };
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    const source = JSON.parse(
+      await readFile(
+        'apps/extension/public/video-effects/animations/frame.sniptale-animation.json',
+        'utf8'
+      )
+    );
+    const heavyLabel = { en: 'Thick border', ru: 'Толстая рамка' };
+    const heavy = {
+      ...source.controlPresets[0],
+      id: 'heavy-stroke',
+      label: heavyLabel,
+      style: { id: 'heavy-stroke', label: heavyLabel },
+      values: { stroke: 15 },
+    };
+    await page.goto(`${host.origin}${SETTINGS_HARNESS_PATH}?section=video-effects`);
+    const chooser = page.waitForEvent('filechooser');
+    await page
+      .locator('[data-ui="settings.video-effects"]')
+      .getByRole('button', { name: label('videoEditor.effectsLibrary.importMany'), exact: true })
+      .click();
+    await (
+      await chooser
+    ).setFiles({
+      name: 'frame-preset-proof.sniptale-animation.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          ...source,
+          id: 'frame-preset-proof',
+          label: { en: fixtureTitle, ru: fixtureTitle },
+          controlPresets: [...source.controlPresets, heavy],
+        })
+      ),
+    });
+    await expect(
+      page.locator('[data-settings-collection-item]').filter({ hasText: fixtureTitle })
+    ).toBeVisible();
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await button('gallery.videoReview.advancedEditing').click();
+    await dialog
+      .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+      .click();
+    await button('gallery.videoReview.annotationEffectsAdd').click();
+    await page.getByRole('option', { name: fixtureTitle, exact: true }).click({ timeout: 5000 });
+    const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
+    await expect(inspector).toBeVisible();
+    const appearance = inspector.getByRole('tab', {
+      name: label('videoEditor.effectsLibrary.objectAppearance'),
+      exact: true,
+    });
+    if (await appearance.isVisible()) await appearance.click();
+    const preset = button('gallery.videoReview.annotationPresets');
+    const initialPreset = await preset.textContent();
+    await preset.click();
+    const choice = drawer.locator('button[data-preset-value="midnight-blue"]');
+    for (const [id, warm] of [
+      ['midnight-blue', false],
+      ['midnight-amber', true],
+    ] as const) {
+      const preview = drawer.locator(`button[data-preset-value="${id}"] canvas`);
+      await expect(preview).toHaveAttribute('data-preview-state', 'ready');
+      const coloredSpan = await preview.evaluate((canvas: HTMLCanvasElement, warm) => {
+        const pixels = canvas
+          .getContext('2d')!
+          .getImageData(0, 0, canvas.width, canvas.height).data;
+        let left = canvas.width;
+        let right = 0;
+        for (let index = 0; index < pixels.length; index += 4) {
+          const delta = pixels[index]! - pixels[index + 2]!;
+          if (pixels[index + 3]! < 80 || (warm ? delta : -delta) < 40) continue;
+          const x = (index / 4) % canvas.width;
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+        }
+        return right - left;
+      }, warm);
+      expect(coloredSpan).toBeGreaterThan(80);
+    }
+    const chosen = await choice.textContent();
+    await choice.dblclick();
+    await expect(preset).toHaveText(chosen!);
+    const accent = dialog.locator('[data-effect-control-id="accent"]');
+    const changeAccent = async (color: string) => {
+      const field = accent.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
+      await field.click();
+      const hex = accent.locator('input[aria-label]').first();
+      await hex.fill(color);
+      await hex.press('Enter');
+      await expect(field).toContainText(color);
+    };
+    await changeAccent('#123456');
+    await expect(preset).toHaveText(chosen!);
+    await preset.click();
+    await expect(choice).toHaveAttribute('aria-pressed', 'true');
+    await expect(choice.locator('canvas')).toHaveAttribute('data-preview-state', 'ready');
+    await page.screenshot({
+      path: info.outputPath('visual-preset-after-edit.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    await drawer.getByRole('searchbox').press('Escape');
+    const undo = button('gallery.videoReview.undo');
+    await undo.click();
+    await expect(preset).toHaveText(chosen!);
+    await undo.click();
+    await expect(preset).toHaveText(initialPreset!);
+    await changeAccent('#654321');
+    await expect(preset).toHaveText(initialPreset!);
+    await preset.click();
+    await choice.dblclick();
+    await expect(preset).toHaveText(chosen!);
+    await preset.click();
+    await drawer.locator('button[data-preset-value="heavy-stroke"]').dblclick();
+    await expect(preset).toHaveText(heavyLabel[locale]);
+    await expect(
+      accent.locator('[data-ui="shared.ui.color-selector.value-trigger"]')
+    ).toContainText(/#73acff/i);
+
+    await button('gallery.videoReview.annotationTextAdd').click();
+    const text = dialog.locator('[data-ui="gallery.videoReview.annotationTextInspector"]');
+    await expect(text).toBeVisible();
+    const motion = text.getByRole('tab', {
+      name: label('gallery.videoReview.annotationTextMotion'),
+      exact: true,
+    });
+    if (await motion.isVisible()) await motion.click();
+    await text
+      .getByRole('button', {
+        name: label('gallery.videoReview.annotationTextEntrance'),
+        exact: true,
+      })
+      .click();
+    const fade = drawer.locator('button[data-preset-value="fade"]');
+    await expect(fade.locator('canvas')).toHaveAttribute(
+      'data-sample-text',
+      label('gallery.videoReview.annotationTextSample')
+    );
+    await page.screenshot({
+      path: info.outputPath('localized-motion-preview.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    const scroll = drawer.locator('.review-preset-scroll');
+    const fits = () => scroll.evaluate((node) => node.scrollWidth <= node.clientWidth);
+    if (locale === 'en') {
+      for (const width of [523, 524, 525]) {
+        await resizeInspector(page, dialog, width);
+        await expect.poll(fits).toBe(true);
+        await expect(drawer.locator('footer')).toBeInViewport();
+      }
+    } else {
+      await page.setViewportSize({ width: 1180, height: 560 });
+      await expect.poll(fits).toBe(true);
+      await expect(drawer.locator('footer')).toBeInViewport();
+    }
+  } finally {
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});

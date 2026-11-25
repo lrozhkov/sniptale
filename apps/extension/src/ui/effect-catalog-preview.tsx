@@ -12,6 +12,10 @@ import type { EffectRuntimeSandboxExecutor } from '../contracts/effect-runtime/t
 
 const PreviewContext = createContext<PreviewQueue | null>(null);
 
+export function useEffectCatalogPreviewQueue() {
+  return useContext(PreviewContext);
+}
+
 /** One serialized renderer per catalog. Cached covers do not instantiate the sandbox. */
 export function EffectCatalogPreviewProvider({ children }: { children: ReactNode }) {
   const owner = useRef<PreviewQueue | null>(null);
@@ -69,7 +73,7 @@ export function EffectCatalogPreview({
   catalog: EffectBundleCatalogEntry;
   document: EffectBundleCatalogDocumentEntry;
 }) {
-  const queue = useContext(PreviewContext);
+  const queue = useEffectCatalogPreviewQueue();
   const canvas = useRef<HTMLCanvasElement>(null);
   const request = useRef<(progress: number, poster?: boolean) => void>(() => undefined);
   const autoplayRequest = useRef<(progress: number) => void>(() => undefined);

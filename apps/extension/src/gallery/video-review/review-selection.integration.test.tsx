@@ -1054,17 +1054,15 @@ it('dismisses the effect draft and aborts audition when switching between two mu
         async close() {}
       }
     );
-    vi.stubGlobal(
-      'fetch',
-      vi.fn((_url: string, options: RequestInit) => {
-        audition = options.signal;
-        return new Promise<Response>((_resolve, reject) =>
-          options.signal?.addEventListener('abort', () => reject(options.signal?.reason), {
-            once: true,
-          })
-        );
-      })
-    );
+    const assets = await import('../../workflows/video-review/asset-bytes');
+    vi.spyOn(assets, 'resolveReviewAssetBytes').mockResolvedValue(new Blob());
+    const decoder = await import('../../workflows/video-review/audio-clip-source');
+    vi.spyOn(decoder, 'openReviewAudioClipSource').mockImplementation((_blob, signal) => {
+      audition = signal;
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      );
+    });
     const listen = result.parentElement!.querySelector<HTMLButtonElement>('.review-preset-listen')!;
     await act(async () => listen.click());
     expect(audition).toBeDefined();

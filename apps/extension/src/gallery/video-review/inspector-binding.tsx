@@ -1082,6 +1082,8 @@ function ReviewSelectionBinding({
         id={state.model.activeSelection.id}
         source={snapshot?.source}
         sourceDigest={snapshot?.sha256}
+        snapshot={snapshot}
+        history={state.session.getSnapshot().snapshot.workspace}
         duration={
           instance?.timeDomain === 'result' ? state.model.resultDuration : resource.source.duration
         }

@@ -16,6 +16,7 @@ import {
   resolveReviewAnnotationEffectControls,
 } from '../../features/video/review/annotation-effects/layout';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import {
   createReviewAnnotationGeometry,
   reviewAnnotationBodyMeasurementKey,
@@ -116,7 +117,8 @@ function fixture(name: string) {
 function render(
   value: ReturnType<typeof fixture>,
   source: string | undefined = value.source,
-  busy = false
+  busy = false,
+  history?: React.ComponentProps<typeof ReviewAnnotationInspector>['history']
 ) {
   act(() =>
     root.render(
@@ -124,6 +126,7 @@ function render(
         editor={value.editor}
         id="selected"
         source={source}
+        history={history}
         duration={4}
         busy={busy}
       />
@@ -265,9 +268,15 @@ it('applies an SDK visual preset without changing text, geometry or fixed anchor
     trigger.click();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-  const option = document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')[1];
+  const option = host.querySelector<HTMLButtonElement>('.review-preset-card[aria-pressed="false"]');
   if (!option) throw new Error('Missing preset option');
   await act(async () => option.click());
+  expect(value.editor.change).not.toHaveBeenCalled();
+  await act(async () => option.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  const selected = value.document.controlPresets?.find(
+    (preset) => preset.id === option.dataset['presetValue']
+  );
+  expect(selected).toBeDefined();
   const edit = vi.mocked(value.editor.change).mock.lastCall?.[1];
   const current = {
     ...value.instance,
@@ -275,7 +284,7 @@ it('applies an SDK visual preset without changing text, geometry or fixed anchor
   };
   const patch = typeof edit === 'function' ? edit(current) : edit;
   expect(patch?.controls?.['title']).toBe('Latest title');
-  expect(patch?.controls?.['accent']).toBe(value.document.controlPresets?.[0]?.values['accent']);
+  expect(patch?.controls?.['accent']).toBe(selected?.values['accent']);
   expect(patch?.transform).toBeUndefined();
   expect(patch?.anchors).toBeUndefined();
 });
@@ -626,7 +635,7 @@ it.each(['Escape', 'Undo', 'pointercancel', 'blur', 'unmount', 'boundary'])(
   }
 );
 
-it('derives the preset label from accepted controls across rerender and reopening the menu', async () => {
+it('keeps the selected visual preset after editing one of its settings', async () => {
   const value = fixture('callout');
   const preset = value.document.controlPresets![0]!;
   value.instance.controls = { ...value.instance.controls, ...preset.values };
@@ -636,9 +645,25 @@ it('derives the preset label from accepted controls across rerender and reopenin
     (node) => node.getAttribute('aria-label') === translate('gallery.videoReview.annotationPresets')
   )!;
   expect(trigger.textContent).toContain(resolveEffectLocaleText(preset.label, getCurrentLocale()));
+  const before = {
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: { enabled: true, instances: [structuredClone(value.instance)] },
+  };
   value.instance.controls['title'] = 'Changed text';
+  value.instance.controls['accent'] = '#123456';
   value.instance.transform.x = 0.2;
-  render(value);
+  render(value, value.source, false, {
+    cursor: 1,
+    history: [
+      {
+        target: 'advancedContent',
+        id: 'edit-appearance',
+        at: 0,
+        before,
+        after: { ...before, annotationEffects: { enabled: true, instances: [value.instance] } },
+      },
+    ],
+  });
   openSection('sdk:appearance');
   trigger = host.querySelector<HTMLButtonElement>(
     'button:not([role="tab"])[aria-label="gallery.videoReview.annotationPresets"]'
@@ -648,9 +673,9 @@ it('derives the preset label from accepted controls across rerender and reopenin
     trigger.click();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-  expect(
-    document.body.querySelector('[role="option"][aria-selected="true"]')?.textContent
-  ).toContain(resolveEffectLocaleText(preset.label, getCurrentLocale()));
+  expect(host.querySelector('.review-preset-card[aria-pressed="true"]')?.textContent).toContain(
+    resolveEffectLocaleText(preset.label, getCurrentLocale())
+  );
   expect(value.editor.change).not.toHaveBeenCalled();
 });
 

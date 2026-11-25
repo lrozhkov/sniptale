@@ -41,6 +41,8 @@ export function ReviewAudioClipEditor(props: {
   const ownerKey = JSON.stringify(['gallery-take', props.clip.id, props.clip.assetId]);
   const presets = useAudioPresets(ownerKey, props.clip.audioProcessing);
   const map = useContext(ReviewIntervalMap);
+  const { assetId, sourceOffset, duration } = props.clip;
+  const audition = { asset: assetId, start: () => sourceOffset, end: sourceOffset + duration };
   const sections = [
     {
       id: 'audio',
@@ -72,11 +74,14 @@ export function ReviewAudioClipEditor(props: {
             disabled={props.busy}
             onPatch={props.onPatch}
             createDefaultProcessing={presets.createDefaultProcessing}
-            renderAdd={renderReviewAudioEffectAdd}
+            renderAdd={(controls) =>
+              renderReviewAudioEffectAdd(controls, audition, props.clip.audioProcessing)
+            }
             presetControls={
               <ReviewAudioPresetControls
                 key={ownerKey}
                 {...presets}
+                audition={audition}
                 hasValue={!!props.clip.audioProcessing}
                 disabled={props.busy}
                 onApply={(audioProcessing) => props.onPatch({ audioProcessing })}

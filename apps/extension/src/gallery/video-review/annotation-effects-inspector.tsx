@@ -35,7 +35,10 @@ import {
   TextareaField,
   ToggleField,
 } from '../../ui/compact-inspector-controls';
-import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import type {
+  ReviewAnnotationEffect,
+  ReviewAnnotationEffectSnapshot,
+} from '../../features/video/review/annotation-effects/types';
 import { resolveReviewAnnotationEffectControls } from '../../features/video/review/annotation-effects/layout';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import {
@@ -56,9 +59,13 @@ import {
 } from './annotation-effects-geometry';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { AnnotationNumeric, annotationNumericScrub } from './annotation-effects-numeric';
-import { reviewAnnotationPresetId } from './annotation-effects-presets';
+import {
+  reviewAnnotationHistoryPresetId,
+  reviewAnnotationPresetId,
+} from './annotation-effects-presets';
 import { ReviewPresetField } from './preset-drawer';
-import { ReviewAnnotationPresetPreview } from './preset-preview';
+import { ReviewAnnotationAppearancePreview, ReviewAnnotationPresetPreview } from './preset-preview';
+import { EffectCatalogPreviewProvider } from '../../ui/effect-catalog-preview';
 
 type Editor = ReturnType<typeof useReviewAnnotationEffects>;
 type Patch = Partial<Omit<ReviewAnnotationEffect, 'id' | 'snapshotId' | 'order'>>;
@@ -89,6 +96,8 @@ type Props = {
   id: string;
   source: string | undefined;
   sourceDigest?: string | undefined;
+  snapshot?: ReviewAnnotationEffectSnapshot | undefined;
+  history?: Parameters<typeof reviewAnnotationHistoryPresetId>[3];
   duration: number;
   busy: boolean;
 };
@@ -231,6 +240,8 @@ function AnnotationParameters(
         editor={editor}
         locale={locale}
         disabled={disabled}
+        history={props.history}
+        snapshot={props.snapshot}
       />
     );
     const appearance = sdkSections.findIndex((section) => section.id === 'sdk:appearance');
@@ -511,35 +522,43 @@ function AnnotationPreset(props: {
   editor: Editor;
   locale: string;
   disabled: boolean;
+  history: Props['history'];
+  snapshot: Props['snapshot'];
 }) {
   const { document, instance, editor, locale, disabled } = props;
+  const matched = reviewAnnotationPresetId(
+    document,
+    editor.lane?.instances.find((item) => item.id === instance.id)?.controls ?? instance.controls,
+    locale
+  );
+  const options = (document.controlPresets ?? []).map((preset) => ({
+    value: preset.id,
+    label: resolveEffectLocaleText(preset.label, locale),
+    categories: [resolveEffectLocaleText(preset.theme.label, locale)],
+  }));
+  const chosen =
+    matched || reviewAnnotationHistoryPresetId(document, instance, locale, props.history) || null;
   return (
-    <SelectField
-      className={reviewSelectFieldClassName}
+    <ReviewPresetField
       label={translate('gallery.videoReview.annotationPresets')}
-      value={reviewAnnotationPresetId(
-        document,
-        editor.lane?.instances.find((item) => item.id === instance.id)?.controls ??
-          instance.controls,
-        locale
-      )}
+      value={chosen}
+      reapply={chosen !== matched}
       disabled={disabled}
-      options={[
-        { value: '', label: translate('gallery.videoReview.annotationCustomPreset') },
-        ...(document.controlPresets ?? []).map((preset) => ({
-          value: preset.id,
-          label: [
-            resolveEffectLocaleText(preset.theme.label, locale),
-            resolveEffectLocaleText(preset.label, locale),
-          ].join(' · '),
-        })),
-      ]}
-      onChange={(id) =>
-        id &&
+      options={options}
+      PreviewProvider={EffectCatalogPreviewProvider}
+      renderPreview={({ value }) => (
+        <ReviewAnnotationAppearancePreview
+          document={document}
+          locale={locale}
+          preset={value}
+          snapshot={props.snapshot}
+        />
+      )}
+      onChange={({ value }) => {
         editor.change(instance.id, (current) => ({
-          controls: applyEffectControlPreset(document, current.controls, id),
-        }))
-      }
+          controls: applyEffectControlPreset(document, current.controls, value),
+        }));
+      }}
     />
   );
 }

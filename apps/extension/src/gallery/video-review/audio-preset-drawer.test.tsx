@@ -2,10 +2,16 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { openReviewAudioClipSource } from '../../workflows/video-review/audio-clip-source';
 import { createAudioProcessingWorklet } from '../../features/video/audio/effects/worklet-node';
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
 import { translate } from '../../platform/i18n';
 import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
+
+vi.mock('../../workflows/video-review/audio-clip-source', async (original) => ({
+  ...(await original<typeof import('../../workflows/video-review/audio-clip-source')>()),
+  openReviewAudioClipSource: vi.fn(),
+}));
 
 vi.mock('../../features/video/audio/effects/worklet-node', () => ({
   createAudioProcessingWorklet: vi.fn(),
@@ -20,7 +26,15 @@ vi.mock('../../platform/i18n', async (original) => ({
 }));
 
 const contexts: ExampleContext[] = [];
-const input = new Float32Array([0.3, -0.2, 0.4]);
+const sampleRate = 48_000;
+const asset = new Blob();
+const audition = { asset, start: () => 1, end: 1.5 };
+const openSource = vi.mocked(openReviewAudioClipSource);
+const read = vi.fn(async (start: number, end: number) => {
+  const samples = new Float32Array(end - start);
+  if (start === sampleRate) samples.set([0.3, -0.2, 0.4]);
+  return { start, planes: [samples] };
+});
 class ExampleContext {
   constructor() {
     contexts.push(this);
@@ -29,7 +43,10 @@ class ExampleContext {
   destination = {};
   resume = vi.fn(async () => undefined);
   close = vi.fn(async () => undefined);
-  decodeAudioData = vi.fn(async () => ({ getChannelData: () => input }));
+  createBuffer = vi.fn((_channels: number, length: number) => {
+    const plane = new Float32Array(length);
+    return { getChannelData: () => plane };
+  });
   createGain = () => ({ gain: { value: 0 }, connect: vi.fn() });
   source = { buffer: null, onended: null as (() => void) | null, connect: vi.fn(), start: vi.fn() };
   createBufferSource = () => this.source;
@@ -44,7 +61,6 @@ const mockWorklet = () => ({
   start: vi.fn(),
   dispose: vi.fn(),
 });
-const fetchExample = vi.fn(async () => new Response(new ArrayBuffer(0)));
 const add = vi.fn();
 const apply = vi.fn();
 
@@ -59,14 +75,17 @@ const listen = (key: 'presetDrawerListen' | 'presetDrawerStopListening', name: s
 const renderAdd = () =>
   act(() =>
     root.render(
-      renderReviewAudioEffectAdd({
-        options: [
-          { value: 'delay', label: delay() },
-          { value: 'reverb', label: translate('audioProcessing.effects.reverb') },
-        ],
-        add,
-        disabled: false,
-      })
+      renderReviewAudioEffectAdd(
+        {
+          options: [
+            { value: 'delay', label: delay() },
+            { value: 'reverb', label: translate('audioProcessing.effects.reverb') },
+          ],
+          add,
+          disabled: false,
+        },
+        audition
+      )
     )
   );
 const openAdd = () => click(button(translate('audioProcessing.addEffect')));
@@ -76,14 +95,20 @@ const stopDry = () => button(translate('gallery.videoReview.presetDrawerStopRefe
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('AudioContext', ExampleContext);
-  vi.stubGlobal('fetch', fetchExample);
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   contexts.length = 0;
   add.mockClear();
   apply.mockClear();
-  fetchExample.mockClear();
+  read.mockClear();
+  openSource.mockReset().mockResolvedValue({
+    sampleRate,
+    numberOfChannels: 1,
+    length: sampleRate * 10,
+    read,
+    dispose: vi.fn(),
+  });
   worklet.mockReset().mockImplementation(async () => mockWorklet());
 });
 afterEach(async () => {
@@ -97,13 +122,17 @@ it('runs the same finite reference through either the dry path or the real effec
   worklet.mockResolvedValueOnce(instance);
   renderAdd();
   await openAdd();
-  expect(fetchExample).not.toHaveBeenCalled();
+  expect(openSource).not.toHaveBeenCalled();
   await click(dry());
   expect(contexts[0]!.source.start).toHaveBeenCalledOnce();
+  expect(contexts[0]!.createBuffer).toHaveBeenCalledWith(1, 24_000, sampleRate);
+  expect(read).toHaveBeenCalledWith(sampleRate, sampleRate * 1.5, expect.any(AbortSignal));
+  expect(openSource).toHaveBeenCalledWith(asset, expect.any(AbortSignal));
   expect(stopDry().dataset['audioPreview']).toBe('playing');
   await click(listen('presetDrawerListen', delay()));
   const call = worklet.mock.calls[0]![0];
   expect(call.processing.effects[0]?.kind).toBe('delay');
+  expect(call.durationFrames).toBe(24_000);
   expect(await call.source.read(1, 5)).toEqual([new Float32Array([-0.2, 0.4, 0, 0])]);
   call.source.dispose();
   expect(contexts[0]!.close).toHaveBeenCalledOnce();
@@ -133,7 +162,7 @@ it('discards a late worklet result after dismissal and recovers from sample admi
   expect(worklet.mock.calls[0]![0].signal.aborted).toBe(true);
   expect(late.start).not.toHaveBeenCalled();
   await openAdd();
-  fetchExample.mockResolvedValueOnce(new Response(null, { status: 404 }));
+  openSource.mockRejectedValueOnce(new Error('Asset has no audio track'));
   await click(listen('presetDrawerListen', delay()));
   expect(host.querySelector('[role="status"]')?.textContent).toBe(
     translate('gallery.videoReview.presetDrawerAudioUnavailable')
@@ -150,7 +179,13 @@ it('auditions the authored built-in processing before applying it to the clip', 
   function Fixture() {
     const presets = useAudioPresets('example', undefined);
     return (
-      <ReviewAudioPresetControls {...presets} hasValue={false} disabled={false} onApply={apply} />
+      <ReviewAudioPresetControls
+        {...presets}
+        audition={audition}
+        hasValue={false}
+        disabled={false}
+        onApply={apply}
+      />
     );
   }
   await act(async () => root.render(<Fixture />));

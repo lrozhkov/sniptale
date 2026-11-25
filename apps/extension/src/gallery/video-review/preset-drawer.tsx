@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ComponentType,
   type ReactNode,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -67,12 +68,13 @@ export function ReviewPresetField<T extends ReviewPresetOption>(props: {
   options: readonly T[];
   onChange(option: T): void;
   renderPreview(option: T, playing: boolean): ReactNode;
+  PreviewProvider?: ComponentType<{ children: ReactNode }>;
   action?: boolean;
   reapply?: boolean;
   accessories?: {
     render(option: T): ReactNode;
     notice?: string | null;
-    toolbar?: ReactNode;
+    footerStart?: ReactNode;
     stop(): void;
   };
   disabled?: boolean | undefined;
@@ -151,7 +153,7 @@ export function ReviewPresetField<T extends ReviewPresetOption>(props: {
       <ChevronRight size={16} aria-hidden />
     </button>
   );
-  const drawer = open ? (
+  const content = open ? (
     <ReviewPresetDrawerList
       title={props.title ?? props.label}
       options={props.options}
@@ -176,6 +178,8 @@ export function ReviewPresetField<T extends ReviewPresetOption>(props: {
       }
     />
   ) : null;
+  const Provider = props.PreviewProvider;
+  const drawer = content && (Provider ? <Provider>{content}</Provider> : content);
   return (
     <>
       {props.action ? (

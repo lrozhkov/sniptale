@@ -465,12 +465,6 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
       .click();
     const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
     const source = dialog.locator('video').first();
-    const sample = '**/gallery-preset-previews/audio-example.mp3';
-    let requests = 0;
-    await page.route(sample, async (route) => {
-      requests++;
-      await (requests === 1 ? route.abort() : route.continue());
-    });
     await button('audioProcessing.addEffect').press('Space');
     await page.screenshot({
       path: info.outputPath('audio-drawer.png'),
@@ -506,16 +500,15 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
       exact: true,
     });
     await delay.hover();
-    expect(requests).toBe(0);
+    await expect(drawer.locator('[data-audio-preview]')).toHaveCount(0);
     const listen = drawer.getByRole('button', { name: 'Listen to Delay', exact: true });
+    await expect(listen).toHaveCSS('border-top-width', '0px');
+    for (const tool of await drawer.locator('.review-preset-tool').all()) {
+      await expect(tool).toHaveCSS('border-top-width', '0px');
+    }
     await listen.press('Space');
-    await expect(drawer.getByRole('status')).toContainText(
-      translate('gallery.videoReview.presetDrawerAudioUnavailable', 'en')
-    );
-    await listen.click();
     const stop = drawer.getByRole('button', { name: 'Stop listening to Delay', exact: true });
     await expect(stop).toHaveAttribute('data-audio-preview', 'playing');
-    expect(requests).toBe(2);
     await drawer
       .getByRole('button', {
         name: translate('gallery.videoReview.presetDrawerReference', 'en'),
@@ -527,11 +520,11 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
       exact: true,
     });
     await expect(stopReference).toHaveAttribute('data-audio-preview', 'playing');
+    await expect(drawer.locator('footer').locator('.review-preset-audio-reference')).toBeVisible();
     await expect(listen).toBeVisible();
     await listen.click();
     await expect(stop).toHaveAttribute('data-audio-preview', 'playing');
     await expect(stopReference).toHaveCount(0);
-    expect(requests).toBe(4);
     expect(await source.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true);
     await page.screenshot({
       path: info.outputPath('audio-audition.png'),
@@ -554,6 +547,20 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
     await expect(
       dialog.locator('[data-ui="audio.processing-fields"]').getByText('Delay', { exact: true })
     ).toBeVisible();
+    const chain = dialog.locator('[data-ui="audio.processing-fields"]');
+    const header = chain.getByRole('button', { name: 'Delay', exact: true });
+    await expect(header).toHaveAttribute('aria-expanded', 'false');
+    await expect(chain.getByRole('switch', { name: 'Delay', exact: true })).toBeVisible();
+    await header.press('Space');
+    await expect(header).toHaveAttribute('aria-expanded', 'true');
+    expect(await source.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true);
+    await header.press('Space');
+    await expect(header).toHaveAttribute('aria-expanded', 'false');
+    await header.press('Space');
+    await expect(button('audioProcessing.addEffect')).toBeInViewport();
+    await button('audioProcessing.addEffect').click();
+    await expect(drawer).toBeVisible();
+    await drawer.locator('footer').getByRole('button', { name: 'Cancel', exact: true }).click();
     await button('audioProcessing.presets.title').click();
     const telephone = drawer.getByRole('button', {
       name: translate('audioProcessing.presets.telephone', 'en'),
