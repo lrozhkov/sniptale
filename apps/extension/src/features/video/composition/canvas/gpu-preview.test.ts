@@ -4098,3 +4098,226 @@ it('does not retry a joined advisory raster-effects compile after foreground abo
   expect(effectsAttempts).toBe(1);
   expect(g.queue.submit).not.toHaveBeenCalled();
 });
+
+it('shares source filters across placements of the same prepared frame', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const filters = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const frame = new VideoFrame(raster());
+  const sharedDescriptor: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+
+  // Measure single-layer filter graph draws on one prepared native VideoFrame.
+  const beforeBaseline = g.pass.draw.mock.calls.length;
+  await renderer.render(request([{ ...layer(frame), imageFilters: sharedDescriptor }]));
+  const singleFilterDraws = g.pass.draw.mock.calls.length - beforeBaseline - 2;
+  expect(singleFilterDraws).toBeGreaterThan(3);
+
+  // Two path-distinct placements (main projected + lens original group) sharing exact frame & descriptor.
+  const projectedMain: GpuPreviewLayer = {
+    ...layer(frame),
+    rect: { x: 4, y: 2, width: 48, height: 27 },
+    inverse: [0.75, 0, 2, 0, 0.75, 1, 0, 0, 1],
+    imageFilters: sharedDescriptor,
+  };
+  const originalGroup = group([
+    {
+      ...layer(frame),
+      rect: { x: 0, y: 0, width: 32, height: 18 },
+      imageFilters: sharedDescriptor,
+    },
+  ]);
+  const lensOverlay: GpuPreviewLayer = {
+    ...layer(originalGroup),
+    rect: { x: 8, y: 4, width: 24, height: 14 },
+    lens: {
+      bounds: { x: 8, y: 4, width: 24, height: 14 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  };
+
+  const beforeShared = g.pass.draw.mock.calls.length;
+  const beforeImports = g.device.importExternalTexture.mock.calls.length;
+  const beforeBindGroups = g.device.createBindGroup.mock.calls.length;
+  const beforeWrites = g.queue.writeBuffer.mock.calls.length;
+  await renderer.render(request([projectedMain, lensOverlay]));
+  const sharedDraws = g.pass.draw.mock.calls.length - beforeShared;
+  expect(g.device.importExternalTexture.mock.calls.length - beforeImports).toBe(1);
+  // 1 native copy + 1x filter graph + 1 original group draw + 2 final placement draws (main + lens).
+  expect(sharedDraws).toBe(singleFilterDraws + 4);
+
+  // Both filtered placements bind the exact same filtered texture view while keeping distinct geometry uniforms.
+  const filterTextureIds = new Set(
+    g.device.createTexture.mock.calls
+      .map(([desc], index) =>
+        desc.format === 'rgba16float'
+          ? (g.device.createTexture.mock.results[index]?.value as { textureId: number } | undefined)
+              ?.textureId
+          : undefined
+      )
+      .filter((id): id is number => id !== undefined)
+  );
+  const sampledFilteredTextureIds = g.device.createBindGroup.mock.calls
+    .slice(beforeBindGroups)
+    .map(([desc]) => {
+      const entries = Array.from(desc.entries);
+      // Preview layer bind groups have sampler at binding 1 and source view at binding 2.
+      const sourceEntry = entries.find((entry) => entry.binding === 2);
+      const resource = sourceEntry?.resource as { textureId?: number } | undefined;
+      return entries.length === 3 &&
+        resource?.textureId !== undefined &&
+        filterTextureIds.has(resource.textureId)
+        ? resource.textureId
+        : undefined;
+    })
+    .filter((id): id is number => id !== undefined);
+  expect(sampledFilteredTextureIds).toHaveLength(2);
+  expect(sampledFilteredTextureIds[0]).toBe(sampledFilteredTextureIds[1]);
+
+  // Distinct layer uniforms written for original group placement vs projected main placement.
+  const previewWrites = g.queue.writeBuffer.mock.calls
+    .slice(beforeWrites)
+    .map(([, , data]) => data)
+    .filter((data): data is Float32Array => data instanceof Float32Array);
+  expect(previewWrites.length).toBeGreaterThanOrEqual(4);
+  expect(
+    previewWrites.some((values) => values[0] === 0.75 && values[16] === 4 && values[18] === 48)
+  ).toBe(true);
+  expect(
+    previewWrites.some((values) => values[0] === 1 && values[16] === 0 && values[18] === 32)
+  ).toBe(true);
+
+  // Next frame does not reuse across requests (no inter-frame memo retention).
+  const beforeNextFrame = g.pass.draw.mock.calls.length;
+  await renderer.render(request([projectedMain, lensOverlay]));
+  expect(g.pass.draw.mock.calls.length - beforeNextFrame).toBe(singleFilterDraws + 4);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+});
+
+it('keeps frame-local filters separate for distinct and unprepared inputs', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const filters = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const frameA = new VideoFrame(raster());
+  const frameB = new VideoFrame(raster());
+  const descriptorA: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+  const descriptorB: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+
+  const beforeBaseline = g.pass.draw.mock.calls.length;
+  await renderer.render(request([{ ...layer(frameA), imageFilters: descriptorA }]));
+  const singleFilterDraws = g.pass.draw.mock.calls.length - beforeBaseline - 2;
+  expect(singleFilterDraws).toBeGreaterThan(3);
+
+  // Same VideoFrame + same clocks/stack, but distinct descriptor objects -> 2x filter graphs.
+  const beforeDistinctDescriptors = g.pass.draw.mock.calls.length;
+  await renderer.render(
+    request([
+      { ...layer(frameA), imageFilters: descriptorA },
+      { ...layer(frameA), rect: { x: 4, y: 2, width: 32, height: 18 }, imageFilters: descriptorB },
+    ])
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDistinctDescriptors).toBe(
+    1 + singleFilterDraws * 2 + 2
+  );
+
+  // Distinct prepared VideoFrames + same shared descriptor & clocks -> 2x native copies + 2x filter graphs.
+  const beforeDistinctFrames = g.pass.draw.mock.calls.length;
+  await renderer.render(
+    request([
+      { ...layer(frameA), imageFilters: descriptorA },
+      { ...layer(frameB), rect: { x: 4, y: 2, width: 32, height: 18 }, imageFilters: descriptorA },
+    ])
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDistinctFrames).toBe(2 + singleFilterDraws * 2 + 2);
+
+  // Non-prepared direct VideoFrame (needsNativeRgbSource === false) -> declines frame-local reuse.
+  const directFrame = Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const beforeDirect = g.pass.draw.mock.calls.length;
+  await renderer.render(
+    request([
+      { ...layer(directFrame), imageFilters: descriptorA },
+      {
+        ...layer(directFrame),
+        rect: { x: 4, y: 2, width: 32, height: 18 },
+        imageFilters: descriptorA,
+      },
+    ])
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDirect).toBe(2 + singleFilterDraws * 2 + 2);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+});
+
+it('preserves failure cleanup and recovers after encode failure with shared frame-local source filters', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const filters = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const frame = new VideoFrame(raster());
+  const sharedDescriptor: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+  const sharedScene = () =>
+    request([
+      { ...layer(frame), imageFilters: sharedDescriptor },
+      {
+        ...layer(frame),
+        rect: { x: 6, y: 3, width: 24, height: 14 },
+        imageFilters: sharedDescriptor,
+      },
+    ]);
+
+  const beforeBaseline = g.pass.draw.mock.calls.length;
+  await renderer.render(request([{ ...layer(frame), imageFilters: sharedDescriptor }]));
+  const singleFilterDraws = g.pass.draw.mock.calls.length - beforeBaseline - 2;
+
+  // Fail during the final placement draw after the shared filter graph has encoded and memoized.
+  const pushesBeforeFailure = g.device.pushErrorScope.mock.calls.length;
+  const popsBeforeFailure = g.device.popErrorScope.mock.calls.length;
+  let drawsInFailedFrame = 0;
+  g.pass.draw.mockImplementation(() => {
+    drawsInFailedFrame++;
+    if (drawsInFailedFrame === singleFilterDraws + 3) {
+      throw new Error('composite draw failed after memoized filter');
+    }
+  });
+  await expect(renderer.render(sharedScene())).rejects.toThrow(
+    'composite draw failed after memoized filter'
+  );
+  g.pass.draw.mockImplementation(() => {});
+  expect(g.device.pushErrorScope.mock.calls.length - pushesBeforeFailure).toBe(1);
+  expect(g.device.popErrorScope.mock.calls.length - popsBeforeFailure).toBe(1);
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+
+  // Subsequent frame recovers cleanly with 1 native copy + 1x filter graph + 2 placement draws.
+  const beforeRecovery = g.pass.draw.mock.calls.length;
+  await renderer.render(sharedScene());
+  expect(g.pass.draw.mock.calls.length - beforeRecovery).toBe(singleFilterDraws + 3);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+  for (const admission of g.reserve.mock.results) {
+    expect(admission.value.release).toHaveBeenCalledOnce();
+  }
+});
