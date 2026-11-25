@@ -383,8 +383,12 @@ test('native embedded PNG annotations retain complete sources after Undo, catalo
   }
 });
 
-async function resizeInspector(page: Page, dialog: Locator, width: number) {
-  const content = dialog.locator('.review-inspector-scroll');
+async function resizeInspector(
+  page: Page,
+  dialog: Locator,
+  width: number,
+  content = dialog.locator('.review-inspector-scroll')
+) {
   const current = await content.evaluate((node) => Number.parseFloat(getComputedStyle(node).width));
   const handle = await dialog
     .locator('[data-ui="gallery.videoReview.resizeInspector"]')
@@ -1041,10 +1045,11 @@ for (const locale of ['en', 'ru'] as const) {
       await button('gallery.videoReview.redo').click();
       await expect.poll(async () => (await clip())?.exit.duration).toBe(0.48);
 
-      await selectCatalogOption(
-        button('gallery.videoReview.annotationEffectsAdd'),
-        templates[2][locale]
-      );
+      await button('gallery.videoReview.annotationEffectsAdd').click();
+      await dialog
+        .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+        .getByRole('button', { name: templates[2][locale], exact: true })
+        .dblclick();
       await expect(plates).toHaveCount(2);
       await expect(
         dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]')
@@ -1289,8 +1294,67 @@ test('previews localized text motion and keeps the visual preset after editing a
     await dialog
       .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
       .click();
-    await button('gallery.videoReview.annotationEffectsAdd').click();
-    await page.getByRole('option', { name: fixtureTitle, exact: true }).click({ timeout: 5000 });
+    const trigger = button('gallery.videoReview.annotationEffectsAdd');
+    const stageVideo = dialog.locator('[data-ui="gallery.videoReview.stage"] video').first();
+    const inspectorHost = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+    const typeChoice = drawer.getByRole('button', { name: fixtureTitle, exact: true });
+    const search = drawer.getByRole('searchbox');
+    const placed = dialog.locator(
+      '[data-ui="gallery.videoReview.annotationEffectsLane"] [data-annotation-effect-id]'
+    );
+    await trigger.press('Space');
+    await expect(inspectorHost.locator('.review-preset-drawer')).toBeVisible();
+    await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    await expect(search).toBeFocused();
+    expect(await stageVideo.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true);
+    await search.fill(fixtureTitle);
+    await expect(typeChoice.locator('canvas')).toHaveAttribute('data-preview-state', 'ready');
+    await page.screenshot({
+      path: info.outputPath('annotation-toolbar-catalog.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    const scroll = drawer.locator('.review-preset-scroll');
+    const fits = () => scroll.evaluate((node) => node.scrollWidth <= node.clientWidth);
+    if (locale === 'en') {
+      const initialWidth = await drawer.evaluate((node) =>
+        Number.parseFloat(getComputedStyle(node).width)
+      );
+      for (const width of [523, 524, 525]) {
+        await resizeInspector(page, dialog, width, drawer);
+        await expect.poll(fits).toBe(true);
+        await expect(drawer.locator('footer')).toBeInViewport();
+      }
+      await page.screenshot({
+        path: info.outputPath('annotation-toolbar-catalog-525.png'),
+        fullPage: false,
+        animations: 'disabled',
+      });
+      await resizeInspector(page, dialog, initialWidth, drawer);
+    } else {
+      await page.setViewportSize({ width: 1180, height: 560 });
+      await expect.poll(fits).toBe(true);
+      await expect(drawer.locator('footer')).toBeInViewport();
+      await page.setViewportSize({ width: 1280, height: 560 });
+    }
+    await typeChoice.click();
+    await expect(placed).toHaveCount(0);
+    await drawer.getByRole('button', { name: label('common.actions.cancel'), exact: true }).click();
+    await expect(trigger).toBeFocused();
+    await expect(placed).toHaveCount(0);
+
+    await trigger.click();
+    await button('gallery.videoReview.annotationTextAdd').focus();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(placed).toHaveCount(0);
+
+    await trigger.click();
+    await typeChoice.click();
+    await drawer
+      .getByRole('button', { name: label('gallery.videoReview.presetDrawerBack'), exact: true })
+      .click();
+    await expect(placed).toHaveCount(1);
     const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
     await expect(inspector).toBeVisible();
     const appearance = inspector.getByRole('tab', {
@@ -1389,19 +1453,6 @@ test('previews localized text motion and keeps the visual preset after editing a
       fullPage: false,
       animations: 'disabled',
     });
-    const scroll = drawer.locator('.review-preset-scroll');
-    const fits = () => scroll.evaluate((node) => node.scrollWidth <= node.clientWidth);
-    if (locale === 'en') {
-      for (const width of [523, 524, 525]) {
-        await resizeInspector(page, dialog, width);
-        await expect.poll(fits).toBe(true);
-        await expect(drawer.locator('footer')).toBeInViewport();
-      }
-    } else {
-      await page.setViewportSize({ width: 1180, height: 560 });
-      await expect.poll(fits).toBe(true);
-      await expect(drawer.locator('footer')).toBeInViewport();
-    }
   } finally {
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }

@@ -833,7 +833,10 @@ test('previews and plays ordinary standalone transitions on moving footage', asy
     await annotationTrack.click();
     for (let count = 1; count <= 3; count++) {
       await button('gallery.videoReview.annotationEffectsAdd').click();
-      await page.getByRole('option', { name: 'Title', exact: true }).click();
+      await dialog
+        .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+        .getByRole('button', { name: 'Title', exact: true })
+        .dblclick();
       await expect(
         dialog.locator(
           '[data-ui="gallery.videoReview.annotationEffectsLane"] [data-annotation-effect-id]'

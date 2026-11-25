@@ -106,8 +106,8 @@ export function useReviewEditorWiring(args: {
   timelineSelection: ReviewAnchor;
   cuts: Pick<ReturnType<typeof useReviewEdits>, 'cutting' | 'setCutting' | 'remove' | 'toggle'>;
 }) {
-  const annotationToolCancellation = useRef<(() => void) | null>(null);
-  const cancelAnnotationTool = () => annotationToolCancellation.current?.();
+  const annotationToolCancellation = useRef<(() => boolean) | null>(null);
+  const cancelAnnotationTool = () => annotationToolCancellation.current?.() ?? false;
   const projected = useMemo(
     () => projectHistory(args.telemetry, args.sourceDuration, args.advanced.interactionTimeline),
     [args.telemetry, args.sourceDuration, args.advanced.interactionTimeline]
@@ -279,7 +279,7 @@ function useWiredReviewShortcuts(
   comments: ReturnType<typeof useReviewCommentActions>,
   history: ReturnType<typeof createReviewHistoryActions>,
   removeSelection: () => void,
-  cancelAnnotationTool: () => void
+  cancelAnnotationTool: () => boolean
 ) {
   useReviewEditorShortcuts({
     commands: args.commands,
@@ -298,10 +298,14 @@ function useWiredReviewShortcuts(
     undo: () => history.move('undo'),
     redo: () => history.move('redo'),
     cancelDrawing: () => {
-      selectReviewPointer(args, audio, cancelAnnotationTool);
+      if (cancelAnnotationTool()) return;
+      selectReviewPointer(args, audio);
       args.setTimelineSelection({ kind: 'point', time: args.time });
     },
-    pointTool: () => selectReviewPointer(args, audio, cancelAnnotationTool),
+    pointTool: () => {
+      cancelAnnotationTool();
+      selectReviewPointer(args, audio);
+    },
     remove: removeSelection,
     addComment: () => comments.add(),
     toggleCut: () => {
@@ -315,13 +319,11 @@ function useWiredReviewShortcuts(
   });
 }
 
-/** Pointer selection and Escape reset every mounted disposable drawing tool. */
+/** Return the timeline's remaining drawing tools to pointer interaction. */
 function selectReviewPointer(
   { cuts, zoom }: Pick<Parameters<typeof useReviewEditorWiring>[0], 'cuts' | 'zoom'>,
-  audio: Pick<ReturnType<typeof useReviewAudio>, 'setOriginalTool'>,
-  cancelAnnotationTool: () => void
+  audio: Pick<ReturnType<typeof useReviewAudio>, 'setOriginalTool'>
 ): void {
-  cancelAnnotationTool();
   zoom.setDrawing(false);
   cuts.setCutting(false);
   audio.setOriginalTool(false);
@@ -351,7 +353,8 @@ async function resetReviewEditor(
   await canvasComments.flushTexts();
   await args.session.reset();
   args.advancedState.reset();
-  selectReviewPointer(args, audio, cancelAnnotationTool);
+  cancelAnnotationTool();
+  selectReviewPointer(args, audio);
   args.setActiveSelection({ kind: 'none' });
   args.clearAnnotation(null);
   args.setTimelineSelection({ kind: 'point', time: 0 });

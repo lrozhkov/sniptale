@@ -4961,7 +4961,10 @@ for (const viewport of [
 
       await selectTrack('annotationEffects');
       await button('gallery.videoReview.annotationEffectsAdd').click();
-      await page.getByRole('option', { name: 'Title', exact: true }).click();
+      await dialog
+        .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+        .getByRole('button', { name: 'Title', exact: true })
+        .dblclick();
       const annotationLane = dialog.locator(
         '[data-ui="gallery.videoReview.annotationEffectsLane"]'
       );

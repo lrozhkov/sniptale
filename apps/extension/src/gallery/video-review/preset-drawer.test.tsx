@@ -3,7 +3,11 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../../platform/i18n';
-import { ReviewPresetDrawerHost, ReviewPresetField } from './preset-drawer';
+import {
+  ReviewPresetDrawerHost,
+  ReviewPresetDrawerProvider,
+  ReviewPresetField,
+} from './preset-drawer';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -92,6 +96,53 @@ afterEach(() => {
 });
 
 describe('Gallery preset drawer', () => {
+  it('gives a toolbar trigger the inspector portal and drops its draft when the scope changes', () => {
+    const dismissed = vi.fn();
+    const cancellation = { current: null as (() => void) | null };
+    const view = (scope: string) =>
+      act(() =>
+        root.render(
+          <ReviewPresetDrawerProvider>
+            <div id="toolbar">
+              <ReviewPresetField
+                label="Add annotation"
+                value={null}
+                options={options}
+                onChange={apply}
+                onDismiss={dismissed}
+                cancellation={cancellation}
+                renderPreview={preview}
+                renderTrigger={(props) => <button {...props} aria-label="Add annotation" />}
+              />
+            </div>
+            <aside>
+              <ReviewPresetDrawerHost scope={scope}>
+                <button aria-label="Inspector control" />
+              </ReviewPresetDrawerHost>
+            </aside>
+          </ReviewPresetDrawerProvider>
+        )
+      );
+    view('source');
+    const trigger = byLabel('Add annotation');
+    click(trigger);
+    expect(host.querySelector('aside .review-preset-drawer')).not.toBeNull();
+    expect(host.querySelector('#toolbar .review-preset-drawer')).toBeNull();
+    expect(byLabel('Inspector control').closest('[inert]')).not.toBeNull();
+    click(card('1'));
+    view('another-selection');
+    expect(host.querySelector('.review-preset-drawer')).toBeNull();
+    expect(dismissed).toHaveBeenCalledOnce();
+    expect(apply).not.toHaveBeenCalled();
+    click(trigger);
+    press(select('input[type="search"]'), 'Escape');
+    expect(document.activeElement).toBe(trigger);
+    click(trigger);
+    act(() => cancellation.current?.());
+    expect(host.querySelector('.review-preset-drawer')).toBeNull();
+    expect(dismissed).toHaveBeenCalledTimes(3);
+  });
+
   it('more results mount on scroll, and keyboard navigation crosses into a new page', () => {
     render();
     click(byLabel('Transition'));

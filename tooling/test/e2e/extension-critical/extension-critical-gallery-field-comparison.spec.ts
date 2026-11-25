@@ -528,7 +528,11 @@ async function addReviewAnnotation(page: Page, review: Locator, name: string | R
       exact: true,
     })
     .click();
-  await page.getByRole('option', { name, exact: true }).first().click();
+  await review
+    .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+    .getByRole('button', { name, exact: true })
+    .first()
+    .dblclick();
   const lane = review.locator('[data-ui="gallery.videoReview.annotationEffectsLane"]');
   await lane.scrollIntoViewIfNeeded();
   const box = (await lane.boundingBox())!;

@@ -6,7 +6,7 @@ import {
 } from '../../features/video/review/document';
 import { withReviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import { createHash } from 'node:crypto';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
@@ -24,6 +24,11 @@ import {
 } from './playback-presentation-clock';
 import { translate, getCurrentLocale } from '../../platform/i18n';
 import type { EffectBundleCatalogEntry } from '../../features/video/project/effect-bundle/catalog';
+
+vi.mock('../../ui/effect-catalog-preview', () => ({
+  EffectCatalogPreview: () => null,
+  EffectCatalogPreviewProvider: ({ children }: { children: ReactNode }) => children,
+}));
 
 const catalogFixture = await vi.hoisted(async (): Promise<EffectBundleCatalogEntry> => {
   const { createHash } = await import('node:crypto');
@@ -330,10 +335,11 @@ it('captures annotation insertion from the live result clock after the toolbar r
         )!
         .click()
     );
-    const option = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+    const option = [...dialog.querySelectorAll<HTMLButtonElement>('[data-preset-value]')].find(
       (node) => node.textContent === catalogFixture.label[getCurrentLocale()]
     )!;
-    await act(async () => option.click());
+    resultTime = 7;
+    await act(async () => option.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({ start: 3.5, timeDomain: 'result' }),
       expect.objectContaining({ position: expect.objectContaining({ resultTime: 3.5 }) })
@@ -387,11 +393,11 @@ it('inserts annotations immediately, retries refusal and ignores a replaced sour
       );
     const choose = async () => {
       await act(async () => trigger().click());
-      const choice = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      const choice = [...dialog.querySelectorAll<HTMLButtonElement>('[data-preset-value]')].find(
         (node) => node.textContent === catalogFixture.label[getCurrentLocale()]
       )!;
       expect(choice).not.toBeNull();
-      await act(async () => choice.click());
+      await act(async () => choice.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
     };
     await render();
     await act(async () =>
@@ -402,7 +408,7 @@ it('inserts annotations immediately, retries refusal and ignores a replaced sour
         .click()
     );
     await act(async () => current?.setSelection({ kind: 'range', start: 2, end: 3 }));
-    expect(trigger().getAttribute('aria-haspopup')).toBe('listbox');
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
     await choose();
     expect(add).toHaveBeenCalledTimes(1);
     expect(loaded.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
@@ -759,11 +765,11 @@ it('admits track changes and falls back after disabling or replacing the source'
     expect(annotation()).toBeNull();
     await act(async () => select('annotationEffects').click());
     await act(async () => annotation()!.click());
-    expect(annotation()?.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(annotation()?.getAttribute('aria-expanded')).toBe('true');
     hold = true;
     await act(async () => select('zoom').click());
     expect(select('annotationEffects').getAttribute('aria-pressed')).toBe('true');
-    expect(annotation()?.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(annotation()?.getAttribute('aria-expanded')).toBe('true');
     await act(async () => continuation?.());
     expect(select('zoom').getAttribute('aria-pressed')).toBe('true');
     expect(annotation()).toBeNull();
@@ -976,7 +982,7 @@ it('filters Gallery picker choices and routes imported add, Add text, and catalo
         )!
         .click()
     );
-    const options = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    const options = [...dialog.querySelectorAll<HTMLButtonElement>('[data-preset-value]')];
     const labels = options.map((node) => node.textContent);
     expect(labels).toEqual([
       'Callout',
@@ -986,7 +992,11 @@ it('filters Gallery picker choices and routes imported add, Add text, and catalo
       'Name and role',
       'Imported Badge',
     ]);
-    await act(async () => options.find((node) => node.textContent === 'Imported Badge')!.click());
+    await act(async () =>
+      options
+        .find((node) => node.textContent === 'Imported Badge')!
+        .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    );
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({
         catalog: expect.objectContaining({

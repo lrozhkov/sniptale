@@ -1,4 +1,5 @@
 import { openGalleryPage } from '../../platform/navigation/extension-pages';
+import { ReviewPresetDrawerProvider } from './preset-drawer';
 import { ReviewInspectorActions } from './edit-actions';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { useReviewLiveSeek } from './use-live-seek';
@@ -797,16 +798,19 @@ export function VideoReview({
   return (
     <ReviewDialog>
       {resource ? (
-        <ReviewEditor
+        <ReviewPresetDrawerProvider
           key={`${resource.snapshot.workspace.aggregateId}:${resource.snapshot.workspace.createdAt}`}
-          resource={resource}
-          onProjectCreated={(id, originalId) => {
-            setActive({ aggregateId: id, sourceMediaId: originalId });
-          }}
-          onBack={onBack}
-          onClose={onClose}
-          onJoinPreview={onJoinPreview}
-        />
+        >
+          <ReviewEditor
+            resource={resource}
+            onProjectCreated={(id, originalId) => {
+              setActive({ aggregateId: id, sourceMediaId: originalId });
+            }}
+            onBack={onBack}
+            onClose={onClose}
+            onJoinPreview={onJoinPreview}
+          />
+        </ReviewPresetDrawerProvider>
       ) : (
         <ReviewLoadStatus failure={failed} onBack={onBack} onRetry={retry} />
       )}

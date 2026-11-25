@@ -100,21 +100,27 @@ it('annotation addition is advanced-only, admitted through the note owner and bl
     expect(button()).toBeNull();
     await render('advanced');
     const trigger = button()!;
-    expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
-    expect(trigger.className).not.toContain('sniptale-inspector-select');
-    expect(trigger.className).toContain('!pl-2');
-    expect(trigger.className).toContain('!pr-7');
-    expect(trigger.className).toContain('[&_.sniptale-select-chevron]:!right-2');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.hasAttribute('data-local-space-activation')).toBe(true);
+    expect(trigger.classList.contains('review-command')).toBe(true);
     expect(
       host.querySelector(`[aria-label="${translate('gallery.videoReview.pointerTool')}"]`)
     ).toBeNull();
     await act(async () => trigger.click());
-    const option = document.querySelector<HTMLButtonElement>('[role="option"]')!;
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const option = host.querySelector<HTMLButtonElement>('[data-preset-value="title"]')!;
     expect(option).not.toBeNull();
     await act(async () => option.click());
     expect(choose).not.toHaveBeenCalled();
+    expect(admitted).toBeUndefined();
+    tool.available = false;
+    await render('advanced');
+    expect(button()?.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLButtonElement>('.review-preset-back')!.click());
     act(() => admitted?.());
     expect(choose).toHaveBeenCalledExactlyOnceWith('title');
+    tool.available = true;
     await render('advanced', true);
     expect(button()?.disabled).toBe(true);
     const selector = () => button()!;

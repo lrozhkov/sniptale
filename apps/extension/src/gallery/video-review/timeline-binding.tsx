@@ -88,7 +88,7 @@ type TimelineBindingProps = {
   effectSnapshots?: readonly ReviewAnnotationEffectSnapshot[];
   annotationSourceId?: string;
   /** Wiring invokes the mounted tool reset through its existing shortcut owner. */
-  annotationToolCancellation?: RefObject<(() => void) | null> | undefined;
+  annotationToolCancellation?: RefObject<(() => boolean) | null> | undefined;
   selectedAnnotationEffectId?: string | null;
   onSelectAnnotationEffect?(id: string): void;
   text?: ReturnType<typeof useReviewText>;
@@ -328,6 +328,15 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
   useOriginalAudioPlacement(props);
   const focus = useFocusPlacement(props, projection);
   const annotation = useAnnotationPlacement(props);
+  const cancelAnnotationTool = props.annotationToolCancellation;
+  const clearAnnotation = annotation.clear;
+  useEffect(() => {
+    if (!cancelAnnotationTool) return;
+    cancelAnnotationTool.current = clearAnnotation;
+    return () => {
+      if (cancelAnnotationTool.current === clearAnnotation) cancelAnnotationTool.current = null;
+    };
+  }, [cancelAnnotationTool, clearAnnotation]);
   const selectable = reviewSelectableTracks(props, features, configurationVisible);
   const trackCommands = reviewTrackCommands(props);
   const clearTools = () => {
@@ -736,6 +745,7 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
                 ]),
                 label: readCatalogPresentation(document)?.label[locale] ?? document.id,
                 catalog: item.entry,
+                document,
                 documentId: document.id,
               }))
           : []
@@ -766,9 +776,16 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
     };
   };
   const intent = useRef<NonNullable<ReturnType<typeof capture>> | null>(null);
-  const clear = useCallback(() => {
+  const cancellation = useRef<(() => void) | null>(null);
+  const discard = useCallback(() => {
     intent.current = null;
   }, []);
+  const clear = useCallback(() => {
+    const closeDrawer = cancellation.current;
+    discard();
+    closeDrawer?.();
+    return !!closeDrawer;
+  }, [discard]);
   const arm = (target: NonNullable<ReturnType<typeof capture>>) => {
     props.commands.admit(target.context, () => {
       if (intent.current !== target) return;
@@ -854,7 +871,11 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       available,
       hint: available ? undefined : translate('gallery.videoReview.placement_invalid-range'),
       value: '',
-      options: choices.map(({ value, label }) => ({ value, label })),
+      options: choices.map(({ value, label, catalog, document }) => ({
+        value,
+        label,
+        preview: { catalog, document },
+      })),
       phase: catalog.phase,
       pending: !!props.annotationEffects?.pending,
       failure: props.annotationEffects?.failure
@@ -862,6 +883,8 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
         : null,
       retryable: props.annotationEffects?.failure !== 'unsupported',
       onChoose: placeChoice,
+      onDismiss: discard,
+      cancellation,
       addText,
       textAvailable: !!reviewInsertionRange({
         time: renderContext.time,

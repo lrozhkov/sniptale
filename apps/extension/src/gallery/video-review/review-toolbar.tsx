@@ -1,6 +1,6 @@
 import type { ReviewInspectorNavigation } from './inspector-navigation';
-import { memo, useCallback, useLayoutEffect, useRef, type ReactNode } from 'react';
-import { Box, Type } from 'lucide-react';
+import { memo, useCallback, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { Box, ChevronRight, Shapes, Type } from 'lucide-react';
 import { ReviewTrackHeightButton } from './track-row';
 import { reviewOriginalAudioPlacementIssue } from './range-placement';
 import type { ReviewFocusType } from './zoom-editor';
@@ -23,7 +23,15 @@ import {
   ReviewButton,
   ReviewToolGroup,
 } from './controls';
-import { ProductSelect } from '@sniptale/ui/product-form-controls';
+import {
+  EffectCatalogPreview,
+  EffectCatalogPreviewProvider,
+} from '../../ui/effect-catalog-preview';
+import type {
+  EffectBundleCatalogDocumentEntry,
+  EffectBundleCatalogEntry,
+} from '../../features/video/project/effect-bundle/catalog';
+import { ReviewPresetField } from './preset-drawer';
 import { ReviewTrackControlsMenu } from './track-controls-menu';
 import { ReviewTimelineTools } from './edit-actions';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
@@ -56,13 +64,19 @@ export type ReviewAnnotationTool = {
   available?: boolean;
   hint?: string | undefined;
   value: string;
-  options: readonly { value: string; label: string }[];
+  options: readonly {
+    value: string;
+    label: string;
+    preview?: { catalog: EffectBundleCatalogEntry; document: EffectBundleCatalogDocumentEntry };
+  }[];
   phase: 'loading' | 'ready' | 'failed';
   pending: boolean;
   failure: string | null;
   retryable: boolean;
   onToggle(anchor: HTMLElement): void;
   onChoose(value: string): void;
+  onDismiss?(): void;
+  cancellation?: RefObject<(() => void) | null> | undefined;
   addText?: (() => void) | undefined;
   textAvailable?: boolean | undefined;
   onReload(): void;
@@ -434,55 +448,40 @@ function ReviewAnnotationToolControl(props: {
 }) {
   const { tool, busy } = props;
   const hint = annotationTypeHint(tool);
+  const label = translate('gallery.videoReview.annotationEffectsAdd');
   return (
-    <div
-      className="flex items-center gap-1"
-      onPointerDownCapture={(event) => {
-        if (
-          event.target instanceof Element &&
-          event.target.closest('[aria-haspopup="listbox"][aria-expanded="false"]')
-        )
-          tool.onToggle(event.currentTarget);
-      }}
-      onKeyDownCapture={(event) => {
-        if (
-          event.target instanceof Element &&
-          event.target.closest('[aria-haspopup="listbox"][aria-expanded="false"]') &&
-          ['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key)
-        )
-          tool.onToggle(event.currentTarget);
-      }}
-    >
-      <ProductSelect
-        menuClassName="sniptale-parameter-menu sniptale-inspector-select-menu"
-        aria-label={translate('gallery.videoReview.annotationEffectsAdd')}
-        dataUi="gallery.videoReview.annotationType"
-        controlSize="sm"
-        className={[
-          reviewTextButtonClassName,
-          'max-w-full !min-w-0 !py-0 !pl-2 !pr-7 !font-normal',
-          '[&_.sniptale-select-placeholder]:min-w-0 [&_.sniptale-select-placeholder]:truncate',
-          '[&_.sniptale-select-chevron]:!right-2 [&_.sniptale-select-chevron]:!h-3.5',
-          '[&_.sniptale-select-chevron]:!w-3.5',
-        ].join(' ')}
-        containerClassName="!w-auto !min-w-0 max-w-64 shrink-0"
-        menuWidth={280}
-        value=""
-        placeholder={
-          tool.phase === 'ready' && tool.options.length
-            ? translate('gallery.videoReview.annotationEffectsAdd')
-            : hint
-        }
+    <div className="flex items-center gap-1">
+      <ReviewPresetField
+        label={label}
+        title={translate('gallery.videoReview.annotationEffectsChoose')}
+        value={null}
         options={tool.options}
-        title={tool.hint}
-        disabled={
-          busy ||
-          tool.pending ||
-          tool.available === false ||
-          tool.phase !== 'ready' ||
-          !tool.options.length
-        }
-        onChange={(value) => tool.onChoose(value)}
+        disabled={busy || tool.pending || tool.phase !== 'ready'}
+        onOpen={tool.onToggle}
+        onDismiss={tool.onDismiss}
+        cancellation={tool.cancellation}
+        onChange={({ value }) => tool.onChoose(value)}
+        PreviewProvider={EffectCatalogPreviewProvider}
+        renderTrigger={(trigger) => (
+          <ReviewButton
+            {...trigger}
+            disabled={trigger.disabled || tool.available === false}
+            data-ui="gallery.videoReview.annotationType"
+            label={label}
+            title={tool.hint ?? label}
+            className={reviewTextButtonClassName}
+          >
+            <Shapes size={14} aria-hidden />
+            <span>{tool.phase === 'ready' && tool.options.length ? label : hint}</span>
+            <ChevronRight size={14} aria-hidden />
+          </ReviewButton>
+        )}
+        renderPreview={({ preview }) => (
+          <span className="review-preset-sample review-preset-annotation" aria-hidden>
+            <Shapes size={22} />
+            {preview && <EffectCatalogPreview {...preview} expanded />}
+          </span>
+        )}
       />
       {tool.addText && (
         <ReviewButton

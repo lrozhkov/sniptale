@@ -199,15 +199,20 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     expect(canvas.onDelete).toHaveBeenCalledWith(reviewDocument.canvasComments[0]);
 
     const shortcuts = mocks.shortcuts.mock.lastCall?.[0] as ShortcutBinding;
-    const cancelAnnotationTool = vi.fn();
+    const cancelAnnotationTool = vi.fn(() => false).mockReturnValueOnce(true);
     result.annotationToolCancellation.current = cancelAnnotationTool;
     await shortcuts.undo();
     await shortcuts.redo();
+    const selectionCalls = setTimelineSelection.mock.calls.length;
+    const pointerCalls = args.zoom.setDrawing.mock.calls.length;
+    shortcuts.cancelDrawing();
+    expect(setTimelineSelection).toHaveBeenCalledTimes(selectionCalls);
+    expect(args.zoom.setDrawing).toHaveBeenCalledTimes(pointerCalls);
     shortcuts.cancelDrawing();
     shortcuts.pointTool();
     shortcuts.addComment();
     shortcuts.toggleCut();
-    expect(cancelAnnotationTool).toHaveBeenCalledTimes(3);
+    expect(cancelAnnotationTool).toHaveBeenCalledTimes(4);
     expect(advancedState.flush).toHaveBeenCalledTimes(2);
     expect(canvas.flushTexts).toHaveBeenCalledTimes(2);
     expect(session.flushAutosave).toHaveBeenCalledTimes(2);
