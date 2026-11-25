@@ -8083,6 +8083,8 @@
       "sourceAudioVolume": "Громкость исходного звука",
       "compactTrackHeight": "Компактная высота дорожки",
       "normalTrackHeight": "Обычная высота дорожки",
+      "compactTrackListWidth": "Компактная ширина списка дорожек",
+      "normalTrackListWidth": "Обычная ширина списка дорожек",
       "selectionStart": "Начало выделения",
       "selectionEnd": "Конец выделения",
       "enter": "Быстрое редактирование",

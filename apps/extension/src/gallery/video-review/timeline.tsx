@@ -63,6 +63,7 @@ type TimelineProps = ReviewCursorTimelineInteractions & {
   clickAnimations?: readonly ReviewClickAnimation[] | undefined;
   fillHeight?: boolean | undefined;
   sourceCompact?: boolean | undefined;
+  compactTrackList?: boolean | undefined;
   placementHints?: ReviewPlacementHints | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   busy?: boolean;
@@ -235,7 +236,11 @@ function ReviewTimelineSurface(props: TimelineProps) {
         onPlay={() => (props.beforeAction ?? ((action) => action()))(props.onPlay)}
         onZoom={onZoom}
       />
-      <ReviewTimelinePanes viewport={viewport} busy={props.busy}>
+      <ReviewTimelinePanes
+        viewport={viewport}
+        busy={props.busy}
+        compactWidth={props.compactTrackList}
+      >
         <div
           ref={viewport}
           data-ui="gallery.videoReview.timelineViewport"

@@ -309,6 +309,7 @@ function ReviewTimelineToolsBinding(
 export function ReviewTimelineBinding(props: TimelineBindingProps) {
   const blocked = props.busy || props.composerBusy || props.editing.exporter.phase !== 'idle';
   const [compact, setCompact] = useState(false);
+  const [compactWidth, setCompactWidth] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   const [showPinnedOnly, setShowPinnedOnly] = useState(false);
   const projection = useMemo(
@@ -317,6 +318,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
   );
   const features = resolveQuickEditEffectiveFeatures(props.advanced);
   const collapsed = features.mode === 'advanced' && showPinnedOnly;
+  const compactTrackList = features.mode === 'advanced' && compactWidth;
   const configurationVisible = features.mode === 'advanced' && configuring && !collapsed;
   const trackOrder = useReviewTrackOrder(configurationVisible && !blocked);
   useOriginalAudioPlacement(props);
@@ -450,6 +452,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           }
           fillHeight={props.fillHeight}
           sourceCompact={compact}
+          compactTrackList={compactTrackList}
           playbackRange={props.playbackRange}
           onPlaybackRange={props.onPlaybackRange}
           sourceRangeTool={!!props.editing.mode}
@@ -568,9 +571,19 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           snapRangePreview={props.advanced.ui.mode !== 'advanced' && props.editing.cutting}
           trackControls={
             <ReviewTimelineTrackControls
+              width={{
+                compact: compactTrackList,
+                onToggle: () => {
+                  setConfiguring(false);
+                  setCompactWidth((value) => !value);
+                },
+              }}
               settings={{
                 active: configurationVisible,
-                toggle: () => setConfiguring((value) => !value),
+                toggle: () => {
+                  setCompactWidth(false);
+                  setConfiguring((value) => !value);
+                },
               }}
               disclosure={{
                 collapsed,
@@ -975,18 +988,21 @@ function reviewCursorPlacementHints(props: TimelineBindingProps, focus: string |
 function ReviewTimelineTrackControls({
   props,
   webcamVisible,
+  width,
   settings,
   density,
   disclosure,
 }: {
   props: TimelineBindingProps;
   webcamVisible: boolean;
+  width: { compact: boolean; onToggle(): void };
   settings: { active: boolean; toggle(): void };
   density: { compact: boolean; onToggle(): void };
   disclosure: { collapsed: boolean; toggle(): void };
 }) {
   return (
     <ReviewTrackControls
+      width={width}
       settings={settings}
       density={density}
       disclosure={disclosure}

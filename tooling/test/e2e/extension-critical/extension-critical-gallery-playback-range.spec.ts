@@ -491,3 +491,61 @@ test('quick editor Space keeps transport priority after buttons and closed selec
     );
   }
 });
+
+for (const panel of ['inspector', 'timeline'] as const) {
+  test(`quick editor Space controls playback after dragging the ${panel} divider`, async ({
+    page,
+  }) => {
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': 'en' },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', {
+        width: 160,
+        height: 90,
+        duration: 12.01,
+      });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const advanced = dialog.getByRole('button', {
+        name: translate('gallery.videoReview.advancedEditing', 'en'),
+        exact: true,
+      });
+      if ((await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
+      const video = dialog.locator('video').first();
+      await expect.poll(() => video.evaluate((node) => node.readyState)).toBeGreaterThan(1);
+      const divider = dialog.locator(`[data-review-panel-resize="${panel}"]`);
+      await divider.scrollIntoViewIfNeeded();
+      const box = (await divider.boundingBox())!;
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      const size = await divider.getAttribute('aria-valuenow');
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(panel === 'inspector' ? x - 36 : x, panel === 'timeline' ? y - 36 : y, {
+        steps: 4,
+      });
+      await page.mouse.up();
+      await expect(divider).not.toHaveAttribute('aria-valuenow', size!);
+      await page.keyboard.press('Space');
+      await expect(video).toHaveJSProperty('paused', false);
+      await page.keyboard.press('Space');
+      await expect(video).toHaveJSProperty('paused', true);
+      await divider.focus();
+      await expect(divider).toBeFocused();
+      const resized = Number(await divider.getAttribute('aria-valuenow'));
+      await page.keyboard.press(panel === 'inspector' ? 'ArrowRight' : 'ArrowDown');
+      await expect(divider).toHaveAttribute('aria-valuenow', String(resized - 24));
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+}

@@ -31,6 +31,7 @@ export function useReviewTrackHeader(visible: boolean, ruler: boolean) {
 export function ReviewTimelinePanes(props: {
   viewport: RefObject<HTMLDivElement | null>;
   busy: boolean | undefined;
+  compactWidth?: boolean | undefined;
   children: ReactNode;
 }) {
   const shell = useRef<HTMLDivElement>(null);
@@ -100,6 +101,9 @@ export function ReviewTimelinePanes(props: {
     };
   }, [props.viewport]);
   useLayoutEffect(() => {
+    refresh.current();
+  }, [props.compactWidth]);
+  useLayoutEffect(() => {
     const node = props.viewport.current;
     if (!node) return;
     const onScroll = () => sync('time');
@@ -111,6 +115,7 @@ export function ReviewTimelinePanes(props: {
       <div
         ref={shell}
         data-ui="gallery.videoReview.timelinePanes"
+        data-review-track-list-compact={props.compactWidth ? 'true' : undefined}
         className="grid min-h-0 min-w-0 flex-1
           grid-cols-[var(--review-label-width,192px)_minmax(0,1fr)] overflow-hidden"
       >
@@ -157,9 +162,13 @@ function readPinnedOffsets(rows: readonly Row[]) {
   return { offsets, height };
 }
 
-function measureHeaderWidth(header: HTMLElement) {
-  const label = header.querySelector<HTMLElement>('[data-track-label]');
+function measureHeaderWidth(header: HTMLElement, compactWidth: boolean) {
   const actions = header.querySelector<HTMLElement>('[data-track-controls]');
+  if (compactWidth) {
+    return 24 + 4 + (actions?.scrollWidth ?? 0) + 16;
+  }
+  if (header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]')) return 129;
+  const label = header.querySelector<HTMLElement>('[data-track-label]');
   const settings = header.querySelectorAll<HTMLElement>(
     '[role="switch"], .review-track-reorder, .review-track-pin'
   );
@@ -185,8 +194,9 @@ function observeReviewPaneLayout(
   rows: Set<Row>,
   onClamp: (value: { labels: number; time: number }) => void
 ) {
-  let labelWidth = 0;
+  let normalLabelWidth = 0;
   const measure = () => {
+    const compact = root.hasAttribute('data-review-track-list-compact');
     const ordered = [...rows].sort((a, b) =>
       a.body.compareDocumentPosition(b.body) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
     );
@@ -202,7 +212,7 @@ function observeReviewPaneLayout(
     // A tall stack can scroll up under the ruler, leaving room to reach the unpinned lanes.
     const stickyTop = Math.min(rulerHeight, right.clientHeight - reserve - stack.height);
     const positions = new Map<HTMLElement, number>();
-    let natural = 120;
+    let natural = compact ? 72 : 120;
     const placements = ordered.map((row) => {
       const offset = stack.offsets.get(row);
       const parent = row.ruler ? fixed : offset ? pinned : list;
@@ -216,15 +226,15 @@ function observeReviewPaneLayout(
       const top = offset
         ? offset.top + rect.top - row.body.getBoundingClientRect().top
         : rect.top - planeRect.top - rulerHeight - stack.height;
-      natural = Math.max(natural, measureHeaderWidth(row.header));
+      natural = Math.max(natural, measureHeaderWidth(row.header, compact));
       return { row, parent, position, top: row.ruler ? 0 : top, height: rect.height, offset };
     });
     const scrollbarHeight = Math.max(0, right.offsetHeight - right.clientHeight);
     const scrollbar = Math.max(0, left.offsetWidth - left.clientWidth);
-    const width = Math.min(
-      root.clientWidth * 0.4 || 260,
-      Math.max(labelWidth, Math.ceil(natural + scrollbar))
-    );
+    const maxPaneWidth = root.clientWidth * 0.4 || 260;
+    const width = compact
+      ? Math.min(maxPaneWidth, Math.ceil(natural + scrollbar + 1))
+      : Math.min(maxPaneWidth, Math.max(normalLabelWidth, Math.ceil(natural + scrollbar)));
     // Read all row geometry before changing any row or pane layout.
     fixed.style.height = `${rulerHeight}px`;
     pinned.style.height = `${stack.height}px`;
@@ -251,7 +261,7 @@ function observeReviewPaneLayout(
       left.contains(focused)
     )
       focused.focus({ preventScroll: true });
-    labelWidth = width;
+    if (!compact) normalLabelWidth = width;
     root.style.setProperty('--review-label-width', `${width}px`);
     const top = Math.max(
       0,
@@ -267,7 +277,7 @@ function observeReviewPaneLayout(
   const resize = new ResizeObserver(measure);
   const observe = () => {
     resize.disconnect();
-    for (const node of [root, right, plane, ...[...rows].map((row) => row.body)])
+    for (const node of [root, left, right, plane, ...[...rows].map((row) => row.body)])
       resize.observe(node);
     root
       .querySelectorAll('[data-track-label], [data-track-controls]')

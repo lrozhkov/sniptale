@@ -358,6 +358,113 @@ async function inspectTimelineSelectionColor(
   await page.screenshot({ path: screenshotPath, fullPage: false, animations: 'disabled' });
 }
 
+async function inspectCompactTrackWidth(
+  page: Page,
+  dialog: Locator,
+  locale: 'ru' | 'en',
+  outputPath: (name: string) => string
+) {
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+  const toolbar = dialog.locator('[data-ui="gallery.videoReview.trackControls"]');
+  const width = toolbar.locator('[data-ui="gallery.videoReview.trackListWidth"]');
+  const source = dialog.locator('[data-review-header-track="source"]');
+  const sourceWidth = () => source.evaluate((node) => node.getBoundingClientRect().width);
+  const offsets = () =>
+    source.evaluate((header) => {
+      const panes = header.closest('[data-ui="gallery.videoReview.timelinePanes"]')!;
+      const lane = panes.querySelector('[data-ui="gallery.videoReview.sourceLane"]')!;
+      const label = header.getBoundingClientRect();
+      const body = lane.getBoundingClientRect();
+      return Math.max(Math.abs(label.right - body.left), Math.abs(label.top - body.top));
+    });
+  const normal = await sourceWidth();
+  await expect.poll(offsets).toBeLessThanOrEqual(1);
+  const select = source.getByRole('button', { name: label('gallery.videoReview.sourceVideo') });
+  const status = dialog
+    .locator('[data-review-header-track="keyboard"]')
+    .getByRole('button', { name: label('gallery.videoReview.historyEffectsEnabled') });
+  const pinnedOnly = toolbar.getByRole('button', {
+    name: label('gallery.videoReview.collapseTracks'),
+  });
+  expect((await width.boundingBox())!.x).toBeLessThan((await pinnedOnly.boundingBox())!.x);
+  await expect(width).toHaveAccessibleName(label('gallery.videoReview.compactTrackListWidth'));
+  await expect(width.locator('.lucide-chevrons-left')).toBeVisible();
+  await width.click();
+  await expect(width).toHaveAccessibleName(label('gallery.videoReview.normalTrackListWidth'));
+  await expect(width.locator('.lucide-chevrons-right')).toBeVisible();
+  const more = toolbar.getByRole('button', { name: label('gallery.videoReview.moreActions') });
+  await expect(toolbar.getByRole('button')).toHaveCount(2);
+  await expect.poll(sourceWidth).toBeLessThan(normal);
+  await expect(select.locator('svg')).toBeVisible();
+  await expect(select.locator('.review-track-label-slot')).toHaveCSS('clip-path', 'inset(50%)');
+  await expect(status).toHaveCount(1);
+  await expect(status).toBeVisible();
+  await expect.poll(offsets).toBeLessThanOrEqual(1);
+  await page.screenshot({ path: outputPath('compact-track-width.png'), fullPage: false });
+
+  const menu = dialog.getByRole('menu', { name: label('gallery.videoReview.moreActions') });
+  const item = (key: Parameters<typeof translate>[0]) =>
+    menu.getByRole('menuitem', { name: label(key), exact: true });
+  await more.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(menu).toBeVisible();
+  await expect(item('gallery.videoReview.collapseTracks')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await more.click();
+  await page.screenshot({ path: outputPath('compact-track-menu.png'), fullPage: false });
+  await item('gallery.videoReview.collapseTracks').click();
+  const text = dialog.locator('[data-review-header-track="text"]');
+  await expect(text).toHaveCount(0);
+  await more.click();
+  await expect(item('gallery.videoReview.trackSettings')).toBeDisabled();
+  await item('gallery.videoReview.expandTracks').click();
+  await expect(text).toHaveCount(1);
+  const textHeight = () => text.evaluate((node) => node.getBoundingClientRect().height);
+  const normalHeight = await textHeight();
+  await more.click();
+  await item('gallery.videoReview.compactTrackHeight').click();
+  await expect.poll(textHeight).toBeLessThan(normalHeight);
+  await more.click();
+  await item('gallery.videoReview.normalTrackHeight').click();
+  await expect.poll(textHeight).toBe(normalHeight);
+  await more.click();
+  await item('gallery.videoReview.trackSettings').click();
+  const settings = toolbar.getByRole('button', {
+    name: label('gallery.videoReview.trackSettings'),
+  });
+  await expect(settings).toHaveAttribute('aria-pressed', 'true');
+  await expect(settings).toBeFocused();
+  await expect(source.getByRole('switch')).toBeVisible();
+  await expect(width.locator('.lucide-chevrons-left')).toBeVisible();
+  await expect.poll(offsets).toBeLessThanOrEqual(1);
+  await settings.click();
+  await width.click();
+  await width.click();
+  await expect(select.locator('[data-track-label]')).toBeVisible();
+  await expect.poll(sourceWidth).toBeGreaterThanOrEqual(normal);
+
+  if (page.viewportSize()!.width >= 1280) return;
+  await width.click();
+  const zoom = dialog.getByRole('slider', {
+    name: label('videoEditor.timeline.zoom'),
+    exact: true,
+  });
+  await zoom.press('End');
+  const time = dialog.locator('[data-ui="gallery.videoReview.timelineViewport"]');
+  const sourceX = () => source.evaluate((node) => node.getBoundingClientRect().x);
+  const beforeScroll = await sourceX();
+  await expect
+    .poll(() => time.evaluate((node) => node.scrollWidth - node.clientWidth))
+    .toBeGreaterThan(0);
+  await time.evaluate((node) => {
+    node.scrollLeft = node.scrollWidth;
+  });
+  await expect.poll(() => time.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  await expect.poll(sourceX).toBe(beforeScroll);
+}
+
 async function inspectPinnedScroll(page: Page, dialog: Locator, screenshotPath: string) {
   const time = dialog.locator('[data-ui="gallery.videoReview.timelineViewport"]');
   const labels = dialog.locator('[data-ui="gallery.videoReview.trackListViewport"]');
@@ -443,38 +550,62 @@ async function inspectOverflowingPins(dialog: Locator) {
   });
 }
 
+type TrackViewport = {
+  width: number;
+  height: number;
+  locale: 'ru' | 'en';
+  theme: 'light' | 'dark';
+};
+
+async function withTrackTimeline(
+  page: Page,
+  variant: TrackViewport,
+  inspect: (
+    dialog: Locator,
+    command: (key: Parameters<typeof translate>[0]) => Locator
+  ) => Promise<void>
+) {
+  await page.setViewportSize({ width: variant.width, height: variant.height });
+  const host = await startHostServer();
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: {
+        'sniptale-locale-preference': variant.locale,
+        'sniptale-theme-preference': variant.theme,
+      },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    const dialog = page.locator('dialog');
+    const command = (key: Parameters<typeof translate>[0]) =>
+      dialog.getByRole('button', { name: translate(key, variant.locale), exact: true });
+    const advanced = command('gallery.videoReview.advancedEditing');
+    if ((await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
+    await command('gallery.videoReview.trackSettings').click();
+    const textToggle = dialog.locator('[data-review-header-track="text"] [role="switch"]');
+    await textToggle.check();
+    const resize = dialog.locator('[data-review-panel-resize="timeline"]');
+    for (let index = 0; index < 5; index++) await resize.press('ArrowUp');
+    await inspect(dialog, command);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+}
+
 for (const variant of [
   { width: 1280, height: 560, locale: 'ru', theme: 'light' },
   { width: 1920, height: 900, locale: 'en', theme: 'dark' },
   { width: 1200, height: 560, locale: 'en', theme: 'light' },
 ] as const) {
   test(`Gallery pinned tracks ${variant.width}`, async ({ page }, info) => {
-    await page.setViewportSize({ width: variant.width, height: variant.height });
-    const host = await startHostServer();
-    try {
-      await applyHarnessBootstrap(page, {
-        preserveMediaLibrary: true,
-        storage: {
-          'sniptale-locale-preference': variant.locale,
-          'sniptale-theme-preference': variant.theme,
-        },
-      });
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
-      await page.locator('[data-ui="gallery.page.root"]').waitFor();
-      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
-      await page.reload();
-      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
-      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-      const dialog = page.locator('dialog');
-      const command = (key: Parameters<typeof translate>[0]) =>
-        dialog.getByRole('button', { name: translate(key, variant.locale), exact: true });
-      const advanced = command('gallery.videoReview.advancedEditing');
-      if ((await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
-      await command('gallery.videoReview.trackSettings').click();
-      const textToggle = dialog.locator('[data-review-header-track="text"] [role="switch"]');
-      await textToggle.check();
-      const resize = dialog.locator('[data-review-panel-resize="timeline"]');
-      for (let index = 0; index < 5; index++) await resize.press('ArrowUp');
+    await withTrackTimeline(page, variant, async (dialog, command) => {
       await inspectPinnedTracks(page, dialog, variant.locale, info.outputPath('track-pins.png'));
       await command('gallery.videoReview.trackSettings').click();
       await inspectTimelineSelectionColor(
@@ -504,11 +635,14 @@ for (const variant of [
         await expect.poll(() => viewport.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
         await expect.poll(headerX).toBe(before);
       }
-    } finally {
-      await new Promise<void>((resolve, reject) =>
-        host.server.close((error) => (error ? reject(error) : resolve()))
-      );
-    }
+    });
+  });
+
+  test(`Gallery compact track width ${variant.width}`, async ({ page }, info) => {
+    await withTrackTimeline(page, variant, async (dialog, command) => {
+      await command('gallery.videoReview.trackSettings').click();
+      await inspectCompactTrackWidth(page, dialog, variant.locale, (name) => info.outputPath(name));
+    });
   });
 }
 

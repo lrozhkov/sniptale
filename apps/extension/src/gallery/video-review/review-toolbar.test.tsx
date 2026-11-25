@@ -463,6 +463,85 @@ it('shows the density control only in advanced mode without toggling tracks', as
   }
 });
 
+it('keeps compact track commands in the dialog and restores focus when settings opens', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const togglePinned = vi.fn();
+  const toggleHeight = vi.fn();
+  const toggleWidth = vi.fn();
+  let compact = true;
+  let configuring = false;
+  const openSettings = vi.fn(() => {
+    compact = false;
+    configuring = true;
+    render();
+  });
+  const render = (collapsed = false) =>
+    root.render(
+      <ReviewTrackControls
+        advanced={advanced}
+        busy={false}
+        telemetryAvailable
+        setMode={vi.fn()}
+        setTrackVisibility={vi.fn()}
+        width={{ compact, onToggle: toggleWidth }}
+        density={{ compact: false, onToggle: toggleHeight }}
+        disclosure={{ collapsed, toggle: togglePinned }}
+        settings={{ active: configuring, toggle: openSettings }}
+      />
+    );
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${name}"]`)!;
+  const menu = () => host.querySelector<HTMLElement>('[role="menu"]');
+  const items = () => Array.from(menu()!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+  const key = (target: HTMLElement, value: string) =>
+    act(() => target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true })));
+  const click = (target: HTMLButtonElement) => act(() => target.click());
+  try {
+    act(() => render());
+    await click(button('trackListWidth'));
+    expect(toggleWidth).toHaveBeenCalledOnce();
+    const more = button('trackControlsMore');
+    await key(more, 'ArrowUp');
+    expect(document.activeElement).toBe(items()[2]);
+    await key(items()[2]!, 'Home');
+    expect(document.activeElement).toBe(items()[0]);
+    await key(items()[0]!, 'ArrowDown');
+    expect(document.activeElement).toBe(items()[1]);
+    await click(items()[1]!);
+    expect(toggleHeight).toHaveBeenCalledOnce();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(more);
+    await click(more);
+    await click(items()[0]!);
+    expect(togglePinned).toHaveBeenCalledOnce();
+    act(() => render(true));
+    await click(more);
+    expect(items()[2]!.disabled).toBe(true);
+    await key(items()[0]!, 'Escape');
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(more);
+    await click(more);
+    act(() => host.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    expect(menu()).toBeNull();
+    act(() => render());
+    await click(more);
+    await click(items()[2]!);
+    expect(openSettings).toHaveBeenCalledOnce();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(button('trackSettings'));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('retains five unchanged focus buttons and dispatches only the latest committed receiver', async () => {
   const { prepareGalleryTranslations } = await import('../test-support/translations.test-support');
   await prepareGalleryTranslations('en');

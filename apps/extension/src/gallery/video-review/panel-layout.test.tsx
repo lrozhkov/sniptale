@@ -24,7 +24,9 @@ function setup(initialReady = true) {
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
     new DOMRect(0, 0, 500, 140)
   );
-  const host = document.createElement('div');
+  const host = document.createElement('dialog');
+  host.tabIndex = -1;
+  host.open = true;
   document.body.append(host);
   const root = createRoot(host);
   function Harness({ enabled, ready }: { enabled: boolean; ready: boolean }) {
@@ -216,6 +218,22 @@ it.each(['pointercancel', 'lostpointercapture'])(
       expect(fixture.container.style.gridTemplateColumns).toBe('1fr 354px');
       fixture.pointer('inspector', 'pointermove', 600);
       expect(fixture.container.style.gridTemplateColumns).toBe('1fr 354px');
+    } finally {
+      fixture.cleanup();
+    }
+  }
+);
+
+it.each(['inspector', 'timeline'])(
+  'returns focus to the editor after dragging the %s separator',
+  (panel) => {
+    const fixture = setup();
+    try {
+      fixture.pointer(panel, 'pointerdown', 400);
+      expect(document.activeElement).toBe(fixture.handle(panel));
+      fixture.pointer(panel, 'pointermove', 360);
+      fixture.pointer(panel, 'pointerup', 360);
+      expect(document.activeElement).toBe(fixture.host);
     } finally {
       fixture.cleanup();
     }

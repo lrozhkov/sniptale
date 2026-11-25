@@ -8083,6 +8083,8 @@
       "sourceAudioVolume": "Source audio volume",
       "compactTrackHeight": "Compact track height",
       "normalTrackHeight": "Normal track height",
+      "compactTrackListWidth": "Compact track list width",
+      "normalTrackListWidth": "Normal track list width",
       "selectionStart": "Selection start",
       "selectionEnd": "Selection end",
       "enter": "Quick edit",

@@ -24,11 +24,16 @@ import {
   ReviewToolGroup,
 } from './controls';
 import { ProductSelect } from '@sniptale/ui/product-form-controls';
+import { ReviewTrackControlsMenu } from './track-controls-menu';
 import { ReviewTimelineTools } from './edit-actions';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import {
   ChevronsDown,
+  ChevronsDownUp,
+  ChevronsLeft,
+  ChevronsRight,
   ChevronsUp,
+  ChevronsUpDown,
   StickyNote,
   Settings2,
   ZoomIn,
@@ -210,6 +215,7 @@ export function ReviewModeControl(props: {
 
 /** Compact lane switches live in the sticky gutter beside the time ruler. */
 export function ReviewTrackControls(props: {
+  width?: { compact: boolean; onToggle(): void };
   density?: { compact: boolean; onToggle(): void };
   settings?: { active: boolean; toggle(): void };
   disclosure?: { collapsed: boolean; toggle(): void };
@@ -220,46 +226,110 @@ export function ReviewTrackControls(props: {
   setMode(mode: 'basic' | 'advanced'): void;
   setTrackVisibility(track: 'actions' | 'zoom' | 'audio', visible: boolean): void;
 }) {
-  const advanced = props.advanced;
-  const features = resolveQuickEditEffectiveFeatures(advanced);
-  if (features.mode !== 'advanced') return null;
+  const advanced = resolveQuickEditEffectiveFeatures(props.advanced).mode === 'advanced';
+  const compactWidth = advanced && !!props.width?.compact;
   const collapsed = props.disclosure?.collapsed ?? false;
+  const controlsRef = useRef<HTMLFieldSetElement>(null);
+  const pendingSettingsFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!advanced || compactWidth || !pendingSettingsFocus.current) return;
+    pendingSettingsFocus.current = false;
+    controlsRef.current
+      ?.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')
+      ?.focus({ preventScroll: true });
+  }, [advanced, compactWidth]);
+  if (!advanced) return null;
+  const disclosureLabel = translate(
+    collapsed ? 'gallery.videoReview.expandTracks' : 'gallery.videoReview.collapseTracks'
+  );
+  const DisclosureIcon = collapsed ? ChevronsUp : ChevronsDown;
+  const HeightIcon = props.density?.compact ? ChevronsUpDown : ChevronsDownUp;
+  const compactButton = `${reviewCompactTrackButtonClassName} !h-6 !min-h-6 !w-6 !px-1`;
   return (
     <fieldset
+      ref={controlsRef}
       disabled={props.busy}
       data-ui="gallery.videoReview.trackControls"
       className="flex w-full items-center gap-1"
     >
-      {props.disclosure ? (
+      {props.width ? (
         <ReviewButton
+          data-ui="gallery.videoReview.trackListWidth"
           label={translate(
-            collapsed ? 'gallery.videoReview.expandTracks' : 'gallery.videoReview.collapseTracks'
+            compactWidth
+              ? 'gallery.videoReview.normalTrackListWidth'
+              : 'gallery.videoReview.compactTrackListWidth'
           )}
-          aria-expanded={!collapsed}
-          className={`${reviewCompactTrackButtonClassName} !h-6 !min-h-6 !w-6 !px-1`}
-          onClick={props.disclosure.toggle}
+          aria-expanded={!compactWidth}
+          className={compactButton}
+          onClick={props.width.onToggle}
         >
-          {collapsed ? (
-            <ChevronsUp size={14} aria-hidden />
+          {compactWidth ? (
+            <ChevronsRight size={14} aria-hidden />
           ) : (
-            <ChevronsDown size={14} aria-hidden />
+            <ChevronsLeft size={14} aria-hidden />
           )}
         </ReviewButton>
       ) : null}
-      {props.density ? (
-        <div className="flex w-7 shrink-0 items-center justify-center">
-          <ReviewTrackHeightButton {...props.density} />
-        </div>
-      ) : null}
-      <ReviewButton
-        label={translate('gallery.videoReview.trackSettings')}
-        aria-pressed={props.settings?.active ?? false}
-        disabled={collapsed}
-        className={`${reviewCompactTrackButtonClassName} !h-6 !min-h-6 !w-6 !px-1`}
-        onClick={props.settings?.toggle}
-      >
-        <Settings2 size={14} aria-hidden />
-      </ReviewButton>
+      {compactWidth ? (
+        <ReviewTrackControlsMenu
+          busy={props.busy}
+          items={[
+            props.disclosure && {
+              label: disclosureLabel,
+              icon: DisclosureIcon,
+              run: props.disclosure.toggle,
+            },
+            props.density && {
+              label: translate(
+                props.density.compact
+                  ? 'gallery.videoReview.normalTrackHeight'
+                  : 'gallery.videoReview.compactTrackHeight'
+              ),
+              icon: HeightIcon,
+              run: props.density.onToggle,
+            },
+            {
+              label: translate('gallery.videoReview.trackSettings'),
+              icon: Settings2,
+              disabled: collapsed || !props.settings,
+              restoreFocus: false,
+              run: () => {
+                pendingSettingsFocus.current = true;
+                props.settings?.toggle();
+              },
+            },
+          ]}
+        />
+      ) : (
+        <>
+          {props.disclosure ? (
+            <ReviewButton
+              label={disclosureLabel}
+              aria-expanded={!collapsed}
+              className={compactButton}
+              onClick={props.disclosure.toggle}
+            >
+              <DisclosureIcon size={14} aria-hidden />
+            </ReviewButton>
+          ) : null}
+          {props.density ? (
+            <div className="flex w-7 shrink-0 items-center justify-center">
+              <ReviewTrackHeightButton {...props.density} />
+            </div>
+          ) : null}
+          <ReviewButton
+            data-ui="gallery.videoReview.trackSettings"
+            label={translate('gallery.videoReview.trackSettings')}
+            aria-pressed={props.settings?.active ?? false}
+            disabled={collapsed}
+            className={compactButton}
+            onClick={props.settings?.toggle}
+          >
+            <Settings2 size={14} aria-hidden />
+          </ReviewButton>
+        </>
+      )}
     </fieldset>
   );
 }

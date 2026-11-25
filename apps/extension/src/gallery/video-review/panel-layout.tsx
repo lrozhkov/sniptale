@@ -143,7 +143,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
         event.preventDefault();
         event.stopPropagation();
         finish(true);
-        event.currentTarget.focus();
+        event.currentTarget.focus({ preventScroll: true });
         drag.current = {
           panel,
           pointer: event.pointerId,
@@ -161,7 +161,12 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
         update(active.panel, active.size + active.coordinate - coordinate);
       },
       onPointerUp: (event) => {
-        if (drag.current?.pointer === event.pointerId) finish(false);
+        if (drag.current?.pointer !== event.pointerId) return;
+        finish(false);
+        const handle = event.currentTarget;
+        // The separator owns Escape during drag. The editor owns playback after release.
+        if (document.activeElement === handle)
+          handle.closest('dialog')?.focus({ preventScroll: true });
       },
       onPointerCancel: () => finish(true),
       onLostPointerCapture: () => finish(true),
