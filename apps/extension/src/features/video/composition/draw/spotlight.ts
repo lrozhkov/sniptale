@@ -196,6 +196,7 @@ export function createSceneSpotlightMasks(
           single.projection
         );
       const openingBounds = single ? maskOpeningBounds(single, width, height) : null;
+      if (single && radius === 0) fillMaskAlpha(blur.context, width, height, 0);
       if (single && openingBounds) {
         const weight = single.blend?.weight ?? 1;
         fillMaskAlpha(
@@ -204,12 +205,13 @@ export function createSceneSpotlightMasks(
           height,
           Math.round(255 * Math.max(0, single.dim * weight))
         );
-        fillMaskAlpha(
-          blur.context,
-          width,
-          height,
-          radius ? Math.round((255 * Math.max(0, single.blur * weight)) / radius) : 0
-        );
+        if (radius !== 0)
+          fillMaskAlpha(
+            blur.context,
+            width,
+            height,
+            radius ? Math.round((255 * Math.max(0, single.blur * weight)) / radius) : 0
+          );
       }
       for (let y = 0; y < height; y += tileHeight)
         for (let x = 0; x < width; x += tileWidth) {
@@ -221,8 +223,10 @@ export function createSceneSpotlightMasks(
           };
           if (single) {
             const region = openingBounds ? intersectMaskTile(tile, openingBounds) : tile;
-            if (region.width && region.height)
-              paintSingleMaskTile(dim.context, blur.context, hole, single, radius, region);
+            if (region.width && region.height) {
+              if (radius === 0) paintSingleDimMaskTile(dim.context, hole, single, region);
+              else paintSingleMaskTile(dim.context, blur.context, hole, single, radius, region);
+            }
           } else if (prefix)
             paintMaskTile(dim.context, blur.context, hole, frames, groups, prefix, radius, tile);
         }
@@ -313,6 +317,23 @@ function paintSingleMaskTile(
     writeSpotlightCoverage(dimPixels, blurPixels, pixel, dimCoverage, blurCoverage, radius);
   }
   publishSpotlightPixels(dim, blur, dimPixels, blurPixels, tile);
+}
+
+function paintSingleDimMaskTile(
+  dim: CanvasRenderingContext2D,
+  hole: RenderCanvasLease,
+  frame: SceneSpotlightLayer,
+  tile: SceneSpotlightRect
+) {
+  const opening = hole.context.getImageData(tile.x, tile.y, tile.width, tile.height).data;
+  const dimPixels = dim.createImageData(tile.width, tile.height);
+  const pixels = dimPixels.data;
+  for (let pixel = 3; pixel < pixels.length; pixel += 4) {
+    const outside = 1 - opening[pixel]! / 255;
+    const dimCoverage = Math.max(0, frame.dim * (frame.blend?.weight ?? 1) * outside);
+    pixels[pixel] = Math.round(255 * dimCoverage);
+  }
+  dim.putImageData(dimPixels, tile.x, tile.y);
 }
 
 function rasterizeMaskOpening(

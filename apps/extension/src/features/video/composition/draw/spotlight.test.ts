@@ -90,13 +90,15 @@ it('forwards an explicit per-demand sharp painter through the single-mask fast p
   );
 });
 
-function maskPixels() {
+function maskContext() {
   const read = vi.fn((_x: number, _y: number, width: number, height: number) => ({
     data: new Uint8ClampedArray(width * height * 4),
     width,
     height,
   }));
   const paint = {
+    fillStyle: '',
+    globalCompositeOperation: 'source-over',
     save: vi.fn(),
     restore: vi.fn(),
     clearRect: vi.fn(),
@@ -104,17 +106,22 @@ function maskPixels() {
     fillRect: vi.fn(),
     resetTransform: vi.fn(),
     getImageData: read,
-    createImageData: (width: number, height: number) => ({
+    createImageData: vi.fn((width: number, height: number) => ({
       data: new Uint8ClampedArray(width * height * 4),
       width,
       height,
-    }),
+    })),
     putImageData: vi.fn(),
   };
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-    paint as unknown as CanvasRenderingContext2D
-  );
   return { read, paint };
+}
+
+function maskPixels() {
+  const ctx = maskContext();
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    ctx.paint as unknown as CanvasRenderingContext2D
+  );
+  return ctx;
 }
 
 it('reads only changing opening coverage while retaining full-size mask surfaces', () => {
@@ -206,4 +213,57 @@ it('releases all exclusive masks and working bytes when opening readback fails',
   expect(releases).toHaveLength(3);
   for (const release of releases) expect(release).toHaveBeenCalledOnce();
   expect(byteRelease).toHaveBeenCalledOnce();
+});
+
+it('clears an inactive blur mask once without per-tile blur writes for a single radius-zero spotlight', () => {
+  for (const projection of [undefined, [1, 0, 0, 0, 1, 0, 0, 0, 1] as const]) {
+    const roles = new Map<string, ReturnType<typeof maskContext>>();
+    const releases = new Map<string, ReturnType<typeof vi.fn>>();
+    const byteRelease = vi.fn();
+    const resources = {
+      canvas: (role: string, size: { width: number; height: number }) => {
+        const ctx = maskContext();
+        const release = vi.fn();
+        roles.set(role, ctx);
+        releases.set(role, release);
+        return {
+          canvas: Object.assign(document.createElement('canvas'), size),
+          context: ctx.paint as unknown as CanvasRenderingContext2D,
+          release,
+        };
+      },
+      bytes: () => ({ release: byteRelease }),
+    };
+    const masks = createSceneSpotlightMasks(
+      { width: 1280, height: 720 },
+      [
+        {
+          opening: { x: 100, y: 80, width: 40, height: 30 },
+          radius: 4,
+          dim: 0.7,
+          blur: 0,
+          projection,
+        },
+      ],
+      resources
+    );
+    try {
+      const dim = roles.get('spotlight.dim')!.paint;
+      const blur = roles.get('spotlight.blur')!.paint;
+      expect(masks.radius).toBe(0);
+      expect(blur.fillRect).toHaveBeenCalledExactlyOnceWith(0, 0, 1280, 720);
+      expect(blur.fillStyle).toBe('#00000000');
+      expect(blur.globalCompositeOperation).toBe('copy');
+      expect(blur.putImageData).not.toHaveBeenCalled();
+      expect(blur.createImageData).not.toHaveBeenCalled();
+      expect(dim.fillRect).toHaveBeenCalledExactlyOnceWith(0, 0, 1280, 720);
+      expect(dim.putImageData).toHaveBeenCalled();
+      expect(releases.get('spotlight.hole')).toHaveBeenCalledOnce();
+      expect(byteRelease).toHaveBeenCalledOnce();
+    } finally {
+      masks.dispose();
+    }
+    expect(releases.get('spotlight.dim')).toHaveBeenCalledOnce();
+    expect(releases.get('spotlight.blur')).toHaveBeenCalledOnce();
+  }
 });
