@@ -724,6 +724,9 @@ async function renderPreparedReviewExport(
         advanced,
         cursorFacts: { facts: original.telemetry, source: original.source },
         ...(output.recordingHistory ? { recordingHistory: output.recordingHistory } : {}),
+        ...(prepared.fragment && edits.some((edit) => edit.kind === 'transition')
+          ? { transitionFragment: { edits: document.edits, offset: fragmentOffset } }
+          : {}),
         captionTimeMap: buildReviewTimeMap(index.duration, document.edits),
         ...(prepared.workspace.effectSnapshots
           ? { effectSnapshots: prepared.workspace.effectSnapshots }

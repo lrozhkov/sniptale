@@ -1,3 +1,4 @@
+import { reviewTransitionBlocked } from '../../features/video/review/transition-edit';
 import { useGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
 import {
   glTransitionChoiceValue,
@@ -503,6 +504,12 @@ function SelectedEdit(
   return (
     <div className="space-y-3">
       <ReviewInterval start={selected.start} end={selected.end} />
+      {selected.kind === 'transition' &&
+      reviewTransitionBlocked(selected, resource.session.getSnapshot().document.edits) ? (
+        <p role="status" className="review-inspector-notice">
+          {translate('gallery.videoReview.transitionBlocked')}
+        </p>
+      ) : null}
       {selected.kind === 'speed' && overlapsSelected(resource, selected, 'cut') ? (
         <p role="status" className="review-inspector-notice">
           {translate('gallery.videoReview.cutOverlapHint')}
@@ -528,14 +535,17 @@ function SelectedEdit(
               }
             : {
                 id: 'transition',
-                label: translate('gallery.videoReview.cutTransition'),
+                label: translate(
+                  selected.kind === 'transition'
+                    ? 'gallery.videoReview.transitionMode'
+                    : 'gallery.videoReview.cutTransition'
+                ),
                 icon: Blend,
                 content: (
                   <CutTransitionFields
                     key={selected.id}
                     edit={selected}
-                    edits={resource.session.getSnapshot().document.edits}
-                    duration={resource.source.duration}
+                    disabled={busy}
                     onChange={(value) => editing.commands.changeTransition(selected.id, value)}
                   />
                 ),
@@ -557,27 +567,35 @@ function SelectedEdit(
   );
 }
 
+function authoredTransition(
+  edit: Extract<ReviewEdit, { kind: 'cut' | 'transition' }>
+): CompositionJoinSettings | null {
+  return edit.kind === 'cut'
+    ? (edit.transition ?? null)
+    : { ...edit.effect, before: edit.split - edit.start, after: edit.end - edit.split };
+}
+
 /** One local gesture draft; the existing edit command remains the only durable writer. */
 function CutTransitionFields(props: {
-  edit: Extract<ReviewEdit, { kind: 'cut' }>;
-  edits: readonly ReviewEdit[];
-  duration: number;
+  edit: Extract<ReviewEdit, { kind: 'cut' | 'transition' }>;
+  disabled: boolean;
   onChange(value: CompositionJoinSettings | null): Promise<boolean> | undefined;
 }) {
   const glCatalog = useGlTransitionCatalog();
-  const [draft, setDraft] = useState(props.edit.transition ?? null);
+  const standalone = props.edit.kind === 'transition';
+  const [draft, setDraft] = useState(() => authoredTransition(props.edit));
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
-  useEffect(() => setDraft(props.edit.transition ?? null), [props.edit]);
+  useEffect(() => setDraft(authoredTransition(props.edit)), [props.edit]);
   const commit = async (value: CompositionJoinSettings | null) => {
     if (pending.current) return;
     const next = value && value.before + value.after > 0 ? value : null;
-    if (JSON.stringify(next) === JSON.stringify(props.edit.transition ?? null)) return;
+    if (JSON.stringify(next) === JSON.stringify(authoredTransition(props.edit))) return;
     pending.current = true;
     setSaving(true);
     setDraft(next);
     try {
-      if (!(await props.onChange(next))) setDraft(props.edit.transition ?? null);
+      if (!(await props.onChange(next))) setDraft(authoredTransition(props.edit));
     } finally {
       pending.current = false;
       setSaving(false);
@@ -619,13 +637,15 @@ function CutTransitionFields(props: {
   );
   return (
     <fieldset
-      disabled={saving}
+      disabled={saving || props.disabled}
       className="min-w-0 sniptale-parameter-stack"
       data-ui="gallery.videoReview.cutTransition"
     >
       <SelectField<string>
         className={reviewSelectFieldClassName}
-        label={translate('gallery.videoReview.cutTransition')}
+        label={translate(
+          standalone ? 'gallery.videoReview.transitionMode' : 'gallery.videoReview.cutTransition'
+        )}
         value={
           draft?.type === 'gl'
             ? glTransitionChoiceValue(glCatalog, draft.selection)
@@ -634,7 +654,7 @@ function CutTransitionFields(props: {
         options={sceneJoinTransitionChoices(
           glCatalog,
           draft?.type === 'gl' ? draft.selection : undefined
-        )}
+        ).filter(({ value }) => !standalone || value !== 'none')}
         onChange={(type) => {
           if (type === 'none') {
             void commit(null);
@@ -668,23 +688,25 @@ function CutTransitionFields(props: {
               onChange={(color) => void commit({ ...draft, color })}
             />
           ) : null}
-          {timingField(draft, 'total')}
+          {standalone ? null : timingField(draft, 'total')}
           {draft.type === 'gl' && (
             <GlTransitionFields
               selection={draft.selection}
               easing={draft.easing}
-              disabled={saving}
+              disabled={saving || props.disabled}
               onChangeSelection={(selection) => void commit({ ...draft, selection })}
               onChangeEasing={(easing) => void commit({ ...draft, easing })}
             />
           )}
-          <ReviewDetails
-            label={translate('gallery.videoReview.presentationJoinTiming')}
-            preferenceId="cut.transition.timing"
-          >
-            {timingField(draft, 'before')}
-            {timingField(draft, 'after')}
-          </ReviewDetails>
+          {standalone ? null : (
+            <ReviewDetails
+              label={translate('gallery.videoReview.presentationJoinTiming')}
+              preferenceId="cut.transition.timing"
+            >
+              {timingField(draft, 'before')}
+              {timingField(draft, 'after')}
+            </ReviewDetails>
+          )}
         </>
       ) : null}
     </fieldset>
@@ -742,7 +764,9 @@ export function reviewSelectionIcon(
         ? Snowflake
         : state.editing.selected?.kind === 'cut'
           ? Scissors
-          : Gauge;
+          : state.editing.selected?.kind === 'transition'
+            ? Blend
+            : Gauge;
     default:
       return undefined;
   }
@@ -802,7 +826,9 @@ export function reviewSelectionLabel(
         ? 'gallery.videoReview.freezeFrame'
         : state.editing.selected.kind === 'cut'
           ? 'gallery.videoReview.cutLabel'
-          : 'gallery.videoReview.speedMode'
+          : state.editing.selected.kind === 'transition'
+            ? 'gallery.videoReview.transitionMode'
+            : 'gallery.videoReview.speedMode'
     );
   return undefined;
 }

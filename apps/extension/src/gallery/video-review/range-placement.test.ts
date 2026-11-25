@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { reviewRangePlacementIssue } from './range-placement';
+import { reviewEditInsertionRange, reviewRangePlacementIssue } from './range-placement';
 const range = { kind: 'range' as const, start: 1, end: 3 };
 it('distinguishes cut intersections, occupation, bounds and limits', () => {
   expect(reviewRangePlacementIssue({ range, edits: [], available: true })).toBeNull();
@@ -28,4 +28,29 @@ it('distinguishes cut intersections, occupation, bounds and limits', () => {
   expect(
     reviewRangePlacementIssue({ range: { kind: 'point', time: 2 }, edits: [cut], available: false })
   ).toBeNull();
+});
+
+it('fits the default transition before a freeze and accepts the minimum valid interval', () => {
+  const freeze = {
+    id: 'freeze',
+    kind: 'freeze' as const,
+    start: 2.025,
+    end: 2.025,
+    requestedStart: 2.025,
+    requestedEnd: 2.025,
+    duration: 1,
+    frameTime: 2,
+    frameDuration: 0.05,
+  };
+  expect(reviewEditInsertionRange('transition', 2, 10, [freeze])).toEqual({
+    kind: 'range',
+    start: 2,
+    end: 2.025,
+  });
+  expect(reviewEditInsertionRange('transition', 2, 10, [freeze], { start: 2, end: 3 })).toBeNull();
+  expect(reviewEditInsertionRange('transition', 2.025, 10, [freeze])).toEqual({
+    kind: 'range',
+    start: 2.025,
+    end: 4.025,
+  });
 });

@@ -352,3 +352,32 @@
 [data-review-track-list-compact='true'] [data-ui='gallery.videoReview.trackControls'] {
   justify-content: space-between;
 }
+
+.review-transition-split {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  width: 12px;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  touch-action: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.review-transition-split::before {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 50%;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--sniptale-color-accent-emphasis);
+  content: '';
+}
+
+.review-timeline-item:hover .review-transition-split,
+.review-timeline-item:focus-within .review-transition-split,
+.review-timeline-item[data-drag-edge='split'] .review-transition-split {
+  opacity: 1;
+  pointer-events: auto;
+}

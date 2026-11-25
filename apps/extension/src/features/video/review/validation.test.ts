@@ -1,3 +1,4 @@
+import { replayReviewHistory } from './document';
 import { expect, it } from 'vitest';
 import {
   parseReviewAnnotation,
@@ -463,4 +464,63 @@ it('validates transient operations without retaining immutable copies', () => {
     parseReviewOperation({ ...raw, after: { ...annotation, text: 42 } }, 10, 'transient')
   ).toBeNull();
   expect(Object.isFrozen(raw.after)).toBe(false);
+});
+
+it('round-trips transition geometry and refuses an invalid split or effect', () => {
+  const edit = {
+    id: 'transition',
+    kind: 'transition',
+    start: 1,
+    split: 2,
+    end: 4,
+    requestedStart: 1,
+    requestedEnd: 4,
+    effect: { type: 'fade-black', color: '#123456' },
+  };
+  const operation = { id: 'op', at: 1, target: 'edit', before: null, after: edit };
+  expect(parseReviewOperation(operation, 10)).toEqual(operation);
+  for (const patch of [{ split: 1 }, { split: 4 }, { effect: { type: 'unknown' } }])
+    expect(parseReviewOperation({ ...operation, after: { ...edit, ...patch } }, 10)).toBeNull();
+});
+
+it('replays, undoes and deletes visual transition edits without reconciling other tracks', () => {
+  const baseline = {
+    annotations: [],
+    edits: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const after = {
+    id: 'transition',
+    kind: 'transition' as const,
+    start: 1,
+    split: 2,
+    end: 4,
+    requestedStart: 1,
+    requestedEnd: 4,
+    effect: { type: 'dissolve' as const },
+  };
+  const flags = {
+    preserveFocusAnchors: true as const,
+    preserveVisualAnchors: true as const,
+    preserveVoiceoverAnchors: true as const,
+    preserveTextAnchors: true as const,
+  };
+  const insert = { ...flags, id: 'add', at: 1, target: 'edit' as const, before: null, after };
+  const reset = {
+    ...flags,
+    id: 'delete',
+    at: 2,
+    target: 'edit' as const,
+    before: after,
+    after: null,
+  };
+  const history = [insert, reset];
+  expect(replayReviewHistory(history, 0, source, baseline)).toBe(baseline);
+  const authored = replayReviewHistory(history, 1, source, baseline);
+  expect(authored.edits).toEqual([after]);
+  expect(authored.advancedContent).toBe(baseline.advancedContent);
+  const deleted = replayReviewHistory(history, 2, source, baseline);
+  expect(deleted.edits).toEqual([]);
+  expect(deleted.advancedContent).toBe(baseline.advancedContent);
 });

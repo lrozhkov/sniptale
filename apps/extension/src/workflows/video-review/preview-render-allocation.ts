@@ -76,6 +76,7 @@ export interface PreviewRenderAllocationInput {
   scene: {
     sourceFilter?: { raster: Size; scratchCount: number; preparedRaster?: Size };
     transitionRaster: Size | null;
+    transitionInputRaster?: Size;
     splitRaster?: Size | null;
     windowRaster: Size | null;
     exportWindowRaster?: Size | null;
@@ -321,6 +322,7 @@ export function calculatePreviewRenderAllocation(input: PreviewRenderAllocationI
     ...admitted,
     ...assets,
     ...optionalCanvas('preview-transition-source', input.scene.transitionRaster),
+    ...optionalCanvas('preview-transition-input', input.scene.transitionInputRaster ?? null),
     ...calculateSpatialRenderAllocations(input.scene.spatial),
     ...(input.scene.annotationBitmaps?.flatMap((size) =>
       bitmap('annotation-output-bitmap', size)

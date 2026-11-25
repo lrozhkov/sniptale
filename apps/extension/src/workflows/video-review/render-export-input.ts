@@ -30,6 +30,8 @@ export interface ReviewFrameExportInput {
   index: ReviewMediaIndex;
   /** Fragment-local edits; `fragmentOffset` maps local time back to global output time. */
   edits: readonly ReviewEdit[];
+  /** Full source edits keep standalone transition timing across temporary fragment cuts. */
+  transitionFragment?: { edits: readonly ReviewEdit[]; offset: number };
   /** Full document clocks preserve caption slots and annotation phase in fragments. */
   captionTimeMap?: readonly ReviewTimeSegment[];
   /** Immutable sources outside history; rendering never rereads the effect catalog. */

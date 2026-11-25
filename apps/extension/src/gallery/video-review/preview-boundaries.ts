@@ -17,6 +17,7 @@ export function buildReviewPreviewBoundaries(
 ): readonly ReviewPreviewBoundary[] {
   const boundaries: ReviewPreviewBoundary[] = [];
   for (const plan of transitions) {
+    if (plan.sourceSplit !== undefined) boundaries.push({ kind: plan.type, time: plan.seam });
     if (plan.before > 0) boundaries.push({ kind: plan.type, time: plan.seam - plan.before });
     if (plan.after > 0) boundaries.push({ kind: plan.type, time: plan.seam + plan.after });
   }

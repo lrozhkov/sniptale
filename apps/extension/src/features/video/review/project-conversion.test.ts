@@ -839,3 +839,21 @@ it('preserves old subtitle settings and voiceover and keeps native titles out of
     if (exported.ok) expect(exported.text).not.toContain(title.text);
   }
 });
+
+it('refuses to transfer a standalone Gallery transition that Native cannot represent', () => {
+  const input = fixture();
+  input.document.edits.push({
+    id: 'join',
+    kind: 'transition',
+    start: 2,
+    split: 3,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    effect: { type: 'dissolve' },
+  });
+  expect(planReviewProjectConversion(input)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'presentation-joins' }],
+  });
+});

@@ -1,3 +1,4 @@
+import { hasReviewTransitions } from '../../features/video/review/transition-edit';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
 import {
   useCallback,
@@ -88,7 +89,7 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
     !!input.scene.captions?.settings?.enabled ||
     !!input.cut?.edits.some((edit) => edit.kind === 'freeze') ||
     input.scene.webcam?.timeDomain === 'result' ||
-    !!input.cut?.edits.some((edit) => edit.kind === 'cut' && !!edit.transition);
+    hasReviewTransitions(input.cut?.edits ?? []);
   const active = manual && input.visible !== false && pageVisible;
   const retained =
     (manual || input.preferences.pausedQuality === 'detailed') &&

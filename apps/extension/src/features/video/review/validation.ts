@@ -1,3 +1,4 @@
+import { parseReviewTransitionEffect, validReviewTransitionSplit } from './transition-edit';
 import { parseCompositionJoinSettings } from '../project/scene/composition-join';
 import { parsePaint } from '@sniptale/foundation/paint';
 import { isReviewSpeedRate } from './speed';
@@ -238,6 +239,13 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
     if (value['transition'] === undefined) return { ...range, kind: 'cut' };
     const transition = parseCompositionJoinSettings(value['transition']);
     return transition ? { ...range, kind: 'cut', transition } : null;
+  }
+  if (value['kind'] === 'transition') {
+    const split = value['split'];
+    const effect = parseReviewTransitionEffect(value['effect']);
+    if (!finite(split) || !validReviewTransitionSplit(range.start, split, range.end) || !effect)
+      return null;
+    return { ...range, kind: 'transition', split, effect };
   }
   const rate = value['rate'];
   const audio = value['audio'];

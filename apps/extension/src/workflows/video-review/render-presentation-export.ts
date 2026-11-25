@@ -193,7 +193,7 @@ function progress(args: Args, prepared: Preparation) {
     duration: main.contentDuration,
     fragmentOffset: args.fragmentOffset,
     zoomRegions: prepared.effective.zoomRegions,
-    transitions: planReviewCutTransitions(args.index.duration, args.edits),
+    transitions: planReviewCutTransitions(args.index.duration, args.edits, args.transitionFragment),
     webcam: !!prepared.effective.webcam,
   }).map((part) => ({
     ...part,
@@ -283,6 +283,7 @@ function createRenderer(
       file: args.file,
       index: args.index,
       edits: args.edits,
+      ...(args.transitionFragment ? { transitionFragment: args.transitionFragment } : {}),
       ...(args.captionTimeMap ? { captionTimeMap: args.captionTimeMap } : {}),
       ...(args.effectSnapshots ? { effectSnapshots: args.effectSnapshots } : {}),
       fps: prepared.profile.fps,

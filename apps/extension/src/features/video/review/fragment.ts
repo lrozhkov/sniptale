@@ -114,9 +114,10 @@ export function createReviewFragment(args: {
         ? [{ ...edit }]
         : [];
     }
-    return start < end && edit.start < end && edit.end > start
-      ? [{ ...edit, start: Math.max(start, edit.start), end: Math.min(end, edit.end) }]
-      : [];
+    if (!(start < end && edit.start < end && edit.end > start)) return [];
+    // Preserve the authored phase and split for a partial transition.
+    if (edit.kind === 'transition') return [edit];
+    return [{ ...edit, start: Math.max(start, edit.start), end: Math.min(end, edit.end) }];
   });
 
   const ids = new Set(args.edits.map((edit) => edit.id));

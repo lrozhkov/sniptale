@@ -1,3 +1,7 @@
+import { reviewEditEdgeLimits } from './edit-range';
+import { createReviewFragment } from './fragment';
+import { createReviewTransition } from './transition-edit';
+import { buildReviewTimeMap, reviewVisibleEditBoundaries } from './timeline';
 import { createGlTransitionSelection } from '../project/transition/gl-catalog';
 import { expect, it } from 'vitest';
 import {
@@ -467,3 +471,71 @@ it.each([4, 6])(
     expect(afterBoundary === null || afterBoundary.plan.id === 'b').toBe(true);
   }
 );
+
+it('plans standalone transitions on retained video without splitting the edit clock', () => {
+  const speed = createReviewSpeed({ ...input, rate: 2, audio: 'speed' })!;
+  const transition = createReviewTransition({
+    ...input,
+    id: 'join',
+    selection: { kind: 'range', start: 1, end: 5 },
+    split: 3,
+  })!;
+  const original = buildReviewTimeMap(6, [speed]);
+  expect(buildReviewTimeMap(6, [speed, transition])).toEqual(original);
+  expect(reviewVisibleEditBoundaries([speed, transition])).toEqual([2, 4]);
+  const plans = planReviewCutTransitions(6, [speed, transition]);
+  expect(plans).toMatchObject([{ id: 'join', seam: 2.5, before: 1.5, after: 1.5, sourceSplit: 3 }]);
+  expect(reviewCutTransitionAt(0.9999, plans)).toBeNull();
+  expect(reviewCutTransitionAt(1, plans)?.incoming).toBe(0);
+  expect(reviewCutTransitionAt(4, plans)).toBeNull();
+  expect(createReviewTransition({ ...input, edits: [transition] })).toBeNull();
+  const cut = createReviewCut(input)!;
+  expect(planReviewCutTransitions(6, [cut, transition])).toEqual([]);
+});
+
+it.each([
+  [1.25, 1.75, 1.75],
+  [3, 4, 3],
+])(
+  'preserves transition progress and clips source frames to fragment %s–%s',
+  (start, end, split) => {
+    const transition = createReviewTransition({
+      ...input,
+      selection: { kind: 'range', start: 1, end: 5 },
+      split: 2,
+    })!;
+    const edits = [transition];
+    const fragment = createReviewFragment({
+      ...input,
+      edits,
+      snapToKeyframes: false,
+      selection: { kind: 'range', start, end },
+    })!;
+    const plans = planReviewCutTransitions(6, fragment.edits, {
+      edits,
+      offset: fragment.result.start,
+    });
+    expect(plans).toMatchObject([
+      { sourceSplit: 2, left: { start, end: split }, right: { start: split, end } },
+    ]);
+    expect(reviewCutTransitionAt(0, plans)?.incoming).toBe((start - 1) / 4);
+  }
+);
+
+it('bounds standalone trims by the split and neighboring transitions instead of the speed track', () => {
+  const make = (id: string, start: number, end: number) =>
+    createReviewTransition({ ...input, id, selection: { kind: 'range', start, end } })!;
+  const edit = make('center', 2, 4);
+  const speed = createReviewSpeed({ ...input, rate: 2, audio: 'speed' })!;
+  const edits = [make('first', 0, 1), edit, make('last', 5, 6), speed];
+  expect(reviewEditEdgeLimits({ edit, duration: 6, edits, edge: 'start' })).toEqual({
+    min: 1,
+    max: 2.99,
+    values: undefined,
+  });
+  expect(reviewEditEdgeLimits({ edit, duration: 6, edits, edge: 'end' })).toEqual({
+    min: 3.01,
+    max: 5,
+    values: undefined,
+  });
+});

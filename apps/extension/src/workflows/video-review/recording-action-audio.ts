@@ -207,7 +207,7 @@ export function createReviewRecordingActionAudioSource(
     document: {
       annotations: [],
       canvasComments: [],
-      edits: structuredClone([...args.edits]),
+      edits: structuredClone(args.edits.filter((edit) => edit.kind !== 'transition')),
       advancedContent: {
         ...createQuickEditAdvancedContent(),
         actionsEnabled: true,

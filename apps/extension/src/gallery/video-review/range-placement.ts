@@ -1,3 +1,4 @@
+import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
 import type { QuickEditOriginalAudioRange } from '../../features/video/review/advanced/types';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 
@@ -55,7 +56,7 @@ export function reviewInsertionTarget(
 
 /** Source edits share the immediate-insertion convention and reserve their own occupied spans. */
 export function reviewEditInsertionRange(
-  kind: 'cut' | 'speed',
+  kind: 'cut' | 'speed' | 'transition',
   time: number,
   duration: number,
   edits: readonly ReviewEdit[],
@@ -66,7 +67,13 @@ export function reviewEditInsertionRange(
     duration,
     seconds: 2,
     range,
-    occupied: edits.filter((edit) => edit.kind === kind || edit.kind === 'cut'),
+    occupied: edits.filter(
+      (edit) =>
+        edit.kind === kind ||
+        edit.kind === 'cut' ||
+        (kind === 'transition' && edit.kind === 'freeze')
+    ),
+    ...(kind === 'transition' ? { minimum: 2 * REVIEW_TRANSITION_MIN_SIDE } : {}),
   });
 }
 

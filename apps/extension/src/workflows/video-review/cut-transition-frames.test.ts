@@ -529,3 +529,55 @@ it('projects canonical transition endpoint result times with resultOffset and re
     reviewCutTransitionResultTimes({ ...after, plan: { ...plan, seam: 0 } }, 0.1, 0)
   ).toBeNull();
 });
+
+it('uses the decoded frame covering a standalone split and keeps other layers on the live clock', async () => {
+  const standalone = { ...plan, sourceSplit: 2, right: { start: 2, end: 6 } };
+  const covering = { timestamp: 1.98, draw: vi.fn(), close: vi.fn() };
+  const sink = {
+    getSample: vi.fn(async () => ({ ...covering, close: vi.fn() })),
+    samples: vi.fn(async function* () {
+      yield covering;
+    }),
+  };
+  const provider = createReviewTransitionFrames(sink, new AbortController().signal);
+  const frames = await provider.load(standalone);
+  expect(sink.getSample.mock.calls).toHaveLength(2);
+  expect(sink.samples).not.toHaveBeenCalled();
+  expect(frames?.right.timestamp).toBe(1.98);
+  const blend = reviewCutTransitionAt(2.01, [standalone])!;
+  expect(reviewCutTransitionResultTimes(blend, 2.01)).toEqual([2.01, 2.01]);
+  expect(reviewCutTransitionSides(blend, frames!, covering, 2.01)).toMatchObject([
+    { resultTime: 2.01 },
+    { sample: covering, resultTime: 2.01 },
+  ]);
+  provider.dispose();
+});
+
+it.each(['before', 'after'] as const)(
+  'uses only admitted endpoint frames when the fragment is %s the split',
+  async (side) => {
+    const earlier = { timestamp: 1.3, draw: vi.fn(), close: vi.fn() };
+    const later = { timestamp: 1.6, draw: vi.fn(), close: vi.fn() };
+    const excluded = { timestamp: 1.2, draw: vi.fn(), close: vi.fn() };
+    const sink = {
+      getSample: vi.fn(async () => ({ ...excluded })),
+      samples: async function* () {
+        yield { ...excluded };
+        yield { ...earlier };
+        yield { ...later };
+      },
+    };
+    const provider = createReviewTransitionFrames(sink, new AbortController().signal);
+    const split = side === 'before' ? 1.75 : 1.25;
+    const frames = await provider.load({
+      ...plan,
+      sourceSplit: 2,
+      left: { start: 1.25, end: split },
+      right: { start: split, end: 1.75 },
+    });
+    expect(frames?.left.timestamp).toBe(earlier.timestamp);
+    expect(frames?.right.timestamp).toBe(side === 'before' ? later.timestamp : earlier.timestamp);
+    expect(excluded.close).toHaveBeenCalled();
+    provider.dispose();
+  }
+);

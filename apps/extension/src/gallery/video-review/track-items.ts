@@ -94,7 +94,9 @@ export function reviewTrackItems(args: {
             ? 'gallery.videoReview.freezeFrame'
             : edit.kind === 'cut'
               ? 'gallery.videoReview.cutLabel'
-              : 'gallery.videoReview.speedMode'
+              : edit.kind === 'transition'
+                ? 'gallery.videoReview.transitionMode'
+                : 'gallery.videoReview.speedMode'
         ),
         detail:
           edit.kind === 'freeze'

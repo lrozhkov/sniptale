@@ -38,6 +38,12 @@ export function isReviewTransitionFrame(time: number, range: { start: number; en
   return Number.isFinite(time) && time >= range.start && time < range.end;
 }
 
+function standaloneTransitionIsland(plan: ReviewCutTransitionPlan) {
+  return plan.sourceSplit === undefined
+    ? undefined
+    : { start: plan.left.start, end: plan.right.end };
+}
+
 function beforeEndpoint(value: number) {
   const view = new DataView(new ArrayBuffer(8));
   view.setFloat64(0, value);
@@ -113,20 +119,27 @@ export function createReviewTransitionFrames(sink: FrameSink, signal: AbortSigna
       };
       try {
         current();
+        const retainedIsland = standaloneTransitionIsland(plan);
+        const emptyLeft = retainedIsland && plan.left.end === retainedIsland.start;
+        const emptyRight = retainedIsland && plan.right.start === retainedIsland.end;
         const left = await readRetainedTransitionSample(
           sink,
-          plan.left,
-          plan.left.frameTime ?? beforeEndpoint(plan.left.end),
-          'last',
+          retainedIsland ?? plan.left,
+          emptyLeft ? undefined : (plan.left.frameTime ?? beforeEndpoint(plan.left.end)),
+          retainedIsland ? 'first' : 'last',
           current
         );
         if (!left) return null;
         owned.push(left);
         const right = await readRetainedTransitionSample(
           sink,
-          plan.right,
-          plan.right.frameTime,
-          'first',
+          retainedIsland ?? plan.right,
+          retainedIsland
+            ? emptyRight
+              ? beforeEndpoint(retainedIsland.end)
+              : plan.right.start
+            : plan.right.frameTime,
+          emptyRight ? 'last' : 'first',
           current
         );
         if (!right) return null;
@@ -173,7 +186,9 @@ export function reviewCutTransitionResultTimes(
   if (!Number.isFinite(seam)) return null;
   if (blend.plan.type === 'fade-black') return [resultTime];
   if (!blend.beforeSeam && !(seam > 0)) return null;
-  return cutTransitionSideTimes(blend.beforeSeam, resultTime, seam);
+  return blend.plan.sourceSplit === undefined
+    ? cutTransitionSideTimes(blend.beforeSeam, resultTime, seam)
+    : [resultTime, resultTime];
 }
 
 /** Each side holds its own retained source frame and result-clock camera at the seam. */
@@ -185,13 +200,11 @@ export function reviewCutTransitionSides(
   resultOffset = 0
 ) {
   const seam = blend.plan.seam + resultOffset;
-  const range = blend.beforeSeam ? blend.plan.left : blend.plan.right;
-  const current = isReviewTransitionFrame(moving.timestamp, range)
-    ? moving
-    : blend.beforeSeam
-      ? frames.left
-      : frames.right;
-  const [leftTime, rightTime] = cutTransitionSideTimes(blend.beforeSeam, resultTime, seam);
+  const current = selectReviewCutTransitionSource(blend, frames, moving);
+  const [leftTime, rightTime] =
+    blend.plan.sourceSplit === undefined
+      ? cutTransitionSideTimes(blend.beforeSeam, resultTime, seam)
+      : [resultTime, resultTime];
   return [
     {
       sample: blend.beforeSeam ? current : frames.left,
@@ -290,7 +303,9 @@ export function selectReviewCutTransitionSource<
   frames: ReviewTransitionFrames,
   moving: T
 ): T | ReviewTransitionSample {
-  const range = blend.beforeSeam ? blend.plan.left : blend.plan.right;
+  const range =
+    standaloneTransitionIsland(blend.plan) ??
+    (blend.beforeSeam ? blend.plan.left : blend.plan.right);
   return isReviewTransitionFrame(moving.timestamp, range)
     ? moving
     : blend.beforeSeam

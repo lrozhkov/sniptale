@@ -254,7 +254,11 @@ export function applyReviewOperation(
   }
   const edits = replaceItem(document.edits, operation.before, operation.after);
   const ordered = [...edits].sort((a, b) => a.start - b.start);
-  const previousEnd: Record<'cut' | 'speed', number> = { cut: 0, speed: 0 };
+  const previousEnd: Record<'cut' | 'speed' | 'transition', number> = {
+    cut: 0,
+    speed: 0,
+    transition: 0,
+  };
   let removed = 0;
   for (const edit of ordered) {
     if (edit.kind === 'freeze') continue;
@@ -263,6 +267,11 @@ export function applyReviewOperation(
     if (edit.kind === 'cut') removed += edit.end - edit.start;
   }
   if (removed >= source.duration) throw new ReviewHistoryError('entire-video-cut');
+  if (
+    (operation.before === null || operation.before.kind === 'transition') &&
+    (operation.after === null || operation.after.kind === 'transition')
+  )
+    return { ...document, edits };
   const preserveVisuals =
     operation.preserveVisualAnchors &&
     (operation.before?.kind === 'cut' || operation.after?.kind === 'cut');

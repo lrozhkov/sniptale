@@ -48,6 +48,7 @@ const audioLabels = {
 
 const editLabels = {
   cut: 'gallery.videoReview.editHistoryCut',
+  transition: 'gallery.videoReview.transitionMode',
   speed: 'gallery.videoReview.speedMode',
   freeze: 'gallery.videoReview.freezeFrame',
 } as const;

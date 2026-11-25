@@ -203,7 +203,7 @@ export function useReviewCutTransitionProvider(
   managed = false,
   admit?: (bytes: readonly [number, number]) => { release(): void }
 ) {
-  const { plans, blend } = useReviewCutTransitionProjection(binding);
+  const { plans, blend } = useReviewCutTransitionProjection(binding, managed);
   const [requested, setRequested] = useState<{
     plans: readonly ReviewCutTransitionPlan[];
     bindingTime: number | undefined;
@@ -361,13 +361,17 @@ export function ReviewCutBlackout({ binding }: { binding: ReviewCutPreviewBindin
   ) : null;
 }
 
-function useReviewCutTransitionProjection(binding: ReviewCutPreviewBinding | undefined) {
+function useReviewCutTransitionProjection(
+  binding: ReviewCutPreviewBinding | undefined,
+  includeStandalone = false
+) {
   const duration = binding?.duration;
   const edits = binding?.edits;
-  const plans = useMemo(
-    () => (duration !== undefined && edits ? planReviewCutTransitions(duration, edits) : []),
-    [duration, edits]
-  );
+  const plans = useMemo(() => {
+    if (duration === undefined || !edits) return [];
+    const plans = planReviewCutTransitions(duration, edits);
+    return includeStandalone ? plans : plans.filter((plan) => plan.sourceSplit === undefined);
+  }, [duration, edits, includeStandalone]);
   const blend = reviewCutTransitionAt(binding?.time ?? 0, plans);
   return { plans, blend };
 }

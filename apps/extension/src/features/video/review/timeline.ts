@@ -19,11 +19,13 @@ interface ReviewTimeMap {
 /** Copy needs verified boundaries only where authored edits change visible source material. */
 export function reviewVisibleEditBoundaries(edits: readonly ReviewEdit[]): number[] {
   const cuts = edits.filter((edit) => edit.kind === 'cut');
-  return edits.flatMap((edit) =>
-    [edit.start, edit.end].filter(
-      (time) => edit.kind === 'cut' || !cuts.some((cut) => cut.start < time && time < cut.end)
-    )
-  );
+  return edits
+    .filter((edit) => edit.kind !== 'transition')
+    .flatMap((edit) =>
+      [edit.start, edit.end].filter(
+        (time) => edit.kind === 'cut' || !cuts.some((cut) => cut.start < time && time < cut.end)
+      )
+    );
 }
 
 /** Edits on one lane cannot overlap each other; cuts and speed retain independent lanes. */
@@ -46,7 +48,7 @@ function validateReviewEditIntervals(duration: number, edits: readonly ReviewEdi
     )
       throw new Error('Review freeze interval is invalid.');
   }
-  for (const kind of ['cut', 'speed'] as const) {
+  for (const kind of ['cut', 'speed', 'transition'] as const) {
     let previousEnd = 0;
     for (const edit of edits
       .filter((item) => item.kind === kind)
@@ -109,7 +111,13 @@ function buildReviewSegments(
     resultEnd = next;
   };
   const boundaries = [
-    ...new Set([0, duration, ...edits.flatMap((edit) => [edit.start, edit.end])]),
+    ...new Set([
+      0,
+      duration,
+      ...edits
+        .filter((edit) => edit.kind !== 'transition')
+        .flatMap((edit) => [edit.start, edit.end]),
+    ]),
   ].sort((a, b) => a - b);
   const holds = (at: number) => {
     const hidden = edits.some((edit) => edit.kind === 'cut' && edit.start < at && at < edit.end);

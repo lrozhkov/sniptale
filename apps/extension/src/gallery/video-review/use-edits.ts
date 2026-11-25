@@ -1,3 +1,8 @@
+import {
+  createReviewTransition,
+  reviewTransitionEffect,
+  validReviewTransitionSplit,
+} from '../../features/video/review/transition-edit';
 import type { CompositionJoinSettings } from '../../features/video/project/scene/composition-join';
 import { reviewEditInsertionRange } from './range-placement';
 import { reviewCommandInsertion, type ReviewCommandContext } from './command-context';
@@ -8,6 +13,8 @@ import {
   createReviewSpeed,
   placeReviewEditMove,
 } from '../../features/video/review/cuts';
+
+type RangeEditKind = 'cut' | 'speed' | 'transition';
 
 type Speed = Extract<ReviewEdit, { kind: 'speed' }>;
 /** Each completed gesture or property change writes one reversible history operation. */
@@ -42,7 +49,7 @@ export function useReviewEdits(props: {
   const [rate, setRate] = useState<Speed['rate']>(2);
   const [audio, setAudio] = useState<Speed['audio']>('speed');
   const selected = props.edits.find((edit) => edit.id === selectedEditId) ?? null;
-  const toggle = async (kind: 'cut' | 'speed' = 'cut', context?: ReviewCommandContext) => {
+  const toggle = async (kind: RangeEditKind = 'cut', context?: ReviewCommandContext) => {
     if (!context) props.pause();
     const insertion = context ? reviewCommandInsertion(context, 'source') : null;
     if (context && !insertion) return false;
@@ -51,9 +58,10 @@ export function useReviewEdits(props: {
       : insertion
         ? { kind: 'point' as const, time: insertion.time }
         : props.selection;
+    const selectionStart = selection?.kind === 'point' ? selection.time : (selection?.start ?? 0);
     const range = reviewEditInsertionRange(
       kind,
-      selection?.kind === 'point' ? selection.time : (selection?.start ?? 0),
+      kind === 'transition' && insertion ? insertion.time : selectionStart,
       insertion?.duration ?? props.duration,
       context?.document.edits ?? props.edits,
       selection?.kind === 'range' ? selection : null
@@ -62,11 +70,21 @@ export function useReviewEdits(props: {
     props.onInvalid?.();
   };
   const candidate = (
-    kind: 'cut' | 'speed',
+    kind: RangeEditKind,
     selection: ReviewAnchor,
     before: ReviewEdit | null = null,
     context?: ReviewCommandContext
   ) => {
+    if (kind === 'transition') {
+      const previous = before?.kind === 'transition' ? before : undefined;
+      return createReviewTransition({
+        id: previous?.id ?? 'pending-edit',
+        selection,
+        duration: context?.scope.sourceDuration ?? props.duration,
+        edits: (context?.document.edits ?? props.edits).filter((edit) => edit.id !== before?.id),
+        ...(previous ? { split: previous.split, effect: previous.effect } : {}),
+      });
+    }
     const movedRange =
       before &&
       selection.kind === 'range' &&
@@ -99,12 +117,17 @@ export function useReviewEdits(props: {
   const commitRange = async (
     selection: ReviewAnchor,
     before: ReviewEdit | null = null,
-    requestedKind?: 'cut' | 'speed',
+    requestedKind?: RangeEditKind,
     context?: ReviewCommandContext
   ) => {
     const kind = before?.kind ?? requestedKind ?? mode;
     if (!kind || kind === 'freeze' || pending.current) return false;
-    const planned = candidate(kind, selection, before, context);
+    const split = before?.kind === 'transition' && selection.kind === 'point';
+    const planned = split
+      ? validReviewTransitionSplit(before.start, selection.time, before.end)
+        ? { ...before, split: selection.time }
+        : null
+      : candidate(kind, selection, before, context);
     const after = planned && {
       ...planned,
       id: before?.id ?? crypto.randomUUID(),
@@ -114,7 +137,13 @@ export function useReviewEdits(props: {
       props.onInvalid?.();
       return false;
     }
-    if (before && after.start === before.start && after.end === before.end) return true;
+    if (
+      before &&
+      after.start === before.start &&
+      after.end === before.end &&
+      (!split || before.split === selection.time)
+    )
+      return true;
     if (!context) props.pause();
     pending.current = true;
     try {
@@ -177,6 +206,11 @@ export function useReviewEdits(props: {
     changeSelectedFreezeDuration: (duration: number) =>
       selected ? changeFreezeDuration(selected, duration) : undefined,
     changeSelectedTransition: (transition: CompositionJoinSettings | null) => {
+      if (selected?.kind === 'transition') {
+        if (!transition) return undefined;
+        props.pause();
+        return props.commit(selected, { ...selected, effect: reviewTransitionEffect(transition) });
+      }
       if (selected?.kind !== 'cut') return undefined;
       props.pause();
       const cut = { ...selected };
@@ -184,8 +218,8 @@ export function useReviewEdits(props: {
       return props.commit(selected, transition ? { ...cut, transition } : cut);
     },
     commitRange,
-    apply: (kind: 'cut' | 'speed', selection: ReviewAnchor) => commitRange(selection, null, kind),
-    canApply: (kind: 'cut' | 'speed', selection: ReviewAnchor) => !!candidate(kind, selection),
+    apply: (kind: RangeEditKind, selection: ReviewAnchor) => commitRange(selection, null, kind),
+    canApply: (kind: RangeEditKind, selection: ReviewAnchor) => !!candidate(kind, selection),
     setCutting: (value: boolean) => {
       setMode(value ? 'cut' : null);
     },

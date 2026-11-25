@@ -200,9 +200,9 @@ function ReviewTimelineToolsBinding(
   const range: ReviewAnchor = target
     ? { kind: 'range', ...target }
     : { kind: 'point', time: props.time };
-  const editRange = (kind: 'cut' | 'speed') =>
+  const editRange = (kind: Parameters<Editing['canApply']>[0]) =>
     reviewEditInsertionRange(kind, props.time, props.source.duration, props.edits, selectedRange);
-  const issue = (kind: 'cut' | 'speed') =>
+  const issue = (kind: Parameters<Editing['canApply']>[0]) =>
     reviewEditRangeIssue(props, kind, editRange(kind) ?? range);
   const originalInsertionRange = () =>
     reviewInsertionRange({
@@ -263,7 +263,11 @@ function ReviewTimelineToolsBinding(
           });
         }}
         rulerRange={props.playbackRange ? range : undefined}
-        placementHints={{ cut: placementHint(issue('cut')), speed: placementHint(issue('speed')) }}
+        placementHints={{
+          cut: placementHint(issue('cut')),
+          speed: placementHint(issue('speed')),
+          transition: placementHint(issue('transition')),
+        }}
         focusTool={props.focusTool}
         {...(props.annotationTool ? { annotationTool: props.annotationTool } : {})}
         editing={{
@@ -939,7 +943,7 @@ export function reviewAudioSnapTimes(
 /** Source edit availability shares the exact commit candidate, with explicit placement feedback. */
 function reviewEditRangeIssue(
   props: TimelineBindingProps,
-  kind: 'cut' | 'speed',
+  kind: Parameters<Editing['canApply']>[0],
   range: ReviewAnchor
 ) {
   return reviewRangePlacementIssue({

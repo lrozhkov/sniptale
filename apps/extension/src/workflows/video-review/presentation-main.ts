@@ -40,6 +40,8 @@ export interface ReviewPresentationMainInput {
   file: Blob;
   index: ReviewMediaIndex;
   edits: readonly ReviewEdit[];
+  /** Full source edits keep standalone transition timing across temporary fragment cuts. */
+  transitionFragment?: { edits: readonly ReviewEdit[]; offset: number };
   captionTimeMap?: readonly ReviewTimeSegment[];
   effectSnapshots?: readonly ReviewAnnotationEffectSnapshot[];
   fps?: number;
@@ -119,7 +121,11 @@ class PresentationMain {
     );
     if (!this.segments.length || !Number.isFinite(args.fragmentOffset) || args.fragmentOffset < 0)
       throw new Error('Invalid main presentation range');
-    this.transitions = planReviewCutTransitions(args.index.duration, args.edits);
+    this.transitions = planReviewCutTransitions(
+      args.index.duration,
+      args.edits,
+      args.transitionFragment
+    );
     this.input = new Input({ source: new BlobSource(args.file), formats: ALL_FORMATS });
     this.renderer = createReviewPreviewRenderer({
       resources: this.resources,

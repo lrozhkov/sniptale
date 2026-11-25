@@ -106,7 +106,11 @@ export async function writeReviewFrames(
     if (!videoOut) throw new Error('Video output configuration changed.');
     const audioOut = tracks?.audio ?? null;
     await reviewExportPhase(args.signal, 'encode', () => output?.start());
-    const transitions = planReviewCutTransitions(args.index.duration, args.edits);
+    const transitions = planReviewCutTransitions(
+      args.index.duration,
+      args.edits,
+      args.transitionFragment
+    );
     const timeTracking = createReviewRenderTimeTracking(
       {
         duration: receipt.resultDuration,

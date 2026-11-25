@@ -22,7 +22,7 @@ import {
   isReviewSpeedRate,
   type ReviewSpeedRate,
 } from '../../features/video/review/speed';
-import { Scissors, Download, FileVideo, Gauge, MousePointer2 } from 'lucide-react';
+import { Blend, Scissors, Download, FileVideo, Gauge, MousePointer2 } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { QuickEditExportReason } from '../../features/video/review/advanced/effective';
 import type { QuickEditCameraConflict } from '../../features/video/review/advanced/scene';
@@ -53,6 +53,7 @@ const REASON_LABEL: Record<QuickEditExportReason, Parameters<typeof translate>[0
   'precise-edits': 'gallery.videoReview.exportPreciseEdits',
   'freeze-frame': 'gallery.videoReview.freezeFrame',
   'cut-transition': 'gallery.videoReview.cutTransition',
+  'source-transition': 'gallery.videoReview.transitionMode',
   'transition-frames': 'gallery.videoReview.cutTransitionFramesUnavailable',
   zoom: 'gallery.videoReview.exportBlockerZoom',
   background: 'gallery.videoReview.exportBlockerBackground',
@@ -92,11 +93,13 @@ export function ReviewTimelineTools(props: {
   cutHint?: string | undefined;
   speedHint?: string | undefined;
   speedAvailable?: boolean;
+  transitionAvailable?: boolean;
+  transitionHint?: string | undefined;
   busy: boolean;
   rate: number;
   audio: 'speed' | 'mute';
   onPointer(): void;
-  onToggle(kind: 'cut' | 'speed'): void;
+  onToggle(kind: 'cut' | 'speed' | 'transition'): void;
   onRate(value: ReviewSpeedRate): void;
   onAudio(value: 'speed' | 'mute'): void;
 }) {
@@ -125,6 +128,16 @@ export function ReviewTimelineTools(props: {
             onClick={() => props.onToggle('cut')}
           >
             <Scissors size={16} />
+          </ReviewButton>
+          <ReviewButton
+            label={translate('gallery.videoReview.transitionMode')}
+            toolbarLabel={translate('gallery.videoReview.transitionMode')}
+            title={props.transitionHint ?? translate('gallery.videoReview.transitionMode')}
+            className={plain}
+            disabled={!props.available || props.busy || props.transitionAvailable === false}
+            onClick={() => props.onToggle('transition')}
+          >
+            <Blend size={16} aria-hidden />
           </ReviewButton>
           <ReviewToolGroup
             active={props.mode === 'speed'}

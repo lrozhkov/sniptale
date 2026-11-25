@@ -443,6 +443,7 @@ export type QuickEditExportReason =
   | 'precise-edits'
   | 'freeze-frame'
   | 'cut-transition'
+  | 'source-transition'
   | 'transition-frames'
   | 'zoom'
   | 'background'
@@ -489,9 +490,11 @@ export function resolveQuickEditExportPlan(args: {
     reviewVisibleEditBoundaries(args.document.edits).some(
       (time) => !args.videoCopyBoundaries!.some((boundary) => Math.abs(boundary - time) < 0.000001)
     );
-  const transitions = args.document.edits.some((edit) => edit.kind === 'cut' && edit.transition);
   const visual: QuickEditExportReason[] = preciseEdits ? ['precise-edits'] : [];
-  if (transitions) visual.push('cut-transition');
+  if (args.document.edits.some((edit) => edit.kind === 'cut' && edit.transition))
+    visual.push('cut-transition');
+  if (args.document.edits.some((edit) => edit.kind === 'transition'))
+    visual.push('source-transition');
   if (
     args.document.edits.some(
       (edit) =>

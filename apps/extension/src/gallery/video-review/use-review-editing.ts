@@ -181,7 +181,7 @@ export function useReviewEditingTools(args: {
     zoom,
     cuts: {
       ...cuts,
-      toggle: (kind: 'cut' | 'speed' = 'cut', context?: ReviewCommandContext) =>
+      toggle: (kind: Parameters<typeof cuts.toggle>[0] = 'cut', context?: ReviewCommandContext) =>
         activate((captured) => cuts.toggle(kind, captured), context),
       commitRange: (...values: Parameters<typeof cuts.commitRange>) =>
         activate(

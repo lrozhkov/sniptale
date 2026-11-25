@@ -605,6 +605,7 @@ export function ReviewTimeline(props: TimelineProps) {
         .filter((edit) => edit.kind !== 'freeze')
         .map((edit) => ({
           ...edit,
+          ...(edit.kind === 'transition' ? { split: display.sourceToDisplay(edit.split) } : {}),
           start: display.sourceToDisplay(edit.start),
           end: display.sourceToDisplay(edit.end, 'end'),
         })),

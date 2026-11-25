@@ -94,12 +94,12 @@ type ToolbarProps = {
     exporter: { index: ReviewMediaIndex | null; phase: 'idle' | 'exporting' | 'publishing' };
     setCutting(cutting: false): void;
     canApply: Editing['canApply'];
-    toggle(kind: 'cut' | 'speed'): void;
+    toggle(kind: NonNullable<Parameters<Editing['toggle']>[0]>): void;
     changeRate(rate: Editing['rate']): void;
     changeAudio(audio: Editing['audio']): void;
   };
   rulerRange?: ReviewAnchor | undefined;
-  placementHints?: { cut?: string | undefined; speed?: string | undefined };
+  placementHints?: Partial<Record<Parameters<Editing['canApply']>[0], string | undefined>>;
   selectedObject?: boolean;
   busy: boolean;
   composerBusy: boolean;
@@ -143,6 +143,11 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
             available={!!props.editing.exporter.index}
             cutHint={props.placementHints?.cut}
             speedHint={props.placementHints?.speed}
+            transitionHint={props.placementHints?.transition}
+            transitionAvailable={
+              !props.placementHints?.transition &&
+              props.editing.canApply('transition', props.selection)
+            }
             cutAvailable={
               !props.placementHints?.cut && props.editing.canApply('cut', props.selection)
             }

@@ -30,6 +30,7 @@ export async function prepareReviewFrameDecorations(
       file: args.file,
       index: args.index,
       edits: args.edits,
+      ...(args.transitionFragment ? { transitionFragment: args.transitionFragment } : {}),
       ...(args.captionTimeMap ? { captionTimeMap: args.captionTimeMap } : {}),
       ...(args.effectSnapshots ? { effectSnapshots: args.effectSnapshots } : {}),
       fps: preparation.fps,

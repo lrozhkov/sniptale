@@ -1,3 +1,4 @@
+import { createReviewTransition } from '../../features/video/review/transition-edit';
 import { prepareReviewAnnotationAppend } from '../../features/video/review/annotation-effects/types';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
@@ -80,7 +81,11 @@ export function cloneReviewTimelineSelection(args: {
         const range = vacant(
           source.start,
           source.end - source.start,
-          edits.filter((item) => item.kind === source.kind),
+          edits.filter(
+            (item) =>
+              item.kind === source.kind ||
+              (source.kind === 'transition' && (item.kind === 'cut' || item.kind === 'freeze'))
+          ),
           duration
         );
         if (!range) return null;
@@ -95,7 +100,13 @@ export function cloneReviewTimelineSelection(args: {
         const copy =
           source.kind === 'cut'
             ? createReviewCut(base)
-            : createReviewSpeed({ ...base, rate: source.rate, audio: source.audio });
+            : source.kind === 'speed'
+              ? createReviewSpeed({ ...base, rate: source.rate, audio: source.audio })
+              : createReviewTransition({
+                  ...base,
+                  split: range.start + (source.split - source.start),
+                  effect: structuredClone(source.effect),
+                });
         if (!copy) return null;
         if (copy.kind === 'cut' && source.kind === 'cut' && source.transition)
           copy.transition = structuredClone(source.transition);

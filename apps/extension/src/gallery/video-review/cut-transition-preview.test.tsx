@@ -102,12 +102,15 @@ function mount() {
   const render = async (file = binding.file) => {
     await act(async () =>
       root.render(
-        <ReviewCutTransitionPreview
-          binding={{ ...binding, file }}
-          onRaster={onRaster}
-          video={video}
-          style={{ width: 100, height: 60 }}
-        />
+        <>
+          <ReviewCutTransitionPreview
+            binding={{ ...binding, file }}
+            onRaster={onRaster}
+            video={video}
+            style={{ width: 100, height: 60 }}
+          />
+          <ReviewCutBlackout binding={binding} />
+        </>
       )
     );
   };
@@ -588,4 +591,25 @@ it('loads the next seam from transport reads while the parent time remains uncha
   expect(second.frames?.right.timestamp).toBe(8.1);
   expect(first.lease?.active).toBe(false);
   expect(binding.time).toBe(1.75);
+});
+
+it('keeps a standalone fade out of the native raster and scene blackout before publication', async () => {
+  const view = mount();
+  state.sample.mockClear();
+  view.binding.edits = [
+    {
+      id: 'transition',
+      kind: 'transition',
+      start: 1,
+      end: 3,
+      split: 2,
+      requestedStart: 1,
+      requestedEnd: 3,
+      effect: { type: 'fade-black' },
+    },
+  ];
+  await view.render();
+  expect(view.host.querySelector('canvas')).toBeNull();
+  expect(view.host.querySelector('[data-ui="gallery.videoReview.cutBlackout"]')).toBeNull();
+  expect(state.sample).not.toHaveBeenCalled();
 });

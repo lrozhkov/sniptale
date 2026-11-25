@@ -182,6 +182,7 @@ type Allocation = {
 };
 type Assets = {
   glJoin?: ReturnType<typeof createGlTransitionCanvas>;
+  glJoinBytes?: number;
   borrowers: number;
   retired: boolean;
   closed: boolean;
@@ -556,6 +557,7 @@ async function drawPreparedFrame(
   const raw = frame.source.videoFrame?.();
   if (
     raw &&
+    frame.transition?.blend.plan.sourceSplit === undefined &&
     assets.gpu &&
     supportsReviewGpuAnnotationText(scene, dimensions, assets.maximumInFlight)
   ) {
@@ -666,8 +668,9 @@ async function drawPreparedCanvasFrame(
     !!frame.camera,
     frame.resultTime
   );
+  const standalone = frame.transition?.blend.plan.sourceSplit !== undefined;
   const transformMain =
-    frame.transition?.blend.plan.type === 'gl' ||
+    (!standalone && frame.transition?.blend.plan.type === 'gl') ||
     (splitScreen && (splitScreen.width < 1 || splitScreen.height < 1 || splitScreen.clip));
   const lane = scene.annotationEffects?.lane;
   const nativeText = lane?.enabled ? lane.textClips : undefined;
@@ -684,7 +687,22 @@ async function drawPreparedCanvasFrame(
   let transition: RenderCanvasLease | undefined;
   try {
     let sample: Drawable = frame.source;
-    if (
+    if (standalone && frame.transition) {
+      const size = reviewStandaloneTransitionRaster(frame.source.backing);
+      transition = resources.canvas('preview-transition-source', size);
+      await drawStandaloneTransition(
+        frame.source,
+        frame.transition,
+        transition,
+        assets,
+        resources,
+        signal
+      );
+      const raster = transition.canvas;
+      sample = {
+        draw: (target, x, y, width, height) => target.drawImage(raster, x, y, width, height),
+      };
+    } else if (
       frame.transition &&
       frame.exportEnhancer &&
       frame.transition.blend.plan.type === 'fade-black'
@@ -905,7 +923,7 @@ async function drawPreparedCanvasFrame(
       }
       return reviewPresentedGeometry(scene, dimensions, frame.resultTime, request.camera);
     };
-    if (frame.transition && frame.transition.blend.plan.type !== 'fade-black') {
+    if (!standalone && frame.transition && frame.transition.blend.plan.type !== 'fade-black') {
       geometry = reviewPresentedGeometry(scene, dimensions, frame.resultTime, request.camera);
       const { blend, frames, resultOffset } = frame.transition;
       const sides = reviewCutTransitionSides(
@@ -932,11 +950,7 @@ async function drawPreparedCanvasFrame(
       if (blend.plan.type === 'gl') {
         await drawEndpoint(context, canvas, 0);
         await drawEndpoint(transition.context, transition.canvas, 1);
-        assets.glJoin ??= createGlTransitionCanvas({
-          ownerDocument: document,
-          reserve: (bytes) => resources.bytes('preview-gl-transition', bytes),
-        });
-        await assets.glJoin.render({
+        await previewGlJoin(assets, resources).render({
           context,
           from: canvas,
           to: transition.canvas,
@@ -973,7 +987,8 @@ async function drawPreparedCanvasFrame(
     } finally {
       context.restore();
     }
-    paintReviewCutBlackout(context, dimensions.backing, frame.transition?.blend ?? null);
+    if (!standalone)
+      paintReviewCutBlackout(context, dimensions.backing, frame.transition?.blend ?? null);
     paintPreviewOuterFade(context, dimensions.backing, scene.outerFadePlan, frame.resultTime);
   } finally {
     transition?.release();
@@ -987,6 +1002,71 @@ async function drawPreparedCanvasFrame(
         : {}),
     },
   };
+}
+
+function previewGlJoin(assets: Assets, resources: RenderResources) {
+  assets.glJoin ??= createGlTransitionCanvas({
+    ownerDocument: document,
+    reserve: (bytes) => {
+      const lease = resources.bytes('preview-gl-transition', bytes);
+      assets.glJoinBytes = (assets.glJoinBytes ?? 0) + bytes;
+      return {
+        release() {
+          assets.glJoinBytes = (assets.glJoinBytes ?? 0) - bytes;
+          lease.release();
+        },
+      };
+    },
+  });
+  return assets.glJoin;
+}
+
+function reviewStandaloneTransitionRaster(size: Size) {
+  const scale = Math.min(1, Math.sqrt((3840 * 2160) / (size.width * size.height)));
+  return {
+    width: Math.max(1, Math.floor(size.width * scale)),
+    height: Math.max(1, Math.floor(size.height * scale)),
+  };
+}
+
+/** Mix raw source frames before scene composition keeps separate track artwork on its own clock. */
+async function drawStandaloneTransition(
+  source: Frame['source'],
+  transition: NonNullable<Frame['transition']>,
+  target: RenderCanvasLease,
+  assets: Assets,
+  resources: RenderResources,
+  signal: AbortSignal
+) {
+  const { blend, frames } = transition;
+  const { canvas, context } = target;
+  const moving = knownTransitionSource(source);
+  if (blend.plan.type !== 'gl') {
+    paintReviewCutTransition(context, canvas, blend, frames, moving);
+    paintReviewCutBlackout(context, canvas, blend);
+    return;
+  }
+  const scratch = resources.canvas('preview-transition-input', canvas);
+  try {
+    const current = selectReviewCutTransitionSource(blend, frames, moving);
+    const left = blend.beforeSeam ? current : frames.left;
+    const right = blend.beforeSeam ? frames.right : current;
+    left.draw(context, 0, 0, canvas.width, canvas.height);
+    right.draw(scratch.context, 0, 0, canvas.width, canvas.height);
+    await previewGlJoin(assets, resources).render({
+      context,
+      from: canvas,
+      to: scratch.canvas,
+      width: canvas.width,
+      height: canvas.height,
+      selection: blend.plan.selection,
+      progress: blend.incoming,
+      ratio: canvas.width / canvas.height,
+      signal,
+    });
+  } finally {
+    scratch.release();
+  }
 }
 
 function admitRender(
@@ -1028,6 +1108,17 @@ function admitRender(
       ...(annotationBitmaps ? { annotationBitmaps } : {}),
     },
   };
+  const transition = frame?.transition?.blend.plan;
+  const standalone = frame && transition?.sourceSplit !== undefined;
+  const glRaster = standalone
+    ? reviewStandaloneTransitionRaster(frame.source.backing)
+    : prepared.dimensions.backing;
+  const glAdmissionBytes =
+    transition?.type === 'gl' ? glRaster.width * glRaster.height * 12 + 32768 : 0;
+  if (standalone) {
+    base.scene.transitionRaster = glRaster;
+    if (transition.type === 'gl') base.scene.transitionInputRaster = glRaster;
+  }
   const retainedSpatial = assets.spatial?.allocations ?? [];
   const enhancement = frame?.exportEnhancer ?? exportEnhancer;
   if (enhancement) {
@@ -1106,7 +1197,7 @@ function admitRender(
     };
   }
   const candidates = [calculatePreviewRenderAllocation(base)];
-  if (frame?.transition && frame.transition.blend.plan.type !== 'fade-black') {
+  if (!standalone && frame?.transition && frame.transition.blend.plan.type !== 'fade-black') {
     const sides = reviewCutTransitionSides(
       frame.transition.blend,
       frame.transition.frames,
@@ -1155,6 +1246,8 @@ function admitRender(
       Math.max(...candidates.map((value) => value.maximumManagedBytes)) +
       (captionMeasurement ? 4 : 0) +
       gpu.maximumManagedBytes +
+      (assets.glJoinBytes ?? 0) +
+      glAdmissionBytes +
       assets.warmBudgetBytes,
     maximumCanvases:
       Math.max(...candidates.map((value) => value.maximumCanvases)) +

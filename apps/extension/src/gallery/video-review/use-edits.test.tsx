@@ -3,6 +3,8 @@ import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { ReviewEdit } from '../../features/video/review/types';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { useReviewEdits } from './use-edits';
 
 it('refuses a whole move when independent keyframe snapping would resize the edit', async () => {
@@ -381,3 +383,56 @@ it.each(['cut', 'speed'] as const)(
     }
   }
 );
+
+it('inserts a transition from the captured playhead inside a retained ruler range', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const prior: ReviewEdit = {
+    id: 'prior',
+    kind: 'transition',
+    start: 1,
+    end: 3,
+    split: 2,
+    requestedStart: 1,
+    requestedEnd: 3,
+    effect: { type: 'dissolve' },
+  };
+  const range = { start: 2, end: 6 };
+  const edits = [prior];
+  const commands = createReviewCommandFixture(() => ({
+    duration: 10,
+    time: 4,
+    range,
+    document: {
+      annotations: [],
+      edits,
+      canvasComments: [],
+      advancedContent: createQuickEditAdvancedContent(),
+    },
+  }));
+  const commit = vi.fn(async () => true);
+  let hook!: ReturnType<typeof useReviewEdits>;
+  function Harness() {
+    hook = useReviewEdits({
+      duration: 10,
+      edits,
+      commit,
+      pause: vi.fn(),
+      seek: vi.fn(),
+      setSelection: vi.fn(),
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    await act(async () => hook.toggle('transition', commands.capture()!));
+    expect(commit).toHaveBeenCalledWith(
+      null,
+      expect.objectContaining({ kind: 'transition', start: 4, split: 5, end: 6 }),
+      expect.anything()
+    );
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

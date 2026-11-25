@@ -435,3 +435,69 @@ it('snaps both source edges to disposable range boundaries and retains Alt bypas
   await lane.event(lane.block, 'pointerup', 655);
   expect(change).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 2, end: 6.55 });
 });
+
+it('drags a standalone transition split independently of its trim edges and cancels a draft', async () => {
+  const edit: ReviewEdit = {
+    id: 'join',
+    kind: 'transition',
+    start: 2,
+    split: 3,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+    effect: { type: 'dissolve' },
+  };
+  const onChangeEdit = vi.fn();
+  const { block, event, end } = renderLane({
+    edits: [edit],
+    onChangeEdit,
+    time: 0,
+    selection: { kind: 'point', time: 0 },
+    snapToKeyframes: true,
+  });
+  const split = block.querySelector('[role="slider"]')!;
+  await event(split, 'pointerdown', 300);
+  await event(block, 'pointermove', 350);
+  expect(split.getAttribute('aria-valuenow')).toBe('3.5');
+  expect(block.style.width).toBe('30%');
+  await event(block, 'pointercancel', 350);
+  expect(split.getAttribute('aria-valuenow')).toBe('3');
+  expect(onChangeEdit).not.toHaveBeenCalled();
+  await event(split, 'pointerdown', 300);
+  await event(block, 'pointermove', 375);
+  await event(block, 'pointerup', 375);
+  expect(onChangeEdit).toHaveBeenLastCalledWith(edit, { kind: 'point', time: 3.75 });
+  await event(end, 'pointerdown', 500);
+  await event(block, 'pointermove', 525, { altKey: true });
+  await event(block, 'pointerup', 525, { altKey: true });
+  expect(onChangeEdit).toHaveBeenLastCalledWith(edit, { kind: 'range', start: 2, end: 5.25 });
+});
+
+it('restores the split display when the pointer releases before command admission', async () => {
+  const edit: ReviewEdit = {
+    id: 'join',
+    kind: 'transition',
+    start: 2,
+    split: 3,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+    effect: { type: 'dissolve' },
+  };
+  const onChangeEdit = vi.fn();
+  const beforeAction = vi.fn();
+  const { block, event } = renderLane({
+    edits: [edit],
+    beforeAction,
+    onChangeEdit,
+    time: 0,
+    selection: { kind: 'point', time: 0 },
+  });
+  const split = block.querySelector('[role="slider"]')!;
+  await event(split, 'pointerdown', 300);
+  await event(block, 'pointermove', 375);
+  expect(split.getAttribute('aria-valuenow')).toBe('3.75');
+  await event(block, 'pointerup', 375);
+  expect(split.getAttribute('aria-valuenow')).toBe('3');
+  expect(onChangeEdit).not.toHaveBeenCalled();
+});

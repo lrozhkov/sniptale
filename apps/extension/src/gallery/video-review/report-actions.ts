@@ -25,6 +25,7 @@ export async function exportReviewReport(
       comment: translate('gallery.videoReview.reportComment'),
       cut: translate('gallery.videoReview.reportCut'),
       speed: translate('gallery.videoReview.reportSpeed'),
+      transition: translate('gallery.videoReview.transitionMode'),
       telemetry: translate('gallery.videoReview.reportTelemetry'),
       excluded: translate('gallery.videoReview.reportExcluded'),
       empty: translate('gallery.videoReview.reportEmpty'),

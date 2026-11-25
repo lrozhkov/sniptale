@@ -3,7 +3,8 @@ import {
   fitCompositionJoinPortions,
   type CompositionJoinSettings,
 } from '../project/scene/composition-join';
-import { buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
+import { buildReviewTimeMap, sourceToReviewResult, type ReviewTimeSegment } from './timeline';
+import { reviewTransitionBlocked } from './transition-edit';
 import { isReviewSpeedRate } from './speed';
 import type { ReviewAnchor, ReviewEdit } from './types';
 
@@ -123,6 +124,8 @@ export function reviewPlaybackTime(time: number, edits: readonly ReviewEdit[]): 
 export type ReviewCutTransitionPlan = CompositionJoinSettings & {
   id: string;
   seam: number;
+  /** A standalone transition samples the continuous source on both sides of this point. */
+  sourceSplit?: number;
   left: { start: number; end: number; frameTime?: number };
   right: { start: number; end: number; frameTime?: number };
 };
@@ -130,7 +133,8 @@ export type ReviewCutTransitionPlan = CompositionJoinSettings & {
 /** Fits authored portions to retained islands without changing any timeline coordinate. */
 export function planReviewCutTransitions(
   duration: number,
-  edits: readonly ReviewEdit[]
+  edits: readonly ReviewEdit[],
+  fragment?: { edits: readonly ReviewEdit[]; offset: number }
 ): ReviewCutTransitionPlan[] {
   const segments = buildReviewTimeMap(duration, edits);
   const cuts = edits.filter((edit) => edit.kind === 'cut').sort((a, b) => a.start - b.start);
@@ -195,7 +199,90 @@ export function planReviewCutTransitions(
       current.before = Math.min(current.before, fitted.incoming);
     }
   }
-  return plans;
+  const standalone = fragment
+    ? planReviewStandaloneTransitions(
+        duration,
+        fragment.edits,
+        buildReviewTimeMap(duration, fragment.edits)
+      )
+        .filter((plan) => edits.some((edit) => edit.kind === 'transition' && edit.id === plan.id))
+        .flatMap((plan) => clipReviewTransitionFrames(plan, segments, fragment.offset))
+    : planReviewStandaloneTransitions(duration, edits, segments);
+  if (!standalone.length) return plans;
+  for (const cut of plans) {
+    for (const plan of standalone) {
+      const start = plan.seam - plan.before;
+      const end = plan.seam + plan.after;
+      if (end <= cut.seam + 1e-9) cut.before = Math.min(cut.before, Math.max(0, cut.seam - end));
+      if (start >= cut.seam - 1e-9) cut.after = Math.min(cut.after, Math.max(0, start - cut.seam));
+    }
+  }
+  return [...plans, ...standalone].sort((a, b) => a.seam - a.before - (b.seam - b.before));
+}
+
+/** A fragment retains the full blend clock while restricting source frames to its own video. */
+function clipReviewTransitionFrames(
+  plan: ReviewCutTransitionPlan,
+  segments: readonly ReviewTimeSegment[],
+  offset: number
+): ReviewCutTransitionPlan[] {
+  const retained = segments.filter(
+    (segment) =>
+      segment.kind !== 'cut' &&
+      segment.kind !== 'freeze' &&
+      segment.sourceEnd > plan.left.start &&
+      segment.sourceStart < plan.right.end
+  );
+  const first = retained[0];
+  const last = retained.at(-1);
+  if (!first || !last) return [];
+  const start = Math.max(plan.left.start, first.sourceStart);
+  const end = Math.min(plan.right.end, last.sourceEnd);
+  const split = Math.max(start, Math.min(end, plan.left.end));
+  return [
+    {
+      ...plan,
+      seam: plan.seam - offset,
+      left: { start, end: split },
+      right: { start: split, end },
+    },
+  ];
+}
+
+function planReviewStandaloneTransitions(
+  duration: number,
+  edits: readonly ReviewEdit[],
+  segments: readonly ReviewTimeSegment[]
+): ReviewCutTransitionPlan[] {
+  const cuts = edits.filter((edit) => edit.kind === 'cut');
+  return edits.flatMap((edit) => {
+    if (edit.kind !== 'transition' || reviewTransitionBlocked(edit, edits)) return [];
+    const start = sourceToReviewResult(edit.start, segments);
+    const seam = sourceToReviewResult(edit.split, segments);
+    const tail = segments.find((part) => part.sourceStart < edit.end && edit.end <= part.sourceEnd);
+    if (start === null || seam === null || !tail || tail.kind === 'cut') return [];
+    const end = tail.resultStart + (edit.end - tail.sourceStart) / tail.rate;
+    const leftStart = Math.max(
+      0,
+      ...cuts.filter((cut) => cut.end <= edit.start).map((cut) => cut.end)
+    );
+    const rightEnd = Math.min(
+      duration,
+      ...cuts.filter((cut) => cut.start >= edit.end).map((cut) => cut.start)
+    );
+    return [
+      {
+        ...edit.effect,
+        id: edit.id,
+        seam,
+        before: seam - start,
+        after: end - seam,
+        sourceSplit: edit.split,
+        left: { start: leftStart, end: edit.split },
+        right: { start: edit.split, end: rightEnd },
+      },
+    ];
+  });
 }
 
 function transitionFreezeEndpoint(segment: ReviewTimeSegment | undefined) {
