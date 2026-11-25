@@ -18,6 +18,7 @@ import {
 import type { ReviewEdit } from '../../features/video/review/types';
 import {
   createReviewTransitionFrames,
+  reviewTransitionFrameKey,
   isReviewTransitionFrame,
   paintReviewCutTransition,
   type ReviewTransitionFrames,
@@ -231,7 +232,7 @@ export function useReviewCutTransitionProvider(
         setRequested({ plans: value.plans, bindingTime: value.bindingTime, next });
       }
       if (!sampled) return null;
-      const key = JSON.stringify([sampled.plan.left, sampled.plan.right]);
+      const key = reviewTransitionFrameKey(sampled.plan);
       const admitted =
         value.current?.lease.active && value.current.key === key ? value.current : null;
       return {
@@ -257,7 +258,9 @@ function useTransitionEndpoints(
   managed: boolean,
   admit: ((bytes: readonly [number, number]) => { release(): void }) | undefined
 ) {
-  const key = next ? JSON.stringify([next.left, next.right]) : '';
+  const key = next ? reviewTransitionFrameKey(next) : '';
+  const latest = useRef(next);
+  latest.current = next;
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<{
     file: File;
@@ -268,7 +271,8 @@ function useTransitionEndpoints(
     lease: TransitionEndpointLease;
   } | null>(null);
   useEffect(() => {
-    if (!file || !next) return;
+    const next = latest.current;
+    if (!file || !next || reviewTransitionFrameKey(next) !== key) return;
     const controller = new AbortController();
     const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
     let owner: ReturnType<typeof createReviewTransitionFrames> | null = null;
@@ -329,7 +333,7 @@ function useTransitionEndpoints(
       controller.abort();
       disposeRetired();
     };
-  }, [file, next, key, attempt, managed, admit]);
+  }, [file, key, attempt, managed, admit]);
   const current =
     loaded?.lease.active && loaded.file === file && loaded.key === key ? loaded : null;
   return { current, retry: () => setAttempt((value) => value + 1) };
@@ -372,7 +376,10 @@ function useReviewCutTransitionProjection(
     const plans = planReviewCutTransitions(duration, edits);
     return includeStandalone
       ? plans
-      : plans.filter((plan) => plan.sourceSplit === undefined && plan.scope !== 'video');
+      : plans.filter(
+          (plan) =>
+            plan.sourceSplit === undefined && !plan.standaloneSplice && plan.scope !== 'video'
+        );
   }, [duration, edits, includeStandalone]);
   const blend = reviewCutTransitionAt(binding?.time ?? 0, plans);
   return { plans, blend };

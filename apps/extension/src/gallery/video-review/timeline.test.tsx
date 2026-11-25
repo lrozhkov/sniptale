@@ -1293,8 +1293,8 @@ it('selects a freeze body without moving it or changing its duration on drag', a
 });
 
 it.each([
-  { holdAt: 3, travel: 4, requested: { start: 4, end: 6 }, split: 7.5, width: 2 },
-  { holdAt: 4, travel: 1, requested: { start: 3, end: 5 }, split: 6.5, width: 4 },
+  { holdAt: 3, travel: 4, requested: { start: 4, end: 6 }, split: 5.5, width: 2 },
+  { holdAt: 4, travel: 1, requested: { start: 3, end: 5 }, split: 4.5, width: 4 },
 ])('moves a full source transition without folding it into a hold at $holdAt', async (test) => {
   const freeze = {
     id: 'hold',
@@ -1337,6 +1337,7 @@ it.each([
   await drag('pointerdown', 260);
   await drag('pointermove', 260 + test.travel * 100);
   expect(Number.parseFloat(block.style.width)).toBeCloseTo((test.width / 12) * 100);
+  if (test.width > 2) expect(block.style.clipPath).toContain('polygon');
   expect(block.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe(
     String(test.split)
   );

@@ -373,6 +373,35 @@ it('provides result-clock endpoints without creating hybrid canvases or requesti
   expect(state.dispose).toHaveBeenCalledOnce();
 });
 
+it('keeps a managed standalone decoder open when only its effect changes', async () => {
+  const view = mountProvider(true);
+  const left = { ...sample(1.95), allocationSize: () => 16 };
+  const right = { ...sample(2), allocationSize: () => 16 };
+  state.sample.mockReset().mockResolvedValueOnce(left).mockResolvedValueOnce(right);
+  const transition = {
+    id: 'join',
+    kind: 'transition' as const,
+    start: 1,
+    end: 3,
+    split: 2,
+    requestedStart: 1,
+    requestedEnd: 3,
+    effect: { type: 'dissolve' as const },
+  };
+  await view.render({ ...view.binding, edits: [transition] });
+  expect(view.provider.read(1.75)?.frames).toEqual({ left, right });
+  await view.render({
+    ...view.binding,
+    edits: [{ ...transition, effect: { type: 'fade-black', scope: 'video' } }],
+  });
+  expect(view.provider.read(1.75)).toMatchObject({
+    frames: { left, right },
+    blend: { plan: { type: 'fade-black', scope: 'video' } },
+  });
+  expect(state.sample).toHaveBeenCalledTimes(2);
+  expect(state.dispose).not.toHaveBeenCalled();
+});
+
 it('keeps retired endpoints until an admitted frame releases its borrow', async () => {
   const left = { ...sample(1.9), allocationSize: () => 16 };
   const right = { ...sample(4.1), allocationSize: () => 16 };

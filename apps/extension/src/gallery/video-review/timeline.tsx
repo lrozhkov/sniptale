@@ -81,7 +81,7 @@ type TimelineProps = ReviewCursorTimelineInteractions & {
   onFreezeDurationChange?: ((edit: ReviewEdit, duration: number) => unknown) | undefined;
   onFreezeMove?: ((edit: ReviewEdit, time: number) => unknown) | undefined;
   sourceInsertions?: ReactNode;
-  projectTransitionMove?: Parameters<typeof ReviewSourceLane>[0]['projectTransitionMove'];
+  transitionDisplay?: Parameters<typeof ReviewSourceLane>[0]['transitionDisplay'];
   snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
   time: number;
   playing: boolean;
@@ -700,16 +700,21 @@ export function ReviewTimeline(props: TimelineProps) {
         time={current}
         sourceInsertions={insertions}
         edits={mappedEdits}
-        projectTransitionMove={(edit, at) => {
-          const source = originalEdit(edit);
-          if (source.kind !== 'transition') return edit;
-          const length = source.end - source.start;
-          const start = Math.min(display.displayToSource(at), props.duration - length);
-          return {
-            start: display.sourceToDisplay(start),
-            end: display.sourceToDisplay(start + length, 'end'),
-            split: display.sourceToDisplay(start + (source.split - source.start)),
-          };
+        transitionDisplay={{
+          source: display.displayToSource,
+          display: display.sourceToDisplay,
+          holds: display.parts.filter((part) => part.segment.kind === 'freeze'),
+          move(edit, at) {
+            const source = originalEdit(edit);
+            if (source.kind !== 'transition') return edit;
+            const length = source.end - source.start;
+            const start = Math.min(display.displayToSource(at), props.duration - length);
+            return {
+              start: display.sourceToDisplay(start),
+              end: display.sourceToDisplay(start + length, 'end'),
+              split: display.sourceToDisplay(start + (source.split - source.start)),
+            };
+          },
         }}
         selection={range(props.selection)}
         playbackRange={

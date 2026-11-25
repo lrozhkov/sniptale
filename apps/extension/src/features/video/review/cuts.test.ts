@@ -490,7 +490,74 @@ it('plans standalone transitions on retained video without splitting the edit cl
   expect(reviewCutTransitionAt(4, plans)).toBeNull();
   expect(createReviewTransition({ ...input, edits: [transition] })).toBeNull();
   const cut = createReviewCut(input)!;
-  expect(planReviewCutTransitions(6, [cut, transition])).toEqual([]);
+  expect(planReviewCutTransitions(6, [cut, transition])).toMatchObject([
+    { id: 'join', seam: 2, before: 1, after: 1, left: { end: 2 }, right: { start: 4 } },
+  ]);
+});
+
+it('places a standalone transition exactly over a cut and owns its result seam', () => {
+  const cut = {
+    ...createReviewCut(input)!,
+    transition: { type: 'fade-black' as const, before: 1, after: 1 },
+  };
+  const transition = createReviewTransition({
+    ...input,
+    selection: { kind: 'range', start: 2, end: 4 },
+    id: 'join',
+    edits: [cut],
+  });
+  expect(transition).toMatchObject({ start: 2, split: 3, end: 4 });
+  const plans = planReviewCutTransitions(6, [cut, transition!]);
+  expect(reviewCutTransitionAt(1.5, plans)).toMatchObject({ plan: { id: 'join' }, incoming: 0.25 });
+  expect(reviewCutTransitionAt(2.5, plans)).toMatchObject({ plan: { id: 'join' }, incoming: 0.75 });
+  expect(buildReviewTimeMap(6, [cut, transition!])).toEqual(buildReviewTimeMap(6, [cut]));
+});
+
+it('fits a standalone splice beside an existing standalone transition', () => {
+  const cut = createReviewCut(input)!;
+  const other = createReviewTransition({
+    ...input,
+    id: 'before',
+    selection: { kind: 'range', start: 1, end: 2 },
+  })!;
+  const splice = createReviewTransition({
+    ...input,
+    id: 'splice',
+    selection: { kind: 'range', start: 2, end: 4 },
+    edits: [cut, other],
+  })!;
+  const plans = planReviewCutTransitions(6, [other, cut, splice]);
+  expect(plans).toMatchObject([
+    { id: 'before', seam: 1.5, before: 0.5, after: 0.5 },
+    { id: 'splice', seam: 2, before: 0, after: 1 },
+  ]);
+  expect(reviewCutTransitionAt(1.95, plans)?.plan.id).toBe('before');
+  expect(reviewCutTransitionAt(2, plans)?.plan.id).toBe('splice');
+});
+
+it('holds standalone blend progress while an inserted frame is on screen', () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 3,
+    end: 3,
+    requestedStart: 3,
+    requestedEnd: 3,
+    duration: 2,
+    frameTime: 2.98,
+    frameDuration: 0.04,
+  };
+  const transition = createReviewTransition({
+    ...input,
+    selection: { kind: 'range', start: 2, end: 4 },
+    id: 'join',
+    edits: [freeze],
+  })!;
+  expect(transition).toBeTruthy();
+  const plans = planReviewCutTransitions(6, [freeze, transition]);
+  for (const time of [3, 4, 5]) expect(reviewCutTransitionAt(time, plans)?.incoming).toBe(0.5);
+  expect(reviewCutTransitionAt(5.5, plans)?.incoming).toBe(0.75);
+  expect(reviewCutTransitionAt(6, plans)).toBeNull();
 });
 
 it.each([

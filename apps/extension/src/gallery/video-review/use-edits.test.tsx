@@ -478,9 +478,12 @@ it('retains the standalone split offset on movement and sets it from inspector t
   try {
     act(() => root.render(<Harness />));
     await act(async () => {
-      expect(await hook.commitRange({ kind: 'range', start: 2, end: 5 }, edit)).toBe(false);
+      expect(await hook.commitRange({ kind: 'range', start: 2, end: 5 }, edit)).toBe(true);
     });
-    expect(commit).not.toHaveBeenCalled();
+    expect(commit.mock.calls[0]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ start: 2, end: 5, split: 3 })])
+    );
+    commit.mockClear();
     await act(async () => hook.commitRange({ kind: 'range', start: 5.25, end: 8.25 }, edit));
     expect(commit.mock.calls[0]).toEqual(
       expect.arrayContaining([expect.objectContaining({ start: 5.25, end: 8.25, split: 6.25 })])

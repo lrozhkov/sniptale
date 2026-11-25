@@ -346,3 +346,94 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }
 });
+
+test('drags a standalone transition over a cut and across a freeze without changing its source duration', async ({
+  page,
+}, info) => {
+  const host = await startHostServer();
+  const theme = page.viewportSize()?.width === 1920 ? 'light' : 'dark';
+  const dialog = page.locator('dialog');
+  const button = (key: Parameters<typeof translate>[0]) =>
+    dialog.getByRole('button', { name: translate(key, 'en'), exact: true });
+  const lane = dialog.locator('[data-ui="gallery.videoReview.sourceLane"]');
+  const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+  const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+  const transition = lane.locator('[data-edit-kind="transition"]');
+  const cut = lane.locator('[data-ui="gallery.videoReview.editBlock"]:not([data-edit-kind])');
+  const freeze = lane.locator('[data-ui="gallery.videoReview.freezeBlock"]');
+  const coordinate = async (time: number) => {
+    const box = (await ruler.boundingBox())!;
+    const duration = Number(await plane.getAttribute('aria-valuemax'));
+    return { x: box.x + (box.width * time) / duration, y: box.y + 8 };
+  };
+  const startOf = async (block: typeof transition) =>
+    Number(await block.getAttribute('data-review-snap-start'));
+  const dragTo = async (time: number, checkDraft?: () => Promise<void>) => {
+    await transition.scrollIntoViewIfNeeded();
+    const box = (await transition.boundingBox())!;
+    const left = await coordinate(await startOf(transition));
+    const right = await coordinate(time);
+    const x = box.x + box.width * 0.25;
+    const y = box.y + box.height / 2;
+    await page.keyboard.down('Alt');
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + right.x - left.x, y, { steps: 10 });
+    await checkDraft?.();
+    await page.mouse.up();
+    await page.keyboard.up('Alt');
+  };
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await button('gallery.videoReview.transitionMode').click();
+    await expect(transition).toHaveCount(1);
+    const selectStart = await coordinate(4);
+    const selectEnd = await coordinate(6);
+    await page.mouse.move(selectStart.x, selectStart.y);
+    await page.mouse.down();
+    await page.mouse.move(selectEnd.x, selectEnd.y, { steps: 8 });
+    await page.mouse.up();
+    await button('gallery.videoReview.cutMode').click();
+    await expect(cut).toHaveCount(1);
+    const cutStart = await startOf(cut);
+    await dragTo(cutStart);
+    await expect.poll(() => startOf(transition)).toBeCloseTo(cutStart, 1);
+    await expect.poll(() => startOf(cut)).toBe(cutStart);
+    await page.screenshot({ path: info.outputPath('transition-on-cut.png'), fullPage: false });
+
+    await button('gallery.videoReview.advancedEditing').click();
+    await button('gallery.videoReview.sourceVideo').click();
+    const holdAt = await coordinate(8);
+    await page.mouse.click(holdAt.x, holdAt.y);
+    await button('gallery.videoReview.freezeFrame').click();
+    await expect(freeze).toHaveCount(1);
+    const freezeStart = await startOf(freeze);
+    await dragTo(freezeStart - 1, async () => {
+      await expect(transition).toHaveCSS('clip-path', /polygon/);
+    });
+    await expect.poll(() => startOf(transition)).toBeCloseTo(freezeStart - 1, 1);
+    await expect(transition).toHaveCSS('clip-path', /polygon/);
+    await expect
+      .poll(async () => {
+        const end = Number(await transition.getAttribute('data-review-snap-end'));
+        const freezeEnd = Number(await freeze.getAttribute('data-review-snap-end'));
+        return end - (await startOf(transition)) - (freezeEnd - freezeStart);
+      })
+      .toBeCloseTo(2, 1);
+    await expect.poll(() => startOf(cut)).toBe(cutStart);
+    await page.screenshot({ path: info.outputPath('transition-over-freeze.png'), fullPage: false });
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});

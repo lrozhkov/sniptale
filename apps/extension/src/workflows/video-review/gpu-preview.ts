@@ -147,7 +147,7 @@ export function reviewGpuPreviewConcurrency(
     : 2;
 }
 
-/** True only when a live GL presentation cut proves at most one non-empty raster annotation batch. */
+/** Live GL preview can overlap only when both endpoint scenes require at most one raster batch. */
 export function canShareReviewGpuGlTransition(args: {
   scene: PreviewScene;
   transition: NonNullable<ReviewGpuRenderInput['transition']>;
@@ -170,6 +170,7 @@ export function canShareReviewGpuGlTransition(args: {
     args.recordingHistory ||
     args.boundary ||
     args.transition.blend.plan.type !== 'gl' ||
+    args.transition.blend.plan.scope === 'video' ||
     args.annotationMaximumInFlight !== 2 ||
     reviewGpuPreviewConcurrency(args.scene, args.annotationMaximumInFlight) !== 2
   )
@@ -183,7 +184,7 @@ export function canShareReviewGpuGlTransition(args: {
   );
   if (!times) return false;
   let activeEndpoints = 0;
-  for (const time of times) {
+  for (const time of new Set(times)) {
     if (hasActiveReviewAnnotationEffectAt(annotations.lane, annotations.segments, time)) {
       activeEndpoints++;
       if (activeEndpoints > 1) return false;
@@ -418,6 +419,9 @@ export function createReviewGpuPreview(args: {
     const ownedFrames: VideoFrame[] = [];
     const endpointOutputs: { bitmap: ImageBitmap; release(): void }[] = [];
     const annotationHolds: { release(): void; independent: boolean }[] = [];
+    let sharedAnnotationBatch:
+      | Awaited<ReturnType<NonNullable<typeof input.annotations>['prepareGpu']>>
+      | undefined;
     let acquiredOutput: PreviewGpuCanvasLease | null = null;
     let preparedEffects: Awaited<ReturnType<typeof prepareEffectRuntimeGpuScene>> | undefined;
     const releaseAnnotations = (start: number) => {
@@ -682,6 +686,25 @@ export function createReviewGpuPreview(args: {
           geometry.resultTime,
           input.transition.resultOffset
         );
+        // Identical result clocks and scene geometry sample the same annotation pixels on both sides.
+        // The render owns this batch until both endpoint graphs finish borrowing it.
+        let sharedAnnotationPlans:
+          | ReturnType<NonNullable<typeof sceneAnnotations>['describe']>
+          | undefined;
+        const endpointAnnotations =
+          sceneAnnotations && !input.sceneAt && sides[0].resultTime === sides[1].resultTime
+            ? {
+                ...sceneAnnotations,
+                describe(...params: Parameters<typeof sceneAnnotations.describe>) {
+                  sharedAnnotationPlans ??= sceneAnnotations.describe(...params);
+                  return sharedAnnotationPlans;
+                },
+                async prepareGpu(...params: Parameters<typeof sceneAnnotations.prepareGpu>) {
+                  sharedAnnotationBatch ??= await sceneAnnotations.prepareGpu(...params);
+                  return { ...sharedAnnotationBatch, release() {} };
+                },
+              }
+            : sceneAnnotations;
         const allowFixedSourceFilterReuse =
           output.kind === 'presentation' && !input.exportEnhancer && transition.plan.type === 'gl';
         const fixedSideIndex = transition.beforeSeam ? 1 : 0;
@@ -717,6 +740,7 @@ export function createReviewGpuPreview(args: {
               source: frame,
               scene: currentScene,
               geometry: pose,
+              annotations: endpointAnnotations,
               sourceTime: side.sample.timestamp,
               orientation:
                 side.sample === moving
@@ -935,6 +959,7 @@ export function createReviewGpuPreview(args: {
         acquiredOutput?.release();
       } finally {
         releaseAnnotations(0);
+        sharedAnnotationBatch?.release();
         for (const output of endpointOutputs) {
           output.bitmap.close();
           output.release();

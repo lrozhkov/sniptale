@@ -4,6 +4,8 @@ import {
 } from '../../features/video/project/cursor-motion';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { createReviewFragment } from '../../features/video/review/fragment';
+import type { ReviewEdit } from '../../features/video/review/types';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { projectReviewCursorMotions } from '../../features/video/review/timeline-placement';
 import { anchorReviewVisual } from '../../features/video/review/visual-anchor';
@@ -581,3 +583,168 @@ it.each(['before', 'after'] as const)(
     provider.dispose();
   }
 );
+
+it.each([
+  {
+    firstCutStart: 0,
+    firstCutEnd: 4,
+    lastCutStart: 8,
+    lastCutEnd: 10,
+    start: 1,
+    split: 2,
+    end: 4,
+    held: 3.98,
+    fragment: { start: 1.5, end: 2.01 },
+  },
+  {
+    firstCutStart: 2,
+    firstCutEnd: 4,
+    lastCutStart: 4,
+    lastCutEnd: 10,
+    start: 4,
+    split: 7,
+    end: 10,
+    held: 3,
+    fragment: { start: 2.5, end: 3.5 },
+  },
+])('pins both endpoints when the only retained splice side is the hold at $held', async (shape) => {
+  const edits: ReviewEdit[] = [
+    {
+      id: 'first-cut',
+      kind: 'cut',
+      start: shape.firstCutStart,
+      end: shape.firstCutEnd,
+      requestedStart: shape.firstCutStart,
+      requestedEnd: shape.firstCutEnd,
+    },
+    {
+      id: 'last-cut',
+      kind: 'cut',
+      start: shape.lastCutStart,
+      end: shape.lastCutEnd,
+      requestedStart: shape.lastCutStart,
+      requestedEnd: shape.lastCutEnd,
+    },
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      frameTime: shape.held,
+      frameDuration: 0.04,
+      duration: 2,
+    },
+    {
+      id: 'join',
+      kind: 'transition',
+      start: shape.start,
+      split: shape.split,
+      end: shape.end,
+      requestedStart: shape.start,
+      requestedEnd: shape.end,
+      effect: { type: 'dissolve' },
+    },
+  ];
+  const planned = planReviewCutTransitions(10, edits)[0]!;
+  const fragment = createReviewFragment({
+    duration: 10,
+    boundaries: [],
+    edits,
+    snapToKeyframes: false,
+    selection: { kind: 'range', start: 4, end: 4, result: shape.fragment },
+  })!;
+  const fragmentPlan = reviewCutTransitionAt(
+    0.25,
+    planReviewCutTransitions(10, fragment.edits, { edits, offset: fragment.result.start })
+  )?.plan;
+  expect(fragmentPlan).toMatchObject({
+    id: planned.id,
+    left: { frameTime: shape.held },
+    right: { frameTime: shape.held },
+  });
+  const left = frame(shape.held);
+  const right = frame(shape.held);
+  const wrong = frame(shape.held + 0.015);
+  const sink = {
+    getSample: vi.fn(async (_time: number): Promise<ReviewTransitionSample | null> => null),
+    async *samples() {
+      yield wrong;
+    },
+  };
+  sink.getSample
+    .mockImplementationOnce(async (time) => (time === shape.held ? left : wrong))
+    .mockImplementationOnce(async (time) => (time === shape.held ? right : wrong));
+  const owner = createReviewTransitionFrames(sink, new AbortController().signal);
+  try {
+    expect(await owner.load(planned)).toEqual({ left, right });
+    expect(await owner.load(fragmentPlan!)).toEqual({ left, right });
+    expect(sink.getSample.mock.calls).toEqual([[shape.held], [shape.held]]);
+  } finally {
+    owner.dispose();
+  }
+  expect(left.close).toHaveBeenCalledOnce();
+  expect(right.close).toHaveBeenCalledOnce();
+
+  const neighboring = frame(shape.held + 0.015);
+  sink.getSample.mockResolvedValueOnce(neighboring);
+  const unavailable = createReviewTransitionFrames(sink, new AbortController().signal);
+  try {
+    expect(await unavailable.load(fragmentPlan!)).toBeNull();
+    expect(neighboring.close).toHaveBeenCalledOnce();
+  } finally {
+    unavailable.dispose();
+  }
+});
+
+it('admits the authorized hold PTS only during its visible interval in a mixed fragment', () => {
+  const edits: ReviewEdit[] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 3,
+      end: 3,
+      requestedStart: 3,
+      requestedEnd: 3,
+      frameTime: 2.98,
+      frameDuration: 0.04,
+      duration: 2,
+    },
+    {
+      id: 'join',
+      kind: 'transition',
+      start: 2,
+      split: 3,
+      end: 4,
+      requestedStart: 2,
+      requestedEnd: 4,
+      effect: { type: 'dissolve' },
+    },
+  ];
+  const fragment = createReviewFragment({
+    duration: 6,
+    boundaries: [],
+    edits,
+    snapToKeyframes: false,
+    selection: { kind: 'range', start: 3, end: 3.5, result: { start: 3.5, end: 5.5 } },
+  })!;
+  const plans = planReviewCutTransitions(6, fragment.edits, {
+    edits,
+    offset: fragment.result.start,
+  });
+  const frames = { left: frame(3), right: frame(3.1) };
+  const sampledHold = frame(2.98);
+  const adjacent = frame(2.985);
+  const endpoint = (at: number, moving: ReviewTransitionSample) => {
+    const blend = reviewCutTransitionAt(at, plans)!;
+    return reviewCutTransitionSides(blend, frames, moving, at, fragment.result.start)[
+      blend.beforeSeam ? 0 : 1
+    ].sample;
+  };
+  expect(endpoint(0.25, sampledHold)).toBe(sampledHold);
+  expect(endpoint(0.25, adjacent)).toBe(frames.right);
+  expect(endpoint(1.5, sampledHold)).toBe(frames.right);
+  const retained = frame(3.1);
+  expect(endpoint(1.55, retained)).toBe(retained);
+});

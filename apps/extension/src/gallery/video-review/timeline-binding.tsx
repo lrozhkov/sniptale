@@ -948,7 +948,7 @@ function reviewEditRangeIssue(
 ) {
   return reviewRangePlacementIssue({
     range,
-    edits: props.edits,
+    edits: kind === 'transition' ? [] : props.edits,
     available: props.editing.canApply(kind, range),
     occupied:
       range.kind === 'range' &&

@@ -30,7 +30,7 @@ it('distinguishes cut intersections, occupation, bounds and limits', () => {
   ).toBeNull();
 });
 
-it('fits the default transition before a freeze and accepts the minimum valid interval', () => {
+it('keeps the default and selected source interval across an inserted freeze', () => {
   const freeze = {
     id: 'freeze',
     kind: 'freeze' as const,
@@ -45,9 +45,13 @@ it('fits the default transition before a freeze and accepts the minimum valid in
   expect(reviewEditInsertionRange('transition', 2, 10, [freeze])).toEqual({
     kind: 'range',
     start: 2,
-    end: 2.025,
+    end: 4,
   });
-  expect(reviewEditInsertionRange('transition', 2, 10, [freeze], { start: 2, end: 3 })).toBeNull();
+  expect(reviewEditInsertionRange('transition', 2, 10, [freeze], { start: 2, end: 3 })).toEqual({
+    kind: 'range',
+    start: 2,
+    end: 3,
+  });
   expect(reviewEditInsertionRange('transition', 2.025, 10, [freeze])).toEqual({
     kind: 'range',
     start: 2.025,

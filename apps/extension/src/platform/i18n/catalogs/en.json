@@ -7968,7 +7968,6 @@
       "transitionScopeScene": "Whole canvas",
       "transitionScopeVideo": "Main video",
       "transitionSplit": "Transition point",
-      "transitionBlocked": "A cut or freeze overlaps this transition. Trim the interval to apply it.",
       "cutDissolve": "Dissolve",
       "cutFadeColor": "Fade through color",
       "cutTransitionColor": "Transition color",

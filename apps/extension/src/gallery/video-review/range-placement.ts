@@ -68,10 +68,7 @@ export function reviewEditInsertionRange(
     seconds: 2,
     range,
     occupied: edits.filter(
-      (edit) =>
-        edit.kind === kind ||
-        edit.kind === 'cut' ||
-        (kind === 'transition' && edit.kind === 'freeze')
+      (edit) => edit.kind === kind || (kind !== 'transition' && edit.kind === 'cut')
     ),
     ...(kind === 'transition' ? { minimum: 2 * REVIEW_TRANSITION_MIN_SIDE } : {}),
   });

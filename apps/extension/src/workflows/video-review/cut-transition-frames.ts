@@ -1,6 +1,7 @@
-import type {
-  reviewCutTransitionAt,
-  ReviewCutTransitionPlan,
+import {
+  reviewStandaloneHeldFrameTime,
+  type reviewCutTransitionAt,
+  type ReviewCutTransitionPlan,
 } from '../../features/video/review/cuts';
 
 /** Decoded raster with its actual presentation timestamp; a seek request is not frame authority. */
@@ -36,6 +37,28 @@ export interface ReviewTransitionFrames {
 /** Membership is checked after decoding, including range APIs that return a preceding frame. */
 export function isReviewTransitionFrame(time: number, range: { start: number; end: number }) {
   return Number.isFinite(time) && time >= range.start && time < range.end;
+}
+
+export function reviewTransitionFrameKey(plan: ReviewCutTransitionPlan) {
+  return JSON.stringify([plan.left, plan.right, plan.sourceSplit !== undefined]);
+}
+
+/** Native VideoFrame timestamps are represented in integer microseconds. */
+function isReviewTransitionHoldFrame(time: number, frameTime: number) {
+  return Number.isFinite(time) && Math.round(time * 1e6) === Math.round(frameTime * 1e6);
+}
+
+async function readReviewTransitionHold(sink: FrameSink, time: number, check: () => void) {
+  check();
+  const sample = await sink.getSample(time);
+  let retained = false;
+  try {
+    check();
+    retained = !!sample && isReviewTransitionHoldFrame(sample.timestamp, time);
+    return retained ? sample : null;
+  } finally {
+    if (!retained) sample?.close();
+  }
 }
 
 function standaloneTransitionIsland(plan: ReviewCutTransitionPlan) {
@@ -107,7 +130,7 @@ export function createReviewTransitionFrames(sink: FrameSink, signal: AbortSigna
     retained = null;
   };
   const load = (plan: ReviewCutTransitionPlan) => {
-    const key = JSON.stringify([plan.left, plan.right]);
+    const key = reviewTransitionFrameKey(plan);
     if (request?.key === key && !disposed) return request.promise;
     release();
     const revision = ++generation;
@@ -119,28 +142,33 @@ export function createReviewTransitionFrames(sink: FrameSink, signal: AbortSigna
       };
       try {
         current();
+        const heldFrameTime = reviewStandaloneHeldFrameTime(plan);
+        const acquireSide = (
+          range: ReviewCutTransitionPlan['left'],
+          requestedTime: number | undefined,
+          fallback: 'first' | 'last'
+        ) =>
+          heldFrameTime === undefined
+            ? readRetainedTransitionSample(sink, range, requestedTime, fallback, current)
+            : readReviewTransitionHold(sink, heldFrameTime, current);
         const retainedIsland = standaloneTransitionIsland(plan);
         const emptyLeft = retainedIsland && plan.left.end === retainedIsland.start;
         const emptyRight = retainedIsland && plan.right.start === retainedIsland.end;
-        const left = await readRetainedTransitionSample(
-          sink,
+        const left = await acquireSide(
           retainedIsland ?? plan.left,
           emptyLeft ? undefined : (plan.left.frameTime ?? beforeEndpoint(plan.left.end)),
-          retainedIsland ? 'first' : 'last',
-          current
+          retainedIsland ? 'first' : 'last'
         );
         if (!left) return null;
         owned.push(left);
-        const right = await readRetainedTransitionSample(
-          sink,
+        const right = await acquireSide(
           retainedIsland ?? plan.right,
           retainedIsland
             ? emptyRight
               ? beforeEndpoint(retainedIsland.end)
               : plan.right.start
             : plan.right.frameTime,
-          emptyRight ? 'last' : 'first',
-          current
+          emptyRight ? 'last' : 'first'
         );
         if (!right) return null;
         owned.push(right);
@@ -306,11 +334,12 @@ export function selectReviewCutTransitionSource<
   const range =
     standaloneTransitionIsland(blend.plan) ??
     (blend.beforeSeam ? blend.plan.left : blend.plan.right);
-  return isReviewTransitionFrame(moving.timestamp, range)
-    ? moving
-    : blend.beforeSeam
-      ? frames.left
-      : frames.right;
+  const heldFrameTime = blend.heldFrameTime ?? reviewStandaloneHeldFrameTime(blend.plan);
+  const admitted =
+    heldFrameTime === undefined
+      ? isReviewTransitionFrame(moving.timestamp, range)
+      : isReviewTransitionHoldFrame(moving.timestamp, heldFrameTime);
+  return admitted ? moving : blend.beforeSeam ? frames.left : frames.right;
 }
 
 /** Apply after all scene layers so header, background and overlays share one fade. */

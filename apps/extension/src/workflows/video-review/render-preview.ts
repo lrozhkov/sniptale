@@ -599,8 +599,12 @@ async function drawPreparedFrame(
       ...(frame.transition ? { transition: frame.transition } : {}),
       ...(allowAnnotatedGlOverlap ? { allowAnnotatedGlOverlap: true } : {}),
       admit: (bitmaps: readonly Size[]) => admit(frame, bitmaps),
-      sceneAt: (resultTime: number, sourceTime: number) =>
-        recordingHistoryScene(prepared, { ...frame, resultTime, sourceTime }, signal),
+      ...(frame.recordingHistory
+        ? {
+            sceneAt: (resultTime: number, sourceTime: number) =>
+              recordingHistoryScene(prepared, { ...frame, resultTime, sourceTime }, signal),
+          }
+        : {}),
       signal,
     };
     if (acquireOutput) {
@@ -685,6 +689,14 @@ async function drawPreparedCanvasFrame(
   if (request.layout.spatial && !assets.spatial)
     assets.spatial = createReviewSpatialRenderer(assets.onContextLost, resources);
   let transition: RenderCanvasLease | undefined;
+  let sharedAnnotations:
+    | Awaited<ReturnType<NonNullable<Assets['annotations']>['render']>>
+    | undefined;
+  const reuseAnnotations =
+    !videoOnly &&
+    frame.transition?.blend.plan.sourceSplit !== undefined &&
+    frame.transition.blend.plan.type !== 'fade-black' &&
+    !frame.recordingHistory;
   try {
     let sample: Drawable = frame.source;
     if (videoOnly && frame.transition) {
@@ -793,14 +805,18 @@ async function drawPreparedCanvasFrame(
         frame,
         plans.map(({ plan }) => plan.renderDimensions)
       );
-      const annotations = await assets.annotations?.render(
-        frame.resultTime,
-        density,
-        fps,
-        signal,
-        streamViewport ? plans.map((entry) => entry.instance) : lane?.instances,
-        annotationScope
-      );
+      const shareBatch = reuseAnnotations && !streamViewport;
+      const annotations =
+        (shareBatch ? sharedAnnotations : undefined) ??
+        (await assets.annotations?.render(
+          frame.resultTime,
+          density,
+          fps,
+          signal,
+          streamViewport ? plans.map((entry) => entry.instance) : lane?.instances,
+          annotationScope
+        ));
+      if (shareBatch) sharedAnnotations = annotations;
       let enhanced: ReviewExportSamplingFrame | null = null;
       try {
         signal.throwIfAborted();
@@ -884,7 +900,7 @@ async function drawPreparedCanvasFrame(
         drawReviewSceneFrame(context, sceneArgs);
       } finally {
         enhanced?.dispose();
-        annotations?.release();
+        if (!shareBatch) annotations?.release();
       }
       if (streamViewport && assets.annotations) {
         const layers = reviewAnnotationLayers(
@@ -991,6 +1007,7 @@ async function drawPreparedCanvasFrame(
       paintReviewCutBlackout(context, dimensions.backing, frame.transition?.blend ?? null);
     paintPreviewOuterFade(context, dimensions.backing, scene.outerFadePlan, frame.resultTime);
   } finally {
+    sharedAnnotations?.release();
     transition?.release();
   }
   return {
@@ -1354,19 +1371,29 @@ export function createReviewPreviewRenderer(args: {
       if (disposed || current !== captured || !leases.has(prepared))
         throw new Error('Preview scene is stale.');
     };
-    const shareAnnotatedTransition =
-      !!frame.transition &&
-      !!captured.assets.annotations &&
-      !!queued &&
-      capacity === 2 &&
-      !frame.boundary &&
+    const transitionPlan = frame.transition?.blend.plan;
+    const hasGpuSource =
       !!captured.assets.gpu &&
+      transitionPlan?.scope !== 'video' &&
       frame.source.videoFrame !== undefined &&
       supportsReviewGpuAnnotationText(
         captured.prepared.scene,
         captured.prepared.dimensions,
         captured.assets.maximumInFlight
-      ) &&
+      );
+    const transitionCanOverlap =
+      !!queued ||
+      (transitionPlan?.sourceSplit !== undefined &&
+        !!acquireOutput &&
+        frame.playback === true &&
+        hasGpuSource);
+    const shareAnnotatedTransition =
+      !!frame.transition &&
+      !!captured.assets.annotations &&
+      transitionCanOverlap &&
+      capacity === 2 &&
+      !frame.boundary &&
+      hasGpuSource &&
       canShareReviewGpuGlTransition({
         scene: captured.prepared.scene,
         transition: frame.transition,
@@ -1390,7 +1417,7 @@ export function createReviewPreviewRenderer(args: {
       // Transition pipeline preparation uses an exclusive slot in the GPU owner.
       (!!acquireOutput && !!frame.boundary?.transition) ||
       (!!frame.transition &&
-        (!queued || (!!captured.assets.annotations && !shareAnnotatedTransition)));
+        (!transitionCanOverlap || (!!captured.assets.annotations && !shareAnnotatedTransition)));
     captured.assets.borrowers++;
     rendering++;
     let releaseExecution: (() => void) | undefined;

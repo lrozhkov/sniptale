@@ -1,7 +1,4 @@
-import {
-  REVIEW_TRANSITION_MIN_SIDE,
-  reviewTransitionBlocked,
-} from '../../features/video/review/transition-edit';
+import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
 import { useGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
 import {
   glTransitionChoiceValue,
@@ -509,12 +506,6 @@ function SelectedEdit(
   return (
     <div className="space-y-3">
       <ReviewInterval start={selected.start} end={selected.end} />
-      {selected.kind === 'transition' &&
-      reviewTransitionBlocked(selected, resource.session.getSnapshot().document.edits) ? (
-        <p role="status" className="review-inspector-notice">
-          {translate('gallery.videoReview.transitionBlocked')}
-        </p>
-      ) : null}
       {selected.kind === 'speed' && overlapsSelected(resource, selected, 'cut') ? (
         <p role="status" className="review-inspector-notice">
           {translate('gallery.videoReview.cutOverlapHint')}

@@ -30,18 +30,6 @@ export function reviewTransitionEffect(settings: ReviewTransitionSettings) {
   return effect;
 }
 
-/** A later cut or freeze can mask the effect without destroying its authored interval. */
-export function reviewTransitionBlocked(
-  range: { start: number; end: number },
-  edits: readonly ReviewEdit[]
-) {
-  return edits.some((edit) =>
-    edit.kind === 'cut'
-      ? edit.start < range.end && edit.end > range.start
-      : edit.kind === 'freeze' && edit.start > range.start && edit.start < range.end
-  );
-}
-
 export function validReviewTransitionSplit(start: number, split: number, end: number) {
   return (
     Number.isFinite(split) &&
@@ -67,7 +55,6 @@ export function createReviewTransition(args: {
     start < 0 ||
     end > args.duration ||
     !validReviewTransitionSplit(start, split, end) ||
-    reviewTransitionBlocked({ start, end }, args.edits) ||
     args.edits.some((edit) => edit.kind === 'transition' && edit.start < end && edit.end > start)
   )
     return null;

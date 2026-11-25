@@ -81,11 +81,7 @@ export function cloneReviewTimelineSelection(args: {
         const range = vacant(
           source.start,
           source.end - source.start,
-          edits.filter(
-            (item) =>
-              item.kind === source.kind ||
-              (source.kind === 'transition' && (item.kind === 'cut' || item.kind === 'freeze'))
-          ),
+          edits.filter((item) => item.kind === source.kind),
           duration
         );
         if (!range) return null;

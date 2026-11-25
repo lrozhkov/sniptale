@@ -2814,6 +2814,36 @@ it('rejects overlap for two-batch GL, dissolve, non-playing, bitmap, and distinc
   }
 });
 
+it('shares one annotated GL batch per standalone frame across both endpoints and both live slots', async () => {
+  const g = await glAnnotatedPresentationFixture({ start: 0, end: 6 });
+  const input = {
+    ...g.input,
+    transition: {
+      ...g.input.transition,
+      blend: {
+        ...g.input.transition.blend,
+        plan: { ...g.input.transition.blend.plan, sourceSplit: 2 },
+      },
+    },
+    allowAnnotatedGlOverlap: true,
+  };
+  try {
+    const first = g.f.owner.renderPresentation(input);
+    await g.entered[0]!.promise;
+    const second = g.f.owner.renderPresentation(input);
+    await Promise.race([g.entered[1]!.promise, second.catch(() => undefined)]);
+    expect(g.packets).toHaveLength(2);
+    expect(g.packets.every((packet) => !packet.close.mock.calls.length)).toBe(true);
+    g.gates.forEach((gate) => gate.resolve());
+    ((await first) || undefined)?.release();
+    ((await second) || undefined)?.release();
+    expect(g.packets.every((packet) => packet.close.mock.calls.length === 1)).toBe(true);
+  } finally {
+    g.gates.forEach((gate) => gate.resolve());
+    g.f.owner.dispose();
+  }
+});
+
 it.each(['abort', 'device'] as const)(
   'settles both overlapping single-batch GL presentation frames and releases borrows on %s',
   async (outcome) => {

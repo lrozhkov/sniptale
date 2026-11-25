@@ -7968,7 +7968,6 @@
       "transitionScopeScene": "Весь холст",
       "transitionScopeVideo": "Основное видео",
       "transitionSplit": "Точка перехода",
-      "transitionBlocked": "Переход пересекается с вырезанием или стоп-кадром. Измените его границы.",
       "cutDissolve": "Растворение",
       "cutFadeColor": "Через цвет",
       "cutTransitionColor": "Цвет перехода",

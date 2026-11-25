@@ -222,6 +222,50 @@ async function annotationsFixture() {
   return { input, executor, bitmaps, success };
 }
 
+it('renders three same-time annotations once for both Canvas transition endpoints', async () => {
+  const f = await annotationsFixture();
+  const lane = f.input.annotationEffects!.lane;
+  lane.instances = [...lane.instances, { ...lane.instances[0]!, id: 'third-annotation', order: 2 }];
+  const { resources } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, annotationExecutor: () => f.executor });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(f.input, dimensions, signal);
+  const moving = { timestamp: 1.8, draw: vi.fn(), close: vi.fn() };
+  const fixed = { timestamp: 2, draw: vi.fn(), close: vi.fn() };
+  const plan = {
+    id: 'join',
+    type: 'dissolve' as const,
+    seam: 2,
+    before: 1,
+    after: 1,
+    sourceSplit: 2,
+    left: { start: 0, end: 2 },
+    right: { start: 2, end: 12 },
+  };
+  try {
+    (
+      await renderer.render(prepared, {
+        ...frame(),
+        source: { ...frame().source, ...moving },
+        resultTime: 1.8,
+        sourceTime: 1.8,
+        transition: {
+          blend: { plan, incoming: 0.4, beforeSeam: true, black: 0.8 },
+          frames: { left: fixed, right: fixed },
+        },
+      })
+    ).release();
+    expect(f.executor.renderFrame).toHaveBeenCalledTimes(3);
+    const painted = io.overlays.mock.calls.slice(-2).map(([draw]) => draw.annotationFrames);
+    expect(painted[0]).toHaveLength(3);
+    expect(painted[0]).toBe(painted[1]);
+    expect(f.bitmaps.every(({ close }) => close.mock.calls.length === 1)).toBe(true);
+  } finally {
+    prepared.release();
+    renderer.dispose();
+  }
+});
+
 it('awaits plans, accounts for unique sources/outputs and releases them after painting', async () => {
   const f = await annotationsFixture();
   const { resources, reservations } = setup();
@@ -3585,15 +3629,16 @@ it('keeps the previous ready scene intact when source filter admission fails', a
   expect(painter.dispose).toHaveBeenCalledOnce();
 });
 
-async function glAnnotatedCutFixture(range: { start: number; end: number }) {
+async function glAnnotatedCutFixture(range: { start: number; end: number }, count = 1) {
   const f = await annotationsFixture();
-  f.input.annotationEffects!.lane.instances = [
-    {
-      ...f.input.annotationEffects!.lane.instances[0]!,
-      start: range.start,
-      end: range.end,
-    },
-  ];
+  const lane = f.input.annotationEffects!.lane;
+  lane.instances = Array.from({ length: count }, (_, order) => ({
+    ...lane.instances[0]!,
+    id: `annotation-${order}`,
+    order,
+    start: range.start,
+    end: range.end,
+  }));
   const { resources } = setup();
   const gates = Array.from({ length: 4 }, () => Promise.withResolvers<boolean>());
   const started = gates.map(() => Promise.withResolvers<void>());
@@ -3729,6 +3774,33 @@ async function glAnnotatedCutFixture(range: { start: number; end: number }) {
     },
   };
 }
+
+it('uses both GPU presentation slots for an annotated standalone GL transition without cut deadlines', async () => {
+  const g = await glAnnotatedCutFixture({ start: 0, end: 6 }, 3);
+  try {
+    const transition = g.makeTransition('gl', 1.8);
+    transition.blend.plan = { ...transition.blend.plan, sourceSplit: 2 };
+    const submit = (resultTime: number) =>
+      g.renderer.renderPresentation(
+        g.prepared,
+        { ...frame(), resultTime, source: g.source, playback: true, transition },
+        g.signal,
+        g.acquireOutput
+      );
+    const first = submit(1.8);
+    await g.started[0]!.promise;
+    const second = submit(1.85);
+    await flushCutExecution();
+    const drawsBeforeRelease = g.renderPresentation.mock.calls.length;
+    g.gates[0]!.resolve(true);
+    g.gates[1]!.resolve(true);
+    (await first).release();
+    (await second).release();
+    expect(drawsBeforeRelease).toBe(2);
+  } finally {
+    g.close();
+  }
+});
 
 it('overlaps queued single-batch GL cuts and normal siblings at exact endpoint times', async () => {
   const g = await glAnnotatedCutFixture({ start: 0, end: 2 });
