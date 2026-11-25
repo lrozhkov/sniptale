@@ -779,7 +779,7 @@ it(
     expect(view.host.querySelector('.review-preset-count')?.textContent).toContain(
       String(GL_TRANSITIONS.length + 3)
     );
-    act(() => view.host.querySelector<HTMLButtonElement>('.review-preset-back')?.click());
+    act(() => view.host.querySelector<HTMLButtonElement>('.review-preset-apply')?.click());
     await chooseTransition(view.host, 'CrossZoom', 'CrossZoom');
     expect(view.edit.transition).toEqual({
       type: 'gl',

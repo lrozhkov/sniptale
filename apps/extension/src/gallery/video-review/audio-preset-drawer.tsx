@@ -5,6 +5,7 @@ import {
   ArrowUpRight,
   AudioLines,
   Flame,
+  LoaderCircle,
   Mic,
   Minimize2,
   Phone,
@@ -37,61 +38,103 @@ type ReviewAudioAuditionSource = {
   end?: number;
 };
 
-async function playAudioExample(
+type AudioExample = {
+  asset: Blob | string;
+  requested: number;
+  end: number | undefined;
+  channels: 1 | 2;
+  lengthFrames: number;
+  planes: Float32Array[];
+};
+
+async function prepareAudioExample(
   audition: ReviewAudioAuditionSource,
+  requested: number,
+  signal: AbortSignal
+): Promise<AudioExample> {
+  const asset =
+    typeof audition.asset === 'string'
+      ? await resolveReviewAssetBytes(audition.asset)
+      : audition.asset;
+  signal.throwIfAborted();
+  if (!asset) throw new Error('Audio example unavailable.');
+  const clip = await openReviewAudioClipSource(asset, signal);
+  try {
+    signal.throwIfAborted();
+    const end = Math.min(clip.length / clip.sampleRate, audition.end ?? Infinity);
+    const start = Math.max(
+      0,
+      audition.end === undefined && end - requested < 0.5 ? end - 4 : requested
+    );
+    const duration = Math.min(4, end - start);
+    if (duration <= 0) throw new Error('Audio example has no frames.');
+    const canonical = createReviewAudioClipCanonicalSource(
+      { sourceOffset: start, duration },
+      clip,
+      signal
+    );
+    try {
+      const { channels, lengthFrames } = canonical;
+      if (!lengthFrames) throw new Error('Audio example has no frames.');
+      const planes = await canonical.read(0, lengthFrames);
+      signal.throwIfAborted();
+      return {
+        asset: audition.asset,
+        requested,
+        end: audition.end,
+        channels,
+        lengthFrames,
+        planes,
+      };
+    } finally {
+      canonical.dispose();
+    }
+  } finally {
+    clip.dispose();
+  }
+}
+
+async function playAudioExample(
+  example: () => Promise<AudioExample>,
   processing: AudioProcessing | undefined,
   signal: AbortSignal,
   ended: () => void,
   failed: () => void
 ) {
-  const requested = audition.start();
   const context = new AudioContext({ sampleRate: CANONICAL_AUDIO_RATE });
-  const release = () => {
-    void context.close().catch(() => undefined);
-  };
-  signal.addEventListener('abort', release, { once: true });
-  await context.resume();
+  signal.addEventListener(
+    'abort',
+    () => {
+      void context.close().catch(() => undefined);
+    },
+    { once: true }
+  );
+  const [, { channels, lengthFrames, planes }] = await Promise.all([context.resume(), example()]);
   signal.throwIfAborted();
-  const asset =
-    typeof audition.asset === 'string'
-      ? await resolveReviewAssetBytes(audition.asset)
-      : audition.asset;
-  if (!asset) throw new Error('Audio example unavailable.');
-  const clip = await openReviewAudioClipSource(asset, signal);
-  const end = Math.min(clip.length / clip.sampleRate, audition.end ?? Infinity);
-  const start = Math.max(0, audition.end === undefined && requested >= end ? end - 4 : requested);
-  const duration = Math.min(4, end - start);
-  if (duration <= 0) throw new Error('Audio example has no frames.');
   const gain = context.createGain();
   gain.gain.value = 0.6;
   gain.connect(context.destination);
-  const canonical = createReviewAudioClipCanonicalSource(
-    { sourceOffset: start, duration },
-    clip,
-    signal
-  );
-  const lengthFrames = canonical.lengthFrames;
-  if (!lengthFrames) throw new Error('Audio example has no frames.');
   if (!processing) {
-    try {
-      const planes = await canonical.read(0, lengthFrames);
-      signal.throwIfAborted();
-      const buffer = context.createBuffer(canonical.channels, lengthFrames, CANONICAL_AUDIO_RATE);
-      planes.forEach((plane, index) => buffer.getChannelData(index).set(plane));
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      source.onended = ended;
-      source.connect(gain);
-      source.start();
-    } finally {
-      canonical.dispose();
-      clip.dispose();
-    }
+    const buffer = context.createBuffer(channels, lengthFrames, CANONICAL_AUDIO_RATE);
+    planes.forEach((plane, index) => buffer.getChannelData(index).set(plane));
+    const source = context.createBufferSource();
+    source.buffer = buffer;
+    source.onended = ended;
+    source.connect(gain);
+    source.start();
     return;
   }
   const worklet = await createAudioProcessingWorklet({
     context,
-    source: canonical,
+    source: {
+      channels,
+      lengthFrames,
+      async read(start, end) {
+        signal.throwIfAborted();
+        return planes.map((plane) => plane.subarray(start, end));
+      },
+      dispose() {},
+    },
     processing,
     rate: 1,
     durationFrames: lengthFrames,
@@ -103,7 +146,7 @@ async function playAudioExample(
   await worklet.prime(0);
   signal.throwIfAborted();
   worklet.output.connect(gain);
-  worklet.start(context.currentTime + 0.04);
+  worklet.start(context.currentTime + 0.08);
 }
 
 function AudioPresetField<T extends ReviewPresetOption>(props: {
@@ -118,7 +161,10 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
   icon(option: T): LucideIcon;
   audition?: ReviewAudioAuditionSource | undefined;
 }) {
-  const session = useRef<{ id: string; controller: AbortController } | null>(null);
+  const session = useRef<{ id: string; controller: AbortController; playing: boolean } | null>(
+    null
+  );
+  const cached = useRef<AudioExample | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -132,8 +178,15 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
     setFailed(false);
   }, []);
 
+  const release = useCallback(() => {
+    cached.current = null;
+    stop();
+  }, [stop]);
+  useLayoutEffect(release, [props.audition?.asset, props.audition?.end, release]);
+
   useLayoutEffect(
     () => () => {
+      cached.current = null;
       const previous = session.current;
       session.current = null;
       previous?.controller.abort();
@@ -143,16 +196,19 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
 
   const listen = (option?: T) => {
     const id = option?.value ?? '';
-    const wasActive = session.current?.id === id;
+    const previous = session.current;
+    if (previous?.id === id && !previous.playing) return;
     stop();
-    if (wasActive) return;
+    if (previous?.id === id) return;
     const processing = option ? props.prepare(option) : undefined;
-    if (processing === null || !props.audition) {
+    const audition = props.audition;
+    if (processing === null || !audition) {
       setFailed(true);
       return;
     }
     const controller = new AbortController();
-    session.current = { id, controller };
+    const current = { id, controller, playing: false };
+    session.current = current;
     setActive(id);
     const finish = (error: boolean) => {
       if (session.current?.controller !== controller) return;
@@ -160,18 +216,34 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
       if (error) setFailed(true);
     };
     void playAudioExample(
-      props.audition,
+      async () => {
+        const requested = audition.start();
+        const sample = cached.current;
+        if (
+          sample &&
+          sample.asset === audition.asset &&
+          sample.requested === requested &&
+          sample.end === audition.end
+        )
+          return sample;
+        const prepared = await prepareAudioExample(audition, requested, controller.signal);
+        if (session.current === current) cached.current = prepared;
+        return prepared;
+      },
       processing,
       controller.signal,
       () => finish(false),
       () => finish(true)
     )
       .then(() => {
-        if (session.current?.controller === controller) setReady(true);
+        if (session.current !== current) return;
+        current.playing = true;
+        setReady(true);
       })
       .catch(() => finish(true));
   };
 
+  const preparing = translate('gallery.videoReview.presetDrawerPreparingAudio');
   return (
     <ReviewPresetField
       label={props.label}
@@ -185,32 +257,63 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
         const Icon = props.icon(option);
         return <Icon className="review-preset-audio-icon" size={16} aria-hidden />;
       }}
+      renderTriggerPreview={(option) => {
+        const Icon = option ? props.icon(option) : AudioLines;
+        return (
+          <span
+            className="review-preset-audio-sample"
+            data-audio-sample={option ? 'selected' : 'empty'}
+          >
+            <span className="review-preset-audio-bars">
+              {audioSampleBars.map((height, index) => (
+                <span key={index} style={{ blockSize: `${height}%` }} />
+              ))}
+            </span>
+            <span className="review-preset-audio-badge">
+              <Icon size={22} aria-hidden />
+            </span>
+          </span>
+        );
+      }}
       accessories={{
         stop,
+        release,
         footerStart: (
           <button
             type="button"
             className="review-preset-audio-reference"
+            aria-busy={active === '' && !ready}
             onClick={() => listen()}
             data-audio-preview={active === '' ? (ready ? 'playing' : 'loading') : undefined}
           >
-            {active === '' ? <Pause size={13} aria-hidden /> : <Play size={13} aria-hidden />}
-            {translate(
-              active === ''
-                ? 'gallery.videoReview.presetDrawerStopReference'
-                : 'gallery.videoReview.presetDrawerReference'
+            {active === '' && !ready ? (
+              <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
+            ) : active === '' ? (
+              <Pause size={13} aria-hidden />
+            ) : (
+              <Play size={13} aria-hidden />
             )}
+            {active === '' && !ready
+              ? preparing
+              : translate(
+                  active === ''
+                    ? 'gallery.videoReview.presetDrawerStopReference'
+                    : 'gallery.videoReview.presetDrawerReference'
+                )}
           </button>
         ),
         notice: failed ? translate('gallery.videoReview.presetDrawerAudioUnavailable') : null,
         render: (option) => {
           if (option.disabled) return null;
           const playing = active === option.value;
-          const label = translate(
-            playing
-              ? 'gallery.videoReview.presetDrawerStopListening'
-              : 'gallery.videoReview.presetDrawerListen'
-          ).replace('{name}', () => option.label);
+          const label =
+            playing && !ready
+              ? preparing
+              : translate(
+                  playing
+                    ? 'gallery.videoReview.presetDrawerStopListening'
+                    : 'gallery.videoReview.presetDrawerListen'
+                ).replace('{name}', () => option.label);
           return (
             <button
               aria-label={label}
@@ -218,9 +321,16 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
               type="button"
               className="review-preset-listen"
               data-audio-preview={playing ? (ready ? 'playing' : 'loading') : undefined}
+              aria-busy={playing && !ready}
               onClick={() => listen(option)}
             >
-              {playing ? <Pause size={13} aria-hidden /> : <Play size={13} aria-hidden />}
+              {playing && !ready ? (
+                <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
+              ) : playing ? (
+                <Pause size={13} aria-hidden />
+              ) : (
+                <Play size={13} aria-hidden />
+              )}
             </button>
           );
         },
@@ -228,6 +338,8 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
     />
   );
 }
+
+const audioSampleBars = [35, 65, 95, 55, 85, 45, 75, 40] as const;
 
 const effectIcons = {
   eq: SlidersHorizontal,

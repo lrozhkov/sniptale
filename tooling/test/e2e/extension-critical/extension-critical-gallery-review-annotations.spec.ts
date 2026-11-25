@@ -468,12 +468,12 @@ async function verifyAnnotationControls(
     exact: true,
   });
   const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
-  const previousLabel = await preset.textContent();
+  const previousLabel = await preset.locator('.review-preset-trigger-value').textContent();
   await preset.click();
   const chosen = drawer.locator('.review-preset-card[aria-pressed="false"]').first();
   const selectedLabel = await chosen.textContent();
   await chosen.dblclick();
-  await expect(preset).toHaveText(selectedLabel!);
+  await expect(preset.locator('.review-preset-trigger-value')).toHaveText(selectedLabel!);
   await expect.poll(async () => (await workspace())!.cursor).toBe(cursor + 2);
   await preset.click();
   await expect(drawer.locator('.review-preset-card[aria-pressed="true"]')).toHaveText(
@@ -487,11 +487,11 @@ async function verifyAnnotationControls(
   await dialog
     .getByRole('button', { name: label('gallery.videoReview.undo'), exact: true })
     .click();
-  await expect(preset).toHaveText(previousLabel!);
+  await expect(preset.locator('.review-preset-trigger-value')).toHaveText(previousLabel!);
   await dialog
     .getByRole('button', { name: label('gallery.videoReview.redo'), exact: true })
     .click();
-  await expect(preset).toHaveText(selectedLabel!);
+  await expect(preset.locator('.review-preset-trigger-value')).toHaveText(selectedLabel!);
 }
 
 for (const variant of [
@@ -1233,7 +1233,7 @@ test('previews localized text motion and keeps the visual preset after editing a
   const button = (key: Parameters<typeof translate>[0]) =>
     dialog.getByRole('button', { name: label(key), exact: true });
   const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
-  const fixtureTitle = 'Frame preset proof';
+  const fixtureTitle = 'Frame preset proof — extended catalog title';
   try {
     await applyHarnessBootstrap(page, {
       preserveMediaLibrary: true,
@@ -1307,8 +1307,23 @@ test('previews localized text motion and keeps the visual preset after editing a
     await expect(trigger).toHaveAttribute('aria-expanded', 'true');
     await expect(search).toBeFocused();
     expect(await stageVideo.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true);
+    const shortChoice = drawer.getByRole('button', { name: templates[2][locale], exact: true });
+    const shortLabel = shortChoice.locator('.review-preset-card-label');
+    await expect(shortLabel).toHaveCSS('white-space', 'nowrap');
+    await expect(shortLabel).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await shortLabel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await shortChoice.hover();
+    await expect(shortChoice).not.toHaveAttribute('title');
     await search.fill(fixtureTitle);
     await expect(typeChoice.locator('canvas')).toHaveAttribute('data-preview-state', 'ready');
+    const longLabel = typeChoice.locator('.review-preset-card-label');
+    await expect(longLabel).toHaveCSS('white-space', 'nowrap');
+    await expect(longLabel).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(longLabel).toHaveCSS('overflow-x', 'hidden');
+    expect(await longLabel.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+    await expect(typeChoice).not.toHaveAttribute('title');
+    await typeChoice.hover();
+    await expect(typeChoice).toHaveAttribute('title', fixtureTitle);
     await page.screenshot({
       path: info.outputPath('annotation-toolbar-catalog.png'),
       fullPage: false,
@@ -1352,7 +1367,8 @@ test('previews localized text motion and keeps the visual preset after editing a
     await trigger.click();
     await typeChoice.click();
     await drawer
-      .getByRole('button', { name: label('gallery.videoReview.presetDrawerBack'), exact: true })
+      .locator('header')
+      .getByRole('button', { name: label('gallery.videoReview.presetDrawerApply'), exact: true })
       .click();
     await expect(placed).toHaveCount(1);
     const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
@@ -1363,7 +1379,7 @@ test('previews localized text motion and keeps the visual preset after editing a
     });
     if (await appearance.isVisible()) await appearance.click();
     const preset = button('gallery.videoReview.annotationPresets');
-    const initialPreset = await preset.textContent();
+    const initialPreset = await preset.locator('.review-preset-trigger-value').textContent();
     await preset.click();
     const choice = drawer.locator('button[data-preset-value="midnight-blue"]');
     for (const [id, warm] of [
@@ -1391,7 +1407,7 @@ test('previews localized text motion and keeps the visual preset after editing a
     }
     const chosen = await choice.textContent();
     await choice.dblclick();
-    await expect(preset).toHaveText(chosen!);
+    await expect(preset.locator('.review-preset-trigger-value')).toHaveText(chosen!);
     const accent = dialog.locator('[data-effect-control-id="accent"]');
     const changeAccent = async (color: string) => {
       const field = accent.locator('[data-ui="shared.ui.color-selector.value-trigger"]');
@@ -1402,7 +1418,7 @@ test('previews localized text motion and keeps the visual preset after editing a
       await expect(field).toContainText(color);
     };
     await changeAccent('#123456');
-    await expect(preset).toHaveText(chosen!);
+    await expect(preset.locator('.review-preset-trigger-value')).toHaveText(chosen!);
     await preset.click();
     await expect(choice).toHaveAttribute('aria-pressed', 'true');
     await expect(choice.locator('canvas')).toHaveAttribute('data-preview-state', 'ready');
@@ -1414,17 +1430,17 @@ test('previews localized text motion and keeps the visual preset after editing a
     await drawer.getByRole('searchbox').press('Escape');
     const undo = button('gallery.videoReview.undo');
     await undo.click();
-    await expect(preset).toHaveText(chosen!);
+    await expect(preset.locator('.review-preset-trigger-value')).toHaveText(chosen!);
     await undo.click();
-    await expect(preset).toHaveText(initialPreset!);
+    await expect(preset.locator('.review-preset-trigger-value')).toHaveText(initialPreset!);
     await changeAccent('#654321');
-    await expect(preset).toHaveText(initialPreset!);
+    await expect(preset.locator('.review-preset-trigger-value')).toHaveText(initialPreset!);
     await preset.click();
     await choice.dblclick();
-    await expect(preset).toHaveText(chosen!);
+    await expect(preset.locator('.review-preset-trigger-value')).toHaveText(chosen!);
     await preset.click();
     await drawer.locator('button[data-preset-value="heavy-stroke"]').dblclick();
-    await expect(preset).toHaveText(heavyLabel[locale]);
+    await expect(preset.locator('.review-preset-trigger-value')).toHaveText(heavyLabel[locale]);
     await expect(
       accent.locator('[data-ui="shared.ui.color-selector.value-trigger"]')
     ).toContainText(/#73acff/i);

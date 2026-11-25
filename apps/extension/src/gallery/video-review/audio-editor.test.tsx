@@ -475,7 +475,7 @@ it.each(['voiceover', 'music'] as const)(
     const effect = host.querySelector<HTMLButtonElement>('[data-preset-value="delay"]')!;
     act(() => effect.click());
     expect(patchClip).not.toHaveBeenCalled();
-    act(() => button('gallery.videoReview.presetDrawerBack').click());
+    act(() => button('gallery.videoReview.presetDrawerApply').click());
     expect(patchClip).toHaveBeenCalledOnce();
     expect(patchClip).toHaveBeenCalledWith(lane, clip.id, {
       audioProcessing: {

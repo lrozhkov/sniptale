@@ -57,7 +57,7 @@ let root: Root;
 const worklet = vi.mocked(createAudioProcessingWorklet);
 const mockWorklet = () => ({
   output: { connect: vi.fn() } as unknown as AudioNode,
-  prime: vi.fn(async () => undefined),
+  prime: vi.fn(async (): Promise<void> => undefined),
   start: vi.fn(),
   dispose: vi.fn(),
 });
@@ -135,14 +135,61 @@ it('runs the same finite reference through either the dry path or the real effec
   expect(call.durationFrames).toBe(24_000);
   expect(await call.source.read(1, 5)).toEqual([new Float32Array([-0.2, 0.4, 0, 0])]);
   call.source.dispose();
+  expect(openSource).toHaveBeenCalledOnce();
   expect(contexts[0]!.close).toHaveBeenCalledOnce();
   expect(instance.prime).toHaveBeenCalledWith(0);
-  expect(instance.start).toHaveBeenCalledWith(2.04);
+  expect(instance.start).toHaveBeenCalledWith(2.08);
   expect(add).not.toHaveBeenCalled();
   await click(listen('presetDrawerStopListening', delay()));
   expect(call.signal.aborted).toBe(true);
   expect(contexts[1]!.close).toHaveBeenCalledOnce();
   expect(listen('presetDrawerListen', delay())).toBeDefined();
+});
+
+it('keeps the first audition preparing when its control is clicked again', async () => {
+  const instance = mockWorklet();
+  let release!: () => void;
+  instance.prime.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        release = resolve;
+      })
+  );
+  worklet.mockResolvedValueOnce(instance);
+  renderAdd();
+  await openAdd();
+  await click(listen('presetDrawerListen', delay()));
+  const loading = host.querySelector<HTMLButtonElement>('[data-audio-preview="loading"]')!;
+  await click(loading);
+  await act(async () => release());
+  expect(openSource).toHaveBeenCalledOnce();
+  expect(worklet.mock.calls[0]![0].signal.aborted).toBe(false);
+  expect(instance.start).toHaveBeenCalledOnce();
+  expect(listen('presetDrawerStopListening', delay()).dataset['audioPreview']).toBe('playing');
+});
+
+it('aborts a loading audition when switching to another effect', async () => {
+  const first = mockWorklet();
+  const second = mockWorklet();
+  let resolveFirst!: (value: typeof first) => void;
+  worklet
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        })
+    )
+    .mockResolvedValueOnce(second);
+  renderAdd();
+  await openAdd();
+  await click(listen('presetDrawerListen', delay()));
+  const reverb = translate('audioProcessing.effects.reverb');
+  await click(listen('presetDrawerListen', reverb));
+  await act(async () => resolveFirst(first));
+  expect(worklet.mock.calls[0]![0].signal.aborted).toBe(true);
+  expect(first.start).not.toHaveBeenCalled();
+  expect(second.start).toHaveBeenCalledOnce();
+  expect(listen('presetDrawerStopListening', reverb).dataset['audioPreview']).toBe('playing');
 });
 
 it('discards a late worklet result after dismissal and recovers from sample admission failure', async () => {
@@ -198,7 +245,7 @@ it('auditions the authored built-in processing before applying it to the clip', 
   ]);
   expect(apply).not.toHaveBeenCalled();
   await click(button(telephone));
-  await click(button(translate('gallery.videoReview.presetDrawerBack')));
+  await click(button(translate('gallery.videoReview.presetDrawerApply')));
   expect(apply).toHaveBeenCalledOnce();
   expect(contexts[0]!.close).toHaveBeenCalledOnce();
 });

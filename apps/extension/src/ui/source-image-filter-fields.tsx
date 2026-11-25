@@ -1,6 +1,7 @@
-import { ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
-import type { ReactNode } from 'react';
-import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { ArrowUp, ArrowDown, ChevronDown, Trash2 } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { EditorIconButton } from '@sniptale/ui/editor-chrome';
+import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import {
   createSourceImageFilter,
   parseSourceImageFilterStack,
@@ -8,8 +9,9 @@ import {
   type SourceImageFilter,
 } from '../features/image-filters/contract';
 import { translate, type TranslationKey } from '../platform/i18n';
-import { CollapsibleSection, CompactSelect, ToggleField } from './compact-inspector-controls';
+import { CompactSelect } from './compact-inspector-controls';
 import { DraftNumericRow } from './compact-inspector-controls/numeric-preview';
+import './compact-inspector-controls/disclosure.css';
 const kinds = [
   'color',
   'monochrome',
@@ -111,11 +113,7 @@ export function SourceImageFilterFields(props: {
     if (!disabled) publish([...filters, createSourceImageFilter(kind, crypto.randomUUID())]);
   };
   return (
-    <fieldset
-      disabled={props.disabled}
-      className="sniptale-parameter-stack"
-      data-ui="shared.ui.source-image-filter-fields"
-    >
+    <fieldset className="sniptale-parameter-stack" data-ui="shared.ui.source-image-filter-fields">
       {props.renderAdd ? (
         props.renderAdd({ options, disabled, add })
       ) : (
@@ -136,57 +134,16 @@ export function SourceImageFilterFields(props: {
         </p>
       ) : null}
       {filters.map((entry, index) => (
-        <CollapsibleSection
+        <SourceFilterStage
           key={entry.id}
-          label={translate(names[entry.kind])}
-          aria-label={translate(names[entry.kind])}
-          defaultOpen
-          data-source-filter-id={entry.id}
+          filter={entry}
+          disabled={!!props.disabled}
+          first={index === 0}
+          last={index === filters.length - 1}
+          onToggle={() => change(entry.id, { enabled: !entry.enabled })}
+          onMove={(delta) => move(index, delta)}
+          onRemove={() => publish(filters.filter((item) => item.id !== entry.id))}
         >
-          <div
-            className="flex items-center justify-end gap-1 px-2"
-            role="group"
-            aria-label={translate(names[entry.kind])}
-          >
-            <ContentToolbarButton
-              type="button"
-              size="compact"
-              aria-label={translate('videoEditor.sidebar.sourceFiltersUp')}
-              title={translate('videoEditor.sidebar.sourceFiltersUp')}
-              disabled={props.disabled || index === 0}
-              onClick={() => move(index, -1)}
-            >
-              <ArrowUp size={14} aria-hidden="true" />
-            </ContentToolbarButton>
-            <ContentToolbarButton
-              type="button"
-              size="compact"
-              aria-label={translate('videoEditor.sidebar.sourceFiltersDown')}
-              title={translate('videoEditor.sidebar.sourceFiltersDown')}
-              disabled={props.disabled || index === filters.length - 1}
-              onClick={() => move(index, 1)}
-            >
-              <ArrowDown size={14} aria-hidden="true" />
-            </ContentToolbarButton>
-            <ContentToolbarButton
-              type="button"
-              size="compact"
-              aria-label={translate('common.actions.delete')}
-              title={translate('common.actions.delete')}
-              disabled={props.disabled}
-              onClick={() => publish(filters.filter((item) => item.id !== entry.id))}
-              tone="danger"
-            >
-              <Trash2 size={14} aria-hidden="true" />
-            </ContentToolbarButton>
-          </div>
-          <ToggleField
-            label={translate('videoEditor.sidebar.sourceFiltersEnabled')}
-            showStatus
-            value={entry.enabled}
-            disabled={props.disabled}
-            onChange={(enabled) => change(entry.id, { enabled })}
-          />
           <div className="sniptale-parameter-stack sniptale-parameter-dependents">
             <DraftNumericRow
               label={translate('videoEditor.sidebar.sourceFiltersIntensity')}
@@ -238,8 +195,82 @@ export function SourceImageFilterFields(props: {
               );
             })}
           </div>
-        </CollapsibleSection>
+        </SourceFilterStage>
       ))}
     </fieldset>
+  );
+}
+
+function SourceFilterStage(props: {
+  filter: SourceImageFilter;
+  disabled: boolean;
+  first: boolean;
+  last: boolean;
+  onToggle(): void;
+  onMove(delta: number): void;
+  onRemove(): void;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const { filter, disabled } = props;
+  const label = translate(names[filter.kind]);
+  return (
+    <section
+      className="min-w-0 border-t border-[var(--sniptale-color-border-subtle)] pt-2"
+      data-source-filter-id={filter.id}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1 px-2">
+        <button
+          type="button"
+          className="sniptale-disclosure-trigger basis-24 flex-1"
+          data-local-space-activation="true"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => setOpen(!open)}
+        >
+          <span>{label}</span>
+          <ChevronDown size={14} aria-hidden />
+        </button>
+        <div className="flex shrink-0 items-center gap-1" role="group" aria-label={label}>
+          <ProductGlassSwitch
+            role="switch"
+            aria-label={translate('videoEditor.sidebar.sourceFiltersEnabled')}
+            aria-checked={filter.enabled}
+            on={filter.enabled}
+            disabled={disabled}
+            onClick={props.onToggle}
+          />
+          <EditorIconButton
+            title={translate('videoEditor.sidebar.sourceFiltersUp')}
+            variant="utility"
+            disabled={disabled || props.first}
+            onClick={() => props.onMove(-1)}
+          >
+            <ArrowUp size={16} aria-hidden />
+          </EditorIconButton>
+          <EditorIconButton
+            title={translate('videoEditor.sidebar.sourceFiltersDown')}
+            variant="utility"
+            disabled={disabled || props.last}
+            onClick={() => props.onMove(1)}
+          >
+            <ArrowDown size={16} aria-hidden />
+          </EditorIconButton>
+          <EditorIconButton
+            title={translate('common.actions.delete')}
+            variant="utility"
+            danger
+            disabled={disabled}
+            onClick={props.onRemove}
+          >
+            <Trash2 size={16} aria-hidden />
+          </EditorIconButton>
+        </div>
+      </div>
+      <div id={bodyId} className="pt-2" hidden={!open}>
+        {props.children}
+      </div>
+    </section>
   );
 }

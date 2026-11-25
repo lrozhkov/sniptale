@@ -217,6 +217,7 @@ export function ReviewSceneProperties(props: {
                         renderAdd={({ options, disabled, add }) => (
                           <ReviewPresetField
                             action
+                            layout="list"
                             label={translate('videoEditor.sidebar.sourceFiltersAdd')}
                             value={null}
                             disabled={disabled}

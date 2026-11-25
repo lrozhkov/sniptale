@@ -465,6 +465,11 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
       .click();
     const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
     const source = dialog.locator('video').first();
+    const audioPresetTrigger = button('audioProcessing.presets.title');
+    await expect(
+      audioPresetTrigger.locator('.review-preset-audio-sample[data-audio-sample="empty"]')
+    ).toBeVisible();
+    expect((await audioPresetTrigger.boundingBox())!.height).toBeGreaterThanOrEqual(68);
     await button('audioProcessing.addEffect').press('Space');
     await page.screenshot({
       path: info.outputPath('audio-drawer.png'),
@@ -499,6 +504,9 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
       name: translate('audioProcessing.effects.delay', 'en'),
       exact: true,
     });
+    const delayLabel = delay.locator('.review-preset-card-label');
+    await expect(delayLabel).toHaveCSS('white-space', 'nowrap');
+    await expect(delayLabel).toHaveCSS('text-overflow', 'ellipsis');
     await delay.hover();
     await expect(drawer.locator('[data-audio-preview]')).toHaveCount(0);
     const listen = drawer.getByRole('button', { name: 'Listen to Delay', exact: true });
@@ -506,9 +514,38 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
     for (const tool of await drawer.locator('.review-preset-tool').all()) {
       await expect(tool).toHaveCSS('border-top-width', '0px');
     }
+    await page.evaluate(() => {
+      const connect = AudioNode.prototype.connect;
+      Object.defineProperty(AudioNode.prototype, 'connect', {
+        value(this: AudioNode, ...args: unknown[]) {
+          const target = args[0];
+          if (this instanceof AudioWorkletNode && target instanceof GainNode) {
+            const analyser = this.context.createAnalyser();
+            Reflect.apply(connect, target, [analyser]);
+            Reflect.set(window, 'galleryAuditionAnalyser', analyser);
+          }
+          return Reflect.apply(connect, this, args);
+        },
+      });
+    });
     await listen.press('Space');
     const stop = drawer.getByRole('button', { name: 'Stop listening to Delay', exact: true });
     await expect(stop).toHaveAttribute('data-audio-preview', 'playing');
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => {
+            const analyser = Reflect.get(window, 'galleryAuditionAnalyser') as
+              | AnalyserNode
+              | undefined;
+            if (!analyser) return 0;
+            const samples = new Float32Array(analyser.fftSize);
+            analyser.getFloatTimeDomainData(samples);
+            return samples.reduce((peak, sample) => Math.max(peak, Math.abs(sample)), 0);
+          }),
+        { timeout: 2_500 }
+      )
+      .toBeGreaterThan(0.01);
     await drawer
       .getByRole('button', {
         name: translate('gallery.videoReview.presetDrawerReference', 'en'),
@@ -561,19 +598,35 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
     await button('audioProcessing.addEffect').click();
     await expect(drawer).toBeVisible();
     await drawer.locator('footer').getByRole('button', { name: 'Cancel', exact: true }).click();
-    await button('audioProcessing.presets.title').click();
+    await expect(audioPresetTrigger.locator('.review-preset-trigger-value')).toHaveText('Echo');
+    expect((await audioPresetTrigger.boundingBox())!.height).toBeGreaterThanOrEqual(68);
+    await expect(
+      audioPresetTrigger.locator('.review-preset-audio-sample[data-audio-sample="selected"]')
+    ).toBeVisible();
+    await audioPresetTrigger.click();
     const telephone = drawer.getByRole('button', {
       name: translate('audioProcessing.presets.telephone', 'en'),
       exact: true,
     });
     await telephone.click();
     await drawer
+      .locator('header')
       .getByRole('button', {
-        name: translate('gallery.videoReview.presetDrawerBack', 'en'),
+        name: translate('gallery.videoReview.presetDrawerApply', 'en'),
         exact: true,
       })
       .click();
-    await expect(button('audioProcessing.presets.title')).toHaveText('Telephone');
+    await expect(audioPresetTrigger.locator('.review-preset-trigger-value')).toHaveText(
+      'Telephone'
+    );
+    expect((await audioPresetTrigger.boundingBox())!.height).toBeGreaterThanOrEqual(68);
+    const selectedAudioSample = audioPresetTrigger.locator(
+      '.review-preset-audio-sample[data-audio-sample="selected"]'
+    );
+    await expect(selectedAudioSample).toBeVisible();
+    expect(
+      (await selectedAudioSample.locator('.review-preset-audio-badge svg').boundingBox())!.width
+    ).toBeGreaterThanOrEqual(20);
     await expect(
       dialog
         .locator('[data-ui="audio.processing-fields"]')

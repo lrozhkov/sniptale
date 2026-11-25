@@ -80,6 +80,7 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
   const setActiveSelection = vi.fn();
   const setTimelineSelection = vi.fn();
   const setCutting = vi.fn();
+  const setDrawing = vi.fn();
   const cuts = { cutting: true, setCutting, remove: vi.fn(), toggle: vi.fn() };
   const root = createRoot(document.createElement('div'));
   let result!: ReturnType<typeof useReviewEditorWiring>;
@@ -90,7 +91,7 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     advancedState,
     annotationEffects,
     exporter: { phase: 'idle', index: { boundaries: [0, 1] } },
-    zoom: { remove: vi.fn(), setDrawing: vi.fn(), change: vi.fn() },
+    zoom: { remove: vi.fn(), setDrawing, change: vi.fn() },
     activeSelection: { kind: 'canvas-comment', id: 'canvas-a' } satisfies ReviewSelection,
     setActiveSelection,
     clearAnnotation: vi.fn(),
@@ -204,10 +205,10 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     await shortcuts.undo();
     await shortcuts.redo();
     const selectionCalls = setTimelineSelection.mock.calls.length;
-    const pointerCalls = args.zoom.setDrawing.mock.calls.length;
+    const pointerCalls = setDrawing.mock.calls.length;
     shortcuts.cancelDrawing();
     expect(setTimelineSelection).toHaveBeenCalledTimes(selectionCalls);
-    expect(args.zoom.setDrawing).toHaveBeenCalledTimes(pointerCalls);
+    expect(setDrawing).toHaveBeenCalledTimes(pointerCalls);
     shortcuts.cancelDrawing();
     shortcuts.pointTool();
     shortcuts.addComment();
@@ -220,8 +221,8 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     expect(setTimelineSelection).toHaveBeenCalledWith({ kind: 'point', time: 1 });
     expect(comments.add).toHaveBeenCalledWith();
     expect(cuts.toggle).toHaveBeenCalledWith('cut');
-    expect(args.zoom.setDrawing).toHaveBeenCalledTimes(3);
-    expect(args.zoom.setDrawing).toHaveBeenLastCalledWith(false);
+    expect(setDrawing).toHaveBeenCalledTimes(3);
+    expect(setDrawing).toHaveBeenLastCalledWith(false);
     const initial: VideoWorkspaceSnapshot = {
       workspace: {
         aggregateId: 'recording:r',

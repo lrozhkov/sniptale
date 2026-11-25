@@ -645,7 +645,7 @@ it('dispatches shared source filter controls through the Gallery content adapter
   if (!bloom) throw new Error('Missing Bloom option');
   await act(async () => bloom.click());
   expect(onSourceFilters).not.toHaveBeenCalled();
-  const back = host.querySelector<HTMLButtonElement>('.review-preset-back')!;
+  const back = host.querySelector<HTMLButtonElement>('.review-preset-apply')!;
   await act(async () => back.click());
   expect(onSourceFilters).toHaveBeenCalledWith({
     version: 1,

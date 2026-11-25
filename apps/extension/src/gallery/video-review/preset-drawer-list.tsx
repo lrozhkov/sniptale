@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { ArrowLeft, Check, Filter, Star } from 'lucide-react';
+import { Check, Filter, Star } from 'lucide-react';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { SearchField } from '../../ui/compact-inspector-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
@@ -28,6 +28,8 @@ type Props<T extends ReviewPresetOption> = {
   title: string;
   options: readonly T[];
   draft: string | null;
+  layout?: 'list' | undefined;
+  canApply: boolean;
   onChoose(value: string): void;
   onApply(value: string | null): void;
   onCancel(): void;
@@ -95,6 +97,7 @@ function PresetCard<T extends ReviewPresetOption>(props: {
         type="button"
         className="review-preset-card"
         data-preset-value={option.value}
+        data-popup-hint={option.label}
         aria-pressed={props.selected}
         disabled={option.disabled}
         onPointerEnter={(event) => {
@@ -128,7 +131,7 @@ function PresetCard<T extends ReviewPresetOption>(props: {
             <Check size={12} aria-hidden />
           </span>
         ) : null}
-        <span>{option.label}</span>
+        <span className="review-preset-card-label">{option.label}</span>
       </button>
       {!option.disabled ? (
         <button
@@ -249,7 +252,8 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
   return (
     <section
       className="review-preset-drawer"
-      data-layout={props.accessories ? 'list' : undefined}
+      data-layout={props.accessories ? 'list' : props.layout}
+      data-audio={props.accessories ? '' : undefined}
       aria-labelledby={titleId}
       data-ui="gallery.videoReview.presetDrawer"
       onKeyDown={navigate}
@@ -257,11 +261,13 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
       <header className="review-preset-header">
         <button
           type="button"
-          className="review-preset-back"
-          aria-label={translate('gallery.videoReview.presetDrawerBack')}
+          className="review-preset-apply"
+          aria-label={translate('gallery.videoReview.presetDrawerApply')}
+          title={translate('gallery.videoReview.presetDrawerApply')}
+          disabled={!props.canApply}
           onClick={() => props.onApply(props.draft)}
         >
-          <ArrowLeft size={16} aria-hidden />
+          <Check size={16} aria-hidden />
         </button>
         <h2 id={titleId}>{props.title}</h2>
         <span className="review-preset-count" aria-live="polite">
@@ -373,6 +379,14 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
         {props.accessories?.footerStart}
         <button type="button" onClick={props.onCancel}>
           {translate('common.actions.cancel')}
+        </button>
+        <button
+          type="button"
+          className="review-preset-footer-apply"
+          disabled={!props.canApply}
+          onClick={() => props.onApply(props.draft)}
+        >
+          {translate('gallery.videoReview.presetDrawerApply')}
         </button>
       </footer>
     </section>

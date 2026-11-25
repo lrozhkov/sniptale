@@ -235,7 +235,7 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
       )
       .toBeLessThanOrEqual(2);
     await expect.poll(() => gap(categories, firstCard)).toBeLessThanOrEqual(2);
-    await expect(drawer.locator('.review-preset-back')).toHaveCSS('cursor', 'pointer');
+    await expect(drawer.locator('.review-preset-apply')).toHaveCSS('cursor', 'pointer');
 
     const wipes = categories.getByRole('button', {
       name: label('gallery.videoReview.presetDrawerGroupWipe'),
@@ -284,7 +284,8 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
     await select.click();
     await fade.click();
     await drawer
-      .getByRole('button', { name: label('gallery.videoReview.presetDrawerBack'), exact: true })
+      .locator('header')
+      .getByRole('button', { name: label('gallery.videoReview.presetDrawerApply'), exact: true })
       .click();
     await expect(drawer).toBeHidden();
     await expect(select).toContainText(label('gallery.videoReview.cutFadeColor'));
@@ -495,10 +496,20 @@ test('keeps the preset drawer aligned when resizing the advanced inspector', asy
       .locator('[data-ui="gallery.videoReview.editingTools"]')
       .getByRole('button', { name: mode, exact: true })
       .click();
-    await dialog
+    const transition = dialog
       .locator('[data-ui="gallery.videoReview.cutTransition"]')
-      .getByRole('button', { name: mode, exact: true })
-      .click();
+      .getByRole('button', { name: mode, exact: true });
+    await expect(transition.locator('.review-preset-trigger-frame img')).toBeVisible();
+    await expect(transition.locator('.review-preset-trigger-value')).toHaveText(
+      label('gallery.videoReview.cutDissolve')
+    );
+    const transitionBox = (await transition.boundingBox())!;
+    const frameBox = (await transition.locator('.review-preset-trigger-frame').boundingBox())!;
+    expect(transitionBox.height).toBeGreaterThanOrEqual(68);
+    expect(frameBox.x - transitionBox.x).toBeGreaterThanOrEqual(8);
+    expect(frameBox.y - transitionBox.y).toBeGreaterThanOrEqual(8);
+    await page.screenshot({ path: info.outputPath('transition-selector.png'), fullPage: false });
+    await transition.click();
     const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
     const grid = drawer.locator('.review-preset-grid');
     const firstCard = grid.locator('.review-preset-card').first();
@@ -518,6 +529,25 @@ test('keeps the preset drawer aligned when resizing the advanced inspector', asy
     };
     await expect.poll(columns).toBe(2);
     await checkDrawerWidth();
+    const firstPreview = (await firstCard.locator('.review-preset-sample').boundingBox())!;
+    const firstLabel = (await firstCard.locator('.review-preset-card-label').boundingBox())!;
+    const firstStar = (await firstCard.locator('..').locator('.review-preset-star').boundingBox())!;
+    expect(firstStar.y).toBeGreaterThanOrEqual(firstPreview.y + firstPreview.height);
+    expect(
+      Math.abs(firstStar.y + firstStar.height / 2 - firstLabel.y - firstLabel.height / 2)
+    ).toBeLessThanOrEqual(2);
+    for (const width of [523, 524, 525]) {
+      const handle = (await resize.boundingBox())!;
+      const current = Number(await resize.getAttribute('aria-valuenow'));
+      const x = handle.x + handle.width / 2;
+      const y = handle.y + handle.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + current - width, y, { steps: 4 });
+      await page.mouse.up();
+      await expect(resize).toHaveAttribute('aria-valuenow', String(width));
+      await checkDrawerWidth();
+    }
     await resize.press('End');
     await expect.poll(columns).toBeGreaterThanOrEqual(4);
     await checkDrawerWidth();
@@ -552,6 +582,25 @@ test('keeps the preset drawer aligned when resizing the advanced inspector', asy
     await dialog
       .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersAdd'), exact: true })
       .click();
+    await expect(drawer).toHaveAttribute('data-layout', 'list');
+    await expect.poll(columns).toBe(1);
+    const footer = drawer.locator('footer');
+    const footerCancel = footer.getByRole('button', {
+      name: label('common.actions.cancel'),
+      exact: true,
+    });
+    const footerApply = footer.getByRole('button', {
+      name: label('gallery.videoReview.presetDrawerApply'),
+      exact: true,
+    });
+    await expect(footerApply).toBeDisabled();
+    await expect
+      .poll(async () => {
+        const cancelBox = await footerCancel.boundingBox();
+        const applyBox = await footerApply.boundingBox();
+        return Boolean(cancelBox && applyBox && applyBox.x >= cancelBox.x + cancelBox.width);
+      })
+      .toBe(true);
     await drawer
       .getByRole('button', {
         name: label('gallery.videoReview.presetDrawerCategories'),
@@ -571,13 +620,46 @@ test('keeps the preset drawer aligned when resizing the advanced inspector', asy
     });
     await bloom.hover();
     await expect(bloom.locator('.review-preset-reel[data-ready]')).toBeVisible();
-    await bloom.dblclick();
+    const bloomLabel = bloom.locator('.review-preset-card-label');
+    await expect(bloomLabel).toHaveCSS('white-space', 'nowrap');
+    await expect(bloomLabel).toHaveCSS('text-overflow', 'ellipsis');
+    await bloom.click();
+    await expect(footerApply).toBeEnabled();
+    const bloomSampleBox = (await bloom.locator('.review-preset-sample').boundingBox())!;
+    const bloomCheckBox = (await bloom.locator('.review-preset-check').boundingBox())!;
+    expect(bloomCheckBox.x).toBeGreaterThanOrEqual(bloomSampleBox.x);
+    expect(bloomCheckBox.x + bloomCheckBox.width).toBeLessThanOrEqual(
+      bloomSampleBox.x + bloomSampleBox.width
+    );
+    expect(bloomCheckBox.y).toBeGreaterThanOrEqual(bloomSampleBox.y);
+    expect(bloomCheckBox.y + bloomCheckBox.height).toBeLessThanOrEqual(
+      bloomSampleBox.y + bloomSampleBox.height
+    );
+    await page.screenshot({ path: info.outputPath('source-filter-catalog.png'), fullPage: false });
+    await footerApply.click();
     await expect(drawer).toBeHidden();
+    const filters = dialog.locator('[data-ui="shared.ui.source-image-filter-fields"]');
+    const filterName = label('videoEditor.sidebar.sourceFiltersBloom');
+    const stage = filters.getByRole('button', { name: filterName, exact: true });
+    await expect(stage).toHaveAttribute('aria-expanded', 'false');
     await expect(
-      dialog
-        .locator('[data-ui="shared.ui.source-image-filter-fields"]')
-        .getByText(label('videoEditor.sidebar.sourceFiltersBloom'), { exact: true })
+      filters.getByRole('switch', {
+        name: label('videoEditor.sidebar.sourceFiltersEnabled'),
+        exact: true,
+      })
     ).toBeVisible();
+    const addFilter = filters.getByRole('button', {
+      name: label('videoEditor.sidebar.sourceFiltersAdd'),
+      exact: true,
+    });
+    await expect(addFilter).toBeVisible();
+    expect(
+      Math.abs((await stage.boundingBox())!.x - (await addFilter.boundingBox())!.x)
+    ).toBeLessThanOrEqual(1);
+    await stage.press('Space');
+    await expect(stage).toHaveAttribute('aria-expanded', 'true');
+    await page.screenshot({ path: info.outputPath('source-filter-stage.png'), fullPage: false });
+    await stage.press('Space');
 
     const cutLabel = label('gallery.videoReview.cutTransition');
     const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');

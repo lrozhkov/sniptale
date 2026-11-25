@@ -14,8 +14,7 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, Plus } from 'lucide-react';
-import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
+import { ChevronRight, Image, Plus } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import { ReviewPresetDrawerList, type ReviewPresetOption } from './preset-drawer-list';
 import './preset-drawer.css';
@@ -89,18 +88,21 @@ export function ReviewPresetField<T extends ReviewPresetOption>(props: {
   options: readonly T[];
   onChange(option: T): void;
   renderPreview(option: T, playing: boolean): ReactNode;
+  renderTriggerPreview?(option: T | undefined): ReactNode;
   renderTrigger?(trigger: TriggerProps): ReactNode;
   onOpen?(anchor: HTMLButtonElement): void;
   onDismiss?: (() => void) | undefined;
   cancellation?: RefObject<(() => void) | null> | undefined;
   PreviewProvider?: ComponentType<{ children: ReactNode }>;
   action?: boolean;
+  layout?: 'list';
   reapply?: boolean;
   accessories?: {
     render(option: T): ReactNode;
     notice?: string | null;
     footerStart?: ReactNode;
     stop(): void;
+    release?(): void;
   };
   disabled?: boolean | undefined;
 }) {
@@ -117,10 +119,11 @@ export function ReviewPresetField<T extends ReviewPresetOption>(props: {
   const open = slot ? slot.active === owner.current : localOpen;
   const closeSlot = slot?.close;
   const stop = props.accessories?.stop;
+  const release = props.accessories?.release ?? stop;
   const { cancellation, onDismiss } = props;
   useLayoutEffect(() => {
-    if (!open) stop?.();
-  }, [open, stop]);
+    if (!open) release?.();
+  }, [open, release]);
   // Release only this trigger's lease if its selection or section unmounts.
   useLayoutEffect(() => {
     const id = owner.current;
@@ -192,17 +195,39 @@ export function ReviewPresetField<T extends ReviewPresetOption>(props: {
     <button
       {...triggerProps}
       type="button"
-      className="review-preset-trigger"
+      className={
+        props.action
+          ? 'review-preset-trigger'
+          : 'review-preset-trigger review-preset-trigger-preview'
+      }
       aria-label={props.label}
       aria-describedby={accepted && !props.action ? valueId : undefined}
       title={accepted?.label}
     >
-      {props.action ? <Plus size={15} aria-hidden /> : null}
-      <span id={valueId}>
-        {props.action
-          ? props.label
-          : (accepted?.label ?? translate('gallery.videoReview.presetDrawerChoose'))}
-      </span>
+      {props.action ? (
+        <>
+          <Plus size={15} aria-hidden />
+          <span>{props.label}</span>
+        </>
+      ) : (
+        <>
+          <span className="review-preset-trigger-frame" aria-hidden>
+            {props.renderTriggerPreview ? (
+              props.renderTriggerPreview(accepted)
+            ) : accepted ? (
+              props.renderPreview(accepted, false)
+            ) : (
+              <Image size={20} />
+            )}
+          </span>
+          <span className="review-preset-trigger-caption">
+            <span className="review-preset-trigger-label">{props.label}</span>
+            <span className="review-preset-trigger-value" id={valueId}>
+              {accepted?.label ?? translate('gallery.videoReview.presetDrawerChoose')}
+            </span>
+          </span>
+        </>
+      )}
       <ChevronRight size={16} aria-hidden />
     </button>
   );
@@ -211,6 +236,11 @@ export function ReviewPresetField<T extends ReviewPresetOption>(props: {
       title={props.title ?? props.label}
       options={props.options}
       draft={draft}
+      layout={props.layout}
+      canApply={
+        !props.disabled &&
+        props.options.some((option) => option.value === draft && !option.disabled)
+      }
       onChoose={(value) => {
         if (value !== draft) stop?.();
         chosen.current = true;
@@ -232,19 +262,13 @@ export function ReviewPresetField<T extends ReviewPresetOption>(props: {
     />
   ) : null;
   const Provider = props.PreviewProvider;
-  const drawer = content && (Provider ? <Provider>{content}</Provider> : content);
-  return (
+  const drawer =
+    content && (Provider && props.renderTrigger ? <Provider>{content}</Provider> : content);
+  const field = (
     <>
-      {props.renderTrigger ? (
-        button
-      ) : props.action ? (
-        <div className="review-preset-add">{button}</div>
-      ) : (
-        <InspectorParameterRow label={props.label} onActivate={() => trigger.current?.click()}>
-          {button}
-        </InspectorParameterRow>
-      )}
+      {props.renderTrigger ? button : <div className="review-preset-field">{button}</div>}
       {drawer && (slot?.target ? createPortal(drawer, slot.target) : drawer)}
     </>
   );
+  return Provider && !props.renderTrigger ? <Provider>{field}</Provider> : field;
 }

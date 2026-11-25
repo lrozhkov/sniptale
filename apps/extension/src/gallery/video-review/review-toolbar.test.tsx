@@ -117,7 +117,7 @@ it('annotation addition is advanced-only, admitted through the note owner and bl
     tool.available = false;
     await render('advanced');
     expect(button()?.disabled).toBe(true);
-    await act(async () => host.querySelector<HTMLButtonElement>('.review-preset-back')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('.review-preset-apply')!.click());
     act(() => admitted?.());
     expect(choose).toHaveBeenCalledExactlyOnceWith('title');
     tool.available = true;
