@@ -570,8 +570,9 @@ for (const size of [
           })
           .click();
         await page
-          .getByRole('option', { name: label('gallery.videoReview.cutDissolve'), exact: true })
-          .click();
+          .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+          .getByRole('button', { name: label('gallery.videoReview.cutDissolve'), exact: true })
+          .dblclick();
         const hint = settings.getByRole('status');
         await hint.scrollIntoViewIfNeeded();
         await expect(hint).toHaveCSS('padding-left', '8px');

@@ -57,6 +57,8 @@ import {
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { AnnotationNumeric, annotationNumericScrub } from './annotation-effects-numeric';
 import { reviewAnnotationPresetId } from './annotation-effects-presets';
+import { ReviewPresetField } from './preset-drawer';
+import { ReviewAnnotationPresetPreview } from './preset-preview';
 
 type Editor = ReturnType<typeof useReviewAnnotationEffects>;
 type Patch = Partial<Omit<ReviewAnnotationEffect, 'id' | 'snapshotId' | 'order'>>;
@@ -211,6 +213,7 @@ function AnnotationParameters(
 
   const sdkSections = annotationSdkSections({
     document,
+    sourceDigest: props.sourceDigest,
     instance,
     values,
     locale,
@@ -419,6 +422,7 @@ function AnnotationParameters(
 
 function annotationSdkSections(props: {
   document: AnimationTemplate;
+  sourceDigest: string | undefined;
   instance: ReviewAnnotationEffect;
   values: Record<string, string | number>;
   locale: string;
@@ -482,6 +486,7 @@ function annotationSdkSections(props: {
               <AnnotationControl
                 key={control.id}
                 document={document}
+                sourceDigest={props.sourceDigest}
                 control={control}
                 instance={instance}
                 value={values[control.id] ?? resolveEffectControlDefault(control, locale)}
@@ -541,6 +546,7 @@ function AnnotationPreset(props: {
 
 type AnnotationControlProps = {
   document: AnimationTemplate;
+  sourceDigest: string | undefined;
   control: ControlDefinition;
   instance: ReviewAnnotationEffect;
   value: string | number;
@@ -579,6 +585,37 @@ function AnnotationControl(props: AnnotationControlProps) {
     const next = patch(value);
     if (next) props.preview(next);
   };
+  if (
+    control.options &&
+    control.options.length > 1 &&
+    resolveEffectControlGroup(control.group, props.document.controlGroups) === 'animation'
+  ) {
+    return (
+      <ReviewPresetField
+        label={label}
+        value={JSON.stringify(props.value)}
+        disabled={disabled}
+        options={control.options.map((option) => ({
+          value: JSON.stringify(option.value),
+          label: resolveEffectLocaleText(option.label, props.locale),
+          controlValue: option.value,
+        }))}
+        renderPreview={({ controlValue }, playing) => (
+          <ReviewAnnotationPresetPreview
+            template={props.document.id}
+            sourceDigest={props.sourceDigest}
+            control={control.id}
+            value={controlValue}
+            playing={playing}
+          />
+        )}
+        onChange={({ controlValue }) => {
+          preview(controlValue);
+          props.commit();
+        }}
+      />
+    );
+  }
   if (control.options?.length)
     return (
       <EffectControlChoices

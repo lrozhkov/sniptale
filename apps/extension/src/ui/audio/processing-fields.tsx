@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, RotateCcw, Trash2 } from 'lucide-react';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
 import {
@@ -63,6 +63,11 @@ export function AudioProcessingFields(props: {
   sourceScope?: boolean;
   createDefaultProcessing?: (() => AudioProcessing | null | undefined) | undefined;
   onChange(value: AudioProcessing | undefined): void;
+  renderAdd?(controls: {
+    options: { value: AudioEffectSettings['kind']; label: string }[];
+    disabled: boolean;
+    add(kind: AudioEffectSettings['kind']): void;
+  }): ReactNode;
 }) {
   useAppLocale();
   const [invalid, setInvalid] = useState(false);
@@ -89,6 +94,16 @@ export function AudioProcessingFields(props: {
     if (target < 0 || target >= effects.length) return;
     [effects[index], effects[target]] = [effects[target]!, effects[index]!];
     commit({ ...value, effects });
+  };
+  const options = effectKinds.map((kind) => ({ value: kind, label: translate(names[kind]) }));
+  const addDisabled = !!props.disabled || value.effects.length >= AUDIO_PROCESSING_MAX_EFFECTS;
+  const add = (kind: AudioEffectSettings['kind']) => {
+    if (addDisabled) return;
+    commit({
+      ...value,
+      bypassed: false,
+      effects: [...value.effects, createAudioEffectInstance(kind, crypto.randomUUID())],
+    });
   };
   return (
     <div className="sniptale-parameter-stack min-w-0" data-ui="audio.processing-fields">
@@ -195,20 +210,18 @@ export function AudioProcessingFields(props: {
           }
         />
       ))}
-      <SelectField<AudioEffectSettings['kind']>
-        label={translate('audioProcessing.addEffect')}
-        placeholder={translate('audioProcessing.chooseEffect')}
-        value=""
-        options={effectKinds.map((kind) => ({ value: kind, label: translate(names[kind]) }))}
-        disabled={props.disabled || value.effects.length >= AUDIO_PROCESSING_MAX_EFFECTS}
-        onChange={(kind) =>
-          commit({
-            ...value,
-            bypassed: false,
-            effects: [...value.effects, createAudioEffectInstance(kind, crypto.randomUUID())],
-          })
-        }
-      />
+      {props.renderAdd ? (
+        props.renderAdd({ options, disabled: addDisabled, add })
+      ) : (
+        <SelectField<AudioEffectSettings['kind']>
+          label={translate('audioProcessing.addEffect')}
+          placeholder={translate('audioProcessing.chooseEffect')}
+          value=""
+          options={options}
+          disabled={addDisabled}
+          onChange={add}
+        />
+      )}
       {props.value && (!value.bypassed || value.effects.length || value.denoise || value.pitch) ? (
         <div className="flex min-w-0 justify-end">
           <EditorIconButton

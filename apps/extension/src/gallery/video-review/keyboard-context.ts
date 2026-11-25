@@ -1,6 +1,7 @@
 import { getComposedEventTargetElement } from '@sniptale/ui/dom-events';
 
 const editorSelector = '[data-ui="gallery.videoReview.dialog"]';
+const presetDrawerSelector = '[data-ui="gallery.videoReview.presetDrawer"]';
 const layers = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],dialog[open]';
 const hidden = '[hidden],[aria-hidden="true"],[inert]';
 
@@ -22,7 +23,7 @@ export function reviewKeyboardTarget(
   return target;
 }
 
-/** Native editing and composite widgets own their keys before editor commands. */
+/** Native editing, composite widgets and the catalog own their keys before editor commands. */
 export function reviewOwnsKeys(target: HTMLElement): boolean {
   return !!target.closest(
     [
@@ -31,6 +32,7 @@ export function reviewOwnsKeys(target: HTMLElement): boolean {
       '[role="slider"]:not([data-ui="gallery.videoReview.timePlane"])',
       '[role="listbox"],[role="option"],[role="tablist"],[role="menu"],[role="menuitem"]',
       '[role="radiogroup"],[role="tree"]',
+      presetDrawerSelector,
     ].join(',')
   );
 }
@@ -84,11 +86,13 @@ export function focusReviewRegion(target: HTMLElement, backwards: boolean): bool
       : (current + (backwards ? -1 : 1) + regions.length) % regions.length;
   const next = regions[index];
   if (!next) return false;
-  const control = next.querySelector<HTMLElement>(
-    next.dataset['ui'] === 'gallery.videoReview.timeline'
-      ? '[data-ui="gallery.videoReview.timePlane"]'
-      : 'button:not(:disabled),summary,input:not(:disabled),[tabindex="0"]'
-  );
+  const control =
+    next.querySelector<HTMLElement>(`${presetDrawerSelector} input[type="search"]`) ??
+    next.querySelector<HTMLElement>(
+      next.dataset['ui'] === 'gallery.videoReview.timeline'
+        ? '[data-ui="gallery.videoReview.timePlane"]'
+        : 'button:not(:disabled),summary,input:not(:disabled),[tabindex="0"]'
+    );
   const destination = control ?? next;
   if (!control) destination.tabIndex = -1;
   destination.focus();

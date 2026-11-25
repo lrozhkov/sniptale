@@ -1,4 +1,5 @@
 import { ArrowUp, ArrowDown, Trash2 } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import {
   createSourceImageFilter,
@@ -81,6 +82,11 @@ export function SourceImageFilterFields(props: {
   value: SourceImageFilterStack | undefined;
   disabled?: boolean | undefined;
   onChange(value: SourceImageFilterStack | undefined): void;
+  renderAdd?(props: {
+    options: readonly { value: SourceImageFilter['kind']; label: string }[];
+    disabled: boolean;
+    add(kind: SourceImageFilter['kind']): void;
+  }): ReactNode;
 }) {
   const filters = props.value?.filters ?? [];
   const publish = (next: unknown) => {
@@ -99,25 +105,31 @@ export function SourceImageFilterFields(props: {
     next[index + delta] = from;
     publish(next);
   };
+  const options = kinds.map((kind) => ({ value: kind, label: translate(addNames[kind]) }));
+  const disabled = !!props.disabled || filters.length >= 16;
+  const add = (kind: SourceImageFilter['kind']) => {
+    if (!disabled) publish([...filters, createSourceImageFilter(kind, crypto.randomUUID())]);
+  };
   return (
     <fieldset
       disabled={props.disabled}
       className="sniptale-parameter-stack"
       data-ui="shared.ui.source-image-filter-fields"
     >
-      <div className="px-2">
-        <CompactSelect
-          aria-label={translate('videoEditor.sidebar.sourceFiltersAdd')}
-          placeholder={translate('videoEditor.sidebar.sourceFiltersAdd')}
-          value=""
-          disabled={props.disabled || filters.length >= 16}
-          options={kinds.map((kind) => ({ value: kind, label: translate(addNames[kind]) }))}
-          onChange={(kind) => {
-            if (filters.length < 16)
-              publish([...filters, createSourceImageFilter(kind, crypto.randomUUID())]);
-          }}
-        />
-      </div>
+      {props.renderAdd ? (
+        props.renderAdd({ options, disabled, add })
+      ) : (
+        <div className="px-2">
+          <CompactSelect
+            aria-label={translate('videoEditor.sidebar.sourceFiltersAdd')}
+            placeholder={translate('videoEditor.sidebar.sourceFiltersAdd')}
+            value=""
+            disabled={disabled}
+            options={options}
+            onChange={add}
+          />
+        </div>
+      )}
       {filters.length === 0 ? (
         <p className="px-2 text-xs text-[var(--sniptale-color-text-secondary)]">
           {translate('videoEditor.sidebar.sourceFiltersEmpty')}

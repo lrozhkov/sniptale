@@ -116,16 +116,20 @@ async function choose(
   control: Parameters<typeof translate>[0],
   option: Parameters<typeof translate>[0]
 ) {
-  const button = host.querySelector<HTMLButtonElement>(
-    `button[aria-haspopup="listbox"][aria-label="${labels(control)}"]`
-  );
+  const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${labels(control)}"]`);
   if (!button) throw new Error(`Missing selector ${control}`);
   await act(async () => button.click());
-  const target = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-    (node) => node.textContent?.trim() === labels(option)
-  );
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]');
+  if (search) act(() => input(search, labels(option)));
+  const target = [
+    ...document.querySelectorAll<HTMLElement>('[role="option"], .review-preset-card'),
+  ].find((node) => node.textContent?.trim() === labels(option));
   if (!target) throw new Error(`Missing choice ${option}`);
-  await act(async () => target.click());
+  await act(async () => {
+    if (target.matches('.review-preset-card'))
+      target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    else target.click();
+  });
 }
 
 it('applies independent phase options and exposes only the settings each active preset uses', async () => {
@@ -223,12 +227,25 @@ function button(name: string) {
   return node;
 }
 
+async function chooseTemplate(name: string) {
+  await act(async () => button(labels('gallery.videoReview.annotationTextTemplates')).click());
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => input(search, name));
+  const choice = [...host.querySelectorAll<HTMLButtonElement>('.review-preset-card')].find(
+    (node) => node.lastElementChild?.textContent === name
+  );
+  if (!choice) throw new Error(`Missing template ${name}`);
+  await act(async () => choice.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+}
+
+function expectTemplate(name: string) {
+  expect(button(labels('gallery.videoReview.annotationTextTemplates')).textContent).toContain(name);
+}
+
 it('applies a template and edits font, marker and outline independently of its timing', async () => {
   const mounted = mountEditableTitle();
   await mounted.render();
-  await act(async () =>
-    button(labels('gallery.videoReview.annotationTextTemplate_marker')).click()
-  );
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
   expect(mounted.read()).toMatchObject({
     start: title.start,
     end: title.end,
@@ -322,9 +339,7 @@ it('saves, updates and removes profile templates without altering the current cl
   await mounted.render();
   await act(async () => profile.listen('sync'));
   await act(async () => profile.listen('local'));
-  await act(async () =>
-    button(labels('gallery.videoReview.annotationTextTemplate_marker')).click()
-  );
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
   const clip = mounted.read();
   const save = () => button(labels('gallery.videoReview.annotationTextTemplateSave'));
   const submit = () => button(labels('gallery.videoReview.annotationTextTemplateConfirm'));
@@ -356,7 +371,7 @@ it('saves, updates and removes profile templates without altering the current cl
   await act(async () => submit().click());
   expect(profile.read()).toMatchObject({ version: 1, records: [{ name: 'Мой стиль' }] });
   expect(mounted.read()).toBe(clip);
-  expect(button('Мой стиль').getAttribute('aria-pressed')).toBe('true');
+  expectTemplate('Мой стиль');
   const storage = createBrowserReviewTextTemplateStorage();
   const first = (await storage.load()).records[0]!;
   setValue('gallery.videoReview.annotationTextFontSize', '12');
@@ -389,19 +404,17 @@ it('deletes the personal template marked active after Undo restores a different 
       button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click()
     );
   };
-  await act(async () =>
-    button(labels('gallery.videoReview.annotationTextTemplate_marker')).click()
-  );
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
   setValue('gallery.videoReview.annotationTextFontSize', '9');
   await save('Маркер проекта');
-  await act(async () => button(labels('gallery.videoReview.annotationTextTemplate_block')).click());
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_block'));
   setValue('gallery.videoReview.annotationTextFontSize', '10');
   await save('Плашка проекта');
-  await act(async () => button('Маркер проекта').click());
+  await chooseTemplate('Маркер проекта');
   const before = mounted.read();
-  await act(async () => button('Плашка проекта').click());
+  await chooseTemplate('Плашка проекта');
   mounted.restore(before);
-  expect(button('Маркер проекта').getAttribute('aria-pressed')).toBe('true');
+  expectTemplate('Маркер проекта');
   await act(async () => button(labels('gallery.videoReview.annotationTextTemplateDelete')).click());
   expect(profile.read()).toMatchObject({ records: [{ name: 'Плашка проекта' }] });
   expect(mounted.read()).toBe(before);
@@ -443,7 +456,7 @@ it('requires explicit confirmation of the refreshed target after a concurrent up
   const previous = (await external.load()).records[0]!;
   const mounted = mountEditableTitle();
   await mounted.render();
-  await act(async () => button(saved.name).click());
+  await chooseTemplate(saved.name);
   act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
   const name = field('gallery.videoReview.annotationTextTemplateName');
   act(() => input(name, 'Моя версия'));
@@ -498,10 +511,10 @@ it('names the original update target and restores focus when its action is repla
   await external.change({ ...second, type: 'create', afterDeletion: null });
   const mounted = mountEditableTitle();
   await mounted.render();
-  await act(async () => button(first.name).click());
+  await chooseTemplate(first.name);
   act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
   act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Черновик'));
-  await act(async () => button(second.name).click());
+  await chooseTemplate(second.name);
   expect(host.querySelector('form')?.textContent).toContain(first.name);
   expect(field('gallery.videoReview.annotationTextTemplateName').value).toBe('Черновик');
   act(() => key(field('gallery.videoReview.annotationTextTemplateName'), 'Escape'));
@@ -516,7 +529,7 @@ it('names the original update target and restores focus when its action is repla
     second.name,
   ]);
 
-  await act(async () => button(first.name).click());
+  await chooseTemplate(first.name);
   const removedOpener = button(labels('gallery.videoReview.annotationTextTemplateUpdate'));
   act(() => removedOpener.click());
   const { revision } = (await external.load()).records[0]!;
@@ -547,7 +560,7 @@ it('retries deletion only against its original identity after the selected style
   const original = (await external.load()).records[0]!;
   const mounted = mountEditableTitle();
   await mounted.render();
-  await act(async () => button(first.name).click());
+  await chooseTemplate(first.name);
   act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
   act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Новый черновик'));
   const changed = {
@@ -559,7 +572,7 @@ it('retries deletion only against its original identity after the selected style
   const remove = () => button(labels('gallery.videoReview.annotationTextTemplateDelete'));
   await act(async () => remove().click());
   expect(profile.read()).toMatchObject({ records: [{ id: first.id }, { id: second.id }] });
-  expect(button(second.name).getAttribute('aria-pressed')).toBe('true');
+  expectTemplate(second.name);
   expect(remove().disabled).toBe(true);
   const retry = labels('gallery.videoReview.annotationTextTemplateDeleteNamed').replace(
     '{name}',
@@ -585,7 +598,7 @@ it('reloads the catalog in the inspector before retrying a failed deletion', asy
   await external.change({ ...saved, type: 'create', afterDeletion: null });
   const mounted = mountEditableTitle();
   await mounted.render();
-  await act(async () => button(saved.name).click());
+  await chooseTemplate(saved.name);
   profile.failRead(true);
   await act(async () => button(labels('gallery.videoReview.annotationTextTemplateDelete')).click());
   expect(profile.read()).toMatchObject({ records: [{ id: saved.id }] });
@@ -644,7 +657,10 @@ it('keeps the latest profile templates when an older read finishes or fails late
     pending[1]!(stored);
     pending[0]!({});
   });
-  expect(button('Новый шаблон')).toBeDefined();
+  await act(async () => button(labels('gallery.videoReview.annotationTextTemplates')).click());
+  expect(host.querySelector('[data-ui="gallery.videoReview.presetDrawer"]')?.textContent).toContain(
+    'Новый шаблон'
+  );
   await act(async () => {
     refresh();
     refresh();
@@ -654,7 +670,9 @@ it('keeps the latest profile templates when an older read finishes or fails late
     delete runtime.lastError;
   });
   expect(host.querySelector('[role="alert"]')).toBeNull();
-  expect(button('Новый шаблон')).toBeDefined();
+  expect(host.querySelector('[data-ui="gallery.videoReview.presetDrawer"]')?.textContent).toContain(
+    'Новый шаблон'
+  );
 });
 
 it('cancels or confirms a text draft and routes retry through the editor', () => {

@@ -1,3 +1,4 @@
+import { ReviewPresetDrawerHost } from './preset-drawer';
 import { ReviewInspectorActionMenu } from './inspector-action-menu';
 import { ReviewIntervalHintContext, type ReviewIntervalHintOwner } from './interval-timing';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
@@ -97,6 +98,7 @@ export function ReviewInspector(props: {
   selectionLabel?: string | undefined;
   selectionIcon?: LucideIcon | undefined;
   selectionPreferenceScope?: string;
+  presetDrawerScope?: string;
   onBack(): void;
   onClose?(): void;
   rangeSelected?: boolean;
@@ -163,149 +165,162 @@ export function ReviewInspector(props: {
         }`}
         >
           {props.resizeHandle}
-          <div>
-            <ReviewInspectorHeader
-              {...props}
-              onBack={props.onBack}
-              actionMenu={
-                <ReviewInspectorActionMenu
-                  onHost={setActionTrayHost}
-                  disabled={props.busy || !!props.recording}
-                  scope={`${shown}:${props.selectionLabel ?? ''}`}
-                />
-              }
-              hintOwner={hintOwner}
-              section={recordingShown ? 'recording' : shown}
-              hasMultipleSections={sectionCount.scope === selectionScope && sectionCount.count > 1}
-              presentation={presentation}
-              onPresentationChange={() =>
-                setPresentation((current) => (current === 'all' ? 'sections' : 'all'))
-              }
-            />
-            <ReviewInspectorStatus {...props} />
-          </div>
-          {props.trackWorkspace ? (
+          <ReviewPresetDrawerHost
+            scope={JSON.stringify([
+              shown,
+              props.presetDrawerScope ?? selectionScope,
+              recordingShown,
+            ])}
+          >
+            <div>
+              <ReviewInspectorHeader
+                {...props}
+                onBack={props.onBack}
+                actionMenu={
+                  <ReviewInspectorActionMenu
+                    onHost={setActionTrayHost}
+                    disabled={props.busy || !!props.recording}
+                    scope={`${shown}:${props.selectionLabel ?? ''}`}
+                  />
+                }
+                hintOwner={hintOwner}
+                section={recordingShown ? 'recording' : shown}
+                hasMultipleSections={
+                  sectionCount.scope === selectionScope && sectionCount.count > 1
+                }
+                presentation={presentation}
+                onPresentationChange={() =>
+                  setPresentation((current) => (current === 'all' ? 'sections' : 'all'))
+                }
+              />
+              <ReviewInspectorStatus {...props} />
+            </div>
+            {props.trackWorkspace ? (
+              <div
+                inert={!!props.recording}
+                hidden={
+                  recordingShown ||
+                  !['track', 'history', 'speech', 'text', 'project'].includes(shown)
+                }
+                style={{
+                  display:
+                    recordingShown ||
+                    !['track', 'history', 'speech', 'text', 'project'].includes(shown)
+                      ? 'none'
+                      : undefined,
+                }}
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                <ReviewInspectorActionTrayContext
+                  value={
+                    !recordingShown &&
+                    ['track', 'history', 'speech', 'text', 'project'].includes(shown)
+                      ? actionTrayHost
+                      : null
+                  }
+                >
+                  {props.trackWorkspace}
+                </ReviewInspectorActionTrayContext>
+              </div>
+            ) : null}
+            {!props.trackWorkspace ? (
+              <div
+                inert={!!props.recording}
+                hidden={recordingShown || shown !== 'history'}
+                className="review-history-host min-h-0 flex-1"
+              >
+                <ReviewInspectorPresentation value={presentation} section="history">
+                  {props.actionHistory}
+                </ReviewInspectorPresentation>
+              </div>
+            ) : null}
+            {!props.trackWorkspace && props.trackItems ? (
+              <div
+                inert={!!props.recording}
+                hidden={recordingShown || (shown !== 'track' && shown !== 'speech')}
+                className="review-track-items-host"
+              >
+                {props.trackItems}
+                {shown === 'speech' ? props.speech : null}
+              </div>
+            ) : null}
             <div
               inert={!!props.recording}
               hidden={
-                recordingShown || !['track', 'history', 'speech', 'text', 'project'].includes(shown)
+                recordingShown ||
+                (!!props.trackWorkspace &&
+                  ['track', 'history', 'speech', 'text', 'project'].includes(shown)) ||
+                shown === 'history' ||
+                (!!props.trackItems && (shown === 'track' || shown === 'speech'))
               }
-              style={{
-                display:
-                  recordingShown ||
-                  !['track', 'history', 'speech', 'text', 'project'].includes(shown)
-                    ? 'none'
-                    : undefined,
-              }}
-              className="flex min-h-0 flex-1 flex-col"
+              ref={scroll}
+              className="review-inspector-scroll min-h-0 flex-1 space-y-3 overflow-y-auto"
             >
               <ReviewInspectorActionTrayContext
                 value={
                   !recordingShown &&
-                  ['track', 'history', 'speech', 'text', 'project'].includes(shown)
+                  (!props.trackWorkspace ||
+                    !['track', 'history', 'speech', 'text', 'project'].includes(shown))
                     ? actionTrayHost
                     : null
                 }
               >
-                {props.trackWorkspace}
+                {shown === 'editHistory' ? (
+                  props.editHistory
+                ) : (
+                  <ReviewInspectorPresentation
+                    value={presentation}
+                    section={shown}
+                    selectionScope={props.selectionPreferenceScope}
+                    onSectionCountChange={shown === 'selected' ? onSectionCountChange : undefined}
+                  >
+                    {shown === 'preview' ? (
+                      <div
+                        ref={previewHost}
+                        tabIndex={-1}
+                        aria-label={translate('gallery.videoReview.previewSection')}
+                        data-ui="gallery.videoReview.previewInspector"
+                      >
+                        {props.preview}
+                      </div>
+                    ) : shown === 'project' ? (
+                      props.project
+                    ) : shown === 'history' ? null : shown === 'export' ? (
+                      <section data-ui="gallery.videoReview.exportSection" className="space-y-3">
+                        {props.actions}
+                        <ReviewProjectActions {...props} />
+                      </section>
+                    ) : shown === 'text' ? (
+                      props.textDocument
+                    ) : shown === 'speech' ? (
+                      props.speech
+                    ) : shown === 'scene' ? (
+                      props.scene
+                    ) : shown === 'selected' ? (
+                      props.children
+                    ) : (
+                      <ReviewNotes {...props} />
+                    )}
+                  </ReviewInspectorPresentation>
+                )}
               </ReviewInspectorActionTrayContext>
             </div>
-          ) : null}
-          {!props.trackWorkspace ? (
-            <div
-              inert={!!props.recording}
-              hidden={recordingShown || shown !== 'history'}
-              className="review-history-host min-h-0 flex-1"
-            >
-              <ReviewInspectorPresentation value={presentation} section="history">
-                {props.actionHistory}
-              </ReviewInspectorPresentation>
-            </div>
-          ) : null}
-          {!props.trackWorkspace && props.trackItems ? (
-            <div
-              inert={!!props.recording}
-              hidden={recordingShown || (shown !== 'track' && shown !== 'speech')}
-              className="review-track-items-host"
-            >
-              {props.trackItems}
-              {shown === 'speech' ? props.speech : null}
-            </div>
-          ) : null}
-          <div
-            inert={!!props.recording}
-            hidden={
-              recordingShown ||
-              (!!props.trackWorkspace &&
-                ['track', 'history', 'speech', 'text', 'project'].includes(shown)) ||
-              shown === 'history' ||
-              (!!props.trackItems && (shown === 'track' || shown === 'speech'))
-            }
-            ref={scroll}
-            className="review-inspector-scroll min-h-0 flex-1 space-y-3 overflow-y-auto"
-          >
-            <ReviewInspectorActionTrayContext
-              value={
-                !recordingShown &&
-                (!props.trackWorkspace ||
-                  !['track', 'history', 'speech', 'text', 'project'].includes(shown))
-                  ? actionTrayHost
-                  : null
-              }
-            >
-              {shown === 'editHistory' ? (
-                props.editHistory
-              ) : (
-                <ReviewInspectorPresentation
-                  value={presentation}
-                  section={shown}
-                  selectionScope={props.selectionPreferenceScope}
-                  onSectionCountChange={shown === 'selected' ? onSectionCountChange : undefined}
-                >
-                  {shown === 'preview' ? (
-                    <div
-                      ref={previewHost}
-                      tabIndex={-1}
-                      aria-label={translate('gallery.videoReview.previewSection')}
-                      data-ui="gallery.videoReview.previewInspector"
-                    >
-                      {props.preview}
-                    </div>
-                  ) : shown === 'project' ? (
-                    props.project
-                  ) : shown === 'history' ? null : shown === 'export' ? (
-                    <section data-ui="gallery.videoReview.exportSection" className="space-y-3">
-                      {props.actions}
-                      <ReviewProjectActions {...props} />
-                    </section>
-                  ) : shown === 'text' ? (
-                    props.textDocument
-                  ) : shown === 'speech' ? (
-                    props.speech
-                  ) : shown === 'scene' ? (
-                    props.scene
-                  ) : shown === 'selected' ? (
-                    props.children
-                  ) : (
-                    <ReviewNotes {...props} />
-                  )}
-                </ReviewInspectorPresentation>
-              )}
-            </ReviewInspectorActionTrayContext>
-          </div>
-          {props.recording ? (
-            <div
-              hidden={!recordingShown}
-              className="min-h-0 flex-1 overflow-y-auto"
-              data-ui="gallery.videoReview.recordingTab"
-            >
-              {props.recording}
-            </div>
-          ) : (
-            <ReviewInspectorActionTrayContext value={shown === 'comments' ? actionTrayHost : null}>
-              <ReviewInspectorFooter {...props} showReports={shown === 'comments'} />
-            </ReviewInspectorActionTrayContext>
-          )}
+            {props.recording ? (
+              <div
+                hidden={!recordingShown}
+                className="min-h-0 flex-1 overflow-y-auto"
+                data-ui="gallery.videoReview.recordingTab"
+              >
+                {props.recording}
+              </div>
+            ) : (
+              <ReviewInspectorActionTrayContext
+                value={shown === 'comments' ? actionTrayHost : null}
+              >
+                <ReviewInspectorFooter {...props} showReports={shown === 'comments'} />
+              </ReviewInspectorActionTrayContext>
+            )}
+          </ReviewPresetDrawerHost>
         </aside>
       </InspectorLayout>
     </ReviewIntervalHintContext>

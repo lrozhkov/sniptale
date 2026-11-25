@@ -1001,3 +1001,108 @@ it.each(['keyboard', 'mouse'] as const)(
     }
   }
 );
+
+it('dismisses the effect draft and aborts audition when switching between two music clips', async () => {
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const { createQuickEditAudioClip } = await import('../../features/video/review/advanced/audio');
+  const content = createQuickEditAdvancedContent();
+  content.audio.music = ['a', 'b'].map((id, index) =>
+    createQuickEditAudioClip({
+      id,
+      assetId: `asset:${id}`,
+      timelineStart: index * 1.5,
+      duration: 1,
+      endMax: 4,
+    })
+  );
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seed',
+        at: 0,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  const record = (id: string) =>
+    fixture.host.querySelector<HTMLElement>(`[data-audio-id="${id}"]`)!;
+  const select = (id: string) =>
+    act(async () =>
+      record(id).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    );
+  const button = (label: string) =>
+    fixture.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const drawer = () => fixture.host.querySelector('[data-ui="gallery.videoReview.presetDrawer"]');
+  let audition: AbortSignal | null | undefined;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await select('a');
+    await fixture.section('audio-effects');
+    await act(async () => button('audioProcessing.addEffect').click());
+    const result = drawer()!.querySelector<HTMLButtonElement>('[data-preset-value="delay"]')!;
+    await act(async () => result.click());
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        async resume() {}
+        async close() {}
+      }
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, options: RequestInit) => {
+        audition = options.signal;
+        return new Promise<Response>((_resolve, reject) =>
+          options.signal?.addEventListener('abort', () => reject(options.signal?.reason), {
+            once: true,
+          })
+        );
+      })
+    );
+    const listen = result.parentElement!.querySelector<HTMLButtonElement>('.review-preset-listen')!;
+    await act(async () => listen.click());
+    expect(audition).toBeDefined();
+    expect(audition?.aborted).toBe(false);
+    const processing = () =>
+      fixture.liveSession
+        .getSnapshot()
+        .document.advancedContent.audio.music.map(({ id, audioProcessing }) => ({
+          id,
+          audioProcessing,
+        }));
+    const before = processing();
+    const historyMoves = integration.history.mock.calls.length;
+    await act(async () => {
+      result.focus();
+      result.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })
+      );
+      result.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'z',
+          code: 'KeyZ',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(record('a').getAttribute('aria-pressed')).toBe('true');
+    expect(processing()).toEqual(before);
+    expect(integration.history.mock.calls).toHaveLength(historyMoves);
+    await select('b');
+    expect(record('b').getAttribute('aria-pressed')).toBe('true');
+    expect(drawer()).toBeNull();
+    expect(audition?.aborted).toBe(true);
+    expect(processing()).toEqual(before);
+    expect(integration.history.mock.calls).toHaveLength(historyMoves);
+  } finally {
+    await fixture.cleanup();
+  }
+});

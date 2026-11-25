@@ -551,6 +551,12 @@ export function ReviewInspectorBinding({
               })
         }
         selectionPreferenceScope={state.model.activeSelection.kind}
+        presetDrawerScope={JSON.stringify([
+          resource.url,
+          inspectorTrack,
+          batch,
+          state.model.activeSelection,
+        ])}
         selectionIcon={
           batch
             ? Layers2

@@ -37,7 +37,8 @@ import type { ReviewEdit } from '../../features/video/review/types';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
-  translate: (key: string) => key,
+  translate: (key: string) =>
+    key === 'gallery.videoReview.presetDrawerCount' ? '{visible} / {total}' : key,
 }));
 const archive = vi.hoisted(() => ({
   dependencies: undefined as RecordingCursorTrajectoryStoreDependencies | undefined,
@@ -290,21 +291,11 @@ it('disables the inspector during a pending save and restores authored values wh
 
 it('creates default side lengths from none and switches the type without losing authored lengths', async () => {
   const view = mount();
-  const select = view.host.querySelector('select')!;
-  await act(async () => {
-    select.value = 'dissolve';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  await chooseTransition(view.host, 'dissolve', 'cutDissolve');
   expect(view.change).toHaveBeenLastCalledWith({ type: 'dissolve', before: 0.25, after: 0.25 });
-  await act(async () => {
-    select.value = 'fade-black';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  await chooseTransition(view.host, 'fade-black', 'cutFadeColor');
   expect(view.change).toHaveBeenLastCalledWith({ type: 'fade-black', before: 0.25, after: 0.25 });
-  await act(async () => {
-    select.value = 'none';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  await chooseTransition(view.host, 'none', 'transitionNone');
   expect(view.change).toHaveBeenLastCalledWith(null);
 });
 
@@ -781,12 +772,15 @@ it(
     'settings through the existing edit command',
   async () => {
     const view = mount({ type: 'dissolve', before: 0.5, after: 1 });
-    const select = view.host.querySelector('select')!;
-    expect(select.querySelectorAll('option')).toHaveLength(GL_TRANSITIONS.length + 3);
-    await act(async () => {
-      select.value = 'CrossZoom';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const trigger = view.host.querySelector<HTMLButtonElement>(
+      'button[aria-label="gallery.videoReview.cutTransition"]'
+    )!;
+    act(() => trigger.click());
+    expect(view.host.querySelector('.review-preset-count')?.textContent).toContain(
+      String(GL_TRANSITIONS.length + 3)
+    );
+    act(() => view.host.querySelector<HTMLButtonElement>('.review-preset-back')?.click());
+    await chooseTransition(view.host, 'CrossZoom', 'CrossZoom');
     expect(view.edit.transition).toEqual({
       type: 'gl',
       selection: createGlTransitionSelection('CrossZoom'),
@@ -855,6 +849,22 @@ it('restores a GL parameter after the existing cut command refuses a save', asyn
   ).toBe('0.4');
 });
 
+async function chooseTransition(host: HTMLElement, value: string, query: string) {
+  const trigger = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.cutTransition"]'
+  )!;
+  act(() => trigger.click());
+  const drawer = host.querySelector('[data-ui="gallery.videoReview.presetDrawer"]')!;
+  const search = drawer.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, query);
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  const option = drawer.querySelector<HTMLButtonElement>(`[data-preset-value="${value}"]`)!;
+  await act(async () => option.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  return trigger;
+}
+
 it.each([true, false])(
   'changes a GL selection through the cut control and recovers after refusal (%s)',
   async (accepted) => {
@@ -867,9 +877,6 @@ it.each([true, false])(
     };
     const view = mount(initial);
     if (!accepted) view.change.mockResolvedValue(false);
-    const select = view.host.querySelector<HTMLSelectElement>(
-      'select[aria-label="gallery.videoReview.cutTransition"]'
-    )!;
     expect(view.host.querySelector('[role="tab"]')).toBeNull();
     expect(view.host.querySelector('[data-section="timing"]')).toBeNull();
     expect(view.host.textContent).not.toContain('gallery.videoReview.intervalBounds');
@@ -883,13 +890,10 @@ it.each([true, false])(
     expect(view.host.textContent).not.toContain('videoEditor.effectsLibrary.importGlPreset');
     expect(view.host.textContent).not.toContain('videoEditor.effectsLibrary.downloadGlPreset');
     const selection = createGlTransitionSelection('CrossZoom')!;
-    await act(async () => {
-      select.value = 'CrossZoom';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const trigger = await chooseTransition(view.host, 'CrossZoom', 'CrossZoom');
     expect(view.change).toHaveBeenCalledExactlyOnceWith({ ...initial, selection });
     expect(view.edit.transition).toEqual(accepted ? { ...initial, selection } : initial);
-    expect(select.value).toBe(accepted ? 'CrossZoom' : 'Fade');
+    expect(trigger.textContent).toContain(accepted ? 'CrossZoom' : 'Fade');
   }
 );
 
@@ -904,11 +908,8 @@ it('applies a saved catalogue selection on a Gallery cut through its existing ed
   vi.mocked(useGlTransitionCatalog).mockReturnValue(catalog);
   try {
     const view = mount({ type: 'dissolve', before: 0.3, after: 0.7 });
-    const select = view.host.querySelector('select')!;
-    await act(async () => {
-      select.value = 'gl.saved';
-      select.dispatchEvent(new Event('change', { bubbles: true }));
-    });
+    const saved = catalog.items.find((item) => item.id === 'gl.saved')!;
+    await chooseTransition(view.host, saved.id, saved.name);
     expect(view.edit.transition).toEqual({
       type: 'gl',
       selection,

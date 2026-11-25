@@ -434,3 +434,145 @@ for (const variant of [
     }
   });
 }
+
+test('browses, auditions and applies audio effects in the Gallery inspector', async ({
+  page,
+}, info) => {
+  const host = await startHostServer();
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': 'dark' },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=dark`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    const dialog = page.getByRole('dialog', {
+      name: translate('gallery.videoReview.title', 'en'),
+      exact: true,
+    });
+    const button = (key: Parameters<typeof translate>[0]) =>
+      dialog.getByRole('button', { name: translate(key, 'en'), exact: true });
+    await button('gallery.videoReview.advancedEditing').click();
+    await dialog
+      .locator('[data-review-header-track="originalAudio"] [data-review-track-select]')
+      .click();
+    await dialog
+      .getByRole('tab', { name: translate('audioProcessing.title', 'en'), exact: true })
+      .click();
+    const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    const source = dialog.locator('video').first();
+    const sample = '**/gallery-preset-previews/audio-example.mp3';
+    let requests = 0;
+    await page.route(sample, async (route) => {
+      requests++;
+      await (requests === 1 ? route.abort() : route.continue());
+    });
+    await button('audioProcessing.addEffect').press('Space');
+    await page.screenshot({
+      path: info.outputPath('audio-drawer.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    const checkAlignment = async () => {
+      const offsets = await drawer.evaluate((node) => {
+        const search = node.querySelector('.sniptale-inspector-search')!.getBoundingClientRect();
+        const last = node.querySelector('.review-preset-tool:last-child')!.getBoundingClientRect();
+        const grid = node.querySelector('.review-preset-grid')!.getBoundingClientRect();
+        return [Math.abs(grid.left - search.left), Math.abs(grid.right - last.right)];
+      });
+      expect(Math.max(...offsets)).toBeLessThanOrEqual(2);
+    };
+    await checkAlignment();
+    await drawer
+      .getByRole('button', {
+        name: translate('gallery.videoReview.presetDrawerCategories', 'en'),
+        exact: true,
+      })
+      .click();
+    await drawer
+      .getByRole('button', {
+        name: translate('gallery.videoReview.presetDrawerGroupSpace', 'en'),
+        exact: true,
+      })
+      .click();
+    await expect(drawer.locator('.review-preset-count')).toHaveText('2');
+    await checkAlignment();
+    const delay = drawer.getByRole('button', {
+      name: translate('audioProcessing.effects.delay', 'en'),
+      exact: true,
+    });
+    await delay.hover();
+    expect(requests).toBe(0);
+    const listen = drawer.getByRole('button', { name: 'Listen to Delay', exact: true });
+    await listen.press('Space');
+    await expect(drawer.getByRole('status')).toContainText(
+      translate('gallery.videoReview.presetDrawerAudioUnavailable', 'en')
+    );
+    await listen.click();
+    const stop = drawer.getByRole('button', { name: 'Stop listening to Delay', exact: true });
+    await expect(stop).toHaveAttribute('data-audio-preview', 'playing');
+    expect(requests).toBe(2);
+    await drawer
+      .getByRole('button', {
+        name: translate('gallery.videoReview.presetDrawerReference', 'en'),
+        exact: true,
+      })
+      .click();
+    const stopReference = drawer.getByRole('button', {
+      name: translate('gallery.videoReview.presetDrawerStopReference', 'en'),
+      exact: true,
+    });
+    await expect(stopReference).toHaveAttribute('data-audio-preview', 'playing');
+    await expect(listen).toBeVisible();
+    await listen.click();
+    await expect(stop).toHaveAttribute('data-audio-preview', 'playing');
+    await expect(stopReference).toHaveCount(0);
+    expect(requests).toBe(4);
+    expect(await source.evaluate((video: HTMLVideoElement) => video.paused)).toBe(true);
+    await page.screenshot({
+      path: info.outputPath('audio-audition.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    await stop.click();
+    await expect(listen).toBeVisible();
+    await delay.click();
+    await drawer
+      .getByRole('button', { name: translate('common.actions.cancel', 'en'), exact: true })
+      .click();
+    await expect(
+      dialog.locator('[data-ui="audio.processing-fields"]').getByText('Delay', { exact: true })
+    ).toHaveCount(0);
+
+    await button('audioProcessing.addEffect').click();
+    await delay.dblclick();
+    await expect(drawer).toBeHidden();
+    await expect(
+      dialog.locator('[data-ui="audio.processing-fields"]').getByText('Delay', { exact: true })
+    ).toBeVisible();
+    await button('audioProcessing.presets.title').click();
+    const telephone = drawer.getByRole('button', {
+      name: translate('audioProcessing.presets.telephone', 'en'),
+      exact: true,
+    });
+    await telephone.click();
+    await drawer
+      .getByRole('button', {
+        name: translate('gallery.videoReview.presetDrawerBack', 'en'),
+        exact: true,
+      })
+      .click();
+    await expect(button('audioProcessing.presets.title')).toHaveText('Telephone');
+    await expect(
+      dialog
+        .locator('[data-ui="audio.processing-fields"]')
+        .getByText('High-pass filter', { exact: true })
+    ).toBeVisible();
+  } finally {
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});

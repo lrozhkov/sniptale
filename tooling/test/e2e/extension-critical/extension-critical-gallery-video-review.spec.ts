@@ -3704,7 +3704,8 @@ for (const variant of [
       await expect(type).toContainText(label('gallery.videoReview.transitionNone'));
       await type.click();
       await page
-        .getByRole('option', {
+        .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+        .getByRole('button', {
           name: label(
             variant.locale === 'ru'
               ? 'gallery.videoReview.cutFadeColor'
@@ -3712,7 +3713,7 @@ for (const variant of [
           ),
           exact: true,
         })
-        .click();
+        .dblclick();
       if (variant.locale === 'ru') {
         await settings.locator('[data-ui="shared.ui.color-selector.value-trigger"]').click();
         const color = settings.getByRole('textbox', {
@@ -3935,11 +3936,12 @@ test('cut transition VFR fragment excludes cut and outside-fragment rasters', as
       })
       .click();
     await page
-      .getByRole('option', {
+      .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+      .getByRole('button', {
         name: translate('gallery.videoReview.cutDissolve', 'en'),
         exact: true,
       })
-      .click();
+      .dblclick();
     const duration = settings.getByRole('textbox', {
       name: translate('gallery.videoReview.zoomTransitionDuration', 'en'),
       exact: true,

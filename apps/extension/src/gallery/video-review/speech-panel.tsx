@@ -1,5 +1,5 @@
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
-import { AudioPresetControls } from '../../ui/audio/preset-controls';
+import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import { AudioProcessingFields } from '../../ui/audio/processing-fields';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import type { QuickEditOriginalAudio } from '../../features/video/review/advanced/types';
@@ -99,7 +99,7 @@ export function ReviewOriginalSpeechPanel(
             icon: SlidersHorizontal,
             content: (
               <>
-                <AudioPresetControls
+                <ReviewAudioPresetControls
                   key={ownerKey}
                   {...presets}
                   hasValue={!!masterAudio.audioProcessing}
@@ -109,6 +109,7 @@ export function ReviewOriginalSpeechPanel(
                 <AudioProcessingFields
                   key={props.original?.sourceAssetId}
                   createDefaultProcessing={presets.createDefaultProcessing}
+                  renderAdd={renderReviewAudioEffectAdd}
                   value={masterAudio.audioProcessing}
                   disabled={masterDisabled || applying}
                   onChange={onProcessingChange}

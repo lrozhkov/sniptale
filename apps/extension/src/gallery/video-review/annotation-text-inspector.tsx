@@ -24,12 +24,32 @@ import {
   reviewTextButtonClassName,
 } from './controls';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
+import { ReviewPresetField } from './preset-drawer';
+import { ReviewTextPresetPreview } from './preset-preview';
 
 type Props = {
   editor: ReturnType<typeof useReviewAnnotationEffects>;
   clip: ReviewAnnotationTextClip;
   busy: boolean;
 };
+
+const textMotionGroups = {
+  none: null,
+  fade: 'Blend',
+  slide: 'Motion',
+  pop: 'Motion',
+  zoom: 'Motion',
+  bounce: 'Motion',
+  wipe: 'Wipe',
+  words: 'Text',
+  letters: 'Text',
+  tracking: 'Text',
+  typewriter: 'Text',
+  blur: 'Blend',
+  cascade: 'Text',
+  rise: 'Motion',
+  squeeze: 'Motion',
+} as const;
 
 export function ReviewAnnotationTextInspector({ editor, clip, busy }: Props) {
   const visible = editor.previewLane?.textClips?.find((item) => item.id === clip.id) ?? clip;
@@ -302,16 +322,22 @@ function ReviewTextTransitionFields({
   const hasStagger = ['words', 'letters', 'cascade'].includes(current.preset);
   return (
     <>
-      <SelectField
-        className={reviewSelectFieldClassName}
+      <ReviewPresetField
         label={label}
         disabled={disabled}
         value={current.preset}
-        options={REVIEW_TEXT_TRANSITIONS.map((value) => ({
-          value,
-          label: translate(`gallery.videoReview.annotationTextPreset_${value}`),
-        }))}
-        onChange={(preset) => update({ preset })}
+        options={REVIEW_TEXT_TRANSITIONS.map((value) => {
+          const group = textMotionGroups[value];
+          return {
+            value,
+            label: translate(`gallery.videoReview.annotationTextPreset_${value}`),
+            categories: group ? [translate(`gallery.videoReview.presetDrawerGroup${group}`)] : [],
+          };
+        })}
+        onChange={({ value: preset }) => update({ preset })}
+        renderPreview={({ value: preset }, playing) => (
+          <ReviewTextPresetPreview phase={phase} preset={preset} playing={playing} />
+        )}
       />
       {current.preset !== 'none' && (
         <NumericRow

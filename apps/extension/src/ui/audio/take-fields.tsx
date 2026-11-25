@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { AudioProcessingFields } from './processing-fields';
 import type { QuickEditAudioClip } from '../../features/video/review/advanced/types';
@@ -11,6 +11,7 @@ interface TakeFieldProps {
   clip: QuickEditAudioClip;
   disabled: boolean;
   presetControls?: ReactNode;
+  renderAdd?: ComponentProps<typeof AudioProcessingFields>['renderAdd'];
   createDefaultProcessing?(): AudioProcessing | null | undefined;
   onPatch(patch: Partial<Omit<QuickEditAudioClip, 'id' | 'assetId'>>): void;
 }
@@ -77,6 +78,7 @@ export function AudioTakeProcessingFields(props: TakeFieldProps) {
         value={props.clip.audioProcessing}
         createDefaultProcessing={props.createDefaultProcessing}
         disabled={props.disabled}
+        {...(props.renderAdd ? { renderAdd: props.renderAdd } : {})}
         onChange={(audioProcessing) =>
           props.onPatch({
             audioProcessing: audioProcessing ?? { version: 1, bypassed: true, effects: [] },

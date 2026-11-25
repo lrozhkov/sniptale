@@ -639,13 +639,14 @@ it('dispatches shared source filter controls through the Gallery content adapter
   );
   if (!add) throw new Error('Missing shared source filter controls');
   act(() => add.click());
-  const bloom = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find(
+  const bloom = [...document.querySelectorAll<HTMLButtonElement>('button[data-preset-value]')].find(
     (item) => item.textContent === translate('videoEditor.sidebar.sourceFiltersAddBloom')
   );
   if (!bloom) throw new Error('Missing Bloom option');
-  await act(async () => {
-    bloom.click();
-  });
+  await act(async () => bloom.click());
+  expect(onSourceFilters).not.toHaveBeenCalled();
+  const back = host.querySelector<HTMLButtonElement>('.review-preset-back')!;
+  await act(async () => back.click());
   expect(onSourceFilters).toHaveBeenCalledWith({
     version: 1,
     filters: [expect.objectContaining({ kind: 'bloom', enabled: true, intensity: 1 })],

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Save } from 'lucide-react';
-import { useCommandPress } from '@sniptale/ui/control-language/press';
 import {
   captureReviewTextTemplate,
   REVIEW_TEXT_TEMPLATE_IDS,
@@ -19,6 +18,7 @@ import {
   reviewTextButtonClassName,
 } from './controls';
 import { useReviewTextTemplateCatalog } from './use-annotation-text-template-catalog';
+import { ReviewPresetField } from './preset-drawer';
 import './annotation-text-fonts.css';
 
 type Editor = { id: string; name: string } & (
@@ -51,33 +51,6 @@ function TemplateSample({ template }: { template: ReviewTextTemplate }) {
     <span className="review-text-template-sample" aria-hidden="true">
       <span style={style}>{translate('gallery.videoReview.annotationTextSample')}</span>
     </span>
-  );
-}
-
-function TemplateOption(props: {
-  template: ReviewTextTemplate;
-  label: string;
-  disabled: boolean;
-  pressed: boolean;
-  onClick(): void;
-}) {
-  const press = useCommandPress({ onClick: props.onClick, disabled: props.disabled });
-  return (
-    <button
-      type="button"
-      className="review-text-template-option"
-      aria-pressed={props.pressed}
-      title={props.label}
-      disabled={props.disabled}
-      {...press.props}
-      data-command-press=""
-      data-pressing={press.pressed ? 'true' : undefined}
-    >
-      <span className="sniptale-command-content">
-        <TemplateSample template={props.template} />
-        <span className="review-text-template-label">{props.label}</span>
-      </span>
-    </button>
   );
 }
 
@@ -240,20 +213,6 @@ export function useReviewAnnotationTextTemplates(
       void mutate({ type: 'update', id, name, previous, template });
     } else void mutate({ ...draft, template });
   };
-  const renderOption = (option: (typeof options)[number]) => (
-    <TemplateOption
-      key={option.id}
-      label={option.label}
-      template={option.value}
-      disabled={disabled}
-      pressed={option.id === active?.id}
-      onClick={() => {
-        if (deletion) setFailure(undefined);
-        setChosen(option.id);
-        apply(option.value);
-      }}
-    />
-  );
   const title = translate('gallery.videoReview.annotationTextTemplates');
   const save = translate('gallery.videoReview.annotationTextTemplateSave');
   const personal = translate('gallery.videoReview.annotationTextTemplatesPersonal');
@@ -383,78 +342,99 @@ export function useReviewAnnotationTextTemplates(
     </>
   );
   return (
-    <ReviewDetails label={title} preferenceId="text-templates" initiallyOpen>
-      <div className="review-text-template-picker">
-        <fieldset className="review-text-template-group">
-          <legend>{translate('gallery.videoReview.annotationTextTemplatesBuiltin')}</legend>
-          <div className="review-text-template-options">{builtin.map(renderOption)}</div>
-        </fieldset>
-        <fieldset ref={personalGroup} tabIndex={-1} className="review-text-template-group">
-          <legend>{personal}</legend>
-          <div className="review-text-template-actions">
-            <ReviewButton
-              label={save}
-              className={reviewTextButtonClassName}
-              disabled={disabled || unavailable || pending || !!editor}
-              onClick={(event) => {
-                opener.current = event.currentTarget;
-                setFailure(undefined);
-                setEditor(newDraft(''));
-              }}
-            >
-              <Save size={16} aria-hidden />
-              <span>{save}</span>
-            </ReviewButton>
-          </div>
-          {form}
-          {options.length > 0 ? (
-            <div className="review-text-template-options">{options.map(renderOption)}</div>
-          ) : catalog.status === 'ready' ? (
-            <span className="review-text-template-status">
-              {translate('gallery.videoReview.annotationTextTemplatesEmpty')}
-            </span>
-          ) : null}
-          {selected && (
-            <div
-              key={selected.id}
-              className="review-text-template-actions"
-              role="group"
-              aria-label={selected.name}
-            >
-              {!active && (
-                <span className="review-text-template-label" title={selected.name}>
-                  {selected.name}
-                </span>
-              )}
+    <>
+      <ReviewPresetField
+        label={title}
+        value={active?.id ?? null}
+        options={[
+          ...builtin.map(({ id, ...item }) => ({
+            ...item,
+            value: id,
+            template: item.value,
+            categories: [translate('gallery.videoReview.annotationTextTemplatesBuiltin')],
+          })),
+          ...options.map(({ id, ...item }) => ({
+            ...item,
+            value: id,
+            template: item.value,
+            categories: [personal],
+          })),
+        ]}
+        disabled={disabled || pending}
+        onChange={({ value, template: next }) => {
+          if (deletion) setFailure(undefined);
+          setChosen(value);
+          apply(next);
+        }}
+        renderPreview={({ template: sample }) => <TemplateSample template={sample} />}
+      />
+      <ReviewDetails label={personal} preferenceId="text-templates" initiallyOpen>
+        <div className="review-text-template-picker">
+          <fieldset ref={personalGroup} tabIndex={-1} className="review-text-template-group">
+            <legend>{personal}</legend>
+            <div className="review-text-template-actions">
               <ReviewButton
-                label={update}
+                label={save}
                 className={reviewTextButtonClassName}
-                disabled={disabled || pending || !!editor}
+                disabled={disabled || unavailable || pending || !!editor}
                 onClick={(event) => {
                   opener.current = event.currentTarget;
-                  setEditor({
-                    type: 'update',
-                    id: selected.id,
-                    name: selected.name,
-                    targetName: selected.name,
-                    previous: selected.revision,
-                  });
+                  setFailure(undefined);
+                  setEditor(newDraft(''));
                 }}
               >
-                {update}
-              </ReviewButton>
-              <ReviewButton
-                label={translate('gallery.videoReview.annotationTextTemplateDelete')}
-                className={reviewTextButtonClassName}
-                disabled={disabled || pending || deletion !== undefined}
-                onClick={() => remove(selected)}
-              >
-                {translate('gallery.videoReview.annotationTextTemplateDelete')}
+                <Save size={16} aria-hidden />
+                <span>{save}</span>
               </ReviewButton>
             </div>
-          )}
-        </fieldset>
-      </div>
-    </ReviewDetails>
+            {form}
+            {options.length === 0 && catalog.status === 'ready' ? (
+              <span className="review-text-template-status">
+                {translate('gallery.videoReview.annotationTextTemplatesEmpty')}
+              </span>
+            ) : null}
+            {selected && (
+              <div
+                key={selected.id}
+                className="review-text-template-actions"
+                role="group"
+                aria-label={selected.name}
+              >
+                {!active && (
+                  <span className="review-text-template-label" title={selected.name}>
+                    {selected.name}
+                  </span>
+                )}
+                <ReviewButton
+                  label={update}
+                  className={reviewTextButtonClassName}
+                  disabled={disabled || pending || !!editor}
+                  onClick={(event) => {
+                    opener.current = event.currentTarget;
+                    setEditor({
+                      type: 'update',
+                      id: selected.id,
+                      name: selected.name,
+                      targetName: selected.name,
+                      previous: selected.revision,
+                    });
+                  }}
+                >
+                  {update}
+                </ReviewButton>
+                <ReviewButton
+                  label={translate('gallery.videoReview.annotationTextTemplateDelete')}
+                  className={reviewTextButtonClassName}
+                  disabled={disabled || pending || deletion !== undefined}
+                  onClick={() => remove(selected)}
+                >
+                  {translate('gallery.videoReview.annotationTextTemplateDelete')}
+                </ReviewButton>
+              </div>
+            )}
+          </fieldset>
+        </div>
+      </ReviewDetails>
+    </>
   );
 }

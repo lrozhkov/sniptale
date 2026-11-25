@@ -1,4 +1,6 @@
 import { SourceImageFilterFields } from '../../ui/source-image-filter-fields';
+import { ReviewPresetField } from './preset-drawer';
+import { ReviewMediaPresetPreview } from './preset-preview';
 import { resolveQuickEditActiveFocusRegions } from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import { ReviewButton, ReviewDetails } from './controls';
@@ -35,6 +37,18 @@ import {
 } from './scene-inspector';
 import { ReviewBackgroundInspector } from './background-inspector';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
+
+const sourceFilterGroups = {
+  color: 'Color',
+  monochrome: 'Mono',
+  sepia: 'Mono',
+  blur: 'Texture',
+  sharpen: 'Texture',
+  pixelate: 'Texture',
+  vignette: 'Light',
+  grain: 'Texture',
+  bloom: 'Light',
+} as const;
 
 type ReviewAdvancedPanelsProps = {
   advanced: QuickEditAdvancedState;
@@ -200,6 +214,29 @@ export function ReviewSceneProperties(props: {
                         value={props.sourceFilters}
                         disabled={props.busy}
                         onChange={props.onSourceFilters}
+                        renderAdd={({ options, disabled, add }) => (
+                          <ReviewPresetField
+                            action
+                            label={translate('videoEditor.sidebar.sourceFiltersAdd')}
+                            value={null}
+                            disabled={disabled}
+                            options={options.map((option) => ({
+                              ...option,
+                              categories: [
+                                translate(
+                                  `gallery.videoReview.presetDrawerGroup${sourceFilterGroups[option.value]}`
+                                ),
+                              ],
+                            }))}
+                            onChange={(option) => add(option.value)}
+                            renderPreview={(option, playing) => (
+                              <ReviewMediaPresetPreview
+                                sample={`review-filter-${option.value}`}
+                                playing={playing}
+                              />
+                            )}
+                          />
+                        )}
                       />
                     ),
                   },

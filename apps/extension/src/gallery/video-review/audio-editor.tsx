@@ -1,5 +1,5 @@
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
-import { AudioPresetControls } from '../../ui/audio/preset-controls';
+import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import {
   AudioTakeLevelFields,
   AudioTakeFadeFields,
@@ -72,8 +72,9 @@ export function ReviewAudioClipEditor(props: {
             disabled={props.busy}
             onPatch={props.onPatch}
             createDefaultProcessing={presets.createDefaultProcessing}
+            renderAdd={renderReviewAudioEffectAdd}
             presetControls={
-              <AudioPresetControls
+              <ReviewAudioPresetControls
                 key={ownerKey}
                 {...presets}
                 hasValue={!!props.clip.audioProcessing}

@@ -7,6 +7,9 @@ import {
 } from '../../ui/gl-transition-choices';
 
 import { GlTransitionFields } from '../../ui/gl-transition-fields';
+import { ReviewPresetField } from './preset-drawer';
+import { ReviewMediaPresetPreview } from './preset-preview';
+import { GL_TRANSITIONS } from '../../features/video/project/transition/gl-catalog';
 import { withCursorMotionPath } from '../../features/video/project/cursor-motion';
 import { createRecordingCursorAvailabilityReader } from '../../workflows/video-review/cursor-trajectory';
 import {
@@ -651,8 +654,7 @@ function CutTransitionFields(props: {
       className="min-w-0 sniptale-parameter-stack"
       data-ui="gallery.videoReview.cutTransition"
     >
-      <SelectField<string>
-        className={reviewSelectFieldClassName}
+      <ReviewPresetField
         label={translate(
           standalone ? 'gallery.videoReview.transitionMode' : 'gallery.videoReview.cutTransition'
         )}
@@ -664,8 +666,17 @@ function CutTransitionFields(props: {
         options={sceneJoinTransitionChoices(
           glCatalog,
           draft?.type === 'gl' ? draft.selection : undefined
-        ).filter(({ value }) => !standalone || value !== 'none')}
-        onChange={(type) => {
+        )
+          .filter(({ value }) => !standalone || value !== 'none')
+          .map((option) => ({
+            ...option,
+            ...transitionPresetDetails(option.value),
+          }))}
+        disabled={saving || props.disabled}
+        renderPreview={({ sample }, playing) => (
+          <ReviewMediaPresetPreview sample={sample} playing={playing} />
+        )}
+        onChange={({ value: type }) => {
           if (type === 'none') {
             void commit(null);
             return;
@@ -743,6 +754,34 @@ function CutTransitionFields(props: {
       ) : null}
     </fieldset>
   );
+}
+
+const transitionGroups = [
+  ['Blend', 'dissolve fade blend crossfade grayscale'],
+  ['Wipe', 'wipe reveal iris shape radial clock'],
+  ['Motion', 'directional slide push zoom rotate camera swipe'],
+  ['Depth', '3d perspective cube fold flip page reflection'],
+  ['Light', 'light glow bloom lens flash fire burn bokeh'],
+  ['Distort', 'distort warp glitch pixelate noise displace'],
+] as const;
+const transitionDescriptors = new Map(GL_TRANSITIONS.map((entry) => [entry.name, entry]));
+
+function transitionPresetDetails(value: string) {
+  const descriptor = transitionDescriptors.get(value);
+  const sample =
+    value === 'dissolve'
+      ? 'Dissolve'
+      : value === 'fade-black'
+        ? 'FadeThroughBlack'
+        : descriptor?.name;
+  const tags = descriptor?.tags ?? (sample ? ['fade'] : []);
+  return {
+    sample,
+    categories: transitionGroups
+      .filter(([, keywords]) => keywords.split(' ').some((tag) => tags.includes(tag)))
+      .map(([group]) => translate(`gallery.videoReview.presetDrawerGroup${group}`)),
+    keywords: [value, ...tags, ...Object.keys(descriptor?.params ?? {})].join(' '),
+  };
 }
 
 /** Header glyphs follow the selected timeline object's visible kind. */

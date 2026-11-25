@@ -161,10 +161,132 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
         .locator('summary')
         .filter({ hasText: /^Transition$/ })
         .click();
+    const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    const fade = drawer.getByRole('button', {
+      name: label('gallery.videoReview.cutFadeColor'),
+      exact: true,
+    });
     await select.click();
-    await page
-      .getByRole('option', { name: label('gallery.videoReview.cutFadeColor'), exact: true })
+    const search = drawer.getByRole('searchbox');
+    await expect(search).toBeFocused();
+    await search.press('F6');
+    await expect
+      .poll(() =>
+        dialog
+          .locator('[data-ui="gallery.videoReview.previewFrame"]')
+          .evaluate((node) => node.contains(document.activeElement))
+      )
+      .toBe(true);
+    await page.keyboard.press('F6');
+    await expect(dialog.locator('[data-ui="gallery.videoReview.timePlane"]')).toBeFocused();
+    await page.keyboard.press('F6');
+    await expect(search).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(select).toContainText(label('gallery.videoReview.cutDissolve'));
+    await select.click();
+    await expect(search).toBeFocused();
+    await expect(drawer.locator('.review-preset-reel')).toHaveCount(0);
+    const grid = drawer.locator('.review-preset-grid');
+    const firstCard = grid.locator('.review-preset-card').first();
+    const categoryKey = label('gallery.videoReview.presetDrawerCategories');
+    const toggle = drawer.getByRole('button', { name: categoryKey, exact: true });
+    const favorites = drawer.getByRole('button', {
+      name: label('gallery.videoReview.presetDrawerFavorites'),
+      exact: true,
+    });
+    const checkEdges = async () => {
+      const offsets = await drawer.evaluate((node) => {
+        const search = node.querySelector('.sniptale-inspector-search')!.getBoundingClientRect();
+        const last = node.querySelector('.review-preset-tool:last-child')!.getBoundingClientRect();
+        const grid = node.querySelector('.review-preset-grid')!.getBoundingClientRect();
+        return [Math.abs(grid.left - search.left), Math.abs(grid.right - last.right)];
+      });
+      expect(Math.max(...offsets)).toBeLessThanOrEqual(2);
+    };
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await checkEdges();
+    await fade.hover();
+    await fade
+      .locator('..')
+      .getByRole('button', {
+        name: label('gallery.videoReview.presetDrawerFavorite').replace(
+          '{name}',
+          label('gallery.videoReview.cutFadeColor')
+        ),
+        exact: true,
+      })
       .click();
+    await toggle.click();
+    const categories = drawer.getByRole('group', {
+      name: label('gallery.videoReview.presetDrawerCategories'),
+    });
+    const gap = async (upper: typeof grid, lower: typeof grid) => {
+      const a = (await upper.boundingBox())!;
+      const b = (await lower.boundingBox())!;
+      return Math.abs(b.y - a.y - a.height - 8);
+    };
+    await expect
+      .poll(() =>
+        gap(
+          drawer.locator('.review-preset-header'),
+          drawer.locator('.review-preset-tools').locator('button').first()
+        )
+      )
+      .toBeLessThanOrEqual(2);
+    await expect.poll(() => gap(categories, firstCard)).toBeLessThanOrEqual(2);
+    await expect(drawer.locator('.review-preset-back')).toHaveCSS('cursor', 'pointer');
+
+    const wipes = categories.getByRole('button', {
+      name: label('gallery.videoReview.presetDrawerGroupWipe'),
+      exact: true,
+    });
+    await wipes.click();
+    await expect(wipes).toHaveAttribute('aria-pressed', 'true');
+    await expect(fade).toHaveCount(0);
+    await search.fill('ApertureWipe');
+    await expect(drawer.locator('[data-preset-value="ApertureWipe"]')).toBeVisible();
+    await expect(drawer.locator('.review-preset-count')).toHaveText('1');
+    await checkEdges();
+    await search.clear();
+    await favorites.click();
+    await expect(toggle).toBeDisabled();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(categories).toBeHidden();
+    await expect(fade).toBeVisible();
+    await expect(drawer.locator('.review-preset-count')).toHaveText('1');
+    await favorites.click();
+    await expect(toggle).toBeEnabled();
+    await toggle.click();
+    await expect(
+      categories.getByRole('button', {
+        name: label('gallery.videoReview.presetDrawerAll'),
+        exact: true,
+      })
+    ).toHaveAttribute('aria-pressed', 'true');
+    const categoryBounds = (await categories.boundingBox())!;
+    const gridBounds = (await grid.boundingBox())!;
+    expect(Math.abs(categoryBounds.x - gridBounds.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(categoryBounds.width - gridBounds.width)).toBeLessThanOrEqual(2);
+    await toggle.click();
+    await expect(fade).toBeVisible();
+    await fade.hover();
+    await expect(fade.locator('.review-preset-reel[data-ready]')).toBeVisible();
+    await page.screenshot({
+      path: info.outputPath('transition-drawer.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    await fade.click();
+    await drawer.getByRole('button', { name: label('common.actions.cancel'), exact: true }).click();
+    await expect(select).toBeFocused();
+    await expect(select).not.toContainText(label('gallery.videoReview.cutFadeColor'));
+    await select.click();
+    await fade.click();
+    await drawer
+      .getByRole('button', { name: label('gallery.videoReview.presetDrawerBack'), exact: true })
+      .click();
+    await expect(drawer).toBeHidden();
     await expect(select).toContainText(label('gallery.videoReview.cutFadeColor'));
     await expect(
       settings.getByRole('textbox', { name: label('gallery.videoReview.zoomTransitionDuration') })
@@ -347,6 +469,158 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
   }
 });
 
+test('keeps the preset drawer aligned when resizing the advanced inspector', async ({
+  page,
+}, info) => {
+  const host = await startHostServer();
+  const theme = page.viewportSize()?.width === 1920 ? 'light' : 'dark';
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
+  const dialog = page.getByRole('dialog', { name: label('gallery.videoReview.title') });
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await dialog
+      .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
+      .click();
+    const mode = label('gallery.videoReview.transitionMode');
+    await dialog
+      .locator('[data-ui="gallery.videoReview.editingTools"]')
+      .getByRole('button', { name: mode, exact: true })
+      .click();
+    await dialog
+      .locator('[data-ui="gallery.videoReview.cutTransition"]')
+      .getByRole('button', { name: mode, exact: true })
+      .click();
+    const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    const grid = drawer.locator('.review-preset-grid');
+    const firstCard = grid.locator('.review-preset-card').first();
+    const panel = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+    const resize = panel.locator('[data-review-panel-resize="inspector"]');
+    const columns = () =>
+      grid.evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(' ').length);
+    const checkDrawerWidth = async () => {
+      const drawerWidth = (await drawer.boundingBox())!.width;
+      const panelWidth = (await panel.boundingBox())!.width;
+      expect(Math.abs(panelWidth - drawerWidth)).toBeLessThanOrEqual(2);
+      expect(
+        await drawer
+          .locator('.review-preset-scroll')
+          .evaluate((node) => node.scrollWidth - node.clientWidth)
+      ).toBeLessThanOrEqual(1);
+    };
+    await expect.poll(columns).toBe(2);
+    await checkDrawerWidth();
+    await resize.press('End');
+    await expect.poll(columns).toBeGreaterThanOrEqual(4);
+    await checkDrawerWidth();
+    await page.screenshot({
+      path: info.outputPath('transition-drawer-wide.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    await firstCard.press('ArrowDown');
+    await expect(grid.locator('.review-preset-card').nth(await columns())).toBeFocused();
+    if (page.viewportSize()!.width === 1280) {
+      const viewport = page.viewportSize()!;
+      await page.setViewportSize({ ...viewport, width: 1200 });
+      await checkDrawerWidth();
+      await expect(
+        drawer.getByRole('button', { name: label('common.actions.cancel'), exact: true })
+      ).toBeInViewport();
+      await page.setViewportSize(viewport);
+    }
+    await resize.press('Enter');
+    await expect.poll(columns).toBe(2);
+
+    await drawer.getByRole('button', { name: label('common.actions.cancel'), exact: true }).click();
+    await expect(drawer).toBeHidden();
+    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await dialog
+      .getByRole('tab', {
+        name: label('videoEditor.sidebar.sourceFiltersTitle'),
+        exact: true,
+      })
+      .click();
+    await dialog
+      .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersAdd'), exact: true })
+      .click();
+    await drawer
+      .getByRole('button', {
+        name: label('gallery.videoReview.presetDrawerCategories'),
+        exact: true,
+      })
+      .click();
+    await drawer
+      .getByRole('button', {
+        name: label('gallery.videoReview.presetDrawerGroupLight'),
+        exact: true,
+      })
+      .click();
+    await expect(drawer.locator('.review-preset-count')).toHaveText('2');
+    const bloom = drawer.getByRole('button', {
+      name: label('videoEditor.sidebar.sourceFiltersAddBloom'),
+      exact: true,
+    });
+    await bloom.hover();
+    await expect(bloom.locator('.review-preset-reel[data-ready]')).toBeVisible();
+    await bloom.dblclick();
+    await expect(drawer).toBeHidden();
+    await expect(
+      dialog
+        .locator('[data-ui="shared.ui.source-image-filter-fields"]')
+        .getByText(label('videoEditor.sidebar.sourceFiltersBloom'), { exact: true })
+    ).toBeVisible();
+
+    const cutLabel = label('gallery.videoReview.cutTransition');
+    const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+    const rulerBox = (await ruler.boundingBox())!;
+    const duration = Number(
+      await dialog
+        .locator('[data-ui="gallery.videoReview.timePlane"]')
+        .getAttribute('aria-valuemax')
+    );
+    const x = (time: number) => rulerBox.x + (rulerBox.width * time) / duration;
+    const y = rulerBox.y + 8;
+    await page.mouse.move(x(3), y);
+    await page.mouse.down();
+    await page.mouse.move(x(5), y, { steps: 8 });
+    await page.mouse.up();
+    await dialog
+      .getByRole('button', { name: label('gallery.videoReview.cutMode'), exact: true })
+      .click();
+    const cut = dialog
+      .locator('[data-ui="gallery.videoReview.editBlock"]:not([data-edit-kind])')
+      .first();
+    await cut.getByRole('button', { name: /^Cut ·/ }).click();
+    const cutOption = dialog
+      .locator('[data-ui="gallery.videoReview.cutTransition"]')
+      .getByRole('button', { name: cutLabel, exact: true });
+    if (!(await cutOption.isVisible()))
+      await dialog.getByRole('tab', { name: cutLabel, exact: true }).click();
+    await expect(cutOption).toContainText(label('gallery.videoReview.transitionNone'));
+    await cutOption.click();
+    await drawer.getByRole('searchbox').fill('CrossZoom');
+    await drawer.locator('[data-preset-value="CrossZoom"]').dblclick();
+    await expect(drawer).toBeHidden();
+    await expect(cutOption).not.toContainText(label('gallery.videoReview.transitionNone'));
+    await expect(
+      dialog
+        .locator('[data-ui="gallery.videoReview.cutTransition"]')
+        .getByRole('button', { name: label('gallery.videoReview.transitionScope'), exact: true })
+    ).toContainText(label('gallery.videoReview.transitionScopeScene'));
+  } finally {
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
+
 test('drags a standalone transition over a cut and across a freeze without changing its source duration', async ({
   page,
 }, info) => {
@@ -474,11 +748,12 @@ test('drags a standalone transition over a cut and across a freeze without chang
         .click();
     await preset.click();
     await page
-      .getByRole('option', {
+      .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+      .getByRole('button', {
         name: translate('gallery.videoReview.cutFadeColor', 'en'),
         exact: true,
       })
-      .click();
+      .dblclick();
     const split = Number(await transition.getByRole('slider').getAttribute('aria-valuenow'));
     const seam = await coordinate(split);
     await ruler.click({ position: { x: seam.x - (await ruler.boundingBox())!.x, y: 8 } });
@@ -545,7 +820,9 @@ test('previews and plays ordinary standalone transitions on moving footage', asy
         .filter({ hasText: /^Transition$/ })
         .click();
     await preset.click();
-    await page.getByRole('option', { name: 'Directional slide', exact: true }).click();
+    const drawer = page.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    await drawer.getByRole('searchbox').fill('Directional slide');
+    await drawer.getByRole('button', { name: 'Directional slide', exact: true }).dblclick();
     await expect(preset).toContainText('Directional slide');
 
     await button('gallery.videoReview.advancedEditing').click();

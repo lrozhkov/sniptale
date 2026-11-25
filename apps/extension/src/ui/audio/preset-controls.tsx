@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Check, Download, Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
@@ -24,6 +24,12 @@ export function AudioPresetControls(props: {
   hasValue: boolean;
   select(id: string): AudioProcessing | null;
   onApply(value: AudioProcessing): void;
+  renderSelect?(controls: {
+    options: { value: string; label: string; disabled: boolean }[];
+    value: string;
+    disabled: boolean;
+    choose(id: string): void;
+  }): ReactNode;
   save(name: string): Promise<boolean>;
   rename(id: string, name: string): Promise<boolean>;
   remove(id: string): Promise<boolean>;
@@ -44,23 +50,30 @@ export function AudioPresetControls(props: {
       setEditing((current) => (current === intent ? null : current));
   };
 
+  const options = props.items.map((item) => ({
+    value: item.id,
+    label: item.label,
+    disabled: !item.enabled || item.unavailable,
+  }));
+  const choose = (id: string) => {
+    const value = props.select(id);
+    if (value) props.onApply(value);
+  };
+
   return (
     <div className="min-w-0 space-y-1" data-ui="audio.preset-controls">
-      <SelectField
-        label={translate('audioProcessing.presets.title')}
-        value={props.selectedId}
-        placeholder={translate('audioProcessing.presets.custom')}
-        disabled={disabled}
-        options={props.items.map((item) => ({
-          value: item.id,
-          label: item.label,
-          disabled: !item.enabled || item.unavailable,
-        }))}
-        onChange={(id) => {
-          const value = props.select(id);
-          if (value) props.onApply(value);
-        }}
-      />
+      {props.renderSelect ? (
+        props.renderSelect({ options, value: props.selectedId, disabled, choose })
+      ) : (
+        <SelectField
+          label={translate('audioProcessing.presets.title')}
+          value={props.selectedId}
+          placeholder={translate('audioProcessing.presets.custom')}
+          disabled={disabled}
+          options={options}
+          onChange={choose}
+        />
+      )}
       {props.modified ? (
         <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
           {translate('audioProcessing.presets.modified')}
