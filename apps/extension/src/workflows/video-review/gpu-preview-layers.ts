@@ -1,4 +1,4 @@
-import type { SceneSpotlightMaterialSource } from '../../features/video/composition/draw/spotlight-material';
+import type { SceneSpotlightGpuMaterialSource } from '../../features/video/composition/draw/spotlight-material';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
 import { projectedOpening } from '../../features/video/composition/draw/spotlight';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
@@ -82,7 +82,7 @@ export function createReviewGpuPrimitives(
     size: Size,
     paint: (context: CanvasRenderingContext2D) => void
   ) => RetainedRasterMaterialLease<HTMLCanvasElement>,
-  acquireSpotlight?: SceneSpotlightMaterialSource
+  acquireSpotlight?: SceneSpotlightGpuMaterialSource
 ) {
   const leases: { release(): void }[] = [];
   const raster = (role: string, size: Size, draw: (context: CanvasRenderingContext2D) => void) => {
@@ -768,26 +768,35 @@ export function applyReviewGpuSpotlightFrames(args: {
   if (masked.length) {
     const masks = primitives.spotlight(output, masked);
     primitives.retain({ release: masks.dispose });
-    if (masks.radius > 0) {
-      const source = group(layers.slice(), dimensions);
-      const blur = group(
-        [
-          { source, rect: full, inverse: identity, blur: masks.radius },
-          {
-            ...texture(masks.blur, full),
-            ...(masks.cache ? { cache: masks.cache.blur } : {}),
-            blend: 'mask',
-          },
-        ],
-        dimensions
-      );
-      layers.push({ source: blur, rect: full, inverse: identity });
-    }
-    if (masked.some((frame) => frame.dim > 0))
+    if ('kind' in masks) {
       layers.push({
-        ...texture(masks.dim, full),
+        source: masks.dim,
+        rect: full,
+        inverse: identity,
         ...(masks.cache ? { cache: masks.cache.dim } : {}),
       });
+    } else {
+      if (masks.radius > 0) {
+        const source = group(layers.slice(), dimensions);
+        const blur = group(
+          [
+            { source, rect: full, inverse: identity, blur: masks.radius },
+            {
+              ...texture(masks.blur, full),
+              ...(masks.cache ? { cache: masks.cache.blur } : {}),
+              blend: 'mask',
+            },
+          ],
+          dimensions
+        );
+        layers.push({ source: blur, rect: full, inverse: identity });
+      }
+      if (masked.some((frame) => frame.dim > 0))
+        layers.push({
+          ...texture(masks.dim, full),
+          ...(masks.cache ? { cache: masks.cache.dim } : {}),
+        });
+    }
   }
   return group(layers, dimensions);
 }

@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createSceneSpotlightMasks, drawSceneSpotlights } from './spotlight';
+import {
+  createSceneSpotlightGpuDimMaterial,
+  createSceneSpotlightMasks,
+  drawSceneSpotlights,
+} from './spotlight';
 
 const { drawLens } = vi.hoisted(() => ({ drawLens: vi.fn() }));
 vi.mock('./scene-lens', () => ({ drawSceneLens: drawLens }));
@@ -266,4 +270,87 @@ it('clears an inactive blur mask once without per-tile blur writes for a single 
     expect(releases.get('spotlight.dim')).toHaveBeenCalledOnce();
     expect(releases.get('spotlight.blur')).toHaveBeenCalledOnce();
   }
+});
+
+it('builds a typed GPU dim aperture without CPU coverage readback for a single radius-zero spotlight', () => {
+  const roles = new Map<string, ReturnType<typeof maskContext>>();
+  const releases = new Map<string, ReturnType<typeof vi.fn>>();
+  const resources = {
+    canvas: (role: string, size: { width: number; height: number }) => {
+      const ctx = maskContext();
+      const release = vi.fn();
+      roles.set(role, ctx);
+      releases.set(role, release);
+      return {
+        canvas: Object.assign(document.createElement('canvas'), size),
+        context: ctx.paint as unknown as CanvasRenderingContext2D,
+        release,
+      };
+    },
+    bytes: vi.fn(() => ({ release: vi.fn() })),
+  };
+  const material = createSceneSpotlightGpuDimMaterial(
+    { width: 1280, height: 720 },
+    [
+      {
+        opening: { x: 100, y: 80, width: 40, height: 30 },
+        radius: 4,
+        dim: 0.7,
+        blur: 0,
+        blend: { groupId: 'g', weight: 0.5 },
+      },
+    ],
+    resources
+  );
+  try {
+    expect('kind' in material && material.kind).toBe('gpu-dim');
+    if (!('kind' in material) || material.kind !== 'gpu-dim') throw new Error('Expected gpu-dim');
+    expect('blur' in material).toBe(false);
+    expect(material.radius).toBe(0);
+    expect(material.dim.kind).toBe('spotlight-dim');
+    expect(material.dim.region).toEqual({ x: 98, y: 78, width: 44, height: 34 });
+    expect(material.dim.table.length).toBe(68);
+    expect(material.dim.table[0]).toBe(98);
+    expect(material.dim.table[1]).toBe(78);
+    expect(material.dim.lutBytes[0]).toBe(Math.round(255 * 0.7 * 0.5));
+    expect(material.dim.lutBytes[255]).toBe(0);
+    expect(material.dim.outside).toBe(material.dim.lutBytes[0]! / 255);
+    expect([...roles.keys()]).toEqual(['spotlight.hole']);
+    expect(roles.get('spotlight.hole')!.read).not.toHaveBeenCalled();
+    expect(roles.get('spotlight.hole')!.paint.putImageData).not.toHaveBeenCalled();
+  } finally {
+    material.dispose();
+  }
+  expect(releases.get('spotlight.hole')).toHaveBeenCalledOnce();
+});
+
+it('uses a solid GPU dim mask when the opening falls wholly outside the output', () => {
+  maskPixels();
+  const material = createSceneSpotlightGpuDimMaterial({ width: 320, height: 180 }, [
+    { opening: { x: 360, y: 20, width: 40, height: 30 }, radius: 4, dim: 0.6, blur: 0 },
+  ]);
+  try {
+    expect(material).toMatchObject({
+      kind: 'gpu-dim',
+      dim: { region: { x: 0, y: 0, width: 0, height: 0 }, outside: 0.6 },
+    });
+  } finally {
+    material.dispose();
+  }
+});
+
+it('falls back to stock masks when blur is active or multiple spotlights are present', () => {
+  maskPixels();
+  const blurred = createSceneSpotlightGpuDimMaterial({ width: 320, height: 180 }, [
+    { opening: { x: 20, y: 10, width: 40, height: 30 }, radius: 4, dim: 0.6, blur: 8 },
+  ]);
+  expect('kind' in blurred).toBe(false);
+  blurred.dispose();
+
+  const multiple = createSceneSpotlightGpuDimMaterial({ width: 320, height: 180 }, [
+    { opening: { x: 20, y: 10, width: 40, height: 30 }, radius: 4, dim: 0.6, blur: 0 },
+    { opening: { x: 80, y: 10, width: 40, height: 30 }, radius: 4, dim: 0.4, blur: 0 },
+  ]);
+  expect('kind' in multiple).toBe(false);
+  multiple.dispose();
 });

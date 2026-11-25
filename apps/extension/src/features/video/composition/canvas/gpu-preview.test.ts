@@ -19,6 +19,8 @@ import {
 import * as glTransition from './gl-transition';
 import { deferred, graphics } from './gpu-preview.test-support';
 import { gpuPreviewShader } from './gpu-preview-shaders';
+import { buildSpotlightCoverageTable } from './gpu-preview-spotlight';
+import type { GpuPreviewSpotlightDimSource } from './gpu-preview-types';
 
 const owners: GpuPreviewRenderer[] = [];
 afterEach(() => {
@@ -4482,4 +4484,338 @@ it('preserves failure cleanup and recovers after encode failure with shared fram
   for (const admission of g.reserve.mock.results) {
     expect(admission.value.release).toHaveBeenCalledOnce();
   }
+});
+
+it('uploads compact spotlight-dim apertures with independent coverage tables in one submit', async () => {
+  const g = graphics();
+  const renderer = await owner({ reserve: g.reserve });
+  const makeAperture = (width: number, height: number) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  };
+  const makeSpotlightSource = (
+    region: { x: number; y: number; width: number; height: number },
+    dim: number
+  ): GpuPreviewSpotlightDimSource => ({
+    kind: 'spotlight-dim',
+    width: 64,
+    height: 36,
+    aperture: makeAperture(64, 36),
+    region,
+    ...buildSpotlightCoverageTable(dim, 1, region),
+  });
+  const first = makeSpotlightSource({ x: 8, y: 6, width: 16, height: 12 }, 0.6);
+  const second = makeSpotlightSource({ x: 30, y: 10, width: 14, height: 10 }, 0.4);
+  const fence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValue(fence.promise);
+  const pending = renderer.render(request([layer(first), layer(second)]));
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledOnce());
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenNthCalledWith(
+    1,
+    { source: first.aperture, origin: [8, 6] },
+    expect.objectContaining({ premultipliedAlpha: true }),
+    [16, 12]
+  );
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenNthCalledWith(
+    2,
+    { source: second.aperture, origin: [30, 10] },
+    expect.objectContaining({ premultipliedAlpha: true }),
+    [14, 10]
+  );
+  const tableWrites = g.queue.writeBuffer.mock.calls.filter(
+    ([, , , , byteLength]) => byteLength === 272
+  );
+  expect(tableWrites).toHaveLength(2);
+  expect(tableWrites[0]![0]).not.toBe(tableWrites[1]![0]);
+  expect(g.pass.setScissorRect).toHaveBeenCalledWith(8, 6, 16, 12);
+  expect(g.pass.setScissorRect).toHaveBeenCalledWith(30, 10, 14, 10);
+  const inputTextures = g.device.createTexture.mock.results
+    .map((entry) => entry.value)
+    .filter(
+      (tex) => (tex.width === 16 && tex.height === 12) || (tex.width === 14 && tex.height === 10)
+    );
+  expect(inputTextures).toHaveLength(2);
+  for (const tex of inputTextures) expect(tex.destroy).not.toHaveBeenCalled();
+  fence.resolve(undefined);
+  await pending;
+  for (const tex of inputTextures) expect(tex.destroy).toHaveBeenCalledOnce();
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+});
+
+it('falls back to materialized stock dim instead of raw aperture on pipeline or admission refusal', async () => {
+  const createMockCanvasContext = () => {
+    const putImageData = vi.fn();
+    const fillRect = vi.fn();
+    const mockCtx = {
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      fillRect,
+      getImageData: vi.fn(() => ({
+        data: new Uint8ClampedArray(4 * 4 * 4).fill(255),
+        width: 4,
+        height: 4,
+      })),
+      createImageData: vi.fn((w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+        width: w,
+        height: h,
+      })),
+      putImageData,
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      mockCtx as unknown as CanvasRenderingContext2D
+    );
+    return { mockCtx, putImageData, fillRect };
+  };
+  const makePositiveReserve = (
+    baseReserve: ReturnType<typeof graphics>['reserve'],
+    refuseBytes?: number
+  ) =>
+    vi.fn((bytes: number) => {
+      if (!Number.isSafeInteger(bytes) || bytes <= 0)
+        throw new Error(`Expected positive integer bytes, got ${bytes}.`);
+      if (refuseBytes !== undefined && bytes === refuseBytes)
+        throw new Error(`Refused reservation for ${bytes} bytes.`);
+      return baseReserve(bytes);
+    });
+  const makeSpotlightSource = (region: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }): { aperture: HTMLCanvasElement; source: GpuPreviewSpotlightDimSource } => {
+    const aperture = document.createElement('canvas');
+    aperture.width = 16;
+    aperture.height = 12;
+    return {
+      aperture,
+      source: {
+        kind: 'spotlight-dim',
+        width: 16,
+        height: 12,
+        aperture,
+        region,
+        ...buildSpotlightCoverageTable(0.5, 1, region),
+      },
+    };
+  };
+
+  // 1. Pipeline refusal with positive region: reserves full output and positive scratch.
+  {
+    const g = graphics();
+    const positiveReserve = makePositiveReserve(g.reserve);
+    const baseCreatePipeline = g.device.createRenderPipelineAsync.getMockImplementation()!;
+    g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+      if (descriptor.vertex.entryPoint === 'vs') throw new Error('coverage shader unsupported');
+      return baseCreatePipeline(descriptor);
+    });
+    const renderer = await owner({ reserve: positiveReserve });
+    const { aperture, source } = makeSpotlightSource({ x: 2, y: 2, width: 4, height: 4 });
+    const { putImageData } = createMockCanvasContext();
+    await renderer.render(request([layer(source)]));
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
+    const uploaded = g.queue.copyExternalImageToTexture.mock.calls[0]![0].source;
+    expect(uploaded).not.toBe(aperture);
+    expect(putImageData).toHaveBeenCalledOnce();
+    const writtenPixels = putImageData.mock.calls[0]![0].data as Uint8ClampedArray;
+    expect(writtenPixels[3]).toBe(0);
+    expect(positiveReserve).toHaveBeenCalledWith(16 * 12 * 4);
+    expect(positiveReserve).toHaveBeenCalledWith(4 * 4 * 8);
+    renderer.dispose();
+    expect(renderer.allocatedBytes).toBe(0);
+    for (const admission of g.reserve.mock.results)
+      expect(admission.value.release).toHaveBeenCalledOnce();
+  }
+
+  // 2. Pipeline refusal with empty region: skips zero scratch admission under positive-bytes allocator.
+  {
+    const g = graphics();
+    const positiveReserve = makePositiveReserve(g.reserve);
+    const baseCreatePipeline = g.device.createRenderPipelineAsync.getMockImplementation()!;
+    g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+      if (descriptor.vertex.entryPoint === 'vs') throw new Error('coverage shader unsupported');
+      return baseCreatePipeline(descriptor);
+    });
+    const renderer = await owner({ reserve: positiveReserve });
+    const { aperture, source } = makeSpotlightSource({ x: 0, y: 0, width: 0, height: 0 });
+    const { putImageData, fillRect } = createMockCanvasContext();
+    await renderer.render(request([layer(source)]));
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
+    const uploaded = g.queue.copyExternalImageToTexture.mock.calls[0]![0].source;
+    expect(uploaded).not.toBe(aperture);
+    expect(fillRect).toHaveBeenCalledWith(0, 0, 16, 12);
+    expect(putImageData).not.toHaveBeenCalled();
+    expect(positiveReserve).not.toHaveBeenCalledWith(0);
+    expect(
+      positiveReserve.mock.calls.filter(([bytes]) => bytes === 16 * 12 * 4).length
+    ).toBeGreaterThanOrEqual(2);
+    renderer.dispose();
+    expect(renderer.allocatedBytes).toBe(0);
+    for (const admission of g.reserve.mock.results)
+      expect(admission.value.release).toHaveBeenCalledOnce();
+  }
+
+  // 3. Compact GPU input reserve refusal for positive region: falls back to CPU dim without raw aperture.
+  {
+    const g = graphics();
+    const compactInputBytes = 4 * 4 * 4;
+    const positiveReserve = makePositiveReserve(g.reserve, compactInputBytes);
+    const renderer = await owner({ reserve: positiveReserve });
+    const { aperture, source } = makeSpotlightSource({ x: 2, y: 2, width: 4, height: 4 });
+    const { putImageData } = createMockCanvasContext();
+    await renderer.render(request([layer(source)]));
+    expect(
+      g.device.createRenderPipelineAsync.mock.calls.some(
+        ([descriptor]) => descriptor.vertex.entryPoint === 'vs'
+      )
+    ).toBe(true);
+    expect(positiveReserve).toHaveBeenCalledWith(compactInputBytes);
+    expect(positiveReserve).toHaveBeenCalledWith(4 * 4 * 8);
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
+    const uploaded = g.queue.copyExternalImageToTexture.mock.calls[0]![0].source;
+    expect(uploaded).not.toBe(aperture);
+    expect(putImageData).toHaveBeenCalledOnce();
+    const writtenPixels = putImageData.mock.calls[0]![0].data as Uint8ClampedArray;
+    expect(writtenPixels[3]).toBe(0);
+    renderer.dispose();
+    expect(renderer.allocatedBytes).toBe(0);
+    for (const admission of g.reserve.mock.results)
+      expect(admission.value.release).toHaveBeenCalledOnce();
+  }
+});
+
+it('drains Spotlight input before releasing on encode failure and skips unrelated compilation', async () => {
+  const g = graphics();
+  const renderer = await owner({ reserve: g.reserve });
+  await renderer.render(request([layer()]));
+  expect(
+    g.device.createRenderPipelineAsync.mock.calls.some(
+      ([descriptor]) => descriptor.vertex.entryPoint === 'vs'
+    )
+  ).toBe(false);
+
+  const aperture = document.createElement('canvas');
+  aperture.width = 64;
+  aperture.height = 36;
+  const region = { x: 4, y: 4, width: 12, height: 10 };
+  const source: GpuPreviewSpotlightDimSource = {
+    kind: 'spotlight-dim',
+    width: 64,
+    height: 36,
+    aperture,
+    region,
+    ...buildSpotlightCoverageTable(0.6, 1, region),
+  };
+  const cachedSpotlight: GpuPreviewLayer = {
+    ...layer(source),
+    cache: { key: 'spotlight-mask', revision: 1 },
+  };
+  const fence = deferred<void>();
+  const scope = deferred<{ message: string } | null>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+  g.device.popErrorScope.mockReturnValueOnce(scope.promise);
+  let copyCount = 0;
+  g.queue.copyExternalImageToTexture.mockImplementation(() => {
+    copyCount++;
+    if (copyCount === 2) throw new Error('second upload failed');
+  });
+  const pending = renderer.render(request([cachedSpotlight, layer(raster())]));
+  await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledTimes(2));
+  const inputTexture = g.device.createTexture.mock.results
+    .map((entry) => entry.value)
+    .find((tex) => tex.width === 12 && tex.height === 10);
+  const failedResultTexture = g.device.createTexture.mock.results
+    .map((entry) => entry.value)
+    .find((tex) => tex.width === 64 && tex.height === 36);
+  expect(inputTexture).toBeDefined();
+  expect(failedResultTexture).toBeDefined();
+  expect(inputTexture!.destroy).not.toHaveBeenCalled();
+  expect(failedResultTexture!.destroy).not.toHaveBeenCalled();
+  fence.resolve(undefined);
+  await vi.waitFor(() => expect(g.device.popErrorScope).toHaveBeenCalledTimes(2));
+  expect(inputTexture!.destroy).not.toHaveBeenCalled();
+  expect(failedResultTexture!.destroy).not.toHaveBeenCalled();
+  scope.resolve(null);
+  await expect(pending).rejects.toThrow('second upload failed');
+  expect(inputTexture!.destroy).toHaveBeenCalledOnce();
+  expect(failedResultTexture!.destroy).toHaveBeenCalledOnce();
+
+  // Retry same key/source/revision re-encodes mask once (preserving within-encode dedup), then reuses cache.
+  g.queue.copyExternalImageToTexture.mockImplementation(() => {});
+  const copiesBeforeRetry = g.queue.copyExternalImageToTexture.mock.calls.length;
+  const scissorsBeforeRetry = g.pass.setScissorRect.mock.calls.length;
+  const texturesBeforeRetry = g.device.createTexture.mock.results.length;
+  await renderer.render(request([cachedSpotlight, cachedSpotlight]));
+  expect(g.queue.copyExternalImageToTexture.mock.calls.length - copiesBeforeRetry).toBe(1);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenLastCalledWith(
+    { source: aperture, origin: [4, 4] },
+    expect.objectContaining({ premultipliedAlpha: true }),
+    [12, 10]
+  );
+  expect(
+    g.pass.setScissorRect.mock.calls
+      .slice(scissorsBeforeRetry)
+      .filter(([x, y, w, h]) => x === 4 && y === 4 && w === 12 && h === 10)
+  ).toHaveLength(1);
+  const validResultTexture = g.device.createTexture.mock.results
+    .slice(texturesBeforeRetry)
+    .map((entry) => entry.value)
+    .find((tex) => tex.width === 64 && tex.height === 36);
+  expect(validResultTexture).toBeDefined();
+  expect(validResultTexture!.destroy).not.toHaveBeenCalled();
+
+  // Valid cache reuse on next frame avoids re-uploading or re-encoding coverage.
+  const copiesBeforeReuse = g.queue.copyExternalImageToTexture.mock.calls.length;
+  const scissorsBeforeReuse = g.pass.setScissorRect.mock.calls.length;
+  await renderer.render(request([cachedSpotlight]));
+  expect(g.queue.copyExternalImageToTexture.mock.calls.length).toBe(copiesBeforeReuse);
+  expect(
+    g.pass.setScissorRect.mock.calls
+      .slice(scissorsBeforeReuse)
+      .filter(([x, y, w, h]) => x === 4 && y === 4 && w === 12 && h === 10)
+  ).toHaveLength(0);
+
+  // Unrelated failure must not invalidate an older valid cached Spotlight mask.
+  g.queue.copyExternalImageToTexture.mockImplementationOnce(() => {
+    throw new Error('unrelated later upload failed');
+  });
+  await expect(renderer.render(request([cachedSpotlight, layer(raster())]))).rejects.toThrow(
+    'unrelated later upload failed'
+  );
+  expect(validResultTexture!.destroy).not.toHaveBeenCalled();
+  const copiesAfterUnrelatedFailure = g.queue.copyExternalImageToTexture.mock.calls.length;
+  await renderer.render(request([cachedSpotlight]));
+  expect(g.queue.copyExternalImageToTexture.mock.calls.length).toBe(copiesAfterUnrelatedFailure);
+
+  // Validation error invalidates a newly GPU-generated revision so identical retry re-encodes it.
+  const rev2Spotlight: GpuPreviewLayer = {
+    ...layer(source),
+    cache: { key: 'spotlight-mask', revision: 2 },
+  };
+  const texturesBeforeRev2 = g.device.createTexture.mock.results.length;
+  g.device.popErrorScope.mockResolvedValueOnce({ message: 'coverage validation failed' });
+  await expect(renderer.render(request([rev2Spotlight]))).rejects.toThrow(
+    'coverage validation failed'
+  );
+  const failedRev2Texture = g.device.createTexture.mock.results
+    .slice(texturesBeforeRev2)
+    .map((entry) => entry.value)
+    .find((tex) => tex.width === 64 && tex.height === 36);
+  expect(failedRev2Texture).toBeDefined();
+  expect(failedRev2Texture!.destroy).toHaveBeenCalledOnce();
+  const copiesBeforeRev2Retry = g.queue.copyExternalImageToTexture.mock.calls.length;
+  await renderer.render(request([rev2Spotlight]));
+  expect(g.queue.copyExternalImageToTexture.mock.calls.length - copiesBeforeRev2Retry).toBe(1);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+  for (const admission of g.reserve.mock.results)
+    expect(admission.value.release).toHaveBeenCalledOnce();
 });

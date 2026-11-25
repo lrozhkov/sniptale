@@ -10,10 +10,12 @@ import {
 } from '../../../../contracts/effect-runtime/gpu-plan';
 import type {
   GpuPreviewPaintSource,
+  GpuPreviewSpotlightDimSource,
   GpuPreviewGroup,
   GpuPreviewLayer,
   GpuPreviewRenderer,
 } from './gpu-preview-types';
+import { validateSpotlightDimSource } from './gpu-preview-spotlight';
 import type { CameraSpatialRect } from '../../project/motion/spatial';
 import {
   quickEditRotationMatrix,
@@ -26,9 +28,19 @@ import {
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
 import { samplingRasterSize } from '../export-enhancement/projection-density';
 type Size = { width: number; height: number };
-export type Raster = HTMLCanvasElement | OffscreenCanvas | ImageBitmap | GpuPreviewPaintSource;
+export type Raster =
+  | HTMLCanvasElement
+  | OffscreenCanvas
+  | ImageBitmap
+  | GpuPreviewPaintSource
+  | GpuPreviewSpotlightDimSource;
 export function isPaintSource(source: Raster): source is GpuPreviewPaintSource {
   return 'kind' in source && source.kind === 'paint';
+}
+export function isSpotlightDimSource(
+  source: GpuPreviewLayer['source']
+): source is GpuPreviewSpotlightDimSource {
+  return 'kind' in source && source.kind === 'spotlight-dim';
 }
 
 export const GPU_PREVIEW_LIMITS = { layersPerPass: 64, totalLayers: 512, groupDepth: 16 } as const;
@@ -328,6 +340,7 @@ export function validateGpuPreviewFrame(
   const visiting = new Set<GpuPreviewGroup>();
   const validatedGroups = new Set<GpuPreviewGroup>();
   let hasCssFilter = false;
+  let hasSpotlightDim = false;
   let layerCount = 0;
   const pipelines = new Map<string, PreviewPipelineVariant>();
   const nativeFrames = new Set<VideoFrame>();
@@ -350,6 +363,9 @@ export function validateGpuPreviewFrame(
       paintBytes += JSON.stringify(raster.source.paint).length * 2;
       if (paintBytes > EFFECT_RUNTIME_GPU_PAINT_LIMITS.bytesPerPlan)
         throw new Error('GPU paint data budget exceeded.');
+    } else if (isSpotlightDimSource(raster.source)) {
+      validateSpotlightDimSource(raster.source, maximumTextureDimension);
+      hasSpotlightDim = true;
     }
     if (raster.cache) {
       const owner = cacheOwners.get(raster.cache.key);
@@ -479,6 +495,7 @@ export function validateGpuPreviewFrame(
     retainedKeys,
     targetKeys,
     hasCssFilter,
+    hasSpotlightDim,
     imageFilters,
     pipelines,
     nativeFrames,
@@ -1028,7 +1045,11 @@ export function gpuPreviewTextureBytes(
     rasters.add(key);
     if (typeof VideoFrame !== 'undefined' && source instanceof VideoFrame)
       add({ width: source.displayWidth, height: source.displayHeight });
-    else if ('width' in source) add(source);
+    else if (isSpotlightDimSource(source)) {
+      validateSpotlightDimSource(source, Number.MAX_SAFE_INTEGER);
+      add(source);
+      if (source.region.width > 0 && source.region.height > 0) add(source.region);
+    } else if ('width' in source) add(source);
     else add({ width: source.displayWidth, height: source.displayHeight });
   };
   const visit = (layers: readonly GpuPreviewLayer[]) => {

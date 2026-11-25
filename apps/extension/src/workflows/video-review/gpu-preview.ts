@@ -398,6 +398,8 @@ export function createReviewGpuPreview(args: {
     const sceneSignal = sceneLifetime.signal;
     const signal = AbortSignal.any([input.signal, lifetime.signal, sceneSignal]);
     active++;
+    const useGpuSpotlightDim =
+      output.kind === 'presentation' && output.playback && !input.exportEnhancer;
     const primitives = createReviewGpuPrimitives(
       args.resources,
       (role, key, size, paint) =>
@@ -411,7 +413,7 @@ export function createReviewGpuPreview(args: {
             throw error;
           }
         }),
-      spotlightMaterials.acquire
+      useGpuSpotlightDim ? spotlightMaterials.acquireGpuDim : spotlightMaterials.acquire
     );
     const ownedFrames: VideoFrame[] = [];
     const endpointOutputs: { bitmap: ImageBitmap; release(): void }[] = [];

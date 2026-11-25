@@ -4,6 +4,7 @@ import { createGlTransitionGpu, loadLocalGlTransitionAsset } from './gl-transiti
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
 export { GpuPreviewDeviceError } from './gpu-preview-device-error';
 import { createGpuPreviewSlot } from './gpu-preview-slot';
+import { createSpotlightCoveragePipeline } from './gpu-preview-spotlight';
 import { createGpuPreviewPresentationOwner } from './gpu-preview-presentation';
 import {
   MAX_TEXTURE_BYTES,
@@ -263,7 +264,8 @@ export async function createGpuPreviewRenderer(
     const compilePreparedVariants = async (
       variants: ReadonlyMap<string, PreviewPipelineVariant>,
       transitions: readonly GlTransitionSelection[],
-      signal: AbortSignal
+      signal: AbortSignal,
+      includeSpotlightCoverage = false
     ) => {
       pendingPreparations++;
       try {
@@ -300,6 +302,14 @@ export async function createGpuPreviewRenderer(
         };
         const results = await Promise.allSettled([
           ordinary(),
+          ...(includeSpotlightCoverage
+            ? [
+                (async () => {
+                  await prepareSpotlightCoveragePipeline();
+                  check(signal);
+                })(),
+              ]
+            : []),
           ...transitions.map((selection) => prepareGlProgram(selection, signal)),
         ]);
         for (const result of results) if (result.status === 'rejected') throw result.reason;
@@ -340,6 +350,18 @@ export async function createGpuPreviewRenderer(
       device,
       (error) => new GpuPreviewValidationError(error.message, { cause: error })
     );
+    let spotlightCoveragePipelinePromise: Promise<GPURenderPipeline | null> | null = null;
+    const prepareSpotlightCoveragePipeline = (): Promise<GPURenderPipeline | null> => {
+      if (!spotlightCoveragePipelinePromise) {
+        spotlightCoveragePipelinePromise = createSpotlightCoveragePipeline(device).catch(
+          (error: unknown) => {
+            spotlightCoveragePipelinePromise = null;
+            throw error;
+          }
+        );
+      }
+      return spotlightCoveragePipelinePromise;
+    };
     const createSlot = () =>
       createGpuPreviewSlot({
         device,
@@ -350,6 +372,7 @@ export async function createGpuPreviewRenderer(
         drain,
         preparePipelines: (variants, signal) =>
           preparePipelines(variants, { retryAdvisory: () => check(signal) }),
+        prepareSpotlightCoveragePipeline,
         glTransitions,
         imageFilterPrograms,
         fuseBloom,
@@ -409,7 +432,12 @@ export async function createGpuPreviewRenderer(
         for (const composition of plan.glTransitions.values())
           if (!transitions.has(composition.selection.name))
             transitions.set(composition.selection.name, composition.selection);
-        return compilePreparedVariants(plan.pipelines, [...transitions.values()], request.signal);
+        return compilePreparedVariants(
+          plan.pipelines,
+          [...transitions.values()],
+          request.signal,
+          plan.hasSpotlightDim
+        );
       },
       prepareGlTransition(selection, signal) {
         check(signal);

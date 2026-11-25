@@ -7,7 +7,12 @@ import {
   validateGpuPreviewFrame,
   requiresRasterSource,
 } from './gpu-preview-plan';
-import type { GpuPreviewGroup, GpuPreviewLayer } from './gpu-preview-types';
+import type {
+  GpuPreviewGroup,
+  GpuPreviewLayer,
+  GpuPreviewSpotlightDimSource,
+} from './gpu-preview-types';
+import { buildSpotlightCoverageTable } from './gpu-preview-spotlight';
 
 beforeEach(() => {
   class Frame {
@@ -329,4 +334,66 @@ it('tracks lazily-created staticFilterFrames aliases, group dedup, GL membership
     inGlTransition: true,
     unique: true,
   });
+});
+
+it('validates private spotlight-dim sources and accounts for compact aperture input bytes', () => {
+  const region = { x: 4, y: 6, width: 16, height: 12 };
+  const aperture = { width: 64, height: 36 } as HTMLCanvasElement;
+  const source: GpuPreviewSpotlightDimSource = {
+    kind: 'spotlight-dim',
+    width: 64,
+    height: 36,
+    aperture,
+    region,
+    ...buildSpotlightCoverageTable(0.6, 1, region),
+  };
+  const spotlightLayer: GpuPreviewLayer = {
+    source,
+    rect: { x: 0, y: 0, width: 64, height: 36 },
+    inverse: identity,
+  };
+  const plan = validateGpuPreviewFrame(
+    {
+      output: { width: 64, height: 36 },
+      logical: { width: 64, height: 36 },
+      layers: [spotlightLayer],
+      signal: new AbortController().signal,
+    },
+    8192
+  );
+  expect(plan.hasSpotlightDim).toBe(true);
+  expect(gpuPreviewTextureBytes([spotlightLayer])).toBe(64 * 36 * 4 + 16 * 12 * 4);
+
+  const lostAperture: GpuPreviewSpotlightDimSource = {
+    ...source,
+    aperture: { width: 0, height: 0 } as HTMLCanvasElement,
+  };
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        output: { width: 64, height: 36 },
+        logical: { width: 64, height: 36 },
+        layers: [{ ...spotlightLayer, source: lostAperture }],
+        signal: new AbortController().signal,
+      },
+      8192
+    )
+  ).toThrow('spotlight source');
+
+  const outOfBounds: GpuPreviewSpotlightDimSource = {
+    ...source,
+    region: { x: 60, y: 0, width: 8, height: 8 },
+    ...buildSpotlightCoverageTable(0.6, 1, { x: 60, y: 0, width: 8, height: 8 }),
+  };
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        output: { width: 64, height: 36 },
+        logical: { width: 64, height: 36 },
+        layers: [{ ...spotlightLayer, source: outOfBounds }],
+        signal: new AbortController().signal,
+      },
+      8192
+    )
+  ).toThrow('spotlight source');
 });

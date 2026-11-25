@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createSceneSpotlightMaterialOwner } from './spotlight-material';
-import { createSceneSpotlightMasks, type SceneSpotlightLayer } from './spotlight';
+import {
+  createSceneSpotlightGpuDimMaterial,
+  createSceneSpotlightMasks,
+  type SceneSpotlightLayer,
+} from './spotlight';
 import type { RenderResources } from '../canvas/render-resources';
 
 vi.mock('./spotlight', () => ({
@@ -9,6 +13,21 @@ vi.mock('./spotlight', () => ({
     dim: document.createElement('canvas'),
     blur: document.createElement('canvas'),
     radius: 12,
+    dispose: vi.fn(),
+  })),
+  createSceneSpotlightGpuDimMaterial: vi.fn(() => ({
+    kind: 'gpu-dim' as const,
+    dim: {
+      kind: 'spotlight-dim' as const,
+      width: 1904,
+      height: 1072,
+      aperture: document.createElement('canvas'),
+      region: { x: 98, y: 78, width: 404, height: 204 },
+      table: new Uint32Array(68),
+      lutBytes: new Uint8ClampedArray(256),
+      outside: 0.6,
+    },
+    radius: 0 as const,
     dispose: vi.fn(),
   })),
 }));
@@ -178,4 +197,38 @@ it('keeps concurrently borrowed mask versions distinct inside one GPU request', 
   expect(second.cache!.dim.revision).not.toBe(first.cache!.dim.revision);
   first.dispose();
   second.dispose();
+});
+
+it('keeps stock and gpu-dim retained materials and cache keys distinct for identical radius-zero geometry', () => {
+  const owner = fixture();
+  const radiusZero: SceneSpotlightLayer = { ...frame, blur: 0 };
+  const stock = owner.acquire(output, [radiusZero]);
+  const concurrentGpu = owner.acquireGpuDim(output, [radiusZero]);
+  expect('kind' in concurrentGpu && concurrentGpu.kind).toBe('gpu-dim');
+  expect(concurrentGpu.dim).not.toBe(stock.dim);
+  expect(concurrentGpu.cache?.dim.key).toMatch(/:gpu-dim$/);
+  expect(stock.cache?.dim.key).toMatch(/:dim$/);
+  expect(concurrentGpu.cache?.dim.key).not.toBe(stock.cache?.dim.key);
+  concurrentGpu.dispose();
+  stock.dispose();
+
+  const gpu = owner.acquireGpuDim(output, [radiusZero]);
+  const gpuAgain = owner.acquireGpuDim(output, [structuredClone(radiusZero)]);
+  expect(gpuAgain.dim).toBe(gpu.dim);
+  expect(gpuAgain.cache).toEqual(gpu.cache);
+  expect(createSceneSpotlightMasks).toHaveBeenCalledOnce();
+  expect(createSceneSpotlightGpuDimMaterial).toHaveBeenCalledTimes(2);
+  gpu.dispose();
+  gpuAgain.dispose();
+});
+
+it('shares the stock retained entry when acquireGpuDim receives an ineligible blurred frame', () => {
+  const owner = fixture();
+  const stock = owner.acquire(output, [frame]);
+  const viaGpu = owner.acquireGpuDim(output, [frame]);
+  expect(viaGpu.dim).toBe(stock.dim);
+  expect(createSceneSpotlightMasks).toHaveBeenCalledOnce();
+  expect(createSceneSpotlightGpuDimMaterial).not.toHaveBeenCalled();
+  stock.dispose();
+  viaGpu.dispose();
 });

@@ -3362,3 +3362,137 @@ it('skips early raster-effects warm-up for generic, bitmap, export, and unreacha
     f.owner.dispose();
   }
 });
+
+it('uses typed GPU Spotlight only for Gallery playback and keeps paused and bitmap masks stock', async () => {
+  const f = fixture();
+  const present = vi.fn(async (_request: { layers: readonly GpuPreviewLayer[] }) => {});
+  const createSurface = vi.fn(() => ({
+    canvas: {} as HTMLCanvasElement,
+    present,
+    dispose: vi.fn(),
+  }));
+  io.create.mockResolvedValue({
+    render: io.render,
+    createSurface,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+  });
+  const zoom = {
+    ...createQuickEditZoomRegion({ id: 'spot', at: 0, duration: 4 }),
+    transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    spotlight: {
+      effect: 'dim' as const,
+      area: { x: 0.2, y: 0.2, width: 0.4, height: 0.4 },
+      strength: 0.6,
+      blur: 0,
+      roundness: 8,
+      reveal: 'fade' as const,
+      exitReveal: 'fade' as const,
+    },
+  };
+  const spotlightScene: PreviewScene = { ...scene, zoomRegions: [zoom] };
+  const spotlightGeometry = reviewPresentedGeometry(spotlightScene, dimensions, 2);
+  vi.stubGlobal(
+    'Path2D',
+    class {
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+    }
+  );
+  f.allocate.mockImplementation((_role: string, size: { width: number; height: number }) => ({
+    canvas: { ...size },
+    context: {
+      translate: vi.fn(),
+      arc: vi.fn(),
+      moveTo: vi.fn(),
+      stroke: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      fill: vi.fn(),
+      fillRect: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      drawImage: vi.fn(),
+      resetTransform: vi.fn(),
+      getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+        width: w,
+        height: h,
+      })),
+      createImageData: vi.fn((w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+        width: w,
+        height: h,
+      })),
+      putImageData: vi.fn(),
+    },
+    release: f.released,
+  }));
+  const acquireOutput = vi.fn(() => ({
+    canvas: {} as HTMLCanvasElement,
+    surface: { canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() },
+    release: vi.fn(),
+  }));
+  const findSpotlightLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] => {
+    const found: GpuPreviewLayer[] = [];
+    for (const entry of layers) {
+      if (entry.cache?.key.startsWith('spotlight:')) found.push(entry);
+      if ('kind' in entry.source && entry.source.kind === 'group')
+        found.push(...findSpotlightLayers(entry.source.layers));
+    }
+    return found;
+  };
+  try {
+    const playing = await f.owner.renderPresentation({
+      ...f.input,
+      scene: spotlightScene,
+      geometry: spotlightGeometry,
+      acquireOutput,
+      playback: true,
+    });
+    expect(playing).not.toBe(false);
+    if (playing) playing.release();
+    const playingReq = present.mock.calls[0]![0];
+    const playingSpotlights = findSpotlightLayers(playingReq.layers);
+    expect(playingSpotlights).toHaveLength(1);
+    expect('kind' in playingSpotlights[0]!.source && playingSpotlights[0]!.source.kind).toBe(
+      'spotlight-dim'
+    );
+    expect(playingSpotlights[0]!.cache?.key).toMatch(/:gpu-dim$/);
+
+    const paused = await f.owner.renderPresentation({
+      ...f.input,
+      scene: spotlightScene,
+      geometry: spotlightGeometry,
+      acquireOutput,
+      playback: false,
+    });
+    expect(paused).not.toBe(false);
+    if (paused) paused.release();
+    const pausedReq = present.mock.calls[1]![0];
+    const pausedSpotlights = findSpotlightLayers(pausedReq.layers);
+    expect(pausedSpotlights).toHaveLength(1);
+    expect('kind' in pausedSpotlights[0]!.source).toBe(false);
+    expect(pausedSpotlights[0]!.cache?.key).toMatch(/:dim$/);
+    expect(pausedSpotlights[0]!.cache?.key).not.toBe(playingSpotlights[0]!.cache?.key);
+
+    await f.owner.render({
+      ...f.input,
+      scene: spotlightScene,
+      geometry: spotlightGeometry,
+    });
+    const bitmapReq = io.render.mock.calls[0]![0] as { layers: readonly GpuPreviewLayer[] };
+    const bitmapSpotlights = findSpotlightLayers(bitmapReq.layers);
+    expect(bitmapSpotlights).toHaveLength(1);
+    expect('kind' in bitmapSpotlights[0]!.source).toBe(false);
+    expect(bitmapSpotlights[0]!.cache?.key).toBe(pausedSpotlights[0]!.cache?.key);
+  } finally {
+    vi.unstubAllGlobals();
+    f.owner.dispose();
+  }
+});

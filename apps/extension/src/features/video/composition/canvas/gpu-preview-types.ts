@@ -12,6 +12,23 @@ export type GpuPreviewPaintSource = {
   height: number;
   paint: EffectRuntimeGpuPaint;
 };
+export type GpuPreviewSpotlightDimRegion = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+/** Compositor-only single-spotlight aperture and exact byte coverage table; never an external paint descriptor. */
+export type GpuPreviewSpotlightDimSource = {
+  kind: 'spotlight-dim';
+  width: number;
+  height: number;
+  aperture: HTMLCanvasElement;
+  region: GpuPreviewSpotlightDimRegion;
+  table: Uint32Array;
+  lutBytes: Uint8ClampedArray;
+  outside: number;
+};
 type Request = Parameters<GpuPreviewRenderer['render']>[0];
 
 /** A retained scene description becomes a GPU render target, never a CPU-composited screenshot. */
@@ -26,7 +43,12 @@ export interface GpuPreviewGroup {
 
 /** A layer borrows its source through completion; inverse maps output logical points to its plane. */
 export interface GpuPreviewLayer {
-  source: Raster | VideoFrame | GpuPreviewGroup | GpuPreviewPaintSource;
+  source:
+    | Raster
+    | VideoFrame
+    | GpuPreviewGroup
+    | GpuPreviewPaintSource
+    | GpuPreviewSpotlightDimSource;
   rect: CameraSpatialRect;
   inverse: QuickEditHomography;
   /** Hard rectangles partition adjoining source planes; exterior contours retain antialiasing. */

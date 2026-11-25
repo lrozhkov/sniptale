@@ -13,10 +13,17 @@ import { createGpuPreviewDrawBounds } from './gpu-preview-bounds';
 import { createGpuPreviewFilter } from './gpu-preview-filter';
 import { createGpuPreviewCssFilter } from './gpu-preview-css-filter';
 import {
+  SPOTLIGHT_COVERAGE_STORAGE_USAGE,
+  SPOTLIGHT_COVERAGE_TABLE_BYTES,
+  encodeSpotlightCoveragePass,
+  materializeStockDimFromAperture,
+} from './gpu-preview-spotlight';
+import {
   MAX_TEXTURE_BYTES,
   GPU_PREVIEW_UNIFORM_BYTES as UNIFORM_BYTES,
   isGroup,
   isPaintSource,
+  isSpotlightDimSource,
   validSize,
   layerValues,
   previewPipelineVariant,
@@ -153,6 +160,7 @@ export async function createGpuPreviewSlot({
   check,
   drain,
   preparePipelines,
+  prepareSpotlightCoveragePipeline,
   glTransitions,
   imageFilterPrograms,
   fuseBloom,
@@ -170,6 +178,7 @@ export async function createGpuPreviewSlot({
     variants: ReadonlyMap<string, PreviewPipelineVariant>,
     signal: AbortSignal
   ): Promise<Map<string, GPURenderPipeline>>;
+  prepareSpotlightCoveragePipeline(): Promise<GPURenderPipeline | null>;
 }) {
   const surface = new OffscreenCanvas(1, 1);
   const context = surface.getContext('webgpu');
@@ -189,6 +198,11 @@ export async function createGpuPreviewSlot({
   const groupContents = createGpuPreviewGroupContents();
   const transitionResources: { release(): void }[] = [];
   const pendingPaintRasters: { canvas: OffscreenCanvas; reservation: Reservation }[] = [];
+  const coverageTables: { buffer: GPUBuffer; reservation: Reservation }[] = [];
+  const pendingCoverageInputs: { texture: GPUTexture; reservation: Reservation; bytes: number }[] =
+    [];
+  const pendingCoverageFallbacks: { canvas: HTMLCanvasElement; reservation: Reservation }[] = [];
+  const pendingCoverageTextures: { key: string; entry: TextureEntry }[] = [];
   const targets = new Map<
     string,
     { texture: GPUTexture; reservation: Reservation; bytes: number }
@@ -227,6 +241,19 @@ export async function createGpuPreviewSlot({
       entry.buffer.destroy();
       entry.reservation.release();
     }
+    for (const entry of coverageTables.splice(0)) {
+      entry.buffer.destroy();
+      entry.reservation.release();
+    }
+    for (const entry of pendingCoverageInputs.splice(0)) {
+      entry.texture.destroy();
+      entry.reservation.release();
+    }
+    for (const entry of pendingCoverageFallbacks.splice(0)) {
+      entry.canvas.width = entry.canvas.height = 0;
+      entry.reservation.release();
+    }
+    pendingCoverageTextures.splice(0);
     context.unconfigure();
     outputReservation?.release();
     outputReservation = null;
@@ -242,9 +269,14 @@ export async function createGpuPreviewSlot({
       throw error;
     }
   };
+  const pendingCoverageBytes = () =>
+    pendingCoverageInputs.reduce((sum, entry) => sum + entry.bytes, 0);
   const textureFor = (
     layer: Pick<GpuPreviewLayer, 'source' | 'cache'>,
-    path: string
+    path: string,
+    encoder: GPUCommandEncoder,
+    nextCoverageTable: () => GPUBuffer,
+    spotlightCoveragePipeline: GPURenderPipeline | null
   ): GPUTexture => {
     if (layer.source instanceof VideoFrame || isGroup(layer.source))
       throw new Error('GPU source is not a raster.');
@@ -271,10 +303,94 @@ export async function createGpuPreviewSlot({
     if (previous) dropTexture(key, previous);
     validSize(layer.source, device.limits.maxTextureDimension2D);
     const count = layer.source.width * layer.source.height * 4;
-    const textureBytes = [...textures.values(), ...targets.values()].reduce(
-      (sum, entry) => sum + entry.bytes,
-      0
-    );
+    const textureBytes =
+      [...textures.values(), ...targets.values()].reduce((sum, entry) => sum + entry.bytes, 0) +
+      pendingCoverageBytes();
+    if (isSpotlightDimSource(layer.source) && spotlightCoveragePipeline) {
+      const hasArea = layer.source.region.width > 0 && layer.source.region.height > 0;
+      const inputCount = hasArea ? layer.source.region.width * layer.source.region.height * 4 : 0;
+      if (count + inputCount + textureBytes <= MAX_TEXTURE_BYTES) {
+        let resultReservation: Reservation | undefined;
+        let inputReservation: Reservation | undefined;
+        let tableBuffer: GPUBuffer | undefined;
+        let admitted = false;
+        try {
+          resultReservation = reserve(count);
+          if (hasArea) {
+            inputReservation = reserve(inputCount);
+            tableBuffer = nextCoverageTable();
+          }
+          admitted = true;
+        } catch {
+          inputReservation?.release();
+          resultReservation?.release();
+        }
+        if (admitted && resultReservation) {
+          let resultTexture: GPUTexture | undefined;
+          let inputTexture: GPUTexture | undefined;
+          try {
+            resultTexture = device.createTexture({
+              size: [layer.source.width, layer.source.height],
+              format: 'rgba8unorm',
+              usage: TEXTURE_USAGE,
+            });
+            if (hasArea && inputReservation && tableBuffer) {
+              inputTexture = device.createTexture({
+                size: [layer.source.region.width, layer.source.region.height],
+                format: 'rgba8unorm',
+                usage: TEXTURE_USAGE,
+              });
+              pendingCoverageInputs.push({
+                texture: inputTexture,
+                reservation: inputReservation,
+                bytes: inputCount,
+              });
+              inputReservation = undefined;
+              device.queue.copyExternalImageToTexture(
+                {
+                  source: layer.source.aperture,
+                  origin: [layer.source.region.x, layer.source.region.y],
+                },
+                { texture: inputTexture, premultipliedAlpha: true },
+                [layer.source.region.width, layer.source.region.height]
+              );
+              device.queue.writeBuffer(
+                tableBuffer,
+                0,
+                layer.source.table.buffer,
+                layer.source.table.byteOffset,
+                layer.source.table.byteLength
+              );
+            }
+            encodeSpotlightCoveragePass({
+              device,
+              encoder,
+              pipeline: spotlightCoveragePipeline,
+              inputTexture,
+              resultTexture,
+              tableBuffer,
+              region: layer.source.region,
+              outside: layer.source.outside,
+            });
+            const entry: TextureEntry = {
+              source: layer.source,
+              revision: layer.cache?.revision,
+              texture: resultTexture,
+              reservation: resultReservation,
+              bytes: count,
+            };
+            textures.set(key, entry);
+            pendingCoverageTextures.push({ key, entry });
+            return resultTexture;
+          } catch (error) {
+            resultTexture?.destroy();
+            resultReservation.release();
+            inputReservation?.release();
+            throw error;
+          }
+        }
+      }
+    }
     if (count + textureBytes > MAX_TEXTURE_BYTES)
       throw new Error('GPU preview texture budget exceeded.');
     const reservation = reserve(count);
@@ -285,7 +401,32 @@ export async function createGpuPreviewSlot({
         format: 'rgba8unorm',
         usage: TEXTURE_USAGE,
       });
-      const upload = isPaintSource(layer.source) ? paintRaster(layer.source, count) : layer.source;
+      let upload: HTMLCanvasElement | OffscreenCanvas | ImageBitmap;
+      if (isPaintSource(layer.source)) {
+        upload = paintRaster(layer.source, count);
+      } else if (isSpotlightDimSource(layer.source)) {
+        const fallbackReservation = reserve(count);
+        try {
+          const scratchBytes = layer.source.region.width * layer.source.region.height * 8;
+          const scratch = scratchBytes > 0 ? reserve(scratchBytes) : undefined;
+          let fallbackCanvas: HTMLCanvasElement;
+          try {
+            fallbackCanvas = materializeStockDimFromAperture(layer.source);
+          } finally {
+            scratch?.release();
+          }
+          pendingCoverageFallbacks.push({
+            canvas: fallbackCanvas,
+            reservation: fallbackReservation,
+          });
+          upload = fallbackCanvas;
+        } catch (error) {
+          fallbackReservation.release();
+          throw error;
+        }
+      } else {
+        upload = layer.source;
+      }
       device.queue.copyExternalImageToTexture(
         { source: upload },
         { texture, premultipliedAlpha: true },
@@ -321,11 +462,35 @@ export async function createGpuPreviewSlot({
       }
     >,
     imageFilterPlans: ReadonlyMap<GpuPreviewLayer, SourceImageFilterProgram>,
+    spotlightCoveragePipeline: GPURenderPipeline | null,
     outputTexture?: () => GPUTexture
   ) => {
     const drawBounds = createGpuPreviewDrawBounds();
     const encoder = device.createCommandEncoder();
     let uniformIndex = 0;
+    let coverageTableIndex = 0;
+    const nextCoverageTable = () => {
+      const slotIndex = coverageTableIndex;
+      let entry = coverageTables[slotIndex];
+      if (!entry) {
+        const reservation = reserve(SPOTLIGHT_COVERAGE_TABLE_BYTES);
+        try {
+          entry = {
+            buffer: device.createBuffer({
+              size: SPOTLIGHT_COVERAGE_TABLE_BYTES,
+              usage: SPOTLIGHT_COVERAGE_STORAGE_USAGE,
+            }),
+            reservation,
+          };
+          coverageTables.push(entry);
+        } catch (error) {
+          reservation.release();
+          throw error;
+        }
+      }
+      coverageTableIndex++;
+      return entry.buffer;
+    };
     const renderedGroups = new Map<GpuPreviewGroup, GPUTexture>();
     const contentKey = groupContents();
     const preparedFrames = new Map<VideoFrame, GPUTexture>();
@@ -338,7 +503,13 @@ export async function createGpuPreviewSlot({
     const rasterFor = (layer: Pick<GpuPreviewLayer, 'source' | 'cache'>, path: string) => {
       const previous = !layer.cache && frameRasters.get(layer.source);
       if (previous) return previous;
-      const texture = textureFor(layer, path);
+      const texture = textureFor(
+        layer,
+        path,
+        encoder,
+        nextCoverageTable,
+        spotlightCoveragePipeline
+      );
       if (!layer.cache) frameRasters.set(layer.source, texture);
       return texture;
     };
@@ -359,7 +530,7 @@ export async function createGpuPreviewSlot({
         (sum, entry) => sum + entry.bytes,
         0
       );
-      if (textureBytes + count > MAX_TEXTURE_BYTES)
+      if (textureBytes + count + pendingCoverageBytes() > MAX_TEXTURE_BYTES)
         throw new Error('GPU preview texture budget exceeded.');
       const reservation = reserve(count);
       try {
@@ -733,6 +904,9 @@ export async function createGpuPreviewSlot({
             ).catch(adaptPipelineError);
           await imageFilter.prepare(plan.imageFilters.values()).catch(adaptPipelineError);
         }
+        const spotlightCoveragePipeline = plan.hasSpotlightDim
+          ? await prepareSpotlightCoveragePipeline()
+          : null;
         check(request.signal);
         filter.beginFrame();
         cssFilter?.beginFrame();
@@ -767,6 +941,7 @@ export async function createGpuPreviewSlot({
             plan.staticFilterFrames,
             transitionPlans,
             plan.imageFilters,
+            spotlightCoveragePipeline,
             outputTexture
           ),
         ]);
@@ -811,6 +986,18 @@ export async function createGpuPreviewSlot({
             for (const retained of pendingPaintRasters.splice(0)) {
               retained.canvas.width = retained.canvas.height = 0;
               retained.reservation.release();
+            }
+            for (const entry of pendingCoverageInputs.splice(0)) {
+              entry.texture.destroy();
+              entry.reservation.release();
+            }
+            for (const entry of pendingCoverageFallbacks.splice(0)) {
+              entry.canvas.width = entry.canvas.height = 0;
+              entry.reservation.release();
+            }
+            for (const pending of pendingCoverageTextures.splice(0)) {
+              if (!completed && textures.get(pending.key) === pending.entry)
+                dropTexture(pending.key, pending.entry);
             }
             filter.endFrame(completed);
             cssFilter?.endFrame();
