@@ -171,6 +171,9 @@ export function resolvePresentationDescription(
     input.seekRevision,
     position?.epoch,
     position?.mapRevision,
+    input.cut?.edits.filter(
+      (edit) => edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition)
+    ),
     input.backgroundPending,
     input.playing,
     input.deferFrames,

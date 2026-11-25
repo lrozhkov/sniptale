@@ -557,7 +557,7 @@ async function drawPreparedFrame(
   const raw = frame.source.videoFrame?.();
   if (
     raw &&
-    frame.transition?.blend.plan.sourceSplit === undefined &&
+    frame.transition?.blend.plan.scope !== 'video' &&
     assets.gpu &&
     supportsReviewGpuAnnotationText(scene, dimensions, assets.maximumInFlight)
   ) {
@@ -668,9 +668,9 @@ async function drawPreparedCanvasFrame(
     !!frame.camera,
     frame.resultTime
   );
-  const standalone = frame.transition?.blend.plan.sourceSplit !== undefined;
+  const videoOnly = frame.transition?.blend.plan.scope === 'video';
   const transformMain =
-    (!standalone && frame.transition?.blend.plan.type === 'gl') ||
+    (!videoOnly && frame.transition?.blend.plan.type === 'gl') ||
     (splitScreen && (splitScreen.width < 1 || splitScreen.height < 1 || splitScreen.clip));
   const lane = scene.annotationEffects?.lane;
   const nativeText = lane?.enabled ? lane.textClips : undefined;
@@ -687,10 +687,10 @@ async function drawPreparedCanvasFrame(
   let transition: RenderCanvasLease | undefined;
   try {
     let sample: Drawable = frame.source;
-    if (standalone && frame.transition) {
-      const size = reviewStandaloneTransitionRaster(frame.source.backing);
+    if (videoOnly && frame.transition) {
+      const size = reviewVideoTransitionRaster(frame.source.backing);
       transition = resources.canvas('preview-transition-source', size);
-      await drawStandaloneTransition(
+      await drawVideoTransition(
         frame.source,
         frame.transition,
         transition,
@@ -923,7 +923,7 @@ async function drawPreparedCanvasFrame(
       }
       return reviewPresentedGeometry(scene, dimensions, frame.resultTime, request.camera);
     };
-    if (!standalone && frame.transition && frame.transition.blend.plan.type !== 'fade-black') {
+    if (!videoOnly && frame.transition && frame.transition.blend.plan.type !== 'fade-black') {
       geometry = reviewPresentedGeometry(scene, dimensions, frame.resultTime, request.camera);
       const { blend, frames, resultOffset } = frame.transition;
       const sides = reviewCutTransitionSides(
@@ -987,7 +987,7 @@ async function drawPreparedCanvasFrame(
     } finally {
       context.restore();
     }
-    if (!standalone)
+    if (!videoOnly)
       paintReviewCutBlackout(context, dimensions.backing, frame.transition?.blend ?? null);
     paintPreviewOuterFade(context, dimensions.backing, scene.outerFadePlan, frame.resultTime);
   } finally {
@@ -1021,7 +1021,7 @@ function previewGlJoin(assets: Assets, resources: RenderResources) {
   return assets.glJoin;
 }
 
-function reviewStandaloneTransitionRaster(size: Size) {
+function reviewVideoTransitionRaster(size: Size) {
   const scale = Math.min(1, Math.sqrt((3840 * 2160) / (size.width * size.height)));
   return {
     width: Math.max(1, Math.floor(size.width * scale)),
@@ -1030,7 +1030,7 @@ function reviewStandaloneTransitionRaster(size: Size) {
 }
 
 /** Mix raw source frames before scene composition keeps separate track artwork on its own clock. */
-async function drawStandaloneTransition(
+async function drawVideoTransition(
   source: Frame['source'],
   transition: NonNullable<Frame['transition']>,
   target: RenderCanvasLease,
@@ -1109,13 +1109,13 @@ function admitRender(
     },
   };
   const transition = frame?.transition?.blend.plan;
-  const standalone = frame && transition?.sourceSplit !== undefined;
-  const glRaster = standalone
-    ? reviewStandaloneTransitionRaster(frame.source.backing)
+  const videoOnly = frame && transition?.scope === 'video';
+  const glRaster = videoOnly
+    ? reviewVideoTransitionRaster(frame.source.backing)
     : prepared.dimensions.backing;
   const glAdmissionBytes =
     transition?.type === 'gl' ? glRaster.width * glRaster.height * 12 + 32768 : 0;
-  if (standalone) {
+  if (videoOnly) {
     base.scene.transitionRaster = glRaster;
     if (transition.type === 'gl') base.scene.transitionInputRaster = glRaster;
   }
@@ -1197,7 +1197,7 @@ function admitRender(
     };
   }
   const candidates = [calculatePreviewRenderAllocation(base)];
-  if (!standalone && frame?.transition && frame.transition.blend.plan.type !== 'fade-black') {
+  if (!videoOnly && frame?.transition && frame.transition.blend.plan.type !== 'fade-black') {
     const sides = reviewCutTransitionSides(
       frame.transition.blend,
       frame.transition.frames,

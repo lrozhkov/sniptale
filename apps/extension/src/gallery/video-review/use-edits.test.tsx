@@ -436,3 +436,70 @@ it('inserts a transition from the captured playhead inside a retained ruler rang
     vi.unstubAllGlobals();
   }
 });
+
+it('retains the standalone split offset on movement and sets it from inspector timing', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const edit: ReviewEdit = {
+    id: 'join',
+    kind: 'transition',
+    start: 1,
+    split: 2,
+    end: 4,
+    requestedStart: 1,
+    requestedEnd: 4,
+    effect: { type: 'dissolve' },
+  };
+  const hold: ReviewEdit = {
+    id: 'hold',
+    kind: 'freeze',
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  };
+  const commit = vi.fn(async () => true);
+  let hook!: ReturnType<typeof useReviewEdits>;
+  function Harness() {
+    hook = useReviewEdits({
+      duration: 12,
+      edits: [edit, hold],
+      commit,
+      pause: vi.fn(),
+      seek: vi.fn(),
+      setSelection: vi.fn(),
+      selectedEditId: edit.id,
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    await act(async () => {
+      expect(await hook.commitRange({ kind: 'range', start: 2, end: 5 }, edit)).toBe(false);
+    });
+    expect(commit).not.toHaveBeenCalled();
+    await act(async () => hook.commitRange({ kind: 'range', start: 5.25, end: 8.25 }, edit));
+    expect(commit.mock.calls[0]).toEqual(
+      expect.arrayContaining([expect.objectContaining({ start: 5.25, end: 8.25, split: 6.25 })])
+    );
+    await act(async () =>
+      hook.changeSelectedTransition({ type: 'fade-black', before: 2, after: 1, scope: 'video' })
+    );
+    expect(commit.mock.calls[1]).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          start: 1,
+          end: 4,
+          split: 3,
+          effect: { type: 'fade-black', scope: 'video' },
+        }),
+      ])
+    );
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

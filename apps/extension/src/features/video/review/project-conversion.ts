@@ -198,7 +198,12 @@ export function planReviewProjectConversion(args: {
       });
     throw error;
   }
-  if (document.edits.some((edit) => edit.kind === 'transition'))
+  if (
+    document.edits.some(
+      (edit) =>
+        edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition?.scope === 'video')
+    )
+  )
     return blocked({ kind: 'unmapped-content', field: 'presentation-joins' });
   const authoredCutTransitions = timeline.cuts.filter((cut) => cut.edit.transition !== undefined);
   const compositionJoins: VideoProjectCompositionJoin[] = authoredCutTransitions.length

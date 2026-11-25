@@ -524,3 +524,30 @@ it('replays, undoes and deletes visual transition edits without reconciling othe
   expect(deleted.edits).toEqual([]);
   expect(deleted.advancedContent).toBe(baseline.advancedContent);
 });
+
+it('retains the video override for standalone and cut effects and defaults legacy and scene settings', () => {
+  const range = { id: 'scope', start: 1, end: 3, requestedStart: 1, requestedEnd: 3 };
+  const standalone = { ...range, kind: 'transition', split: 2, effect: { type: 'dissolve' } };
+  const cut = {
+    ...range,
+    kind: 'cut',
+    transition: { type: 'dissolve', before: 0.25, after: 0.25 },
+  };
+  const op = { id: 'op', at: 1, target: 'edit', before: null };
+  for (const [edit, key] of [
+    [standalone, 'effect'],
+    [cut, 'transition'],
+  ] as const) {
+    expect(parseReviewOperation({ ...op, after: edit }, 10)).toMatchObject({ after: edit });
+    const effect = key === 'effect' ? standalone.effect : cut.transition;
+    const withScope = (scope: unknown) => ({ ...edit, [key]: { ...effect, scope } });
+    expect(parseReviewOperation({ ...op, after: withScope('video') }, 10)).toMatchObject({
+      after: withScope('video'),
+    });
+    expect(parseReviewOperation({ ...op, after: withScope('scene') }, 10)).toEqual({
+      ...op,
+      after: edit,
+    });
+    expect(parseReviewOperation({ ...op, after: withScope('overlay') }, 10)).toBeNull();
+  }
+});

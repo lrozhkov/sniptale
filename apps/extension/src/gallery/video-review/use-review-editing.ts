@@ -36,7 +36,7 @@ export function useReviewEditingTools(args: {
   setTimelineSelection(value: ReviewAnchor): void;
   onInvalid(): void;
   session: Session;
-  run(action: () => Promise<unknown>): Promise<unknown>;
+  run(action: () => Promise<unknown>, deferBusy?: true): Promise<unknown>;
   busy: boolean;
   canStart(): boolean;
 }) {
@@ -80,11 +80,18 @@ export function useReviewEditingTools(args: {
       commitReviewEdit({
         session: args.session,
         run: (action) =>
-          args.run(async () => {
-            await args.advancedState.flush();
-            if (context && !args.commands.isCurrent(context, 'temporal')) return;
-            return action();
-          }),
+          args.run(
+            async () => {
+              await args.advancedState.flush();
+              if (context && !args.commands.isCurrent(context, 'temporal')) return;
+              return action();
+            },
+            before?.kind === 'transition' &&
+              after?.kind === 'transition' &&
+              before.split !== after.split
+              ? true
+              : undefined
+          ),
         busy: args.busy,
         exporterPhase: args.exporter.phase,
         canStart: args.canStart,

@@ -1,20 +1,31 @@
-import {
-  parseCompositionJoinSettings,
-  type CompositionJoinSettings,
-} from '../project/scene/composition-join';
+import { parseCompositionJoinSettings } from '../project/scene/composition-join';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
-import type { ReviewAnchor, ReviewTransitionEdit, ReviewEdit } from './types';
+import type {
+  ReviewAnchor,
+  ReviewTransitionEdit,
+  ReviewEdit,
+  ReviewTransitionSettings,
+} from './types';
 
 /** One centisecond gives each side a nonempty interval without binding the tool to keyframes. */
 export const REVIEW_TRANSITION_MIN_SIDE = 0.01;
 
+/** Parse Gallery scope separately from the shared Native join contract. */
+export function parseReviewTransitionSettings(value: unknown): ReviewTransitionSettings | null {
+  if (!isRecord(value)) return null;
+  const { scope, ...effect } = value;
+  if (scope !== undefined && scope !== 'scene' && scope !== 'video') return null;
+  const settings = parseCompositionJoinSettings(effect);
+  return settings && (scope === 'video' ? { ...settings, scope } : settings);
+}
+
 export function parseReviewTransitionEffect(value: unknown): ReviewTransitionEdit['effect'] | null {
   if (!isRecord(value)) return null;
-  const settings = parseCompositionJoinSettings({ ...value, before: 1, after: 1 });
+  const settings = parseReviewTransitionSettings({ ...value, before: 1, after: 1 });
   return settings ? reviewTransitionEffect(settings) : null;
 }
 
-export function reviewTransitionEffect(settings: CompositionJoinSettings) {
+export function reviewTransitionEffect(settings: ReviewTransitionSettings) {
   const { before: _before, after: _after, ...effect } = settings;
   return effect;
 }

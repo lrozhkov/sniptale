@@ -1,5 +1,8 @@
-import { parseReviewTransitionEffect, validReviewTransitionSplit } from './transition-edit';
-import { parseCompositionJoinSettings } from '../project/scene/composition-join';
+import {
+  parseReviewTransitionEffect,
+  parseReviewTransitionSettings,
+  validReviewTransitionSplit,
+} from './transition-edit';
 import { parsePaint } from '@sniptale/foundation/paint';
 import { isReviewSpeedRate } from './speed';
 import { CANVAS_COMMENT_LIMITS } from './comments';
@@ -237,7 +240,7 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
   if (range.start >= range.end || range.requestedStart >= range.requestedEnd) return null;
   if (value['kind'] === 'cut') {
     if (value['transition'] === undefined) return { ...range, kind: 'cut' };
-    const transition = parseCompositionJoinSettings(value['transition']);
+    const transition = parseReviewTransitionSettings(value['transition']);
     return transition ? { ...range, kind: 'cut', transition } : null;
   }
   if (value['kind'] === 'transition') {

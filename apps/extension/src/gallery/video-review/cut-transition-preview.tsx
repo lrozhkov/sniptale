@@ -370,7 +370,9 @@ function useReviewCutTransitionProjection(
   const plans = useMemo(() => {
     if (duration === undefined || !edits) return [];
     const plans = planReviewCutTransitions(duration, edits);
-    return includeStandalone ? plans : plans.filter((plan) => plan.sourceSplit === undefined);
+    return includeStandalone
+      ? plans
+      : plans.filter((plan) => plan.sourceSplit === undefined && plan.scope !== 'video');
   }, [duration, edits, includeStandalone]);
   const blend = reviewCutTransitionAt(binding?.time ?? 0, plans);
   return { plans, blend };

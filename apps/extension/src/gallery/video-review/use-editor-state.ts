@@ -608,7 +608,11 @@ function useReviewEditorBase(resource: LoadedReview) {
     const captured = commands.capture();
     if (captured) commands.admit(captured, apply);
   };
-  const run = (action: () => Promise<unknown>, success?: string, options?: { durableNote: true }) =>
+  const run = (
+    action: () => Promise<unknown>,
+    success?: string,
+    options?: { durableNote?: true; deferBusy?: true }
+  ) =>
     Promise.resolve(
       speechGuard.perform(() =>
         options?.durableNote
@@ -616,7 +620,7 @@ function useReviewEditorBase(resource: LoadedReview) {
               await composer.finishNew({ durable: true });
               await action();
             }, success)
-          : transitions.perform(() => raw(action, success))
+          : transitions.perform(() => raw(action, success, options?.deferBusy))
       )
     );
   const backgroundImport = useReviewBackgroundImport({
@@ -801,7 +805,7 @@ function useReviewEditorTimeline(
     setTimelineSelection: setSelection,
     onInvalid: () => setMessage(translate('gallery.videoReview.invalidEditRange')),
     session,
-    run,
+    run: (action, deferBusy) => run(action, undefined, deferBusy ? { deferBusy: true } : undefined),
     busy,
     canStart,
   });
@@ -972,9 +976,12 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     updateBusy(value);
   };
   const [message, setMessage] = useState<string | null>(null);
-  const raw = async (action: () => Promise<unknown>, success?: string) => {
+  const raw = async (action: () => Promise<unknown>, success?: string, deferBusy?: true) => {
     if (busyRef.current) return;
-    setBusy(true);
+    busyRef.current = true;
+    // Keep action admission synchronous. Show the lock only if the write outlasts the gesture.
+    const busyTimer = deferBusy ? setTimeout(() => updateBusy(true), 180) : undefined;
+    if (!deferBusy) updateBusy(true);
     setMessage(null);
     try {
       await action();
@@ -982,6 +989,7 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     } catch {
       setMessage(translate('gallery.videoReview.saveFailed'));
     } finally {
+      clearTimeout(busyTimer);
       setBusy(false);
     }
   };

@@ -857,3 +857,13 @@ it('refuses to transfer a standalone Gallery transition that Native cannot repre
     issues: [{ kind: 'unmapped-content', field: 'presentation-joins' }],
   });
 });
+
+it('refuses Native transfer of a cut with a video-only transition', () => {
+  const input = fixture();
+  const cut = input.document.edits.find((edit) => edit.kind === 'cut')!;
+  cut.transition = { type: 'dissolve', before: 0.2, after: 0.2, scope: 'video' };
+  expect(planReviewProjectConversion(input)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'presentation-joins' }],
+  });
+});

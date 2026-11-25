@@ -100,6 +100,7 @@ for (const variant of [
 test('authors a standalone transition on the source timeline', async ({ page }, info) => {
   page.setDefaultTimeout(10_000);
   const host = await startHostServer();
+  const theme = page.viewportSize()?.width === 1920 ? 'light' : 'dark';
   const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
   const dialog = page.locator('dialog');
   const tool = dialog
@@ -109,9 +110,9 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
   try {
     await applyHarnessBootstrap(page, {
       preserveMediaLibrary: true,
-      storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': 'dark' },
+      storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
     });
-    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=dark`);
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
     await page.locator('[data-ui="gallery.page.root"]').waitFor();
     await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
     await page.reload();
@@ -131,6 +132,14 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
     const blockBox = (await block.boundingBox())!;
     const x = handleBox.x + handleBox.width / 2;
     const y = handleBox.y + handleBox.height / 2;
+    const toolGroup = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
+    await toolGroup.evaluate((node) => {
+      const fieldset = node.closest('fieldset')!;
+      const observer = new MutationObserver(() => {
+        if (fieldset.disabled) node.setAttribute('data-split-blocked-tools', '');
+      });
+      observer.observe(fieldset, { attributeFilter: ['disabled'] });
+    });
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x + blockBox.width / 5, y, { steps: 5 });
@@ -139,6 +148,8 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
       .poll(async () => Number(await handle.getAttribute('aria-valuenow')))
       .toBeGreaterThan(before + 0.2);
     await expect(block).toHaveAttribute('style', rangeBefore!);
+    await expect(block).not.toHaveAttribute('data-drag-edge', 'split');
+    await expect(toolGroup).not.toHaveAttribute('data-split-blocked-tools', '');
 
     const settings = dialog.locator('[data-ui="gallery.videoReview.cutTransition"]');
     const select = settings.getByRole('button', {
@@ -159,12 +170,63 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
       settings.getByRole('textbox', { name: label('gallery.videoReview.zoomTransitionDuration') })
     ).toHaveCount(0);
 
+    const scope = settings.getByRole('button', {
+      name: label('gallery.videoReview.transitionScope'),
+      exact: true,
+    });
+    const chooseScope = async (key: 'transitionScopeScene' | 'transitionScopeVideo') => {
+      await scope.click();
+      const option = label(`gallery.videoReview.${key}`);
+      await page.getByRole('option', { name: option, exact: true }).click();
+      await expect(scope).toContainText(option);
+      await expect(scope).toBeEnabled();
+    };
+    await expect(scope).toContainText(label('gallery.videoReview.transitionScopeScene'));
+    await chooseScope('transitionScopeVideo');
+    const beforeField = settings.getByRole('textbox', {
+      name: label('gallery.videoReview.cutTransitionBefore'),
+      exact: true,
+    });
+    const afterField = settings.getByRole('textbox', {
+      name: label('gallery.videoReview.cutTransitionAfter'),
+      exact: true,
+    });
+    await expect
+      .poll(async () => Number(await beforeField.inputValue()))
+      .toBeGreaterThan(before + 0.2);
+    const duration = Number(await beforeField.inputValue()) + Number(await afterField.inputValue());
+    await beforeField.fill('0.6');
+    await beforeField.press('Enter');
+    await expect
+      .poll(async () => Number(await handle.getAttribute('aria-valuenow')))
+      .toBeCloseTo(0.6, 2);
+    await expect
+      .poll(async () => Number(await afterField.inputValue()))
+      .toBeCloseTo(duration - 0.6, 2);
+
+    const editBox = (await block.boundingBox())!;
+    const bodyX = editBox.x + editBox.width * 0.65;
+    const bodyY = editBox.y + editBox.height / 2;
+    await page.mouse.move(bodyX, bodyY);
+    await page.mouse.down();
+    await page.mouse.move(bodyX + editBox.width / 2, bodyY, { steps: 5 });
+    await page.mouse.up();
+    await expect
+      .poll(async () => Number(await handle.getAttribute('aria-valuenow')))
+      .toBeGreaterThan(1.1);
+    await expect.poll(async () => Number(await beforeField.inputValue())).toBeCloseTo(0.6, 2);
     const split = await handle.getAttribute('aria-valuenow');
+    const movedBox = (await block.boundingBox())!;
     await block
       .getByRole('button', { name: label('gallery.videoReview.resizeEnd') })
       .press('ArrowRight');
-    await expect.poll(() => block.getAttribute('style')).not.toBe(rangeBefore);
+    await expect
+      .poll(async () => (await block.boundingBox())!.width)
+      .toBeGreaterThan(movedBox.width);
     await expect(handle).toHaveAttribute('aria-valuenow', split!);
+    await expect
+      .poll(() => block.evaluate((node) => getComputedStyle(node).backgroundColor))
+      .toMatch(/^color\(srgb /);
     await page.screenshot({ path: info.outputPath('standalone-transition.png'), fullPage: false });
 
     await dialog.getByRole('button', { name: label('common.actions.close'), exact: true }).click();
@@ -172,6 +234,36 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
     await page.locator('button.gallery-preview-related[title="beta-v1.webm"]').click();
     await expect(block).toHaveCount(1);
     await expect(handle).toHaveAttribute('aria-valuenow', split!);
+    await block.getByRole('button', { name: /^Transition ·/ }).click();
+    await expect(scope).toContainText(label('gallery.videoReview.transitionScopeVideo'));
+    const button = (key: Parameters<typeof label>[0]) =>
+      dialog.getByRole('button', { name: label(key), exact: true });
+    await button('gallery.videoReview.advancedEditing').click();
+    await dialog.getByRole('tab', { name: 'Window header', exact: true }).click();
+    const browserHeader = button('windowHeader.browser');
+    if (await browserHeader.count()) await browserHeader.click();
+    else {
+      await button('windowHeader.type').click();
+      await page.getByRole('option', { name: label('windowHeader.browser'), exact: true }).click();
+    }
+    await dialog.getByRole('tab', { name: 'Background', exact: true }).click();
+    const solid = button('gallery.videoReview.backgroundSolid');
+    if (await solid.count()) await solid.click();
+    else {
+      await button('gallery.videoReview.background').click();
+      await page
+        .getByRole('option', { name: label('gallery.videoReview.backgroundSolid'), exact: true })
+        .click();
+    }
+    await dialog.locator('[data-ui="gallery.videoReview.gradientPresets"] button').first().click();
+    const padding = dialog.getByRole('textbox', {
+      name: label('gallery.videoReview.backgroundPadding'),
+      exact: true,
+    });
+    await padding.fill('12');
+    await padding.press('Enter');
+    await block.getByRole('button', { name: /^Transition ·/ }).click();
+    await expect(scope).toContainText(label('gallery.videoReview.transitionScopeVideo'));
 
     const seam = Number(split);
     await dialog.locator('video').evaluate(async (video: HTMLVideoElement, time) => {
@@ -184,17 +276,32 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
       '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
     );
     await expect(front).toBeVisible();
-    await expect
-      .poll(() =>
-        front.evaluate((canvas: HTMLCanvasElement) => {
-          const context = canvas.getContext('2d');
-          if (!context) return 255;
-          return Math.max(
-            ...context.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data.slice(0, 3)
+    const readPixel = (x: number, y: number) =>
+      front.evaluate(
+        (canvas: HTMLCanvasElement, point) => {
+          const copy = document.createElement('canvas');
+          copy.width = copy.height = 1;
+          const context = copy.getContext('2d')!;
+          context.drawImage(
+            canvas,
+            Math.floor(canvas.width * point.x),
+            Math.floor(canvas.height * point.y),
+            1,
+            1,
+            0,
+            0,
+            1,
+            1
           );
-        })
-      )
-      .toBeLessThan(20);
+          return Math.max(...context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+        },
+        { x, y }
+      );
+    await expect.poll(() => readPixel(0.5, 0.6)).toBeLessThan(20);
+    await expect.poll(() => readPixel(0.025, 0.4)).toBeGreaterThan(35);
+    await chooseScope('transitionScopeScene');
+    await expect.poll(() => readPixel(0.025, 0.4)).toBeLessThan(20);
+    await expect.poll(() => readPixel(0.5, 0.11)).toBeLessThan(20);
     await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
     const downloading = page.waitForEvent('download');
     await dialog
@@ -223,7 +330,7 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
             context.drawImage(video, 0, 0, 2, 2);
             return Math.max(...context.getImageData(1, 1, 1, 1).data.slice(0, 3));
           };
-          return { duration: video.duration, atSeam: await sample(seam), outside: await sample(3) };
+          return { duration: video.duration, atSeam: await sample(seam), outside: await sample(5) };
         } finally {
           video.removeAttribute('src');
           video.load();

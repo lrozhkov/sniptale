@@ -43,20 +43,23 @@ interface ReviewEditRange {
   end: number;
 }
 
+/** Gallery joins default to the scene; an explicit override limits the effect to source pixels. */
+export type ReviewTransitionSettings = CompositionJoinSettings & { scope?: 'video' };
+
 /** A visual effect on retained source time with an independently authored internal seam. */
 export type ReviewTransitionEdit = ReviewEditRange & {
   kind: 'transition';
   split: number;
   effect:
-    | Omit<Extract<CompositionJoinSettings, { type: 'gl' }>, 'before' | 'after'>
-    | Omit<Exclude<CompositionJoinSettings, { type: 'gl' }>, 'before' | 'after'>;
+    | Omit<Extract<ReviewTransitionSettings, { type: 'gl' }>, 'before' | 'after'>
+    | Omit<Exclude<ReviewTransitionSettings, { type: 'gl' }>, 'before' | 'after'>;
 };
 
 export type ReviewEdit =
   | ReviewTransitionEdit
   | (ReviewEditRange &
       (
-        | { kind: 'cut'; transition?: CompositionJoinSettings }
+        | { kind: 'cut'; transition?: ReviewTransitionSettings }
         | { kind: 'speed'; rate: ReviewSpeedRate; audio: 'speed' | 'mute' }
         | {
             kind: 'freeze';

@@ -3,11 +3,15 @@ import {
   reviewTransitionEffect,
   validReviewTransitionSplit,
 } from '../../features/video/review/transition-edit';
-import type { CompositionJoinSettings } from '../../features/video/project/scene/composition-join';
+
 import { reviewEditInsertionRange } from './range-placement';
 import { reviewCommandInsertion, type ReviewCommandContext } from './command-context';
 import { useRef, useState } from 'react';
-import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
+import type {
+  ReviewAnchor,
+  ReviewEdit,
+  ReviewTransitionSettings,
+} from '../../features/video/review/types';
 import {
   createReviewCut,
   createReviewSpeed,
@@ -77,12 +81,24 @@ export function useReviewEdits(props: {
   ) => {
     if (kind === 'transition') {
       const previous = before?.kind === 'transition' ? before : undefined;
+      const moved =
+        previous &&
+        selection.kind === 'range' &&
+        Math.abs(selection.start - previous.start) > 1e-9 &&
+        Math.abs(selection.end - previous.end) > 1e-9;
+      const offset = moved ? selection.start - previous.start : 0;
       return createReviewTransition({
         id: previous?.id ?? 'pending-edit',
-        selection,
+        selection: moved
+          ? {
+              kind: 'range',
+              start: selection.start,
+              end: selection.start + (previous.end - previous.start),
+            }
+          : selection,
         duration: context?.scope.sourceDuration ?? props.duration,
         edits: (context?.document.edits ?? props.edits).filter((edit) => edit.id !== before?.id),
-        ...(previous ? { split: previous.split, effect: previous.effect } : {}),
+        ...(previous ? { split: previous.split + offset, effect: previous.effect } : {}),
       });
     }
     const movedRange =
@@ -205,11 +221,21 @@ export function useReviewEdits(props: {
     changeFreezeDuration,
     changeSelectedFreezeDuration: (duration: number) =>
       selected ? changeFreezeDuration(selected, duration) : undefined,
-    changeSelectedTransition: (transition: CompositionJoinSettings | null) => {
+    changeSelectedTransition: (transition: ReviewTransitionSettings | null) => {
       if (selected?.kind === 'transition') {
         if (!transition) return undefined;
+        const before = selected.split - selected.start;
+        const split =
+          Math.abs(transition.before - before) < 1e-9
+            ? selected.split
+            : selected.start + transition.before;
+        if (!validReviewTransitionSplit(selected.start, split, selected.end)) return undefined;
         props.pause();
-        return props.commit(selected, { ...selected, effect: reviewTransitionEffect(transition) });
+        return props.commit(selected, {
+          ...selected,
+          split,
+          effect: reviewTransitionEffect(transition),
+        });
       }
       if (selected?.kind !== 'cut') return undefined;
       props.pause();

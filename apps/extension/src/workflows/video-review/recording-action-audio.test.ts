@@ -259,7 +259,15 @@ it('projects Quick Edit cuts and speed into the shared archive audio source with
       },
       source: { width: 640, height: 360, duration: 61, mimeType: 'video/webm', size: 100 },
       edits: [
-        { id: 'cut', kind: 'cut', start: 0, end: 20, requestedStart: 0, requestedEnd: 20 },
+        {
+          id: 'cut',
+          kind: 'cut',
+          start: 0,
+          end: 20,
+          requestedStart: 0,
+          requestedEnd: 20,
+          transition: { type: 'dissolve', before: 0.25, after: 0.25, scope: 'video' },
+        },
         {
           id: 'speed',
           kind: 'speed',

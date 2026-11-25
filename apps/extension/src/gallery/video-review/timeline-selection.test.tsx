@@ -501,3 +501,125 @@ it('restores the split display when the pointer releases before command admissio
   expect(split.getAttribute('aria-valuenow')).toBe('3');
   expect(onChangeEdit).not.toHaveBeenCalled();
 });
+
+it('keeps the released split at its pending position and restores it on refusal', async () => {
+  const edit: ReviewEdit = {
+    id: 'join',
+    kind: 'transition',
+    start: 2,
+    split: 3,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+    effect: { type: 'dissolve' },
+  };
+  let finish!: () => void;
+  const write = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const change = vi.fn().mockReturnValueOnce(write);
+  const { block, event } = renderLane({
+    edits: [edit],
+    onChangeEdit: change,
+    time: 0,
+    selection: { kind: 'point', time: 0 },
+  });
+  const split = block.querySelector('[role="slider"]')!;
+  await event(split, 'pointerdown', 300);
+  await event(block, 'pointermove', 375);
+  await event(block, 'pointerup', 375);
+  expect(split.getAttribute('aria-valuenow')).toBe('3.75');
+  expect(block.getAttribute('data-drag-edge')).toBe('split');
+  await act(async () => finish());
+  expect(split.getAttribute('aria-valuenow')).toBe('3');
+  await event(split, 'pointerdown', 300);
+  await event(block, 'pointermove', 350);
+  await event(block, 'pointerup', 350);
+  expect(change).toHaveBeenCalledTimes(2);
+});
+
+it('moves a transition block and its displayed split together in keyframe editing mode', async () => {
+  const edit: ReviewEdit = {
+    id: 'move-join',
+    kind: 'transition',
+    start: 2,
+    split: 2.75,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    effect: { type: 'dissolve' },
+  };
+  const change = vi.fn();
+  const { block, event } = renderLane({
+    edits: [edit],
+    onChangeEdit: change,
+    time: 0,
+    selection: { kind: 'point', time: 0 },
+    snapToKeyframes: true,
+  });
+  await event(block, 'pointerdown', 270);
+  await event(block, 'pointermove', 405, { altKey: true });
+  expect(block.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe('4.1');
+  await event(block, 'pointerup', 405);
+  expect(change).toHaveBeenCalledWith(edit, {
+    kind: 'range',
+    start: expect.closeTo(3.35),
+    end: expect.closeTo(5.35),
+  });
+});
+
+it.each([
+  [4, 'h-[60px]', 'top-1'],
+  [3.5, 'h-[88px]', 'top-[60px]'],
+])('reuses freed overlap rows when speed starts at %s', (start, height, speedRow) => {
+  const transition: ReviewEdit = {
+    id: 'join',
+    kind: 'transition',
+    start: 3,
+    split: 5,
+    end: 8,
+    requestedStart: 3,
+    requestedEnd: 8,
+    effect: { type: 'dissolve' },
+  };
+  const speed: ReviewEdit = {
+    id: 'speed',
+    kind: 'speed',
+    start,
+    end: 7,
+    requestedStart: start,
+    requestedEnd: 7,
+    rate: 2,
+    audio: 'speed',
+  };
+  renderLane({
+    edits: [cut(2, 4), transition, speed],
+    onChangeEdit: vi.fn(),
+    time: 0,
+    selection: { kind: 'point', time: 0 },
+  });
+  const lane = host.querySelector('[data-ui="gallery.videoReview.sourceLane"]')!;
+  expect(lane.classList.contains(height)).toBe(true);
+  expect(
+    lane.querySelector('[data-review-removal-key="edit:join"]')?.classList.contains('top-8')
+  ).toBe(true);
+  expect(
+    lane.querySelector('[data-review-removal-key="edit:speed"]')?.classList.contains(speedRow)
+  ).toBe(true);
+});
+
+it('retains the snap guide when a moved end is rounded to an adjacent float', async () => {
+  const edit = cut(0, 0.118);
+  const { block, event } = renderLane({
+    edits: [edit],
+    onChangeEdit: vi.fn(),
+    time: 0,
+    snapTimes: [1.118],
+    selection: { kind: 'point', time: 0 },
+  });
+  await event(block, 'pointerdown', 5);
+  await event(block, 'pointermove', 105);
+  const guide = block.parentElement!.querySelector<HTMLElement>('.z-20');
+  expect(Number.parseFloat(guide?.style.left ?? '')).toBeCloseTo(11.18);
+  await event(block, 'pointercancel', 105);
+});

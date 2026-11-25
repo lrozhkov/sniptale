@@ -8,7 +8,12 @@ import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './c
 import { useRef, useState, type ReactNode } from 'react';
 import { Film, Scissors, Gauge, Snowflake, Blend } from 'lucide-react';
 import { translate } from '../../platform/i18n';
-import type { ReviewAnchor, ReviewAnnotation, ReviewEdit } from '../../features/video/review/types';
+import type {
+  ReviewAnchor,
+  ReviewAnnotation,
+  ReviewEdit,
+  ReviewTransitionEdit,
+} from '../../features/video/review/types';
 import { reviewTimeLabel } from './controls';
 import { ReviewTrackRow } from './track-row';
 import { ReviewCommentMarkers } from './timeline-comment-markers';
@@ -34,6 +39,9 @@ type SelectionProps = {
   snapToKeyframes?: boolean;
   onEdit?(edit: ReviewEdit): void;
   onChangeEdit?(edit: ReviewEdit, range: ReviewAnchor): void | Promise<void>;
+  projectTransitionMove?:
+    | ((edit: ReviewTransitionEdit, start: number) => { start: number; end: number; split: number })
+    | undefined;
   onSeek(time: number): void;
   onSelect(value: ReviewAnchor): void;
   onComment(annotation: ReviewAnnotation): void;
@@ -47,13 +55,9 @@ export function ReviewSourceLane(props: SelectionProps) {
   const transitionStack = props.edits?.some(
     (edit) => edit.kind === 'transition' && hasReviewEditOverlap(edit, props.edits)
   );
-  const height = transitionStack
-    ? 'h-[88px]'
-    : stacked
-      ? 'h-[60px]'
-      : props.sourceCompact
-        ? 'h-8'
-        : 'h-12';
+  const packing = transitionStack ? packReviewSourceRows(props.edits ?? []) : undefined;
+  const height =
+    packing?.count === 3 ? 'h-[88px]' : stacked ? 'h-[60px]' : props.sourceCompact ? 'h-8' : 'h-12';
   return (
     <ReviewTrackRow track="source" label={translate('gallery.videoReview.sourceVideo')} icon={Film}>
       <div
@@ -84,13 +88,37 @@ export function ReviewSourceLane(props: SelectionProps) {
           />
         ) : null}
         {props.edits?.map((edit) => (
-          <ReviewEditBlock key={edit.id} {...props} onSnap={setGuide} edit={edit} />
+          <ReviewEditBlock
+            key={edit.id}
+            {...props}
+            onSnap={setGuide}
+            edit={edit}
+            row={packing?.rows.get(edit.id)}
+          />
         ))}
         {props.sourceInsertions}
         <ReviewCommentMarkers {...props} />
       </div>
     </ReviewTrackRow>
   );
+}
+
+const reviewSourceRowClasses = ['top-1 h-6 z-[6]', 'top-8 h-6 z-[5]', 'top-[60px] h-6 z-[5]'];
+
+/** Pack half-open intervals so a row becomes available as soon as its last edit ends. */
+function packReviewSourceRows(edits: readonly ReviewEdit[]) {
+  const rows = new Map<string, number>();
+  const rowEnds: number[] = [];
+  const ordered = edits
+    .filter((edit) => edit.kind !== 'freeze')
+    .sort((a, b) => a.start - b.start || Number(b.kind === 'cut') - Number(a.kind === 'cut'));
+  for (const edit of ordered) {
+    const available = rowEnds.findIndex((end) => end <= edit.start);
+    const row = available === -1 ? rowEnds.length : available;
+    rowEnds[row] = edit.end;
+    rows.set(edit.id, row);
+  }
+  return { rows, count: rowEnds.length };
 }
 
 type EditDrag = {
@@ -106,11 +134,17 @@ type EditDrag = {
 };
 
 export function ReviewEditBlock(
-  props: SelectionProps & { edit: ReviewEdit; onSnap(guide: number | null): void }
+  props: SelectionProps & {
+    edit: ReviewEdit;
+    row?: number | undefined;
+    onSnap(guide: number | null): void;
+  }
 ) {
   const { edit, duration, onSnap } = props;
   const snap = useReviewTimelineSnap(props.snapClock);
-  const [preview, setPreview] = useState<{ start: number; end: number } | null>(null);
+  const [preview, setPreview] = useState<{ start: number; end: number; split?: number } | null>(
+    null
+  );
   const [dragEdge, setDragEdge] = useState<EditDrag['edge'] | null>(null);
   const [splitPreview, setSplitPreview] = useState<number | null>(null);
   const drag = useRef<EditDrag | null>(null);
@@ -140,12 +174,20 @@ export function ReviewEditBlock(
     onSnap(null);
   };
   const range = preview ?? edit;
-  const { name, value, caption, covered, position } = reviewEditPresentation(edit, props.edits);
+  const { name, value, caption, covered, position } = reviewEditPresentation(
+    edit,
+    props.edits,
+    props.row
+  );
+  const moveOffset =
+    preview && preview.start !== edit.start && preview.end !== edit.end
+      ? preview.start - edit.start
+      : 0;
+  const visibleSplit =
+    edit.kind === 'transition' ? (splitPreview ?? preview?.split ?? edit.split + moveOffset) : 0;
   const selected = props.selectedEditId === edit.id;
   const bodyCursor =
-    edit.kind === 'freeze' || edit.kind === 'transition'
-      ? 'cursor-default px-0'
-      : 'cursor-grab active:cursor-grabbing px-3';
+    edit.kind === 'freeze' ? 'cursor-default px-0' : 'cursor-grab active:cursor-grabbing px-3';
   const changeSplit = (time: number) => {
     if (edit.kind !== 'transition') return;
     const next = Math.max(
@@ -175,12 +217,9 @@ export function ReviewEditBlock(
       className={[
         'absolute rounded border text-xs',
         position,
-        reviewTimelineItemTone(
-          selected,
-          edit.kind === 'freeze' || edit.kind === 'transition' ? 'neutral' : edit.kind
-        ),
+        reviewTimelineItemTone(selected, edit.kind === 'freeze' ? 'neutral' : edit.kind),
       ].join(' ')}
-      data-drag-edge={dragEdge ?? undefined}
+      data-drag-edge={dragEdge ?? (splitPreview !== null ? 'split' : undefined)}
       style={{
         left: percent(range.start, duration),
         width: percent(range.end - range.start, duration),
@@ -194,10 +233,7 @@ export function ReviewEditBlock(
           target instanceof Element
             ? target.closest('[data-edge]')?.getAttribute('data-edge')
             : null;
-        if (
-          (edit.kind === 'freeze' && edge !== 'end') ||
-          (edit.kind === 'transition' && edge !== 'start' && edge !== 'end' && edge !== 'split')
-        ) {
+        if (edit.kind === 'freeze' && edge !== 'end') {
           (props.beforeAction ?? ((action) => action()))(() => props.onEdit?.(edit));
           return;
         }
@@ -230,10 +266,17 @@ export function ReviewEditBlock(
           return;
         }
         if (current.edge === 'split') return;
+        const deltaPx = event.clientX - current.x;
+        const { projectTransitionMove } = props;
+        const projectMove =
+          current.edge === 'move' && edit.kind === 'transition' && projectTransitionMove
+            ? (start: number) => projectTransitionMove(edit, start)
+            : undefined;
+        const projected = projectMove?.(edit.start + (deltaPx * duration) / current.width);
         const snapped = snapReviewEditDrag({
           snap,
           edge: current.edge,
-          deltaPx: event.clientX - current.x,
+          deltaPx: projected ? 0 : deltaPx,
           duration,
           widthPx: current.width,
           bypass: event.altKey,
@@ -241,19 +284,25 @@ export function ReviewEditBlock(
           boundaries: edit.kind === 'transition' ? undefined : props.boundaries,
           snapTimes: props.snapTimes,
           playhead: props.time,
-          current: edit,
-          keyframeMove: !!props.snapToKeyframes,
+          current: projected ? { ...edit, ...projected } : edit,
+          keyframeMove: edit.kind !== 'transition' && !!props.snapToKeyframes,
         });
-        onSnap(current.edge === 'move' ? snapped.guide : null);
+        const next = projectMove?.(snapped.start) ?? snapped;
+        const guide = snapped.guide;
+        const aligned =
+          !projectMove ||
+          (guide !== null &&
+            Math.min(Math.abs(guide - next.start), Math.abs(guide - next.end)) < 1e-9);
+        onSnap(current.edge === 'move' && aligned ? guide : null);
         if (edit.kind === 'transition') {
           if (current.edge === 'start')
-            snapped.start = Math.min(snapped.start, edit.split - REVIEW_TRANSITION_MIN_SIDE);
+            next.start = Math.min(next.start, edit.split - REVIEW_TRANSITION_MIN_SIDE);
           if (current.edge === 'end')
-            snapped.end = Math.max(snapped.end, edit.split + REVIEW_TRANSITION_MIN_SIDE);
+            next.end = Math.max(next.end, edit.split + REVIEW_TRANSITION_MIN_SIDE);
         }
-        if (snapped.start < snapped.end) {
-          current.range = { start: snapped.start, end: snapped.end };
-          setPreview(current.range);
+        if (next.start < next.end) {
+          current.range = { start: next.start, end: next.end };
+          setPreview(next);
         }
       }}
       onPointerUp={async (event) => {
@@ -264,10 +313,6 @@ export function ReviewEditBlock(
         if (event.currentTarget.hasPointerCapture(event.pointerId))
           event.currentTarget.releasePointerCapture(event.pointerId);
         if (!current) return;
-        if (edit.kind === 'transition') {
-          setPreview(null);
-          setSplitPreview(null);
-        }
         if (!current.moved) {
           setPreview(null);
           setSplitPreview(null);
@@ -292,6 +337,10 @@ export function ReviewEditBlock(
             setSplitPreview(null);
           }
         });
+        if (!committing.current && edit.kind === 'transition') {
+          setPreview(null);
+          setSplitPreview(null);
+        }
       }}
       onPointerCancel={cancel}
       onLostPointerCapture={cancel}
@@ -332,17 +381,18 @@ export function ReviewEditBlock(
           data-edge="split"
           disabled={props.rangeEnabled === false}
           aria-label={translate('gallery.videoReview.transitionSplit')}
-          aria-valuemin={edit.start + REVIEW_TRANSITION_MIN_SIDE}
-          aria-valuemax={edit.end - REVIEW_TRANSITION_MIN_SIDE}
-          aria-valuenow={splitPreview ?? edit.split}
-          aria-valuetext={reviewTimeLabel(splitPreview ?? edit.split)}
+          aria-valuemin={range.start + REVIEW_TRANSITION_MIN_SIDE}
+          aria-valuemax={range.end - REVIEW_TRANSITION_MIN_SIDE}
+          aria-valuenow={visibleSplit}
+          aria-valuetext={reviewTimeLabel(visibleSplit)}
           title={translate('gallery.videoReview.transitionSplit')}
           className="review-transition-split"
           style={{
-            left: percent((splitPreview ?? edit.split) - range.start, range.end - range.start),
+            left: percent(visibleSplit - range.start, range.end - range.start),
           }}
           onKeyDown={(event) => {
             const { key } = event;
+            if (committing.current) return;
             if (key !== 'ArrowLeft' && key !== 'ArrowRight') return;
             event.stopPropagation();
             event.preventDefault();
@@ -383,7 +433,11 @@ function hasReviewEditOverlap(edit: ReviewEdit, edits: readonly ReviewEdit[] | u
 }
 
 /** Source-lane cut/speed geometry keeps both edit kinds selectable during an overlap. */
-function reviewEditPresentation(edit: ReviewEdit, edits: readonly ReviewEdit[] | undefined) {
+function reviewEditPresentation(
+  edit: ReviewEdit,
+  edits: readonly ReviewEdit[] | undefined,
+  row: number | undefined
+) {
   const { name, value, label } = reviewEditCaption(edit);
   const overlap = edit.kind !== 'freeze' && hasReviewEditOverlap(edit, edits);
   const covered =
@@ -393,13 +447,9 @@ function reviewEditPresentation(edit: ReviewEdit, edits: readonly ReviewEdit[] |
         ) ?? [])
       : [];
   const hint = covered.length ? ` · ${translate('gallery.videoReview.cutOverlapHint')}` : '';
-  const position = overlap
-    ? edit.kind === 'transition'
-      ? 'top-[60px] h-6 z-[5]'
-      : edit.kind === 'cut'
-        ? 'top-1 h-6 z-[6]'
-        : 'top-8 h-6 z-[5]'
-    : 'inset-y-1 z-[5]';
+  const stackedRow = row ?? (overlap ? (edit.kind === 'cut' ? 0 : 1) : undefined);
+  const position =
+    stackedRow === undefined ? 'inset-y-1 z-[5]' : reviewSourceRowClasses[stackedRow];
   return {
     name,
     value,

@@ -1291,3 +1291,55 @@ it('selects a freeze body without moving it or changing its duration on drag', a
   expect(onFreezeDurationChange).not.toHaveBeenCalled();
   expect(onChangeEdit).not.toHaveBeenCalled();
 });
+
+it.each([
+  { holdAt: 3, travel: 4, requested: { start: 4, end: 6 }, split: 7.5, width: 2 },
+  { holdAt: 4, travel: 1, requested: { start: 3, end: 5 }, split: 6.5, width: 4 },
+])('moves a full source transition without folding it into a hold at $holdAt', async (test) => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: test.holdAt,
+    end: test.holdAt,
+    requestedStart: test.holdAt,
+    requestedEnd: test.holdAt,
+    duration: 2,
+    frameTime: test.holdAt - 0.02,
+    frameDuration: 0.04,
+  };
+  const edit = {
+    id: 'join',
+    kind: 'transition' as const,
+    start: 2,
+    end: 4,
+    split: 3.5,
+    requestedStart: 2,
+    requestedEnd: 4,
+    effect: { type: 'dissolve' as const },
+  };
+  const change = vi.fn();
+  const { host } = renderTimeline({ duration: 10, edits: [freeze, edit], onChangeEdit: change });
+  const block = host.querySelector<HTMLElement>('[data-edit-kind="transition"]')!;
+  vi.spyOn(block.parentElement!, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 1200, 48)
+  );
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const drag = async (type: string, x: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey: true });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      block.dispatchEvent(event);
+    });
+  await drag('pointerdown', 260);
+  await drag('pointermove', 260 + test.travel * 100);
+  expect(Number.parseFloat(block.style.width)).toBeCloseTo((test.width / 12) * 100);
+  expect(block.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe(
+    String(test.split)
+  );
+  await drag('pointerup', 260 + test.travel * 100);
+  expect(change).toHaveBeenCalledExactlyOnceWith(edit, { kind: 'range', ...test.requested });
+});

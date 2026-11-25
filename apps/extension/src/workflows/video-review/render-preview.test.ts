@@ -4050,28 +4050,44 @@ it('opts into early effects pipeline warm-up only for mounted GPU staging withou
   }
 });
 
-it.each([1.8, 1.6])(
-  'composes only admitted standalone dissolve pixels at PTS %s',
-  async (timestamp) => {
+it.each([
+  ['transition', 1.8],
+  ['transition', 1.6],
+  ['cut', 1.8],
+  ['cut', 1.6],
+] as const)(
+  'composes only admitted %s dissolve pixels on the video plane at PTS %s',
+  async (kind, timestamp) => {
     const { resources, leases } = setup();
     const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
     const signal = new AbortController().signal;
-    const prepared = await renderer.prepare(scene(), dimensions, signal);
+    const decorated = scene();
+    decorated.background = {
+      enabled: true,
+      type: 'solid',
+      color: '#ffffff',
+      layout: { padding: 60, cornerRadius: 10 },
+    };
+    decorated.windowHeader = { ...DEFAULT_WINDOW_HEADER };
+    const prepared = await renderer.prepare(decorated, dimensions, signal);
     const actual =
       await vi.importActual<typeof import('./cut-transition-frames')>('./cut-transition-frames');
     io.transition.mockImplementationOnce(actual.paintReviewCutTransition);
     const source = { ...frame().source, timestamp, draw: vi.fn() };
-    const held = { timestamp: 2, draw: vi.fn(), close: vi.fn() };
+    const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+    const incoming = kind === 'cut' ? 4 : 2;
+    const right = { timestamp: incoming + 0.1, draw: vi.fn(), close: vi.fn() };
     const blend = reviewCutTransitionAt(1.8, [
       {
-        id: 'standalone',
+        id: kind,
+        scope: 'video',
         type: 'dissolve',
         seam: 2,
-        sourceSplit: 2,
+        ...(kind === 'transition' ? { sourceSplit: 2 } : {}),
         before: 0.5,
         after: 0.5,
         left: { start: 1.7, end: 2 },
-        right: { start: 2, end: 4 },
+        right: { start: incoming, end: 5 },
       },
     ])!;
     const output = await renderer.render(
@@ -4081,23 +4097,29 @@ it.each([1.8, 1.6])(
         source,
         sourceTime: 1.8,
         resultTime: 1.8,
-        transition: { blend, frames: { left: held, right: held } },
+        transition: { blend, frames: { left, right } },
       },
       signal
     );
     expect(io.frame).toHaveBeenCalledOnce();
-    expect(io.frame.mock.calls[0]![1]).toMatchObject({ sourceTime: 1.8, currentTime: 1.8 });
-    const expectedSource = timestamp < 1.7 ? held.draw : source.draw;
+    expect(io.frame.mock.calls[0]![1]).toMatchObject({
+      sourceTime: 1.8,
+      currentTime: 1.8,
+      background: { enabled: true, color: '#ffffff' },
+      headerImage: { width: 640, height: 30 },
+    });
+    const expectedSource = timestamp < 1.7 ? left.draw : source.draw;
     if (timestamp < 1.7) expect(source.draw).not.toHaveBeenCalled();
     const scratch = leases.find((lease) => lease.context === expectedSource.mock.calls[0]?.[0]);
     expect(scratch).toBeDefined();
-    expect(held.draw).toHaveBeenCalledWith(
+    expect(right.draw).toHaveBeenCalledWith(
       scratch?.context,
       0,
       0,
       source.backing.width,
       source.backing.height
     );
+    expect(io.blackout.mock.calls[0]![0]).toBe(scratch?.context);
     expect(io.frame.mock.calls[0]![0]).not.toBe(scratch?.context);
     output.release();
     renderer.dispose();
@@ -4123,6 +4145,7 @@ it('keeps an excluded pre-cut decoded sample out of a standalone GL transition',
   const blend = reviewCutTransitionAt(1.8, [
     {
       id: 'standalone',
+      scope: 'video',
       type: 'gl',
       selection: createGlTransitionSelection('BowTie')!,
       easing: 'LINEAR',
@@ -4150,6 +4173,42 @@ it('keeps an excluded pre-cut decoded sample out of a standalone GL transition',
   expect(right.draw).toHaveBeenCalledOnce();
   expect(backend.render).toHaveBeenCalledOnce();
   expect(io.frame).toHaveBeenCalledOnce();
+  output.release();
+  renderer.dispose();
+});
+
+it('renders a standalone fade over the whole output canvas by default', async () => {
+  const { resources } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(scene(), dimensions, signal);
+  const source = { ...frame().source, timestamp: 2, draw: vi.fn() };
+  const held = { timestamp: 2, draw: vi.fn(), close: vi.fn() };
+  const blend = reviewCutTransitionAt(2, [
+    {
+      id: 'transition',
+      type: 'fade-black',
+      seam: 2,
+      sourceSplit: 2,
+      before: 0.5,
+      after: 0.5,
+      left: { start: 0, end: 2 },
+      right: { start: 2, end: 4 },
+    },
+  ])!;
+  const output = await renderer.render(
+    prepared,
+    {
+      ...frame(),
+      source,
+      sourceTime: 2,
+      resultTime: 2,
+      transition: { blend, frames: { left: held, right: held } },
+    },
+    signal
+  );
+  expect(io.blackout).toHaveBeenCalledOnce();
+  expect(io.blackout.mock.calls[0]![0]).toBe(io.frame.mock.calls[0]![0]);
   output.release();
   renderer.dispose();
 });

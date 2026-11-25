@@ -1,4 +1,7 @@
-import { reviewTransitionBlocked } from '../../features/video/review/transition-edit';
+import {
+  REVIEW_TRANSITION_MIN_SIDE,
+  reviewTransitionBlocked,
+} from '../../features/video/review/transition-edit';
 import { useGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
 import {
   glTransitionChoiceValue,
@@ -15,7 +18,6 @@ import {
 } from '../../features/video/project/cursor-trajectory/availability';
 import { reviewFocusSourceRange } from '../../features/video/review/focus-edits';
 import { useReviewRecordingHistory } from './use-recording-history';
-import type { CompositionJoinSettings } from '../../features/video/project/scene/composition-join';
 import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
 import { ReviewTextPhrase } from './speech-phrase';
 import { ReviewTextVoiceForm } from './text-voice-panel';
@@ -31,13 +33,16 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { ColorField, NumericRow, SelectField } from '../../ui/compact-inspector-controls';
-import type { ReviewEdit } from '../../features/video/review/types';
+import type {
+  ReviewEdit,
+  ReviewSelection,
+  ReviewTransitionSettings,
+} from '../../features/video/review/types';
 import { reviewSelectFieldClassName } from './controls';
 import { ReviewOriginalAudioInspector } from './original-audio-inspector';
 import { planReviewActionEdits } from '../../features/video/review/action-edits';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import { translate } from '../../platform/i18n';
-import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { LoadedReview } from './use-session';
@@ -118,7 +123,7 @@ export function createReviewInspectorEditCommands(read: () => EditController) {
       selected(id)?.changeSelectedAudio(value),
     changeFreezeDuration: (id: string, value: number) =>
       selected(id)?.changeSelectedFreezeDuration(value),
-    changeTransition: (id: string, value: CompositionJoinSettings | null) =>
+    changeTransition: (id: string, value: ReviewTransitionSettings | null) =>
       selected(id)?.changeSelectedTransition(value),
   };
 }
@@ -569,7 +574,7 @@ function SelectedEdit(
 
 function authoredTransition(
   edit: Extract<ReviewEdit, { kind: 'cut' | 'transition' }>
-): CompositionJoinSettings | null {
+): ReviewTransitionSettings | null {
   return edit.kind === 'cut'
     ? (edit.transition ?? null)
     : { ...edit.effect, before: edit.split - edit.start, after: edit.end - edit.split };
@@ -579,7 +584,7 @@ function authoredTransition(
 function CutTransitionFields(props: {
   edit: Extract<ReviewEdit, { kind: 'cut' | 'transition' }>;
   disabled: boolean;
-  onChange(value: CompositionJoinSettings | null): Promise<boolean> | undefined;
+  onChange(value: ReviewTransitionSettings | null): Promise<boolean> | undefined;
 }) {
   const glCatalog = useGlTransitionCatalog();
   const standalone = props.edit.kind === 'transition';
@@ -587,7 +592,7 @@ function CutTransitionFields(props: {
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   useEffect(() => setDraft(authoredTransition(props.edit)), [props.edit]);
-  const commit = async (value: CompositionJoinSettings | null) => {
+  const commit = async (value: ReviewTransitionSettings | null) => {
     if (pending.current) return;
     const next = value && value.before + value.after > 0 ? value : null;
     if (JSON.stringify(next) === JSON.stringify(authoredTransition(props.edit))) return;
@@ -604,6 +609,14 @@ function CutTransitionFields(props: {
   const total = draft ? draft.before + draft.after : 0;
   const change = (field: 'total' | 'before' | 'after', value: number) => {
     if (!draft) return null;
+    if (standalone && field !== 'total') {
+      const portion = Math.max(
+        REVIEW_TRANSITION_MIN_SIDE,
+        Math.min(total - REVIEW_TRANSITION_MIN_SIDE, value)
+      );
+      const before = field === 'before' ? portion : total - portion;
+      return { ...draft, before, after: total - before };
+    }
     const next =
       field === 'total'
         ? {
@@ -614,7 +627,7 @@ function CutTransitionFields(props: {
         : { ...draft, [field]: value };
     return next;
   };
-  const timingField = (current: CompositionJoinSettings, field: 'total' | 'before' | 'after') => (
+  const timingField = (current: ReviewTransitionSettings, field: 'total' | 'before' | 'after') => (
     <NumericRow
       appearance="plain"
       className="w-full"
@@ -626,8 +639,14 @@ function CutTransitionFields(props: {
             : 'gallery.videoReview.cutTransitionAfter'
       )}
       value={field === 'total' ? total : current[field]}
-      min={0}
-      max={field === 'total' ? 60 : 60 - current[field === 'before' ? 'after' : 'before']}
+      min={standalone ? REVIEW_TRANSITION_MIN_SIDE : 0}
+      max={
+        standalone
+          ? Math.max(REVIEW_TRANSITION_MIN_SIDE, total - REVIEW_TRANSITION_MIN_SIDE)
+          : field === 'total'
+            ? 60
+            : 60 - current[field === 'before' ? 'after' : 'before']
+      }
       unit="s"
       step={0.05}
       precision={3}
@@ -660,7 +679,11 @@ function CutTransitionFields(props: {
             void commit(null);
             return;
           }
-          const timing = { before: draft?.before ?? 0.25, after: draft?.after ?? 0.25 };
+          const timing = {
+            before: draft?.before ?? 0.25,
+            after: draft?.after ?? 0.25,
+            ...(draft?.scope ? { scope: draft.scope } : {}),
+          };
           if (type === 'dissolve' || type === 'fade-black') {
             void commit({ ...timing, type, ...(draft?.color ? { color: draft.color } : {}) });
             return;
@@ -677,6 +700,19 @@ function CutTransitionFields(props: {
       />
       {draft ? (
         <>
+          <SelectField<'scene' | 'video'>
+            className={reviewSelectFieldClassName}
+            label={translate('gallery.videoReview.transitionScope')}
+            value={draft.scope ?? 'scene'}
+            options={[
+              { value: 'scene', label: translate('gallery.videoReview.transitionScopeScene') },
+              { value: 'video', label: translate('gallery.videoReview.transitionScopeVideo') },
+            ]}
+            onChange={(scope) => {
+              const { scope: _scope, ...settings } = draft;
+              void commit(scope === 'video' ? { ...settings, scope } : settings);
+            }}
+          />
           {draft.type === 'fade-black' ? (
             <ColorField
               className={reviewSelectFieldClassName}
@@ -698,7 +734,12 @@ function CutTransitionFields(props: {
               onChangeEasing={(easing) => void commit({ ...draft, easing })}
             />
           )}
-          {standalone ? null : (
+          {standalone ? (
+            <>
+              {timingField(draft, 'before')}
+              {timingField(draft, 'after')}
+            </>
+          ) : (
             <ReviewDetails
               label={translate('gallery.videoReview.presentationJoinTiming')}
               preferenceId="cut.transition.timing"

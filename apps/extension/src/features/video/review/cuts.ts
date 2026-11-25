@@ -1,12 +1,11 @@
 import {
   evaluateCompositionJoin,
   fitCompositionJoinPortions,
-  type CompositionJoinSettings,
 } from '../project/scene/composition-join';
 import { buildReviewTimeMap, sourceToReviewResult, type ReviewTimeSegment } from './timeline';
 import { reviewTransitionBlocked } from './transition-edit';
 import { isReviewSpeedRate } from './speed';
-import type { ReviewAnchor, ReviewEdit } from './types';
+import type { ReviewAnchor, ReviewEdit, ReviewTransitionSettings } from './types';
 
 /** The supplied index, not a nominal GOP interval, owns selectable cut boundaries. */
 export function nearestReviewBoundary(time: number, boundaries: readonly number[]): number {
@@ -121,7 +120,7 @@ export function reviewPlaybackTime(time: number, edits: readonly ReviewEdit[]): 
 /** Effective result-time window plus admitted source intervals.
  * A freeze side admits its authored physical frame, including a frame inside removed source time.
  */
-export type ReviewCutTransitionPlan = CompositionJoinSettings & {
+export type ReviewCutTransitionPlan = ReviewTransitionSettings & {
   id: string;
   seam: number;
   /** A standalone transition samples the continuous source on both sides of this point. */

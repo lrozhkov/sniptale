@@ -207,7 +207,14 @@ export function createReviewRecordingActionAudioSource(
     document: {
       annotations: [],
       canvasComments: [],
-      edits: structuredClone(args.edits.filter((edit) => edit.kind !== 'transition')),
+      edits: structuredClone(
+        args.edits.flatMap((edit): ReviewEdit[] => {
+          if (edit.kind === 'transition') return [];
+          if (edit.kind !== 'cut' || edit.transition?.scope !== 'video') return [edit];
+          const { transition: _visual, ...cut } = edit;
+          return [cut];
+        })
+      ),
       advancedContent: {
         ...createQuickEditAdvancedContent(),
         actionsEnabled: true,

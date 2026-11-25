@@ -1075,3 +1075,30 @@ it('coalesces only one annotation draft while retaining every unrelated source a
     )
   ).toBe(false);
 });
+
+it('refreshes a paused frame when only the transition scope changes', () => {
+  const describe = resolvePresentationDescription;
+  const range = { id: 'scope', start: 1, end: 3, requestedStart: 1, requestedEnd: 3 };
+  const effect = { type: 'fade-black' as const };
+  const edit = { ...range, kind: 'transition' as const, split: 2, effect };
+  const cut = { file: new File(['video'], 'a.webm'), time: 2, duration: 5, edits: [edit] };
+  const first = describe({ ...props, cut }, {}, null, false, null);
+  const sourceOnly = { ...edit, effect: { ...effect, scope: 'video' as const } };
+  const changed = describe(
+    { ...props, cut: { ...cut, edits: [sourceOnly] } },
+    {},
+    null,
+    false,
+    first
+  );
+  expect(changed.generation).toBe(first.generation + 1);
+  expect(
+    describe(
+      { ...props, cut: { ...cut, time: 2.1, edits: [sourceOnly] } },
+      {},
+      null,
+      false,
+      changed
+    )
+  ).toBe(changed);
+});
