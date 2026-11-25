@@ -639,8 +639,8 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           onRangeCommit={(range) => {
             if (props.editing.mode) void props.editing.commitRange(range);
           }}
-          onChangeEdit={async (edit, range) => {
-            await props.editing.commitRange(range, edit);
+          onChangeEdit={async (edit, range, placement) => {
+            await props.editing.commitRange(range, edit, undefined, undefined, placement);
           }}
           time={props.time}
           playing={props.playing}

@@ -1,5 +1,6 @@
 import {
   parseReviewTransitionEffect,
+  parseReviewTransitionFreezeStart,
   parseReviewTransitionSettings,
   validReviewTransitionSplit,
 } from './transition-edit';
@@ -248,7 +249,18 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
     const effect = parseReviewTransitionEffect(value['effect']);
     if (!finite(split) || !validReviewTransitionSplit(range.start, split, range.end) || !effect)
       return null;
-    return { ...range, kind: 'transition', split, effect };
+    const frozen = value['freezeStart'];
+    const displaySourceStart = value['displaySourceStart'];
+    if (displaySourceStart !== undefined)
+      return frozen === undefined &&
+        finite(displaySourceStart) &&
+        displaySourceStart >= range.start &&
+        displaySourceStart <= range.end
+        ? { ...range, kind: 'transition', split, effect, displaySourceStart }
+        : null;
+    if (frozen === undefined) return { ...range, kind: 'transition', split, effect };
+    const freezeStart = parseReviewTransitionFreezeStart(frozen);
+    return freezeStart ? { ...range, kind: 'transition', split, effect, freezeStart } : null;
   }
   const rate = value['rate'];
   const audio = value['audio'];

@@ -551,3 +551,49 @@ it('retains the video override for standalone and cut effects and defaults legac
     expect(parseReviewOperation({ ...op, after: withScope('overlay') }, 10)).toBeNull();
   }
 });
+
+it('preserves the transition position inside a hold in stored edit operations', () => {
+  const after = {
+    id: 'join',
+    kind: 'transition',
+    start: 3,
+    end: 5,
+    split: 4,
+    requestedStart: 3,
+    requestedEnd: 5,
+    effect: { type: 'dissolve' },
+    freezeStart: { freezeId: 'hold', offset: 0.25 },
+  };
+  const entry = { id: 'move', at: 1, target: 'edit', before: null, after };
+  expect(parseReviewOperation(entry, 10)).toEqual(entry);
+  for (const freezeStart of [
+    null,
+    { freezeId: '', offset: 0 },
+    { freezeId: 'hold', offset: -1 },
+    { freezeId: 'hold', offset: 601 },
+    { freezeId: 'hold', offset: Infinity },
+  ])
+    expect(parseReviewOperation({ ...entry, after: { ...after, freezeStart } }, 10)).toBeNull();
+});
+
+it('preserves a source placement separate from the fitting range before a terminal hold', () => {
+  const after = {
+    id: 'join',
+    kind: 'transition',
+    start: 8,
+    end: 10,
+    split: 9.5,
+    requestedStart: 8,
+    requestedEnd: 10,
+    effect: { type: 'dissolve' },
+    displaySourceStart: 8.5,
+  };
+  const entry = { id: 'move', at: 1, target: 'edit', before: null, after };
+  expect(parseReviewOperation(entry, 10)).toEqual(entry);
+  for (const displaySourceStart of [null, 7.9, 10.1, Infinity])
+    expect(
+      parseReviewOperation({ ...entry, after: { ...after, displaySourceStart } }, 10)
+    ).toBeNull();
+  const conflict = { ...after, freezeStart: { freezeId: 'hold', offset: 0.25 } };
+  expect(parseReviewOperation({ ...entry, after: conflict }, 10)).toBeNull();
+});

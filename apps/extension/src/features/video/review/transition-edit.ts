@@ -1,10 +1,12 @@
 import { parseCompositionJoinSettings } from '../project/scene/composition-join';
+import { createReviewDisplayMap } from './timeline';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type {
   ReviewAnchor,
   ReviewTransitionEdit,
   ReviewEdit,
   ReviewTransitionSettings,
+  ReviewTransitionFreezeStart,
 } from './types';
 
 /** One centisecond gives each side a nonempty interval without binding the tool to keyframes. */
@@ -30,6 +32,41 @@ export function reviewTransitionEffect(settings: ReviewTransitionSettings) {
   return effect;
 }
 
+/** Decode an optional hold-relative position without trusting stored coordinates. */
+export function parseReviewTransitionFreezeStart(
+  value: unknown
+): ReviewTransitionFreezeStart | null {
+  if (!isRecord(value)) return null;
+  const { freezeId, offset } = value;
+  return typeof freezeId === 'string' &&
+    freezeId.length > 0 &&
+    freezeId.length <= 256 &&
+    typeof offset === 'number' &&
+    Number.isFinite(offset) &&
+    offset >= 0 &&
+    offset <= 600
+    ? { freezeId, offset }
+    : null;
+}
+
+/** The rectangle keeps authored seconds on the display clock, including inserted time. */
+export function reviewTransitionDisplayRange(
+  edit: ReviewTransitionEdit,
+  display: ReturnType<typeof createReviewDisplayMap>
+) {
+  const length = edit.end - edit.start;
+  const hold =
+    edit.freezeStart &&
+    display.parts.find((part) => part.segment.freezeId === edit.freezeStart?.freezeId);
+  const start = Math.min(
+    display.duration - length,
+    hold && edit.freezeStart
+      ? hold.start + Math.min(edit.freezeStart.offset, hold.end - hold.start)
+      : display.sourceToDisplay(edit.displaySourceStart ?? edit.start)
+  );
+  return { start, end: start + length, split: start + (edit.split - edit.start) };
+}
+
 export function validReviewTransitionSplit(start: number, split: number, end: number) {
   return (
     Number.isFinite(split) &&
@@ -45,20 +82,24 @@ export function createReviewTransition(args: {
   edits: readonly ReviewEdit[];
   split?: number;
   effect?: ReviewTransitionEdit['effect'];
+  freezeStart?: ReviewTransitionFreezeStart;
+  displaySourceStart?: number;
 }): ReviewTransitionEdit | null {
   if (args.selection.kind !== 'range') return null;
   const { start, end } = args.selection;
+  const { displaySourceStart } = args;
   const split = args.split ?? start + (end - start) / 2;
   if (
     !Number.isFinite(start) ||
     !Number.isFinite(end) ||
     start < 0 ||
     end > args.duration ||
-    !validReviewTransitionSplit(start, split, end) ||
-    args.edits.some((edit) => edit.kind === 'transition' && edit.start < end && edit.end > start)
+    (displaySourceStart !== undefined &&
+      (args.freezeStart || !(displaySourceStart >= start && displaySourceStart <= end))) ||
+    !validReviewTransitionSplit(start, split, end)
   )
     return null;
-  return {
+  const candidate: ReviewTransitionEdit = {
     id: args.id,
     kind: 'transition',
     start,
@@ -67,7 +108,42 @@ export function createReviewTransition(args: {
     requestedEnd: end,
     split,
     effect: args.effect ?? { type: 'dissolve' },
+    ...(args.freezeStart ? { freezeStart: args.freezeStart } : {}),
+    ...(displaySourceStart === undefined ? {} : { displaySourceStart }),
   };
+  return reviewTransitionPlacementOccupied(candidate, args.edits, args.duration) ? null : candidate;
+}
+
+/** Timing on the source and hold clocks defines where a plate is placed. */
+export function sameReviewTransitionPlacement(
+  left: ReviewTransitionEdit,
+  right: ReviewTransitionEdit
+) {
+  return (
+    left.start === right.start &&
+    left.end === right.end &&
+    left.displaySourceStart === right.displaySourceStart &&
+    left.freezeStart?.freezeId === right.freezeStart?.freezeId &&
+    left.freezeStart?.offset === right.freezeStart?.offset
+  );
+}
+
+/** The command and history use the same occupied intervals on the display clock. */
+export function reviewTransitionPlacementOccupied(
+  candidate: ReviewTransitionEdit,
+  edits: readonly ReviewEdit[],
+  duration: number
+) {
+  const display = edits.some((edit) => edit.kind === 'freeze')
+    ? createReviewDisplayMap(duration, edits)
+    : null;
+  const interval = display ? reviewTransitionDisplayRange(candidate, display) : candidate;
+  return edits.some((edit) => {
+    if (edit.kind !== 'transition' || edit.id === candidate.id) return false;
+    const other = display ? reviewTransitionDisplayRange(edit, display) : edit;
+    const tolerance = display ? 1e-9 : 0;
+    return other.start < interval.end - tolerance && other.end > interval.start + tolerance;
+  });
 }
 
 export function hasReviewTransitions(edits: readonly ReviewEdit[]) {

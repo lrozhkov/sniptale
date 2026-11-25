@@ -703,3 +703,46 @@ it('retains freeze extents, speed mapping and cut-only editing intervals', () =>
     })
   ).toEqual({ start: 1, end: 2 });
 });
+
+it('selects and seeks the exact transition interval inside a freeze', () => {
+  const edits: ReviewDocument['edits'] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 3,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    },
+    {
+      id: 'join',
+      kind: 'transition',
+      start: 4,
+      end: 6,
+      split: 5,
+      requestedStart: 4,
+      requestedEnd: 6,
+      effect: { type: 'dissolve' },
+      freezeStart: { freezeId: 'hold', offset: 0.25 },
+    },
+  ];
+  const context = {
+    document: { ...document, edits },
+    advanced: createQuickEditAdvancedState(),
+    duration: 12,
+    markers: [],
+    sourceTime: 4,
+    resultTime: 4.1,
+  };
+  const selected = { kind: 'edit' as const, id: 'join' };
+  expect(reviewSelectionInterval([selected], context)).toEqual({
+    start: 4,
+    end: 4,
+    result: { start: 4.25, end: 6.25 },
+  });
+  expect(reviewSelectionSeekTarget(selected, context)).toEqual({ domain: 'result', time: 4.25 });
+  expect(reviewSelectionSeekTarget(selected, { ...context, resultTime: 5 })).toBeNull();
+});

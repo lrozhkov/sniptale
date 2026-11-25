@@ -1361,6 +1361,27 @@ export function createReviewPreviewRenderer(args: {
       throw new Error('Invalid preview frame time.');
     if ((frame.exportEnhancer || args.exportEnhancer) && frame.source.timestamp === undefined)
       throw new Error('Export enhancement source timestamp is unavailable.');
+    const transition = frame.transition;
+    if (
+      acquireOutput &&
+      frame.source.timestamp === undefined &&
+      transition &&
+      (transition.blend.plan.sourceSplit !== undefined || transition.blend.plan.standaloneSplice)
+    ) {
+      // HTML compatibility capture supplies pixels but no verified PTS. Present the already
+      // admitted endpoint for this side instead of treating the requested time as its timestamp.
+      const endpoint = transition.blend.beforeSeam
+        ? transition.frames.left
+        : transition.frames.right;
+      frame = {
+        ...frame,
+        source: {
+          ...frame.source,
+          timestamp: endpoint.timestamp,
+          draw: endpoint.draw.bind(endpoint),
+        },
+      };
+    }
     const captured = current;
     const callerSignal = signal ?? preparation?.signal;
     if (!callerSignal) throw new Error('Preview scene is stale.');

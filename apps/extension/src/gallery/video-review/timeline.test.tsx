@@ -1071,6 +1071,36 @@ it('resizes a freeze duration through the shared end handle without moving its s
   expect(freeze).toMatchObject({ start: 1, end: 1, frameTime: 0.98, duration: 2 });
 });
 
+it('extends the final freeze with the keyboard when source boundaries are indexed', async () => {
+  const freeze = {
+    id: 'final-hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  };
+  const onFreezeDurationChange = vi.fn();
+  const { host } = renderTimeline({
+    duration: 4,
+    edits: [freeze],
+    boundaries: [0, 2, 4],
+    onFreezeDurationChange,
+  });
+  const handle = host.querySelector(
+    '[data-ui="gallery.videoReview.freezeBlock"] [data-edge="end"]'
+  )!;
+  await act(async () => {
+    handle.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })
+    );
+  });
+  expect(onFreezeDurationChange).toHaveBeenCalledExactlyOnceWith(freeze, 3);
+});
+
 it('reports an unchanged visible source window once while the playhead traverses inserted time', () => {
   const onHistoryRange = vi.fn();
   const edits = [
@@ -1293,9 +1323,23 @@ it('selects a freeze body without moving it or changing its duration on drag', a
 });
 
 it.each([
-  { holdAt: 3, travel: 4, requested: { start: 4, end: 6 }, split: 5.5, width: 2 },
-  { holdAt: 4, travel: 1, requested: { start: 3, end: 5 }, split: 4.5, width: 4 },
-])('moves a full source transition without folding it into a hold at $holdAt', async (test) => {
+  { holdAt: 3, travel: 4, requested: { start: 4, end: 6 }, split: 7.5, placement: { split: 5.5 } },
+  { holdAt: 4, travel: 1, requested: { start: 3, end: 5 }, split: 4.5, placement: { split: 4.5 } },
+  {
+    holdAt: 4,
+    travel: 2.5,
+    requested: { start: 4, end: 6 },
+    split: 6,
+    placement: { split: 5.5, freezeStart: { freezeId: 'hold', offset: 0.5 } },
+  },
+  {
+    holdAt: 9,
+    travel: 6.5,
+    requested: { start: 8, end: 10 },
+    split: 10,
+    placement: { split: 9.5, displaySourceStart: 8.5 },
+  },
+])('keeps the transition width during a move near the hold at $holdAt', async (test) => {
   const freeze = {
     id: 'hold',
     kind: 'freeze' as const,
@@ -1336,11 +1380,16 @@ it.each([
     });
   await drag('pointerdown', 260);
   await drag('pointermove', 260 + test.travel * 100);
-  expect(Number.parseFloat(block.style.width)).toBeCloseTo((test.width / 12) * 100);
-  if (test.width > 2) expect(block.style.clipPath).toContain('polygon');
+  expect(Number.parseFloat(block.style.width)).toBeCloseTo((2 / 12) * 100);
+  expect(block.style.clipPath).toBe('');
+  if (test.holdAt === 4) expect(block.parentElement?.classList.contains('h-[60px]')).toBe(true);
   expect(block.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe(
     String(test.split)
   );
   await drag('pointerup', 260 + test.travel * 100);
-  expect(change).toHaveBeenCalledExactlyOnceWith(edit, { kind: 'range', ...test.requested });
+  expect(change).toHaveBeenCalledExactlyOnceWith(
+    edit,
+    { kind: 'range', ...test.requested },
+    test.placement
+  );
 });

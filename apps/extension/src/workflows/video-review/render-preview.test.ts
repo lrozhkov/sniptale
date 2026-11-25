@@ -4284,3 +4284,48 @@ it('renders a standalone fade over the whole output canvas by default', async ()
   output.release();
   renderer.dispose();
 });
+
+it('previews a standalone transition with verified endpoints when the HTML capture has no PTS', async () => {
+  const { resources } = setup();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(scene(), dimensions, signal);
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'join',
+      type: 'dissolve',
+      seam: 2,
+      before: 1,
+      after: 1,
+      sourceSplit: 2,
+      left: { start: 0, end: 2 },
+      right: { start: 2, end: 6 },
+    },
+  ])!;
+  const source = { backing: dimensions.backing, draw: vi.fn() };
+  const left = { timestamp: 1.95, draw: vi.fn(), close: vi.fn() };
+  const right = { timestamp: 2, draw: vi.fn(), close: vi.fn() };
+  const input = {
+    ...frame(),
+    resultTime: 1.8,
+    source,
+    transition: { blend, frames: { left, right } },
+  };
+  try {
+    const presented = await renderer.renderPresentation(prepared, input, signal, vi.fn());
+    expect(presented.outputKind).toBe('canvas2d');
+    expect(presented.representedMediaTime).toBe(left.timestamp);
+    presented.release();
+    expect(io.frame).toHaveBeenCalledTimes(2);
+    for (const [context, scene] of io.frame.mock.calls) scene.sample.draw(context, 0, 0, 10, 10);
+    expect(left.draw).toHaveBeenCalledOnce();
+    expect(right.draw).toHaveBeenCalledOnce();
+    expect(source.draw).not.toHaveBeenCalled();
+    await expect(renderer.render(prepared, input, signal)).rejects.toThrow(
+      'Transition source timestamp is unavailable.'
+    );
+  } finally {
+    prepared.release();
+    renderer.dispose();
+  }
+});

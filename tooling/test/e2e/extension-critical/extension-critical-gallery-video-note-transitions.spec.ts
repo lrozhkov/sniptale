@@ -412,26 +412,186 @@ test('drags a standalone transition over a cut and across a freeze without chang
 
     await button('gallery.videoReview.advancedEditing').click();
     await button('gallery.videoReview.sourceVideo').click();
-    const holdAt = await coordinate(8);
+    const holdAt = await coordinate(11.5);
     await page.mouse.click(holdAt.x, holdAt.y);
     await button('gallery.videoReview.freezeFrame').click();
     await expect(freeze).toHaveCount(1);
     const freezeStart = await startOf(freeze);
-    await dragTo(freezeStart - 1, async () => {
-      await expect(transition).toHaveCSS('clip-path', /polygon/);
-    });
+    const originalWidth = (await transition.boundingBox())!.width;
+    const checkPlate = async () => {
+      const plate = (await transition.boundingBox())!;
+      const hold = (await freeze.boundingBox())!;
+      expect(Math.abs(plate.width - originalWidth)).toBeLessThan(2);
+      expect(plate.y >= hold.y + hold.height || hold.y >= plate.y + plate.height).toBe(true);
+      await expect(transition).toHaveCSS('clip-path', 'none');
+    };
+    await dragTo(freezeStart - 1, checkPlate);
     await expect.poll(() => startOf(transition)).toBeCloseTo(freezeStart - 1, 1);
-    await expect(transition).toHaveCSS('clip-path', /polygon/);
+    await checkPlate();
+    await expect(dialog.getByRole('button', { name: 'Autosave: Saved' })).toBeVisible();
+    await page.reload();
+    await expect.poll(() => startOf(transition)).toBeCloseTo(freezeStart - 1, 1);
+    await checkPlate();
+    await dragTo(freezeStart + 0.25, checkPlate);
+    await expect.poll(() => startOf(transition)).toBeCloseTo(freezeStart + 0.25, 1);
+    await checkPlate();
+    await expect.poll(() => startOf(cut)).toBe(cutStart);
+    const savedStart = await startOf(transition);
+    await expect(dialog.getByRole('button', { name: 'Autosave: Saved' })).toBeVisible();
+    await page.reload();
+    await expect(transition).toHaveCount(1);
+    await expect.poll(() => startOf(transition)).toBeCloseTo(savedStart, 2);
+    await checkPlate();
+    const front = dialog.locator(
+      '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
+    );
+    const brightness = () =>
+      front.evaluate((canvas: HTMLCanvasElement) => {
+        const copy = document.createElement('canvas');
+        copy.width = copy.height = 1;
+        const context = copy.getContext('2d')!;
+        context.drawImage(canvas, 0, 0, 1, 1);
+        const rgba = context.getImageData(0, 0, 1, 1).data;
+        return rgba[3] === 255 ? Math.max(...rgba.slice(0, 3)) : -1;
+      });
+    const beforeTransition = await coordinate(freezeStart + 0.1);
+    await ruler.click({
+      position: { x: beforeTransition.x - (await ruler.boundingBox())!.x, y: 8 },
+    });
+    await expect.poll(brightness).toBeGreaterThan(40);
+    await page.screenshot({ path: info.outputPath('transition-over-freeze.png'), fullPage: false });
+    const plate = (await transition.boundingBox())!;
+    await transition.click({ position: { x: plate.width / 4, y: plate.height / 2 } });
+    await expect
+      .poll(async () => Number(await plane.getAttribute('aria-valuenow')))
+      .toBeCloseTo(savedStart, 1);
+    const settings = dialog.locator('[data-ui="gallery.videoReview.cutTransition"]');
+    const preset = settings.getByRole('button', { name: 'Transition', exact: true });
+    if (!(await preset.isVisible()))
+      await dialog
+        .locator('summary')
+        .filter({ hasText: /^Transition$/ })
+        .click();
+    await preset.click();
+    await page
+      .getByRole('option', {
+        name: translate('gallery.videoReview.cutFadeColor', 'en'),
+        exact: true,
+      })
+      .click();
+    const split = Number(await transition.getByRole('slider').getAttribute('aria-valuenow'));
+    const seam = await coordinate(split);
+    await ruler.click({ position: { x: seam.x - (await ruler.boundingBox())!.x, y: 8 } });
     await expect
       .poll(async () => {
-        const end = Number(await transition.getAttribute('data-review-snap-end'));
-        const freezeEnd = Number(await freeze.getAttribute('data-review-snap-end'));
-        return end - (await startOf(transition)) - (freezeEnd - freezeStart);
+        const rendered = await brightness();
+        return rendered < 0 ? Infinity : rendered;
       })
-      .toBeCloseTo(2, 1);
-    await expect.poll(() => startOf(cut)).toBe(cutStart);
-    await page.screenshot({ path: info.outputPath('transition-over-freeze.png'), fullPage: false });
+      .toBeLessThan(30);
   } finally {
+    await new Promise<void>((resolve, reject) =>
+      host.server.close((error) => (error ? reject(error) : resolve()))
+    );
+  }
+});
+
+test('previews and plays ordinary standalone transitions on moving footage', async ({
+  page,
+}, info) => {
+  const host = await startHostServer();
+  const dialog = page.locator('dialog');
+  const button = (key: Parameters<typeof translate>[0]) =>
+    dialog.getByRole('button', { name: translate(key, 'en'), exact: true });
+  const tool = dialog
+    .locator('[data-ui="gallery.videoReview.editingTools"]')
+    .getByRole('button', { name: 'Transition', exact: true });
+  const front = dialog.locator(
+    '[data-ui="gallery.videoReview.manualPreview"] canvas[data-preview-front="true"]'
+  );
+  const errors: string[] = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => {
+    if (/Presentation failed|transition.*unavailable|gpu.+overlap/i.test(message.text()))
+      errors.push(message.text());
+  });
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': 'en' },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+    const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+    const seek = async (time: number) => {
+      const box = (await ruler.boundingBox())!;
+      const duration = Number(await plane.getAttribute('aria-valuemax'));
+      await ruler.click({ position: { x: (box.width * time) / duration, y: 8 } });
+    };
+    await seek(2);
+    await tool.click();
+    await seek(7);
+    await tool.click();
+    await expect(dialog.locator('[data-edit-kind="transition"]')).toHaveCount(2);
+    const settings = dialog.locator('[data-ui="gallery.videoReview.cutTransition"]');
+    const preset = settings.getByRole('button', { name: 'Transition', exact: true });
+    if (!(await preset.isVisible()))
+      await dialog
+        .locator('summary')
+        .filter({ hasText: /^Transition$/ })
+        .click();
+    await preset.click();
+    await page.getByRole('option', { name: 'Directional slide', exact: true }).click();
+    await expect(preset).toContainText('Directional slide');
+
+    await button('gallery.videoReview.advancedEditing').click();
+    const annotationTrack = dialog.locator(
+      '[data-review-header-track="annotationEffects"] [data-review-track-select]'
+    );
+    await seek(7);
+    await annotationTrack.click();
+    for (let count = 1; count <= 3; count++) {
+      await button('gallery.videoReview.annotationEffectsAdd').click();
+      await page.getByRole('option', { name: 'Title', exact: true }).click();
+      await expect(
+        dialog.locator(
+          '[data-ui="gallery.videoReview.annotationEffectsLane"] [data-annotation-effect-id]'
+        )
+      ).toHaveCount(count);
+    }
+    const video = dialog.locator('video').first();
+    const failed = dialog.getByText('Could not render preview', { exact: true });
+    await dialog.evaluate((node) => {
+      new MutationObserver(() => {
+        if (node.textContent?.includes('Could not render preview'))
+          node.setAttribute('data-test-preview-failed', '');
+      }).observe(node, { childList: true, subtree: true, characterData: true });
+    });
+    for (const time of [2.25, 7.25, 3.25]) {
+      await seek(time);
+      await expect
+        .poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime))
+        .toBeCloseTo(time, 1);
+      await expect(front).toBeVisible();
+      await expect(failed).toHaveCount(0);
+      await button('gallery.videoReview.play').click();
+      await expect
+        .poll(() => video.evaluate((node: HTMLVideoElement) => node.currentTime))
+        .toBeGreaterThan(time + 0.8);
+      await expect(failed).toHaveCount(0);
+      await button('gallery.videoReview.pause').click();
+    }
+    await expect(dialog).not.toHaveAttribute('data-test-preview-failed');
+    expect(errors).toEqual([]);
+  } finally {
+    await info.attach('preview-errors', {
+      body: JSON.stringify(errors),
+      contentType: 'application/json',
+    });
     await new Promise<void>((resolve, reject) =>
       host.server.close((error) => (error ? reject(error) : resolve()))
     );

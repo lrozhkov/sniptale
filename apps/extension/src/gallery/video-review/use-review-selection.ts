@@ -1,3 +1,4 @@
+import { reviewTransitionDisplayRange } from '../../features/video/review/transition-edit';
 import { projectReviewVisualAnchor } from '../../features/video/review/visual-anchor';
 import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
 import { resolveReviewTimelineSelection } from './timeline-batch-selection';
@@ -138,6 +139,22 @@ function selectionIntervals(
       return point(selection.time);
     case 'edit': {
       const edit = document.edits.find((item) => item.id === selection.id);
+      if (edit?.kind === 'transition' && segments.some((segment) => segment.kind === 'freeze')) {
+        const display = createReviewDisplayMap(duration, document.edits);
+        const view = reviewTransitionDisplayRange(edit, display);
+        const occupiesHold = display.parts.some(
+          (part) =>
+            part.segment.kind === 'freeze' &&
+            part.segment.resultEnd > part.segment.resultStart &&
+            (part.segment.freezeId === edit.freezeStart?.freezeId ||
+              (part.start < view.end && part.end > view.start))
+        );
+        if (occupiesHold)
+          return ranges(
+            { start: display.displayToResult(view.start), end: display.displayToResult(view.end) },
+            'result'
+          );
+      }
       if (edit?.kind !== 'freeze') return ranges(edit);
       const hold = segments.find((part) => part.freezeId === edit.id);
       return hold ? ranges({ start: hold.resultStart, end: hold.resultEnd }, 'result') : [];

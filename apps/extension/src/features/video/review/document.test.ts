@@ -1080,3 +1080,85 @@ it.each(['source', 'result'] as const)(
     }
   }
 );
+
+it('commits and replays disjoint transitions with the same retained fallback inside a hold', () => {
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 6,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  };
+  const transition = (id: string, start: number) => ({
+    id,
+    kind: 'transition' as const,
+    start,
+    end: start + 1,
+    split: start + 0.5,
+    requestedStart: start,
+    requestedEnd: start + 1,
+    effect: { type: 'dissolve' as const },
+  });
+  const first = transition('a', 1);
+  const second = transition('b', 8);
+  const operations: ReviewOperation[] = [hold, first, second].map((after, index) => ({
+    id: `add-${index}`,
+    at: index + 1,
+    target: 'edit',
+    before: null,
+    after,
+  }));
+  const movedFirst = {
+    ...transition(first.id, 4),
+    freezeStart: { freezeId: hold.id, offset: 0.25 },
+  };
+  const movedSecond = {
+    ...transition(second.id, 4),
+    freezeStart: { freezeId: hold.id, offset: 2.25 },
+  };
+  const moveFirst: ReviewOperation = {
+    id: 'move-1',
+    at: 4,
+    target: 'edit',
+    before: first,
+    after: movedFirst,
+  };
+  const moveSecond: ReviewOperation = {
+    id: 'move-2',
+    at: 5,
+    target: 'edit',
+    before: second,
+    after: movedSecond,
+  };
+  const document = replayReviewHistory([...operations, moveFirst], 4, source);
+  const accepted = applyReviewOperation(document, moveSecond, source);
+  expect(accepted.edits).toContainEqual(movedSecond);
+  expect(replayReviewHistory([...operations, moveFirst, moveSecond], 5, source)).toEqual(accepted);
+  expect(() =>
+    applyReviewOperation(
+      document,
+      {
+        ...moveSecond,
+        after: { ...movedSecond, freezeStart: { freezeId: hold.id, offset: 0.5 } },
+      },
+      source
+    )
+  ).toThrow(/overlap/i);
+  expect(() =>
+    applyReviewOperation(
+      accepted,
+      {
+        id: 'shorten',
+        at: 6,
+        target: 'edit',
+        before: hold,
+        after: { ...hold, duration: 0.2 },
+      },
+      source
+    )
+  ).not.toThrow();
+});

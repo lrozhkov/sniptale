@@ -46,14 +46,24 @@ interface ReviewEditRange {
 /** Gallery joins default to the scene; an explicit override limits the effect to source pixels. */
 export type ReviewTransitionSettings = CompositionJoinSettings & { scope?: 'video' };
 
-/** A visual effect on retained source time with an independently authored internal seam. */
-export type ReviewTransitionEdit = ReviewEditRange & {
-  kind: 'transition';
+/** Display-clock seconds from the start of an inserted freeze. */
+export type ReviewTransitionFreezeStart = { freezeId: string; offset: number };
+
+/** Authored split and optional start independent of the source interval used as a fallback. */
+export type ReviewTransitionPlacement = {
   split: number;
-  effect:
-    | Omit<Extract<ReviewTransitionSettings, { type: 'gl' }>, 'before' | 'after'>
-    | Omit<Exclude<ReviewTransitionSettings, { type: 'gl' }>, 'before' | 'after'>;
+  freezeStart?: ReviewTransitionFreezeStart;
+  displaySourceStart?: number;
 };
+
+/** A visual effect on retained source time with an independently authored internal seam. */
+export type ReviewTransitionEdit = ReviewEditRange &
+  ReviewTransitionPlacement & {
+    kind: 'transition';
+    effect:
+      | Omit<Extract<ReviewTransitionSettings, { type: 'gl' }>, 'before' | 'after'>
+      | Omit<Exclude<ReviewTransitionSettings, { type: 'gl' }>, 'before' | 'after'>;
+  };
 
 export type ReviewEdit =
   | ReviewTransitionEdit

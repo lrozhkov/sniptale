@@ -716,9 +716,9 @@ it('admits the authorized hold PTS only during its visible interval in a mixed f
       kind: 'transition',
       start: 2,
       split: 3,
-      end: 4,
+      end: 6,
       requestedStart: 2,
-      requestedEnd: 4,
+      requestedEnd: 6,
       effect: { type: 'dissolve' },
     },
   ];
@@ -733,7 +733,7 @@ it('admits the authorized hold PTS only during its visible interval in a mixed f
     edits,
     offset: fragment.result.start,
   });
-  const frames = { left: frame(3), right: frame(3.1) };
+  const frames = { left: frame(2.98), right: frame(2.98) };
   const sampledHold = frame(2.98);
   const adjacent = frame(2.985);
   const endpoint = (at: number, moving: ReviewTransitionSample) => {

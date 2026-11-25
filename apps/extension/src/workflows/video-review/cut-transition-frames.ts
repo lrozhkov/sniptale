@@ -332,9 +332,12 @@ export function selectReviewCutTransitionSource<
   moving: T
 ): T | ReviewTransitionSample {
   const range =
+    blend.plan.movingRange ??
     standaloneTransitionIsland(blend.plan) ??
     (blend.beforeSeam ? blend.plan.left : blend.plan.right);
-  const heldFrameTime = blend.heldFrameTime ?? reviewStandaloneHeldFrameTime(blend.plan);
+  const heldFrameTime =
+    blend.heldFrameTime ??
+    (blend.plan.movingRange ? undefined : reviewStandaloneHeldFrameTime(blend.plan));
   const admitted =
     heldFrameTime === undefined
       ? isReviewTransitionFrame(moving.timestamp, range)

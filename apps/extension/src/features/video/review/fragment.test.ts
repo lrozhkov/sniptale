@@ -133,7 +133,7 @@ it('exports the visible side of a standalone splice outside its authored source 
   });
 });
 
-it('retains a paused standalone transition in a fragment containing only inserted time', () => {
+it('retains the authored blend clock in a fragment containing only inserted time', () => {
   const edits: ReviewEdit[] = [
     {
       id: 'hold',
@@ -169,7 +169,7 @@ it('retains a paused standalone transition in a fragment containing only inserte
     offset: fragment.result.start,
   });
   expect(reviewCutTransitionAt(0.25, plans)).toMatchObject({
-    incoming: 0.5,
+    incoming: 0.875,
     plan: { id: 'join', left: { frameTime: 4.98 }, right: { frameTime: 4.98 } },
   });
 });
@@ -295,3 +295,52 @@ it('keeps the maximum hold duration at a fractional insertion point', () => {
 
   expect(fragment?.edits).toContainEqual(hold);
 });
+
+it.each([3.25, 3])(
+  'keeps a transition in the fragment containing only the hold at %s',
+  (secondStart) => {
+    const hold = (id: string, start: number, frameTime: number): ReviewEdit => ({
+      id,
+      kind: 'freeze',
+      start,
+      end: start,
+      requestedStart: start,
+      requestedEnd: start,
+      duration: 2,
+      frameTime,
+      frameDuration: 0.04,
+    });
+    const edits: ReviewEdit[] = [
+      hold('first-hold', 3, 2.98),
+      hold('second-hold', secondStart, 3.22),
+      {
+        id: 'join',
+        kind: 'transition',
+        start: 3,
+        split: 4,
+        end: 5,
+        requestedStart: 3,
+        requestedEnd: 5,
+        effect: { type: 'fade-black' },
+        freezeStart: { freezeId: 'first-hold', offset: 0.75 },
+      },
+    ];
+    const result = { start: 5.4, end: 5.6 };
+    const fragment = createReviewFragment({
+      ...input,
+      edits,
+      snapToKeyframes: false,
+      selection: { kind: 'range', start: secondStart, end: secondStart, result },
+    })!;
+    expect(fragment.edits.some((edit) => edit.id === 'first-hold')).toBe(false);
+    const full = reviewCutTransitionAt(5.5, planReviewCutTransitions(10, edits))!;
+    const plans = planReviewCutTransitions(10, fragment.edits, { edits, offset: result.start });
+    const local = reviewCutTransitionAt(5.5 - result.start, plans);
+    expect(local?.incoming).toBeCloseTo(full.incoming);
+    expect(local?.black).toBeCloseTo(full.black);
+    expect(local?.plan).toMatchObject({
+      left: { frameTime: 3.22 },
+      right: { frameTime: 3.22 },
+    });
+  }
+);

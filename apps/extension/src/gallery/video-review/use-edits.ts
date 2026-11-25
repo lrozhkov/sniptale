@@ -2,6 +2,7 @@ import {
   createReviewTransition,
   reviewTransitionEffect,
   validReviewTransitionSplit,
+  sameReviewTransitionPlacement,
 } from '../../features/video/review/transition-edit';
 
 import { reviewEditInsertionRange } from './range-placement';
@@ -9,6 +10,7 @@ import { reviewCommandInsertion, type ReviewCommandContext } from './command-con
 import { useRef, useState } from 'react';
 import type {
   ReviewAnchor,
+  ReviewTransitionPlacement,
   ReviewEdit,
   ReviewTransitionSettings,
 } from '../../features/video/review/types';
@@ -77,11 +79,13 @@ export function useReviewEdits(props: {
     kind: RangeEditKind,
     selection: ReviewAnchor,
     before: ReviewEdit | null = null,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    placement?: ReviewTransitionPlacement
   ) => {
     if (kind === 'transition') {
       const previous = before?.kind === 'transition' ? before : undefined;
       const moved =
+        !placement &&
         previous &&
         selection.kind === 'range' &&
         Math.abs(selection.start - previous.start) > 1e-9 &&
@@ -99,6 +103,7 @@ export function useReviewEdits(props: {
         duration: context?.scope.sourceDuration ?? props.duration,
         edits: (context?.document.edits ?? props.edits).filter((edit) => edit.id !== before?.id),
         ...(previous ? { split: previous.split + offset, effect: previous.effect } : {}),
+        ...(placement ? placement : {}),
       });
     }
     const movedRange =
@@ -134,7 +139,8 @@ export function useReviewEdits(props: {
     selection: ReviewAnchor,
     before: ReviewEdit | null = null,
     requestedKind?: RangeEditKind,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    placement?: ReviewTransitionPlacement
   ) => {
     const kind = before?.kind ?? requestedKind ?? mode;
     if (!kind || kind === 'freeze' || pending.current) return false;
@@ -143,7 +149,7 @@ export function useReviewEdits(props: {
       ? validReviewTransitionSplit(before.start, selection.time, before.end)
         ? { ...before, split: selection.time }
         : null
-      : candidate(kind, selection, before, context);
+      : candidate(kind, selection, before, context, placement);
     const after = planned && {
       ...planned,
       id: before?.id ?? crypto.randomUUID(),
@@ -157,7 +163,10 @@ export function useReviewEdits(props: {
       before &&
       after.start === before.start &&
       after.end === before.end &&
-      (!split || before.split === selection.time)
+      (!split || before.split === selection.time) &&
+      (before.kind !== 'transition' ||
+        after.kind !== 'transition' ||
+        sameReviewTransitionPlacement(before, after))
     )
       return true;
     if (!context) props.pause();

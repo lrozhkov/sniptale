@@ -28,7 +28,7 @@ export function reviewVisibleEditBoundaries(edits: readonly ReviewEdit[]): numbe
     );
 }
 
-/** Edits on one lane cannot overlap each other; cuts and speed retain independent lanes. */
+/** Cut and speed own disjoint source ranges. Transition placement can also occupy inserted time. */
 function validateReviewEditIntervals(duration: number, edits: readonly ReviewEdit[]): void {
   for (const edit of edits) {
     if (edit.kind !== 'freeze') continue;
@@ -56,7 +56,7 @@ function validateReviewEditIntervals(duration: number, edits: readonly ReviewEdi
       if (
         !Number.isFinite(edit.start) ||
         !Number.isFinite(edit.end) ||
-        edit.start < previousEnd ||
+        (kind !== 'transition' && edit.start < previousEnd) ||
         edit.start < 0 ||
         edit.start >= edit.end ||
         edit.end > duration

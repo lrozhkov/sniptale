@@ -2,7 +2,13 @@ import {
   evaluateCompositionJoin,
   fitCompositionJoinPortions,
 } from '../project/scene/composition-join';
-import { buildReviewTimeMap, sourceToReviewResult, type ReviewTimeSegment } from './timeline';
+import {
+  buildReviewTimeMap,
+  createReviewDisplayMap,
+  sourceToReviewResult,
+  type ReviewTimeSegment,
+} from './timeline';
+import { reviewTransitionDisplayRange } from './transition-edit';
 import { isReviewSpeedRate } from './speed';
 import type {
   ReviewAnchor,
@@ -131,8 +137,11 @@ export type ReviewCutTransitionPlan = ReviewTransitionSettings & {
   sourceSplit?: number;
   /** A standalone split that resolves to an existing cut uses its physical seam. */
   standaloneSplice?: true;
-  /** Inserted result time keeps the same phase in a standalone source transition. */
+  /** Inserted result time admits the selected physical frame during its visible interval. */
   holds?: readonly { start: number; end: number; frameTime: number }[];
+  /** Moving footage admitted around a split that uses a fixed freeze frame on both sides. */
+  movingRange?: { start: number; end: number };
+
   left: { start: number; end: number; frameTime?: number };
   right: { start: number; end: number; frameTime?: number };
 };
@@ -265,6 +274,25 @@ function clipReviewTransitionRange(
   return undefined;
 }
 
+function clipReviewTransitionHold(
+  plan: ReviewCutTransitionPlan,
+  segments: readonly ReviewTimeSegment[]
+): ReviewCutTransitionPlan['left'] | undefined {
+  const selectedHold = segments.find(
+    (part) =>
+      part.kind === 'freeze' &&
+      part.resultStart < plan.seam + plan.after &&
+      part.resultEnd > plan.seam - plan.before &&
+      plan.holds?.some(
+        (hold) =>
+          hold.frameTime === part.frameTime &&
+          hold.start < part.resultEnd &&
+          hold.end > part.resultStart
+      )
+  );
+  return transitionFreezeEndpoint(selectedHold)?.range;
+}
+
 /** A fragment retains the full blend clock while restricting source frames to its own video. */
 function clipReviewTransitionFrames(
   plan: ReviewCutTransitionPlan,
@@ -289,11 +317,29 @@ function clipReviewTransitionFrames(
     local.seam - local.before >= (segments.at(-1)?.resultEnd ?? 0)
   )
     return [];
+  if (plan.movingRange) {
+    const { movingRange: _original, ...pinned } = local;
+    const movingRange = clipReviewTransitionRange(plan.movingRange, segments);
+    const held = clipReviewTransitionRange(plan.left, segments);
+    if (held) return [{ ...pinned, ...(movingRange ? { movingRange } : {}) }];
+    if (!movingRange) {
+      const held = clipReviewTransitionHold(local, segments);
+      return held ? [{ ...pinned, left: held, right: held }] : [];
+    }
+    const split = Math.max(movingRange.start, Math.min(movingRange.end, plan.sourceSplit!));
+    return [
+      {
+        ...pinned,
+        left: { start: movingRange.start, end: split },
+        right: { start: split, end: movingRange.end },
+      },
+    ];
+  }
   if (plan.sourceSplit === undefined || reviewStandaloneHeldFrameTime(plan) !== undefined) {
     const left = clipReviewTransitionRange(plan.left, segments);
     const right = clipReviewTransitionRange(plan.right, segments);
-    if (!left) return right ? [{ ...local, left: right, right }] : [];
-    return [{ ...local, left, right: right ?? left }];
+    const held = left ?? right ?? clipReviewTransitionHold(local, segments);
+    return held ? [{ ...local, left: left ?? held, right: right ?? held }] : [];
   }
   const retained = clipReviewTransitionRange(
     { start: plan.left.start, end: plan.right.end },
@@ -330,10 +376,26 @@ function planReviewStandaloneTransitions(
       previous.end = segment.sourceEnd;
     else cuts.push({ start: segment.sourceStart, end: segment.sourceEnd });
   }
+  const display = segments.some((part) => part.kind === 'freeze')
+    ? createReviewDisplayMap(duration, edits)
+    : undefined;
   const plans: ReviewCutTransitionPlan[] = [];
-  for (const edit of edits
-    .filter((entry) => entry.kind === 'transition')
-    .sort((a, b) => a.start - b.start)) {
+  for (const authored of edits.filter((entry) => entry.kind === 'transition')) {
+    let edit = authored;
+    if (display) {
+      const view = reviewTransitionDisplayRange(authored, display);
+      const onHold = planStandaloneWithFreeze(authored, display, view);
+      if (onHold) {
+        plans.push(onHold);
+        continue;
+      }
+      edit = {
+        ...authored,
+        start: display.displayToSource(view.start),
+        split: display.displayToSource(view.split),
+        end: display.displayToSource(view.end),
+      };
+    }
     const cut = cuts.find((entry) => entry.start <= edit.split && edit.split <= entry.end);
     const priorCut = cuts.findLast((entry) => entry.end <= (cut?.start ?? edit.split));
     const nextCut = cuts.find((entry) => entry.start >= (cut?.end ?? edit.split));
@@ -348,11 +410,6 @@ function planReviewStandaloneTransitions(
     const seam = sourceToReviewResult(edit.split, segments);
     const end = standaloneResultEnd(Math.min(rightEnd, edit.end), segments);
     if (start === null || seam === null || end === null) continue;
-    const holds = segments.flatMap((part) =>
-      part.kind === 'freeze' && start <= part.resultStart && part.resultEnd <= end
-        ? [{ start: part.resultStart, end: part.resultEnd, frameTime: part.frameTime! }]
-        : []
-    );
     plans.push({
       ...edit.effect,
       id: edit.id,
@@ -362,9 +419,9 @@ function planReviewStandaloneTransitions(
       sourceSplit: edit.split,
       left: { start: leftStart, end: edit.split },
       right: { start: edit.split, end: rightEnd },
-      ...(holds.length ? { holds } : {}),
     });
   }
+  plans.sort((left, right) => left.seam - right.seam);
   for (let index = 1; index < plans.length; index++) {
     const previous = plans[index - 1]!;
     const current = plans[index]!;
@@ -382,6 +439,57 @@ function planReviewStandaloneTransitions(
     }
   }
   return plans.filter((plan) => plan.before + plan.after > 0);
+}
+
+/** Project one contiguous transition through the actual visible hold and moving intervals. */
+function planStandaloneWithFreeze(
+  edit: ReviewTransitionEdit,
+  display: ReturnType<typeof createReviewDisplayMap>,
+  view: ReturnType<typeof reviewTransitionDisplayRange>
+): ReviewCutTransitionPlan | null {
+  const part = display.parts.find((entry) => entry.start <= view.split && view.split < entry.end);
+  if (!part || part.segment.kind === 'cut') return null;
+  const leftCut = display.parts.findLast(
+    (entry) => entry.segment.kind === 'cut' && entry.end <= view.split
+  );
+  const rightCut = display.parts.find(
+    (entry) => entry.segment.kind === 'cut' && entry.start >= view.split
+  );
+  const start = Math.max(view.start, leftCut?.end ?? 0);
+  const end = Math.min(view.end, rightCut?.start ?? display.duration);
+  const visible = display.parts.filter((entry) => entry.start < end && entry.end > start);
+  const holds = visible.flatMap(({ segment }) =>
+    segment.kind === 'freeze' && segment.resultEnd > segment.resultStart
+      ? [{ start: segment.resultStart, end: segment.resultEnd, frameTime: segment.frameTime! }]
+      : []
+  );
+  if (!holds.length) return null;
+  const seam = display.displayToResult(view.split);
+  const before = seam - display.displayToResult(start);
+  const after = display.displayToResult(end) - seam;
+  const split = display.displayToSource(view.split);
+  const left = { start: leftCut?.segment.sourceEnd ?? 0, end: split };
+  const right = {
+    start: split,
+    end: rightCut?.segment.sourceStart ?? display.displayToSource(display.duration),
+  };
+  const held = transitionFreezeEndpoint(part.segment);
+  const movingRange =
+    held && visible.some(({ segment }) => segment.kind !== 'freeze' && segment.kind !== 'cut')
+      ? { start: left.start, end: right.end }
+      : undefined;
+  return {
+    ...edit.effect,
+    id: edit.id,
+    seam,
+    before,
+    after,
+    sourceSplit: split,
+    left: held?.range ?? left,
+    right: held?.range ?? right,
+    holds,
+    ...(movingRange ? { movingRange } : {}),
+  };
 }
 
 /** A split inside removed source borrows only from the two adjacent retained intervals. */
@@ -442,13 +550,6 @@ function standaloneResultEnd(time: number, segments: readonly ReviewTimeSegment[
     : null;
 }
 
-function standaloneBlendTime(time: number, holds: NonNullable<ReviewCutTransitionPlan['holds']>) {
-  return (
-    time -
-    holds.reduce((total, hold) => total + Math.max(0, Math.min(time, hold.end) - hold.start), 0)
-  );
-}
-
 function transitionFreezeEndpoint(segment: ReviewTimeSegment | undefined) {
   if (segment?.kind !== 'freeze') return null;
   const frameTime = segment.frameTime!;
@@ -462,13 +563,11 @@ function transitionFreezeEndpoint(segment: ReviewTimeSegment | undefined) {
 export function reviewCutTransitionAt(time: number, plans: readonly ReviewCutTransitionPlan[]) {
   for (const plan of plans) {
     if (time < plan.seam - plan.before || time >= plan.seam + plan.after) continue;
-    const clock = (at: number) => (plan.holds ? standaloneBlendTime(at, plan.holds) : at);
-    const seam = clock(plan.seam);
     const blend = evaluateCompositionJoin(
-      clock(time),
-      seam,
-      seam - clock(plan.seam - plan.before),
-      clock(plan.seam + plan.after) - seam,
+      time,
+      plan.seam,
+      plan.before,
+      plan.after,
       plan.type === 'gl' ? plan.easing : 'LINEAR'
     );
     if (blend) {

@@ -192,7 +192,7 @@ export function useReviewEditingTools(args: {
         activate((captured) => cuts.toggle(kind, captured), context),
       commitRange: (...values: Parameters<typeof cuts.commitRange>) =>
         activate(
-          (captured) => cuts.commitRange(values[0], values[1], values[2], captured),
+          (captured) => cuts.commitRange(values[0], values[1], values[2], captured, values[4]),
           values[3]
         ).then((result) => result ?? false),
       addFreeze: () =>

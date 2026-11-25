@@ -623,3 +623,22 @@ it('retains the snap guide when a moved end is rounded to an adjacent float', as
   expect(Number.parseFloat(guide?.style.left ?? '')).toBeCloseTo(11.18);
   await event(block, 'pointercancel', 105);
 });
+
+it('leaves each overlapping transition selectable when the lane needs five rows', () => {
+  const edits: ReviewEdit[] = Array.from({ length: 5 }, (_, index) => ({
+    id: `join-${index}`,
+    kind: 'transition',
+    start: 3,
+    split: 4,
+    end: 5,
+    requestedStart: 3,
+    requestedEnd: 5,
+    effect: { type: 'dissolve' },
+  }));
+  renderLane({ edits, onChangeEdit: vi.fn(), time: 0, selection: { kind: 'point', time: 0 } });
+  const lane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.sourceLane"]')!;
+  const fifth = lane.querySelector<HTMLElement>('[data-review-removal-key="edit:join-4"]')!;
+  expect(lane.style.height).toBe('144px');
+  expect(fifth.style.top).toBe('116px');
+  expect(fifth.querySelector('button')?.disabled).toBe(false);
+});

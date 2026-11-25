@@ -1,3 +1,7 @@
+import {
+  reviewTransitionPlacementOccupied,
+  sameReviewTransitionPlacement,
+} from './transition-edit';
 import { anchorReviewVisual, anchorReviewVisualSource } from './visual-anchor';
 import {
   projectReviewVisualRange,
@@ -254,19 +258,22 @@ export function applyReviewOperation(
   }
   const edits = replaceItem(document.edits, operation.before, operation.after);
   const ordered = [...edits].sort((a, b) => a.start - b.start);
-  const previousEnd: Record<'cut' | 'speed' | 'transition', number> = {
-    cut: 0,
-    speed: 0,
-    transition: 0,
-  };
+  const previousEnd = { cut: 0, speed: 0 };
   let removed = 0;
   for (const edit of ordered) {
-    if (edit.kind === 'freeze') continue;
+    if (edit.kind === 'freeze' || edit.kind === 'transition') continue;
     if (edit.start < previousEnd[edit.kind]) throw new ReviewHistoryError('edit-overlap');
     previousEnd[edit.kind] = edit.end;
     if (edit.kind === 'cut') removed += edit.end - edit.start;
   }
   if (removed >= source.duration) throw new ReviewHistoryError('entire-video-cut');
+  const { before, after } = operation;
+  if (
+    after?.kind === 'transition' &&
+    (before?.kind !== 'transition' || !sameReviewTransitionPlacement(before, after)) &&
+    reviewTransitionPlacementOccupied(after, edits, source.duration)
+  )
+    throw new ReviewHistoryError('edit-overlap');
   if (
     (operation.before === null || operation.before.kind === 'transition') &&
     (operation.after === null || operation.after.kind === 'transition')
