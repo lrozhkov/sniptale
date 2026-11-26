@@ -1036,6 +1036,7 @@ it('resets selected key pose for spotlight, lens, border, and 3d while keeping s
             family: '3d',
             at: 0.2,
             transition: 'linear',
+            cursorComposition: { mode: 'left', amount: 0.9, smoothness: 0.2 },
             perspective: { enabled: true, rotateX: 25, rotateY: -30, rotateZ: 15, strength: 0.9 },
             depthOfField: {
               enabled: true,
@@ -1051,6 +1052,7 @@ it('resets selected key pose for spotlight, lens, border, and 3d while keeping s
             id: 'k2',
             family: '3d',
             at: 0.9,
+            cursorComposition: { mode: 'right', amount: 0.8, smoothness: 0.3 },
             perspective: { enabled: true, rotateX: -5, rotateY: 5, rotateZ: 0, strength: 0.5 },
           },
         ],
@@ -1060,6 +1062,7 @@ it('resets selected key pose for spotlight, lens, border, and 3d while keeping s
         family: '3d',
         at: 0.2,
         transition: 'linear',
+        cursorComposition: { mode: 'off', amount: 0.5, smoothness: 0.6 },
         perspective: { enabled: true, rotateX: -12, rotateY: 18, rotateZ: 0, strength: 0.5 },
       },
     },
@@ -1252,12 +1255,14 @@ it('adds and selects Focus keys from result time via onSelectKey and ignores inv
   });
   expect(firstKeyId).toEqual(expect.any(String));
   expect(state.regions[0]!.keys).toEqual([
+    { id: expect.any(String), family: 'zoom', at: 0, transform: focus.transform },
     {
       id: firstKeyId,
       family: 'zoom',
       at: 0.5,
       transform: focus.transform,
     },
+    { id: expect.any(String), family: 'zoom', at: 1, transform: focus.transform },
   ]);
   expect(state.regions[1]).toEqual(sibling);
   expect(onSelectKey).toHaveBeenLastCalledWith(focus.id, firstKeyId);
@@ -1268,7 +1273,7 @@ it('adds and selects Focus keys from result time via onSelectKey and ignores inv
     secondKeyId = editor.addKeyAtResultTime(focus.id, 5);
   });
   expect(secondKeyId).toEqual(expect.any(String));
-  expect(state.regions[0]!.keys?.map((item) => item.at)).toEqual([0.5, 0.75]);
+  expect(state.regions[0]!.keys?.map((item) => item.at)).toEqual([0, 0.5, 0.75, 1]);
   expect(editor.selectedKeyId).toBe(secondKeyId);
 
   act(() => editor.selectKey(focus.id, firstKeyId!));
@@ -1374,7 +1379,7 @@ it('seeds and pins Zoom boundaries without changing the evaluated pose', () => {
   expect(state).toBe(beforeCutRefusal);
 });
 
-it('keeps ordinary Zoom key moves inside (0, 1) while preserving near-edge recovery and adjacent gaps', () => {
+it('keeps ordinary Focus key moves inside (0, 1) while preserving near-edge recovery and adjacent gaps', () => {
   const spotlight = createQuickEditSpotlight();
   const zoomRegion: QuickEditZoomRegion = {
     ...region('zoom-bounds', 0, 10),
@@ -1477,11 +1482,12 @@ it('keeps ordinary Zoom key moves inside (0, 1) while preserving near-edge recov
   act(() => editor.moveKey('zoom-bounds', 'z-near-end', 0.9995));
   expect(state.regions[0]!.keys![3]!.at).toBe(0.9995);
 
-  // Non-Zoom families still allow moving keys to exact 0 and 1.
+  // Other Focus families apply the same phase bounds and never pin an ordinary key during a drag.
   act(() => editor.moveKey('spot-bounds', 's-only', 0));
-  expect(state.regions[2]!.keys![0]!.at).toBe(0);
   act(() => editor.moveKey('spot-bounds', 's-only', 1));
-  expect(state.regions[2]!.keys![0]!.at).toBe(1);
+  expect(state.regions[2]!.keys![0]!.at).toBe(0.4);
+  act(() => editor.moveKey('spot-bounds', 's-only', 0.001));
+  expect(state.regions[2]!.keys![0]!.at).toBe(0.001);
 });
 
 it.each(['zoom', 'spotlight'] as const)(
@@ -1530,8 +1536,8 @@ it.each(['zoom', 'spotlight'] as const)(
       createdId = editor.addKeyAtResultTime(base.id, 4);
     });
     expect(createdId).toEqual(expect.any(String));
-    expect(state.regions[0]!.keys).toHaveLength(1);
-    expect(state.regions[0]!.keys![0]!.at).toBeCloseTo(0.5, 6);
-    expect(state.regions[0]!.keys![0]!.family).toBe(family);
+    const keys = state.regions[0]!.keys!;
+    expect(keys.map((key) => key.at)).toEqual([0, expect.closeTo(0.5, 6), 1]);
+    expect(keys[1]).toMatchObject({ family, id: createdId });
   }
 );

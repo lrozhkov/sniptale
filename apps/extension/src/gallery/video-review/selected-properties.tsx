@@ -223,8 +223,10 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
   const miniTime = props.playback ? (props.focusTime ?? middle) : middle;
   const miniSourceTime = selectedRegion ? props.toSourceTime(miniTime) : 0;
   const miniNeedsCursor =
-    !!selectedRegion &&
-    (selectedRegion.followCursor ?? advanced.cursorFocusPath?.mode === 'follow');
+    selectedRegion?.effect === '3d'
+      ? spatialPreviewNeedsCursorHistory(zoom.previewRegion(selectedRegion), selectedKeyId)
+      : !!selectedRegion &&
+        (selectedRegion.followCursor ?? advanced.cursorFocusPath?.mode === 'follow');
   const selectedHistory = useReviewRecordingHistory(
     {
       source: resource.source,
@@ -496,6 +498,21 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
         ) : null}
       </fieldset>
     </>
+  );
+}
+
+function spatialPreviewNeedsCursorHistory(
+  region: QuickEditZoomRegion,
+  selectedKeyId: string | undefined
+): boolean {
+  const usesOrbit = (composition: QuickEditZoomRegion['cursorComposition']) =>
+    composition?.mode === 'orbit' && composition.amount > 0;
+  if (!region.keys?.length) return usesOrbit(region.cursorComposition);
+  const selected = selectedKeyId ? region.keys.find((key) => key.id === selectedKeyId) : undefined;
+  if (selected?.family === '3d')
+    return usesOrbit(selected.cursorComposition ?? region.cursorComposition);
+  return region.keys.some(
+    (key) => key.family === '3d' && usesOrbit(key.cursorComposition ?? region.cursorComposition)
   );
 }
 

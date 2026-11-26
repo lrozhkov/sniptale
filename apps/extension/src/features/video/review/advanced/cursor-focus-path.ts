@@ -352,7 +352,7 @@ export function hasContinuousReviewCameraSource(
 }
 
 const orientationPlans = new WeakMap<
-  NonNullable<QuickEditZoomRegion['cursorFocus']>,
+  NonNullable<QuickEditZoomRegion['cursorFocus'] | QuickEditZoomRegion['cursorComposition']>,
   Map<string, CursorOrientationPlan | undefined>
 >();
 
@@ -399,24 +399,36 @@ function reviewOrientationObservations(context: NonNullable<QuickEditZoomRegion[
 }
 
 /** History belongs to the continuous source run, independently of the active camera region. */
-export function resolveReviewCursorOrientation(region: QuickEditZoomRegion) {
+export function resolveReviewCursorOrientation(
+  region: QuickEditZoomRegion,
+  allowContextlessFixed = false
+) {
+  const settings = region.cursorComposition;
+  if (!settings || !hasCursorComposition(settings)) return undefined;
+  const fixed3d = region.effect === '3d' && (settings.mode === 'left' || settings.mode === 'right');
   const context = region.cursorFocus;
-  if (!context || !hasCursorComposition(region.cursorComposition)) return undefined;
-  let plans = orientationPlans.get(context);
+  if (!context && !(allowContextlessFixed && fixed3d)) return undefined;
+  const owner = context ?? settings;
+  let plans = orientationPlans.get(owner);
   if (!plans) {
     plans = new Map();
-    orientationPlans.set(context, plans);
+    orientationPlans.set(owner, plans);
   }
   const key = JSON.stringify({
-    settings: region.cursorComposition,
-    scene: context.scene,
-    timeMap: context.timeMap,
+    settings,
+    scene: context?.scene,
+    timeMap: context?.timeMap,
     start: region.start,
     end: region.end,
   });
-  if (plans.has(key)) return plans.get(key);
-  const observations = reviewOrientationObservations(context);
-  const scene = context.scene;
+  if (plans.has(key)) {
+    const existing = plans.get(key);
+    plans.delete(key);
+    plans.set(key, existing);
+    return existing;
+  }
+  const observations = context && !fixed3d ? reviewOrientationObservations(context) : [];
+  const scene = context?.scene;
   const crop = scene?.canvas?.crop
     ? fitQuickEditSourceCrop(scene.source, scene.canvas, scene.canvas.crop)
     : { x: 0, y: 0, width: 1, height: 1 };
@@ -424,7 +436,7 @@ export function resolveReviewCursorOrientation(region: QuickEditZoomRegion) {
     ? windowHeaderGeometry(scene.windowHeader, scene.source).height
     : 0;
   const plan = createCursorOrientationPlan({
-    settings: region.cursorComposition!,
+    settings,
     observations: observations.map((frame) => ({
       ...frame,
       x: (frame.x - crop.x) / crop.width,
@@ -437,6 +449,7 @@ export function resolveReviewCursorOrientation(region: QuickEditZoomRegion) {
     end: region.end,
   });
   plans.set(key, plan);
+  if (plans.size > 64) plans.delete(plans.keys().next().value ?? '');
   return plan;
 }
 
@@ -444,7 +457,8 @@ export function resolveReviewCursorOrientation(region: QuickEditZoomRegion) {
 export function reviewCursorSpatialSettings(
   region: QuickEditZoomRegion,
   time: number,
-  base = false
+  base = false,
+  allowContextlessFixed = false
 ): QuickEditZoomRegion {
   if (
     region.effect === '3d' &&
@@ -460,8 +474,17 @@ export function reviewCursorSpatialSettings(
     } = region;
     return flat;
   }
-  const plan = resolveReviewCursorOrientation(region);
-  if (!region.cursorFocus || !region.cursorComposition) return region;
+  const fixed3d =
+    allowContextlessFixed &&
+    region.effect === '3d' &&
+    (region.cursorComposition?.mode === 'left' || region.cursorComposition?.mode === 'right');
+  const plan = resolveReviewCursorOrientation(region, allowContextlessFixed);
+  if (
+    !region.cursorComposition ||
+    (!region.cursorFocus && !fixed3d) ||
+    (region.effect === '3d' && region.cursorComposition.mode === 'off')
+  )
+    return region;
   const { perspective: _perspective, depthOfField: _depth, ...retained } = region;
   return {
     ...retained,

@@ -26,9 +26,8 @@ interface ReviewKeyframeMarkerItem {
 const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
-/** Identifies a Zoom key attached to an interval boundary. */
+/** Identifies a Focus key attached to an interval boundary. */
 export function focusKeyBoundaryKind(key: QuickEditFocusKey): 'start' | 'end' | null {
-  if (key.family !== 'zoom') return null;
   if (key.at === 0) return 'start';
   if (key.at === 1) return 'end';
   return null;
@@ -36,7 +35,7 @@ export function focusKeyBoundaryKind(key: QuickEditFocusKey): 'start' | 'end' | 
 
 /**
  * Resolves the allowed phase interval [minAt, maxAt] for moving an existing Focus key.
- * Ordinary interior Zoom keys stay strictly inside (0, 1) so dragging to a pill edge
+ * Ordinary interior Focus keys stay strictly inside (0, 1) so dragging to a pill edge
  * never turns them into pinned Start/End boundary keys, while already near-edge keys
  * can still move away from the edge.
  */
@@ -46,12 +45,17 @@ export function resolveFocusKeyMoveBounds(
 ): { minAt: number; maxAt: number } | null {
   const key = keys[index];
   if (!key || focusKeyBoundaryKind(key) !== null) return null;
-  const isInteriorZoom = key.family === 'zoom';
-  const minEdge = isInteriorZoom ? Math.min(key.at, MIN_FOCUS_KEY_GAP) : 0;
-  const maxEdge = isInteriorZoom ? Math.max(key.at, 1 - MIN_FOCUS_KEY_GAP) : 1;
+  const minEdge = Math.min(key.at, MIN_FOCUS_KEY_GAP);
+  const maxEdge = Math.max(key.at, 1 - MIN_FOCUS_KEY_GAP);
   const minAt = index > 0 ? keys[index - 1]!.at + MIN_FOCUS_KEY_GAP : minEdge;
   const maxAt = index < keys.length - 1 ? keys[index + 1]!.at - MIN_FOCUS_KEY_GAP : maxEdge;
   return { minAt, maxAt };
+}
+
+function focusBoundaryLabel(boundary: 'start' | 'end'): string {
+  return translate(
+    boundary === 'start' ? 'gallery.videoReview.focusKeyStart' : 'gallery.videoReview.focusKeyEnd'
+  );
 }
 
 /** Names boundary keys and keeps interior numbers stable when a boundary is added. */
@@ -61,14 +65,25 @@ export function resolveFocusKeyLabel(
   index: number
 ): string {
   const boundary = focusKeyBoundaryKind(key);
-  if (boundary === 'start') return translate('gallery.videoReview.focusKeyStart');
-  if (boundary === 'end') return translate('gallery.videoReview.focusKeyEnd');
+  if (boundary) return focusBoundaryLabel(boundary);
   const first = region.keys?.[0];
   const startsAtBoundary = first && focusKeyBoundaryKind(first) === 'start';
   return translate('gallery.videoReview.focusKey').replace(
     '{number}',
     String(index + (startsAtBoundary ? 0 : 1))
   );
+}
+
+/** Names the fixed endpoints and numbers the editable interior points from one. */
+export function resolveCursorMotionPointName(
+  index: number,
+  count: number
+): { boundary: 'start' | 'end' | null; label: string } {
+  const boundary = index === 0 ? 'start' : index === count - 1 ? 'end' : null;
+  const label = boundary
+    ? focusBoundaryLabel(boundary)
+    : translate('gallery.videoReview.cursorMotionPoint').replace('{number}', String(index));
+  return { boundary, label };
 }
 
 /**

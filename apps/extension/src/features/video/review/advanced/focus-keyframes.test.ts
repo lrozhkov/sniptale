@@ -15,7 +15,9 @@ import {
   MAX_QUICK_EDIT_FOCUS_KEYS,
   MIN_FOCUS_KEY_GAP,
   authorQuickEditFocusKeyAtPhase,
+  canAuthorQuickEditFocusKeyAtPhase,
   cloneQuickEditFocusKeys,
+  createQuickEditFocusKeyAtPhase,
   deleteQuickEditFocusKey,
   evaluateQuickEditBorderKeyAtPhase,
   evaluateQuickEditFocusPhase,
@@ -609,12 +611,80 @@ describe('authoring helpers, time mapping, and unreachable key recovery', () => 
     }
   });
 
+  it('stores the original Zoom framing at both boundaries when authoring the first key', () => {
+    const region = {
+      ...createQuickEditZoomRegion({ id: 'zoom', at: 0, duration: 10 }),
+      transform: { scale: 2.15, centerX: 0.34, centerY: 0.67 },
+    };
+    let seq = 0;
+    const authored = authorQuickEditFocusKeyAtPhase(region, 0.4, () => `zoom-${++seq}`)!;
+    expect(authored.region.keys?.map((key) => key.at)).toEqual([0, 0.4, 1]);
+    const [start, inner, end] = authored.region.keys!;
+    expect(inner?.id).toBe(authored.keyId);
+    for (const boundary of [start, end]) {
+      expect(boundary).toMatchObject({ family: 'zoom', transform: region.transform });
+    }
+    const updated = updateQuickEditFocusKey(authored.region, authored.keyId, {
+      transform: { scale: 3, centerX: 0.5, centerY: 0.5 },
+    });
+    expect(updated?.keys?.[0]).toEqual(start);
+    expect(updated?.keys?.[2]).toEqual(end);
+  });
+
+  it('reserves the minimum distance to first-key boundaries without rewriting older tracks', () => {
+    const region = createQuickEditZoomRegion({ id: 'zoom', at: 0, duration: 10 });
+    let seq = 0;
+    const nextId = () => `key-${++seq}`;
+    for (const phase of [MIN_FOCUS_KEY_GAP / 2, 1 - MIN_FOCUS_KEY_GAP / 2]) {
+      expect(canAuthorQuickEditFocusKeyAtPhase(region, phase)).toBe(false);
+      expect(authorQuickEditFocusKeyAtPhase(region, phase, nextId)).toBeNull();
+    }
+    for (const phase of [MIN_FOCUS_KEY_GAP, 1 - MIN_FOCUS_KEY_GAP]) {
+      expect(canAuthorQuickEditFocusKeyAtPhase(region, phase)).toBe(true);
+      expect(
+        authorQuickEditFocusKeyAtPhase(region, phase, nextId)?.region.keys?.map(({ at }) => at)
+      ).toEqual([0, phase, 1]);
+    }
+    const oldKeys = { ...region, keys: [zoomKey('legacy', 0.4, 2)] };
+    const authored = authorQuickEditFocusKeyAtPhase(oldKeys, 0.8, nextId);
+    expect(authored?.region.keys?.map(({ at }) => at)).toEqual([0.4, 0.8]);
+  });
+
+  it.each(['spotlight', 'lens', 'border', '3d'] as const)(
+    'stores the original %s pose at both boundaries and selects a requested edge',
+    (family) => {
+      const base = createQuickEditZoomRegion({ id: family, at: 0, duration: 10 });
+      const region =
+        family === 'spotlight'
+          ? { ...base, spotlight: { ...createQuickEditSpotlight(), roundness: 0.17 } }
+          : family === 'lens'
+            ? { ...base, spotlight: { ...createQuickEditSpotlight(), effect: 'magnify' as const } }
+            : family === 'border'
+              ? { ...base, border: { ...createQuickEditBorder(), width: 9 } }
+              : {
+                  ...base,
+                  effect: '3d' as const,
+                  perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: 17 },
+                };
+      for (const phase of [0, 0.6, 1]) {
+        let seq = 0;
+        const authored = authorQuickEditFocusKeyAtPhase(region, phase, () => `key-${++seq}`)!;
+        const keys = authored.region.keys!;
+        expect(keys.map(({ at }) => at)).toEqual(phase === 0.6 ? [0, 0.6, 1] : [0, 1]);
+        expect(keys[0]).toEqual(createQuickEditFocusKeyAtPhase(region, 0, keys[0]!.id));
+        expect(keys.at(-1)).toEqual(createQuickEditFocusKeyAtPhase(region, 1, keys.at(-1)!.id));
+        expect(keys.find(({ id }) => id === authored.keyId)).toMatchObject({ at: phase, family });
+      }
+    }
+  );
+
   it('authors family keys atomically including legacy 3D materialization and clones keys with unique IDs', () => {
     let seq = 0;
     const nextId = () => `k-${++seq}`;
     const legacy3d = {
       ...createQuickEditZoomRegion({ id: 'd', at: 0, duration: 10 }),
       effect: '3d' as const,
+      cursorComposition: { mode: 'left' as const, amount: 0.3, smoothness: 0.45 },
       perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: 10, rotateY: 0 },
       spatialMotion: {
         enabled: true,
@@ -629,9 +699,40 @@ describe('authoring helpers, time mapping, and unreachable key recovery', () => 
     expect(new Set(authored!.region.keys?.map((k) => k.id)).size).toBe(3);
     expect(authored!.region.keys?.[1]?.id).toBe(authored!.keyId);
     expect(authored!.region.keys?.[1]?.family).toBe('3d');
+    for (const key of authored!.region.keys ?? []) {
+      expect(key).toMatchObject({ cursorComposition: legacy3d.cursorComposition });
+    }
+    expect(
+      parseQuickEditFocusKeys(
+        [
+          {
+            ...authored!.region.keys![2],
+            cursorComposition: { ...legacy3d.cursorComposition, amount: 2 },
+          },
+        ],
+        '3d'
+      )
+    ).toBeNull();
+    expect(
+      parseQuickEditFocusKeys(
+        [{ ...zoomKey('wrong-family', 0, 1.5), cursorComposition: legacy3d.cursorComposition }],
+        'zoom'
+      )
+    ).toBeNull();
 
-    // Refuses colliding phase on legacy 3D endpoints.
-    expect(authorQuickEditFocusKeyAtPhase(legacy3d, 0, nextId)).toBeNull();
+    for (const [phase, expectedPerspective] of [
+      [0, legacy3d.perspective],
+      [1, legacy3d.spatialMotion.end],
+    ] as const) {
+      expect(canAuthorQuickEditFocusKeyAtPhase(legacy3d, phase)).toBe(true);
+      const edge = authorQuickEditFocusKeyAtPhase(legacy3d, phase, nextId)!;
+      expect(edge.region.spatialMotion).toBeUndefined();
+      expect(edge.region.keys?.map(({ at }) => at)).toEqual([0, 1]);
+      expect(edge.region.keys?.find(({ id }) => id === edge.keyId)).toMatchObject({
+        at: phase,
+        perspective: expectedPerspective,
+      });
+    }
 
     // Cloned keys receive fresh unique IDs while preserving phase and payloads.
     const cloned = cloneQuickEditFocusKeys(authored!.region.keys, nextId)!;

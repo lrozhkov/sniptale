@@ -6,8 +6,7 @@ import {
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { quickEditFocusType } from '../../features/video/review/advanced/focus-layout';
 import {
-  MAX_QUICK_EDIT_FOCUS_KEYS,
-  MIN_FOCUS_KEY_GAP,
+  canAuthorQuickEditFocusKeyAtPhase,
   materializeSpotlightFromKey,
   recoverUnreachableFocusKey,
   resolveQuickEditFocusKeyPresentedTime,
@@ -95,11 +94,18 @@ function materializeEditableRegion(
       },
     };
   }
-  const { depthOfField: _depth, spatialMotion: _motion, ...rest } = region;
+  const {
+    depthOfField: _depth,
+    spatialMotion: _motion,
+    cursorComposition: _composition,
+    ...rest
+  } = region;
+  const cursorComposition = key.cursorComposition ?? region.cursorComposition;
   return {
     ...rest,
     perspective: { ...key.perspective },
     ...(key.depthOfField ? { depthOfField: { ...key.depthOfField } } : {}),
+    ...(cursorComposition ? { cursorComposition: { ...cursorComposition } } : {}),
   };
 }
 
@@ -231,13 +237,20 @@ function adaptKeyedPatch(
     delete globalPatch.centerX;
     delete globalPatch.centerY;
     delete globalPatch.spatialMotion;
-    const hasSpatial = patch.perspective !== undefined || patch.depthOfField !== undefined;
+    const hasSpatial =
+      patch.perspective !== undefined ||
+      patch.depthOfField !== undefined ||
+      patch.cursorComposition !== undefined;
     if (!hasSpatial) return Object.keys(globalPatch).length > 0 ? globalPatch : null;
     delete globalPatch.perspective;
     delete globalPatch.depthOfField;
+    delete globalPatch.cursorComposition;
     const updated = updateQuickEditFocusKey(region, selectedKey.id, {
       ...(patch.perspective !== undefined ? { perspective: patch.perspective } : {}),
       ...(patch.depthOfField !== undefined ? { depthOfField: patch.depthOfField } : {}),
+      ...(patch.cursorComposition !== undefined
+        ? { cursorComposition: patch.cursorComposition }
+        : {}),
     });
     if (!updated?.keys) return null;
     return { ...globalPatch, keys: updated.keys };
@@ -378,7 +391,7 @@ export function ReviewFocusActiveKeyBar(props: {
   );
 }
 
-/** Shared ordered Focus keyframe list, per-key outgoing transition, and cut-hidden recovery. */
+/** Shared ordered Focus keyframe list and cut-hidden recovery. */
 export function ReviewFocusPointsSection(props: {
   region: QuickEditZoomRegion;
   selectedKeyId: string | null | undefined;
@@ -388,18 +401,15 @@ export function ReviewFocusPointsSection(props: {
   onAddKey(): void;
   onAddKeyAtPhase?: ((phase: number) => void) | undefined;
   onDeleteKey(keyId: string): void;
-  onChangeTransition(keyId: string, transition: QuickEditFocusKeyEasing): void;
   onRecoverKey(keyId: string): void;
 }) {
   const locale = useAppLocale();
   const keys = props.region.keys ?? [];
-  const isZoom = quickEditFocusType(props.region) === 'zoom';
-  const isKeyedZoom = isZoom && keys.length > 0;
+  const hasKeys = keys.length > 0;
   const selectedIndex = props.selectedKeyId
     ? keys.findIndex((key) => key.id === props.selectedKeyId)
     : -1;
   const selected = selectedIndex >= 0 ? keys[selectedIndex]! : null;
-  const isTerminal = selected !== null && selectedIndex === keys.length - 1;
   const selectedPresented = selected
     ? resolveQuickEditFocusKeyPresentedTime(props.region, selected.at, props.segments)
     : null;
@@ -410,13 +420,10 @@ export function ReviewFocusPointsSection(props: {
     focusKeyBoundaryKind(selected) === null &&
     recoverUnreachableFocusKey(props.region, selected.id, props.segments) !== null;
 
-  const startKey =
-    isKeyedZoom && keys[0] && focusKeyBoundaryKind(keys[0]) === 'start' ? keys[0] : null;
+  const startKey = hasKeys && keys[0] && focusKeyBoundaryKind(keys[0]) === 'start' ? keys[0] : null;
   const endKey =
-    isKeyedZoom && keys.at(-1) && focusKeyBoundaryKind(keys.at(-1)!) === 'end'
-      ? keys.at(-1)!
-      : null;
-  const hasHeldBoundary = isKeyedZoom && (!startKey || !endKey);
+    hasKeys && keys.at(-1) && focusKeyBoundaryKind(keys.at(-1)!) === 'end' ? keys.at(-1)! : null;
+  const hasHeldBoundary = hasKeys && (!startKey || !endKey);
 
   const renderKeyRow = (key: QuickEditFocusKey, index: number, boundary?: 'start' | 'end') => {
     const name = resolveFocusKeyLabel(props.region, key, index);
@@ -462,8 +469,7 @@ export function ReviewFocusPointsSection(props: {
       !props.region.dormant &&
       !unreachable &&
       Boolean(props.onAddKeyAtPhase) &&
-      keys.length < MAX_QUICK_EDIT_FOCUS_KEYS &&
-      !keys.some((item) => Math.abs(item.at - phase) < MIN_FOCUS_KEY_GAP);
+      canAuthorQuickEditFocusKeyAtPhase(props.region, phase);
     const detail = unreachable
       ? translate('gallery.videoReview.focusKeyHidden')
       : `${translate('gallery.videoReview.intervalSeconds').replace(
@@ -496,17 +502,11 @@ export function ReviewFocusPointsSection(props: {
           role="group"
           aria-label={translate('gallery.videoReview.focusPoints')}
         >
-          {isKeyedZoom ? (
-            <>
-              {renderBoundaryRow('start')}
-              {keys.map((key, index) =>
-                focusKeyBoundaryKind(key) === null ? renderKeyRow(key, index) : null
-              )}
-              {renderBoundaryRow('end')}
-            </>
-          ) : (
-            keys.map((key, index) => renderKeyRow(key, index))
+          {renderBoundaryRow('start')}
+          {keys.map((key, index) =>
+            focusKeyBoundaryKind(key) === null ? renderKeyRow(key, index) : null
           )}
+          {renderBoundaryRow('end')}
         </div>
       ) : null}
 
@@ -535,13 +535,6 @@ export function ReviewFocusPointsSection(props: {
             </ReviewButton>
           ) : null}
         </div>
-      ) : null}
-
-      {!isZoom && selected && !isTerminal ? (
-        <ReviewFocusKeyTransitionControl
-          selectedKey={selected}
-          onChange={(transition) => props.onChangeTransition(selected.id, transition)}
-        />
       ) : null}
 
       <ReviewButton

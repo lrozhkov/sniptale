@@ -1179,7 +1179,7 @@ it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', 
   );
   expect(onSelectKey).not.toHaveBeenCalled();
 
-  // Non-Zoom keyed pills keep their established center vertical band.
+  // Other Focus families use the same upper marker band.
   const spotlight = createQuickEditSpotlight();
   const keyedSpotlight: QuickEditZoomRegion = {
     ...zoom('spot', 4, 6),
@@ -1206,8 +1206,8 @@ it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', 
   const spotMarker = spotlightTrack.blocks[0]!.querySelector<HTMLElement>(
     '[data-focus-key="spot-k"]'
   )!;
-  expect(spotMarker.className).toContain('top-1/2');
-  expect(spotMarker.className).not.toContain('top-[3px]');
+  expect(spotMarker.className).toContain('top-[3px]');
+  expect(spotMarker.className).not.toContain('top-1/2');
 });
 
 it('clamps ordinary Zoom key drags inside (0, 1) and lets stored near-edge keys move away', async () => {

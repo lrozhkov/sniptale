@@ -1748,6 +1748,39 @@ it('scopes Focus keyframe adapter writes to the selected key across all 5 famili
   });
 });
 
+it('keeps 3D composition edits inside the selected key', () => {
+  const before = { mode: 'off', amount: 0.5, smoothness: 0.6 } as const;
+  const changed = { mode: 'left', amount: 0.7, smoothness: 0.35 } as const;
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'composition', at: 0, duration: 4 }),
+    effect: '3d' as const,
+    cursorComposition: before,
+    keys: [0, 0.5, 1].map((at) => ({
+      id: `spatial-${at}`,
+      at,
+      family: '3d' as const,
+      perspective: DEFAULT_CAMERA_PERSPECTIVE,
+    })),
+  };
+  const target = resolveEditableFocusTarget(region, 'spatial-0.5');
+  expect(target.editableRegion.cursorComposition).toEqual(before);
+  const patch = target.toRegionPatch({ cursorComposition: changed });
+  expect(patch).toMatchObject({
+    keys: [region.keys[0], { ...region.keys[1], cursorComposition: changed }, region.keys[2]],
+  });
+  expect(patch?.cursorComposition).toBeUndefined();
+  const updated = { ...region, keys: patch!.keys! };
+  expect(
+    resolveEditableFocusTarget(updated, 'spatial-0.5').editableRegion.cursorComposition
+  ).toEqual(changed);
+  expect(resolveEditableFocusTarget(updated, 'spatial-0').editableRegion.cursorComposition).toEqual(
+    before
+  );
+  expect(resolveEditableFocusTarget(updated, 'spatial-1').editableRegion.cursorComposition).toEqual(
+    before
+  );
+});
+
 it('renders Focus points, terminal transition, hidden-key recovery, and Follow fields', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
@@ -1801,7 +1834,6 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
         onAddKey={vi.fn()}
         onAddKeyAtPhase={vi.fn()}
         onDeleteKey={vi.fn()}
-        onChangeTransition={onTransition}
         onRecoverKey={onRecover}
       />
     )
@@ -1827,7 +1859,6 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
         onAddKey={vi.fn()}
         onAddKeyAtPhase={vi.fn()}
         onDeleteKey={vi.fn()}
-        onChangeTransition={onTransition}
         onRecoverKey={onRecover}
       />
     )
@@ -1840,7 +1871,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   act(() => recoverButton.click());
   expect(onRecover).toHaveBeenCalledWith('k2-hidden');
 
-  // Non-Zoom family retains outgoing transition in Points and omits it on terminal keys.
+  // Spotlight uses the same boundary choices and puts selected-key interpolation in Framing.
   const spotlightRegion = {
     ...createQuickEditZoomRegion({ id: 'spot-pts', at: 0, duration: 8 }),
     spotlight: createQuickEditSpotlight(),
@@ -1872,37 +1903,40 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
       },
     ],
   };
-  act(() =>
-    root.render(
-      <ReviewFocusPointsSection
-        region={spotlightRegion}
-        selectedKeyId="sk1"
-        canAddKey
-        onSelectKey={vi.fn()}
-        onAddKey={vi.fn()}
-        onDeleteKey={vi.fn()}
-        onChangeTransition={onTransition}
-        onRecoverKey={onRecover}
-      />
+  const renderSpotlightInspector = (selectedKeyId: string) =>
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation value="all">
+          <ReviewZoomInspector
+            region={spotlightRegion}
+            selectedKeyId={selectedKeyId}
+            canAddKey
+            onSelectKey={vi.fn()}
+            onAddKey={vi.fn()}
+            onAddKeyAtPhase={vi.fn()}
+            onDeleteKey={vi.fn()}
+            onRecoverKey={onRecover}
+            onChangeKeyTransition={onTransition}
+            onChange={vi.fn()}
+            onReset={vi.fn()}
+            onDelete={vi.fn()}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+  renderSpotlightInspector('sk1');
+  expect(host.querySelector('[data-focus-boundary="start"]')).not.toBeNull();
+  expect(host.querySelector('[data-focus-boundary="end"]')).not.toBeNull();
+  expect(
+    host.querySelector(
+      '[data-section="framing"] [data-ui="gallery.videoReview.focusKeyTransition"]'
     )
-  );
-  expect(host.querySelector('[data-focus-boundary]')).toBeNull();
-  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).not.toBeNull();
+  ).not.toBeNull();
+  expect(
+    host.querySelector('[data-section="points"] [data-ui="gallery.videoReview.focusKeyTransition"]')
+  ).toBeNull();
 
-  act(() =>
-    root.render(
-      <ReviewFocusPointsSection
-        region={spotlightRegion}
-        selectedKeyId="sk2"
-        canAddKey
-        onSelectKey={vi.fn()}
-        onAddKey={vi.fn()}
-        onDeleteKey={vi.fn()}
-        onChangeTransition={onTransition}
-        onRecoverKey={onRecover}
-      />
-    )
-  );
+  renderSpotlightInspector('sk2');
   expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).toBeNull();
 
   // ReviewZoomInspector in Show All renders outgoing Zoom transition once in Framing, never duplicated in Points.
@@ -2027,7 +2061,6 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
         onAddKey={vi.fn()}
         onAddKeyAtPhase={onAddKeyAtPhase}
         onDeleteKey={onDeleteKey}
-        onChangeTransition={vi.fn()}
         onRecoverKey={vi.fn()}
       />
     )
@@ -2080,7 +2113,6 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
           onAddKey={vi.fn()}
           onAddKeyAtPhase={onAddKeyAtPhase}
           onDeleteKey={onDeleteKey}
-          onChangeTransition={vi.fn()}
           onRecoverKey={vi.fn()}
         />
       </>
@@ -2129,7 +2161,6 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
         onAddKey={vi.fn()}
         onAddKeyAtPhase={onAddKeyAtPhase}
         onDeleteKey={onDeleteKey}
-        onChangeTransition={vi.fn()}
         onRecoverKey={vi.fn()}
       />
     )
@@ -2163,7 +2194,6 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
         onAddKey={vi.fn()}
         onAddKeyAtPhase={onAddKeyAtPhase}
         onDeleteKey={onDeleteKey}
-        onChangeTransition={vi.fn()}
         onRecoverKey={vi.fn()}
       />
     )

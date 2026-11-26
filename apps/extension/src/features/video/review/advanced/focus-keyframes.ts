@@ -4,10 +4,14 @@ import { cameraTransitionProgress } from '../../project/motion/transitions';
 import {
   DEFAULT_CAMERA_PERSPECTIVE,
   cameraSpatialMotionPose,
+  hasCameraPerspective,
+  hasCursorComposition,
   parseCameraDepth,
   parseCameraPerspective,
+  parseCursorCompositionSettings,
   type CameraDepthOfField,
   type CameraPerspective,
+  type CursorCompositionSettings,
 } from '../../project/motion/spatial';
 import {
   createQuickEditBorder,
@@ -79,6 +83,7 @@ export interface QuickEditSpatialFocusKey extends QuickEditFocusKeyBase {
   family: '3d';
   perspective: CameraPerspective;
   depthOfField?: CameraDepthOfField;
+  cursorComposition?: CursorCompositionSettings;
 }
 
 export type QuickEditFocusKey =
@@ -111,13 +116,22 @@ const LENS_FIELDS = new Set([
 const BORDER_FIELDS = new Set(['area', 'color', 'width', 'roundness', 'style']);
 const PERSPECTIVE_FIELDS = new Set(['enabled', 'rotateX', 'rotateY', 'rotateZ', 'strength']);
 const DEPTH_FIELDS = new Set(['enabled', 'mode', 'x', 'y', 'width', 'softness', 'strength']);
+const CURSOR_COMPOSITION_FIELDS = new Set(['mode', 'amount', 'smoothness']);
 
 const KEY_FIELDS: Record<QuickEditFocusFamily, ReadonlySet<string>> = {
   zoom: new Set(['id', 'at', 'family', 'transition', 'transform']),
   spotlight: new Set(['id', 'at', 'family', 'transition', 'spotlight']),
   lens: new Set(['id', 'at', 'family', 'transition', 'spotlight']),
   border: new Set(['id', 'at', 'family', 'transition', 'border']),
-  '3d': new Set(['id', 'at', 'family', 'transition', 'perspective', 'depthOfField']),
+  '3d': new Set([
+    'id',
+    'at',
+    'family',
+    'transition',
+    'perspective',
+    'depthOfField',
+    'cursorComposition',
+  ]),
 };
 
 function parseZoomKeyTransform(value: unknown): QuickEditCameraTransform | null {
@@ -259,18 +273,26 @@ export function parseQuickEditFocusKeys(
     } else {
       const rawPerspective = raw['perspective'];
       const rawDepth = raw['depthOfField'];
+      const rawComposition = raw['cursorComposition'];
       if (!isRecord(rawPerspective) || !hasOnlyKeys(rawPerspective, PERSPECTIVE_FIELDS))
         return null;
       if (rawDepth !== undefined && (!isRecord(rawDepth) || !hasOnlyKeys(rawDepth, DEPTH_FIELDS)))
         return null;
+      if (
+        rawComposition !== undefined &&
+        (!isRecord(rawComposition) || !hasOnlyKeys(rawComposition, CURSOR_COMPOSITION_FIELDS))
+      )
+        return null;
       const perspective = parseCameraPerspective(rawPerspective);
       const depthOfField = parseCameraDepth(rawDepth);
-      if (!perspective || depthOfField === null) return null;
+      const cursorComposition = parseCursorCompositionSettings(rawComposition);
+      if (!perspective || depthOfField === null || cursorComposition === null) return null;
       keys.push({
         ...base,
         family: '3d',
         perspective,
         ...(depthOfField ? { depthOfField } : {}),
+        ...(cursorComposition ? { cursorComposition } : {}),
       });
     }
     ids.add(base.id);
@@ -560,31 +582,131 @@ function interpolateSpatialDepth(
   return from;
 }
 
+/** Reports whether a 3D region has active cursor composition on any key or unkeyed fallback. */
+export function quickEditSpatialHasCursorComposition(region: QuickEditZoomRegion): boolean {
+  if (region.effect !== '3d') return hasCursorComposition(region.cursorComposition);
+  const keys = region.keys?.filter((key): key is QuickEditSpatialFocusKey => key.family === '3d');
+  if (!keys?.length) return hasCursorComposition(region.cursorComposition);
+  return keys.some((key) =>
+    hasCursorComposition(key.cursorComposition ?? region.cursorComposition)
+  );
+}
+
+/** Reports whether a 3D region authors an explicit per-key cursor composition on any key. */
+export function hasExplicitKeyed3dComposition(region: QuickEditZoomRegion): boolean {
+  return (
+    region.effect === '3d' &&
+    Boolean(region.keys?.some((key) => key.family === '3d' && key.cursorComposition !== undefined))
+  );
+}
+
+function sameCursorComposition(
+  a: CursorCompositionSettings | undefined,
+  b: CursorCompositionSettings | undefined
+): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.mode === b.mode && a.amount === b.amount && a.smoothness === b.smoothness;
+}
+
+function isEffectiveManualComposition(
+  region: QuickEditZoomRegion,
+  composition: CursorCompositionSettings | undefined,
+  explicitKeyComposition: boolean
+): boolean {
+  return (
+    composition === undefined ||
+    composition.mode === 'off' ||
+    (!region.cursorFocus &&
+      hasCursorComposition(composition) &&
+      (composition.mode === 'orbit' ||
+        (!explicitKeyComposition && (composition.mode === 'left' || composition.mode === 'right'))))
+  );
+}
+
 /** Evaluates 3D spatial keyframes at normalized authored phase u in [0, 1]. */
 export function evaluateQuickEditSpatialKeyAtPhase(
   region: QuickEditZoomRegion,
-  phase: number
+  phase: number,
+  projectPose?: (
+    endpoint: QuickEditZoomRegion,
+    weight: number,
+    explicitComposition: boolean
+  ) => QuickEditZoomRegion
 ): QuickEditZoomRegion {
   const keys = region.keys?.filter((key): key is QuickEditSpatialFocusKey => key.family === '3d');
-  if (!keys?.length) return region;
+  if (!keys?.length) return projectPose ? projectPose(region, 1, false) : region;
   const span = sampleQuickEditFocusKeySpan(keys, phase);
-  if (!span) return region;
-  const { perspective: _perspective, depthOfField: _depth, ...rest } = region;
-  const perspective = interpolateSpatialPerspective(
-    span.from.perspective,
-    span.to.perspective,
-    span.t
-  );
-  const depthOfField = interpolateSpatialDepth(
-    span.from.depthOfField,
-    span.to.depthOfField,
-    span.t
-  );
-  return {
+  if (!span) return projectPose ? projectPose(region, 1, false) : region;
+  const {
+    perspective: _perspective,
+    depthOfField: _depth,
+    cursorComposition: _composition,
+    ...rest
+  } = region;
+  const fromExplicit = span.from.cursorComposition !== undefined;
+  const toExplicit = span.to.cursorComposition !== undefined;
+  const fromComposition = span.from.cursorComposition ?? region.cursorComposition;
+  const toComposition = span.to.cursorComposition ?? region.cursorComposition;
+  const materialize = (
+    perspective: CameraPerspective,
+    depthOfField: CameraDepthOfField | undefined,
+    cursorComposition: CursorCompositionSettings | undefined
+  ): QuickEditZoomRegion => ({
     ...rest,
     perspective,
     ...(depthOfField ? { depthOfField } : {}),
-  };
+    ...(cursorComposition ? { cursorComposition } : {}),
+  });
+  const fromContextlessFixed =
+    !region.cursorFocus &&
+    fromExplicit &&
+    (fromComposition?.mode === 'left' || fromComposition?.mode === 'right') &&
+    hasCursorComposition(fromComposition);
+  const toContextlessFixed =
+    !region.cursorFocus &&
+    toExplicit &&
+    (toComposition?.mode === 'left' || toComposition?.mode === 'right') &&
+    hasCursorComposition(toComposition);
+  const measureManualEndpoints =
+    hasExplicitKeyed3dComposition(region) &&
+    isEffectiveManualComposition(region, fromComposition, fromExplicit) &&
+    (hasCameraPerspective(span.from.perspective) || hasCameraPerspective(span.to.perspective));
+  if (
+    projectPose &&
+    span.t > 0 &&
+    span.t < 1 &&
+    (!sameCursorComposition(fromComposition, toComposition) ||
+      fromContextlessFixed !== toContextlessFixed ||
+      measureManualEndpoints)
+  ) {
+    const from = projectPose(
+      materialize(span.from.perspective, span.from.depthOfField, fromComposition),
+      1 - span.t,
+      fromExplicit
+    );
+    const to = projectPose(
+      materialize(span.to.perspective, span.to.depthOfField, toComposition),
+      span.t,
+      toExplicit
+    );
+    return materialize(
+      interpolateSpatialPerspective(
+        from.perspective ?? DEFAULT_CAMERA_PERSPECTIVE,
+        to.perspective ?? DEFAULT_CAMERA_PERSPECTIVE,
+        span.t
+      ),
+      interpolateSpatialDepth(from.depthOfField, to.depthOfField, span.t),
+      fromComposition
+    );
+  }
+  const useTo = Boolean(projectPose) && span.t >= 1;
+  const pose = materialize(
+    interpolateSpatialPerspective(span.from.perspective, span.to.perspective, span.t),
+    interpolateSpatialDepth(span.from.depthOfField, span.to.depthOfField, span.t),
+    useTo ? toComposition : fromComposition
+  );
+  return projectPose ? projectPose(pose, 1, useTo ? toExplicit : fromExplicit) : pose;
 }
 
 /** Materializes legacy 3D A/B spatialMotion into explicit 3D keyframes for first keyframe edit. */
@@ -593,7 +715,9 @@ export function materializeLegacySpatialMotionKeys(
   createId: () => string
 ): QuickEditSpatialFocusKey[] {
   const startPerspective = region.perspective ?? { ...DEFAULT_CAMERA_PERSPECTIVE };
-  const depth = region.depthOfField ? { depthOfField: { ...region.depthOfField } } : {};
+  const depth = () => (region.depthOfField ? { depthOfField: { ...region.depthOfField } } : {});
+  const composition = () =>
+    region.cursorComposition ? { cursorComposition: { ...region.cursorComposition } } : {};
   if (region.spatialMotion?.enabled) {
     return [
       {
@@ -602,14 +726,16 @@ export function materializeLegacySpatialMotionKeys(
         family: '3d',
         transition: region.spatialMotion.easing,
         perspective: { ...startPerspective },
-        ...depth,
+        ...depth(),
+        ...composition(),
       },
       {
         id: createId(),
         at: 1,
         family: '3d',
         perspective: { ...region.spatialMotion.end },
-        ...depth,
+        ...depth(),
+        ...composition(),
       },
     ];
   }
@@ -619,7 +745,8 @@ export function materializeLegacySpatialMotionKeys(
       at: 0,
       family: '3d',
       perspective: { ...startPerspective },
-      ...depth,
+      ...depth(),
+      ...composition(),
     },
   ];
 }
@@ -660,6 +787,7 @@ export type QuickEditFocusKeyPatch = {
   border?: QuickEditBorderKeyPayload;
   perspective?: CameraPerspective;
   depthOfField?: CameraDepthOfField | null;
+  cursorComposition?: CursorCompositionSettings | null;
 };
 
 /** Updates one key's payload or outgoing transition while preserving unrelated keys and globals. */
@@ -675,7 +803,12 @@ export function updateQuickEditFocusKey(
   const current = existing[index]!;
   const isTerminal = index === existing.length - 1;
   if (isTerminal && patch.transition !== undefined && patch.transition !== null) return null;
-  const { transition: patchTransition, depthOfField: patchDepth, ...payloadPatch } = patch;
+  const {
+    transition: patchTransition,
+    depthOfField: patchDepth,
+    cursorComposition: patchComposition,
+    ...payloadPatch
+  } = patch;
   const nextBase: Record<string, unknown> = { ...current, ...payloadPatch };
   if (patchTransition === null) {
     delete nextBase['transition'];
@@ -686,6 +819,11 @@ export function updateQuickEditFocusKey(
     delete nextBase['depthOfField'];
   } else if (patchDepth !== undefined) {
     nextBase['depthOfField'] = patchDepth;
+  }
+  if (patchComposition === null) {
+    delete nextBase['cursorComposition'];
+  } else if (patchComposition !== undefined) {
+    nextBase['cursorComposition'] = patchComposition;
   }
   const nextKeys = existing.map((item, i) => (i === index ? nextBase : item));
   const validated = parseQuickEditFocusKeys(nextKeys, quickEditFocusType(region));
@@ -1044,31 +1182,89 @@ export function createQuickEditFocusKeyAtPhase(
     family: '3d',
     perspective: { ...perspective },
     ...(evaluated.depthOfField ? { depthOfField: { ...evaluated.depthOfField } } : {}),
+    ...(evaluated.cursorComposition
+      ? { cursorComposition: { ...evaluated.cursorComposition } }
+      : {}),
   };
 }
 
 /**
- * Inserts a new key at `phase` in one atomic region update, materializing legacy 3D
- * A/B `spatialMotion` into explicit endpoints before inserting when needed.
+ * Reports whether a keyframe can be authored at `phase` on `region` under the shared
+ * key-cap, minimum-gap, and first-key boundary framing rules.
+ */
+export function canAuthorQuickEditFocusKeyAtPhase(
+  region: QuickEditZoomRegion,
+  phase: number
+): boolean {
+  if (!isUnitInterval(phase)) return false;
+  const existing = region.keys ?? [];
+  if (existing.length >= MAX_QUICK_EDIT_FOCUS_KEYS) return false;
+  if (existing.length > 0) {
+    return !existing.some((item) => Math.abs(item.at - phase) < MIN_FOCUS_KEY_GAP);
+  }
+  if (phase === 0 || phase === 1) return true;
+  return phase >= MIN_FOCUS_KEY_GAP && phase <= 1 - MIN_FOCUS_KEY_GAP;
+}
+
+/**
+ * Inserts a new key at `phase` in one atomic region update:
+ * - On an unkeyed region with legacy 3D A/B `spatialMotion`, materializes the legacy
+ *   endpoints first (selecting the requested pre-existing endpoint on exact 0 or 1 without
+ *   adding a third key, or inserting an interior key when separated by at least
+ *   `MIN_FOCUS_KEY_GAP` from both ends).
+ * - On any other unkeyed region, snapshots the pre-edit evaluated pose at normalized
+ *   phases 0 and 1 atomically (selecting the requested endpoint on exact 0 or 1 without
+ *   duplicating it, or inserting the interior key between them when separated by at least
+ *   `MIN_FOCUS_KEY_GAP` from both ends).
+ * - On an already-keyed region, inserts only the requested key without silently adding edges.
  */
 export function authorQuickEditFocusKeyAtPhase(
   region: QuickEditZoomRegion,
   phase: number,
   createId: () => string
 ): { region: QuickEditZoomRegion; keyId: string } | null {
-  if (!isUnitInterval(phase)) return null;
+  if (!canAuthorQuickEditFocusKeyAtPhase(region, phase)) return null;
   const family = quickEditFocusType(region);
-  let base = region;
-  if (family === '3d' && !region.keys?.length && region.spatialMotion?.enabled) {
+  const existing = region.keys ?? [];
+  if (existing.length > 0) {
+    const keyId = createId();
+    const key = createQuickEditFocusKeyAtPhase(region, phase, keyId);
+    if (!key) return null;
+    const updated = insertQuickEditFocusKey(region, key);
+    return updated ? { region: updated, keyId } : null;
+  }
+  if (family === '3d' && region.spatialMotion?.enabled) {
     const materialized = materializeLegacySpatialMotionKeys(region, createId);
     const { spatialMotion: _motion, ...withoutMotion } = region;
-    base = { ...withoutMotion, keys: materialized };
+    if (phase === 0 || phase === 1) {
+      const validated = parseQuickEditFocusKeys(materialized, family);
+      if (!validated) return null;
+      return {
+        region: { ...withoutMotion, keys: validated },
+        keyId: phase === 0 ? validated[0]!.id : validated[validated.length - 1]!.id,
+      };
+    }
+    const base = { ...withoutMotion, keys: materialized };
+    const keyId = createId();
+    const key = createQuickEditFocusKeyAtPhase(base, phase, keyId);
+    if (!key) return null;
+    const updated = insertQuickEditFocusKey(base, key);
+    return updated ? { region: updated, keyId } : null;
   }
-  const keyId = createId();
-  const key = createQuickEditFocusKeyAtPhase(base, phase, keyId);
-  if (!key) return null;
-  const updated = insertQuickEditFocusKey(base, key);
-  return updated ? { region: updated, keyId } : null;
+  const startId = createId();
+  const innerId = phase === 0 || phase === 1 ? null : createId();
+  const endId = createId();
+  const startKey = createQuickEditFocusKeyAtPhase(region, 0, startId);
+  const innerKey = innerId ? createQuickEditFocusKeyAtPhase(region, phase, innerId) : null;
+  const endKey = createQuickEditFocusKeyAtPhase(region, 1, endId);
+  if (!startKey || !endKey || (innerId && !innerKey)) return null;
+  const combined = innerKey ? [startKey, innerKey, endKey] : [startKey, endKey];
+  const validated = parseQuickEditFocusKeys(combined, family);
+  if (!validated) return null;
+  return {
+    region: { ...region, keys: validated },
+    keyId: phase === 0 ? startId : phase === 1 ? endId : innerId!,
+  };
 }
 
 /** Clones Focus keyframes with fresh unique IDs while preserving phase, transitions, and payloads. */

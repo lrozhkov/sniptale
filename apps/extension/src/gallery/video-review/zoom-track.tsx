@@ -1022,7 +1022,7 @@ function ReviewZoomRegionBlock(
         pillSelected={props.selected}
         dataAttr="focus-key"
         markers={keyMarkers}
-        verticalBand={isKeyedZoom ? 'top' : 'center'}
+        verticalBand="top"
         suppressClickRef={suppressMarkerClick}
         onSelect={(keyId) =>
           (props.beforeAction ?? ((action) => action()))(() =>

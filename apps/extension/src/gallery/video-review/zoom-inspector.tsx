@@ -210,19 +210,13 @@ export function ReviewZoomInspector(props: {
     </p>
   ) : null;
   const isKeyedZoom = zoom && Boolean(region.keys?.length);
-  const nextZoomKey =
-    isKeyedZoom && target.selectedKey && !target.isTerminal
-      ? region.keys?.[target.selectedIndex + 1]
-      : undefined;
-  const zoomKeyTransitionControl =
-    isKeyedZoom &&
-    target.selectedKey &&
-    !target.isTerminal &&
-    nextZoomKey &&
-    props.onChangeKeyTransition ? (
+  const nextFocusKey =
+    target.selectedKey && !target.isTerminal ? region.keys?.[target.selectedIndex + 1] : undefined;
+  const keyTransitionControl =
+    target.selectedKey && !target.isTerminal && nextFocusKey && props.onChangeKeyTransition ? (
       <ReviewFocusKeyTransitionControl
         selectedKey={target.selectedKey}
-        targetLabel={resolveFocusKeyLabel(region, nextZoomKey, target.selectedIndex + 1)}
+        targetLabel={resolveFocusKeyLabel(region, nextFocusKey, target.selectedIndex + 1)}
         onChange={(transition) => props.onChangeKeyTransition?.(target.selectedKey!.id, transition)}
       />
     ) : null;
@@ -297,7 +291,7 @@ export function ReviewZoomInspector(props: {
                         onPreview={previewTargetPatch}
                         placement={followControls}
                       />
-                      {zoomKeyTransitionControl}
+                      {keyTransitionControl}
                     </>
                   )}
                   {following ? (
@@ -343,6 +337,7 @@ export function ReviewZoomInspector(props: {
                     hasKeys={!!region.keys?.length}
                     poseLocked={poseRequiresKey}
                   />
+                  {keyTransitionControl}
                 </ReviewFocusFraming>
               ),
             },
@@ -362,9 +357,6 @@ export function ReviewZoomInspector(props: {
                         onAddKey={() => props.onAddKey?.()}
                         onAddKeyAtPhase={props.onAddKeyAtPhase}
                         onDeleteKey={(keyId) => props.onDeleteKey?.(keyId)}
-                        onChangeTransition={(keyId, transition) =>
-                          props.onChangeKeyTransition?.(keyId, transition)
-                        }
                         onRecoverKey={(keyId) => props.onRecoverKey?.(keyId)}
                       />
                     ),
@@ -440,6 +432,7 @@ function ReviewFocusParameters(props: FocusParameterProps) {
   const onGlobalChange = props.onGlobalChange ?? onChange;
   const onGlobalPreview = props.onGlobalPreview ?? props.onPreview;
   if (region.effect === '3d') {
+    if (props.poseLocked) return null;
     const followingComposition =
       !!region.cursorComposition?.mode && region.cursorComposition.mode !== 'off';
     return (
@@ -447,9 +440,9 @@ function ReviewFocusParameters(props: FocusParameterProps) {
         <CameraCompositionControls
           value={region.cursorComposition}
           previewValue={props.previewRegion?.cursorComposition}
-          onChange={(cursorComposition) => onGlobalChange({ cursorComposition })}
+          onChange={(cursorComposition) => onChange({ cursorComposition })}
           onPreview={(cursorComposition) =>
-            onGlobalPreview?.(cursorComposition ? { cursorComposition } : null)
+            props.onPreview?.(cursorComposition ? { cursorComposition } : null)
           }
         />
         {followingComposition ? (
@@ -461,7 +454,7 @@ function ReviewFocusParameters(props: FocusParameterProps) {
             {translate('gallery.videoReview.focusFollowManualNotice')}
           </p>
         ) : null}
-        {!props.poseLocked && (!followingComposition || props.hasKeys) ? (
+        {!followingComposition || props.hasKeys ? (
           <>
             <ReviewSpatialInspector
               {...props}

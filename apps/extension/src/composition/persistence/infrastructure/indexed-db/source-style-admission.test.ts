@@ -21,6 +21,7 @@ import { betaV72Fixture } from './fixtures/beta-v72';
 import { betaV73Fixture } from './fixtures/beta-v73';
 import { betaV74Fixture } from './fixtures/beta-v74';
 import { betaV75Fixture } from './fixtures/beta-v75';
+import { betaV76Fixture } from './fixtures/beta-v76';
 import {
   CURRENT_SCHEMA_CONTRACTS,
   DATABASE_MIGRATIONS,
@@ -42,7 +43,7 @@ const SEEDED_STORES = [
 type SeededStoreName = (typeof SEEDED_STORES)[number];
 
 function createSeededRecords(
-  advancedSchemaVersion: 36 | 37 | 38
+  advancedSchemaVersion: 36 | 37 | 38 | 39
 ): Readonly<Record<SeededStoreName, readonly Record<string, unknown>[]>> {
   return {
     [STORE_NAME]: [
@@ -173,9 +174,9 @@ function installFakeStorage(quota = 16 * 1024 * 1024, usage = 0): void {
 }
 
 async function seedDatabaseVersion(
-  version: 72 | 73 | 74,
+  version: 72 | 73 | 74 | 75,
   domainVersions: Readonly<Record<string, number>>,
-  advancedSchemaVersion: 36 | 37 | 38
+  advancedSchemaVersion: 36 | 37 | 38 | 39
 ): Promise<void> {
   const db = await openDB(DB_NAME, version, {
     upgrade(database, oldVersion, newVersion, transaction) {
@@ -238,13 +239,13 @@ async function loadFreshAdmission() {
 }
 
 interface AdmissionFenceCase {
-  sourceVersion: 72 | 73 | 74;
+  sourceVersion: 72 | 73 | 74 | 75;
   sourceDomainVersions: Readonly<Record<string, number>>;
   sourceMediaLibraryVersion: number;
   abortedTargetVersion: number;
   abortedMediaLibraryVersion: number;
   requiredBytesToCurrent: number;
-  advancedSchemaVersion: 36 | 37 | 38;
+  advancedSchemaVersion: 36 | 37 | 38 | 39;
 }
 
 async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<void> {
@@ -327,7 +328,7 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
   expect(afterRetry.storeNames).toEqual([...EXPECTED_STORES].sort());
   expect(afterRetry.contracts).toEqual(expect.arrayContaining([...CURRENT_SCHEMA_CONTRACTS]));
   expect(afterRetry.contracts).toHaveLength(CURRENT_SCHEMA_CONTRACTS.length);
-  expect(afterRetry.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 49 });
+  expect(afterRetry.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 50 });
   expect(afterRetry.serialized).toBe(before.serialized);
   expect(afterRetry.stores).toEqual(before.stores);
 
@@ -339,7 +340,7 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
 }
 
 async function expectOlderReaderRefusesDatabase(
-  readerVersion: 72 | 73 | 74,
+  readerVersion: 72 | 73 | 74 | 75,
   actualVersion: number,
   expectedMediaLibraryVersion: number,
   beforeSerialized: string
@@ -382,8 +383,16 @@ async function expectOlderReaderRefusesDatabase(
 }
 
 function expectContractOnlyFixtureMetadata(
-  sourceFixture: typeof betaV72Fixture | typeof betaV73Fixture | typeof betaV74Fixture,
-  targetFixture: typeof betaV73Fixture | typeof betaV74Fixture | typeof betaV75Fixture,
+  sourceFixture:
+    | typeof betaV72Fixture
+    | typeof betaV73Fixture
+    | typeof betaV74Fixture
+    | typeof betaV75Fixture,
+  targetFixture:
+    | typeof betaV73Fixture
+    | typeof betaV74Fixture
+    | typeof betaV75Fixture
+    | typeof betaV76Fixture,
   fromMediaLibrary: number,
   toMediaLibrary: number
 ): void {
@@ -431,12 +440,12 @@ describe('source style DB 72 to 73 admission fence', () => {
       sourceMediaLibraryVersion: 46,
       abortedTargetVersion: 73,
       abortedMediaLibraryVersion: 47,
-      requiredBytesToCurrent: 3 * 64 * 1024,
+      requiredBytesToCurrent: 4 * 64 * 1024,
       advancedSchemaVersion: 36,
     });
   });
 
-  it('refuses DB 73 and latest DB 75 from a prior DB 72 reader', async () => {
+  it('refuses DB 73 and latest DB 76 from a prior DB 72 reader', async () => {
     await seedDatabaseVersion(73, betaV73Fixture.domainVersions, 37);
     const before = await readDatabaseSnapshot();
 
@@ -448,7 +457,7 @@ describe('source style DB 72 to 73 admission fence', () => {
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 49, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 50, before.serialized);
   });
 
   it('pins beta v73 fixture metadata to additive mediaLibrary 47', () => {
@@ -464,12 +473,12 @@ describe('focus keyframe DB 73 to 74 admission fence', () => {
       sourceMediaLibraryVersion: 47,
       abortedTargetVersion: 74,
       abortedMediaLibraryVersion: 48,
-      requiredBytesToCurrent: 2 * 64 * 1024,
+      requiredBytesToCurrent: 3 * 64 * 1024,
       advancedSchemaVersion: 37,
     });
   });
 
-  it('refuses DB 74 and latest DB 75 from prior DB 73 and DB 72 readers', async () => {
+  it('refuses DB 74 and latest DB 76 from prior DB 73 and DB 72 readers', async () => {
     await seedDatabaseVersion(74, betaV74Fixture.domainVersions, 38);
     const before = await readDatabaseSnapshot();
 
@@ -482,8 +491,8 @@ describe('focus keyframe DB 73 to 74 admission fence', () => {
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 49, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 49, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 50, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 50, before.serialized);
   });
 
   it('pins beta v74 fixture metadata to additive mediaLibrary 48', () => {
@@ -499,14 +508,18 @@ describe('gallery style inheritance and transition DB 74 to 75 admission fence',
       sourceMediaLibraryVersion: 48,
       abortedTargetVersion: 75,
       abortedMediaLibraryVersion: 49,
-      requiredBytesToCurrent: 64 * 1024,
+      requiredBytesToCurrent: 2 * 64 * 1024,
       advancedSchemaVersion: 38,
     });
   });
 
-  it('refuses DB 75 from prior DB 74, DB 73 and DB 72 readers', async () => {
-    await seedDatabaseVersion(74, betaV74Fixture.domainVersions, 38);
+  it('refuses DB 75 and latest DB 76 from prior DB 74, DB 73 and DB 72 readers', async () => {
+    await seedDatabaseVersion(75, betaV75Fixture.domainVersions, 39);
     const before = await readDatabaseSnapshot();
+
+    await expectOlderReaderRefusesDatabase(74, 75, 49, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, 75, 49, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, 75, 49, before.serialized);
 
     const currentCore = await loadFreshCore();
     const upgraded = await currentCore.initDB();
@@ -514,13 +527,37 @@ describe('gallery style inheritance and transition DB 74 to 75 admission fence',
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 49, before.serialized);
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 49, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 49, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 50, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 50, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 50, before.serialized);
   });
 
   it('pins beta v75 fixture metadata to additive mediaLibrary 49', () => {
-    expect(DB_VERSION).toBe(75);
     expectContractOnlyFixtureMetadata(betaV74Fixture, betaV75Fixture, 48, 49);
+  });
+});
+
+describe('Gallery 3D composition DB 75 to 76 admission fence', () => {
+  it('retains DB 75 across quota refusal and aborted upgrade, then fences earlier readers', async () => {
+    await runAdmissionFenceLifecycle({
+      sourceVersion: 75,
+      sourceDomainVersions: betaV75Fixture.domainVersions,
+      sourceMediaLibraryVersion: 49,
+      abortedTargetVersion: 76,
+      abortedMediaLibraryVersion: 50,
+      requiredBytesToCurrent: 64 * 1024,
+      advancedSchemaVersion: 39,
+    });
+    const before = await readDatabaseSnapshot();
+    expect(before.version).toBe(76);
+    await expectOlderReaderRefusesDatabase(75, 76, 50, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, 76, 50, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, 76, 50, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, 76, 50, before.serialized);
+  });
+
+  it('pins beta v76 fixture metadata to additive mediaLibrary 50', () => {
+    expect(DB_VERSION).toBe(76);
+    expectContractOnlyFixtureMetadata(betaV75Fixture, betaV76Fixture, 49, 50);
   });
 });

@@ -1,5 +1,5 @@
 import { projectReviewAnnotationEffect } from '../annotation-effects/timing';
-import { hasCursorComposition } from '../../project/motion/spatial';
+import { quickEditSpatialHasCursorComposition } from './focus-keyframes';
 import { hasSourceImageFilters } from '../../../image-filters/contract';
 import { withCursorMotionPath } from '../../project/cursor-motion';
 import { reviewTrackEnabled } from './track-controls';
@@ -243,7 +243,7 @@ function resolveCursorRegions(
     features.zoomApplied &&
     state.zoom.regions.some((region) =>
       region.effect === '3d'
-        ? hasCursorComposition(region.cursorComposition)
+        ? quickEditSpatialHasCursorComposition(region)
         : (region.followCursor ?? state.cursorFocusPath?.mode === 'follow')
     );
   const key = JSON.stringify({
@@ -372,7 +372,7 @@ function createCursorRegionProjection(
     const region = input;
     const result: QuickEditZoomRegion =
       (region.effect === '3d'
-        ? hasCursorComposition(region.cursorComposition)
+        ? quickEditSpatialHasCursorComposition(region)
         : (region.followCursor ?? cursorPath?.mode === 'follow')) && cursorPath
         ? {
             ...region,

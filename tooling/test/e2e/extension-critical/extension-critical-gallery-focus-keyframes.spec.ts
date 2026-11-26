@@ -165,16 +165,38 @@ async function addTwoFocusKeys(
   await addKey.click();
   await expect
     .poll(async () => (await persistedRegionById(page, regionId))?.keys?.length ?? 0)
-    .toBe(2);
-  return { pill, region: (await persistedRegionById(page, regionId))! };
+    .toBe(4);
+  const region = (await persistedRegionById(page, regionId))!;
+  expect(region.keys?.[0]?.at).toBe(0);
+  expect(region.keys?.at(-1)?.at).toBe(1);
+  return { pill, region };
 }
 
-async function keyPositions(page: Page) {
+async function dragTrimGrip(page: Page, grip: Locator, deltaX: number) {
+  await grip.scrollIntoViewIfNeeded();
+  const box = (await grip.boundingBox())!;
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2;
+  expect(
+    await grip.evaluate(
+      (node, point) => node.contains(document.elementFromPoint(point.x, point.y)),
+      {
+        x,
+        y,
+      }
+    )
+  ).toBe(true);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + deltaX, y, { steps: 6 });
+  await page.mouse.up();
+}
+
+async function interiorKeyPositions(page: Page) {
   return (
-    (await persistedReviewContent(page))?.zoom.regions[0]?.keys?.map(({ id, at }) => ({
-      id,
-      at,
-    })) ?? []
+    (await persistedReviewContent(page))?.zoom.regions[0]?.keys
+      ?.filter(({ at }) => at > 0 && at < 1)
+      .map(({ id, at }) => ({ id, at })) ?? []
   );
 }
 
@@ -213,8 +235,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const body = await at(0.72);
       await page.mouse.dblclick(body.x, body.y);
       await expect(markers).toHaveCount(2);
-      await expect.poll(() => keyPositions(page)).toHaveLength(2);
-      const initial = await keyPositions(page);
+      await expect.poll(() => interiorKeyPositions(page)).toHaveLength(2);
+      const initial = await interiorKeyPositions(page);
       expect(initial[0]!.at).toBeLessThan(initial[1]!.at);
 
       const first = focus.locator(`[data-focus-key="${initial[0]!.id}"]`);
@@ -236,14 +258,14 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await page.mouse.move(beyond, markerY, { steps: 8 });
       await page.mouse.up();
       await expect
-        .poll(async () => (await keyPositions(page))[0]?.at ?? 0)
+        .poll(async () => (await interiorKeyPositions(page))[0]?.at ?? 0)
         .toBeGreaterThan(initial[0]!.at);
-      const moved = await keyPositions(page);
+      const moved = await interiorKeyPositions(page);
       expect(moved.map((key) => key.id)).toEqual(initial.map((key) => key.id));
       expect(moved[0]!.at).toBeLessThan(moved[1]!.at);
       expect(moved[1]!.at).toBe(initial[1]!.at);
       await button('gallery.videoReview.undo').click();
-      await expect.poll(() => keyPositions(page)).toEqual(initial);
+      await expect.poll(() => interiorKeyPositions(page)).toEqual(initial);
 
       const livePreview = dialog.locator('[data-ui="gallery.videoReview.liveSeekFrame"]');
       const liveSeek = dialog.locator('[data-ui="gallery.videoReview.liveSeekToggle"]');
@@ -256,7 +278,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await page.mouse.move(beyond, markerY - 200, { steps: 4 });
       await page.mouse.up();
       await expect(livePreview).toBeHidden();
-      await expect.poll(() => keyPositions(page)).toEqual(initial);
+      await expect.poll(() => interiorKeyPositions(page)).toEqual(initial);
 
       const away = await timelinePosition(plane, 3.7);
       const empty = await at(0.48);
@@ -268,7 +290,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await page.mouse.dblclick(empty.x, empty.y);
       await expect(focus).toHaveAttribute('aria-pressed', 'true');
       await expect(markers).toHaveCount(2);
-      await expect.poll(() => keyPositions(page)).toEqual(initial);
+      await expect.poll(() => interiorKeyPositions(page)).toEqual(initial);
       await page.screenshot({
         path: info.outputPath('focus-keyframe-markers.png'),
         fullPage: false,
@@ -330,6 +352,51 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       expect(moved[3]).toEqual(original[3]);
       await button('gallery.videoReview.undo').click();
       await expect.poll(points).toEqual(original);
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+      const pointTab = inspector.getByRole('tab', {
+        name: translate('gallery.videoReview.cursorMotionPoints', locale),
+        exact: true,
+      });
+      if (await pointTab.isVisible()) await pointTab.click();
+      const rows = inspector.locator('[data-motion-point-row]');
+      await expect(rows.first()).toContainText(
+        translate('gallery.videoReview.focusKeyStart', locale)
+      );
+      await expect(rows.last()).toContainText(translate('gallery.videoReview.focusKeyEnd', locale));
+      const overlay = dialog.locator('[data-ui="gallery.videoReview.cursorMotionPath"]');
+      const canvasPoint = (id: string) => overlay.locator(`[data-cursor-motion-point="${id}"]`);
+      await expect(canvasPoint(original[0]!.id)).toHaveAccessibleName(
+        translate('gallery.videoReview.focusKeyStart', locale)
+      );
+      const firstPointLabel = translate('gallery.videoReview.cursorMotionPoint', locale).replace(
+        '{number}',
+        '1'
+      );
+      await expect(rows.nth(1)).toHaveAccessibleName(firstPointLabel);
+      await expect(canvasPoint(original[1]!.id)).toHaveAccessibleName(firstPointLabel);
+      await expect(canvasPoint(original[1]!.id).locator('..').locator('text')).toHaveText('1');
+      await expect(canvasPoint(original[3]!.id)).toHaveAccessibleName(
+        translate('gallery.videoReview.focusKeyEnd', locale)
+      );
+      await expect(motion.locator('[data-focus-boundary-mark]')).toHaveCount(2);
+      const readMotion = async () => (await persistedReviewContent(page))?.cursorMotions?.[0];
+      const originalMotion = (await readMotion())!;
+      for (const edge of ['start', 'end'] as const) {
+        await dragTrimGrip(
+          page,
+          motion.locator(`[data-motion-edge="${edge}"]`),
+          (edge === 'start' ? 1 : -1) * bounds.width * 0.12
+        );
+        await expect
+          .poll(async () => {
+            const trimmed = (await readMotion())!;
+            return edge === 'start'
+              ? trimmed.start - originalMotion.start
+              : originalMotion.end - trimmed.end;
+          })
+          .toBeGreaterThan(0.08);
+      }
+      expect((await readMotion())?.points).toEqual(original);
       await page.screenshot({
         path: info.outputPath('cursor-motion-markers.png'),
         fullPage: false,
@@ -366,12 +433,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await button('gallery.videoReview.focusAddKey', toolbar).click();
       await seek(page, plane, 1.6);
       await button('gallery.videoReview.focusAddKey', toolbar).click();
-      await expect.poll(() => keyPositions(page)).toHaveLength(2);
+      await expect.poll(() => interiorKeyPositions(page)).toHaveLength(2);
       const beforeEdit = (await persistedReviewContent(page))!.zoom.regions[0]!.keys!;
-      expect(beforeEdit).toHaveLength(2);
+      expect(beforeEdit).toHaveLength(4);
 
       // Select first key via timeline marker, drag directly on the stage zoom target, and verify only key 1 changed.
-      const firstMarker = focus.locator(`[data-focus-key="${beforeEdit[0]!.id}"]`);
+      const firstMarker = focus.locator(`[data-focus-key="${beforeEdit[1]!.id}"]`);
       await firstMarker.click();
       await expect(firstMarker).toHaveAttribute('aria-pressed', 'true');
       const stageTarget = dialog.locator('[data-ui="gallery.videoReview.zoomTarget"]');
@@ -388,11 +455,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect
         .poll(async () => {
           const keys = (await persistedReviewContent(page))?.zoom.regions[0]?.keys;
-          return keys?.[0]?.family === 'zoom' ? keys[0].transform.centerX : null;
+          return keys?.[1]?.family === 'zoom' ? keys[1].transform.centerX : null;
         })
-        .not.toBe(beforeEdit[0]!.family === 'zoom' ? beforeEdit[0]!.transform.centerX : null);
+        .not.toBe(beforeEdit[1]!.family === 'zoom' ? beforeEdit[1]!.transform.centerX : null);
       const afterDrag = (await persistedReviewContent(page))!.zoom.regions[0]!.keys!;
-      expect(afterDrag[1]).toEqual(beforeEdit[1]);
+      expect(afterDrag[0]).toEqual(beforeEdit[0]);
+      expect(afterDrag.slice(2)).toEqual(beforeEdit.slice(2));
 
       // Framing shows the easing for the segment leaving the selected key.
       const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
@@ -404,9 +472,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       });
       if (await pointsTab.isVisible()) await pointsTab.click();
       const rows = inspector.locator('[data-focus-key-row]');
-      await expect(rows).toHaveCount(2);
-      await rows.first().scrollIntoViewIfNeeded();
-      await rows.first().click();
+      await expect(rows).toHaveCount(4);
+      await rows.nth(1).scrollIntoViewIfNeeded();
+      await rows.nth(1).click();
       if (await framingTab.isVisible()) await framingTab.click();
       const transitionGroup = inspector.locator(
         '[data-ui="gallery.videoReview.focusKeyTransition"]'
@@ -423,7 +491,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       );
       await expect
         .poll(
-          async () => (await persistedReviewContent(page))?.zoom.regions[0]?.keys?.[0]?.transition
+          async () => (await persistedReviewContent(page))?.zoom.regions[0]?.keys?.[1]?.transition
         )
         .toBe('hold');
 
@@ -448,12 +516,14 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         inspector.locator('[data-ui="gallery.videoReview.focusSelectKeyNotice"]')
       ).toBeVisible();
       await button('gallery.videoReview.focusKeyNext', inspector).click();
+      await button('gallery.videoReview.focusKeyNext', inspector).click();
       await expect(firstMarker).toHaveAttribute('aria-pressed', 'true');
       await button('gallery.videoReview.actionActions', inspector).click();
       await dialog.locator('[role="menuitem"][data-selection-action="reset"]').click();
       const resetKeys = [
-        { ...resetSource.keys![0]!, transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 } },
-        resetSource.keys![1]!,
+        resetSource.keys![0]!,
+        { ...resetSource.keys![1]!, transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 } },
+        ...resetSource.keys!.slice(2),
       ];
       await expect
         .poll(async () => (await persistedRegionById(page, resetSource.id))?.keys)
@@ -483,7 +553,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await chooseInspectorValue(
         page,
         motionEasing,
-        translate('gallery.videoReview.focusKeyTransition', locale),
+        translate('gallery.videoReview.focusKeyTransitionTo', locale).replace(
+          '{target}',
+          translate('gallery.videoReview.focusKeyEnd', locale)
+        ),
         translate('gallery.videoReview.focusKeyHold', locale)
       );
       await expect
@@ -538,7 +611,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           scenario.secondKey
         );
         const beforeKeys = beforeRegion.keys!;
-        const firstMarker = pill.locator(`[data-focus-key="${beforeKeys[0]!.id}"]`);
+        const firstMarker = pill.locator(`[data-focus-key="${beforeKeys[1]!.id}"]`);
         await firstMarker.click();
         await expect(firstMarker).toHaveAttribute('aria-pressed', 'true');
 
@@ -555,14 +628,14 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         await page.mouse.up();
 
         const beforeAreaX =
-          beforeKeys[0]!.family === 'border'
-            ? beforeKeys[0]!.border.area.x
-            : beforeKeys[0]!.family === 'spotlight' || beforeKeys[0]!.family === 'lens'
-              ? beforeKeys[0]!.spotlight.area.x
+          beforeKeys[1]!.family === 'border'
+            ? beforeKeys[1]!.border.area.x
+            : beforeKeys[1]!.family === 'spotlight' || beforeKeys[1]!.family === 'lens'
+              ? beforeKeys[1]!.spotlight.area.x
               : null;
         await expect
           .poll(async () => {
-            const key = (await persistedRegionById(page, regionId))?.keys?.[0];
+            const key = (await persistedRegionById(page, regionId))?.keys?.[1];
             if (!key) return null;
             if (key.family === 'border') return key.border.area.x;
             if (key.family === 'spotlight' || key.family === 'lens') return key.spotlight.area.x;
@@ -571,8 +644,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           .not.toBe(beforeAreaX);
 
         const afterRegion = (await persistedRegionById(page, regionId))!;
-        expect(afterRegion.keys?.[0]?.id).toBe(beforeKeys[0]!.id);
-        expect(afterRegion.keys?.[1]).toEqual(beforeKeys[1]);
+        expect(afterRegion.keys?.[1]?.id).toBe(beforeKeys[1]!.id);
+        expect(afterRegion.keys?.[0]).toEqual(beforeKeys[0]);
+        expect(afterRegion.keys?.slice(2)).toEqual(beforeKeys.slice(2));
         if (scenario.kind === 'border') {
           expect(afterRegion.border).toEqual(beforeRegion.border);
         } else {
@@ -593,7 +667,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         9.3
       );
       const beforeSpatialKeys = beforeSpatial.keys!;
-      const spatialMarker = spatialPill.locator(`[data-focus-key="${beforeSpatialKeys[0]!.id}"]`);
+      const spatialMarker = spatialPill.locator(`[data-focus-key="${beforeSpatialKeys[1]!.id}"]`);
       await spatialMarker.click();
       await expect(spatialMarker).toHaveAttribute('aria-pressed', 'true');
       await expect(dialog.locator('[data-ui="gallery.videoReview.zoomTarget"]')).toHaveCount(0);
@@ -618,12 +692,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await page.mouse.up();
 
       const beforeAngles =
-        beforeSpatialKeys[0]!.family === '3d'
-          ? `${beforeSpatialKeys[0]!.perspective.rotateX}:${beforeSpatialKeys[0]!.perspective.rotateY}`
+        beforeSpatialKeys[1]!.family === '3d'
+          ? `${beforeSpatialKeys[1]!.perspective.rotateX}:${beforeSpatialKeys[1]!.perspective.rotateY}`
           : null;
       await expect
         .poll(async () => {
-          const key = (await persistedRegionById(page, spatialId))?.keys?.[0];
+          const key = (await persistedRegionById(page, spatialId))?.keys?.[1];
           return key?.family === '3d'
             ? `${key.perspective.rotateX}:${key.perspective.rotateY}`
             : null;
@@ -631,12 +705,13 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         .not.toBe(beforeAngles);
 
       const afterSpatial = (await persistedRegionById(page, spatialId))!;
-      expect(afterSpatial.keys?.[0]?.id).toBe(beforeSpatialKeys[0]!.id);
-      expect(afterSpatial.keys?.[1]).toEqual(beforeSpatialKeys[1]);
+      expect(afterSpatial.keys?.[1]?.id).toBe(beforeSpatialKeys[1]!.id);
+      expect(afterSpatial.keys?.[0]).toEqual(beforeSpatialKeys[0]);
+      expect(afterSpatial.keys?.slice(2)).toEqual(beforeSpatialKeys.slice(2));
       expect(afterSpatial.perspective).toEqual(beforeSpatial.perspective);
       expect(afterSpatial.transform).toEqual(beforeSpatial.transform);
-      const beforeTilt = beforeSpatialKeys[0]!;
-      const afterTilt = afterSpatial.keys![0]!;
+      const beforeTilt = beforeSpatialKeys[1]!;
+      const afterTilt = afterSpatial.keys![1]!;
       if (beforeTilt.family !== '3d' || afterTilt.family !== '3d')
         throw new Error('The spatial effect must retain its 3D key');
       expect(afterTilt.perspective.rotateX).not.toBe(beforeTilt.perspective.rotateX);
@@ -690,7 +765,7 @@ test('keeps Focus keyframe inspector two-column at 523/524/525px, preserves manu
       2.4
     );
     const initialKeys = initialRegion.keys!;
-    const firstMarker = pill.locator(`[data-focus-key="${initialKeys[0]!.id}"]`);
+    const firstMarker = pill.locator(`[data-focus-key="${initialKeys[1]!.id}"]`);
     await firstMarker.click();
     await expect(firstMarker).toHaveAttribute('aria-pressed', 'true');
 
@@ -796,7 +871,7 @@ test('keeps Focus keyframe inspector two-column at 523/524/525px, preserves manu
       .toBe(true);
 
     await dialog.locator(`[data-review-removal-key="focus:${regionId}"]`).first().click();
-    const hiddenRow = inspector.locator(`[data-focus-key-row="${initialKeys[0]!.id}"]`);
+    const hiddenRow = inspector.locator(`[data-focus-key-row="${initialKeys[1]!.id}"]`);
     await hiddenRow.scrollIntoViewIfNeeded();
     await hiddenRow.click();
     await expect(hiddenRow).toHaveAttribute('data-keyframe-unreachable', 'true');
@@ -807,7 +882,7 @@ test('keeps Focus keyframe inspector two-column at 523/524/525px, preserves manu
     await expect(recover).toBeVisible();
     await expect(dialog.locator('[data-ui="gallery.videoReview.zoomTarget"]')).toHaveCount(0);
 
-    const visibleMarker = pill.locator(`[data-focus-key="${initialKeys[1]!.id}"]`);
+    const visibleMarker = pill.locator(`[data-focus-key="${initialKeys[2]!.id}"]`);
     const validPosition = await timelinePosition(plane, 2.1);
     const acrossCut = await timelinePosition(plane, 0.72);
     await visibleMarker.scrollIntoViewIfNeeded();
@@ -822,7 +897,7 @@ test('keeps Focus keyframe inspector two-column at 523/524/525px, preserves manu
     const anchor = reviewVisualAnchorSourceRange(region.visualAnchor!);
     await expect
       .poll(async () => {
-        const at = (await persistedRegionById(page, regionId))?.keys?.[1]?.at ?? 0;
+        const at = (await persistedRegionById(page, regionId))?.keys?.[2]?.at ?? 0;
         return Math.abs(anchor.start + (anchor.end - anchor.start) * at - 2.1);
       })
       .toBeLessThanOrEqual(0.04);
@@ -835,9 +910,9 @@ test('keeps Focus keyframe inspector two-column at 523/524/525px, preserves manu
     await recover.click();
     await expect(hiddenRow).not.toHaveAttribute('data-keyframe-unreachable', 'true');
     await expect
-      .poll(async () => (await persistedRegionById(page, regionId))?.keys?.[0]?.at)
-      .not.toBe(initialKeys[0]!.at);
-    expect((await persistedRegionById(page, regionId))?.keys?.[1]).toEqual(initialKeys[1]);
+      .poll(async () => (await persistedRegionById(page, regionId))?.keys?.[1]?.at)
+      .not.toBe(initialKeys[1]!.at);
+    expect((await persistedRegionById(page, regionId))?.keys?.[2]).toEqual(initialKeys[2]);
     await button('gallery.videoReview.undo').click();
     await expect(hiddenRow).toHaveAttribute('data-keyframe-unreachable', 'true');
 
@@ -899,8 +974,8 @@ test('exports interpolated Focus keyframes over the same held source frame', asy
     );
     expect(region.start).toBeGreaterThanOrEqual(start);
     expect(region.end).toBeLessThanOrEqual(start + freeze.duration);
-    const first = region.keys![0]!;
-    const last = region.keys![1]!;
+    const first = region.keys![1]!;
+    const last = region.keys![2]!;
     if (first.family !== 'zoom' || last.family !== 'zoom')
       throw new Error('The recorded focus interval must retain its Zoom keys');
 
@@ -916,11 +991,11 @@ test('exports interpolated Focus keyframes over the same held source frame', asy
 
     await expect
       .poll(async () => {
-        const key = (await persistedRegionById(page, regionId))?.keys?.[1];
+        const key = (await persistedRegionById(page, regionId))?.keys?.[2];
         return key?.family === 'zoom' ? key.transform.centerX : last.transform.centerX;
       })
       .toBeLessThan(last.transform.centerX - 0.08);
-    expect((await persistedRegionById(page, regionId))?.keys?.[0]).toEqual(first);
+    expect((await persistedRegionById(page, regionId))?.keys?.[1]).toEqual(first);
 
     const downloading = page.waitForEvent('download');
     await clickReviewExport(button, 'gallery.videoReview.downloadVideo');
@@ -987,7 +1062,7 @@ test('keeps Focus keyframe inspector scrollable without horizontal overflow at 1
     });
     if (await pointsTab.isVisible()) await pointsTab.click();
 
-    const firstRow = inspector.locator(`[data-focus-key-row="${region.keys![0]!.id}"]`);
+    const firstRow = inspector.locator(`[data-focus-key-row="${region.keys![1]!.id}"]`);
     await firstRow.scrollIntoViewIfNeeded();
     await firstRow.click();
     const framingTab = inspector.getByRole('tab', {
@@ -1007,7 +1082,7 @@ test('keeps Focus keyframe inspector scrollable without horizontal overflow at 1
       translate('gallery.videoReview.focusKeyHold', locale)
     );
     await expect
-      .poll(async () => (await persistedRegionById(page, regionId))?.keys?.[0]?.transition)
+      .poll(async () => (await persistedRegionById(page, regionId))?.keys?.[1]?.transition)
       .toBe('hold');
 
     if (await pointsTab.isVisible()) await pointsTab.click();
@@ -1048,9 +1123,9 @@ test('saves the selected Zoom key scale from the field and mini preview', async 
     await addReviewFocus(page, 'en');
     await seek(page, plane, 0.9);
     await button('gallery.videoReview.focusAddKey', toolbar).click();
-    await expect.poll(() => keyPositions(page)).toHaveLength(1);
+    await expect.poll(() => interiorKeyPositions(page)).toHaveLength(1);
     const region = (await persistedReviewContent(page))!.zoom.regions[0]!;
-    const key = region.keys![0]!;
+    const key = region.keys![1]!;
     const marker = dialog.locator(`[data-focus-key="${key.id}"]`);
     await marker.click();
     await expect(marker).toHaveAttribute('aria-pressed', 'true');
@@ -1085,7 +1160,7 @@ test('saves the selected Zoom key scale from the field and mini preview', async 
     await slider.press('ArrowRight');
     await expect
       .poll(async () => {
-        const updated = (await persistedRegionById(page, region.id))?.keys?.[0];
+        const updated = (await persistedRegionById(page, region.id))?.keys?.[1];
         return updated?.family === 'zoom' ? updated.transform.scale : null;
       })
       .toBeCloseTo(2.25, 3);
@@ -1099,7 +1174,7 @@ test('saves the selected Zoom key scale from the field and mini preview', async 
     await page.mouse.move(sliderBox.x + sliderBox.width * 0.72, pointerY + 65, { steps: 4 });
     await page.mouse.up();
     const readScale = async () => {
-      const updated = (await persistedRegionById(page, region.id))?.keys?.[0];
+      const updated = (await persistedRegionById(page, region.id))?.keys?.[1];
       return updated?.family === 'zoom' ? updated.transform.scale : 4;
     };
     await expect.poll(readScale).toBeCloseTo(draggedScale, 3);
@@ -1146,11 +1221,22 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
       const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       const regionId = await addFocusFamily(page, dialog, plane, locale, 'zoom', 0.5, 2.5);
+      const before = (await persistedRegionById(page, regionId))!;
+      const addKey = button('gallery.videoReview.focusAddKey', toolbar);
+      const readKeys = async () => (await persistedRegionById(page, regionId))?.keys ?? [];
       await seek(page, plane, 1.4);
-      await button('gallery.videoReview.focusAddKey', toolbar).click();
-      await expect.poll(() => keyPositions(page)).toHaveLength(1);
-      const original = (await persistedRegionById(page, regionId))!;
-      const originalKey = original.keys![0]!;
+      await addKey.click();
+      await expect.poll(readKeys).toHaveLength(3);
+      const firstAttempt = await readKeys();
+      expect(firstAttempt[0]).toMatchObject({ at: 0, family: 'zoom', transform: before.transform });
+      expect(firstAttempt[2]).toMatchObject({ at: 1, family: 'zoom', transform: before.transform });
+      await button('gallery.videoReview.undo').click();
+      await expect.poll(readKeys).toHaveLength(0);
+
+      await seek(page, plane, 1.4);
+      await addKey.click();
+      await expect.poll(readKeys).toHaveLength(3);
+      const originalKeys = await readKeys();
       const pill = dialog.locator(`[data-review-removal-key="focus:${regionId}"]`);
       await expect(pill).not.toContainText(/1[.,]5×/u);
 
@@ -1163,22 +1249,35 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await points.click();
       const start = inspector.locator('[data-focus-boundary="start"]');
       const end = inspector.locator('[data-focus-boundary="end"]');
-      await expect(start).toHaveAttribute('data-focus-boundary-state', 'held');
-      await expect(end).toHaveAttribute('data-focus-boundary-state', 'held');
-      await start.click();
       await expect(start).toHaveAttribute('data-focus-boundary-state', 'authored');
-      await expect(start).toHaveAttribute('aria-pressed', 'true');
-      await expect
-        .poll(async () => (await persistedRegionById(page, regionId))?.keys)
-        .toHaveLength(2);
-      const startKey = (await persistedRegionById(page, regionId))!.keys![0]!;
-      expect(startKey).toMatchObject({ at: 0, family: 'zoom', transform: original.transform });
+      await expect(end).toHaveAttribute('data-focus-boundary-state', 'authored');
+      await expect(
+        inspector.locator(`[data-focus-key-row="${originalKeys[1]!.id}"]`)
+      ).toHaveAttribute('aria-pressed', 'true');
+
       await framing.click();
       await button('gallery.videoReview.zoomScale', inspector).click();
       const scale = inspector.getByRole('spinbutton', {
         name: translate('gallery.videoReview.zoomScale', locale),
         exact: true,
       });
+      await scale.fill(locale === 'ru' ? '2,2' : '2.2');
+      await scale.press('Enter');
+      await expect
+        .poll(async () => (await readKeys())[1])
+        .toMatchObject({
+          id: originalKeys[1]!.id,
+          family: 'zoom',
+          transform: { scale: 2.2 },
+        });
+      expect((await readKeys())[0]).toEqual(originalKeys[0]);
+      expect((await readKeys())[2]).toEqual(originalKeys[2]);
+
+      await points.click();
+      await start.click();
+      await expect(start).toHaveAttribute('aria-pressed', 'true');
+      await framing.click();
+      await button('gallery.videoReview.zoomScale', inspector).click();
       await scale.fill(locale === 'ru' ? '1,2' : '1.2');
       await scale.press('Enter');
       const transition = inspector.locator('[data-ui="gallery.videoReview.focusKeyTransition"]');
@@ -1192,23 +1291,19 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         translate('gallery.videoReview.focusKeyHold', locale)
       );
       await expect
-        .poll(async () => (await persistedRegionById(page, regionId))?.keys?.[0])
-        .toMatchObject({ id: startKey.id, at: 0, transform: { scale: 1.2 }, transition: 'hold' });
+        .poll(async () => (await readKeys())[0])
+        .toMatchObject({
+          id: originalKeys[0]!.id,
+          at: 0,
+          transform: { scale: 1.2 },
+          transition: 'hold',
+        });
 
       await points.click();
       await end.click();
-      await expect(end).toHaveAttribute('data-focus-boundary-state', 'authored');
       await expect(end).toHaveAttribute('aria-pressed', 'true');
-      await expect
-        .poll(async () => (await persistedRegionById(page, regionId))?.keys)
-        .toHaveLength(3);
-      const keyed = (await persistedRegionById(page, regionId))!;
-      expect(keyed.keys![1]).toEqual(originalKey);
-      expect(keyed.keys![2]).toMatchObject({
-        at: 1,
-        family: 'zoom',
-        transform: original.transform,
-      });
+      const keyed = await readKeys();
+      expect(keyed[2]).toEqual(originalKeys[2]);
       await page.screenshot({ path: info.outputPath('zoom-endpoints.png'), fullPage: false });
 
       const animation = inspector.getByRole('tab', {
@@ -1229,22 +1324,23 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         .poll(async () => (await persistedRegionById(page, regionId))?.enter.type)
         .toBe('linear');
 
-      const grip = pill.locator('[data-zoom-edge="start"]');
-      await grip.scrollIntoViewIfNeeded();
-      const box = (await grip.boundingBox())!;
-      const from = await timelinePosition(plane, original.start);
-      const to = await timelinePosition(plane, original.start + 0.25);
-      const x = box.x + box.width / 2;
-      const y = box.y + box.height / 2;
-      await page.mouse.move(x, y);
-      await page.mouse.down();
-      await page.mouse.move(x + to.x - from.x, y, { steps: 6 });
-      await page.mouse.up();
-      await expect
-        .poll(async () => (await persistedRegionById(page, regionId))?.start ?? 0)
-        .toBeGreaterThan(original.start + 0.1);
+      const from = await timelinePosition(plane, before.start);
+      const to = await timelinePosition(plane, before.start + 0.25);
+      for (const edge of ['start', 'end'] as const) {
+        await dragTrimGrip(
+          page,
+          pill.locator(`[data-zoom-edge="${edge}"]`),
+          (edge === 'start' ? 1 : -1) * (to.x - from.x)
+        );
+        await expect
+          .poll(async () => {
+            const trimmed = (await persistedRegionById(page, regionId))!;
+            return edge === 'start' ? trimmed.start - before.start : before.end - trimmed.end;
+          })
+          .toBeGreaterThan(0.1);
+      }
       const trimmed = (await persistedRegionById(page, regionId))!;
-      expect(trimmed.keys).toEqual(keyed.keys);
+      expect(trimmed.keys).toEqual(keyed);
       expect(trimmed.enter.type).toBe('linear');
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
@@ -1276,8 +1372,8 @@ test('keeps a near-edge Zoom key and its trim grip independently draggable', asy
     expect(original.start).toBe(0);
     await seek(page, plane, original.start + 0.045);
     await button('gallery.videoReview.focusAddKey', toolbar).click();
-    await expect.poll(() => keyPositions(page)).toHaveLength(1);
-    const [key] = await keyPositions(page);
+    await expect.poll(() => interiorKeyPositions(page)).toHaveLength(1);
+    const [key] = await interiorKeyPositions(page);
     expect(key!.at).toBeGreaterThan(0);
     const pill = dialog.locator(`[data-review-removal-key="focus:${regionId}"]`);
     await pill.scrollIntoViewIfNeeded();
@@ -1312,7 +1408,7 @@ test('keeps a near-edge Zoom key and its trim grip independently draggable', asy
     await page.mouse.move(markerX + 34, markerY, { steps: 6 });
     await page.mouse.up();
     await expect
-      .poll(async () => (await keyPositions(page))[0]?.at ?? 0)
+      .poll(async () => (await interiorKeyPositions(page))[0]?.at ?? 0)
       .toBeGreaterThan(key!.at + 0.05);
 
     const moved = (await marker.boundingBox())!;
@@ -1322,9 +1418,12 @@ test('keeps a near-edge Zoom key and its trim grip independently draggable', asy
     await page.mouse.down();
     await page.mouse.move(1, movedY, { steps: 8 });
     await page.mouse.up();
-    await expect.poll(async () => (await keyPositions(page))[0]?.at ?? 1).toBeLessThan(0.01);
-    expect((await keyPositions(page))[0]?.at).toBeGreaterThan(0);
-    await expect(pill.locator('[data-focus-boundary-mark="start"]')).toHaveCount(0);
+    await expect
+      .poll(async () => (await interiorKeyPositions(page))[0]?.at ?? 1)
+      .toBeLessThan(0.01);
+    expect((await interiorKeyPositions(page))[0]?.at).toBeGreaterThan(0);
+    await expect(pill.locator('[data-focus-boundary-mark="start"]')).toHaveCount(1);
+    await expect(pill.locator('[data-focus-key]')).toHaveCount(1);
     const afterClamp = (await marker.boundingBox())!;
     const clampedX = afterClamp.x + afterClamp.width / 2;
     const clampedY = afterClamp.y + afterClamp.height / 2;
@@ -1333,7 +1432,9 @@ test('keeps a near-edge Zoom key and its trim grip independently draggable', asy
     await page.mouse.down();
     await page.mouse.move(clampedX + 34, clampedY, { steps: 6 });
     await page.mouse.up();
-    await expect.poll(async () => (await keyPositions(page))[0]?.at ?? 0).toBeGreaterThan(0.05);
+    await expect
+      .poll(async () => (await interiorKeyPositions(page))[0]?.at ?? 0)
+      .toBeGreaterThan(0.05);
 
     await page.mouse.move(trimX, trimY);
     await page.mouse.down();
@@ -1346,3 +1447,138 @@ test('keeps a near-edge Zoom key and its trim grip independently draggable', asy
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }
 });
+
+for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`saves 3D composition on the selected key and paints its own preview (${viewport.name})`, async ({
+    page,
+  }, info) => {
+    const locale = viewport.name === '1280x560' ? 'ru' : 'en';
+    const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+    const host = await startHostServer();
+    try {
+      await page.setViewportSize(viewport.size);
+      const { dialog, plane, button } = await openGalleryRecording(
+        page,
+        host.origin,
+        locale,
+        'dark'
+      );
+      await seek(page, plane, 0.35);
+      await dialog
+        .locator('[data-review-header-track="cursorMotion"] [data-review-track-select]')
+        .click();
+      await button('gallery.videoReview.cursorMotionAdd').click();
+      await expect
+        .poll(async () => (await persistedReviewContent(page))?.cursorMotions?.length)
+        .toBe(1);
+
+      const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+      const regionId = await addFocusFamily(page, dialog, plane, locale, '3d', 0.5, 2.5);
+      const { pill, region } = await addTwoFocusKeys(
+        page,
+        dialog,
+        plane,
+        toolbar,
+        locale,
+        regionId,
+        1.15,
+        1.85
+      );
+      const [start, left, right, end] = region.keys!;
+      const keyMarker = (keyId: string) => pill.locator(`[data-focus-key="${keyId}"]`);
+      const framing = inspector.getByRole('tab', {
+        name: label('gallery.videoReview.zoomPreview'),
+        exact: true,
+      });
+      const composition = inspector.locator('[data-ui="camera.composition"]');
+      const selectMode = (value: Parameters<typeof translate>[0]) =>
+        chooseInspectorValue(
+          page,
+          composition,
+          label('editor.scene.cameraComposition'),
+          label(value)
+        );
+      const editNumber = async (key: Parameters<typeof translate>[0], value: string) => {
+        await composition.getByRole('button', { name: label(key), exact: true }).click();
+        const field = composition.getByRole('spinbutton', { name: label(key), exact: true });
+        await field.fill(value);
+        await field.press('Enter');
+      };
+      const mini = inspector.locator('[data-ui="gallery.videoReview.zoomPreview"]');
+      const pixels = () =>
+        mini.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+          const small = document.createElement('canvas');
+          small.width = 24;
+          small.height = 16;
+          const context = small.getContext('2d')!;
+          context.drawImage(canvas, 0, 0, small.width, small.height);
+          return Array.from(context.getImageData(0, 0, small.width, small.height).data);
+        });
+
+      await keyMarker(left!.id).click();
+      if (await framing.isVisible()) await framing.click();
+      await expect(mini).toHaveAttribute('data-status', 'ready');
+      const beforePixels = await pixels();
+      expect(beforePixels.some((channel, i) => i % 4 !== 3 && channel > 32)).toBe(true);
+      await selectMode('editor.scene.cameraCompositionLeft');
+      const readKeys = async () => (await persistedRegionById(page, regionId))?.keys;
+      await expect
+        .poll(async () => (await readKeys())?.[1])
+        .toMatchObject({
+          cursorComposition: { mode: 'left' },
+        });
+      await expect.poll(pixels).not.toEqual(beforePixels);
+      await editNumber('editor.scene.cameraCompositionAmount', '74');
+      await editNumber('editor.scene.cameraCompositionSmoothness', '37');
+      await expect
+        .poll(async () => (await readKeys())?.[1])
+        .toMatchObject({
+          cursorComposition: { mode: 'left', amount: 0.74, smoothness: 0.37 },
+        });
+
+      await keyMarker(right!.id).click();
+      await selectMode('editor.scene.cameraCompositionRight');
+      await expect
+        .poll(async () => (await readKeys())?.[2])
+        .toMatchObject({
+          cursorComposition: { mode: 'right', amount: 0.5, smoothness: 0.6 },
+        });
+      const saved = (await readKeys())!;
+      expect(saved[0]).toEqual(start);
+      expect(saved[3]).toEqual(end);
+      expect(saved[1]).toMatchObject({
+        cursorComposition: { mode: 'left', amount: 0.74, smoothness: 0.37 },
+      });
+      expect((await persistedRegionById(page, regionId))?.cursorComposition).toEqual(
+        region.cursorComposition
+      );
+      await page.screenshot({ path: info.outputPath('keyed-3d-composition.png'), fullPage: false });
+
+      await page.reload();
+      await expect(plane).toBeVisible();
+      await expect.poll(readKeys).toEqual(saved);
+      await pill.press('Enter');
+      await expect(pill).toHaveAttribute('aria-pressed', 'true');
+      const points = inspector.getByRole('tab', {
+        name: label('gallery.videoReview.focusPoints'),
+        exact: true,
+      });
+      const selectFromInspector = async (id: string) => {
+        if (await points.isVisible()) await points.click();
+        await inspector.locator(`[data-focus-key-row="${id}"]`).click();
+        if (await framing.isVisible()) await framing.click();
+      };
+      await selectFromInspector(left!.id);
+      const amount = composition.getByRole('slider', {
+        name: label('editor.scene.cameraCompositionAmount'),
+        exact: true,
+      });
+      await expect(amount).toHaveValue('74');
+      await selectFromInspector(right!.id);
+      await expect(amount).toHaveValue('50');
+    } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}

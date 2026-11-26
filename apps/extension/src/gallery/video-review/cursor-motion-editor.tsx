@@ -73,6 +73,7 @@ import { useReviewDragEscape } from './timeline-drag';
 import {
   ReviewKeyframeMarkers,
   resolveCursorMotionPhaseAtResultTime,
+  resolveCursorMotionPointName,
   resolveCursorMotionPointPresentedTime,
 } from './keyframe-markers';
 import { MIN_FOCUS_KEY_GAP } from '../../features/video/review/advanced/focus-keyframes';
@@ -803,29 +804,24 @@ function CursorMotionPill({
     ((displayReviewVisualAnchor(m, display, at * (m.end - m.start)) - displayStart) /
       Math.max(0.001, displayEnd - displayStart)) *
     100;
-  const pointMarkers = m.points.flatMap((p, i) => {
-    if (i <= 0 || i >= m.points.length - 1) return [];
+  const pointMarkers = m.points.map((p, i) => {
+    const { boundary, label } = resolveCursorMotionPointName(i, m.points.length);
     const at = pointDraft?.id === p.id ? pointDraft.at : p.at;
     const presented = resolveCursorMotionPointPresentedTime(m, at, segments);
     const unreachable = presented === null;
-    const label = translate('gallery.videoReview.cursorMotionPoint').replace(
-      '{number}',
-      String(i + 1)
-    );
     const title = unreachable
       ? `${label} · ${translate('gallery.videoReview.focusKeyHidden')}`
       : `${label} · ${reviewTimeLabel(presented)}`;
-    return [
-      {
-        id: p.id,
-        positionPercent: pointPosition(at),
-        label,
-        title,
-        selected: selected && editor.pointId === p.id,
-        unreachable,
-        draggable: !unreachable,
-      },
-    ];
+    return {
+      id: p.id,
+      positionPercent: pointPosition(at),
+      label,
+      title,
+      selected: selected && editor.pointId === p.id,
+      unreachable,
+      draggable: !unreachable && boundary === null,
+      decorativeBoundary: boundary ?? undefined,
+    };
   });
   return (
     <div
@@ -988,6 +984,7 @@ function CursorMotionPill({
         pillSelected={selected}
         dataAttr="motion-point"
         markers={pointMarkers}
+        verticalBand="top"
         suppressClickRef={suppressClick}
         onSelect={(id) => editor.selectPoint(m.id, id)}
       />
@@ -1007,7 +1004,13 @@ export function ReviewCursorMotionInspector({
   const update = (patch: Partial<QuickEditCursorMotion>) => editor.update(m.id, patch);
   const selectedIndex = m.points.findIndex((p) => p.id === editor.pointId);
   const selected = selectedIndex >= 0 ? m.points[selectedIndex] : undefined;
-  const isTerminal = selected !== undefined && selectedIndex === m.points.length - 1;
+  const nextPoint = selected ? m.points[selectedIndex + 1] : undefined;
+  const transitionLabel = nextPoint
+    ? translate('gallery.videoReview.focusKeyTransitionTo').replace(
+        '{target}',
+        resolveCursorMotionPointName(selectedIndex + 1, m.points.length).label
+      )
+    : undefined;
   const selectedPresented = selected
     ? resolveCursorMotionPointPresentedTime(m, selected.at, segments)
     : null;
@@ -1104,10 +1107,7 @@ export function ReviewCursorMotionInspector({
                   aria-label={translate('gallery.videoReview.cursorMotionPoints')}
                 >
                   {m.points.map((point, index) => {
-                    const label = translate('gallery.videoReview.cursorMotionPoint').replace(
-                      '{number}',
-                      String(index + 1)
-                    );
+                    const { label } = resolveCursorMotionPointName(index, m.points.length);
                     const presented = resolveCursorMotionPointPresentedTime(m, point.at, segments);
                     const unreachable = presented === null;
                     return (
@@ -1169,12 +1169,13 @@ export function ReviewCursorMotionInspector({
                     ) : null}
                   </div>
                 ) : null}
-                {selected && !isTerminal ? (
+                {selected && transitionLabel ? (
                   <div data-ui="gallery.videoReview.cursorMotionPointEasing">
                     <SegmentedRow<CursorMotionPointEasing>
                       columns={3}
-                      ariaLabel={translate('gallery.videoReview.focusKeyTransition')}
-                      label={translate('gallery.videoReview.focusKeyTransition')}
+                      layout="stacked"
+                      ariaLabel={transitionLabel}
+                      label={transitionLabel}
                       value={selected.easing ?? m.easing}
                       options={[
                         {

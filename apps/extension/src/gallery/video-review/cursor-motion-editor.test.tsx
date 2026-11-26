@@ -127,13 +127,31 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     act(() => setTime(1));
     click('cursorMotionPoints');
     expect(host.querySelectorAll('.review-cursor-point-row')).toHaveLength(2);
-    expect(host.querySelector('[aria-label="gallery.videoReview.cursorMotionStart"]')).toBeNull();
+    const pointRows = () => [...host.querySelectorAll('.review-cursor-point-row')];
+    expect(pointRows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'gallery.videoReview.focusKeyStart',
+      'gallery.videoReview.focusKeyEnd',
+    ]);
+    const endpoints = editor.selected!.points;
     click('cursorMotionAddPoint');
     expect(editor.selected?.points).toHaveLength(3);
     const key = editor.pointId!;
     act(() => editor.addPoint());
     expect(editor.selected?.points).toHaveLength(3);
     const path = editor.overlay!.path;
+    const movedInterior = {
+      ...path,
+      segments: path.segments.map((s) => ({
+        ...s,
+        keys: s.keys.map((k, index) => (index === 1 ? { ...k, x: 0.7, y: 0.3 } : k)),
+      })),
+    };
+    act(() => editor.overlay!.onChange(movedInterior));
+    expect(editor.selected!.points).toEqual([
+      endpoints[0],
+      expect.objectContaining({ id: key, x: 0.7, y: 0.3 }),
+      endpoints[1],
+    ]);
     const moved = {
       ...path,
       segments: path.segments.map((s) => ({

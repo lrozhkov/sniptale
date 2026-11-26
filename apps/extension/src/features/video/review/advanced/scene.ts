@@ -1,11 +1,5 @@
 import { resolveQuickEditActiveFocusRegions } from './focus-layout';
-import {
-  evaluateQuickEditFocusPhase,
-  evaluateQuickEditSpatialKeyAtPhase,
-  evaluateQuickEditZoomKeyAtPhase,
-} from './focus-keyframes';
-import { cameraSpatialMotionPose } from '../../project/motion/spatial';
-import { reviewCursorSpatialSettings } from './cursor-focus-path';
+import { evaluateQuickEditFocusPhase, evaluateQuickEditZoomKeyAtPhase } from './focus-keyframes';
 import { cameraTransitionProgress } from '../../project/motion/transitions';
 import { insetMediaCanvas } from '../../project/window-geometry';
 import { uncropMediaSourceRect } from '../../project/media-crop';
@@ -33,7 +27,7 @@ import type {
 import type { WorkingZoneCameraGeometry } from '../../composition/motion/follow-cursor';
 import type { WorkingZoneCameraPlan } from '../../composition/motion/follow-cursor';
 import { resolveCameraFollowPolicy } from '../../project/camera/cursor-policy';
-import { applyReviewCameraSpatial } from './spatial';
+import { applyReviewCameraSpatial, resolveQuickEditSpatialPose } from './spatial';
 import { hasCameraPerspective as hasQuickEditPerspective } from '../../project/motion/spatial';
 import { quickEditFocusType, resolveQuickEditFocusLink } from './focus-layout';
 import { fitQuickEditZoomTransitions } from './zoom';
@@ -103,19 +97,13 @@ function cameraPerspectiveValues(
   time = region.start,
   fixedPhase?: number
 ) {
-  if (region.effect === '3d' && region.keys?.length) {
-    region = evaluateQuickEditSpatialKeyAtPhase(
-      region,
-      fixedPhase ?? evaluateQuickEditFocusPhase(region, time)
-    );
-  }
-  region = reviewCursorSpatialSettings(region, time);
-  return hasQuickEditPerspective(region.perspective)
+  const { region: resolved } = resolveQuickEditSpatialPose(region, time, fixedPhase);
+  return hasQuickEditPerspective(resolved.perspective)
     ? [
-        region.perspective!.rotateX,
-        region.perspective!.rotateY,
-        ((region.perspective!.rotateZ + 540) % 360) - 180,
-        region.perspective!.strength,
+        resolved.perspective!.rotateX,
+        resolved.perspective!.rotateY,
+        ((resolved.perspective!.rotateZ + 540) % 360) - 180,
+        resolved.perspective!.strength,
       ]
     : [0, 0, 0, 0];
 }
@@ -938,31 +926,5 @@ export function evaluateQuickEditCameraAtTime(
     timelineTime,
     active
   );
-  if (!sample) return camera;
-  const pose = (r: QuickEditZoomRegion, time: number, fixedPhase?: number) => {
-    const phase = fixedPhase ?? evaluateQuickEditFocusPhase(r, time);
-    return r.keys?.length
-      ? evaluateQuickEditSpatialKeyAtPhase(r, phase)
-      : cameraSpatialMotionPose(r, phase);
-  };
-  return applyReviewCameraSpatial(
-    active,
-    timelineTime,
-    {
-      ...sample,
-      from: sample.from
-        ? pose(
-            sample.from,
-            sample.phase === 'link' ? sample.from.end : timelineTime,
-            sample.phase === 'link' ? 1 : undefined
-          )
-        : null,
-      to: pose(
-        sample.to,
-        sample.phase === 'link' ? sample.to.start : timelineTime,
-        sample.phase === 'link' ? 0 : undefined
-      ),
-    },
-    camera
-  );
+  return sample ? applyReviewCameraSpatial(active, timelineTime, sample, camera) : camera;
 }

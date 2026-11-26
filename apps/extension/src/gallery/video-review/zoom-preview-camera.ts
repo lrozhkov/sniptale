@@ -1,7 +1,5 @@
-import { cameraSpatialMotionPose } from '../../features/video/project/motion/spatial';
 import {
   evaluateQuickEditFocusPhase,
-  evaluateQuickEditSpatialKeyAtPhase,
   evaluateQuickEditZoomKeyAtPhase,
   type QuickEditZoomFocusKey,
 } from '../../features/video/review/advanced/focus-keyframes';
@@ -140,6 +138,7 @@ function needsPreviewCameraPlan(scene: ZoomCameraScene) {
   return (
     !scene.region.border &&
     !scene.region.spotlight &&
+    !(scene.region.effect === '3d' && scene.region.keys?.length) &&
     (scene.focus?.regions ?? [scene.region]).some(
       (region) =>
         (region.id === scene.region.id || region.id.startsWith(`${scene.region.id}:slice:`)) &&
@@ -282,17 +281,23 @@ function resolvePreviewCamera(props: ZoomCameraScene) {
     return { scale: 1, centerX: 0.5, centerY: 0.5 };
   if (props.playback) return props.playback.camera;
   const time = props.focus?.time ?? (props.region.start + props.region.end) / 2;
+  const matchesRegion = (region: QuickEditZoomRegion) =>
+    region.id === props.region.id || region.id.startsWith(`${props.region.id}:slice:`);
   const effective = props.focus?.regions.find(
-    (region) =>
-      (region.id === props.region.id || region.id.startsWith(`${props.region.id}:slice:`)) &&
-      time >= region.start &&
-      time < region.end
+    (region) => matchesRegion(region) && time >= region.start && time < region.end
   );
+  if (props.region.effect === '3d' && props.region.keys?.length) {
+    const projected =
+      effective ??
+      props.focus?.regions.find((region) => matchesRegion(region) && time === region.end);
+    const region = projected ? { ...projected, keys: props.region.keys } : props.region;
+    const key = props.selectedKeyId
+      ? props.region.keys.find(({ id }) => id === props.selectedKeyId)
+      : undefined;
+    return quickEditCropCamera(quickEditSpatialTargetCamera(region, time, key?.at), props);
+  }
   const resolvedRegion = effective ?? props.region;
   const phase = evaluateQuickEditFocusPhase(resolvedRegion, time);
-  const spatialPose = resolvedRegion.keys?.length
-    ? evaluateQuickEditSpatialKeyAtPhase(resolvedRegion, phase)
-    : cameraSpatialMotionPose(resolvedRegion, phase);
   const zoomRegion = props.region.keys?.[0]?.family === 'zoom' ? props.region : resolvedRegion;
   const selectedZoomKey = props.selectedKeyId
     ? zoomRegion.keys?.find(
@@ -303,9 +308,9 @@ function resolvePreviewCamera(props: ZoomCameraScene) {
   const zoomTransform =
     zoomRegion.keys?.[0]?.family === 'zoom'
       ? (selectedZoomKey?.transform ?? evaluateQuickEditZoomKeyAtPhase(zoomRegion, phase))
-      : spatialPose.transform;
+      : resolvedRegion.transform;
   const target = quickEditCropCamera(
-    quickEditSpatialTargetCamera({ ...spatialPose, transform: zoomTransform }, time),
+    quickEditSpatialTargetCamera({ ...resolvedRegion, transform: zoomTransform }, time),
     props
   );
   return effective?.cursorFocus?.path.mode === 'follow'
