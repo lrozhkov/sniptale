@@ -1,0 +1,298 @@
+import { hasSourceImageFilters } from '../../features/image-filters/contract';
+import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
+import {
+  resolveQuickEditSourceAppearanceAtTime,
+  resolveQuickEditSourceStyleSliceAtTime,
+  type QuickEditSourceAppearance,
+  type QuickEditSourceStyleSlice,
+} from '../../features/video/review/advanced/source-style';
+import type { QuickEditWindowHeader } from '../../features/video/review/advanced/types';
+import { reviewWindowHeaderUrl, reviewWindowRasterBacking } from './window-header';
+import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
+
+type Size = { width: number; height: number };
+type AppearanceLike = {
+  readonly background: QuickEditSourceAppearance['background'];
+  readonly windowHeader?: QuickEditSourceAppearance['windowHeader'] | undefined;
+};
+
+const EMPTY_SLICES: readonly QuickEditSourceStyleSlice[] = Object.freeze([]);
+
+const resolvedSceneCache = new WeakMap<
+  PreviewScene,
+  WeakMap<QuickEditSourceAppearance, PreviewScene>
+>();
+
+const resolvedAppearanceCache = new WeakMap<PreviewScene, QuickEditSourceAppearance>();
+
+const styleAppearanceSetCache = new WeakMap<
+  readonly QuickEditSourceStyleSlice[],
+  WeakSet<QuickEditSourceAppearance>
+>();
+
+function isLocalStyleAppearance(
+  baseScene: Pick<PreviewScene, 'sourceStyles'>,
+  appearance: Pick<QuickEditSourceAppearance, 'background'>
+): boolean {
+  const slices = baseScene.sourceStyles;
+  if (!slices?.length) return false;
+  let set = styleAppearanceSetCache.get(slices);
+  if (!set) {
+    set = new WeakSet(slices.map((slice) => slice.appearance));
+    styleAppearanceSetCache.set(slices, set);
+  }
+  const unwrapped = resolvedAppearanceCache.get(appearance as PreviewScene) ?? appearance;
+  return set.has(unwrapped as QuickEditSourceAppearance);
+}
+
+type HeaderKeyCacheEntry = {
+  readonly sourceWidth: number;
+  readonly sourceHeight: number;
+  readonly canvasWidth: number | undefined;
+  readonly canvasHeight: number | undefined;
+  readonly clicks: PreviewScene['clicks'];
+  readonly backingWidth: number;
+  readonly backingHeight: number;
+  readonly background: QuickEditSourceAppearance['background'];
+  readonly windowHeader: QuickEditWindowHeader;
+  readonly key: string | null;
+};
+
+const headerKeyCache = new WeakMap<
+  Pick<PreviewScene, 'source' | 'canvas' | 'clicks'>,
+  WeakMap<AppearanceLike, HeaderKeyCacheEntry>
+>();
+
+function normalizeBaseAppearance(
+  scene: Pick<PreviewScene, 'background' | 'windowHeader' | 'sourceFilters'>
+): QuickEditSourceAppearance {
+  return resolveQuickEditSourceAppearanceAtTime(scene, EMPTY_SLICES, 0);
+}
+
+function normalizeHeaderCacheAppearance(
+  scene: Pick<PreviewScene, 'source' | 'canvas' | 'clicks'>,
+  appearance: AppearanceLike
+): AppearanceLike {
+  const fromResolved = resolvedAppearanceCache.get(appearance as PreviewScene);
+  if (fromResolved) return fromResolved;
+  if ((appearance as unknown) === scene && 'background' in scene) {
+    return normalizeBaseAppearance(
+      scene as Pick<PreviewScene, 'background' | 'windowHeader' | 'sourceFilters'>
+    );
+  }
+  return appearance;
+}
+
+/** Preloaded image/header bitmaps owned by one prepared preview scene. */
+export interface ReviewPreviewStyleResources {
+  readonly backgrounds: ReadonlyMap<string, ImageBitmap>;
+  readonly headers: ReadonlyMap<string, ImageBitmap>;
+}
+
+/** Resolves the effective appearance at result time using stable frozen references. */
+export function resolveReviewPreviewAppearance(
+  scene: Pick<PreviewScene, 'background' | 'windowHeader' | 'sourceFilters' | 'sourceStyles'>,
+  resultTime: number
+): QuickEditSourceAppearance {
+  return resolveQuickEditSourceAppearanceAtTime(
+    scene,
+    scene.sourceStyles ?? EMPTY_SLICES,
+    resultTime
+  );
+}
+
+/**
+ * Returns a cached scene view with resolved appearance for `resultTime`.
+ * Scenes without source styles return their exact input reference with zero allocation.
+ */
+export function resolveReviewPreviewSceneAtTime(
+  scene: PreviewScene,
+  resultTime: number
+): PreviewScene {
+  if (!scene.sourceStyles?.length) return scene;
+  const appearance = resolveReviewPreviewAppearance(scene, resultTime);
+  let byAppearance = resolvedSceneCache.get(scene);
+  const cached = byAppearance?.get(appearance);
+  if (cached) return cached;
+  const resolved: PreviewScene = {
+    ...scene,
+    background: appearance.background,
+    windowHeader: appearance.windowHeader,
+    sourceFilters: appearance.sourceFilters,
+    sourceStyles: undefined,
+  };
+  if (!byAppearance) {
+    byAppearance = new WeakMap();
+    resolvedSceneCache.set(scene, byAppearance);
+  }
+  byAppearance.set(appearance, resolved);
+  resolvedAppearanceCache.set(resolved, appearance);
+  return resolved;
+}
+
+/** Backing raster dimensions for one appearance's window header inside fixed composition dimensions. */
+export function reviewPreviewHeaderBacking(
+  scene: Pick<PreviewScene, 'source' | 'canvas' | 'clicks'>,
+  appearance: AppearanceLike,
+  dimensions: PreviewSceneDimensions
+): Size | null {
+  if (!appearance.windowHeader) return null;
+  const layout = computeQuickEditSceneLayout({
+    source: scene.source,
+    canvas: scene.canvas,
+    output: dimensions.backing,
+    background: appearance.background,
+    windowHeader: appearance.windowHeader,
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  });
+  const magnify = scene.clicks.some(
+    (cue) =>
+      !cue.gesture && cue.settings.effect === 'magnify' && (cue.settings.magnification ?? 1.6) > 1
+  );
+  const joined = reviewWindowRasterBacking({
+    windowRect: layout.windowRect,
+    sourceWidth: scene.source.width * (layout.sourceCrop?.width ?? 1),
+    magnify,
+  });
+  return {
+    width: joined.width,
+    height: Math.max(
+      1,
+      Math.ceil(
+        ((layout.visibleVideoRect ?? layout.videoRect).y - layout.windowRect.y) *
+          (magnify ? joined.width / layout.windowRect.width : 1)
+      )
+    ),
+  };
+}
+
+/** Content key for deduplicating prepared header bitmaps across base and style slices. */
+function reviewPreviewWindowHeaderKey(
+  header: QuickEditWindowHeader,
+  source: Size,
+  backing: Size
+): string {
+  return JSON.stringify([
+    reviewWindowHeaderUrl(header, source.width, source.height),
+    backing.width,
+    backing.height,
+  ]);
+}
+
+/** Full header lookup key for an appearance, or null when that appearance disables the header. */
+export function reviewPreviewHeaderKeyForAppearance(
+  scene: Pick<PreviewScene, 'source' | 'canvas' | 'clicks'>,
+  appearance: AppearanceLike,
+  dimensions: PreviewSceneDimensions
+): string | null {
+  if (!appearance.windowHeader) return null;
+  const cacheAppearance = normalizeHeaderCacheAppearance(scene, appearance);
+  let byAppearance = headerKeyCache.get(scene);
+  const cached = byAppearance?.get(cacheAppearance);
+  if (
+    cached &&
+    cached.sourceWidth === scene.source.width &&
+    cached.sourceHeight === scene.source.height &&
+    cached.canvasWidth === scene.canvas?.width &&
+    cached.canvasHeight === scene.canvas?.height &&
+    cached.clicks === scene.clicks &&
+    cached.backingWidth === dimensions.backing.width &&
+    cached.backingHeight === dimensions.backing.height &&
+    cached.background === appearance.background &&
+    cached.windowHeader === appearance.windowHeader
+  ) {
+    return cached.key;
+  }
+  const backing = reviewPreviewHeaderBacking(scene, appearance, dimensions);
+  const key = backing
+    ? reviewPreviewWindowHeaderKey(appearance.windowHeader, scene.source, backing)
+    : null;
+  if (!byAppearance) {
+    byAppearance = new WeakMap();
+    headerKeyCache.set(scene, byAppearance);
+  }
+  byAppearance.set(cacheAppearance, {
+    sourceWidth: scene.source.width,
+    sourceHeight: scene.source.height,
+    canvasWidth: scene.canvas?.width,
+    canvasHeight: scene.canvas?.height,
+    clicks: scene.clicks,
+    backingWidth: dimensions.backing.width,
+    backingHeight: dimensions.backing.height,
+    background: appearance.background,
+    windowHeader: appearance.windowHeader,
+    key,
+  });
+  return key;
+}
+
+/** Resolves the prepared background bitmap for an appearance without leaking the base bitmap across asset IDs. */
+export function resolveReviewPreviewBackgroundImage(
+  appearance: Pick<QuickEditSourceAppearance, 'background'>,
+  baseScene: Pick<PreviewScene, 'background' | 'sourceStyles'>,
+  resources: ReviewPreviewStyleResources | undefined,
+  fallback: ImageBitmap | null
+): ImageBitmap | null {
+  if (!baseScene.sourceStyles?.length) return fallback;
+  if (!appearance.background.enabled || appearance.background.type !== 'image') return null;
+  const assetId = appearance.background.assetId;
+  const loaded = resources?.backgrounds.get(assetId);
+  if (loaded) return loaded;
+  if (isLocalStyleAppearance(baseScene, appearance)) return null;
+  if (
+    baseScene.background.enabled &&
+    baseScene.background.type === 'image' &&
+    baseScene.background.assetId === assetId
+  )
+    return fallback;
+  return null;
+}
+
+/** Resolves the prepared header bitmap for an appearance without leaking the base header across intervals. */
+export function resolveReviewPreviewHeaderImage(
+  baseScene: Pick<
+    PreviewScene,
+    'source' | 'canvas' | 'clicks' | 'background' | 'windowHeader' | 'sourceStyles'
+  >,
+  appearance: AppearanceLike,
+  dimensions: PreviewSceneDimensions,
+  resources: ReviewPreviewStyleResources | undefined,
+  fallback: ImageBitmap | null
+): ImageBitmap | null {
+  if (!baseScene.sourceStyles?.length) return fallback;
+  if (!appearance.windowHeader) return null;
+  const key = reviewPreviewHeaderKeyForAppearance(baseScene, appearance, dimensions);
+  if (!key) return null;
+  const loaded = resources?.headers.get(key);
+  if (loaded) return loaded;
+  const baseKey = reviewPreviewHeaderKeyForAppearance(baseScene, baseScene, dimensions);
+  return baseKey === key ? fallback : null;
+}
+
+/** True when either the base scene or any projected source style enables image filters. */
+export function hasReviewPreviewSourceFilters(
+  scene: Pick<PreviewScene, 'sourceFilters' | 'sourceStyles'>
+): boolean {
+  if (scene.sourceFilters && hasSourceImageFilters(scene.sourceFilters)) return true;
+  return (
+    scene.sourceStyles?.some(
+      (slice) =>
+        slice.appearance.sourceFilters && hasSourceImageFilters(slice.appearance.sourceFilters)
+    ) ?? false
+  );
+}
+
+/**
+ * True when a video-only transition samples at least one side covered by an authored local Style.
+ * When false (including when only distant local Styles exist), callers keep raw join + single base post-filter.
+ */
+export function hasLocalStyleOnVideoTransitionSides(
+  scene: Pick<PreviewScene, 'sourceStyles'>,
+  sideResultTimes: readonly number[]
+): boolean {
+  const slices = scene.sourceStyles;
+  if (!slices?.length) return false;
+  return sideResultTimes.some(
+    (time) => resolveQuickEditSourceStyleSliceAtTime(slices, time) !== null
+  );
+}

@@ -180,6 +180,7 @@ function composeReviewAdvanced(
 ): QuickEditAdvancedState {
   const {
     sourceFilters: _baselineSourceFilters,
+    sourceStyles: _baselineSourceStyles,
     cursorFocusPath: _baselineCursorFocusPath,
     cursorMotions: _baselineCursorMotions,
     cursorMotionEnabled: _baselineCursorMotionEnabled,

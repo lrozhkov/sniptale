@@ -7985,6 +7985,7 @@
       "borderPulseSpeedHint": "At 1×, one pulse cycle takes 2 video seconds.",
       "exportBlockerCanvasSize": "video with its header exceeds the size limit; lower the export resolution",
       "windowHeader": "Window header",
+      "styleHeader": "Header",
       "windowHeaderNone": "None",
       "windowHeaderBrowser": "Browser",
       "windowHeaderUrl": "Website address",

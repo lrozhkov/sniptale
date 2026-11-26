@@ -179,8 +179,11 @@ it('edits the background paint and the selected zoom region through the panel ca
   act(() => root.render(<Harness />));
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).toBeNull();
   await act(async () => button('toggleMode').click());
+  expect(host.querySelector('[role="tab"][aria-controls$="-background"]')).toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-window-header"]')).toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
   await act(async () =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-background"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-style"]')!.click()
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
   expect(host.querySelector('[data-ui="gallery.videoReview.zoomInspector"]')).toBeNull();
@@ -631,8 +634,16 @@ it('dispatches shared source filter controls through the Gallery content adapter
     )
   );
   expect(host.querySelector('[data-section="canvas"]')).not.toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
   act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-source-filters"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-style"]')!.click()
+  );
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-filter"]'
+      )!
+      .click()
   );
   const add = [...host.querySelectorAll('button')].find(
     (item) => item.getAttribute('aria-label') === translate('videoEditor.sidebar.sourceFiltersAdd')
@@ -651,4 +662,11 @@ it('dispatches shared source filter controls through the Gallery content adapter
     version: 1,
     filters: [expect.objectContaining({ kind: 'bloom', enabled: true, intensity: 1 })],
   });
+  expect(
+    host
+      .querySelector(
+        '[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-filter"]'
+      )
+      ?.getAttribute('aria-selected')
+  ).toBe('true');
 });

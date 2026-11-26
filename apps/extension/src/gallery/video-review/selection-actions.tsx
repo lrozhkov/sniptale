@@ -53,6 +53,8 @@ function reviewTimelineSelectionKey(selection: ReviewSelection): string | null {
   switch (selection.kind) {
     case 'edit':
       return `edit:${selection.id}`;
+    case 'source-style':
+      return `source-style:${selection.id}`;
     case 'zoom':
       return `focus:${selection.id}`;
     case 'annotation-effect':

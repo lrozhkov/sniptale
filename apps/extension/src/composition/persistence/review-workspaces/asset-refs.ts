@@ -108,6 +108,11 @@ function assertPortableContentRefs(content: unknown, inspectRecovery = true): vo
   if (isRecord(content['webcam']) && 'assetId' in content['webcam'])
     throw new Error(LOCAL_ASSET_ERROR);
   assertNoLocalImageRef(content['background']);
+  if (Array.isArray(content['sourceStyles'])) {
+    for (const style of content['sourceStyles']) {
+      if (isRecord(style)) assertNoLocalImageRef(style['background']);
+    }
+  }
   const watermark = content['watermark'];
   if (isRecord(watermark) && isRecord(watermark['image']) && 'assetId' in watermark['image'])
     throw new Error(LOCAL_ASSET_ERROR);
@@ -277,18 +282,28 @@ function renameContentRefs(
     next['webcam'] = { ...rest, [to]: reference };
   }
   if (isRecord(content['audio'])) next['audio'] = renameLaneRef(content['audio'], from, to);
-  const background = content['background'];
-  if (isRecord(background)) {
+  const renameBackground = (background: Record<string, unknown>) => {
     const rename = (value: Record<string, unknown>) => {
       if (typeof value[from] !== 'string') return value;
       const { [from]: reference, ...rest } = value;
       return { ...rest, [to]: reference };
     };
     const remembered = background['rememberedImage'];
-    next['background'] = {
+    return {
       ...(background['type'] === 'image' ? rename(background) : background),
       ...(isRecord(remembered) ? { rememberedImage: rename(remembered) } : {}),
     };
+  };
+  const background = content['background'];
+  if (isRecord(background)) {
+    next['background'] = renameBackground(background);
+  }
+  if (Array.isArray(content['sourceStyles'])) {
+    next['sourceStyles'] = content['sourceStyles'].map((style: unknown) =>
+      isRecord(style) && isRecord(style['background'])
+        ? { ...style, background: renameBackground(style['background']) }
+        : style
+    );
   }
   const watermark = content['watermark'];
   if (isRecord(watermark) && isRecord(watermark['image'])) {
@@ -408,13 +423,15 @@ export function reviewWorkspaceHasWatermarkImage(
 
 /** Collects every project-asset reference the review keeps, including history ops. */
 export function collectReviewAssetReferences(
-  workspace: Pick<VideoWorkspace, 'advanced' | 'history' | 'effectSnapshots'>
+  workspace: Pick<VideoWorkspace, 'advanced' | 'history' | 'effectSnapshots'> &
+    Partial<Pick<VideoWorkspace, 'baseline'>>
 ): ReadonlySet<string> {
   const references = new Set<string>();
   for (const snapshot of workspace.effectSnapshots ?? [])
     for (const asset of snapshot.assets) references.add(asset.assetId);
   const advanced = workspace.advanced;
   collectContentReferences(advanced, references);
+  if (workspace.baseline) collectContentReferences(workspace.baseline.advancedContent, references);
   if (advanced.recoveryV1) collectRecoveryReferences(advanced.recoveryV1, references);
   for (const operation of workspace.history ?? []) {
     if (operation.target !== 'advancedContent') continue;
@@ -427,11 +444,14 @@ export function collectReviewAssetReferences(
 function collectContentReferences(
   content: Pick<
     QuickEditAdvancedContent,
-    'audio' | 'background' | 'webcam' | 'watermark' | 'presentation'
+    'audio' | 'background' | 'sourceStyles' | 'webcam' | 'watermark' | 'presentation'
   >,
   into: Set<string>
 ): void {
   collectImageReference(content.background, into);
+  for (const style of content.sourceStyles ?? []) {
+    collectImageReference(style.background, into);
+  }
   collectAssetReference(content.webcam, into);
   collectAssetReference(content.watermark?.image, into);
   mapPresentationReferences(content.presentation, (value) => {
@@ -494,6 +514,11 @@ function collectRecoveryReferences(recoveryV1: string, into: Set<string>): void 
     });
     collectAssetReference(parsed['webcam'], into);
     collectImageReference(parsed['background'], into);
+    if (Array.isArray(parsed['sourceStyles'])) {
+      for (const style of parsed['sourceStyles']) {
+        if (isRecord(style)) collectImageReference(style['background'], into);
+      }
+    }
     if (isRecord(parsed['watermark'])) collectAssetReference(parsed['watermark']['image'], into);
     if (!isRecord(parsed['audio'])) return;
     const recoveryAudio = parsed['audio'];
@@ -553,12 +578,20 @@ function remapContentReferences(
     });
   }
   const background = remapImageReference(content.background, assetIdMap);
+  let stylesChanged = false;
+  const sourceStyles = content.sourceStyles?.map((style) => {
+    const nextBackground = remapImageReference(style.background, assetIdMap);
+    if (nextBackground === style.background) return style;
+    stylesChanged = true;
+    return { ...style, background: nextBackground };
+  });
   const webcam = remapAssetReference(content.webcam, assetIdMap);
   const presentation = mapPresentationReferences(content.presentation, (value) =>
     remapAssetReference(value, assetIdMap)
   );
   const watermark = remapWatermarkReference(content.watermark, assetIdMap);
   return changed ||
+    stylesChanged ||
     background !== content.background ||
     webcam !== content.webcam ||
     presentation !== content.presentation ||
@@ -567,6 +600,7 @@ function remapContentReferences(
         ...content,
         audio,
         background,
+        ...(stylesChanged && sourceStyles ? { sourceStyles } : {}),
         ...(webcam ? { webcam } : {}),
         ...(watermark ? { watermark } : {}),
         ...(presentation ? { presentation } : {}),
@@ -599,6 +633,20 @@ function remapRecoveryReferences(
   if (presentation !== parsed['presentation']) parsed['presentation'] = presentation;
   if (watermark !== parsed['watermark']) parsed['watermark'] = watermark;
   if (background !== parsed['background']) parsed['background'] = background;
+  if (Array.isArray(parsed['sourceStyles'])) {
+    let stylesChanged = false;
+    const nextStyles = parsed['sourceStyles'].map((style: unknown) => {
+      if (!isRecord(style)) return style;
+      const nextBackground = remapImageReference(style['background'], assetIdMap);
+      if (nextBackground === style['background']) return style;
+      stylesChanged = true;
+      return { ...style, background: nextBackground };
+    });
+    if (stylesChanged) {
+      parsed['sourceStyles'] = nextStyles;
+      changed = true;
+    }
+  }
   if (webcam !== parsed['webcam']) parsed['webcam'] = webcam;
   const recoveryAudio = isRecord(parsed['audio']) ? parsed['audio'] : {};
   if (recoveryAudio['originalSpeech'] !== undefined) {

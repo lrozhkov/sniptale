@@ -39,6 +39,11 @@ import { openVideoEditorPage } from '../../platform/navigation/extension-pages';
 import { ReviewIntervalMap } from './interval-timing';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import {
+  projectQuickEditSourceStyles,
+  resolveQuickEditSourceAppearanceAtTime,
+} from '../../features/video/review/advanced/source-style';
+import type { ReviewSourceStyleEditor } from './use-source-styles';
+import {
   ReviewSelectedProperties,
   ReviewSelectedTextProperties,
   reviewSelectionLabel,
@@ -142,6 +147,7 @@ type ReviewInspectorEditors = {
   watermark: ReturnType<typeof import('./use-review-watermark').useReviewWatermark>;
   presentation: ReturnType<typeof import('./use-review-presentation').useReviewPresentation>;
   backgroundImport: ReturnType<typeof import('./use-review-background').useReviewBackgroundImport>;
+  sourceStyles?: ReviewSourceStyleEditor | undefined;
   interactionEditor: import('./interaction-editor').ReviewInteractionEditor;
   composer: ReturnType<typeof useReviewComposer>;
 };
@@ -556,6 +562,7 @@ export function ReviewInspectorBinding({
           inspectorTrack,
           batch,
           state.model.activeSelection,
+          state.editors.sourceStyles?.selected?.id ?? null,
         ])}
         selectionIcon={
           batch
@@ -1101,6 +1108,22 @@ function ReviewSelectionBinding({
         voice={reviewTextVoiceAccess(state, canvasComments)}
       />
     );
+  const playbackAppearance =
+    state.model.playing && video.current
+      ? resolveQuickEditSourceAppearanceAtTime(
+          {
+            background: state.model.scene.background,
+            windowHeader: state.model.scene.windowHeader,
+          },
+          projectQuickEditSourceStyles(
+            state.model.advanced.ui.mode === 'advanced'
+              ? state.model.advanced.sourceStyles
+              : undefined,
+            state.model.segments
+          ),
+          position.resultTime
+        )
+      : null;
   return (
     <ReviewSelectedProperties
       registerSpeechFlush={state.commands.registerSpeechFlush}
@@ -1123,6 +1146,7 @@ function ReviewSelectionBinding({
       selection={state.model.activeSelection}
       editing={{ ...state.editors.editing, exporter: state.output }}
       zoom={state.editors.zoom}
+      sourceStyles={state.editors.sourceStyles}
       busy={state.model.busy}
       onKeyAnimation={(ids, patch) => changeRecordedKeys(recordedPresentation(state), ids, patch)}
       onActionAudio={(targets, patch) => {
@@ -1167,8 +1191,8 @@ function ReviewSelectionBinding({
                 {
                   source: resource.source,
                   canvas: state.model.scene.canvas,
-                  background: state.model.scene.background,
-                  windowHeader: state.model.scene.windowHeader,
+                  background: playbackAppearance?.background ?? state.model.scene.background,
+                  windowHeader: playbackAppearance?.windowHeader,
                 }
               ),
             }

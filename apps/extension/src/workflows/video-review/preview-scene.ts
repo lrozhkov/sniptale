@@ -1,5 +1,9 @@
 import type { PresentationSequencePlan } from '../../features/video/review/presentation-sequence';
 import type {
+  QuickEditSourceAppearance,
+  QuickEditSourceStyleSlice,
+} from '../../features/video/review/advanced/source-style';
+import type {
   QuickEditAdvancedState,
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
@@ -27,6 +31,7 @@ export type PreviewScene = {
   canvas?: Size;
   background: QuickEditAdvancedState['background'];
   sourceFilters?: QuickEditAdvancedState['sourceFilters'];
+  sourceStyles?: readonly QuickEditSourceStyleSlice[] | undefined;
   windowHeader?: QuickEditAdvancedState['windowHeader'];
   watermark?: QuickEditAdvancedState['watermark'];
   webcam?: QuickEditAdvancedState['webcam'];
@@ -116,6 +121,112 @@ function orderedSceneValue(_key: string, value: unknown): unknown {
     : value;
 }
 
+type CompactSourceStyleSlice =
+  | readonly [
+      styleIndex: number,
+      appearanceIndex: number,
+      start: number,
+      end: number,
+      sourceStart: number,
+      sourceEnd: number,
+    ]
+  | readonly [
+      styleIndex: number,
+      appearanceIndex: number,
+      start: number,
+      end: number,
+      sourceStart: number,
+      sourceEnd: number,
+      freezeIndex: number | null,
+      continuity: 0 | 1,
+    ];
+
+type CompactSourceStyles = {
+  appearances: readonly QuickEditSourceAppearance[];
+  freezeIds?: readonly string[];
+  slices: readonly CompactSourceStyleSlice[];
+  styleIds: readonly string[];
+};
+
+function internCompactString(
+  values: string[],
+  indices: Map<string, number>,
+  value: string
+): number {
+  let index = indices.get(value);
+  if (index === undefined) {
+    index = values.length;
+    values.push(value);
+    indices.set(value, index);
+  }
+  return index;
+}
+
+/**
+ * Encode only rendered slice geometry, scope, order, and deduplicated appearance values.
+ * Excludes raw authored `style` and `visualAnchor` payloads that do not affect rendering.
+ */
+function compactSourceStyles(
+  slices: readonly QuickEditSourceStyleSlice[] | undefined
+): CompactSourceStyles | undefined {
+  if (!slices?.length) return undefined;
+  const appearances: QuickEditSourceAppearance[] = [];
+  const appearanceIndexByObject = new Map<QuickEditSourceAppearance, number>();
+  const appearanceIndexByKey = new Map<string, number>();
+  const styleIds: string[] = [];
+  const styleIdIndices = new Map<string, number>();
+  const freezeIds: string[] = [];
+  const freezeIdIndices = new Map<string, number>();
+  const compactSlices: CompactSourceStyleSlice[] = [];
+
+  for (const slice of slices) {
+    const styleIndex = internCompactString(styleIds, styleIdIndices, slice.styleId);
+    let appearanceIndex = appearanceIndexByObject.get(slice.appearance);
+    if (appearanceIndex === undefined) {
+      const appearanceKey = JSON.stringify(slice.appearance, orderedSceneValue);
+      appearanceIndex = appearanceIndexByKey.get(appearanceKey);
+      if (appearanceIndex === undefined) {
+        appearanceIndex = appearances.length;
+        appearances.push(slice.appearance);
+        appearanceIndexByKey.set(appearanceKey, appearanceIndex);
+      }
+      appearanceIndexByObject.set(slice.appearance, appearanceIndex);
+    }
+    if (slice.freezeId === undefined && !slice.continuity) {
+      compactSlices.push([
+        styleIndex,
+        appearanceIndex,
+        slice.start,
+        slice.end,
+        slice.sourceStart,
+        slice.sourceEnd,
+      ]);
+    } else {
+      const freezeIndex =
+        slice.freezeId !== undefined
+          ? internCompactString(freezeIds, freezeIdIndices, slice.freezeId)
+          : null;
+      compactSlices.push([
+        styleIndex,
+        appearanceIndex,
+        slice.start,
+        slice.end,
+        slice.sourceStart,
+        slice.sourceEnd,
+        freezeIndex,
+        slice.continuity ? 1 : 0,
+      ]);
+    }
+  }
+
+  return {
+    appearances,
+    ...(freezeIds.length ? { freezeIds } : {}),
+    slices: compactSlices,
+    styleIds,
+  };
+}
+
 /** Camera projection emits immutable region arrays; replacement invalidates their retained key. */
 export type PreviewSceneKey = {
   content: string;
@@ -156,6 +267,7 @@ export function reviewPreviewSceneKey(scene: PreviewScene, context?: unknown): P
       {
         ...scene,
         zoomRegions: undefined,
+        sourceStyles: compactSourceStyles(scene.sourceStyles),
         ...(annotations
           ? {
               annotationEffects: {
@@ -247,7 +359,7 @@ export function activeReviewPreviewScene(source: PreviewScene): PreviewScene {
 }
 
 /** Compare authored source-filter stacks using the scene key's canonical object ordering. */
-export function sameReviewPreviewSourceFilters(
+function sameReviewPreviewSourceFilters(
   left: PreviewScene['sourceFilters'],
   right: PreviewScene['sourceFilters']
 ): boolean {
@@ -258,7 +370,24 @@ export function sameReviewPreviewSourceFilters(
   );
 }
 
-/** Camera poses, source filters and annotation geometry refresh the scene without replacing unchanged preparation. */
+/** Compare base and interval source-filter stacks without re-preparing unchanged bitmaps. */
+export function sameReviewPreviewSceneSourceFilters(
+  left: Pick<PreviewScene, 'sourceFilters' | 'sourceStyles'>,
+  right: Pick<PreviewScene, 'sourceFilters' | 'sourceStyles'>
+): boolean {
+  if (!sameReviewPreviewSourceFilters(left.sourceFilters, right.sourceFilters)) return false;
+  const leftSlices = left.sourceStyles ?? [];
+  const rightSlices = right.sourceStyles ?? [];
+  if (leftSlices.length !== rightSlices.length) return false;
+  return leftSlices.every((slice, index) =>
+    sameReviewPreviewSourceFilters(
+      slice.appearance.sourceFilters,
+      rightSlices[index]?.appearance.sourceFilters
+    )
+  );
+}
+
+/** Scene edits can keep the prepared base assets and annotation runtime. */
 export function reviewPreviewPreparationKey(
   scene: PreviewScene,
   dimensions: PreviewSceneDimensions,
@@ -270,6 +399,7 @@ export function reviewPreviewPreparationKey(
       {
         ...scene,
         sourceFilters: undefined,
+        sourceStyles: undefined,
         zoomRegions: [],
         ...(annotationEffects
           ? {

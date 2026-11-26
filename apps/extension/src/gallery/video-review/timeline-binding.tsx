@@ -70,6 +70,7 @@ import type { useReviewAudio, ReviewAudioLane } from './use-review-audio';
 import type { useReviewEdits } from './use-edits';
 import type { useReviewExport } from './use-export';
 import type { useReviewZoomEditor } from './zoom-editor';
+import type { ReviewSourceStyleEditor } from './use-source-styles';
 
 type Editing = ReturnType<typeof useReviewEdits>;
 type Exporter = ReturnType<typeof useReviewExport>;
@@ -111,6 +112,7 @@ type TimelineBindingProps = {
     cutting: Editing['cutting'];
     exporter: Exporter;
   };
+  sourceStyles?: ReviewSourceStyleEditor | undefined;
   edits: readonly ReviewEdit[];
   source: { duration: number; width?: number; height?: number };
   resultDuration: number;
@@ -269,6 +271,21 @@ function ReviewTimelineToolsBinding(
           transition: placementHint(issue('transition')),
         }}
         focusTool={props.focusTool}
+        sourceStyleTool={
+          props.sourceStyles
+            ? {
+                available: props.sourceStyles.canAdd,
+                hint: props.sourceStyles.addHint,
+                onAdd: () => {
+                  props.clearAnnotationTool();
+                  props.clearFocusTool();
+                  props.audio.setOriginalTool(false);
+                  props.editing.setCutting(false);
+                  props.sourceStyles?.add();
+                },
+              }
+            : undefined
+        }
         {...(props.annotationTool ? { annotationTool: props.annotationTool } : {})}
         editing={{
           mode: props.editing.mode,
@@ -662,6 +679,10 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           }
           onEdit={props.editing.select}
           selectedEditId={props.editing.selected?.id}
+          sourceStyles={features.mode === 'advanced' ? props.sourceStyles?.items : undefined}
+          selectedSourceStyleId={props.sourceStyles?.selectedId}
+          onSelectSourceStyle={props.sourceStyles?.select}
+          onChangeSourceStyle={props.sourceStyles?.moveOrResize}
           annotations={props.annotations}
           {...reviewTimelineHistoryBinding(props)}
           onSeek={props.onSeek}

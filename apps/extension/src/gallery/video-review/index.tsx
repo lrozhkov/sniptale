@@ -45,6 +45,7 @@ import { ReviewPanelResizeHandle, useReviewPanelLayout } from './panel-layout';
 import { ReviewPreviewBinding, type ReviewPreviewInputs } from './preview-binding';
 import type { ReviewStageBinding } from './stage-binding';
 import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
+import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
 import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
@@ -499,6 +500,7 @@ function ReviewEditor({
                 watermark: state.watermark,
                 presentation: state.presentation,
                 backgroundImport: state.backgroundImport,
+                sourceStyles: state.sourceStyles,
                 interactionEditor: state.interactionEditor,
                 composer: state.composer,
                 editing: { selected: editing.selected, commands: inspectorEditCommands },
@@ -605,6 +607,7 @@ function ReviewEditor({
                 interactionEditor={state.interactionEditor}
                 onInteractionAdded={() => navigation.setSection('selected')}
                 cursorMotion={state.cursorMotion}
+                sourceStyles={state.sourceStyles}
                 onOpenProject={trackNavigation.openProject}
                 onOpenTrack={trackNavigation.openTrack}
                 onTrackChange={trackNavigation.setTrack}
@@ -923,6 +926,7 @@ type PreviewEditorInput = Pick<
     | 'webcam'
     | 'canvas'
     | 'sourceFilters'
+    | 'sourceStyles'
     | 'windowHeader'
     | 'zoomRegions'
     | 'background'
@@ -945,6 +949,7 @@ type PreviewEditorInput = Pick<
   editing: { exporter: Pick<EditorState['editing']['exporter'], 'phase'> };
   advanced: EditorState['advanced'];
   backgroundPreview?: EditorState['backgroundPreview'];
+  sourceStyles?: Pick<EditorState['sourceStyles'], 'backgroundPreview'> | undefined;
   presentation: Pick<EditorState['presentation'], 'settings'>;
   watermark: Pick<
     EditorState['watermark'],
@@ -1030,11 +1035,42 @@ export function useReviewPreviewInputs(
   const background = advanced
     ? (state.backgroundPreview ?? state.features.background)
     : state.features.background;
+  const projectedSourceStyles = useMemo(() => {
+    if (!state.features.sourceStyles?.length) return undefined;
+    const slices = projectQuickEditSourceStyles(state.features.sourceStyles, segments);
+    return slices.length ? slices : undefined;
+  }, [state.features.sourceStyles, segments]);
+  const sourceStylePreviewId = advanced
+    ? (state.sourceStyles?.backgroundPreview?.styleId ?? null)
+    : null;
+  const sourceStylePreviewBackground = advanced
+    ? (state.sourceStyles?.backgroundPreview?.value ?? null)
+    : null;
+  const sourceStyles = useMemo(() => {
+    if (!projectedSourceStyles) return undefined;
+    if (!sourceStylePreviewId || !sourceStylePreviewBackground) return projectedSourceStyles;
+    let changed = false;
+    const next = projectedSourceStyles.map((slice) => {
+      if (
+        slice.styleId !== sourceStylePreviewId ||
+        slice.appearance.background === sourceStylePreviewBackground
+      )
+        return slice;
+      changed = true;
+      return {
+        ...slice,
+        style: { ...slice.style, background: sourceStylePreviewBackground },
+        appearance: { ...slice.appearance, background: sourceStylePreviewBackground },
+      };
+    });
+    return changed ? next : projectedSourceStyles;
+  }, [projectedSourceStyles, sourceStylePreviewId, sourceStylePreviewBackground]);
   const scene = useMemo<ReviewPreviewInputs['scene']>(
     () => ({
       source: state.source,
       canvas: state.features.canvas,
       sourceFilters: state.features.sourceFilters,
+      ...(sourceStyles ? { sourceStyles } : {}),
       windowHeader: state.features.windowHeader,
       background,
       zoomRegions: state.features.zoomRegions,
@@ -1057,6 +1093,7 @@ export function useReviewPreviewInputs(
       state.source,
       state.features.canvas,
       state.features.sourceFilters,
+      sourceStyles,
       state.features.windowHeader,
       background,
       state.features.zoomRegions,

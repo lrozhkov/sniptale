@@ -125,6 +125,14 @@ function stripContent<T extends QuickEditAdvancedContent | QuickEditAdvancedStat
         }
       : {}),
     background: stripBackground(content.background, assetId),
+    ...(content.sourceStyles
+      ? {
+          sourceStyles: content.sourceStyles.map((style) => ({
+            ...style,
+            background: stripBackground(style.background, assetId),
+          })),
+        }
+      : {}),
     ...(content.presentation
       ? { presentation: stripPresentation(content.presentation, assetId) }
       : {}),
@@ -195,6 +203,15 @@ function stripRecovery(value: string | undefined, assetId: string): string | und
       ...content,
       ...(nextAudio === undefined ? {} : { audio: nextAudio }),
       background: stripBackground(background, assetId),
+      ...(Array.isArray(content['sourceStyles'])
+        ? {
+            sourceStyles: content['sourceStyles'].map((style: unknown) =>
+              isRecord(style) && 'background' in style
+                ? { ...style, background: stripBackground(style['background'], assetId) }
+                : style
+            ),
+          }
+        : {}),
       ...(content['presentation'] === undefined
         ? {}
         : { presentation: stripPresentation(content['presentation'], assetId) }),

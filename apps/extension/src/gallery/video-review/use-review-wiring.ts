@@ -232,6 +232,8 @@ export function useReviewEditorWiring(args: {
       args.setActiveSelection({ kind: 'none' });
     },
     deleteAnnotationEffect: args.annotationEffects.remove,
+    deleteSourceStyle: (id) =>
+      args.advancedState.setSourceStyles((styles) => styles.filter((item) => item.id !== id), true),
     deleteText: (id) => text.remove([id]),
     deleteZoom: args.zoom.remove,
     deleteZoomLink: (id) => args.zoom.change(id, { linkTo: null }),

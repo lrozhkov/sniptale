@@ -362,14 +362,21 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
     const button = (key: Parameters<typeof label>[0]) =>
       dialog.getByRole('button', { name: label(key), exact: true });
     await button('gallery.videoReview.advancedEditing').click();
-    await dialog.getByRole('tab', { name: 'Window header', exact: true }).click();
+    await dialog
+      .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+      .click();
+    await dialog
+      .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
+      .click();
     const browserHeader = button('windowHeader.browser');
     if (await browserHeader.count()) await browserHeader.click();
     else {
       await button('windowHeader.type').click();
       await page.getByRole('option', { name: label('windowHeader.browser'), exact: true }).click();
     }
-    await dialog.getByRole('tab', { name: 'Background', exact: true }).click();
+    await dialog
+      .getByRole('tab', { name: label('gallery.videoReview.background'), exact: true })
+      .click();
     const solid = button('gallery.videoReview.backgroundSolid');
     if (await solid.count()) await solid.click();
     else {
@@ -625,7 +632,13 @@ test('keeps the preset drawer aligned when resizing the advanced inspector', asy
     await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
     await dialog
       .getByRole('tab', {
-        name: label('videoEditor.sidebar.sourceFiltersTitle'),
+        name: label('videoEditor.sidebar.inspectorGroupStyle'),
+        exact: true,
+      })
+      .click();
+    await dialog
+      .getByRole('tab', {
+        name: label('videoEditor.sidebar.sourceFiltersEnabled'),
         exact: true,
       })
       .click();

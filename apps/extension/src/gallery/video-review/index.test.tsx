@@ -252,8 +252,18 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   await act(async () => tab('canvas').click());
   expect(tab('canvas').getAttribute('aria-selected')).toBe('true');
   expect(observed.renders).toEqual(before);
-  await act(async () => tab('source-filters').click());
-  expect(tab('source-filters').getAttribute('aria-selected')).toBe('true');
+  await act(async () => tab('style').click());
+  expect(tab('style').getAttribute('aria-selected')).toBe('true');
+  expect(observed.renders).toEqual(before);
+  const styleTab = (id: 'background' | 'header' | 'filter') =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-${id}"]`
+    )!;
+  expect(styleTab('background').getAttribute('aria-selected')).toBe('true');
+  await act(async () => styleTab('header').click());
+  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
+  await act(async () => styleTab('filter').click());
+  expect(styleTab('filter').getAttribute('aria-selected')).toBe('true');
   expect(observed.renders).toEqual(before);
   await act(async () => tab('list').click());
   expect(tab('list').getAttribute('aria-selected')).toBe('true');

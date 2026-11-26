@@ -458,3 +458,118 @@ it('purges an active bookend image but retains its remembered video and unrelate
     stripped.advanced.presentation?.intro
   );
 });
+
+it('strips active image and rememberedImage from sourceStyles across advanced, baseline, history, and recovery', () => {
+  const activeStyle = {
+    id: 'style-active',
+    start: 1,
+    end: 3,
+    visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+    background: {
+      enabled: true as const,
+      type: 'image' as const,
+      assetId: removed,
+      imageFit: 'cover' as const,
+      layout: { padding: 12, cornerRadius: 8 },
+    },
+    windowHeader: {
+      kind: 'application' as const,
+      style: 'macos' as const,
+      theme: 'dark' as const,
+      title: 'Keep header',
+      url: '',
+      faviconEnabled: false,
+    },
+  };
+  const rememberedStyle = {
+    id: 'style-remembered',
+    start: 4,
+    end: 6,
+    visualAnchor: [{ start: 4, end: 6, offset: 0, rate: 1 }],
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: '#112233ff',
+      layout: { padding: 12, cornerRadius: 8 },
+      rememberedImage: { assetId: removed, imageFit: 'contain' as const },
+    },
+  };
+  const keptStyle = {
+    id: 'style-kept',
+    start: 7,
+    end: 9,
+    visualAnchor: [{ start: 7, end: 9, offset: 0, rate: 1 }],
+    background: {
+      enabled: true as const,
+      type: 'image' as const,
+      assetId: retained,
+      imageFit: 'cover' as const,
+      layout: { padding: 12, cornerRadius: 8 },
+    },
+  };
+
+  const baseContent = {
+    ...createQuickEditAdvancedContent(),
+    sourceStyles: [activeStyle, rememberedStyle, keptStyle],
+  };
+  const afterContent = {
+    ...structuredClone(baseContent),
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: '#445566ff',
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+  };
+  const workspace: VideoWorkspace = {
+    ...makeWorkspace(),
+    formatVersion: 2,
+    advanced: {
+      ...createQuickEditAdvancedState(),
+      ...baseContent,
+      recoveryV1: JSON.stringify({ sourceStyles: [activeStyle, rememberedStyle, keptStyle] }),
+    },
+    baseline: replayReviewHistory([], 0, makeWorkspace().source, baseContent),
+    history: [
+      {
+        id: 'bg-change',
+        at: 1,
+        target: 'advancedContent',
+        before: baseContent,
+        after: afterContent,
+      },
+    ],
+    cursor: 1,
+  };
+
+  expect(parseVideoWorkspace(workspace)).not.toBeNull();
+  const untouched = structuredClone(workspace);
+  const stripped = stripReviewAssetReference(workspace, removed, 2);
+
+  expect(parseVideoWorkspace(stripped)).not.toBeNull();
+  expect(collectReviewAssetReferences(stripped)).toEqual(new Set([retained]));
+  expect(stripped.advanced.sourceStyles).toEqual([
+    { ...activeStyle, background: { enabled: false } },
+    {
+      ...rememberedStyle,
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#112233ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+    keptStyle,
+  ]);
+  expect(stripped.baseline?.advancedContent.sourceStyles).toEqual(stripped.advanced.sourceStyles);
+  const historyOp = stripped.history[0]!;
+  expect(historyOp.target).toBe('advancedContent');
+  if (historyOp.target === 'advancedContent') {
+    expect(historyOp.before.sourceStyles).toEqual(stripped.advanced.sourceStyles);
+    expect(historyOp.after.sourceStyles).toEqual(stripped.advanced.sourceStyles);
+  }
+  expect(JSON.parse(stripped.advanced.recoveryV1!).sourceStyles).toEqual(
+    stripped.advanced.sourceStyles
+  );
+  expect(workspace).toEqual(untouched);
+});

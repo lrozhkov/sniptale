@@ -42,6 +42,12 @@ import { hasSceneBackgroundMotion } from '../../features/video/project/scene/bac
 import { resolveQuickEditShadow } from '../../features/video/review/advanced/shadow';
 import { drawReviewSceneShadow } from './scene-shadow';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
+import {
+  resolveReviewPreviewBackgroundImage,
+  resolveReviewPreviewHeaderImage,
+  resolveReviewPreviewSceneAtTime,
+  type ReviewPreviewStyleResources,
+} from './preview-source-style';
 import type { prepareReviewCaptions } from './render-captions';
 import { createReviewBackgroundPainter } from './scene-background';
 import {
@@ -72,6 +78,7 @@ interface ReviewGpuRenderInput {
   context: CanvasRenderingContext2D;
   header: ImageBitmap | null;
   image: ImageBitmap | null;
+  styleResources?: ReviewPreviewStyleResources | undefined;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
   captions: Captions | null;
   signal: AbortSignal;
@@ -210,12 +217,43 @@ export function createReviewGpuPreview(args: {
   let publicationHolds = 0;
   const failedProviders = new WeakSet<GpuPreviewRenderer>();
   const warmedEffectsProviders = new WeakSet<GpuPreviewRenderer>();
-  const fixedSampleTokens = new WeakMap<ReviewTransitionSample, object>();
-  const fixedSampleToken = (sample: ReviewTransitionSample) => {
-    let token = fixedSampleTokens.get(sample);
+  const fixedSampleTokens = new WeakMap<
+    ReviewTransitionSample,
+    WeakMap<NonNullable<PreviewScene['sourceFilters']>, object>
+  >();
+  const fixedSampleToken = (
+    sample: ReviewTransitionSample,
+    filters: NonNullable<PreviewScene['sourceFilters']>
+  ) => {
+    let byFilters = fixedSampleTokens.get(sample);
+    let token = byFilters?.get(filters);
     if (!token) {
+      if (!byFilters) {
+        byFilters = new WeakMap();
+        fixedSampleTokens.set(sample, byFilters);
+      }
       token = Object.freeze({});
-      fixedSampleTokens.set(sample, token);
+      byFilters.set(filters, token);
+    }
+    return token;
+  };
+  const freezeStyleTokens = new WeakMap<
+    object,
+    WeakMap<NonNullable<PreviewScene['sourceFilters']>, object>
+  >();
+  const freezeStyleToken = (
+    identity: object,
+    filters: NonNullable<PreviewScene['sourceFilters']>
+  ) => {
+    let byFilters = freezeStyleTokens.get(identity);
+    let token = byFilters?.get(filters);
+    if (!token) {
+      if (!byFilters) {
+        byFilters = new WeakMap();
+        freezeStyleTokens.set(identity, byFilters);
+      }
+      token = Object.freeze({});
+      byFilters.set(filters, token);
     }
     return token;
   };
@@ -285,17 +323,19 @@ export function createReviewGpuPreview(args: {
         inputs: [input.scene, input.dimensions],
         signal: sceneLifetime.signal,
         densityAt(time) {
-          const future = reviewPresentedGeometry(input.scene, input.dimensions, time);
+          const futureScene = resolveReviewPreviewSceneAtTime(input.scene, time);
+          const future = reviewPresentedGeometry(futureScene, input.dimensions, time);
           return reviewGpuAnnotationDensity(
-            input.scene.source,
+            futureScene.source,
             input.dimensions,
             future.layout.videoTransform
           );
         },
         prepare(entry, time) {
-          const future = reviewPresentedGeometry(input.scene, input.dimensions, time);
+          const futureScene = resolveReviewPreviewSceneAtTime(input.scene, time);
+          const future = reviewPresentedGeometry(futureScene, input.dimensions, time);
           const base = computeQuickEditSceneLayout({
-            ...input.scene,
+            ...futureScene,
             output: input.dimensions.canonical,
             camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
           });
@@ -453,13 +493,27 @@ export function createReviewGpuPreview(args: {
         fallbackReason = 'unavailable';
         return false;
       }
+      const currentScene = resolveReviewPreviewSceneAtTime(scene, geometry.resultTime);
+      const currentImage = resolveReviewPreviewBackgroundImage(
+        currentScene,
+        scene,
+        input.styleResources,
+        input.image
+      );
+      const currentHeader = resolveReviewPreviewHeaderImage(
+        scene,
+        currentScene,
+        dimensions,
+        input.styleResources,
+        input.header
+      );
       const {
         scale,
         background,
         base,
         decor: decorRect,
-      } = reviewGpuArtworkGeometry(scene, dimensions);
-      const drift = reviewGpuStaticBackgroundDrift(scene.background);
+      } = reviewGpuArtworkGeometry(currentScene, dimensions);
+      const drift = reviewGpuStaticBackgroundDrift(currentScene.background);
       const paintDensity = drift
         ? Math.min(1, 2048 / Math.max(dimensions.backing.width, dimensions.backing.height))
         : 1;
@@ -511,12 +565,14 @@ export function createReviewGpuPreview(args: {
       const art = slot.artwork;
       if (
         art.backgroundRevision === 0 ||
-        art.image !== input.image ||
-        (scene.background.enabled && hasSceneBackgroundMotion(scene.background.motion) && !drift)
+        art.image !== currentImage ||
+        (currentScene.background.enabled &&
+          hasSceneBackgroundMotion(currentScene.background.motion) &&
+          !drift)
       ) {
-        const bgScale = paintSize.width / (scene.canvas?.width ?? scene.source.width);
-        const { motion: _motion, ...basePaint } = scene.background;
-        const backgroundPaint = drift ? basePaint : scene.background;
+        const bgScale = paintSize.width / (currentScene.canvas?.width ?? currentScene.source.width);
+        const { motion: _motion, ...basePaint } = currentScene.background;
+        const backgroundPaint = drift ? basePaint : currentScene.background;
         const paint = backgroundPaint.enabled
           ? {
               ...backgroundPaint,
@@ -529,11 +585,11 @@ export function createReviewGpuPreview(args: {
           : backgroundPaint;
         art.painter.draw(art.background.context, {
           background: paint,
-          image: input.image,
+          image: currentImage,
           ...paintSize,
           currentTime: geometry.resultTime,
         });
-        art.image = input.image;
+        art.image = currentImage;
         art.backgroundRevision = ++artworkRevision;
       }
       const captionKey =
@@ -602,18 +658,19 @@ export function createReviewGpuPreview(args: {
         playback: output.kind === 'presentation' && output.playback && !input.exportEnhancer,
         base,
         radius,
-        header: input.header,
+        header: currentHeader,
         artwork: {
           background: art.background.canvas,
           decoration: art.decoration?.canvas ?? null,
           rect: art.rect,
           backgroundRevision: art.backgroundRevision,
           retainedDrift: drift !== null,
-          backgroundSettings: scene.background,
+          backgroundSettings: currentScene.background,
+          backgroundImage: currentImage,
           decorationRevision: art,
         },
         painter: art.painter,
-        image: input.image,
+        image: currentImage,
         resultTime: geometry.resultTime,
         omitAnnotationText: finalAnnotationText.length > 0,
         primitives,
@@ -629,7 +686,7 @@ export function createReviewGpuPreview(args: {
         signal,
       };
       const moving: Pick<ReviewTransitionSample, 'timestamp' | 'draw' | 'toVideoFrame'> = {
-        timestamp: input.frame.timestamp / 1e6,
+        timestamp: input.sourceSample?.timestamp ?? input.frame.timestamp / 1e6,
         draw(context, x, y, width, height) {
           if (!input.sourceSample) throw new Error('Enhanced GPU source pixels are unavailable.');
           input.sourceSample.draw(context, x, y, width, height);
@@ -716,19 +773,65 @@ export function createReviewGpuPreview(args: {
           const frame = side.sample === moving ? input.frame : side.sample.toVideoFrame?.();
           if (!frame) throw new Error('Transition GPU pixels are unavailable.');
           if (frame !== input.frame) ownedFrames.push(frame);
-          const currentScene =
+          const historyScene =
             (await input.sceneAt?.(side.resultTime, side.sample.timestamp)) ?? scene;
+          const sideScene = resolveReviewPreviewSceneAtTime(historyScene, side.resultTime);
+          const sideImage = resolveReviewPreviewBackgroundImage(
+            sideScene,
+            historyScene,
+            input.styleResources,
+            input.image
+          );
+          const sideHeader = resolveReviewPreviewHeaderImage(
+            historyScene,
+            sideScene,
+            dimensions,
+            input.styleResources,
+            input.header
+          );
+          const sameAppearance =
+            sideScene.background === currentScene.background &&
+            sideScene.windowHeader === currentScene.windowHeader &&
+            sideImage === currentImage;
+          const sideArt = sameAppearance
+            ? { base, scale, background, decor: decorRect }
+            : reviewGpuArtworkGeometry(sideScene, dimensions);
+          const sideRadius = sideArt.background.enabled
+            ? sideArt.background.layout.cornerRadius
+            : 0;
+          const sideDecoration = sameAppearance
+            ? sceneInputs.artwork.decoration
+            : resolveQuickEditShadow(sideArt.background, sideArt.scale)
+              ? primitives.raster('preview-gpu-transition-decoration', sideArt.decor, (ctx) => {
+                  ctx.translate(-sideArt.decor.x, -sideArt.decor.y);
+                  drawReviewSceneShadow(
+                    ctx,
+                    sideArt.background,
+                    sideArt.base.windowRect,
+                    sideRadius,
+                    sideArt.scale
+                  );
+                })
+              : null;
+          const sideArtwork = sameAppearance
+            ? sceneInputs.artwork
+            : {
+                ...sceneInputs.artwork,
+                decoration: sideDecoration,
+                rect: sideArt.decor,
+                decorationRevision: sideDecoration ?? sideArt.decor,
+              };
           const sourceFilterReuseToken =
-            currentScene.sourceFilters &&
+            sideScene.sourceFilters &&
             allowFixedSourceFilterReuse &&
             sideIndex === fixedSideIndex &&
             side.sample !== moving &&
             side.sample === expectedFixedSample &&
             frame !== input.frame
-              ? fixedSampleToken(expectedFixedSample)
+              ? fixedSampleToken(expectedFixedSample, sideScene.sourceFilters)
               : undefined;
           const pose = reviewPresentedGeometry(
-            currentScene,
+            sideScene,
             dimensions,
             side.resultTime,
             input.cameraOverride
@@ -737,8 +840,13 @@ export function createReviewGpuPreview(args: {
           const endpoint = await buildScene(
             {
               ...sceneInputs,
+              base: sideArt.base,
+              radius: sideRadius,
+              header: sideHeader,
+              image: sideImage,
+              artwork: sideArtwork,
               source: frame,
-              scene: currentScene,
+              scene: sideScene,
               geometry: pose,
               annotations: endpointAnnotations,
               sourceTime: side.sample.timestamp,
@@ -825,17 +933,19 @@ export function createReviewGpuPreview(args: {
           output.kind === 'presentation' &&
           output.playback &&
           !input.exportEnhancer &&
-          scene.sourceFilters &&
+          currentScene.sourceFilters &&
           source === input.frame &&
           input.freezeSampleIdentity &&
           typeof input.freezeSampleIdentity === 'object'
-            ? input.freezeSampleIdentity
+            ? scene.sourceStyles?.length
+              ? freezeStyleToken(input.freezeSampleIdentity, currentScene.sourceFilters)
+              : input.freezeSampleIdentity
             : undefined;
         main = await buildScene(
           {
             ...sceneInputs,
             source,
-            scene,
+            scene: currentScene,
             geometry,
             sourceTime,
             orientation,

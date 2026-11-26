@@ -33,6 +33,7 @@ type ReviewPreviewScene = Pick<
   | 'source'
   | 'canvas'
   | 'sourceFilters'
+  | 'sourceStyles'
   | 'windowHeader'
   | 'background'
   | 'zoomRegions'
@@ -381,6 +382,7 @@ function ReviewPreviewStage(
       source={scene.source}
       canvas={scene.canvas}
       sourceFilters={scene.sourceFilters}
+      sourceStyles={scene.sourceStyles}
       windowHeader={scene.windowHeader}
       video={request.video}
       drawing={!!overlays.annotation && !status.playing && !status.busy}

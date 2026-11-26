@@ -7985,6 +7985,7 @@
       "borderPulseSpeedHint": "При 1× один цикл пульсации занимает 2 секунды видео.",
       "exportBlockerCanvasSize": "размер видео с шапкой превышает допустимый; уменьшите разрешение экспорта",
       "windowHeader": "Шапка окна",
+      "styleHeader": "Шапка",
       "windowHeaderNone": "Нет",
       "windowHeaderBrowser": "Браузер",
       "windowHeaderUrl": "Адрес сайта",

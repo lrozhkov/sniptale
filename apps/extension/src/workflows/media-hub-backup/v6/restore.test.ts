@@ -1,5 +1,6 @@
 import { computeEditorVectorDefinitionDigest } from '../../../features/editor/document/vector-element';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { assertMetadataJson } from './codec';
 
 const mocks = vi.hoisted(() => ({
   retireCursorStages: vi.fn(),
@@ -68,6 +69,9 @@ import { inspectMediaHubBackupV6 } from './inspect';
 import { createEditorDocumentFixture } from '../../../editor/document/page-session/document.test-support';
 import { createPersistedEditorDocumentFixture } from '../../../composition/persistence/document-assets/test-support';
 import { encodePortableEditorDocument } from './root-codecs/editor-document';
+import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
+import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
 import { createInternalObjectSegments } from './layout';
 
 const descriptor = {
@@ -777,3 +781,226 @@ it.each([false, true])(
     }
   }
 );
+
+const styleFavicon =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9WlH0H8AAAAASUVORK5CYII=';
+
+function styleReviewMetadata() {
+  const advanced = {
+    ...createQuickEditAdvancedState(),
+    sourceStyles: [
+      {
+        id: 'style-1',
+        start: 0,
+        end: 1,
+        visualAnchor: [{ start: 0, end: 1, offset: 0, rate: 1 }],
+        background: { enabled: false as const },
+        windowHeader: {
+          ...DEFAULT_WINDOW_HEADER,
+          faviconEnabled: true,
+          faviconSource: 'site' as const,
+          faviconDataUrl: styleFavicon,
+        },
+      },
+    ],
+  };
+  const baselineContent = reviewAdvancedContentBaseline(advanced);
+  return {
+    entry: {
+      id: descriptor.rootId,
+      kind: 'video',
+      filename: 'one.webm',
+      originalFilename: 'one.webm',
+      source: { kind: 'stored-asset' as const },
+      mimeType: 'video/webm',
+      createdAt: 1,
+      updatedAt: 1,
+      duration: 2,
+      size: 5,
+      width: 640,
+      height: 360,
+      sourceUrl: null,
+      sourceTitle: null,
+      sourceFavicon: null,
+      tags: [],
+    },
+    originalObjectId: object.objectId,
+    videoReview: {
+      workspace: {
+        aggregateId: descriptor.rootId,
+        formatVersion: 2 as const,
+        baseline: {
+          annotations: [],
+          edits: [],
+          canvasComments: [],
+          advancedContent: baselineContent,
+        },
+        source: { duration: 2, width: 640, height: 360, size: 5, mimeType: 'video/webm' },
+        revision: 1,
+        cursor: 0,
+        history: [],
+        advanced,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      draft: null,
+    },
+  };
+}
+
+it('restores Style favicons without staging transport PNGs', async () => {
+  const metadata = styleReviewMetadata();
+  assertMetadataJson(metadata);
+  const videoObject = {
+    ...object,
+    filename: 'one.webm',
+    mimeType: 'video/webm',
+    path: 'Recordings/one.webm',
+  };
+  const output = createArchiveMemorySink();
+  await exportMediaHubBackupV6({
+    plan: buildMediaHubBackupExportPlanV6({
+      layout: 'library-folders-v4',
+      roots: [
+        {
+          descriptor,
+          load: async () => ({
+            metadata,
+            objects: [{ ref: videoObject, blob: new Blob(['media'], { type: 'video/webm' }) }],
+          }),
+          summary: {
+            draftCount: 0,
+            recordingCount: 0,
+            sourceMetadataCount: 0,
+            telemetryCount: 0,
+            thumbnailCount: 0,
+            webSnapshotCount: 0,
+          },
+        },
+      ],
+      privacy: {
+        includeSourceMetadata: false,
+        includeTelemetry: false,
+        includeWebSnapshots: false,
+      },
+    }),
+    sink: output.sink,
+  });
+  const file = output.blob();
+  mocks.verify.mockResolvedValue({
+    inspection: await inspectMediaHubBackupV6(file),
+    session: currentSession,
+  });
+  const publisher = {
+    profile: 'media:library-item',
+    publish: vi.fn(async () => {
+      currentSession = {
+        ...currentSession,
+        committedRoots: ['media:library-item:one'],
+        currentRoot: null,
+      };
+      return { conflicted: false, imported: true, retainedAssetIds: ['local-asset'] };
+    }),
+  };
+  await expect(
+    restoreMediaHubBackupV6({ file, operationId: 'restore-1', publishers: [publisher] })
+  ).resolves.toMatchObject({ status: 'completed' });
+  expect(mocks.stage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      envelope: expect.objectContaining({
+        objects: [videoObject],
+        descriptor: expect.objectContaining({ objectCount: 1, totalBytes: 5 }),
+      }),
+    })
+  );
+  expect(mocks.createJournal).toHaveBeenCalledWith(
+    expect.objectContaining({ assetRefs: [expect.objectContaining({ assetId: 'local-asset' })] })
+  );
+  expect(publisher.publish).toHaveBeenCalledWith(
+    expect.objectContaining({
+      envelope: expect.objectContaining({
+        metadata: expect.objectContaining({
+          videoReview: expect.objectContaining({
+            workspace: expect.objectContaining({
+              advanced: expect.objectContaining({
+                sourceStyles: [
+                  expect.objectContaining({
+                    windowHeader: expect.objectContaining({ faviconDataUrl: styleFavicon }),
+                  }),
+                ],
+              }),
+              baseline: expect.objectContaining({
+                advancedContent: expect.objectContaining({
+                  sourceStyles: [
+                    expect.objectContaining({
+                      windowHeader: expect.objectContaining({ faviconDataUrl: styleFavicon }),
+                    }),
+                  ],
+                }),
+              }),
+            }),
+          }),
+        }),
+      }),
+    })
+  );
+});
+
+it('refuses inline Style favicons before archive staging', async () => {
+  const videoObject = {
+    ...object,
+    filename: 'one.webm',
+    mimeType: 'video/webm',
+    path: 'Recordings/one.webm',
+  };
+  const rootJson = new Blob([JSON.stringify(styleReviewMetadata())], { type: 'application/json' });
+  const rootObject = {
+    objectId: 'root-metadata',
+    filename: 'root.json',
+    mimeType: rootJson.type,
+    size: rootJson.size,
+    path: createInternalObjectSegments('root-metadata', 'root.json').join('/'),
+  };
+  const objects = [videoObject, rootObject];
+  const archiveDescriptor = {
+    ...descriptor,
+    objectCount: objects.length,
+    totalBytes: objects.reduce((sum, item) => sum + item.size, 0),
+  };
+  const output = createArchiveMemorySink();
+  const writer = createArchiveWriter(output.sink);
+  await writer.addText('_sniptale/manifest.json', '{}');
+  await writer.addText(catalogPath, `${JSON.stringify(archiveDescriptor)}\n`);
+  await writer.addText(
+    descriptor.metadataPath,
+    JSON.stringify({
+      descriptor: archiveDescriptor,
+      metadata: { payloadObjectId: rootObject.objectId, faviconObjectIds: [] },
+      objects,
+    })
+  );
+  await writer.addBlob(videoObject.path, new Blob(['media'], { type: 'video/webm' }));
+  await writer.addBlob(rootObject.path, rootJson);
+  await writer.close();
+  mocks.verify.mockResolvedValue({
+    inspection: {
+      manifest: {
+        layout: 'library-folders-v4',
+        sharedObjects: [],
+        catalogs: [{ path: catalogPath }],
+      },
+    },
+    session: currentSession,
+  });
+  const publisher = { profile: 'media:library-item', publish: vi.fn() };
+  await expect(
+    restoreMediaHubBackupV6({
+      file: output.blob(),
+      operationId: 'restore-1',
+      publishers: [publisher],
+    })
+  ).rejects.toMatchObject({ reason: 'resource-invalid', resourceRole: 'favicon' });
+  expect(mocks.stage).not.toHaveBeenCalled();
+  expect(mocks.createJournal).not.toHaveBeenCalled();
+  expect(publisher.publish).not.toHaveBeenCalled();
+});

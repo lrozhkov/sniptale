@@ -130,7 +130,7 @@ export function planReviewProjectConversion(args: {
   const advanced = loadQuickEditAdvancedState({ ...document.advancedContent, ui: args.ui });
   if (!advanced) return blocked({ kind: 'invalid-document', field: 'ui' });
   const application = resolveQuickEditEffectiveFeatures(advanced);
-  const pending = pendingContent();
+  const pending = pendingContent(document.advancedContent);
   const scene = planReviewProjectScene({
     content: document.advancedContent,
     ui: args.ui,
@@ -664,7 +664,7 @@ function sourceTemplates(seed: VideoProject): {
   return { video, cursorTrack: cursor.track, ...(audio[0] ? { audio: audio[0] } : {}) };
 }
 
-function pendingContent(): ReviewProjectConversionIssue[] {
+function pendingContent(content: QuickEditAdvancedContent): ReviewProjectConversionIssue[] {
   // Every source field requires a deliberate mapping or a neutral-state check during implementation.
   const pending: Record<keyof QuickEditAdvancedContent, boolean> = {
     schemaVersion: false,
@@ -676,6 +676,7 @@ function pendingContent(): ReviewProjectConversionIssue[] {
     background: false,
     audio: false,
     sourceFilters: false,
+    sourceStyles: Boolean(content.sourceStyles?.length),
     canvas: false,
     windowHeader: false,
     webcam: false,

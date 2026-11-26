@@ -68,6 +68,7 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
   // A raw-source dissolve cannot represent two independently decorated camera poses.
   const manual =
     !!(input.scene.sourceFilters && hasSourceImageFilters(input.scene.sourceFilters)) ||
+    !!input.scene.sourceStyles?.length ||
     (typeof navigator !== 'undefined' && !!navigator.gpu) ||
     isReviewPreviewManual(input.preferences, input.playing) ||
     // Temporal compositions use the existing frame scheduler, not sampled React chrome time.

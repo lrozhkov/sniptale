@@ -174,6 +174,7 @@ export type ReviewSelection =
   | { kind: 'webcam-hidden'; id: string }
   | { kind: 'telemetry'; ref: NonNullable<ReviewAnnotation['telemetryRef']> }
   | { kind: 'edit'; id: string }
+  | { kind: 'source-style'; id: string }
   | { kind: 'annotation'; id: string }
   | { kind: 'annotation-effect'; id: string }
   | { kind: 'canvas-comment'; id: string }

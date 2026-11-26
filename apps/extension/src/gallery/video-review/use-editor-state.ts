@@ -40,6 +40,7 @@ import type {
 } from '../../features/video/review/types';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import { useReviewBackgroundImport } from './use-review-background';
+import { useReviewSourceStyles } from './use-source-styles';
 import { useReviewComposer, useReviewSnapshot, type LoadedReview } from './use-session';
 import { useReviewExport } from './use-export';
 import { useReviewAdvanced } from './use-advanced';
@@ -224,8 +225,32 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     insertionPoint: (time) =>
       state.insertionPoint(state.timeline.timeMap.timelineToSource(time) ?? state.time),
   });
+  const sourceStyles = useReviewSourceStyles({
+    commands: core.commands,
+    session,
+    advanced: state.advanced,
+    advancedState,
+    sourceDuration: source.duration,
+    edits: state.snapshot.document.edits,
+    time: state.time,
+    resultTime: state.timeline.sceneOutputTime,
+    insertionRange:
+      state.playbackRange ??
+      (state.activeSelection.kind === 'none' && state.selection.kind === 'range'
+        ? state.selection
+        : null),
+    selection: state.activeSelection,
+    select: state.setActiveSelection,
+    backgroundImport: core.backgroundImport,
+    canEdit: () =>
+      !state.busy &&
+      state.exporter.phase === 'idle' &&
+      (!composer.getCurrent().annotation || !composer.getCurrent().before) &&
+      state.advanced.ui.mode === 'advanced',
+  });
   return {
     ...state,
+    sourceStyles,
     interactionEditor,
     cursorMotion,
     clickCues,
@@ -631,6 +656,10 @@ function useReviewEditorBase(resource: LoadedReview) {
       exporter.phase === 'idle' &&
       !composer.getCurrent().annotation &&
       advanced.ui.mode === 'advanced',
+    isTargetActive: (target) =>
+      target.kind === 'base' ||
+      (activeSelectionRef.current.kind === 'source-style' &&
+        activeSelectionRef.current.id === target.id),
   });
   const busy = actionBusy || backgroundImport.pending || transitions.pending;
   return {
@@ -955,6 +984,7 @@ function reviewAdvancedControls(
     setCanvas: advancedState.setCanvas,
     setWindowHeader: advancedState.setWindowHeader,
     setSourceFilters: advancedState.setSourceFilters,
+    setSourceStyles: advancedState.setSourceStyles,
     setCursorMotions: advancedState.setCursorMotions,
     setCursorMotionEnabled: advancedState.setCursorMotionEnabled,
     setText: advancedState.setText,

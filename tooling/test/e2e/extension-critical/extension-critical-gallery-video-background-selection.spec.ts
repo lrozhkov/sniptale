@@ -32,6 +32,9 @@ for (const variant of [
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       await button('gallery.videoReview.advancedEditing').click();
       await dialog
+        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+        .click();
+      await dialog
         .getByRole('tab', { name: label('gallery.videoReview.background'), exact: true })
         .click();
       const kinds = dialog.locator('.review-background-kinds');
@@ -129,6 +132,9 @@ for (const variant of [
       await expect(page.locator('[data-ui="gallery.videoReview.dialog"]')).toBeHidden();
       await page.goto(editorUrl);
       await dialog
+        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+        .click();
+      await dialog
         .getByRole('tab', { name: label('gallery.videoReview.background'), exact: true })
         .click();
       // The combined palette starts with colors; reveal the gradient page again on reopen.
@@ -177,6 +183,9 @@ for (const viewport of [
       const review = page.locator('[data-ui="gallery.videoReview.dialog"]');
       await review
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
+        .click();
+      await review
+        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
         .click();
       await review
         .getByRole('tab', { name: label('gallery.videoReview.background'), exact: true })

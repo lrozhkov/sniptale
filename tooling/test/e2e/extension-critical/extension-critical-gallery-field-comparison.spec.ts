@@ -218,27 +218,42 @@ async function captureSourceVariants(
 ) {
   const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
   await review.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+  const outerNav = inspector
+    .locator('[data-ui="gallery.videoReview.inspectorSectionNavigation"]:visible')
+    .first();
   const tab = (name: string) =>
-    inspector.locator(`[data-inspector-tab-motion="${name}"]:visible`).getByRole('tab');
-  await tab('background').click();
+    outerNav.locator(`[data-inspector-tab-motion="${name}"]`).getByRole('tab');
+  const openStyleTab = async (
+    id: 'background' | 'header' | 'filter',
+    key:
+      | 'gallery.videoReview.background'
+      | 'gallery.videoReview.styleHeader'
+      | 'videoEditor.sidebar.sourceFiltersEnabled'
+  ) => {
+    await tab('style').click();
+    const style = inspector.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+    await style.getByRole('tab', { name: label(key), exact: true }).click();
+    await expect(style.locator(`[data-style-tab="${id}"]`)).toBeVisible();
+  };
+  await openStyleTab('background', 'gallery.videoReview.background');
   const background = inspector.locator('[data-ui="gallery.videoReview.backgroundInspector"]');
-  await background
-    .getByRole('button', { name: label('gallery.videoReview.backgroundSolid'), exact: true })
-    .click();
-  await expectSharedSegments(
-    background.getByRole('group', {
-      name: label('gallery.videoReview.background'),
-      exact: true,
-    })
+  await selectResponsiveChoice(
+    page,
+    background,
+    label('gallery.videoReview.background'),
+    label('gallery.videoReview.backgroundSolid')
   );
-  await expectSharedSegments(
-    background.getByRole('group', {
-      name: label('gallery.videoReview.backgroundZoom'),
-      exact: true,
-    })
-  );
+  await expectSharedChoice(background, label('gallery.videoReview.background'));
+  await expectSharedChoice(background, label('gallery.videoReview.backgroundZoom'));
   await expectExactNumber(
-    numericControl(background, label('gallery.videoReview.backgroundShadow'))
+    background.getByRole('textbox', {
+      name: label('gallery.videoReview.backgroundPadding'),
+      exact: true,
+    })
+  );
+  await expectRangeNumber(
+    numericControl(background, label('gallery.videoReview.backgroundShadow')),
+    label('gallery.videoReview.backgroundShadow')
   );
   await capture(page, inspector, info, 'advanced-source-background-solid');
   const radius = background.getByRole('textbox', {
@@ -322,20 +337,15 @@ async function captureSourceVariants(
   await capture(page, inspector, info, 'advanced-source-watermark-precise-position');
   await addWatermarkImage(watermark);
   await capture(page, inspector, info, 'advanced-source-watermark-image');
-  await tab('window-header').click();
+  await openStyleTab('header', 'gallery.videoReview.styleHeader');
   const header = inspector.locator('[data-ui="gallery.videoReview.windowHeader"]');
-  const browser = header.getByRole('button', { name: label('windowHeader.browser'), exact: true });
-  if (await browser.isVisible()) await browser.click();
-  else {
-    await header.getByRole('button', { name: label('windowHeader.type'), exact: true }).click();
-    await page.getByRole('option', { name: label('windowHeader.browser'), exact: true }).click();
-  }
-  await expectSharedSegments(
-    header.getByRole('group', {
-      name: label('windowHeader.style'),
-      exact: true,
-    })
+  await selectResponsiveChoice(
+    page,
+    header,
+    label('windowHeader.type'),
+    label('windowHeader.browser')
   );
+  await expectSharedChoice(header, label('windowHeader.style'));
   for (const key of ['windowHeader.tabTitle', 'windowHeader.address'] as const) {
     const field = header.getByRole('textbox', { name: label(key), exact: true });
     await field.scrollIntoViewIfNeeded();
@@ -364,20 +374,82 @@ async function captureSourceVariants(
     await expectExactNumber(duration);
   }
   await capture(page, inspector, info, 'advanced-source-presentation-both-fades');
-  await tab('source-filters').click();
+  await openStyleTab('filter', 'videoEditor.sidebar.sourceFiltersEnabled');
   const filters = inspector.locator('[data-ui="shared.ui.source-image-filter-fields"]');
-  for (const add of await filters
-    .getByRole('group', { name: label('videoEditor.sidebar.sourceFiltersAdd') })
-    .getByRole('button')
-    .all())
-    await add.click();
+  await filters
+    .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersAdd'), exact: true })
+    .click();
+  const drawer = review.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+  await expect(drawer).toBeVisible();
+  await drawer
+    .getByRole('button', {
+      name: label('videoEditor.sidebar.sourceFiltersAddBloom'),
+      exact: true,
+    })
+    .click();
+  await drawer.locator('.review-preset-footer-apply').click();
+  await expect(drawer).toBeHidden();
+  const bloomStage = filters.getByRole('button', {
+    name: label('videoEditor.sidebar.sourceFiltersBloom'),
+    exact: true,
+  });
+  await expect(bloomStage).toBeVisible();
+  await bloomStage.click();
+  await expect(bloomStage).toHaveAttribute('aria-expanded', 'true');
   await capture(page, inspector, info, 'advanced-source-filters-enabled');
+}
+
+async function selectResponsiveChoice(
+  page: Page,
+  scope: Locator,
+  groupName: string,
+  optionName: string
+) {
+  const option = scope.getByRole('button', { name: optionName, exact: true });
+  const select = scope
+    .getByRole('button', { name: groupName, exact: true })
+    .and(scope.locator('[aria-haspopup="listbox"]'));
+  await expect(option.or(select)).toBeVisible();
+  if (await option.isVisible()) {
+    await option.click();
+    return;
+  }
+  await select.click();
+  await page.getByRole('option', { name: optionName, exact: true }).click();
+}
+
+async function expectSharedChoice(scope: Locator, name: string) {
+  const group = scope.getByRole('group', { name, exact: true });
+  const select = scope
+    .getByRole('button', { name, exact: true })
+    .and(scope.locator('[aria-haspopup="listbox"]'));
+  await expect(group.or(select)).toBeVisible();
+  if (await group.isVisible()) {
+    await expectSharedSegments(group);
+    return;
+  }
+  await expect(select).toHaveClass(/sniptale-inspector-select/);
+  await expect(select).toHaveAttribute('aria-haspopup', 'listbox');
+  await expect(select).toHaveCSS('min-height', '32px');
+  const row = select.locator(
+    'xpath=ancestor::*[@data-ui="shared.ui.compact-inspector.segmented-field" ' +
+      'or @data-ui="shared.ui.compact-inspector.select-field"]'
+  );
+  if ((await row.count()) && (await row.getAttribute('data-layout')) === 'stacked') {
+    await expectStackedLabelGap(row);
+  }
 }
 
 async function expectSharedSegments(group: Locator) {
   await expect(group).toHaveClass(/sniptale-framed-segments/);
-  await expect(group).toHaveCSS('padding', '2px');
-  await expect(group.getByRole('button').first()).toHaveCSS('min-height', '26px');
+  await expect(group).toHaveAttribute('data-property-segments', '');
+  await expect(group).toHaveCSS('padding', '0px');
+  await expect(group).toHaveCSS('column-gap', '2px');
+  const visibleIcons = (await group.getAttribute('data-visible-icons')) !== null;
+  await expect(group.getByRole('button').first()).toHaveCSS(
+    'min-height',
+    visibleIcons ? '52px' : '32px'
+  );
   const row = group.locator(
     'xpath=ancestor::*[@data-ui="shared.ui.compact-inspector.segmented-field"]'
   );
@@ -401,6 +473,17 @@ async function expectExactNumber(field: Locator) {
   await expect(row.locator('[data-stepper-placement="sides"]')).toBeVisible();
   await field.hover();
   await expect(row.locator('input[type="range"]')).toHaveCount(0);
+}
+
+async function expectRangeNumber(field: Locator, name: string) {
+  const row = field.locator(
+    'xpath=ancestor::*[@data-ui="shared.ui.compact-inspector.numeric-row"]'
+  );
+  await expect(row.getByRole('slider', { name, exact: true })).toBeVisible();
+  await expect(
+    row.locator('.opacity-field').getByRole('button', { name, exact: true })
+  ).toBeVisible();
+  await expect(row.locator('[data-stepper-placement="sides"]')).toHaveCount(0);
 }
 
 async function captureImportedAudio(

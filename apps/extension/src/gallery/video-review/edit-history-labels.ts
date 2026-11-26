@@ -19,6 +19,7 @@ const advancedLabels = {
   schemaVersion: null,
   audio: null,
   sourceFilters: 'videoEditor.sidebar.sourceFiltersTitle',
+  sourceStyles: null,
   cursorMotionEnabled: null,
   cursorMotions: null,
   cameraFollowDefaults: null,
@@ -509,6 +510,29 @@ function advancedHistoryTitle(
       after.cursorMotions ?? [],
       'gallery.videoReview.editHistoryCursorClip',
       cursorClipChanges,
+      locale
+    ),
+    ...timelineChanges(
+      before.sourceStyles ?? [],
+      after.sourceStyles ?? [],
+      'gallery.videoReview.overlayStyle',
+      (old, item, itemLocale) => [
+        ...backgroundChanges(old.background, item.background, itemLocale),
+        equalAdvancedContentValue(old.windowHeader, item.windowHeader)
+          ? undefined
+          : actionCaption(
+              !old.windowHeader ? 'Enabled' : !item.windowHeader ? 'Disabled' : 'Updated',
+              translate('gallery.videoReview.windowHeader', itemLocale),
+              itemLocale
+            ),
+        equalAdvancedContentValue(old.sourceFilters, item.sourceFilters)
+          ? undefined
+          : actionCaption(
+              !old.sourceFilters ? 'Enabled' : !item.sourceFilters ? 'Disabled' : 'Updated',
+              translate('videoEditor.sidebar.sourceFiltersTitle', itemLocale),
+              itemLocale
+            ),
+      ],
       locale
     ),
     ...focusPathChanges(before.cursorFocusPath, after.cursorFocusPath, locale),

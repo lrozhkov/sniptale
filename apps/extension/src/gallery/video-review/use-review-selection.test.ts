@@ -11,7 +11,12 @@ import {
   selectedHistoryRemoval,
 } from './use-review-selection';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
+import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
+import {
+  anchorReviewVisualDisplay,
+  anchorReviewVisualSource,
+} from '../../features/video/review/visual-anchor';
 import { anchorReviewVoiceover } from '../../features/video/review/voiceover-edits';
 
 const document: ReviewDocument = {
@@ -745,4 +750,145 @@ it('selects and seeks the exact transition interval inside a freeze', () => {
   });
   expect(reviewSelectionSeekTarget(selected, context)).toEqual({ domain: 'result', time: 4.25 });
   expect(reviewSelectionSeekTarget(selected, { ...context, resultTime: 5 })).toBeNull();
+});
+
+it('keeps playhead inside a source style and seeks visible time including freeze offsets and cuts', () => {
+  const edits: ReviewDocument['edits'] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 3,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    },
+    {
+      id: 'cut-mid',
+      kind: 'cut',
+      start: 1,
+      end: 2,
+      requestedStart: 1,
+      requestedEnd: 2,
+    },
+  ];
+  const display = createReviewDisplayMap(12, edits);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const freezeStyle = createQuickEditSourceStyle({
+    id: 'style-freeze',
+    placement: anchorReviewVisualDisplay({ start: 4.5, end: 6.5 }, display),
+    appearance: advanced,
+  })!;
+  const hiddenStyle = createQuickEditSourceStyle({
+    id: 'style-hidden',
+    placement: anchorReviewVisualDisplay({ start: 1.1, end: 1.9 }, display),
+    appearance: advanced,
+  })!;
+  advanced.sourceStyles = [freezeStyle, hiddenStyle];
+  const doc = { ...document, edits };
+  const selection: ReviewSelection = { kind: 'source-style', id: 'style-freeze' };
+  const context = {
+    document: doc,
+    advanced,
+    duration: 12,
+    markers: [],
+    sourceTime: 4,
+    resultTime: 3.1,
+  };
+  expect(reviewSelectionExists(selection, doc, advanced)).toBe(true);
+  expect(reviewSelectionExists({ kind: 'source-style', id: 'missing' }, doc, advanced)).toBe(false);
+  expect(reviewSelectionSeekTarget(selection, context)).toEqual({ domain: 'result', time: 3.5 });
+  expect(reviewSelectionSeekTarget(selection, { ...context, resultTime: 4.2 })).toBeNull();
+  expect(reviewSelectionSeekTarget(selection, { ...context, resultTime: 5.5 })).toEqual({
+    domain: 'result',
+    time: 3.5,
+  });
+  expect(reviewSelectionInterval([selection], context)).toEqual({
+    start: 4,
+    end: 4,
+    result: { start: 3.5, end: 5.5 },
+  });
+  expect(reviewSelectionSeekTarget({ kind: 'source-style', id: 'style-hidden' }, context)).toEqual({
+    domain: 'source',
+    time: 1.1,
+  });
+  expect(reviewSelectionSourceTime(selection, doc, advanced, 12, [])).toBe(4);
+  advanced.ui.mode = 'basic';
+  expect(reviewSelectionSourceTime(selection, doc, advanced, 12, [])).toBeNull();
+});
+
+it('seeks the selected outer Style from inside a peer with its own freeze span', () => {
+  const edits: ReviewDocument['edits'] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    },
+  ];
+  const display = createReviewDisplayMap(10, edits);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const outer = createQuickEditSourceStyle({
+    id: 'outer',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: advanced,
+  })!;
+  const inner = createQuickEditSourceStyle({
+    id: 'inner',
+    placement: anchorReviewVisualDisplay({ start: 4.5, end: 5.5 }, display),
+    appearance: advanced,
+  })!;
+  advanced.sourceStyles = [outer, inner];
+  const doc = { ...document, edits };
+  const baseContext = {
+    document: doc,
+    advanced,
+    duration: 10,
+    markers: [],
+  };
+
+  // Playhead inside inner frozen style [4.5, 5.5): selecting outer must seek to an actual outer-effective time.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'outer' },
+      { ...baseContext, sourceTime: 4, resultTime: 5 }
+    )
+  ).toEqual({ domain: 'result', time: 2 });
+
+  // Playhead inside outer's active result slices (before inner, after inner, and in source footage) stays put.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'outer' },
+      { ...baseContext, sourceTime: 4, resultTime: 4.2 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'outer' },
+      { ...baseContext, sourceTime: 4, resultTime: 5.7 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'outer' },
+      { ...baseContext, sourceTime: 3, resultTime: 3 }
+    )
+  ).toBeNull();
+
+  // Playhead inside inner keeps existing playhead when selecting inner.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'inner' },
+      { ...baseContext, sourceTime: 4, resultTime: 5 }
+    )
+  ).toBeNull();
 });

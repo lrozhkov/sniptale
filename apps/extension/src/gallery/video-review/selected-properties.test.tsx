@@ -30,9 +30,20 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   ReviewSelectedProperties,
+  reviewSelectionIcon,
   reviewSelectionLabel,
   createReviewInspectorEditCommands,
 } from './selected-properties';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
+import {
+  anchorReviewVisualDisplay,
+  anchorReviewVisualSource,
+} from '../../features/video/review/visual-anchor';
+import { createReviewDisplayMap } from '../../features/video/review/timeline';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
+import { Palette } from 'lucide-react';
+import type { ReviewSourceStyleEditor } from './use-source-styles';
 import type { ReviewEdit } from '../../features/video/review/types';
 
 vi.mock('../../platform/i18n', async (original) => ({
@@ -346,12 +357,19 @@ it('keeps inspector titles specific to the selected lane and focus type', () => 
     [{ kind: 'original-audio' }, 'originalAudioRange'],
     [{ kind: 'audio', lane: 'voiceover' }, 'audioVoiceover'],
     [{ kind: 'audio', lane: 'music' }, 'audioMusic'],
+    [{ kind: 'source-style', id: 'style-1' }, 'overlayStyle'],
     [{ kind: 'edit', id: 'cut' }, 'cutLabel'],
   ] as const;
   for (const [selection, label] of cases)
     expect(reviewSelectionLabel({ ...state, selection } as unknown as State)).toBe(
       `gallery.videoReview.${label}`
     );
+  expect(
+    reviewSelectionIcon({
+      ...state,
+      selection: { kind: 'source-style', id: 'style-1' },
+    } as unknown as State)
+  ).toBe(Palette);
   expect(
     reviewSelectionLabel({ ...state, selection: { kind: 'none' } } as unknown as State)
   ).toBeUndefined();
@@ -1037,4 +1055,364 @@ it('retains the actual decoder lease across zoom IDs and releases replaced sourc
     if (previousRevoke) Object.defineProperty(URL, 'revokeObjectURL', previousRevoke);
     else Reflect.deleteProperty(URL, 'revokeObjectURL');
   }
+});
+
+function requireSourceStyle(args: Parameters<typeof createQuickEditSourceStyle>[0]) {
+  const style = createQuickEditSourceStyle(args);
+  if (!style) throw new Error(`Invalid source style fixture: ${args.id}`);
+  return style;
+}
+
+it('wires selected Source Style tabs, identity, lock, busy refusal, and mutations', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const style1 = requireSourceStyle({
+    id: 'style-1',
+    placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 12, cornerRadius: 6 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, kind: 'browser', title: 'Style One' },
+    },
+  });
+  const style2 = requireSourceStyle({
+    id: 'style-2',
+    placement: { start: 4, end: 6, visualAnchor: anchorReviewVisualSource({ start: 4, end: 6 }) },
+    appearance: {
+      background: { enabled: false },
+    },
+  });
+  const updateBackground = vi.fn();
+  const previewBackground = vi.fn();
+  const updateWindowHeader = vi.fn();
+  const updateSourceFilters = vi.fn();
+  const importBackgroundImage = vi.fn(async () => undefined);
+  const remove = vi.fn(() => true);
+  const makeEditor = (
+    selected: typeof style1 | null,
+    overrides: Partial<ReviewSourceStyleEditor> = {}
+  ): ReviewSourceStyleEditor => ({
+    items: [style1, style2],
+    selected,
+    selectedId: selected?.id ?? null,
+    canAdd: true,
+    addHint: undefined,
+    add: vi.fn(() => true),
+    select: vi.fn(),
+    moveOrResize: vi.fn(() => true),
+    remove,
+    updateBackground,
+    backgroundPreview: null,
+    previewBackground,
+    updateWindowHeader,
+    updateSourceFilters,
+    importBackgroundImage,
+    backgroundImportPending: false,
+    backgroundImportFailed: false,
+    ...overrides,
+  });
+  const baseAdvanced = {
+    ...createQuickEditAdvancedState(),
+    ui: { ...createQuickEditAdvancedState().ui, mode: 'advanced' as const },
+    sourceStyles: [style1, style2],
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  const renderStyle = (options: {
+    selected: typeof style1;
+    locked?: boolean;
+    busy?: boolean;
+    exporterPhase?: 'idle' | 'exporting' | 'publishing';
+    failed?: boolean;
+    pending?: boolean;
+  }) => {
+    const props = {
+      selection: { kind: 'source-style', id: options.selected.id },
+      advanced: {
+        ...baseAdvanced,
+        ui: {
+          ...baseAdvanced.ui,
+          lockedTracks: options.locked ? { source: true } : undefined,
+        },
+      },
+      sourceStyles: makeEditor(options.selected, {
+        backgroundImportFailed: Boolean(options.failed),
+        backgroundImportPending: Boolean(options.pending),
+      }),
+      editing: {
+        selected: null,
+        exporter: { phase: options.exporterPhase ?? 'idle', index: null },
+        commands: {},
+      },
+      resource: {
+        source: { duration: 10, width: 320, height: 180 },
+        file: null,
+        snapshot: { workspace: { aggregateId: 'recording:style-test' } },
+        session: { getSnapshot: () => ({ document: { edits: [] } }) },
+      },
+      busy: Boolean(options.busy),
+      markers: [],
+      zoom: {},
+      audio: {},
+      canvasComments: {},
+      toSourceTime: (time: number) => time,
+      onFocus: vi.fn(),
+    } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
+    act(() => root.render(<ReviewSelectedProperties {...props} />));
+  };
+
+  renderStyle({ selected: style1, failed: true });
+  expect(host.querySelector('[data-ui="gallery.videoReview.selectedSourceStyle"]')).not.toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    'gallery.videoReview.backgroundImportFailed'
+  );
+  const styleTab = (id: 'background' | 'header' | 'filter') =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-${id}"]`
+    )!;
+  expect(styleTab('background').getAttribute('aria-selected')).toBe('true');
+  const zoomSelect = () =>
+    host.querySelector<HTMLSelectElement>(
+      'select[aria-label="gallery.videoReview.backgroundZoom"]'
+    )!;
+  const deleteButton = () =>
+    host.querySelector<HTMLButtonElement>(
+      'button[aria-label="gallery.videoReview.deleteSelected"]'
+    )!;
+  await act(async () => {
+    zoomSelect().value = 'window';
+    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(updateBackground).toHaveBeenCalledExactlyOnceWith('style-1', { zoomBehavior: 'window' });
+  act(() => styleTab('header').click());
+  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
+
+  // Unrelated rerender with same style ID preserves the active tab without resetting drafts.
+  renderStyle({ selected: style1, failed: false });
+  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
+
+  // Historical lockedTracks.source data does not disable Style controls or Delete.
+  renderStyle({ selected: style1, locked: true });
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="header"] fieldset')!.disabled
+  ).toBe(false);
+  act(() => styleTab('background').click());
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
+  ).toBe(false);
+  await act(async () => {
+    zoomSelect().value = 'content';
+    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(updateBackground).toHaveBeenCalledTimes(2);
+  expect(updateBackground).toHaveBeenLastCalledWith('style-1', { zoomBehavior: 'content' });
+  expect(deleteButton().disabled).toBe(false);
+
+  // Actual mutation refusal (busy or active export) disables controls and blocks mutations and Delete.
+  renderStyle({ selected: style1, busy: true });
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
+  ).toBe(true);
+  await act(async () => {
+    zoomSelect().value = 'window';
+    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(updateBackground).toHaveBeenCalledTimes(2);
+  expect(deleteButton().disabled).toBe(true);
+  act(() => deleteButton().click());
+  expect(remove).not.toHaveBeenCalled();
+
+  renderStyle({ selected: style1, exporterPhase: 'exporting' });
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
+  ).toBe(true);
+  await act(async () => {
+    zoomSelect().value = 'content';
+    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(updateBackground).toHaveBeenCalledTimes(2);
+  expect(deleteButton().disabled).toBe(true);
+  act(() => deleteButton().click());
+  expect(remove).not.toHaveBeenCalled();
+
+  // Switching to style-2 resets identity and targets style-2 on mutations and Delete.
+  renderStyle({ selected: style1 });
+  expect(styleTab('filter').disabled).toBe(false);
+  act(() => styleTab('filter').click());
+  expect(styleTab('filter').getAttribute('aria-selected')).toBe('true');
+
+  renderStyle({ selected: style2 });
+  expect(styleTab('background').getAttribute('aria-selected')).toBe('true');
+  await act(async () => {
+    zoomSelect().value = 'content';
+    zoomSelect().dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(updateBackground).toHaveBeenLastCalledWith('style-2', { zoomBehavior: 'content' });
+  expect(deleteButton().disabled).toBe(false);
+  act(() => deleteButton().click());
+  expect(remove).toHaveBeenCalledExactlyOnceWith('style-2');
+});
+
+it('resolves selected Focus mini-preview appearance at actual sample result time rather than blind base', async () => {
+  const view = await mountDesktop({ playback: true });
+  const styledAppearance = {
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: '#cc3344ff',
+      layout: { padding: 24, cornerRadius: 12 },
+    },
+    windowHeader: { ...DEFAULT_WINDOW_HEADER, kind: 'browser' as const, title: 'Styled Focus' },
+    sourceFilters: { version: 1 as const, filters: [createSourceImageFilter('sepia', 'sepia')] },
+  };
+  const style = requireSourceStyle({
+    id: 'focus-style',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    appearance: styledAppearance,
+  });
+  view.advanced.sourceStyles = [style];
+
+  // Playback at 3.5s (inside [2, 5]) resolves the active Style appearance.
+  view.tick(3.5);
+  await view.render();
+  const insideProps = archive.mini.mock.calls.at(-1)![0];
+  expect(insideProps.background).toEqual(styledAppearance.background);
+  expect(insideProps.windowHeader).toEqual(styledAppearance.windowHeader);
+  expect(insideProps.sourceFilters).toEqual(styledAppearance.sourceFilters);
+
+  // Playback at 0.5s (outside [2, 5]) falls back to base appearance.
+  view.tick(0.5);
+  await view.render();
+  const outsideProps = archive.mini.mock.calls.at(-1)![0];
+  expect(outsideProps.background).toEqual(view.advanced.background);
+  expect(outsideProps.windowHeader).toBeUndefined();
+  expect(outsideProps.sourceFilters).toBeUndefined();
+});
+
+it('evaluates Source Style cut overlap against authored source and live freeze spans rather than result bounds', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const speedEdit: ReviewEdit = {
+    id: 'speed-1',
+    kind: 'speed',
+    start: 0,
+    end: 4,
+    requestedStart: 0,
+    requestedEnd: 4,
+    rate: 2,
+    audio: 'speed',
+  };
+  const speedDisplay = createReviewDisplayMap(10, [speedEdit]);
+  // Source [6, 8) after 2x speed [0, 4) stores result start=4, end=6.
+  const speedStyle = requireSourceStyle({
+    id: 'speed-style',
+    placement: anchorReviewVisualDisplay({ start: 6, end: 8 }, speedDisplay),
+    appearance: { background: { enabled: false } },
+  });
+  expect(speedStyle.start).toBeCloseTo(4);
+  expect(speedStyle.end).toBeCloseTo(6);
+
+  const freezeEdit: ReviewEdit = {
+    id: 'freeze-1',
+    kind: 'freeze',
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.95,
+    frameDuration: 0.05,
+  };
+  const freezeDisplay = createReviewDisplayMap(10, [freezeEdit]);
+  const freezeStyle = requireSourceStyle({
+    id: 'freeze-style',
+    placement: anchorReviewVisualDisplay({ start: 4.5, end: 5.5 }, freezeDisplay),
+    appearance: { background: { enabled: false } },
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+
+  const renderNotice = (selected: typeof speedStyle, edits: ReviewEdit[]) => {
+    const advanced = {
+      ...createQuickEditAdvancedState(),
+      ui: { ...createQuickEditAdvancedState().ui, mode: 'advanced' as const },
+      sourceStyles: [selected],
+    };
+    const editor: ReviewSourceStyleEditor = {
+      items: [selected],
+      selected,
+      selectedId: selected.id,
+      canAdd: true,
+      addHint: undefined,
+      add: vi.fn(() => true),
+      select: vi.fn(),
+      moveOrResize: vi.fn(() => true),
+      remove: vi.fn(() => true),
+      updateBackground: vi.fn(),
+      backgroundPreview: null,
+      previewBackground: vi.fn(),
+      updateWindowHeader: vi.fn(),
+      updateSourceFilters: vi.fn(),
+      importBackgroundImage: vi.fn(async () => undefined),
+      backgroundImportPending: false,
+      backgroundImportFailed: false,
+    };
+    const props = {
+      selection: { kind: 'source-style', id: selected.id },
+      advanced,
+      sourceStyles: editor,
+      editing: { selected: null, exporter: { phase: 'idle', index: null }, commands: {} },
+      resource: {
+        source: { duration: 10, width: 320, height: 180 },
+        file: null,
+        snapshot: { workspace: { aggregateId: 'recording:cut-notice' } },
+        session: { getSnapshot: () => ({ document: { edits } }) },
+      },
+      busy: false,
+      markers: [],
+      zoom: {},
+      audio: {},
+      canvasComments: {},
+      toSourceTime: (time: number) => time,
+      onFocus: vi.fn(),
+    } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
+    act(() => root.render(<ReviewSelectedProperties {...props} />));
+    return host.querySelector('[role="status"]')?.textContent ?? null;
+  };
+
+  const cut = (id: string, start: number, end: number): ReviewEdit => ({
+    id,
+    kind: 'cut',
+    start,
+    end,
+    requestedStart: start,
+    requestedEnd: end,
+  });
+
+  // Cut on source [6, 7) overlaps speedStyle's authored source [6, 8) -> notice shown.
+  expect(renderNotice(speedStyle, [speedEdit, cut('cut-hit', 6, 7)])).toBe(
+    'gallery.videoReview.cutOverlapHint'
+  );
+  // Cut on source [4, 5) matches only speedStyle's result [4, 6), not its authored source [6, 8) -> no notice.
+  expect(renderNotice(speedStyle, [speedEdit, cut('cut-miss', 4, 5)])).toBeNull();
+  // Live freeze inside cut [3, 5) -> notice shown; cut touching boundary [4, 5) does not hide freeze -> no notice.
+  expect(renderNotice(freezeStyle, [freezeEdit, cut('cut-freeze', 3, 5)])).toBe(
+    'gallery.videoReview.cutOverlapHint'
+  );
+  expect(renderNotice(freezeStyle, [freezeEdit, cut('cut-boundary', 4, 5)])).toBeNull();
+  // Ordinary removed-freeze state is not reported as a Cut overlap even when a cut spans its former sourceTime.
+  expect(renderNotice(freezeStyle, [cut('cut-removed-freeze', 3, 5)])).toBeNull();
 });

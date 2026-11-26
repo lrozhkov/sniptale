@@ -1,0 +1,362 @@
+// @vitest-environment jsdom
+import { act, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import type {
+  QuickEditAdvancedState,
+  QuickEditBackgroundSettings,
+  QuickEditWindowHeader,
+} from '../../features/video/review/advanced/types';
+import { translate } from '../../platform/i18n';
+import { ReviewSceneProperties } from './advanced-panels';
+import { ReviewInspectorPresentation } from './inspector-sections';
+import { ReviewPresetDrawerHost } from './preset-drawer';
+import { ReviewSourceStyleInspector, type ReviewSourceStyleTab } from './source-style-inspector';
+
+vi.mock('../../platform/i18n', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../platform/i18n')>()),
+  translate: (key: string) => key,
+}));
+
+let host: HTMLDivElement;
+let root: Root;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => {
+    root.unmount();
+  });
+  host.remove();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function styleTabs(container: ParentNode) {
+  const inspector = container.querySelector('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+  if (!inspector) throw new Error('Missing sourceStyleInspector');
+  return [
+    ...inspector.querySelectorAll<HTMLButtonElement>('[role="tablist"] > span > [role="tab"]'),
+  ];
+}
+
+function findButton(container: ParentNode, label: string): HTMLButtonElement {
+  const match = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+    (node) => node.getAttribute('aria-label') === label || node.textContent === label
+  );
+  if (!match) throw new Error(`Missing button: ${label}`);
+  return match;
+}
+
+it('groups Background, Header and Filter into one Style section in both Sections and All presentations', async () => {
+  const advanced = createQuickEditAdvancedState();
+  const renderScene = (presentation: 'sections' | 'all') => (
+    <ReviewInspectorPresentation value={presentation} section="scene">
+      <ReviewSceneProperties
+        track="source"
+        background={advanced.background}
+        windowHeader={advanced.windowHeader}
+        sourceFilters={advanced.sourceFilters}
+        canvas={advanced.canvas}
+        source={{ width: 1280, height: 720 }}
+        audio={advanced.audio}
+        hasOriginalAudio={false}
+        onCanvas={vi.fn()}
+        onOriginalVolume={vi.fn()}
+        onLaneVolume={vi.fn()}
+        onWindowHeader={vi.fn()}
+        onSourceFilters={vi.fn()}
+        busy={false}
+        pending={false}
+        failed={false}
+        onImportImage={vi.fn()}
+        setBackground={vi.fn()}
+      />
+    </ReviewInspectorPresentation>
+  );
+
+  await act(async () => root.render(renderScene('sections')));
+  const topTabSelector = [
+    '[data-ui="gallery.videoReview.inspectorSections"]',
+    '>',
+    '[data-ui="gallery.videoReview.inspectorSectionNavigation"]',
+    '[role="tab"]',
+  ].join(' ');
+  const topTabs = [...host.querySelectorAll<HTMLButtonElement>(topTabSelector)];
+  expect(topTabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
+    'gallery.videoReview.canvas',
+    'videoEditor.sidebar.inspectorGroupStyle',
+  ]);
+  expect(host.querySelector('[role="tab"][aria-controls$="-background"]')).toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-window-header"]')).toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
+
+  await act(async () => topTabs[1]!.click());
+  const nestedTabs = styleTabs(host);
+  expect(nestedTabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
+    'gallery.videoReview.background',
+    'gallery.videoReview.styleHeader',
+    'videoEditor.sidebar.sourceFiltersEnabled',
+  ]);
+  expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.windowHeader"]')).toBeNull();
+  expect(host.querySelector('[data-ui="shared.ui.source-image-filter-fields"]')).toBeNull();
+
+  const tablist = nestedTabs[0]!.closest<HTMLElement>('[role="tablist"]')!;
+  await act(async () => {
+    nestedTabs[0]!.focus();
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  });
+  expect(nestedTabs[1]!.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(nestedTabs[1]);
+  expect(host.querySelector('[data-ui="gallery.videoReview.windowHeader"]')).not.toBeNull();
+
+  await act(async () => {
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+  });
+  expect(nestedTabs[2]!.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(nestedTabs[2]);
+  expect(host.querySelector('[data-ui="shared.ui.source-image-filter-fields"]')).not.toBeNull();
+
+  await act(async () => {
+    tablist.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+  });
+  expect(nestedTabs[0]!.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(nestedTabs[0]);
+
+  await act(async () => root.render(renderScene('all')));
+  const disclosures = [
+    ...host.querySelectorAll<HTMLElement>('[data-ui="gallery.videoReview.disclosure"]'),
+  ];
+  expect(disclosures.map((node) => node.querySelector('summary')?.textContent)).toEqual([
+    'gallery.videoReview.canvas',
+    'videoEditor.sidebar.inspectorGroupStyle',
+  ]);
+  expect(styleTabs(host)).toHaveLength(3);
+  expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
+});
+
+it('routes two simultaneously mounted Style inspectors independently to their own callbacks', async () => {
+  const baseInitial = createQuickEditAdvancedState();
+  const overrideInitial = createQuickEditAdvancedState();
+  const baseBgChange = vi.fn();
+  const baseBgPreview = vi.fn();
+  const baseHeaderChange = vi.fn();
+  const baseFilterChange = vi.fn();
+  const overrideBgChange = vi.fn();
+  const overrideBgPreview = vi.fn();
+  const overrideHeaderChange = vi.fn();
+  const overrideFilterChange = vi.fn();
+
+  function DualHarness() {
+    const [baseBg, setBaseBg] = useState<QuickEditBackgroundSettings>(baseInitial.background);
+    const [overrideBg, setOverrideBg] = useState<QuickEditBackgroundSettings>(
+      overrideInitial.background
+    );
+    const [baseHeader, setBaseHeader] = useState<QuickEditWindowHeader | undefined>(undefined);
+    const [overrideHeader, setOverrideHeader] = useState<QuickEditWindowHeader | undefined>(
+      undefined
+    );
+    const [baseFilters, setBaseFilters] =
+      useState<QuickEditAdvancedState['sourceFilters']>(undefined);
+    const [overrideFilters, setOverrideFilters] =
+      useState<QuickEditAdvancedState['sourceFilters']>(undefined);
+    return (
+      <>
+        <div data-testid="base-style">
+          <ReviewSourceStyleInspector
+            background={baseBg}
+            windowHeader={baseHeader}
+            headerIdentity="base"
+            sourceFilters={baseFilters}
+            onBackgroundPreview={baseBgPreview}
+            onBackgroundChange={(patch) => {
+              baseBgChange(patch);
+              setBaseBg((current) => updateQuickEditBackground(current, patch));
+            }}
+            onWindowHeaderChange={(header) => {
+              baseHeaderChange(header);
+              setBaseHeader(header);
+            }}
+            onSourceFiltersChange={(next) => {
+              baseFilterChange(next);
+              setBaseFilters(next);
+            }}
+          />
+        </div>
+        <div data-testid="override-style">
+          <ReviewSourceStyleInspector
+            background={overrideBg}
+            windowHeader={overrideHeader}
+            headerIdentity="style-1"
+            sourceFilters={overrideFilters}
+            onBackgroundPreview={overrideBgPreview}
+            onBackgroundChange={(patch) => {
+              overrideBgChange(patch);
+              setOverrideBg((current) => updateQuickEditBackground(current, patch));
+            }}
+            onWindowHeaderChange={(header) => {
+              overrideHeaderChange(header);
+              setOverrideHeader(header);
+            }}
+            onSourceFiltersChange={(next) => {
+              overrideFilterChange(next);
+              setOverrideFilters(next);
+            }}
+          />
+        </div>
+      </>
+    );
+  }
+
+  await act(async () => root.render(<DualHarness />));
+  const baseRoot = host.querySelector('[data-testid="base-style"]')!;
+  const overrideRoot = host.querySelector('[data-testid="override-style"]')!;
+
+  expect(styleTabs(baseRoot)[0]!.id).not.toBe(styleTabs(overrideRoot)[0]!.id);
+
+  await act(async () => findButton(overrideRoot, 'gallery.videoReview.backgroundSolid').click());
+  expect(overrideBgChange).toHaveBeenCalledOnce();
+  expect(baseBgChange).not.toHaveBeenCalled();
+
+  await act(async () => styleTabs(baseRoot)[1]!.click());
+  expect(baseRoot.querySelector('[data-ui="gallery.videoReview.windowHeader"]')).not.toBeNull();
+  expect(
+    overrideRoot.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')
+  ).not.toBeNull();
+
+  await act(async () => findButton(baseRoot, 'windowHeader.browser').click());
+  expect(baseHeaderChange).toHaveBeenCalledOnce();
+  expect(overrideHeaderChange).not.toHaveBeenCalled();
+
+  await act(async () => styleTabs(overrideRoot)[2]!.click());
+  await act(async () => findButton(overrideRoot, 'videoEditor.sidebar.sourceFiltersAdd').click());
+  const blur = [...document.querySelectorAll<HTMLButtonElement>('button[data-preset-value]')].find(
+    (node) => node.textContent === translate('videoEditor.sidebar.sourceFiltersAddBlur')
+  )!;
+  await act(async () => blur.click());
+  await act(async () =>
+    overrideRoot.querySelector<HTMLButtonElement>('.review-preset-apply')!.click()
+  );
+  expect(overrideFilterChange).toHaveBeenCalledWith({
+    version: 1,
+    filters: [expect.objectContaining({ kind: 'blur', enabled: true })],
+  });
+  expect(baseFilterChange).not.toHaveBeenCalled();
+});
+
+it('preserves existing filters and active Filter tab after closing or applying the Add filter drawer', async () => {
+  const existing = createSourceImageFilter('sepia', 'existing-sepia');
+  const onSourceFiltersChange = vi.fn();
+
+  function FilterDrawerHarness() {
+    const [tab, setTab] = useState<ReviewSourceStyleTab>('filter');
+    const [filters, setFilters] = useState<QuickEditAdvancedState['sourceFilters']>({
+      version: 1,
+      filters: [existing],
+    });
+    return (
+      <ReviewPresetDrawerHost scope="style-test">
+        <ReviewSourceStyleInspector
+          tab={tab}
+          onTabChange={setTab}
+          background={createQuickEditAdvancedState().background}
+          windowHeader={undefined}
+          sourceFilters={filters}
+          onBackgroundChange={vi.fn()}
+          onSourceFiltersChange={(next) => {
+            onSourceFiltersChange(next);
+            setFilters(next);
+          }}
+        />
+      </ReviewPresetDrawerHost>
+    );
+  }
+
+  await act(async () => root.render(<FilterDrawerHarness />));
+  expect(host.querySelector('[data-source-filter-id="existing-sepia"]')).not.toBeNull();
+
+  const addTrigger = findButton(host, 'videoEditor.sidebar.sourceFiltersAdd');
+  await act(async () => addTrigger.click());
+  const cancelButton = findButton(host, 'common.actions.cancel');
+  await act(async () => cancelButton.click());
+
+  expect(onSourceFiltersChange).not.toHaveBeenCalled();
+  expect(styleTabs(host)[2]!.getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelector('[data-source-filter-id="existing-sepia"]')).not.toBeNull();
+  expect(document.activeElement).toBe(addTrigger);
+
+  await act(async () => addTrigger.click());
+  const bloom = [...document.querySelectorAll<HTMLButtonElement>('button[data-preset-value]')].find(
+    (node) => node.textContent === translate('videoEditor.sidebar.sourceFiltersAddBloom')
+  )!;
+  await act(async () => bloom.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('.review-preset-apply')!.click());
+
+  expect(onSourceFiltersChange).toHaveBeenCalledTimes(1);
+  expect(styleTabs(host)[2]!.getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelector('[data-source-filter-id="existing-sepia"]')).not.toBeNull();
+  expect(host.querySelectorAll('[data-source-filter-id]')).toHaveLength(2);
+  expect(document.activeElement).toBe(addTrigger);
+});
+
+it('keeps tabs and filter inspection usable while disabled or pending without mutating state', async () => {
+  const existing = createSourceImageFilter('bloom', 'locked-bloom');
+  const background = updateQuickEditBackground(createQuickEditAdvancedState().background, {
+    enabled: true,
+    type: 'solid',
+    color: '#112233ff',
+  });
+  const onBackgroundChange = vi.fn();
+  const onWindowHeaderChange = vi.fn();
+  const onSourceFiltersChange = vi.fn();
+
+  await act(async () =>
+    root.render(
+      <ReviewSourceStyleInspector
+        background={background}
+        windowHeader={undefined}
+        sourceFilters={{ version: 1, filters: [existing] }}
+        disabled
+        pending
+        onBackgroundChange={onBackgroundChange}
+        onWindowHeaderChange={onWindowHeaderChange}
+        onSourceFiltersChange={onSourceFiltersChange}
+      />
+    )
+  );
+
+  const tabs = styleTabs(host);
+  expect(tabs.every((tab) => !tab.disabled)).toBe(true);
+  expect(findButton(host, 'gallery.videoReview.backgroundNone').matches(':disabled')).toBe(true);
+
+  await act(async () => tabs[1]!.click());
+  expect(tabs[1]!.getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelector('[data-ui="gallery.videoReview.windowHeader"]')).not.toBeNull();
+  expect(findButton(host, 'windowHeader.browser').matches(':disabled')).toBe(true);
+
+  await act(async () => tabs[2]!.click());
+  expect(tabs[2]!.getAttribute('aria-selected')).toBe('true');
+  const addButton = findButton(host, 'videoEditor.sidebar.sourceFiltersAdd');
+  expect(addButton.disabled).toBe(true);
+
+  const stageTrigger = host.querySelector<HTMLButtonElement>(
+    '[data-source-filter-id="locked-bloom"] .sniptale-disclosure-trigger'
+  )!;
+  expect(stageTrigger.disabled).toBe(false);
+  expect(stageTrigger.getAttribute('aria-expanded')).toBe('false');
+  await act(async () => stageTrigger.click());
+  expect(stageTrigger.getAttribute('aria-expanded')).toBe('true');
+
+  expect(onBackgroundChange).not.toHaveBeenCalled();
+  expect(onWindowHeaderChange).not.toHaveBeenCalled();
+  expect(onSourceFiltersChange).not.toHaveBeenCalled();
+});

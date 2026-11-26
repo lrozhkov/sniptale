@@ -24,6 +24,10 @@ import {
   computeQuickEditSceneCamera,
   computeQuickEditVideoTransform,
 } from '../../features/video/review/advanced/scene';
+import {
+  resolveQuickEditSourceAppearanceAtTime,
+  type QuickEditSourceStyleSlice,
+} from '../../features/video/review/advanced/source-style';
 import type {
   QuickEditBackgroundSettings,
   QuickEditCameraTransform,
@@ -32,6 +36,7 @@ import type {
 
 export type ReviewStageScene = {
   sourceFilters?: import('../../features/video/review/advanced/types').QuickEditAdvancedState['sourceFilters'];
+  sourceStyles?: readonly QuickEditSourceStyleSlice[] | undefined;
   background: QuickEditBackgroundSettings;
   canvas?: { width: number; height: number } | undefined;
   windowHeader?:
@@ -137,45 +142,69 @@ export function resolveReviewStageGeometry(
   viewport: { width: number; height: number },
   presented?: ReviewPresentedGeometry | null
 ) {
-  const sceneSize = props.scene
-    ? computeQuickEditSceneSize({ ...props.scene, source: props.source })
-    : props.source;
+  const sceneSize = presented
+    ? presented.logical
+    : props.scene
+      ? computeQuickEditSceneSize({ ...props.scene, source: props.source })
+      : props.source;
+  const resolvedScene =
+    props.scene && !presented && props.scene.sourceStyles?.length
+      ? (() => {
+          const appearance = resolveQuickEditSourceAppearanceAtTime(
+            {
+              background: props.scene.background,
+              ...(props.scene.windowHeader ? { windowHeader: props.scene.windowHeader } : {}),
+              ...(props.scene.sourceFilters ? { sourceFilters: props.scene.sourceFilters } : {}),
+            },
+            props.scene.sourceStyles,
+            props.scene.focus?.time ?? 0
+          );
+          return {
+            ...props.scene,
+            background: appearance.background,
+            windowHeader: appearance.windowHeader,
+            sourceFilters: appearance.sourceFilters,
+          };
+        })()
+      : props.scene;
+  const resolvedProps: ReviewStageGeometryInput =
+    resolvedScene && resolvedScene !== props.scene ? { ...props, scene: resolvedScene } : props;
   const fitted = fitVideoRect(viewport, sceneSize);
   const size = snapPreviewRect(fitted);
   const sceneLayout = presented
     ? scalePresentedLayout(presented, size)
-    : props.scene
+    : resolvedScene
       ? previewSceneLayout({
           output: fitted,
-          canvas: props.scene?.canvas,
-          windowHeader: props.scene?.windowHeader,
+          canvas: resolvedScene.canvas,
+          windowHeader: resolvedScene.windowHeader,
           source: props.source,
-          background: props.scene.background,
-          camera: props.scene.camera,
+          background: resolvedScene.background,
+          camera: resolvedScene.camera,
         })
       : null;
   const zoomLayout = props.zoom
     ? previewSceneLayout({
         output: fitted,
-        canvas: props.scene?.canvas,
-        windowHeader: props.scene?.windowHeader,
+        canvas: resolvedScene?.canvas,
+        windowHeader: resolvedScene?.windowHeader,
         source: props.source,
-        background: props.scene?.background ?? { enabled: false },
+        background: resolvedScene?.background ?? { enabled: false },
         camera:
           props.zoom.region.spotlight || props.zoom.region.border
-            ? (props.scene?.camera ?? { scale: 1, centerX: 0.5, centerY: 0.5 })
+            ? (resolvedScene?.camera ?? { scale: 1, centerX: 0.5, centerY: 0.5 })
             : quickEditCropCamera(
                 props.zoom.region.transform,
-                props.scene ? { ...props.scene, source: props.source } : undefined
+                resolvedScene ? { ...resolvedScene, source: props.source } : undefined
               ),
       })
     : null;
-  const backgroundPaint = props.scene?.background.enabled
-    ? backgroundPaintOf(props.scene.background)
+  const backgroundPaint = resolvedScene?.background.enabled
+    ? backgroundPaintOf(resolvedScene.background)
     : null;
   // Drawing maps into the represented pixels, so the post-camera rect is authoritative.
   const content = sceneLayout ? sceneLayout.videoTransform : fitVideoRect(size, props.source);
-  const decorations = resolveStageDecorations(props, size, sceneLayout);
+  const decorations = resolveStageDecorations(resolvedProps, size, sceneLayout);
   const watermarkOutput = resolveVideoExportDimensions(
     sceneSize.width,
     sceneSize.height,
@@ -187,10 +216,10 @@ export function resolveReviewStageGeometry(
     annotationGeometry: createReviewAnnotationGeometry({
       source: props.source,
       output: watermarkOutput,
-      background: props.scene?.background ?? { enabled: false },
-      canvas: props.scene?.canvas,
-      windowHeader: props.scene?.windowHeader,
-      camera: props.scene?.camera ?? { scale: 1, centerX: 0.5, centerY: 0.5 },
+      background: resolvedScene?.background ?? { enabled: false },
+      canvas: resolvedScene?.canvas,
+      windowHeader: resolvedScene?.windowHeader,
+      camera: resolvedScene?.camera ?? { scale: 1, centerX: 0.5, centerY: 0.5 },
     }),
     sceneLayout,
     zoomLayout,

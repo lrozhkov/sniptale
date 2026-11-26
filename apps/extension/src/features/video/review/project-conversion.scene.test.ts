@@ -13,6 +13,8 @@ import { computeQuickEditSceneLayout, computeQuickEditSceneSize } from './advanc
 import { fitQuickEditSourceCrop } from './advanced/canvas';
 import { planReviewProjectConversion } from './project-conversion';
 import { fixture } from './project-conversion.test-support';
+import { createQuickEditSourceStyle } from './advanced/source-style';
+import { anchorReviewVisualSource } from './visual-anchor';
 
 function styledFixture() {
   const input = fixture();
@@ -396,3 +398,28 @@ it.each(['basic', 'advanced'] as const)(
     expect(input).toEqual(before);
   }
 );
+
+it('refuses Native conversion when sourceStyles are authored without mutating the document', () => {
+  const input = fixture();
+  input.document.advancedContent.sourceStyles = [
+    createQuickEditSourceStyle({
+      id: 'style-1',
+      placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#112233ff',
+          layout: { padding: 12, cornerRadius: 8 },
+        },
+      },
+    })!,
+  ];
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  expect(result).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'sourceStyles' }],
+  });
+  expect(input).toEqual(before);
+});

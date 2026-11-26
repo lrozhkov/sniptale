@@ -1,10 +1,20 @@
 import { createReviewTransition } from '../../features/video/review/transition-edit';
 import { prepareReviewAnnotationAppend } from '../../features/video/review/annotation-effects/types';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
-import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
+import {
+  QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+  type QuickEditAdvancedContent,
+} from '../../features/video/review/advanced/types';
+import {
+  admitQuickEditSourceStyle,
+  createQuickEditSourceStyle,
+} from '../../features/video/review/advanced/source-style';
+import { createReviewDisplayMap } from '../../features/video/review/timeline';
+import { anchorReviewVisualDisplay } from '../../features/video/review/visual-anchor';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { originalAudioRangeViews } from '../../features/video/review/advanced/original-audio-mutes';
 import { createReviewCut, createReviewSpeed } from '../../features/video/review/cuts';
+import { sourceStyleDisplayRange, sourceStyleOccupiedDisplaySpans } from './use-source-styles';
 
 /** Find a complete free interval. Never shorten a copied item or overwrite existing content. */
 function vacant(
@@ -108,6 +118,33 @@ export function cloneReviewTimelineSelection(args: {
           copy.transition = structuredClone(source.transition);
         copies.push(copy);
         edits.push(copy);
+        break;
+      }
+      case 'source-style': {
+        const source = next.sourceStyles?.find((item) => item.id === selection.id);
+        if (!source) return null;
+        const display = createReviewDisplayMap(duration, edits);
+        const sourceRange = sourceStyleDisplayRange(source, display);
+        if (!sourceRange) return null;
+        const occupied = sourceStyleOccupiedDisplaySpans(next.sourceStyles ?? [], display);
+        const range = vacant(
+          sourceRange.start,
+          sourceRange.end - sourceRange.start,
+          occupied,
+          display.duration
+        );
+        if (!range) return null;
+        const placement = anchorReviewVisualDisplay(range, display);
+        const copy = createQuickEditSourceStyle({
+          id: id(),
+          placement,
+          appearance: source,
+        });
+        if (!copy) return null;
+        const admitted = admitQuickEditSourceStyle(next.sourceStyles, copy);
+        if (!admitted) return null;
+        next.schemaVersion = QUICK_EDIT_ADVANCED_SCHEMA_VERSION;
+        next.sourceStyles = admitted;
         break;
       }
       case 'zoom': {

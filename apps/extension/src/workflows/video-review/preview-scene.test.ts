@@ -1,11 +1,24 @@
 import { expect, it } from 'vitest';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import {
+  createQuickEditSourceStyle,
+  projectQuickEditSourceStyles,
+} from '../../features/video/review/advanced/source-style';
+import type {
+  QuickEditSourceStyle,
+  QuickEditWindowHeader,
+} from '../../features/video/review/advanced/types';
+import { loadQuickEditAdvancedState } from '../../features/video/review/advanced/validation';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import {
   createReviewPreviewSceneCapture,
   isRecordedCameraPathRefresh,
   reviewPreviewPreparationKey,
   sameReviewPreviewSceneKey,
+  sameReviewPreviewSceneSourceFilters,
   reviewPreviewSceneKey,
   type PreviewScene,
 } from './preview-scene';
@@ -374,4 +387,356 @@ it('detects recorded camera refreshes and rejects authored path, metadata, conte
   const annotationChanged = structuredClone(after);
   annotationChanged.annotationEffects!.snapshots[0]!.source += ' ';
   expect(isRefresh(annotationChanged)).toBe(false);
+});
+
+it('refreshes the scene after Style edits and keeps base and annotation preparation', () => {
+  const segments = buildReviewTimeMap(10, []);
+  const dims = {
+    canonical: { width: 1904, height: 984 },
+    backing: { width: 952, height: 492 },
+  };
+  const makeStyled = (color: string, filterKind?: 'blur' | 'sepia'): PreviewScene => {
+    const style = createQuickEditSourceStyle({
+      id: 'style-1',
+      placement: { start: 1, end: 4, visualAnchor: anchorReviewVisualSource({ start: 1, end: 4 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color,
+          layout: { padding: 20, cornerRadius: 8 },
+        },
+        ...(filterKind
+          ? {
+              sourceFilters: {
+                version: 1 as const,
+                filters: [createSourceImageFilter(filterKind, 'f1')],
+              },
+            }
+          : {}),
+      },
+    })!;
+    return {
+      ...scene(),
+      sourceStyles: projectQuickEditSourceStyles([style], segments),
+    };
+  };
+
+  const first = makeStyled('#112233ff', 'blur');
+  const filterChanged = makeStyled('#112233ff', 'sepia');
+  const backgroundChanged = makeStyled('#445566ff', 'blur');
+  const baseBackgroundChanged: PreviewScene = {
+    ...first,
+    background: {
+      enabled: true,
+      type: 'solid',
+      color: '#000000ff',
+      layout: { padding: 0, cornerRadius: 0 },
+    },
+  };
+
+  expect(
+    sameReviewPreviewSceneKey(reviewPreviewSceneKey(first), reviewPreviewSceneKey(filterChanged))
+  ).toBe(false);
+  expect(
+    sameReviewPreviewSceneKey(
+      reviewPreviewSceneKey(first),
+      reviewPreviewSceneKey(backgroundChanged)
+    )
+  ).toBe(false);
+  expect(sameReviewPreviewSceneSourceFilters(first, filterChanged)).toBe(false);
+  expect(sameReviewPreviewSceneSourceFilters(first, backgroundChanged)).toBe(true);
+  // Local Style changes keep preparation key stable so unrelated annotation/base resources are not re-prepared.
+  expect(reviewPreviewPreparationKey(first, dims, false)).toBe(
+    reviewPreviewPreparationKey(filterChanged, dims, false)
+  );
+  expect(reviewPreviewPreparationKey(first, dims, false)).toBe(
+    reviewPreviewPreparationKey(backgroundChanged, dims, false)
+  );
+  // Base background changes still invalidate preparation key.
+  expect(reviewPreviewPreparationKey(first, dims, false)).not.toBe(
+    reviewPreviewPreparationKey(baseBackgroundChanged, dims, false)
+  );
+});
+
+it('keeps scene key compact for 4096 canonically admitted disjoint Style spans', () => {
+  const spanCount = 4096;
+  const visualAnchor = Array.from({ length: spanCount }, (_, index) => ({
+    start: index * 0.5,
+    end: index * 0.5 + 0.25,
+    offset: index * 0.5,
+    rate: 1,
+  }));
+  const header: QuickEditWindowHeader = {
+    kind: 'application',
+    style: 'macos',
+    theme: 'dark',
+    title: 'Dense Style',
+    url: '',
+    faviconEnabled: false,
+  };
+  const makeDenseStyle = (overrides?: Partial<QuickEditSourceStyle>): QuickEditSourceStyle => ({
+    id: 'dense-style',
+    start: 0,
+    end: 2048,
+    visualAnchor,
+    background: {
+      enabled: true,
+      type: 'image',
+      assetId: 'bg-asset-1',
+      imageFit: 'cover',
+      layout: { padding: 24, cornerRadius: 12 },
+    },
+    windowHeader: header,
+    sourceFilters: {
+      version: 1,
+      filters: [createSourceImageFilter('blur', 'dense-blur')],
+    },
+    ...overrides,
+  });
+
+  const parsed = loadQuickEditAdvancedState({
+    ...createQuickEditAdvancedState(),
+    sourceStyles: [makeDenseStyle()],
+  });
+  expect(parsed?.sourceStyles).toHaveLength(1);
+  expect(parsed!.sourceStyles![0]!.visualAnchor).toHaveLength(spanCount);
+
+  const segments = buildReviewTimeMap(2048, []);
+  const projected = projectQuickEditSourceStyles(parsed!.sourceStyles, segments);
+  expect(projected).toHaveLength(spanCount);
+
+  const baseScene = scene();
+  const denseScene: PreviewScene = { ...baseScene, sourceStyles: projected };
+  const key = reviewPreviewSceneKey(denseScene);
+
+  // Compact key omits raw visualAnchor and stores shared appearance once instead of 4096x.
+  expect(key.content.length).toBeLessThan(512 * 1024);
+  expect(key.content).not.toContain('visualAnchor');
+  const encoded = JSON.parse(key.content).sourceStyles as {
+    appearances: unknown[];
+    styleIds: string[];
+    slices: unknown[];
+  };
+  expect(encoded.appearances).toHaveLength(1);
+  expect(encoded.styleIds).toEqual(['dense-style']);
+  expect(encoded.slices).toHaveLength(spanCount);
+
+  // Equivalent cloned slices retain identical semantic key.
+  expect(
+    sameReviewPreviewSceneKey(
+      key,
+      reviewPreviewSceneKey({ ...baseScene, sourceStyles: structuredClone(projected) })
+    )
+  ).toBe(true);
+
+  // Appearance change on the dense style invalidates scene key.
+  const changedAppearance = loadQuickEditAdvancedState({
+    ...createQuickEditAdvancedState(),
+    sourceStyles: [
+      makeDenseStyle({
+        background: {
+          enabled: true,
+          type: 'image',
+          assetId: 'bg-asset-2',
+          imageFit: 'cover',
+          layout: { padding: 24, cornerRadius: 12 },
+        },
+      }),
+    ],
+  });
+  const changedAppearanceKey = reviewPreviewSceneKey({
+    ...baseScene,
+    sourceStyles: projectQuickEditSourceStyles(changedAppearance!.sourceStyles, segments),
+  });
+  expect(sameReviewPreviewSceneKey(key, changedAppearanceKey)).toBe(false);
+
+  // Edge timing change on a single span invalidates scene key.
+  const shiftedAnchor = visualAnchor.map((span, index) =>
+    index === spanCount - 1 ? { ...span, end: span.end + 0.0625 } : span
+  );
+  const changedTiming = loadQuickEditAdvancedState({
+    ...createQuickEditAdvancedState(),
+    sourceStyles: [makeDenseStyle({ visualAnchor: shiftedAnchor })],
+  });
+  const changedTimingKey = reviewPreviewSceneKey({
+    ...baseScene,
+    sourceStyles: projectQuickEditSourceStyles(changedTiming!.sourceStyles, segments),
+  });
+  expect(sameReviewPreviewSceneKey(key, changedTimingKey)).toBe(false);
+
+  // Preparation key stays independent of local Styles.
+  const dims = {
+    canonical: { width: 1904, height: 984 },
+    backing: { width: 952, height: 492 },
+  };
+  expect(reviewPreviewPreparationKey(denseScene, dims, false)).toBe(
+    reviewPreviewPreparationKey(baseScene, dims, false)
+  );
+});
+
+it('invalidates Style scene key across geometry, scopes, appearance, and timing edits', () => {
+  const baseScene = scene();
+  // Empty and absent sourceStyles render identically and share the same key.
+  expect(
+    sameReviewPreviewSceneKey(
+      reviewPreviewSceneKey(baseScene),
+      reviewPreviewSceneKey({ ...baseScene, sourceStyles: [] })
+    )
+  ).toBe(true);
+
+  const segments = buildReviewTimeMap(10, []);
+  const header: QuickEditWindowHeader = {
+    kind: 'application',
+    style: 'macos',
+    theme: 'dark',
+    title: 'Initial',
+    url: '',
+    faviconEnabled: false,
+  };
+  const blur = createSourceImageFilter('blur', 'f1');
+  if (blur.kind !== 'blur') throw new Error('Expected a blur filter.');
+
+  const style = createQuickEditSourceStyle({
+    id: 'style-1',
+    placement: {
+      start: 1,
+      end: 6,
+      visualAnchor: [
+        { start: 1, end: 3, offset: 0, rate: 1 },
+        { start: 4, end: 6, offset: 3, rate: 1 },
+      ],
+    },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'img-1',
+        imageFit: 'cover',
+        layout: { padding: 20, cornerRadius: 8 },
+      },
+      windowHeader: header,
+      sourceFilters: { version: 1, filters: [blur] },
+    },
+  })!;
+
+  const slices = projectQuickEditSourceStyles([style], segments);
+  const firstKey = reviewPreviewSceneKey({ ...baseScene, sourceStyles: slices });
+
+  // Reordered object keys and distinct but equal appearance objects keep the same semantic key.
+  const reorderedSlices = slices.map((slice) => ({
+    ...slice,
+    style: { ...slice.style, visualAnchor: [] },
+    appearance: {
+      sourceFilters: { filters: [{ ...blur }], version: 1 as const },
+      windowHeader: { ...header },
+      background: {
+        layout: { cornerRadius: 8, padding: 20 },
+        imageFit: 'cover' as const,
+        assetId: 'img-1',
+        type: 'image' as const,
+        enabled: true as const,
+      },
+    },
+  }));
+  const reorderedKey = reviewPreviewSceneKey({ ...baseScene, sourceStyles: reorderedSlices });
+  expect(sameReviewPreviewSceneKey(firstKey, reorderedKey)).toBe(true);
+  expect(JSON.parse(reorderedKey.content).sourceStyles.appearances).toHaveLength(1);
+
+  const variants: PreviewScene[] = [
+    // Different appearance object on second slice with same styleId.
+    {
+      ...baseScene,
+      sourceStyles: [
+        slices[0]!,
+        {
+          ...slices[1]!,
+          appearance: {
+            ...slices[1]!.appearance,
+            background: {
+              enabled: true,
+              type: 'image',
+              assetId: 'img-2',
+              imageFit: 'cover',
+              layout: { padding: 20, cornerRadius: 8 },
+            },
+          },
+        },
+      ],
+    },
+    // Window header edit.
+    {
+      ...baseScene,
+      sourceStyles: slices.map((slice) => ({
+        ...slice,
+        appearance: { ...slice.appearance, windowHeader: { ...header, title: 'Updated' } },
+      })),
+    },
+    // Filter parameter edit.
+    {
+      ...baseScene,
+      sourceStyles: slices.map((slice) => ({
+        ...slice,
+        appearance: {
+          ...slice.appearance,
+          sourceFilters: { version: 1, filters: [{ ...blur, parameters: { radius: 24 } }] },
+        },
+      })),
+    },
+    // Edge timing edit (result end).
+    {
+      ...baseScene,
+      sourceStyles: [{ ...slices[0]!, end: slices[0]!.end + 0.001 }, slices[1]!],
+    },
+    // Source geometry edit (sourceStart).
+    {
+      ...baseScene,
+      sourceStyles: [{ ...slices[0]!, sourceStart: slices[0]!.sourceStart + 0.001 }, slices[1]!],
+    },
+    // Freeze scope edit.
+    {
+      ...baseScene,
+      sourceStyles: [{ ...slices[0]!, freezeId: 'freeze-1' }, slices[1]!],
+    },
+    // Continuity scope edit.
+    {
+      ...baseScene,
+      sourceStyles: [{ ...slices[0]!, freezeId: 'freeze-1', continuity: true }, slices[1]!],
+    },
+    // Style identity edit.
+    {
+      ...baseScene,
+      sourceStyles: [{ ...slices[0]!, styleId: 'style-2' }, slices[1]!],
+    },
+    // Slice order edit.
+    {
+      ...baseScene,
+      sourceStyles: [slices[1]!, slices[0]!],
+    },
+  ];
+
+  for (const variant of variants) {
+    expect(sameReviewPreviewSceneKey(firstKey, reviewPreviewSceneKey(variant))).toBe(false);
+  }
+  // Continuity flag alone invalidates even with the same freezeId.
+  expect(
+    sameReviewPreviewSceneKey(
+      reviewPreviewSceneKey({
+        ...baseScene,
+        sourceStyles: [{ ...slices[0]!, freezeId: 'freeze-1', continuity: false }, slices[1]!],
+      }),
+      reviewPreviewSceneKey({
+        ...baseScene,
+        sourceStyles: [{ ...slices[0]!, freezeId: 'freeze-1', continuity: true }, slices[1]!],
+      })
+    )
+  ).toBe(false);
+
+  // In-place mutation of a slice appearance invalidates the next key (no mutable pointer-only cache).
+  const mutableSlices = structuredClone(slices);
+  const beforeMutation = reviewPreviewSceneKey({ ...baseScene, sourceStyles: mutableSlices });
+  expect(sameReviewPreviewSceneKey(firstKey, beforeMutation)).toBe(true);
+  mutableSlices[0]!.appearance.windowHeader!.title = 'Mutated';
+  const afterMutation = reviewPreviewSceneKey({ ...baseScene, sourceStyles: mutableSlices });
+  expect(sameReviewPreviewSceneKey(beforeMutation, afterMutation)).toBe(false);
 });

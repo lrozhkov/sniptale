@@ -40,6 +40,13 @@ import { createQuickEditWebcam } from '../../features/video/review/advanced/webc
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import * as annotationText from './draw-annotation-text';
+import {
+  createQuickEditSourceStyle,
+  projectQuickEditSourceStyles,
+} from '../../features/video/review/advanced/source-style';
+import { reviewPreviewHeaderKeyForAppearance } from './preview-source-style';
+import { reviewCutTransitionAt } from '../../features/video/review/cuts';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 
 const io = vi.hoisted(() => ({
   create: vi.fn(),
@@ -3594,6 +3601,611 @@ it('uses typed GPU Spotlight only for Gallery playback and keeps paused and bitm
     expect(bitmapSpotlights[0]!.cache?.key).toBe(pausedSpotlights[0]!.cache?.key);
   } finally {
     vi.unstubAllGlobals();
+    f.owner.dispose();
+  }
+});
+
+it('switches GPU style at exact boundaries and scopes frozen filter reuse tokens', async () => {
+  const f = fixture();
+  const baseFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'base-blur')],
+  };
+  const styleFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('sepia', 'style-sepia')],
+  };
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'gpu-style',
+    placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:style',
+        imageFit: 'cover',
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+      sourceFilters: styleFilter,
+    },
+  })!;
+  const styledScene: PreviewScene = {
+    ...scene,
+    background: {
+      enabled: true,
+      type: 'image',
+      assetId: 'asset:base',
+      imageFit: 'cover',
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+    windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Base' },
+    sourceFilters: baseFilter,
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const baseImage = { width: 320, height: 180 } as ImageBitmap;
+  const styleImage = { width: 160, height: 90 } as ImageBitmap;
+  const baseHeader = { width: 320, height: 24 } as ImageBitmap;
+  const presented: Parameters<GpuPreviewRenderer['render']>[0][] = [];
+  const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    presented.push(request);
+  });
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => ({ canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() }),
+  });
+  const acquireOutput = () => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: { canvas, present, dispose: vi.fn() }, release: vi.fn() };
+  };
+  const findFiltered = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      ...(layer.imageFilters ? [layer] : []),
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findFiltered(layer.source.layers)
+        : []),
+    ]);
+  const findHeader = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      ...(layer.cache?.key === 'header' ? [layer] : []),
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findHeader(layer.source.layers)
+        : []),
+    ]);
+  const freezeToken = Object.freeze({});
+  const styleResources = {
+    backgrounds: new Map<string, ImageBitmap>([
+      ['asset:base', baseImage],
+      ['asset:style', styleImage],
+    ]),
+    headers: new Map<string, ImageBitmap>(),
+  };
+  try {
+    for (const time of [1.9, 2, 3, 4]) {
+      const resolved =
+        time >= 2 && time < 4
+          ? {
+              ...styledScene,
+              background: style.background,
+              windowHeader: undefined,
+              sourceFilters: style.sourceFilters,
+            }
+          : styledScene;
+      const out = await f.owner.renderPresentation({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(resolved, dimensions, time),
+        image: baseImage,
+        header: baseHeader,
+        styleResources,
+        freezeSampleIdentity: freezeToken,
+        acquireOutput,
+        playback: true,
+      });
+      expect(out).not.toBe(false);
+      if (out) out.release();
+    }
+    const filtered = presented.map((req) => findFiltered(req.layers)[0]!);
+    expect(style.sourceFilters).toBeDefined();
+    expect(filtered[0]!.imageFilters?.stack).toBe(baseFilter);
+    expect(filtered[1]!.imageFilters?.stack).toBe(style.sourceFilters);
+    expect(filtered[2]!.imageFilters?.stack).toBe(style.sourceFilters);
+    expect(filtered[2]!.imageFilters?.stack).toBe(filtered[1]!.imageFilters?.stack);
+    expect(filtered[1]!.imageFilters?.stack).not.toBe(baseFilter);
+    expect(filtered[3]!.imageFilters?.stack).toBe(baseFilter);
+
+    // Same frozen PTS across a style boundary gets distinct reuse tokens, while repeated ticks
+    // inside one style share the token.
+    expect(filtered[0]!.imageFilters?.reuseMode).toBe('static-program');
+    expect(filtered[1]!.imageFilters?.reuseMode).toBe('static-program');
+    expect(filtered[1]!.imageFilters?.reuseToken).not.toBe(filtered[0]!.imageFilters?.reuseToken);
+    expect(filtered[2]!.imageFilters?.reuseToken).toBe(filtered[1]!.imageFilters?.reuseToken);
+    expect(filtered[3]!.imageFilters?.reuseToken).toBe(filtered[0]!.imageFilters?.reuseToken);
+
+    // Header appears on base frames (1.9, 4.0) and is absent inside the style slice (2.0, 3.0).
+    expect(findHeader(presented[0]!.layers)).toHaveLength(1);
+    expect(findHeader(presented[1]!.layers)).toHaveLength(0);
+    expect(findHeader(presented[2]!.layers)).toHaveLength(0);
+    expect(findHeader(presented[3]!.layers)).toHaveLength(1);
+
+    // Painter received baseImage at 1.9, styleImage at 2.0 (reused at 3.0), and baseImage again at 4.0.
+    // fixture() shares f.input.painter.draw across created painters via vi.fn(painter.draw),
+    // so read the shared spy once.
+    const drawnImages = f.input.painter.draw.mock.calls.map(([, paint]) => paint.image);
+    expect(drawnImages).toEqual([baseImage, styleImage, baseImage]);
+    expect(drawnImages[0]).toBe(baseImage);
+    expect(drawnImages[1]).toBe(styleImage);
+    expect(drawnImages[2]).toBe(baseImage);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('renders distinct styled endpoints on both sides of a GPU GL scene transition', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, []);
+  const styleFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('monochrome', 'right-mono')],
+  };
+  const style = createQuickEditSourceStyle({
+    id: 'gpu-right-style',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 60, cornerRadius: 16 },
+      },
+      sourceFilters: styleFilter,
+    },
+  })!;
+  const styledScene: PreviewScene = {
+    ...scene,
+    background: {
+      enabled: true,
+      type: 'solid',
+      color: '#111111ff',
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+    windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Base' },
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'gl-join',
+      type: 'gl',
+      selection: createGlTransitionSelection('BowTie')!,
+      easing: 'LINEAR',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  const rightFrame = {
+    timestamp: 4_000_000,
+    close: vi.fn(),
+  } as unknown as VideoFrame;
+  const leftSample = { timestamp: 1.8, draw: vi.fn(), close: vi.fn(), toVideoFrame: () => f.frame };
+  const rightSample = {
+    timestamp: 4,
+    draw: vi.fn(),
+    close: vi.fn(),
+    toVideoFrame: () => rightFrame,
+  };
+  const baseHeader = { width: 320, height: 24 } as ImageBitmap;
+  try {
+    const rendered = await f.owner.render({
+      ...f.input,
+      scene: styledScene,
+      geometry: reviewPresentedGeometry(styledScene, dimensions, 1.8),
+      sourceTime: 1.8,
+      header: baseHeader,
+      transition: {
+        blend,
+        frames: { left: leftSample, right: rightSample },
+      },
+    });
+    expect(rendered).toBe(true);
+    const request = io.render.mock.calls[0]![0] as { layers: readonly GpuPreviewLayer[] };
+    const glGroup = request.layers[0]!.source;
+    if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+    expect(glGroup.composition?.kind).toBe('gl-transition');
+    expect(glGroup.layers).toHaveLength(2);
+    const leftEndpoint = glGroup.layers[0]!.source;
+    const rightEndpoint = glGroup.layers[1]!.source;
+    if (
+      !('kind' in leftEndpoint && leftEndpoint.kind === 'group') ||
+      !('kind' in rightEndpoint && rightEndpoint.kind === 'group')
+    )
+      throw new Error('Expected endpoint groups');
+    const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+      layers.flatMap((layer) => [
+        layer,
+        ...('kind' in layer.source && layer.source.kind === 'group'
+          ? findLayers(layer.source.layers)
+          : []),
+      ]);
+    const leftAll = findLayers(leftEndpoint.layers);
+    const rightAll = findLayers(rightEndpoint.layers);
+    // Left endpoint (1.8) has base header and no filter; right endpoint (2.0) has no header and styleFilter.
+    expect(leftAll.some((layer) => layer.cache?.key === 'header')).toBe(true);
+    expect(rightAll.some((layer) => layer.cache?.key === 'header')).toBe(false);
+    expect(leftAll.some((layer) => layer.imageFilters !== undefined)).toBe(false);
+    expect(style.sourceFilters).toBeDefined();
+    const rightFiltered = rightAll.find((layer) => layer.imageFilters);
+    expect(rightFiltered?.imageFilters?.stack).toBe(style.sourceFilters);
+    // Right endpoint evaluates its source filters at the right endpoint's resultTime (2.0), not left's (1.8).
+    expect(rightFiltered?.imageFilters?.projectTime).toBe(2);
+    // Right endpoint has heavier padding, so its video layer rect is narrower than left endpoint's.
+    const leftVideo = leftAll.find((layer) => layer.source === f.frame)!;
+    const rightVideo = rightAll.find((layer) => layer.source === rightFrame)!;
+    expect(rightVideo.rect.width).toBeLessThan(leftVideo.rect.width);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('renders distinct Magnify-backed local headers on GPU scene transition endpoints', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'gpu-header-style',
+    placement: { start: 1, end: 6, visualAnchor: anchorReviewVisualSource({ start: 1, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 24, cornerRadius: 8 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Local' },
+    },
+  })!;
+  const styledScene: PreviewScene = {
+    ...scene,
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const magnifyScene: PreviewScene = {
+    ...styledScene,
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 2.0,
+        start: 1.8,
+        end: 2.4,
+      },
+    ],
+  };
+  const leftHeaderKey = reviewPreviewHeaderKeyForAppearance(styledScene, style, dimensions)!;
+  const rightHeaderKey = reviewPreviewHeaderKeyForAppearance(magnifyScene, style, dimensions)!;
+  expect(rightHeaderKey).not.toBe(leftHeaderKey);
+
+  const leftHeaderBitmap = { width: 320, height: 24 } as ImageBitmap;
+  const rightHeaderBitmap = { width: 512, height: 38 } as ImageBitmap;
+  const styleResources = {
+    backgrounds: new Map<string, ImageBitmap>(),
+    headers: new Map<string, ImageBitmap>([
+      [leftHeaderKey, leftHeaderBitmap],
+      [rightHeaderKey, rightHeaderBitmap],
+    ]),
+  };
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'gl-magnify-join',
+      type: 'gl',
+      selection: createGlTransitionSelection('BowTie')!,
+      easing: 'LINEAR',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  Object.assign(f.frame, { timestamp: 1_800_000 });
+  const rightFrame = { timestamp: 4_000_000, close: vi.fn() } as unknown as VideoFrame;
+  const leftSample = { timestamp: 1.8, draw: vi.fn(), close: vi.fn(), toVideoFrame: () => f.frame };
+  const rightSample = {
+    timestamp: 4,
+    draw: vi.fn(),
+    close: vi.fn(),
+    toVideoFrame: () => rightFrame,
+  };
+  const sceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+    sourceTime >= 4 ? magnifyScene : styledScene
+  );
+  try {
+    const rendered = await f.owner.render({
+      ...f.input,
+      scene: styledScene,
+      geometry: reviewPresentedGeometry(styledScene, dimensions, 1.8),
+      sourceTime: 1.8,
+      styleResources,
+      sceneAt,
+      transition: { blend, frames: { left: leftSample, right: rightSample } },
+    });
+    expect(rendered).toBe(true);
+    const request = io.render.mock.calls[0]![0] as { layers: readonly GpuPreviewLayer[] };
+    const glGroup = request.layers[0]!.source;
+    if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+    const [leftLayer, rightLayer] = glGroup.layers;
+    if (
+      !('kind' in leftLayer!.source && leftLayer!.source.kind === 'group') ||
+      !('kind' in rightLayer!.source && rightLayer!.source.kind === 'group')
+    )
+      throw new Error('Expected endpoint groups');
+    const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+      layers.flatMap((layer) => [
+        layer,
+        ...('kind' in layer.source && layer.source.kind === 'group'
+          ? findLayers(layer.source.layers)
+          : []),
+      ]);
+    const leftHeader = findLayers(leftLayer!.source.layers).find(
+      (layer) => layer.source === leftHeaderBitmap
+    );
+    const rightHeader = findLayers(rightLayer!.source.layers).find(
+      (layer) => layer.source === rightHeaderBitmap
+    );
+    expect(leftHeader).toBeDefined();
+    expect(rightHeader).toBeDefined();
+    expect(leftHeader!.cache?.key).not.toBe(rightHeader!.cache?.key);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('uses decoded source timestamps for GPU transition sides and history', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'gpu-sample-clock-style',
+    placement: { start: 0, end: 6, visualAnchor: anchorReviewVisualSource({ start: 0, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 24, cornerRadius: 8 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Local' },
+    },
+  })!;
+  const styledScene: PreviewScene = {
+    ...scene,
+    windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Base' },
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const magnifyScene: PreviewScene = {
+    ...styledScene,
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.2,
+        start: 1.0,
+        end: 1.6,
+      },
+    ],
+  };
+  const plainStyleHeaderKey = reviewPreviewHeaderKeyForAppearance(styledScene, style, dimensions)!;
+  const magnifyStyleHeaderKey = reviewPreviewHeaderKeyForAppearance(
+    magnifyScene,
+    style,
+    dimensions
+  )!;
+  expect(magnifyStyleHeaderKey).not.toBe(plainStyleHeaderKey);
+
+  const baseHeader = { width: 320, height: 24 } as ImageBitmap;
+  const plainStyleHeader = { width: 320, height: 26 } as ImageBitmap;
+  const magnifyStyleHeader = { width: 512, height: 38 } as ImageBitmap;
+  const styleResources = {
+    backgrounds: new Map<string, ImageBitmap>(),
+    headers: new Map<string, ImageBitmap>([
+      [plainStyleHeaderKey, plainStyleHeader],
+      [magnifyStyleHeaderKey, magnifyStyleHeader],
+    ]),
+  };
+  const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      layer,
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findLayers(layer.source.layers)
+        : []),
+    ]);
+  const readEndpoints = (callIndex: number) => {
+    const request = io.render.mock.calls[callIndex]![0] as { layers: readonly GpuPreviewLayer[] };
+    const glGroup = request.layers[0]!.source;
+    if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+    const [leftLayer, rightLayer] = glGroup.layers;
+    if (
+      !('kind' in leftLayer!.source && leftLayer!.source.kind === 'group') ||
+      !('kind' in rightLayer!.source && rightLayer!.source.kind === 'group')
+    )
+      throw new Error('Expected endpoint groups');
+    return [findLayers(leftLayer!.source.layers), findLayers(rightLayer!.source.layers)] as const;
+  };
+
+  // Real WebM PTS 1.001 truncates to 1_000_999 us (1.000999 s) on native VideoFrame.
+  const truncatedUs = Math.trunc(1.001 * 1e6);
+  expect(truncatedUs / 1e6).toBe(1.000999);
+  Object.assign(f.frame, { timestamp: truncatedUs });
+
+  try {
+    // 1) After seam, right range starts at exact half-open 1.001: authoritative sourceSample (1.001)
+    // is admitted instead of falling back to rightSample (1.05) or reading history at 1.000999.
+    const afterSeamBlend = reviewCutTransitionAt(1.2, [
+      {
+        id: 'gl-after-seam-clock',
+        type: 'gl',
+        selection: createGlTransitionSelection('BowTie')!,
+        easing: 'LINEAR',
+        seam: 1,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 1 },
+        right: { start: 1.001, end: 5 },
+      },
+    ])!;
+    const leftRetainedAfter = { timestamp: 950_000, close: vi.fn() } as unknown as VideoFrame;
+    const rightRetainedAfter = { timestamp: 1_050_000, close: vi.fn() } as unknown as VideoFrame;
+    const leftSampleAfter = {
+      timestamp: 0.95,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => leftRetainedAfter,
+    };
+    const rightSampleAfter = {
+      timestamp: 1.05,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => rightRetainedAfter,
+    };
+    const afterSceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+      sourceTime >= 1.001 && sourceTime < 1.05 ? magnifyScene : styledScene
+    );
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(styledScene, dimensions, 1.2),
+        sourceTime: 1.001,
+        sourceSample: { timestamp: 1.001, draw: vi.fn() },
+        header: baseHeader,
+        styleResources,
+        sceneAt: afterSceneAt,
+        transition: {
+          blend: afterSeamBlend,
+          frames: { left: leftSampleAfter, right: rightSampleAfter },
+        },
+      })
+    ).toBe(true);
+    expect(afterSceneAt.mock.calls.map(([, sourceTime]) => sourceTime)).toEqual([0.95, 1.001]);
+    const [afterLeft, afterRight] = readEndpoints(0);
+    expect(afterLeft.some((layer) => layer.source === leftRetainedAfter)).toBe(true);
+    expect(afterRight.some((layer) => layer.source === f.frame)).toBe(true);
+    expect(afterRight.some((layer) => layer.source === rightRetainedAfter)).toBe(false);
+    expect(afterLeft.some((layer) => layer.source === plainStyleHeader)).toBe(true);
+    expect(afterRight.some((layer) => layer.source === magnifyStyleHeader)).toBe(true);
+    expect(afterRight.some((layer) => layer.source === baseHeader)).toBe(false);
+
+    // 2) Before seam, left range ends at exact half-open 1.001: authoritative sourceSample (1.001)
+    // is excluded so GPU uses leftSample (0.99) and never reads a third history at 1.000999.
+    const beforeSeamBlend = reviewCutTransitionAt(0.8, [
+      {
+        id: 'gl-before-seam-clock',
+        type: 'gl',
+        selection: createGlTransitionSelection('BowTie')!,
+        easing: 'LINEAR',
+        seam: 1,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 1.001 },
+        right: { start: 4, end: 8 },
+      },
+    ])!;
+    const leftRetainedBefore = { timestamp: 990_000, close: vi.fn() } as unknown as VideoFrame;
+    const rightRetainedBefore = { timestamp: 4_000_000, close: vi.fn() } as unknown as VideoFrame;
+    const leftSampleBefore = {
+      timestamp: 0.99,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => leftRetainedBefore,
+    };
+    const rightSampleBefore = {
+      timestamp: 4,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => rightRetainedBefore,
+    };
+    const beforeSceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+      sourceTime === 0.99 ? magnifyScene : styledScene
+    );
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(styledScene, dimensions, 0.8),
+        sourceTime: 1.001,
+        sourceSample: { timestamp: 1.001, draw: vi.fn() },
+        header: baseHeader,
+        styleResources,
+        sceneAt: beforeSceneAt,
+        transition: {
+          blend: beforeSeamBlend,
+          frames: { left: leftSampleBefore, right: rightSampleBefore },
+        },
+      })
+    ).toBe(true);
+    expect(beforeSceneAt.mock.calls.map(([, sourceTime]) => sourceTime)).toEqual([0.99, 4]);
+    const [beforeLeft, beforeRight] = readEndpoints(1);
+    expect(beforeLeft.some((layer) => layer.source === leftRetainedBefore)).toBe(true);
+    expect(beforeLeft.some((layer) => layer.source === f.frame)).toBe(false);
+    expect(beforeRight.some((layer) => layer.source === rightRetainedBefore)).toBe(true);
+    expect(beforeLeft.some((layer) => layer.source === magnifyStyleHeader)).toBe(true);
+    expect(beforeLeft.some((layer) => layer.source === baseHeader)).toBe(false);
+    expect(beforeRight.some((layer) => layer.source === plainStyleHeader)).toBe(true);
+
+    // 3) Direct callers without sourceSample retain native frame.timestamp / 1e6 fallback.
+    const fallbackRejectedSceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+      sourceTime >= 1.001 && sourceTime < 1.05 ? magnifyScene : styledScene
+    );
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(styledScene, dimensions, 1.2),
+        sourceTime: 1.000999,
+        header: baseHeader,
+        styleResources,
+        sceneAt: fallbackRejectedSceneAt,
+        transition: {
+          blend: afterSeamBlend,
+          frames: { left: leftSampleAfter, right: rightSampleAfter },
+        },
+      })
+    ).toBe(true);
+    expect(fallbackRejectedSceneAt.mock.calls.map(([, sourceTime]) => sourceTime)).toEqual([
+      0.95, 1.05,
+    ]);
+    const [, fallbackRejectedRight] = readEndpoints(2);
+    expect(fallbackRejectedRight.some((layer) => layer.source === rightRetainedAfter)).toBe(true);
+    expect(fallbackRejectedRight.some((layer) => layer.source === plainStyleHeader)).toBe(true);
+
+    Object.assign(f.frame, { timestamp: 1_001_000 });
+    const fallbackAdmittedSceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+      sourceTime >= 1.001 && sourceTime < 1.05 ? magnifyScene : styledScene
+    );
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(styledScene, dimensions, 1.2),
+        sourceTime: 1.001,
+        header: baseHeader,
+        styleResources,
+        sceneAt: fallbackAdmittedSceneAt,
+        transition: {
+          blend: afterSeamBlend,
+          frames: { left: leftSampleAfter, right: rightSampleAfter },
+        },
+      })
+    ).toBe(true);
+    expect(fallbackAdmittedSceneAt.mock.calls.map(([, sourceTime]) => sourceTime)).toEqual([
+      0.95, 1.001,
+    ]);
+    const [, fallbackAdmittedRight] = readEndpoints(3);
+    expect(fallbackAdmittedRight.some((layer) => layer.source === f.frame)).toBe(true);
+    expect(fallbackAdmittedRight.some((layer) => layer.source === magnifyStyleHeader)).toBe(true);
+    expect(fallbackAdmittedRight.some((layer) => layer.source === baseHeader)).toBe(false);
+  } finally {
     f.owner.dispose();
   }
 });

@@ -17,19 +17,31 @@ export function mapBackupHeaders(
   const output = structuredClone(metadata);
   const root = record(output);
   if (!root) return output;
-  const content = (value: JsonValue | undefined) => {
-    const state = record(value);
-    if (state && state['windowHeader'] !== undefined) {
-      const header = record(state['windowHeader']);
+  const visitedOwners = new WeakSet<{ [key: string]: JsonValue }>();
+  const headerSlot = (value: JsonValue | undefined) => {
+    const owner = record(value);
+    if (!owner || visitedOwners.has(owner)) return;
+    visitedOwners.add(owner);
+    if (owner['windowHeader'] !== undefined) {
+      const header = record(owner['windowHeader']);
       if (!header)
         throw new MediaBackupFailure('resource-invalid', phase, {}, undefined, 'favicon');
-      state['windowHeader'] = transform(header);
+      owner['windowHeader'] = transform(header);
+    }
+  };
+  const content = (value: JsonValue | undefined) => {
+    const state = record(value);
+    if (!state) return;
+    headerSlot(state);
+    if (Array.isArray(state['sourceStyles'])) {
+      for (const style of state['sourceStyles']) headerSlot(style);
     }
   };
   const review = (value: JsonValue | undefined) => {
     const workspace = record(record(value)?.['workspace']);
     if (!workspace) return;
     content(workspace['advanced']);
+    content(record(workspace['baseline'])?.['advancedContent']);
     if (Array.isArray(workspace['history'])) {
       for (const item of workspace['history']) {
         const operation = record(item);
@@ -40,11 +52,15 @@ export function mapBackupHeaders(
       }
     }
   };
-  if (descriptor.rootKind === 'media' && descriptor.mediaSubtype === 'library-item')
+  if (descriptor.rootKind === 'media' && descriptor.mediaSubtype === 'library-item') {
     review(root['videoReview']);
+    if (Array.isArray(root['reviewAssets'])) {
+      for (const item of root['reviewAssets']) review(record(item)?.['videoReview']);
+    }
+  }
   if (descriptor.rootKind === 'video-project') {
     const project = record(record(root['entry'])?.['project']);
-    if (Array.isArray(project?.['clips'])) for (const clip of project['clips']) content(clip);
+    if (Array.isArray(project?.['clips'])) for (const clip of project['clips']) headerSlot(clip);
     for (const key of ['projectAssets', 'projectExports']) {
       const items = root[key];
       if (Array.isArray(items)) for (const item of items) review(record(item)?.['videoReview']);

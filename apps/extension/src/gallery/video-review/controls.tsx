@@ -27,7 +27,7 @@ import {
 /** Timeline objects share a thin selection border, never an accent fill. */
 export function reviewTimelineItemTone(
   selected: boolean,
-  kind: 'neutral' | 'cut' | 'speed' | 'focus' | 'transition' = 'neutral'
+  kind: 'neutral' | 'cut' | 'speed' | 'focus' | 'transition' | 'style' = 'neutral'
 ): string {
   const border = selected
     ? 'text-[var(--sniptale-color-text-primary)] ' +
@@ -43,6 +43,8 @@ export function reviewTimelineItemTone(
       'bg-[color-mix(in_srgb,var(--sniptale-color-success)_10%,var(--sniptale-color-surface-hover))]',
     transition:
       'bg-[color-mix(in_srgb,var(--color-icon-purple)_12%,var(--sniptale-color-surface-hover))]',
+    style:
+      'bg-[color-mix(in_srgb,var(--sniptale-color-accent)_10%,var(--sniptale-color-surface-hover))]',
   };
   return `review-timeline-item ${selected ? 'review-timeline-item-selected ' : ''}${surface[kind]} ${border}`;
 }

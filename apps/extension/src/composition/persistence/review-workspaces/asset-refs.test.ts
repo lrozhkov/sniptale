@@ -837,3 +837,125 @@ it('retains both dormant scene variants through history, recovery, portable enco
     'project-asset:video'
   );
 });
+
+it('round-trips and remaps sourceStyles image refs across baseline, history, and recovery', () => {
+  const imageStyle = (id: string, assetId: string) => ({
+    id,
+    start: 1,
+    end: 3,
+    visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+    background: {
+      enabled: true as const,
+      type: 'image' as const,
+      assetId: `project-asset:${assetId}`,
+      imageFit: 'cover' as const,
+      layout: { padding: 16, cornerRadius: 8 },
+    },
+  });
+  const rememberedStyle = (id: string, assetId: string) => ({
+    id,
+    start: 4,
+    end: 6,
+    visualAnchor: [{ start: 4, end: 6, offset: 0, rate: 1 }],
+    background: {
+      enabled: false as const,
+      rememberedImage: { assetId: `project-asset:${assetId}`, imageFit: 'contain' as const },
+    },
+  });
+
+  const baseAdvanced = advanced({
+    sourceStyles: [imageStyle('s-img', 'style-base'), rememberedStyle('s-rem', 'style-rem-base')],
+  });
+  const historyAfter = {
+    ...reviewAdvancedContentBaseline(baseAdvanced),
+    sourceStyles: [imageStyle('s-img', 'style-after'), rememberedStyle('s-rem', 'style-rem-after')],
+  };
+  const baselineDoc = {
+    annotations: [],
+    edits: [],
+    canvasComments: [],
+    advancedContent: {
+      ...reviewAdvancedContentBaseline(baseAdvanced),
+      sourceStyles: [imageStyle('s-img', 'style-baseline-doc')],
+    },
+  };
+  const snapshot: VideoWorkspaceSnapshot = {
+    draft: null,
+    workspace: {
+      formatVersion: 2,
+      aggregateId: 'recording:main',
+      sourceAssetId: 'main',
+      source: { duration: 12, width: 640, height: 360, mimeType: 'video/webm', size: 100 },
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 1,
+      cursor: 1,
+      baseline: baselineDoc,
+      advanced: {
+        ...baseAdvanced,
+        recoveryV1: JSON.stringify({
+          sourceStyles: [
+            imageStyle('s-img', 'style-recovery'),
+            rememberedStyle('s-rem', 'style-rem-recovery'),
+          ],
+        }),
+      },
+      history: [
+        {
+          id: 'style-op',
+          at: 1,
+          target: 'advancedContent',
+          before: reviewAdvancedContentBaseline(baseAdvanced),
+          after: historyAfter,
+        },
+      ],
+    },
+  };
+
+  const ids = [
+    'style-base',
+    'style-rem-base',
+    'style-after',
+    'style-rem-after',
+    'style-baseline-doc',
+    'style-recovery',
+    'style-rem-recovery',
+  ];
+  expect(collectReviewAssetReferences(snapshot.workspace)).toEqual(
+    new Set(ids.map((id) => `project-asset:${id}`))
+  );
+  expect(() => assertPortableReviewAssetRefs(snapshot.workspace)).toThrow('local asset id');
+
+  const portable = encodePortableReviewAssetRefs(snapshot);
+  expect(() => assertPortableReviewAssetRefs(portable.workspace)).not.toThrow();
+  expect(JSON.stringify(portable)).not.toContain('"assetId"');
+
+  const decoded = decodePortableReviewAssetRefs(portable.workspace);
+  expect({ ...decoded, advanced: { ...decoded.advanced, recoveryV1: undefined } }).toEqual({
+    ...snapshot.workspace,
+    advanced: { ...snapshot.workspace.advanced, recoveryV1: undefined },
+  });
+  expect(JSON.parse(decoded.advanced.recoveryV1!)).toEqual(
+    JSON.parse(snapshot.workspace.advanced.recoveryV1!)
+  );
+
+  // Unresolved sourceStyle asset fails deterministically.
+  expect(() =>
+    remapReviewAssetReferences(snapshot, new Map(ids.slice(1).map((id) => [id, `${id}-restored`])))
+  ).toThrow('unresolved');
+
+  const restored = remapReviewAssetReferences(
+    snapshot,
+    new Map(ids.map((id) => [id, `${id}-restored`]))
+  );
+  expect(collectReviewAssetReferences(restored.workspace)).toEqual(
+    new Set(ids.map((id) => `project-asset:${id}-restored`))
+  );
+  // Original snapshot remains immutable.
+  expect(snapshot.workspace.advanced.sourceStyles?.[0]?.background).toMatchObject({
+    assetId: 'project-asset:style-base',
+  });
+  expect(snapshot.workspace.advanced.sourceStyles?.[1]?.background.rememberedImage?.assetId).toBe(
+    'project-asset:style-rem-base'
+  );
+});

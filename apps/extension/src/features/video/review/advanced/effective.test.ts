@@ -16,6 +16,8 @@ import { createQuickEditWebcam } from './webcam';
 import { buildReviewTimeMap } from '../timeline';
 import { anchorReviewVoiceover } from '../voiceover-edits';
 import { buildQuickEditAudioPlan, planQuickEditClipPlayback } from './audio-plan';
+import { createQuickEditSourceStyle } from './source-style';
+import { anchorReviewVisualSource } from '../visual-anchor';
 
 it('plays music to its displayed right edge across inserted video without shortening the tail', () => {
   const state = createQuickEditAdvancedState();
@@ -1016,5 +1018,57 @@ it('requires frame rendering for a freeze even when insertion is a packet-copy b
   expect(resolveQuickEditExportPlan({ ...args, videoRenderAvailable: false })).toMatchObject({
     kind: 'unavailable',
     reasons: ['video-encoder'],
+  });
+});
+
+it('applies source styles only in advanced mode and renders frames only for visible slices', () => {
+  const style = createQuickEditSourceStyle({
+    id: 'style-1',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#223344ff',
+        layout: { padding: 16, cornerRadius: 8 },
+      },
+    },
+  })!;
+  const state = createQuickEditAdvancedState();
+  state.sourceStyles = [style];
+  const document = { edits: [], canvasComments: [] };
+
+  expect(hasSuppressedAdvancedFeatures(state)).toBe(true);
+  expect(resolveQuickEditEffectiveState(state).sourceStyles).toBeUndefined();
+  expect(resolveQuickEditExportPlan({ document, advanced: state })).toMatchObject({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+  });
+
+  state.ui.mode = 'advanced';
+  expect(resolveQuickEditEffectiveState(state).sourceStyles).toEqual([style]);
+  expect(resolveQuickEditExportPlan({ document, advanced: state })).toEqual({
+    kind: 'ready',
+    video: 'render',
+    audio: 'copy',
+    reasons: ['source-style'],
+  });
+
+  // A style completely hidden by a cut does not force frame rendering on its own.
+  state.audio.voiceoverSegments = buildReviewTimeMap(10, [
+    {
+      id: 'cut-all',
+      kind: 'cut',
+      start: 1,
+      end: 6,
+      requestedStart: 1,
+      requestedEnd: 6,
+    },
+  ]);
+  expect(resolveQuickEditExportPlan({ document, advanced: state })).toMatchObject({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
   });
 });

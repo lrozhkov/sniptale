@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { sameQuickEditCamera } from '../../features/video/review/advanced/motion-blur';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import { resolveQuickEditSourceAppearanceAtTime } from '../../features/video/review/advanced/source-style';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import { DEFAULT_QUICK_PREVIEW_PREFERENCES } from '../../features/video/preview/quick-preferences';
 import { translate, useAppLocale } from '../../platform/i18n';
@@ -94,6 +95,7 @@ function stagePresentationScene(
     outerFadePlan: props.outerFadePlan,
     source: { width: props.source.width, height: props.source.height },
     ...(props.scene?.sourceFilters ? { sourceFilters: props.scene.sourceFilters } : {}),
+    ...(props.scene?.sourceStyles?.length ? { sourceStyles: props.scene.sourceStyles } : {}),
     ...(props.scene?.canvas ? { canvas: props.scene.canvas } : {}),
     background: props.scene?.background ?? { enabled: false },
     ...(props.scene?.windowHeader ? { windowHeader: props.scene.windowHeader } : {}),
@@ -116,11 +118,25 @@ function pausedCameraOverride(
   source: ReviewSource
 ) {
   if (playing || !scene) return undefined;
-  const evaluated = evaluateQuickEditCameraAtTime(
-    scene.focus?.regions ?? [],
-    scene.focus?.time ?? 0,
-    { ...scene, source }
-  );
+  const time = scene.focus?.time ?? 0;
+  const appearance = scene.sourceStyles?.length
+    ? resolveQuickEditSourceAppearanceAtTime(
+        {
+          background: scene.background,
+          ...(scene.windowHeader ? { windowHeader: scene.windowHeader } : {}),
+          ...(scene.sourceFilters ? { sourceFilters: scene.sourceFilters } : {}),
+        },
+        scene.sourceStyles,
+        time
+      )
+    : null;
+  const evaluated = evaluateQuickEditCameraAtTime(scene.focus?.regions ?? [], time, {
+    ...scene,
+    ...(appearance
+      ? { background: appearance.background, windowHeader: appearance.windowHeader }
+      : {}),
+    source,
+  });
   return sameQuickEditCamera(scene.camera, evaluated) ? undefined : scene.camera;
 }
 

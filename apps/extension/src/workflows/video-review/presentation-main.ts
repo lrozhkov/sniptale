@@ -5,6 +5,7 @@ import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type InputAudioTrack }
 import type { PresentationCandidate } from '../../features/video/review/presentation-sequence';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { buildReviewTimeMap, reviewSegmentSourceTime } from '../../features/video/review/timeline';
+import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
 import type { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import type { CanvasCommentExport } from '../../features/video/review/comments';
 import type { ReviewClickCue } from '../../features/video/review/click-animation';
@@ -185,14 +186,18 @@ class PresentationMain {
       this.args.captionTimeMap ?? buildReviewTimeMap(this.args.index.duration, this.args.edits);
     if (
       this.args.fragmentOffset > 0 &&
-      (effective.captions || effective.annotationEffects) &&
+      (effective.captions || effective.annotationEffects || effective.sourceStyles?.length) &&
       !this.args.captionTimeMap
     )
       throw new Error('Fragment overlays require the full document time map.');
+    const sourceStyles = effective.sourceStyles?.length
+      ? projectQuickEditSourceStyles(effective.sourceStyles, documentSegments)
+      : undefined;
     this.scene = {
       ...(this.args.outerFadePlan ? { outerFadePlan: this.args.outerFadePlan } : {}),
       source,
       sourceFilters: effective.sourceFilters,
+      ...(sourceStyles?.length ? { sourceStyles } : {}),
       ...(effective.canvas ? { canvas: effective.canvas } : {}),
       background: effective.background,
       windowHeader: effective.windowHeader,

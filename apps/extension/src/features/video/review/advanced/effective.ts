@@ -14,6 +14,7 @@ import { resolvePresentationSettings } from './presentation';
 import { resolveOriginalSourceAudio } from './original-audio-mutes';
 import { projectReviewVoiceover } from '../voiceover-edits';
 import { projectReviewFocus } from '../focus-edits';
+import { projectQuickEditSourceStyles } from './source-style';
 import {
   projectReviewCursorMotions,
   projectReviewCursorPath,
@@ -113,6 +114,7 @@ export function resolveQuickEditEffectiveFeatures(
  */
 interface QuickEditEffectiveState extends QuickEditEffectiveFeatures {
   sourceFilters?: QuickEditAdvancedState['sourceFilters'];
+  sourceStyles?: QuickEditAdvancedState['sourceStyles'];
   zoomRegions: readonly QuickEditZoomRegion[];
   background: QuickEditBackgroundSettings;
   canvas: QuickEditCanvasSize | undefined;
@@ -170,6 +172,7 @@ export function resolveQuickEditEffectiveState(
   return {
     ...features,
     ...(state.sourceFilters ? { sourceFilters: state.sourceFilters } : {}),
+    ...(advanced && state.sourceStyles?.length ? { sourceStyles: state.sourceStyles } : {}),
     cursorMotions:
       advanced && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
         ? usesResultCursorClock(state)
@@ -429,6 +432,7 @@ function createCursorRegionProjection(
 
 export type QuickEditExportReason =
   | 'source-filters'
+  | 'source-style'
   | 'canvas'
   | 'window-header'
   | 'webcam'
@@ -553,6 +557,13 @@ export function resolveQuickEditExportPlan(args: {
     visual.push('key-animations');
   if (effective.sourceFilters && hasSourceImageFilters(effective.sourceFilters))
     visual.push('source-filters');
+  if (
+    effective.sourceStyles?.length &&
+    (!args.advanced.audio.voiceoverSegments ||
+      projectQuickEditSourceStyles(effective.sourceStyles, args.advanced.audio.voiceoverSegments)
+        .length > 0)
+  )
+    visual.push('source-style');
   if (effective.canvas) visual.push('canvas');
   if (effective.windowHeader) visual.push('window-header');
   if (effective.webcam) visual.push('webcam');
@@ -603,6 +614,7 @@ export function hasSuppressedAdvancedFeatures(state: QuickEditAdvancedState): bo
     !!state.cursorMotions?.length ||
     !!state.canvas ||
     !!state.windowHeader ||
+    !!state.sourceStyles?.length ||
     !!state.webcam?.enabled ||
     !!state.annotationEffects?.instances.length ||
     !!state.annotationEffects?.textClips?.length ||

@@ -68,6 +68,7 @@ export async function buildReviewGpuScene(args: {
     backgroundRevision: number;
     retainedDrift: boolean;
     backgroundSettings: PreviewScene['background'];
+    backgroundImage?: ImageBitmap | null;
     decorationRevision: object;
   }>;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
@@ -123,15 +124,19 @@ export async function buildReviewGpuScene(args: {
           0,
           1,
         ];
+  const sameArtworkBackground =
+    artwork.backgroundSettings === currentScene.background &&
+    (artwork.backgroundImage === undefined || artwork.backgroundImage === image);
   const drift =
-    artwork.retainedDrift && artwork.backgroundSettings === currentScene.background
+    artwork.retainedDrift && sameArtworkBackground
       ? reviewGpuStaticBackgroundDrift(currentScene.background)
       : null;
   const animatedEndpoint =
     currentScene.background.enabled &&
     hasSceneBackgroundMotion(currentScene.background.motion) &&
     currentGeometry.resultTime !== resultTime;
-  const needsEndpointPaint = !drift && (animatedEndpoint || artwork.retainedDrift);
+  const needsEndpointPaint =
+    !sameArtworkBackground || (!drift && (animatedEndpoint || artwork.retainedDrift));
   const endpointBackground = needsEndpointPaint
     ? primitives.raster('preview-gpu-transition-background', dimensions.backing, (context) => {
         const bgScale =
@@ -216,7 +221,7 @@ export async function buildReviewGpuScene(args: {
         ? {
             imageFilters: {
               stack: currentScene.sourceFilters,
-              projectTime: args.resultTime,
+              projectTime: currentGeometry.resultTime,
               logical: sourceImageFilterPlaneSize(currentScene.source, orientation?.rotation),
               ...(args.sourceFilterReuseToken
                 ? {
@@ -371,7 +376,7 @@ export async function buildReviewGpuScene(args: {
             id,
             layer.rect,
             currentScene.sourceFilters,
-            args.resultTime
+            currentGeometry.resultTime
           );
           if (!prepared) return [layer];
           density = Math.max(density, prepared.density);

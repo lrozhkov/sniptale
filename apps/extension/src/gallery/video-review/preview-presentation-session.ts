@@ -12,6 +12,10 @@ import {
   isRecordedCameraPathRefresh,
   sameReviewPreviewSceneKey,
 } from '../../workflows/video-review/preview-scene';
+import {
+  hasReviewPreviewSourceFilters,
+  resolveReviewPreviewSceneAtTime,
+} from '../../workflows/video-review/preview-source-style';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import {
   quickEditWebcamFrameAt,
@@ -455,8 +459,8 @@ class ManualPresentationSession {
       this.interacting ||
       input.interacting ||
       !this.sourceReady ||
-      this.current?.scene.sourceFilters?.filters.some((filter) => filter.enabled) ||
-      input.scene.sourceFilters?.filters.some((filter) => filter.enabled)
+      (this.current ? hasReviewPreviewSourceFilters(this.current.scene) : false) ||
+      hasReviewPreviewSourceFilters(input.scene)
     )
       return null;
     const targetSegmentId = cut.incoming?.segmentId;
@@ -1954,8 +1958,14 @@ function sameExactCameraPoseAtTime(
     )
   )
     return false;
-  const canonicalPrevious = { ...previous.scene, output: previous.dimensions.canonical };
-  const canonicalNext = { ...next.scene, output: next.dimensions.canonical };
+  const canonicalPrevious = {
+    ...resolveReviewPreviewSceneAtTime(previous.scene, resultTime),
+    output: previous.dimensions.canonical,
+  };
+  const canonicalNext = {
+    ...resolveReviewPreviewSceneAtTime(next.scene, resultTime),
+    output: next.dimensions.canonical,
+  };
   if (
     !exactSameCameraTransform(
       evaluateQuickEditCameraAtTime(previous.scene.zoomRegions, resultTime, canonicalPrevious),

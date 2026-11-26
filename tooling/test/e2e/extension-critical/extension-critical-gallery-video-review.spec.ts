@@ -2779,8 +2779,7 @@ for (const locale of ['ru', 'en'] as const) {
           .click();
         const sceneLabels = [
           'gallery.videoReview.canvas',
-          'gallery.videoReview.windowHeader',
-          'gallery.videoReview.background',
+          'videoEditor.sidebar.inspectorGroupStyle',
           'gallery.videoReview.presentation',
           'gallery.videoReview.watermark',
           'gallery.videoReview.captions',
@@ -2794,7 +2793,10 @@ for (const locale of ['ru', 'en'] as const) {
           ).toHaveCount(1);
         await categories
           .locator('nav')
-          .getByRole('button', { name: label('gallery.videoReview.background'), exact: true })
+          .getByRole('button', {
+            name: label('videoEditor.sidebar.inspectorGroupStyle'),
+            exact: true,
+          })
           .click();
         await button('gallery.videoReview.backgroundSolid').click();
         const paint = panel.locator('[data-ui="shared.ui.paint-selector.trigger"]');
@@ -3768,7 +3770,13 @@ for (const variant of [
       ).toHaveCount(0);
       await button('gallery.videoReview.advancedEditing').click();
       await button('gallery.videoReview.scene').click();
+      await dialog
+        .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
+        .click();
       await button('windowHeader.browser').click();
+      await dialog
+        .getByRole('tab', { name: label('gallery.videoReview.background'), exact: true })
+        .click();
       await button('gallery.videoReview.backgroundSolid').click();
       await dialog
         .locator('[data-ui="gallery.videoReview.gradientPresets"] button')
@@ -4072,7 +4080,13 @@ for (const variant of [
       const button = (key: Parameters<typeof translate>[0]) =>
         dialog.getByRole('button', { name: label(key), exact: true });
       await button('gallery.videoReview.advancedEditing').click();
-      await button('gallery.videoReview.scene').click();
+      const openHeader = async () => {
+        await button('gallery.videoReview.scene').click();
+        await dialog
+          .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
+          .click();
+      };
+      await openHeader();
       const section = dialog.locator('[data-ui="gallery.videoReview.windowHeader"]');
       const choose = async (
         key: 'gallery.videoReview.windowHeaderNone' | 'gallery.videoReview.windowHeaderBrowser'
@@ -4155,7 +4169,7 @@ for (const variant of [
       // Reopen commits the authored fields before testing removal as a separate history step.
       await button('common.actions.close').click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-      await button('gallery.videoReview.scene').click();
+      await openHeader();
       await expect(address).toHaveValue('https://sniptale.test/?a=1&b=2');
       await choose('gallery.videoReview.windowHeaderNone');
       await expect(stage.locator('img')).toHaveCount(0);
@@ -4187,7 +4201,7 @@ for (const variant of [
       await expect(framing).toHaveAttribute('data-view', 'result');
       await button('common.actions.close').click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-      await button('gallery.videoReview.scene').click();
+      await openHeader();
       await expect(title).toHaveValue('Browser & <title>');
       await expect(address).toHaveValue('https://sniptale.test/?a=1&b=2');
       const downloading = page.waitForEvent('download');
@@ -4241,7 +4255,7 @@ for (const variant of [
       } finally {
         input.dispose();
       }
-      await button('gallery.videoReview.scene').click();
+      await openHeader();
       await page.setViewportSize({ width: 1100, height: 560 });
       await address.scrollIntoViewIfNeeded();
       await expect(address).toBeInViewport();
@@ -4309,6 +4323,9 @@ for (const locale of ['en', 'ru'] as const) {
       await expect
         .poll(() => window.evaluate((node) => getComputedStyle(node).boxShadow))
         .not.toBe('none');
+      await dialog
+        .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
+        .click();
       await dialog
         .getByRole('button', { name: label('windowHeader.browser'), exact: true })
         .click();
@@ -4431,6 +4448,9 @@ for (const zoomBehavior of ['fixed', 'follow-video'] as const) {
       await corners.press('Enter');
       const chooseHeader = async (on: boolean) => {
         await dialog
+          .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
+          .click();
+        await dialog
           .getByRole('button', {
             name: label(on ? 'windowHeader.browser' : 'windowHeader.none'),
             exact: true,
@@ -4438,6 +4458,9 @@ for (const zoomBehavior of ['fixed', 'follow-video'] as const) {
           .click();
       };
       const chooseMotion = async (follows: boolean) => {
+        await dialog
+          .getByRole('tab', { name: label('gallery.videoReview.background'), exact: true })
+          .click();
         await button(
           follows
             ? 'gallery.videoReview.backgroundZoomWindow'

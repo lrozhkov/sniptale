@@ -1,23 +1,10 @@
-import { SourceImageFilterFields } from '../../ui/source-image-filter-fields';
-import { ReviewPresetField } from './preset-drawer';
-import { ReviewMediaPresetPreview } from './preset-preview';
 import { resolveQuickEditActiveFocusRegions } from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import { ReviewButton, ReviewDetails } from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
 import { WatermarkInspector } from '../../ui/watermark/inspector';
 import type { ComponentProps } from 'react';
-import {
-  Crop,
-  SlidersHorizontal,
-  Wallpaper,
-  Stamp,
-  AudioLines,
-  PanelTop,
-  Clapperboard,
-  Captions,
-  Navigation,
-} from 'lucide-react';
+import { Crop, Palette, Stamp, AudioLines, Clapperboard, Captions, Navigation } from 'lucide-react';
 import { ReviewCaptionSceneControls } from './caption-controls';
 import { ReviewInspectorSections, type ReviewInspectorSection } from './inspector-sections';
 import type { ReactNode } from 'react';
@@ -30,25 +17,9 @@ import type { QuickEditZoomRegionPatch } from '../../features/video/review/advan
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
-import {
-  ReviewCanvasSettings,
-  ReviewSceneAudio,
-  ReviewWindowHeaderSettings,
-} from './scene-inspector';
-import { ReviewBackgroundInspector } from './background-inspector';
+import { ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
+import { ReviewSourceStyleInspector } from './source-style-inspector';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
-
-const sourceFilterGroups = {
-  color: 'Color',
-  monochrome: 'Mono',
-  sepia: 'Mono',
-  blur: 'Texture',
-  sharpen: 'Texture',
-  pixelate: 'Texture',
-  vignette: 'Light',
-  grain: 'Texture',
-  bloom: 'Light',
-} as const;
 
 type ReviewAdvancedPanelsProps = {
   advanced: QuickEditAdvancedState;
@@ -203,75 +174,29 @@ export function ReviewSceneProperties(props: {
                 />
               ),
             },
-            ...(props.onSourceFilters
-              ? [
-                  {
-                    id: 'source-filters',
-                    label: translate('videoEditor.sidebar.sourceFiltersTitle'),
-                    icon: SlidersHorizontal,
-                    content: (
-                      <SourceImageFilterFields
-                        value={props.sourceFilters}
-                        disabled={props.busy}
-                        onChange={props.onSourceFilters}
-                        renderAdd={({ options, disabled, add }) => (
-                          <ReviewPresetField
-                            action
-                            layout="list"
-                            label={translate('videoEditor.sidebar.sourceFiltersAdd')}
-                            value={null}
-                            disabled={disabled}
-                            options={options.map((option) => ({
-                              ...option,
-                              categories: [
-                                translate(
-                                  `gallery.videoReview.presetDrawerGroup${sourceFilterGroups[option.value]}`
-                                ),
-                              ],
-                            }))}
-                            onChange={(option) => add(option.value)}
-                            renderPreview={(option, playing) => (
-                              <ReviewMediaPresetPreview
-                                sample={`review-filter-${option.value}`}
-                                playing={playing}
-                              />
-                            )}
-                          />
-                        )}
-                      />
-                    ),
-                  },
-                ]
-              : []),
             {
-              id: 'window-header',
-              label: translate('gallery.videoReview.windowHeader'),
-              icon: PanelTop,
+              id: 'style',
+              label: translate('videoEditor.sidebar.inspectorGroupStyle'),
+              icon: Palette,
               content: (
-                <ReviewWindowHeaderSettings
-                  identity={props.headerIdentity}
-                  header={props.windowHeader}
-                  onChange={props.onWindowHeader}
-                />
-              ),
-            },
-            {
-              id: 'background',
-              label: translate('gallery.videoReview.background'),
-              icon: Wallpaper,
-              content: (
-                <ReviewBackgroundInspector
+                <ReviewSourceStyleInspector
                   background={props.background}
+                  windowHeader={props.windowHeader}
+                  headerIdentity={props.headerIdentity}
+                  sourceFilters={props.sourceFilters}
+                  disabled={props.busy}
                   pending={props.pending}
-                  onImportImage={props.onImportImage}
-                  onPreview={(patch) =>
+                  onImportBackgroundImage={props.onImportImage}
+                  onBackgroundPreview={(patch) =>
                     props.onPreviewBackground?.(
                       patch ? updateQuickEditBackground(props.background, patch) : null
                     )
                   }
-                  onChange={(patch) =>
+                  onBackgroundChange={(patch) =>
                     props.setBackground((current) => updateQuickEditBackground(current, patch))
                   }
+                  onWindowHeaderChange={props.onWindowHeader}
+                  onSourceFiltersChange={props.onSourceFilters}
                 />
               ),
             },
@@ -355,14 +280,7 @@ export function ReviewSceneProperties(props: {
             (section) =>
               !props.track ||
               (props.track === 'source'
-                ? [
-                    'source-filters',
-                    'canvas',
-                    'window-header',
-                    'background',
-                    'presentation',
-                    'watermark',
-                  ]
+                ? ['canvas', 'style', 'presentation', 'watermark']
                 : props.track === 'cursorMotion'
                   ? ['cursor-path']
                   : props.track === 'text'

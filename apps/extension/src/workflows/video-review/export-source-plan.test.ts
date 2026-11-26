@@ -7,6 +7,8 @@ import { hasMagnificationDemand } from '../../features/video/composition/export-
 import { DEFAULT_CAMERA_PERSPECTIVE } from '../../features/video/project/motion/spatial';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 function fixture() {
   const advanced = createQuickEditAdvancedState();
   return {
@@ -161,4 +163,26 @@ it('plans every camera exposure for a scene lens while click magnification retai
   expect(plan.lenses.find((l) => l.kind === 'click')!.demands).toHaveLength(1);
   expect(new Set(plan.demands.map((d) => d.id)).size).toBe(plan.demands.length);
   expect(plan.demands.every((d) => d.sourceTime === 4 && d.passTime === 0.5)).toBe(true);
+});
+
+it('marks export magnification unknown when active sourceStyles can alter window geometry', () => {
+  const args = fixture();
+  args.advanced.sourceStyles = [
+    createQuickEditSourceStyle({
+      id: 'style-1',
+      placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#102030ff',
+          layout: { padding: 40, cornerRadius: 12 },
+        },
+      },
+    })!,
+  ];
+  // Basic mode suppresses styles, so static copy classification stays 'none'.
+  expect(classifyReviewExportMagnification(args)).toBe('none');
+  args.advanced.ui.mode = 'advanced';
+  expect(classifyReviewExportMagnification(args)).toBe('unknown');
 });

@@ -872,3 +872,33 @@ it('selects all four native publishers when the common editor history budget cha
     ])
   );
 });
+
+it('keeps source-style timeline changes on exact mounted gesture and commit proof', async () => {
+  const module = await importOwnerMap();
+  const { resolveLocalFocusedCoverageOwnerTests } =
+    await import('./focused-coverage-owner-tests.mjs');
+  const root = 'apps/extension/src/gallery/video-review';
+  const expected = [`${root}/timeline-selection.test.tsx`, `${root}/use-source-styles.test.tsx`];
+
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/source-style-timeline.tsx`)).toEqual(
+    expected
+  );
+  expect(resolveLocalFocusedCoverageOwnerTests(`${root}/source-style-timeline.tsx`)).toEqual(
+    expected
+  );
+});
+
+it('selects source-style retained-byte, retry and future-version admission proof for database migrations', async () => {
+  const module = await importOwnerMap();
+  const root = 'apps/extension/src/composition/persistence/infrastructure/indexed-db';
+
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/database-migrations.ts`)).toEqual(
+    expect.arrayContaining([
+      `${root}/schema-contracts.test.ts`,
+      `${root}/core.stores.fixture.test.ts`,
+      `${root}/source-style-admission.test.ts`,
+      `${root}/upgrade/core.test.ts`,
+      `${root}/upgrade/branch-integration.test.ts`,
+    ])
+  );
+});

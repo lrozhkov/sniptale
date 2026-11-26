@@ -21,7 +21,7 @@ export type { QuickEditVoiceoverAnchor } from '../time-segment';
 import type { QuickEditWebcam } from './webcam';
 import type { ReviewSpeechTranscript } from '../speech-transcript';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 36;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 37;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -298,6 +298,8 @@ export interface QuickEditAdvancedState extends QuickEditAdvancedContent {
 export interface QuickEditAdvancedContent {
   /** Source color processing is independent of presentation mode and overlay visibility. */
   sourceFilters?: import('../../../image-filters/contract').SourceImageFilterStack;
+  /** Non-overlapping authored overrides of the base background, window header, and source filters. */
+  sourceStyles?: QuickEditSourceStyle[];
   cursorMotionEnabled?: boolean;
   cursorMotions?: QuickEditCursorMotion[];
   cameraFollowDefaults?: import('../../project/camera/cursor-policy').CameraFollowSettings;
@@ -325,3 +327,16 @@ export interface QuickEditAdvancedContent {
 
 export type QuickEditCursorMotion = import('../../project/cursor-motion').CursorMotion &
   ReviewVisualPlacement;
+
+/**
+ * Authored source appearance override over one visual placement.
+ * Absent `windowHeader` or `sourceFilters` disable those families while active
+ * rather than inheriting the base document values.
+ */
+export interface QuickEditSourceStyle extends ReviewVisualPlacement {
+  id: string;
+  visualAnchor: NonNullable<ReviewVisualPlacement['visualAnchor']>;
+  background: QuickEditBackgroundSettings;
+  windowHeader?: QuickEditWindowHeader;
+  sourceFilters?: import('../../../image-filters/contract').SourceImageFilterStack;
+}

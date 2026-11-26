@@ -641,3 +641,81 @@ it('retains five unchanged focus buttons and dispatches only the latest committe
     await prepareGalleryTranslations('en');
   }
 });
+
+it('shows the Style tool only on the source track in advanced mode with busy and hint admission', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const onAdd = vi.fn();
+  const render = async (options: {
+    mode: 'basic' | 'advanced';
+    track?: Parameters<typeof ReviewTimelineToolbar>[0]['selectedTrack'];
+    busy?: boolean;
+    available?: boolean;
+    hint?: string;
+  }) => {
+    advanced.ui.mode = options.mode;
+    await act(async () =>
+      root.render(
+        <ReviewTimelineToolbar
+          selectedTrack={options.track ?? 'source'}
+          advanced={advanced}
+          busy={options.busy ?? false}
+          composerBusy={false}
+          selection={{ kind: 'point', time: 0 }}
+          edits={[]}
+          sourceStyleTool={{
+            available: options.available ?? true,
+            hint: options.hint,
+            onAdd,
+          }}
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          telemetryAvailable={false}
+          editing={{
+            mode: null,
+            rate: 2,
+            audio: 'speed',
+            exporter: { index: null, phase: 'idle' },
+            setCutting: vi.fn(),
+            toggle: vi.fn(),
+            canApply: vi.fn(() => true),
+            changeRate: vi.fn(),
+            changeAudio: vi.fn(),
+          }}
+        />
+      )
+    );
+  };
+  const styleButton = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.sourceStyleAdd"]');
+  try {
+    await render({ mode: 'basic' });
+    expect(styleButton()).toBeNull();
+    await render({ mode: 'advanced', track: 'zoom' });
+    expect(styleButton()).toBeNull();
+    await render({ mode: 'advanced', track: 'source' });
+    const button = styleButton()!;
+    expect(button).not.toBeNull();
+    expect(button.getAttribute('aria-label')).toBe(translate('gallery.videoReview.overlayStyle'));
+    expect(button.hasAttribute('data-review-toolbar-button')).toBe(true);
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+    expect(onAdd).toHaveBeenCalledOnce();
+    await render({
+      mode: 'advanced',
+      available: false,
+      hint: translate('gallery.videoReview.placement_occupied'),
+    });
+    expect(styleButton()?.disabled).toBe(true);
+    expect(styleButton()?.title).toBe(translate('gallery.videoReview.placement_occupied'));
+    await render({ mode: 'advanced', available: true, busy: true });
+    expect(styleButton()?.disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

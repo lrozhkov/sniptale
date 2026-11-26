@@ -30,6 +30,16 @@ import { createReviewExportDiagnostics } from './export-diagnostics';
 import { EffectRuntimeFrameError } from '../../features/video/composition/effect-runtime/runtime/frame-error';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { reviewAnnotationLayers } from './draw-annotation-text';
+import {
+  createQuickEditSourceStyle,
+  projectQuickEditSourceStyles,
+} from '../../features/video/review/advanced/source-style';
+import * as sourceImageFilter from '../../features/video/composition/canvas/source-image-filter';
+import { QuickEditExportUnavailable } from './export-unavailable';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
+import { createPreviewRenderResources } from './preview-render-resources';
+import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
+import type { ReviewPreviewStyleResources } from './preview-source-style';
 
 const io = vi.hoisted(() => ({
   order: [] as string[],
@@ -122,28 +132,36 @@ function setup() {
   const reservations: ReturnType<typeof vi.fn>[] = [];
   const resources: RenderResources = {
     canvas: vi.fn((_role, bounds) => {
-      const context = {
-        save: vi.fn(),
-        restore: vi.fn(),
-        setTransform: vi.fn(),
-        clearRect: vi.fn(),
-        rect: vi.fn(),
-        clip: vi.fn(),
-        scale: vi.fn(),
-        rotate: vi.fn(),
-        translate: vi.fn(),
-        drawImage: vi.fn(),
-        fillRect: vi.fn(() => io.order.push('outer-fade')),
-        measureText: vi.fn((text: string) => ({ width: text.length * 8 })),
-        beginPath: vi.fn(),
-        roundRect: vi.fn(),
-        fill: vi.fn(),
-        strokeText: vi.fn(),
-        fillText: vi.fn(() => io.order.push('captions')),
-      } as unknown as CanvasRenderingContext2D;
+      const canvas = Object.defineProperty({ ...bounds }, 'ownerDocument', {
+        value: typeof document === 'undefined' ? null : document,
+        configurable: true,
+      }) as unknown as HTMLCanvasElement;
+      const context = Object.defineProperty(
+        {
+          save: vi.fn(),
+          restore: vi.fn(),
+          setTransform: vi.fn(),
+          clearRect: vi.fn(),
+          rect: vi.fn(),
+          clip: vi.fn(),
+          scale: vi.fn(),
+          rotate: vi.fn(),
+          translate: vi.fn(),
+          drawImage: vi.fn(),
+          fillRect: vi.fn(() => io.order.push('outer-fade')),
+          measureText: vi.fn((text: string) => ({ width: text.length * 8 })),
+          beginPath: vi.fn(),
+          roundRect: vi.fn(),
+          fill: vi.fn(),
+          strokeText: vi.fn(),
+          fillText: vi.fn(() => io.order.push('captions')),
+        },
+        'canvas',
+        { value: canvas, configurable: true }
+      ) as unknown as CanvasRenderingContext2D;
       const release = vi.fn();
       leases.push({ release, context });
-      return { canvas: { ...bounds } as HTMLCanvasElement, context, release };
+      return { canvas, context, release };
     }),
     bytes: vi.fn(() => {
       const release = vi.fn();
@@ -1688,7 +1706,7 @@ it('reads archive history for both dissolve endpoint clocks before drawing their
       },
     },
   });
-  expect(read.mock.calls.map((call) => call[0])).toEqual([4, 1.9, 4]);
+  expect(read.mock.calls.map((call) => call[0])).toEqual([4, 1.9]);
   expect(io.frame.mock.calls.map((call) => call[1].cameraScale)).toEqual([2, 3]);
   output.release();
   prepared.release();
@@ -4327,5 +4345,1668 @@ it('previews a standalone transition with verified endpoints when the HTML captu
   } finally {
     prepared.release();
     renderer.dispose();
+  }
+});
+
+function makePngBlob(width: number, height: number): Blob {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(8, 13, false);
+  bytes.set([0x49, 0x48, 0x44, 0x52], 12);
+  view.setUint32(16, width, false);
+  view.setUint32(20, height, false);
+  bytes[24] = 8;
+  bytes[25] = 6;
+  return new Blob([bytes], { type: 'image/png' });
+}
+
+it('loads style bitmaps on demand and keeps annotation preparation across style edits', async () => {
+  const { resources, reservations } = setup();
+  const baseBlob = new Blob(['base']);
+  const styleBlob = makePngBlob(160, 90);
+  const baseBitmap = { width: 320, height: 180, close: vi.fn() } as unknown as ImageBitmap;
+  const styleBitmap = { width: 160, height: 90, close: vi.fn() } as unknown as ImageBitmap;
+  const headerBitmap = { width: 640, height: 30, close: vi.fn() } as unknown as ImageBitmap;
+  io.header.mockResolvedValueOnce(headerBitmap);
+  const readAsset = vi.fn(async (assetId: string) =>
+    assetId === 'asset:base' ? baseBlob : assetId === 'asset:style' ? styleBlob : null
+  );
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn(async (blob: Blob) => (blob === baseBlob ? baseBitmap : styleBitmap))
+  );
+  const f = await annotationsFixture();
+  const createExecutor = vi.fn(() => f.executor);
+  const segments = buildReviewTimeMap(10, []);
+  const makeStyle = (filterKind: 'blur' | 'sepia', padding = 72) =>
+    createQuickEditSourceStyle({
+      id: 'style-1',
+      placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'image',
+          assetId: 'asset:style',
+          imageFit: 'contain',
+          layout: { padding, cornerRadius: 18 },
+        },
+        sourceFilters: {
+          version: 1,
+          filters: [createSourceImageFilter(filterKind, `f-${filterKind}`)],
+        },
+      },
+    })!;
+  const baseInput = {
+    ...f.input,
+    background: {
+      enabled: true as const,
+      type: 'image' as const,
+      assetId: 'asset:base',
+      imageFit: 'cover' as const,
+      layout: { padding: 12, cornerRadius: 8 },
+    },
+    windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos' as const, title: 'Base' },
+    sourceStyles: projectQuickEditSourceStyles([makeStyle('blur')], segments),
+  };
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    renderer: 'legacy',
+    readAsset,
+    annotationExecutor: createExecutor,
+  });
+  const signal = new AbortController().signal;
+  try {
+    const prepared = await renderer.prepare(baseInput, dimensions, signal);
+    // Preparation loads only base assets; local Style assets remain demand-driven.
+    expect(readAsset.mock.calls.map(([id]) => id)).toEqual(['asset:base']);
+    expect(prepared.allocationAssets.backgroundBitmap).toEqual({ width: 320, height: 180 });
+    expect(prepared.allocationAssets.extraBackgroundBitmaps).toBeUndefined();
+    expect(resources.bytes).toHaveBeenCalledWith('preview-background-bitmap', 320 * 180 * 4);
+    expect(resources.bytes).not.toHaveBeenCalledWith('preview-background-bitmap', 160 * 90 * 4);
+
+    // Base frame (1.99) does not demand the styled asset.
+    (
+      await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 1.5,
+          resultTime: 1.99,
+          source: { timestamp: 1.5, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      )
+    ).release();
+    expect(readAsset.mock.calls.map(([id]) => id)).toEqual(['asset:base']);
+
+    // The styled frame caches its bitmap while the base frame uses baseBitmap.
+    for (const resultTime of [2, 4]) {
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 1.5,
+          resultTime,
+          source: { timestamp: 1.5, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      out.release();
+    }
+    expect(readAsset.mock.calls.map(([id]) => id)).toEqual(['asset:base', 'asset:style']);
+    expect(resources.bytes).toHaveBeenCalledWith('preview-background-bitmap', 160 * 90 * 4);
+    const calls = io.frame.mock.calls.slice(-3).map(([, req]) => req);
+    expect(calls[0]!.image).toBe(baseBitmap);
+    expect(calls[0]!.headerImage).toBe(headerBitmap);
+    expect(calls[0]!.sourceFilters).toBeUndefined();
+
+    expect(calls[1]!.image).toBe(styleBitmap);
+    expect(calls[1]!.headerImage).toBeNull();
+    expect(calls[1]!.sourceFilters?.filters[0]?.kind).toBe('blur');
+    // Styled interval has heavier padding inside the same fixed backing dimensions.
+    expect(calls[1]!.layout.videoRect.width).toBeLessThan(calls[0]!.layout.videoRect.width);
+
+    expect(calls[2]!.image).toBe(baseBitmap);
+    expect(calls[2]!.headerImage).toBe(headerBitmap);
+    expect(calls[2]!.sourceFilters).toBeUndefined();
+
+    // Filter and layout edits keep the cached bitmaps and annotation preparation.
+    const filterOnly = await renderer.prepare(
+      {
+        ...baseInput,
+        sourceStyles: projectQuickEditSourceStyles([makeStyle('sepia', 96)], segments),
+      },
+      dimensions,
+      signal
+    );
+    expect(readAsset).toHaveBeenCalledTimes(2);
+    expect(io.header).toHaveBeenCalledTimes(1);
+    expect(createExecutor).toHaveBeenCalledTimes(1);
+    const updatedOut = await renderer.render(
+      filterOnly,
+      {
+        ...frame(),
+        sourceTime: 1.5,
+        resultTime: 2.5,
+        source: { timestamp: 1.5, backing: dimensions.backing, draw: vi.fn() },
+      },
+      signal
+    );
+    expect(io.frame.mock.calls.at(-1)![1].sourceFilters?.filters[0]?.kind).toBe('sepia');
+    expect(io.frame.mock.calls.at(-1)![1].image).toBe(styleBitmap);
+    expect(createExecutor).toHaveBeenCalledTimes(1);
+    updatedOut.release();
+    prepared.release();
+    filterOnly.release();
+  } finally {
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(baseBitmap.close).toHaveBeenCalledOnce();
+  expect(styleBitmap.close).toHaveBeenCalledOnce();
+  expect(headerBitmap.close).toHaveBeenCalledOnce();
+  expect(reservations.every((release) => release.mock.calls.length === 1)).toBe(true);
+});
+
+it('rejects missing style background assets on demand without disturbing prepared base bitmaps', async () => {
+  const { resources, reservations } = setup();
+  const baseBlob = new Blob(['base']);
+  const baseBitmap = { width: 320, height: 180, close: vi.fn() } as unknown as ImageBitmap;
+  const readAsset = vi.fn(async (assetId: string) => (assetId === 'asset:base' ? baseBlob : null));
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn(async () => baseBitmap)
+  );
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'style-missing',
+    placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:missing',
+        imageFit: 'cover',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+  })!;
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy', readAsset });
+  const signal = new AbortController().signal;
+  try {
+    const prepared = await renderer.prepare(
+      {
+        ...scene(),
+        background: {
+          enabled: true,
+          type: 'image',
+          assetId: 'asset:base',
+          imageFit: 'cover',
+          layout: { padding: 12, cornerRadius: 8 },
+        },
+        sourceStyles: projectQuickEditSourceStyles([style], segments),
+      },
+      dimensions,
+      signal
+    );
+    // Base frame succeeds without touching the missing style asset.
+    const baseOut = await renderer.render(prepared, { ...frame(), resultTime: 0.5 }, signal);
+    baseOut.release();
+    expect(readAsset).toHaveBeenCalledTimes(1);
+    // Rendering inside the styled interval fails on demand with asset-missing.
+    await expect(renderer.render(prepared, { ...frame(), resultTime: 2 }, signal)).rejects.toThrow(
+      QuickEditExportUnavailable
+    );
+    expect(baseBitmap.close).not.toHaveBeenCalled();
+    prepared.release();
+  } finally {
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(baseBitmap.close).toHaveBeenCalledOnce();
+  expect(reservations.every((release) => release.mock.calls.length === 1)).toBe(true);
+});
+
+it('resolves distinct styled endpoints across a scene transition using fragment resultOffset', async () => {
+  const { resources } = setup();
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'style-right',
+    placement: { start: 6, end: 9, visualAnchor: anchorReviewVisualSource({ start: 6, end: 9 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 48, cornerRadius: 16 },
+      },
+      sourceFilters: {
+        version: 1,
+        filters: [createSourceImageFilter('sepia', 'right-sepia')],
+      },
+    },
+  })!;
+  const styled = {
+    ...scene(),
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: '#111111ff',
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(styled, dimensions, signal);
+  // Local transition seam is at 2.0; fragment resultOffset=4.0 shifts sides to global 5.8 (base) and 6.0 (style).
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'cut-join',
+      type: 'dissolve',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+  const right = { timestamp: 4, draw: vi.fn(), close: vi.fn() };
+  try {
+    const out = await renderer.render(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 1.8,
+        resultTime: 5.8,
+        source: { timestamp: 1.8, backing: dimensions.backing, draw: vi.fn() },
+        transition: { blend, frames: { left, right }, resultOffset: 4 },
+      },
+      signal
+    );
+    out.release();
+    expect(io.frame).toHaveBeenCalledTimes(2);
+    const [leftCall, rightCall] = io.frame.mock.calls.map(([, req]) => req);
+    expect(leftCall!.background).toMatchObject({ enabled: true, color: '#111111ff' });
+    expect(leftCall!.sourceFilters).toBeUndefined();
+    expect(rightCall!.background).toMatchObject({ enabled: true, color: '#224466ff' });
+    expect(rightCall!.sourceFilters?.filters[0]?.kind).toBe('sepia');
+  } finally {
+    prepared.release();
+    renderer.dispose();
+  }
+});
+
+it('filters styled video-only transition sides before blending without double-filtering the scene', async () => {
+  const { resources, leases } = setup();
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'style-left',
+    placement: { start: 0, end: 2, visualAnchor: anchorReviewVisualSource({ start: 0, end: 2 }) },
+    appearance: {
+      background: { enabled: false },
+      sourceFilters: {
+        version: 1,
+        filters: [createSourceImageFilter('monochrome', 'mono')],
+      },
+    },
+  })!;
+  const styled = {
+    ...scene(),
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const events: string[] = [];
+  let filteredCanvas: HTMLCanvasElement | undefined;
+  const filterSpy = vi
+    .spyOn(sourceImageFilter, 'withSourceImageFilterCanvas')
+    .mockImplementation((args, use) => {
+      events.push('filter:start');
+      const target = { drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+      args.paint(target, args.raster);
+      filteredCanvas = {
+        width: args.raster.width,
+        height: args.raster.height,
+      } as HTMLCanvasElement;
+      const result = use(filteredCanvas);
+      events.push('filter:end');
+      return result;
+    });
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(styled, dimensions, signal);
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'video-join',
+      type: 'dissolve',
+      scope: 'video',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  const movingDraw = vi.fn(() => {
+    events.push('side0:paint');
+  });
+  let side1Alpha: number | undefined;
+  const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+  const right = {
+    timestamp: 4,
+    draw: vi.fn((ctx: CanvasRenderingContext2D) => {
+      side1Alpha = ctx.globalAlpha;
+      events.push('side1:blend');
+    }),
+    close: vi.fn(),
+  };
+  try {
+    const out = await renderer.render(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 1.8,
+        resultTime: 1.8,
+        source: { timestamp: 1.8, backing: dimensions.backing, draw: movingDraw },
+        transition: { blend, frames: { left, right } },
+      },
+      signal
+    );
+    out.release();
+    // Side 0 (1.8, inside style) is filtered pre-blend using the admitted lease's ownerDocument;
+    // side 1 (2.0, outside style) is unfiltered.
+    expect(filterSpy).toHaveBeenCalledTimes(1);
+    expect(filterSpy.mock.calls[0]![0]).toMatchObject({
+      stack: style.sourceFilters,
+      projectTime: 1.8,
+      logical: styled.source,
+      ownerDocument: document,
+    });
+    expect(events).toEqual(['filter:start', 'side0:paint', 'filter:end', 'side1:blend']);
+    const transitionLease = leases[1]!;
+    expect(transitionLease.context.drawImage).toHaveBeenCalledTimes(1);
+    expect(transitionLease.context.drawImage).toHaveBeenCalledWith(
+      filteredCanvas,
+      0,
+      0,
+      dimensions.backing.width,
+      dimensions.backing.height
+    );
+    expect(movingDraw).toHaveBeenCalledOnce();
+    expect(right.draw).toHaveBeenCalledOnce();
+    expect(right.draw).toHaveBeenCalledWith(
+      transitionLease.context,
+      0,
+      0,
+      dimensions.backing.width,
+      dimensions.backing.height
+    );
+    expect(side1Alpha).toBe(blend.incoming);
+    // Final scene composition runs once after the single transition blend with sourceFilters suppressed.
+    expect(io.frame).toHaveBeenCalledTimes(1);
+    expect(io.frame.mock.invocationCallOrder[0]!).toBeGreaterThan(
+      right.draw.mock.invocationCallOrder[0]!
+    );
+    expect(io.frame.mock.calls[0]![1].sourceFilters).toBeUndefined();
+  } finally {
+    filterSpy.mockRestore();
+    prepared.release();
+    renderer.dispose();
+  }
+});
+
+it('keeps output dimensions fixed to base while local geometry and text follow style', async () => {
+  const { resources } = setup();
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'style-pad',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#334455ff',
+        layout: { padding: 96, cornerRadius: 20 },
+      },
+    },
+  })!;
+  const zoom = createQuickEditZoomRegion({ id: 'z1', at: 0, duration: 8 });
+  zoom.enter.duration = 0;
+  zoom.exit.duration = 0;
+  zoom.transform = { scale: 2, centerX: 0.5, centerY: 0.5 };
+  const viewportClip = {
+    ...createReviewAnnotationTextClip('vp-text', 'Viewport', 0, 8, 0),
+    attachment: 'viewport' as const,
+  };
+  const contentClip = {
+    ...createReviewAnnotationTextClip('ct-text', 'Content', 0, 8, 1),
+    attachment: 'content' as const,
+  };
+  const styled = {
+    ...scene(),
+    zoomRegions: [zoom],
+    annotationEffects: {
+      lane: { enabled: true, instances: [], textClips: [viewportClip, contentClip] },
+      snapshots: [],
+      segments,
+    },
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(styled, dimensions, signal);
+  try {
+    const baseOut = await renderer.render(prepared, { ...frame(), resultTime: 1 }, signal);
+    const styleOut = await renderer.render(prepared, { ...frame(), resultTime: 3 }, signal);
+    expect(baseOut.canvas.width).toBe(dimensions.backing.width);
+    expect(styleOut.canvas.width).toBe(dimensions.backing.width);
+    expect(styleOut.geometry!.logical).toEqual(dimensions.canonical);
+    // Styled padding changes the content videoTransform while canonical viewport dimensions stay unchanged.
+    expect(styleOut.geometry!.layout.videoTransform.width).toBeLessThan(
+      baseOut.geometry!.layout.videoTransform.width
+    );
+    const overlayArgs = io.overlays.mock.calls.slice(-2).map(([arg]) => arg);
+    expect(overlayArgs[0]!.annotationText.viewport).toEqual(dimensions.canonical);
+    expect(overlayArgs[1]!.annotationText.viewport).toEqual(dimensions.canonical);
+    expect(overlayArgs[1]!.scene.layout.videoTransform.width).toBeLessThan(
+      overlayArgs[0]!.scene.layout.videoTransform.width
+    );
+    baseOut.release();
+    styleOut.release();
+  } finally {
+    prepared.release();
+    renderer.dispose();
+  }
+});
+
+it.each(['none', 'distant'] as const)(
+  'joins raw video then applies base filters once for video-only transitions with %s local style',
+  async (mode) => {
+    const { resources, leases } = setup();
+    const baseFilters = {
+      version: 1 as const,
+      filters: [createSourceImageFilter('blur', 'base-blur')],
+    };
+    const segments = buildReviewTimeMap(12, []);
+    const distantStyle = createQuickEditSourceStyle({
+      id: 'distant-style',
+      placement: {
+        start: 8,
+        end: 10,
+        visualAnchor: anchorReviewVisualSource({ start: 8, end: 10 }),
+      },
+      appearance: {
+        background: { enabled: false },
+        sourceFilters: {
+          version: 1,
+          filters: [createSourceImageFilter('sepia', 'distant-sepia')],
+        },
+      },
+    })!;
+    const inputScene = {
+      ...scene(),
+      sourceFilters: baseFilters,
+      ...(mode === 'distant'
+        ? { sourceStyles: projectQuickEditSourceStyles([distantStyle], segments) }
+        : {}),
+    };
+    const filterSpy = vi.spyOn(sourceImageFilter, 'withSourceImageFilterCanvas');
+    const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+    const signal = new AbortController().signal;
+    const prepared = await renderer.prepare(inputScene, dimensions, signal);
+    const blend = reviewCutTransitionAt(1.8, [
+      {
+        id: 'video-join',
+        type: 'dissolve',
+        scope: 'video',
+        seam: 2,
+        before: 1,
+        after: 1,
+        left: { start: 0, end: 2 },
+        right: { start: 4, end: 8 },
+      },
+    ])!;
+    const movingDraw = vi.fn();
+    const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+    const right = { timestamp: 4, draw: vi.fn(), close: vi.fn() };
+    try {
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 1.8,
+          resultTime: 1.8,
+          source: { timestamp: 1.8, backing: dimensions.backing, draw: movingDraw },
+          transition: { blend, frames: { left, right } },
+        },
+        signal
+      );
+      out.release();
+      // Neither side is pre-filtered before joining; both raw sides draw directly into the transition raster.
+      expect(filterSpy).not.toHaveBeenCalled();
+      const transitionLease = leases[1]!;
+      expect(movingDraw).toHaveBeenCalledWith(
+        transitionLease.context,
+        0,
+        0,
+        dimensions.backing.width,
+        dimensions.backing.height
+      );
+      expect(right.draw).toHaveBeenCalledWith(
+        transitionLease.context,
+        0,
+        0,
+        dimensions.backing.width,
+        dimensions.backing.height
+      );
+      // Base filters are applied once after the raw join at current resultTime (1.8).
+      expect(io.frame).toHaveBeenCalledTimes(1);
+      expect(io.frame.mock.calls[0]![1].sourceFilters).toEqual(baseFilters);
+      expect(io.frame.mock.calls[0]![1].currentTime).toBe(1.8);
+    } finally {
+      filterSpy.mockRestore();
+      prepared.release();
+      renderer.dispose();
+    }
+  }
+);
+
+it('pre-filters the base side of a video transition with a filterless styled side', async () => {
+  const { resources, leases } = setup();
+  const baseFilters = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'base-blur')],
+  };
+  const segments = buildReviewTimeMap(10, []);
+  const clearStyle = createQuickEditSourceStyle({
+    id: 'clear-right',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    appearance: {
+      background: { enabled: false },
+    },
+  })!;
+  const inputScene = {
+    ...scene(),
+    sourceFilters: baseFilters,
+    sourceStyles: projectQuickEditSourceStyles([clearStyle], segments),
+  };
+  const filterSpy = vi
+    .spyOn(sourceImageFilter, 'withSourceImageFilterCanvas')
+    .mockImplementation((args, use) => {
+      const target = { drawImage: vi.fn() } as unknown as CanvasRenderingContext2D;
+      args.paint(target, args.raster);
+      return use({
+        width: args.raster.width,
+        height: args.raster.height,
+      } as HTMLCanvasElement);
+    });
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(inputScene, dimensions, signal);
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'video-join-mixed',
+      type: 'dissolve',
+      scope: 'video',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  const movingDraw = vi.fn();
+  const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+  const right = { timestamp: 4, draw: vi.fn(), close: vi.fn() };
+  try {
+    const out = await renderer.render(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 1.8,
+        resultTime: 1.8,
+        source: { timestamp: 1.8, backing: dimensions.backing, draw: movingDraw },
+        transition: { blend, frames: { left, right } },
+      },
+      signal
+    );
+    out.release();
+    // Side 0 (1.8, base) is pre-filtered with baseFilters; side 1 (2.0, local style without filters) stays raw.
+    expect(filterSpy).toHaveBeenCalledTimes(1);
+    expect(filterSpy.mock.calls[0]![0]).toMatchObject({
+      stack: baseFilters,
+      projectTime: 1.8,
+    });
+    const transitionLease = leases[1]!;
+    expect(right.draw).toHaveBeenCalledWith(
+      transitionLease.context,
+      0,
+      0,
+      dimensions.backing.width,
+      dimensions.backing.height
+    );
+    // Scene composition suppresses post-filtering so side 1 is not filtered and side 0 is not double-filtered.
+    expect(io.frame).toHaveBeenCalledTimes(1);
+    expect(io.frame.mock.calls[0]![1].sourceFilters).toBeUndefined();
+  } finally {
+    filterSpy.mockRestore();
+    prepared.release();
+    renderer.dispose();
+  }
+});
+
+it('bounds style bitmaps across 120 slots, offset transitions, and resize', async () => {
+  const { resources, reservations } = setup();
+  const liveBitmaps = new Set<ImageBitmap>();
+  let peakLiveBitmaps = 0;
+  const trackBitmap = (width: number, height: number) => {
+    const bitmap = {
+      width,
+      height,
+      close: vi.fn(() => {
+        liveBitmaps.delete(bitmap);
+      }),
+    } as unknown as ImageBitmap;
+    liveBitmaps.add(bitmap);
+    peakLiveBitmaps = Math.max(peakLiveBitmaps, liveBitmaps.size);
+    return bitmap;
+  };
+  const readAsset = vi.fn(async (_assetId: string) => makePngBlob(160, 90));
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn(async () => trackBitmap(160, 90))
+  );
+  io.header.mockImplementation(
+    async (
+      _url: string,
+      _signal: AbortSignal,
+      options?: { backing: { width: number; height: number } }
+    ) => trackBitmap(options?.backing.width ?? 640, options?.backing.height ?? 30)
+  );
+
+  const f = await annotationsFixture();
+  const createExecutor = vi.fn(() => f.executor);
+  const segments = buildReviewTimeMap(120, []);
+  const styles = Array.from({ length: 120 }, (_, index) =>
+    createQuickEditSourceStyle({
+      id: `style-${index}`,
+      placement: {
+        start: index,
+        end: index + 1,
+        visualAnchor: anchorReviewVisualSource({ start: index, end: index + 1 }),
+      },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'image',
+          assetId: `asset:slot-${index}`,
+          imageFit: 'cover',
+          layout: { padding: 16, cornerRadius: 8 },
+        },
+        windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: `Slot ${index}` },
+      },
+    })!
+  );
+  const inputScene = {
+    ...f.input,
+    sourceStyles: projectQuickEditSourceStyles(styles, segments),
+  };
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    renderer: 'legacy',
+    readAsset,
+    annotationExecutor: createExecutor,
+  });
+  const signal = new AbortController().signal;
+  try {
+    const prepared = await renderer.prepare(inputScene, dimensions, signal);
+    // Zero style assets are eagerly decoded during prepare().
+    expect(readAsset).not.toHaveBeenCalled();
+    expect(io.header).not.toHaveBeenCalled();
+
+    // Render all 120 styled slots sequentially; live bitmaps stay strictly bounded.
+    for (let index = 0; index < 120; index++) {
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: index + 0.5,
+          resultTime: index + 0.5,
+          source: { timestamp: index + 0.5, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      out.release();
+    }
+    expect(readAsset).toHaveBeenCalledTimes(120);
+    // In this suite reviewWindowHeaderUrl is mocked to a constant URL, so identical header keys deduplicate to 1 load.
+    expect(io.header).toHaveBeenCalledTimes(1);
+    expect(peakLiveBitmaps).toBeLessThanOrEqual(9);
+    // Late styled asset readiness never re-prepared annotations.
+    expect(createExecutor).toHaveBeenCalledTimes(1);
+
+    // Scene transition with fragment resultOffset=10 resolves endpoint style assets at global 11.8 and 12.0.
+    const blend = reviewCutTransitionAt(1.8, [
+      {
+        id: 'offset-join',
+        type: 'dissolve',
+        seam: 2,
+        before: 1,
+        after: 1,
+        left: { start: 0, end: 2 },
+        right: { start: 4, end: 8 },
+      },
+    ])!;
+    const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+    const right = { timestamp: 4, draw: vi.fn(), close: vi.fn() };
+    const beforeOffsetReads = readAsset.mock.calls.length;
+    const offsetOut = await renderer.render(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 1.8,
+        resultTime: 11.8,
+        source: { timestamp: 1.8, backing: dimensions.backing, draw: vi.fn() },
+        transition: { blend, frames: { left, right }, resultOffset: 10 },
+      },
+      signal
+    );
+    offsetOut.release();
+    expect(readAsset.mock.calls.slice(beforeOffsetReads).map(([id]) => id)).toEqual([
+      'asset:slot-11',
+      'asset:slot-12',
+    ]);
+
+    // Resizing backing dimensions disposes old style bitmaps and loads style header at the resized backing.
+    const resizedDimensions = {
+      canonical: dimensions.canonical,
+      backing: { width: 1280, height: 720 },
+    };
+    const resizedPrepared = await renderer.prepare(inputScene, resizedDimensions, signal);
+    expect(liveBitmaps.size).toBe(0);
+    const headersBeforeResize = io.header.mock.calls.length;
+    const resizedOut = await renderer.render(
+      resizedPrepared,
+      {
+        ...frame(),
+        sourceTime: 0.5,
+        resultTime: 0.5,
+        source: { timestamp: 0.5, backing: resizedDimensions.backing, draw: vi.fn() },
+      },
+      signal
+    );
+    resizedOut.release();
+    const resizedHeaderCall = io.header.mock.calls[headersBeforeResize]!;
+    expect(resizedHeaderCall[2]?.backing.width).toBeGreaterThan(
+      io.header.mock.calls[0]![2]?.backing.width
+    );
+    prepared.release();
+    resizedPrepared.release();
+  } finally {
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(liveBitmaps.size).toBe(0);
+  expect(reservations.every((release) => release.mock.calls.length === 1)).toBe(true);
+});
+
+it('reserves 40MP probed style bytes through real allocation limits and bounds rapid seek aborts', async () => {
+  const resources = createPreviewRenderResources({
+    maximumManagedBytes: 1024 * 1024,
+    maximumCanvases: 16,
+    createCanvas: () => {
+      const canvas = Object.defineProperty({ width: 0, height: 0 }, 'ownerDocument', {
+        value: typeof document === 'undefined' ? null : document,
+        configurable: true,
+      }) as unknown as HTMLCanvasElement;
+      const context = Object.defineProperty(
+        {
+          save: vi.fn(),
+          restore: vi.fn(),
+          setTransform: vi.fn(),
+          clearRect: vi.fn(),
+          rect: vi.fn(),
+          clip: vi.fn(),
+          scale: vi.fn(),
+          rotate: vi.fn(),
+          translate: vi.fn(),
+          drawImage: vi.fn(),
+          fillRect: vi.fn(),
+          measureText: vi.fn(() => ({ width: 10 })),
+          beginPath: vi.fn(),
+          roundRect: vi.fn(),
+          fill: vi.fn(),
+          strokeText: vi.fn(),
+          fillText: vi.fn(),
+        },
+        'canvas',
+        { value: canvas, configurable: true }
+      ) as unknown as CanvasRenderingContext2D;
+      (canvas as unknown as { getContext: () => CanvasRenderingContext2D }).getContext = () =>
+        context;
+      return canvas;
+    },
+  });
+
+  const gates = new Map<string, ReturnType<typeof Promise.withResolvers<ImageBitmap>>>();
+  const blobIds = new WeakMap<Blob, string>();
+  let activeDecodes = 0;
+  let peakDecodes = 0;
+  const closedBitmaps: { id: string; closed: boolean }[] = [];
+  const makeTracked = (id: string, width: number, height: number) => {
+    const record = { id, closed: false };
+    closedBitmaps.push(record);
+    return {
+      width,
+      height,
+      close: vi.fn(() => {
+        record.closed = true;
+      }),
+    } as unknown as ImageBitmap;
+  };
+  const readAsset = vi.fn(async (assetId: string) => {
+    const blob = makePngBlob(8000, 5000);
+    blobIds.set(blob, assetId);
+    return blob;
+  });
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn((blob: Blob) => {
+      const id = blobIds.get(blob)!;
+      activeDecodes++;
+      peakDecodes = Math.max(peakDecodes, activeDecodes);
+      const gate = Promise.withResolvers<ImageBitmap>();
+      gates.set(id, gate);
+      return gate.promise.finally(() => {
+        activeDecodes--;
+      });
+    })
+  );
+
+  const segments = buildReviewTimeMap(10, []);
+  const styles = Array.from({ length: 8 }, (_, index) =>
+    createQuickEditSourceStyle({
+      id: `style-40mp-${index}`,
+      placement: {
+        start: index,
+        end: index + 1,
+        visualAnchor: anchorReviewVisualSource({ start: index, end: index + 1 }),
+      },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'image',
+          assetId: `asset:40mp-${index}`,
+          imageFit: 'cover',
+          layout: { padding: 12, cornerRadius: 8 },
+        },
+      },
+    })!
+  );
+  const inputScene = {
+    ...scene(),
+    sourceStyles: projectQuickEditSourceStyles(styles, segments),
+  };
+  const renderer = createReviewPreviewRenderer({
+    resources,
+    renderer: 'legacy',
+    readAsset,
+    allocation: {
+      describe: () => ({
+        publication: { backing: dimensions.backing, previousFront: null },
+        admission: {
+          source: null,
+          camera: { retained: null, active: null },
+          transition: null,
+        },
+        assets: {
+          headerBitmap: null,
+          backgroundBitmap: null,
+          watermark: null,
+          previousWatermarkCache: null,
+        },
+        background: null,
+        scene: {
+          transitionRaster: null,
+          windowRaster: null,
+          motionPass: null,
+          spatial: null,
+          spotlight: null,
+          border: null,
+          denseCommentGradient: null,
+          denseBackgroundGradient: null,
+        },
+      }),
+      replaceLimits: (limits) => resources.replaceLimits(limits),
+    },
+  });
+  const signal = new AbortController().signal;
+  try {
+    const prepared = await renderer.prepare(inputScene, dimensions, signal);
+
+    // 1. Two legal 40MP transition endpoints coexist simultaneously through real PreviewRenderResources.
+    const blend = reviewCutTransitionAt(0.8, [
+      {
+        id: 'join-40mp',
+        type: 'dissolve',
+        seam: 1,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 1 },
+        right: { start: 1, end: 2 },
+      },
+    ])!;
+    const left = { timestamp: 0.9, draw: vi.fn(), close: vi.fn() };
+    const right = { timestamp: 1, draw: vi.fn(), close: vi.fn() };
+    const transitionRender = renderer.render(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 0.8,
+        resultTime: 0.8,
+        source: { timestamp: 0.8, backing: dimensions.backing, draw: vi.fn() },
+        transition: { blend, frames: { left, right } },
+      },
+      signal
+    );
+    await vi.waitFor(() => {
+      expect(gates.has('asset:40mp-0')).toBe(true);
+      expect(gates.has('asset:40mp-1')).toBe(true);
+    });
+    // Both 40MP conservative reservations (320,000,000 bytes) are admitted before createImageBitmap settles.
+    expect(resources.counters.managedBytes).toBeGreaterThanOrEqual(2 * 40_000_000 * 4);
+    gates.get('asset:40mp-0')!.resolve(makeTracked('asset:40mp-0', 8000, 5000));
+    gates.get('asset:40mp-1')!.resolve(makeTracked('asset:40mp-1', 8000, 5000));
+    const out = await transitionRender;
+    out.release();
+    // Both oversized 40MP bitmaps retire promptly after the transition lease releases.
+    expect(closedBitmaps.filter((entry) => entry.closed)).toHaveLength(2);
+
+    // 2. Rapid sequential seeks that abort during createImageBitmap stay bounded at <= 2 physical decodes.
+    for (let i = 2; i < 8; i++) {
+      const seekAbort = new AbortController();
+      const pending = renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: i + 0.5,
+          resultTime: i + 0.5,
+          source: { timestamp: i + 0.5, backing: dimensions.backing, draw: vi.fn() },
+        },
+        seekAbort.signal
+      );
+      if (i < 4) {
+        await vi.waitFor(() => expect(gates.has(`asset:40mp-${i}`)).toBe(true));
+      } else {
+        await Promise.resolve();
+        await Promise.resolve();
+      }
+      seekAbort.abort();
+      await expect(pending).rejects.toThrow();
+    }
+    expect(peakDecodes).toBeLessThanOrEqual(2);
+    expect(gates.has('asset:40mp-2')).toBe(true);
+    expect(gates.has('asset:40mp-3')).toBe(true);
+    expect(gates.has('asset:40mp-4')).toBe(false);
+    // Orphaned decodes keep their probed 40MP charge until settlement, then close stale bitmaps.
+    expect(resources.counters.managedBytes).toBeGreaterThanOrEqual(2 * 40_000_000 * 4);
+    gates.get('asset:40mp-2')!.resolve(makeTracked('asset:40mp-2', 8000, 5000));
+    gates.get('asset:40mp-3')!.resolve(makeTracked('asset:40mp-3', 8000, 5000));
+    await vi.waitFor(() => expect(closedBitmaps.every((entry) => entry.closed)).toBe(true));
+    prepared.release();
+  } finally {
+    renderer.dispose();
+    resources.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(resources.counters.managedBytes).toBe(0);
+});
+
+it('verifies local style background even when matching retained unvalidated base bitmap', async () => {
+  const { resources } = setup();
+  const baseBitmap = { width: 320, height: 180, close: vi.fn() } as unknown as ImageBitmap;
+  const unverifiedBlob = new Blob(['unverified-base-blob']);
+  const readAsset = vi.fn(async () => unverifiedBlob);
+  const createBitmapSpy = vi.fn(async () => baseBitmap);
+  vi.stubGlobal('createImageBitmap', createBitmapSpy);
+
+  const noStyleScene = {
+    ...scene(),
+    background: {
+      enabled: true as const,
+      type: 'image' as const,
+      assetId: 'asset:same',
+      imageFit: 'cover' as const,
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+  };
+  const segments = buildReviewTimeMap(10, []);
+  const sameIdStyle = createQuickEditSourceStyle({
+    id: 'style-same',
+    placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:same',
+        imageFit: 'contain',
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+    },
+  })!;
+  const styledScene = {
+    ...noStyleScene,
+    sourceStyles: projectQuickEditSourceStyles([sameIdStyle], segments),
+  };
+
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy', readAsset });
+  const signal = new AbortController().signal;
+  try {
+    // 1. Normal no-Style scene prepares and renders with its base bitmap as before.
+    const basePrepared = await renderer.prepare(noStyleScene, dimensions, signal);
+    const baseOut = await renderer.render(basePrepared, { ...frame(), resultTime: 1 }, signal);
+    expect(io.frame.mock.calls.at(-1)![1].image).toBe(baseBitmap);
+    baseOut.release();
+    expect(createBitmapSpy).toHaveBeenCalledTimes(1);
+
+    // 2. Adding a local Style referencing the same assetId retains base assets on prepare,
+    //    keeps base intervals working, and rejects the unverified blob inside the Style without
+    //    reusing the unvalidated base bitmap or calling createImageBitmap again.
+    const styledPrepared = await renderer.prepare(styledScene, dimensions, signal);
+    const outsideOut = await renderer.render(styledPrepared, { ...frame(), resultTime: 1 }, signal);
+    expect(io.frame.mock.calls.at(-1)![1].image).toBe(baseBitmap);
+    outsideOut.release();
+
+    await expect(
+      renderer.render(styledPrepared, { ...frame(), resultTime: 2.5 }, signal)
+    ).rejects.toThrow();
+    expect(createBitmapSpy).toHaveBeenCalledTimes(1);
+    basePrepared.release();
+    styledPrepared.release();
+  } finally {
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(baseBitmap.close).toHaveBeenCalledOnce();
+});
+
+it('probes and validates cold shared base/style background before decoding, and loads valid typed PNGs', async () => {
+  const segments = buildReviewTimeMap(10, []);
+  const sharedStyle = createQuickEditSourceStyle({
+    id: 'style-shared-cold',
+    placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:shared',
+        imageFit: 'contain',
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+    },
+  })!;
+  const coldStyledScene = {
+    ...scene(),
+    background: {
+      enabled: true as const,
+      type: 'image' as const,
+      assetId: 'asset:shared',
+      imageFit: 'cover' as const,
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+    sourceStyles: projectQuickEditSourceStyles([sharedStyle], segments),
+  };
+  const signal = new AbortController().signal;
+
+  // 1. Malformed shared image in cold one-scene case is refused before createImageBitmap or reservation.
+  {
+    const { resources, reservations } = setup();
+    const malformedBlob = new Blob(
+      ['<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"/>'],
+      { type: 'image/png' }
+    );
+    const createBitmapSpy = vi.fn();
+    vi.stubGlobal('createImageBitmap', createBitmapSpy);
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      readAsset: vi.fn(async () => malformedBlob),
+    });
+    try {
+      await expect(renderer.prepare(coldStyledScene, dimensions, signal)).rejects.toThrow();
+      expect(createBitmapSpy).not.toHaveBeenCalled();
+      expect(reservations).toHaveLength(0);
+    } finally {
+      renderer.dispose();
+    }
+  }
+
+  // 2. Decoded size mismatch on cold shared base/style rejects, closes bitmap, and releases reservation.
+  {
+    const { resources, reservations } = setup();
+    const mismatchedBitmap = { width: 320, height: 181, close: vi.fn() } as unknown as ImageBitmap;
+    const createBitmapSpy = vi.fn(async () => mismatchedBitmap);
+    vi.stubGlobal('createImageBitmap', createBitmapSpy);
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      readAsset: vi.fn(async () => makePngBlob(320, 180)),
+    });
+    try {
+      await expect(renderer.prepare(coldStyledScene, dimensions, signal)).rejects.toThrow(
+        'do not match declared dimensions'
+      );
+      expect(createBitmapSpy).toHaveBeenCalledTimes(1);
+      expect(mismatchedBitmap.close).toHaveBeenCalledOnce();
+      expect(reservations).toHaveLength(1);
+      expect(reservations[0]).toHaveBeenCalledOnce();
+    } finally {
+      renderer.dispose();
+    }
+  }
+
+  // 3. Valid typed PNG shared asset prepares, reserves exact bytes, renders both intervals, and disposes cleanly.
+  {
+    const { resources, reservations } = setup();
+    const baseBitmap = { width: 320, height: 180, close: vi.fn() } as unknown as ImageBitmap;
+    const localBitmap = { width: 320, height: 180, close: vi.fn() } as unknown as ImageBitmap;
+    const createBitmapSpy = vi
+      .fn()
+      .mockResolvedValueOnce(baseBitmap)
+      .mockResolvedValueOnce(localBitmap);
+    vi.stubGlobal('createImageBitmap', createBitmapSpy);
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      readAsset: vi.fn(async () => makePngBlob(320, 180)),
+    });
+    try {
+      const prepared = await renderer.prepare(coldStyledScene, dimensions, signal);
+      expect(resources.bytes).toHaveBeenCalledWith('preview-background-bitmap', 320 * 180 * 4);
+      const outside = await renderer.render(prepared, { ...frame(), resultTime: 1 }, signal);
+      expect(io.frame.mock.calls.at(-1)![1].image).toBe(baseBitmap);
+      outside.release();
+      const inside = await renderer.render(prepared, { ...frame(), resultTime: 2.5 }, signal);
+      expect(io.frame.mock.calls.at(-1)![1].image).toBe(localBitmap);
+      inside.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+    }
+    expect(baseBitmap.close).toHaveBeenCalledOnce();
+    expect(localBitmap.close).toHaveBeenCalledOnce();
+    expect(reservations.every((release) => release.mock.calls.length === 1)).toBe(true);
+  }
+});
+
+it('keeps cold shared base reservation until deferred decode settles on abort or rejection', async () => {
+  const segments = buildReviewTimeMap(10, []);
+  const sharedStyle = createQuickEditSourceStyle({
+    id: 'style-shared-deferred',
+    placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:shared-deferred',
+        imageFit: 'contain',
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+    },
+  })!;
+  const coldStyledScene = {
+    ...scene(),
+    background: {
+      enabled: true as const,
+      type: 'image' as const,
+      assetId: 'asset:shared-deferred',
+      imageFit: 'cover' as const,
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+    sourceStyles: projectQuickEditSourceStyles([sharedStyle], segments),
+  };
+  const expectedBytes = 320 * 180 * 4;
+
+  // 1. Aborting after createImageBitmap starts retains accounting until settlement, then closes and releases once.
+  {
+    const baseResources = createPreviewRenderResources({
+      maximumManagedBytes: 1024 * 1024,
+      maximumCanvases: 4,
+    });
+    const releases: ReturnType<typeof vi.fn>[] = [];
+    const resources: RenderResources = {
+      canvas: (...args) => baseResources.canvas(...args),
+      bytes: (role, bytes) => {
+        const lease = baseResources.bytes(role, bytes);
+        const release = vi.fn(() => lease.release());
+        releases.push(release);
+        return { release };
+      },
+    };
+    const decodeGate = Promise.withResolvers<ImageBitmap>();
+    const createBitmapSpy = vi.fn(() => decodeGate.promise);
+    vi.stubGlobal('createImageBitmap', createBitmapSpy);
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      readAsset: vi.fn(async () => makePngBlob(320, 180)),
+    });
+    const controller = new AbortController();
+    try {
+      const pending = renderer.prepare(coldStyledScene, dimensions, controller.signal);
+      const rejected = expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+      await vi.waitFor(() => expect(createBitmapSpy).toHaveBeenCalledTimes(1));
+      expect(releases).toHaveLength(1);
+      expect(baseResources.counters.managedBytes).toBe(expectedBytes);
+
+      controller.abort();
+      await Promise.resolve();
+      expect(releases[0]).not.toHaveBeenCalled();
+      expect(baseResources.counters.managedBytes).toBe(expectedBytes);
+
+      const staleBitmap = { width: 320, height: 180, close: vi.fn() } as unknown as ImageBitmap;
+      decodeGate.resolve(staleBitmap);
+      await rejected;
+      expect(staleBitmap.close).toHaveBeenCalledOnce();
+      expect(releases[0]).toHaveBeenCalledOnce();
+      expect(baseResources.counters.managedBytes).toBe(0);
+    } finally {
+      renderer.dispose();
+      baseResources.dispose();
+    }
+    expect(releases[0]).toHaveBeenCalledOnce();
+    expect(baseResources.counters.managedBytes).toBe(0);
+  }
+
+  // 2. Rejecting createImageBitmap before a bitmap exists releases the local reservation once.
+  {
+    const baseResources = createPreviewRenderResources({
+      maximumManagedBytes: 1024 * 1024,
+      maximumCanvases: 4,
+    });
+    const releases: ReturnType<typeof vi.fn>[] = [];
+    const resources: RenderResources = {
+      canvas: (...args) => baseResources.canvas(...args),
+      bytes: (role, bytes) => {
+        const lease = baseResources.bytes(role, bytes);
+        const release = vi.fn(() => lease.release());
+        releases.push(release);
+        return { release };
+      },
+    };
+    const decodeGate = Promise.withResolvers<ImageBitmap>();
+    const createBitmapSpy = vi.fn(() => decodeGate.promise);
+    vi.stubGlobal('createImageBitmap', createBitmapSpy);
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      readAsset: vi.fn(async () => makePngBlob(320, 180)),
+    });
+    try {
+      const pending = renderer.prepare(coldStyledScene, dimensions, new AbortController().signal);
+      const rejected = expect(pending).rejects.toThrow('decode failed');
+      await vi.waitFor(() => expect(createBitmapSpy).toHaveBeenCalledTimes(1));
+      expect(releases).toHaveLength(1);
+      expect(baseResources.counters.managedBytes).toBe(expectedBytes);
+
+      decodeGate.reject(new Error('decode failed'));
+      await rejected;
+      expect(releases[0]).toHaveBeenCalledOnce();
+      expect(baseResources.counters.managedBytes).toBe(0);
+    } finally {
+      renderer.dispose();
+      baseResources.dispose();
+    }
+    expect(releases[0]).toHaveBeenCalledOnce();
+    expect(baseResources.counters.managedBytes).toBe(0);
+  }
+});
+
+it('publishes GPU foreground without awaiting cold boundary style assets', async () => {
+  const { resources } = setup();
+  const bgGate = Promise.withResolvers<Blob | null>();
+  const hdrGate = Promise.withResolvers<ImageBitmap>();
+  const bgBitmap = { width: 160, height: 90, close: vi.fn() } as unknown as ImageBitmap;
+  const hdrBitmap = { width: 640, height: 30, close: vi.fn() } as unknown as ImageBitmap;
+  const readAsset = vi.fn(() => bgGate.promise);
+  io.header.mockImplementation(() => hdrGate.promise);
+  vi.stubGlobal(
+    'createImageBitmap',
+    vi.fn(async () => bgBitmap)
+  );
+  vi.stubGlobal('navigator', { ...navigator, gpu: {} });
+
+  const renderPresentation = vi.fn(
+    async (_input: { styleResources?: ReviewPreviewStyleResources }) => ({
+      canvas: {} as HTMLCanvasElement,
+      release: vi.fn(),
+      outputKind: 'gpu-surface' as const,
+      retainedProviderBytes: () => 0,
+      isRetiredProvider: () => false,
+    })
+  );
+  const prepareBoundaryPipelines = vi.fn(
+    async (_input: { styleResources?: ReviewPreviewStyleResources }) => true
+  );
+  io.gpu.mockReturnValue({
+    fallbackReason: undefined,
+    allocatedBytes: 0,
+    render: vi.fn(),
+    renderPresentation,
+    prepareBoundaryPipelines,
+    prepareGlTransition: vi.fn(() => false),
+    releaseScene: vi.fn(),
+    dispose: vi.fn(),
+  });
+
+  const segments = buildReviewTimeMap(10, []);
+  const futureStyle = createQuickEditSourceStyle({
+    id: 'future-style',
+    placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:future-bg',
+        imageFit: 'cover',
+        layout: { padding: 24, cornerRadius: 12 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Future' },
+    },
+  })!;
+  const styled = {
+    ...scene(),
+    sourceStyles: projectQuickEditSourceStyles([futureStyle], segments),
+  };
+  const fakeVideoFrame = { timestamp: 1_500_000, close: vi.fn() } as unknown as VideoFrame;
+  const acquireOutput = vi.fn();
+  const renderer = createReviewPreviewRenderer({ resources, renderer: 'gpu', readAsset });
+  const signal = new AbortController().signal;
+  try {
+    const prepared = await renderer.prepare(styled, dimensions, signal);
+
+    // 1. Cold future boundary: foreground publishes immediately with zero future IO or pipeline warm.
+    const coldOut = await renderer.renderPresentation(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 1.5,
+        resultTime: 1.5,
+        source: {
+          timestamp: 1.5,
+          backing: dimensions.backing,
+          draw: vi.fn(),
+          videoFrame: () => fakeVideoFrame,
+        },
+        boundary: { resultTime: 2.0 },
+      },
+      signal,
+      acquireOutput
+    );
+    coldOut.release();
+    expect(readAsset).not.toHaveBeenCalled();
+    expect(io.header).not.toHaveBeenCalled();
+    expect(prepareBoundaryPipelines).not.toHaveBeenCalled();
+
+    // 2. Boundary with no style demands still runs advisory prepareBoundaryPipelines.
+    const emptyBoundaryOut = await renderer.renderPresentation(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 1.5,
+        resultTime: 1.5,
+        source: {
+          timestamp: 1.5,
+          backing: dimensions.backing,
+          draw: vi.fn(),
+          videoFrame: () => fakeVideoFrame,
+        },
+        boundary: { resultTime: 4.5 },
+      },
+      signal,
+      acquireOutput
+    );
+    emptyBoundaryOut.release();
+    expect(prepareBoundaryPipelines).toHaveBeenCalledTimes(1);
+    expect(readAsset).not.toHaveBeenCalled();
+    expect(io.header).not.toHaveBeenCalled();
+
+    // 3. Actual requested boundary frame loads and resolves its deferred assets normally.
+    const actualPending = renderer.renderPresentation(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 2.0,
+        resultTime: 2.0,
+        source: {
+          timestamp: 2.0,
+          backing: dimensions.backing,
+          draw: vi.fn(),
+          videoFrame: () => fakeVideoFrame,
+        },
+      },
+      signal,
+      acquireOutput
+    );
+    await vi.waitFor(() => {
+      expect(readAsset).toHaveBeenCalledTimes(1);
+      expect(io.header).toHaveBeenCalledTimes(1);
+    });
+    bgGate.resolve(makePngBlob(160, 90));
+    hdrGate.resolve(hdrBitmap);
+    const actualOut = await actualPending;
+    actualOut.release();
+    const actualStyle = renderPresentation.mock.calls.at(-1)![0].styleResources!;
+    expect(actualStyle.backgrounds.get('asset:future-bg')).toBe(bgBitmap);
+    expect([...actualStyle.headers.values()]).toEqual([hdrBitmap]);
+
+    // 4. Subsequent foreground with now-warm boundary reuses cached assets synchronously without IO.
+    const warmOut = await renderer.renderPresentation(
+      prepared,
+      {
+        ...frame(),
+        sourceTime: 1.5,
+        resultTime: 1.5,
+        source: {
+          timestamp: 1.5,
+          backing: dimensions.backing,
+          draw: vi.fn(),
+          videoFrame: () => fakeVideoFrame,
+        },
+        boundary: { resultTime: 2.0 },
+      },
+      signal,
+      acquireOutput
+    );
+    warmOut.release();
+    expect(readAsset).toHaveBeenCalledTimes(1);
+    expect(io.header).toHaveBeenCalledTimes(1);
+    expect(prepareBoundaryPipelines).toHaveBeenCalledTimes(2);
+    const warmStyle = prepareBoundaryPipelines.mock.calls.at(-1)![0].styleResources!;
+    expect(warmStyle.backgrounds.get('asset:future-bg')).toBe(bgBitmap);
+    expect([...warmStyle.headers.values()]).toEqual([hdrBitmap]);
+
+    prepared.release();
+  } finally {
+    renderer.dispose();
+    vi.unstubAllGlobals();
+  }
+  expect(bgBitmap.close).toHaveBeenCalledOnce();
+  expect(hdrBitmap.close).toHaveBeenCalledOnce();
+});
+
+it('resolves per-side history Magnify headers once across scene transitions', async () => {
+  const { resources } = setup();
+  const headersByWidth = new Map<number, ImageBitmap>();
+  io.header.mockImplementation(
+    async (
+      _url: string,
+      _signal: AbortSignal,
+      options?: { backing: { width: number; height: number } }
+    ) => {
+      const width = options?.backing.width ?? 640;
+      const height = options?.backing.height ?? 30;
+      const bitmap = { width, height, close: vi.fn() } as unknown as ImageBitmap;
+      headersByWidth.set(width, bitmap);
+      return bitmap;
+    }
+  );
+
+  const segments = buildReviewTimeMap(12, []);
+  const localHeaderStyle = createQuickEditSourceStyle({
+    id: 'local-header-style',
+    placement: { start: 5, end: 9, visualAnchor: anchorReviewVisualSource({ start: 5, end: 9 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#223344ff',
+        layout: { padding: 24, cornerRadius: 8 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Local' },
+    },
+  })!;
+  const styled = {
+    ...scene(),
+    sourceStyles: projectQuickEditSourceStyles([localHeaderStyle], segments),
+  };
+
+  const magnifyCue = {
+    settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify' as const, magnification: 1.6 },
+    point: { x: 0.5, y: 0.5 },
+    anchor: 6.0,
+    start: 5.8,
+    end: 6.4,
+  };
+  let historyReading = false;
+  const readHistory = vi.fn(async (sourceTime: number, resultTime: number) => {
+    if (historyReading) throw new Error('Recording render history read is already active.');
+    historyReading = true;
+    try {
+      await Promise.resolve();
+      return {
+        effective: { zoomRegions: [] },
+        clickCues: sourceTime >= 4 && resultTime >= 6 ? [magnifyCue] : [],
+        keyCues: [],
+      };
+    } finally {
+      historyReading = false;
+    }
+  });
+  const recordingHistory = {
+    read: readHistory,
+    dispose: vi.fn(),
+  } as unknown as NonNullable<
+    Parameters<ReturnType<typeof createReviewPreviewRenderer>['render']>[1]['recordingHistory']
+  >;
+
+  // Local seam is 2.0 with resultOffset=4 -> global endpoints are (1.8, 5.8) and (4.0, 6.0).
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'history-join',
+      type: 'dissolve',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  const left = { timestamp: 1.9, draw: vi.fn(), close: vi.fn() };
+  const right = { timestamp: 4, draw: vi.fn(), close: vi.fn() };
+
+  const renderer2d = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+  const signal = new AbortController().signal;
+  try {
+    const prepared2d = await renderer2d.prepare(styled, dimensions, signal);
+    const out2d = await renderer2d.render(
+      prepared2d,
+      {
+        ...frame(),
+        sourceTime: 1.8,
+        resultTime: 5.8,
+        source: { timestamp: 1.8, backing: dimensions.backing, draw: vi.fn() },
+        recordingHistory,
+        transition: { blend, frames: { left, right }, resultOffset: 4 },
+      },
+      signal
+    );
+    out2d.release();
+
+    // Each endpoint history window is read exactly once for both asset demand and 2D composition.
+    expect(readHistory).toHaveBeenCalledTimes(2);
+    expect(readHistory.mock.calls.map(([s, r]) => [s, r])).toEqual([
+      [1.8, 5.8],
+      [4, 6],
+    ]);
+    // Both non-magnified and magnified local headers were loaded with distinct backing widths.
+    expect(io.header).toHaveBeenCalledTimes(2);
+    const widths = [...headersByWidth.keys()].sort((a, b) => a - b);
+    expect(widths).toHaveLength(2);
+    const [normalHeader, magnifyHeader] = widths.map((w) => headersByWidth.get(w)!);
+    expect(io.frame).toHaveBeenCalledTimes(2);
+    expect(io.frame.mock.calls[0]![1].headerImage).toBe(normalHeader);
+    expect(io.frame.mock.calls[1]![1].headerImage).toBe(magnifyHeader);
+    prepared2d.release();
+  } finally {
+    renderer2d.dispose();
+  }
+
+  // GPU path also reuses the same two history reads and supplies both headers in styleResources.
+  readHistory.mockClear();
+  io.header.mockClear();
+  headersByWidth.clear();
+  vi.stubGlobal('navigator', { ...navigator, gpu: {} });
+  let capturedGpuHeaders: ImageBitmap[] = [];
+  io.gpu.mockReturnValue({
+    fallbackReason: undefined,
+    allocatedBytes: 0,
+    render: vi.fn(
+      async (input: {
+        styleResources?: { headers: ReadonlyMap<string, ImageBitmap> };
+        sceneAt?: (resultTime: number, sourceTime: number) => Promise<unknown>;
+      }) => {
+        await input.sceneAt?.(5.8, 1.8);
+        await input.sceneAt?.(6, 4);
+        capturedGpuHeaders = [...(input.styleResources?.headers.values() ?? [])];
+        return true;
+      }
+    ),
+    renderPresentation: vi.fn(),
+    prepareBoundaryPipelines: vi.fn(),
+    prepareGlTransition: vi.fn(() => false),
+    releaseScene: vi.fn(),
+    dispose: vi.fn(),
+  });
+  const fakeVideoFrame = { timestamp: 1_800_000, close: vi.fn() } as unknown as VideoFrame;
+  const rendererGpu = createReviewPreviewRenderer({ resources, renderer: 'gpu' });
+  try {
+    const preparedGpu = await rendererGpu.prepare(styled, dimensions, signal);
+    const outGpu = await rendererGpu.render(
+      preparedGpu,
+      {
+        ...frame(),
+        sourceTime: 1.8,
+        resultTime: 5.8,
+        source: {
+          timestamp: 1.8,
+          backing: dimensions.backing,
+          draw: vi.fn(),
+          videoFrame: () => fakeVideoFrame,
+        },
+        recordingHistory,
+        transition: { blend, frames: { left, right }, resultOffset: 4 },
+      },
+      signal
+    );
+    outGpu.release();
+    expect(readHistory).toHaveBeenCalledTimes(2);
+    expect(io.header).toHaveBeenCalledTimes(2);
+    expect(capturedGpuHeaders).toHaveLength(2);
+    preparedGpu.release();
+  } finally {
+    rendererGpu.dispose();
+    vi.unstubAllGlobals();
   }
 });

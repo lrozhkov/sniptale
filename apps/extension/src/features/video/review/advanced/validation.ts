@@ -32,6 +32,7 @@ import {
 import { parseReviewClickAnimations } from './click-animation';
 
 import { quickEditFocusConflicts } from './focus-layout';
+import { hasSourceStyleCollectionOverlap, MAX_QUICK_EDIT_SOURCE_STYLES } from './source-style';
 import { parseSourceAudioGainRanges } from '../../audio/source-envelope';
 import { parseOriginalAudioMutes, validOriginalAudioMuteBindings } from './original-audio-mutes';
 import { parseVoiceoverSegments } from '../voiceover-validation';
@@ -50,6 +51,7 @@ import {
   type QuickEditBackgroundSettings,
   type QuickEditCameraTransform,
   type QuickEditOriginalAudio,
+  type QuickEditSourceStyle,
   type QuickEditTrackVisibility,
   type QuickEditUiState,
   type QuickEditZoomRegion,
@@ -479,6 +481,53 @@ function parseBackgroundSettings(value: unknown): QuickEditBackgroundSettings | 
   return null;
 }
 
+function parseSourceStyle(value: unknown): QuickEditSourceStyle | null {
+  if (
+    !isRecord(value) ||
+    !identity(value['id']) ||
+    !isBoundedNumber(value['start'], 0, MAX_QUICK_EDIT_TIME) ||
+    !isBoundedNumber(value['end'], 0, MAX_QUICK_EDIT_TIME) ||
+    value['start'] >= value['end'] ||
+    value['visualAnchor'] === undefined
+  )
+    return null;
+  const visualAnchor = parseReviewVisualAnchor(
+    value['visualAnchor'],
+    value['end'] - value['start']
+  );
+  if (!visualAnchor) return null;
+  const background = parseBackgroundSettings(value['background']);
+  if (!background) return null;
+  const windowHeader = parseStoredWindowHeader(value['windowHeader']);
+  if (windowHeader === null) return null;
+  const sourceFilters =
+    value['sourceFilters'] === undefined
+      ? undefined
+      : parseSourceImageFilterStack(value['sourceFilters']);
+  if (sourceFilters === null) return null;
+  return {
+    id: value['id'],
+    start: value['start'],
+    end: value['end'],
+    visualAnchor,
+    background,
+    ...(windowHeader ? { windowHeader } : {}),
+    ...(sourceFilters ? { sourceFilters } : {}),
+  };
+}
+
+function parseSourceStyles(value: unknown): QuickEditSourceStyle[] | null {
+  const styles = parseBoundedArray(value, MAX_QUICK_EDIT_SOURCE_STYLES, parseSourceStyle);
+  if (!styles) return null;
+  const ids = new Set<string>();
+  for (const style of styles) {
+    if (ids.has(style.id)) return null;
+    ids.add(style.id);
+  }
+  if (hasSourceStyleCollectionOverlap(styles)) return null;
+  return styles;
+}
+
 function parseAudioClips(value: unknown): QuickEditAudioClip[] | null {
   const clips = parseBoundedArray(value, MAX_QUICK_EDIT_AUDIO_CLIPS, parseReviewAudioClip);
   if (!clips) return null;
@@ -590,6 +639,13 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
   if (
     sourceFilters === null ||
     (sourceFilters && !supportsAdvancedSchema(raw['schemaVersion'], 30))
+  )
+    return null;
+  const sourceStyles =
+    raw['sourceStyles'] === undefined ? undefined : parseSourceStyles(raw['sourceStyles']);
+  if (
+    sourceStyles === null ||
+    (sourceStyles !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 37))
   )
     return null;
   const cameraFollowDefaults =
@@ -747,6 +803,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     background,
     audio,
     ...(sourceFilters ? { sourceFilters } : {}),
+    ...(sourceStyles ? { sourceStyles } : {}),
     ...(text ? { text } : {}),
     ...(captions ? { captions } : {}),
     ...(annotationEffects ? { annotationEffects } : {}),
@@ -821,7 +878,7 @@ function supportsAdvancedSchema(version: unknown, firstHistorical: number): bool
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

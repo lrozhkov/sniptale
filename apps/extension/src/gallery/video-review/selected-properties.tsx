@@ -31,6 +31,11 @@ import { ReviewSpeechPanel } from './speech-panel';
 import type { ReviewBeforeAction } from './note-transitions';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
+import {
+  SOURCE_STYLE_EDGE_EPSILON,
+  projectQuickEditSourceStyles,
+  resolveQuickEditSourceAppearanceAtTime,
+} from '../../features/video/review/advanced/source-style';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
 import { ColorField, NumericRow, SelectField } from '../../ui/compact-inspector-controls';
 import type {
@@ -76,7 +81,10 @@ import {
   Scissors,
   Gauge,
   Blend,
+  Palette,
 } from 'lucide-react';
+import { ReviewSourceStyleInspector } from './source-style-inspector';
+import type { ReviewSourceStyleEditor } from './use-source-styles';
 import {
   ReviewButton,
   ReviewDetails,
@@ -144,6 +152,7 @@ type SelectedPropertiesProps = {
     exporter: { index: ReviewMediaIndex | null; phase: 'idle' | 'exporting' | 'publishing' };
   };
   zoom: ReturnType<typeof useReviewZoomEditor>;
+  sourceStyles?: ReviewSourceStyleEditor | undefined;
   busy: boolean;
   interactionEditor?: import('./interaction-editor').ReviewInteractionEditor | undefined;
   markers: readonly ReviewTelemetryMarker[];
@@ -248,6 +257,18 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
     ]
   );
   const edits = resource.session.getSnapshot().document.edits;
+  const segments = useMemo(
+    () => buildReviewTimeMap(resource.source.duration, edits),
+    [resource.source.duration, edits]
+  );
+  const sourceStyleSlices = useMemo(
+    () =>
+      projectQuickEditSourceStyles(
+        advanced.ui.mode === 'advanced' ? advanced.sourceStyles : undefined,
+        segments
+      ),
+    [advanced.ui.mode, advanced.sourceStyles, segments]
+  );
   const regionId = selectedRegion?.id,
     start = selectedRegion?.start,
     end = selectedRegion?.end;
@@ -258,12 +279,9 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
     const range =
       anchorStart !== undefined && anchorEnd !== undefined
         ? { start: anchorStart, end: anchorEnd }
-        : reviewFocusSourceRange(
-            { start, end },
-            buildReviewTimeMap(resource.source.duration, edits)
-          );
+        : reviewFocusSourceRange({ start, end }, segments);
     return range ? { startTime: range.start, duration: range.end - range.start } : null;
-  }, [regionId, start, end, anchorStart, anchorEnd, resource.source.duration, edits]);
+  }, [regionId, start, end, anchorStart, anchorEnd, segments]);
   const inlineCursorPath = useMemo(
     () =>
       cameraSelected
@@ -286,6 +304,14 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
     ),
     regionId
   );
+  const selectedSourceStyle =
+    selection.kind === 'source-style' &&
+    advanced.ui.mode === 'advanced' &&
+    props.sourceStyles &&
+    props.sourceStyles.selected &&
+    props.sourceStyles.selected.id === selection.id
+      ? { editor: props.sourceStyles, style: props.sourceStyles.selected }
+      : null;
   return (
     <>
       <fieldset disabled={busy || editing.exporter.phase !== 'idle'} className="min-w-0 space-y-3">
@@ -358,6 +384,14 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
               <ReviewAudioInspectorSection audio={audio} busy={busy} />
             )}
           </>
+        ) : selectedSourceStyle ? (
+          <SelectedSourceStyle
+            key={selectedSourceStyle.style.id}
+            style={selectedSourceStyle.style}
+            sourceStyles={selectedSourceStyle.editor}
+            resource={resource}
+            busy={busy || editing.exporter.phase !== 'idle'}
+          />
         ) : selection.kind === 'edit' && editing.selected ? (
           <SelectedEdit editing={editing} advanced={advanced} resource={resource} busy={busy} />
         ) : selection.kind === 'zoom' || selection.kind === 'zoom-link' ? (
@@ -367,41 +401,50 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
             cursorAvailable={cursor.available}
             cursorPending={cursor.pending}
             zoom={zoom}
-            zoomPreview={(region, previewing = false) => (
-              <ReviewZoomPreview
-                disabled={busy || editing.exporter.phase !== 'idle' || selectedHistory.pending}
-                region={zoom.previewRegion(region)}
-                previewing={previewing}
-                cursorFollowing={
-                  !region.spotlight &&
-                  !region.border &&
-                  (region.followCursor ?? advanced.cursorFocusPath?.mode === 'follow')
-                }
-                spatialEdit={{
-                  region,
-                  revision: zoom.revision(region),
-                  enabled: advanced.zoom.enabled,
-                  onCommit: (revision, patch) => zoom.changeAtRevision(region.id, revision, patch),
-                }}
-                focus={{
-                  regions: selectedReviewCameraRegions(props, selectedHistory.telemetry),
-                  time: props.playback
-                    ? (props.focusTime ?? (region.start + region.end) / 2)
-                    : (region.start + region.end) / 2,
-                }}
-                background={advanced.background}
-                sourceFilters={advanced.sourceFilters}
-                source={resource.source}
-                canvas={advanced.canvas}
-                windowHeader={advanced.windowHeader}
-                sourceTime={props.toSourceTime((region.start + region.end) / 2)}
-                onInteract={props.onPreviewFrame}
-                loadFrame={previewLoader}
-                playback={props.playback}
-                onChange={(patch) => zoom.change(region.id, patch)}
-                onPreview={(patch) => zoom.preview(region.id, patch)}
-              />
-            )}
+            zoomPreview={(region, previewing = false) => {
+              const sampleTime = props.playback
+                ? (props.focusTime ?? (region.start + region.end) / 2)
+                : (region.start + region.end) / 2;
+              const appearance = resolveQuickEditSourceAppearanceAtTime(
+                advanced,
+                sourceStyleSlices,
+                sampleTime
+              );
+              return (
+                <ReviewZoomPreview
+                  disabled={busy || editing.exporter.phase !== 'idle' || selectedHistory.pending}
+                  region={zoom.previewRegion(region)}
+                  previewing={previewing}
+                  cursorFollowing={
+                    !region.spotlight &&
+                    !region.border &&
+                    (region.followCursor ?? advanced.cursorFocusPath?.mode === 'follow')
+                  }
+                  spatialEdit={{
+                    region,
+                    revision: zoom.revision(region),
+                    enabled: advanced.zoom.enabled,
+                    onCommit: (revision, patch) =>
+                      zoom.changeAtRevision(region.id, revision, patch),
+                  }}
+                  focus={{
+                    regions: selectedReviewCameraRegions(props, selectedHistory.telemetry),
+                    time: sampleTime,
+                  }}
+                  background={appearance.background}
+                  sourceFilters={appearance.sourceFilters}
+                  source={resource.source}
+                  canvas={advanced.canvas}
+                  windowHeader={appearance.windowHeader}
+                  sourceTime={props.toSourceTime((region.start + region.end) / 2)}
+                  onInteract={props.onPreviewFrame}
+                  loadFrame={previewLoader}
+                  playback={props.playback}
+                  onChange={(patch) => zoom.change(region.id, patch)}
+                  onPreview={(patch) => zoom.preview(region.id, patch)}
+                />
+              );
+            }}
           />
         ) : null}
       </fieldset>
@@ -470,6 +513,94 @@ function SelectedOriginalAudio(
         </p>
       ) : null}
     </>
+  );
+}
+
+function sourceStyleOverlapsCut(
+  style: Pick<NonNullable<ReviewSourceStyleEditor['selected']>, 'visualAnchor'>,
+  edits: readonly ReviewEdit[]
+): boolean {
+  const cuts = edits.filter((edit) => edit.kind === 'cut');
+  if (!cuts.length) return false;
+  return style.visualAnchor.some((span) => {
+    if (span.freezeId !== undefined) {
+      const freeze = edits.find((edit) => edit.kind === 'freeze' && edit.id === span.freezeId);
+      if (freeze?.kind !== 'freeze' || span.start >= freeze.duration - SOURCE_STYLE_EDGE_EPSILON)
+        return false;
+      return cuts.some((cut) => cut.start < freeze.start && freeze.start < cut.end);
+    }
+    return cuts.some(
+      (cut) =>
+        Math.min(cut.end, span.end) - Math.max(cut.start, span.start) > SOURCE_STYLE_EDGE_EPSILON
+    );
+  });
+}
+
+function SelectedSourceStyle(props: {
+  style: NonNullable<ReviewSourceStyleEditor['selected']>;
+  sourceStyles: ReviewSourceStyleEditor;
+  resource: LoadedReview;
+  busy: boolean;
+}) {
+  const { style, sourceStyles, resource, busy } = props;
+  const styleId = style.id;
+  const disabled = busy;
+  const background =
+    sourceStyles.backgroundPreview?.styleId === styleId
+      ? sourceStyles.backgroundPreview.value
+      : style.background;
+  const headerIdentity = `${resource.snapshot?.workspace.aggregateId ?? 'source'}:source-style:${styleId}`;
+  return (
+    <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
+      <ReviewInterval start={style.start} end={style.end} />
+      {sourceStyleOverlapsCut(style, resource.session.getSnapshot().document.edits) ? (
+        <p role="status" className="review-inspector-notice">
+          {translate('gallery.videoReview.cutOverlapHint')}
+        </p>
+      ) : null}
+      <ReviewSourceStyleInspector
+        background={background}
+        windowHeader={style.windowHeader}
+        headerIdentity={headerIdentity}
+        sourceFilters={style.sourceFilters}
+        disabled={disabled}
+        pending={sourceStyles.backgroundImportPending}
+        failed={sourceStyles.backgroundImportFailed}
+        onBackgroundChange={(patch) => {
+          if (!disabled) sourceStyles.updateBackground(styleId, patch);
+        }}
+        onBackgroundPreview={(patch) => {
+          if (patch === null || !disabled) sourceStyles.previewBackground(styleId, patch);
+        }}
+        onImportBackgroundImage={(file, originMediaId) => {
+          if (!disabled) void sourceStyles.importBackgroundImage(styleId, file, originMediaId);
+        }}
+        onWindowHeaderChange={(header) => {
+          if (!disabled) sourceStyles.updateWindowHeader(styleId, header);
+        }}
+        onSourceFiltersChange={(filters) => {
+          if (!disabled) sourceStyles.updateSourceFilters(styleId, filters);
+        }}
+      />
+      <ReviewInspectorSections
+        sections={[
+          reviewInspectorActions(
+            <ReviewButton
+              selectionAction="delete"
+              label={translate('gallery.videoReview.deleteSelected')}
+              className={`${reviewDeleteButtonClassName} !w-full justify-start`}
+              disabled={disabled}
+              onClick={() => {
+                if (!disabled) sourceStyles.remove(styleId);
+              }}
+            >
+              <Trash2 size={15} aria-hidden="true" />
+              <span>{translate('gallery.videoReview.deleteSelected')}</span>
+            </ReviewButton>
+          ),
+        ]}
+      />
+    </div>
   );
 }
 
@@ -830,6 +961,8 @@ export function reviewSelectionIcon(
       return Volume2;
     case 'audio':
       return selection.lane === 'voiceover' ? Mic : Music;
+    case 'source-style':
+      return Palette;
     case 'edit':
       return state.editing.selected?.kind === 'freeze'
         ? Snowflake
@@ -891,6 +1024,7 @@ export function reviewSelectionLabel(
         ? 'gallery.videoReview.audioVoiceover'
         : 'gallery.videoReview.audioMusic'
     );
+  if (selection.kind === 'source-style') return translate('gallery.videoReview.overlayStyle');
   if (selection.kind === 'edit' && state.editing.selected)
     return translate(
       state.editing.selected.kind === 'freeze'

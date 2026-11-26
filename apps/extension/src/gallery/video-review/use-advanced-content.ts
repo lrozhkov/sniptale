@@ -317,6 +317,20 @@ function reviewContentCommands(
         return sourceFilters ? { ...rest, sourceFilters } : rest;
       });
     },
+    setSourceStyles: (
+      update: (
+        sourceStyles: NonNullable<QuickEditAdvancedContent['sourceStyles']>
+      ) => NonNullable<QuickEditAdvancedContent['sourceStyles']>,
+      discrete = false
+    ) => {
+      if (discrete) endTyping();
+      stage((content) => ({
+        ...content,
+        schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+        sourceStyles: update(content.sourceStyles ?? []),
+      }));
+      if (discrete) endTyping();
+    },
     setWindowHeader: (windowHeader: QuickEditAdvancedState['windowHeader']) =>
       stage((content) => {
         const { windowHeader: _previous, ...rest } = content;

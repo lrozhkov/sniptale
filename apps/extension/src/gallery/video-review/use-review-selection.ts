@@ -1,5 +1,9 @@
 import { reviewTransitionDisplayRange } from '../../features/video/review/transition-edit';
-import { projectReviewVisualAnchor } from '../../features/video/review/visual-anchor';
+import {
+  projectReviewVisualAnchor,
+  reviewVisualAnchorSourceRange,
+} from '../../features/video/review/visual-anchor';
+import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
 import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
 import { resolveReviewTimelineSelection } from './timeline-batch-selection';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
@@ -159,6 +163,20 @@ function selectionIntervals(
       const hold = segments.find((part) => part.freezeId === edit.id);
       return hold ? ranges({ start: hold.resultStart, end: hold.resultEnd }, 'result') : [];
     }
+    case 'source-style': {
+      const styles = advanced.sourceStyles;
+      const style = styles?.find((item) => item.id === selection.id);
+      if (!style) return [];
+      const projected = projectQuickEditSourceStyles(styles, segments).filter(
+        (slice) => slice.styleId === style.id
+      );
+      if (projected.length) {
+        return projected.flatMap((slice) =>
+          ranges({ start: slice.start, end: slice.end }, 'result')
+        );
+      }
+      return ranges(reviewVisualAnchorSourceRange(style.visualAnchor), 'source');
+    }
     case 'annotation': {
       const anchor = document.annotations.find((item) => item.id === selection.id)?.anchor;
       return anchor?.kind === 'point' ? point(anchor.time) : ranges(anchor);
@@ -312,6 +330,8 @@ export function reviewSelectionExists(
       (marker) => marker.ref.kind === selection.ref.kind && marker.ref.id === selection.ref.id
     );
   if (selection.kind === 'edit') return document.edits.some((item) => item.id === selection.id);
+  if (selection.kind === 'source-style')
+    return !!advanced.sourceStyles?.some((item) => item.id === selection.id);
   if (selection.kind === 'annotation')
     return document.annotations.some((item) => item.id === selection.id);
   if (selection.kind === 'canvas-comment')
@@ -364,6 +384,7 @@ export function useReviewSelectionLifecycle(args: {
   deleteCanvas(id: string): void;
   deleteText?(id: string): void;
   deleteAnnotationEffect?(id: string): void;
+  deleteSourceStyle?(id: string): void;
   deleteZoom(id: string): void;
   deleteZoomLink(id: string): void;
   deleteAudio(lane: 'voiceover' | 'music', id: string): void;
@@ -404,6 +425,7 @@ export function useReviewSelectionLifecycle(args: {
     else if (args.selection.kind === 'canvas-comment') args.deleteCanvas(args.selection.id);
     else if (args.selection.kind === 'annotation-effect')
       args.deleteAnnotationEffect?.(args.selection.id);
+    else if (args.selection.kind === 'source-style') args.deleteSourceStyle?.(args.selection.id);
     else if (args.selection.kind === 'text') args.deleteText?.(args.selection.id);
     else if (args.selection.kind === 'zoom') args.deleteZoom(args.selection.id);
     else if (args.selection.kind === 'zoom-link') args.deleteZoomLink(args.selection.id);
@@ -469,6 +491,10 @@ export function reviewSelectionSourceTime(
       return midpoint(advanced.webcam?.hiddenRanges.find((item) => item.id === selection.id));
     case 'edit':
       return midpoint(document.edits.find((item) => item.id === selection.id));
+    case 'source-style': {
+      const style = advanced.sourceStyles?.find((item) => item.id === selection.id);
+      return style ? midpoint(reviewVisualAnchorSourceRange(style.visualAnchor)) : null;
+    }
     case 'annotation': {
       const anchor = document.annotations.find((item) => item.id === selection.id)?.anchor;
       return anchor?.kind === 'point' ? anchor.time : midpoint(anchor);
@@ -558,6 +584,8 @@ function selectionTrackVisible(
   switch (selection.kind) {
     case 'cursor-motion':
       return advanced.ui.mode === 'advanced' && advanced.ui.tracks.cursorMotion !== false;
+    case 'source-style':
+      return features.mode === 'advanced';
     case 'webcam':
     case 'webcam-position':
     case 'webcam-hidden':

@@ -1,6 +1,6 @@
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { memo, useCallback, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { Box, ChevronRight, Shapes, Type } from 'lucide-react';
+import { Box, ChevronRight, Palette, Shapes, Type } from 'lucide-react';
 import { ReviewTrackHeightButton } from './track-row';
 import { reviewOriginalAudioPlacementIssue } from './range-placement';
 import type { ReviewFocusType } from './zoom-editor';
@@ -83,11 +83,18 @@ export type ReviewAnnotationTool = {
   onRetry(): void;
 };
 
+type ReviewSourceStyleTool = {
+  available: boolean;
+  hint?: string | undefined;
+  onAdd(): void;
+};
+
 type ToolbarProps = {
   selectedTrack?: QuickEditTrack | null;
   trackHasActions?: boolean;
   trackTools?: ReactNode;
   beforeAction?: ReviewBeforeAction | undefined;
+  sourceStyleTool?: ReviewSourceStyleTool | undefined;
   annotationTool?: ReviewAnnotationTool;
   focusTool?: {
     active: boolean;
@@ -180,6 +187,19 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
           (props.trackTools ?? reviewTrackToolHint(track, props.trackHasActions))
         )}
         {track === 'source' ? props.trackTools : null}
+        {track === 'source' && advanced.ui.mode === 'advanced' && props.sourceStyleTool ? (
+          <ReviewButton
+            data-ui="gallery.videoReview.sourceStyleAdd"
+            label={translate('gallery.videoReview.overlayStyle')}
+            toolbarLabel={translate('gallery.videoReview.overlayStyle')}
+            title={props.sourceStyleTool.hint ?? translate('gallery.videoReview.overlayStyle')}
+            className={plain}
+            disabled={busy || !props.sourceStyleTool.available}
+            onClick={() => props.sourceStyleTool!.onAdd()}
+          >
+            <Palette size={16} aria-hidden="true" />
+          </ReviewButton>
+        ) : null}
         {track === 'annotationEffects' &&
         features.annotationEffectsTrackVisible &&
         props.annotationTool ? (

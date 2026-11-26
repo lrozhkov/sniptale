@@ -9,6 +9,10 @@ import {
   createReviewPresentationPaintClock,
 } from './preview-presentation';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import {
+  resolveQuickEditSourceStyleSliceAtTime,
+  type QuickEditSourceStyleSlice,
+} from '../../features/video/review/advanced/source-style';
 import type {
   QuickEditBackgroundSettings,
   QuickEditCameraTransform,
@@ -57,6 +61,7 @@ type ReviewStageBindingProps = {
   source: ReviewSource;
   canvas?: { width: number; height: number } | undefined;
   sourceFilters?: import('../../features/video/review/advanced/types').QuickEditAdvancedState['sourceFilters'];
+  sourceStyles?: readonly QuickEditSourceStyleSlice[] | undefined;
   windowHeader?:
     | import('../../features/video/review/advanced/types').QuickEditWindowHeader
     | undefined;
@@ -102,6 +107,7 @@ function useReviewStageCamera(
     | 'canvas'
     | 'background'
     | 'windowHeader'
+    | 'sourceStyles'
   >
 ) {
   const selected = props.zoomOverlay?.region;
@@ -158,16 +164,37 @@ function useReviewStageCamera(
           }),
     [projected, props.zoomRegions, manualCamera, framing]
   );
+  const activeSlice = props.sourceStyles?.length
+    ? resolveQuickEditSourceStyleSliceAtTime(props.sourceStyles, props.outputTime)
+    : null;
+  const resolvedBackground = activeSlice ? activeSlice.appearance.background : props.background;
+  const resolvedWindowHeader = activeSlice
+    ? activeSlice.appearance.windowHeader
+    : props.windowHeader;
+  const verifyBackgroundRaster =
+    activeSlice !== null ||
+    (resolvedBackground.enabled &&
+      resolvedBackground.type === 'image' &&
+      (props.sourceStyles?.some(
+        (slice) =>
+          slice.appearance.background.enabled &&
+          slice.appearance.background.type === 'image' &&
+          slice.appearance.background.assetId === resolvedBackground.assetId
+      ) ??
+        false));
   const cameraScene = useMemo(() => {
     const input = {
       source: props.source,
       canvas: props.canvas,
-      background: props.background,
-      windowHeader: props.windowHeader,
+      background: resolvedBackground,
+      windowHeader: resolvedWindowHeader,
     };
     return input;
-  }, [props.source, props.canvas, props.background, props.windowHeader]);
-  const request = useMemo(() => ({ regions, input: cameraScene }), [regions, cameraScene]);
+  }, [props.source, props.canvas, resolvedBackground, resolvedWindowHeader]);
+  const request = useMemo(
+    () => ({ regions, input: cameraScene, verifyBackgroundRaster }),
+    [regions, cameraScene, verifyBackgroundRaster]
+  );
   const needsPlan = regions.some((region) => region.cursorFocus?.path.mode === 'follow');
   const [completed, setCompleted] = useState<{ owner: object; request: typeof request } | null>(
     null
@@ -236,12 +263,19 @@ function useReviewStageCamera(
       : { scale: 1, centerX: 0.5, centerY: 0.5 };
   if (ready) lastCamera.current = { owner: owner.identity, camera };
   const retained = !ready && completed?.owner === owner.identity ? completed.request : request;
-  return { camera, regions: retained.regions, sceneInput: retained.input };
+  return {
+    camera,
+    regions: retained.regions,
+    sceneInput: retained.input,
+    verifyBackgroundRaster: retained.verifyBackgroundRaster,
+  };
 }
 
 export function ReviewStageBinding(props: ReviewStageBindingProps) {
-  const { camera, regions, sceneInput } = useReviewStageCamera(props);
-  const image = useReviewBackgroundImage(sceneInput.background, props.backgroundPending);
+  const { camera, regions, sceneInput, verifyBackgroundRaster } = useReviewStageCamera(props);
+  const image = useReviewBackgroundImage(sceneInput.background, props.backgroundPending, {
+    verifyRaster: verifyBackgroundRaster,
+  });
   const geometryRef = useRef<{
     output: { width: number; height: number };
     projection?:
@@ -309,10 +343,11 @@ export function ReviewStageBinding(props: ReviewStageBindingProps) {
         region={props.region}
         scene={{
           sourceFilters: props.sourceFilters,
-          background: sceneInput.background,
+          ...(props.sourceStyles?.length ? { sourceStyles: props.sourceStyles } : {}),
+          background: props.background,
           camera,
           canvas: sceneInput.canvas,
-          windowHeader: sceneInput.windowHeader,
+          windowHeader: props.windowHeader,
           focus: { regions, time: props.outputTime },
         }}
         {...(props.zoomOverlay ? { zoom: props.zoomOverlay } : {})}

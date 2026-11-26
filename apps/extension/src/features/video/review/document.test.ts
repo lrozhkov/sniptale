@@ -9,7 +9,13 @@ import { createQuickEditZoomRegion } from './advanced/zoom';
 import { createQuickEditWatermark } from '../project/scene/watermark';
 import { reviewAdvancedContentBaseline } from './document';
 import { projectReviewVoiceover } from './voiceover-edits';
-import { buildReviewTimeMap } from './timeline';
+import { buildReviewTimeMap, createReviewDisplayMap } from './timeline';
+import { anchorReviewVisualDisplay } from './visual-anchor';
+import {
+  createQuickEditSourceStyle,
+  projectQuickEditSourceStyles,
+  resolveQuickEditSourceStyleSliceAtTime,
+} from './advanced/source-style';
 import { describe, expect, it, vi } from 'vitest';
 import {
   applyReviewOperation,
@@ -1161,4 +1167,113 @@ it('commits and replays disjoint transitions with the same retained fallback ins
       source
     )
   ).not.toThrow();
+});
+
+it('replays sourceStyles through baseline and undo/redo without mutating geometry on edits', () => {
+  const display = createReviewDisplayMap(source.duration, []);
+  const style = createQuickEditSourceStyle({
+    id: 'style-1',
+    placement: anchorReviewVisualDisplay({ start: 2, end: 6 }, display),
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#223344ff',
+        layout: { padding: 16, cornerRadius: 8 },
+      },
+    },
+  })!;
+  const baseline = reviewAdvancedContentBaseline({
+    ...createQuickEditAdvancedContent(),
+    sourceStyles: [style],
+  });
+  expect(baseline.sourceStyles).toEqual([style]);
+
+  const updatedStyle = {
+    ...style,
+    background: { enabled: false as const },
+  };
+  const styleOp = createReviewAdvancedContentOperation({
+    id: 'style-edit',
+    at: 1,
+    before: baseline,
+    after: { ...baseline, sourceStyles: [updatedStyle] },
+  })!;
+  expect(styleOp.target).toBe('advancedContent');
+
+  const cutEdit = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 3,
+    end: 5,
+    requestedStart: 3,
+    requestedEnd: 5,
+  };
+  const speedEdit = {
+    id: 'speed-1',
+    kind: 'speed' as const,
+    start: 5,
+    end: 7,
+    requestedStart: 5,
+    requestedEnd: 7,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const freezeEdit = {
+    id: 'freeze-1',
+    kind: 'freeze' as const,
+    start: 2.5,
+    end: 2.5,
+    requestedStart: 2.5,
+    requestedEnd: 2.5,
+    duration: 1.5,
+    frameTime: 2.45,
+    frameDuration: 0.05,
+  };
+
+  const history: ReviewOperation[] = [
+    styleOp,
+    {
+      id: 'op-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: cutEdit,
+      preserveVisualAnchors: true,
+    },
+    { id: 'op-speed', at: 3, target: 'edit', before: null, after: speedEdit },
+    { id: 'op-freeze', at: 4, target: 'edit', before: null, after: freezeEdit },
+    { id: 'op-uncut', at: 5, target: 'edit', before: cutEdit, after: null },
+  ];
+  const historySnapshot = structuredClone(history);
+  const baselineSnapshot = structuredClone(baseline);
+
+  const at0 = replayReviewHistory(history, 0, source, baseline);
+  const at1 = replayReviewHistory(history, 1, source, baseline);
+  const at4 = replayReviewHistory(history, 4, source, baseline);
+  const at5 = replayReviewHistory(history, 5, source, baseline);
+
+  expect(at0.advancedContent.sourceStyles).toEqual([style]);
+  expect(at1.advancedContent.sourceStyles).toEqual([updatedStyle]);
+  // Cut, speed, and freeze never mutate stored sourceStyles geometry.
+  expect(at4.advancedContent.sourceStyles).toEqual([updatedStyle]);
+  expect(at5.advancedContent.sourceStyles).toEqual([updatedStyle]);
+
+  // With cut active at cursor 4: [2, 2.5) + freeze [2.5, 4) + [4, 4.5) + [4.5, 5) (sped [5,6)@2x)
+  const slicesAt4 = projectQuickEditSourceStyles(
+    at4.advancedContent.sourceStyles,
+    buildReviewTimeMap(source.duration, at4.edits)
+  );
+  expect(resolveQuickEditSourceStyleSliceAtTime(slicesAt4, 3)?.continuity).toBe(true);
+  expect(slicesAt4.some((slice) => slice.sourceStart === 3 && slice.sourceEnd === 5)).toBe(false);
+
+  // Removing cut at cursor 5 restores the previously hidden [3, 5) source span.
+  const slicesAt5 = projectQuickEditSourceStyles(
+    at5.advancedContent.sourceStyles,
+    buildReviewTimeMap(source.duration, at5.edits)
+  );
+  expect(slicesAt5.some((slice) => slice.sourceStart <= 3 && slice.sourceEnd >= 5)).toBe(true);
+
+  expect(history).toEqual(historySnapshot);
+  expect(baseline).toEqual(baselineSnapshot);
 });

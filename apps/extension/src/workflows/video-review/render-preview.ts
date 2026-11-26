@@ -1,6 +1,8 @@
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { hasMagnificationDemand } from '../../features/video/composition/export-enhancement/prepared-source';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
+import { compileSourceImageFilters } from '../../features/image-filters/plan';
+import { withSourceImageFilterCanvas } from '../../features/video/composition/canvas/source-image-filter';
 import type { GlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { createGlTransitionCanvas } from '../../features/video/composition/canvas/gl-transition';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
@@ -33,11 +35,31 @@ import {
   reviewPreviewPreparationKey,
   activeReviewPreviewScene,
   sameReviewPreviewSceneKey,
-  sameReviewPreviewSourceFilters,
+  sameReviewPreviewSceneSourceFilters,
   type PreviewSceneKey,
   type PreviewScene as Scene,
   type PreviewSceneDimensions as Dimensions,
 } from './preview-scene';
+import {
+  hasLocalStyleOnVideoTransitionSides,
+  resolveReviewPreviewAppearance,
+  resolveReviewPreviewBackgroundImage,
+  resolveReviewPreviewHeaderImage,
+  resolveReviewPreviewSceneAtTime,
+  reviewPreviewHeaderBacking,
+  reviewPreviewHeaderKeyForAppearance,
+  type ReviewPreviewStyleResources,
+} from './preview-source-style';
+import {
+  assertDecodedStyleBackgroundSize,
+  assertValidStyleBackgroundSize,
+  collectReviewPreviewAllowedStyleAssets,
+  collectReviewPreviewStyleAssetDemands,
+  createReviewPreviewStyleAssetCache,
+  hasStyleBackgroundAssetReference,
+  type ReviewPreviewStyleAssetCache,
+} from './preview-source-style-assets';
+import { probeStoredBackgroundRaster } from '../background-images/intake';
 import { quickEditRegionNeedsSpatialRenderer } from '../../features/video/review/advanced/spatial';
 import {
   paintPreviewOuterFade,
@@ -97,6 +119,7 @@ import { drawReviewKeys } from './render-key-animation';
 import {
   paintReviewCutTransition,
   paintReviewCutDissolve,
+  reviewCutTransitionResultTimes,
   reviewCutTransitionSides,
   paintReviewCutBlackout,
   type ReviewTransitionFrames,
@@ -197,6 +220,7 @@ type Assets = {
   allocation: PreviewRenderAllocationInput['assets'];
   background: ImageBitmap | null;
   header: ImageBitmap | null;
+  styleAssets: ReviewPreviewStyleAssetCache;
   watermark: Awaited<ReturnType<typeof createWatermarkRenderer>> | null;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
   spatial: ReturnType<typeof createReviewSpatialRenderer> | undefined;
@@ -219,10 +243,109 @@ function validSize(size: Size) {
     throw new Error('Invalid preview dimensions.');
 }
 
+function syncStyleAllocation(assets: Assets) {
+  const snap = assets.styleAssets.snapshot();
+  if (snap.backgroundSizes.length)
+    assets.allocation.extraBackgroundBitmaps = [...snap.backgroundSizes];
+  else delete assets.allocation.extraBackgroundBitmaps;
+  if (snap.headerSizes.length) assets.allocation.extraHeaderBitmaps = [...snap.headerSizes];
+  else delete assets.allocation.extraHeaderBitmaps;
+}
+
+function retainStyleAssetsForScene(assets: Assets, scene: Scene, dimensions: Dimensions) {
+  const allowed = collectReviewPreviewAllowedStyleAssets(scene, dimensions);
+  assets.styleAssets.retainAllowed(allowed.backgroundIds, allowed.headerKeys);
+}
+
+async function acquireFrameStyleAssets(
+  prepared: PreparedScene,
+  scene: Scene,
+  assets: Assets,
+  frame: Frame,
+  readHistoryScene: (resultTime: number, sourceTime: number) => Promise<Scene>,
+  signal: AbortSignal,
+  onAllocationChange?: () => void
+) {
+  if (!prepared.scene.sourceStyles?.length) {
+    return assets.styleAssets.acquire([], signal, onAllocationChange);
+  }
+  const samples: { scene: Scene; resultTime: number }[] = [{ scene, resultTime: frame.resultTime }];
+  const transition = frame.transition;
+  if (
+    transition &&
+    transition.blend.plan.scope !== 'video' &&
+    transition.blend.plan.type !== 'fade-black'
+  ) {
+    if (frame.recordingHistory) {
+      const sides = reviewCutTransitionSides(
+        transition.blend,
+        transition.frames,
+        knownTransitionSource(frame.source),
+        frame.resultTime,
+        transition.resultOffset
+      );
+      for (const side of sides) {
+        samples.push({
+          scene: await readHistoryScene(side.resultTime, side.sample.timestamp),
+          resultTime: side.resultTime,
+        });
+      }
+    } else {
+      const endpointTimes = reviewCutTransitionResultTimes(
+        transition.blend,
+        frame.resultTime,
+        transition.resultOffset
+      );
+      if (endpointTimes) {
+        for (const time of endpointTimes) samples.push({ scene, resultTime: time });
+      }
+    }
+  }
+  const demands = collectReviewPreviewStyleAssetDemands({
+    scene: prepared.scene,
+    dimensions: prepared.dimensions,
+    samples,
+    hasBaseBackground: assets.background !== null,
+    hasBaseHeader: assets.header !== null,
+  });
+  return assets.styleAssets.acquire(demands, signal, onAllocationChange);
+}
+
+function borrowBoundaryStyleAssets(
+  prepared: PreparedScene,
+  scene: Scene,
+  assets: Assets,
+  boundary: NonNullable<Frame['boundary']>
+) {
+  const resultTimes: number[] = [boundary.resultTime];
+  const transition = boundary.transition;
+  if (
+    transition &&
+    transition.blend.plan.scope !== 'video' &&
+    transition.blend.plan.type !== 'fade-black'
+  ) {
+    const endpointTimes = reviewCutTransitionResultTimes(
+      transition.blend,
+      boundary.resultTime,
+      transition.resultOffset
+    );
+    if (endpointTimes) resultTimes.push(...endpointTimes);
+  }
+  const demands = collectReviewPreviewStyleAssetDemands({
+    scene: prepared.scene,
+    dimensions: prepared.dimensions,
+    samples: resultTimes.map((resultTime) => ({ scene, resultTime })),
+    hasBaseBackground: assets.background !== null,
+    hasBaseHeader: assets.header !== null,
+  });
+  return assets.styleAssets.borrowAvailable(demands);
+}
+
 function disposeAssets(assets: Assets) {
   if (!assets.retired) {
     assets.retired = true;
     assets.lifetime.abort();
+    assets.styleAssets.dispose();
     assets.gpu?.releaseScene();
     assets.gpu = null;
   }
@@ -237,8 +360,8 @@ function disposeAssets(assets: Assets) {
   assets.watermark?.dispose();
   assets.watermark = null;
   assets.background?.close();
-  assets.background = null;
   assets.header?.close();
+  assets.background = null;
   assets.header = null;
   assets.painter.dispose();
   assets.glJoin?.dispose();
@@ -267,33 +390,40 @@ function sceneRequest(
   frame: Pick<Frame, 'cameraTransform' | 'resultTime'>
 ) {
   const { scene, dimensions } = prepared;
+  const appearance = resolveReviewPreviewAppearance(scene, frame.resultTime);
+  const resolvedScene = resolveReviewPreviewSceneAtTime(scene, frame.resultTime);
   const camera =
     frame.cameraTransform ??
-    evaluateQuickEditCameraAtTime(scene.zoomRegions, frame.resultTime, {
-      source: scene.source,
-      canvas: scene.canvas,
-      background: scene.background,
-      windowHeader: scene.windowHeader,
+    evaluateQuickEditCameraAtTime(resolvedScene.zoomRegions, frame.resultTime, {
+      source: resolvedScene.source,
+      canvas: resolvedScene.canvas,
+      background: resolvedScene.background,
+      windowHeader: resolvedScene.windowHeader,
       output: dimensions.backing,
     });
   const input = {
-    source: scene.source,
-    canvas: scene.canvas,
-    background: scene.background,
-    windowHeader: scene.windowHeader,
+    source: resolvedScene.source,
+    canvas: resolvedScene.canvas,
+    background: resolvedScene.background,
+    windowHeader: resolvedScene.windowHeader,
     camera,
   };
   const canonicalLayout = computeQuickEditSceneLayout({ ...input, output: dimensions.canonical });
   const layout = computeQuickEditSceneLayout({ ...input, output: dimensions.backing });
   const authoredWidth = scene.canvas?.width ?? scene.source.width;
   return {
+    appearance,
+    resolvedScene,
     camera,
     layout,
     canonicalLayout,
     sceneScale: dimensions.backing.width / authoredWidth,
-    background: scaledBackground(scene.background, dimensions.backing.width / authoredWidth),
+    background: scaledBackground(
+      resolvedScene.background,
+      dimensions.backing.width / authoredWidth
+    ),
     canonicalBackground: scaledBackground(
-      scene.background,
+      resolvedScene.background,
       dimensions.canonical.width / authoredWidth
     ),
     scaleX: dimensions.backing.width / dimensions.canonical.width,
@@ -325,60 +455,65 @@ async function prepareAssets(
     const blob = await readAsset(scene.background.assetId);
     signal.throwIfAborted();
     if (!blob) throw new QuickEditExportUnavailable(['asset-missing']);
-    const bitmap = await createImageBitmap(blob);
+    let declaredSize: Size | null = null;
+    let pendingReservation: { release(): void } | null = null;
+    if (hasStyleBackgroundAssetReference(scene.sourceStyles, scene.background.assetId)) {
+      const probed = await probeStoredBackgroundRaster(blob, signal);
+      signal.throwIfAborted();
+      const declared = assertValidStyleBackgroundSize(probed);
+      declaredSize = declared.size;
+      assets.allocation.backgroundBitmap = declared.size;
+      admit(false);
+      pendingReservation = resources.bytes('preview-background-bitmap', declared.bytes);
+    }
+    let bitmap: ImageBitmap | null = null;
     try {
+      bitmap = await createImageBitmap(blob);
       signal.throwIfAborted();
       validSize(bitmap);
-      assets.allocation.backgroundBitmap = { width: bitmap.width, height: bitmap.height };
-      admit(false);
-      assets.reservations.push(
-        resources.bytes('preview-background-bitmap', bitmap.width * bitmap.height * 4)
-      );
+      if (declaredSize) {
+        assertDecodedStyleBackgroundSize(bitmap, declaredSize);
+        assets.allocation.backgroundBitmap = { width: bitmap.width, height: bitmap.height };
+      } else {
+        assets.allocation.backgroundBitmap = { width: bitmap.width, height: bitmap.height };
+        admit(false);
+        pendingReservation = resources.bytes(
+          'preview-background-bitmap',
+          bitmap.width * bitmap.height * 4
+        );
+      }
+      if (pendingReservation) {
+        assets.reservations.push(pendingReservation);
+        pendingReservation = null;
+      }
       assets.background = bitmap;
     } catch (failure) {
-      bitmap.close();
+      bitmap?.close();
+      pendingReservation?.release();
       throw failure;
     }
   }
   if (scene.windowHeader) {
-    const layout = computeQuickEditSceneLayout({
-      source: scene.source,
-      canvas: scene.canvas,
-      output: dimensions.backing,
-      background: scene.background,
-      windowHeader: scene.windowHeader,
-      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
-    });
-    const magnify = scene.clicks.some(
-      (cue) =>
-        !cue.gesture && cue.settings.effect === 'magnify' && (cue.settings.magnification ?? 1.6) > 1
-    );
-    const joined = reviewWindowRasterBacking({
-      windowRect: layout.windowRect,
-      sourceWidth: scene.source.width * (layout.sourceCrop?.width ?? 1),
-      magnify,
-    });
-    const backing = {
-      width: joined.width,
-      height: Math.max(
-        1,
-        Math.ceil(
-          ((layout.visibleVideoRect ?? layout.videoRect).y - layout.windowRect.y) *
-            (magnify ? joined.width / layout.windowRect.width : 1)
-        )
-      ),
-    };
-    assets.allocation.headerBitmap = backing;
-    admit(false);
-    assets.reservations.push(
-      resources.bytes('preview-header-bitmap', backing.width * backing.height * 4)
-    );
-    assets.header = await loadReviewWindowHeader(
-      reviewWindowHeaderUrl(scene.windowHeader, scene.source.width, scene.source.height),
-      signal,
-      { backing }
-    );
-    signal.throwIfAborted();
+    const backing = reviewPreviewHeaderBacking(scene, scene, dimensions);
+    if (backing) {
+      assets.allocation.headerBitmap = backing;
+      admit(false);
+      assets.reservations.push(
+        resources.bytes('preview-header-bitmap', backing.width * backing.height * 4)
+      );
+      const bitmap = await loadReviewWindowHeader(
+        reviewWindowHeaderUrl(scene.windowHeader, scene.source.width, scene.source.height),
+        signal,
+        { backing }
+      );
+      try {
+        signal.throwIfAborted();
+        assets.header = bitmap;
+      } catch (failure) {
+        bitmap.close();
+        throw failure;
+      }
+    }
   }
   admit(scene.watermark?.mode === 'text' && Boolean(scene.watermark.text.value));
   const watermark = await measureWatermark(scene.watermark, dimensions.canonical, signal, {
@@ -472,12 +607,14 @@ function retainedWindowRaster(
   assets: Assets,
   frame: Frame,
   layout: ReturnType<typeof sceneRequest>['layout'],
+  headerImage: ImageBitmap | null,
+  headerKey: string | null,
   resources: RenderResources
 ): ReviewWindowRaster | undefined {
   // Click magnification changes raster density over time; its original lease path stays dynamic.
   if (
     frame.source.timestamp === undefined ||
-    (!assets.header && !layout.sourceCrop) ||
+    (!headerImage && !layout.sourceCrop) ||
     frame.transition ||
     scene.clicks.some((cue) => cue.settings.effect === 'magnify')
   ) {
@@ -492,6 +629,7 @@ function retainedWindowRaster(
   });
   const key = JSON.stringify([
     frame.source.timestamp,
+    headerKey,
     backing,
     layout.videoRect,
     layout.visibleVideoRect,
@@ -501,7 +639,7 @@ function retainedWindowRaster(
   assets.windowRaster?.lease.release();
   assets.windowRaster = null;
   const lease = createReviewWindowRaster({
-    header: assets.header ?? undefined,
+    header: headerImage ?? undefined,
     resources,
     backing,
     videoRect: layout.videoRect,
@@ -552,115 +690,161 @@ async function drawPreparedFrame(
   renderer: PreviewRendererStatus;
 }> {
   signal.throwIfAborted();
-  const scene = await recordingHistoryScene(prepared, frame, signal);
-  const { dimensions } = prepared;
-  const raw = frame.source.videoFrame?.();
-  if (
-    raw &&
-    frame.transition?.blend.plan.scope !== 'video' &&
-    assets.gpu &&
-    supportsReviewGpuAnnotationText(scene, dimensions, assets.maximumInFlight)
-  ) {
-    const geometry = reviewPresentedGeometry(
-      scene,
-      dimensions,
-      frame.resultTime,
-      frame.cameraTransform
-    );
-    const input = {
-      scene,
-      dimensions,
-      geometry,
-      frame: raw,
-      exportEnhancer: frame.exportEnhancer,
-      ...(frame.source.freezeSampleIdentity
-        ? { freezeSampleIdentity: frame.source.freezeSampleIdentity }
-        : {}),
-      sourceSample: {
-        ...frame.source,
-        timestamp: frame.source.timestamp ?? frame.sourceTime,
-        draw: frame.source.draw.bind(frame.source),
-      },
-      orientation: frame.source.orientation,
-      sourceTime: frame.sourceTime,
-      header: assets.header,
-      image: assets.background,
-      painter: assets.painter,
-      captions: scene.captions?.settings?.enabled ? assets.captions : null,
-      annotations:
-        scene.annotationEffects?.lane.enabled &&
-        scene.annotationEffects.lane.instances.some((instance) => instance.enabled)
-          ? assets.annotations
-          : null,
-      watermark: scene.watermark && scene.watermark.mode !== 'none' ? assets.watermark : null,
-      fps: frame.fps ?? 30,
-      ...(frame.camera ? { camera: frame.camera } : {}),
-      ...(frame.cameraTransform ? { cameraOverride: frame.cameraTransform } : {}),
-      ...(frame.transition ? { transition: frame.transition } : {}),
-      ...(allowAnnotatedGlOverlap ? { allowAnnotatedGlOverlap: true } : {}),
-      admit: (bitmaps: readonly Size[]) => admit(frame, bitmaps),
-      ...(frame.recordingHistory
-        ? {
-            sceneAt: (resultTime: number, sourceTime: number) =>
-              recordingHistoryScene(prepared, { ...frame, resultTime, sourceTime }, signal),
-          }
-        : {}),
-      signal,
-    };
-    if (acquireOutput) {
-      const output = await assets.gpu.renderPresentation({
-        ...input,
-        acquireOutput,
-        playback: frame.playback === true,
-      });
-      if (output) {
-        const boundary = frame.boundary;
-        if (boundary && !signal.aborted) {
-          const future = reviewPresentedGeometry(scene, dimensions, boundary.resultTime);
-          const {
-            transition: _transition,
-            freezeSampleIdentity: _freezeSampleIdentity,
-            ...source
-          } = input;
-          // Resource or decode contention here cannot cancel foreground publication.
-          await assets.gpu
-            .prepareBoundaryPipelines({
-              ...source,
-              geometry: future,
-              ...(boundary.transition ? { transition: boundary.transition } : {}),
-            })
-            .catch(() => {});
-        }
-        return { output, geometry, renderer: { backend: 'gpu' } };
-      }
-    } else {
-      const output = canvasOutput();
-      const rendered = await assets.gpu.render({ ...input, context: output.context });
-      if (rendered) return { output, geometry, renderer: { backend: 'gpu' } };
+  const historyScenes = new Map<string, Promise<Scene>>();
+  const readHistoryScene = (resultTime: number, sourceTime: number): Promise<Scene> => {
+    if (!frame.recordingHistory) return Promise.resolve(prepared.scene);
+    const key = `${sourceTime}:${resultTime}`;
+    let pending = historyScenes.get(key);
+    if (!pending) {
+      pending = recordingHistoryScene(prepared, { ...frame, resultTime, sourceTime }, signal);
+      historyScenes.set(key, pending);
     }
-  }
-  await beforeCanvas();
-  const output = canvasOutput();
-  const presentation = await drawPreparedCanvasFrame(
-    { ...prepared, scene },
+    return pending;
+  };
+  const scene = await readHistoryScene(frame.resultTime, frame.sourceTime);
+  const { dimensions } = prepared;
+  const syncAndAdmit = () => {
+    if (!signal.aborted && !assets.retired) admit(frame, []);
+  };
+  const styleLease = await acquireFrameStyleAssets(
+    prepared,
+    scene,
     assets,
-    output,
     frame,
-    resources,
+    readHistoryScene,
     signal,
-    admit
+    syncAndAdmit
   );
-  return { ...presentation, output };
+  try {
+    const raw = frame.source.videoFrame?.();
+    if (
+      raw &&
+      frame.transition?.blend.plan.scope !== 'video' &&
+      assets.gpu &&
+      supportsReviewGpuAnnotationText(scene, dimensions, assets.maximumInFlight)
+    ) {
+      const resolvedScene = resolveReviewPreviewSceneAtTime(scene, frame.resultTime);
+      const geometry = reviewPresentedGeometry(
+        resolvedScene,
+        dimensions,
+        frame.resultTime,
+        frame.cameraTransform
+      );
+      const input = {
+        scene,
+        dimensions,
+        geometry,
+        frame: raw,
+        exportEnhancer: frame.exportEnhancer,
+        ...(frame.source.freezeSampleIdentity
+          ? { freezeSampleIdentity: frame.source.freezeSampleIdentity }
+          : {}),
+        sourceSample: {
+          ...frame.source,
+          timestamp: frame.source.timestamp ?? frame.sourceTime,
+          draw: frame.source.draw.bind(frame.source),
+        },
+        orientation: frame.source.orientation,
+        sourceTime: frame.sourceTime,
+        header: assets.header,
+        image: assets.background,
+        styleResources: styleLease.resources,
+        painter: assets.painter,
+        captions: scene.captions?.settings?.enabled ? assets.captions : null,
+        annotations:
+          scene.annotationEffects?.lane.enabled &&
+          scene.annotationEffects.lane.instances.some((instance) => instance.enabled)
+            ? assets.annotations
+            : null,
+        watermark: scene.watermark && scene.watermark.mode !== 'none' ? assets.watermark : null,
+        fps: frame.fps ?? 30,
+        ...(frame.camera ? { camera: frame.camera } : {}),
+        ...(frame.cameraTransform ? { cameraOverride: frame.cameraTransform } : {}),
+        ...(frame.transition ? { transition: frame.transition } : {}),
+        ...(allowAnnotatedGlOverlap ? { allowAnnotatedGlOverlap: true } : {}),
+        admit: (bitmaps: readonly Size[]) => admit(frame, bitmaps),
+        ...(frame.recordingHistory
+          ? {
+              sceneAt: (resultTime: number, sourceTime: number) =>
+                readHistoryScene(resultTime, sourceTime),
+            }
+          : {}),
+        signal,
+      };
+      if (acquireOutput) {
+        const output = await assets.gpu.renderPresentation({
+          ...input,
+          acquireOutput,
+          playback: frame.playback === true,
+        });
+        if (output) {
+          const boundary = frame.boundary;
+          if (boundary && !signal.aborted) {
+            const boundaryStyleLease = borrowBoundaryStyleAssets(prepared, scene, assets, boundary);
+            if (boundaryStyleLease) {
+              try {
+                const futureScene = resolveReviewPreviewSceneAtTime(scene, boundary.resultTime);
+                const future = reviewPresentedGeometry(
+                  futureScene,
+                  dimensions,
+                  boundary.resultTime
+                );
+                const {
+                  transition: _transition,
+                  freezeSampleIdentity: _freezeSampleIdentity,
+                  ...source
+                } = input;
+                // Resource or decode contention here cannot cancel foreground publication.
+                await assets.gpu
+                  .prepareBoundaryPipelines({
+                    ...source,
+                    styleResources: boundaryStyleLease.resources,
+                    geometry: future,
+                    ...(boundary.transition ? { transition: boundary.transition } : {}),
+                  })
+                  .catch(() => {});
+              } finally {
+                boundaryStyleLease.release();
+              }
+            }
+          }
+          return { output, geometry, renderer: { backend: 'gpu' } };
+        }
+      } else {
+        const output = canvasOutput();
+        const rendered = await assets.gpu.render({ ...input, context: output.context });
+        if (rendered) return { output, geometry, renderer: { backend: 'gpu' } };
+      }
+    }
+    await beforeCanvas();
+    const output = canvasOutput();
+    const presentation = await drawPreparedCanvasFrame(
+      { ...prepared, scene },
+      assets,
+      styleLease.resources,
+      output,
+      frame,
+      resources,
+      signal,
+      admit,
+      readHistoryScene
+    );
+    return { ...presentation, output };
+  } finally {
+    styleLease.release();
+  }
 }
 
 async function drawPreparedCanvasFrame(
   prepared: PreparedScene,
   assets: Assets,
+  styleResources: ReviewPreviewStyleResources,
   output: RenderCanvasLease,
   frame: Frame,
   resources: RenderResources,
   signal: AbortSignal,
-  admit: (frame: Frame, bitmaps: readonly Size[]) => void
+  admit: (frame: Frame, bitmaps: readonly Size[]) => void,
+  readHistoryScene: (resultTime: number, sourceTime: number) => Promise<Scene>
 ): Promise<{ geometry: ReviewPresentedGeometry; renderer: PreviewRendererStatus }> {
   const { scene, dimensions } = prepared;
   const request = sceneRequest(prepared, frame);
@@ -699,12 +883,31 @@ async function drawPreparedCanvasFrame(
     !frame.recordingHistory;
   try {
     let sample: Drawable = frame.source;
+    let preFilterVideoTransition = false;
     if (videoOnly && frame.transition) {
       const size = reviewVideoTransitionRaster(frame.source.backing);
+      const moving = knownTransitionSource(frame.source);
+      const sides = reviewCutTransitionSides(
+        frame.transition.blend,
+        frame.transition.frames,
+        moving,
+        frame.resultTime,
+        frame.transition.resultOffset
+      );
+      const sampledSides =
+        frame.transition.blend.plan.type === 'fade-black'
+          ? [sides[frame.transition.blend.beforeSeam ? 0 : 1]]
+          : sides;
+      preFilterVideoTransition = hasLocalStyleOnVideoTransitionSides(
+        scene,
+        sampledSides.map((side) => side.resultTime)
+      );
       transition = resources.canvas('preview-transition-source', size);
       await drawVideoTransition(
-        frame.source,
-        frame.transition,
+        scene,
+        sides,
+        frame.transition.blend,
+        preFilterVideoTransition,
         transition,
         assets,
         resources,
@@ -743,29 +946,46 @@ async function drawPreparedCanvasFrame(
       context: CanvasRenderingContext2D,
       canvas: HTMLCanvasElement,
       frame: Frame,
-      sample: Drawable
+      sample: Drawable,
+      skipSourceFilters = false
     ) => {
-      const scene = await recordingHistoryScene(prepared, frame, signal);
+      const scene = await readHistoryScene(frame.resultTime, frame.sourceTime);
       const request = sceneRequest({ ...prepared, scene }, frame);
+      const resolvedScene = request.resolvedScene;
+      const effectiveSourceFilters = skipSourceFilters ? undefined : resolvedScene.sourceFilters;
+      const backgroundImage = resolveReviewPreviewBackgroundImage(
+        request.appearance,
+        scene,
+        styleResources,
+        assets.background
+      );
+      const headerImage = resolveReviewPreviewHeaderImage(
+        scene,
+        request.appearance,
+        dimensions,
+        styleResources,
+        assets.header
+      );
+      const headerKey = reviewPreviewHeaderKeyForAppearance(scene, request.appearance, dimensions);
       if (request.layout.spatial && !assets.spatial)
         throw new Error('Preview spatial preparation is unavailable.');
       const drawScene = {
         canvas,
-        sourceFilters: scene.sourceFilters,
-        sourceSize: scene.source,
+        sourceFilters: effectiveSourceFilters,
+        sourceSize: resolvedScene.source,
         backgroundCacheContext: output.context,
         layout: request.layout,
         background: request.background,
-        image: assets.background,
-        headerImage: assets.header,
+        image: backgroundImage,
+        headerImage,
         sample,
         deferComments: true,
-        comments: scene.comments
+        comments: resolvedScene.comments
           .filter((comment) => isCanvasCommentVisibleAt(comment, frame.sourceTime))
           .map((comment) =>
-            scene.showEditorComments ? { ...comment, renderToVideo: true } : comment
+            resolvedScene.showEditorComments ? { ...comment, renderToVideo: true } : comment
           ),
-        cursorMotions: scene.cursorMotions,
+        cursorMotions: resolvedScene.cursorMotions,
         sourceTime: frame.sourceTime,
         currentTime: frame.resultTime,
         cameraScale: request.camera.scale,
@@ -824,13 +1044,13 @@ async function drawPreparedCanvasFrame(
           enhanced = await prepareReviewExportSourceSampling({
             enhancer: frame.exportEnhancer,
             scene: {
-              sourceSize: scene.source,
-              sourceFilters: scene.sourceFilters,
-              ...(scene.canvas ? { baseCanvas: scene.canvas } : {}),
-              windowHeader: scene.windowHeader,
-              background: scene.background,
-              zoomRegions: scene.zoomRegions,
-              clickCues: scene.clicks,
+              sourceSize: resolvedScene.source,
+              sourceFilters: effectiveSourceFilters,
+              ...(resolvedScene.canvas ? { baseCanvas: resolvedScene.canvas } : {}),
+              windowHeader: resolvedScene.windowHeader,
+              background: resolvedScene.background,
+              zoomRegions: resolvedScene.zoomRegions,
+              clickCues: resolvedScene.clicks,
               sceneScale: request.sceneScale,
             },
             output: canvas,
@@ -848,19 +1068,31 @@ async function drawPreparedCanvasFrame(
             : {}),
           spatialRenderer: assets.spatial,
           windowRaster:
-            enhanced || (scene.sourceFilters && hasSourceImageFilters(scene.sourceFilters))
+            enhanced || (effectiveSourceFilters && hasSourceImageFilters(effectiveSourceFilters))
               ? undefined
-              : retainedWindowRaster(scene, assets, frame, request.layout, resources),
+              : retainedWindowRaster(
+                  resolvedScene,
+                  assets,
+                  frame,
+                  request.layout,
+                  headerImage,
+                  headerKey,
+                  resources
+                ),
           windowRasterBacking: reviewWindowRasterBacking({
             windowRect: request.layout.windowRect,
-            sourceWidth: scene.source.width * (request.layout.sourceCrop?.width ?? 1),
-            magnify: evaluateReviewClicks(scene.clicks, frame.resultTime).some(
+            sourceWidth: resolvedScene.source.width * (request.layout.sourceCrop?.width ?? 1),
+            magnify: evaluateReviewClicks(resolvedScene.clicks, frame.resultTime).some(
               (click) => (click.lens?.scale ?? 1) > 1
             ),
           }),
           motionBlur: frame.cameraTransform
             ? undefined
-            : quickEditMotionBlurCameras(scene.zoomRegions, frame.resultTime, scene),
+            : quickEditMotionBlurCameras(
+                resolvedScene.zoomRegions,
+                frame.resultTime,
+                resolvedScene
+              ),
           drawOverlays: (windowRaster) =>
             drawReviewSceneOverlays({
               scene: drawScene,
@@ -937,10 +1169,15 @@ async function drawPreparedCanvasFrame(
           }
         }
       }
-      return reviewPresentedGeometry(scene, dimensions, frame.resultTime, request.camera);
+      return reviewPresentedGeometry(resolvedScene, dimensions, frame.resultTime, request.camera);
     };
     if (!videoOnly && frame.transition && frame.transition.blend.plan.type !== 'fade-black') {
-      geometry = reviewPresentedGeometry(scene, dimensions, frame.resultTime, request.camera);
+      geometry = reviewPresentedGeometry(
+        request.resolvedScene,
+        dimensions,
+        frame.resultTime,
+        request.camera
+      );
       const { blend, frames, resultOffset } = frame.transition;
       const sides = reviewCutTransitionSides(
         blend,
@@ -979,7 +1216,7 @@ async function drawPreparedCanvasFrame(
         });
       } else
         await paintReviewCutDissolve(context, transition, blend.incoming, drawEndpoint, canvas);
-    } else geometry = await draw(context, canvas, frame, sample);
+    } else geometry = await draw(context, canvas, frame, sample, preFilterVideoTransition);
     signal.throwIfAborted();
     paintReviewCameraSplitScreen(context, canvas, dimensions.backing, splitScreen, resources);
     for (const clip of finalAnnotationText)
@@ -1046,30 +1283,66 @@ function reviewVideoTransitionRaster(size: Size) {
   };
 }
 
-/** Mix raw source frames before scene composition keeps separate track artwork on its own clock. */
+/** Mix source frames before scene composition; pre-filter sides only when a local Style applies. */
 async function drawVideoTransition(
-  source: Frame['source'],
-  transition: NonNullable<Frame['transition']>,
+  scene: Scene,
+  sides: ReturnType<typeof reviewCutTransitionSides>,
+  blend: NonNullable<Frame['transition']>['blend'],
+  preFilter: boolean,
   target: RenderCanvasLease,
   assets: Assets,
   resources: RenderResources,
   signal: AbortSignal
 ) {
-  const { blend, frames } = transition;
   const { canvas, context } = target;
-  const moving = knownTransitionSource(source);
+  const drawSide = (destination: RenderCanvasLease, sideIndex: 0 | 1) => {
+    const side = sides[sideIndex];
+    if (preFilter) {
+      const filters = resolveReviewPreviewAppearance(scene, side.resultTime).sourceFilters;
+      if (filters && hasSourceImageFilters(filters)) {
+        withSourceImageFilterCanvas(
+          {
+            stack: filters,
+            projectTime: side.resultTime,
+            logical: scene.source,
+            raster: { width: canvas.width, height: canvas.height },
+            resources,
+            ownerDocument: destination.canvas.ownerDocument,
+            paint(filterTarget, physical) {
+              side.sample.draw(filterTarget, 0, 0, physical.width, physical.height);
+            },
+          },
+          (filtered) => destination.context.drawImage(filtered, 0, 0, canvas.width, canvas.height)
+        );
+        return;
+      }
+    }
+    side.sample.draw(destination.context, 0, 0, canvas.width, canvas.height);
+  };
   if (blend.plan.type !== 'gl') {
-    paintReviewCutTransition(context, canvas, blend, frames, moving);
+    context.save();
+    try {
+      context.globalAlpha = 1;
+      context.globalCompositeOperation = 'source-over';
+      context.fillStyle = '#000000';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      if (blend.plan.type === 'fade-black') {
+        drawSide(target, blend.beforeSeam ? 0 : 1);
+      } else {
+        drawSide(target, 0);
+        context.globalAlpha = blend.incoming;
+        drawSide(target, 1);
+      }
+    } finally {
+      context.restore();
+    }
     paintReviewCutBlackout(context, canvas, blend);
     return;
   }
   const scratch = resources.canvas('preview-transition-input', canvas);
   try {
-    const current = selectReviewCutTransitionSource(blend, frames, moving);
-    const left = blend.beforeSeam ? current : frames.left;
-    const right = blend.beforeSeam ? frames.right : current;
-    left.draw(context, 0, 0, canvas.width, canvas.height);
-    right.draw(scratch.context, 0, 0, canvas.width, canvas.height);
+    drawSide(target, 0);
+    drawSide(scratch, 1);
     await previewGlJoin(assets, resources).render({
       context,
       from: canvas,
@@ -1096,6 +1369,7 @@ function admitRender(
   exportEnhancer?: ExportEnhancer
 ) {
   if (!allocation) return;
+  syncStyleAllocation(assets);
   const splitRaster = reviewSplitRasterAt(
     prepared.scene.webcam,
     frame?.sourceTime ?? 0,
@@ -1132,9 +1406,48 @@ function admitRender(
     : prepared.dimensions.backing;
   const glAdmissionBytes =
     transition?.type === 'gl' ? glRaster.width * glRaster.height * 12 + 32768 : 0;
-  if (videoOnly) {
+  let preFilterVideoTransition = false;
+  if (videoOnly && frame.transition) {
     base.scene.transitionRaster = glRaster;
     if (transition.type === 'gl') base.scene.transitionInputRaster = glRaster;
+    const sides = reviewCutTransitionSides(
+      frame.transition.blend,
+      frame.transition.frames,
+      knownTransitionSource(frame.source),
+      frame.resultTime,
+      frame.transition.resultOffset
+    );
+    const sampledSides =
+      frame.transition.blend.plan.type === 'fade-black'
+        ? [sides[frame.transition.blend.beforeSeam ? 0 : 1]]
+        : sides;
+    preFilterVideoTransition = hasLocalStyleOnVideoTransitionSides(
+      prepared.scene,
+      sampledSides.map((side) => side.resultTime)
+    );
+    if (preFilterVideoTransition) {
+      let maxScratch = -1;
+      for (const side of sampledSides) {
+        const filters = resolveReviewPreviewAppearance(
+          prepared.scene,
+          side.resultTime
+        ).sourceFilters;
+        if (filters && hasSourceImageFilters(filters)) {
+          maxScratch = Math.max(
+            maxScratch,
+            compileSourceImageFilters(filters, prepared.scene.source).scratchCount
+          );
+        }
+      }
+      if (maxScratch >= 0) {
+        base.scene.sourceFilter = {
+          raster: glRaster,
+          scratchCount: maxScratch,
+        };
+      } else {
+        delete base.scene.sourceFilter;
+      }
+    }
   }
   const retainedSpatial = assets.spatial?.allocations ?? [];
   const enhancement = frame?.exportEnhancer ?? exportEnhancer;
@@ -1142,15 +1455,16 @@ function admitRender(
     if (frame && frame.source.timestamp === undefined)
       throw new Error('Export enhancement source timestamp is unavailable.');
     const request = sceneRequest(prepared, frame ?? { resultTime: 0 });
+    const resolvedScene = request.resolvedScene;
     const plan = planReviewExportSource({
       scene: {
-        sourceSize: prepared.scene.source,
-        sourceFilters: prepared.scene.sourceFilters,
-        ...(prepared.scene.canvas ? { baseCanvas: prepared.scene.canvas } : {}),
-        windowHeader: prepared.scene.windowHeader,
-        background: prepared.scene.background,
-        zoomRegions: prepared.scene.zoomRegions,
-        clickCues: prepared.scene.clicks,
+        sourceSize: resolvedScene.source,
+        sourceFilters: preFilterVideoTransition ? undefined : resolvedScene.sourceFilters,
+        ...(resolvedScene.canvas ? { baseCanvas: resolvedScene.canvas } : {}),
+        windowHeader: resolvedScene.windowHeader,
+        background: resolvedScene.background,
+        zoomRegions: resolvedScene.zoomRegions,
+        clickCues: resolvedScene.clicks,
         sceneScale: request.sceneScale,
       },
       output: prepared.dimensions.backing,
@@ -1158,7 +1472,7 @@ function admitRender(
         sourceKey: prepared.scene,
         sourceTime: frame?.source.timestamp ?? 0,
         passTime: frame?.resultTime ?? 0,
-        sourceSize: prepared.scene.source,
+        sourceSize: resolvedScene.source,
       },
       resultTime: frame?.resultTime ?? 0,
       ...(frame?.cameraTransform ? { camera: frame.cameraTransform } : {}),
@@ -1190,10 +1504,15 @@ function admitRender(
     const physical = reviewExportSamplingAllocation(
       plan,
       prepared.dimensions.backing,
-      prepared.scene.background,
+      resolvedScene.background,
       request.sceneScale
     );
-    if (physical.active && (assets.header || plan.layout.sourceCrop))
+    if (
+      physical.active &&
+      (resolvedScene.windowHeader ||
+        (!prepared.scene.sourceStyles?.length && assets.header) ||
+        plan.layout.sourceCrop)
+    )
       base.scene.exportWindowRaster = physical.window;
     if (physical.active && (base.scene.spatial || retainedSpatial.length))
       base.scene.spatial = {
@@ -1590,15 +1909,22 @@ export function createReviewPreviewRenderer(args: {
         beforeSources.every((snapshot, index) => snapshot.source === nextSources[index]?.source);
       if (current?.preparationKey === assetsKey && sameSources) {
         const captured = current;
-        const sourceFiltersChanged = !sameReviewPreviewSourceFilters(
-          captured.prepared.scene.sourceFilters,
-          scene.sourceFilters
+        const sourceFiltersChanged = !sameReviewPreviewSceneSourceFilters(
+          captured.prepared.scene,
+          scene
         );
+        const sourceStylesChanged =
+          captured.prepared.scene.sourceStyles !== scene.sourceStyles ||
+          Boolean(captured.prepared.scene.sourceStyles?.length) !==
+            Boolean(scene.sourceStyles?.length);
         const prepared = {
           generation: ++generation,
           scene: captureScene(scene),
           dimensions: structuredClone(dimensions),
         };
+        if (sourceStylesChanged) {
+          retainStyleAssetsForScene(captured.assets, prepared.scene, prepared.dimensions);
+        }
         prepareSceneCameraPlans(prepared);
         const controller = new AbortController();
         captionRefresh = controller;
@@ -1621,7 +1947,7 @@ export function createReviewPreviewRenderer(args: {
           ]);
           controller.signal.throwIfAborted();
           if (disposed || current !== captured) throw new Error('Preview scene is stale.');
-          if (refresh || sourceFiltersChanged)
+          if (refresh || sourceFiltersChanged || sourceStylesChanged)
             admitRender(
               args.allocation,
               prepared,
@@ -1692,12 +2018,19 @@ export function createReviewPreviewRenderer(args: {
         },
         background: null,
         header: null,
+        styleAssets: null as unknown as ReviewPreviewStyleAssetCache,
         watermark: null,
         painter: createReviewBackgroundPainter(args.resources),
         spatial: undefined,
         reservations: [],
         windowRaster: null,
       };
+      assets.styleAssets = createReviewPreviewStyleAssetCache({
+        resources: args.resources,
+        readAsset: (reference, assetSignal) =>
+          (args.readAsset ?? resolveReviewAssetBytes)(reference, assetSignal),
+        onAllocationChange: () => syncStyleAllocation(assets),
+      });
       const releaseAssets = () => disposeAssets(assets);
       controller.signal.addEventListener('abort', releaseAssets, { once: true });
       try {
@@ -1723,6 +2056,12 @@ export function createReviewPreviewRenderer(args: {
               retainedTransition: input.admission.transition,
               backgroundBitmap: assets.allocation.backgroundBitmap,
               headerBitmap: assets.allocation.headerBitmap,
+              ...(assets.allocation.extraBackgroundBitmaps
+                ? { extraBackgroundBitmaps: assets.allocation.extraBackgroundBitmaps }
+                : {}),
+              ...(assets.allocation.extraHeaderBitmaps
+                ? { extraHeaderBitmaps: assets.allocation.extraHeaderBitmaps }
+                : {}),
               watermark: assets.allocation.watermark,
               measurement,
               annotationSourceBytes: assets.allocation.annotationSourceBytes ?? 0,

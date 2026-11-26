@@ -20,7 +20,10 @@ import {
   useRef,
 } from 'react';
 import { REVIEW_TRACK_ORDER } from './track-order';
-import type { QuickEditTrack } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditSourceStyle,
+  QuickEditTrack,
+} from '../../features/video/review/advanced/types';
 import { reviewTrackStatusButtonClassName } from './controls';
 import type { ReviewClickAnimation } from '../../features/video/review/advanced/click-animation';
 import { ReviewPlaybackRangeOverlay, useReviewRulerRange } from './ruler-range';
@@ -95,6 +98,17 @@ type TimelineProps = ReviewCursorTimelineInteractions & {
   annotations: readonly ReviewAnnotation[];
   edits?: readonly ReviewEdit[];
   selectedEditId?: string | undefined;
+  sourceStyles?: readonly QuickEditSourceStyle[] | undefined;
+  sourceDisplay?: ReturnType<typeof createReviewDisplayMap> | undefined;
+  selectedSourceStyleId?: string | null | undefined;
+  onSelectSourceStyle?: ((id: string) => void) | undefined;
+  onChangeSourceStyle?:
+    | ((
+        id: string,
+        range: { start: number; end: number },
+        edge?: import('./use-source-styles').SourceStyleDisplayEditEdge
+      ) => boolean | void | Promise<boolean | void>)
+    | undefined;
   zoomAnchor?: number | null | undefined;
   historyControls?: ReactNode;
   utilityControls?: ReactNode;
@@ -641,7 +655,7 @@ export function ReviewTimeline(props: TimelineProps) {
   if (!display.parts.some((part) => part.segment.kind === 'freeze'))
     return (
       <ReviewPlaybackPresentationClockContext.Provider value={clock}>
-        <ReviewTimelineSurface {...props} />
+        <ReviewTimelineSurface {...props} sourceDisplay={display} />
       </ReviewPlaybackPresentationClockContext.Provider>
     );
   const seek = (time: number, snap?: boolean) => {
@@ -706,6 +720,7 @@ export function ReviewTimeline(props: TimelineProps) {
     <ReviewPlaybackPresentationClockContext.Provider value={mappedClock}>
       <ReviewTimelineSurface
         {...props}
+        sourceDisplay={display}
         interactionEditor={
           props.interactionEditor
             ? {

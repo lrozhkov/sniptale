@@ -465,6 +465,16 @@ purged-root refusal and recovery validation.`,
       'The mounted text track proves source placement, drag admission, cancellation and explicit timing changes.',
     testFiles: ['apps/extension/src/gallery/video-review/original-speech-track.text.test.tsx'],
   },
+  {
+    owner: 'gallery-source-style-timeline',
+    productionFile: 'apps/extension/src/gallery/video-review/source-style-timeline.tsx',
+    reason:
+      'Mounted source lane gestures and source-style planning tests cover drag, snap, peer clamping, freeze trims and commit.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/timeline-selection.test.tsx',
+      'apps/extension/src/gallery/video-review/use-source-styles.test.tsx',
+    ],
+  },
 
   {
     owner: 'sync-captured-root-portable-consumers',

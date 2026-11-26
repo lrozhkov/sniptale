@@ -1,4 +1,7 @@
 import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
+import { SOURCE_STYLE_EDGE_EPSILON } from '../../features/video/review/advanced/source-style';
+import type { QuickEditSourceStyle } from '../../features/video/review/advanced/types';
+import { createReviewDisplayMap } from '../../features/video/review/timeline';
 import { reviewTimelineHint } from './timeline-hints';
 import { useReviewTimelineSnap } from './timeline-magnets';
 import { useReviewResizeBoundary } from './timeline-resize-guide';
@@ -14,6 +17,11 @@ import { ReviewTrackRow } from './track-row';
 import { ReviewCommentMarkers } from './timeline-comment-markers';
 import { useReviewDragEscape } from './timeline-drag';
 import { snapReviewEditDrag } from './timeline-edit-snap';
+import {
+  ReviewSourceStyleBlock,
+  type ReviewSourceStyleTimelineItem,
+} from './source-style-timeline';
+import { sourceStyleDisplayRange, type SourceStyleDisplayEditEdge } from './use-source-styles';
 
 type SelectionProps = {
   sourceCompact?: boolean | undefined;
@@ -29,6 +37,17 @@ type SelectionProps = {
   annotations: readonly ReviewAnnotation[];
   edits?: readonly ReviewEdit[];
   selectedEditId?: string | undefined;
+  sourceStyles?: readonly QuickEditSourceStyle[] | undefined;
+  sourceDisplay?: ReturnType<typeof createReviewDisplayMap> | undefined;
+  selectedSourceStyleId?: string | null | undefined;
+  onSelectSourceStyle?: ((id: string) => void) | undefined;
+  onChangeSourceStyle?:
+    | ((
+        id: string,
+        range: { start: number; end: number },
+        edge?: SourceStyleDisplayEditEdge
+      ) => boolean | void | Promise<boolean | void>)
+    | undefined;
   boundaries?: readonly number[];
   snapTimes?: readonly number[] | undefined;
   snapToKeyframes?: boolean;
@@ -49,6 +68,18 @@ export function ReviewSourceLane(props: SelectionProps) {
     end: number;
   } | null>(null);
   const edits = props.edits;
+  const sourceDisplay = useMemo(
+    () => props.sourceDisplay ?? createReviewDisplayMap(props.duration, edits ?? []),
+    [props.sourceDisplay, props.duration, edits]
+  );
+  const styleItems = useMemo<ReviewSourceStyleTimelineItem[]>(
+    () =>
+      (props.sourceStyles ?? []).flatMap((style) => {
+        const range = sourceStyleDisplayRange(style, sourceDisplay);
+        return range ? [{ style, start: range.start, end: range.end }] : [];
+      }),
+    [props.sourceStyles, sourceDisplay]
+  );
   const packing = useMemo(
     () =>
       packReviewSourceRows(
@@ -56,9 +87,10 @@ export function ReviewSourceLane(props: SelectionProps) {
           ? (edits ?? []).map((edit) =>
               edit.id === transitionDraft.id ? { ...edit, ...transitionDraft } : edit
             )
-          : (edits ?? [])
+          : (edits ?? []),
+        styleItems
       ),
-    [edits, transitionDraft]
+    [edits, transitionDraft, styleItems]
   );
   const height =
     packing.count > 3
@@ -106,15 +138,38 @@ export function ReviewSourceLane(props: SelectionProps) {
         ) : null}
         {edits?.map((edit) => (
           <ReviewEditBlock
-            key={edit.id}
+            key={`edit:${edit.id}`}
             {...props}
             onSnap={setGuide}
             edit={edit}
-            row={packing.count > 1 ? packing.rows.get(edit.id) : undefined}
+            row={packing.count > 1 ? packing.rows.get(`edit:${edit.id}`) : undefined}
             {...(edit.kind === 'freeze'
               ? { rangeEnabled: props.freezeRangeEnabled ?? props.rangeEnabled ?? true }
               : {})}
             {...(edit.kind === 'transition' ? { onPreview: setTransitionDraft } : {})}
+          />
+        ))}
+        {styleItems.map((item) => (
+          <ReviewSourceStyleBlock
+            key={`style:${item.style.id}`}
+            item={item}
+            peerRanges={styleItems
+              .filter((peer) => peer.style.id !== item.style.id)
+              .map((peer) => ({ start: peer.start, end: peer.end }))}
+            styles={props.sourceStyles ?? []}
+            display={sourceDisplay}
+            duration={props.duration}
+            time={props.time}
+            edits={edits}
+            snapTimes={props.snapTimes}
+            snapClock={props.snapClock}
+            row={packing.count > 1 ? packing.rows.get(`style:${item.style.id}`) : undefined}
+            selected={props.selectedSourceStyleId === item.style.id}
+            rangeEnabled={props.rangeEnabled}
+            beforeAction={props.beforeAction}
+            {...(props.onSelectSourceStyle ? { onSelect: props.onSelectSourceStyle } : {})}
+            {...(props.onChangeSourceStyle ? { onChange: props.onChangeSourceStyle } : {})}
+            onSnap={setGuide}
           />
         ))}
         <ReviewCommentMarkers {...props} />
@@ -130,18 +185,35 @@ const reviewSourceRowClasses = [
   'top-[88px] h-6 z-[5]',
 ];
 
-/** Pack half-open intervals so a row becomes available as soon as its last edit ends. */
-function packReviewSourceRows(edits: readonly ReviewEdit[]) {
+/** Pack half-open intervals across edits and styles using typed keys so rows stay minimal. */
+function packReviewSourceRows(
+  edits: readonly ReviewEdit[],
+  styles: readonly ReviewSourceStyleTimelineItem[] = []
+) {
   const rows = new Map<string, number>();
   const rowEnds: number[] = [];
-  const ordered = [...edits].sort(
-    (a, b) => a.start - b.start || Number(b.kind === 'cut') - Number(a.kind === 'cut')
+  const items = [
+    ...edits.map((edit) => ({
+      key: `edit:${edit.id}`,
+      start: edit.start,
+      end: edit.end,
+      priority: edit.kind === 'cut' ? 2 : 1,
+    })),
+    ...styles.map((item) => ({
+      key: `style:${item.style.id}`,
+      start: item.start,
+      end: item.end,
+      priority: 0,
+    })),
+  ].sort(
+    (a, b) =>
+      a.start - b.start || b.priority - a.priority || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)
   );
-  for (const edit of ordered) {
-    const available = rowEnds.findIndex((end) => end <= edit.start);
+  for (const item of items) {
+    const available = rowEnds.findIndex((end) => end <= item.start + SOURCE_STYLE_EDGE_EPSILON);
     const row = available === -1 ? rowEnds.length : available;
-    rowEnds[row] = edit.end;
-    rows.set(edit.id, row);
+    rowEnds[row] = item.end;
+    rows.set(item.key, row);
   }
   return { rows, count: rowEnds.length };
 }
