@@ -127,10 +127,13 @@ function stripContent<T extends QuickEditAdvancedContent | QuickEditAdvancedStat
     background: stripBackground(content.background, assetId),
     ...(content.sourceStyles
       ? {
-          sourceStyles: content.sourceStyles.map((style) => ({
-            ...style,
-            background: stripBackground(style.background, assetId),
-          })),
+          sourceStyles: content.sourceStyles.map((style) => {
+            if (!style.background) return style;
+            const nextBackground = stripBackground(style.background, assetId);
+            return nextBackground === style.background
+              ? style
+              : { ...style, background: nextBackground };
+          }),
         }
       : {}),
     ...(content.presentation
@@ -205,11 +208,13 @@ function stripRecovery(value: string | undefined, assetId: string): string | und
       background: stripBackground(background, assetId),
       ...(Array.isArray(content['sourceStyles'])
         ? {
-            sourceStyles: content['sourceStyles'].map((style: unknown) =>
-              isRecord(style) && 'background' in style
-                ? { ...style, background: stripBackground(style['background'], assetId) }
-                : style
-            ),
+            sourceStyles: content['sourceStyles'].map((style: unknown) => {
+              if (!isRecord(style) || !isRecord(style['background'])) return style;
+              const nextBackground = stripBackground(style['background'], assetId);
+              return nextBackground === style['background']
+                ? style
+                : { ...style, background: nextBackground };
+            }),
           }
         : {}),
       ...(content['presentation'] === undefined

@@ -8,9 +8,11 @@ import {
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import type { PreviewScene } from './preview-scene';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import {
   assertDecodedStyleBackgroundSize,
   assertValidStyleBackgroundSize,
+  collectReviewPreviewAllowedStyleAssets,
   collectReviewPreviewStyleAssetDemands,
   createReviewPreviewStyleAssetCache,
   hasStyleBackgroundAssetReference,
@@ -985,4 +987,147 @@ it('updates header backing on resize and resolves offset transition endpoints ac
   expect(small[0]!.backgroundAssetId).toBe('asset:offset');
   expect(large[0]!.header!.backing.width).toBeGreaterThan(small[0]!.header!.backing.width);
   expect(large[0]!.header!.key).not.toBe(small[0]!.header!.key);
+});
+
+it('skips duplicate background demand for inherited slices and expands style transition endpoint demands', () => {
+  const segments = buildReviewTimeMap(12, []);
+  const dims = { canonical: { width: 1280, height: 720 }, backing: { width: 640, height: 360 } };
+  const baseBg = {
+    enabled: true as const,
+    type: 'image' as const,
+    assetId: 'asset:base',
+    imageFit: 'cover' as const,
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const baseHeader = { ...DEFAULT_WINDOW_HEADER, style: 'macos' as const, title: 'Base' };
+
+  const inheritedStyle = createQuickEditSourceStyle({
+    id: 'style-inherited',
+    placement: { start: 1, end: 4, visualAnchor: anchorReviewVisualSource({ start: 1, end: 4 }) },
+    inherit: { background: true, windowHeader: true },
+    exit: { type: 'dissolve', duration: 1 },
+  })!;
+  const customAdjacent = createQuickEditSourceStyle({
+    id: 'style-custom',
+    placement: { start: 4, end: 8, visualAnchor: anchorReviewVisualSource({ start: 4, end: 8 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:custom-b',
+        imageFit: 'cover',
+        layout: { padding: 48, cornerRadius: 16 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Custom B' },
+    },
+    exit: { type: 'fade-black', duration: 1, color: '#000000' },
+  })!;
+  const glStyle = createQuickEditSourceStyle({
+    id: 'style-gl',
+    placement: { start: 9, end: 11, visualAnchor: anchorReviewVisualSource({ start: 9, end: 11 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:gl-c',
+        imageFit: 'cover',
+        layout: { padding: 36, cornerRadius: 10 },
+      },
+    },
+    enter: {
+      type: 'gl',
+      duration: 1,
+      selection: createGlTransitionSelection('BowTie')!,
+      easing: 'LINEAR',
+    },
+  })!;
+
+  const scene: PreviewScene = {
+    source: { width: 1280, height: 720 },
+    background: baseBg,
+    windowHeader: baseHeader,
+    sourceStyles: projectQuickEditSourceStyles(
+      [inheritedStyle, customAdjacent, glStyle],
+      segments,
+      { background: baseBg, windowHeader: baseHeader }
+    ),
+    zoomRegions: [],
+    comments: [],
+    keys: [],
+    clicks: [],
+  };
+
+  // Inherited background does not count as a custom local asset reference or allowed extra cache entry.
+  expect(hasStyleBackgroundAssetReference(scene.sourceStyles, 'asset:base')).toBe(false);
+  expect(hasStyleBackgroundAssetReference(scene.sourceStyles, 'asset:custom-b')).toBe(true);
+  const allowed = collectReviewPreviewAllowedStyleAssets(scene, dims);
+  expect(allowed.backgroundIds.has('asset:base')).toBe(false);
+  expect(allowed.backgroundIds.has('asset:custom-b')).toBe(true);
+  expect(allowed.backgroundIds.has('asset:gl-c')).toBe(true);
+
+  // Inside inherited slice outside any transition: reuses base background & base header -> zero demands.
+  expect(
+    collectReviewPreviewStyleAssetDemands({
+      scene,
+      dimensions: dims,
+      resultTimes: [2.0],
+      hasBaseBackground: true,
+      hasBaseHeader: true,
+    })
+  ).toEqual([]);
+
+  // Inside inheritedStyle's exit dissolve [3, 4) into customAdjacent: demands customAdjacent's bg & header!
+  const exitDissolveDemands = collectReviewPreviewStyleAssetDemands({
+    scene,
+    dimensions: dims,
+    resultTimes: [3.5],
+    hasBaseBackground: true,
+    hasBaseHeader: true,
+  });
+  expect(exitDissolveDemands).toHaveLength(1);
+  expect(exitDissolveDemands[0]!.backgroundAssetId).toBe('asset:custom-b');
+  expect(exitDissolveDemands[0]!.header).not.toBeNull();
+
+  // When Cut takes precedence (includeStyleTransitions: false), style transition endpoints are NOT expanded.
+  expect(
+    collectReviewPreviewStyleAssetDemands({
+      scene,
+      dimensions: dims,
+      resultTimes: [3.5],
+      hasBaseBackground: true,
+      hasBaseHeader: true,
+      includeStyleTransitions: false,
+    })
+  ).toEqual([]);
+
+  // Inside customAdjacent's fade-black exit [7, 8) to base:
+  // Before midpoint (7.25) -> fromSlice (customAdjacent) demanded; after midpoint (7.75) -> base (no demand).
+  const fadeBefore = collectReviewPreviewStyleAssetDemands({
+    scene,
+    dimensions: dims,
+    resultTimes: [7.25],
+    hasBaseBackground: true,
+    hasBaseHeader: true,
+  });
+  expect(fadeBefore).toHaveLength(1);
+  expect(fadeBefore[0]!.backgroundAssetId).toBe('asset:custom-b');
+  expect(
+    collectReviewPreviewStyleAssetDemands({
+      scene,
+      dimensions: dims,
+      resultTimes: [7.75],
+      hasBaseBackground: true,
+      hasBaseHeader: true,
+    })
+  ).toEqual([]);
+
+  // Inside glStyle's enter GL [9, 10) from base: demands asset:gl-c.
+  const glEnterDemands = collectReviewPreviewStyleAssetDemands({
+    scene,
+    dimensions: dims,
+    resultTimes: [9.4],
+    hasBaseBackground: true,
+    hasBaseHeader: true,
+  });
+  expect(glEnterDemands).toEqual([{ backgroundAssetId: 'asset:gl-c', header: null }]);
 });

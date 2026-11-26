@@ -1113,6 +1113,8 @@ it('wires selected Source Style tabs, identity, lock, busy refusal, and mutation
     select: vi.fn(),
     moveOrResize: vi.fn(() => true),
     remove,
+    setFamilyInherited: vi.fn(() => true),
+    updateTransition: vi.fn(() => true),
     updateBackground,
     backgroundPreview: null,
     previewBackground,
@@ -1306,6 +1308,140 @@ it('resolves selected Focus mini-preview appearance at actual sample result time
   expect(outsideProps.sourceFilters).toBeUndefined();
 });
 
+it('projects inheriting Source Style with live base appearance for Focus mini-preview', async () => {
+  const view = await mountDesktop({ playback: true });
+  view.advanced.background = {
+    enabled: true,
+    type: 'solid',
+    color: '#1e55ccff',
+    layout: { padding: 16, cornerRadius: 8 },
+  };
+  const customHeader = {
+    ...DEFAULT_WINDOW_HEADER,
+    kind: 'browser' as const,
+    title: 'Inherited BG',
+  };
+  const inheritingStyle = requireSourceStyle({
+    id: 'focus-inherit-style',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    inherit: { background: true, sourceFilters: true },
+    appearance: { windowHeader: customHeader },
+  });
+  view.advanced.sourceStyles = [inheritingStyle];
+
+  view.tick(3.5);
+  await view.render();
+  const insideProps = archive.mini.mock.calls.at(-1)![0];
+  expect(insideProps.background).toEqual(view.advanced.background);
+  expect(insideProps.windowHeader).toEqual(customHeader);
+});
+
+it('routes selected Style modes and transitions to the style commands', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const inheritingStyle = requireSourceStyle({
+    id: 'style-inherit-1',
+    placement: { start: 1, end: 4, visualAnchor: anchorReviewVisualSource({ start: 1, end: 4 }) },
+    inherit: { background: true, windowHeader: true, sourceFilters: true },
+  });
+  const setFamilyInherited = vi.fn(() => true);
+  const updateTransition = vi.fn(() => true);
+  const updateBackground = vi.fn();
+  const editor: ReviewSourceStyleEditor = {
+    items: [inheritingStyle],
+    selected: inheritingStyle,
+    selectedId: inheritingStyle.id,
+    canAdd: true,
+    addHint: undefined,
+    add: vi.fn(() => true),
+    select: vi.fn(),
+    moveOrResize: vi.fn(() => true),
+    remove: vi.fn(() => true),
+    setFamilyInherited,
+    updateTransition,
+    updateBackground,
+    backgroundPreview: null,
+    previewBackground: vi.fn(),
+    updateWindowHeader: vi.fn(),
+    updateSourceFilters: vi.fn(),
+    importBackgroundImage: vi.fn(async () => undefined),
+    backgroundImportPending: false,
+    backgroundImportFailed: false,
+  };
+  const liveBaseBackground = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#2255aaff',
+    layout: { padding: 14, cornerRadius: 8 },
+  };
+  const advanced = {
+    ...createQuickEditAdvancedState(),
+    ui: { ...createQuickEditAdvancedState().ui, mode: 'advanced' as const },
+    background: liveBaseBackground,
+    sourceStyles: [inheritingStyle],
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  const props = {
+    selection: { kind: 'source-style', id: inheritingStyle.id },
+    advanced,
+    sourceStyles: editor,
+    editing: { selected: null, exporter: { phase: 'idle', index: null }, commands: {} },
+    resource: {
+      source: { duration: 10, width: 320, height: 180 },
+      file: null,
+      snapshot: { workspace: { aggregateId: 'recording:style-inherit' } },
+      session: { getSnapshot: () => ({ document: { edits: [] } }) },
+    },
+    busy: false,
+    markers: [],
+    zoom: {},
+    audio: {},
+    canvasComments: {},
+    toSourceTime: (time: number) => time,
+    onFocus: vi.fn(),
+  } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
+  act(() => root.render(<ReviewSelectedProperties {...props} />));
+
+  // Inherited background fieldset is disabled; clicking Custom routes to setFamilyInherited.
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
+  ).toBe(true);
+  const customButton = [...host.querySelectorAll<HTMLButtonElement>('button')].find(
+    (node) => node.textContent === 'gallery.videoReview.styleModeCustom'
+  )!;
+  act(() => customButton.click());
+  expect(setFamilyInherited).toHaveBeenCalledExactlyOnceWith(
+    'style-inherit-1',
+    'background',
+    false
+  );
+  expect(updateBackground).not.toHaveBeenCalled();
+
+  // Transitions tab routes Entry preset selection to updateTransition without touching Exit.
+  const transitionsTab = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-transitions"]'
+  )!;
+  act(() => transitionsTab.click());
+  const enterTrigger = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.styleTransition.enter"] ' +
+      'button[aria-label="gallery.videoReview.styleTransitionEnter"]'
+  )!;
+  act(() => enterTrigger.click());
+  const dissolve = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.presetDrawer"] [data-preset-value="dissolve"]'
+  )!;
+  await act(async () => dissolve.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(updateTransition).toHaveBeenCalledExactlyOnceWith('style-inherit-1', 'enter', {
+    type: 'dissolve',
+    duration: 0.5,
+  });
+});
+
 it('evaluates Source Style cut overlap against authored source and live freeze spans rather than result bounds', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const speedEdit: ReviewEdit = {
@@ -1370,6 +1506,8 @@ it('evaluates Source Style cut overlap against authored source and live freeze s
       select: vi.fn(),
       moveOrResize: vi.fn(() => true),
       remove: vi.fn(() => true),
+      setFamilyInherited: vi.fn(() => true),
+      updateTransition: vi.fn(() => true),
       updateBackground: vi.fn(),
       backgroundPreview: null,
       previewBackground: vi.fn(),

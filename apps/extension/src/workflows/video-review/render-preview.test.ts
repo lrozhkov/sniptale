@@ -38,6 +38,7 @@ import * as sourceImageFilter from '../../features/video/composition/canvas/sour
 import { QuickEditExportUnavailable } from './export-unavailable';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import { createPreviewRenderResources } from './preview-render-resources';
+import { resolvePreviewRenderAllocation } from './preview-render-allocation';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
 import type { ReviewPreviewStyleResources } from './preview-source-style';
 
@@ -6010,3 +6011,790 @@ it('resolves per-side history Magnify headers once across scene transitions', as
     vi.unstubAllGlobals();
   }
 });
+
+it('renders legacy Canvas2D style transitions with one sample and bounded memory', async () => {
+  const segments = buildReviewTimeMap(10, []);
+  const glSelection = createGlTransitionSelection('BowTie')!;
+  const styleFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'style-blur')],
+  };
+  const makeStyledScene = (
+    enter: Parameters<typeof createQuickEditSourceStyle>[0]['enter'],
+    exit?: Parameters<typeof createQuickEditSourceStyle>[0]['exit']
+  ) => {
+    const style = createQuickEditSourceStyle({
+      id: 'style-trans',
+      placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#224466ff',
+          layout: { padding: 80, cornerRadius: 20 },
+        },
+        sourceFilters: styleFilter,
+      },
+      ...(enter ? { enter } : {}),
+      ...(exit ? { exit } : {}),
+    })!;
+    return {
+      ...scene(),
+      background: {
+        enabled: true as const,
+        type: 'solid' as const,
+        color: '#112233ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+      sourceStyles: projectQuickEditSourceStyles([style], segments),
+    };
+  };
+  const mockCanvasElement = () => {
+    const canvas = {
+      width: 0,
+      height: 0,
+      getContext: vi.fn((kind: string) =>
+        kind === 'webgl2'
+          ? { getExtension: vi.fn(() => ({ loseContext: vi.fn() })) }
+          : {
+              save: vi.fn(),
+              restore: vi.fn(),
+              setTransform: vi.fn(),
+              clearRect: vi.fn(),
+              rect: vi.fn(),
+              clip: vi.fn(),
+              scale: vi.fn(),
+              rotate: vi.fn(),
+              translate: vi.fn(),
+              drawImage: vi.fn(),
+              fillRect: vi.fn(),
+              measureText: vi.fn((text: string) => ({ width: text.length * 8 })),
+              beginPath: vi.fn(),
+              roundRect: vi.fn(),
+              fill: vi.fn(),
+              strokeText: vi.fn(),
+              fillText: vi.fn(),
+              canvas: null as unknown,
+            }
+      ),
+    };
+    return canvas as unknown as HTMLCanvasElement;
+  };
+  vi.stubGlobal('document', {
+    fonts: { ready: Promise.resolve(), load: vi.fn(async () => [{ status: 'loaded' }]) },
+    createElement: vi.fn(() => mockCanvasElement()),
+  });
+
+  // 1. Dissolve with real createPreviewRenderResources + resolvePreviewRenderAllocation admission.
+  {
+    const resources = createPreviewRenderResources({
+      maximumManagedBytes: 1,
+      maximumCanvases: 1,
+    });
+    const dissolveScene = makeStyledScene({ type: 'dissolve', duration: 1 });
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      allocation: {
+        describe: () =>
+          resolvePreviewRenderAllocation({
+            scene: dissolveScene,
+            dimensions,
+            resultTime: 2.25,
+            sourceTime: 2.25,
+            sourceAllocationBytes: null,
+            sourceBacking: dimensions.backing,
+            camera: { retainedBytes: null, activeBytes: null },
+            transitionBytes: null,
+            previousFront: null,
+            assets: {
+              headerBitmap: null,
+              backgroundBitmap: null,
+              watermark: null,
+              previousWatermarkCache: null,
+            },
+          }),
+        replaceLimits: (limits) => resources.replaceLimits(limits),
+      },
+    });
+    const signal = new AbortController().signal;
+    const drawSample = vi.fn();
+    try {
+      const prepared = await renderer.prepare(dissolveScene, dimensions, signal);
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: drawSample },
+        },
+        signal
+      );
+      // Both endpoints rendered with the same presented sample & clocks: fromSlice=base, toSlice=style.
+      expect(io.frame).toHaveBeenCalledTimes(2);
+      expect(io.frame.mock.calls[0]![1].sourceFilters).toBeUndefined();
+      expect(io.frame.mock.calls[1]![1].sourceFilters).toEqual(styleFilter);
+      expect(io.frame.mock.calls[0]![1].sample).toBe(io.frame.mock.calls[1]![1].sample);
+      expect(io.frame.mock.calls[0]![1].currentTime).toBe(2.25);
+      expect(io.frame.mock.calls[1]![1].currentTime).toBe(2.25);
+      expect(io.frame.mock.calls[0]![1].sourceTime).toBe(2.25);
+      expect(io.frame.mock.calls[1]![1].sourceTime).toBe(2.25);
+      out.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+      resources.dispose();
+    }
+    expect(resources.counters.managedBytes).toBe(0);
+    expect(resources.counters.canvasCount).toBe(0);
+  }
+
+  // 2. Fade-through-color: before midpoint shows fromSlice, after midpoint switches to toSlice, paints fill.
+  {
+    io.frame.mockClear();
+    io.blackout.mockClear();
+    const { resources } = setup();
+    const fadeScene = makeStyledScene({
+      type: 'fade-black',
+      duration: 1,
+      color: '#334455',
+    });
+    const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+    const signal = new AbortController().signal;
+    try {
+      const prepared = await renderer.prepare(fadeScene, dimensions, signal);
+      const beforeOut = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      expect(io.frame).toHaveBeenCalledTimes(1);
+      expect(io.frame.mock.calls[0]![1].sourceFilters).toBeUndefined();
+      expect(beforeOut.context.fillRect).toHaveBeenCalledWith(
+        0,
+        0,
+        dimensions.backing.width,
+        dimensions.backing.height
+      );
+      expect(io.blackout).toHaveBeenCalledWith(beforeOut.context, dimensions.backing, null);
+      beforeOut.release();
+
+      io.frame.mockClear();
+      const afterOut = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.75,
+          resultTime: 2.75,
+          source: { timestamp: 2.75, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      expect(io.frame).toHaveBeenCalledTimes(1);
+      expect(io.frame.mock.calls[0]![1].sourceFilters).toEqual(styleFilter);
+      expect(afterOut.context.fillRect).toHaveBeenCalledWith(
+        0,
+        0,
+        dimensions.backing.width,
+        dimensions.backing.height
+      );
+      afterOut.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+    }
+  }
+
+  // 3. GL style transition uses domain selection and eased progress, and re-editing edge invalidates prepare key.
+  {
+    io.frame.mockClear();
+    io.gl.mockClear();
+    const glRender = vi.fn(async (_request: { selection: unknown; progress: number }) => {});
+    io.gl.mockReturnValue({ render: glRender, dispose: vi.fn(async () => {}) });
+    const { resources } = setup();
+    const glScene = makeStyledScene({
+      type: 'gl',
+      duration: 1,
+      selection: glSelection,
+      easing: 'EASE_IN_OUT',
+    });
+    const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+    const signal = new AbortController().signal;
+    try {
+      const prepared = await renderer.prepare(glScene, dimensions, signal);
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      expect(io.frame).toHaveBeenCalledTimes(2);
+      expect(glRender).toHaveBeenCalledTimes(1);
+      const glCall = glRender.mock.calls[0]![0];
+      expect(glCall.selection).toEqual(glSelection);
+      expect(glCall.progress).toBeCloseTo(0.0625, 5);
+      out.release();
+
+      // Re-editing edge from GL to dissolve updates scene generation so re-prepare is not stale.
+      const updatedScene = makeStyledScene({ type: 'dissolve', duration: 1 });
+      const prepared2 = await renderer.prepare(updatedScene, dimensions, signal);
+      expect(prepared2.generation).toBeGreaterThan(prepared.generation);
+      glRender.mockClear();
+      io.frame.mockClear();
+      const out2 = await renderer.render(
+        prepared2,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      expect(glRender).not.toHaveBeenCalled();
+      expect(io.frame).toHaveBeenCalledTimes(2);
+      out2.release();
+      prepared.release();
+      prepared2.release();
+    } finally {
+      renderer.dispose();
+    }
+  }
+});
+
+it('prioritizes Cut transitions and checks annotation density across Style endpoints', async () => {
+  const { resources } = setup();
+  const segments = buildReviewTimeMap(10, []);
+  const styleWithPadding = createQuickEditSourceStyle({
+    id: 'padded-style',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 120, cornerRadius: 24 },
+      },
+    },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+  const styleSameLayout = createQuickEditSourceStyle({
+    id: 'same-layout-style',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+
+  const baseBg = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const cutBlend = reviewCutTransitionAt(2.25, [
+    {
+      id: 'cut-takes-precedence',
+      type: 'dissolve',
+      seam: 2.5,
+      before: 0.5,
+      after: 0.5,
+      left: { start: 0, end: 2.5 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  const left = { timestamp: 2.25, draw: vi.fn(), close: vi.fn() };
+  const right = { timestamp: 4.0, draw: vi.fn(), close: vi.fn() };
+
+  // 1. Cut transition takes precedence: exactly 2 endpoint draws (not 4 nested passes).
+  {
+    io.frame.mockClear();
+    const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+    const signal = new AbortController().signal;
+    const styled = {
+      ...scene(),
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([styleWithPadding], segments),
+    };
+    try {
+      const prepared = await renderer.prepare(styled, dimensions, signal);
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: vi.fn() },
+          transition: { blend: cutBlend, frames: { left, right } },
+        },
+        signal
+      );
+      expect(io.frame).toHaveBeenCalledTimes(2);
+      out.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+    }
+  }
+
+  // 2. Annotation batch density validation across Style endpoints.
+  // Different padding -> different content density -> annotation executor runs TWICE (no incompatible sharing).
+  {
+    const f = await annotationsFixture();
+    f.input.annotationEffects!.lane.instances = [f.input.annotationEffects!.lane.instances[0]!];
+    const diffScene = {
+      ...f.input,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([styleWithPadding], segments),
+    };
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      annotationExecutor: () => f.executor,
+    });
+    const signal = new AbortController().signal;
+    try {
+      const prepared = await renderer.prepare(diffScene, dimensions, signal);
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      expect(f.executor.renderFrame).toHaveBeenCalledTimes(2);
+      const [firstCmd, secondCmd] = f.executor.renderFrame.mock.calls.map(
+        (call) => call[0] as EffectRuntimeRenderCommand
+      );
+      expect(firstCmd!.renderWidth).not.toBe(secondCmd!.renderWidth);
+      out.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+    }
+  }
+
+  // Same padding/layout -> identical density -> annotation batch is shared (executor runs ONCE).
+  {
+    const f = await annotationsFixture();
+    f.input.annotationEffects!.lane.instances = [f.input.annotationEffects!.lane.instances[0]!];
+    const sameScene = {
+      ...f.input,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([styleSameLayout], segments),
+    };
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      annotationExecutor: () => f.executor,
+    });
+    const signal = new AbortController().signal;
+    try {
+      const prepared = await renderer.prepare(sameScene, dimensions, signal);
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      expect(f.executor.renderFrame).toHaveBeenCalledTimes(1);
+      out.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+    }
+  }
+});
+
+it('keeps ordered viewport packages and text fixed outside Style fade, dissolve, and GL composition', async () => {
+  const segments = buildReviewTimeMap(12, []);
+  const glSelection = createGlTransitionSelection('BowTie')!;
+  const baseBg = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const makeStyledAnnotationScene = async (
+    enter: NonNullable<Parameters<typeof createQuickEditSourceStyle>[0]['enter']>,
+    padding = 120
+  ) => {
+    const f = await annotationsFixture();
+    const lane = f.input.annotationEffects!.lane;
+    const contentPkg = { ...lane.instances[0]!, order: 0 };
+    const viewportPkg = { ...lane.instances[1]!, order: 1 };
+    const textBefore = createReviewAnnotationTextClip('vp-before', 'Before', 0, 12, 0);
+    const textAfter = createReviewAnnotationTextClip('vp-after', 'After', 0, 12, 2);
+    lane.instances = [contentPkg, viewportPkg];
+    lane.textClips = [textAfter, textBefore];
+    const style = createQuickEditSourceStyle({
+      id: 'viewport-annotation-style',
+      placement: { start: 2, end: 8, visualAnchor: anchorReviewVisualSource({ start: 2, end: 8 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#224466ff',
+          layout: { padding, cornerRadius: 24 },
+        },
+      },
+      enter,
+    })!;
+    const styled = {
+      ...f.input,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([style], segments),
+    };
+    return { f, styled };
+  };
+
+  // 1. Opaque Style fade-through-color midpoint (t=2.5, fadeOpacity=1):
+  //    ordered viewport text + package paint once AFTER the opaque fade fill and BEFORE keys.
+  {
+    const events: string[] = [];
+    const { f, styled } = await makeStyledAnnotationScene({
+      type: 'fade-black',
+      duration: 1,
+      color: '#334455',
+    });
+    const { resources } = setup();
+    const originalCanvas = resources.canvas;
+    resources.canvas = vi.fn((role, bounds, options) => {
+      const lease = originalCanvas(role, bounds, options);
+      if (role === 'preview-publication') {
+        lease.context.fillRect = vi.fn(() => {
+          events.push(`fade-fill:${lease.context.fillStyle}:${lease.context.globalAlpha}`);
+        });
+        lease.context.drawImage = vi.fn((image: CanvasImageSource) => {
+          const bitmap = f.bitmaps.find((candidate) => candidate === (image as unknown));
+          events.push(bitmap ? 'viewport-package' : 'draw-image');
+        });
+        lease.context.fillText = vi.fn((text: string) => {
+          events.push(`viewport-text:${text}`);
+        });
+      }
+      return lease;
+    });
+    io.overlays.mockClear();
+    io.overlays.mockImplementationOnce(() => {
+      events.push('scene-overlays');
+    });
+    io.keys.mockClear();
+    io.keys.mockImplementationOnce(() => {
+      events.push('keys');
+    });
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      annotationExecutor: () => f.executor,
+    });
+    const signal = new AbortController().signal;
+    try {
+      const prepared = await renderer.prepare(styled, dimensions, signal);
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.5,
+          resultTime: 2.5,
+          source: { timestamp: 2.5, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      const overlayCall = io.overlays.mock.calls[0]![0];
+      expect(
+        overlayCall.annotationFrames.map((entry: { instance: { id: string } }) => entry.instance.id)
+      ).toEqual(['annotation-content']);
+      expect(overlayCall.annotationText.includeViewport).toBe(false);
+      expect(events).toEqual([
+        'scene-overlays',
+        'fade-fill:#334455:1',
+        'viewport-text:Before',
+        'viewport-package',
+        'viewport-text:After',
+        'keys',
+      ]);
+      expect(
+        f.executor.renderFrame.mock.calls.map(([request]) => request.effectInstanceId)
+      ).toEqual(['annotation-content', 'annotation-viewport']);
+      expect(f.bitmaps.every(({ close }) => close.mock.calls.length === 1)).toBe(true);
+      out.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+    }
+  }
+
+  // 2. Spatial Style GL with different endpoint padding:
+  //    neither GL endpoint receives viewport packages/text; viewport package rasterizes ONCE and paints AFTER GL.
+  {
+    const events: string[] = [];
+    const { f, styled } = await makeStyledAnnotationScene({
+      type: 'gl',
+      duration: 1,
+      selection: glSelection,
+      easing: 'EASE_IN_OUT',
+    });
+    const { resources } = setup();
+    const originalCanvas = resources.canvas;
+    resources.canvas = vi.fn((role, bounds, options) => {
+      const lease = originalCanvas(role, bounds, options);
+      if (role === 'preview-publication') {
+        lease.context.drawImage = vi.fn((image: CanvasImageSource) => {
+          const bitmap = f.bitmaps.find((candidate) => candidate === (image as unknown));
+          if (bitmap) events.push('viewport-package');
+        });
+        lease.context.fillText = vi.fn((text: string) => {
+          events.push(`viewport-text:${text}`);
+        });
+      }
+      return lease;
+    });
+    const glRender = vi.fn(async () => {
+      events.push('style-gl');
+    });
+    const glCanvas = { width: 0, height: 0, getContext: vi.fn(() => ({ getExtension: vi.fn() })) };
+    vi.stubGlobal('document', { fonts: document.fonts, createElement: vi.fn(() => glCanvas) });
+    io.gl.mockReset();
+    io.gl.mockReturnValue({ render: glRender, dispose: vi.fn(async () => {}) });
+    io.overlays.mockClear();
+    io.overlays.mockImplementation(() => {
+      events.push('endpoint-overlays');
+    });
+    io.keys.mockClear();
+    io.keys.mockImplementationOnce(() => {
+      events.push('keys');
+    });
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      annotationExecutor: () => f.executor,
+    });
+    const signal = new AbortController().signal;
+    try {
+      const prepared = await renderer.prepare(styled, dimensions, signal);
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      expect(io.overlays).toHaveBeenCalledTimes(2);
+      for (const [overlayArg] of io.overlays.mock.calls) {
+        expect(
+          overlayArg.annotationFrames.map(
+            (entry: { instance: { id: string } }) => entry.instance.id
+          )
+        ).toEqual(['annotation-content']);
+        expect(overlayArg.annotationText.includeViewport).toBe(false);
+      }
+      expect(events).toEqual([
+        'endpoint-overlays',
+        'endpoint-overlays',
+        'style-gl',
+        'viewport-text:Before',
+        'viewport-package',
+        'viewport-text:After',
+        'keys',
+      ]);
+      const requestedIds = f.executor.renderFrame.mock.calls.map(
+        ([request]) => request.effectInstanceId
+      );
+      expect(requestedIds.filter((id) => id === 'annotation-content')).toHaveLength(2);
+      expect(requestedIds.filter((id) => id === 'annotation-viewport')).toHaveLength(1);
+      expect(f.bitmaps.every(({ close }) => close.mock.calls.length === 1)).toBe(true);
+      out.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+    }
+  }
+
+  // 3. Style dissolve with different endpoint padding:
+  //    Viewport packages and text render once after the dissolve.
+  {
+    const events: string[] = [];
+    const { f, styled } = await makeStyledAnnotationScene({ type: 'dissolve', duration: 1 });
+    const { resources } = setup();
+    const originalCanvas = resources.canvas;
+    resources.canvas = vi.fn((role, bounds, options) => {
+      const lease = originalCanvas(role, bounds, options);
+      if (role === 'preview-publication') {
+        lease.context.drawImage = vi.fn((image: CanvasImageSource) => {
+          const bitmap = f.bitmaps.find((candidate) => candidate === (image as unknown));
+          events.push(bitmap ? 'viewport-package' : 'dissolve-composite');
+        });
+        lease.context.fillText = vi.fn((text: string) => {
+          events.push(`viewport-text:${text}`);
+        });
+      }
+      return lease;
+    });
+    io.overlays.mockClear();
+    io.overlays.mockImplementation(() => {
+      events.push('endpoint-overlays');
+    });
+    io.keys.mockClear();
+    io.keys.mockImplementationOnce(() => {
+      events.push('keys');
+    });
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      annotationExecutor: () => f.executor,
+    });
+    const signal = new AbortController().signal;
+    try {
+      const prepared = await renderer.prepare(styled, dimensions, signal);
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 2.25,
+          resultTime: 2.25,
+          source: { timestamp: 2.25, backing: dimensions.backing, draw: vi.fn() },
+        },
+        signal
+      );
+      expect(io.overlays).toHaveBeenCalledTimes(2);
+      for (const [overlayArg] of io.overlays.mock.calls) {
+        expect(
+          overlayArg.annotationFrames.map(
+            (entry: { instance: { id: string } }) => entry.instance.id
+          )
+        ).toEqual(['annotation-content']);
+        expect(overlayArg.annotationText.includeViewport).toBe(false);
+      }
+      expect(events).toEqual([
+        'endpoint-overlays',
+        'endpoint-overlays',
+        'dissolve-composite',
+        'viewport-text:Before',
+        'viewport-package',
+        'viewport-text:After',
+        'keys',
+      ]);
+      const requestedIds = f.executor.renderFrame.mock.calls.map(
+        ([request]) => request.effectInstanceId
+      );
+      expect(requestedIds.filter((id) => id === 'annotation-content')).toHaveLength(2);
+      expect(requestedIds.filter((id) => id === 'annotation-viewport')).toHaveLength(1);
+      expect(f.bitmaps.every(({ close }) => close.mock.calls.length === 1)).toBe(true);
+      out.release();
+      prepared.release();
+    } finally {
+      renderer.dispose();
+    }
+  }
+});
+
+it.each([
+  { mode: 'bulk', viewportCount: 2, viewportSize: 1 },
+  { mode: 'streamed', viewportCount: 17, viewportSize: 0.25 },
+])(
+  'keeps the Canvas raster budget during a Style fade with $mode viewport layers',
+  async ({ mode, viewportCount, viewportSize }) => {
+    const fixture = await annotationsFixture();
+    const lane = fixture.input.annotationEffects!.lane;
+    const [content, viewport] = lane.instances;
+    lane.instances = Array.from({ length: 3 + viewportCount }, (_, index) => {
+      const template = index < 3 ? content! : viewport!;
+      const dimension = index < 3 ? 1 : viewportSize;
+      return {
+        ...template,
+        id: `full-frame-package-${index}`,
+        order: index,
+        transform: { x: 0, y: 0, width: dimension, height: dimension, rotation: 0 },
+      };
+    });
+    if (mode === 'streamed')
+      lane.textClips = [createReviewAnnotationTextClip('viewport-text', 'Title', 0, 12, 3)];
+    const raster = { width: 3840, height: 2160 };
+    const style = createQuickEditSourceStyle({
+      id: 'style-budget',
+      placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+      appearance: { background: { enabled: false } },
+      enter: { type: 'fade-black', duration: 1 },
+    })!;
+    const sourceStyles = projectQuickEditSourceStyles([style], buildReviewTimeMap(12, []));
+    const { resources, leases } = setup();
+    const renderer = createReviewPreviewRenderer({
+      resources,
+      renderer: 'legacy',
+      annotationExecutor: () => fixture.executor,
+    });
+    const signal = new AbortController().signal;
+    const prepared = await renderer.prepare(
+      { ...fixture.input, source: raster, sourceStyles },
+      { canonical: raster, backing: raster },
+      signal
+    );
+    try {
+      const report = vi.fn();
+      const diagnostics = createReviewExportDiagnostics(
+        { destination: 'preview', route: 'render' },
+        report
+      );
+      const rendering = diagnostics.phase('compose', () =>
+        renderer.render(
+          prepared,
+          {
+            ...frame(),
+            sourceTime: 2.5,
+            resultTime: 2.5,
+            source: { timestamp: 2.5, backing: raster, draw: vi.fn() },
+          },
+          signal
+        )
+      );
+      const outcome = await Promise.resolve(rendering).then(
+        (output) => {
+          output.release();
+          return 'rendered';
+        },
+        (error: unknown) => {
+          diagnostics.reportFailure(error);
+          return error;
+        }
+      );
+      expect(outcome).toMatchObject({ stage: 'compose', cause: { code: 'resourceLimit' } });
+      diagnostics.reportFailure(new EffectRuntimeFrameError('circuitOpen'), 'compose');
+      expect(report).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining('effectCode=resourceLimit')
+      );
+      expect(fixture.bitmaps.length).toBeGreaterThan(0);
+      for (const bitmap of fixture.bitmaps) expect(bitmap.close).toHaveBeenCalledOnce();
+      expect(leases[0]?.release).toHaveBeenCalledOnce();
+    } finally {
+      prepared.release();
+      renderer.dispose();
+    }
+  }
+);

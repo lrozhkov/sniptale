@@ -1,10 +1,13 @@
 import { expect, it, vi } from 'vitest';
+import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import type { QuickEditSourceStyle } from '../../features/video/review/advanced/types';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import type { ReviewEdit, ReviewOperation } from '../../features/video/review/types';
 import { createCameraFollowSettings } from '../../features/video/project/camera/cursor-policy';
 import { deriveRecordedCursorFocusPath } from '../../features/video/project/cursor-focus-path/recorded';
 import { createVideoProjectCursorTrack } from '../../features/video/project/defaults';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { reviewEditHistoryTitle } from './edit-history-labels';
 
 vi.mock('../../platform/i18n', async (original) => ({
@@ -332,4 +335,164 @@ it('labels a compact source gain operation and distinguishes an edit to an exist
       'en'
     )
   ).toBe('Annotation updated');
+});
+
+function createCustomSourceStyle(): QuickEditSourceStyle {
+  return {
+    id: 'style-1',
+    start: 1,
+    end: 3,
+    visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+    background: {
+      enabled: true,
+      type: 'solid',
+      color: '#112233',
+      layout: { padding: 12, cornerRadius: 0 },
+    },
+  };
+}
+
+it('preserves style timing and custom local appearance labels', () => {
+  const before = createQuickEditAdvancedContent();
+  before.sourceStyles = [createCustomSourceStyle()];
+  const after = structuredClone(before);
+  after.sourceStyles![0]!.end = 4.5;
+  after.sourceStyles![0]!.background = {
+    enabled: true,
+    type: 'solid',
+    color: '#556677',
+    layout: { padding: 24, cornerRadius: 0 },
+  };
+  after.sourceStyles![0]!.windowHeader = { ...DEFAULT_WINDOW_HEADER };
+  const operation = { id: 'op', at: 1, target: 'advancedContent' } as const;
+  expect(reviewEditHistoryTitle({ ...operation, before, after }, 'en')).toBe(
+    [
+      'Style (0:01.000)',
+      'Timing 0:01.000–0:03.000 → 0:01.000–0:04.500',
+      'Background',
+      'Color #112233 → #556677',
+      'Padding 12 → 24',
+      'Window header enabled',
+    ].join(' · ')
+  );
+  const disabledHeader = structuredClone(after);
+  delete disabledHeader.sourceStyles![0]!.windowHeader;
+  expect(reviewEditHistoryTitle({ ...operation, before: after, after: disabledHeader }, 'en')).toBe(
+    'Style (0:01.000) · Window header disabled'
+  );
+});
+
+it('labels inheritance mode changes without presenting inherit as explicit off', () => {
+  const operation = { id: 'op', at: 1, target: 'advancedContent' } as const;
+
+  // Same effective absence: Custom Off (windowHeader omitted) vs Track default (inherit.windowHeader)
+  const customOff = createQuickEditAdvancedContent();
+  customOff.sourceStyles = [createCustomSourceStyle()];
+  const inheritedHeader = structuredClone(customOff);
+  inheritedHeader.sourceStyles![0]!.inherit = { windowHeader: true };
+
+  expect(
+    reviewEditHistoryTitle({ ...operation, before: customOff, after: inheritedHeader }, 'en')
+  ).toBe('Style (0:01.000) · Window header Custom → Track default');
+  expect(
+    reviewEditHistoryTitle({ ...operation, before: inheritedHeader, after: customOff }, 'en')
+  ).toBe('Style (0:01.000) · Window header Track default → Custom');
+
+  // Optional background omitted when inheriting, and sourceFilters switching from Custom Off to inherited
+  const inheritedBgAndFilters = structuredClone(customOff);
+  inheritedBgAndFilters.sourceStyles![0]!.inherit = { background: true, sourceFilters: true };
+  delete inheritedBgAndFilters.sourceStyles![0]!.background;
+
+  expect(
+    reviewEditHistoryTitle({ ...operation, before: customOff, after: inheritedBgAndFilters }, 'en')
+  ).toBe(
+    'Style (0:01.000) · Background Custom → Track default · Source image filters Custom → Track default'
+  );
+  expect(
+    reviewEditHistoryTitle({ ...operation, before: inheritedBgAndFilters, after: customOff }, 'en')
+  ).toBe(
+    'Style (0:01.000) · Background Track default → Custom · Source image filters Track default → Custom'
+  );
+  expect(
+    reviewEditHistoryTitle({ ...operation, before: customOff, after: inheritedHeader }, 'ru')
+  ).not.toBe(
+    reviewEditHistoryTitle({ ...operation, before: customOff, after: inheritedHeader }, 'en')
+  );
+});
+
+it('labels Entry and Exit style transition selection, duration, and parameters distinctly', () => {
+  const operation = { id: 'op', at: 1, target: 'advancedContent' } as const;
+  const base = createQuickEditAdvancedContent();
+  base.sourceStyles = [
+    {
+      ...createCustomSourceStyle(),
+      exit: { type: 'dissolve', duration: 0.5 },
+    },
+  ];
+
+  const selectionChange = structuredClone(base);
+  selectionChange.sourceStyles![0]!.enter = { type: 'dissolve', duration: 0.5 };
+  delete selectionChange.sourceStyles![0]!.exit;
+  expect(reviewEditHistoryTitle({ ...operation, before: base, after: selectionChange }, 'en')).toBe(
+    'Style (0:01.000) · Entry None → Dissolve (0:00.500) · Exit Dissolve (0:00.500) → None'
+  );
+
+  const fadeBefore = createQuickEditAdvancedContent();
+  fadeBefore.sourceStyles = [
+    {
+      ...createCustomSourceStyle(),
+      enter: { type: 'fade-black', duration: 0.5, color: '#000000' },
+      exit: { type: 'dissolve', duration: 0.4 },
+    },
+  ];
+  const fadeAfter = structuredClone(fadeBefore);
+  fadeAfter.sourceStyles![0]!.enter = { type: 'fade-black', duration: 0.75, color: '#112233' };
+  fadeAfter.sourceStyles![0]!.exit = { type: 'dissolve', duration: 0.2 };
+  expect(reviewEditHistoryTitle({ ...operation, before: fadeBefore, after: fadeAfter }, 'en')).toBe(
+    [
+      'Style (0:01.000)',
+      'Entry',
+      'Duration 0:00.500 → 0:00.750',
+      'Transition color #000000 → #112233',
+      'Exit',
+      'Duration 0:00.400 → 0:00.200',
+    ].join(' · ')
+  );
+
+  const accordion = createGlTransitionSelection('Accordion');
+  expect(accordion).not.toBeNull();
+  const glBefore = createQuickEditAdvancedContent();
+  glBefore.sourceStyles = [
+    {
+      ...createCustomSourceStyle(),
+      enter: { type: 'dissolve', duration: 0.5 },
+      exit: { type: 'gl', duration: 0.5, selection: accordion!, easing: 'LINEAR' },
+    },
+  ];
+  const glAfter = structuredClone(glBefore);
+  glAfter.sourceStyles![0]!.enter = {
+    type: 'gl',
+    duration: 0.6,
+    selection: structuredClone(accordion!),
+    easing: 'LINEAR',
+  };
+  glAfter.sourceStyles![0]!.exit = {
+    type: 'gl',
+    duration: 0.5,
+    selection: {
+      ...structuredClone(accordion!),
+      values: { ...accordion!.values, pleats: 6, shading: 0.5 },
+    },
+    easing: 'EASE_IN_OUT',
+  };
+  expect(reviewEditHistoryTitle({ ...operation, before: glBefore, after: glAfter }, 'en')).toBe(
+    [
+      'Style (0:01.000)',
+      'Entry Dissolve (0:00.500) → Accordion fold (0:00.600)',
+      'Exit',
+      'Easing Linear → Ease in-out',
+      'Pleat count 4 → 6',
+      'Shading 0.7 → 0.5',
+    ].join(' · ')
+  );
 });

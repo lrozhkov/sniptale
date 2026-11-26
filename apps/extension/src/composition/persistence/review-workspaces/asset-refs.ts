@@ -580,6 +580,7 @@ function remapContentReferences(
   const background = remapImageReference(content.background, assetIdMap);
   let stylesChanged = false;
   const sourceStyles = content.sourceStyles?.map((style) => {
+    if (!style.background) return style;
     const nextBackground = remapImageReference(style.background, assetIdMap);
     if (nextBackground === style.background) return style;
     stylesChanged = true;
@@ -636,7 +637,7 @@ function remapRecoveryReferences(
   if (Array.isArray(parsed['sourceStyles'])) {
     let stylesChanged = false;
     const nextStyles = parsed['sourceStyles'].map((style: unknown) => {
-      if (!isRecord(style)) return style;
+      if (!isRecord(style) || !isRecord(style['background'])) return style;
       const nextBackground = remapImageReference(style['background'], assetIdMap);
       if (nextBackground === style['background']) return style;
       stylesChanged = true;

@@ -1,15 +1,8 @@
 import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
-import { useGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
 import {
-  glTransitionChoiceValue,
-  resolveGlTransitionChoice,
-  sceneJoinTransitionChoices,
-} from '../../ui/gl-transition-choices';
-
-import { GlTransitionFields } from '../../ui/gl-transition-fields';
-import { ReviewPresetField } from './preset-drawer';
-import { ReviewMediaPresetPreview } from './preset-preview';
-import { GL_TRANSITIONS } from '../../features/video/project/transition/gl-catalog';
+  ReviewTransitionEffectParameters,
+  ReviewTransitionPresetField,
+} from './transition-preset-fields';
 import { withCursorMotionPath } from '../../features/video/project/cursor-motion';
 import { createRecordingCursorAvailabilityReader } from '../../workflows/video-review/cursor-trajectory';
 import {
@@ -33,11 +26,12 @@ import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import {
   SOURCE_STYLE_EDGE_EPSILON,
+  isQuickEditSourceStyleFamilyInherited,
   projectQuickEditSourceStyles,
   resolveQuickEditSourceAppearanceAtTime,
 } from '../../features/video/review/advanced/source-style';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { ColorField, NumericRow, SelectField } from '../../ui/compact-inspector-controls';
+import { NumericRow, SelectField } from '../../ui/compact-inspector-controls';
 import type {
   ReviewEdit,
   ReviewSelection,
@@ -270,9 +264,21 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
     () =>
       projectQuickEditSourceStyles(
         advanced.ui.mode === 'advanced' ? advanced.sourceStyles : undefined,
-        segments
+        segments,
+        {
+          background: advanced.background,
+          windowHeader: advanced.windowHeader,
+          sourceFilters: advanced.sourceFilters,
+        }
       ),
-    [advanced.ui.mode, advanced.sourceStyles, segments]
+    [
+      advanced.ui.mode,
+      advanced.sourceStyles,
+      segments,
+      advanced.background,
+      advanced.windowHeader,
+      advanced.sourceFilters,
+    ]
   );
   const regionId = selectedRegion?.id,
     start = selectedRegion?.start,
@@ -393,6 +399,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
           <SelectedSourceStyle
             key={selectedSourceStyle.style.id}
             style={selectedSourceStyle.style}
+            advanced={advanced}
             sourceStyles={selectedSourceStyle.editor}
             resource={resource}
             busy={busy || editing.exporter.phase !== 'idle'}
@@ -578,17 +585,24 @@ function sourceStyleOverlapsCut(
 
 function SelectedSourceStyle(props: {
   style: NonNullable<ReviewSourceStyleEditor['selected']>;
+  advanced: QuickEditAdvancedState;
   sourceStyles: ReviewSourceStyleEditor;
   resource: LoadedReview;
   busy: boolean;
 }) {
-  const { style, sourceStyles, resource, busy } = props;
+  const { style, advanced, sourceStyles, resource, busy } = props;
   const styleId = style.id;
   const disabled = busy;
-  const background =
-    sourceStyles.backgroundPreview?.styleId === styleId
+  const inheritBackground = isQuickEditSourceStyleFamilyInherited(style, 'background');
+  const inheritHeader = isQuickEditSourceStyleFamilyInherited(style, 'windowHeader');
+  const inheritFilters = isQuickEditSourceStyleFamilyInherited(style, 'sourceFilters');
+  const background = inheritBackground
+    ? advanced.background
+    : sourceStyles.backgroundPreview?.styleId === styleId
       ? sourceStyles.backgroundPreview.value
-      : style.background;
+      : (style.background ?? advanced.background);
+  const windowHeader = inheritHeader ? advanced.windowHeader : style.windowHeader;
+  const sourceFilters = inheritFilters ? advanced.sourceFilters : style.sourceFilters;
   const headerIdentity = `${resource.snapshot?.workspace.aggregateId ?? 'source'}:source-style:${styleId}`;
   return (
     <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
@@ -600,45 +614,58 @@ function SelectedSourceStyle(props: {
       ) : null}
       <ReviewSourceStyleInspector
         background={background}
-        windowHeader={style.windowHeader}
+        windowHeader={windowHeader}
         headerIdentity={headerIdentity}
-        sourceFilters={style.sourceFilters}
+        sourceFilters={sourceFilters}
+        inheritance={{
+          background: inheritBackground,
+          windowHeader: inheritHeader,
+          sourceFilters: inheritFilters,
+          onChange: (family, inherit) => {
+            if (!disabled) sourceStyles.setFamilyInherited(styleId, family, inherit);
+          },
+        }}
+        transitions={{
+          enter: style.enter,
+          exit: style.exit,
+          onChange: (edge, value) => {
+            if (!disabled) sourceStyles.updateTransition(styleId, edge, value);
+          },
+        }}
+        actions={
+          <ReviewButton
+            selectionAction="delete"
+            label={translate('gallery.videoReview.deleteSelected')}
+            className={`${reviewDeleteButtonClassName} !w-full justify-start`}
+            disabled={disabled}
+            onClick={() => {
+              if (!disabled) sourceStyles.remove(styleId);
+            }}
+          >
+            <Trash2 size={15} aria-hidden="true" />
+            <span>{translate('gallery.videoReview.deleteSelected')}</span>
+          </ReviewButton>
+        }
         disabled={disabled}
         pending={sourceStyles.backgroundImportPending}
         failed={sourceStyles.backgroundImportFailed}
         onBackgroundChange={(patch) => {
-          if (!disabled) sourceStyles.updateBackground(styleId, patch);
+          if (!disabled && !inheritBackground) sourceStyles.updateBackground(styleId, patch);
         }}
         onBackgroundPreview={(patch) => {
-          if (patch === null || !disabled) sourceStyles.previewBackground(styleId, patch);
+          if (patch === null || (!disabled && !inheritBackground))
+            sourceStyles.previewBackground(styleId, patch);
         }}
         onImportBackgroundImage={(file, originMediaId) => {
-          if (!disabled) void sourceStyles.importBackgroundImage(styleId, file, originMediaId);
+          if (!disabled && !inheritBackground)
+            void sourceStyles.importBackgroundImage(styleId, file, originMediaId);
         }}
         onWindowHeaderChange={(header) => {
-          if (!disabled) sourceStyles.updateWindowHeader(styleId, header);
+          if (!disabled && !inheritHeader) sourceStyles.updateWindowHeader(styleId, header);
         }}
         onSourceFiltersChange={(filters) => {
-          if (!disabled) sourceStyles.updateSourceFilters(styleId, filters);
+          if (!disabled && !inheritFilters) sourceStyles.updateSourceFilters(styleId, filters);
         }}
-      />
-      <ReviewInspectorSections
-        sections={[
-          reviewInspectorActions(
-            <ReviewButton
-              selectionAction="delete"
-              label={translate('gallery.videoReview.deleteSelected')}
-              className={`${reviewDeleteButtonClassName} !w-full justify-start`}
-              disabled={disabled}
-              onClick={() => {
-                if (!disabled) sourceStyles.remove(styleId);
-              }}
-            >
-              <Trash2 size={15} aria-hidden="true" />
-              <span>{translate('gallery.videoReview.deleteSelected')}</span>
-            </ReviewButton>
-          ),
-        ]}
       />
     </div>
   );
@@ -751,7 +778,6 @@ function CutTransitionFields(props: {
   disabled: boolean;
   onChange(value: ReviewTransitionSettings | null): Promise<boolean> | undefined;
 }) {
-  const glCatalog = useGlTransitionCatalog();
   const standalone = props.edit.kind === 'transition';
   const [draft, setDraft] = useState(() => authoredTransition(props.edit));
   const [saving, setSaving] = useState(false);
@@ -825,30 +851,15 @@ function CutTransitionFields(props: {
       className="min-w-0 sniptale-parameter-stack"
       data-ui="gallery.videoReview.cutTransition"
     >
-      <ReviewPresetField
+      <ReviewTransitionPresetField
         label={translate(
           standalone ? 'gallery.videoReview.transitionMode' : 'gallery.videoReview.cutTransition'
         )}
-        value={
-          draft?.type === 'gl'
-            ? glTransitionChoiceValue(glCatalog, draft.selection)
-            : (draft?.type ?? 'none')
-        }
-        options={sceneJoinTransitionChoices(
-          glCatalog,
-          draft?.type === 'gl' ? draft.selection : undefined
-        )
-          .filter(({ value }) => !standalone || value !== 'none')
-          .map((option) => ({
-            ...option,
-            ...transitionPresetDetails(option.value),
-          }))}
+        value={draft}
+        allowNone={!standalone}
         disabled={saving || props.disabled}
-        renderPreview={({ sample }, playing) => (
-          <ReviewMediaPresetPreview sample={sample} playing={playing} />
-        )}
-        onChange={({ value: type }) => {
-          if (type === 'none') {
+        onChange={(choice) => {
+          if (!choice) {
             void commit(null);
             return;
           }
@@ -857,18 +868,7 @@ function CutTransitionFields(props: {
             after: draft?.after ?? 0.25,
             ...(draft?.scope ? { scope: draft.scope } : {}),
           };
-          if (type === 'dissolve' || type === 'fade-black') {
-            void commit({ ...timing, type, ...(draft?.color ? { color: draft.color } : {}) });
-            return;
-          }
-          const selection = resolveGlTransitionChoice(glCatalog, type);
-          if (selection)
-            void commit({
-              ...timing,
-              type: 'gl',
-              selection,
-              easing: draft?.type === 'gl' ? draft.easing : 'LINEAR',
-            });
+          void commit({ ...timing, ...choice });
         }}
       />
       {draft ? (
@@ -886,27 +886,19 @@ function CutTransitionFields(props: {
               void commit(scope === 'video' ? { ...settings, scope } : settings);
             }}
           />
-          {draft.type === 'fade-black' ? (
-            <ColorField
-              className={reviewSelectFieldClassName}
-              label={translate('gallery.videoReview.cutTransitionColor')}
-              title={translate('gallery.videoReview.cutTransitionColor')}
-              value={draft.color ?? '#000000'}
-              allowAlpha={false}
-              allowTransparent={false}
-              onChange={(color) => void commit({ ...draft, color })}
-            />
-          ) : null}
-          {standalone ? null : timingField(draft, 'total')}
-          {draft.type === 'gl' && (
-            <GlTransitionFields
-              selection={draft.selection}
-              easing={draft.easing}
-              disabled={saving || props.disabled}
-              onChangeSelection={(selection) => void commit({ ...draft, selection })}
-              onChangeEasing={(easing) => void commit({ ...draft, easing })}
-            />
-          )}
+          <ReviewTransitionEffectParameters
+            value={draft}
+            disabled={saving || props.disabled}
+            timing={standalone ? null : timingField(draft, 'total')}
+            onChange={(choice) => {
+              const timing = {
+                before: draft.before,
+                after: draft.after,
+                ...(draft.scope ? { scope: draft.scope } : {}),
+              };
+              void commit({ ...timing, ...choice });
+            }}
+          />
           {standalone ? (
             <>
               {timingField(draft, 'before')}
@@ -925,34 +917,6 @@ function CutTransitionFields(props: {
       ) : null}
     </fieldset>
   );
-}
-
-const transitionGroups = [
-  ['Blend', 'dissolve fade blend crossfade grayscale'],
-  ['Wipe', 'wipe reveal iris shape radial clock'],
-  ['Motion', 'directional slide push zoom rotate camera swipe'],
-  ['Depth', '3d perspective cube fold flip page reflection'],
-  ['Light', 'light glow bloom lens flash fire burn bokeh'],
-  ['Distort', 'distort warp glitch pixelate noise displace'],
-] as const;
-const transitionDescriptors = new Map(GL_TRANSITIONS.map((entry) => [entry.name, entry]));
-
-function transitionPresetDetails(value: string) {
-  const descriptor = transitionDescriptors.get(value);
-  const sample =
-    value === 'dissolve'
-      ? 'Dissolve'
-      : value === 'fade-black'
-        ? 'FadeThroughBlack'
-        : descriptor?.name;
-  const tags = descriptor?.tags ?? (sample ? ['fade'] : []);
-  return {
-    sample,
-    categories: transitionGroups
-      .filter(([, keywords]) => keywords.split(' ').some((tag) => tags.includes(tag)))
-      .map(([group]) => translate(`gallery.videoReview.presetDrawerGroup${group}`)),
-    keywords: [value, ...tags, ...Object.keys(descriptor?.params ?? {})].join(' '),
-  };
 }
 
 /** Header glyphs follow the selected timeline object's visible kind. */

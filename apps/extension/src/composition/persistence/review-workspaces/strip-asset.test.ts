@@ -8,7 +8,7 @@ import { collectReviewAssetReferences } from './asset-refs';
 import { stripReviewAssetReference } from './strip-asset';
 import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import { buildReviewTimeMap } from '../../../features/video/review/timeline';
-import { parseVideoWorkspace } from './parser';
+import { inspectVideoWorkspace, parseVideoWorkspace } from './parser';
 import {
   replayReviewHistory,
   reviewAdvancedContentBaseline,
@@ -465,6 +465,7 @@ it('strips active image and rememberedImage from sourceStyles across advanced, b
     start: 1,
     end: 3,
     visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+    inherit: { sourceFilters: true as const },
     background: {
       enabled: true as const,
       type: 'image' as const,
@@ -480,6 +481,8 @@ it('strips active image and rememberedImage from sourceStyles across advanced, b
       url: '',
       faviconEnabled: false,
     },
+    enter: { type: 'dissolve' as const, duration: 0.4 },
+    exit: { type: 'fade-black' as const, duration: 0.5, color: '#000000ff' },
   };
   const rememberedStyle = {
     id: 'style-remembered',
@@ -507,18 +510,33 @@ it('strips active image and rememberedImage from sourceStyles across advanced, b
       layout: { padding: 12, cornerRadius: 8 },
     },
   };
+  const inheritedStyle = {
+    id: 'style-inherited',
+    start: 9,
+    end: 10,
+    visualAnchor: [{ start: 9, end: 10, offset: 0, rate: 1 }],
+    inherit: { background: true as const, sourceFilters: true as const },
+    enter: { type: 'dissolve' as const, duration: 0.35 },
+    exit: { type: 'fade-black' as const, duration: 0.45, color: '#000000ff' },
+  };
 
+  const baseBackground = {
+    enabled: true as const,
+    type: 'image' as const,
+    assetId: removed,
+    imageFit: 'cover' as const,
+    layout: { padding: 8, cornerRadius: 4 },
+  };
   const baseContent = {
     ...createQuickEditAdvancedContent(),
-    sourceStyles: [activeStyle, rememberedStyle, keptStyle],
+    background: baseBackground,
+    sourceStyles: [activeStyle, rememberedStyle, keptStyle, inheritedStyle],
   };
   const afterContent = {
     ...structuredClone(baseContent),
-    background: {
-      enabled: true as const,
-      type: 'solid' as const,
-      color: '#445566ff',
-      layout: { padding: 8, cornerRadius: 4 },
+    audio: {
+      ...structuredClone(baseContent.audio),
+      original: { ...baseContent.audio.original, volume: 0.5 },
     },
   };
   const workspace: VideoWorkspace = {
@@ -527,12 +545,15 @@ it('strips active image and rememberedImage from sourceStyles across advanced, b
     advanced: {
       ...createQuickEditAdvancedState(),
       ...baseContent,
-      recoveryV1: JSON.stringify({ sourceStyles: [activeStyle, rememberedStyle, keptStyle] }),
+      recoveryV1: JSON.stringify({
+        background: baseBackground,
+        sourceStyles: [activeStyle, rememberedStyle, keptStyle, inheritedStyle],
+      }),
     },
     baseline: replayReviewHistory([], 0, makeWorkspace().source, baseContent),
     history: [
       {
-        id: 'bg-change',
+        id: 'gain-change',
         at: 1,
         target: 'advancedContent',
         before: baseContent,
@@ -542,12 +563,13 @@ it('strips active image and rememberedImage from sourceStyles across advanced, b
     cursor: 1,
   };
 
-  expect(parseVideoWorkspace(workspace)).not.toBeNull();
+  expect(inspectVideoWorkspace(workspace).failure).toBeNull();
   const untouched = structuredClone(workspace);
   const stripped = stripReviewAssetReference(workspace, removed, 2);
 
-  expect(parseVideoWorkspace(stripped)).not.toBeNull();
+  expect(inspectVideoWorkspace(stripped).failure).toBeNull();
   expect(collectReviewAssetReferences(stripped)).toEqual(new Set([retained]));
+  expect(stripped.advanced.background).toEqual({ enabled: false });
   expect(stripped.advanced.sourceStyles).toEqual([
     { ...activeStyle, background: { enabled: false } },
     {
@@ -560,6 +582,7 @@ it('strips active image and rememberedImage from sourceStyles across advanced, b
       },
     },
     keptStyle,
+    inheritedStyle,
   ]);
   expect(stripped.baseline?.advancedContent.sourceStyles).toEqual(stripped.advanced.sourceStyles);
   const historyOp = stripped.history[0]!;
@@ -567,9 +590,135 @@ it('strips active image and rememberedImage from sourceStyles across advanced, b
   if (historyOp.target === 'advancedContent') {
     expect(historyOp.before.sourceStyles).toEqual(stripped.advanced.sourceStyles);
     expect(historyOp.after.sourceStyles).toEqual(stripped.advanced.sourceStyles);
+    expect('background' in historyOp.before.sourceStyles![3]!).toBe(false);
+    expect('background' in historyOp.after.sourceStyles![3]!).toBe(false);
   }
-  expect(JSON.parse(stripped.advanced.recoveryV1!).sourceStyles).toEqual(
-    stripped.advanced.sourceStyles
-  );
+  const recovery = JSON.parse(stripped.advanced.recoveryV1!) as {
+    background: unknown;
+    sourceStyles: Record<string, unknown>[];
+  };
+  expect(recovery.background).toEqual({ enabled: false });
+  expect(recovery.sourceStyles).toEqual(stripped.advanced.sourceStyles);
+  expect('background' in stripped.advanced.sourceStyles![3]!).toBe(false);
+  expect('background' in stripped.baseline!.advancedContent.sourceStyles![3]!).toBe(false);
+  expect('background' in recovery.sourceStyles[3]!).toBe(false);
+  expect(workspace).toEqual(untouched);
+});
+
+it('retains inherited sourceStyles and transitions when stripping an unrelated asset', () => {
+  const inheritedStyle = {
+    id: 'style-inherited',
+    start: 1,
+    end: 4,
+    visualAnchor: [{ start: 1, end: 4, offset: 0, rate: 1 }],
+    inherit: { background: true as const, windowHeader: true as const },
+    enter: { type: 'dissolve' as const, duration: 0.4 },
+    exit: { type: 'fade-black' as const, duration: 0.5, color: '#000000ff' },
+  };
+  const keptStyle = {
+    id: 'style-kept',
+    start: 5,
+    end: 8,
+    visualAnchor: [{ start: 5, end: 8, offset: 0, rate: 1 }],
+    background: {
+      enabled: true as const,
+      type: 'image' as const,
+      assetId: retained,
+      imageFit: 'cover' as const,
+      layout: { padding: 12, cornerRadius: 8 },
+    },
+  };
+  const baseBackground = {
+    enabled: true as const,
+    type: 'image' as const,
+    assetId: retained,
+    imageFit: 'contain' as const,
+    layout: { padding: 8, cornerRadius: 4 },
+  };
+  const baseContent = {
+    ...createQuickEditAdvancedContent(),
+    background: baseBackground,
+    sourceStyles: [inheritedStyle, keptStyle],
+    audio: {
+      original: { muted: false, volume: 1 },
+      voiceover: [
+        {
+          id: 'voice',
+          assetId: removed,
+          timelineStart: 0,
+          sourceOffset: 0,
+          duration: 1,
+          volume: 1,
+          muted: false,
+          fadeIn: 0,
+          fadeOut: 0,
+        },
+      ],
+      music: [
+        {
+          id: 'music',
+          assetId: retained,
+          timelineStart: 0,
+          sourceOffset: 0,
+          duration: 1,
+          volume: 1,
+          muted: false,
+          fadeIn: 0,
+          fadeOut: 0,
+        },
+      ],
+    },
+  };
+  const afterContent = structuredClone(baseContent);
+  afterContent.audio.music[0]!.volume = 0.5;
+  const workspace: VideoWorkspace = {
+    ...makeWorkspace(),
+    formatVersion: 2,
+    advanced: {
+      ...createQuickEditAdvancedState(),
+      ...baseContent,
+      recoveryV1: JSON.stringify({
+        background: baseBackground,
+        sourceStyles: [inheritedStyle, keptStyle],
+        audio: { voiceover: [{ assetId: removed }], music: [{ assetId: retained }] },
+      }),
+    },
+    baseline: replayReviewHistory([], 0, makeWorkspace().source, baseContent),
+    history: [
+      {
+        id: 'music-gain',
+        at: 1,
+        target: 'advancedContent',
+        before: baseContent,
+        after: afterContent,
+      },
+    ],
+    cursor: 1,
+  };
+
+  expect(inspectVideoWorkspace(workspace).failure).toBeNull();
+  const untouched = structuredClone(workspace);
+  const stripped = stripReviewAssetReference(workspace, removed, 2);
+
+  expect(inspectVideoWorkspace(stripped).failure).toBeNull();
+  expect(collectReviewAssetReferences(stripped)).toEqual(new Set([retained]));
+  expect(stripped.advanced.background).toEqual(baseBackground);
+  expect(stripped.advanced.sourceStyles).toEqual([inheritedStyle, keptStyle]);
+  expect('background' in stripped.advanced.sourceStyles![0]!).toBe(false);
+  expect(stripped.baseline?.advancedContent.sourceStyles).toEqual([inheritedStyle, keptStyle]);
+  expect('background' in stripped.baseline!.advancedContent.sourceStyles![0]!).toBe(false);
+  const historyOp = stripped.history[0]!;
+  expect(historyOp.target).toBe('advancedContent');
+  if (historyOp.target === 'advancedContent') {
+    expect(historyOp.before.sourceStyles).toEqual([inheritedStyle, keptStyle]);
+    expect(historyOp.after.sourceStyles).toEqual([inheritedStyle, keptStyle]);
+    expect('background' in historyOp.before.sourceStyles![0]!).toBe(false);
+    expect('background' in historyOp.after.sourceStyles![0]!).toBe(false);
+  }
+  const recovery = JSON.parse(stripped.advanced.recoveryV1!) as {
+    sourceStyles: Record<string, unknown>[];
+  };
+  expect(recovery.sourceStyles).toEqual([inheritedStyle, keptStyle]);
+  expect('background' in recovery.sourceStyles[0]!).toBe(false);
   expect(workspace).toEqual(untouched);
 });

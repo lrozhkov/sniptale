@@ -1,10 +1,17 @@
 import { expect, it } from 'vitest';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import {
+  createGlTransitionSelection,
+  GL_TRANSITIONS,
+} from '../../features/video/project/transition/gl-catalog';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { cloneReviewTimelineSelection } from './timeline-clone';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import type { ReviewSelection } from '../../features/video/review/types';
 
 it('clones a mixed group without mutating originals or duplicating immutable assets', () => {
@@ -259,4 +266,75 @@ it('does not create a second insertion when a freeze is included in copy selecti
     })
   ).toBeNull();
   expect(edits).toHaveLength(1);
+});
+
+it('clones source styles preserving inheritance, custom Off, and enter/exit transitions', () => {
+  const glSelection = createGlTransitionSelection(GL_TRANSITIONS[0]!.name)!;
+  const blurFilters = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'blur-1')],
+  };
+  const allInherit = createQuickEditSourceStyle({
+    id: 'style-inherit',
+    placement: { start: 0, end: 2, visualAnchor: anchorReviewVisualSource({ start: 0, end: 2 }) },
+    inherit: { background: true, windowHeader: true, sourceFilters: true },
+    enter: { type: 'dissolve', duration: 0.4 },
+    exit: { type: 'fade-black', duration: 0.6, color: '#112233ff' },
+  })!;
+  const partialCustom = createQuickEditSourceStyle({
+    id: 'style-partial',
+    placement: { start: 3, end: 5, visualAnchor: anchorReviewVisualSource({ start: 3, end: 5 }) },
+    inherit: { background: true },
+    appearance: { sourceFilters: blurFilters },
+    enter: { type: 'gl', duration: 0.5, selection: glSelection, easing: 'EASE_IN_OUT' },
+  })!;
+  const content = createQuickEditAdvancedContent();
+  content.sourceStyles = [allInherit, partialCustom];
+  const before = structuredClone(content);
+  let counter = 0;
+  const plan = cloneReviewTimelineSelection({
+    content,
+    edits: [],
+    selections: [
+      { kind: 'source-style', id: 'style-inherit' },
+      { kind: 'source-style', id: 'style-partial' },
+    ],
+    duration: 12,
+    id: () => `style-copy-${++counter}`,
+  });
+  expect(plan).not.toBeNull();
+  expect(content).toEqual(before);
+  const styles = plan!.content.sourceStyles!;
+  expect(styles).toHaveLength(4);
+  const inheritCopy = styles.find((item) => item.id === 'style-copy-1')!;
+  const partialCopy = styles.find((item) => item.id === 'style-copy-2')!;
+  expect(inheritCopy.inherit).toEqual({
+    background: true,
+    windowHeader: true,
+    sourceFilters: true,
+  });
+  expect(inheritCopy.background).toBeUndefined();
+  expect(inheritCopy.windowHeader).toBeUndefined();
+  expect(inheritCopy.sourceFilters).toBeUndefined();
+  expect(inheritCopy.enter).toEqual(allInherit.enter);
+  expect(inheritCopy.exit).toEqual(allInherit.exit);
+  expect(inheritCopy.enter).not.toBe(allInherit.enter);
+
+  expect(partialCopy.inherit).toEqual({ background: true });
+  expect(partialCopy.background).toBeUndefined();
+  expect(partialCopy.windowHeader).toBeUndefined();
+  expect(partialCopy.sourceFilters).toEqual(blurFilters);
+  expect(partialCopy.enter).toEqual(partialCustom.enter);
+  expect(partialCopy.exit).toBeUndefined();
+  expect(loadQuickEditAdvancedContentState(plan!.content)).not.toBeNull();
+
+  expect(
+    cloneReviewTimelineSelection({
+      content,
+      edits: [],
+      selections: [{ kind: 'source-style', id: 'style-inherit' }],
+      duration: 5,
+    })
+  ).toBeNull();
+  expect(content).toEqual(before);
 });

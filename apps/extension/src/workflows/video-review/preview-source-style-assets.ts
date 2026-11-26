@@ -1,11 +1,15 @@
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition/effect-runtime/runtime/resource-limits';
-import { resolveQuickEditSourceStyleSliceAtTime } from '../../features/video/review/advanced/source-style';
+import {
+  resolveQuickEditSourceStyleSliceAtTime,
+  type QuickEditSourceStyleSlice,
+} from '../../features/video/review/advanced/source-style';
 import { probeStoredBackgroundRaster } from '../background-images/intake';
 import { QuickEditExportUnavailable } from './export-unavailable';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
 import {
-  resolveReviewPreviewAppearance,
+  resolveReviewPreviewAppearanceForSlice,
+  resolveReviewPreviewStyleTransitionAtTime,
   reviewPreviewHeaderBacking,
   reviewPreviewHeaderKeyForAppearance,
   type ReviewPreviewStyleResources,
@@ -171,7 +175,7 @@ export function assertDecodedStyleBackgroundSize(
   return validated;
 }
 
-/** True when any projected local Source Style references the given image background assetId. */
+/** True when any projected custom (non-inherited) local Source Style references the given image background assetId. */
 export function hasStyleBackgroundAssetReference(
   sourceStyles: PreviewScene['sourceStyles'],
   assetId: string
@@ -179,6 +183,7 @@ export function hasStyleBackgroundAssetReference(
   return (
     sourceStyles?.some(
       (slice) =>
+        !slice.style.inherit?.background &&
         slice.appearance.background.enabled &&
         slice.appearance.background.type === 'image' &&
         slice.appearance.background.assetId === assetId
@@ -192,6 +197,7 @@ type StyleAssetDemandSample = {
     'source' | 'canvas' | 'clicks' | 'background' | 'windowHeader' | 'sourceStyles'
   >;
   readonly resultTime: number;
+  readonly slice?: QuickEditSourceStyleSlice | null | undefined;
 };
 
 /** Collects deduplicated non-base style asset demands for a frame or transition endpoint set. */
@@ -205,9 +211,12 @@ export function collectReviewPreviewStyleAssetDemands(args: {
   samples?: readonly StyleAssetDemandSample[];
   hasBaseBackground: boolean;
   hasBaseHeader: boolean;
+  /** Set false when an active Cut/standalone transition takes precedence over Style edges. */
+  includeStyleTransitions?: boolean;
 }): ReviewPreviewStyleAssetDemand[] {
-  const { scene, dimensions, hasBaseHeader } = args;
-  const samples =
+  const { scene, dimensions, hasBaseBackground, hasBaseHeader } = args;
+  const includeStyleTransitions = args.includeStyleTransitions !== false;
+  const samples: readonly StyleAssetDemandSample[] =
     args.samples ?? (args.resultTimes ?? []).map((resultTime) => ({ scene, resultTime }));
   if (!scene.sourceStyles?.length || !samples.length) return [];
   const baseHeaderKey =
@@ -217,17 +226,28 @@ export function collectReviewPreviewStyleAssetDemands(args: {
   const seenBackgrounds = new Set<string>();
   const seenHeaders = new Set<string>();
   const demands: ReviewPreviewStyleAssetDemand[] = [];
-  for (const { scene: sampleScene, resultTime } of samples) {
-    const slice = sampleScene.sourceStyles?.length
-      ? resolveQuickEditSourceStyleSliceAtTime(sampleScene.sourceStyles, resultTime)
-      : null;
-    const appearance = slice
-      ? slice.appearance
-      : resolveReviewPreviewAppearance(sampleScene, resultTime);
-    // Every local Style image background must pass stored raster verification and never reuse an
-    // unvalidated base bitmap, even when its assetId matches the base scene background.
+
+  const collectSliceDemand = (
+    sampleScene: StyleAssetDemandSample['scene'],
+    slice: QuickEditSourceStyleSlice | null
+  ) => {
+    const appearance = resolveReviewPreviewAppearanceForSlice(sampleScene, slice);
+    const inheritsBaseBackground =
+      slice !== null &&
+      slice.style.inherit?.background === true &&
+      hasBaseBackground &&
+      sampleScene.background.enabled &&
+      sampleScene.background.type === 'image' &&
+      appearance.background.enabled &&
+      appearance.background.type === 'image' &&
+      sampleScene.background.assetId === appearance.background.assetId;
+    // Custom local Style image backgrounds must pass stored raster verification and never reuse an
+    // unvalidated base bitmap, even when assetId matches base; inherited backgrounds reuse base.
     const backgroundAssetId =
-      slice !== null && appearance.background.enabled && appearance.background.type === 'image'
+      slice !== null &&
+      !inheritsBaseBackground &&
+      appearance.background.enabled &&
+      appearance.background.type === 'image'
         ? appearance.background.assetId
         : null;
     let header: ReviewPreviewStyleAssetDemand['header'] = null;
@@ -260,6 +280,33 @@ export function collectReviewPreviewStyleAssetDemands(args: {
     if (nextBg !== null || nextHeader !== null) {
       demands.push({ backgroundAssetId: nextBg, header: nextHeader });
     }
+  };
+
+  for (const sample of samples) {
+    const { scene: sampleScene, resultTime } = sample;
+    if (sample.slice !== undefined) {
+      collectSliceDemand(sampleScene, sample.slice);
+      continue;
+    }
+    const styleTransition = includeStyleTransitions
+      ? resolveReviewPreviewStyleTransitionAtTime(sampleScene, resultTime)
+      : null;
+    if (styleTransition) {
+      if (styleTransition.transition.type === 'fade-black') {
+        collectSliceDemand(
+          sampleScene,
+          styleTransition.beforeMidpoint ? styleTransition.fromSlice : styleTransition.toSlice
+        );
+      } else {
+        collectSliceDemand(sampleScene, styleTransition.fromSlice);
+        collectSliceDemand(sampleScene, styleTransition.toSlice);
+      }
+      continue;
+    }
+    const slice = sampleScene.sourceStyles?.length
+      ? resolveQuickEditSourceStyleSliceAtTime(sampleScene.sourceStyles, resultTime)
+      : null;
+    collectSliceDemand(sampleScene, slice);
   }
   return demands;
 }
@@ -276,7 +323,7 @@ export function collectReviewPreviewAllowedStyleAssets(
   const headerKeys = new Set<string>();
   for (const slice of scene.sourceStyles ?? []) {
     const { background, windowHeader } = slice.appearance;
-    if (background.enabled && background.type === 'image') {
+    if (!slice.style.inherit?.background && background.enabled && background.type === 'image') {
       backgroundIds.add(background.assetId);
     }
     if (windowHeader) {

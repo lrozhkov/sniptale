@@ -151,6 +151,61 @@ async function chooseBackgroundZoomTarget(
   await expectBackgroundZoomTarget(scope, label, targetKey);
 }
 
+async function setStyleFamilyMode(
+  page: Page,
+  scope: Locator,
+  label: (key: Parameters<typeof translate>[0]) => string,
+  family: 'background' | 'windowHeader' | 'sourceFilters',
+  mode: 'inherit' | 'custom'
+) {
+  const targetKey =
+    mode === 'inherit'
+      ? 'gallery.videoReview.styleModeTrackDefault'
+      : 'gallery.videoReview.styleModeCustom';
+  const modeContainer = scope.locator(`[data-style-family-mode="${family}"]`);
+  await expect(modeContainer).toBeVisible();
+  const modeGroup = modeContainer.getByRole('group', {
+    name: label('gallery.videoReview.styleFamilyMode'),
+    exact: true,
+  });
+  if (await modeGroup.count()) {
+    const modeButton = modeGroup.getByRole('button', { name: label(targetKey), exact: true });
+    if ((await modeButton.getAttribute('aria-pressed')) !== 'true') {
+      await modeButton.click();
+    }
+    await expect(modeButton).toHaveAttribute('aria-pressed', 'true');
+    return;
+  }
+  const selectTrigger = modeContainer
+    .getByRole('button', { name: label('gallery.videoReview.styleFamilyMode'), exact: true })
+    .and(modeContainer.locator('[aria-haspopup="listbox"]'));
+  if ((await selectTrigger.textContent())?.trim() !== label(targetKey)) {
+    await selectTrigger.click();
+    await page.getByRole('option', { name: label(targetKey), exact: true }).click();
+  }
+  await expect(selectTrigger).toHaveText(label(targetKey));
+}
+
+async function chooseStyleTransition(
+  dialog: Locator,
+  scope: Locator,
+  label: (key: Parameters<typeof translate>[0]) => string,
+  edge: 'enter' | 'exit',
+  presetValue: string
+) {
+  const edgeContainer = scope.locator(`[data-ui="gallery.videoReview.styleTransition.${edge}"]`);
+  await expect(edgeContainer).toBeVisible();
+  const triggerKey =
+    edge === 'enter'
+      ? 'gallery.videoReview.styleTransitionEnter'
+      : 'gallery.videoReview.styleTransitionExit';
+  await edgeContainer.getByRole('button', { name: label(triggerKey), exact: true }).click();
+  const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+  await expect(drawer).toBeVisible();
+  await drawer.locator(`[data-preset-value="${presetValue}"]`).dblclick();
+  await expect(drawer).toBeHidden();
+}
+
 async function sampleStageEdgeColor(page: Page, dialog: Locator) {
   const stage = dialog.locator('[data-ui="gallery.videoReview.stage"]');
   const shot = await stage.screenshot();
@@ -328,11 +383,13 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         '[data-ui="gallery.videoReview.selectedSourceStyle"]'
       );
       await expect(selectedStyle).toBeVisible();
+      await setStyleFamilyMode(page, selectedStyle, label, 'background', 'custom');
       await chooseSolidBackground(page, selectedStyle, label, '#CC2222FF', '18');
 
       await selectedStyle
         .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
         .click();
+      await setStyleFamilyMode(page, selectedStyle, label, 'windowHeader', 'custom');
       const browserButton = selectedStyle.getByRole('button', {
         name: label('windowHeader.browser'),
         exact: true,
@@ -357,6 +414,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await selectedStyle
         .getByRole('tab', { name: label('videoEditor.sidebar.sourceFiltersEnabled'), exact: true })
         .click();
+      await setStyleFamilyMode(page, selectedStyle, label, 'sourceFilters', 'custom');
       await selectedStyle
         .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersAdd'), exact: true })
         .click();
@@ -372,6 +430,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await selectedStyle
         .getByRole('tab', { name: label('videoEditor.sidebar.sourceFiltersEnabled'), exact: true })
         .click();
+      await setStyleFamilyMode(page, selectedStyle, label, 'sourceFilters', 'custom');
       await selectedStyle
         .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersAdd'), exact: true })
         .click();
@@ -634,6 +693,281 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }
   });
+
+  test(`selected Style inherits live settings and restores both transitions (${viewport.name})`, async ({
+    page,
+  }, info) => {
+    const host = await startHostServer();
+    try {
+      const { dialog, label, button } = await openAdvancedReview(page, host.origin, {
+        ...viewport.size,
+        locale,
+        theme,
+      });
+
+      // Configure blue base background on Original video (base Style has no mode UI or Transitions tab).
+      await dialog
+        .locator('[data-review-header-track="source"] [data-review-track-select]')
+        .click();
+      await dialog
+        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+        .click();
+      const baseStyleInspector = dialog.locator(
+        '[data-ui="gallery.videoReview.sourceStyleInspector"]'
+      );
+      await expect(baseStyleInspector.locator('[data-style-family-mode]')).toHaveCount(0);
+      await expect(
+        baseStyleInspector.getByRole('tab', {
+          name: label('gallery.videoReview.styleTransitions'),
+          exact: true,
+        })
+      ).toHaveCount(0);
+      await chooseSolidBackground(page, baseStyleInspector, label, '#1E55CCFF', '18');
+
+      // Add a new Style interval at 2.0s: all 3 appearance families default to Track default.
+      await seekRuler(page, dialog, 2);
+      await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
+      const styleBlocks = dialog.locator('[data-ui="gallery.videoReview.sourceStyleBlock"]');
+      await expect(styleBlocks).toHaveCount(1);
+
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+      const selectedStyle = inspector.locator(
+        '[data-ui="gallery.videoReview.selectedSourceStyle"]'
+      );
+      await expect(selectedStyle).toBeVisible();
+      await expect(
+        selectedStyle.locator('[data-style-tab="background"] > fieldset:disabled')
+      ).toHaveCount(1);
+
+      // Update global base background to green: inheriting Style interval updates live on stage.
+      await dialog
+        .locator('[data-review-header-track="source"] [data-review-track-select]')
+        .click();
+      await dialog
+        .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+        .click();
+      await chooseSolidBackground(page, baseStyleInspector, label, '#1EA844FF', '18');
+      await seekRuler(page, dialog, 2.5);
+      await expect
+        .poll(async () => {
+          const [r, g, b] = await sampleStageEdgeColor(page, dialog);
+          return g! - Math.max(r!, b!);
+        })
+        .toBeGreaterThan(60);
+
+      // Switch only Background on selected Style to Custom red; Header and Filter stay Track default.
+      await styleBlocks.first().locator('button[aria-pressed]').click();
+      await setStyleFamilyMode(page, selectedStyle, label, 'background', 'custom');
+      await expect(
+        selectedStyle.locator('[data-style-tab="background"] > fieldset:enabled')
+      ).toHaveCount(1);
+      await chooseSolidBackground(page, selectedStyle, label, '#CC2222FF', '18');
+      await expect
+        .poll(async () => {
+          const [r, g] = await sampleStageEdgeColor(page, dialog);
+          return r! - g!;
+        })
+        .toBeGreaterThan(80);
+
+      // Verify Header and Filter remain inherited (disabled fieldsets) while Background is Custom.
+      await selectedStyle
+        .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
+        .click();
+      await expect(
+        selectedStyle.locator('[data-style-tab="header"] > fieldset:disabled')
+      ).toHaveCount(1);
+      await selectedStyle
+        .getByRole('tab', { name: label('videoEditor.sidebar.sourceFiltersEnabled'), exact: true })
+        .click();
+      await expect(
+        selectedStyle.getByRole('button', {
+          name: label('videoEditor.sidebar.sourceFiltersAdd'),
+          exact: true,
+        })
+      ).toBeDisabled();
+
+      // Author independent Entry (Dissolve, 0.8s) and Exit (Fade through color, 0.6s) transitions.
+      const transitionsTab = selectedStyle.getByRole('tab', {
+        name: label('gallery.videoReview.styleTransitions'),
+        exact: true,
+      });
+      await transitionsTab.click();
+      const enterSection = selectedStyle.locator(
+        '[data-ui="gallery.videoReview.styleTransition.enter"]'
+      );
+      const exitSection = selectedStyle.locator(
+        '[data-ui="gallery.videoReview.styleTransition.exit"]'
+      );
+      await expect(
+        enterSection.getByRole('textbox', {
+          name: label('gallery.videoReview.zoomTransitionDuration'),
+          exact: true,
+        })
+      ).toHaveCount(0);
+      await expect(
+        exitSection.getByRole('textbox', {
+          name: label('gallery.videoReview.zoomTransitionDuration'),
+          exact: true,
+        })
+      ).toHaveCount(0);
+
+      await chooseStyleTransition(dialog, selectedStyle, label, 'enter', 'dissolve');
+      const enterDuration = enterSection.getByRole('textbox', {
+        name: label('gallery.videoReview.zoomTransitionDuration'),
+        exact: true,
+      });
+      await expect(enterDuration).toBeVisible();
+      await enterDuration.fill('0.8');
+      await enterDuration.press('Enter');
+      await expect(
+        exitSection.getByRole('textbox', {
+          name: label('gallery.videoReview.zoomTransitionDuration'),
+          exact: true,
+        })
+      ).toHaveCount(0);
+
+      await chooseStyleTransition(dialog, selectedStyle, label, 'exit', 'fade-black');
+      const exitDuration = exitSection.getByRole('textbox', {
+        name: label('gallery.videoReview.zoomTransitionDuration'),
+        exact: true,
+      });
+      await expect(exitDuration).toBeVisible();
+      await exitDuration.fill('0.6');
+      await exitDuration.press('Enter');
+
+      // Clearing Exit back to None preserves Entry; Undo restores Exit.
+      await chooseStyleTransition(dialog, selectedStyle, label, 'exit', 'none');
+      await expect(
+        exitSection.getByRole('textbox', {
+          name: label('gallery.videoReview.zoomTransitionDuration'),
+          exact: true,
+        })
+      ).toHaveCount(0);
+      await expect(enterDuration).toHaveValue('0.8');
+      await button('gallery.videoReview.undo').click();
+      await expect(exitDuration).toHaveValue('0.6');
+
+      // Check narrow overflow (< 1280) and wide inspector layout without horizontal overflow.
+      if (viewport.name === '1920x900') {
+        const presentation = inspector.locator(
+          '[data-ui="gallery.videoReview.inspectorPresentation"]'
+        );
+        await presentation.click();
+        const groups = selectedStyle.locator(
+          '[data-ui="gallery.videoReview.inspectorSections"][data-presentation="all"] > details'
+        );
+        await expect(groups).toHaveCount(4);
+        const resize = inspector.locator('[data-review-panel-resize="inspector"]');
+        const scroll = inspector.locator('.review-inspector-scroll');
+        const contentWidth = () =>
+          scroll.evaluate((node) => {
+            const css = getComputedStyle(node);
+            return node.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+          });
+        for (const width of [523, 524, 525]) {
+          for (
+            let attempt = 0;
+            attempt < 3 && Math.abs((await contentWidth()) - width) > 0.5;
+            attempt++
+          ) {
+            const delta = (await contentWidth()) - width;
+            const box = (await resize.boundingBox())!;
+            const x = box.x + box.width / 2;
+            const y = box.y + 20;
+            await page.mouse.move(x, y);
+            await page.mouse.down();
+            await page.mouse.move(x + delta, y, { steps: 4 });
+            await page.mouse.up();
+          }
+          await expect
+            .poll(async () => Math.abs((await contentWidth()) - width))
+            .toBeLessThanOrEqual(1);
+          expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+          const first = (await groups.nth(0).boundingBox())!;
+          const second = (await groups.nth(1).boundingBox())!;
+          if (width === 523) {
+            expect(second.x).toBeCloseTo(first.x, 0);
+            expect(second.y).toBeGreaterThan(first.y);
+          } else {
+            expect(second.y).toBeCloseTo(first.y, 0);
+            expect(second.x).toBeGreaterThan(first.x + 100);
+          }
+          await page.screenshot({
+            path: info.outputPath(`style-inspector-${width}.png`),
+            fullPage: false,
+          });
+        }
+        await presentation.click();
+      } else {
+        await page.setViewportSize({ width: 1180, height: viewport.size.height });
+        await expect
+          .poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+          .toBe(true);
+        await page.setViewportSize(viewport.size);
+      }
+
+      await page.screenshot({
+        path: info.outputPath(`selected-style-transitions-${viewport.name}.png`),
+        fullPage: false,
+      });
+
+      // Wait for persistence, close, reopen, and confirm inheritance + Entry/Exit transitions restore.
+      const projectId = () => new URL(page.url()).searchParams.get('mediaId');
+      await expect.poll(projectId).toMatch(/^recording:quick-project:/);
+      const savedProjectId = projectId()!;
+      await expect
+        .poll(async () => {
+          const workspace = await readNativeReviewWorkspace(page, savedProjectId);
+          if (!workspace) return false;
+          const doc = replayReviewHistory(
+            workspace.history,
+            workspace.cursor,
+            workspace.source,
+            reviewAdvancedContentBaseline(workspace.advanced)
+          );
+          const style = doc.advancedContent.sourceStyles?.[0];
+          return (
+            style?.inherit?.background === undefined &&
+            style?.inherit?.windowHeader === true &&
+            style?.inherit?.sourceFilters === true &&
+            style?.enter?.type === 'dissolve' &&
+            style?.enter?.duration === 0.8 &&
+            style?.exit?.type === 'fade-black' &&
+            style?.exit?.duration === 0.6
+          );
+        })
+        .toBe(true);
+
+      await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await page
+        .getByRole('menuitem', { name: label('common.actions.close'), exact: true })
+        .click();
+      await expect(dialog).toBeHidden();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const previewInspector = page.locator('[data-ui="gallery.preview.inspector"]');
+      await previewInspector.getByTitle('beta-v1.webm').click();
+      await expect(dialog).toBeVisible();
+      await expect.poll(projectId).toBe(savedProjectId);
+      await styleBlocks.first().locator('button[aria-pressed]').click();
+      await selectedStyle
+        .getByRole('tab', { name: label('gallery.videoReview.styleTransitions'), exact: true })
+        .click();
+      await expect(
+        enterSection.getByRole('textbox', {
+          name: label('gallery.videoReview.zoomTransitionDuration'),
+          exact: true,
+        })
+      ).toHaveValue('0.8');
+      await expect(
+        exitSection.getByRole('textbox', {
+          name: label('gallery.videoReview.zoomTransitionDuration'),
+          exact: true,
+        })
+      ).toHaveValue('0.6');
+    } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
 }
 
 test('Focus + content/viewport text across Style padding/header border and exported frame comparison (1920x900)', async ({
@@ -681,6 +1015,7 @@ test('Focus + content/viewport text across Style padding/header border and expor
       label,
       'gallery.videoReview.backgroundZoomContent'
     );
+    await setStyleFamilyMode(page, selectedStyle, label, 'background', 'custom');
     await chooseSolidBackground(page, selectedStyle, label, '#CC2222FF', '28');
     await expectBackgroundZoomTarget(
       selectedStyle,
@@ -690,6 +1025,7 @@ test('Focus + content/viewport text across Style padding/header border and expor
     await selectedStyle
       .getByRole('tab', { name: label('gallery.videoReview.styleHeader'), exact: true })
       .click();
+    await setStyleFamilyMode(page, selectedStyle, label, 'windowHeader', 'custom');
     const browserButton = selectedStyle.getByRole('button', {
       name: label('windowHeader.browser'),
       exact: true,
@@ -968,6 +1304,7 @@ test('selected Style imported PNG background renders inside interval and plain b
 
     const selectedStyle = dialog.locator('[data-ui="gallery.videoReview.selectedSourceStyle"]');
     await expect(selectedStyle).toBeVisible();
+    await setStyleFamilyMode(page, selectedStyle, label, 'background', 'custom');
     const imageKind = selectedStyle.getByRole('button', {
       name: label('gallery.videoReview.backgroundImage'),
       exact: true,
@@ -1032,6 +1369,254 @@ test('selected Style imported PNG background renders inside interval and plain b
       path: info.outputPath('selected-style-png-background-outside-1920x900.png'),
       fullPage: false,
     });
+  } finally {
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
+
+test('selected Style Entry and Exit dissolve blend preview and exported frames (1920x900)', async ({
+  page,
+}, info) => {
+  test.setTimeout(180_000);
+  const host = await startHostServer();
+  try {
+    const { dialog, label, button } = await openAdvancedReview(page, host.origin, {
+      width: 1920,
+      height: 900,
+      locale: 'en',
+      theme: 'dark',
+    });
+
+    // Base blue solid background.
+    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await dialog
+      .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+      .click();
+    const baseStyleInspector = dialog.locator(
+      '[data-ui="gallery.videoReview.sourceStyleInspector"]'
+    );
+    await chooseSolidBackground(page, baseStyleInspector, label, '#1E55CCFF', '20');
+
+    // Add Style interval at [2, 4) with Custom red solid background and 1.0s Entry dissolve.
+    await seekRuler(page, dialog, 2);
+    await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
+    const selectedStyle = dialog.locator('[data-ui="gallery.videoReview.selectedSourceStyle"]');
+    await expect(selectedStyle).toBeVisible();
+    await setStyleFamilyMode(page, selectedStyle, label, 'background', 'custom');
+    await chooseSolidBackground(page, selectedStyle, label, '#CC2222FF', '20');
+    await selectedStyle
+      .getByRole('tab', { name: label('gallery.videoReview.styleTransitions'), exact: true })
+      .click();
+    await chooseStyleTransition(dialog, selectedStyle, label, 'enter', 'dissolve');
+    const enterDuration = selectedStyle
+      .locator('[data-ui="gallery.videoReview.styleTransition.enter"]')
+      .getByRole('textbox', {
+        name: label('gallery.videoReview.zoomTransitionDuration'),
+        exact: true,
+      });
+    await enterDuration.fill('1');
+    await enterDuration.press('Enter');
+    await chooseStyleTransition(dialog, selectedStyle, label, 'exit', 'dissolve');
+    const exitDuration = selectedStyle
+      .locator('[data-ui="gallery.videoReview.styleTransition.exit"]')
+      .getByRole('textbox', {
+        name: label('gallery.videoReview.zoomTransitionDuration'),
+        exact: true,
+      });
+    await exitDuration.fill('0.5');
+    await exitDuration.press('Enter');
+
+    for (const midpoint of [2.5, 3.75]) {
+      await seekRuler(page, dialog, midpoint);
+      await expect
+        .poll(async () => {
+          const [r, , b] = await sampleStageEdgeColor(page, dialog);
+          return r! > 70 && b! > 70 && Math.abs(r! - b!) < 60;
+        })
+        .toBe(true);
+    }
+
+    const downloading = page.waitForEvent('download');
+    await clickReviewExport(button, 'gallery.videoReview.downloadVideo');
+    const download = await downloading;
+    const exportPath = info.outputPath('style-transition-export.webm');
+    await download.saveAs(exportPath);
+    expect(await download.failure()).toBeNull();
+    const encoded = (await readFile(exportPath)).toString('base64');
+    const decoded = await webcamVideoPixels(page, encoded, [
+      { time: 0.5, x: 0.03, y: 0.5 },
+      { time: 2.5, x: 0.03, y: 0.5 },
+      { time: 3.25, x: 0.03, y: 0.5 },
+      { time: 3.75, x: 0.03, y: 0.5 },
+      { time: 4.5, x: 0.03, y: 0.5 },
+    ]);
+    const [beforeBase, entryMidpoint, steadyStyle, exitMidpoint, afterBase] = decoded.pixels;
+    // Before Style: blue base dominates.
+    expect(beforeBase![2]! - beforeBase![0]!).toBeGreaterThan(80);
+    for (const midpoint of [entryMidpoint, exitMidpoint]) {
+      expect(Math.abs(midpoint![0]! - midpoint![2]!)).toBeLessThan(60);
+      expect(midpoint![0]!).toBeGreaterThan(70);
+      expect(midpoint![2]!).toBeGreaterThan(70);
+    }
+    // Steady interior of Style: red dominates.
+    expect(steadyStyle![0]! - steadyStyle![2]!).toBeGreaterThan(80);
+    expect(afterBase![2]! - afterBase![0]!).toBeGreaterThan(80);
+  } finally {
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
+
+test('viewport text stays visible at the midpoint of a Style color fade', async ({
+  page,
+}, info) => {
+  const host = await startHostServer();
+  try {
+    const { dialog, label, button } = await openAdvancedReview(page, host.origin, {
+      width: 1920,
+      height: 900,
+      locale: 'en',
+      theme: 'dark',
+    });
+    await dialog
+      .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+      .click();
+    await seekRuler(page, dialog, 1);
+    await button('gallery.videoReview.annotationTextAdd').click();
+    const textClip = dialog.locator('[data-annotation-effect-id][aria-pressed="true"]');
+    await expect(textClip).toContainText(label('gallery.videoReview.annotationTextStarter'));
+    expect(Number(await textClip.getAttribute('data-review-snap-end'))).toBeGreaterThan(2.5);
+
+    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await seekRuler(page, dialog, 2);
+    await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
+    const selected = dialog.locator('[data-ui="gallery.videoReview.selectedSourceStyle"]');
+    await selected
+      .getByRole('tab', { name: label('gallery.videoReview.styleTransitions'), exact: true })
+      .click();
+    await chooseStyleTransition(dialog, selected, label, 'enter', 'fade-black');
+    const duration = selected
+      .locator('[data-ui="gallery.videoReview.styleTransition.enter"]')
+      .getByRole('textbox', {
+        name: label('gallery.videoReview.zoomTransitionDuration'),
+        exact: true,
+      });
+    await duration.fill('1');
+    await duration.press('Enter');
+
+    await seekRuler(page, dialog, 2.5);
+    await expect
+      .poll(async () => Math.max(...(await sampleStageEdgeColor(page, dialog))))
+      .toBeLessThan(20);
+
+    const stage = dialog.locator('[data-ui="gallery.videoReview.stage"]');
+    const shot = await stage.screenshot();
+    const textPixels = await page.evaluate(async (encoded) => {
+      const png = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
+      const bitmap = await createImageBitmap(new Blob([png], { type: 'image/png' }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext('2d')!;
+      context.drawImage(bitmap, 0, 0);
+      bitmap.close();
+      const { width, height } = canvas;
+      const { data } = context.getImageData(width * 0.2, height * 0.3, width * 0.6, height * 0.4);
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (Math.min(data[i]!, data[i + 1]!, data[i + 2]!) >= 220) count++;
+      }
+      return count;
+    }, shot.toString('base64'));
+    await page.screenshot({
+      path: info.outputPath('style-fade-viewport-text.png'),
+      fullPage: false,
+    });
+    expect(textPixels).toBeGreaterThan(150);
+  } finally {
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
+
+test('an inherited Style keeps track filtering on a video-only Cut fade', async ({ page }) => {
+  const host = await startHostServer();
+  try {
+    const { dialog, label, button } = await openAdvancedReview(page, host.origin, {
+      width: 1920,
+      height: 900,
+      locale: 'en',
+      theme: 'dark',
+    });
+    const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await dialog
+      .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
+      .click();
+    const baseStyle = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+    await baseStyle
+      .getByRole('tab', { name: label('videoEditor.sidebar.sourceFiltersEnabled'), exact: true })
+      .click();
+    await baseStyle
+      .getByRole('button', { name: label('videoEditor.sidebar.sourceFiltersAdd'), exact: true })
+      .click();
+    await drawer
+      .getByRole('button', {
+        name: label('videoEditor.sidebar.sourceFiltersAddMonochrome'),
+        exact: true,
+      })
+      .dblclick();
+    await expect(drawer).toBeHidden();
+
+    await selectRulerRange(page, dialog, 3, 5);
+    await button('gallery.videoReview.cutMode').click();
+    await dialog
+      .locator('[data-ui="gallery.videoReview.editBlock"]:not([data-edit-kind])')
+      .getByRole('button', { name: /^Cut ·/ })
+      .click();
+    const settings = dialog.locator('[data-ui="gallery.videoReview.cutTransition"]');
+    const cutLabel = label('gallery.videoReview.cutTransition');
+    const preset = settings.getByRole('button', { name: cutLabel, exact: true });
+    if (!(await preset.isVisible())) await dialog.getByRole('tab', { name: cutLabel }).click();
+    await preset.click();
+    await drawer.locator('[data-preset-value="fade-black"]').dblclick();
+    await expect(drawer).toBeHidden();
+    await settings.locator('[data-ui="shared.ui.color-selector.value-trigger"]').click();
+    const color = settings.getByRole('textbox', {
+      name: label('gallery.videoReview.cutTransitionColor'),
+      exact: true,
+    });
+    await color.fill('#FF0000');
+    await color.press('Enter');
+    const scope = settings.getByRole('button', {
+      name: label('gallery.videoReview.transitionScope'),
+      exact: true,
+    });
+    await scope.click();
+    await page
+      .getByRole('option', {
+        name: label('gallery.videoReview.transitionScopeVideo'),
+        exact: true,
+      })
+      .click();
+    const duration = settings.getByRole('textbox', {
+      name: label('gallery.videoReview.zoomTransitionDuration'),
+      exact: true,
+    });
+    await duration.fill('1');
+    await duration.press('Enter');
+
+    const atCut = async () => {
+      await seekRuler(page, dialog, 3);
+      return sampleStageEdgeColor(page, dialog);
+    };
+    const matchGrayFade = (rgb: number[]) =>
+      Math.max(...rgb) - Math.min(...rgb) < 12 && rgb[0]! > 25 && rgb[0]! < 200;
+    await expect.poll(async () => matchGrayFade(await atCut())).toBe(true);
+
+    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await seekRuler(page, dialog, 2);
+    await dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]').click();
+    await expect(
+      dialog.locator('[data-ui="gallery.videoReview.selectedSourceStyle"]')
+    ).toBeVisible();
+    await expect.poll(async () => matchGrayFade(await atCut())).toBe(true);
   } finally {
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }

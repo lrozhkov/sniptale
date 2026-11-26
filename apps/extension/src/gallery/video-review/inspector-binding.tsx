@@ -1108,18 +1108,21 @@ function ReviewSelectionBinding({
         voice={reviewTextVoiceAccess(state, canvasComments)}
       />
     );
+  const playbackBaseAppearance = {
+    background: state.model.scene.background,
+    windowHeader: state.model.scene.windowHeader,
+    sourceFilters: state.model.advanced.sourceFilters,
+  };
   const playbackAppearance =
     state.model.playing && video.current
       ? resolveQuickEditSourceAppearanceAtTime(
-          {
-            background: state.model.scene.background,
-            windowHeader: state.model.scene.windowHeader,
-          },
+          playbackBaseAppearance,
           projectQuickEditSourceStyles(
             state.model.advanced.ui.mode === 'advanced'
               ? state.model.advanced.sourceStyles
               : undefined,
-            state.model.segments
+            state.model.segments,
+            playbackBaseAppearance
           ),
           position.resultTime
         )

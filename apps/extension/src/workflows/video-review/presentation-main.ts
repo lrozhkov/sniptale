@@ -191,7 +191,11 @@ class PresentationMain {
     )
       throw new Error('Fragment overlays require the full document time map.');
     const sourceStyles = effective.sourceStyles?.length
-      ? projectQuickEditSourceStyles(effective.sourceStyles, documentSegments)
+      ? projectQuickEditSourceStyles(effective.sourceStyles, documentSegments, {
+          background: effective.background,
+          ...(effective.windowHeader ? { windowHeader: effective.windowHeader } : {}),
+          ...(effective.sourceFilters ? { sourceFilters: effective.sourceFilters } : {}),
+        })
       : undefined;
     this.scene = {
       ...(this.args.outerFadePlan ? { outerFadePlan: this.args.outerFadePlan } : {}),

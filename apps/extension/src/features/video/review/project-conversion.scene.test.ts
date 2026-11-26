@@ -422,6 +422,24 @@ it('refuses Native conversion when sourceStyles are authored without mutating th
     issues: [{ kind: 'unmapped-content', field: 'sourceStyles' }],
   });
   expect(input).toEqual(before);
+
+  // Also refuses v39 inheriting sourceStyles and intervals with Enter/Exit transitions.
+  const v39Input = fixture();
+  v39Input.document.advancedContent.sourceStyles = [
+    createQuickEditSourceStyle({
+      id: 'style-inherit-transition',
+      placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+      inherit: { background: true, windowHeader: true, sourceFilters: true },
+      enter: { type: 'dissolve', duration: 0.4 },
+      exit: { type: 'fade-black', duration: 0.4, color: '#000000ff' },
+    })!,
+  ];
+  const v39Before = structuredClone(v39Input);
+  expect(planReviewProjectConversion(v39Input)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'sourceStyles' }],
+  });
+  expect(v39Input).toEqual(v39Before);
 });
 
 it('refuses Native conversion for Focus keyframes and per-point CursorMotion easing without data loss', () => {

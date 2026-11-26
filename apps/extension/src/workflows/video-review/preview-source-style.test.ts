@@ -11,15 +11,23 @@ import {
 } from '../../features/video/review/advanced/source-style';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
-import type { PreviewScene } from './preview-scene';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
+import {
+  reviewPreviewSceneKey,
+  sameReviewPreviewSceneKey,
+  type PreviewScene,
+} from './preview-scene';
 import * as windowHeader from './window-header';
 import {
   hasLocalStyleOnVideoTransitionSides,
   hasReviewPreviewSourceFilters,
   resolveReviewPreviewAppearance,
+  resolveReviewPreviewAppearanceForSlice,
   resolveReviewPreviewBackgroundImage,
   resolveReviewPreviewHeaderImage,
   resolveReviewPreviewSceneAtTime,
+  resolveReviewPreviewSceneForSlice,
+  resolveReviewPreviewStyleTransitionAtTime,
   reviewPreviewHeaderKeyForAppearance,
 } from './preview-source-style';
 
@@ -291,17 +299,112 @@ it('caches header keys across styled ticks and invalidates on dimension or scene
   }
 });
 
-it('detects whether any sampled video-only transition side is covered by an authored local style', () => {
-  const unstyled = baseScene();
-  const styled = styledScene(); // local style spans [2, 5)
+it('detects a custom filter family on either sampled side of a video-only Cut', () => {
+  const baseFilters = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'base-blur')],
+  };
+  const unstyled: PreviewScene = { ...baseScene(), sourceFilters: baseFilters };
+  const styled = styledScene(); // legacy v38-shaped local style (no inherit) with custom filters on [2, 5)
+  const segments = buildReviewTimeMap(10, []);
 
+  const allInherited = createQuickEditSourceStyle({
+    id: 'style-all-inherited',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    inherit: { background: true, windowHeader: true, sourceFilters: true },
+  })!;
+  const customBgInheritFilters = createQuickEditSourceStyle({
+    id: 'style-custom-bg-inherit-filters',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    inherit: { sourceFilters: true },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#223344ff',
+        layout: { padding: 48, cornerRadius: 16 },
+      },
+    },
+  })!;
+  const customOff = createQuickEditSourceStyle({
+    id: 'style-custom-off',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    inherit: { background: true, windowHeader: true },
+  })!;
+  const legacyV38CustomOff = createQuickEditSourceStyle({
+    id: 'style-legacy-v38-off',
+    placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#112233ff',
+        layout: { padding: 32, cornerRadius: 12 },
+      },
+    },
+  })!;
+  const project = (styles: Parameters<typeof projectQuickEditSourceStyles>[0]): PreviewScene => ({
+    ...unstyled,
+    sourceStyles: projectQuickEditSourceStyles(styles, segments, {
+      background: unstyled.background,
+      windowHeader: unstyled.windowHeader,
+      sourceFilters: baseFilters,
+    }),
+  });
+
+  const allInheritedScene = project([allInherited]);
+  const customBgInheritFiltersScene = project([customBgInheritFilters]);
+  const customOffScene = project([customOff]);
+  const legacyV38CustomOffScene = project([legacyV38CustomOff]);
+
+  // Unstyled scene keeps raw join + single base post-filter (including single-side color-fade).
   expect(hasLocalStyleOnVideoTransitionSides(unstyled, [1.8, 2.0])).toBe(false);
-  // Distant local style [2, 5) does not cover transition sides at [0.8, 1.0] or [5.0, 5.2].
+  expect(hasLocalStyleOnVideoTransitionSides(unstyled, [2.5])).toBe(false);
+
+  // Distant local custom style [2, 5) does not cover transition sides at [0.8, 1.0] or [5.0, 5.2].
   expect(hasLocalStyleOnVideoTransitionSides(styled, [0.8, 1.0])).toBe(false);
   expect(hasLocalStyleOnVideoTransitionSides(styled, [5.0, 5.2])).toBe(false);
-  // Covering either side enables endpoint-specific pre-filtering.
+
+  // Inherited sourceFilters (all-inherited or custom background/header with inherited filters)
+  // keeps raw video-only Cut join + global post-filter, including retained color-fade.
+  expect(hasLocalStyleOnVideoTransitionSides(allInheritedScene, [1.8, 2.0])).toBe(false);
+  expect(hasLocalStyleOnVideoTransitionSides(allInheritedScene, [2.5])).toBe(false);
+  expect(hasLocalStyleOnVideoTransitionSides(allInheritedScene, [4.9, 5.0])).toBe(false);
+  expect(hasLocalStyleOnVideoTransitionSides(customBgInheritFiltersScene, [1.8, 2.0])).toBe(false);
+  expect(hasLocalStyleOnVideoTransitionSides(customBgInheritFiltersScene, [2.5])).toBe(false);
+  expect(hasLocalStyleOnVideoTransitionSides(customBgInheritFiltersScene, [4.9, 5.0])).toBe(false);
+
+  // Local custom filters, custom Off (absent sourceFilters), and legacy v38 styles enable per-endpoint behavior.
   expect(hasLocalStyleOnVideoTransitionSides(styled, [1.8, 2.0])).toBe(true);
+  expect(hasLocalStyleOnVideoTransitionSides(styled, [2.5])).toBe(true);
   expect(hasLocalStyleOnVideoTransitionSides(styled, [4.9, 5.0])).toBe(true);
+  expect(hasLocalStyleOnVideoTransitionSides(customOffScene, [1.8, 2.0])).toBe(true);
+  expect(hasLocalStyleOnVideoTransitionSides(customOffScene, [2.5])).toBe(true);
+  expect(hasLocalStyleOnVideoTransitionSides(customOffScene, [0.8, 1.0])).toBe(false);
+  expect(hasLocalStyleOnVideoTransitionSides(legacyV38CustomOffScene, [1.8, 2.0])).toBe(true);
+  expect(hasLocalStyleOnVideoTransitionSides(legacyV38CustomOffScene, [2.5])).toBe(true);
+
+  // Only sides in the adjacent custom Off interval trigger pre-filtering.
+  const adjacentInherited = createQuickEditSourceStyle({
+    id: 'style-adjacent-inherited',
+    placement: {
+      start: 0.5,
+      end: 2,
+      visualAnchor: anchorReviewVisualSource({ start: 0.5, end: 2 }),
+    },
+    inherit: { sourceFilters: true },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#334455ff',
+        layout: { padding: 24, cornerRadius: 8 },
+      },
+    },
+  })!;
+  const mixedScene = project([adjacentInherited, customOff]);
+  expect(hasLocalStyleOnVideoTransitionSides(mixedScene, [0.2, 1.5])).toBe(false);
+  expect(hasLocalStyleOnVideoTransitionSides(mixedScene, [1.5, 2.0])).toBe(true);
 });
 
 it('does not reuse unvalidated base background bitmap for a local style using same assetId', () => {
@@ -354,4 +457,232 @@ it('does not reuse unvalidated base background bitmap for a local style using sa
   expect(
     resolveReviewPreviewBackgroundImage(styleResolvedScene, scene, loadedResources, baseImage)
   ).toBe(validatedStyleImage);
+});
+
+it('reuses prepared base background fallback for inherited local slices while keeping custom same-ID strict', () => {
+  const base = baseScene();
+  const segments = buildReviewTimeMap(10, []);
+  const inheritedStyle = createQuickEditSourceStyle({
+    id: 'style-inherited-bg',
+    placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+    inherit: { background: true },
+    appearance: {
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Inherited BG' },
+    },
+  })!;
+  const customSameIdStyle = createQuickEditSourceStyle({
+    id: 'style-custom-same-id',
+    placement: { start: 5, end: 7, visualAnchor: anchorReviewVisualSource({ start: 5, end: 7 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:base',
+        imageFit: 'cover',
+        layout: { padding: 48, cornerRadius: 16 },
+      },
+    },
+  })!;
+  const scene: PreviewScene = {
+    ...base,
+    sourceStyles: projectQuickEditSourceStyles([inheritedStyle, customSameIdStyle], segments, {
+      background: base.background,
+      windowHeader: base.windowHeader,
+    }),
+  };
+  const baseImage = { width: 640, height: 360 } as ImageBitmap;
+  const validatedStyleImage = { width: 640, height: 360 } as ImageBitmap;
+  const emptyResources = { backgrounds: new Map<string, ImageBitmap>(), headers: new Map() };
+
+  const inheritedAppearance = resolveReviewPreviewAppearance(scene, 2);
+  const inheritedScene = resolveReviewPreviewSceneAtTime(scene, 2);
+  const customAppearance = resolveReviewPreviewAppearance(scene, 6);
+  const customScene = resolveReviewPreviewSceneAtTime(scene, 6);
+
+  // Inherited background slice reuses the prepared base bitmap without requiring a duplicate decode.
+  expect(
+    resolveReviewPreviewBackgroundImage(inheritedAppearance, scene, emptyResources, baseImage)
+  ).toBe(baseImage);
+  expect(
+    resolveReviewPreviewBackgroundImage(inheritedScene, scene, emptyResources, baseImage)
+  ).toBe(baseImage);
+
+  // Custom local style with the exact same assetId remains strictly isolated from base fallback.
+  expect(
+    resolveReviewPreviewBackgroundImage(customAppearance, scene, emptyResources, baseImage)
+  ).toBeNull();
+  expect(
+    resolveReviewPreviewBackgroundImage(customScene, scene, emptyResources, baseImage)
+  ).toBeNull();
+
+  const loadedResources = {
+    backgrounds: new Map<string, ImageBitmap>([['asset:base', validatedStyleImage]]),
+    headers: new Map(),
+  };
+  expect(
+    resolveReviewPreviewBackgroundImage(customAppearance, scene, loadedResources, baseImage)
+  ).toBe(validatedStyleImage);
+});
+
+it('caches Style endpoint views and refreshes the scene key after edits', () => {
+  const base = baseScene();
+  const segments = buildReviewTimeMap(10, []);
+  const makeScene = (opts: {
+    enter?: Parameters<typeof createQuickEditSourceStyle>[0]['enter'];
+    exit?: Parameters<typeof createQuickEditSourceStyle>[0]['exit'];
+    inheritBg?: boolean;
+  }): PreviewScene => {
+    const style = createQuickEditSourceStyle({
+      id: 'edge-style',
+      placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+      ...(opts.inheritBg
+        ? { inherit: { background: true } }
+        : {
+            appearance: {
+              background: {
+                enabled: true,
+                type: 'image',
+                assetId: 'asset:base',
+                imageFit: 'cover',
+                layout: { padding: 24, cornerRadius: 12 },
+              },
+            },
+          }),
+      ...(opts.enter ? { enter: opts.enter } : {}),
+      ...(opts.exit ? { exit: opts.exit } : {}),
+    })!;
+    return {
+      ...base,
+      sourceStyles: projectQuickEditSourceStyles([style], segments, {
+        background: base.background,
+        windowHeader: base.windowHeader,
+      }),
+    };
+  };
+
+  const dissolveScene = makeScene({ enter: { type: 'dissolve', duration: 1 } });
+  const evalAtStart = resolveReviewPreviewStyleTransitionAtTime(dissolveScene, 2.25);
+  expect(evalAtStart).not.toBeNull();
+  expect(evalAtStart!.fromSlice).toBeNull();
+  expect(evalAtStart!.toSlice?.styleId).toBe('edge-style');
+  expect(evalAtStart!.progress).toBeCloseTo(0.25, 6);
+  expect(resolveReviewPreviewAppearanceForSlice(dissolveScene, evalAtStart!.fromSlice)).toBe(
+    resolveReviewPreviewAppearance(dissolveScene, 1)
+  );
+  expect(resolveReviewPreviewSceneForSlice(dissolveScene, evalAtStart!.fromSlice)).toBe(
+    resolveReviewPreviewSceneAtTime(dissolveScene, 1)
+  );
+  expect(resolveReviewPreviewSceneForSlice(dissolveScene, evalAtStart!.toSlice)).toBe(
+    resolveReviewPreviewSceneAtTime(dissolveScene, 3)
+  );
+
+  // Scene key must invalidate on enter/exit edits and inherit-vs-custom background switches.
+  const noEdgeKey = reviewPreviewSceneKey(makeScene({}), dimensions);
+  const dissolveKey = reviewPreviewSceneKey(dissolveScene, dimensions);
+  const longerDissolveKey = reviewPreviewSceneKey(
+    makeScene({ enter: { type: 'dissolve', duration: 1.5 } }),
+    dimensions
+  );
+  const glKey = reviewPreviewSceneKey(
+    makeScene({
+      enter: {
+        type: 'gl',
+        duration: 1,
+        selection: createGlTransitionSelection('BowTie')!,
+        easing: 'EASE_IN_OUT',
+      },
+    }),
+    dimensions
+  );
+  const exitKey = reviewPreviewSceneKey(
+    makeScene({ exit: { type: 'fade-black', duration: 0.8, color: '#112233' } }),
+    dimensions
+  );
+  const inheritedKey = reviewPreviewSceneKey(makeScene({ inheritBg: true }), dimensions);
+
+  expect(sameReviewPreviewSceneKey(noEdgeKey, dissolveKey)).toBe(false);
+  expect(sameReviewPreviewSceneKey(dissolveKey, longerDissolveKey)).toBe(false);
+  expect(sameReviewPreviewSceneKey(dissolveKey, glKey)).toBe(false);
+  expect(sameReviewPreviewSceneKey(noEdgeKey, exitKey)).toBe(false);
+  expect(sameReviewPreviewSceneKey(noEdgeKey, inheritedKey)).toBe(false);
+  expect(
+    sameReviewPreviewSceneKey(
+      dissolveKey,
+      reviewPreviewSceneKey(makeScene({ enter: { type: 'dissolve', duration: 1 } }), dimensions)
+    )
+  ).toBe(true);
+});
+
+it('distinguishes filter inheritance modes with the same effective appearance', () => {
+  const segments = buildReviewTimeMap(10, []);
+  const baseFilters = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'shared-blur')],
+  };
+
+  const makeFilterModeScene = (
+    withBaseFilters: boolean,
+    inheritSourceFilters: boolean
+  ): PreviewScene => {
+    const base: PreviewScene = {
+      ...baseScene(),
+      ...(withBaseFilters ? { sourceFilters: structuredClone(baseFilters) } : {}),
+    };
+    const style = createQuickEditSourceStyle({
+      id: 'filter-routing-style',
+      placement: { start: 2, end: 5, visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }) },
+      inherit: inheritSourceFilters
+        ? { background: true, windowHeader: true, sourceFilters: true }
+        : { background: true, windowHeader: true },
+      ...(!inheritSourceFilters && withBaseFilters
+        ? { appearance: { sourceFilters: structuredClone(baseFilters) } }
+        : {}),
+    })!;
+    return {
+      ...base,
+      sourceStyles: projectQuickEditSourceStyles([style], segments, {
+        background: base.background,
+        windowHeader: base.windowHeader,
+        sourceFilters: base.sourceFilters,
+      }),
+    };
+  };
+
+  // Active base filters: inherited filters vs local custom copy with identical effective appearance.
+  const inheritedActive = makeFilterModeScene(true, true);
+  const customSameActive = makeFilterModeScene(true, false);
+  expect(resolveReviewPreviewAppearance(inheritedActive, 3)).toEqual(
+    resolveReviewPreviewAppearance(customSameActive, 3)
+  );
+  const inheritedActiveKey = reviewPreviewSceneKey(inheritedActive, dimensions);
+  const customSameActiveKey = reviewPreviewSceneKey(customSameActive, dimensions);
+  expect(sameReviewPreviewSceneKey(inheritedActiveKey, customSameActiveKey)).toBe(false);
+  expect(
+    sameReviewPreviewSceneKey(
+      inheritedActiveKey,
+      reviewPreviewSceneKey(makeFilterModeScene(true, true), dimensions)
+    )
+  ).toBe(true);
+  expect(
+    sameReviewPreviewSceneKey(
+      customSameActiveKey,
+      reviewPreviewSceneKey(makeFilterModeScene(true, false), dimensions)
+    )
+  ).toBe(true);
+
+  // Absent base filters: inherited absent vs custom Off with identical effective appearance.
+  const inheritedAbsent = makeFilterModeScene(false, true);
+  const customOffSame = makeFilterModeScene(false, false);
+  expect(resolveReviewPreviewAppearance(inheritedAbsent, 3)).toEqual(
+    resolveReviewPreviewAppearance(customOffSame, 3)
+  );
+  const inheritedAbsentKey = reviewPreviewSceneKey(inheritedAbsent, dimensions);
+  const customOffSameKey = reviewPreviewSceneKey(customOffSame, dimensions);
+  expect(sameReviewPreviewSceneKey(inheritedAbsentKey, customOffSameKey)).toBe(false);
+  expect(
+    sameReviewPreviewSceneKey(
+      customOffSameKey,
+      reviewPreviewSceneKey(makeFilterModeScene(false, false), dimensions)
+    )
+  ).toBe(true);
 });

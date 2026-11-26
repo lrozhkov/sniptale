@@ -1,11 +1,16 @@
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
 import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
 import {
+  isQuickEditSourceStyleFamilyInherited,
   resolveQuickEditSourceAppearanceAtTime,
   resolveQuickEditSourceStyleSliceAtTime,
   type QuickEditSourceAppearance,
   type QuickEditSourceStyleSlice,
 } from '../../features/video/review/advanced/source-style';
+import {
+  resolveQuickEditSourceStyleTransitionAtTime,
+  type QuickEditSourceStyleTransitionEvaluation,
+} from '../../features/video/review/advanced/source-style-transitions';
 import type { QuickEditWindowHeader } from '../../features/video/review/advanced/types';
 import { reviewWindowHeaderUrl, reviewWindowRasterBacking } from './window-header';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
@@ -25,21 +30,26 @@ const resolvedSceneCache = new WeakMap<
 
 const resolvedAppearanceCache = new WeakMap<PreviewScene, QuickEditSourceAppearance>();
 
-const styleAppearanceSetCache = new WeakMap<
+const customBackgroundAppearanceSetCache = new WeakMap<
   readonly QuickEditSourceStyleSlice[],
   WeakSet<QuickEditSourceAppearance>
 >();
 
-function isLocalStyleAppearance(
+function hasCustomLocalBackgroundAppearance(
   baseScene: Pick<PreviewScene, 'sourceStyles'>,
   appearance: Pick<QuickEditSourceAppearance, 'background'>
 ): boolean {
   const slices = baseScene.sourceStyles;
   if (!slices?.length) return false;
-  let set = styleAppearanceSetCache.get(slices);
+  let set = customBackgroundAppearanceSetCache.get(slices);
   if (!set) {
-    set = new WeakSet(slices.map((slice) => slice.appearance));
-    styleAppearanceSetCache.set(slices, set);
+    set = new WeakSet();
+    for (const slice of slices) {
+      if (!slice.style.inherit?.background) {
+        set.add(slice.appearance);
+      }
+    }
+    customBackgroundAppearanceSetCache.set(slices, set);
   }
   const unwrapped = resolvedAppearanceCache.get(appearance as PreviewScene) ?? appearance;
   return set.has(unwrapped as QuickEditSourceAppearance);
@@ -101,16 +111,32 @@ export function resolveReviewPreviewAppearance(
   );
 }
 
-/**
- * Returns a cached scene view with resolved appearance for `resultTime`.
- * Scenes without source styles return their exact input reference with zero allocation.
- */
-export function resolveReviewPreviewSceneAtTime(
-  scene: PreviewScene,
+/** Resolves any active authored Source Style entrance/exit transition at `resultTime`. */
+export function resolveReviewPreviewStyleTransitionAtTime(
+  scene: Pick<PreviewScene, 'sourceStyles'>,
   resultTime: number
+): QuickEditSourceStyleTransitionEvaluation | null {
+  const slices = scene.sourceStyles;
+  if (!slices?.length) return null;
+  return resolveQuickEditSourceStyleTransitionAtTime(slices, resultTime);
+}
+
+/** Resolves the effective frozen appearance for one style-transition endpoint (`null` = track base). */
+export function resolveReviewPreviewAppearanceForSlice(
+  scene: Pick<PreviewScene, 'background' | 'windowHeader' | 'sourceFilters'>,
+  slice: QuickEditSourceStyleSlice | null
+): QuickEditSourceAppearance {
+  return slice ? slice.appearance : normalizeBaseAppearance(scene);
+}
+
+/**
+ * Returns a cached scene view with the given resolved appearance.
+ * Reuses the same scene/appearance WeakMap caches as `resolveReviewPreviewSceneAtTime`.
+ */
+export function resolveReviewPreviewSceneForAppearance(
+  scene: PreviewScene,
+  appearance: QuickEditSourceAppearance
 ): PreviewScene {
-  if (!scene.sourceStyles?.length) return scene;
-  const appearance = resolveReviewPreviewAppearance(scene, resultTime);
   let byAppearance = resolvedSceneCache.get(scene);
   const cached = byAppearance?.get(appearance);
   if (cached) return cached;
@@ -128,6 +154,33 @@ export function resolveReviewPreviewSceneAtTime(
   byAppearance.set(appearance, resolved);
   resolvedAppearanceCache.set(resolved, appearance);
   return resolved;
+}
+
+/** Resolves a cached scene view for one style-transition endpoint (`null` = track base). */
+export function resolveReviewPreviewSceneForSlice(
+  scene: PreviewScene,
+  slice: QuickEditSourceStyleSlice | null
+): PreviewScene {
+  if (!scene.sourceStyles?.length && slice === null) return scene;
+  return resolveReviewPreviewSceneForAppearance(
+    scene,
+    resolveReviewPreviewAppearanceForSlice(scene, slice)
+  );
+}
+
+/**
+ * Returns a cached scene view with resolved appearance for `resultTime`.
+ * Scenes without source styles return their exact input reference with zero allocation.
+ */
+export function resolveReviewPreviewSceneAtTime(
+  scene: PreviewScene,
+  resultTime: number
+): PreviewScene {
+  if (!scene.sourceStyles?.length) return scene;
+  return resolveReviewPreviewSceneForAppearance(
+    scene,
+    resolveReviewPreviewAppearance(scene, resultTime)
+  );
 }
 
 /** Backing raster dimensions for one appearance's window header inside fixed composition dimensions. */
@@ -238,7 +291,7 @@ export function resolveReviewPreviewBackgroundImage(
   const assetId = appearance.background.assetId;
   const loaded = resources?.backgrounds.get(assetId);
   if (loaded) return loaded;
-  if (isLocalStyleAppearance(baseScene, appearance)) return null;
+  if (hasCustomLocalBackgroundAppearance(baseScene, appearance)) return null;
   if (
     baseScene.background.enabled &&
     baseScene.background.type === 'image' &&
@@ -283,8 +336,10 @@ export function hasReviewPreviewSourceFilters(
 }
 
 /**
- * True when a video-only transition samples at least one side covered by an authored local Style.
- * When false (including when only distant local Styles exist), callers keep raw join + single base post-filter.
+ * True when a video-only transition samples at least one side covered by an active Style
+ * whose `sourceFilters` family is locally custom (including custom Off and legacy v38 styles).
+ * When false (including distant styles or styles inheriting `sourceFilters`), callers keep
+ * raw join + single base post-filter.
  */
 export function hasLocalStyleOnVideoTransitionSides(
   scene: Pick<PreviewScene, 'sourceStyles'>,
@@ -292,7 +347,8 @@ export function hasLocalStyleOnVideoTransitionSides(
 ): boolean {
   const slices = scene.sourceStyles;
   if (!slices?.length) return false;
-  return sideResultTimes.some(
-    (time) => resolveQuickEditSourceStyleSliceAtTime(slices, time) !== null
-  );
+  return sideResultTimes.some((time) => {
+    const slice = resolveQuickEditSourceStyleSliceAtTime(slices, time);
+    return slice !== null && !isQuickEditSourceStyleFamilyInherited(slice.style, 'sourceFilters');
+  });
 }

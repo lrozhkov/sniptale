@@ -1,3 +1,4 @@
+import { createGlTransitionSelection, GL_TRANSITIONS } from '../../project/transition/gl-catalog';
 import { withReviewTrackEnabled } from './track-controls';
 import { resolveQuickEditEffectiveFeatures } from './effective';
 import { createSourceImageFilter } from '../../../image-filters/contract';
@@ -1087,5 +1088,168 @@ describe('focus keyframes and cursor-motion per-point easing persistence (v38)',
         },
       })
     ).toBeNull();
+  });
+});
+
+describe('sourceStyles inheritance and Enter/Exit transitions persistence (v39)', () => {
+  const glSelection = createGlTransitionSelection(GL_TRANSITIONS[0]!.name)!;
+  const legacyStyle = {
+    id: 'legacy-style',
+    start: 1,
+    end: 3,
+    visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+    background: { enabled: false as const },
+  };
+
+  it('round-trips v39 inherit flags and Enter/Exit transitions while preserving v37/v38 legacy styles', () => {
+    const base = createQuickEditAdvancedContent();
+    const inheritingWithTransitions = {
+      id: 'inherit-all',
+      start: 0,
+      end: 2,
+      visualAnchor: [{ start: 0, end: 2, offset: 0, rate: 1 }],
+      inherit: {
+        background: true as const,
+        windowHeader: true as const,
+        sourceFilters: true as const,
+      },
+      enter: { type: 'dissolve' as const, duration: 0.35 },
+      exit: { type: 'fade-black' as const, duration: 0.5, color: '#112233ff' },
+    };
+    const partialCustomGl = {
+      id: 'partial-gl',
+      start: 2,
+      end: 5,
+      visualAnchor: [{ start: 2, end: 5, offset: 0, rate: 1 }],
+      inherit: { sourceFilters: true as const },
+      background: { enabled: false as const },
+      enter: {
+        type: 'gl' as const,
+        duration: 0.75,
+        selection: glSelection,
+        easing: 'EASE_IN_OUT' as const,
+      },
+      exit: {
+        type: 'gl' as const,
+        duration: 60,
+        selection: glSelection,
+        easing: 'LINEAR' as const,
+      },
+    };
+    const content = {
+      ...base,
+      sourceStyles: [inheritingWithTransitions, partialCustomGl],
+    };
+    const parsed = loadQuickEditAdvancedContentState(JSON.parse(JSON.stringify(content)));
+    expect(parsed).toEqual(content);
+    expect(
+      loadQuickEditAdvancedState(
+        JSON.parse(JSON.stringify({ ...content, ui: createQuickEditAdvancedState().ui }))
+      )?.sourceStyles
+    ).toEqual(content.sourceStyles);
+
+    // v37 and v38 full-override styles continue to load cleanly and upgrade to v39.
+    for (const schemaVersion of [37, 38]) {
+      const loaded = loadQuickEditAdvancedContentState({
+        ...base,
+        schemaVersion,
+        sourceStyles: [legacyStyle],
+      });
+      expect(loaded?.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+      expect(loaded?.sourceStyles).toEqual([legacyStyle]);
+    }
+  });
+
+  it('rejects v39 sourceStyle fields under pre-v39 schemas and refuses contradictory or invalid payloads', () => {
+    const base = createQuickEditAdvancedContent();
+    const withInherit = {
+      id: 'inh',
+      start: 1,
+      end: 3,
+      visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+      inherit: { background: true as const },
+    };
+    const withEnter = {
+      ...legacyStyle,
+      enter: { type: 'dissolve' as const, duration: 0.4 },
+    };
+    const withExit = {
+      ...legacyStyle,
+      exit: { type: 'fade-black' as const, duration: 0.4, color: '#000000' },
+    };
+
+    for (const schemaVersion of [37, 38]) {
+      for (const style of [withInherit, withEnter, withExit]) {
+        expect(
+          loadQuickEditAdvancedContentState({ ...base, schemaVersion, sourceStyles: [style] })
+        ).toBeNull();
+      }
+    }
+
+    const header = {
+      kind: 'application' as const,
+      style: 'macos' as const,
+      theme: 'dark' as const,
+      title: 'T',
+      url: '',
+      faviconEnabled: false,
+    };
+    const filters = { version: 1 as const, filters: [createSourceImageFilter('blur', 'blur')] };
+
+    for (const badStyle of [
+      // Missing custom background when background is not inherited.
+      { id: 'no-bg', start: 1, end: 3, visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }] },
+      {
+        id: 'no-bg-with-other-inherit',
+        start: 1,
+        end: 3,
+        visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+        inherit: { windowHeader: true },
+      },
+      // Contradictory inherit flag + authored family payload.
+      { ...legacyStyle, inherit: { background: true } },
+      { ...legacyStyle, inherit: { windowHeader: true }, windowHeader: header },
+      { ...legacyStyle, inherit: { sourceFilters: true }, sourceFilters: filters },
+      // Invalid inherit shapes / non-true values / empty / unknown keys.
+      { ...legacyStyle, inherit: {} },
+      { ...legacyStyle, inherit: null },
+      { ...legacyStyle, inherit: { background: false } },
+      { ...legacyStyle, inherit: { windowHeader: 1 } },
+      { ...legacyStyle, inherit: { extra: true } },
+      // Invalid Enter/Exit transitions.
+      { ...legacyStyle, enter: { type: 'dissolve', duration: 0 } },
+      { ...legacyStyle, enter: { type: 'dissolve', duration: -0.5 } },
+      { ...legacyStyle, exit: { type: 'dissolve', duration: 60.01 } },
+      { ...legacyStyle, exit: { type: 'dissolve', duration: Number.NaN } },
+      { ...legacyStyle, enter: { type: 'wipe', duration: 0.5 } },
+      { ...legacyStyle, enter: { type: 'fade-black', duration: 0.5, color: 'red' } },
+      { ...legacyStyle, enter: { type: 'dissolve', duration: 0.5, before: 0.25 } },
+      { ...legacyStyle, enter: { type: 'dissolve', duration: 0.5, extra: true } },
+      {
+        ...legacyStyle,
+        enter: { type: 'gl', duration: 0.5, selection: glSelection, easing: 'EASE_IN' },
+      },
+      {
+        ...legacyStyle,
+        exit: {
+          type: 'gl',
+          duration: 0.5,
+          selection: { ...glSelection, name: 'does_not_exist' },
+          easing: 'LINEAR',
+        },
+      },
+      {
+        ...legacyStyle,
+        exit: {
+          type: 'gl',
+          duration: 0.5,
+          selection: glSelection,
+          easing: 'LINEAR',
+          color: '#000000',
+        },
+      },
+    ]) {
+      expect(loadQuickEditAdvancedContentState({ ...base, sourceStyles: [badStyle] })).toBeNull();
+    }
   });
 });

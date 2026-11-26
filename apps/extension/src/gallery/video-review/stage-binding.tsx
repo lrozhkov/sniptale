@@ -11,6 +11,7 @@ import {
 } from './preview-presentation';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import {
+  isQuickEditSourceStyleFamilyInherited,
   resolveQuickEditSourceStyleSliceAtTime,
   type QuickEditSourceStyleSlice,
 } from '../../features/video/review/advanced/source-style';
@@ -203,12 +204,15 @@ function useReviewStageCamera(
   const resolvedWindowHeader = activeSlice
     ? activeSlice.appearance.windowHeader
     : props.windowHeader;
+  const hasCustomBackground = (slice: QuickEditSourceStyleSlice) =>
+    !isQuickEditSourceStyleFamilyInherited(slice.style, 'background');
   const verifyBackgroundRaster =
-    activeSlice !== null ||
+    (activeSlice !== null && hasCustomBackground(activeSlice)) ||
     (resolvedBackground.enabled &&
       resolvedBackground.type === 'image' &&
       (props.sourceStyles?.some(
         (slice) =>
+          hasCustomBackground(slice) &&
           slice.appearance.background.enabled &&
           slice.appearance.background.type === 'image' &&
           slice.appearance.background.assetId === resolvedBackground.assetId

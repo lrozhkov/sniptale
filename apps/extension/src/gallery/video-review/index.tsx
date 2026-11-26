@@ -45,7 +45,10 @@ import { ReviewPanelResizeHandle, useReviewPanelLayout } from './panel-layout';
 import { ReviewPreviewBinding, type ReviewPreviewInputs } from './preview-binding';
 import type { ReviewStageBinding } from './stage-binding';
 import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
-import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
+import {
+  isQuickEditSourceStyleFamilyInherited,
+  projectQuickEditSourceStyles,
+} from '../../features/video/review/advanced/source-style';
 import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
@@ -1038,11 +1041,23 @@ export function useReviewPreviewInputs(
   const background = advanced
     ? (state.backgroundPreview ?? state.features.background)
     : state.features.background;
+  const sourceStyleBase = useMemo(
+    () => ({
+      background,
+      ...(state.features.windowHeader ? { windowHeader: state.features.windowHeader } : {}),
+      ...(state.features.sourceFilters ? { sourceFilters: state.features.sourceFilters } : {}),
+    }),
+    [background, state.features.windowHeader, state.features.sourceFilters]
+  );
   const projectedSourceStyles = useMemo(() => {
     if (!state.features.sourceStyles?.length) return undefined;
-    const slices = projectQuickEditSourceStyles(state.features.sourceStyles, segments);
+    const slices = projectQuickEditSourceStyles(
+      state.features.sourceStyles,
+      segments,
+      sourceStyleBase
+    );
     return slices.length ? slices : undefined;
-  }, [state.features.sourceStyles, segments]);
+  }, [state.features.sourceStyles, segments, sourceStyleBase]);
   const sourceStylePreviewId = advanced
     ? (state.sourceStyles?.backgroundPreview?.styleId ?? null)
     : null;
@@ -1056,6 +1071,7 @@ export function useReviewPreviewInputs(
     const next = projectedSourceStyles.map((slice) => {
       if (
         slice.styleId !== sourceStylePreviewId ||
+        isQuickEditSourceStyleFamilyInherited(slice.style, 'background') ||
         slice.appearance.background === sourceStylePreviewBackground
       )
         return slice;

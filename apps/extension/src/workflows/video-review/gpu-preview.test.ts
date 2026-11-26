@@ -43,6 +43,7 @@ import * as annotationText from './draw-annotation-text';
 import {
   createQuickEditSourceStyle,
   projectQuickEditSourceStyles,
+  resolveQuickEditSourceStyleAppearance,
 } from '../../features/video/review/advanced/source-style';
 import { reviewPreviewHeaderKeyForAppearance } from './preview-source-style';
 import { reviewCutTransitionAt } from '../../features/video/review/cuts';
@@ -3688,7 +3689,7 @@ it('switches GPU style at exact boundaries and scopes frozen filter reuse tokens
         time >= 2 && time < 4
           ? {
               ...styledScene,
-              background: style.background,
+              background: resolveQuickEditSourceStyleAppearance(styledScene, style).background,
               windowHeader: undefined,
               sourceFilters: style.sourceFilters,
             }
@@ -3883,8 +3884,17 @@ it('renders distinct Magnify-backed local headers on GPU scene transition endpoi
       },
     ],
   };
-  const leftHeaderKey = reviewPreviewHeaderKeyForAppearance(styledScene, style, dimensions)!;
-  const rightHeaderKey = reviewPreviewHeaderKeyForAppearance(magnifyScene, style, dimensions)!;
+  const styleAppearance = resolveQuickEditSourceStyleAppearance(styledScene, style);
+  const leftHeaderKey = reviewPreviewHeaderKeyForAppearance(
+    styledScene,
+    styleAppearance,
+    dimensions
+  )!;
+  const rightHeaderKey = reviewPreviewHeaderKeyForAppearance(
+    magnifyScene,
+    styleAppearance,
+    dimensions
+  )!;
   expect(rightHeaderKey).not.toBe(leftHeaderKey);
 
   const leftHeaderBitmap = { width: 320, height: 24 } as ImageBitmap;
@@ -3995,10 +4005,15 @@ it('uses decoded source timestamps for GPU transition sides and history', async 
       },
     ],
   };
-  const plainStyleHeaderKey = reviewPreviewHeaderKeyForAppearance(styledScene, style, dimensions)!;
+  const styleAppearance = resolveQuickEditSourceStyleAppearance(styledScene, style);
+  const plainStyleHeaderKey = reviewPreviewHeaderKeyForAppearance(
+    styledScene,
+    styleAppearance,
+    dimensions
+  )!;
   const magnifyStyleHeaderKey = reviewPreviewHeaderKeyForAppearance(
     magnifyScene,
-    style,
+    styleAppearance,
     dimensions
   )!;
   expect(magnifyStyleHeaderKey).not.toBe(plainStyleHeaderKey);
@@ -4206,6 +4221,594 @@ it('uses decoded source timestamps for GPU transition sides and history', async 
     expect(fallbackAdmittedRight.some((layer) => layer.source === magnifyStyleHeader)).toBe(true);
     expect(fallbackAdmittedRight.some((layer) => layer.source === baseHeader)).toBe(false);
   } finally {
+    f.owner.dispose();
+  }
+});
+
+it('renders WebGPU style dissolve, fade-black, and GL transitions reusing one presented VideoFrame', async () => {
+  const f = fixture();
+  const paintText = vi
+    .spyOn(annotationText, 'drawReviewAnnotationText')
+    .mockImplementation(() => {});
+  const segments = buildReviewTimeMap(10, []);
+  const glSelection = createGlTransitionSelection('BowTie')!;
+  const styleFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'gpu-style-blur')],
+  };
+  const baseBg = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const makeStyledScene = (
+    enter: NonNullable<Parameters<typeof createQuickEditSourceStyle>[0]['enter']>
+  ): PreviewScene => {
+    const style = createQuickEditSourceStyle({
+      id: 'gpu-edge-style',
+      placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#224466ff',
+          layout: { padding: 64, cornerRadius: 16 },
+        },
+        sourceFilters: styleFilter,
+      },
+      enter,
+    })!;
+    return {
+      ...scene,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([style], segments),
+    };
+  };
+  const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      layer,
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findLayers(layer.source.layers)
+        : []),
+    ]);
+
+  try {
+    // 1. Dissolve: 2 endpoint groups, same VideoFrame, incoming opacity = progress.
+    const dissolveScene = makeStyledScene({ type: 'dissolve', duration: 1 });
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: dissolveScene,
+        geometry: reviewPresentedGeometry(dissolveScene, dimensions, 2.25),
+        sourceTime: 2.25,
+      })
+    ).toBe(true);
+    const dissolveReq = io.render.mock.calls[0]![0] as { layers: readonly GpuPreviewLayer[] };
+    const dissolveGroup = dissolveReq.layers[0]!.source;
+    if (!('kind' in dissolveGroup && dissolveGroup.kind === 'group'))
+      throw new Error('Expected dissolve group');
+    expect(dissolveGroup.composition).toBeUndefined();
+    expect(dissolveGroup.layers).toHaveLength(2);
+    expect(dissolveGroup.layers[0]!.opacity).toBe(1);
+    expect(dissolveGroup.layers[1]!.opacity).toBeCloseTo(0.25, 6);
+    const [fromGroup, toGroup] = dissolveGroup.layers.map((l) => l.source);
+    if (
+      !('kind' in fromGroup! && fromGroup.kind === 'group') ||
+      !('kind' in toGroup! && toGroup.kind === 'group')
+    )
+      throw new Error('Expected endpoint groups');
+    const fromAll = findLayers(fromGroup.layers);
+    const toAll = findLayers(toGroup.layers);
+    expect(fromAll.find((l) => l.source === f.frame)?.imageFilters).toBeUndefined();
+    expect(toAll.find((l) => l.source === f.frame)?.imageFilters?.stack).toEqual(styleFilter);
+
+    // 2. GL: gl-transition composition with domain EASE_IN_OUT progress and deferred viewport text.
+    const glScene: PreviewScene = {
+      ...makeStyledScene({
+        type: 'gl',
+        duration: 1,
+        selection: glSelection,
+        easing: 'EASE_IN_OUT',
+      }),
+      annotationEffects: {
+        lane: {
+          enabled: true,
+          instances: [],
+          textClips: [createReviewAnnotationTextClip('title-1', 'Overlay', 0, 10, 0)],
+        },
+        snapshots: [],
+        segments,
+      },
+    };
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: glScene,
+        geometry: reviewPresentedGeometry(glScene, dimensions, 2.25),
+        sourceTime: 2.25,
+      })
+    ).toBe(true);
+    const glReq = io.render.mock.calls[1]![0] as { layers: readonly GpuPreviewLayer[] };
+    const glGroup = glReq.layers[0]!.source;
+    if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+    expect(glGroup.composition?.kind).toBe('gl-transition');
+    if (glGroup.composition?.kind === 'gl-transition') {
+      expect(glGroup.composition.selection).toEqual(glSelection);
+      expect(glGroup.composition.progress).toBeCloseTo(0.0625, 5);
+    }
+    // Viewport annotation text is deferred above the GL group.
+    expect(glReq.layers.length).toBeGreaterThan(1);
+    expect(paintText).toHaveBeenCalledTimes(1);
+
+    // 3. Fade-black: switches appearance at midpoint and overlays style-fade fill inside main before finish layers.
+    const fadeScene = makeStyledScene({ type: 'fade-black', duration: 1, color: '#223344' });
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: fadeScene,
+        geometry: reviewPresentedGeometry(fadeScene, dimensions, 2.25),
+        sourceTime: 2.25,
+      })
+    ).toBe(true);
+    const fadeBeforeReq = io.render.mock.calls[2]![0] as { layers: readonly GpuPreviewLayer[] };
+    const fadeBeforeGroup = fadeBeforeReq.layers[0]!.source;
+    if (!('kind' in fadeBeforeGroup && fadeBeforeGroup.kind === 'group'))
+      throw new Error('Expected fade group');
+    expect(fadeBeforeGroup.layers).toHaveLength(2);
+    expect(
+      findLayers(fadeBeforeGroup.layers).find((l) => l.source === f.frame)?.imageFilters
+    ).toBeUndefined();
+
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: fadeScene,
+        geometry: reviewPresentedGeometry(fadeScene, dimensions, 2.75),
+        sourceTime: 2.75,
+      })
+    ).toBe(true);
+    const fadeAfterReq = io.render.mock.calls[3]![0] as { layers: readonly GpuPreviewLayer[] };
+    const fadeAfterGroup = fadeAfterReq.layers[0]!.source;
+    if (!('kind' in fadeAfterGroup && fadeAfterGroup.kind === 'group'))
+      throw new Error('Expected fade group');
+    expect(fadeAfterGroup.layers).toHaveLength(2);
+    expect(
+      findLayers(fadeAfterGroup.layers).find((l) => l.source === f.frame)?.imageFilters?.stack
+    ).toEqual(styleFilter);
+  } finally {
+    paintText.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('validates GPU annotation density across Style transition endpoints and respects Cut precedence', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, []);
+  const baseBg = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const diffPaddingStyle = createQuickEditSourceStyle({
+    id: 'gpu-diff-pad',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 100, cornerRadius: 20 },
+      },
+    },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+  const samePaddingStyle = createQuickEditSourceStyle({
+    id: 'gpu-same-pad',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+
+  const makeAnnotations = () => {
+    const densities: Array<{ width: number; height: number }> = [];
+    const prepareGpu = vi.fn(
+      async (_time: number, density: { content: { width: number; height: number } }) => {
+        densities.push({ ...density.content });
+        return {
+          independent: true,
+          entries: [],
+          retain: () => ({ release: vi.fn() }),
+          release: vi.fn(),
+        };
+      }
+    );
+    const annotations = {
+      maximumInFlight: 2 as const,
+      describe: vi.fn(() => []),
+      prepareGpu,
+      warmUpcomingGpu: vi.fn(),
+      cancelWarm: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as NonNullable<Parameters<typeof f.owner.render>[0]['annotations']>;
+    return { annotations, prepareGpu, densities };
+  };
+
+  try {
+    // Different padding -> different density -> prepareGpu called TWICE with distinct densities.
+    const diff = makeAnnotations();
+    const diffScene: PreviewScene = {
+      ...scene,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([diffPaddingStyle], segments),
+    };
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: diffScene,
+        geometry: reviewPresentedGeometry(diffScene, dimensions, 2.25),
+        sourceTime: 2.25,
+        annotations: diff.annotations,
+      })
+    ).toBe(true);
+    expect(diff.prepareGpu).toHaveBeenCalledTimes(2);
+    expect(diff.densities[0]!.width).not.toBe(diff.densities[1]!.width);
+
+    // Same padding -> identical density -> prepareGpu called ONCE (shared batch).
+    const same = makeAnnotations();
+    const sameScene: PreviewScene = {
+      ...scene,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([samePaddingStyle], segments),
+    };
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: sameScene,
+        geometry: reviewPresentedGeometry(sameScene, dimensions, 2.25),
+        sourceTime: 2.25,
+        annotations: same.annotations,
+      })
+    ).toBe(true);
+    expect(same.prepareGpu).toHaveBeenCalledTimes(1);
+
+    // Cut transition takes precedence over overlapping Style transition.
+    const cutBlend = reviewCutTransitionAt(2.25, [
+      {
+        id: 'gpu-cut-precedence',
+        type: 'dissolve',
+        seam: 2.5,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 2.5 },
+        right: { start: 4, end: 8 },
+      },
+    ])!;
+    Object.assign(f.frame, { timestamp: 2_250_000 });
+    const rightFrame = { timestamp: 4_000_000, close: vi.fn() } as unknown as VideoFrame;
+    const leftSample = {
+      timestamp: 2.25,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => f.frame,
+    };
+    const rightSample = {
+      timestamp: 4,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => rightFrame,
+    };
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: diffScene,
+        geometry: reviewPresentedGeometry(diffScene, dimensions, 2.25),
+        sourceTime: 2.25,
+        transition: { blend: cutBlend, frames: { left: leftSample, right: rightSample } },
+      })
+    ).toBe(true);
+    const cutReq = io.render.mock.calls.at(-1)![0] as { layers: readonly GpuPreviewLayer[] };
+    const cutGroup = cutReq.layers[0]!.source;
+    if (!('kind' in cutGroup && cutGroup.kind === 'group')) throw new Error('Expected Cut group');
+    expect(cutGroup.layers).toHaveLength(2);
+    expect(cutGroup.layers[1]!.opacity).toBeCloseTo(cutBlend.incoming, 6);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('keeps ordered viewport packages and text fixed outside WebGPU Style fade, dissolve, and GL graphs', async () => {
+  const f = fixture();
+  const paintedText: string[] = [];
+  const paintText = vi
+    .spyOn(annotationText, 'drawReviewAnnotationText')
+    .mockImplementation((_context, clip) => {
+      paintedText.push(clip.text);
+    });
+  const segments = buildReviewTimeMap(10, []);
+  const glSelection = createGlTransitionSelection('BowTie')!;
+  const baseBg = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const contentInstance = {
+    id: 'gpu-content-pkg',
+    snapshotId: 'snap-1',
+    start: 0,
+    end: 10,
+    enabled: true,
+    attachment: 'content' as const,
+    order: 0,
+    transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+    controls: {},
+  };
+  const viewportInstance = {
+    id: 'gpu-viewport-pkg',
+    snapshotId: 'snap-1',
+    start: 0,
+    end: 10,
+    enabled: true,
+    attachment: 'viewport' as const,
+    order: 1,
+    transform: { x: 0.2, y: 0.3, width: 0.35, height: 0.2, rotation: 0 },
+    controls: {},
+  };
+  const textBefore = createReviewAnnotationTextClip('gpu-vp-before', 'Before', 0, 10, 0);
+  const textAfter = createReviewAnnotationTextClip('gpu-vp-after', 'After', 0, 10, 2);
+  const captions: NonNullable<Parameters<typeof f.owner.render>[0]['captions']> = {
+    plan: {
+      conflicts: [],
+      cues: [
+        {
+          id: 'style-caption',
+          fragmentId: 'fragment',
+          start: 0,
+          end: 10,
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 30,
+          lines: ['Caption'],
+          pixels: 16,
+          padding: 2,
+          lineHeight: 18,
+          style: { position: 'bottom', fontSize: 0.04, color: '#ffffff', background: '#000000' },
+        },
+      ],
+    },
+    draw: vi.fn(),
+    assertExportable() {},
+  };
+
+  const makeStyledScene = (
+    enter: NonNullable<Parameters<typeof createQuickEditSourceStyle>[0]['enter']>,
+    padding = 100
+  ): PreviewScene => {
+    const style = createQuickEditSourceStyle({
+      id: 'gpu-viewport-style',
+      placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#224466ff',
+          layout: { padding, cornerRadius: 20 },
+        },
+      },
+      enter,
+    })!;
+    return {
+      ...scene,
+      background: baseBg,
+      annotationEffects: {
+        lane: {
+          enabled: true,
+          instances: [contentInstance, viewportInstance],
+          textClips: [textAfter, textBefore],
+        },
+        snapshots: [],
+        segments,
+      },
+      sourceStyles: projectQuickEditSourceStyles([style], segments),
+    };
+  };
+
+  const makeAnnotations = (independent = true) => {
+    let active = false;
+    const contentBitmap = { width: 80, height: 60, close: vi.fn() };
+    const viewportBitmap = { width: 120, height: 90, close: vi.fn() };
+    const requestedInstances: string[][] = [];
+    const prepareGpu = vi.fn(
+      async (
+        _time: number,
+        _density: unknown,
+        _fps: number,
+        _signal: AbortSignal,
+        instances?: readonly { id: string; attachment: 'content' | 'viewport' }[]
+      ) => {
+        if (!independent && active) throw new Error('Annotation bitmap batch is already admitted.');
+        if (!independent) active = true;
+        const selected = instances ?? [contentInstance, viewportInstance];
+        requestedInstances.push(selected.map((instance) => instance.id));
+        let releaseRequested = false;
+        let borrowers = 0;
+        const finish = () => {
+          if (!independent && releaseRequested && borrowers === 0) active = false;
+        };
+        return {
+          independent,
+          entries: selected.map((instance) => ({
+            instance,
+            source: instance.attachment === 'viewport' ? viewportBitmap : contentBitmap,
+            bitmap: instance.attachment === 'viewport' ? viewportBitmap : contentBitmap,
+            bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
+          })),
+          retain() {
+            borrowers += 1;
+            let done = false;
+            return {
+              release() {
+                if (done) return;
+                done = true;
+                borrowers -= 1;
+                finish();
+              },
+            };
+          },
+          release() {
+            releaseRequested = true;
+            finish();
+          },
+        };
+      }
+    );
+    const annotations = {
+      maximumInFlight: (independent ? 2 : 1) as 1 | 2,
+      describe: vi.fn(
+        (
+          _time: number,
+          _density: unknown,
+          _fps: number,
+          instances?: readonly { id: string; attachment: 'content' | 'viewport' }[]
+        ) =>
+          (instances ?? [contentInstance, viewportInstance]).map((instance) => ({
+            instance,
+            plan: { renderDimensions: { width: 100, height: 80 } },
+          }))
+      ),
+      prepareGpu,
+      warmUpcomingGpu: vi.fn(),
+      cancelWarm: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as NonNullable<Parameters<typeof f.owner.render>[0]['annotations']>;
+    return { annotations, prepareGpu, contentBitmap, viewportBitmap, requestedInstances };
+  };
+
+  const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      layer,
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findLayers(layer.source.layers)
+        : []),
+    ]);
+
+  try {
+    // 1. Opaque Style fade-black midpoint (t=2.5, fadeOpacity=1) with independent=false legacy batch:
+    //    ordered viewport text + package appear AFTER the fade group and BEFORE captions, with ONE prepareGpu call.
+    {
+      paintedText.length = 0;
+      const ann = makeAnnotations(false);
+      const fadeScene = makeStyledScene({ type: 'fade-black', duration: 1, color: '#223344' });
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: fadeScene,
+          captions,
+          geometry: reviewPresentedGeometry(fadeScene, dimensions, 2.5),
+          sourceTime: 2.5,
+          annotations: ann.annotations,
+        })
+      ).toBe(true);
+      const req = io.render.mock.calls.at(-1)![0] as { layers: readonly GpuPreviewLayer[] };
+      const fadeGroup = req.layers[0]!.source;
+      if (!('kind' in fadeGroup && fadeGroup.kind === 'group'))
+        throw new Error('Expected fade group');
+      const insideFade = findLayers(fadeGroup.layers);
+      expect(insideFade.some((layer) => layer.source === ann.contentBitmap)).toBe(true);
+      expect(insideFade.some((layer) => layer.source === ann.viewportBitmap)).toBe(false);
+      // Top-level order: [fadeGroup, text(Before), viewportPkg, text(After), captions]
+      expect(req.layers).toHaveLength(5);
+      expect(req.layers[2]!.source).toBe(ann.viewportBitmap);
+      expect(req.layers[4]!.cache?.key).toBe('captions');
+      expect(paintedText).toEqual(['Before', 'After']);
+      expect(ann.prepareGpu).toHaveBeenCalledTimes(1);
+    }
+
+    // 2. Spatial Style GL with different endpoint padding:
+    //    neither GL endpoint contains viewport package/text; viewport package is prepared ONCE and placed after GL.
+    {
+      paintedText.length = 0;
+      const ann = makeAnnotations(true);
+      const glScene = makeStyledScene({
+        type: 'gl',
+        duration: 1,
+        selection: glSelection,
+        easing: 'EASE_IN_OUT',
+      });
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: glScene,
+          captions,
+          geometry: reviewPresentedGeometry(glScene, dimensions, 2.25),
+          sourceTime: 2.25,
+          annotations: ann.annotations,
+        })
+      ).toBe(true);
+      const req = io.render.mock.calls.at(-1)![0] as { layers: readonly GpuPreviewLayer[] };
+      const glGroup = req.layers[0]!.source;
+      if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+      expect(glGroup.composition?.kind).toBe('gl-transition');
+      expect(glGroup.layers).toHaveLength(2);
+      const insideGl = findLayers(glGroup.layers);
+      expect(insideGl.some((layer) => layer.source === ann.contentBitmap)).toBe(true);
+      expect(insideGl.some((layer) => layer.source === ann.viewportBitmap)).toBe(false);
+      // Top-level order: [glGroup, text(Before), viewportPkg, text(After), captions]
+      expect(req.layers).toHaveLength(5);
+      expect(req.layers[2]!.source).toBe(ann.viewportBitmap);
+      expect(req.layers[4]!.cache?.key).toBe('captions');
+      expect(paintedText).toEqual(['Before', 'After']);
+      const viewportCalls = ann.requestedInstances.filter((ids) =>
+        ids.includes('gpu-viewport-pkg')
+      );
+      const contentCalls = ann.requestedInstances.filter((ids) => ids.includes('gpu-content-pkg'));
+      expect(viewportCalls).toHaveLength(1);
+      expect(contentCalls).toHaveLength(2);
+    }
+
+    // 3. Style dissolve with same padding:
+    //    One shared prepareGpu call, with viewport layers added after the dissolve.
+    {
+      paintedText.length = 0;
+      const ann = makeAnnotations(true);
+      const dissolveScene = makeStyledScene({ type: 'dissolve', duration: 1 }, 12);
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: dissolveScene,
+          captions,
+          geometry: reviewPresentedGeometry(dissolveScene, dimensions, 2.25),
+          sourceTime: 2.25,
+          annotations: ann.annotations,
+        })
+      ).toBe(true);
+      const req = io.render.mock.calls.at(-1)![0] as { layers: readonly GpuPreviewLayer[] };
+      const dissolveGroup = req.layers[0]!.source;
+      if (!('kind' in dissolveGroup && dissolveGroup.kind === 'group'))
+        throw new Error('Expected dissolve group');
+      expect(dissolveGroup.composition).toBeUndefined();
+      expect(dissolveGroup.layers).toHaveLength(2);
+      const insideDissolve = findLayers(dissolveGroup.layers);
+      expect(insideDissolve.some((layer) => layer.source === ann.contentBitmap)).toBe(true);
+      expect(insideDissolve.some((layer) => layer.source === ann.viewportBitmap)).toBe(false);
+      expect(req.layers).toHaveLength(5);
+      expect(req.layers[2]!.source).toBe(ann.viewportBitmap);
+      expect(req.layers[4]!.cache?.key).toBe('captions');
+      expect(paintedText).toEqual(['Before', 'After']);
+      expect(ann.prepareGpu).toHaveBeenCalledTimes(1);
+    }
+  } finally {
+    paintText.mockRestore();
     f.owner.dispose();
   }
 });

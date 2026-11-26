@@ -515,3 +515,182 @@ it('targets only the selected source style and refuses deferred attach when reta
   expect(importer.failed).toBe(false);
   await session.dispose();
 });
+
+it('refuses background imports for a source style that inherits its background', async () => {
+  const inheritingStyle = requireSourceStyle({
+    id: 'style-inherit',
+    placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+    inherit: { background: true, windowHeader: true, sourceFilters: true },
+  });
+  const customStyle = requireSourceStyle({
+    id: 'style-custom',
+    placement: { start: 4, end: 6, visualAnchor: anchorReviewVisualSource({ start: 4, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#223344ff',
+        layout: { padding: 8, cornerRadius: 4 },
+      },
+    },
+  });
+  const initialAdvanced = createQuickEditAdvancedState();
+  initialAdvanced.sourceStyles = [inheritingStyle, customStyle];
+  const snapshot: VideoWorkspaceSnapshot = {
+    workspace: {
+      aggregateId: 'recording:r',
+      sourceAssetId: 'source',
+      formatVersion: 1,
+      revision: 1,
+      source: { width: 160, height: 90, duration: 12, mimeType: 'video/webm', size: 5 },
+      history: [],
+      cursor: 0,
+      advanced: initialAdvanced,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  };
+  mocks.commit.mockImplementation(async () => snapshot);
+  const session = createVideoReviewSession(snapshot);
+  const rolledBack = vi.fn();
+  let activeStyleId: string | null = 'style-inherit';
+  let importer!: ReturnType<typeof useReviewBackgroundImport>;
+  let advancedApi!: ReturnType<typeof useReviewAdvanced>;
+  function Harness() {
+    advancedApi = useReviewAdvanced(session);
+    importer = useReviewBackgroundImport({
+      advanced: advancedApi,
+      session,
+      allowed: () => true,
+      isTargetActive: (target) =>
+        target.kind === 'base' || (target.kind === 'source-style' && target.id === activeStyleId),
+    });
+    return null;
+  }
+  await act(async () => root.render(<Harness />));
+  const file = new File(['image'], 'style.png', { type: 'image/png' });
+
+  // 1. Direct import targeting an inheriting style is blocked before importReviewBackgroundImage starts.
+  await act(async () =>
+    importer.importImage(file, undefined, { kind: 'source-style', id: 'style-inherit' })
+  );
+  expect(mocks.import).not.toHaveBeenCalled();
+  expect(importer.pending).toBe(false);
+  expect(importer.failed).toBe(false);
+
+  // 2. A committed switch to inheritance before attachment preserves the prior revision.
+  activeStyleId = 'style-custom';
+  let releaseCommittedInherit!: () => void;
+  const waitCommittedInherit = new Promise<void>((done) => {
+    releaseCommittedInherit = done;
+  });
+  mocks.import.mockImplementationOnce(
+    async (args: Parameters<typeof importReviewBackgroundImage>[0]) => {
+      await waitCommittedInherit;
+      try {
+        await args.attach('project-asset:stale-committed-inherit');
+      } catch (error) {
+        rolledBack('project-asset:stale-committed-inherit');
+        throw error;
+      }
+    }
+  );
+  let committedRun!: Promise<void>;
+  await act(async () => {
+    committedRun = importer.importImage(file, undefined, {
+      kind: 'source-style',
+      id: 'style-custom',
+    });
+  });
+  expect(importer.pending).toBe(true);
+  const beforeInherit = session.getSnapshot().document.advancedContent;
+  const convertedToInherit = requireSourceStyle({
+    id: 'style-custom',
+    placement: { start: 4, end: 6, visualAnchor: anchorReviewVisualSource({ start: 4, end: 6 }) },
+    inherit: { background: true },
+  });
+  await act(async () => {
+    await session.commit({
+      id: 'switch-to-inherit',
+      at: 2,
+      target: 'advancedContent',
+      before: beforeInherit,
+      after: { ...beforeInherit, sourceStyles: [inheritingStyle, convertedToInherit] },
+    });
+  });
+  const historyBeforeSettle = session.getSnapshot().snapshot.workspace.history.length;
+  const revisionBeforeSettle = session.getSnapshot().snapshot.workspace.revision;
+  await act(async () => {
+    releaseCommittedInherit();
+    await committedRun;
+  });
+  expect(rolledBack).toHaveBeenCalledWith('project-asset:stale-committed-inherit');
+  expect(importer.failed).toBe(true);
+  expect(importer.pending).toBe(false);
+  expect(activeStyleId).toBe('style-custom');
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBeforeSettle);
+  expect(session.getSnapshot().snapshot.workspace.revision).toBe(revisionBeforeSettle);
+  expect(session.getSnapshot().document.advancedContent.sourceStyles).toEqual([
+    inheritingStyle,
+    convertedToInherit,
+  ]);
+  expect(session.getSnapshot().document.advancedContent.background).toEqual(
+    initialAdvanced.background
+  );
+
+  // 3. An unflushed switch to inheritance also refuses the attachment.
+  const beforeRestore = session.getSnapshot().document.advancedContent;
+  await act(async () => {
+    await session.commit({
+      id: 'restore-custom',
+      at: 3,
+      target: 'advancedContent',
+      before: beforeRestore,
+      after: { ...beforeRestore, sourceStyles: [inheritingStyle, customStyle] },
+    });
+  });
+  let releaseDraftInherit!: () => void;
+  const waitDraftInherit = new Promise<void>((done) => {
+    releaseDraftInherit = done;
+  });
+  mocks.import.mockImplementationOnce(
+    async (args: Parameters<typeof importReviewBackgroundImage>[0]) => {
+      await waitDraftInherit;
+      try {
+        await args.attach('project-asset:stale-draft-inherit');
+      } catch (error) {
+        rolledBack('project-asset:stale-draft-inherit');
+        throw error;
+      }
+    }
+  );
+  let draftRun!: Promise<void>;
+  await act(async () => {
+    draftRun = importer.importImage(file, undefined, {
+      kind: 'source-style',
+      id: 'style-custom',
+    });
+  });
+  expect(importer.pending).toBe(true);
+  await act(async () => {
+    advancedApi.setSourceStyles(
+      (styles) => styles.map((item) => (item.id === 'style-custom' ? convertedToInherit : item)),
+      true
+    );
+  });
+  const historyBeforeDraftSettle = session.getSnapshot().snapshot.workspace.history.length;
+  await act(async () => {
+    releaseDraftInherit();
+    await draftRun;
+  });
+  expect(rolledBack).toHaveBeenCalledWith('project-asset:stale-draft-inherit');
+  expect(importer.failed).toBe(true);
+  expect(importer.pending).toBe(false);
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBeforeDraftSettle);
+  expect(session.getSnapshot().document.advancedContent.sourceStyles).toEqual([
+    inheritingStyle,
+    customStyle,
+  ]);
+  await session.dispose();
+});

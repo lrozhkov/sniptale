@@ -21,7 +21,7 @@ export type { QuickEditVoiceoverAnchor } from '../time-segment';
 import type { QuickEditWebcam } from './webcam';
 import type { ReviewSpeechTranscript } from '../speech-transcript';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 38;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 39;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -330,15 +330,43 @@ export interface QuickEditAdvancedContent {
 export type QuickEditCursorMotion = import('../../project/cursor-motion').CursorMotion &
   ReviewVisualPlacement;
 
+export type QuickEditSourceStyleFamily = 'background' | 'windowHeader' | 'sourceFilters';
+
+export interface QuickEditSourceStyleInherit {
+  background?: true;
+  windowHeader?: true;
+  sourceFilters?: true;
+}
+
+export type QuickEditSourceStyleTransition = { duration: number } & (
+  | {
+      type: 'gl';
+      selection: import('../../project/transition/gl-catalog').GlTransitionSelection;
+      easing: 'LINEAR' | 'EASE_IN_OUT';
+      color?: never;
+    }
+  | { type: 'dissolve' | 'fade-black'; color?: string }
+);
+
 /**
  * Authored source appearance override over one visual placement.
- * Absent `windowHeader` or `sourceFilters` disable those families while active
- * rather than inheriting the base document values.
+ * Families flagged in `inherit` track the live base document values.
+ * Without an `inherit` flag, absent `windowHeader` or `sourceFilters` explicitly
+ * disable those families while active, and `background` is required.
  */
 export interface QuickEditSourceStyle extends ReviewVisualPlacement {
   id: string;
   visualAnchor: NonNullable<ReviewVisualPlacement['visualAnchor']>;
-  background: QuickEditBackgroundSettings;
+  /** Families inheriting live base settings; absent on v37/v38 means full override. */
+  inherit?: QuickEditSourceStyleInherit;
+  /** Required unless `inherit?.background === true`; must be absent when inheriting. */
+  background?: QuickEditBackgroundSettings;
+  /** Must be absent when `inherit?.windowHeader === true`; absent while custom means Off. */
   windowHeader?: QuickEditWindowHeader;
+  /** Must be absent when `inherit?.sourceFilters === true`; absent while custom means Off. */
   sourceFilters?: import('../../../image-filters/contract').SourceImageFilterStack;
+  /** Optional result-time entry transition; absent means a hard switch. */
+  enter?: QuickEditSourceStyleTransition;
+  /** Optional result-time exit transition; absent means a hard switch. */
+  exit?: QuickEditSourceStyleTransition;
 }

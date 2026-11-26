@@ -11,12 +11,14 @@ import {
   createQuickEditSourceStyle,
   hasInternalSourceStyleSpanOverlap,
   hasSourceStyleCollectionOverlap,
+  isQuickEditSourceStyleFamilyInherited,
   MAX_QUICK_EDIT_SOURCE_STYLES,
   projectQuickEditSourceStyles,
   quickEditSourceStyleConflicts,
   quickEditSourceStyleInheritsFreeze,
   quickEditSourceStylesOverlap,
   resolveQuickEditSourceAppearanceAtTime,
+  resolveQuickEditSourceStyleAppearance,
   resolveQuickEditSourceStyleSliceAtTime,
   snapshotQuickEditSourceAppearance,
   SOURCE_STYLE_EDGE_EPSILON,
@@ -1447,5 +1449,239 @@ describe('source-style projection across cut, speed, and freeze', () => {
     const projectedTiny = projectQuickEditSourceStyles(parsedDisjointTiny!.sourceStyles, segments);
     expect(projectedTiny.length).toBeGreaterThanOrEqual(disjointTinyCount);
     expect(projectedTiny.length).toBeLessThanOrEqual(disjointTinyCount + sourceSegmentCount);
+  });
+});
+
+describe('source-style independent inheritance, live base projection, and template preservation', () => {
+  it('tracks live base edits independently per family while keeping custom Off and legacy overrides isolated', () => {
+    const display = createReviewDisplayMap(12, []);
+    const segments = buildReviewTimeMap(12, []);
+    const initialBg = solid('#112233ff');
+    const updatedBg = solid('#445566ff');
+    const customBg = solid('#aa1122ff');
+    const initialHeader: QuickEditWindowHeader = macHeader;
+    const updatedHeader: QuickEditWindowHeader = { ...macHeader, title: 'Updated' };
+    const initialFilters = blurFilters();
+    const updatedFilters = {
+      version: 1 as const,
+      filters: [createSourceImageFilter('sepia', 'sepia')],
+    };
+
+    const allInherit = createQuickEditSourceStyle({
+      id: 'all-inherit',
+      placement: anchorReviewVisualDisplay({ start: 0, end: 2 }, display),
+      inherit: { background: true, windowHeader: true, sourceFilters: true },
+    })!;
+    const bgInheritOnly = createQuickEditSourceStyle({
+      id: 'bg-inherit-custom-off',
+      placement: anchorReviewVisualDisplay({ start: 2, end: 4 }, display),
+      inherit: { background: true },
+    })!;
+    const headerInheritOnly = createQuickEditSourceStyle({
+      id: 'header-inherit-only',
+      placement: anchorReviewVisualDisplay({ start: 4, end: 6 }, display),
+      inherit: { windowHeader: true },
+      appearance: { background: customBg },
+    })!;
+    const filtersInheritOnly = createQuickEditSourceStyle({
+      id: 'filters-inherit-only',
+      placement: anchorReviewVisualDisplay({ start: 6, end: 8 }, display),
+      inherit: { sourceFilters: true },
+      appearance: { background: { enabled: false } },
+    })!;
+    const legacyFullOverride = createQuickEditSourceStyle({
+      id: 'legacy-override',
+      placement: anchorReviewVisualDisplay({ start: 8, end: 10 }, display),
+      appearance: { background: { enabled: false } },
+    })!;
+
+    expect(allInherit).not.toBeNull();
+    expect('background' in allInherit).toBe(false);
+    expect('windowHeader' in allInherit).toBe(false);
+    expect('sourceFilters' in allInherit).toBe(false);
+    expect(isQuickEditSourceStyleFamilyInherited(allInherit, 'background')).toBe(true);
+    expect(isQuickEditSourceStyleFamilyInherited(bgInheritOnly, 'windowHeader')).toBe(false);
+    expect(isQuickEditSourceStyleFamilyInherited(legacyFullOverride, 'background')).toBe(false);
+
+    const styles = [
+      allInherit,
+      bgInheritOnly,
+      headerInheritOnly,
+      filtersInheritOnly,
+      legacyFullOverride,
+    ];
+    const baseA = {
+      background: initialBg,
+      windowHeader: initialHeader,
+      sourceFilters: initialFilters,
+    };
+
+    const slicesA = projectQuickEditSourceStyles(styles, segments, baseA);
+    // Fresh wrapper object with identical 3 base field pointers reuses the exact cached array.
+    const slicesACached = projectQuickEditSourceStyles(styles, segments, {
+      background: initialBg,
+      windowHeader: initialHeader,
+      sourceFilters: initialFilters,
+    });
+    expect(slicesACached).toBe(slicesA);
+
+    // Omitting base keeps geometry-only consumers valid without crashing on inherited background.
+    const geometryOnly = projectQuickEditSourceStyles(styles, segments);
+    expect(geometryOnly).toHaveLength(5);
+    expect(geometryOnly[0]?.appearance).toEqual({ background: { enabled: false } });
+    expect(projectQuickEditSourceStyles(styles, segments)).toBe(geometryOnly);
+
+    // Live edit 1: background changes.
+    const baseBgEdited = { ...baseA, background: updatedBg };
+    const slicesBgEdited = projectQuickEditSourceStyles(styles, segments, baseBgEdited);
+    expect(slicesBgEdited).not.toBe(slicesA);
+    expect(resolveQuickEditSourceAppearanceAtTime(baseBgEdited, slicesBgEdited, 1)).toEqual({
+      background: updatedBg,
+      windowHeader: initialHeader,
+      sourceFilters: initialFilters,
+    });
+    expect(resolveQuickEditSourceAppearanceAtTime(baseBgEdited, slicesBgEdited, 3)).toEqual({
+      background: updatedBg,
+    });
+    expect(resolveQuickEditSourceAppearanceAtTime(baseBgEdited, slicesBgEdited, 5)).toEqual({
+      background: customBg,
+      windowHeader: initialHeader,
+    });
+    expect(resolveQuickEditSourceAppearanceAtTime(baseBgEdited, slicesBgEdited, 7)).toEqual({
+      background: { enabled: false },
+      sourceFilters: initialFilters,
+    });
+    // Legacy full-override slice keeps its exact object identity across base edits.
+    expect(slicesBgEdited[4]).toBe(slicesA[4]);
+    expect(resolveQuickEditSourceAppearanceAtTime(baseBgEdited, slicesBgEdited, 9)).toEqual({
+      background: { enabled: false },
+    });
+
+    // Live edit 2: windowHeader changes.
+    const baseHeaderEdited = { ...baseBgEdited, windowHeader: updatedHeader };
+    const slicesHeaderEdited = projectQuickEditSourceStyles(styles, segments, baseHeaderEdited);
+    expect(
+      resolveQuickEditSourceAppearanceAtTime(baseHeaderEdited, slicesHeaderEdited, 1).windowHeader
+    ).toBe(updatedHeader);
+    expect(
+      resolveQuickEditSourceAppearanceAtTime(baseHeaderEdited, slicesHeaderEdited, 3).windowHeader
+    ).toBeUndefined();
+    expect(
+      resolveQuickEditSourceAppearanceAtTime(baseHeaderEdited, slicesHeaderEdited, 5).windowHeader
+    ).toBe(updatedHeader);
+
+    // Live edit 3: sourceFilters changes.
+    const baseFiltersEdited = { ...baseHeaderEdited, sourceFilters: updatedFilters };
+    const slicesFiltersEdited = projectQuickEditSourceStyles(styles, segments, baseFiltersEdited);
+    expect(
+      resolveQuickEditSourceAppearanceAtTime(baseFiltersEdited, slicesFiltersEdited, 1)
+        .sourceFilters
+    ).toBe(updatedFilters);
+    expect(
+      resolveQuickEditSourceAppearanceAtTime(baseFiltersEdited, slicesFiltersEdited, 3)
+        .sourceFilters
+    ).toBeUndefined();
+    expect(
+      resolveQuickEditSourceAppearanceAtTime(baseFiltersEdited, slicesFiltersEdited, 7)
+        .sourceFilters
+    ).toBe(updatedFilters);
+
+    // Disabled base with absent optional header and filters resolves cleanly without fabricating fields.
+    const plainBase = { background: { enabled: false as const } };
+    const plainSlices = projectQuickEditSourceStyles(styles, segments, plainBase);
+    const plainActive = resolveQuickEditSourceAppearanceAtTime(plainBase, plainSlices, 1);
+    expect(plainActive).toEqual({ background: { enabled: false } });
+    expect('windowHeader' in plainActive).toBe(false);
+    expect('sourceFilters' in plainActive).toBe(false);
+    expect(resolveQuickEditSourceStyleAppearance(plainBase, allInherit)).toBe(plainActive);
+
+    // Non-inheriting style collection never remaps when base changes.
+    const legacyOnly = [legacyFullOverride];
+    const legacySlicesA = projectQuickEditSourceStyles(legacyOnly, segments, baseA);
+    const legacySlicesB = projectQuickEditSourceStyles(legacyOnly, segments, baseFiltersEdited);
+    expect(legacySlicesB).toBe(legacySlicesA);
+  });
+
+  it('preserves valid inheritance and edge transitions in move and clone templates', () => {
+    const display = createReviewDisplayMap(10, []);
+    const original = createQuickEditSourceStyle({
+      id: 'styled-template',
+      placement: anchorReviewVisualDisplay({ start: 1, end: 4 }, display),
+      inherit: { background: true, sourceFilters: true },
+      appearance: { windowHeader: macHeader },
+      enter: { type: 'dissolve', duration: 0.4 },
+      exit: { type: 'fade-black', duration: 0.6, color: '#000000ff' },
+    })!;
+    expect(original).not.toBeNull();
+    expect(original.inherit).toEqual({ background: true, sourceFilters: true });
+    expect('background' in original).toBe(false);
+    expect('sourceFilters' in original).toBe(false);
+    expect(original.windowHeader).toEqual(macHeader);
+    expect(original.enter).toEqual({ type: 'dissolve', duration: 0.4 });
+    expect(original.exit).toEqual({ type: 'fade-black', duration: 0.6, color: '#000000ff' });
+
+    // Move/clone forwards the existing style as `appearance` and retains all authored metadata.
+    const cloned = createQuickEditSourceStyle({
+      id: 'styled-clone',
+      placement: anchorReviewVisualDisplay({ start: 5, end: 8 }, display),
+      appearance: original,
+    })!;
+    expect(cloned).not.toBeNull();
+    expect(cloned.inherit).toEqual(original.inherit);
+    expect(cloned.inherit).not.toBe(original.inherit);
+    expect('background' in cloned).toBe(false);
+    expect('sourceFilters' in cloned).toBe(false);
+    expect(cloned.windowHeader).toEqual(original.windowHeader);
+    expect(cloned.windowHeader).not.toBe(original.windowHeader);
+    expect(cloned.enter).toEqual(original.enter);
+    expect(cloned.enter).not.toBe(original.enter);
+    expect(cloned.exit).toEqual(original.exit);
+    expect(cloned.exit).not.toBe(original.exit);
+
+    // Contradictory flag+value, missing custom background, and invalid transitions are rejected.
+    const placement = anchorReviewVisualDisplay({ start: 1, end: 3 }, display);
+    expect(
+      createQuickEditSourceStyle({
+        id: 'contradict-bg',
+        placement,
+        inherit: { background: true },
+        appearance: { background: { enabled: false } },
+      })
+    ).toBeNull();
+    expect(
+      createQuickEditSourceStyle({
+        id: 'contradict-header',
+        placement,
+        inherit: { windowHeader: true },
+        appearance: { background: { enabled: false }, windowHeader: macHeader },
+      })
+    ).toBeNull();
+    expect(
+      createQuickEditSourceStyle({
+        id: 'missing-custom-bg',
+        placement,
+        inherit: { windowHeader: true },
+      })
+    ).toBeNull();
+    expect(
+      createQuickEditSourceStyle({
+        id: 'bad-enter',
+        placement,
+        inherit: { background: true },
+        enter: { type: 'dissolve', duration: 0 },
+      })
+    ).toBeNull();
+    expect(
+      admitQuickEditSourceStyle([], {
+        ...original,
+        background: { enabled: false },
+      })
+    ).toBeNull();
+    expect(
+      admitQuickEditSourceStyle([], {
+        ...original,
+        exit: { type: 'dissolve', duration: 61 },
+      })
+    ).toBeNull();
   });
 });

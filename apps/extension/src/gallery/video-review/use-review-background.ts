@@ -4,7 +4,10 @@ import {
   type QuickEditBackgroundSettings,
 } from '../../features/video/review/advanced/types';
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
-import { admitQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
+import {
+  admitQuickEditSourceStyle,
+  isQuickEditSourceStyleFamilyInherited,
+} from '../../features/video/review/advanced/source-style';
 import { importReviewBackgroundImage } from '../../workflows/video-review/background-image';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { probeStoredBackgroundRaster } from '../../workflows/background-images/intake';
@@ -37,6 +40,17 @@ export function useReviewBackgroundImport(args: {
   ) => {
     if (running.current || !args.allowed()) return;
     if (args.isTargetActive && !args.isTargetActive(target)) return;
+    if (target.kind === 'source-style') {
+      const initialStyle = (args.advanced.readCurrentContent().sourceStyles ?? []).find(
+        (style) => style.id === target.id
+      );
+      if (
+        !initialStyle ||
+        isQuickEditSourceStyleFamilyInherited(initialStyle, 'background') ||
+        !initialStyle.background
+      )
+        return;
+    }
     const controller = new AbortController();
     running.current = controller;
     setPending(true);
@@ -54,9 +68,25 @@ export function useReviewBackgroundImport(args: {
           }
           const before = args.session.getSnapshot().document.advancedContent;
           if (target.kind === 'source-style') {
+            const draftStyle = (args.advanced.readCurrentContent().sourceStyles ?? []).find(
+              (style) => style.id === target.id
+            );
+            if (!draftStyle) throw new Error('Target source style no longer exists.');
+            if (
+              isQuickEditSourceStyleFamilyInherited(draftStyle, 'background') ||
+              !draftStyle.background
+            ) {
+              throw new Error('Target source style no longer uses a custom background.');
+            }
             const styles = before.sourceStyles ?? [];
             const current = styles.find((style) => style.id === target.id);
             if (!current) throw new Error('Target source style no longer exists.');
+            if (
+              isQuickEditSourceStyleFamilyInherited(current, 'background') ||
+              !current.background
+            ) {
+              throw new Error('Target source style no longer uses a custom background.');
+            }
             const admitted = admitQuickEditSourceStyle(styles, {
               ...current,
               background: updateQuickEditBackground(current.background, {

@@ -839,11 +839,19 @@ it('retains both dormant scene variants through history, recovery, portable enco
 });
 
 it('round-trips and remaps sourceStyles image refs across baseline, history, and recovery', () => {
+  const baseBackground = (assetId: string) => ({
+    enabled: true as const,
+    type: 'image' as const,
+    assetId: `project-asset:${assetId}`,
+    imageFit: 'cover' as const,
+    layout: { padding: 10, cornerRadius: 6 },
+  });
   const imageStyle = (id: string, assetId: string) => ({
     id,
     start: 1,
     end: 3,
     visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+    inherit: { windowHeader: true as const },
     background: {
       enabled: true as const,
       type: 'image' as const,
@@ -851,6 +859,8 @@ it('round-trips and remaps sourceStyles image refs across baseline, history, and
       imageFit: 'cover' as const,
       layout: { padding: 16, cornerRadius: 8 },
     },
+    enter: { type: 'dissolve' as const, duration: 0.4 },
+    exit: { type: 'fade-black' as const, duration: 0.6, color: '#000000ff' },
   });
   const rememberedStyle = (id: string, assetId: string) => ({
     id,
@@ -862,13 +872,33 @@ it('round-trips and remaps sourceStyles image refs across baseline, history, and
       rememberedImage: { assetId: `project-asset:${assetId}`, imageFit: 'contain' as const },
     },
   });
+  const inheritedStyle = (id: string) => ({
+    id,
+    start: 7,
+    end: 9,
+    visualAnchor: [{ start: 7, end: 9, offset: 0, rate: 1 }],
+    inherit: { background: true as const, sourceFilters: true as const },
+    enter: { type: 'dissolve' as const, duration: 0.35 },
+    exit: { type: 'fade-black' as const, duration: 0.5, color: '#000000ff' },
+  });
 
+  const expectedInherited = inheritedStyle('s-inherit');
   const baseAdvanced = advanced({
-    sourceStyles: [imageStyle('s-img', 'style-base'), rememberedStyle('s-rem', 'style-rem-base')],
+    background: baseBackground('base-bg'),
+    sourceStyles: [
+      imageStyle('s-img', 'style-base'),
+      rememberedStyle('s-rem', 'style-rem-base'),
+      expectedInherited,
+    ],
   });
   const historyAfter = {
     ...reviewAdvancedContentBaseline(baseAdvanced),
-    sourceStyles: [imageStyle('s-img', 'style-after'), rememberedStyle('s-rem', 'style-rem-after')],
+    background: baseBackground('base-bg-after'),
+    sourceStyles: [
+      imageStyle('s-img', 'style-after'),
+      rememberedStyle('s-rem', 'style-rem-after'),
+      expectedInherited,
+    ],
   };
   const baselineDoc = {
     annotations: [],
@@ -876,7 +906,8 @@ it('round-trips and remaps sourceStyles image refs across baseline, history, and
     canvasComments: [],
     advancedContent: {
       ...reviewAdvancedContentBaseline(baseAdvanced),
-      sourceStyles: [imageStyle('s-img', 'style-baseline-doc')],
+      background: baseBackground('base-bg-doc'),
+      sourceStyles: [imageStyle('s-img', 'style-baseline-doc'), expectedInherited],
     },
   };
   const snapshot: VideoWorkspaceSnapshot = {
@@ -894,9 +925,11 @@ it('round-trips and remaps sourceStyles image refs across baseline, history, and
       advanced: {
         ...baseAdvanced,
         recoveryV1: JSON.stringify({
+          background: baseBackground('base-bg-recovery'),
           sourceStyles: [
             imageStyle('s-img', 'style-recovery'),
             rememberedStyle('s-rem', 'style-rem-recovery'),
+            expectedInherited,
           ],
         }),
       },
@@ -913,11 +946,15 @@ it('round-trips and remaps sourceStyles image refs across baseline, history, and
   };
 
   const ids = [
+    'base-bg',
     'style-base',
     'style-rem-base',
+    'base-bg-after',
     'style-after',
     'style-rem-after',
+    'base-bg-doc',
     'style-baseline-doc',
+    'base-bg-recovery',
     'style-recovery',
     'style-rem-recovery',
   ];
@@ -926,9 +963,33 @@ it('round-trips and remaps sourceStyles image refs across baseline, history, and
   );
   expect(() => assertPortableReviewAssetRefs(snapshot.workspace)).toThrow('local asset id');
 
+  const expectInheritedPreserved = (workspace: VideoWorkspace) => {
+    const recovery = JSON.parse(workspace.advanced.recoveryV1!) as {
+      sourceStyles: Record<string, unknown>[];
+    };
+    const historyOp = workspace.history[0]!;
+    expect(historyOp.target).toBe('advancedContent');
+    const inheritedEntries: Record<string, unknown>[] = [
+      workspace.advanced.sourceStyles![2]! as unknown as Record<string, unknown>,
+      workspace.baseline!.advancedContent.sourceStyles![1]! as unknown as Record<string, unknown>,
+      recovery.sourceStyles[2]!,
+      ...(historyOp.target === 'advancedContent'
+        ? [
+            historyOp.before.sourceStyles![2]! as unknown as Record<string, unknown>,
+            historyOp.after.sourceStyles![2]! as unknown as Record<string, unknown>,
+          ]
+        : []),
+    ];
+    for (const entry of inheritedEntries) {
+      expect(entry).toEqual(expectedInherited);
+      expect('background' in entry).toBe(false);
+    }
+  };
+
   const portable = encodePortableReviewAssetRefs(snapshot);
   expect(() => assertPortableReviewAssetRefs(portable.workspace)).not.toThrow();
   expect(JSON.stringify(portable)).not.toContain('"assetId"');
+  expectInheritedPreserved(portable.workspace);
 
   const decoded = decodePortableReviewAssetRefs(portable.workspace);
   expect({ ...decoded, advanced: { ...decoded.advanced, recoveryV1: undefined } }).toEqual({
@@ -938,8 +999,9 @@ it('round-trips and remaps sourceStyles image refs across baseline, history, and
   expect(JSON.parse(decoded.advanced.recoveryV1!)).toEqual(
     JSON.parse(snapshot.workspace.advanced.recoveryV1!)
   );
+  expectInheritedPreserved(decoded);
 
-  // Unresolved sourceStyle asset fails deterministically.
+  // Unresolved sourceStyle asset fails deterministically without mutating original workspace.
   expect(() =>
     remapReviewAssetReferences(snapshot, new Map(ids.slice(1).map((id) => [id, `${id}-restored`])))
   ).toThrow('unresolved');
@@ -951,11 +1013,16 @@ it('round-trips and remaps sourceStyles image refs across baseline, history, and
   expect(collectReviewAssetReferences(restored.workspace)).toEqual(
     new Set(ids.map((id) => `project-asset:${id}-restored`))
   );
+  expectInheritedPreserved(restored.workspace);
+  expect(restored.workspace.advanced.sourceStyles?.[0]).toEqual(
+    imageStyle('s-img', 'style-base-restored')
+  );
   // Original snapshot remains immutable.
   expect(snapshot.workspace.advanced.sourceStyles?.[0]?.background).toMatchObject({
     assetId: 'project-asset:style-base',
   });
-  expect(snapshot.workspace.advanced.sourceStyles?.[1]?.background.rememberedImage?.assetId).toBe(
+  expect(snapshot.workspace.advanced.sourceStyles?.[1]?.background?.rememberedImage?.assetId).toBe(
     'project-asset:style-rem-base'
   );
+  expect('background' in snapshot.workspace.advanced.sourceStyles![2]!).toBe(false);
 });

@@ -5,7 +5,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import {
+  createGlTransitionSelection,
+  GL_TRANSITIONS,
+} from '../../features/video/project/transition/gl-catalog';
+import {
   createQuickEditSourceStyle,
+  isQuickEditSourceStyleFamilyInherited,
   MAX_QUICK_EDIT_SOURCE_STYLES,
   projectQuickEditSourceStyles,
   resolveQuickEditSourceStyleSliceAtTime,
@@ -14,6 +19,7 @@ import type {
   QuickEditAdvancedState,
   QuickEditBackgroundSettings,
   QuickEditSourceStyle,
+  QuickEditSourceStyleTransition,
   QuickEditWindowHeader,
 } from '../../features/video/review/advanced/types';
 import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
@@ -272,7 +278,7 @@ function mountSourceStyles(initial: HarnessConfig) {
   };
 }
 
-it('creates a source style at the playhead and from selection ranges, copying base appearance', async () => {
+it('creates inheriting styles at the playhead and in selected ranges', async () => {
   const advanced = createQuickEditAdvancedState();
   advanced.background = solid('#113355ff');
   advanced.windowHeader = macHeader;
@@ -295,9 +301,26 @@ it('creates a source style at the playhead and from selection ranges, copying ba
   expect(mounted.editor.selected?.id).toBe(first.id);
   expect(first.start).toBeCloseTo(1);
   expect(first.end).toBeCloseTo(3);
-  expect(first.background).toEqual(advanced.background);
-  expect(first.windowHeader).toEqual(macHeader);
-  expect(first.sourceFilters).toEqual(advanced.sourceFilters);
+  expect(first.inherit).toEqual({
+    background: true,
+    windowHeader: true,
+    sourceFilters: true,
+  });
+  expect(first.background).toBeUndefined();
+  expect(first.windowHeader).toBeUndefined();
+  expect(first.sourceFilters).toBeUndefined();
+
+  // Explicitly opting each family into custom copies the latest global family value.
+  await act(async () => {
+    expect(mounted.editor.setFamilyInherited(first.id, 'background', false)).toBe(true);
+    expect(mounted.editor.setFamilyInherited(first.id, 'windowHeader', false)).toBe(true);
+    expect(mounted.editor.setFamilyInherited(first.id, 'sourceFilters', false)).toBe(true);
+  });
+  const customized = mounted.editor.items[0]!;
+  expect(customized.inherit).toBeUndefined();
+  expect(customized.background).toEqual(advanced.background);
+  expect(customized.windowHeader).toEqual(macHeader);
+  expect(customized.sourceFilters).toEqual(advanced.sourceFilters);
 
   // Explicit playbackRange with result bounds creates the exact requested span.
   await mounted.render({
@@ -1473,4 +1496,212 @@ it('uses deterministic freeze start/end boundary mapping without resurrecting ex
     sourceStart: 4,
     sourceEnd: 6,
   });
+});
+
+it('toggles inheritance per family and preserves custom Off through Undo', async () => {
+  const advanced = createQuickEditAdvancedState();
+  advanced.background = solid('#112233ff');
+  advanced.windowHeader = macHeader;
+  advanced.sourceFilters = blurFilters();
+  const session = createSession({ advanced });
+  let editable = true;
+  const mounted = mountSourceStyles({ session, time: 1, canEdit: () => editable });
+  await mounted.render();
+
+  await act(async () => {
+    expect(mounted.editor.add()).toBe(true);
+  });
+  const id = mounted.editor.items[0]!.id;
+
+  // All three families start live-inherited; per-family edit, preview, and import are blocked.
+  const file = new File(['img'], 'bg.png', { type: 'image/png' });
+  await act(async () => {
+    mounted.editor.previewBackground(id, { color: '#ff0000ff' });
+    mounted.editor.updateBackground(id, { color: '#ff0000ff' });
+    mounted.editor.updateWindowHeader(id, macHeader);
+    mounted.editor.updateSourceFilters(id, blurFilters());
+    await mounted.editor.importBackgroundImage(id, file, 'origin-media');
+  });
+  expect(mounted.editor.backgroundPreview).toBeNull();
+  expect(mocks.import).not.toHaveBeenCalled();
+  expect(mounted.editor.items[0]).toMatchObject({
+    id,
+    inherit: { background: true, windowHeader: true, sourceFilters: true },
+  });
+  expect(mounted.editor.items[0]!.background).toBeUndefined();
+  expect(mounted.editor.items[0]!.windowHeader).toBeUndefined();
+  expect(mounted.editor.items[0]!.sourceFilters).toBeUndefined();
+
+  // Updating global state before opting into custom copies the latest global values (or absent for Custom Off).
+  await act(async () => {
+    mounted.advancedState.setBackground(() => solid('#445566ff'));
+    mounted.advancedState.setWindowHeader(undefined);
+    mounted.advancedState.setSourceFilters(undefined);
+  });
+  await act(async () => {
+    expect(mounted.editor.setFamilyInherited(id, 'background', false)).toBe(true);
+  });
+  expect(mounted.editor.items[0]!.background).toEqual(solid('#445566ff'));
+  expect(mounted.editor.items[0]!.inherit).toEqual({
+    windowHeader: true,
+    sourceFilters: true,
+  });
+
+  await act(async () => {
+    expect(mounted.editor.setFamilyInherited(id, 'windowHeader', false)).toBe(true);
+    expect(mounted.editor.setFamilyInherited(id, 'sourceFilters', false)).toBe(true);
+  });
+  const customOff = mounted.editor.items[0]!;
+  expect(customOff.inherit).toBeUndefined();
+  expect(isQuickEditSourceStyleFamilyInherited(customOff, 'windowHeader')).toBe(false);
+  expect(isQuickEditSourceStyleFamilyInherited(customOff, 'sourceFilters')).toBe(false);
+  expect(customOff.windowHeader).toBeUndefined();
+  expect(customOff.sourceFilters).toBeUndefined();
+
+  // Edit custom header, filters, and start a background preview, then switch background back to inherit.
+  await act(async () => {
+    mounted.editor.updateWindowHeader(id, macHeader);
+    mounted.editor.updateSourceFilters(id, blurFilters());
+    mounted.editor.previewBackground(id, { color: '#abcdef00' });
+  });
+  expect(mounted.editor.backgroundPreview?.styleId).toBe(id);
+
+  await act(async () => {
+    expect(mounted.editor.setFamilyInherited(id, 'background', true)).toBe(true);
+  });
+  expect(mounted.editor.backgroundPreview).toBeNull();
+  const reInherited = mounted.editor.items[0]!;
+  expect(reInherited.inherit).toEqual({ background: true });
+  expect(reInherited.background).toBeUndefined();
+  expect(reInherited.windowHeader).toEqual(macHeader);
+  expect(reInherited.sourceFilters).toEqual(blurFilters());
+
+  // Redundant toggle, missing id, and !canEdit() refuse without mutating state.
+  expect(mounted.editor.setFamilyInherited(id, 'background', true)).toBe(false);
+  expect(mounted.editor.setFamilyInherited('missing', 'background', false)).toBe(false);
+  editable = false;
+  await mounted.render();
+  expect(mounted.editor.setFamilyInherited(id, 'windowHeader', true)).toBe(false);
+  expect(mounted.editor.items[0]).toEqual(reInherited);
+
+  // Discrete history: flushing and undoing restores the previous custom background in one step.
+  editable = true;
+  await mounted.render();
+  await act(async () => {
+    await mounted.advancedState.flush();
+    await session.history('undo');
+  });
+  const undone = mounted.editor.items[0]!;
+  expect(undone.inherit).toBeUndefined();
+  expect(undone.background).toEqual(solid('#445566ff'));
+  expect(undone.windowHeader).toEqual(macHeader);
+  expect(undone.sourceFilters).toEqual(blurFilters());
+  await act(async () => {
+    await session.history('redo');
+  });
+  expect(mounted.editor.items[0]!.inherit).toEqual({ background: true });
+  expect(mounted.editor.items[0]!.background).toBeUndefined();
+});
+
+it('validates both edge transitions and preserves them across move and resize', async () => {
+  const glSelection = createGlTransitionSelection(GL_TRANSITIONS[0]!.name)!;
+  const session = createSession();
+  let editable = true;
+  const mounted = mountSourceStyles({ session, time: 1, canEdit: () => editable });
+  await mounted.render();
+
+  await act(async () => {
+    expect(mounted.editor.add()).toBe(true);
+  });
+  const id = mounted.editor.items[0]!.id;
+
+  const dissolveEnter: QuickEditSourceStyleTransition = { type: 'dissolve', duration: 0.5 };
+  const fadeExit: QuickEditSourceStyleTransition = {
+    type: 'fade-black',
+    duration: 0.75,
+    color: '#112233ff',
+  };
+  const glEnter: QuickEditSourceStyleTransition = {
+    type: 'gl',
+    duration: 0.6,
+    selection: glSelection,
+    easing: 'EASE_IN_OUT',
+  };
+
+  await act(async () => {
+    expect(mounted.editor.updateTransition(id, 'enter', dissolveEnter)).toBe(true);
+    expect(mounted.editor.updateTransition(id, 'exit', fadeExit)).toBe(true);
+  });
+  expect(mounted.editor.items[0]!.enter).toEqual(dissolveEnter);
+  expect(mounted.editor.items[0]!.exit).toEqual(fadeExit);
+  expect(mounted.editor.items[0]!.inherit).toEqual({
+    background: true,
+    windowHeader: true,
+    sourceFilters: true,
+  });
+
+  // Invalid transition payloads, missing id, and !canEdit() reject atomically without mutating prior state.
+  const beforeInvalid = mounted.editor.items[0]!;
+  for (const invalid of [
+    { type: 'dissolve', duration: 0 },
+    { type: 'dissolve', duration: -1 },
+    { type: 'dissolve', duration: 61 },
+    { type: 'dissolve', duration: Number.NaN },
+    { type: 'dissolve', duration: 0.5, before: 0.25 },
+    { type: 'fade-black', duration: 0.5, color: '#123' },
+    { type: 'unknown', duration: 0.5 },
+  ]) {
+    expect(
+      mounted.editor.updateTransition(
+        id,
+        'enter',
+        invalid as unknown as QuickEditSourceStyleTransition
+      )
+    ).toBe(false);
+  }
+  expect(mounted.editor.updateTransition('missing', 'enter', glEnter)).toBe(false);
+  expect(mounted.editor.items[0]).toEqual(beforeInvalid);
+
+  editable = false;
+  await mounted.render();
+  expect(mounted.editor.updateTransition(id, 'enter', glEnter)).toBe(false);
+  expect(mounted.editor.items[0]).toEqual(beforeInvalid);
+
+  editable = true;
+  await mounted.render();
+  await act(async () => {
+    expect(mounted.editor.updateTransition(id, 'enter', glEnter)).toBe(true);
+  });
+  expect(mounted.editor.items[0]!.enter).toEqual(glEnter);
+  expect(mounted.editor.items[0]!.exit).toEqual(fadeExit);
+
+  // Move and edge resize preserve both inheritance flags and enter/exit transitions.
+  await act(async () => {
+    expect(mounted.editor.moveOrResize(id, { start: 3, end: 5 }, 'move')).toBe(true);
+    expect(mounted.editor.moveOrResize(id, { start: 3, end: 6 }, 'end')).toBe(true);
+  });
+  const movedAndResized = mounted.editor.items[0]!;
+  expect(movedAndResized.start).toBeCloseTo(3);
+  expect(movedAndResized.end).toBeCloseTo(6);
+  expect(movedAndResized.inherit).toEqual({
+    background: true,
+    windowHeader: true,
+    sourceFilters: true,
+  });
+  expect(movedAndResized.enter).toEqual(glEnter);
+  expect(movedAndResized.exit).toEqual(fadeExit);
+
+  // Clearing one edge preserves the other edge and supports discrete undo.
+  await act(async () => {
+    expect(mounted.editor.updateTransition(id, 'enter', null)).toBe(true);
+  });
+  expect(mounted.editor.items[0]!.enter).toBeUndefined();
+  expect(mounted.editor.items[0]!.exit).toEqual(fadeExit);
+
+  await act(async () => {
+    await mounted.advancedState.flush();
+    await session.history('undo');
+  });
+  expect(mounted.editor.items[0]!.enter).toEqual(glEnter);
+  expect(mounted.editor.items[0]!.exit).toEqual(fadeExit);
 });

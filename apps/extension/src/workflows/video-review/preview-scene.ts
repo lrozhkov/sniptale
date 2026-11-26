@@ -5,6 +5,7 @@ import type {
 } from '../../features/video/review/advanced/source-style';
 import type {
   QuickEditAdvancedState,
+  QuickEditSourceStyle,
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
 import type { CanvasCommentExport } from '../../features/video/review/comments';
@@ -141,8 +142,16 @@ type CompactSourceStyleSlice =
       continuity: 0 | 1,
     ];
 
+type CompactSourceStyleEdgeConfig = {
+  enter?: QuickEditSourceStyle['enter'];
+  exit?: QuickEditSourceStyle['exit'];
+  inheritBackground?: true;
+  inheritSourceFilters?: true;
+};
+
 type CompactSourceStyles = {
   appearances: readonly QuickEditSourceAppearance[];
+  edges?: readonly (CompactSourceStyleEdgeConfig | null)[];
   freezeIds?: readonly string[];
   slices: readonly CompactSourceStyleSlice[];
   styleIds: readonly string[];
@@ -163,8 +172,8 @@ function internCompactString(
 }
 
 /**
- * Encode only rendered slice geometry, scope, order, and deduplicated appearance values.
- * Excludes raw authored `style` and `visualAnchor` payloads that do not affect rendering.
+ * Encode rendered slice geometry, scope, order, deduplicated appearance values, and
+ * edge transition / inheritance-routing metadata. Excludes raw `visualAnchor` payloads.
  */
 function compactSourceStyles(
   slices: readonly QuickEditSourceStyleSlice[] | undefined
@@ -175,12 +184,30 @@ function compactSourceStyles(
   const appearanceIndexByKey = new Map<string, number>();
   const styleIds: string[] = [];
   const styleIdIndices = new Map<string, number>();
+  const edges: (CompactSourceStyleEdgeConfig | null)[] = [];
+  let hasAnyEdgeConfig = false;
   const freezeIds: string[] = [];
   const freezeIdIndices = new Map<string, number>();
   const compactSlices: CompactSourceStyleSlice[] = [];
 
   for (const slice of slices) {
     const styleIndex = internCompactString(styleIds, styleIdIndices, slice.styleId);
+    if (styleIndex === edges.length) {
+      const { enter, exit, inherit } = slice.style;
+      const inheritBackground = inherit?.background === true;
+      const inheritSourceFilters = inherit?.sourceFilters === true;
+      if (enter !== undefined || exit !== undefined || inheritBackground || inheritSourceFilters) {
+        hasAnyEdgeConfig = true;
+        edges.push({
+          ...(enter !== undefined ? { enter } : {}),
+          ...(exit !== undefined ? { exit } : {}),
+          ...(inheritBackground ? { inheritBackground: true } : {}),
+          ...(inheritSourceFilters ? { inheritSourceFilters: true } : {}),
+        });
+      } else {
+        edges.push(null);
+      }
+    }
     let appearanceIndex = appearanceIndexByObject.get(slice.appearance);
     if (appearanceIndex === undefined) {
       const appearanceKey = JSON.stringify(slice.appearance, orderedSceneValue);
@@ -221,6 +248,7 @@ function compactSourceStyles(
 
   return {
     appearances,
+    ...(hasAnyEdgeConfig ? { edges } : {}),
     ...(freezeIds.length ? { freezeIds } : {}),
     slices: compactSlices,
     styleIds,

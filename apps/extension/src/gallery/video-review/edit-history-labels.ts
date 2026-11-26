@@ -1,6 +1,8 @@
 import { formatPreciseTime } from '../../composition/library-preview/time-format';
 import type {
   QuickEditAdvancedContent,
+  QuickEditSourceStyle,
+  QuickEditSourceStyleTransition,
   QuickEditZoomRegion,
   QuickEditZoomTransition,
 } from '../../features/video/review/advanced/types';
@@ -13,7 +15,13 @@ import {
 import { DEFAULT_RECORDED_CURSOR_FOCUS_SETTINGS } from '../../features/video/project/cursor-focus-path/recorded';
 import type { CursorFocusKey } from '../../features/video/project/cursor-focus-path/types';
 import type { CursorMotion } from '../../features/video/project/cursor-motion';
+import {
+  glTransitionControls,
+  resolveGlTransition,
+  type GlTransitionSelection,
+} from '../../features/video/project/transition/gl-catalog';
 import { formatNumber, translate, type AppLocale, type TranslationKey } from '../../platform/i18n';
+import { glTransitionLabel, glTransitionParameterLabel } from '../../ui/gl-transition-labels';
 
 const advancedLabels = {
   schemaVersion: null,
@@ -471,6 +479,242 @@ function backgroundChanges(
     : [actionCaption('Updated', subject, locale)];
 }
 
+function styleModeCaption(inherited: boolean, locale: AppLocale) {
+  return translate(
+    inherited ? 'gallery.videoReview.styleModeTrackDefault' : 'gallery.videoReview.styleModeCustom',
+    locale
+  );
+}
+
+function styleTransitionKindCaption(
+  transition: QuickEditSourceStyleTransition | undefined,
+  locale: AppLocale
+) {
+  if (!transition) return translate('gallery.videoReview.transitionNone', locale);
+  if (transition.type === 'gl') return glTransitionLabel(transition.selection, locale);
+  return translate(
+    transition.type === 'dissolve'
+      ? 'gallery.videoReview.cutDissolve'
+      : 'gallery.videoReview.cutFadeColor',
+    locale
+  );
+}
+
+function styleTransitionCaption(
+  transition: QuickEditSourceStyleTransition | undefined,
+  locale: AppLocale
+) {
+  const name = styleTransitionKindCaption(transition, locale);
+  return transition ? `${name} (${formatPreciseTime(transition.duration)})` : name;
+}
+
+function sameStyleTransitionSelection(
+  before: QuickEditSourceStyleTransition,
+  after: QuickEditSourceStyleTransition
+) {
+  if (before.type !== after.type) return false;
+  if (before.type !== 'gl' || after.type !== 'gl') return true;
+  return (
+    before.selection.name === after.selection.name &&
+    before.selection.version === after.selection.version &&
+    before.selection.adapter === after.selection.adapter &&
+    before.selection.wgslSha256 === after.selection.wgslSha256 &&
+    before.selection.glsl3Sha256 === after.selection.glsl3Sha256
+  );
+}
+
+function glTransitionEasingCaption(easing: 'LINEAR' | 'EASE_IN_OUT', locale: AppLocale) {
+  return translate(
+    easing === 'LINEAR'
+      ? 'videoEditor.sidebar.transitionEasingLinear'
+      : 'videoEditor.sidebar.transitionEasingEaseInOut',
+    locale
+  );
+}
+
+function glTransitionParameterValueCaption(
+  value: number | string | undefined,
+  isToggle: boolean,
+  locale: AppLocale
+) {
+  if (value === undefined) return translate('gallery.videoReview.transitionNone', locale);
+  if (isToggle && typeof value === 'number')
+    return translate(
+      value === 1 ? 'videoEditor.glTransitions.enabled' : 'videoEditor.glTransitions.disabled',
+      locale
+    );
+  return typeof value === 'number'
+    ? formatNumber(value, { maximumFractionDigits: 3 }, locale)
+    : value;
+}
+
+function glTransitionParameterChanges(
+  before: GlTransitionSelection,
+  after: GlTransitionSelection,
+  locale: AppLocale
+) {
+  const descriptor = resolveGlTransition(after) ?? resolveGlTransition(before);
+  const controls = descriptor ? glTransitionControls(descriptor).controls : [];
+  const toggleIds = new Set(
+    controls.filter((control) => Boolean(control.options?.length)).map((control) => control.id)
+  );
+  const orderedIds = new Set<string>([
+    ...controls.map((control) => control.id),
+    ...Object.keys(before.values),
+    ...Object.keys(after.values),
+  ]);
+  const changes: string[] = [];
+  for (const id of orderedIds) {
+    const previous = before.values[id];
+    const next = after.values[id];
+    if (previous === next) continue;
+    const isToggle = toggleIds.has(id);
+    const change = fieldChange(
+      glTransitionParameterLabel(id, locale),
+      glTransitionParameterValueCaption(previous, isToggle, locale),
+      glTransitionParameterValueCaption(next, isToggle, locale)
+    );
+    if (change) changes.push(change);
+  }
+  return changes;
+}
+
+function styleTransitionChanges(
+  before: QuickEditSourceStyleTransition | undefined,
+  after: QuickEditSourceStyleTransition | undefined,
+  phaseKey: 'gallery.videoReview.styleTransitionEnter' | 'gallery.videoReview.styleTransitionExit',
+  locale: AppLocale
+) {
+  if (equalAdvancedContentValue(before, after)) return [];
+  const phase = translate(phaseKey, locale);
+  if (!before || !after || !sameStyleTransitionSelection(before, after)) {
+    const change = fieldChange(
+      phase,
+      styleTransitionCaption(before, locale),
+      styleTransitionCaption(after, locale)
+    );
+    return [change ?? actionCaption('Updated', phase, locale)];
+  }
+  const changes = [
+    fieldChange(
+      translate('gallery.videoReview.zoomTransitionDuration', locale),
+      formatPreciseTime(before.duration),
+      formatPreciseTime(after.duration)
+    ),
+    before.type === 'fade-black' && after.type === 'fade-black'
+      ? fieldChange(
+          translate('gallery.videoReview.cutTransitionColor', locale),
+          before.color ?? '#000000',
+          after.color ?? '#000000'
+        )
+      : undefined,
+    ...(before.type === 'gl' && after.type === 'gl'
+      ? [
+          fieldChange(
+            translate('videoEditor.sidebar.transitionEasingLabel', locale),
+            glTransitionEasingCaption(before.easing, locale),
+            glTransitionEasingCaption(after.easing, locale)
+          ),
+          ...glTransitionParameterChanges(before.selection, after.selection, locale),
+        ]
+      : []),
+  ].filter(Boolean);
+  return changes.length
+    ? [`${phase} · ${changes.join(' · ')}`]
+    : [actionCaption('Updated', phase, locale)];
+}
+
+function styleBackgroundChanges(
+  before: QuickEditSourceStyle,
+  after: QuickEditSourceStyle,
+  locale: AppLocale
+) {
+  const beforeInherited = Boolean(before.inherit?.background);
+  const afterInherited = Boolean(after.inherit?.background);
+  const subject = translate('gallery.videoReview.background', locale);
+  if (beforeInherited !== afterInherited) {
+    const change = fieldChange(
+      subject,
+      styleModeCaption(beforeInherited, locale),
+      styleModeCaption(afterInherited, locale)
+    );
+    return change ? [change] : [];
+  }
+  if (beforeInherited) return [];
+  if (before.background && after.background)
+    return backgroundChanges(before.background, after.background, locale);
+  if (equalAdvancedContentValue(before.background, after.background)) return [];
+  return [
+    actionCaption(
+      !before.background ? 'Enabled' : !after.background ? 'Disabled' : 'Updated',
+      subject,
+      locale
+    ),
+  ];
+}
+
+function styleOptionalFamilyChange<T>(
+  beforeInherited: boolean,
+  afterInherited: boolean,
+  beforeValue: T | undefined,
+  afterValue: T | undefined,
+  subjectKey: TranslationKey,
+  locale: AppLocale
+) {
+  const subject = translate(subjectKey, locale);
+  if (beforeInherited !== afterInherited) {
+    return fieldChange(
+      subject,
+      styleModeCaption(beforeInherited, locale),
+      styleModeCaption(afterInherited, locale)
+    );
+  }
+  if (beforeInherited || equalAdvancedContentValue(beforeValue, afterValue)) return undefined;
+  return actionCaption(
+    !beforeValue ? 'Enabled' : !afterValue ? 'Disabled' : 'Updated',
+    subject,
+    locale
+  );
+}
+
+function sourceStyleChanges(
+  before: QuickEditSourceStyle,
+  after: QuickEditSourceStyle,
+  locale: AppLocale
+) {
+  return [
+    ...styleBackgroundChanges(before, after, locale),
+    styleOptionalFamilyChange(
+      Boolean(before.inherit?.windowHeader),
+      Boolean(after.inherit?.windowHeader),
+      before.windowHeader,
+      after.windowHeader,
+      'gallery.videoReview.windowHeader',
+      locale
+    ),
+    styleOptionalFamilyChange(
+      Boolean(before.inherit?.sourceFilters),
+      Boolean(after.inherit?.sourceFilters),
+      before.sourceFilters,
+      after.sourceFilters,
+      'videoEditor.sidebar.sourceFiltersTitle',
+      locale
+    ),
+    ...styleTransitionChanges(
+      before.enter,
+      after.enter,
+      'gallery.videoReview.styleTransitionEnter',
+      locale
+    ),
+    ...styleTransitionChanges(
+      before.exit,
+      after.exit,
+      'gallery.videoReview.styleTransitionExit',
+      locale
+    ),
+  ];
+}
+
 function advancedHistoryTitle(
   before: QuickEditAdvancedContent,
   after: QuickEditAdvancedContent,
@@ -516,23 +760,7 @@ function advancedHistoryTitle(
       before.sourceStyles ?? [],
       after.sourceStyles ?? [],
       'gallery.videoReview.overlayStyle',
-      (old, item, itemLocale) => [
-        ...backgroundChanges(old.background, item.background, itemLocale),
-        equalAdvancedContentValue(old.windowHeader, item.windowHeader)
-          ? undefined
-          : actionCaption(
-              !old.windowHeader ? 'Enabled' : !item.windowHeader ? 'Disabled' : 'Updated',
-              translate('gallery.videoReview.windowHeader', itemLocale),
-              itemLocale
-            ),
-        equalAdvancedContentValue(old.sourceFilters, item.sourceFilters)
-          ? undefined
-          : actionCaption(
-              !old.sourceFilters ? 'Enabled' : !item.sourceFilters ? 'Disabled' : 'Updated',
-              translate('videoEditor.sidebar.sourceFiltersTitle', itemLocale),
-              itemLocale
-            ),
-      ],
+      sourceStyleChanges,
       locale
     ),
     ...focusPathChanges(before.cursorFocusPath, after.cursorFocusPath, locale),

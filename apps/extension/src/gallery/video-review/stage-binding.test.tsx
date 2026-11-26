@@ -21,7 +21,28 @@ import type { ReviewStage } from './stage';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
+import {
+  createQuickEditSourceStyle,
+  projectQuickEditSourceStyles,
+} from '../../features/video/review/advanced/source-style';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+
+const backgroundImageCalls: Array<{
+  background: Parameters<typeof import('./use-review-background').useReviewBackgroundImage>[0];
+  pending: Parameters<typeof import('./use-review-background').useReviewBackgroundImage>[1];
+  options: Parameters<typeof import('./use-review-background').useReviewBackgroundImage>[2];
+}> = [];
+vi.mock('./use-review-background', () => ({
+  useReviewBackgroundImage: (
+    background: Parameters<typeof import('./use-review-background').useReviewBackgroundImage>[0],
+    pending?: boolean,
+    options?: { verifyRaster?: boolean }
+  ) => {
+    backgroundImageCalls.push({ background, pending, options });
+    return { url: undefined, failed: false, retry: vi.fn() };
+  },
+}));
 
 let outerFadePlan: Parameters<typeof ReviewStage>[0]['outerFadePlan'];
 let watermark: Parameters<typeof ReviewStage>[0]['watermark'];
@@ -628,6 +649,125 @@ it('does not replace normal scene state at the projected midpoint when a Cut-hid
     expect(rendered).toEqual(normal);
     expect(rendered.dim).toBeCloseTo(0.2, 6);
     expect(scene!.focus!.regions.every((region) => region.keys?.length === 3)).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses base image loading for inheritance and verifies custom Style backgrounds', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  backgroundImageCalls.length = 0;
+  const root = createRoot(document.createElement('div'));
+  const segments = buildReviewTimeMap(10, []);
+  const baseImageBackground = {
+    enabled: true as const,
+    type: 'image' as const,
+    assetId: 'bg-shared-id',
+    imageFit: 'cover' as const,
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const distinctCustomBackground = {
+    enabled: true as const,
+    type: 'image' as const,
+    assetId: 'bg-custom-id',
+    imageFit: 'cover' as const,
+    layout: { padding: 16, cornerRadius: 8 },
+  };
+  const inheritedStyle = createQuickEditSourceStyle({
+    id: 'style-inherit',
+    placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+    inherit: { background: true, windowHeader: true, sourceFilters: true },
+  })!;
+  const customDistinctStyle = createQuickEditSourceStyle({
+    id: 'style-custom-distinct',
+    placement: { start: 5, end: 7, visualAnchor: anchorReviewVisualSource({ start: 5, end: 7 }) },
+    appearance: { background: distinctCustomBackground },
+  })!;
+  const customSharedIdStyle = createQuickEditSourceStyle({
+    id: 'style-custom-shared',
+    placement: { start: 5, end: 7, visualAnchor: anchorReviewVisualSource({ start: 5, end: 7 }) },
+    appearance: { background: { ...baseImageBackground } },
+  })!;
+
+  const inheritedSlices = projectQuickEditSourceStyles([inheritedStyle], segments, {
+    background: baseImageBackground,
+  });
+  const distinctCustomSlices = projectQuickEditSourceStyles(
+    [inheritedStyle, customDistinctStyle],
+    segments,
+    { background: baseImageBackground }
+  );
+  const sharedCustomSlices = projectQuickEditSourceStyles([customSharedIdStyle], segments, {
+    background: baseImageBackground,
+  });
+
+  const renderAt = (
+    outputTime: number,
+    sourceStyles: ReturnType<typeof projectQuickEditSourceStyles>
+  ) => {
+    backgroundImageCalls.length = 0;
+    act(() =>
+      root.render(
+        <ReviewStageBinding
+          url="blob:video"
+          source={{ width: 320, height: 180, duration: 10, size: 1, mimeType: 'video/webm' }}
+          video={{ current: null }}
+          drawing={false}
+          region={undefined}
+          zoomRegions={[]}
+          background={baseImageBackground}
+          sourceStyles={sourceStyles}
+          outputTime={outputTime}
+          time={outputTime}
+          zoomOverlay={undefined}
+          comments={[]}
+          annotations={[]}
+          canvasComments={{
+            selectedId: null,
+            onSelect: vi.fn(),
+            onPatch: vi.fn(async () => {}),
+            setGeometry: vi.fn(),
+          }}
+          overlaysVisible
+          busy={false}
+          onRegion={vi.fn()}
+          onReady={vi.fn()}
+          onTime={vi.fn()}
+          onPlaying={vi.fn()}
+          onError={vi.fn()}
+        />
+      )
+    );
+    return backgroundImageCalls.at(-1)!;
+  };
+
+  try {
+    // Base outside any Style interval: no forced style raster verification.
+    const baseOutside = renderAt(0.5, inheritedSlices);
+    expect(baseOutside.background).toEqual(baseImageBackground);
+    expect(baseOutside.options).toEqual({ verifyRaster: false });
+
+    // Entering an all-inherited Style interval retains canonical base loading mode (verifyRaster: false).
+    const insideInherited = renderAt(3, inheritedSlices);
+    expect(insideInherited.background).toEqual(baseImageBackground);
+    expect(insideInherited.options).toEqual({ verifyRaster: false });
+
+    // Distinct custom Style image strictly requires raster verification inside its interval,
+    // while base & inherited intervals remain unverified.
+    expect(renderAt(0.5, distinctCustomSlices).options).toEqual({ verifyRaster: false });
+    expect(renderAt(3, distinctCustomSlices).options).toEqual({ verifyRaster: false });
+    const insideDistinctCustom = renderAt(6, distinctCustomSlices);
+    expect(insideDistinctCustom.background).toEqual(distinctCustomBackground);
+    expect(insideDistinctCustom.options).toEqual({ verifyRaster: true });
+
+    // Custom Style sharing the same assetId as base strictly requires raster verification.
+    const insideSharedCustom = renderAt(6, sharedCustomSlices);
+    expect(insideSharedCustom.background).toEqual(baseImageBackground);
+    expect(insideSharedCustom.options).toEqual({ verifyRaster: true });
+    const outsideSharedCustom = renderAt(0.5, sharedCustomSlices);
+    expect(outsideSharedCustom.background).toEqual(baseImageBackground);
+    expect(outsideSharedCustom.options).toEqual({ verifyRaster: true });
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

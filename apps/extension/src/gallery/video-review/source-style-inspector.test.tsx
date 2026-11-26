@@ -3,11 +3,14 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type {
   QuickEditAdvancedState,
   QuickEditBackgroundSettings,
+  QuickEditSourceStyleFamily,
+  QuickEditSourceStyleTransition,
   QuickEditWindowHeader,
 } from '../../features/video/review/advanced/types';
 import { translate } from '../../platform/i18n';
@@ -359,4 +362,171 @@ it('keeps tabs and filter inspection usable while disabled or pending without mu
   expect(onBackgroundChange).not.toHaveBeenCalled();
   expect(onWindowHeaderChange).not.toHaveBeenCalled();
   expect(onSourceFiltersChange).not.toHaveBeenCalled();
+});
+
+it('exposes family modes and both transitions for selected Style intervals', async () => {
+  const baseFilter = createSourceImageFilter('sepia', 'base-sepia');
+  const baseBg = updateQuickEditBackground(createQuickEditAdvancedState().background, {
+    enabled: true,
+    type: 'solid',
+    color: '#114488ff',
+  });
+  const onBackgroundChange = vi.fn();
+  const onWindowHeaderChange = vi.fn();
+  const onSourceFiltersChange = vi.fn();
+  const onInheritanceChange =
+    vi.fn<(family: QuickEditSourceStyleFamily, inherit: boolean) => void>();
+  const onTransitionChange =
+    vi.fn<(edge: 'enter' | 'exit', value: QuickEditSourceStyleTransition | null) => void>();
+
+  // Base Style (no inheritance/transitions/actions) keeps 3 tabs and zero mode controls.
+  await act(async () =>
+    root.render(
+      <ReviewSourceStyleInspector
+        background={baseBg}
+        windowHeader={undefined}
+        sourceFilters={{ version: 1, filters: [baseFilter] }}
+        onBackgroundChange={onBackgroundChange}
+        onWindowHeaderChange={onWindowHeaderChange}
+        onSourceFiltersChange={onSourceFiltersChange}
+      />
+    )
+  );
+  expect(styleTabs(host)).toHaveLength(3);
+  expect(host.querySelector('[data-style-family-mode]')).toBeNull();
+
+  // Selected Style exposes 4 sections (Background, Header, Filter, Transitions) and per-family mode controls.
+  const glSelection = createGlTransitionSelection('CrossZoom')!;
+  const renderSelected = (options: {
+    presentation?: 'sections' | 'all';
+    inheritBackground?: boolean;
+    inheritHeader?: boolean;
+    inheritFilters?: boolean;
+    enter?: QuickEditSourceStyleTransition;
+    exit?: QuickEditSourceStyleTransition;
+  }) => (
+    <ReviewPresetDrawerHost scope="selected-style-test">
+      <ReviewInspectorPresentation
+        value={options.presentation ?? 'sections'}
+        section="selected"
+        selectionScope="source-style"
+      >
+        <ReviewSourceStyleInspector
+          background={baseBg}
+          windowHeader={undefined}
+          sourceFilters={{ version: 1, filters: [baseFilter] }}
+          inheritance={{
+            background: options.inheritBackground ?? true,
+            windowHeader: options.inheritHeader ?? true,
+            sourceFilters: options.inheritFilters ?? true,
+            onChange: onInheritanceChange,
+          }}
+          transitions={{
+            enter: options.enter,
+            exit: options.exit,
+            onChange: onTransitionChange,
+          }}
+          actions={<button type="button">Delete</button>}
+          onBackgroundChange={onBackgroundChange}
+          onWindowHeaderChange={onWindowHeaderChange}
+          onSourceFiltersChange={onSourceFiltersChange}
+        />
+      </ReviewInspectorPresentation>
+    </ReviewPresetDrawerHost>
+  );
+
+  await act(async () => root.render(renderSelected({})));
+  const tabs = styleTabs(host);
+  expect(tabs.map((tab) => tab.getAttribute('aria-label'))).toEqual([
+    'gallery.videoReview.background',
+    'gallery.videoReview.styleHeader',
+    'videoEditor.sidebar.sourceFiltersEnabled',
+    'gallery.videoReview.styleTransitions',
+  ]);
+
+  // Inherited background blocks local edits; mode control switches to Custom.
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="background"] fieldset')!.disabled
+  ).toBe(true);
+  await act(async () => findButton(host, 'gallery.videoReview.styleModeCustom').click());
+  expect(onInheritanceChange).toHaveBeenLastCalledWith('background', false);
+  expect(onBackgroundChange).not.toHaveBeenCalled();
+
+  // Inherited header blocks local edits; mode control switches to Custom.
+  await act(async () => tabs[1]!.click());
+  expect(
+    host.querySelector<HTMLFieldSetElement>('[data-style-tab="header"] fieldset')!.disabled
+  ).toBe(true);
+  await act(async () => findButton(host, 'gallery.videoReview.styleModeCustom').click());
+  expect(onInheritanceChange).toHaveBeenLastCalledWith('windowHeader', false);
+  expect(onWindowHeaderChange).not.toHaveBeenCalled();
+
+  // Inherited filter blocks mutations while allowing disclosure inspection.
+  await act(async () => tabs[2]!.click());
+  expect(findButton(host, 'videoEditor.sidebar.sourceFiltersAdd').disabled).toBe(true);
+  await act(async () => findButton(host, 'gallery.videoReview.styleModeCustom').click());
+  expect(onInheritanceChange).toHaveBeenLastCalledWith('sourceFilters', false);
+  expect(onSourceFiltersChange).not.toHaveBeenCalled();
+
+  // Transitions tab renders independent Entry and Exit controls inside ReviewInspectorColumns.
+  await act(async () => tabs[3]!.click());
+  const enterSection = host.querySelector('[data-ui="gallery.videoReview.styleTransition.enter"]')!;
+  const exitSection = host.querySelector('[data-ui="gallery.videoReview.styleTransition.exit"]')!;
+  expect(enterSection).not.toBeNull();
+  expect(exitSection).not.toBeNull();
+  expect(enterSection.closest('.review-inspector-columns')).not.toBeNull();
+  expect(
+    enterSection.querySelector('input[aria-label="gallery.videoReview.zoomTransitionDuration"]')
+  ).toBeNull();
+
+  // Choosing Dissolve on Entry commits only enter with default 0.5s duration.
+  await act(async () =>
+    findButton(enterSection, 'gallery.videoReview.styleTransitionEnter').click()
+  );
+  const dissolveOption = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.presetDrawer"] [data-preset-value="dissolve"]'
+  )!;
+  await act(async () =>
+    dissolveOption.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+  );
+  expect(onTransitionChange).toHaveBeenLastCalledWith('enter', {
+    type: 'dissolve',
+    duration: 0.5,
+  });
+
+  // Active Entry + Exit render independent duration/parameters and clearing Entry preserves Exit.
+  await act(async () =>
+    root.render(
+      renderSelected({
+        enter: { type: 'fade-black', duration: 0.5, color: '#112233' },
+        exit: { type: 'gl', duration: 0.8, selection: glSelection, easing: 'LINEAR' },
+      })
+    )
+  );
+  const activeEnter = host.querySelector('[data-ui="gallery.videoReview.styleTransition.enter"]')!;
+  const activeExit = host.querySelector('[data-ui="gallery.videoReview.styleTransition.exit"]')!;
+  expect(
+    activeEnter.querySelector('input[aria-label="gallery.videoReview.zoomTransitionDuration"]')
+  ).not.toBeNull();
+  expect(
+    activeExit.querySelector('input[aria-label="gallery.videoReview.zoomTransitionDuration"]')
+  ).not.toBeNull();
+  expect(activeExit.querySelector('[data-ui="shared.ui.gl-transition-fields"]')).not.toBeNull();
+
+  await act(async () =>
+    findButton(activeEnter, 'gallery.videoReview.styleTransitionEnter').click()
+  );
+  const noneOption = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.presetDrawer"] [data-preset-value="none"]'
+  )!;
+  await act(async () => noneOption.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  expect(onTransitionChange).toHaveBeenLastCalledWith('enter', null);
+
+  // Show All presentation renders all 4 top-level sections as disclosures.
+  await act(async () => root.render(renderSelected({ presentation: 'all' })));
+  expect(
+    host.querySelectorAll(
+      '[data-section="background"], [data-section="header"], [data-section="filter"], [data-section="transitions"]'
+    )
+  ).toHaveLength(4);
 });

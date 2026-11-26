@@ -9,13 +9,21 @@ import {
   SOURCE_STYLE_EDGE_EPSILON,
   admitQuickEditSourceStyle,
   createQuickEditSourceStyle,
+  isQuickEditSourceStyleFamilyInherited,
   quickEditSourceStyleConflicts,
   quickEditSourceStyleInheritsFreeze,
 } from '../../features/video/review/advanced/source-style';
+import {
+  parseQuickEditSourceStyleTransition,
+  type QuickEditSourceStyleTransitionEdge,
+} from '../../features/video/review/advanced/source-style-transitions';
 import type {
   QuickEditAdvancedState,
   QuickEditBackgroundSettings,
   QuickEditSourceStyle,
+  QuickEditSourceStyleFamily,
+  QuickEditSourceStyleInherit,
+  QuickEditSourceStyleTransition,
   QuickEditWindowHeader,
 } from '../../features/video/review/advanced/types';
 import { createReviewDisplayMap } from '../../features/video/review/timeline';
@@ -610,6 +618,8 @@ export function useReviewSourceStyles(args: {
     backgroundGesture.session === args.session &&
     selected &&
     backgroundGesture.styleId === selected.id &&
+    !isQuickEditSourceStyleFamilyInherited(selected, 'background') &&
+    selected.background !== undefined &&
     backgroundGesture.base === selected.background
       ? { styleId: backgroundGesture.styleId, value: backgroundGesture.value }
       : null;
@@ -647,10 +657,10 @@ export function useReviewSourceStyles(args: {
       const created = createQuickEditSourceStyle({
         id: crypto.randomUUID(),
         placement: planned.placement,
-        appearance: {
-          background: currentContent.background,
-          ...(currentContent.windowHeader ? { windowHeader: currentContent.windowHeader } : {}),
-          ...(currentContent.sourceFilters ? { sourceFilters: currentContent.sourceFilters } : {}),
+        inherit: {
+          background: true,
+          windowHeader: true,
+          sourceFilters: true,
         },
       });
       if (!created) return;
@@ -741,12 +751,114 @@ export function useReviewSourceStyles(args: {
     return true;
   };
 
+  const setFamilyInherited = (
+    id: string,
+    family: QuickEditSourceStyleFamily,
+    inherit: boolean
+  ): boolean => {
+    if (!args.canEdit()) return false;
+    const currentContent = args.advancedState.readCurrentContent();
+    const currentStyles = currentContent.sourceStyles ?? [];
+    const existing = currentStyles.find((style) => style.id === id);
+    if (!existing) return false;
+    if (inherit && family === 'background') setBackgroundGesture(null);
+    if (isQuickEditSourceStyleFamilyInherited(existing, family) === inherit) return false;
+
+    const nextInheritObj: QuickEditSourceStyleInherit = { ...existing.inherit };
+    if (inherit) {
+      nextInheritObj[family] = true;
+    } else {
+      delete nextInheritObj[family];
+    }
+    const nextInherit = Object.keys(nextInheritObj).length ? nextInheritObj : undefined;
+
+    const {
+      inherit: _previousInherit,
+      background: existingBackground,
+      windowHeader: existingWindowHeader,
+      sourceFilters: existingSourceFilters,
+      ...rest
+    } = existing;
+
+    const nextBackground =
+      family === 'background'
+        ? inherit
+          ? undefined
+          : structuredClone(currentContent.background)
+        : existingBackground;
+    const nextWindowHeader =
+      family === 'windowHeader'
+        ? inherit
+          ? undefined
+          : currentContent.windowHeader !== undefined
+            ? structuredClone(currentContent.windowHeader)
+            : undefined
+        : existingWindowHeader;
+    const nextSourceFilters =
+      family === 'sourceFilters'
+        ? inherit
+          ? undefined
+          : currentContent.sourceFilters !== undefined
+            ? structuredClone(currentContent.sourceFilters)
+            : undefined
+        : existingSourceFilters;
+
+    const candidate: QuickEditSourceStyle = {
+      ...rest,
+      ...(nextInherit ? { inherit: nextInherit } : {}),
+      ...(nextBackground !== undefined ? { background: nextBackground } : {}),
+      ...(nextWindowHeader !== undefined ? { windowHeader: nextWindowHeader } : {}),
+      ...(nextSourceFilters !== undefined ? { sourceFilters: nextSourceFilters } : {}),
+    };
+    const admitted = admitQuickEditSourceStyle(currentStyles, candidate);
+    if (!admitted) return false;
+    args.advancedState.setSourceStyles(() => admitted, true);
+    return true;
+  };
+
+  const updateTransition = (
+    id: string,
+    edge: QuickEditSourceStyleTransitionEdge,
+    value: QuickEditSourceStyleTransition | null
+  ): boolean => {
+    if (!args.canEdit()) return false;
+    if (edge !== 'enter' && edge !== 'exit') return false;
+    const parsed = value === null ? undefined : parseQuickEditSourceStyleTransition(value);
+    if (parsed === null) return false;
+    const currentStyles = args.advancedState.readCurrentContent().sourceStyles ?? [];
+    const existing = currentStyles.find((style) => style.id === id);
+    if (!existing) return false;
+    let candidate: QuickEditSourceStyle;
+    if (edge === 'enter') {
+      const { enter: _previous, ...rest } = existing;
+      candidate = parsed !== undefined ? { ...rest, enter: structuredClone(parsed) } : rest;
+    } else {
+      const { exit: _previous, ...rest } = existing;
+      candidate = parsed !== undefined ? { ...rest, exit: structuredClone(parsed) } : rest;
+    }
+    const admitted = admitQuickEditSourceStyle(currentStyles, candidate);
+    if (!admitted) return false;
+    args.advancedState.setSourceStyles(() => admitted, true);
+    return true;
+  };
+
   const updateBackground = (id: string, patch: QuickEditBackgroundPatch) => {
     if (!args.canEdit()) return;
     setBackgroundGesture(null);
+    const target = (args.advancedState.readCurrentContent().sourceStyles ?? []).find(
+      (style) => style.id === id
+    );
+    if (
+      !target ||
+      isQuickEditSourceStyleFamilyInherited(target, 'background') ||
+      !target.background
+    )
+      return;
     args.advancedState.setSourceStyles((styles) =>
       styles.map((style) =>
-        style.id === id
+        style.id === id &&
+        !isQuickEditSourceStyleFamilyInherited(style, 'background') &&
+        style.background
           ? { ...style, background: updateQuickEditBackground(style.background, patch) }
           : style
       )
@@ -762,7 +874,14 @@ export function useReviewSourceStyles(args: {
     const target = (args.advancedState.readCurrentContent().sourceStyles ?? []).find(
       (style) => style.id === id
     );
-    if (!target) return;
+    if (
+      !target ||
+      isQuickEditSourceStyleFamilyInherited(target, 'background') ||
+      !target.background
+    ) {
+      setBackgroundGesture(null);
+      return;
+    }
     setBackgroundGesture({
       session: args.session,
       styleId: id,
@@ -773,9 +892,14 @@ export function useReviewSourceStyles(args: {
 
   const updateWindowHeader = (id: string, windowHeader: QuickEditWindowHeader | undefined) => {
     if (!args.canEdit()) return;
+    const target = (args.advancedState.readCurrentContent().sourceStyles ?? []).find(
+      (style) => style.id === id
+    );
+    if (!target || isQuickEditSourceStyleFamilyInherited(target, 'windowHeader')) return;
     args.advancedState.setSourceStyles((styles) =>
       styles.map((style) => {
-        if (style.id !== id) return style;
+        if (style.id !== id || isQuickEditSourceStyleFamilyInherited(style, 'windowHeader'))
+          return style;
         const { windowHeader: _previous, ...rest } = style;
         return windowHeader ? { ...rest, windowHeader } : rest;
       })
@@ -784,19 +908,35 @@ export function useReviewSourceStyles(args: {
 
   const updateSourceFilters = (id: string, value: QuickEditAdvancedState['sourceFilters']) => {
     if (!args.canEdit()) return;
+    const target = (args.advancedState.readCurrentContent().sourceStyles ?? []).find(
+      (style) => style.id === id
+    );
+    if (!target || isQuickEditSourceStyleFamilyInherited(target, 'sourceFilters')) return;
     const sourceFilters = value === undefined ? undefined : parseSourceImageFilterStack(value);
     if (sourceFilters === null) return;
     args.advancedState.setSourceStyles((styles) =>
       styles.map((style) => {
-        if (style.id !== id) return style;
+        if (style.id !== id || isQuickEditSourceStyleFamilyInherited(style, 'sourceFilters'))
+          return style;
         const { sourceFilters: _previous, ...rest } = style;
         return sourceFilters ? { ...rest, sourceFilters } : rest;
       })
     );
   };
 
-  const importBackgroundImage = (id: string, file: File, originMediaId?: string) =>
-    args.backgroundImport.importImage(file, originMediaId, { kind: 'source-style', id });
+  const importBackgroundImage = (id: string, file: File, originMediaId?: string) => {
+    if (!args.canEdit()) return Promise.resolve();
+    const target = (args.advancedState.readCurrentContent().sourceStyles ?? []).find(
+      (style) => style.id === id
+    );
+    if (
+      !target ||
+      isQuickEditSourceStyleFamilyInherited(target, 'background') ||
+      !target.background
+    )
+      return Promise.resolve();
+    return args.backgroundImport.importImage(file, originMediaId, { kind: 'source-style', id });
+  };
 
   return {
     items,
@@ -808,6 +948,8 @@ export function useReviewSourceStyles(args: {
     select: selectStyle,
     moveOrResize,
     remove,
+    setFamilyInherited,
+    updateTransition,
     updateBackground,
     backgroundPreview: activePreview,
     previewBackground,

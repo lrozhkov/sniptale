@@ -1,9 +1,13 @@
 import type { SourceImageFilterStack } from '../../../image-filters/contract';
 import type { ReviewTimeSegment } from '../time-segment';
 import { parseReviewVisualAnchor, type ReviewVisualPlacement } from '../visual-anchor';
+import { parseQuickEditSourceStyleTransition } from './source-style-transitions';
 import type {
   QuickEditBackgroundSettings,
   QuickEditSourceStyle,
+  QuickEditSourceStyleFamily,
+  QuickEditSourceStyleInherit,
+  QuickEditSourceStyleTransition,
   QuickEditWindowHeader,
 } from './types';
 
@@ -43,11 +47,31 @@ export interface QuickEditSourceStyleSlice {
 type VisualSpan = NonNullable<ReviewVisualPlacement['visualAnchor']>[number];
 type AppearanceSource = QuickEditSourceAppearance;
 
+/** Template shape accepted by `createQuickEditSourceStyle`, including existing styles. */
+interface QuickEditSourceStyleAppearanceTemplate {
+  readonly inherit?: QuickEditSourceStyleInherit | undefined;
+  readonly background?: QuickEditBackgroundSettings | undefined;
+  readonly windowHeader?: QuickEditWindowHeader | undefined;
+  readonly sourceFilters?: SourceImageFilterStack | undefined;
+  readonly enter?: QuickEditSourceStyleTransition | undefined;
+  readonly exit?: QuickEditSourceStyleTransition | undefined;
+}
+
+interface ProjectedStyleCacheEntry {
+  readonly baseSlices: readonly QuickEditSourceStyleSlice[];
+  readonly hasInheritingSlices: boolean;
+  lastBaseBackground?: QuickEditBackgroundSettings;
+  lastBaseWindowHeader?: QuickEditWindowHeader | undefined;
+  lastBaseSourceFilters?: SourceImageFilterStack | undefined;
+  lastResolvedSlices?: readonly QuickEditSourceStyleSlice[];
+}
+
+const DISABLED_BACKGROUND: QuickEditBackgroundSettings = Object.freeze({ enabled: false });
 const EMPTY_SLICES: readonly QuickEditSourceStyleSlice[] = Object.freeze([]);
 
 const projectedStyleCollections = new WeakMap<
   readonly QuickEditSourceStyle[],
-  WeakMap<readonly ReviewTimeSegment[], readonly QuickEditSourceStyleSlice[]>
+  WeakMap<readonly ReviewTimeSegment[], ProjectedStyleCacheEntry>
 >();
 
 const styleAppearances = new WeakMap<QuickEditSourceStyle, QuickEditSourceAppearance>();
@@ -297,6 +321,76 @@ export function quickEditSourceStyleConflicts(
   return false;
 }
 
+function normalizeSourceStyleInherit(
+  value: QuickEditSourceStyleInherit | undefined
+): QuickEditSourceStyleInherit | undefined | null {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const inherit: QuickEditSourceStyleInherit = {};
+  let hasFlag = false;
+  for (const key of Object.keys(value)) {
+    const entry =
+      key === 'background'
+        ? value.background
+        : key === 'windowHeader'
+          ? value.windowHeader
+          : key === 'sourceFilters'
+            ? value.sourceFilters
+            : null;
+    if (entry === null) return null;
+    if (entry === undefined) continue;
+    if (entry !== true) return null;
+    if (key === 'background') inherit.background = true;
+    else if (key === 'windowHeader') inherit.windowHeader = true;
+    else if (key === 'sourceFilters') inherit.sourceFilters = true;
+    hasFlag = true;
+  }
+  return hasFlag ? inherit : undefined;
+}
+
+function hasValidSourceStyleMetadata(style: QuickEditSourceStyle): boolean {
+  if (style.inherit !== undefined) {
+    if (
+      typeof style.inherit !== 'object' ||
+      style.inherit === null ||
+      Array.isArray(style.inherit)
+    ) {
+      return false;
+    }
+    const keys = Object.keys(style.inherit);
+    if (keys.length === 0) return false;
+    for (const key of keys) {
+      if (key === 'background') {
+        if (style.inherit.background !== true) return false;
+      } else if (key === 'windowHeader') {
+        if (style.inherit.windowHeader !== true) return false;
+      } else if (key === 'sourceFilters') {
+        if (style.inherit.sourceFilters !== true) return false;
+      } else {
+        return false;
+      }
+    }
+  }
+  if (style.inherit?.background) {
+    if (style.background !== undefined) return false;
+  } else if (style.background === undefined) {
+    return false;
+  }
+  if (style.inherit?.windowHeader && style.windowHeader !== undefined) return false;
+  if (style.inherit?.sourceFilters && style.sourceFilters !== undefined) return false;
+  if (style.enter !== undefined && !parseQuickEditSourceStyleTransition(style.enter)) return false;
+  if (style.exit !== undefined && !parseQuickEditSourceStyleTransition(style.exit)) return false;
+  return true;
+}
+
+/** True when a source-style interval inherits the given appearance family from track base. */
+export function isQuickEditSourceStyleFamilyInherited(
+  style: Pick<QuickEditSourceStyle, 'inherit'>,
+  family: QuickEditSourceStyleFamily
+): boolean {
+  return style.inherit?.[family] === true;
+}
+
 /** Copies the three appearance families into an independent immutable snapshot. */
 export function snapshotQuickEditSourceAppearance(
   source: AppearanceSource
@@ -308,25 +402,68 @@ export function snapshotQuickEditSourceAppearance(
   };
 }
 
-/** Builds a validated, anchored source style from a visual placement and appearance snapshot. */
+/**
+ * Builds a validated, anchored source style from a visual placement and appearance
+ * snapshot, inheritance flags, or an existing style template (preserving authored
+ * inheritance and Enter/Exit transitions on move/trim/clone).
+ */
 export function createQuickEditSourceStyle(args: {
   id: string;
   placement: ReviewVisualPlacement;
-  appearance: AppearanceSource;
+  appearance?: AppearanceSource | QuickEditSourceStyleAppearanceTemplate;
+  inherit?: QuickEditSourceStyleInherit;
+  enter?: QuickEditSourceStyleTransition;
+  exit?: QuickEditSourceStyleTransition;
 }): QuickEditSourceStyle | null {
   const { id, placement, appearance } = args;
   if (!isValidStyleId(id)) return null;
   const visualAnchor = validateAnchoredPlacement(placement);
   if (!visualAnchor) return null;
-  const snapshot = snapshotQuickEditSourceAppearance(appearance);
+
+  const rawInherit =
+    'inherit' in args
+      ? args.inherit
+      : appearance && 'inherit' in appearance
+        ? appearance.inherit
+        : undefined;
+  const inherit = normalizeSourceStyleInherit(rawInherit);
+  if (inherit === null) return null;
+
+  const rawBackground = appearance?.background;
+  const rawWindowHeader = appearance?.windowHeader;
+  const rawSourceFilters = appearance?.sourceFilters;
+  if (inherit?.background) {
+    if (rawBackground !== undefined) return null;
+  } else if (rawBackground === undefined) {
+    return null;
+  }
+  if (inherit?.windowHeader && rawWindowHeader !== undefined) return null;
+  if (inherit?.sourceFilters && rawSourceFilters !== undefined) return null;
+
+  const rawEnter =
+    'enter' in args
+      ? args.enter
+      : appearance && 'enter' in appearance
+        ? appearance.enter
+        : undefined;
+  const rawExit =
+    'exit' in args ? args.exit : appearance && 'exit' in appearance ? appearance.exit : undefined;
+  const enter = rawEnter === undefined ? undefined : parseQuickEditSourceStyleTransition(rawEnter);
+  if (enter === null) return null;
+  const exit = rawExit === undefined ? undefined : parseQuickEditSourceStyleTransition(rawExit);
+  if (exit === null) return null;
+
   return {
     id,
     start: placement.start,
     end: placement.end,
     visualAnchor,
-    background: snapshot.background,
-    ...(snapshot.windowHeader ? { windowHeader: snapshot.windowHeader } : {}),
-    ...(snapshot.sourceFilters ? { sourceFilters: snapshot.sourceFilters } : {}),
+    ...(inherit ? { inherit } : {}),
+    ...(rawBackground !== undefined ? { background: structuredClone(rawBackground) } : {}),
+    ...(rawWindowHeader !== undefined ? { windowHeader: structuredClone(rawWindowHeader) } : {}),
+    ...(rawSourceFilters !== undefined ? { sourceFilters: structuredClone(rawSourceFilters) } : {}),
+    ...(enter !== undefined ? { enter: structuredClone(enter) } : {}),
+    ...(exit !== undefined ? { exit: structuredClone(exit) } : {}),
   };
 }
 
@@ -335,7 +472,11 @@ export function admitQuickEditSourceStyle(
   styles: readonly QuickEditSourceStyle[] | undefined,
   candidate: QuickEditSourceStyle
 ): QuickEditSourceStyle[] | null {
-  if (!isValidStyleId(candidate.id) || !validateAnchoredPlacement(candidate)) {
+  if (
+    !isValidStyleId(candidate.id) ||
+    !validateAnchoredPlacement(candidate) ||
+    !hasValidSourceStyleMetadata(candidate)
+  ) {
     return null;
   }
   const existing = styles ?? [];
@@ -360,7 +501,7 @@ function getStyleAppearance(style: QuickEditSourceStyle): QuickEditSourceAppeara
   let appearance = styleAppearances.get(style);
   if (!appearance) {
     appearance = Object.freeze({
-      background: style.background,
+      background: style.background ?? DISABLED_BACKGROUND,
       ...(style.windowHeader ? { windowHeader: style.windowHeader } : {}),
       ...(style.sourceFilters ? { sourceFilters: style.sourceFilters } : {}),
     });
@@ -380,6 +521,33 @@ function getBaseAppearance(base: AppearanceSource): QuickEditSourceAppearance {
     baseAppearances.set(base, appearance);
   }
   return appearance;
+}
+
+/**
+ * Resolves the effective frozen appearance of one authored style against live track base.
+ * Full overrides reuse cached style appearance; all-inherit reuses cached base appearance.
+ */
+export function resolveQuickEditSourceStyleAppearance(
+  base: AppearanceSource,
+  style: QuickEditSourceStyle
+): QuickEditSourceAppearance {
+  const inherit = style.inherit;
+  if (!inherit?.background && !inherit?.windowHeader && !inherit?.sourceFilters) {
+    return getStyleAppearance(style);
+  }
+  if (inherit.background && inherit.windowHeader && inherit.sourceFilters) {
+    return getBaseAppearance(base);
+  }
+  const background = inherit.background
+    ? base.background
+    : (style.background ?? DISABLED_BACKGROUND);
+  const windowHeader = inherit.windowHeader ? base.windowHeader : style.windowHeader;
+  const sourceFilters = inherit.sourceFilters ? base.sourceFilters : style.sourceFilters;
+  return Object.freeze({
+    background,
+    ...(windowHeader ? { windowHeader } : {}),
+    ...(sourceFilters ? { sourceFilters } : {}),
+  });
 }
 
 /**
@@ -721,10 +889,10 @@ function subtractSortedCoveredIntervals(
   return gaps;
 }
 
-function buildProjectedSourceStyleSlices(
+function buildProjectedSourceStyleCacheEntry(
   styles: readonly QuickEditSourceStyle[],
   segments: readonly ReviewTimeSegment[]
-): readonly QuickEditSourceStyleSlice[] {
+): ProjectedStyleCacheEntry {
   const sourceSegments: IndexedSourceSegment[] = [];
   const freezeSegments: IndexedFreezeSegment[] = [];
   const activeFreezeIds = new Set<string>();
@@ -759,15 +927,24 @@ function buildProjectedSourceStyleSlices(
     }
   }
 
-  if (!sourceSegments.length && !freezeSegments.length) return EMPTY_SLICES;
+  if (!sourceSegments.length && !freezeSegments.length) {
+    return { baseSlices: EMPTY_SLICES, hasInheritingSlices: false };
+  }
 
+  let hasInheritingStyles = false;
   const rankedStyles = styles
-    .map((style, index) => ({
-      id: style.id,
-      style,
-      appearance: getStyleAppearance(style),
-      index,
-    }))
+    .map((style, index) => {
+      const inherit = style.inherit;
+      if (inherit && (inherit.background || inherit.windowHeader || inherit.sourceFilters)) {
+        hasInheritingStyles = true;
+      }
+      return {
+        id: style.id,
+        style,
+        appearance: getStyleAppearance(style),
+        index,
+      };
+    })
     .sort((a, b) => compareStyleIds(a.id, b.id) || a.index - b.index);
 
   const sourceSpans: IndexedSourceSpan[] = [];
@@ -930,7 +1107,7 @@ function buildProjectedSourceStyleSlices(
     (a, b) => a.start - b.start || a.end - b.end || compareStyleIds(a.styleId, b.styleId)
   );
   const perStyleCounts = new Map<string, number>();
-  return Object.freeze(
+  const baseSlices = Object.freeze(
     rawSlices.map((slice) => {
       const index = perStyleCounts.get(slice.styleId) ?? 0;
       perStyleCounts.set(slice.styleId, index + 1);
@@ -940,27 +1117,73 @@ function buildProjectedSourceStyleSlices(
       });
     })
   );
+  return {
+    baseSlices,
+    hasInheritingSlices: hasInheritingStyles && baseSlices.length > 0,
+  };
+}
+
+function remapSlicesWithBase(
+  slices: readonly QuickEditSourceStyleSlice[],
+  base: AppearanceSource
+): readonly QuickEditSourceStyleSlice[] {
+  const resolvedByStyle = new Map<QuickEditSourceStyle, QuickEditSourceAppearance>();
+  return Object.freeze(
+    slices.map((slice) => {
+      const inherit = slice.style.inherit;
+      if (!inherit?.background && !inherit?.windowHeader && !inherit?.sourceFilters) {
+        return slice;
+      }
+      let appearance = resolvedByStyle.get(slice.style);
+      if (!appearance) {
+        appearance = resolveQuickEditSourceStyleAppearance(base, slice.style);
+        resolvedByStyle.set(slice.style, appearance);
+      }
+      return Object.freeze({ ...slice, appearance });
+    })
+  );
 }
 
 /**
  * Projects authored source styles onto visible half-open result-time slices without
  * mutating the time map or authored anchors. Identical inputs return cached identities.
+ * When `base` is provided, slices with inherited families resolve live against `base`
+ * and cache by `(base.background, base.windowHeader, base.sourceFilters)` pointer identity.
+ * Geometry-only callers may omit `base`.
  */
 export function projectQuickEditSourceStyles(
   styles: readonly QuickEditSourceStyle[] | undefined,
-  segments: readonly ReviewTimeSegment[]
+  segments: readonly ReviewTimeSegment[],
+  base?: AppearanceSource
 ): readonly QuickEditSourceStyleSlice[] {
   if (!styles?.length || !segments.length) return EMPTY_SLICES;
   let bySegments = projectedStyleCollections.get(styles);
-  const cached = bySegments?.get(segments);
-  if (cached) return cached;
-  const projected = buildProjectedSourceStyleSlices(styles, segments);
-  if (!bySegments) {
-    bySegments = new WeakMap();
-    projectedStyleCollections.set(styles, bySegments);
+  let entry = bySegments?.get(segments);
+  if (!entry) {
+    entry = buildProjectedSourceStyleCacheEntry(styles, segments);
+    if (!bySegments) {
+      bySegments = new WeakMap();
+      projectedStyleCollections.set(styles, bySegments);
+    }
+    bySegments.set(segments, entry);
   }
-  bySegments.set(segments, projected);
-  return projected;
+  if (!base || !entry.hasInheritingSlices) {
+    return entry.baseSlices;
+  }
+  if (
+    entry.lastResolvedSlices &&
+    entry.lastBaseBackground === base.background &&
+    entry.lastBaseWindowHeader === base.windowHeader &&
+    entry.lastBaseSourceFilters === base.sourceFilters
+  ) {
+    return entry.lastResolvedSlices;
+  }
+  const resolved = remapSlicesWithBase(entry.baseSlices, base);
+  entry.lastBaseBackground = base.background;
+  entry.lastBaseWindowHeader = base.windowHeader;
+  entry.lastBaseSourceFilters = base.sourceFilters;
+  entry.lastResolvedSlices = resolved;
+  return resolved;
 }
 
 /** Half-open `[start, end)` selection for a projected source-style slice at result time. */
@@ -978,7 +1201,8 @@ export function resolveQuickEditSourceStyleSliceAtTime(
 
 /**
  * Resolves the effective source appearance at result time without per-frame copying.
- * Active slices override all three families; absent header/filters in a slice stay off.
+ * Active slices return their pre-resolved frozen appearance; absent custom header/filters
+ * stay off while inherited families reflect the projected base.
  */
 export function resolveQuickEditSourceAppearanceAtTime(
   base: AppearanceSource,
