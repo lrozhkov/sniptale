@@ -50,9 +50,11 @@ import type { CursorFocusPath } from '../../features/video/project/cursor-focus-
 import type { QuickEditFocusKeyEasing } from '../../features/video/review/advanced/focus-keyframes';
 import {
   ReviewFocusActiveKeyBar,
+  ReviewFocusKeyTransitionControl,
   ReviewFocusPointsSection,
   resolveEditableFocusTarget,
 } from './focus-keyframe-panel';
+import { resolveFocusKeyLabel } from './keyframe-markers';
 import {
   ReviewButton,
   ReviewInterval,
@@ -126,6 +128,7 @@ export function ReviewZoomInspector(props: {
   canAddKey?: boolean | undefined;
   onSelectKey?(keyId: string): void;
   onAddKey?(): void;
+  onAddKeyAtPhase?: ((phase: number) => void) | undefined;
   onDeleteKey?(keyId: string): void;
   onRecoverKey?(keyId: string): void;
   onChangeKeyTransition?(keyId: string, transition: QuickEditFocusKeyEasing): void;
@@ -206,6 +209,23 @@ export function ReviewZoomInspector(props: {
       {translate('gallery.videoReview.focusSelectKeyNotice')}
     </p>
   ) : null;
+  const isKeyedZoom = zoom && Boolean(region.keys?.length);
+  const nextZoomKey =
+    isKeyedZoom && target.selectedKey && !target.isTerminal
+      ? region.keys?.[target.selectedIndex + 1]
+      : undefined;
+  const zoomKeyTransitionControl =
+    isKeyedZoom &&
+    target.selectedKey &&
+    !target.isTerminal &&
+    nextZoomKey &&
+    props.onChangeKeyTransition ? (
+      <ReviewFocusKeyTransitionControl
+        selectedKey={target.selectedKey}
+        targetLabel={resolveFocusKeyLabel(region, nextZoomKey, target.selectedIndex + 1)}
+        onChange={(transition) => props.onChangeKeyTransition?.(target.selectedKey!.id, transition)}
+      />
+    ) : null;
   const followControls = (
     <CameraFollowTargetControls
       following={following}
@@ -266,16 +286,19 @@ export function ReviewZoomInspector(props: {
                   {poseRequiresKey ? (
                     followControls
                   ) : (
-                    <ReviewZoomPositionFields
-                      region={target.editableRegion}
-                      previewRegion={previewTarget.editableRegion}
-                      tool={tool}
-                      followCursor={following}
-                      hasKeys={!!region.keys?.length}
-                      onChange={changeTarget}
-                      onPreview={previewTargetPatch}
-                      placement={followControls}
-                    />
+                    <>
+                      <ReviewZoomPositionFields
+                        region={target.editableRegion}
+                        previewRegion={previewTarget.editableRegion}
+                        tool={tool}
+                        followCursor={following}
+                        hasKeys={!!region.keys?.length}
+                        onChange={changeTarget}
+                        onPreview={previewTargetPatch}
+                        placement={followControls}
+                      />
+                      {zoomKeyTransitionControl}
+                    </>
                   )}
                   {following ? (
                     <ReviewDetails
@@ -337,6 +360,7 @@ export function ReviewZoomInspector(props: {
                         canAddKey={props.canAddKey ?? false}
                         onSelectKey={props.onSelectKey}
                         onAddKey={() => props.onAddKey?.()}
+                        onAddKeyAtPhase={props.onAddKeyAtPhase}
                         onDeleteKey={(keyId) => props.onDeleteKey?.(keyId)}
                         onChangeTransition={(keyId, transition) =>
                           props.onChangeKeyTransition?.(keyId, transition)
@@ -349,7 +373,11 @@ export function ReviewZoomInspector(props: {
               : []),
             {
               id: 'animation',
-              label: translate('videoEditor.sidebar.inspectorGroupAnimation'),
+              label: translate(
+                isKeyedZoom
+                  ? 'gallery.videoReview.zoomIntervalAnimation'
+                  : 'videoEditor.sidebar.inspectorGroupAnimation'
+              ),
               icon: Waves,
               content: region.border ? (
                 <ReviewBorderAnimation

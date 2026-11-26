@@ -80,6 +80,7 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
               args.zoom.addKeyAtResultTime(zoomRegion.id, args.focusTime);
             else args.zoom.addKeyAtPlayhead();
           }}
+          onAddKeyAtPhase={(phase) => args.zoom.addKeyAtPhase(zoomRegion.id, phase)}
           onDeleteKey={(keyId) => args.zoom.deleteKey(zoomRegion.id, keyId)}
           onRecoverKey={(keyId) => {
             args.zoom.recoverKey(zoomRegion.id, keyId);

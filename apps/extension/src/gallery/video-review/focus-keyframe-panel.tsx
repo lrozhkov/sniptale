@@ -6,6 +6,8 @@ import {
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { quickEditFocusType } from '../../features/video/review/advanced/focus-layout';
 import {
+  MAX_QUICK_EDIT_FOCUS_KEYS,
+  MIN_FOCUS_KEY_GAP,
   materializeSpotlightFromKey,
   recoverUnreachableFocusKey,
   resolveQuickEditFocusKeyPresentedTime,
@@ -21,8 +23,37 @@ import type { QuickEditZoomRegionPatch } from '../../features/video/review/advan
 import { formatNumber, translate, useAppLocale, type AppLocale } from '../../platform/i18n';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
+import { focusKeyBoundaryKind, resolveFocusKeyLabel } from './keyframe-markers';
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+
+/** Shared outgoing transition selector for a non-terminal Focus keyframe. */
+export function ReviewFocusKeyTransitionControl(props: {
+  selectedKey: QuickEditFocusKey;
+  targetLabel?: string | undefined;
+  onChange(transition: QuickEditFocusKeyEasing): void;
+}) {
+  const label = props.targetLabel
+    ? translate('gallery.videoReview.focusKeyTransitionTo').replace('{target}', props.targetLabel)
+    : translate('gallery.videoReview.focusKeyTransition');
+  return (
+    <div data-ui="gallery.videoReview.focusKeyTransition">
+      <SegmentedRow<QuickEditFocusKeyEasing>
+        columns={3}
+        ariaLabel={label}
+        label={label}
+        layout={props.targetLabel ? 'stacked' : 'inline'}
+        value={props.selectedKey.transition ?? 'ease-in-out'}
+        options={[
+          { value: 'linear', label: translate('gallery.videoReview.focusCurveLinear') },
+          { value: 'ease-in-out', label: translate('gallery.videoReview.transitionSmooth') },
+          { value: 'hold', label: translate('gallery.videoReview.focusKeyHold') },
+        ]}
+        onChange={props.onChange}
+      />
+    </div>
+  );
+}
 
 interface EditableFocusTarget {
   selectedKey: QuickEditFocusKey | null;
@@ -295,7 +326,7 @@ export function ReviewFocusActiveKeyBar(props: {
   const prevKey = index > 0 ? keys[index - 1]! : null;
   const nextKey = index < 0 ? keys[0]! : index < keys.length - 1 ? keys[index + 1]! : null;
   const activeLabel = selected
-    ? `${translate('gallery.videoReview.focusKey').replace('{number}', String(index + 1))} · ${
+    ? `${resolveFocusKeyLabel(props.region, selected, index)} · ${
         presented === null
           ? translate('gallery.videoReview.focusKeyHidden')
           : translate('gallery.videoReview.intervalSeconds').replace(
@@ -355,12 +386,15 @@ export function ReviewFocusPointsSection(props: {
   canAddKey: boolean;
   onSelectKey(keyId: string): void;
   onAddKey(): void;
+  onAddKeyAtPhase?: ((phase: number) => void) | undefined;
   onDeleteKey(keyId: string): void;
   onChangeTransition(keyId: string, transition: QuickEditFocusKeyEasing): void;
   onRecoverKey(keyId: string): void;
 }) {
   const locale = useAppLocale();
   const keys = props.region.keys ?? [];
+  const isZoom = quickEditFocusType(props.region) === 'zoom';
+  const isKeyedZoom = isZoom && keys.length > 0;
   const selectedIndex = props.selectedKeyId
     ? keys.findIndex((key) => key.id === props.selectedKeyId)
     : -1;
@@ -373,7 +407,86 @@ export function ReviewFocusPointsSection(props: {
   const canRecover =
     selectedUnreachable &&
     selected !== null &&
+    focusKeyBoundaryKind(selected) === null &&
     recoverUnreachableFocusKey(props.region, selected.id, props.segments) !== null;
+
+  const startKey =
+    isKeyedZoom && keys[0] && focusKeyBoundaryKind(keys[0]) === 'start' ? keys[0] : null;
+  const endKey =
+    isKeyedZoom && keys.at(-1) && focusKeyBoundaryKind(keys.at(-1)!) === 'end'
+      ? keys.at(-1)!
+      : null;
+  const hasHeldBoundary = isKeyedZoom && (!startKey || !endKey);
+
+  const renderKeyRow = (key: QuickEditFocusKey, index: number, boundary?: 'start' | 'end') => {
+    const name = resolveFocusKeyLabel(props.region, key, index);
+    const presented = resolveQuickEditFocusKeyPresentedTime(props.region, key.at, props.segments);
+    const unreachable = presented === null;
+    const detail = unreachable
+      ? translate('gallery.videoReview.focusKeyHidden')
+      : `${translate('gallery.videoReview.intervalSeconds').replace(
+          '{value}',
+          formatNumber(presented, { maximumFractionDigits: 2 }, locale)
+        )} · ${formatFocusKeySummary(key, locale)}`;
+    return (
+      <ReviewButton
+        key={key.id}
+        label={boundary ? `${name} · ${detail}` : name}
+        data-focus-key-row={key.id}
+        data-focus-boundary={boundary}
+        data-focus-boundary-state={boundary ? 'authored' : undefined}
+        data-keyframe-unreachable={unreachable ? 'true' : undefined}
+        aria-pressed={selected?.id === key.id}
+        className="review-cursor-point-row"
+        onClick={() => props.onSelectKey(key.id)}
+      >
+        <span>{name}</span>
+        <span className="review-cursor-point-values">{detail}</span>
+      </ReviewButton>
+    );
+  };
+
+  const renderBoundaryRow = (boundary: 'start' | 'end') => {
+    const existing = boundary === 'start' ? startKey : endKey;
+    if (existing) {
+      const index = keys.findIndex((item) => item.id === existing.id);
+      return renderKeyRow(existing, index, boundary);
+    }
+    const phase = boundary === 'start' ? 0 : 1;
+    const name = translate(
+      boundary === 'start' ? 'gallery.videoReview.focusKeyStart' : 'gallery.videoReview.focusKeyEnd'
+    );
+    const presented = resolveQuickEditFocusKeyPresentedTime(props.region, phase, props.segments);
+    const unreachable = presented === null;
+    const canMaterialize =
+      !props.region.dormant &&
+      !unreachable &&
+      Boolean(props.onAddKeyAtPhase) &&
+      keys.length < MAX_QUICK_EDIT_FOCUS_KEYS &&
+      !keys.some((item) => Math.abs(item.at - phase) < MIN_FOCUS_KEY_GAP);
+    const detail = unreachable
+      ? translate('gallery.videoReview.focusKeyHidden')
+      : `${translate('gallery.videoReview.intervalSeconds').replace(
+          '{value}',
+          formatNumber(presented, { maximumFractionDigits: 2 }, locale)
+        )} · ${translate('gallery.videoReview.focusBoundaryHeld')}`;
+    return (
+      <ReviewButton
+        key={`boundary:${boundary}`}
+        label={`${name} · ${detail}`}
+        data-focus-boundary={boundary}
+        data-focus-boundary-state="held"
+        data-keyframe-unreachable={unreachable ? 'true' : undefined}
+        aria-pressed={false}
+        disabled={!canMaterialize}
+        className="review-cursor-point-row"
+        onClick={() => canMaterialize && props.onAddKeyAtPhase?.(phase)}
+      >
+        <span>{name}</span>
+        <span className="review-cursor-point-values">{detail}</span>
+      </ReviewButton>
+    );
+  };
 
   return (
     <div className="sniptale-parameter-stack" data-ui="gallery.videoReview.focusPointsSection">
@@ -383,40 +496,24 @@ export function ReviewFocusPointsSection(props: {
           role="group"
           aria-label={translate('gallery.videoReview.focusPoints')}
         >
-          {keys.map((key, index) => {
-            const label = translate('gallery.videoReview.focusKey').replace(
-              '{number}',
-              String(index + 1)
-            );
-            const presented = resolveQuickEditFocusKeyPresentedTime(
-              props.region,
-              key.at,
-              props.segments
-            );
-            const unreachable = presented === null;
-            return (
-              <ReviewButton
-                key={key.id}
-                label={label}
-                data-focus-key-row={key.id}
-                data-keyframe-unreachable={unreachable ? 'true' : undefined}
-                aria-pressed={selected?.id === key.id}
-                className="review-cursor-point-row"
-                onClick={() => props.onSelectKey(key.id)}
-              >
-                <span>{label}</span>
-                <span className="review-cursor-point-values">
-                  {unreachable
-                    ? translate('gallery.videoReview.focusKeyHidden')
-                    : `${translate('gallery.videoReview.intervalSeconds').replace(
-                        '{value}',
-                        formatNumber(presented, { maximumFractionDigits: 2 }, locale)
-                      )} · ${formatFocusKeySummary(key, locale)}`}
-                </span>
-              </ReviewButton>
-            );
-          })}
+          {isKeyedZoom ? (
+            <>
+              {renderBoundaryRow('start')}
+              {keys.map((key, index) =>
+                focusKeyBoundaryKind(key) === null ? renderKeyRow(key, index) : null
+              )}
+              {renderBoundaryRow('end')}
+            </>
+          ) : (
+            keys.map((key, index) => renderKeyRow(key, index))
+          )}
         </div>
+      ) : null}
+
+      {hasHeldBoundary ? (
+        <p data-ui="gallery.videoReview.focusBoundaryHoldHint" className="review-inspector-notice">
+          {translate('gallery.videoReview.focusBoundaryHoldHint')}
+        </p>
       ) : null}
 
       {selected && selectedUnreachable ? (
@@ -440,21 +537,11 @@ export function ReviewFocusPointsSection(props: {
         </div>
       ) : null}
 
-      {selected && !isTerminal ? (
-        <div data-ui="gallery.videoReview.focusKeyTransition">
-          <SegmentedRow<QuickEditFocusKeyEasing>
-            columns={3}
-            ariaLabel={translate('gallery.videoReview.focusKeyTransition')}
-            label={translate('gallery.videoReview.focusKeyTransition')}
-            value={selected.transition ?? 'ease-in-out'}
-            options={[
-              { value: 'linear', label: translate('gallery.videoReview.focusCurveLinear') },
-              { value: 'ease-in-out', label: translate('gallery.videoReview.transitionSmooth') },
-              { value: 'hold', label: translate('gallery.videoReview.focusKeyHold') },
-            ]}
-            onChange={(transition) => props.onChangeTransition(selected.id, transition)}
-          />
-        </div>
+      {!isZoom && selected && !isTerminal ? (
+        <ReviewFocusKeyTransitionControl
+          selectedKey={selected}
+          onChange={(transition) => props.onChangeTransition(selected.id, transition)}
+        />
       ) : null}
 
       <ReviewButton

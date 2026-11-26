@@ -51,8 +51,16 @@ import {
 } from '../../features/video/project/scene/focus-appearance';
 import { DEFAULT_CAMERA_PERSPECTIVE } from '../../features/video/project/motion/spatial';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import { evaluateQuickEditSpotlightKeyAtPhase } from '../../features/video/review/advanced/focus-keyframes';
-import { resolveEditableFocusTarget, ReviewFocusPointsSection } from './focus-keyframe-panel';
+import {
+  MAX_QUICK_EDIT_FOCUS_KEYS,
+  evaluateQuickEditSpotlightKeyAtPhase,
+} from '../../features/video/review/advanced/focus-keyframes';
+import {
+  ReviewFocusActiveKeyBar,
+  resolveEditableFocusTarget,
+  ReviewFocusPointsSection,
+} from './focus-keyframe-panel';
+import { ReviewInspectorPresentation } from './inspector-sections';
 import { ReviewZoomInspector } from './zoom-inspector';
 
 vi.mock('../../platform/i18n', async (original) => ({
@@ -1781,7 +1789,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   const onRecover = vi.fn();
   const onTransition = vi.fn();
 
-  // Non-terminal visible key shows outgoing transition, no hidden notice.
+  // Keyed Zoom points section shows Start/End choices and moves outgoing transition into Framing.
   act(() =>
     root.render(
       <ReviewFocusPointsSection
@@ -1791,6 +1799,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
         canAddKey
         onSelectKey={vi.fn()}
         onAddKey={vi.fn()}
+        onAddKeyAtPhase={vi.fn()}
         onDeleteKey={vi.fn()}
         onChangeTransition={onTransition}
         onRecoverKey={onRecover}
@@ -1798,7 +1807,12 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
     )
   );
   expect(host.querySelectorAll('[data-focus-key-row]')).toHaveLength(3);
-  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).not.toBeNull();
+  expect(host.querySelector('[data-focus-boundary="start"]')).not.toBeNull();
+  expect(host.querySelector('[data-focus-boundary="end"]')).not.toBeNull();
+  expect(
+    host.querySelector('[data-ui="gallery.videoReview.focusBoundaryHoldHint"]')
+  ).not.toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).toBeNull();
   expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyHiddenNotice"]')).toBeNull();
 
   // Cut-hidden interior key shows recovery notice and invokes onRecoverKey.
@@ -1811,6 +1825,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
         canAddKey
         onSelectKey={vi.fn()}
         onAddKey={vi.fn()}
+        onAddKeyAtPhase={vi.fn()}
         onDeleteKey={vi.fn()}
         onChangeTransition={onTransition}
         onRecoverKey={onRecover}
@@ -1825,13 +1840,60 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   act(() => recoverButton.click());
   expect(onRecover).toHaveBeenCalledWith('k2-hidden');
 
-  // Terminal key omits outgoing transition control.
+  // Non-Zoom family retains outgoing transition in Points and omits it on terminal keys.
+  const spotlightRegion = {
+    ...createQuickEditZoomRegion({ id: 'spot-pts', at: 0, duration: 8 }),
+    spotlight: createQuickEditSpotlight(),
+    keys: [
+      {
+        id: 'sk1',
+        at: 0.2,
+        family: 'spotlight' as const,
+        transition: 'linear' as const,
+        spotlight: {
+          area: { x: 0.1, y: 0.1, width: 0.3, height: 0.3 },
+          effect: 'dim' as const,
+          strength: 0.6,
+          blur: 8,
+          roundness: 0.05,
+        },
+      },
+      {
+        id: 'sk2',
+        at: 0.8,
+        family: 'spotlight' as const,
+        spotlight: {
+          area: { x: 0.2, y: 0.2, width: 0.3, height: 0.3 },
+          effect: 'dim' as const,
+          strength: 0.6,
+          blur: 8,
+          roundness: 0.05,
+        },
+      },
+    ],
+  };
   act(() =>
     root.render(
       <ReviewFocusPointsSection
-        region={region}
-        selectedKeyId="k3-last"
-        segments={segments}
+        region={spotlightRegion}
+        selectedKeyId="sk1"
+        canAddKey
+        onSelectKey={vi.fn()}
+        onAddKey={vi.fn()}
+        onDeleteKey={vi.fn()}
+        onChangeTransition={onTransition}
+        onRecoverKey={onRecover}
+      />
+    )
+  );
+  expect(host.querySelector('[data-focus-boundary]')).toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).not.toBeNull();
+
+  act(() =>
+    root.render(
+      <ReviewFocusPointsSection
+        region={spotlightRegion}
+        selectedKeyId="sk2"
         canAddKey
         onSelectKey={vi.fn()}
         onAddKey={vi.fn()}
@@ -1843,15 +1905,54 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).toBeNull();
 
-  // ReviewZoomInspector with followCursor ON keeps manual notice and manual coordinates accessible.
+  // ReviewZoomInspector in Show All renders outgoing Zoom transition once in Framing, never duplicated in Points.
+  act(() =>
+    root.render(
+      <ReviewInspectorPresentation value="all">
+        <ReviewZoomInspector
+          region={region}
+          selectedKeyId="k1"
+          canAddKey
+          onSelectKey={vi.fn()}
+          onAddKey={vi.fn()}
+          onAddKeyAtPhase={vi.fn()}
+          onDeleteKey={vi.fn()}
+          onRecoverKey={onRecover}
+          onChangeKeyTransition={onTransition}
+          onChange={vi.fn()}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </ReviewInspectorPresentation>
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusActiveKeyBar"]')).not.toBeNull();
+  expect(
+    host.querySelector('[data-ui="gallery.videoReview.focusFollowManualNotice"]')
+  ).not.toBeNull();
+  expect(host.querySelectorAll('[data-ui="gallery.videoReview.focusKeyTransition"]')).toHaveLength(
+    1
+  );
+  expect(
+    host.querySelector(
+      '[data-section="framing"] [data-ui="gallery.videoReview.focusKeyTransition"]'
+    )
+  ).not.toBeNull();
+  expect(
+    host.querySelector('[data-section="points"] [data-ui="gallery.videoReview.focusKeyTransition"]')
+  ).toBeNull();
+  expect(host.querySelector('[data-section="animation"]')).not.toBeNull();
+
+  // Keyed Zoom tab uses explicit interval label; terminal key omits outgoing transition in Framing.
   act(() =>
     root.render(
       <ReviewZoomInspector
         region={region}
-        selectedKeyId="k1"
+        selectedKeyId="k3-last"
         canAddKey
         onSelectKey={vi.fn()}
         onAddKey={vi.fn()}
+        onAddKeyAtPhase={vi.fn()}
         onDeleteKey={vi.fn()}
         onRecoverKey={onRecover}
         onChangeKeyTransition={onTransition}
@@ -1861,10 +1962,216 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
       />
     )
   );
-  expect(host.querySelector('[data-ui="gallery.videoReview.focusActiveKeyBar"]')).not.toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).toBeNull();
   expect(
-    host.querySelector('[data-ui="gallery.videoReview.focusFollowManualNotice"]')
-  ).not.toBeNull();
+    host.querySelector('[role="tab"][aria-label="gallery.videoReview.zoomIntervalAnimation"]') ??
+      [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+        tab.textContent?.includes('gallery.videoReview.zoomIntervalAnimation')
+      )
+  ).not.toBeUndefined();
+
+  // Unkeyed Zoom preserves original Animation tab label.
+  const { keys: _keys, ...unkeyedZoom } = region;
+  act(() =>
+    root.render(
+      <ReviewZoomInspector
+        region={unkeyedZoom}
+        onSelectKey={vi.fn()}
+        onAddKey={vi.fn()}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(
+    [...host.querySelectorAll('[role="tab"]')].find((tab) =>
+      tab.textContent?.includes('videoEditor.sidebar.inspectorGroupAnimation')
+    )
+  ).not.toBeUndefined();
+});
+
+it('exposes named Start and End boundary choices on keyed Zoom and disables blocked boundaries', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+
+  const onSelectKey = vi.fn();
+  const onAddKeyAtPhase = vi.fn();
+  const onDeleteKey = vi.fn();
+
+  const interiorOnly = {
+    ...createQuickEditZoomRegion({ id: 'z-bound', at: 0, duration: 4 }),
+    keys: [
+      {
+        id: 'mid',
+        at: 0.5,
+        family: 'zoom' as const,
+        transform: { scale: 2, centerX: 0.4, centerY: 0.6 },
+      },
+    ],
+  };
+
+  act(() =>
+    root.render(
+      <ReviewFocusPointsSection
+        region={interiorOnly}
+        selectedKeyId="mid"
+        canAddKey
+        onSelectKey={onSelectKey}
+        onAddKey={vi.fn()}
+        onAddKeyAtPhase={onAddKeyAtPhase}
+        onDeleteKey={onDeleteKey}
+        onChangeTransition={vi.fn()}
+        onRecoverKey={vi.fn()}
+      />
+    )
+  );
+  const startBtn = host.querySelector<HTMLButtonElement>('[data-focus-boundary="start"]')!;
+  const endBtn = host.querySelector<HTMLButtonElement>('[data-focus-boundary="end"]')!;
+  expect(startBtn.dataset['focusBoundaryState']).toBe('held');
+  expect(endBtn.dataset['focusBoundaryState']).toBe('held');
+  expect(startBtn.disabled).toBe(false);
+  expect(endBtn.disabled).toBe(false);
+  act(() => startBtn.click());
+  act(() => endBtn.click());
+  expect(onAddKeyAtPhase).toHaveBeenNthCalledWith(1, 0);
+  expect(onAddKeyAtPhase).toHaveBeenNthCalledWith(2, 1);
+
+  // Authored boundaries show Start/End names in both active key bar and points, and delete normally.
+  const authoredBounds = {
+    ...interiorOnly,
+    keys: [
+      {
+        id: 'start-k',
+        at: 0,
+        family: 'zoom' as const,
+        transform: { scale: 2, centerX: 0.4, centerY: 0.6 },
+      },
+      interiorOnly.keys[0]!,
+      {
+        id: 'end-k',
+        at: 1,
+        family: 'zoom' as const,
+        transform: { scale: 2, centerX: 0.4, centerY: 0.6 },
+      },
+    ],
+  };
+  act(() =>
+    root.render(
+      <>
+        <ReviewFocusActiveKeyBar
+          region={authoredBounds}
+          selectedKeyId="start-k"
+          canAddKey
+          onSelectKey={onSelectKey}
+          onAddKey={vi.fn()}
+        />
+        <ReviewFocusPointsSection
+          region={authoredBounds}
+          selectedKeyId="start-k"
+          canAddKey
+          onSelectKey={onSelectKey}
+          onAddKey={vi.fn()}
+          onAddKeyAtPhase={onAddKeyAtPhase}
+          onDeleteKey={onDeleteKey}
+          onChangeTransition={vi.fn()}
+          onRecoverKey={vi.fn()}
+        />
+      </>
+    )
+  );
+  expect(host.querySelector('.review-focus-key-current')?.textContent).toContain(
+    'gallery.videoReview.focusKeyStart'
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusBoundaryHoldHint"]')).toBeNull();
+  const authoredEndBtn = host.querySelector<HTMLButtonElement>('[data-focus-boundary="end"]')!;
+  expect(authoredEndBtn.dataset['focusBoundaryState']).toBe('authored');
+  expect(authoredEndBtn.dataset['focusKeyRow']).toBe('end-k');
+  act(() => authoredEndBtn.click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('end-k');
+  const deleteBtn = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
+  )!;
+  act(() => deleteBtn.click());
+  expect(onDeleteKey).toHaveBeenLastCalledWith('start-k');
+
+  // Cut-hidden start and gap-blocked end boundaries are disabled and never call onAddKeyAtPhase.
+  onAddKeyAtPhase.mockClear();
+  const cutStartSegments = buildReviewTimeMap(4, [
+    { id: 'cut-start', kind: 'cut', start: 0, end: 1, requestedStart: 0, requestedEnd: 1 },
+  ]);
+  const blockedRegion = {
+    ...createQuickEditZoomRegion({ id: 'z-blocked', at: 0, duration: 4 }),
+    sourceAnchor: { start: 0, end: 4 },
+    keys: [
+      {
+        id: 'near-end',
+        at: 0.9995,
+        family: 'zoom' as const,
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      },
+    ],
+  };
+  act(() =>
+    root.render(
+      <ReviewFocusPointsSection
+        region={blockedRegion}
+        selectedKeyId="near-end"
+        segments={cutStartSegments}
+        canAddKey={false}
+        onSelectKey={onSelectKey}
+        onAddKey={vi.fn()}
+        onAddKeyAtPhase={onAddKeyAtPhase}
+        onDeleteKey={onDeleteKey}
+        onChangeTransition={vi.fn()}
+        onRecoverKey={vi.fn()}
+      />
+    )
+  );
+  const cutStartBtn = host.querySelector<HTMLButtonElement>('[data-focus-boundary="start"]')!;
+  const gapEndBtn = host.querySelector<HTMLButtonElement>('[data-focus-boundary="end"]')!;
+  expect(cutStartBtn.disabled).toBe(true);
+  expect(cutStartBtn.dataset['keyframeUnreachable']).toBe('true');
+  expect(gapEndBtn.disabled).toBe(true);
+  act(() => cutStartBtn.click());
+  act(() => gapEndBtn.click());
+  expect(onAddKeyAtPhase).not.toHaveBeenCalled();
+
+  // Key cap reached disables unauthored boundaries.
+  const cappedRegion = {
+    ...createQuickEditZoomRegion({ id: 'z-capped', at: 0, duration: 4 }),
+    keys: Array.from({ length: MAX_QUICK_EDIT_FOCUS_KEYS }, (_, i) => ({
+      id: `k-${i}`,
+      at: 0.05 + (i * 0.9) / MAX_QUICK_EDIT_FOCUS_KEYS,
+      family: 'zoom' as const,
+      transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+    })),
+  };
+  act(() =>
+    root.render(
+      <ReviewFocusPointsSection
+        region={cappedRegion}
+        selectedKeyId="k-0"
+        canAddKey={false}
+        onSelectKey={onSelectKey}
+        onAddKey={vi.fn()}
+        onAddKeyAtPhase={onAddKeyAtPhase}
+        onDeleteKey={onDeleteKey}
+        onChangeTransition={vi.fn()}
+        onRecoverKey={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector<HTMLButtonElement>('[data-focus-boundary="start"]')!.disabled).toBe(
+    true
+  );
+  expect(host.querySelector<HTMLButtonElement>('[data-focus-boundary="end"]')!.disabled).toBe(true);
 });
 
 it('uses default Lens appearance instead of custom baseline when optional key fields are absent', () => {

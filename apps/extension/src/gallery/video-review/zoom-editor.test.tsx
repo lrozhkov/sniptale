@@ -11,6 +11,7 @@ import {
   createQuickEditBorder,
   createQuickEditSpotlight,
 } from '../../features/video/project/scene/focus-appearance';
+import { evaluateQuickEditZoomKeyAtPhase } from '../../features/video/review/advanced/focus-keyframes';
 import { ReviewFocusActiveKeyBar, resolveEditableFocusTarget } from './focus-keyframe-panel';
 import { ReviewZoomInspector } from './zoom-inspector';
 import { translate } from '../../platform/i18n';
@@ -1285,3 +1286,252 @@ it('adds and selects Focus keys from result time via onSelectKey and ignores inv
   expect(onSelectKey).not.toHaveBeenCalled();
   expect(editor.selectedKeyId).toBe(firstKeyId);
 });
+
+it('seeds and pins Zoom boundaries without changing the evaluated pose', () => {
+  const keyed: QuickEditZoomRegion = {
+    ...region('keyed', 2, 6),
+    sourceAnchor: { start: 2, end: 6 },
+    keys: [
+      {
+        id: 'k-mid',
+        family: 'zoom',
+        at: 0.4,
+        transition: 'linear',
+        transform: { scale: 2.2, centerX: 0.3, centerY: 0.7 },
+      },
+      {
+        id: 'k-late',
+        family: 'zoom',
+        at: 0.75,
+        transform: { scale: 3.1, centerX: 0.7, centerY: 0.4 },
+      },
+    ],
+  };
+  const samplePhases = [0, 0.2, 0.4, 0.6, 0.75, 0.9, 1];
+  const beforePoses = samplePhases.map((phase) => evaluateQuickEditZoomKeyAtPhase(keyed, phase));
+
+  let state: QuickEditZoomState = { enabled: true, regions: [keyed] };
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+  function Harness({ timeMap }: { timeMap?: ReturnType<typeof buildReviewTimeMap> }) {
+    const [zoom, setZoom] = useState<QuickEditZoomState>(state);
+    state = zoom;
+    editor = useReviewZoomEditor({
+      zoom,
+      setZoom,
+      timelineDuration: 10,
+      ...(timeMap ? { timeMap } : {}),
+    });
+    return null;
+  }
+
+  act(() => root.render(<Harness />));
+
+  let startId: string | null = null;
+  let endId: string | null = null;
+  act(() => {
+    startId = editor.addKeyAtPhase(keyed.id, 0);
+  });
+  act(() => {
+    endId = editor.addKeyAtPhase(keyed.id, 1);
+  });
+  expect(startId).toEqual(expect.any(String));
+  expect(endId).toEqual(expect.any(String));
+  const afterMaterialize = state.regions[0]!;
+  expect(afterMaterialize.keys?.map((item) => item.at)).toEqual([0, 0.4, 0.75, 1]);
+  for (const [index, phase] of samplePhases.entries()) {
+    const actual = evaluateQuickEditZoomKeyAtPhase(afterMaterialize, phase);
+    expect(actual).toEqual({
+      scale: expect.closeTo(beforePoses[index]!.scale, 10),
+      centerX: expect.closeTo(beforePoses[index]!.centerX, 10),
+      centerY: expect.closeTo(beforePoses[index]!.centerY, 10),
+    });
+  }
+
+  // Boundary keys stay pinned when moveKey is called.
+  act(() => {
+    editor.moveKey(keyed.id, startId!, 0.15);
+    editor.moveKey(keyed.id, endId!, 0.85);
+  });
+  expect(state.regions[0]!.keys?.map((item) => item.at)).toEqual([0, 0.4, 0.75, 1]);
+
+  const cutStart = buildReviewTimeMap(10, [
+    { id: 'cut-start', kind: 'cut', start: 0, end: 3, requestedStart: 0, requestedEnd: 3 },
+  ]);
+  act(() => root.render(<Harness timeMap={cutStart} />));
+  act(() => {
+    expect(editor.recoverKey(keyed.id, startId!)).toBe(false);
+  });
+  expect(state.regions[0]!.keys?.[0]?.at).toBe(0);
+  act(() => {
+    editor.deleteKey(keyed.id, startId!);
+    editor.deleteKey(keyed.id, endId!);
+  });
+  expect(state.regions[0]!.keys?.map((item) => item.id)).toEqual(['k-mid', 'k-late']);
+  const beforeCutRefusal = state;
+  act(() => {
+    expect(editor.addKeyAtPhase(keyed.id, 0)).toBeNull();
+  });
+  expect(state).toBe(beforeCutRefusal);
+});
+
+it('keeps ordinary Zoom key moves inside (0, 1) while preserving near-edge recovery and adjacent gaps', () => {
+  const spotlight = createQuickEditSpotlight();
+  const zoomRegion: QuickEditZoomRegion = {
+    ...region('zoom-bounds', 0, 10),
+    keys: [
+      {
+        id: 'z-near-start',
+        family: 'zoom',
+        at: 0.0002,
+        transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'z-mid',
+        family: 'zoom',
+        at: 0.0015,
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'z-late',
+        family: 'zoom',
+        at: 0.9985,
+        transform: { scale: 2.5, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'z-near-end',
+        family: 'zoom',
+        at: 0.9998,
+        transform: { scale: 3, centerX: 0.5, centerY: 0.5 },
+      },
+    ],
+  };
+  const singleZoom: QuickEditZoomRegion = {
+    ...region('zoom-single', 0, 10),
+    keys: [
+      {
+        id: 'z-only',
+        family: 'zoom',
+        at: 0.4,
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      },
+    ],
+  };
+  const spotRegion: QuickEditZoomRegion = {
+    ...withReviewFocusType(region('spot-bounds', 0, 10), 'spotlight'),
+    keys: [
+      {
+        id: 's-only',
+        family: 'spotlight',
+        at: 0.4,
+        spotlight: {
+          area: spotlight.area,
+          effect: 'dim',
+          strength: spotlight.strength,
+          blur: spotlight.blur,
+          roundness: spotlight.roundness,
+        },
+      },
+    ],
+  };
+  let state: QuickEditZoomState = {
+    enabled: true,
+    regions: [zoomRegion, singleZoom, spotRegion],
+  };
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+  function Harness() {
+    const [zoom, setZoom] = useState<QuickEditZoomState>(state);
+    state = zoom;
+    editor = useReviewZoomEditor({ zoom, setZoom, timelineDuration: 10 });
+    return null;
+  }
+  act(() => root.render(<Harness />));
+
+  // Ordinary single Zoom key cannot be moved to exact 0 or 1, but accepts interior bounds.
+  act(() => {
+    editor.moveKey('zoom-single', 'z-only', 0);
+    editor.moveKey('zoom-single', 'z-only', 1);
+  });
+  expect(state.regions[1]!.keys![0]!.at).toBe(0.4);
+
+  act(() => editor.moveKey('zoom-single', 'z-only', 0.001));
+  expect(state.regions[1]!.keys![0]!.at).toBe(0.001);
+  act(() => editor.moveKey('zoom-single', 'z-only', 0.999));
+  expect(state.regions[1]!.keys![0]!.at).toBe(0.999);
+
+  // Stored very-near-edge ordinary Zoom keys can move away while respecting neighbor min gap.
+  act(() => {
+    editor.moveKey('zoom-bounds', 'z-near-start', 0);
+    editor.moveKey('zoom-bounds', 'z-near-start', 0.0001);
+    editor.moveKey('zoom-bounds', 'z-near-start', 0.0006);
+  });
+  expect(state.regions[0]!.keys![0]!.at).toBe(0.0002);
+  act(() => editor.moveKey('zoom-bounds', 'z-near-start', 0.0005));
+  expect(state.regions[0]!.keys![0]!.at).toBe(0.0005);
+
+  act(() => {
+    editor.moveKey('zoom-bounds', 'z-near-end', 1);
+    editor.moveKey('zoom-bounds', 'z-near-end', 0.9999);
+    editor.moveKey('zoom-bounds', 'z-near-end', 0.9994);
+  });
+  expect(state.regions[0]!.keys![3]!.at).toBe(0.9998);
+  act(() => editor.moveKey('zoom-bounds', 'z-near-end', 0.9995));
+  expect(state.regions[0]!.keys![3]!.at).toBe(0.9995);
+
+  // Non-Zoom families still allow moving keys to exact 0 and 1.
+  act(() => editor.moveKey('spot-bounds', 's-only', 0));
+  expect(state.regions[2]!.keys![0]!.at).toBe(0);
+  act(() => editor.moveKey('spot-bounds', 's-only', 1));
+  expect(state.regions[2]!.keys![0]!.at).toBe(1);
+});
+
+it.each(['zoom', 'spotlight'] as const)(
+  'allows result-time Add Key at a final Cut splice for %s while rejecting unreachable direct phases',
+  (family) => {
+    const cut = {
+      id: 'cut-tail',
+      kind: 'cut' as const,
+      start: 4,
+      end: 7,
+      requestedStart: 4,
+      requestedEnd: 7,
+    };
+    const timeMap = buildReviewTimeMap(10, [cut]);
+    const base: QuickEditZoomRegion = {
+      ...withReviewFocusType(region(`focus-${family}`, 2, 4), family),
+      sourceAnchor: { start: 2, end: 6 },
+    };
+    let state: QuickEditZoomState = { enabled: true, regions: [base] };
+    let editor!: ReturnType<typeof useReviewZoomEditor>;
+    function Harness() {
+      const [zoom, setZoom] = useState<QuickEditZoomState>(state);
+      state = zoom;
+      editor = useReviewZoomEditor({
+        zoom,
+        setZoom,
+        timelineDuration: 7,
+        timeMap,
+      });
+      return null;
+    }
+    act(() => root.render(<Harness />));
+
+    // Unreachable direct phases (cut-hidden tail and splice boundary via explicit phase) are rejected.
+    const beforeDirectRefusal = state;
+    act(() => {
+      expect(editor.addKeyAtPhase(base.id, 1)).toBeNull();
+      expect(editor.addKeyAtPhase(base.id, 0.5)).toBeNull();
+    });
+    expect(state).toBe(beforeDirectRefusal);
+
+    // Ordinary result-time Add Key at the final visible Cut splice (result 4 -> phase 0.5) stays allowed.
+    expect(editor.canAddKeyAtResultTime(base.id, 4)).toBe(true);
+    let createdId: string | null = null;
+    act(() => {
+      createdId = editor.addKeyAtResultTime(base.id, 4);
+    });
+    expect(createdId).toEqual(expect.any(String));
+    expect(state.regions[0]!.keys).toHaveLength(1);
+    expect(state.regions[0]!.keys![0]!.at).toBeCloseTo(0.5, 6);
+    expect(state.regions[0]!.keys![0]!.family).toBe(family);
+  }
+);

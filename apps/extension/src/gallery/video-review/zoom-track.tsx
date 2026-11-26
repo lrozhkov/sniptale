@@ -35,9 +35,13 @@ import {
 import { reviewTrackStatusButtonClassName, reviewTimeLabel } from './controls';
 import { reviewTimelinePointerSource, type ReviewTrackProjection } from './track-projection';
 import { useReviewDragEscape } from './timeline-drag';
-import { ReviewKeyframeMarkers } from './keyframe-markers';
 import {
-  MIN_FOCUS_KEY_GAP,
+  focusKeyBoundaryKind,
+  resolveFocusKeyLabel,
+  resolveFocusKeyMoveBounds,
+  ReviewKeyframeMarkers,
+} from './keyframe-markers';
+import {
   resolveQuickEditFocusKeyPresentedTime,
   resolveQuickEditFocusPhaseAtResultTime,
 } from '../../features/video/review/advanced/focus-keyframes';
@@ -685,6 +689,8 @@ function ReviewZoomRegionBlock(
     props;
   const { cutOverlap, kindLabel, label, style } = reviewZoomBlockPresentation(props);
   const locale = useAppLocale();
+  const isKeyedZoom =
+    quickEditFocusType(authoredRegion) === 'zoom' && (authoredRegion.keys?.length ?? 0) > 0;
   const scaleLabel = `${formatNumber(region.transform.scale, { maximumFractionDigits: 1 }, locale)}×`;
   const tone = reviewTimelineItemTone(props.selected, 'focus');
   const suppressMarkerClick = useRef(false);
@@ -753,11 +759,9 @@ function ReviewZoomRegionBlock(
       if (!key) return;
       const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, key.at, segments);
       if (presented === null) return;
-      const minAt = index > 0 ? authoredRegion.keys[index - 1]!.at + MIN_FOCUS_KEY_GAP : 0;
-      const maxAt =
-        index < authoredRegion.keys.length - 1
-          ? authoredRegion.keys[index + 1]!.at - MIN_FOCUS_KEY_GAP
-          : 1;
+      const bounds = resolveFocusKeyMoveBounds(authoredRegion.keys, index);
+      if (!bounds) return;
+      const { minAt, maxAt } = bounds;
       const admission = deferReviewGesture(
         props.beforeAction,
         () => props.onSelectKey?.(region.id, keyId),
@@ -819,10 +823,8 @@ function ReviewZoomRegionBlock(
     const at = props.keyDraft?.keyId === key.id ? props.keyDraft.at : key.at;
     const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, at, segments);
     const unreachable = presented === null;
-    const markerLabel = translate('gallery.videoReview.focusKey').replace(
-      '{number}',
-      String(index + 1)
-    );
+    const boundary = focusKeyBoundaryKind(key);
+    const markerLabel = resolveFocusKeyLabel(authoredRegion, key, index);
     const title = unreachable
       ? `${markerLabel} · ${translate('gallery.videoReview.focusKeyHidden')}`
       : `${markerLabel} · ${reviewTimeLabel(presented)}`;
@@ -833,7 +835,8 @@ function ReviewZoomRegionBlock(
       title,
       selected: props.selected && props.selectedKeyId === key.id,
       unreachable,
-      draggable: !unreachable,
+      draggable: !unreachable && boundary === null,
+      decorativeBoundary: boundary ?? undefined,
     };
   });
   return (
@@ -854,13 +857,13 @@ function ReviewZoomRegionBlock(
       }
       tabIndex={0}
       aria-label={label}
-      title={`${label}${region.spotlight || region.border ? '' : ` · ${scaleLabel}`}`}
+      title={`${label}${region.spotlight || region.border || isKeyedZoom ? '' : ` · ${scaleLabel}`}`}
       data-review-hint={reviewTimelineHint(
         kindLabel,
         region.start,
         region.end,
         [
-          region.spotlight || region.border ? '' : scaleLabel,
+          region.spotlight || region.border || isKeyedZoom ? '' : scaleLabel,
           cutOverlap ? translate('gallery.videoReview.cutOverlapHint') : '',
         ]
           .filter(Boolean)
@@ -1009,7 +1012,9 @@ function ReviewZoomRegionBlock(
                     : 'gallery.videoReview.zoomRegionLabel'
           )}
           value={
-            region.effect === '3d' || region.spotlight || region.border ? undefined : scaleLabel
+            region.effect === '3d' || region.spotlight || region.border || isKeyedZoom
+              ? undefined
+              : scaleLabel
           }
         />
       </span>
@@ -1017,6 +1022,7 @@ function ReviewZoomRegionBlock(
         pillSelected={props.selected}
         dataAttr="focus-key"
         markers={keyMarkers}
+        verticalBand={isKeyedZoom ? 'top' : 'center'}
         suppressClickRef={suppressMarkerClick}
         onSelect={(keyId) =>
           (props.beforeAction ?? ((action) => action()))(() =>

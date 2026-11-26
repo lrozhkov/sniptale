@@ -1101,3 +1101,210 @@ it.each([
     );
   }
 );
+
+it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', async () => {
+  const onDragCommit = vi.fn();
+  const onSelectKey = vi.fn();
+  const keyedNarrow: QuickEditZoomRegion = {
+    ...zoom('narrow', 2, 2.24),
+    transform: { scale: 2.5, centerX: 0.5, centerY: 0.5 },
+    keys: [
+      {
+        id: 'start-k',
+        at: 0,
+        family: 'zoom',
+        transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'mid-k',
+        at: 0.5,
+        family: 'zoom',
+        transform: { scale: 2.2, centerX: 0.5, centerY: 0.5 },
+      },
+      { id: 'end-k', at: 1, family: 'zoom', transform: { scale: 3, centerX: 0.5, centerY: 0.5 } },
+    ],
+  };
+  const track = renderTrack([keyedNarrow], onDragCommit, null, {
+    selectedId: 'narrow',
+    selectedKeyId: 'start-k',
+    onSelectKey,
+  });
+  const block = track.blocks[0]!;
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+
+  // Keyed Zoom omits static scale suffix from pill text, title, and hover hint.
+  expect(block.textContent).not.toContain('2.5×');
+  expect(block.title).not.toContain('2.5×');
+  expect(block.dataset['reviewHint']).not.toContain('2.5×');
+
+  // Start and End boundary marks are decorative and non-hit-tested; only interior key is interactive.
+  const startMark = block.querySelector<HTMLElement>('[data-focus-boundary-mark="start"]')!;
+  const endMark = block.querySelector<HTMLElement>('[data-focus-boundary-mark="end"]')!;
+  expect(startMark.getAttribute('aria-hidden')).toBe('true');
+  expect(startMark.className).toContain('pointer-events-none');
+  expect(startMark.dataset['focusBoundarySelected']).toBe('true');
+  expect(endMark.getAttribute('aria-hidden')).toBe('true');
+  expect(endMark.className).toContain('pointer-events-none');
+  expect(block.querySelectorAll('[data-focus-key]')).toHaveLength(1);
+  const midMarker = block.querySelector<HTMLElement>('[data-focus-key="mid-k"]')!;
+  expect(midMarker).not.toBeNull();
+  expect(midMarker.className).toContain('top-[3px]');
+  expect(midMarker.className).not.toContain('top-1/2');
+
+  // Horizontal trim grips keep default neutral z-index and remain unobstructed on the narrow pill.
+  const startEdge = block.querySelector<HTMLElement>('[data-zoom-edge="start"]')!;
+  expect(startEdge.style.zIndex).toBe('');
+  await track.event(startEdge, 'pointerdown', 200);
+  await track.event(block, 'pointermove', 150, true);
+  await track.event(block, 'pointerup', 150, true);
+  expect(onDragCommit).toHaveBeenCalledWith(
+    'narrow',
+    expect.objectContaining({ start: expect.closeTo(1.5, 4), end: 2.24 }),
+    'start'
+  );
+
+  const endEdge = block.querySelector<HTMLElement>('[data-zoom-edge="end"]')!;
+  expect(endEdge.style.zIndex).toBe('');
+  await track.event(endEdge, 'pointerdown', 224);
+  await track.event(block, 'pointermove', 300, true);
+  await track.event(block, 'pointerup', 300, true);
+  expect(onDragCommit).toHaveBeenCalledWith(
+    'narrow',
+    expect.objectContaining({ start: 2, end: expect.closeTo(3, 4) }),
+    'end'
+  );
+  expect(onSelectKey).not.toHaveBeenCalled();
+
+  // Non-Zoom keyed pills keep their established center vertical band.
+  const spotlight = createQuickEditSpotlight();
+  const keyedSpotlight: QuickEditZoomRegion = {
+    ...zoom('spot', 4, 6),
+    spotlight,
+    keys: [
+      {
+        id: 'spot-k',
+        at: 0.5,
+        family: 'spotlight',
+        spotlight: {
+          area: spotlight.area,
+          effect: 'dim',
+          strength: spotlight.strength,
+          blur: spotlight.blur,
+          roundness: spotlight.roundness,
+        },
+      },
+    ],
+  };
+  const spotlightTrack = renderTrack([keyedSpotlight], vi.fn(), null, {
+    selectedId: 'spot',
+    selectedKeyId: 'spot-k',
+  });
+  const spotMarker = spotlightTrack.blocks[0]!.querySelector<HTMLElement>(
+    '[data-focus-key="spot-k"]'
+  )!;
+  expect(spotMarker.className).toContain('top-1/2');
+  expect(spotMarker.className).not.toContain('top-[3px]');
+});
+
+it('clamps ordinary Zoom key drags inside (0, 1) and lets stored near-edge keys move away', async () => {
+  const onMoveKey = vi.fn();
+  const keyed: QuickEditZoomRegion = {
+    ...zoom('a', 0, 10),
+    keys: [
+      { id: 'k1', at: 0.2, family: 'zoom', transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 } },
+      { id: 'k2', at: 0.8, family: 'zoom', transform: { scale: 2, centerX: 0.5, centerY: 0.5 } },
+    ],
+  };
+  const track = renderTrack([keyed], vi.fn(), null, {
+    selectedId: 'a',
+    selectedKeyId: 'k1',
+    onMoveKey,
+    onSelectKey: vi.fn(),
+  });
+  const block = track.blocks[0]!;
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      target.dispatchEvent(event);
+    });
+  const k1 = block.querySelector<HTMLElement>('[data-focus-key="k1"]')!;
+  const k2 = block.querySelector<HTMLElement>('[data-focus-key="k2"]')!;
+
+  await dispatchPointer(k1, 'pointerdown', 200, 1);
+  await dispatchPointer(block, 'pointermove', 0, 1);
+  expect(Number.parseFloat(k1.style.left)).toBeCloseTo(0.1, 4);
+  await dispatchPointer(block, 'pointerup', 0, 1);
+  expect(onMoveKey).toHaveBeenLastCalledWith('a', 'k1', 0.001);
+
+  await dispatchPointer(k2, 'pointerdown', 800, 2);
+  await dispatchPointer(block, 'pointermove', 1000, 2);
+  expect(Number.parseFloat(k2.style.left)).toBeCloseTo(99.9, 4);
+  await dispatchPointer(block, 'pointerup', 1000, 2);
+  expect(onMoveKey).toHaveBeenLastCalledWith('a', 'k2', 0.999);
+
+  // Stored very-near-edge ordinary keys can move away from the edge within neighbor gap bounds.
+  onMoveKey.mockClear();
+  const nearEdge: QuickEditZoomRegion = {
+    ...zoom('near', 0, 10),
+    keys: [
+      {
+        id: 'near-start',
+        at: 0.0002,
+        family: 'zoom',
+        transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'tight-left',
+        at: 0.0015,
+        family: 'zoom',
+        transform: { scale: 1.8, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'tight-right',
+        at: 0.9985,
+        family: 'zoom',
+        transform: { scale: 2.2, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'near-end',
+        at: 0.9998,
+        family: 'zoom',
+        transform: { scale: 2.5, centerX: 0.5, centerY: 0.5 },
+      },
+    ],
+  };
+  const nearTrack = renderTrack([nearEdge], vi.fn(), null, {
+    selectedId: 'near',
+    selectedKeyId: 'near-start',
+    onMoveKey,
+    onSelectKey: vi.fn(),
+  });
+  const nearBlock = nearTrack.blocks[0]!;
+  Object.assign(nearBlock, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const nearStart = nearBlock.querySelector<HTMLElement>('[data-focus-key="near-start"]')!;
+  const nearEnd = nearBlock.querySelector<HTMLElement>('[data-focus-key="near-end"]')!;
+
+  await dispatchPointer(nearStart, 'pointerdown', 0.2, 3);
+  await dispatchPointer(nearBlock, 'pointermove', 20, 3);
+  await dispatchPointer(nearBlock, 'pointerup', 20, 3);
+  expect(onMoveKey).toHaveBeenLastCalledWith('near', 'near-start', expect.closeTo(0.0005, 6));
+
+  await dispatchPointer(nearEnd, 'pointerdown', 999.8, 4);
+  await dispatchPointer(nearBlock, 'pointermove', 980, 4);
+  await dispatchPointer(nearBlock, 'pointerup', 980, 4);
+  expect(onMoveKey).toHaveBeenLastCalledWith('near', 'near-end', expect.closeTo(0.9995, 6));
+});

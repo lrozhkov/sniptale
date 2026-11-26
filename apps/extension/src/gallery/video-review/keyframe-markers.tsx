@@ -4,8 +4,13 @@ import type {
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
-import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
+import {
+  MIN_FOCUS_KEY_GAP,
+  resolveQuickEditFocusKeyPresentedTime,
+  type QuickEditFocusKey,
+} from '../../features/video/review/advanced/focus-keyframes';
 import { projectReviewCursorMotions } from '../../features/video/review/timeline-placement';
+import { translate } from '../../platform/i18n';
 
 interface ReviewKeyframeMarkerItem {
   id: string;
@@ -15,10 +20,56 @@ interface ReviewKeyframeMarkerItem {
   selected: boolean;
   unreachable?: boolean;
   draggable?: boolean;
+  decorativeBoundary?: 'start' | 'end' | undefined;
 }
 
 const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
+
+/** Identifies a Zoom key attached to an interval boundary. */
+export function focusKeyBoundaryKind(key: QuickEditFocusKey): 'start' | 'end' | null {
+  if (key.family !== 'zoom') return null;
+  if (key.at === 0) return 'start';
+  if (key.at === 1) return 'end';
+  return null;
+}
+
+/**
+ * Resolves the allowed phase interval [minAt, maxAt] for moving an existing Focus key.
+ * Ordinary interior Zoom keys stay strictly inside (0, 1) so dragging to a pill edge
+ * never turns them into pinned Start/End boundary keys, while already near-edge keys
+ * can still move away from the edge.
+ */
+export function resolveFocusKeyMoveBounds(
+  keys: readonly QuickEditFocusKey[],
+  index: number
+): { minAt: number; maxAt: number } | null {
+  const key = keys[index];
+  if (!key || focusKeyBoundaryKind(key) !== null) return null;
+  const isInteriorZoom = key.family === 'zoom';
+  const minEdge = isInteriorZoom ? Math.min(key.at, MIN_FOCUS_KEY_GAP) : 0;
+  const maxEdge = isInteriorZoom ? Math.max(key.at, 1 - MIN_FOCUS_KEY_GAP) : 1;
+  const minAt = index > 0 ? keys[index - 1]!.at + MIN_FOCUS_KEY_GAP : minEdge;
+  const maxAt = index < keys.length - 1 ? keys[index + 1]!.at - MIN_FOCUS_KEY_GAP : maxEdge;
+  return { minAt, maxAt };
+}
+
+/** Names boundary keys and keeps interior numbers stable when a boundary is added. */
+export function resolveFocusKeyLabel(
+  region: QuickEditZoomRegion,
+  key: QuickEditFocusKey,
+  index: number
+): string {
+  const boundary = focusKeyBoundaryKind(key);
+  if (boundary === 'start') return translate('gallery.videoReview.focusKeyStart');
+  if (boundary === 'end') return translate('gallery.videoReview.focusKeyEnd');
+  const first = region.keys?.[0];
+  const startsAtBoundary = first && focusKeyBoundaryKind(first) === 'start';
+  return translate('gallery.videoReview.focusKey').replace(
+    '{number}',
+    String(index + (startsAtBoundary ? 0 : 1))
+  );
+}
 
 /**
  * Resolves the exact presented result time for a selected Focus key when reachable,
@@ -119,17 +170,47 @@ export function ReviewKeyframeMarkers({
   markers,
   onSelect,
   suppressClickRef,
+  verticalBand = 'center',
 }: {
   pillSelected: boolean;
   dataAttr: 'focus-key' | 'motion-point';
   markers: readonly ReviewKeyframeMarkerItem[];
   onSelect(id: string): void;
   suppressClickRef?: RefObject<boolean>;
+  verticalBand?: 'center' | 'top' | undefined;
 }) {
   if (!markers.length) return null;
   return (
     <>
       {markers.map((marker) => {
+        if (marker.decorativeBoundary) {
+          const boundaryVisibility = marker.unreachable
+            ? pillSelected
+              ? 'opacity-40 border-dashed'
+              : 'opacity-0 border-dashed group-hover/pill:opacity-40 group-focus-within/pill:opacity-40'
+            : pillSelected
+              ? 'opacity-90'
+              : 'opacity-0 group-hover/pill:opacity-90 group-focus-within/pill:opacity-90';
+          const boundaryTone = marker.selected
+            ? 'border-[var(--sniptale-color-accent-emphasis)] bg-[var(--sniptale-color-accent)]'
+            : 'border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-panel)]';
+          return (
+            <span
+              key={marker.id}
+              aria-hidden="true"
+              data-focus-boundary-mark={marker.decorativeBoundary}
+              data-focus-boundary-selected={marker.selected ? 'true' : undefined}
+              data-keyframe-unreachable={marker.unreachable ? 'true' : undefined}
+              className={[
+                'pointer-events-none absolute top-0 z-30 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
+                'transition-opacity',
+                boundaryVisibility,
+                boundaryTone,
+              ].join(' ')}
+              style={{ left: `${clampPercent(marker.positionPercent)}%` }}
+            />
+          );
+        }
         const visibility = marker.unreachable
           ? pillSelected
             ? 'opacity-45 pointer-events-auto border-dashed'
@@ -159,7 +240,8 @@ export function ReviewKeyframeMarkers({
             aria-label={marker.label}
             aria-pressed={marker.selected}
             className={[
-              'absolute top-1/2 z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
+              'absolute z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
+              verticalBand === 'top' ? 'top-[3px]' : 'top-1/2',
               'transition-opacity focus-visible:outline-none focus-visible:ring-1',
               'focus-visible:ring-[var(--sniptale-color-accent)]',
               visibility,

@@ -48,6 +48,7 @@ import {
   type QuickEditFocusKeyPatch,
 } from '../../features/video/review/advanced/focus-keyframes';
 import type { SpatialAxis, SpatialTool } from './spatial-gesture';
+import { resolveFocusKeyMoveBounds } from './keyframe-markers';
 
 type ZoomState = QuickEditAdvancedState['zoom'];
 
@@ -207,6 +208,11 @@ function applyZoomChange(
     ...zoom,
     regions: updated.map((region) => (region.id === id ? intended : region)),
   };
+}
+
+function isPinnedZoomBoundary(region: QuickEditZoomRegion, keyId: string): boolean {
+  const key = region.keys?.find((item) => item.id === keyId);
+  return key?.family === 'zoom' && (key.at === 0 || key.at === 1);
 }
 
 /** Reset effect parameters while preserving its authored interval, kind and link relationship. */
@@ -630,11 +636,18 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
   const commitFocusKeyAtPhase = (
     regionId: string,
     phase: number,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    requireReachablePhase = true
   ): string | null => {
     const sourceRegions = context ? context.advanced.zoom.regions : args.zoom.regions;
     const region = sourceRegions.find((item) => item.id === regionId);
     if (!region || region.dormant) return null;
+    if (requireReachablePhase) {
+      const timeMap = context
+        ? buildReviewTimeMap(context.scope.sourceDuration, context.document.edits)
+        : args.timeMap;
+      if (resolveQuickEditFocusKeyPresentedTime(region, phase, timeMap) === null) return null;
+    }
     const authored = authorQuickEditFocusKeyAtPhase(region, phase, () => crypto.randomUUID());
     if (!authored) return null;
     args.setZoom((zoom) => ({
@@ -657,7 +670,7 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
       : args.timeMap;
     const phase = resolveQuickEditFocusPhaseAtResultTime(region, resultTime, timeMap);
     if (phase === null) return null;
-    return commitFocusKeyAtPhase(regionId, phase, context);
+    return commitFocusKeyAtPhase(regionId, phase, context, false);
   };
   const admitFocusKey = (
     run: (accepted: ReviewCommandContext) => string | null,
@@ -733,7 +746,12 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
   const moveKey = (regionId: string, keyId: string, nextAt: number): void => {
     args.setZoom((zoom) => {
       const region = zoom.regions.find((item) => item.id === regionId);
-      if (!region) return zoom;
+      const keys = region?.keys;
+      if (!region || !keys?.length) return zoom;
+      const index = keys.findIndex((item) => item.id === keyId);
+      const bounds = index >= 0 ? resolveFocusKeyMoveBounds(keys, index) : null;
+      if (!bounds || !Number.isFinite(nextAt) || nextAt < bounds.minAt || nextAt > bounds.maxAt)
+        return zoom;
       if (resolveQuickEditFocusKeyPresentedTime(region, nextAt, args.timeMap) === null) return zoom;
       const moved = moveQuickEditFocusKey(region, keyId, nextAt);
       if (!moved) return zoom;
@@ -773,12 +791,12 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
   };
   const recoverKey = (regionId: string, keyId: string): boolean => {
     const region = args.zoom.regions.find((item) => item.id === regionId);
-    if (!region) return false;
+    if (!region || isPinnedZoomBoundary(region, keyId)) return false;
     const recovered = recoverUnreachableFocusKey(region, keyId, args.timeMap);
     if (!recovered || recovered === region) return false;
     args.setZoom((zoom) => {
       const current = zoom.regions.find((item) => item.id === regionId);
-      if (!current) return zoom;
+      if (!current || isPinnedZoomBoundary(current, keyId)) return zoom;
       const next = recoverUnreachableFocusKey(current, keyId, args.timeMap);
       if (!next || next === current) return zoom;
       return {
