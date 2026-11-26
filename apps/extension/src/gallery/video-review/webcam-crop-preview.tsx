@@ -10,6 +10,7 @@ import { ReviewPreviewRendererContext } from './use-preview-preferences';
 import { createWebcamCropPaintOwner } from './webcam-crop-paint';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
+import { PreviewLoadingOverlay } from './preview-loading-overlay';
 
 /** Inspector framing changes image crop only; the scene placement is edited on the main canvas. */
 export function ReviewWebcamCropPreview(props: {
@@ -151,13 +152,13 @@ export function ReviewWebcamCropPreview(props: {
           data-ui="gallery.videoReview.webcamCrop.gpuHost"
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
-        {!ready ? (
+        <PreviewLoadingOverlay
+          active={!ready && !failed}
+          label={translate('videoEditor.sidebar.framingPreviewLoading')}
+        />
+        {!ready && failed ? (
           <span className="absolute inset-0 flex items-center justify-center p-2 text-xs">
-            {translate(
-              failed
-                ? 'videoEditor.sidebar.framingPreviewFailed'
-                : 'videoEditor.sidebar.framingPreviewLoading'
-            )}
+            {translate('videoEditor.sidebar.framingPreviewFailed')}
           </span>
         ) : null}
       </button>

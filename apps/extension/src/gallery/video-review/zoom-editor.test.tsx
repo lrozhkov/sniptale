@@ -12,7 +12,7 @@ import {
   createQuickEditSpotlight,
 } from '../../features/video/project/scene/focus-appearance';
 import { evaluateQuickEditZoomKeyAtPhase } from '../../features/video/review/advanced/focus-keyframes';
-import { ReviewFocusActiveKeyBar, resolveEditableFocusTarget } from './focus-keyframe-panel';
+import { resolveEditableFocusTarget } from './focus-keyframe-panel';
 import { ReviewZoomInspector } from './zoom-inspector';
 import { translate } from '../../platform/i18n';
 import type {
@@ -1147,7 +1147,7 @@ it('rejects keyed reset when the selected key disappeared or belongs to another 
   expect(apply(setZoom, zoom)).toBe(zoom);
 });
 
-it('blocks silent root pose patches and disables Reset on keyed regions without a selected key', () => {
+it('blocks root pose patches and exposes the point list on keyed regions without a selected key', () => {
   const keyed: QuickEditZoomRegion = {
     ...region('keyed', 2, 5),
     keys: [
@@ -1184,36 +1184,14 @@ it('blocks silent root pose patches and disables Reset on keyed regions without 
       />
     )
   );
-  expect(host.querySelector('[data-ui="gallery.videoReview.focusSelectKeyNotice"]')).not.toBeNull();
   expect(
     host.querySelector(`[aria-label="${translate('gallery.videoReview.zoomScale')}"]`)
   ).toBeNull();
   expect(host.querySelector('[data-ui="camera.followTarget"]')).not.toBeNull();
-  const resetButton = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]')!;
-  expect(resetButton.disabled).toBe(true);
-
-  const nextKeyLabel = translate('gallery.videoReview.focusKeyNext');
-  const nextButton = host.querySelector<HTMLButtonElement>(
-    `[data-ui="gallery.videoReview.focusActiveKeyBar"] button[aria-label="${nextKeyLabel}"]`
-  )!;
-  expect(nextButton.disabled).toBe(false);
-  act(() => nextButton.click());
-  expect(onSelectKey).toHaveBeenLastCalledWith('first');
-
-  onSelectKey.mockClear();
-  act(() =>
-    root.render(
-      <ReviewFocusActiveKeyBar
-        region={keyed}
-        selectedKeyId={null}
-        canAddKey={false}
-        onSelectKey={onSelectKey}
-        onAddKey={vi.fn()}
-      />
-    )
-  );
-  const currentButton = host.querySelector<HTMLButtonElement>('.review-focus-key-current')!;
-  act(() => currentButton.click());
+  expect(host.querySelector('[data-selection-action="reset"]')).toBeNull();
+  const firstRow = host.querySelector<HTMLButtonElement>('[data-focus-key-row="first"]')!;
+  expect(firstRow.disabled).toBe(false);
+  act(() => firstRow.click());
   expect(onSelectKey).toHaveBeenLastCalledWith('first');
 });
 

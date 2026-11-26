@@ -20,7 +20,7 @@ interface ReviewKeyframeMarkerItem {
   selected: boolean;
   unreachable?: boolean;
   draggable?: boolean;
-  decorativeBoundary?: 'start' | 'end' | undefined;
+  boundary?: 'start' | 'end' | undefined;
 }
 
 const clampPercent = (value: number) => Math.max(0, Math.min(100, value));
@@ -164,7 +164,7 @@ export function resolveCursorMotionPhaseAtResultTime(
 }
 
 const UNREACHABLE_HIDDEN_MARKER_CLASS = [
-  'opacity-0 pointer-events-none border-dashed',
+  'opacity-0 pointer-events-none',
   'group-hover/pill:opacity-45 group-hover/pill:pointer-events-auto',
   'group-focus-within/pill:opacity-45 group-focus-within/pill:pointer-events-auto',
 ].join(' ');
@@ -186,6 +186,7 @@ export function ReviewKeyframeMarkers({
   onSelect,
   suppressClickRef,
   verticalBand = 'center',
+  disabled = false,
 }: {
   pillSelected: boolean;
   dataAttr: 'focus-key' | 'motion-point';
@@ -193,42 +194,17 @@ export function ReviewKeyframeMarkers({
   onSelect(id: string): void;
   suppressClickRef?: RefObject<boolean>;
   verticalBand?: 'center' | 'top' | undefined;
+  disabled?: boolean | undefined;
 }) {
   if (!markers.length) return null;
   return (
-    <>
+    <div className="pointer-events-none absolute inset-0 z-20 @container/keyframes">
       {markers.map((marker) => {
-        if (marker.decorativeBoundary) {
-          const boundaryVisibility = marker.unreachable
-            ? pillSelected
-              ? 'opacity-40 border-dashed'
-              : 'opacity-0 border-dashed group-hover/pill:opacity-40 group-focus-within/pill:opacity-40'
-            : pillSelected
-              ? 'opacity-90'
-              : 'opacity-0 group-hover/pill:opacity-90 group-focus-within/pill:opacity-90';
-          const boundaryTone = marker.selected
-            ? 'border-[var(--sniptale-color-accent-emphasis)] bg-[var(--sniptale-color-accent)]'
-            : 'border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-panel)]';
-          return (
-            <span
-              key={marker.id}
-              aria-hidden="true"
-              data-focus-boundary-mark={marker.decorativeBoundary}
-              data-focus-boundary-selected={marker.selected ? 'true' : undefined}
-              data-keyframe-unreachable={marker.unreachable ? 'true' : undefined}
-              className={[
-                'pointer-events-none absolute top-0 z-30 h-2 w-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
-                'transition-opacity',
-                boundaryVisibility,
-                boundaryTone,
-              ].join(' ')}
-              style={{ left: `${clampPercent(marker.positionPercent)}%` }}
-            />
-          );
-        }
+        const isBoundary = marker.boundary !== undefined;
+        const isEndBoundary = marker.boundary === 'end';
         const visibility = marker.unreachable
           ? pillSelected
-            ? 'opacity-45 pointer-events-auto border-dashed'
+            ? 'opacity-45 pointer-events-auto'
             : UNREACHABLE_HIDDEN_MARKER_CLASS
           : pillSelected
             ? 'opacity-100 pointer-events-auto'
@@ -236,36 +212,61 @@ export function ReviewKeyframeMarkers({
         const tone = marker.selected
           ? 'border-[var(--sniptale-color-accent-emphasis)] bg-[var(--sniptale-color-accent)]'
           : 'border-[var(--sniptale-color-accent)] bg-[var(--sniptale-color-surface-panel)]';
-        const cursor = marker.unreachable
-          ? 'cursor-default'
-          : marker.draggable === false
-            ? 'cursor-pointer'
-            : 'cursor-ew-resize';
+        const cursor =
+          disabled || marker.unreachable
+            ? 'cursor-default'
+            : isBoundary || marker.draggable === false
+              ? 'cursor-pointer'
+              : 'cursor-ew-resize';
         const dataProps =
           dataAttr === 'focus-key'
             ? { 'data-focus-key': marker.id }
             : { 'data-motion-point': marker.id };
+        const useSeparateGlyph = isBoundary || verticalBand === 'top';
+        const buttonGeometry = isBoundary
+          ? [
+              'top-0 z-30 flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0',
+              isEndBoundary ? '@max-[12px]/keyframes:top-auto @max-[12px]/keyframes:bottom-0' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : verticalBand === 'top'
+            ? 'top-[5px] z-20 flex h-[5px] w-3 -translate-x-1/2 items-center justify-center bg-transparent p-0'
+            : [
+                'top-1/2 z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
+                marker.unreachable ? 'border-dashed' : '',
+                tone,
+              ].join(' ');
         return (
           <button
             key={marker.id}
             type="button"
+            disabled={disabled}
             {...dataProps}
+            data-local-space-activation="true"
+            data-focus-boundary-mark={marker.boundary}
+            data-focus-boundary-selected={isBoundary && marker.selected ? 'true' : undefined}
             data-keyframe-unreachable={marker.unreachable ? 'true' : undefined}
             title={marker.title}
             aria-label={marker.label}
             aria-pressed={marker.selected}
             className={[
-              'absolute z-20 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border',
-              verticalBand === 'top' ? 'top-[3px]' : 'top-1/2',
+              'absolute',
+              buttonGeometry,
               'transition-opacity focus-visible:outline-none focus-visible:ring-1',
               'focus-visible:ring-[var(--sniptale-color-accent)]',
               visibility,
-              tone,
               cursor,
             ].join(' ')}
             style={{ left: `${clampPercent(marker.positionPercent)}%` }}
+            onPointerDown={(event) => {
+              if (!isBoundary && marker.draggable !== false) return;
+              event.stopPropagation();
+              if (suppressClickRef) suppressClickRef.current = false;
+            }}
             onClick={(event) => {
               event.stopPropagation();
+              if (disabled) return;
               if (!suppressClickRef?.current) onSelect(marker.id);
               if (suppressClickRef) suppressClickRef.current = false;
             }}
@@ -276,11 +277,26 @@ export function ReviewKeyframeMarkers({
               if (event.key !== 'Enter' && event.key !== ' ') return;
               event.preventDefault();
               event.stopPropagation();
+              if (disabled) return;
               onSelect(marker.id);
             }}
-          />
+          >
+            {useSeparateGlyph ? (
+              <span
+                aria-hidden="true"
+                className={[
+                  'pointer-events-none block shrink-0 rotate-45 border',
+                  isBoundary
+                    ? 'h-2.5 w-2.5 @max-[12px]/keyframes:h-1.5 @max-[12px]/keyframes:w-1.5'
+                    : 'h-3 w-3 @max-[12px]/keyframes:h-2 @max-[12px]/keyframes:w-2',
+                  marker.unreachable ? 'border-dashed' : '',
+                  tone,
+                ].join(' ')}
+              />
+            ) : null}
+          </button>
         );
       })}
-    </>
+    </div>
   );
 }

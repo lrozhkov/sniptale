@@ -15,6 +15,7 @@ import { createTrackProjection } from './track-projection';
 import { reviewCursorMotionShapeTitleKeys } from './track-items';
 import {
   memo,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -30,7 +31,6 @@ import {
   Copy,
   CirclePlus,
   CornerDownRight,
-  Palette,
   Waypoints,
   Eye,
   EyeOff,
@@ -51,6 +51,7 @@ import type { ReviewSelection } from '../../features/video/review/types';
 import { appleCursorDataUrl } from '../../features/video/project/cursor-motion/paint';
 import {
   ReviewButton,
+  ReviewDetails,
   reviewTextButtonClassName,
   reviewIconButtonClassName,
   reviewDeleteButtonClassName,
@@ -58,6 +59,7 @@ import {
   reviewTrackStatusButtonClassName,
   reviewTimeLabel,
 } from './controls';
+import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import {
   ReviewTrackRow,
   ReviewTrackCuts,
@@ -197,7 +199,7 @@ export function useReviewCursorMotions(args: {
         ],
       };
       args.onChange([...currentMotions, m]);
-      args.select({ kind: 'cursor-motion', id, pointId: first }, accepted);
+      args.select({ kind: 'cursor-motion', id }, accepted);
       args.seek(start, false);
     });
   };
@@ -457,7 +459,7 @@ export function useReviewCursorMotions(args: {
             gapPolicy: 'hold' as const,
             segments: [cursorMotionSegment(selected)],
           },
-          selectedKeyId: pointId ?? selected.points[0]!.id,
+          ...(pointId === undefined ? {} : { selectedKeyId: pointId }),
           time: overlayTime,
           onSelect: pickPoint,
           onSeek: seekMotion,
@@ -820,7 +822,7 @@ function CursorMotionPill({
       selected: selected && editor.pointId === p.id,
       unreachable,
       draggable: !unreachable && boundary === null,
-      decorativeBoundary: boundary ?? undefined,
+      boundary: boundary ?? undefined,
     };
   });
   return (
@@ -985,8 +987,11 @@ function CursorMotionPill({
         dataAttr="motion-point"
         markers={pointMarkers}
         verticalBand="top"
+        disabled={busy}
         suppressClickRef={suppressClick}
-        onSelect={(id) => editor.selectPoint(m.id, id)}
+        onSelect={(id) => {
+          if (!busy) editor.selectPoint(m.id, id);
+        }}
       />
     </div>
   );
@@ -999,12 +1004,41 @@ export function ReviewCursorMotionInspector({
   busy: boolean;
 }) {
   const segments = useContext(ReviewIntervalMap) ?? undefined;
+  const pointsListRef = useRef<HTMLDivElement>(null);
+  const lastSelectedPointIdRef = useRef<string | null>(null);
   const m = editor.selected;
+  const selectedIndex = m ? m.points.findIndex((p) => p.id === editor.pointId) : -1;
+  const selected = m && selectedIndex >= 0 ? m.points[selectedIndex] : undefined;
+  if (selected) lastSelectedPointIdRef.current = selected.id;
+  const restorePointFocus = useCallback(() => {
+    const id = lastSelectedPointIdRef.current;
+    if (!id || !pointsListRef.current) return null;
+    return (
+      [...pointsListRef.current.querySelectorAll<HTMLElement>('[data-motion-point-row]')].find(
+        (node) => node.dataset['motionPointRow'] === id
+      ) ?? null
+    );
+  }, []);
   if (!m) return null;
   const update = (patch: Partial<QuickEditCursorMotion>) => editor.update(m.id, patch);
-  const selectedIndex = m.points.findIndex((p) => p.id === editor.pointId);
-  const selected = selectedIndex >= 0 ? m.points[selectedIndex] : undefined;
+  const updatePointPosition = (pointId: string, patch: { x?: number; y?: number }) =>
+    update({
+      points: m.points.map((point) =>
+        point.id === pointId
+          ? {
+              ...point,
+              ...(patch.x === undefined ? {} : { x: Math.max(0, Math.min(1, patch.x)) }),
+              ...(patch.y === undefined ? {} : { y: Math.max(0, Math.min(1, patch.y)) }),
+            }
+          : point
+      ),
+    });
+  const prevPoint = selectedIndex > 0 ? m.points[selectedIndex - 1] : undefined;
   const nextPoint = selected ? m.points[selectedIndex + 1] : undefined;
+  const selectAdjacentPoint = (target: QuickEditCursorMotion['points'][number]) => {
+    const presented = resolveCursorMotionPointPresentedTime(m, target.at, segments);
+    editor.pickPoint(target.id, presented ?? m.start + target.at * (m.end - m.start));
+  };
   const transitionLabel = nextPoint
     ? translate('gallery.videoReview.focusKeyTransitionTo').replace(
         '{target}',
@@ -1017,6 +1051,8 @@ export function ReviewCursorMotionInspector({
   const selectedUnreachable = selected !== undefined && selectedPresented === null;
   const canRecover =
     selectedUnreachable && selected !== undefined && editor.canRecoverPoint(m.id, selected.id);
+  const canDeleteSelectedPoint =
+    selected !== undefined && selectedIndex > 0 && selectedIndex < m.points.length - 1;
   return (
     <fieldset
       disabled={busy}
@@ -1026,82 +1062,87 @@ export function ReviewCursorMotionInspector({
       <ReviewInspectorSections
         sections={[
           {
-            id: 'appearance',
-            label: translate('videoEditor.effectsLibrary.objectAppearance'),
-            icon: Palette,
-            content: (
-              <div className="sniptale-parameter-stack">
-                <SegmentedRow
-                  columns={5}
-                  layout="stacked"
-                  ariaLabel={translate('gallery.videoReview.cursorMotionShape')}
-                  label={translate('gallery.videoReview.cursorMotionShape')}
-                  value={m.shape}
-                  options={CURSOR_MOTION_SHAPES.map((shape) => ({
-                    value: shape,
-                    label: translate(reviewCursorMotionShapeTitleKeys[shape]),
-                    icon: (
-                      <img
-                        alt=""
-                        className="size-6 shrink-0 object-contain"
-                        width={24}
-                        height={24}
-                        src={appleCursorDataUrl(shape, m.color, m.outline, false)}
-                      />
-                    ),
-                  }))}
-                  onChange={(shape) => update({ shape })}
-                />
-                <DraftNumericRow
-                  label={translate('gallery.videoReview.cursorMotionSize')}
-                  value={m.size}
-                  min={12}
-                  max={160}
-                  step={1}
-                  rangePresentation="field"
-                  unit="px"
-                  onChange={(size) => update({ size })}
-                />
-                <ColorField
-                  title={translate('gallery.videoReview.cursorMotionColor')}
-                  label={translate('gallery.videoReview.cursorMotionColor')}
-                  value={m.color}
-                  onChange={(color) => update({ color })}
-                />
-                <ColorField
-                  title={translate('gallery.videoReview.cursorMotionOutline')}
-                  label={translate('gallery.videoReview.cursorMotionOutline')}
-                  value={m.outline}
-                  onChange={(outline) => update({ outline })}
-                />
-                <ToggleField
-                  label={translate('gallery.videoReview.cursorMotionShadow')}
-                  showStatus
-                  value={m.shadow}
-                  onChange={(shadow) => update({ shadow })}
-                />
-                <SegmentedRow
-                  ariaLabel={translate('gallery.videoReview.cursorMotionEasing')}
-                  label={translate('gallery.videoReview.cursorMotionEasing')}
-                  value={m.easing}
-                  options={[
-                    { value: 'linear', label: translate('gallery.videoReview.cursorMotionLinear') },
-                    { value: 'smooth', label: translate('gallery.videoReview.cursorMotionSmooth') },
-                  ]}
-                  onChange={(easing) =>
-                    update({ easing: easing as QuickEditCursorMotion['easing'] })
-                  }
-                />
-              </div>
-            ),
-          },
-          {
             id: 'points',
             label: translate('gallery.videoReview.cursorMotionPoints'),
             icon: Waypoints,
             content: (
               <div className="sniptale-parameter-stack">
+                <ReviewDetails
+                  preferenceId="gallery.videoReview.cursorMotionAppearance"
+                  label={translate('videoEditor.effectsLibrary.objectAppearance')}
+                >
+                  <div className="sniptale-parameter-stack">
+                    <SegmentedRow
+                      columns={5}
+                      layout="stacked"
+                      ariaLabel={translate('gallery.videoReview.cursorMotionShape')}
+                      label={translate('gallery.videoReview.cursorMotionShape')}
+                      value={m.shape}
+                      options={CURSOR_MOTION_SHAPES.map((shape) => ({
+                        value: shape,
+                        label: translate(reviewCursorMotionShapeTitleKeys[shape]),
+                        icon: (
+                          <img
+                            alt=""
+                            className="size-6 shrink-0 object-contain"
+                            width={24}
+                            height={24}
+                            src={appleCursorDataUrl(shape, m.color, m.outline, false)}
+                          />
+                        ),
+                      }))}
+                      onChange={(shape) => update({ shape })}
+                    />
+                    <DraftNumericRow
+                      label={translate('gallery.videoReview.cursorMotionSize')}
+                      value={m.size}
+                      min={12}
+                      max={160}
+                      step={1}
+                      rangePresentation="field"
+                      unit="px"
+                      onChange={(size) => update({ size })}
+                    />
+                    <ColorField
+                      title={translate('gallery.videoReview.cursorMotionColor')}
+                      label={translate('gallery.videoReview.cursorMotionColor')}
+                      value={m.color}
+                      onChange={(color) => update({ color })}
+                    />
+                    <ColorField
+                      title={translate('gallery.videoReview.cursorMotionOutline')}
+                      label={translate('gallery.videoReview.cursorMotionOutline')}
+                      value={m.outline}
+                      onChange={(outline) => update({ outline })}
+                    />
+                    <ToggleField
+                      label={translate('gallery.videoReview.cursorMotionShadow')}
+                      showStatus
+                      value={m.shadow}
+                      onChange={(shadow) => update({ shadow })}
+                    />
+                    <SegmentedRow
+                      ariaLabel={translate('gallery.videoReview.cursorMotionEasing')}
+                      label={translate('gallery.videoReview.cursorMotionEasing')}
+                      value={m.easing}
+                      options={[
+                        {
+                          value: 'linear',
+                          label: translate('gallery.videoReview.cursorMotionLinear'),
+                        },
+                        {
+                          value: 'smooth',
+                          label: translate('gallery.videoReview.cursorMotionSmooth'),
+                        },
+                      ]}
+                      onChange={(easing) =>
+                        update({ easing: easing as QuickEditCursorMotion['easing'] })
+                      }
+                    />
+                  </div>
+                </ReviewDetails>
                 <div
+                  ref={pointsListRef}
                   className="sniptale-parameter-stack"
                   role="group"
                   aria-label={translate('gallery.videoReview.cursorMotionPoints')}
@@ -1118,12 +1159,12 @@ export function ReviewCursorMotionInspector({
                         data-keyframe-unreachable={unreachable ? 'true' : undefined}
                         aria-pressed={selected?.id === point.id}
                         className="review-cursor-point-row"
-                        onClick={() =>
+                        onClick={() => {
                           editor.pickPoint(
                             point.id,
                             presented ?? m.start + point.at * (m.end - m.start)
-                          )
-                        }
+                          );
+                        }}
                       >
                         <span>{label}</span>
                         <span className="review-cursor-point-values">
@@ -1149,52 +1190,6 @@ export function ReviewCursorMotionInspector({
                     );
                   })}
                 </div>
-                {selected && selectedUnreachable ? (
-                  <div
-                    role="status"
-                    data-ui="gallery.videoReview.cursorMotionPointHiddenNotice"
-                    className="review-inspector-notice space-y-2"
-                  >
-                    <p>{translate('gallery.videoReview.focusKeyHiddenNotice')}</p>
-                    {canRecover ? (
-                      <ReviewButton
-                        data-ui="gallery.videoReview.cursorMotionPointRecover"
-                        label={translate('gallery.videoReview.focusKeyRecover')}
-                        className={`${reviewTextButtonClassName} w-full justify-start`}
-                        onClick={() => editor.recoverPoint(m.id, selected.id)}
-                      >
-                        <CornerDownRight size={14} aria-hidden="true" />
-                        <span>{translate('gallery.videoReview.focusKeyRecover')}</span>
-                      </ReviewButton>
-                    ) : null}
-                  </div>
-                ) : null}
-                {selected && transitionLabel ? (
-                  <div data-ui="gallery.videoReview.cursorMotionPointEasing">
-                    <SegmentedRow<CursorMotionPointEasing>
-                      columns={3}
-                      layout="stacked"
-                      ariaLabel={transitionLabel}
-                      label={transitionLabel}
-                      value={selected.easing ?? m.easing}
-                      options={[
-                        {
-                          value: 'linear',
-                          label: translate('gallery.videoReview.cursorMotionLinear'),
-                        },
-                        {
-                          value: 'smooth',
-                          label: translate('gallery.videoReview.cursorMotionSmooth'),
-                        },
-                        {
-                          value: 'hold',
-                          label: translate('gallery.videoReview.focusKeyHold'),
-                        },
-                      ]}
-                      onChange={(easing) => editor.updatePointEasing(m.id, selected.id, easing)}
-                    />
-                  </div>
-                ) : null}
                 <ReviewButton
                   label={translate('gallery.videoReview.cursorMotionAddPoint')}
                   disabled={!editor.canAddPoint}
@@ -1203,18 +1198,6 @@ export function ReviewCursorMotionInspector({
                 >
                   <CirclePlus size={15} aria-hidden="true" />
                   <span>{translate('gallery.videoReview.cursorMotionAddPoint')}</span>
-                </ReviewButton>
-                <ReviewButton
-                  label={translate('gallery.videoReview.cursorMotionDeletePoint')}
-                  disabled={!selected || selected.at === 0 || selected.at === 1}
-                  onClick={() =>
-                    selected &&
-                    update({ points: m.points.filter((point) => point.id !== selected.id) })
-                  }
-                  className={`${reviewTextButtonClassName} w-full justify-start`}
-                >
-                  <Trash2 size={15} aria-hidden="true" />
-                  <span>{translate('gallery.videoReview.cursorMotionDeletePoint')}</span>
                 </ReviewButton>
               </div>
             ),
@@ -1243,6 +1226,104 @@ export function ReviewCursorMotionInspector({
           ),
         ]}
       />
+      {selected ? (
+        <ReviewInspectorDetailDrawer
+          key={m.id}
+          title={resolveCursorMotionPointName(selectedIndex, m.points.length).label}
+          onBack={() => editor.choose(m.id)}
+          {...(prevPoint ? { previous: () => selectAdjacentPoint(prevPoint) } : {})}
+          {...(nextPoint ? { next: () => selectAdjacentPoint(nextPoint) } : {})}
+          restoreFocus={restorePointFocus}
+        >
+          <fieldset
+            disabled={busy}
+            data-ui="gallery.videoReview.cursorMotionPointEditor"
+            className="min-w-0 sniptale-parameter-stack"
+          >
+            {selectedUnreachable ? (
+              <div
+                role="status"
+                data-ui="gallery.videoReview.cursorMotionPointHiddenNotice"
+                className="review-inspector-notice space-y-2"
+              >
+                <p>{translate('gallery.videoReview.focusKeyHiddenNotice')}</p>
+                {canRecover ? (
+                  <ReviewButton
+                    data-ui="gallery.videoReview.cursorMotionPointRecover"
+                    label={translate('gallery.videoReview.focusKeyRecover')}
+                    className={`${reviewTextButtonClassName} w-full justify-start`}
+                    onClick={() => editor.recoverPoint(m.id, selected.id)}
+                  >
+                    <CornerDownRight size={14} aria-hidden="true" />
+                    <span>{translate('gallery.videoReview.focusKeyRecover')}</span>
+                  </ReviewButton>
+                ) : null}
+              </div>
+            ) : null}
+            <DraftNumericRow
+              label={translate('gallery.videoReview.cursorMotionPointX')}
+              value={selected.x * 100}
+              min={0}
+              max={100}
+              step={1}
+              precision={1}
+              rangePresentation="field"
+              unit="%"
+              onChange={(value) => updatePointPosition(selected.id, { x: value / 100 })}
+            />
+            <DraftNumericRow
+              label={translate('gallery.videoReview.cursorMotionPointY')}
+              value={selected.y * 100}
+              min={0}
+              max={100}
+              step={1}
+              precision={1}
+              rangePresentation="field"
+              unit="%"
+              onChange={(value) => updatePointPosition(selected.id, { y: value / 100 })}
+            />
+            {transitionLabel ? (
+              <div data-ui="gallery.videoReview.cursorMotionPointEasing">
+                <SegmentedRow<CursorMotionPointEasing>
+                  columns={3}
+                  layout="stacked"
+                  ariaLabel={transitionLabel}
+                  label={transitionLabel}
+                  value={selected.easing ?? m.easing}
+                  options={[
+                    {
+                      value: 'linear',
+                      label: translate('gallery.videoReview.cursorMotionLinear'),
+                    },
+                    {
+                      value: 'smooth',
+                      label: translate('gallery.videoReview.cursorMotionSmooth'),
+                    },
+                    {
+                      value: 'hold',
+                      label: translate('gallery.videoReview.focusKeyHold'),
+                    },
+                  ]}
+                  onChange={(easing) => editor.updatePointEasing(m.id, selected.id, easing)}
+                />
+              </div>
+            ) : null}
+            {canDeleteSelectedPoint ? (
+              <ReviewButton
+                label={translate('gallery.videoReview.cursorMotionDeletePoint')}
+                onClick={() => {
+                  update({ points: m.points.filter((point) => point.id !== selected.id) });
+                  editor.choose(m.id);
+                }}
+                className={`${reviewDeleteButtonClassName} w-full justify-start`}
+              >
+                <Trash2 size={15} aria-hidden="true" />
+                <span>{translate('gallery.videoReview.cursorMotionDeletePoint')}</span>
+              </ReviewButton>
+            ) : null}
+          </fieldset>
+        </ReviewInspectorDetailDrawer>
+      ) : null}
     </fieldset>
   );
 }

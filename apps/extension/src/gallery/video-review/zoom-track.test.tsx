@@ -1141,18 +1141,27 @@ it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', 
   expect(block.title).not.toContain('2.5×');
   expect(block.dataset['reviewHint']).not.toContain('2.5×');
 
-  // Start and End boundary marks are decorative and non-hit-tested; only interior key is interactive.
+  // Endpoint selection uses the marker's hit target without starting an interval drag.
   const startMark = block.querySelector<HTMLElement>('[data-focus-boundary-mark="start"]')!;
   const endMark = block.querySelector<HTMLElement>('[data-focus-boundary-mark="end"]')!;
-  expect(startMark.getAttribute('aria-hidden')).toBe('true');
-  expect(startMark.className).toContain('pointer-events-none');
+  expect(startMark.tagName).toBe('BUTTON');
+  expect(endMark.tagName).toBe('BUTTON');
+  expect(startMark.dataset['localSpaceActivation']).toBe('true');
+  expect(endMark.dataset['localSpaceActivation']).toBe('true');
   expect(startMark.dataset['focusBoundarySelected']).toBe('true');
-  expect(endMark.getAttribute('aria-hidden')).toBe('true');
-  expect(endMark.className).toContain('pointer-events-none');
-  expect(block.querySelectorAll('[data-focus-key]')).toHaveLength(1);
+  expect(block.querySelectorAll('[data-focus-key]')).toHaveLength(3);
+  await track.event(startMark, 'pointerdown', 200);
+  await track.event(startMark, 'pointerup', 200);
+  await track.event(startMark, 'click', 200);
+  expect(onSelectKey).toHaveBeenCalledExactlyOnceWith('narrow', 'start-k');
+  await act(async () => {
+    endMark.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(onSelectKey).toHaveBeenLastCalledWith('narrow', 'end-k');
+  expect(onDragCommit).not.toHaveBeenCalled();
+  onSelectKey.mockClear();
   const midMarker = block.querySelector<HTMLElement>('[data-focus-key="mid-k"]')!;
   expect(midMarker).not.toBeNull();
-  expect(midMarker.className).toContain('top-[3px]');
   expect(midMarker.className).not.toContain('top-1/2');
 
   // Horizontal trim grips keep default neutral z-index and remain unobstructed on the narrow pill.
@@ -1206,7 +1215,6 @@ it('keeps boundary marks clear of trim hit targets on narrow keyed Zoom pills', 
   const spotMarker = spotlightTrack.blocks[0]!.querySelector<HTMLElement>(
     '[data-focus-key="spot-k"]'
   )!;
-  expect(spotMarker.className).toContain('top-[3px]');
   expect(spotMarker.className).not.toContain('top-1/2');
 });
 

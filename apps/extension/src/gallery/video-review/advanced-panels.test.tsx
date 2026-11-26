@@ -708,18 +708,19 @@ it('selects, adds at explicit result time, and deletes a Focus point through Rev
     return <ReviewAdvancedPanels advanced={advanced} zoom={zoom} focusTime={3} />;
   }
   act(() => root.render(<PointsHarness />));
-  act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-points"]')!.click()
-  );
 
   const keyARow = host.querySelector<HTMLButtonElement>('[data-focus-key-row="key-a"]')!;
-  const deleteButton = host.querySelector<HTMLButtonElement>(
-    '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
-  )!;
-  expect(deleteButton.disabled).toBe(true);
+  const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]');
+  const deleteButton = () =>
+    drawer()?.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
+    );
+  expect(drawer()).toBeNull();
   act(() => keyARow.click());
   expect(keyARow.getAttribute('aria-pressed')).toBe('true');
-  expect(deleteButton.disabled).toBe(false);
+  expect(deleteButton()?.disabled).toBe(false);
+  act(() => drawer()?.querySelector<HTMLButtonElement>('header button')?.click());
+  expect(drawer()).toBeNull();
 
   const addButton = host.querySelector<HTMLButtonElement>(
     '[data-ui="gallery.videoReview.focusInspectorAddKey"]'
@@ -734,7 +735,7 @@ it('selects, adds at explicit result time, and deletes a Focus point through Rev
   ).toBe('true');
   expect(addButton.disabled).toBe(true);
 
-  act(() => deleteButton.click());
+  act(() => deleteButton()?.click());
   expect(authored.zoom.regions).toHaveLength(1);
   expect(authored.zoom.regions[0]).toMatchObject({ id: 'focus', start: 1, end: 5 });
   expect(authored.zoom.regions[0]!.keys).toEqual(focusRegion.keys);

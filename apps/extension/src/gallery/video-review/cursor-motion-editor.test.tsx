@@ -122,10 +122,10 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     admitted = true;
     click('cursorMotionAdd');
     expect(editor.selected?.points).toHaveLength(2);
+    expect(editor.pointId).toBeUndefined();
     const id = editor.selected!.id;
     expect(editor.overlay?.path.segments[0]?.start).toBe(0);
     act(() => setTime(1));
-    click('cursorMotionPoints');
     expect(host.querySelectorAll('.review-cursor-point-row')).toHaveLength(2);
     const pointRows = () => [...host.querySelectorAll('.review-cursor-point-row')];
     expect(pointRows().map((row) => row.getAttribute('aria-label'))).toEqual([
@@ -135,6 +135,8 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     const endpoints = editor.selected!.points;
     click('cursorMotionAddPoint');
     expect(editor.selected?.points).toHaveLength(3);
+    const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]');
+    expect(drawer()).not.toBeNull();
     const key = editor.pointId!;
     act(() => editor.addPoint());
     expect(editor.selected?.points).toHaveLength(3);
@@ -162,26 +164,25 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     act(() => editor.overlay!.onChange(moved));
     expect(editor.selected!.points.every((p) => p.x === 0.8)).toBe(true);
     act(() => editor.overlay!.onChange({ ...path, segments: [] }));
-    act(() =>
-      host
-        .querySelector<HTMLButtonElement>(
-          '[aria-label="videoEditor.effectsLibrary.objectAppearance"]'
-        )!
-        .click()
+    act(() => drawer()?.querySelector<HTMLButtonElement>('header button')?.click());
+    expect(drawer()).toBeNull();
+    const appearance = [...host.querySelectorAll('summary')].find(
+      (element) => element.textContent === 'videoEditor.effectsLibrary.objectAppearance'
     );
+    expect(appearance).toBeDefined();
+    act(() => appearance?.click());
     click('cursorShapePointer');
-    click('cursorMotionPoints');
     expect(editor.selected!.shape).toBe('pointer');
+    act(() => host.querySelector<HTMLButtonElement>(`[data-motion-point-row="${key}"]`)!.click());
     click('cursorMotionDeletePoint');
     expect(editor.selected!.points).toHaveLength(2);
     expect(host.querySelectorAll('.review-cursor-point-row')).toHaveLength(2);
     act(() => host.querySelectorAll<HTMLButtonElement>('.review-cursor-point-row')[0]!.click());
     expect(editor.time).toBe(0);
-    expect(
-      host.querySelector<HTMLButtonElement>(
-        '[aria-label="gallery.videoReview.cursorMotionDeletePoint"]'
-      )!.disabled
-    ).toBe(true);
+    const deletePoint = drawer()?.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.cursorMotionDeletePoint"]'
+    );
+    expect(deletePoint?.disabled ?? true).toBe(true);
     act(() => host.querySelectorAll<HTMLButtonElement>('.review-cursor-point-row')[1]!.click());
     expect(editor.time).toBeLessThan(3);
     act(() => editor.choose(id));
@@ -252,7 +253,17 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
       pointer(pill, 'pointermove', edge === 'start' ? 10 : -10, 0, false);
       pointer(pill, 'pointerup', 0);
     }
-    const middle = pill.querySelector('[data-motion-point]')!;
+    const first = pill.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="start"]')!;
+    const last = pill.querySelector<HTMLButtonElement>('[data-focus-boundary-mark="end"]')!;
+    expect(first.tagName).toBe('BUTTON');
+    expect(last.tagName).toBe('BUTTON');
+    pointer(first, 'pointerdown', 0);
+    pointer(first, 'pointerup', 0);
+    pointer(first, 'click', 0);
+    expect(editor.pointId).toBe(editor.selected!.points[0]!.id);
+    act(() => last.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
+    expect(editor.pointId).toBe(editor.selected!.points.at(-1)!.id);
+    const middle = pill.querySelector('[data-motion-point]:not([data-focus-boundary-mark])')!;
     pointer(middle, 'pointerdown', 0);
     pointer(pill, 'pointermove', 10);
     pointer(pill, 'pointerup', 0);

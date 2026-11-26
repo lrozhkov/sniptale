@@ -87,6 +87,56 @@ function renderPreview(args: {
   return { onChange, loadFrame, section, canvas };
 }
 
+it('keeps one loading delay across camera preparation and frame decoding', async () => {
+  vi.useFakeTimers();
+  const ticks = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    ticks.set(++id, callback);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (key: number) => ticks.delete(key));
+  vi.spyOn(scenePlans, 'resolveReviewSceneCameraPlan').mockReturnValue(null);
+  const authored = region({
+    cursorFocus: {
+      path: {
+        version: 1,
+        mode: 'follow',
+        smoothing: 0.5,
+        sensitivity: 0.5,
+        gapPolicy: 'hold',
+        segments: [],
+      },
+    },
+  });
+  const request = Promise.withResolvers<ZoomPreviewFrame>();
+  const view = renderPreview({
+    region: authored,
+    focus: { regions: [authored], time: 3 },
+    loadFrame: () => request.promise,
+  });
+  const preview = view.section();
+  const spinner = () =>
+    preview.querySelector('[data-ui="gallery.videoReview.previewLoadingOverlay"]');
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(view.loadFrame).not.toHaveBeenCalled();
+  expect(spinner()).toBeNull();
+  await act(async () => {
+    const current = [...ticks.values()];
+    ticks.clear();
+    current.forEach((callback) => callback(150));
+    await vi.advanceTimersByTimeAsync(99);
+  });
+  expect(view.loadFrame).toHaveBeenCalledOnce();
+  expect(view.section()).toBe(preview);
+  expect(spinner()).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(spinner()).not.toBeNull();
+  await act(async () => request.resolve(frame));
+  expect(preview.dataset['status']).toBe('ready');
+  expect(spinner()).toBeNull();
+});
+
 it('admits only the latest follow-camera plan after the inspector has a paint opportunity', async () => {
   vi.useFakeTimers();
   const ticks = new Map<number, FrameRequestCallback>();

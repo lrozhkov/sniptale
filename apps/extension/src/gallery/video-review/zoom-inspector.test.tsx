@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
-import { act, useContext } from 'react';
+import { act, useContext, useState } from 'react';
 import { ReviewSpatialToolContext } from './spatial-controls';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
+import { ReviewInspectorPresentation } from './inspector-sections';
 
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
@@ -41,6 +42,60 @@ const region: QuickEditZoomRegion = {
 };
 
 const field = (label: string) => host.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+
+it('opens a point drawer over the keyed overview while keeping the interval target independent', async () => {
+  const onChange = vi.fn();
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    keys: [
+      { id: 'start', at: 0, family: 'zoom', transform: region.transform },
+      { id: 'end', at: 1, family: 'zoom', transform: region.transform },
+    ],
+  };
+  function Inspector() {
+    const [keyId, setKeyId] = useState<string | null>(null);
+    return (
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId={keyId}
+        onSelectKey={setKeyId}
+        onClearKey={() => setKeyId(null)}
+        onChange={onChange}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+        cursorAvailable
+      />
+    );
+  }
+  const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]');
+  const row = (id: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-focus-key-row="${id}"]`)!;
+  const button = (label: string) =>
+    drawer()?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  await act(async () => root.render(<Inspector />));
+  expect(drawer()).toBeNull();
+  expect(row('start')).not.toBeNull();
+  expect(host.querySelector('[aria-controls$="-framing"]')).toBeNull();
+  const follow = [
+    ...host.querySelectorAll<HTMLButtonElement>('[data-ui="camera.followTarget"] button'),
+  ].find((button) => button.textContent === 'editor.scene.cameraFollowCursor')!;
+  await act(async () => follow.click());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({
+    followCursor: true,
+    cursorComposition: { mode: 'off', amount: 0.5, smoothness: 0.6 },
+  });
+  await act(async () => row('start').click());
+  expect(drawer()?.querySelector('[aria-label="gallery.videoReview.zoomScale"]')).not.toBeNull();
+  expect(drawer()?.querySelector('[data-ui="camera.followTarget"]')).toBeNull();
+  expect(button('gallery.videoReview.focusKeyPrev')?.disabled).toBe(true);
+  await act(async () => button('gallery.videoReview.focusKeyNext')!.click());
+  expect(row('end').getAttribute('aria-pressed')).toBe('true');
+  expect(button('gallery.videoReview.focusKeyNext')?.disabled).toBe(true);
+  await act(async () => {
+    drawer()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(drawer()).toBeNull();
+});
 
 it('shares disposable tool navigation between the preview and exact fields', () => {
   const onChange = vi.fn();
@@ -704,38 +759,33 @@ it('selects cursor framing without spatial controls and retains manual settings'
     [...host.querySelectorAll<HTMLButtonElement>('[data-ui="camera.followTarget"] button')].find(
       (button) => button.textContent === key
     )!;
-  await act(async () => root.render(<ReviewZoomInspector {...props} />));
+  const render = (current = props) =>
+    act(async () =>
+      root.render(
+        <ReviewInspectorPresentation value="all">
+          <ReviewZoomInspector {...current} />
+        </ReviewInspectorPresentation>
+      )
+    );
+  await render();
   await act(async () => choice('editor.scene.cameraFollowCursor').click());
   expect(change).toHaveBeenCalledExactlyOnceWith({
     followCursor: true,
     cursorComposition: { mode: 'off', amount: 0.5, smoothness: 0.6 },
   });
   expect(props.region.perspective.rotateY).toBe(15);
-  await act(async () =>
-    root.render(<ReviewZoomInspector {...props} region={{ ...props.region, followCursor: true }} />)
-  );
+  await render({ ...props, region: { ...props.region, followCursor: true } });
   expect(field('gallery.videoReview.zoomFocusX')).toBeNull();
   expect(field('gallery.videoReview.zoomScale').disabled).toBe(false);
   expect(host.querySelector('[data-ui="camera.composition"]')).toBeNull();
   await act(async () => choice('editor.scene.cameraFollowManual').click());
   expect(change).toHaveBeenLastCalledWith({ followCursor: false });
-  await act(async () =>
-    root.render(
-      <ReviewZoomInspector {...props} cursorPath={{ ...props.cursorPath, segments: [] }} />
-    )
-  );
+  await render({ ...props, cursorPath: { ...props.cursorPath, segments: [] } });
   expect(choice('editor.scene.cameraFollowCursor').disabled).toBe(true);
   await act(async () => choice('editor.scene.cameraFollowCursor').click());
   expect(change).toHaveBeenCalledTimes(2);
   expect(host.textContent).toContain('videoEditor.sidebar.cursorFocusUnavailable');
-  await act(async () =>
-    root.render(
-      <ReviewZoomInspector
-        {...props}
-        region={{ ...props.region, sourceAnchor: { start: 8, end: 10 } }}
-      />
-    )
-  );
+  await render({ ...props, region: { ...props.region, sourceAnchor: { start: 8, end: 10 } } });
   expect(choice('editor.scene.cameraFollowCursor').disabled).toBe(true);
   expect(field('gallery.videoReview.zoomFocusX').disabled).toBe(false);
 });
@@ -752,10 +802,18 @@ it('keeps authored follow while explicit archive availability changes without in
     [...host.querySelectorAll<HTMLButtonElement>('[data-ui="camera.followTarget"] button')].find(
       (b) => b.textContent === 'editor.scene.cameraFollowCursor'
     )!;
-  act(() => root.render(<ReviewZoomInspector {...props} cursorAvailable />));
+  const render = (cursorAvailable: boolean) =>
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation value="all">
+          <ReviewZoomInspector {...props} cursorAvailable={cursorAvailable} />
+        </ReviewInspectorPresentation>
+      )
+    );
+  render(true);
   expect(cursor().disabled).toBe(false);
   expect(cursor().getAttribute('aria-pressed')).toBe('true');
-  act(() => root.render(<ReviewZoomInspector {...props} cursorAvailable={false} />));
+  render(false);
   expect(cursor().disabled).toBe(true);
   expect(cursor().getAttribute('aria-pressed')).toBe('true');
   expect(change).not.toHaveBeenCalled();

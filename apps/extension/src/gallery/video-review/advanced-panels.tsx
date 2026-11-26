@@ -27,6 +27,7 @@ type ReviewAdvancedPanelsProps = {
   cursorAvailable?: boolean | undefined;
   cursorPending?: boolean | undefined;
   focusTime?: number | undefined;
+  busy?: boolean | undefined;
   zoom: ReturnType<typeof useReviewZoomEditor>;
   /** Optional framing preview mounted inside the selected region inspector. */
   zoomPreview?(region: QuickEditZoomRegion, previewing?: boolean): ReactNode;
@@ -73,8 +74,10 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
         <ReviewZoomInspector
           region={zoomRegion}
           selectedKeyId={args.zoom.selectedKeyId}
+          busy={args.busy}
           canAddKey={args.zoom.canAddKeyAtResultTime(zoomRegion.id, args.focusTime ?? null)}
           onSelectKey={(keyId) => args.zoom.selectKey(zoomRegion.id, keyId)}
+          onClearKey={() => args.zoom.selectKey(zoomRegion.id)}
           onAddKey={() => {
             if (args.focusTime !== undefined)
               args.zoom.addKeyAtResultTime(zoomRegion.id, args.focusTime);

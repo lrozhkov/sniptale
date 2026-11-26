@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, CirclePlus, CornerDownRight, Trash2 } from 'lucide-react';
+import { CirclePlus, CornerDownRight, Trash2 } from 'lucide-react';
 import {
   createQuickEditBorder,
   createQuickEditSpotlight,
@@ -319,84 +319,13 @@ function formatFocusKeySummary(key: QuickEditFocusKey, locale: AppLocale): strin
   )}°`;
 }
 
-/** Compact 1-row active keyframe navigator shown inside Framing when keys exist. */
-export function ReviewFocusActiveKeyBar(props: {
-  region: QuickEditZoomRegion;
-  selectedKeyId: string | null | undefined;
-  segments?: readonly ReviewTimeSegment[] | undefined;
-  canAddKey: boolean;
-  onSelectKey(keyId: string): void;
-  onAddKey(): void;
-}) {
-  const locale = useAppLocale();
-  const keys = props.region.keys;
-  if (!keys?.length) return null;
-  const index = props.selectedKeyId ? keys.findIndex((key) => key.id === props.selectedKeyId) : -1;
-  const selected = index >= 0 ? keys[index]! : null;
-  const presented = selected
-    ? resolveQuickEditFocusKeyPresentedTime(props.region, selected.at, props.segments)
-    : null;
-  const prevKey = index > 0 ? keys[index - 1]! : null;
-  const nextKey = index < 0 ? keys[0]! : index < keys.length - 1 ? keys[index + 1]! : null;
-  const activeLabel = selected
-    ? `${resolveFocusKeyLabel(props.region, selected, index)} · ${
-        presented === null
-          ? translate('gallery.videoReview.focusKeyHidden')
-          : translate('gallery.videoReview.intervalSeconds').replace(
-              '{value}',
-              formatNumber(presented, { maximumFractionDigits: 2 }, locale)
-            )
-      }`
-    : `${translate('gallery.videoReview.focusPoints')} (${keys.length})`;
-  return (
-    <div
-      data-ui="gallery.videoReview.focusActiveKeyBar"
-      className="review-focus-key-bar"
-      role="group"
-      aria-label={translate('gallery.videoReview.focusPoints')}
-    >
-      <ReviewButton
-        label={translate('gallery.videoReview.focusKeyPrev')}
-        disabled={!prevKey}
-        className="review-focus-key-nav"
-        onClick={() => prevKey && props.onSelectKey(prevKey.id)}
-      >
-        <ChevronLeft size={14} aria-hidden="true" />
-      </ReviewButton>
-      <ReviewButton
-        label={activeLabel}
-        className="review-focus-key-current"
-        onClick={() => props.onSelectKey(selected ? selected.id : keys[0]!.id)}
-      >
-        <span className="truncate">{activeLabel}</span>
-      </ReviewButton>
-      <ReviewButton
-        label={translate('gallery.videoReview.focusKeyNext')}
-        disabled={!nextKey}
-        className="review-focus-key-nav"
-        onClick={() => nextKey && props.onSelectKey(nextKey.id)}
-      >
-        <ChevronRight size={14} aria-hidden="true" />
-      </ReviewButton>
-      <ReviewButton
-        data-ui="gallery.videoReview.focusBarAddKey"
-        label={translate('gallery.videoReview.focusAddKey')}
-        disabled={!props.canAddKey}
-        className="review-focus-key-nav"
-        onClick={props.onAddKey}
-      >
-        <CirclePlus size={14} aria-hidden="true" />
-      </ReviewButton>
-    </div>
-  );
-}
-
 /** Shared ordered Focus keyframe list and cut-hidden recovery. */
 export function ReviewFocusPointsSection(props: {
   region: QuickEditZoomRegion;
   selectedKeyId: string | null | undefined;
   segments?: readonly ReviewTimeSegment[] | undefined;
   canAddKey: boolean;
+  showSelectedActions?: boolean | undefined;
   onSelectKey(keyId: string): void;
   onAddKey(): void;
   onAddKeyAtPhase?: ((phase: number) => void) | undefined;
@@ -404,6 +333,7 @@ export function ReviewFocusPointsSection(props: {
   onRecoverKey(keyId: string): void;
 }) {
   const locale = useAppLocale();
+  const showSelectedActions = props.showSelectedActions ?? true;
   const keys = props.region.keys ?? [];
   const hasKeys = keys.length > 0;
   const selectedIndex = props.selectedKeyId
@@ -516,7 +446,7 @@ export function ReviewFocusPointsSection(props: {
         </p>
       ) : null}
 
-      {selected && selectedUnreachable ? (
+      {showSelectedActions && selected && selectedUnreachable ? (
         <div
           role="status"
           data-ui="gallery.videoReview.focusKeyHiddenNotice"
@@ -547,16 +477,18 @@ export function ReviewFocusPointsSection(props: {
         <CirclePlus size={15} aria-hidden="true" />
         <span>{translate('gallery.videoReview.focusAddKey')}</span>
       </ReviewButton>
-      <ReviewButton
-        data-ui="gallery.videoReview.focusInspectorDeleteKey"
-        label={translate('gallery.videoReview.focusDeleteKey')}
-        disabled={!selected}
-        onClick={() => selected && props.onDeleteKey(selected.id)}
-        className={`${reviewTextButtonClassName} !w-full justify-start`}
-      >
-        <Trash2 size={15} aria-hidden="true" />
-        <span>{translate('gallery.videoReview.focusDeleteKey')}</span>
-      </ReviewButton>
+      {showSelectedActions ? (
+        <ReviewButton
+          data-ui="gallery.videoReview.focusInspectorDeleteKey"
+          label={translate('gallery.videoReview.focusDeleteKey')}
+          disabled={!selected}
+          onClick={() => selected && props.onDeleteKey(selected.id)}
+          className={`${reviewTextButtonClassName} !w-full justify-start`}
+        >
+          <Trash2 size={15} aria-hidden="true" />
+          <span>{translate('gallery.videoReview.focusDeleteKey')}</span>
+        </ReviewButton>
+      ) : null}
     </div>
   );
 }

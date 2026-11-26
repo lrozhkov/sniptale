@@ -1,6 +1,9 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { NumericRow } from './numeric';
 import type { CompactInspectorUnit } from './shared';
+
+/** Opt-in boundary allowing idle Escape keys to bubble past numeric rows to an enclosing drawer. */
+export const PreviewNumericIdleEscapeContext = createContext(false);
 
 /** Numeric gestures remain local until release or accepted text input. */
 export function DraftNumericRow(props: {
@@ -34,6 +37,7 @@ export function PreviewNumericRow(
     previewValue?: number | undefined;
   }
 ) {
+  const allowIdleEscape = useContext(PreviewNumericIdleEscapeContext);
   const displayed = props.previewValue ?? props.value;
   const [draft, setDraft] = useState(displayed);
   const cancelled = useRef(false);
@@ -59,12 +63,15 @@ export function PreviewNumericRow(
       onPointerCancelCapture={cancel}
       onKeyDownCapture={(event) => {
         if (event.key === 'Escape') {
-          cancel();
-          event.preventDefault();
+          if (!allowIdleEscape || initial.current !== null) {
+            cancel();
+            event.preventDefault();
+          }
         } else cancelled.current = false;
       }}
       onKeyDown={(event) => {
-        if (event.key === 'Escape') event.stopPropagation();
+        if (event.key === 'Escape' && (!allowIdleEscape || event.defaultPrevented))
+          event.stopPropagation();
       }}
     >
       <NumericRow

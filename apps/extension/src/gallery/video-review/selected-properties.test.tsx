@@ -55,11 +55,7 @@ import {
   MAX_QUICK_EDIT_FOCUS_KEYS,
   evaluateQuickEditSpotlightKeyAtPhase,
 } from '../../features/video/review/advanced/focus-keyframes';
-import {
-  ReviewFocusActiveKeyBar,
-  resolveEditableFocusTarget,
-  ReviewFocusPointsSection,
-} from './focus-keyframe-panel';
+import { resolveEditableFocusTarget, ReviewFocusPointsSection } from './focus-keyframe-panel';
 import { ReviewInspectorPresentation } from './inspector-sections';
 import { ReviewZoomInspector } from './zoom-inspector';
 
@@ -1871,7 +1867,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   act(() => recoverButton.click());
   expect(onRecover).toHaveBeenCalledWith('k2-hidden');
 
-  // Spotlight uses the same boundary choices and puts selected-key interpolation in Framing.
+  // Spotlight shows the same boundary choices and puts selected-key interpolation in the drawer.
   const spotlightRegion = {
     ...createQuickEditZoomRegion({ id: 'spot-pts', at: 0, duration: 8 }),
     spotlight: createQuickEditSpotlight(),
@@ -1929,7 +1925,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   expect(host.querySelector('[data-focus-boundary="end"]')).not.toBeNull();
   expect(
     host.querySelector(
-      '[data-section="framing"] [data-ui="gallery.videoReview.focusKeyTransition"]'
+      '[data-ui="gallery.videoReview.pointDrawer"] [data-ui="gallery.videoReview.focusKeyTransition"]'
     )
   ).not.toBeNull();
   expect(
@@ -1939,7 +1935,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   renderSpotlightInspector('sk2');
   expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).toBeNull();
 
-  // ReviewZoomInspector in Show All renders outgoing Zoom transition once in Framing, never duplicated in Points.
+  // Show All keeps the outgoing transition in the drawer and the point list on the overview.
   act(() =>
     root.render(
       <ReviewInspectorPresentation value="all">
@@ -1960,7 +1956,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
       </ReviewInspectorPresentation>
     )
   );
-  expect(host.querySelector('[data-ui="gallery.videoReview.focusActiveKeyBar"]')).not.toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).not.toBeNull();
   expect(
     host.querySelector('[data-ui="gallery.videoReview.focusFollowManualNotice"]')
   ).not.toBeNull();
@@ -1969,15 +1965,15 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   );
   expect(
     host.querySelector(
-      '[data-section="framing"] [data-ui="gallery.videoReview.focusKeyTransition"]'
+      '[data-ui="gallery.videoReview.pointDrawer"] [data-ui="gallery.videoReview.focusKeyTransition"]'
     )
   ).not.toBeNull();
   expect(
     host.querySelector('[data-section="points"] [data-ui="gallery.videoReview.focusKeyTransition"]')
   ).toBeNull();
-  expect(host.querySelector('[data-section="animation"]')).not.toBeNull();
+  expect(host.querySelector('[role="tab"]')).toBeNull();
 
-  // Keyed Zoom tab uses explicit interval label; terminal key omits outgoing transition in Framing.
+  // Terminal keys omit outgoing transitions and keep their settings reachable.
   act(() =>
     root.render(
       <ReviewZoomInspector
@@ -1997,12 +1993,8 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
     )
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).toBeNull();
-  expect(
-    host.querySelector('[role="tab"][aria-label="gallery.videoReview.zoomIntervalAnimation"]') ??
-      [...host.querySelectorAll('[role="tab"]')].find((tab) =>
-        tab.textContent?.includes('gallery.videoReview.zoomIntervalAnimation')
-      )
-  ).not.toBeUndefined();
+  expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).not.toBeNull();
+  expect(host.querySelector('[role="tab"]')).toBeNull();
 
   // Unkeyed Zoom preserves original Animation tab label.
   const { keys: _keys, ...unkeyedZoom } = region;
@@ -2076,7 +2068,7 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
   expect(onAddKeyAtPhase).toHaveBeenNthCalledWith(1, 0);
   expect(onAddKeyAtPhase).toHaveBeenNthCalledWith(2, 1);
 
-  // Authored boundaries show Start/End names in both active key bar and points, and delete normally.
+  // Authored boundaries show Start and End names and delete normally.
   const authoredBounds = {
     ...interiorOnly,
     keys: [
@@ -2098,13 +2090,6 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
   act(() =>
     root.render(
       <>
-        <ReviewFocusActiveKeyBar
-          region={authoredBounds}
-          selectedKeyId="start-k"
-          canAddKey
-          onSelectKey={onSelectKey}
-          onAddKey={vi.fn()}
-        />
         <ReviewFocusPointsSection
           region={authoredBounds}
           selectedKeyId="start-k"
@@ -2118,7 +2103,7 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
       </>
     )
   );
-  expect(host.querySelector('.review-focus-key-current')?.textContent).toContain(
+  expect(host.querySelector('[data-focus-boundary="start"]')?.textContent).toContain(
     'gallery.videoReview.focusKeyStart'
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.focusBoundaryHoldHint"]')).toBeNull();

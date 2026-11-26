@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../../platform/i18n';
+import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import {
+  ReviewInspectorDetailDrawer,
   ReviewPresetDrawerHost,
   ReviewPresetDrawerProvider,
   ReviewPresetField,
@@ -96,6 +98,95 @@ afterEach(() => {
 });
 
 describe('Gallery preset drawer', () => {
+  it('cancels a numeric draft with Escape and lets the next Escape close the point drawer', () => {
+    const back = vi.fn();
+    const change = vi.fn();
+    act(() =>
+      root.render(
+        <ReviewInspectorDetailDrawer title="Start" onBack={back}>
+          <DraftNumericRow label="X" value={40} min={0} max={100} step={1} onChange={change} />
+        </ReviewInspectorDetailDrawer>
+      )
+    );
+    const field = select<HTMLInputElement>('input[aria-label="X"]');
+    act(() => {
+      field.focus();
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, '72');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    press(field, 'Escape');
+    expect(field.value).toBe('40');
+    expect(change).not.toHaveBeenCalled();
+    expect(back).not.toHaveBeenCalled();
+    press(field, 'Escape');
+    expect(back).toHaveBeenCalledOnce();
+  });
+
+  it('shares the inspector curtain with point details and preserves it between points', async () => {
+    const canReturn = vi.fn().mockReturnValueOnce(false).mockReturnValue(true);
+    function DetailHost() {
+      const [point, setPoint] = useState<number | null>(null);
+      const trigger = useRef<HTMLButtonElement>(null);
+      return (
+        <>
+          <button data-test-selection onClick={() => setPoint(null)}>
+            Select another element
+          </button>
+          <ReviewPresetDrawerHost scope="one-interval">
+            <button data-test-point-row ref={trigger} onClick={() => setPoint(0)}>
+              Open point
+            </button>
+            {point === null ? null : (
+              <ReviewInspectorDetailDrawer
+                title={point === 0 ? 'Start' : 'End'}
+                {...(point === 0 ? { next: () => setPoint(1) } : { previous: () => setPoint(0) })}
+                onBack={() => {
+                  if (canReturn()) setPoint(null);
+                }}
+                restoreFocus={() => trigger.current}
+              >
+                <div>Point settings</div>
+              </ReviewInspectorDetailDrawer>
+            )}
+          </ReviewPresetDrawerHost>
+        </>
+      );
+    }
+    await act(async () => root.render(<DetailHost />));
+    const trigger = select<HTMLButtonElement>('[data-test-point-row]');
+    await act(async () => trigger.click());
+    const drawer = select<HTMLElement>(
+      '.review-preset-host [data-ui="gallery.videoReview.pointDrawer"]'
+    );
+    expect(drawer.querySelector('h2')?.textContent).toBe('Start');
+    expect(trigger.closest('[inert]')).not.toBeNull();
+    click(byLabel('gallery.videoReview.focusKeyNext'));
+    expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBe(drawer);
+    expect(drawer.querySelector('h2')?.textContent).toBe('End');
+    press(drawer, 'Escape');
+    expect(canReturn).toHaveBeenCalledOnce();
+    expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBe(drawer);
+    expect(trigger.closest('[inert]')).not.toBeNull();
+    press(drawer, 'Escape');
+    await act(async () => vi.runOnlyPendingTimersAsync());
+    expect(canReturn).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBeNull();
+    expect(trigger.closest('[inert]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    canReturn.mockReturnValueOnce(false);
+    await act(async () => trigger.click());
+    press(select<HTMLElement>('[data-ui="gallery.videoReview.pointDrawer"]'), 'Escape');
+    const otherSelection = select<HTMLButtonElement>('[data-test-selection]');
+    act(() => {
+      otherSelection.focus();
+      otherSelection.click();
+    });
+    await act(async () => vi.runOnlyPendingTimersAsync());
+    expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBeNull();
+    expect(document.activeElement).toBe(otherSelection);
+  });
+
   it('gives a toolbar trigger the inspector portal and drops its draft when the scope changes', () => {
     const dismissed = vi.fn();
     const cancellation = { current: null as (() => void) | null };

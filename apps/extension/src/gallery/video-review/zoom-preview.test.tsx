@@ -103,6 +103,7 @@ function renderPreview(args: {
   focus?: ComponentProps<typeof ReviewZoomPreview>['focus'];
   playback?: ComponentProps<typeof ReviewZoomPreview>['playback'];
   region?: QuickEditZoomRegion;
+  selectedKeyId?: string;
   spatialEdit?: ComponentProps<typeof ReviewZoomPreview>['spatialEdit'];
   sourceTime?: number | null;
   loadFrame?: (sourceTime: number, signal: AbortSignal) => Promise<ZoomPreviewFrame>;
@@ -116,6 +117,7 @@ function renderPreview(args: {
     root.render(
       <ReviewZoomPreview
         region={args.region ?? region()}
+        {...(args.selectedKeyId === undefined ? {} : { selectedKeyId: args.selectedKeyId })}
         focus={args.focus}
         playback={args.playback}
         cursorFollowing={args.cursorFollowing ?? false}
@@ -142,6 +144,38 @@ const pointer = (canvas: HTMLCanvasElement, kind: string, x: number, y = 0) =>
       new MouseEvent(kind, { bubbles: true, clientX: x, clientY: y, button: 0 })
     );
   });
+
+it('shows slow frame loading inside the preview without rendering a loading caption', async () => {
+  vi.useFakeTimers();
+  let finish: (value: ZoomPreviewFrame) => void = () => {};
+  renderPreview({
+    loadFrame: () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  });
+  const spinner = () => host.querySelector('[data-ui="gallery.videoReview.previewLoadingOverlay"]');
+  await act(async () => vi.advanceTimersByTimeAsync(249));
+  expect.soft(host.textContent).not.toContain('gallery.videoReview.zoomPreviewLoading');
+  expect(spinner()).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(spinner()).not.toBeNull();
+  expect(spinner()?.closest('[data-ui="gallery.videoReview.zoomPreview"]')).not.toBeNull();
+  await act(async () => finish(frame));
+  expect(spinner()).toBeNull();
+});
+
+it('keeps fast frame loads free of loading captions and indicators', async () => {
+  vi.useFakeTimers();
+  const frameRequest = Promise.withResolvers<ZoomPreviewFrame>();
+  const view = renderPreview({ loadFrame: () => frameRequest.promise });
+  await act(async () => vi.advanceTimersByTimeAsync(120));
+  expect(host.textContent).not.toContain('gallery.videoReview.zoomPreviewLoading');
+  await act(async () => frameRequest.resolve(frame));
+  await act(async () => vi.advanceTimersByTimeAsync(200));
+  expect(view.section().dataset['status']).toBe('ready');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewLoadingOverlay"]')).toBeNull();
+});
 
 it('loads the mapped source frame once and exposes the Area/Result switch', async () => {
   const view = renderPreview({ sourceTime: 3 });
@@ -575,6 +609,24 @@ function previewButton(key: string) {
   if (!button) throw new Error(`Missing preview control ${key}`);
   return button;
 }
+
+it('keeps manual tool navigation available on an automatic 3D key', async () => {
+  const authored = region({
+    effect: '3d',
+    cursorComposition: { mode: 'left', amount: 0.5, smoothness: 0.6 },
+  });
+  const onCommit = vi.fn();
+  renderPreview({
+    region: authored,
+    selectedKeyId: 'key',
+    spatialEdit: { region: authored, revision: 'selected-key', onCommit },
+  });
+  await act(async () => Promise.resolve());
+  expect(previewButton('spatialToolRotation').disabled).toBe(false);
+  await act(async () => previewButton('spatialToolRotation').click());
+  expect(previewButton('spatialToolRotation').getAttribute('aria-pressed')).toBe('true');
+  expect(onCommit).not.toHaveBeenCalled();
+});
 
 it('opens focus controls for a new 3D fragment and preserves stored focus values when switching Off', async () => {
   const authored = region({ effect: '3d' });

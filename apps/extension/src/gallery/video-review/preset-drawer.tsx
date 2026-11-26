@@ -9,13 +9,16 @@ import {
   useState,
   type ComponentPropsWithRef,
   type ComponentType,
+  type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronRight, Image, Plus } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Image, Plus } from 'lucide-react';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { translate } from '../../platform/i18n';
+import { PreviewNumericIdleEscapeContext } from '../../ui/compact-inspector-controls/numeric-preview';
 import { ReviewPresetDrawerList, type ReviewPresetOption } from './preset-drawer-list';
 import './preset-drawer.css';
 
@@ -23,30 +26,69 @@ type Slot = {
   target: HTMLDivElement | null;
   active: symbol | null;
   open(owner: symbol): void;
-  close(owner: symbol): void;
+  close(owner: symbol, restoreFocus?: () => HTMLElement | null): void;
   setScope(scope: string): void;
   setTarget(target: HTMLDivElement | null): void;
 };
 const DrawerSlot = createContext<Slot | null>(null);
 
+function activeElementFor(element: HTMLElement | null): Element | null {
+  if (!element) return null;
+  const root = element.getRootNode();
+  return root instanceof ShadowRoot ? root.activeElement : element.ownerDocument.activeElement;
+}
+
+function focusIfAvailable(element: HTMLElement | null): boolean {
+  if (!element || !element.isConnected) return false;
+  if (element.closest('[inert],[hidden],[aria-hidden="true"]')) return false;
+  if (
+    (element instanceof HTMLButtonElement ||
+      element instanceof HTMLInputElement ||
+      element instanceof HTMLSelectElement ||
+      element instanceof HTMLTextAreaElement) &&
+    element.disabled
+  ) {
+    return false;
+  }
+  element.focus({ preventScroll: true });
+  return true;
+}
+
 /** One editor-wide lease for drawer triggers in both the inspector and the timeline toolbar. */
 export function ReviewPresetDrawerProvider({ children }: { children: ReactNode }) {
   const [target, setNode] = useState<HTMLDivElement | null>(null);
   const [active, setActive] = useState<symbol | null>(null);
+  const activeRef = useRef<symbol | null>(null);
+  activeRef.current = active;
   const scope = useRef<string | undefined>(undefined);
-  const open = useCallback((owner: symbol) => setActive(owner), []);
-  const close = useCallback((owner: symbol) => {
+  const pendingFocus = useRef<(() => HTMLElement | null) | null>(null);
+  const open = useCallback((owner: symbol) => {
+    pendingFocus.current = null;
+    setActive(owner);
+  }, []);
+  const close = useCallback((owner: symbol, restoreFocus?: () => HTMLElement | null) => {
+    if (restoreFocus && activeRef.current === owner) pendingFocus.current = restoreFocus;
     setActive((current) => (current === owner ? null : current));
   }, []);
   const setScope = useCallback((next: string) => {
     if (next === scope.current) return;
     scope.current = next;
+    pendingFocus.current = null;
     setActive(null);
   }, []);
   const setTarget = useCallback((node: HTMLDivElement | null) => {
     setNode(node);
-    if (!node) setActive(null);
+    if (!node) {
+      pendingFocus.current = null;
+      setActive(null);
+    }
   }, []);
+  useLayoutEffect(() => {
+    const resolve = pendingFocus.current;
+    if (!resolve) return;
+    pendingFocus.current = null;
+    if (active === null) focusIfAvailable(resolve());
+  }, [active]);
   const slot = useMemo<Slot>(
     () => ({ target, active, open, close, setScope, setTarget }),
     [active, close, open, setScope, setTarget, target]
@@ -54,11 +96,16 @@ export function ReviewPresetDrawerProvider({ children }: { children: ReactNode }
   return <DrawerSlot value={slot}>{children}</DrawerSlot>;
 }
 
+/** Releases the previous scope's lease before newly mounted descendants claim one in the same commit. */
+function ReviewPresetDrawerScope(props: { scope: string; setScope(scope: string): void }) {
+  const { scope, setScope } = props;
+  useLayoutEffect(() => setScope(scope), [scope, setScope]);
+  return null;
+}
+
 /** Only the inspector contents become inert while its curtain is open. */
 export function ReviewPresetDrawerHost(props: { children: ReactNode; scope: string }) {
   const slot = useContext(DrawerSlot);
-  const setScope = slot?.setScope;
-  useLayoutEffect(() => setScope?.(props.scope), [props.scope, setScope]);
   if (!slot)
     return (
       <ReviewPresetDrawerProvider>
@@ -67,12 +114,209 @@ export function ReviewPresetDrawerHost(props: { children: ReactNode; scope: stri
     );
   return (
     <>
+      <ReviewPresetDrawerScope scope={props.scope} setScope={slot.setScope} />
       <div className="contents" inert={slot.active !== null}>
         {props.children}
       </div>
       <div className="review-preset-host" ref={slot.setTarget} />
     </>
   );
+}
+
+/** Point-detail curtain sharing the inspector drawer host, lease, motion, and native scroll owner. */
+export function ReviewInspectorDetailDrawer(props: {
+  title: string;
+  onBack(): void;
+  previous?: (() => void) | undefined;
+  next?: (() => void) | undefined;
+  children: ReactNode;
+  restoreFocus?: (() => HTMLElement | null) | undefined;
+}) {
+  const slot = useContext(DrawerSlot);
+  const titleId = useId();
+  const owner = useRef(Symbol());
+  const drawerNode = useRef<HTMLElement | null>(null);
+  const attachDrawer = useCallback((node: HTMLElement | null) => {
+    drawerNode.current = node;
+  }, []);
+  const back = useRef<HTMLButtonElement>(null);
+  const previous = useRef<HTMLButtonElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const activatedNav = useRef<'previous' | 'next' | null>(null);
+  const restoreOnUnmount = useRef(false);
+  const restoreFocusRef = useRef(props.restoreFocus);
+  restoreFocusRef.current = props.restoreFocus;
+  const open = slot ? slot.active === owner.current : true;
+  const hasPrevious = Boolean(props.previous);
+  const hasNext = Boolean(props.next);
+  const openSlot = slot?.open;
+  const closeSlot = slot?.close;
+
+  // Claim the shared lease only on explicit mount; never steal it back from another active owner.
+  useLayoutEffect(() => {
+    const id = owner.current;
+    openSlot?.(id);
+    return () => {
+      const container = drawerNode.current;
+      const active = activeElementFor(container);
+      const shouldRestore =
+        restoreOnUnmount.current &&
+        container !== null &&
+        active !== null &&
+        container.contains(active);
+      restoreOnUnmount.current = false;
+      if (closeSlot) {
+        if (shouldRestore) closeSlot(id, () => restoreFocusRef.current?.() ?? null);
+        else closeSlot(id);
+      } else if (shouldRestore) {
+        focusIfAvailable(restoreFocusRef.current?.() ?? null);
+      }
+    };
+  }, [openSlot, closeSlot]);
+
+  useLayoutEffect(() => {
+    if (open) {
+      back.current?.focus({ preventScroll: true });
+    } else {
+      restoreOnUnmount.current = false;
+      activatedNav.current = null;
+    }
+  }, [open]);
+
+  useLayoutEffect(() => {
+    restoreOnUnmount.current = false;
+    const pending = activatedNav.current;
+    activatedNav.current = null;
+    if (!pending || !open) return;
+    const disabled = pending === 'previous' ? !hasPrevious : !hasNext;
+    if (!disabled) return;
+    const button = pending === 'previous' ? previous.current : next.current;
+    const doc = back.current?.ownerDocument ?? button?.ownerDocument;
+    const active = activeElementFor(back.current ?? button);
+    if (active && active !== doc?.body && active !== button) return;
+    if (!focusIfAvailable(back.current)) {
+      focusIfAvailable(pending === 'previous' ? next.current : previous.current);
+    }
+  }, [open, hasPrevious, hasNext, props.title]);
+
+  const close = () => {
+    restoreOnUnmount.current = true;
+    props.onBack();
+  };
+
+  const activateAdjacent = (direction: 'previous' | 'next', action: (() => void) | undefined) => {
+    if (!action) return;
+    restoreOnUnmount.current = false;
+    const button = direction === 'previous' ? previous.current : next.current;
+    activatedNav.current = button && activeElementFor(button) === button ? direction : null;
+    action();
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === 'Escape' && !event.defaultPrevented) {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    event.stopPropagation();
+  };
+
+  if (!open) return null;
+
+  const backLabel = translate('gallery.videoReview.historyBack');
+  const prevLabel = translate('gallery.videoReview.focusKeyPrev');
+  const nextLabel = translate('gallery.videoReview.focusKeyNext');
+  const showStepButtons = props.previous !== undefined || props.next !== undefined;
+
+  const drawer = (
+    <section
+      ref={attachDrawer}
+      className="review-preset-drawer review-detail-drawer"
+      aria-labelledby={titleId}
+      data-ui="gallery.videoReview.pointDrawer"
+      data-local-space-activation="true"
+      onKeyDown={onKeyDown}
+      onBlur={(event) => {
+        if (
+          !(event.relatedTarget instanceof Node) ||
+          !event.currentTarget.contains(event.relatedTarget)
+        ) {
+          restoreOnUnmount.current = false;
+        }
+      }}
+    >
+      <header className="review-preset-header">
+        <ContentToolbarButton
+          ref={back}
+          type="button"
+          tone="utility"
+          size="compact"
+          className="review-detail-back"
+          aria-label={backLabel}
+          title={backLabel}
+          onClick={close}
+        >
+          <ArrowLeft size={16} aria-hidden="true" />
+        </ContentToolbarButton>
+        <div className="min-w-0 flex-1">
+          <h2 id={titleId} className="truncate text-sm font-semibold" data-popup-hint={props.title}>
+            {props.title}
+          </h2>
+        </div>
+        {showStepButtons ? (
+          <div
+            className="review-detail-nav"
+            role="group"
+            aria-label={translate('gallery.videoReview.focusPoints')}
+          >
+            <ContentToolbarButton
+              ref={previous}
+              type="button"
+              tone="utility"
+              size="compact"
+              aria-label={prevLabel}
+              title={prevLabel}
+              disabled={!props.previous}
+              onClick={() => activateAdjacent('previous', props.previous)}
+              onBlur={(event) => {
+                if (!event.currentTarget.disabled && activatedNav.current === 'previous') {
+                  activatedNav.current = null;
+                }
+              }}
+            >
+              <ChevronLeft size={16} aria-hidden="true" />
+            </ContentToolbarButton>
+            <ContentToolbarButton
+              ref={next}
+              type="button"
+              tone="utility"
+              size="compact"
+              aria-label={nextLabel}
+              title={nextLabel}
+              disabled={!props.next}
+              onClick={() => activateAdjacent('next', props.next)}
+              onBlur={(event) => {
+                if (!event.currentTarget.disabled && activatedNav.current === 'next') {
+                  activatedNav.current = null;
+                }
+              }}
+            >
+              <ChevronRight size={16} aria-hidden="true" />
+            </ContentToolbarButton>
+          </div>
+        ) : null}
+      </header>
+      <div className="review-preset-scroll review-detail-scroll">
+        <PreviewNumericIdleEscapeContext value={true}>
+          {props.children}
+        </PreviewNumericIdleEscapeContext>
+      </div>
+    </section>
+  );
+
+  return slot?.target ? createPortal(drawer, slot.target) : drawer;
 }
 
 type TriggerProps = Pick<

@@ -2,6 +2,7 @@ import { getComposedEventTargetElement } from '@sniptale/ui/dom-events';
 
 const editorSelector = '[data-ui="gallery.videoReview.dialog"]';
 const presetDrawerSelector = '[data-ui="gallery.videoReview.presetDrawer"]';
+const pointDrawerSelector = '[data-ui="gallery.videoReview.pointDrawer"]';
 const layers = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],dialog[open]';
 const hidden = '[hidden],[aria-hidden="true"],[inert]';
 
@@ -33,6 +34,7 @@ export function reviewOwnsKeys(target: HTMLElement): boolean {
       '[role="listbox"],[role="option"],[role="tablist"],[role="menu"],[role="menuitem"]',
       '[role="radiogroup"],[role="tree"]',
       presetDrawerSelector,
+      pointDrawerSelector,
     ].join(',')
   );
 }
@@ -86,12 +88,19 @@ export function focusReviewRegion(target: HTMLElement, backwards: boolean): bool
       : (current + (backwards ? -1 : 1) + regions.length) % regions.length;
   const next = regions[index];
   if (!next) return false;
+  const focusable = 'button:not(:disabled),summary,input:not(:disabled),[tabindex="0"]';
+  const visibleControl = (root: ParentNode, selector: string): HTMLElement | null =>
+    Array.from(root.querySelectorAll<HTMLElement>(selector)).find((el) => !el.closest(hidden)) ??
+    null;
+  const pointDrawer = visibleControl(next, pointDrawerSelector);
   const control =
-    next.querySelector<HTMLElement>(`${presetDrawerSelector} input[type="search"]`) ??
-    next.querySelector<HTMLElement>(
+    visibleControl(next, `${presetDrawerSelector} input[type="search"]`) ??
+    (pointDrawer ? visibleControl(pointDrawer, focusable) : null) ??
+    visibleControl(
+      next,
       next.dataset['ui'] === 'gallery.videoReview.timeline'
         ? '[data-ui="gallery.videoReview.timePlane"]'
-        : 'button:not(:disabled),summary,input:not(:disabled),[tabindex="0"]'
+        : focusable
     );
   const destination = control ?? next;
   if (!control) destination.tabIndex = -1;

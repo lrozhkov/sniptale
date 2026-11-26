@@ -25,6 +25,7 @@ import {
 } from '../../workflows/video-review/cut-transition-frames';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
+import { PreviewLoadingOverlay } from './preview-loading-overlay';
 
 /** Preview-only media input; persistent edits and the native playback clock remain caller-owned. */
 export interface ReviewCutPreviewBinding {
@@ -175,22 +176,27 @@ export function ReviewCutTransitionPreview(props: {
         style={props.style}
       />
       {!current?.frames ? (
-        <div
-          role={current?.failed ? 'alert' : 'status'}
-          className={`absolute inset-0 flex flex-col items-center justify-center gap-2
-            bg-black p-2 text-center text-xs text-white`}
-        >
-          <span>
-            {translate(
-              current?.failed
-                ? 'gallery.videoReview.cutTransitionFramesUnavailable'
-                : 'gallery.videoReview.zoomPreviewLoading'
-            )}
-          </span>
-          {current?.failed ? (
+        current?.failed ? (
+          <div
+            role="alert"
+            className={`absolute inset-0 flex flex-col items-center justify-center gap-2
+              bg-black p-2 text-center text-xs text-white`}
+          >
+            <span>{translate('gallery.videoReview.cutTransitionFramesUnavailable')}</span>
             <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          <div
+            role="status"
+            aria-label={translate('gallery.videoReview.zoomPreviewLoading')}
+            className="pointer-events-none absolute inset-0 bg-black"
+          >
+            <PreviewLoadingOverlay
+              active
+              label={translate('gallery.videoReview.zoomPreviewLoading')}
+            />
+          </div>
+        )
       ) : null}
     </>
   );

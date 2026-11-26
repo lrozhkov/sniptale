@@ -415,6 +415,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
             cursorAvailable={cursor.available}
             cursorPending={cursor.pending}
             focusTime={props.focusTime ?? middle}
+            busy={busy || editing.exporter.phase !== 'idle'}
             zoom={zoom}
             zoomPreview={(region, previewing = false) => {
               const target = resolveEditableFocusTarget(region, selectedKeyId, segments);

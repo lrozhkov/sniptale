@@ -836,7 +836,7 @@ function ReviewZoomRegionBlock(
       selected: props.selected && props.selectedKeyId === key.id,
       unreachable,
       draggable: !unreachable && boundary === null,
-      decorativeBoundary: boundary ?? undefined,
+      boundary: boundary ?? undefined,
     };
   });
   return (

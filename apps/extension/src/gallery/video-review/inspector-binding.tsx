@@ -270,6 +270,14 @@ type ReviewInspectorBindingProps = {
   onRenameProject?: ((name: string) => Promise<void>) | undefined;
 };
 
+/** Keep Focus and Cursor point switches in the same drawer scope while releasing on any other change. */
+function normalizePresetDrawerSelection(selection: ReviewSelection) {
+  if (selection.kind === 'zoom' || selection.kind === 'cursor-motion') {
+    return { kind: selection.kind, id: selection.id };
+  }
+  return selection;
+}
+
 export function ReviewInspectorBinding({
   onRenameProject,
   inspectorTrack = 'source',
@@ -559,9 +567,10 @@ export function ReviewInspectorBinding({
         selectionPreferenceScope={state.model.activeSelection.kind}
         presetDrawerScope={JSON.stringify([
           resource.url,
+          state.model.advanced.ui.mode,
           inspectorTrack,
           batch,
-          state.model.activeSelection,
+          normalizePresetDrawerSelection(state.model.activeSelection),
           state.editors.sourceStyles?.selected?.id ?? null,
         ])}
         selectionIcon={

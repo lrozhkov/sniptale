@@ -113,6 +113,35 @@
   overscroll-behavior: contain;
 }
 
+.review-detail-nav {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.review-detail-scroll {
+  min-inline-size: 0;
+  padding: 10px 12px 12px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.review-detail-scroll > fieldset {
+  min-inline-size: 0;
+}
+
+@media (max-height: 620px) {
+  .review-detail-drawer > .review-preset-header {
+    padding: 8px 10px 6px;
+  }
+
+  .review-detail-scroll {
+    padding: 8px 10px 10px;
+  }
+}
+
 .review-preset-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 136px), 1fr));

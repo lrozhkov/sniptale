@@ -193,42 +193,51 @@ it('leaves phrase Space with its local receiver while retaining Gallery transpor
   }
 });
 
-it('keeps drawer button shortcuts local without changing the timeline shortcut scope', () => {
-  const inspector = document.createElement('section');
-  const drawer = document.createElement('section');
-  drawer.dataset['ui'] = 'gallery.videoReview.presetDrawer';
-  const card = document.createElement('button');
-  const outside = document.createElement('button');
-  inspector.append(drawer, outside);
-  drawer.append(card);
-  expect(reviewOwnsKeys(card)).toBe(true);
-  expect(reviewOwnsPlaybackKeys(card)).toBe(true);
-  expect(reviewOwnsKeys(outside)).toBe(false);
-  expect(reviewOwnsPlaybackKeys(outside)).toBe(false);
-});
-
-it('returns to the active catalog rather than an inert inspector field when cycling regions', () => {
-  const editor = document.createElement('div');
-  editor.dataset['ui'] = 'gallery.videoReview.dialog';
-  const timeline = document.createElement('div');
-  timeline.dataset['ui'] = 'gallery.videoReview.timeline';
-  const inspector = document.createElement('aside');
-  inspector.dataset['ui'] = 'gallery.videoReview.inspector';
-  const inactive = document.createElement('div');
-  inactive.setAttribute('inert', '');
-  inactive.append(document.createElement('button'));
-  const drawer = document.createElement('section');
-  drawer.dataset['ui'] = 'gallery.videoReview.presetDrawer';
-  const search = document.createElement('input');
-  search.type = 'search';
-  drawer.append(search);
-  inspector.append(inactive, drawer);
-  editor.append(timeline, inspector);
-  document.body.append(editor);
-  try {
-    expect(focusReviewRegion(timeline, false)).toBe(true);
-    expect(document.activeElement).toBe(search);
-  } finally {
-    editor.remove();
+it.each(['presetDrawer', 'pointDrawer'])(
+  'keeps %s button shortcuts local without changing the timeline shortcut scope',
+  (drawerType) => {
+    const inspector = document.createElement('section');
+    const drawer = document.createElement('section');
+    drawer.dataset['ui'] = `gallery.videoReview.${drawerType}`;
+    const card = document.createElement('button');
+    const outside = document.createElement('button');
+    inspector.append(drawer, outside);
+    drawer.append(card);
+    expect(reviewOwnsKeys(card)).toBe(true);
+    expect(reviewOwnsPlaybackKeys(card)).toBe(true);
+    expect(reviewOwnsKeys(outside)).toBe(false);
+    expect(reviewOwnsPlaybackKeys(outside)).toBe(false);
   }
-});
+);
+
+it.each(['presetDrawer', 'pointDrawer'])(
+  'returns to %s rather than an inert inspector field when cycling regions',
+  (drawerType) => {
+    const editor = document.createElement('div');
+    editor.dataset['ui'] = 'gallery.videoReview.dialog';
+    const timeline = document.createElement('div');
+    timeline.dataset['ui'] = 'gallery.videoReview.timeline';
+    const inspector = document.createElement('aside');
+    inspector.dataset['ui'] = 'gallery.videoReview.inspector';
+    const inactive = document.createElement('div');
+    inactive.setAttribute('inert', '');
+    inactive.append(document.createElement('button'));
+    const drawer = document.createElement('section');
+    drawer.dataset['ui'] = `gallery.videoReview.${drawerType}`;
+    const entry =
+      drawerType === 'presetDrawer'
+        ? document.createElement('input')
+        : document.createElement('button');
+    if (entry instanceof HTMLInputElement) entry.type = 'search';
+    drawer.append(entry);
+    inspector.append(inactive, drawer);
+    editor.append(timeline, inspector);
+    document.body.append(editor);
+    try {
+      expect(focusReviewRegion(timeline, false)).toBe(true);
+      expect(document.activeElement).toBe(entry);
+    } finally {
+      editor.remove();
+    }
+  }
+);
