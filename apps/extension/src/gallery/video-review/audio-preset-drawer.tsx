@@ -244,6 +244,14 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
   };
 
   const preparing = translate('gallery.videoReview.presetDrawerPreparingAudio');
+  const referenceLabel =
+    active === '' && !ready
+      ? preparing
+      : translate(
+          active === ''
+            ? 'gallery.videoReview.presetDrawerStopReference'
+            : 'gallery.videoReview.presetDrawerReference'
+        );
   return (
     <ReviewPresetField
       label={props.label}
@@ -282,24 +290,14 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
           <button
             type="button"
             className="review-preset-audio-reference"
+            aria-label={referenceLabel}
+            data-popup-hint={referenceLabel}
             aria-busy={active === '' && !ready}
             onClick={() => listen()}
             data-audio-preview={active === '' ? (ready ? 'playing' : 'loading') : undefined}
           >
-            {active === '' && !ready ? (
-              <LoaderCircle className="review-preset-audio-loading" size={13} aria-hidden />
-            ) : active === '' ? (
-              <Pause size={13} aria-hidden />
-            ) : (
-              <Play size={13} aria-hidden />
-            )}
-            {active === '' && !ready
-              ? preparing
-              : translate(
-                  active === ''
-                    ? 'gallery.videoReview.presetDrawerStopReference'
-                    : 'gallery.videoReview.presetDrawerReference'
-                )}
+            <Play size={13} aria-hidden />
+            <span className="review-preset-audio-reference-label">{referenceLabel}</span>
           </button>
         ),
         notice: failed ? translate('gallery.videoReview.presetDrawerAudioUnavailable') : null,

@@ -42,7 +42,6 @@
 }
 
 /* Keep the fixed controls aligned with the native scrollport on classic and overlay scrollbars. */
-.review-preset-header,
 .review-preset-chrome,
 .review-preset-scroll,
 .review-preset-footer {
@@ -59,7 +58,15 @@
   flex: none;
 }
 
-.review-preset-header,
+.review-preset-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  padding: 12px 12px 8px;
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+}
+
 .review-preset-footer {
   display: flex;
   align-items: center;
@@ -67,34 +74,6 @@
   flex: none;
   min-block-size: 40px;
   padding: 4px 8px;
-}
-
-.review-preset-header {
-  border-bottom: 1px solid var(--sniptale-color-border-soft);
-}
-.review-preset-header h2 {
-  min-inline-size: 0;
-  font-weight: var(--sniptale-font-weight-interface-heading);
-  overflow-wrap: anywhere;
-}
-
-.review-preset-apply {
-  display: grid;
-  place-items: center;
-  flex: none;
-  inline-size: 32px;
-  block-size: 32px;
-  border: 0;
-  border-radius: var(--sniptale-radius-sm);
-  background: transparent;
-  color: var(--sniptale-color-text-secondary);
-}
-
-.review-preset-apply:enabled:hover {
-  background: var(--sniptale-color-surface-hover);
-}
-.review-preset-apply:disabled {
-  opacity: 0.45;
 }
 
 .review-preset-count {
@@ -665,8 +644,22 @@
   margin-inline-end: auto;
   gap: 6px;
   min-inline-size: 0;
+  max-inline-size: 100%;
+  block-size: 32px;
   padding-inline: 8px;
   font-size: 12px;
+  white-space: nowrap;
+}
+
+.review-preset-audio-reference > svg {
+  flex: none;
+}
+
+.review-preset-audio-reference-label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .review-preset-notice {

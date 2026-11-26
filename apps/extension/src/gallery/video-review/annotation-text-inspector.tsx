@@ -117,11 +117,13 @@ export function ReviewAnnotationTextInspector({ editor, clip, busy }: Props) {
       icon: Clapperboard,
       content: phases.map((phase) => (
         <fieldset key={phase.id} aria-label={phase.label} className="min-w-0 space-y-1">
-          {phase.id === 'hold' && (
-            <legend className="sniptale-parameter-name px-2">{phase.label}</legend>
-          )}
           {phase.id === 'hold' ? (
-            <ReviewTextLoopFields clip={clip} disabled={disabled} change={change} />
+            <ReviewTextLoopFields
+              label={phase.label}
+              clip={clip}
+              disabled={disabled}
+              change={change}
+            />
           ) : (
             <ReviewTextTransitionFields
               phase={phase.id}
@@ -399,21 +401,30 @@ function ReviewTextTransitionFields({
   );
 }
 
-function ReviewTextLoopFields({ clip, disabled, change }: PhaseFields) {
+function ReviewTextLoopFields({
+  clip,
+  disabled,
+  change,
+  label,
+}: PhaseFields & {
+  label: string;
+}) {
   const update = (patch: Partial<ReviewAnnotationTextClip['loop']>) =>
     change((item) => ({ ...item, loop: { ...item.loop, ...patch } }));
   return (
     <>
-      <SelectField
-        className={reviewSelectFieldClassName}
-        label={translate('gallery.videoReview.annotationTextLoop')}
+      <ReviewPresetField
+        label={label}
         disabled={disabled}
         value={clip.loop.preset}
         options={REVIEW_TEXT_LOOPS.map((value) => ({
           value,
           label: translate(`gallery.videoReview.annotationTextPreset_${value}`),
         }))}
-        onChange={(preset) => update({ preset })}
+        onChange={({ value: preset }) => update({ preset })}
+        renderPreview={({ value: preset }, playing) => (
+          <ReviewTextPresetPreview phase="hold" preset={preset} playing={playing} />
+        )}
       />
       {clip.loop.preset !== 'none' && (
         <>

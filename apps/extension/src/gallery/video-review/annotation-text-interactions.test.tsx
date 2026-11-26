@@ -167,7 +167,7 @@ it('applies independent phase options and exposes only the settings each active 
     'gallery.videoReview.annotationTextDirection_left'
   );
   await choose(
-    'gallery.videoReview.annotationTextLoop',
+    'gallery.videoReview.annotationTextHold',
     'gallery.videoReview.annotationTextPreset_shine'
   );
   await choose(
@@ -188,7 +188,7 @@ it('applies independent phase options and exposes only the settings each active 
     fontSize: 0.11,
   });
   await choose(
-    'gallery.videoReview.annotationTextLoop',
+    'gallery.videoReview.annotationTextHold',
     'gallery.videoReview.annotationTextPreset_none'
   );
   expect(value.loop).toEqual({ preset: 'none', period: 2.5, amount: 0.6 });

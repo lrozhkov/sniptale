@@ -509,11 +509,61 @@ test('keeps the preset drawer aligned when resizing the advanced inspector', asy
     expect(frameBox.x - transitionBox.x).toBeGreaterThanOrEqual(8);
     expect(frameBox.y - transitionBox.y).toBeGreaterThanOrEqual(8);
     await page.screenshot({ path: info.outputPath('transition-selector.png'), fullPage: false });
+    const panel = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+    const inspectorHeader = panel.locator('header').first();
+    const inspectorBack = inspectorHeader.locator('button').first();
+    const inspectorHeading = inspectorHeader.locator('h2').first();
+    const inspectorBackBox = (await inspectorBack.boundingBox())!;
+    const inspectorBackIconBox = (await inspectorBack.locator('svg').boundingBox())!;
+    const inspectorHeadingBox = (await inspectorHeading.boundingBox())!;
+    const inspectorHeadingStyle = await inspectorHeading.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        fontSize: style.fontSize,
+        lineHeight: style.lineHeight,
+        fontWeight: style.fontWeight,
+      };
+    });
+    const inspectorGap = inspectorHeadingBox.x - (inspectorBackBox.x + inspectorBackBox.width);
     await transition.click();
     const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    await expect
+      .poll(() =>
+        drawer.evaluate((node) => {
+          const transform = getComputedStyle(node).transform;
+          return transform === 'none' || transform === 'matrix(1, 0, 0, 1, 0, 0)';
+        })
+      )
+      .toBe(true);
+    const drawerHeader = drawer.locator('.review-preset-header');
+    const drawerApply = drawerHeader.locator('.review-preset-apply');
+    const drawerHeading = drawerHeader.locator('h2');
+    const drawerApplyBox = (await drawerApply.boundingBox())!;
+    const drawerApplyIconBox = (await drawerApply.locator('svg').boundingBox())!;
+    const drawerHeadingBox = (await drawerHeading.boundingBox())!;
+    const drawerHeadingStyle = await drawerHeading.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return {
+        fontSize: style.fontSize,
+        lineHeight: style.lineHeight,
+        fontWeight: style.fontWeight,
+      };
+    });
+    const drawerGap = drawerHeadingBox.x - (drawerApplyBox.x + drawerApplyBox.width);
+    expect(Math.abs(drawerApplyBox.x - inspectorBackBox.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(drawerApplyBox.y - inspectorBackBox.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(drawerApplyBox.width - inspectorBackBox.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(drawerApplyBox.height - inspectorBackBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(drawerApplyIconBox.width - inspectorBackIconBox.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(drawerApplyIconBox.height - inspectorBackIconBox.height)).toBeLessThanOrEqual(
+      1
+    );
+    expect(Math.abs(drawerHeadingBox.x - inspectorHeadingBox.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(drawerHeadingBox.y - inspectorHeadingBox.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(drawerGap - inspectorGap)).toBeLessThanOrEqual(1);
+    expect(drawerHeadingStyle).toEqual(inspectorHeadingStyle);
     const grid = drawer.locator('.review-preset-grid');
     const firstCard = grid.locator('.review-preset-card').first();
-    const panel = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
     const resize = panel.locator('[data-review-panel-resize="inspector"]');
     const columns = () =>
       grid.evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(' ').length);

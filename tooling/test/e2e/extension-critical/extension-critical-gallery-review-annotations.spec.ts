@@ -811,6 +811,20 @@ for (const locale of ['en', 'ru'] as const) {
       await control.click();
       await page.getByRole('option', { name, exact: true }).click();
     };
+    const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+    const templatesTrigger = inspector.getByRole('button', {
+      name: label('gallery.videoReview.annotationTextTemplates'),
+      exact: true,
+    });
+    const drawerTemplate = (title: string) =>
+      drawer.getByRole('button', { name: title, exact: true });
+    const selectPresetOption = async (control: Locator, name: string) => {
+      await control.click();
+      await expect(drawer).toBeVisible();
+      await drawer.getByRole('searchbox').fill(name);
+      await drawer.getByRole('button', { name, exact: true }).dblclick();
+      await expect(drawer).toBeHidden();
+    };
     try {
       await page.addInitScript((locale) => {
         // The HTTP harness resets its chrome.storage mock on navigation. Replay the value that
@@ -857,13 +871,13 @@ for (const locale of ['en', 'ru'] as const) {
         node.currentTime = 0.8;
       });
       await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.seeking)).toBe(false);
-      const template = (name: 'clean' | 'block' | 'marker') =>
-        inspector.getByRole('button', {
-          name: label(`gallery.videoReview.annotationTextTemplate_${name}`),
-          exact: true,
-        });
+      const selectBuiltinTemplate = (name: 'clean' | 'block' | 'marker') =>
+        selectPresetOption(
+          templatesTrigger,
+          label(`gallery.videoReview.annotationTextTemplate_${name}`)
+        );
       const original = (await clip())!;
-      await template('block').click();
+      await selectBuiltinTemplate('block');
       await expect.poll(clip).toMatchObject({
         text: original.text,
         transform: original.transform,
@@ -872,7 +886,7 @@ for (const locale of ['en', 'ru'] as const) {
         appearance: { background: { mode: 'block' } },
         entrance: { preset: 'fade' },
       });
-      await template('marker').click();
+      await selectBuiltinTemplate('marker');
       await expect.poll(clip).toMatchObject({
         text: original.text,
         transform: original.transform,
@@ -885,9 +899,11 @@ for (const locale of ['en', 'ru'] as const) {
       await expect.poll(async () => (await clip())?.appearance?.background.mode).toBe('block');
       await button('gallery.videoReview.redo').click();
       await expect.poll(async () => (await clip())?.appearance?.background.mode).toBe('marker');
-      await template('clean').click();
+      await selectBuiltinTemplate('clean');
       await expect.poll(clip).toEqual(original);
-      await expect(template('clean')).toHaveAttribute('aria-pressed', 'true');
+      await expect(templatesTrigger.locator('.review-preset-trigger-value')).toHaveText(
+        label('gallery.videoReview.annotationTextTemplate_clean')
+      );
       await dialog.locator('.review-inspector-scroll').evaluate((panel) => {
         panel.scrollTop = 0;
       });
@@ -960,21 +976,21 @@ for (const locale of ['en', 'ru'] as const) {
         exact: true,
       });
       if (await animationTab.isVisible()) await animationTab.click();
-      await selectCatalogOption(
+      await selectPresetOption(
         inspector.getByRole('button', {
           name: label('gallery.videoReview.annotationTextEntrance'),
           exact: true,
         }),
         label('gallery.videoReview.annotationTextPreset_cascade')
       );
-      await selectCatalogOption(
+      await selectPresetOption(
         inspector.getByRole('button', {
-          name: label('gallery.videoReview.annotationTextLoop'),
+          name: label('gallery.videoReview.annotationTextHold'),
           exact: true,
         }),
         label('gallery.videoReview.annotationTextPreset_shine')
       );
-      await selectCatalogOption(
+      await selectPresetOption(
         inspector.getByRole('button', {
           name: label('gallery.videoReview.annotationTextExit'),
           exact: true,
@@ -1157,9 +1173,7 @@ for (const locale of ['en', 'ru'] as const) {
         .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
         .click();
       await button('gallery.videoReview.annotationTextAdd').click();
-      const mine = inspector.getByRole('button', { name: 'Мой титр', exact: true });
-      await expect(mine).toBeVisible();
-      await mine.click();
+      await selectPresetOption(templatesTrigger, 'Мой титр');
       await text.fill('Новый проект');
       await text.press('Tab');
       await expect.poll(projectId).not.toBe(savedProject);
@@ -1191,17 +1205,28 @@ for (const locale of ['en', 'ru'] as const) {
           exact: true,
         })
         .click();
-      const updated = personal.getByRole('button', { name: 'Мой титр 2', exact: true });
-      await expect(updated).toBeVisible();
-      await expect(mine).toHaveCount(0);
+      await expect(name).toHaveCount(0);
+      await expect(templatesTrigger.locator('.review-preset-trigger-value')).toHaveText(
+        'Мой титр 2'
+      );
+      await templatesTrigger.click();
+      await expect(drawer).toBeVisible();
+      await expect(drawerTemplate('Мой титр 2')).toBeVisible();
+      await expect(drawerTemplate('Мой титр')).toHaveCount(0);
+      await drawer.getByRole('searchbox').press('Escape');
+      await expect(drawer).toBeHidden();
       await expect.poll(clip).toEqual(reused);
-      await inspector
-        .getByRole('button', {
-          name: label('gallery.videoReview.annotationTextTemplateDelete'),
-          exact: true,
-        })
-        .click();
-      await expect(updated).toHaveCount(0);
+      const deleteTemplate = personal.getByRole('button', {
+        name: label('gallery.videoReview.annotationTextTemplateDelete'),
+        exact: true,
+      });
+      await deleteTemplate.click();
+      await expect(deleteTemplate).toHaveCount(0);
+      await templatesTrigger.click();
+      await expect(drawer).toBeVisible();
+      await expect(drawerTemplate('Мой титр 2')).toHaveCount(0);
+      await drawer.getByRole('searchbox').press('Escape');
+      await expect(drawer).toBeHidden();
       const newSaved = await clip();
       await page.evaluate(() => {
         const profile = window.__sniptaleHarness?.getStorageState();
@@ -1213,7 +1238,11 @@ for (const locale of ['en', 'ru'] as const) {
       await page.reload();
       await expect(dialog).toBeVisible();
       await plates.filter({ hasText: 'Новый проект' }).click();
-      await expect(updated).toHaveCount(0);
+      await templatesTrigger.click();
+      await expect(drawer).toBeVisible();
+      await expect(drawerTemplate('Мой титр 2')).toHaveCount(0);
+      await drawer.getByRole('searchbox').press('Escape');
+      await expect(drawer).toBeHidden();
       await expect.poll(clip).toEqual(newSaved);
     } finally {
       await new Promise<void>((resolve, reject) =>
@@ -1264,6 +1293,22 @@ test('previews localized text motion and keeps the visual preset after editing a
       style: { id: 'heavy-stroke', label: heavyLabel },
       values: { stroke: 15 },
     };
+    const longControlLabel = {
+      en: 'Extended frame outline entrance and fade animation profile',
+      ru: 'Расширенный профиль анимации появления и затухания контура рамки',
+    };
+    const motionControl = {
+      id: 'motionProfile',
+      label: longControlLabel,
+      group: 'animation',
+      kind: 'text',
+      presentation: 'dropdown',
+      defaultValue: 'draw',
+      options: [
+        { value: 'draw', label: { en: 'Draw', ru: 'Прорисовка' } },
+        { value: 'fade', label: { en: 'Fade', ru: 'Плавное появление' } },
+      ],
+    };
     await page.goto(`${host.origin}${SETTINGS_HARNESS_PATH}?section=video-effects`);
     const chooser = page.waitForEvent('filechooser');
     await page
@@ -1280,6 +1325,7 @@ test('previews localized text motion and keeps the visual preset after editing a
           ...source,
           id: 'frame-preset-proof',
           label: { en: fixtureTitle, ru: fixtureTitle },
+          controls: [...source.controls, motionControl],
           controlPresets: [...source.controlPresets, heavy],
         })
       ),
@@ -1445,6 +1491,25 @@ test('previews localized text motion and keeps the visual preset after editing a
       accent.locator('[data-ui="shared.ui.color-selector.value-trigger"]')
     ).toContainText(/#73acff/i);
 
+    const animationTab = inspector.getByRole('tab', {
+      name: label('videoEditor.effectsLibrary.objectAnimation'),
+      exact: true,
+    });
+    if (await animationTab.isVisible()) await animationTab.click();
+    await inspector.getByRole('button', { name: longControlLabel[locale], exact: true }).click();
+    await expect(drawer).toBeVisible();
+    const drawerHeading = drawer.locator('.review-preset-header h2');
+    await expect(drawerHeading).toHaveText(longControlLabel[locale]);
+    await expect(drawerHeading).toHaveCSS('white-space', 'nowrap');
+    await expect(drawerHeading).toHaveCSS('text-overflow', 'ellipsis');
+    await expect(drawerHeading).toHaveCSS('overflow-x', 'hidden');
+    expect(await drawerHeading.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
+    await expect(drawerHeading).not.toHaveAttribute('title');
+    await drawerHeading.hover();
+    await expect(drawerHeading).toHaveAttribute('title', longControlLabel[locale]);
+    await drawer.getByRole('searchbox').press('Escape');
+    await expect(drawer).toBeHidden();
+
     await button('gallery.videoReview.annotationTextAdd').click();
     const text = dialog.locator('[data-ui="gallery.videoReview.annotationTextInspector"]');
     await expect(text).toBeVisible();
@@ -1469,6 +1534,85 @@ test('previews localized text motion and keeps the visual preset after editing a
       fullPage: false,
       animations: 'disabled',
     });
+    await drawer.getByRole('searchbox').press('Escape');
+    await expect(drawer).toBeHidden();
+
+    const hold = text.getByRole('button', {
+      name: label('gallery.videoReview.annotationTextHold'),
+      exact: true,
+    });
+    await expect(hold).toBeVisible();
+    expect((await hold.boundingBox())!.height).toBeGreaterThanOrEqual(68);
+    await expect(hold.locator('.review-preset-trigger-value')).toHaveText(
+      label('gallery.videoReview.annotationTextPreset_none')
+    );
+    await expect(hold.locator('.review-preset-trigger-frame canvas')).toHaveAttribute(
+      'data-sample-text',
+      label('gallery.videoReview.annotationTextSample')
+    );
+    await hold.click();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.locator('.review-preset-header h2')).toHaveText(
+      label('gallery.videoReview.annotationTextHold')
+    );
+    await expect(drawer.locator('.review-preset-count')).toHaveText('7');
+    const shine = drawer.locator('button[data-preset-value="shine"]');
+    const shineCanvas = shine.locator('canvas');
+    await expect(shineCanvas).toHaveAttribute(
+      'data-sample-text',
+      label('gallery.videoReview.annotationTextSample')
+    );
+    const staticShineFrame = await shineCanvas.evaluate((node: HTMLCanvasElement) =>
+      node.toDataURL()
+    );
+    await shine.hover();
+    await expect
+      .poll(() => shineCanvas.evaluate((node: HTMLCanvasElement) => node.toDataURL()))
+      .not.toBe(staticShineFrame);
+    await page.screenshot({
+      path: info.outputPath('localized-hold-preview.png'),
+      fullPage: false,
+      animations: 'disabled',
+    });
+    await shine.click();
+    await drawer.locator('.review-preset-header .review-preset-apply').click();
+    await expect(drawer).toBeHidden();
+    await expect(hold.locator('.review-preset-trigger-value')).toHaveText(
+      label('gallery.videoReview.annotationTextPreset_shine')
+    );
+    const period = text.getByRole('textbox', {
+      name: label('gallery.videoReview.annotationTextPeriod'),
+      exact: true,
+    });
+    const amount = text.getByRole('textbox', {
+      name: label('gallery.videoReview.annotationTextAmount'),
+      exact: true,
+    });
+    await period.fill('2.25');
+    await period.press('Tab');
+    await amount.fill('65');
+    await amount.press('Tab');
+    const savedPeriod = await period.inputValue();
+    const savedAmount = await amount.inputValue();
+    expect(Number(savedPeriod.replace(',', '.'))).toBeCloseTo(2.25, 2);
+    expect(Number(savedAmount.replace(',', '.'))).toBeCloseTo(65, 2);
+    await hold.click();
+    await drawer.locator('button[data-preset-value="pulse"]').click();
+    await drawer.getByRole('button', { name: label('common.actions.cancel'), exact: true }).click();
+    await expect(drawer).toBeHidden();
+    await expect(hold.locator('.review-preset-trigger-value')).toHaveText(
+      label('gallery.videoReview.annotationTextPreset_shine')
+    );
+    await expect(period).toHaveValue(savedPeriod);
+    await expect(amount).toHaveValue(savedAmount);
+    await hold.click();
+    await drawer.locator('button[data-preset-value="pulse"]').dblclick();
+    await expect(drawer).toBeHidden();
+    await expect(hold.locator('.review-preset-trigger-value')).toHaveText(
+      label('gallery.videoReview.annotationTextPreset_pulse')
+    );
+    await expect(period).toHaveValue(savedPeriod);
+    await expect(amount).toHaveValue(savedAmount);
   } finally {
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }

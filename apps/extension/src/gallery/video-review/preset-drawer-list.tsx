@@ -8,6 +8,7 @@ import {
   type ReactNode,
 } from 'react';
 import { Check, Filter, Star } from 'lucide-react';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { SearchField } from '../../ui/compact-inspector-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
@@ -259,17 +260,23 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
       onKeyDown={navigate}
     >
       <header className="review-preset-header">
-        <button
+        <ContentToolbarButton
           type="button"
+          tone="utility"
+          size="compact"
           className="review-preset-apply"
           aria-label={translate('gallery.videoReview.presetDrawerApply')}
           title={translate('gallery.videoReview.presetDrawerApply')}
           disabled={!props.canApply}
           onClick={() => props.onApply(props.draft)}
         >
-          <Check size={16} aria-hidden />
-        </button>
-        <h2 id={titleId}>{props.title}</h2>
+          <Check size={16} aria-hidden="true" />
+        </ContentToolbarButton>
+        <div className="min-w-0 flex-1">
+          <h2 id={titleId} className="truncate text-sm font-semibold" data-popup-hint={props.title}>
+            {props.title}
+          </h2>
+        </div>
         <span className="review-preset-count" aria-live="polite">
           {hasMore
             ? translate('gallery.videoReview.presetDrawerCount')

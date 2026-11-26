@@ -9,6 +9,7 @@ import { createReviewAnnotationTextClip } from '../../features/video/review/anno
 import type {
   ReviewAnnotationEffectSnapshot,
   ReviewAnnotationTextClip,
+  ReviewTextLoop,
   ReviewTextTransition,
 } from '../../features/video/review/annotation-effects/types';
 import { translate } from '../../platform/i18n';
@@ -63,20 +64,31 @@ export function ReviewMediaPresetPreview({
   );
 }
 
-/** A bounded canvas paints the same transition used by Gallery's text compositor. */
-export function ReviewTextPresetPreview({
-  phase,
-  preset,
-  playing,
-}: {
-  phase: 'entrance' | 'exit';
-  preset: ReviewTextTransition['preset'];
-  playing: boolean;
-}) {
+type ReviewTextPresetPreviewProps =
+  | {
+      phase: 'entrance' | 'exit';
+      preset: ReviewTextTransition['preset'];
+      playing: boolean;
+    }
+  | {
+      phase: 'hold';
+      preset: ReviewTextLoop['preset'];
+      playing: boolean;
+    };
+
+/** A bounded canvas paints the same motion used by Gallery's text compositor. */
+export function ReviewTextPresetPreview({ phase, preset, playing }: ReviewTextPresetPreviewProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const sample = translate('gallery.videoReview.annotationTextSample');
   const clip = useMemo<ReviewAnnotationTextClip>(() => {
     const base = createReviewAnnotationTextClip('preset-preview', sample, 0, 2, 0);
+    if (phase === 'hold') {
+      return {
+        ...base,
+        fontSize: 0.19,
+        loop: { ...base.loop, preset, period: 1, amount: 0.85 },
+      };
+    }
     return {
       ...base,
       fontSize: 0.19,
@@ -89,12 +101,17 @@ export function ReviewTextPresetPreview({
     if (!context) return;
     let request = 0;
     const draw = (progress: number) => {
-      const portion = Math.max(0, Math.min(1, (progress - 0.15) / 0.7));
-      const time = phase === 'entrance' ? portion * 0.6 : 1.4 + portion * 0.5999;
+      const time =
+        phase === 'hold'
+          ? progress * clip.loop.period
+          : (() => {
+              const portion = Math.max(0, Math.min(1, (progress - 0.15) / 0.7));
+              return phase === 'entrance' ? portion * 0.6 : 1.4 + portion * 0.5999;
+            })();
       context.clearRect(0, 0, size.width, size.height);
       drawReviewAnnotationText(context, clip, time, size, size);
     };
-    draw(phase === 'entrance' ? 0.62 : 0.4);
+    draw(phase === 'hold' ? 0.375 : phase === 'entrance' ? 0.62 : 0.4);
     if (playing && preset !== 'none') {
       let started: number | undefined;
       let previous = -1;

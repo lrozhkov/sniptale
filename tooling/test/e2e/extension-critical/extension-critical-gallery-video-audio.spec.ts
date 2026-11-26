@@ -546,17 +546,74 @@ test('browses, auditions and applies audio effects in the Gallery inspector', as
         { timeout: 2_500 }
       )
       .toBeGreaterThan(0.01);
-    await drawer
-      .getByRole('button', {
-        name: translate('gallery.videoReview.presetDrawerReference', 'en'),
-        exact: true,
-      })
-      .click();
+    const footer = drawer.locator('footer');
+    const referenceLabel = translate('gallery.videoReview.presetDrawerReference', 'en');
+    const stopReferenceLabel = translate('gallery.videoReview.presetDrawerStopReference', 'en');
+    const referenceButton = footer.getByRole('button', {
+      name: referenceLabel,
+      exact: true,
+    });
+    const footerCancel = footer.getByRole('button', {
+      name: translate('common.actions.cancel', 'en'),
+      exact: true,
+    });
+    const footerApply = footer.locator('.review-preset-footer-apply');
+    const iconSignature = (target: Locator) =>
+      target.locator('svg').evaluate((svg) => ({
+        viewBox: svg.getAttribute('viewBox'),
+        className: svg.getAttribute('class'),
+        shapes: [...svg.querySelectorAll('path, polygon, circle, rect, line')].map((node) => ({
+          tag: node.tagName,
+          d: node.getAttribute('d'),
+          points: node.getAttribute('points'),
+        })),
+      }));
+    const beforeFooterBox = (await footer.boundingBox())!;
+    const beforeReferenceBox = (await referenceButton.boundingBox())!;
+    const beforeCancelBox = (await footerCancel.boundingBox())!;
+    const beforeApplyBox = (await footerApply.boundingBox())!;
+    const beforeReferenceIcon = await iconSignature(referenceButton);
+    await expect(referenceButton).toHaveAttribute('aria-label', referenceLabel);
+    await expect(referenceButton).toHaveAttribute('data-popup-hint', referenceLabel);
+    await expect(referenceButton.locator('.review-preset-audio-reference-label')).toHaveText(
+      referenceLabel
+    );
+    await referenceButton.click();
     const stopReference = drawer.getByRole('button', {
-      name: translate('gallery.videoReview.presetDrawerStopReference', 'en'),
+      name: stopReferenceLabel,
       exact: true,
     });
     await expect(stopReference).toHaveAttribute('data-audio-preview', 'playing');
+    await expect(stopReference).toHaveAttribute('aria-label', stopReferenceLabel);
+    await expect(stopReference).toHaveAttribute('data-popup-hint', stopReferenceLabel);
+    await expect(stopReference.locator('.review-preset-audio-reference-label')).toHaveText(
+      stopReferenceLabel
+    );
+    await expect(stopReference.locator('.review-preset-audio-reference-label')).toHaveCSS(
+      'white-space',
+      'nowrap'
+    );
+    await expect(stopReference.locator('.review-preset-audio-reference-label')).toHaveCSS(
+      'text-overflow',
+      'ellipsis'
+    );
+    expect(await iconSignature(stopReference)).toEqual(beforeReferenceIcon);
+    const afterFooterBox = (await footer.boundingBox())!;
+    const afterReferenceBox = (await stopReference.boundingBox())!;
+    const afterCancelBox = (await footerCancel.boundingBox())!;
+    const afterApplyBox = (await footerApply.boundingBox())!;
+    expect(Math.abs(afterFooterBox.height - beforeFooterBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterFooterBox.y - beforeFooterBox.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterReferenceBox.height - beforeReferenceBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterReferenceBox.y - beforeReferenceBox.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterCancelBox.x - beforeCancelBox.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterCancelBox.y - beforeCancelBox.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterCancelBox.width - beforeCancelBox.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterCancelBox.height - beforeCancelBox.height)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterApplyBox.x - beforeApplyBox.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterApplyBox.y - beforeApplyBox.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterApplyBox.width - beforeApplyBox.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(afterApplyBox.height - beforeApplyBox.height)).toBeLessThanOrEqual(1);
     await expect(drawer.locator('footer').locator('.review-preset-audio-reference')).toBeVisible();
     await expect(listen).toBeVisible();
     await listen.click();
