@@ -40,6 +40,64 @@ function legacyWorkspace(cursor: number) {
 }
 
 describe('Focus payload compatibility through workspace and archive boundaries', () => {
+  it('replays outgoing Zoom motion blur under the new schema and refuses the same key in v40', () => {
+    const zoom = createQuickEditZoomRegion({ id: 'keyed-blur', at: 1, duration: 4 });
+    const keys = [
+      { id: 'start', at: 0, family: 'zoom' as const, transform: zoom.transform },
+      { id: 'end', at: 1, family: 'zoom' as const, transform: zoom.transform },
+    ];
+    const before = {
+      ...createQuickEditAdvancedContent(),
+      schemaVersion: 40,
+      zoom: { enabled: true, regions: [{ ...zoom, keys }] },
+    };
+    const after = {
+      ...before,
+      schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+      zoom: {
+        enabled: true,
+        regions: [
+          {
+            ...zoom,
+            keys: [{ ...keys[0]!, motionBlur: { enabled: true, strength: 0.75 } }, keys[1]!],
+          },
+        ],
+      },
+    };
+    const old = legacyWorkspace(1);
+    const operation = { id: 'blur-key', at: 2, target: 'advancedContent', before, after };
+    const input = {
+      ...old,
+      advanced: { ...old.advanced, ...before },
+      history: [operation],
+    };
+    const admitted = parseVideoWorkspace(input)!;
+    expect(admitted).not.toBeNull();
+    const { sourceAssetId, ...portable } = admitted;
+    const restored = prepareVideoReviewRestore({
+      review: parsePortableVideoReview({ workspace: portable, draft: null }, input.aggregateId),
+      sourceAggregateId: input.aggregateId,
+      targetAggregateId: 'recording:keyed-blur-restore',
+      sourceAssetId,
+    });
+    const workspace = parseVideoWorkspace(restored.workspace)!;
+    const replay = (cursor: number) =>
+      replayReviewHistory(
+        workspace.history,
+        cursor,
+        workspace.source,
+        reviewAdvancedContentBaseline(workspace.advanced)
+      ).advancedContent.zoom.regions;
+    expect(replay(0)).toEqual(before.zoom.regions);
+    expect(replay(1)).toEqual(after.zoom.regions);
+    expect(
+      parseVideoWorkspace({
+        ...input,
+        history: [{ ...operation, after: { ...after, schemaVersion: 40 } }],
+      })
+    ).toBeNull();
+  });
+
   it('retains separate 3D composition settings through workspace and portable history admission', () => {
     const region = {
       ...createQuickEditZoomRegion({ id: 'keyed-3d', at: 1, duration: 4 }),

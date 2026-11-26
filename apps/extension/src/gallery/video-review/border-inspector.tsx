@@ -5,8 +5,12 @@ import type { QuickEditZoomRegion } from '../../features/video/review/advanced/t
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
 import { ReviewDetails } from './controls';
 
+export type BorderAnimationPhase = 'enter' | 'hold' | 'exit';
+
 type BorderAnimationProps = {
   region: QuickEditZoomRegion;
+  previewRegion?: QuickEditZoomRegion | undefined;
+  phases?: readonly BorderAnimationPhase[] | undefined;
   onPreview?: ((patch: QuickEditZoomRegionPatch | null) => void) | undefined;
   onChange(patch: QuickEditZoomRegionPatch): void;
 };
@@ -19,56 +23,60 @@ const PHASE_LABELS = {
 /** Gallery retains coupled source durations while the fields share border appearance. */
 export function ReviewBorderAnimation(props: BorderAnimationProps) {
   const border = props.region.border!;
-  return (
-    <div className="review-inspector-columns">
-      {(['enter', 'hold', 'exit'] as const).map((phase) => {
-        const label = translate(PHASE_LABELS[phase]);
-        return (
-          <ReviewDetails
-            key={phase}
-            preferenceId={`gallery.videoReview.border.${phase}`}
-            label={label}
-            initiallyOpen
-          >
-            <fieldset
-              aria-label={label}
-              className="review-inspector-phase min-w-0 sniptale-parameter-stack"
-            >
-              {phase === 'hold' ? (
-                <BorderHoldFields
-                  border={border}
-                  onChange={(patch) =>
-                    props.onChange({
-                      border: { ...border, ...patch, area: { ...border.area, ...patch.area } },
-                    })
-                  }
-                  onPreview={(patch) =>
-                    props.onPreview?.(
-                      patch
-                        ? {
-                            border: {
-                              ...border,
-                              ...patch,
-                              area: { ...border.area, ...patch.area },
-                            },
-                          }
-                        : null
-                    )
-                  }
-                />
-              ) : (
-                <ReviewBorderPhaseFields {...props} phase={phase} />
-              )}
-            </fieldset>
-          </ReviewDetails>
-        );
-      })}
-    </div>
+  const phases = props.phases ?? (['enter', 'hold', 'exit'] as const);
+  if (phases.length === 0) return null;
+  const sections = phases.map((phase) => {
+    const label = translate(PHASE_LABELS[phase]);
+    return (
+      <ReviewDetails
+        key={phase}
+        preferenceId={`gallery.videoReview.border.${phase}`}
+        label={label}
+        initiallyOpen
+      >
+        <fieldset
+          aria-label={label}
+          className="review-inspector-phase min-w-0 sniptale-parameter-stack"
+        >
+          {phase === 'hold' ? (
+            <BorderHoldFields
+              border={border}
+              onChange={(patch) =>
+                props.onChange({
+                  border: { ...border, ...patch, area: { ...border.area, ...patch.area } },
+                })
+              }
+              onPreview={(patch) =>
+                props.onPreview?.(
+                  patch
+                    ? {
+                        border: {
+                          ...border,
+                          ...patch,
+                          area: { ...border.area, ...patch.area },
+                        },
+                      }
+                    : null
+                )
+              }
+            />
+          ) : (
+            <ReviewBorderPhaseFields {...props} phase={phase} />
+          )}
+        </fieldset>
+      </ReviewDetails>
+    );
+  });
+  return phases.length > 1 ? (
+    <div className="review-inspector-columns">{sections}</div>
+  ) : (
+    <>{sections}</>
   );
 }
 
 function ReviewBorderPhaseFields({
   region,
+  previewRegion,
   phase,
   onChange,
   onPreview,
@@ -76,6 +84,8 @@ function ReviewBorderPhaseFields({
   const border = region.border!;
   const interval = region.sourceAnchor ?? region;
   const clock = region[phase];
+  const preview = previewRegion ?? region;
+  const otherPhase = phase === 'enter' ? 'exit' : 'enter';
   const key = phase === 'enter' ? 'reveal' : 'exitReveal';
   const reveal = border[key];
   return (
@@ -96,10 +106,7 @@ function ReviewBorderPhaseFields({
         min={0}
         max={Math.min(
           60,
-          Math.max(
-            0,
-            interval.end - interval.start - region[phase === 'enter' ? 'exit' : 'enter'].duration
-          )
+          Math.max(0, interval.end - interval.start - preview[otherPhase].duration)
         )}
         unit="s"
         step={0.1}
@@ -108,6 +115,7 @@ function ReviewBorderPhaseFields({
         stepperPlacement="sides"
         disabled={clock.type === 'none'}
         value={clock.duration}
+        previewValue={previewRegion?.[phase].duration}
         onPreview={(duration) =>
           onPreview?.(duration === null ? null : { [phase]: { ...clock, duration } })
         }

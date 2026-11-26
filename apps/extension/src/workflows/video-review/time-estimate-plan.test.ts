@@ -53,6 +53,52 @@ it('does not charge hidden regions and recognizes the second decoder for webcam'
   expect(plan[0]?.cost).toBeGreaterThan(1);
 });
 
+it('charges motion blur passes at enabled outgoing key boundaries in a trimmed export', () => {
+  const region: QuickEditZoomRegion = {
+    id: 'keyed',
+    start: 12,
+    end: 16,
+    transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    enter: { type: 'none', duration: 0 },
+    exit: { type: 'none', duration: 0 },
+    keys: [
+      {
+        id: 'start',
+        at: 0,
+        family: 'zoom',
+        transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'key',
+        at: 0.75,
+        family: 'zoom',
+        transition: 'linear',
+        motionBlur: { enabled: true, strength: 0.8 },
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'end',
+        at: 1,
+        family: 'zoom',
+        transform: { scale: 3, centerX: 0.5, centerY: 0.5 },
+      },
+    ],
+  };
+  const plan = planReviewExportTime({
+    duration: 7,
+    fragmentOffset: 11,
+    zoomRegions: [region],
+    transitions: [],
+    webcam: false,
+  });
+  expect(plan).toEqual([
+    { start: 0, end: 1, cost: 1 },
+    { start: 1, end: 4, cost: 1 },
+    { start: 4, end: 5, cost: 3 },
+    { start: 5, end: 7, cost: 1 },
+  ]);
+});
+
 it('does not construct tracking without a consumer and preserves one update budget across windows', () => {
   const plan = { duration: 10, fragmentOffset: 0, zoomRegions: [], transitions: [], webcam: false };
   expect(createReviewRenderTimeTracking(plan, undefined)).toBeUndefined();

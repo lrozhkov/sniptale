@@ -89,7 +89,10 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
             args.zoom.recoverKey(zoomRegion.id, keyId);
           }}
           onChangeKeyTransition={(keyId, transition) =>
-            args.zoom.updateKeyTransition(zoomRegion.id, keyId, transition)
+            args.zoom.updateKeyAnimation(zoomRegion.id, keyId, { transition })
+          }
+          onChangeKeyMotionBlur={(keyId, motionBlur) =>
+            args.zoom.updateKeyAnimation(zoomRegion.id, keyId, { motionBlur })
           }
           spatialTool={args.zoom.spatialTool}
           onSpatialToolChange={args.zoom.setSpatialTool}

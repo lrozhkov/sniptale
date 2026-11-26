@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { createQuickEditSpotlight } from '../../features/video/project/scene/focus-appearance';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../features/video/project/scene/focus-appearance';
 import { act, useContext, useState } from 'react';
 import { ReviewSpatialToolContext } from './spatial-controls';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
 import { ReviewInspectorPresentation } from './inspector-sections';
+import { ReviewPresetDrawerHost } from './preset-drawer';
 
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
@@ -95,6 +99,155 @@ it('opens a point drawer over the keyed overview while keeping the interval targ
     drawer()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   });
   expect(drawer()).toBeNull();
+});
+
+it('edits entrance on Start, outgoing curves on nonfinal keys, and exit on End', async () => {
+  const onChange = vi.fn();
+  const onChangeKeyTransition = vi.fn();
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    keys: [
+      { id: 'start', at: 0, family: 'zoom', transform: region.transform },
+      { id: 'middle', at: 0.5, family: 'zoom', transform: region.transform },
+      { id: 'end', at: 1, family: 'zoom', transform: region.transform },
+    ],
+  };
+  function Inspector() {
+    const [keyId, selectKey] = useState<string | null>(null);
+    return (
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId={keyId}
+        onSelectKey={selectKey}
+        onClearKey={() => selectKey(null)}
+        onChange={onChange}
+        onChangeKeyTransition={onChangeKeyTransition}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    );
+  }
+  const entrance = '[aria-label="gallery.videoReview.zoomTransitionIn"]';
+  const exit = '[aria-label="gallery.videoReview.zoomTransitionOut"]';
+  const outgoingCurve = '[data-ui="gallery.videoReview.focusKeyTransition"]';
+  const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')!;
+  const row = (id: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-focus-key-row="${id}"]`)!;
+  const chooseLinear = (group: Element) =>
+    [...group.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent === 'gallery.videoReview.focusCurveLinear')!
+      .click();
+  await act(async () => root.render(<Inspector />));
+  expect(host.querySelector(entrance)).toBeNull();
+  expect(host.querySelector(exit)).toBeNull();
+
+  await act(async () => row('start').click());
+  expect(drawer().querySelector(exit)).toBeNull();
+  const start = drawer().querySelector(entrance)!;
+  expect(start.querySelector('[data-phase="enter"]')).not.toBeNull();
+  expect(drawer().querySelector(outgoingCurve)).not.toBeNull();
+  await act(async () => chooseLinear(start));
+  expect(onChange).toHaveBeenLastCalledWith({ enter: { ...region.enter, type: 'linear' } });
+
+  await act(async () => row('middle').click());
+  expect(drawer().querySelector(entrance)).toBeNull();
+  expect(drawer().querySelector(exit)).toBeNull();
+  await act(async () => chooseLinear(drawer().querySelector(outgoingCurve)!));
+  expect(onChangeKeyTransition).toHaveBeenLastCalledWith('middle', 'linear');
+
+  await act(async () => row('end').click());
+  expect(drawer().querySelector(entrance)).toBeNull();
+  expect(drawer().querySelector(outgoingCurve)).toBeNull();
+  const end = drawer().querySelector(exit)!;
+  expect(end.querySelector('[data-phase="exit"]')).not.toBeNull();
+  await act(async () => chooseLinear(end));
+  expect(onChange).toHaveBeenLastCalledWith({ exit: { ...region.exit, type: 'linear' } });
+});
+
+it('returns a Border point from the timeline to its row while overview animation is open', async () => {
+  const border = createQuickEditBorder();
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    border,
+    keys: [0, 1].map((at) => ({
+      id: at === 0 ? 'start' : 'end',
+      at,
+      family: 'border',
+      border: {
+        area: border.area,
+        color: border.color,
+        width: border.width,
+        roundness: border.roundness,
+        style: border.style,
+      },
+    })),
+  };
+  function Inspector() {
+    const [keyId, selectKey] = useState<string | null>(null);
+    return (
+      <>
+        <button data-test-timeline onClick={() => selectKey('start')}>
+          Start marker
+        </button>
+        <ReviewPresetDrawerHost scope="border" detailParentTitle="Border">
+          <ReviewZoomInspector
+            region={keyed}
+            selectedKeyId={keyId}
+            onSelectKey={selectKey}
+            onClearKey={() => selectKey(null)}
+            onChange={vi.fn()}
+            onReset={vi.fn()}
+            onDelete={vi.fn()}
+          />
+        </ReviewPresetDrawerHost>
+      </>
+    );
+  }
+  await act(async () => root.render(<Inspector />));
+  const animation = Array.from(host.querySelectorAll<HTMLElement>('[role="tab"], summary')).find(
+    (item) => item.textContent === 'videoEditor.sidebar.inspectorGroupAnimation'
+  )!;
+  expect(animation).not.toBeUndefined();
+  if (animation.tagName !== 'SUMMARY' || !animation.closest('details')?.open)
+    await act(async () => animation.click());
+  expect(host.querySelector('[aria-label="gallery.videoReview.borderHold"]')).not.toBeNull();
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-test-timeline]')!.click());
+  const drawer = host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')!;
+  await act(async () => drawer.querySelector<HTMLButtonElement>('header button')!.click());
+  expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBeNull();
+  const row = host.querySelector('[data-focus-key-row="start"]');
+  expect(row).not.toBeNull();
+  expect(document.activeElement).toBe(row);
+});
+
+it.each([
+  ['start', 'zoomTransitionIn'],
+  ['end', 'zoomTransitionOut'],
+])('shows the supported 3D phase controls on %s', async (selectedKeyId, phaseLabel) => {
+  const perspective = { enabled: true, rotateX: 10, rotateY: 15, rotateZ: 5, strength: 0.5 };
+  const spatial: QuickEditZoomRegion = {
+    ...region,
+    effect: '3d',
+    keys: [
+      { id: 'start', at: 0, family: '3d', perspective },
+      { id: 'end', at: 1, family: '3d', perspective },
+    ],
+    motionBlur: { enter: { enabled: true, strength: 0.5 } },
+  };
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={spatial}
+        selectedKeyId={selectedKeyId}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  const phase = host.querySelector(`[aria-label="gallery.videoReview.${phaseLabel}"]`)!;
+  expect(phase.querySelector('[aria-label="gallery.videoReview.focusCurveType"]')).not.toBeNull();
+  expect(phase.querySelector('[data-ui="gallery.videoReview.motionBlurSettings"]')).toBeNull();
 });
 
 it('shares disposable tool navigation between the preview and exact fields', () => {

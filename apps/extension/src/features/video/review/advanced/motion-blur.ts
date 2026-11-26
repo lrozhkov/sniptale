@@ -1,6 +1,6 @@
 import { fitQuickEditZoomTransitions } from './zoom';
 import { motionBlurSamples } from '../../composition/motion/blur';
-import { quickEditFocusType } from './focus-layout';
+import { quickEditFocusType, resolveQuickEditFocusLink } from './focus-layout';
 import { evaluateQuickEditCameraAtTime, sampleQuickEditFocusAtTime } from './scene';
 import type {
   QuickEditCameraSceneInput,
@@ -8,7 +8,120 @@ import type {
   QuickEditZoomRegion,
 } from './types';
 
-/** One source raster, sampled camera exposure. Outgoing Zoom owns blur across its link. */
+function sampleCameraExposure(
+  regions: readonly QuickEditZoomRegion[],
+  time: number,
+  camera: QuickEditCameraTransform,
+  single: Array<{ camera: QuickEditCameraTransform; alpha: number }>,
+  strength: number,
+  start: number,
+  end: number,
+  scene?: QuickEditCameraSceneInput
+) {
+  // Stay on the represented side of a hard boundary; never blur a jump into another focus or point.
+  const samples = motionBlurSamples(time, strength, start, Math.max(start, end - 1e-9));
+  const frames = samples.map((sample) => ({
+    camera: evaluateQuickEditCameraAtTime(regions, sample.time, scene),
+    alpha: sample.alpha,
+  }));
+  return frames.some((frame) => !sameQuickEditCamera(frame.camera, camera)) ? frames : single;
+}
+
+function keyMotionBlurStrength(key: NonNullable<QuickEditZoomRegion['keys']>[number]): number {
+  return key.family === 'zoom' &&
+    key.transition !== 'hold' &&
+    key.motionBlur?.enabled &&
+    key.motionBlur.strength > 0
+    ? key.motionBlur.strength
+    : 0;
+}
+
+function* authoredKeyBlurSpans(
+  regions: readonly QuickEditZoomRegion[],
+  region: QuickEditZoomRegion
+): Generator<{ start: number; end: number; strength: number }> {
+  if (region.dormant || quickEditFocusType(region) !== 'zoom') return;
+  const keys = region.keys;
+  if (!keys || keys.length < 2) return;
+  let firstEligible = -1;
+  for (let index = 0; index < keys.length - 1; index++) {
+    if (keyMotionBlurStrength(keys[index]!) > 0) {
+      firstEligible = index;
+      break;
+    }
+  }
+  if (firstEligible < 0) return;
+
+  const clock = region.phaseClock;
+  let offset: number;
+  let rate: number;
+  let duration: number;
+  let enter: QuickEditZoomRegion['enter'];
+  let exit: QuickEditZoomRegion['exit'];
+  if (clock) {
+    if (!(clock.duration > 0) || !(clock.rate > 0)) return;
+    offset = clock.offset;
+    rate = clock.rate;
+    duration = clock.duration;
+    enter = clock.enter;
+    exit = clock.exit;
+  } else {
+    duration = region.end - region.start;
+    if (!(duration > 0)) return;
+    const timed = fitQuickEditZoomTransitions(region, duration);
+    offset = 0;
+    rate = 1;
+    enter = timed.enter;
+    exit = timed.exit;
+  }
+
+  const hasEnter =
+    enter.type !== 'none' &&
+    enter.duration > 0 &&
+    !regions.some(
+      (item) =>
+        !item.dormant &&
+        item.linkTo === region.id &&
+        resolveQuickEditFocusLink(regions, item.id)?.target.id === region.id
+    );
+  const hasExit =
+    exit.type !== 'none' && exit.duration > 0 && !resolveQuickEditFocusLink(regions, region.id);
+  const interiorStart = hasEnter
+    ? Math.max(region.start, Math.min(region.end, region.start + (enter.duration - offset) / rate))
+    : region.start;
+  const interiorEnd = hasExit
+    ? Math.max(
+        region.start,
+        Math.min(region.end, region.start + (duration - exit.duration - offset) / rate)
+      )
+    : region.end;
+  if (!(interiorEnd > interiorStart)) return;
+
+  for (let index = firstEligible; index < keys.length - 1; index++) {
+    const from = keys[index]!;
+    const strength = keyMotionBlurStrength(from);
+    if (!(strength > 0)) continue;
+    const to = keys[index + 1]!;
+    const start = Math.max(interiorStart, region.start + (from.at * duration - offset) / rate);
+    const end = Math.min(interiorEnd, region.start + (to.at * duration - offset) / rate);
+    if (end > start) yield { start, end, strength };
+  }
+}
+
+/** Active authored outgoing Zoom key blur ranges in global result time, clipped to slice and interior edges. */
+export function quickEditMotionBlurKeyRanges(
+  regions: readonly QuickEditZoomRegion[]
+): Array<{ start: number; end: number }> {
+  const ranges: Array<{ start: number; end: number }> = [];
+  for (const region of regions) {
+    for (const span of authoredKeyBlurSpans(regions, region)) {
+      ranges.push({ start: span.start, end: span.end });
+    }
+  }
+  return ranges;
+}
+
+/** One source raster, sampled camera exposure. Outgoing Zoom owns blur across its link and key spans. */
 export function quickEditMotionBlurCameras(
   regions: readonly QuickEditZoomRegion[],
   time: number,
@@ -23,27 +136,50 @@ export function quickEditMotionBlurCameras(
   );
   if (!phase) return single;
   const owner = phase.from ?? phase.to;
+  if (!phase.from) {
+    for (const span of authoredKeyBlurSpans(regions, owner)) {
+      if (time < span.start) break;
+      if (time < span.end) {
+        return sampleCameraExposure(
+          regions,
+          time,
+          camera,
+          single,
+          span.strength,
+          span.start,
+          span.end,
+          scene
+        );
+      }
+    }
+  }
   const setting = owner.motionBlur?.[phase.phase];
-  if (!setting?.enabled || setting.strength <= 0) return single;
-  const timed = fitQuickEditZoomTransitions(owner, owner.end - owner.start);
-  const start = phase.from
-    ? phase.from.end
-    : phase.phase === 'exit'
-      ? owner.end - timed.exit.duration
-      : owner.start;
-  const end = phase.from
-    ? phase.to.start
-    : phase.phase === 'exit'
-      ? owner.end
-      : owner.start + timed.enter.duration;
-  if (time < start || time >= end) return single;
-  // Stay on the represented side of a hard region boundary; never blur a jump into another focus.
-  const samples = motionBlurSamples(time, setting.strength, start, Math.max(start, end - 1e-9));
-  const frames = samples.map((sample) => ({
-    camera: evaluateQuickEditCameraAtTime(regions, sample.time, scene),
-    alpha: sample.alpha,
-  }));
-  return frames.some((frame) => !sameQuickEditCamera(frame.camera, camera)) ? frames : single;
+  if (setting?.enabled && setting.strength > 0) {
+    const timed = fitQuickEditZoomTransitions(owner, owner.end - owner.start);
+    const start = phase.from
+      ? phase.from.end
+      : phase.phase === 'exit'
+        ? owner.end - timed.exit.duration
+        : owner.start;
+    const end = phase.from
+      ? phase.to.start
+      : phase.phase === 'exit'
+        ? owner.end
+        : owner.start + timed.enter.duration;
+    if (time >= start && time < end) {
+      return sampleCameraExposure(
+        regions,
+        time,
+        camera,
+        single,
+        setting.strength,
+        start,
+        end,
+        scene
+      );
+    }
+  }
+  return single;
 }
 
 /** Suppresses the exposure during explicit target/gesture overrides as well as static holds. */
@@ -58,12 +194,15 @@ export function sameQuickEditCamera(a: QuickEditCameraTransform, b: QuickEditCam
 
 /** Fast admission for the optional raster path; disabled workspaces retain native rendering. */
 export function hasQuickEditMotionBlur(regions: readonly QuickEditZoomRegion[]) {
-  return regions.some(
-    (region) =>
-      !region.dormant &&
-      quickEditFocusType(region) === 'zoom' &&
+  for (const region of regions) {
+    if (region.dormant || quickEditFocusType(region) !== 'zoom') continue;
+    if (
       Object.values(region.motionBlur ?? {}).some(
         (setting) => setting.enabled && setting.strength > 0
       )
-  );
+    )
+      return true;
+    if (!authoredKeyBlurSpans(regions, region).next().done) return true;
+  }
+  return false;
 }

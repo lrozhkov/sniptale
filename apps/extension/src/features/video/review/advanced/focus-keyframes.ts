@@ -1,5 +1,6 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { isBoundedNumber, isUnitInterval } from '../../project/validation/primitives';
+import { parseMotionBlurSetting, type MotionBlurSetting } from '../../project/motion/blur';
 import { cameraTransitionProgress } from '../../project/motion/transitions';
 import {
   DEFAULT_CAMERA_PERSPECTIVE,
@@ -62,6 +63,8 @@ export type QuickEditBorderKeyPayload = Pick<
 export interface QuickEditZoomFocusKey extends QuickEditFocusKeyBase {
   family: 'zoom';
   transform: QuickEditCameraTransform;
+  /** Optional outgoing camera exposure to the next key; forbidden/omitted on the terminal key. */
+  motionBlur?: MotionBlurSetting;
 }
 
 export interface QuickEditSpotlightFocusKey extends QuickEditFocusKeyBase {
@@ -104,6 +107,7 @@ const hasOnlyKeys = (value: Record<string, unknown>, allowed: ReadonlySet<string
 
 const AREA_FIELDS = new Set(['x', 'y', 'width', 'height']);
 const TRANSFORM_FIELDS = new Set(['scale', 'centerX', 'centerY']);
+const MOTION_BLUR_FIELDS = new Set(['enabled', 'strength']);
 const SPOTLIGHT_FIELDS = new Set(['area', 'effect', 'strength', 'blur', 'roundness']);
 const LENS_FIELDS = new Set([
   'area',
@@ -119,7 +123,7 @@ const DEPTH_FIELDS = new Set(['enabled', 'mode', 'x', 'y', 'width', 'softness', 
 const CURSOR_COMPOSITION_FIELDS = new Set(['mode', 'amount', 'smoothness']);
 
 const KEY_FIELDS: Record<QuickEditFocusFamily, ReadonlySet<string>> = {
-  zoom: new Set(['id', 'at', 'family', 'transition', 'transform']),
+  zoom: new Set(['id', 'at', 'family', 'transition', 'transform', 'motionBlur']),
   spotlight: new Set(['id', 'at', 'family', 'transition', 'spotlight']),
   lens: new Set(['id', 'at', 'family', 'transition', 'spotlight']),
   border: new Set(['id', 'at', 'family', 'transition', 'border']),
@@ -257,7 +261,20 @@ export function parseQuickEditFocusKeys(
     if (expectedFamily === 'zoom') {
       const transform = parseZoomKeyTransform(raw['transform']);
       if (!transform) return null;
-      keys.push({ ...base, family: 'zoom', transform });
+      const rawMotionBlur = raw['motionBlur'];
+      if (
+        rawMotionBlur !== undefined &&
+        (isTerminal || !isRecord(rawMotionBlur) || !hasOnlyKeys(rawMotionBlur, MOTION_BLUR_FIELDS))
+      )
+        return null;
+      const motionBlur = parseMotionBlurSetting(rawMotionBlur);
+      if (motionBlur === null) return null;
+      keys.push({
+        ...base,
+        family: 'zoom',
+        transform,
+        ...(motionBlur ? { motionBlur } : {}),
+      });
     } else if (expectedFamily === 'spotlight') {
       const spotlight = parseSpotlightKeyPayload(raw['spotlight']);
       if (!spotlight) return null;
@@ -751,11 +768,18 @@ export function materializeLegacySpatialMotionKeys(
   ];
 }
 
-function stripTerminalTransition<T extends QuickEditFocusKey>(keys: readonly T[]): T[] {
+function stripTerminalTransition(keys: readonly QuickEditFocusKey[]): QuickEditFocusKey[] {
   return keys.map((key, index) => {
-    if (index < keys.length - 1 || key.transition === undefined) return key;
+    if (index < keys.length - 1) return key;
+    const hasTransition = key.transition !== undefined;
+    const hasMotionBlur = key.family === 'zoom' && key.motionBlur !== undefined;
+    if (!hasTransition && !hasMotionBlur) return key;
+    if (key.family === 'zoom') {
+      const { transition: _transition, motionBlur: _motionBlur, ...terminal } = key;
+      return terminal;
+    }
     const { transition: _transition, ...terminal } = key;
-    return terminal as T;
+    return terminal;
   });
 }
 
@@ -782,6 +806,7 @@ export function insertQuickEditFocusKey(
 
 export type QuickEditFocusKeyPatch = {
   transition?: QuickEditFocusKeyEasing | null;
+  motionBlur?: MotionBlurSetting | null;
   transform?: QuickEditCameraTransform;
   spotlight?: QuickEditSpotlightKeyPayload | QuickEditLensKeyPayload;
   border?: QuickEditBorderKeyPayload;
@@ -803,8 +828,11 @@ export function updateQuickEditFocusKey(
   const current = existing[index]!;
   const isTerminal = index === existing.length - 1;
   if (isTerminal && patch.transition !== undefined && patch.transition !== null) return null;
+  if (patch.motionBlur !== undefined && current.family !== 'zoom') return null;
+  if (isTerminal && patch.motionBlur !== undefined && patch.motionBlur !== null) return null;
   const {
     transition: patchTransition,
+    motionBlur: patchMotionBlur,
     depthOfField: patchDepth,
     cursorComposition: patchComposition,
     ...payloadPatch
@@ -814,6 +842,11 @@ export function updateQuickEditFocusKey(
     delete nextBase['transition'];
   } else if (patchTransition !== undefined) {
     nextBase['transition'] = patchTransition;
+  }
+  if (patchMotionBlur === null) {
+    delete nextBase['motionBlur'];
+  } else if (patchMotionBlur !== undefined) {
+    nextBase['motionBlur'] = patchMotionBlur;
   }
   if (patchDepth === null) {
     delete nextBase['depthOfField'];

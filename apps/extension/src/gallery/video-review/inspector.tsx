@@ -171,6 +171,7 @@ export function ReviewInspector(props: {
               props.presetDrawerScope ?? selectionScope,
               recordingShown,
             ])}
+            detailParentTitle={shown === 'selected' ? props.selectionLabel : undefined}
           >
             <div>
               <ReviewInspectorHeader

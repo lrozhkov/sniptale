@@ -15,6 +15,7 @@ import {
 import type {
   QuickEditBackgroundSettings,
   QuickEditWindowHeader,
+  QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
 import * as focusEvaluation from '../../features/video/review/advanced/focus';
 
@@ -115,7 +116,11 @@ it('reuses the paused source frame while the lens opening moves', async () => {
   expect(paint).toHaveBeenCalledOnce();
 });
 
-function render(disabled = false, spotlight = createQuickEditSpotlight()) {
+function render(
+  disabled = false,
+  spotlight = createQuickEditSpotlight(),
+  keys?: QuickEditZoomRegion['keys']
+) {
   const onChange = vi.fn();
   const onPreview = vi.fn();
   act(() =>
@@ -124,6 +129,7 @@ function render(disabled = false, spotlight = createQuickEditSpotlight()) {
         region={{
           ...createQuickEditZoomRegion({ id: 's', at: 0 }),
           spotlight,
+          ...(keys ? { keys } : {}),
         }}
         camera={{ scale: 1, centerX: 0.5, centerY: 0.5 }}
         view="area"
@@ -157,6 +163,59 @@ async function key(target: Element, key: string, shiftKey = false) {
     target.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key, shiftKey }))
   );
 }
+
+it('moves the visible mask with the draft on an interior key and restores it on cancel', async () => {
+  const spotlight = createQuickEditSpotlight();
+  const selected = { ...spotlight, area: { ...spotlight.area, x: 0.35 } };
+  const toKey = (id: string, at: number, value: typeof spotlight) => ({
+    id,
+    at,
+    family: 'spotlight' as const,
+    spotlight: {
+      effect: 'dim' as const,
+      area: value.area,
+      strength: value.strength,
+      blur: value.blur,
+      roundness: value.roundness,
+    },
+  });
+  const keys = [
+    toKey('start', 0, spotlight),
+    toKey('middle', 0.5, selected),
+    toKey('end', 1, spotlight),
+  ];
+  const mask = () =>
+    host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.spotlight"]')?.style.maskImage;
+  render(false, selected);
+  const selectedMask = mask();
+  expect(selectedMask).toBeTruthy();
+  const view = render(false, selected, keys);
+
+  let nextFrame = 0;
+  const frames = new Map<number, FrameRequestCallback>();
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+    frames.set(++nextFrame, callback);
+    return nextFrame;
+  });
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+    frames.delete(id);
+  });
+
+  expect.soft(mask()).toBe(selectedMask);
+  const before = mask();
+  await pointer(view.group, 'pointerdown', 100);
+  await pointer(view.plane, 'pointermove', 120);
+  await act(async () => {
+    const callbacks = [...frames.values()];
+    frames.clear();
+    callbacks.forEach((callback) => callback(0));
+  });
+  expect(mask()).not.toBe(before);
+  expect(view.onChange).not.toHaveBeenCalled();
+  await pointer(view.plane, 'pointercancel', 120);
+  expect(mask()).toBe(selectedMask);
+});
+
 it('commits one bounded move or resize and discards cancelled drafts', async () => {
   let nextFrame = 0;
   const frames = new Map<number, FrameRequestCallback>();

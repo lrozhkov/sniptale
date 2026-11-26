@@ -7,6 +7,7 @@ import { betaV73Fixture } from './beta-v73';
 import { betaV74Fixture } from './beta-v74';
 import { betaV75Fixture } from './beta-v75';
 import { betaV76Fixture } from './beta-v76';
+import { betaV77Fixture } from './beta-v77';
 import { betaV67Fixture } from './beta-v67';
 import { betaV66Fixture } from './beta-v66';
 import { betaV64Fixture } from './beta-v64';
@@ -166,4 +167,5 @@ export const SUPPORTED_BETA_DATABASE_FIXTURES: readonly BetaDatabaseFixtureContr
   betaV74Fixture,
   betaV75Fixture,
   betaV76Fixture,
+  betaV77Fixture,
 ];

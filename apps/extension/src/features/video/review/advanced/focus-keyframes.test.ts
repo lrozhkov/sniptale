@@ -55,6 +55,60 @@ const zoomKey = (
 });
 
 describe('parseQuickEditFocusKeys', () => {
+  it('retains safe outgoing blur only on nonterminal Zoom keys', () => {
+    const first = zoomKey('start', 0, 1.5);
+    const middle = zoomKey('middle', 0.5, 2);
+    const end = zoomKey('end', 1, 3);
+    const motionBlur = { enabled: true, strength: 0.75 };
+    const keys = [first, { ...middle, motionBlur }, end];
+    expect(parseQuickEditFocusKeys(keys, 'zoom')).toEqual(keys);
+    expect(parseQuickEditFocusKeys([first, { ...end, motionBlur }], 'zoom')).toBeNull();
+    expect(
+      parseQuickEditFocusKeys(
+        [first, { ...middle, motionBlur: { enabled: true, strength: 2 } }, end],
+        'zoom'
+      )
+    ).toBeNull();
+    expect(
+      parseQuickEditFocusKeys(
+        [first, { ...middle, motionBlur: { ...motionBlur, unknownOption: true } }, end],
+        'zoom'
+      )
+    ).toBeNull();
+    const region = { ...createQuickEditZoomRegion({ id: 'zoom', at: 0 }), keys };
+    expect(updateQuickEditFocusKey(region, 'end', { motionBlur })).toBeNull();
+    expect(
+      updateQuickEditFocusKey(region, 'middle', { motionBlur: { ...motionBlur, enabled: false } })
+        ?.keys
+    ).toEqual([first, { ...middle, motionBlur: { enabled: false, strength: 0.75 } }, end]);
+    expect(updateQuickEditFocusKey(region, 'middle', { motionBlur: null })?.keys).toEqual([
+      first,
+      middle,
+      end,
+    ]);
+    expect(deleteQuickEditFocusKey(region, 'end')?.keys).toEqual([first, middle]);
+
+    const spotlight = createQuickEditSpotlight();
+    const { area, strength, blur, roundness } = spotlight;
+    const spotStart: QuickEditSpotlightFocusKey = {
+      id: 'start',
+      at: 0,
+      family: 'spotlight',
+      spotlight: { area, strength, blur, roundness, effect: 'dim' },
+    };
+    const spotEnd = { ...spotStart, id: 'end', at: 1 };
+    const spotRegion = {
+      ...region,
+      spotlight,
+      keys: [{ ...spotStart, transition: 'linear' as const }, spotEnd],
+    };
+    expect(updateQuickEditFocusKey(spotRegion, 'start', { motionBlur })).toBeNull();
+    expect(
+      parseQuickEditFocusKeys([{ ...spotStart, motionBlur }, spotEnd], 'spotlight')
+    ).toBeNull();
+    expect(deleteQuickEditFocusKey(spotRegion, 'end')?.keys).toEqual([spotStart]);
+  });
+
   it('admits valid ordered keys for all five families and enforces key limits', () => {
     const zoomKeys: QuickEditZoomFocusKey[] = [
       zoomKey('z0', 0.1, 1.5, 0.25, 0.25, 'linear'),

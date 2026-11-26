@@ -43,7 +43,6 @@ import {
   resolveQuickEditFocusKeyPresentedTime,
   resolveQuickEditFocusPhaseAtResultTime,
   updateQuickEditFocusKey,
-  type QuickEditFocusKeyEasing,
   type QuickEditFocusKeyPatch,
 } from '../../features/video/review/advanced/focus-keyframes';
 import type { SpatialAxis, SpatialTool } from './spatial-gesture';
@@ -763,15 +762,16 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
       };
     });
   };
-  const updateKeyTransition = (
+  const updateKeyAnimation = (
     regionId: string,
     keyId: string,
-    transition: QuickEditFocusKeyEasing
+    patch: Pick<QuickEditFocusKeyPatch, 'transition' | 'motionBlur'>
   ): void => {
+    if (patch.transition === undefined && patch.motionBlur === undefined) return;
     args.setZoom((zoom) => {
       const region = zoom.regions.find((item) => item.id === regionId);
       if (!region) return zoom;
-      const updated = updateQuickEditFocusKey(region, keyId, { transition });
+      const updated = updateQuickEditFocusKey(region, keyId, patch);
       if (!updated) return zoom;
       return {
         ...zoom,
@@ -816,7 +816,7 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     canAddKeyAtResultTime,
     moveKey,
     deleteKey,
-    updateKeyTransition,
+    updateKeyAnimation,
     recoverKey,
     linkSelection,
     setLinkSelection,

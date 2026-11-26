@@ -191,6 +191,28 @@ it('loads the mapped source frame once and exposes the Area/Result switch', asyn
   expect(view.section().getAttribute('data-view')).toBe('result');
 });
 
+it.each([false, true])(
+  'fixes the selected Zoom point preview to Area (follow: %s)',
+  async (cursorFollowing) => {
+    const zoom = region();
+    zoom.keys = [
+      { id: 'start', at: 0, family: 'zoom', transform: zoom.transform },
+      { id: 'end', at: 1, family: 'zoom', transform: zoom.transform },
+    ];
+    const view = renderPreview({
+      region: zoom,
+      cursorFollowing,
+      selectedKeyId: 'start',
+      spatialEdit: { region: zoom, revision: 'zoom-start', enabled: true, onCommit: vi.fn() },
+    });
+    await act(async () => Promise.resolve());
+    expect(view.section().getAttribute('data-status')).toBe('ready');
+    expect(view.section().getAttribute('data-view')).toBe('area');
+    expect(host.querySelector('[title="gallery.videoReview.zoomPreviewResult"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.previewMode"]')).toBeNull();
+  }
+);
+
 it('publishes live framing without persisting until release', async () => {
   const onChange = vi.fn((_patch: QuickEditZoomRegionPatch) => undefined);
   const onPreview = vi.fn();

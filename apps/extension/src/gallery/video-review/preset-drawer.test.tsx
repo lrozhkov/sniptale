@@ -132,7 +132,7 @@ describe('Gallery preset drawer', () => {
           <button data-test-selection onClick={() => setPoint(null)}>
             Select another element
           </button>
-          <ReviewPresetDrawerHost scope="one-interval">
+          <ReviewPresetDrawerHost scope="one-interval" detailParentTitle="Zoom">
             <button data-test-point-row ref={trigger} onClick={() => setPoint(0)}>
               Open point
             </button>
@@ -158,11 +158,13 @@ describe('Gallery preset drawer', () => {
     const drawer = select<HTMLElement>(
       '.review-preset-host [data-ui="gallery.videoReview.pointDrawer"]'
     );
-    expect(drawer.querySelector('h2')?.textContent).toBe('Start');
+    const title = drawer.querySelector('h2');
+    expect(title?.textContent).toMatch(/^Zoom\s*·\s*Start$/);
     expect(trigger.closest('[inert]')).not.toBeNull();
     click(byLabel('gallery.videoReview.focusKeyNext'));
     expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBe(drawer);
-    expect(drawer.querySelector('h2')?.textContent).toBe('End');
+    expect(drawer.querySelector('h2')).toBe(title);
+    expect(title?.textContent).toMatch(/^Zoom\s*·\s*End$/);
     press(drawer, 'Escape');
     expect(canReturn).toHaveBeenCalledOnce();
     expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBe(drawer);

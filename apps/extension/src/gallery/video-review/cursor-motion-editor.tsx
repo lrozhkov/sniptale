@@ -26,6 +26,7 @@ import {
   type RefObject,
 } from 'react';
 import {
+  ChevronRight,
   MousePointer2,
   Trash2,
   Copy,
@@ -1166,26 +1167,33 @@ export function ReviewCursorMotionInspector({
                           );
                         }}
                       >
-                        <span>{label}</span>
-                        <span className="review-cursor-point-values">
-                          {unreachable ? (
-                            translate('gallery.videoReview.focusKeyHidden')
-                          ) : (
-                            <>
-                              {translate('gallery.videoReview.intervalSeconds').replace(
-                                '{value}',
-                                formatNumber(presented, {
-                                  maximumFractionDigits: 2,
-                                })
-                              )}
-                              {' · '}
-                              {translate('gallery.videoReview.cursorMotionPointX')}{' '}
-                              {formatNumber(point.x * 100, { maximumFractionDigits: 1 })}%{' · '}
-                              {translate('gallery.videoReview.cursorMotionPointY')}{' '}
-                              {formatNumber(point.y * 100, { maximumFractionDigits: 1 })}%
-                            </>
-                          )}
+                        <span className="review-cursor-point-body">
+                          <span className="review-cursor-point-name">{label}</span>
+                          <span className="review-cursor-point-values">
+                            {unreachable ? (
+                              translate('gallery.videoReview.focusKeyHidden')
+                            ) : (
+                              <>
+                                {translate('gallery.videoReview.intervalSeconds').replace(
+                                  '{value}',
+                                  formatNumber(presented, {
+                                    maximumFractionDigits: 2,
+                                  })
+                                )}
+                                {' · '}
+                                {translate('gallery.videoReview.cursorMotionPointX')}{' '}
+                                {formatNumber(point.x * 100, { maximumFractionDigits: 1 })}%{' · '}
+                                {translate('gallery.videoReview.cursorMotionPointY')}{' '}
+                                {formatNumber(point.y * 100, { maximumFractionDigits: 1 })}%
+                              </>
+                            )}
+                          </span>
                         </span>
+                        <ChevronRight
+                          size={16}
+                          aria-hidden="true"
+                          className="review-cursor-point-chevron"
+                        />
                       </ReviewButton>
                     );
                   })}

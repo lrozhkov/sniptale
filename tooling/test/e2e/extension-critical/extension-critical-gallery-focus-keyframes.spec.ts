@@ -204,6 +204,42 @@ async function dragTrimGrip(page: Page, grip: Locator, deltaX: number, xFraction
 const pointDrawer = (inspector: Locator) =>
   inspector.locator('[data-ui="gallery.videoReview.pointDrawer"]');
 
+async function expectPointFormAlignment(drawer: Locator, locale: 'en' | 'ru') {
+  const preview = drawer.locator('[data-ui="gallery.videoReview.zoomPreview"] > div:has(canvas)');
+  await expect(preview).toBeVisible();
+  const previewBox = (await preview.boundingBox())!;
+  const scale = drawer.locator(
+    `.sniptale-parameter-row:has(button[aria-label="${translate('gallery.videoReview.zoomScale', locale)}"])`
+  );
+  const animation = drawer
+    .locator('summary')
+    .filter({ hasText: translate('videoEditor.sidebar.inspectorGroupAnimation', locale) });
+  const outgoing = drawer.locator('[data-ui="gallery.videoReview.focusKeyTransition"]');
+  const blur = drawer.locator(
+    '[data-ui="gallery.videoReview.motionBlurSettings"][data-phase="key"]'
+  );
+  for (const [name, locator] of [
+    ['scale', scale.locator('.sniptale-parameter-value')],
+    ['animation disclosure', animation.locator('svg').last()],
+    ['outgoing curve', outgoing.locator('.sniptale-parameter-value')],
+    ['motion blur', blur.locator('.sniptale-parameter-value')],
+  ] as const) {
+    const box = (await locator.boundingBox())!;
+    expect(Math.abs(box.x + box.width - previewBox.x - previewBox.width), name).toBeLessThanOrEqual(
+      1
+    );
+  }
+  for (const [name, locator] of [
+    ['scale', scale.locator('.sniptale-parameter-name')],
+    ['animation disclosure', animation.locator('h3')],
+    ['outgoing curve', outgoing.locator('.sniptale-parameter-name')],
+    ['motion blur', blur.locator('.sniptale-parameter-name')],
+  ] as const) {
+    const box = (await locator.boundingBox())!;
+    expect(Math.abs(box.x - previewBox.x), name).toBeLessThanOrEqual(1);
+  }
+}
+
 async function backToPointList(inspector: Locator) {
   const drawer = pointDrawer(inspector);
   if (await drawer.isVisible()) {
@@ -573,8 +609,27 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           async () => (await persistedReviewContent(page))?.cursorMotions?.[0]?.points?.[0]?.easing
         )
         .toBe('hold');
-      await button('gallery.videoReview.focusKeyNext', drawer).press('Enter');
+      const title = drawer.getByRole('heading', { level: 2 });
+      const cursorTitle = translate('gallery.videoReview.cursorMotionTrack', locale);
+      const startTitle = translate('gallery.videoReview.focusKeyStart', locale);
+      const endTitle = translate('gallery.videoReview.focusKeyEnd', locale);
+      await expect(title).toHaveText(new RegExp(`^${cursorTitle}\\s*·\\s*${startTitle}$`, 'u'));
+      const previous = button('gallery.videoReview.focusKeyPrev', drawer);
+      const next = button('gallery.videoReview.focusKeyNext', drawer);
+      await expect(previous).toBeDisabled();
+      const previousBox = (await previous.boundingBox())!;
+      const nextBox = (await next.boundingBox())!;
+      const header = drawer.locator('header');
+      const headerHeight = (await header.boundingBox())!.height;
+      expect(nextBox.width).toBeGreaterThanOrEqual(32);
+      expect(nextBox.height).toBeGreaterThanOrEqual(32);
+      expect(previousBox.width).toBe(nextBox.width);
+      expect(previousBox.height).toBe(nextBox.height);
+      await next.press('Enter');
       await expect(motionRows.last()).toHaveAttribute('aria-pressed', 'true');
+      await expect(title).toHaveText(new RegExp(`^${cursorTitle}\\s*·\\s*${endTitle}$`, 'u'));
+      expect((await header.boundingBox())!.height).toBe(headerHeight);
+      await expect(next).toBeDisabled();
       await expect(drawer.locator('header button').first()).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(drawer).toBeHidden();
@@ -683,8 +738,74 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         expect(afterRegion.keys?.slice(2)).toEqual(beforeKeys.slice(2));
         if (scenario.kind === 'border') {
           expect(afterRegion.border).toEqual(beforeRegion.border);
+          const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+          const drawer = pointDrawer(inspector);
+          await backToPointList(inspector);
+          const animation = inspector
+            .locator('details')
+            .filter({
+              has: page.locator('[data-ui="gallery.videoReview.focusOverviewAnimation"]'),
+            })
+            .last();
+          if ((await animation.getAttribute('open')) === null)
+            await animation.locator(':scope > summary').click();
+          await expect(
+            animation.getByRole('group', {
+              name: translate('gallery.videoReview.borderHold', locale),
+            })
+          ).toBeVisible();
+          await firstMarker.click();
+          await expect(drawer).toBeVisible();
+          await backToPointList(inspector);
+          const row = inspector.locator(`[data-focus-key-row="${beforeKeys[1]!.id}"]`);
+          await expect(row).toBeVisible();
+          await expect(row).toBeFocused();
         } else {
           expect(afterRegion.spotlight).toEqual(beforeRegion.spotlight);
+        }
+        if (scenario.kind === 'spotlight') {
+          const preview = pointDrawer(
+            dialog.locator('[data-ui="gallery.videoReview.inspector"]')
+          ).locator('[data-ui="gallery.videoReview.zoomPreview"]');
+          await expect(preview).toHaveAttribute('data-status', 'ready');
+          const miniFrame = preview.locator('[data-focus-frame]');
+          await miniFrame.scrollIntoViewIfNeeded();
+          const mini = (await miniFrame.boundingBox())!;
+          const stage = (await frame.boundingBox())!;
+          const clip = (box: typeof mini, inset: number) => ({
+            x: Math.floor(box.x + inset),
+            y: Math.floor(box.y + box.height / 2 - 4),
+            width: 6,
+            height: 8,
+          });
+          // These probes sit inside the old opening and away from the frame outline and handles.
+          const miniClip = clip(mini, 8);
+          const stageClip = clip(stage, 26);
+          const pixels = async (area: typeof miniClip) =>
+            (await page.screenshot({ clip: area, fullPage: false })).toString('base64');
+          const miniBefore = await pixels(miniClip);
+          const stageBefore = await pixels(stageClip);
+          const x = mini.x + mini.width / 2;
+          const y = mini.y + mini.height / 2;
+          await page.mouse.move(x, y);
+          await page.mouse.down();
+          await page.mouse.move(x + 26, y, { steps: 6 });
+          await expect.poll(() => pixels(miniClip)).not.toBe(miniBefore);
+          await expect.poll(() => pixels(stageClip)).not.toBe(stageBefore);
+          expect((await persistedRegionById(page, regionId))?.keys?.[1]).toEqual(
+            afterRegion.keys?.[1]
+          );
+          await page.mouse.up();
+          await expect
+            .poll(async () => (await persistedRegionById(page, regionId))?.keys?.[1])
+            .not.toEqual(afterRegion.keys?.[1]);
+          const saved = (await persistedRegionById(page, regionId))!.keys!;
+          expect(saved[0]).toEqual(beforeKeys[0]);
+          expect(saved.slice(2)).toEqual(beforeKeys.slice(2));
+          await page.screenshot({
+            path: info.outputPath('spotlight-point-inspector-drag.png'),
+            fullPage: false,
+          });
         }
       }
 
@@ -873,6 +994,7 @@ test('fits the Focus point drawer at 523/524/525px, preserves manual keys under 
       );
       await expect(easingLabel).toHaveText('To Keyframe 2');
       expect(await easingLabel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await expectPointFormAlignment(drawer, locale);
       await page.screenshot({
         path: info.outputPath(`focus-keyframes-inspector-${target}.png`),
         fullPage: false,
@@ -1326,6 +1448,19 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         });
 
       await backToPointList(inspector);
+      await expect(start.locator('.review-cursor-point-chevron')).toBeVisible();
+      const restingBackground = await start.evaluate(
+        (button) => getComputedStyle(button).backgroundColor
+      );
+      await start.hover();
+      await expect
+        .poll(() => start.evaluate((button) => getComputedStyle(button).backgroundColor))
+        .not.toBe(restingBackground);
+      await expect(start).toHaveCSS('cursor', 'pointer');
+      await page.screenshot({
+        path: info.outputPath('focus-point-list-hover.png'),
+        fullPage: false,
+      });
       await end.click();
       await expect(drawer).toBeVisible();
       await expect(endMarker).toHaveAttribute('aria-pressed', 'true');
@@ -1341,15 +1476,36 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(
         drawer.getByRole('button', { name: translate('gallery.videoReview.focusKeyNext', locale) })
       ).toBeDisabled();
+      const preview = drawer.locator('[data-ui="gallery.videoReview.zoomPreview"]');
+      await expect(preview).toHaveAttribute('data-view', 'area');
+      await expect(
+        drawer.getByText(translate('gallery.videoReview.zoomPreviewResult', locale), {
+          exact: true,
+        })
+      ).toHaveCount(0);
+      const exit = drawer.getByRole('group', {
+        name: translate('gallery.videoReview.zoomTransitionOut', locale),
+        exact: true,
+      });
+      await chooseInspectorValue(
+        page,
+        exit,
+        translate('gallery.videoReview.focusCurveType', locale),
+        translate('gallery.videoReview.focusCurveLinear', locale)
+      );
+      await expect
+        .poll(async () => (await persistedRegionById(page, regionId))?.exit.type)
+        .toBe('linear');
       await page.screenshot({ path: info.outputPath('zoom-endpoints.png'), fullPage: false });
 
       await backToPointList(inspector);
-      const animation = inspector.locator('summary').filter({
-        hasText: translate('gallery.videoReview.zoomIntervalAnimation', locale),
-      });
-      if ((await animation.locator('..').getAttribute('open')) === null) await animation.click();
-      const enter = inspector.getByRole('group', {
-        name: translate('gallery.videoReview.zoomTransitionIn', locale),
+      const entranceName = translate('gallery.videoReview.zoomTransitionIn', locale);
+      await expect(inspector.getByRole('group', { name: entranceName, exact: true })).toHaveCount(
+        0
+      );
+      await start.click();
+      const enter = drawer.getByRole('group', {
+        name: entranceName,
         exact: true,
       });
       await chooseInspectorValue(
@@ -1361,6 +1517,28 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect
         .poll(async () => (await persistedRegionById(page, regionId))?.enter.type)
         .toBe('linear');
+      await pill.locator(`[data-focus-key="${originalKeys[1]!.id}"]`).click();
+      await expectPointFormAlignment(drawer, locale);
+      const keyBlur = drawer.locator(
+        '[data-ui="gallery.videoReview.motionBlurSettings"][data-phase="key"]'
+      );
+      await keyBlur
+        .getByLabel(translate('gallery.videoReview.motionBlur', locale), { exact: true })
+        .click();
+      const strengthName = translate('gallery.videoReview.motionBlurStrength', locale);
+      await keyBlur.getByRole('button', { name: strengthName, exact: true }).click();
+      const strength = keyBlur.getByRole('spinbutton', { name: strengthName, exact: true });
+      await strength.fill('75');
+      await strength.press('Enter');
+      await expect
+        .poll(async () => (await readKeys())[1])
+        .toMatchObject({
+          id: originalKeys[1]!.id,
+          motionBlur: { enabled: true, strength: 0.75 },
+        });
+      const blurredKeys = await readKeys();
+      expect(blurredKeys[0]).toEqual(keyed[0]);
+      expect(blurredKeys[2]).toEqual(keyed[2]);
 
       const from = await timelinePosition(plane, before.start);
       const to = await timelinePosition(plane, before.start + 0.25);
@@ -1378,8 +1556,21 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           .toBeGreaterThan(0.1);
       }
       const trimmed = (await persistedRegionById(page, regionId))!;
-      expect(trimmed.keys).toEqual(keyed);
+      expect(trimmed.keys).toEqual(blurredKeys);
       expect(trimmed.enter.type).toBe('linear');
+      await endMarker.click();
+      const parent = translate('gallery.videoReview.zoomRegionLabel', locale);
+      const point = translate('gallery.videoReview.focusKeyEnd', locale);
+      await expect(drawer.getByRole('heading', { level: 2 })).toHaveText(
+        new RegExp(`^${parent}\\s*·\\s*${point}$`, 'u')
+      );
+      await backToPointList(inspector);
+      await expect(end).toBeVisible();
+      await expect(end).toBeFocused();
+      await button('gallery.videoReview.zoomTrack', inspector.locator('header').first()).click();
+      await expect(pill).toHaveAttribute('aria-pressed', 'false');
+      await expect(end).toBeHidden();
+      await expect(drawer).toBeHidden();
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }
@@ -1518,7 +1709,7 @@ test('selects both Zoom endpoints when a short interval starts at the timeline o
       await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await expect(marker).toHaveAttribute('aria-pressed', 'true', { timeout: 1500 });
       await expect(drawer.getByRole('heading', { level: 2 })).toHaveText(
-        edge === 'start' ? 'Start' : 'End'
+        edge === 'start' ? /^Zoom\s*·\s*Start$/ : /^Zoom\s*·\s*End$/
       );
     }
     await page.screenshot({

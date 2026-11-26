@@ -31,6 +31,7 @@ type Slot = {
   setTarget(target: HTMLDivElement | null): void;
 };
 const DrawerSlot = createContext<Slot | null>(null);
+const DetailParentTitleContext = createContext<string | undefined>(undefined);
 
 function activeElementFor(element: HTMLElement | null): Element | null {
   if (!element) return null;
@@ -104,7 +105,11 @@ function ReviewPresetDrawerScope(props: { scope: string; setScope(scope: string)
 }
 
 /** Only the inspector contents become inert while its curtain is open. */
-export function ReviewPresetDrawerHost(props: { children: ReactNode; scope: string }) {
+export function ReviewPresetDrawerHost(props: {
+  children: ReactNode;
+  scope: string;
+  detailParentTitle?: string | undefined;
+}) {
   const slot = useContext(DrawerSlot);
   if (!slot)
     return (
@@ -112,12 +117,15 @@ export function ReviewPresetDrawerHost(props: { children: ReactNode; scope: stri
         <ReviewPresetDrawerHost {...props} />
       </ReviewPresetDrawerProvider>
     );
+  const parentTitle = props.detailParentTitle?.trim() || undefined;
   return (
     <>
       <ReviewPresetDrawerScope scope={props.scope} setScope={slot.setScope} />
-      <div className="contents" inert={slot.active !== null}>
-        {props.children}
-      </div>
+      <DetailParentTitleContext value={parentTitle}>
+        <div className="contents" inert={slot.active !== null}>
+          {props.children}
+        </div>
+      </DetailParentTitleContext>
       <div className="review-preset-host" ref={slot.setTarget} />
     </>
   );
@@ -133,6 +141,7 @@ export function ReviewInspectorDetailDrawer(props: {
   restoreFocus?: (() => HTMLElement | null) | undefined;
 }) {
   const slot = useContext(DrawerSlot);
+  const parentTitle = useContext(DetailParentTitleContext);
   const titleId = useId();
   const owner = useRef(Symbol());
   const drawerNode = useRef<HTMLElement | null>(null);
@@ -229,6 +238,7 @@ export function ReviewInspectorDetailDrawer(props: {
   const prevLabel = translate('gallery.videoReview.focusKeyPrev');
   const nextLabel = translate('gallery.videoReview.focusKeyNext');
   const showStepButtons = props.previous !== undefined || props.next !== undefined;
+  const fullTitle = parentTitle ? `${parentTitle} · ${props.title}` : props.title;
 
   const drawer = (
     <section
@@ -261,8 +271,25 @@ export function ReviewInspectorDetailDrawer(props: {
           <ArrowLeft size={16} aria-hidden="true" />
         </ContentToolbarButton>
         <div className="min-w-0 flex-1">
-          <h2 id={titleId} className="truncate text-sm font-semibold" data-popup-hint={props.title}>
-            {props.title}
+          <h2
+            id={titleId}
+            className="review-detail-title"
+            data-has-parent={parentTitle ? 'true' : undefined}
+            data-popup-hint={fullTitle}
+          >
+            {parentTitle ? (
+              <>
+                <span className="review-detail-title-parent" data-popup-hint={fullTitle}>
+                  {parentTitle}
+                </span>{' '}
+                <span className="review-detail-title-sep" aria-hidden="true">
+                  ·
+                </span>{' '}
+              </>
+            ) : null}
+            <span className="review-detail-title-point" data-popup-hint={fullTitle}>
+              {props.title}
+            </span>
           </h2>
         </div>
         {showStepButtons ? (
@@ -276,6 +303,7 @@ export function ReviewInspectorDetailDrawer(props: {
               type="button"
               tone="utility"
               size="compact"
+              className="review-detail-nav-button"
               aria-label={prevLabel}
               title={prevLabel}
               disabled={!props.previous}
@@ -286,13 +314,14 @@ export function ReviewInspectorDetailDrawer(props: {
                 }
               }}
             >
-              <ChevronLeft size={16} aria-hidden="true" />
+              <ChevronLeft size={20} aria-hidden="true" />
             </ContentToolbarButton>
             <ContentToolbarButton
               ref={next}
               type="button"
               tone="utility"
               size="compact"
+              className="review-detail-nav-button"
               aria-label={nextLabel}
               title={nextLabel}
               disabled={!props.next}
@@ -303,7 +332,7 @@ export function ReviewInspectorDetailDrawer(props: {
                 }
               }}
             >
-              <ChevronRight size={16} aria-hidden="true" />
+              <ChevronRight size={20} aria-hidden="true" />
             </ContentToolbarButton>
           </div>
         ) : null}

@@ -554,6 +554,7 @@ function ZoomPreviewTools({
     hasCursorComposition(edit.region.cursorComposition)
   )
     return null;
+  if (controls.fixedKeyedZoomArea && controls.resetTarget === null) return null;
   return (
     <ReviewSpatialToolbar
       effect={edit.region.effect}
@@ -597,6 +598,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
   const setAxis = props.spatialEdit?.onAxis ?? setLocalAxis;
   const { region } = props;
   const overlay = !!(region.spotlight || region.border);
+  const fixedKeyedZoomArea = Boolean(props.selectedKeyId) && !overlay && region.effect !== '3d';
   const unavailable = !props.spatialEdit || overlay || props.cursorFollowing;
   const tool: SpatialTool = unavailable
     ? 'position'
@@ -608,7 +610,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
   const view =
     region.effect === '3d' && hasCursorComposition(region.cursorComposition)
       ? 'result'
-      : overlay
+      : overlay || fixedKeyedZoomArea
         ? 'area'
         : props.cursorFollowing
           ? followView
@@ -619,6 +621,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
     tool,
     axis,
     overlay,
+    fixedKeyedZoomArea,
     view,
     setTool,
     setAxis,
@@ -740,7 +743,8 @@ function ZoomPreviewContext(props: {
   disabled: boolean;
 }) {
   const { controls, edit, disabled } = props;
-  if (controls.tool === 'position')
+  if (controls.tool === 'position') {
+    if (controls.fixedKeyedZoomArea) return null;
     return (
       <div data-ui="gallery.videoReview.previewMode">
         <SegmentedRow<'area' | 'result'>
@@ -759,6 +763,7 @@ function ZoomPreviewContext(props: {
         />
       </div>
     );
+  }
   if (controls.tool !== 'focus') return null;
   const depth = edit.region.depthOfField ?? DEFAULT_QUICK_EDIT_DEPTH;
   return (
@@ -789,6 +794,7 @@ function ZoomPreviewHeading(props: {
   controls: ReturnType<typeof usePreviewToolSelection>;
 }) {
   const { controls } = props;
+  if (controls.fixedKeyedZoomArea) return null;
   return (
     <div className="min-w-0 sniptale-parameter-stack">
       {!controls.overlay && controls.tool === 'position' && (

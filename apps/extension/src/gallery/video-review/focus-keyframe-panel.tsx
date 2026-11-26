@@ -1,4 +1,4 @@
-import { CirclePlus, CornerDownRight, Trash2 } from 'lucide-react';
+import { ChevronRight, CirclePlus, CornerDownRight, Trash2 } from 'lucide-react';
 import {
   createQuickEditBorder,
   createQuickEditSpotlight,
@@ -377,8 +377,11 @@ export function ReviewFocusPointsSection(props: {
         className="review-cursor-point-row"
         onClick={() => props.onSelectKey(key.id)}
       >
-        <span>{name}</span>
-        <span className="review-cursor-point-values">{detail}</span>
+        <span className="review-cursor-point-body">
+          <span className="review-cursor-point-name">{name}</span>
+          <span className="review-cursor-point-values">{detail}</span>
+        </span>
+        <ChevronRight size={16} aria-hidden="true" className="review-cursor-point-chevron" />
       </ReviewButton>
     );
   };
@@ -418,8 +421,13 @@ export function ReviewFocusPointsSection(props: {
         className="review-cursor-point-row"
         onClick={() => canMaterialize && props.onAddKeyAtPhase?.(phase)}
       >
-        <span>{name}</span>
-        <span className="review-cursor-point-values">{detail}</span>
+        <span className="review-cursor-point-body">
+          <span className="review-cursor-point-name">{name}</span>
+          <span className="review-cursor-point-values">{detail}</span>
+        </span>
+        {canMaterialize ? (
+          <ChevronRight size={16} aria-hidden="true" className="review-cursor-point-chevron" />
+        ) : null}
       </ReviewButton>
     );
   };

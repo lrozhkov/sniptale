@@ -1973,7 +1973,7 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   ).toBeNull();
   expect(host.querySelector('[role="tab"]')).toBeNull();
 
-  // Terminal keys omit outgoing transitions and keep their settings reachable.
+  // This legacy list lacks authored boundaries. Its edge animation stays available in the overview.
   act(() =>
     root.render(
       <ReviewZoomInspector
@@ -1994,7 +1994,9 @@ it('renders Focus points, terminal transition, hidden-key recovery, and Follow f
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).toBeNull();
   expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).not.toBeNull();
-  expect(host.querySelector('[role="tab"]')).toBeNull();
+  expect(
+    host.querySelector('[data-ui="gallery.videoReview.focusOverviewAnimation"]')
+  ).not.toBeNull();
 
   // Unkeyed Zoom preserves original Animation tab label.
   const { keys: _keys, ...unkeyedZoom } = region;

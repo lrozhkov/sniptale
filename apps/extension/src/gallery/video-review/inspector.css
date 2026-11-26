@@ -185,26 +185,69 @@
 .review-cursor-point-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 4px 8px;
   width: 100%;
   min-width: 0;
-  padding: 8px;
   border-radius: var(--sniptale-radius-sm);
+  white-space: normal;
+  line-height: 18px;
   text-align: start;
 }
-.review-cursor-point-row:is(:hover, [aria-pressed='true']) {
+.review-cursor-point-row:enabled {
+  cursor: pointer;
+}
+.review-cursor-point-row[aria-pressed='true'] {
   background: var(--sniptale-color-surface-hover);
+}
+.review-cursor-point-row:enabled:hover {
+  background: var(--sniptale-color-field-hover);
 }
 .review-cursor-point-row[data-keyframe-unreachable='true'] {
   opacity: 0.72;
 }
+.review-cursor-point-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 8px;
+  min-width: 0;
+}
+.review-cursor-point-name {
+  min-width: 0;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
 .review-cursor-point-values {
+  min-width: 0;
   color: var(--sniptale-color-text-secondary);
   font-size: 12px;
+  line-height: 16px;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+.review-cursor-point-chevron {
+  flex: none;
+  justify-self: end;
+  color: var(--sniptale-color-text-secondary);
+}
+.review-cursor-point-row:enabled:hover .review-cursor-point-chevron {
+  color: var(--sniptale-color-text-primary);
+}
+@layer utilities {
+  .review-cursor-point-row.review-command {
+    height: auto !important;
+    min-height: 32px !important;
+    padding: 6px 8px !important;
+  }
+  .review-cursor-point-row.review-command > .review-command-content {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 16px;
+    align-items: center;
+    justify-content: stretch !important;
+    gap: 8px !important;
+    width: 100%;
+    min-width: 0;
+  }
 }
 [data-ui='gallery.videoReview.disclosure'] {
   min-width: 0;
@@ -422,6 +465,28 @@
 .review-focus-framing {
   inline-size: min(100%, 305px);
   min-inline-size: 0;
+}
+
+/* Keyed Focus point drawer shares one canonical Gallery column across framing, phases, notices, and actions. */
+.review-focus-point-form {
+  inline-size: min(100%, var(--review-inspector-form-width));
+  min-inline-size: 0;
+}
+
+.review-focus-point-form .review-focus-framing {
+  inline-size: 100%;
+}
+
+.review-focus-point-form :is(.review-focus-framing, .review-inspector-phase) {
+  --sniptale-parameter-label-width: var(--review-field-name-column);
+  --sniptale-parameter-value-width: var(--review-field-column-max);
+}
+
+[data-ui='gallery.videoReview.inspector']
+  .review-focus-point-form
+  [data-ui='gallery.videoReview.disclosure']
+  > summary {
+  max-inline-size: 100%;
 }
 
 .review-focus-framing.sniptale-parameter-stack > .review-focus-preview-group,
