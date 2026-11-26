@@ -771,7 +771,7 @@ it('projects display geometry and clamps start, end, and move edits against peer
   expect(moveLeft).toMatchObject({ start: 2, end: 4 });
 });
 
-it('clamps a single large move delta against the first crossed peer in both directions without resizing', () => {
+it('moves a style past multiple peers to a free destination in either direction', () => {
   const display = createReviewDisplayMap(12, []);
   const left = requireStyle({
     id: 'left',
@@ -795,7 +795,6 @@ it('clamps a single large move delta against the first crossed peer in both dire
   });
   const styles = [left, barrierA, barrierB, right];
 
-  // Single large move right past both barriers clamps flush to the first crossed peer [4, 5] at [2, 4].
   const jumpRight = planSourceStyleDisplayEdit({
     style: left,
     styles,
@@ -804,19 +803,18 @@ it('clamps a single large move delta against the first crossed peer in both dire
     currentRange: { start: 1, end: 3 },
     requestedRange: { start: 7, end: 9 },
   });
-  expect(jumpRight).toMatchObject({ start: 2, end: 4 });
+  expect(jumpRight).toMatchObject({ start: 7, end: 9 });
   expect(jumpRight!.end - jumpRight!.start).toBeCloseTo(2);
 
-  // Single large move left past both barriers clamps flush to the first crossed peer [6, 7] at [7, 9].
   const jumpLeft = planSourceStyleDisplayEdit({
     style: right,
-    styles,
+    styles: [barrierA, barrierB, right],
     display,
     edge: 'move',
     currentRange: { start: 9, end: 11 },
     requestedRange: { start: 1, end: 3 },
   });
-  expect(jumpLeft).toMatchObject({ start: 7, end: 9 });
+  expect(jumpLeft).toMatchObject({ start: 1, end: 3 });
   expect(jumpLeft!.end - jumpLeft!.start).toBeCloseTo(2);
 });
 

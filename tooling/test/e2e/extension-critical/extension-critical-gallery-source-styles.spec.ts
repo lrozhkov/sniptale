@@ -525,8 +525,17 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await addStyle.click();
       await expect(styleBlocks).toHaveCount(2);
 
-      const styleA = styleBlocks.nth(0);
-      const styleB = styleBlocks.nth(1);
+      const styleAKey = await styleBlocks.nth(0).getAttribute('data-review-removal-key');
+      const styleBKey = await styleBlocks.nth(1).getAttribute('data-review-removal-key');
+      expect(styleAKey).toMatch(/^source-style:/);
+      expect(styleBKey).toMatch(/^source-style:/);
+      expect(styleAKey).not.toBe(styleBKey);
+      const styleA = lane.locator(
+        `[data-ui="gallery.videoReview.sourceStyleBlock"][data-review-removal-key="${styleAKey}"]`
+      );
+      const styleB = lane.locator(
+        `[data-ui="gallery.videoReview.sourceStyleBlock"][data-review-removal-key="${styleBKey}"]`
+      );
       await expect(styleB).toHaveAttribute('data-cut-suppressed', 'true');
 
       const startOf = async (block: Locator) =>
@@ -535,23 +544,31 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         Number(await block.getAttribute('data-review-snap-end'));
       const styleAInitialLength = (await endOf(styleA)) - (await startOf(styleA));
       const styleBStart = await startOf(styleB);
-
-      // Drag Style A rightwards past Style B's start: must clamp flush against Style B without jumping or resizing.
-      const boxA = (await styleA.boundingBox())!;
-      const laneBox = (await lane.boundingBox())!;
+      const styleBEnd = await endOf(styleB);
       const duration = Number(await plane.getAttribute('aria-valuemax'));
-      const dragDeltaPx = (laneBox.width * 3.2) / duration;
-      await page.keyboard.down('Alt');
-      try {
-        await page.mouse.move(boxA.x + boxA.width / 2, boxA.y + boxA.height / 2);
-        await page.mouse.down();
-        await page.mouse.move(boxA.x + boxA.width / 2 + dragDeltaPx, boxA.y + boxA.height / 2, {
-          steps: 10,
-        });
-        await page.mouse.up();
-      } finally {
-        await page.keyboard.up('Alt');
-      }
+
+      const dragStyleBySeconds = async (block: Locator, deltaSeconds: number) => {
+        await block.scrollIntoViewIfNeeded();
+        const blockBox = (await block.boundingBox())!;
+        const currentLaneBox = (await lane.boundingBox())!;
+        const deltaPx = (currentLaneBox.width * deltaSeconds) / duration;
+        await page.keyboard.down('Alt');
+        try {
+          await page.mouse.move(blockBox.x + blockBox.width / 2, blockBox.y + blockBox.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(
+            blockBox.x + blockBox.width / 2 + deltaPx,
+            blockBox.y + blockBox.height / 2,
+            { steps: 10 }
+          );
+          await page.mouse.up();
+        } finally {
+          await page.keyboard.up('Alt');
+        }
+      };
+
+      // Drag Style A rightwards into Style B's occupied range: must clamp flush against Style B without resizing.
+      await dragStyleBySeconds(styleA, 3.2);
 
       await expect.poll(() => endOf(styleA)).toBeLessThanOrEqual(styleBStart + 0.02);
       await expect
@@ -566,6 +583,48 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect.poll(() => startOf(styleA)).toBeLessThan(beforeResizeStart - 0.5);
       await button('gallery.videoReview.undo').click();
       await expect.poll(() => startOf(styleA)).toBeCloseTo(beforeResizeStart, 2);
+
+      // Drag the same Style A rightwards all the way past Style B into a free gap, then verify Undo restores it.
+      const beforeJumpStart = await startOf(styleA);
+      const beforeJumpEnd = await endOf(styleA);
+      await dragStyleBySeconds(styleA, styleBEnd + 1 - beforeJumpStart);
+
+      await expect(styleBlocks).toHaveCount(2);
+      await expect.poll(() => startOf(styleA)).toBeGreaterThan(styleBEnd + 0.5);
+      await expect
+        .poll(async () => (await endOf(styleA)) - (await startOf(styleA)))
+        .toBeCloseTo(styleAInitialLength, 1);
+      await expect.poll(() => startOf(styleB)).toBeCloseTo(styleBStart, 2);
+      await expect.poll(() => endOf(styleB)).toBeCloseTo(styleBEnd, 2);
+      const afterJumpRightStart = await startOf(styleA);
+      const afterJumpRightEnd = await endOf(styleA);
+
+      await button('gallery.videoReview.undo').click();
+      await expect.poll(() => startOf(styleA)).toBeCloseTo(beforeJumpStart, 2);
+      await expect.poll(() => endOf(styleA)).toBeCloseTo(beforeJumpEnd, 2);
+      await expect.poll(() => startOf(styleB)).toBeCloseTo(styleBStart, 2);
+      await expect.poll(() => endOf(styleB)).toBeCloseTo(styleBEnd, 2);
+
+      // Redo back past Style B, drag Style A leftwards back past Style B into the free far-left slot, and verify Undo.
+      await button('gallery.videoReview.redo').click();
+      await expect.poll(() => startOf(styleA)).toBeCloseTo(afterJumpRightStart, 2);
+      await expect.poll(() => endOf(styleA)).toBeCloseTo(afterJumpRightEnd, 2);
+
+      await dragStyleBySeconds(styleA, 0.5 - afterJumpRightStart);
+      await expect(styleBlocks).toHaveCount(2);
+      await expect.poll(() => endOf(styleA)).toBeLessThanOrEqual(styleBStart + 0.02);
+      await expect.poll(() => startOf(styleA)).toBeLessThan(1.5);
+      await expect
+        .poll(async () => (await endOf(styleA)) - (await startOf(styleA)))
+        .toBeCloseTo(styleAInitialLength, 1);
+      await expect.poll(() => startOf(styleB)).toBeCloseTo(styleBStart, 2);
+      await expect.poll(() => endOf(styleB)).toBeCloseTo(styleBEnd, 2);
+
+      await button('gallery.videoReview.undo').click();
+      await expect.poll(() => startOf(styleA)).toBeCloseTo(afterJumpRightStart, 2);
+      await expect.poll(() => endOf(styleA)).toBeCloseTo(afterJumpRightEnd, 2);
+      await expect.poll(() => startOf(styleB)).toBeCloseTo(styleBStart, 2);
+      await expect.poll(() => endOf(styleB)).toBeCloseTo(styleBEnd, 2);
 
       await page.screenshot({
         path: info.outputPath(`style-coexistence-collision-${viewport.name}.png`),

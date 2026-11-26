@@ -453,8 +453,8 @@ function buildSourceStyleDisplayPlacement(args: {
 }
 
 /**
- * Validates and clamps a move or edge-resize draft for one source style without
- * jumping across peers or resizing inadvertently during a move.
+ * Validates and clamps a move or edge-resize draft for one source style, allowing
+ * moves to land in a valid destination across peers without resizing inadvertently.
  */
 export function planSourceStyleDisplayEdit(args: {
   style: QuickEditSourceStyle;
@@ -522,11 +522,16 @@ export function planSourceStyleDisplayEdit(args: {
     return tryRange(currentRange.start, end);
   }
 
-  // Whole-interval move: preserve exact display width; clamp against the first crossed peer before admission.
+  // Whole-interval move: preserve exact display width; prefer a valid final destination before path-barrier clamping.
   const length = currentRange.end - currentRange.start;
   if (length <= SOURCE_STYLE_EDGE_EPSILON || length > duration + 1e-9) return null;
-  let start = Math.max(0, Math.min(duration - length, requestedRange.start));
-  let end = start + length;
+  const requestedStart = Math.max(0, Math.min(duration - length, requestedRange.start));
+  const requestedEnd = requestedStart + length;
+  const direct = tryRange(requestedStart, requestedEnd);
+  if (direct) return direct;
+
+  let start = requestedStart;
+  let end = requestedEnd;
   if (start > currentRange.start) {
     let barrier = Infinity;
     for (const span of peerSpans) {
@@ -552,6 +557,7 @@ export function planSourceStyleDisplayEdit(args: {
       end = Math.min(duration, barrier + length);
     }
   }
+  if (start === requestedStart && end === requestedEnd) return null;
   return tryRange(start, end);
 }
 
