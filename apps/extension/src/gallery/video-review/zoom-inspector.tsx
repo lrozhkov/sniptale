@@ -77,6 +77,8 @@ const focusCurveLabels: Record<QuickEditZoomTransition['type'], Parameters<typeo
 /** One transition phase: direct segments for the curve plus a duration row in seconds. */
 function ZoomTransitionSection(props: {
   label: string;
+  disclosureLabel?: string | undefined;
+  level?: 'section' | 'group' | undefined;
   preferenceId: string;
   value: QuickEditZoomTransition;
   max: number;
@@ -86,7 +88,12 @@ function ZoomTransitionSection(props: {
   children?: ReactNode;
 }) {
   return (
-    <ReviewDetails label={props.label} preferenceId={props.preferenceId} initiallyOpen>
+    <ReviewDetails
+      label={props.disclosureLabel ?? props.label}
+      level={props.level ?? 'group'}
+      preferenceId={props.preferenceId}
+      initiallyOpen
+    >
       <fieldset
         aria-label={props.label}
         className="review-inspector-phase min-w-0 sniptale-parameter-stack"
@@ -224,7 +231,6 @@ export function ReviewZoomInspector(props: {
     hasOutgoingSegment && props.onChangeKeyTransition ? (
       <ReviewFocusKeyTransitionControl
         selectedKey={selectedKey}
-        targetLabel={resolveFocusKeyLabel(region, nextFocusKey, target.selectedIndex + 1)}
         onChange={(transition) => props.onChangeKeyTransition?.(selectedKey.id, transition)}
       />
     ) : null;
@@ -280,6 +286,41 @@ export function ReviewZoomInspector(props: {
       />
     </ReviewDetails>
   ) : null;
+  const effectiveCursorComposition = cursorAvailable
+    ? region.cursorComposition
+    : {
+        ...(region.cursorComposition ?? DEFAULT_CURSOR_COMPOSITION),
+        mode: 'off' as const,
+      };
+  const cursorCompositionControls = (
+    <div className="sniptale-parameter-stack" aria-busy={props.cursorPending}>
+      <fieldset
+        disabled={!cursorAvailable}
+        className="min-w-0 sniptale-parameter-stack disabled:opacity-60"
+      >
+        <CameraCompositionControls
+          value={effectiveCursorComposition}
+          previewValue={cursorAvailable ? props.spatialPreview?.cursorComposition : undefined}
+          onChange={(cursorComposition) => {
+            if (cursorAvailable) onChange({ cursorComposition });
+          }}
+          onPreview={(cursorComposition) => {
+            if (cursorAvailable)
+              props.onPreview?.(cursorComposition ? { cursorComposition } : null);
+          }}
+        />
+      </fieldset>
+      {!cursorAvailable && !props.cursorPending ? (
+        <p
+          role="status"
+          data-ui="camera.cursorStatus"
+          className="min-w-0 px-2 text-xs/4 text-[var(--sniptale-color-text-muted)] [overflow-wrap:anywhere]"
+        >
+          {translate('videoEditor.sidebar.cursorFocusUnavailable')}
+        </p>
+      ) : null}
+    </div>
+  );
   const settingsContent = zoom ? (
     <div className="sniptale-parameter-stack">
       {followControls}
@@ -295,21 +336,14 @@ export function ReviewZoomInspector(props: {
       />
     </div>
   ) : region.effect === '3d' ? (
-    <div className="sniptale-parameter-stack">
-      <CameraCompositionControls
-        value={region.cursorComposition}
-        previewValue={props.spatialPreview?.cursorComposition}
-        onChange={(cursorComposition) => onChange({ cursorComposition })}
-        onPreview={(cursorComposition) =>
-          props.onPreview?.(cursorComposition ? { cursorComposition } : null)
-        }
-      />
-    </div>
+    cursorCompositionControls
   ) : null;
   const fittedRegion = fitQuickEditZoomTransitions(region);
   const fittedPreviewRegion = props.spatialPreview
     ? fitQuickEditZoomTransitions(props.spatialPreview)
     : undefined;
+  const animationLabel = translate('videoEditor.sidebar.inspectorGroupAnimation');
+  const transitionLabel = translate('gallery.videoReview.focusKeyTransition');
   const animationContent = region.border ? (
     <ReviewBorderAnimation
       onPreview={props.onPreview}
@@ -321,6 +355,23 @@ export function ReviewZoomInspector(props: {
     <ReviewZoomAnimation
       region={region}
       previewRegion={props.spatialPreview}
+      onPreview={props.onPreview}
+      onChange={onChange}
+    />
+  );
+  const allAnimationContent = region.border ? (
+    <ReviewBorderAnimation
+      onPreview={props.onPreview}
+      region={fittedRegion}
+      previewRegion={fittedPreviewRegion}
+      standalone
+      onChange={onChange}
+    />
+  ) : (
+    <ReviewZoomAnimation
+      region={region}
+      previewRegion={props.spatialPreview}
+      standalone
       onPreview={props.onPreview}
       onChange={onChange}
     />
@@ -340,6 +391,7 @@ export function ReviewZoomInspector(props: {
       region={fittedRegion}
       previewRegion={fittedPreviewRegion}
       phases={overviewBorderPhases}
+      standalone
       onChange={onChange}
     />
   ) : overviewZoomPhases.length > 0 ? (
@@ -347,6 +399,7 @@ export function ReviewZoomInspector(props: {
       region={region}
       previewRegion={props.spatialPreview}
       phases={overviewZoomPhases}
+      standalone
       onPreview={props.onPreview}
       onChange={onChange}
     />
@@ -359,6 +412,7 @@ export function ReviewZoomInspector(props: {
           region={fittedRegion}
           previewRegion={fittedPreviewRegion}
           phases={[selectedBoundary === 'start' ? 'enter' : 'exit']}
+          standalone
           onChange={onChange}
         />
       ) : (
@@ -366,6 +420,7 @@ export function ReviewZoomInspector(props: {
           phase={selectedBoundary === 'start' ? 'enter' : 'exit'}
           region={region}
           previewRegion={props.spatialPreview}
+          standalone
           onPreview={props.onPreview}
           onChange={onChange}
         />
@@ -373,16 +428,22 @@ export function ReviewZoomInspector(props: {
     ) : null;
   const drawerSegmentAnimation =
     keyTransitionControl || keyMotionBlurControl ? (
-      <div
-        data-ui="gallery.videoReview.focusKeySegmentAnimation"
-        className="sniptale-parameter-stack"
+      <ReviewDetails
+        level="section"
+        preferenceId="gallery.videoReview.focusKeyTransition"
+        label={`${animationLabel} · ${transitionLabel}`}
+        initiallyOpen
       >
-        {keyTransitionControl}
-        {keyMotionBlurControl}
-      </div>
+        <fieldset
+          aria-label={transitionLabel}
+          data-ui="gallery.videoReview.focusKeySegmentAnimation"
+          className="review-inspector-phase min-w-0 sniptale-parameter-stack"
+        >
+          {keyTransitionControl}
+          {keyMotionBlurControl}
+        </fieldset>
+      </ReviewDetails>
     ) : null;
-  const hasDrawerAnimation = drawerBoundaryAnimation !== null || drawerSegmentAnimation !== null;
-  const animationLabel = translate('videoEditor.sidebar.inspectorGroupAnimation');
   return (
     <ReviewSpatialToolContext.Provider value={{ tool, onTool, resetTarget: null }}>
       <div data-ui="gallery.videoReview.zoomInspector" className="min-w-0 space-y-3">
@@ -439,18 +500,12 @@ export function ReviewZoomInspector(props: {
                         />
                       </div>
                       {keyedOverviewAnimation ? (
-                        <ReviewDetails
-                          level="section"
-                          preferenceId="gallery.videoReview.focusOverviewAnimation"
-                          label={animationLabel}
+                        <div
+                          data-ui="gallery.videoReview.focusOverviewAnimation"
+                          className="sniptale-parameter-stack"
                         >
-                          <div
-                            data-ui="gallery.videoReview.focusOverviewAnimation"
-                            className="sniptale-parameter-stack"
-                          >
-                            {keyedOverviewAnimation}
-                          </div>
-                        </ReviewDetails>
+                          {keyedOverviewAnimation}
+                        </div>
                       ) : null}
                     </div>
                   ),
@@ -534,22 +589,8 @@ export function ReviewZoomInspector(props: {
                       />
                     </ReviewFocusFraming>
                   )}
-                  {hasDrawerAnimation ? (
-                    <ReviewDetails
-                      level="section"
-                      preferenceId="gallery.videoReview.focusKeyAnimation"
-                      label={animationLabel}
-                      initiallyOpen
-                    >
-                      <div
-                        data-ui="gallery.videoReview.focusKeyAnimation"
-                        className="sniptale-parameter-stack"
-                      >
-                        {drawerBoundaryAnimation}
-                        {drawerSegmentAnimation}
-                      </div>
-                    </ReviewDetails>
-                  ) : null}
+                  {drawerBoundaryAnimation}
+                  {drawerSegmentAnimation}
                   <div className="sniptale-parameter-stack">
                     <ReviewButton
                       label={translate('gallery.videoReview.zoomResetPosition')}
@@ -559,7 +600,7 @@ export function ReviewZoomInspector(props: {
                       <RotateCcw size={15} aria-hidden="true" />
                       <span>{translate('gallery.videoReview.zoomResetPosition')}</span>
                     </ReviewButton>
-                    {props.onDeleteKey ? (
+                    {props.onDeleteKey && selectedBoundary === null ? (
                       <ReviewButton
                         data-ui="gallery.videoReview.focusInspectorDeleteKey"
                         label={translate('gallery.videoReview.focusDeleteKey')}
@@ -606,6 +647,7 @@ export function ReviewZoomInspector(props: {
                       tool={tool}
                       followCursor={following}
                       cursorAvailable={cursorAvailable}
+                      cursorComposition={cursorCompositionControls}
                       focusPreview={props.preview}
                       onChange={changeTarget}
                       onPreview={previewTargetPatch}
@@ -643,6 +685,7 @@ export function ReviewZoomInspector(props: {
                 label: animationLabel,
                 icon: Waves,
                 content: animationContent,
+                allContent: allAnimationContent,
               },
               reviewInspectorActions(
                 <ReviewFocusActions
@@ -675,6 +718,7 @@ type FocusParameterProps = {
   tool: SpatialTool;
   followCursor?: boolean;
   cursorAvailable?: boolean;
+  cursorComposition?: ReactNode;
   focusPreview?: ReactNode;
   hasKeys?: boolean;
   onChange(patch: QuickEditZoomRegionPatch): void;
@@ -690,26 +734,12 @@ function ReviewFocusParameters(props: FocusParameterProps) {
   const onGlobalPreview = props.onGlobalPreview ?? props.onPreview;
   if (region.effect === '3d') {
     const followingComposition =
-      !!region.cursorComposition?.mode && region.cursorComposition.mode !== 'off';
+      Boolean(props.cursorAvailable) &&
+      !!region.cursorComposition?.mode &&
+      region.cursorComposition.mode !== 'off';
     return (
       <>
-        <CameraCompositionControls
-          value={region.cursorComposition}
-          previewValue={props.previewRegion?.cursorComposition}
-          onChange={(cursorComposition) => onChange({ cursorComposition })}
-          onPreview={(cursorComposition) =>
-            props.onPreview?.(cursorComposition ? { cursorComposition } : null)
-          }
-        />
-        {props.hasKeys && region.cursorComposition?.mode === 'orbit' ? (
-          <p
-            role="status"
-            data-ui="gallery.videoReview.focusFollowManualNotice"
-            className="review-inspector-notice"
-          >
-            {translate('gallery.videoReview.focusFollowManualNotice')}
-          </p>
-        ) : null}
+        {!props.hasKeys ? props.cursorComposition : null}
         {!followingComposition || props.hasKeys ? (
           <>
             <ReviewSpatialInspector
@@ -972,6 +1002,7 @@ function ReviewZoomPhaseSection(props: {
   phase: 'enter' | 'exit';
   region: QuickEditZoomRegion;
   previewRegion?: QuickEditZoomRegion | undefined;
+  standalone?: boolean | undefined;
   onPreview?: ((patch: QuickEditZoomRegionPatch | null) => void) | undefined;
   onChange(patch: QuickEditZoomRegionPatch): void;
 }) {
@@ -982,13 +1013,19 @@ function ReviewZoomPhaseSection(props: {
   const duration = interval.end - interval.start;
   const otherPhase = phase === 'enter' ? 'exit' : 'enter';
   const revealKey = phase === 'enter' ? 'reveal' : 'exitReveal';
+  const phaseLabel = translate(
+    phase === 'enter'
+      ? 'gallery.videoReview.zoomTransitionIn'
+      : 'gallery.videoReview.zoomTransitionOut'
+  );
+  const disclosureLabel = props.standalone
+    ? `${translate('videoEditor.sidebar.inspectorGroupAnimation')} · ${phaseLabel}`
+    : phaseLabel;
   return (
     <ZoomTransitionSection
-      label={translate(
-        phase === 'enter'
-          ? 'gallery.videoReview.zoomTransitionIn'
-          : 'gallery.videoReview.zoomTransitionOut'
-      )}
+      label={phaseLabel}
+      disclosureLabel={disclosureLabel}
+      level={props.standalone ? 'section' : 'group'}
       preferenceId={`gallery.videoReview.${region.spotlight ? 'spotlight' : 'zoom'}.${phase}`}
       value={region[phase]}
       previewValue={preview[phase]}
@@ -1028,6 +1065,7 @@ function ReviewZoomAnimation(props: {
   region: QuickEditZoomRegion;
   previewRegion?: QuickEditZoomRegion | undefined;
   phases?: readonly ('enter' | 'exit')[] | undefined;
+  standalone?: boolean | undefined;
   onPreview?: ((patch: QuickEditZoomRegionPatch | null) => void) | undefined;
   onChange(patch: QuickEditZoomRegionPatch): void;
 }) {
@@ -1039,11 +1077,12 @@ function ReviewZoomAnimation(props: {
       phase={phase}
       region={props.region}
       previewRegion={props.previewRegion}
+      standalone={props.standalone}
       onPreview={props.onPreview}
       onChange={props.onChange}
     />
   ));
-  return phases.length > 1 ? (
+  return !props.standalone && phases.length > 1 ? (
     <ReviewInspectorColumns>{sections}</ReviewInspectorColumns>
   ) : (
     <>{sections}</>

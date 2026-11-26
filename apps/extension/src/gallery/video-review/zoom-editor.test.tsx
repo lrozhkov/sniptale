@@ -1062,7 +1062,6 @@ it('resets selected key pose for spotlight, lens, border, and 3d while keeping s
         family: '3d',
         at: 0.2,
         transition: 'linear',
-        cursorComposition: { mode: 'off', amount: 0.5, smoothness: 0.6 },
         perspective: { enabled: true, rotateX: -12, rotateY: 18, rotateZ: 0, strength: 0.5 },
       },
     },
@@ -1349,7 +1348,12 @@ it('seeds and pins Zoom boundaries without changing the evaluated pose', () => {
     editor.deleteKey(keyed.id, startId!);
     editor.deleteKey(keyed.id, endId!);
   });
-  expect(state.regions[0]!.keys?.map((item) => item.id)).toEqual(['k-mid', 'k-late']);
+  expect(state.regions[0]!.keys?.map((item) => item.id)).toEqual([
+    startId,
+    'k-mid',
+    'k-late',
+    endId,
+  ]);
   const beforeCutRefusal = state;
   act(() => {
     expect(editor.addKeyAtPhase(keyed.id, 0)).toBeNull();

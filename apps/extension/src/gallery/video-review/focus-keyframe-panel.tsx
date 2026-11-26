@@ -29,19 +29,15 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 /** Shared outgoing transition selector for a non-terminal Focus keyframe. */
 export function ReviewFocusKeyTransitionControl(props: {
   selectedKey: QuickEditFocusKey;
-  targetLabel?: string | undefined;
   onChange(transition: QuickEditFocusKeyEasing): void;
 }) {
-  const label = props.targetLabel
-    ? translate('gallery.videoReview.focusKeyTransitionTo').replace('{target}', props.targetLabel)
-    : translate('gallery.videoReview.focusKeyTransition');
+  const label = translate('gallery.videoReview.focusCurveType');
   return (
     <div data-ui="gallery.videoReview.focusKeyTransition">
       <SegmentedRow<QuickEditFocusKeyEasing>
         columns={3}
         ariaLabel={label}
         label={label}
-        layout={props.targetLabel ? 'stacked' : 'inline'}
         value={props.selectedKey.transition ?? 'ease-in-out'}
         options={[
           { value: 'linear', label: translate('gallery.videoReview.focusCurveLinear') },
@@ -100,12 +96,10 @@ function materializeEditableRegion(
     cursorComposition: _composition,
     ...rest
   } = region;
-  const cursorComposition = key.cursorComposition ?? region.cursorComposition;
   return {
     ...rest,
     perspective: { ...key.perspective },
     ...(key.depthOfField ? { depthOfField: { ...key.depthOfField } } : {}),
-    ...(cursorComposition ? { cursorComposition: { ...cursorComposition } } : {}),
   };
 }
 
@@ -237,20 +231,13 @@ function adaptKeyedPatch(
     delete globalPatch.centerX;
     delete globalPatch.centerY;
     delete globalPatch.spatialMotion;
-    const hasSpatial =
-      patch.perspective !== undefined ||
-      patch.depthOfField !== undefined ||
-      patch.cursorComposition !== undefined;
+    const hasSpatial = patch.perspective !== undefined || patch.depthOfField !== undefined;
     if (!hasSpatial) return Object.keys(globalPatch).length > 0 ? globalPatch : null;
     delete globalPatch.perspective;
     delete globalPatch.depthOfField;
-    delete globalPatch.cursorComposition;
     const updated = updateQuickEditFocusKey(region, selectedKey.id, {
       ...(patch.perspective !== undefined ? { perspective: patch.perspective } : {}),
       ...(patch.depthOfField !== undefined ? { depthOfField: patch.depthOfField } : {}),
-      ...(patch.cursorComposition !== undefined
-        ? { cursorComposition: patch.cursorComposition }
-        : {}),
     });
     if (!updated?.keys) return null;
     return { ...globalPatch, keys: updated.keys };
@@ -485,7 +472,7 @@ export function ReviewFocusPointsSection(props: {
         <CirclePlus size={15} aria-hidden="true" />
         <span>{translate('gallery.videoReview.focusAddKey')}</span>
       </ReviewButton>
-      {showSelectedActions ? (
+      {showSelectedActions && (!selected || focusKeyBoundaryKind(selected) === null) ? (
         <ReviewButton
           data-ui="gallery.videoReview.focusInspectorDeleteKey"
           label={translate('gallery.videoReview.focusDeleteKey')}

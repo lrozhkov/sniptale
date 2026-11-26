@@ -144,6 +144,11 @@ it('edits entrance on Start, outgoing curves on nonfinal keys, and exit on End',
   await act(async () => row('start').click());
   expect(drawer().querySelector(exit)).toBeNull();
   const start = drawer().querySelector(entrance)!;
+  const entranceSection = start.closest('details');
+  const segmentSection = drawer().querySelector(outgoingCurve)?.closest('details');
+  expect(entranceSection).not.toBe(segmentSection);
+  expect(segmentSection?.parentElement).toBe(entranceSection?.parentElement);
+  expect(entranceSection?.parentElement?.closest('details')).toBeNull();
   expect(start.querySelector('[data-phase="enter"]')).not.toBeNull();
   expect(drawer().querySelector(outgoingCurve)).not.toBeNull();
   await act(async () => chooseLinear(start));
@@ -204,8 +209,8 @@ it('returns a Border point from the timeline to its row while overview animation
     );
   }
   await act(async () => root.render(<Inspector />));
-  const animation = Array.from(host.querySelectorAll<HTMLElement>('[role="tab"], summary')).find(
-    (item) => item.textContent === 'videoEditor.sidebar.inspectorGroupAnimation'
+  const animation = Array.from(host.querySelectorAll<HTMLElement>('summary')).find((item) =>
+    item.textContent?.includes('gallery.videoReview.borderHold')
   )!;
   expect(animation).not.toBeUndefined();
   if (animation.tagName !== 'SUMMARY' || !animation.closest('details')?.open)
@@ -972,6 +977,56 @@ it('keeps authored follow while explicit archive availability changes without in
   expect(change).not.toHaveBeenCalled();
 });
 
+it('shows Border animation phases independently in all settings', async () => {
+  const props = {
+    region: { ...region, border: createQuickEditBorder() },
+    onChange: vi.fn(),
+    onReset: vi.fn(),
+    onDelete: vi.fn(),
+  };
+  await act(async () =>
+    root.render(
+      <ReviewInspectorPresentation value="all">
+        <ReviewZoomInspector {...props} />
+      </ReviewInspectorPresentation>
+    )
+  );
+  const phaseDetails = ['zoomTransitionIn', 'borderHold', 'zoomTransitionOut'].map((phase) =>
+    host.querySelector(`[aria-label="gallery.videoReview.${phase}"]`)?.closest('details')
+  );
+  expect(phaseDetails.every(Boolean)).toBe(true);
+  expect(new Set(phaseDetails.map((details) => details?.parentElement)).size).toBe(1);
+  for (const details of phaseDetails) {
+    expect(details?.parentElement?.closest('details')).toBeNull();
+  }
+});
+
+it('keeps saved 3D composition disabled without a cursor and exposes manual angles', async () => {
+  const onChange = vi.fn();
+  await act(async () =>
+    root.render(
+      <ReviewZoomInspector
+        region={{
+          ...region,
+          effect: '3d',
+          cursorComposition: { mode: 'left', amount: 0.5, smoothness: 0.6 },
+        }}
+        cursorAvailable={false}
+        onChange={onChange}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  const composition = host.querySelector('[data-ui="camera.composition"]');
+  expect(composition?.closest('fieldset')?.disabled).toBe(true);
+  expect(composition?.querySelector('[aria-pressed="true"]')?.textContent).toContain(
+    'editor.scene.cameraCompositionOff'
+  );
+  expect(field('gallery.videoReview.perspectiveY')).not.toBeNull();
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it('offers cursor rotation only on 3D and has no focus-type chooser', async () => {
   const change = vi.fn();
   const spatial = {
@@ -983,6 +1038,7 @@ it('offers cursor rotation only on 3D and has no focus-type chooser', async () =
     root.render(
       <ReviewZoomInspector
         region={spatial}
+        cursorAvailable
         onChange={change}
         onReset={vi.fn()}
         onDelete={vi.fn()}
@@ -1002,6 +1058,7 @@ it('offers cursor rotation only on 3D and has no focus-type chooser', async () =
     root.render(
       <ReviewZoomInspector
         region={{ ...spatial, cursorComposition: { ...spatial.cursorComposition, mode: 'orbit' } }}
+        cursorAvailable
         onChange={change}
         onReset={vi.fn()}
         onDelete={vi.fn()}

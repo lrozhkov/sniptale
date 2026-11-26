@@ -1,5 +1,4 @@
 import { projectReviewAnnotationEffect } from '../annotation-effects/timing';
-import { quickEditSpatialHasCursorComposition } from './focus-keyframes';
 import { hasSourceImageFilters } from '../../../image-filters/contract';
 import { withCursorMotionPath } from '../../project/cursor-motion';
 import { reviewTrackEnabled } from './track-controls';
@@ -7,6 +6,7 @@ import { resolveCameraFollowPolicy } from '../../project/camera/cursor-policy';
 import { windowHeaderGeometry } from '@sniptale/runtime-contracts/window-header';
 import {
   deriveReviewCursorFocusPath,
+  hasReviewCursorObservationsInInterval,
   resolveReviewCursorFocusPath,
   type ReviewCursorFacts,
 } from './cursor-focus-path';
@@ -243,7 +243,7 @@ function resolveCursorRegions(
     features.zoomApplied &&
     state.zoom.regions.some((region) =>
       region.effect === '3d'
-        ? quickEditSpatialHasCursorComposition(region)
+        ? (region.cursorComposition?.mode ?? 'off') !== 'off'
         : (region.followCursor ?? state.cursorFocusPath?.mode === 'follow')
     );
   const key = JSON.stringify({
@@ -321,15 +321,16 @@ function createCursorPaths(
       ? resolveReviewCursorFocusPath(cursorFacts.facts, cursorFacts.source, state.cursorFocusPath)
       : state.cursorFocusPath
     : undefined;
-  const cursorPath = withCursorMotionPath(
-    usesResultCursorClock(state)
-      ? projectReviewCursorPath(basePath, state.audio.voiceoverSegments)
-      : basePath,
-    state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-      ? usesResultCursorClock(state)
+  const resultClock = usesResultCursorClock(state);
+  const motions =
+    needsCursor && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
+      ? resultClock
         ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
         : state.cursorMotions
-      : undefined
+      : undefined;
+  const cursorPath = withCursorMotionPath(
+    resultClock ? projectReviewCursorPath(basePath, state.audio.voiceoverSegments) : basePath,
+    motions
   );
   const observed =
     cursorFacts && cursorPath
@@ -339,12 +340,8 @@ function createCursorPaths(
     key,
     cursorPath,
     observed: withCursorMotionPath(
-      usesResultCursorClock(state)
-        ? projectReviewCursorPath(observed, state.audio.voiceoverSegments)
-        : observed,
-      state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-        ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
-        : undefined
+      resultClock ? projectReviewCursorPath(observed, state.audio.voiceoverSegments) : observed,
+      motions
     ),
   };
 }
@@ -360,6 +357,20 @@ function createCursorRegionProjection(
     retainedPath && state.cursorFocusPath
       ? { ...state.cursorFocusPath, segments: retainedPath.segments }
       : retainedPath;
+  const timeMap = state.audio.voiceoverSegments
+    ? usesResultCursorClock(state)
+      ? [
+          {
+            kind: 'keep' as const,
+            rate: 1,
+            sourceStart: 0,
+            resultStart: 0,
+            sourceEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
+            resultEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
+          },
+        ]
+      : state.audio.voiceoverSegments
+    : undefined;
   const projected = new Map<string, QuickEditZoomRegion>();
   return (input) => {
     const signature = JSON.stringify(input);
@@ -371,9 +382,19 @@ function createCursorRegionProjection(
     }
     const region = input;
     const result: QuickEditZoomRegion =
+      cursorPath &&
       (region.effect === '3d'
-        ? quickEditSpatialHasCursorComposition(region)
-        : (region.followCursor ?? cursorPath?.mode === 'follow')) && cursorPath
+        ? (region.cursorComposition?.mode ?? 'off') !== 'off' &&
+          hasReviewCursorObservationsInInterval(
+            {
+              path: cursorPath,
+              ...(observed ? { observed } : {}),
+              ...(timeMap ? { timeMap } : {}),
+            },
+            region.start,
+            region.end
+          )
+        : (region.followCursor ?? cursorPath.mode === 'follow'))
         ? {
             ...region,
             cursorFocus: {
@@ -405,22 +426,7 @@ function createCursorRegionProjection(
                   }
                 : {}),
               ...(observed ? { observed } : {}),
-              ...(state.audio.voiceoverSegments
-                ? {
-                    timeMap: usesResultCursorClock(state)
-                      ? [
-                          {
-                            kind: 'keep' as const,
-                            rate: 1,
-                            sourceStart: 0,
-                            resultStart: 0,
-                            sourceEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
-                            resultEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
-                          },
-                        ]
-                      : state.audio.voiceoverSegments,
-                  }
-                : {}),
+              ...(timeMap ? { timeMap } : {}),
             },
           }
         : region;

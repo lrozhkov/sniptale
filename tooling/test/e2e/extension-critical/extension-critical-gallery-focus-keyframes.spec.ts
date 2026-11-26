@@ -464,6 +464,24 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         path: info.outputPath('cursor-motion-markers.png'),
         fullPage: false,
       });
+      const pointDrawerPanel = pointDrawer(inspector);
+      const deletePoint = button('gallery.videoReview.cursorMotionDeletePoint', pointDrawerPanel);
+      await motionEnd.click();
+      await expect(deletePoint).toHaveCount(0);
+      await motionEnd.press('Delete');
+      await expect(motionEnd).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(points).toEqual(original);
+      await markers.first().click();
+      await markers.first().press('Delete');
+      await expect(markers).toHaveCount(1);
+      await markers.first().click();
+      await deletePoint.click();
+      await expect.poll(points).toEqual([original[0], original[3]]);
+      await expect(rows).toHaveCount(0);
+      await expect(pointDrawerPanel).toBeHidden();
+      await expect(motion.locator('[data-focus-boundary-mark]')).toHaveCount(0);
+      await button('gallery.videoReview.undo').click();
+      await expect(markers).toHaveCount(1);
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }
@@ -540,10 +558,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await chooseInspectorValue(
         page,
         transitionGroup,
-        translate('gallery.videoReview.focusKeyTransitionTo', locale).replace(
-          '{target}',
-          translate('gallery.videoReview.focusKey', locale).replace('{number}', '2')
-        ),
+        translate('gallery.videoReview.focusCurveType', locale),
         translate('gallery.videoReview.focusKeyHold', locale)
       );
       await expect
@@ -588,7 +603,11 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await button('gallery.videoReview.cursorMotionAdd').click();
       await backToPointList(inspector);
       const motionRows = inspector.locator('[data-motion-point-row]');
-      await expect(motionRows).toHaveCount(2);
+      await expect(motionRows).toHaveCount(0);
+      await seek(page, plane, 1.15);
+      await dialog.locator('[data-ui="gallery.videoReview.cursorMotionAddPoint"]').click();
+      await backToPointList(inspector);
+      await expect(motionRows).toHaveCount(3);
       await motionRows.first().scrollIntoViewIfNeeded();
       await motionRows.first().click();
       const motionEasing = inspector.locator(
@@ -598,10 +617,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await chooseInspectorValue(
         page,
         motionEasing,
-        translate('gallery.videoReview.focusKeyTransitionTo', locale).replace(
-          '{target}',
-          translate('gallery.videoReview.focusKeyEnd', locale)
-        ),
+        translate('gallery.videoReview.focusCurveType', locale),
         translate('gallery.videoReview.focusKeyHold', locale)
       );
       await expect
@@ -625,6 +641,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       expect(nextBox.height).toBeGreaterThanOrEqual(32);
       expect(previousBox.width).toBe(nextBox.width);
       expect(previousBox.height).toBe(nextBox.height);
+      await next.press('Enter');
+      await expect(motionRows.nth(1)).toHaveAttribute('aria-pressed', 'true');
       await next.press('Enter');
       await expect(motionRows.last()).toHaveAttribute('aria-pressed', 'true');
       await expect(title).toHaveText(new RegExp(`^${cursorTitle}\\s*·\\s*${endTitle}$`, 'u'));
@@ -741,12 +759,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
           const drawer = pointDrawer(inspector);
           await backToPointList(inspector);
-          const animation = inspector
-            .locator('details')
-            .filter({
-              has: page.locator('[data-ui="gallery.videoReview.focusOverviewAnimation"]'),
-            })
-            .last();
+          const animation = inspector.locator(
+            '[data-ui="gallery.videoReview.focusOverviewAnimation"] details'
+          );
           if ((await animation.getAttribute('open')) === null)
             await animation.locator(':scope > summary').click();
           await expect(
@@ -990,9 +1005,9 @@ test('fits the Focus point drawer at 523/524/525px, preserves manual keys under 
           .evaluate((node) => node.scrollWidth <= node.clientWidth)
       ).toBe(true);
       const easingLabel = drawer.locator(
-        '[data-ui="gallery.videoReview.focusKeyTransition"] [data-compact-select-menu-label]'
+        '[data-ui="gallery.videoReview.focusKeyTransition"] .sniptale-parameter-name'
       );
-      await expect(easingLabel).toHaveText('To Keyframe 2');
+      await expect(easingLabel).toHaveText('Curve');
       expect(await easingLabel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
       await expectPointFormAlignment(drawer, locale);
       await page.screenshot({
@@ -1214,10 +1229,7 @@ test('keeps Focus keyframe inspector scrollable without horizontal overflow at 1
     await chooseInspectorValue(
       page,
       transitionGroup,
-      translate('gallery.videoReview.focusKeyTransitionTo', locale).replace(
-        '{target}',
-        translate('gallery.videoReview.focusKey', locale).replace('{number}', '2')
-      ),
+      translate('gallery.videoReview.focusCurveType', locale),
       translate('gallery.videoReview.focusKeyHold', locale)
     );
     await expect
@@ -1364,6 +1376,27 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
       const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       const regionId = await addFocusFamily(page, dialog, plane, locale, 'zoom', 0.5, 2.5);
+      const presentation = inspector.locator(
+        '[data-ui="gallery.videoReview.inspectorPresentation"]'
+      );
+      const allSettings = inspector.locator('[data-presentation="all"]');
+      await expect(presentation).toBeVisible();
+      if ((await presentation.getAttribute('aria-pressed')) !== 'true') await presentation.click();
+      const phaseName = (key: Parameters<typeof translate>[0]) =>
+        `${translate('videoEditor.sidebar.inspectorGroupAnimation', locale)} · ${translate(key, locale)}`;
+      for (const phase of ['zoomTransitionIn', 'zoomTransitionOut'] as const) {
+        const summary = allSettings.locator('summary').filter({
+          hasText: phaseName(`gallery.videoReview.${phase}`),
+        });
+        await expect(summary).toBeVisible();
+        expect(
+          await summary.evaluate((node) => node.parentElement?.parentElement?.closest('details'))
+        ).toBeNull();
+        await summary.scrollIntoViewIfNeeded();
+      }
+      await page.screenshot({ path: info.outputPath('zoom-all-settings.png'), fullPage: false });
+      await presentation.click();
+      await expect(inspector.locator('[data-presentation="tabs"]')).toBeVisible();
       const before = (await persistedRegionById(page, regionId))!;
       const addKey = button('gallery.videoReview.focusAddKey', toolbar);
       const readKeys = async () => (await persistedRegionById(page, regionId))?.keys ?? [];
@@ -1432,10 +1465,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await chooseInspectorValue(
         page,
         transition,
-        translate('gallery.videoReview.focusKeyTransitionTo', locale).replace(
-          '{target}',
-          translate('gallery.videoReview.focusKey', locale).replace('{number}', '1')
-        ),
+        translate('gallery.videoReview.focusCurveType', locale),
         translate('gallery.videoReview.focusKeyHold', locale)
       );
       await expect
@@ -1564,6 +1594,59 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(drawer.getByRole('heading', { level: 2 })).toHaveText(
         new RegExp(`^${parent}\\s*·\\s*${point}$`, 'u')
       );
+      const phaseHeading = (key: Parameters<typeof translate>[0]) =>
+        `${translate('videoEditor.sidebar.inspectorGroupAnimation', locale)} · ${translate(key, locale)}`;
+      const deleteKey = drawer.locator('[data-ui="gallery.videoReview.focusInspectorDeleteKey"]');
+      await expect(
+        drawer
+          .locator('summary')
+          .filter({ hasText: phaseHeading('gallery.videoReview.zoomTransitionOut') })
+      ).toBeVisible();
+      await expect(deleteKey).toHaveCount(0);
+      await endMarker.press('Delete');
+      await expect(endMarker).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(readKeys).toEqual(blurredKeys);
+
+      await startMarker.click();
+      await expect(
+        drawer
+          .locator('summary')
+          .filter({ hasText: phaseHeading('gallery.videoReview.zoomTransitionIn') })
+      ).toBeVisible();
+      await expect(
+        drawer
+          .locator('summary')
+          .filter({ hasText: phaseHeading('gallery.videoReview.focusKeyTransition') })
+      ).toBeVisible();
+      await expect(deleteKey).toHaveCount(0);
+      await drawer
+        .locator('summary')
+        .filter({
+          hasText: phaseHeading('gallery.videoReview.focusKeyTransition'),
+        })
+        .scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: info.outputPath('zoom-start-animations.png'),
+        fullPage: false,
+      });
+
+      const interior = pill.locator(`[data-focus-key="${originalKeys[1]!.id}"]`);
+      await interior.click();
+      await deleteKey.click();
+      await expect.poll(readKeys).toHaveLength(0);
+      await expect(drawer).toBeHidden();
+      await expect(inspector.locator('[data-focus-key-row]')).toHaveCount(0);
+      await seek(page, plane, 1.4);
+      await addKey.click();
+      await expect.poll(readKeys).toHaveLength(3);
+      const recreated = await readKeys();
+      expect(recreated[0]).toMatchObject({ at: 0, transform: before.transform });
+      expect(recreated[2]).toMatchObject({ at: 1, transform: before.transform });
+      await button('gallery.videoReview.undo').click();
+      await expect.poll(readKeys).toHaveLength(0);
+      await button('gallery.videoReview.undo').click();
+      await expect.poll(readKeys).toEqual(blurredKeys);
+      await endMarker.click();
       await backToPointList(inspector);
       await expect(end).toBeVisible();
       await expect(end).toBeFocused();
@@ -1747,7 +1830,7 @@ test('selects both Zoom endpoints when a short interval starts at the timeline o
 });
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
-  test(`saves 3D composition on the selected key and paints its own preview (${viewport.name})`, async ({
+  test(`uses manual 3D poses and gates interval composition on cursor data (${viewport.name})`, async ({
     page,
   }, info) => {
     const locale = viewport.name === '1280x560' ? 'ru' : 'en';
@@ -1761,15 +1844,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         locale,
         'dark'
       );
-      await seek(page, plane, 0.35);
-      await dialog
-        .locator('[data-review-header-track="cursorMotion"] [data-review-track-select]')
-        .click();
-      await button('gallery.videoReview.cursorMotionAdd').click();
-      await expect
-        .poll(async () => (await persistedReviewContent(page))?.cursorMotions?.length)
-        .toBe(1);
-
       const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
       const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       const regionId = await addFocusFamily(page, dialog, plane, locale, '3d', 0.5, 2.5);
@@ -1783,104 +1857,62 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         1.15,
         1.85
       );
-      const [start, left, right, end] = region.keys!;
-      const keyMarker = (keyId: string) => pill.locator(`[data-focus-key="${keyId}"]`);
+      const key = region.keys![1]!;
+      const marker = pill.locator(`[data-focus-key="${key.id}"]`);
       const drawer = pointDrawer(inspector);
-      const composition = drawer.locator('[data-ui="camera.composition"]');
-      const selectMode = (value: Parameters<typeof translate>[0]) =>
-        chooseInspectorValue(
-          page,
-          composition,
-          label('editor.scene.cameraComposition'),
-          label(value)
-        );
-      const editNumber = async (key: Parameters<typeof translate>[0], value: string) => {
-        await composition.getByRole('button', { name: label(key), exact: true }).click();
-        const field = composition.getByRole('spinbutton', { name: label(key), exact: true });
-        await field.fill(value);
-        await field.press('Enter');
+      const composition = inspector.locator('[data-ui="camera.composition"]');
+      const assertCompositionUnavailable = async () => {
+        await expect(composition).toBeVisible();
+        expect(await composition.evaluate((node) => node.closest('fieldset')?.disabled)).toBe(true);
       };
-      const mini = inspector.locator('[data-ui="gallery.videoReview.zoomPreview"]');
-      const pixels = () =>
-        mini.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
-          const small = document.createElement('canvas');
-          small.width = 24;
-          small.height = 16;
-          const context = small.getContext('2d')!;
-          context.drawImage(canvas, 0, 0, small.width, small.height);
-          return Array.from(context.getImageData(0, 0, small.width, small.height).data);
-        });
-
-      await keyMarker(left!.id).click();
-      await expect(drawer).toBeVisible();
-      await expect(mini).toHaveAttribute('data-status', 'ready');
-      const beforePixels = await pixels();
-      expect(beforePixels.some((channel, i) => i % 4 !== 3 && channel > 32)).toBe(true);
-      await selectMode('editor.scene.cameraCompositionLeft');
-      const readKeys = async () => (await persistedRegionById(page, regionId))?.keys;
-      await expect
-        .poll(async () => (await readKeys())?.[1])
-        .toMatchObject({
-          cursorComposition: { mode: 'left' },
-        });
-      await expect.poll(pixels).not.toEqual(beforePixels);
-      await editNumber('editor.scene.cameraCompositionAmount', '74');
-      await editNumber('editor.scene.cameraCompositionSmoothness', '37');
-      await expect
-        .poll(async () => (await readKeys())?.[1])
-        .toMatchObject({
-          cursorComposition: { mode: 'left', amount: 0.74, smoothness: 0.37 },
-        });
-
-      await keyMarker(right!.id).click();
-      await selectMode('editor.scene.cameraCompositionRight');
-      await expect
-        .poll(async () => (await readKeys())?.[2])
-        .toMatchObject({
-          cursorComposition: { mode: 'right', amount: 0.5, smoothness: 0.6 },
-        });
-      const saved = (await readKeys())!;
-      expect(saved[0]).toEqual(start);
-      expect(saved[3]).toEqual(end);
-      expect(saved[1]).toMatchObject({
-        cursorComposition: { mode: 'left', amount: 0.74, smoothness: 0.37 },
-      });
-      expect((await persistedRegionById(page, regionId))?.cursorComposition).toEqual(
-        region.cursorComposition
-      );
+      const readRegion = () => persistedRegionById(page, regionId);
       await backToPointList(inspector);
-      const compositionDefault = inspector.locator('[data-ui="camera.composition"]');
-      await chooseInspectorValue(
-        page,
-        compositionDefault,
-        label('editor.scene.cameraComposition'),
-        label('editor.scene.cameraCompositionRight')
-      );
-      await expect
-        .poll(async () => (await persistedRegionById(page, regionId))?.cursorComposition?.mode)
-        .toBe('right');
-      expect(await readKeys()).toEqual(saved);
-      await keyMarker(right!.id).click();
-      await page.screenshot({ path: info.outputPath('keyed-3d-composition.png'), fullPage: false });
-
-      await page.reload();
-      await expect(plane).toBeVisible();
-      await expect.poll(readKeys).toEqual(saved);
-      await pill.press('Enter');
-      await expect(pill).toHaveAttribute('aria-pressed', 'true');
-      const selectFromInspector = async (id: string) => {
-        await backToPointList(inspector);
-        await inspector.locator(`[data-focus-key-row="${id}"]`).click();
-        await expect(drawer).toBeVisible();
-      };
-      await selectFromInspector(left!.id);
-      const amount = composition.getByRole('slider', {
-        name: label('editor.scene.cameraCompositionAmount'),
+      await assertCompositionUnavailable();
+      await marker.click();
+      await expect(drawer).toBeVisible();
+      await expect(drawer.locator('[data-ui="camera.composition"]')).toHaveCount(0);
+      const angle = drawer.getByRole('textbox', {
+        name: label('gallery.videoReview.perspectiveY'),
         exact: true,
       });
-      await expect(amount).toHaveValue('74');
-      await selectFromInspector(right!.id);
-      await expect(amount).toHaveValue('50');
+      await angle.fill('24');
+      await angle.press('Enter');
+      await expect
+        .poll(async () => (await readRegion())?.keys?.[1])
+        .toMatchObject({ perspective: { rotateY: 24 } });
+      const saved = (await readRegion())!.keys!;
+      expect(saved[0]).toEqual(region.keys![0]);
+      expect(saved[2]).toEqual(region.keys![2]);
+      expect(saved[3]).toEqual(region.keys![3]);
+
+      await dialog
+        .locator('[data-review-header-track="cursorMotion"] [data-review-track-select]')
+        .click();
+      await seek(page, plane, 0.75);
+      await button('gallery.videoReview.cursorMotionAdd').click();
+      await expect
+        .poll(async () => (await persistedReviewContent(page))?.cursorMotions?.length)
+        .toBe(1);
+      await pill.press('Enter');
+      await expect(pill).toHaveAttribute('aria-pressed', 'true');
+      await chooseInspectorValue(
+        page,
+        composition,
+        label('editor.scene.cameraComposition'),
+        label('editor.scene.cameraCompositionLeft')
+      );
+      await expect.poll(async () => (await readRegion())?.cursorComposition?.mode).toBe('left');
+      expect((await readRegion())?.keys).toEqual(saved);
+      await inspector.locator(`[data-focus-key-row="${key.id}"]`).click();
+      await expect(drawer.locator('[data-ui="camera.composition"]')).toHaveCount(0);
+      await expect(
+        dialog.locator('[data-ui="gallery.videoReview.stageSpatialTarget"]')
+      ).toBeVisible();
+      await expect(drawer.locator('[data-ui="gallery.videoReview.zoomPreview"]')).toHaveAttribute(
+        'data-status',
+        'ready'
+      );
+      await page.screenshot({ path: info.outputPath('keyed-3d-manual.png'), fullPage: false });
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }

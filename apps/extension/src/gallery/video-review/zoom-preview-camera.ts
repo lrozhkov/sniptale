@@ -138,7 +138,7 @@ function needsPreviewCameraPlan(scene: ZoomCameraScene) {
   return (
     !scene.region.border &&
     !scene.region.spotlight &&
-    !(scene.region.effect === '3d' && scene.region.keys?.length) &&
+    scene.region.effect !== '3d' &&
     (scene.focus?.regions ?? [scene.region]).some(
       (region) =>
         (region.id === scene.region.id || region.id.startsWith(`${scene.region.id}:slice:`)) &&
@@ -286,15 +286,26 @@ function resolvePreviewCamera(props: ZoomCameraScene) {
   const effective = props.focus?.regions.find(
     (region) => matchesRegion(region) && time >= region.start && time < region.end
   );
-  if (props.region.effect === '3d' && props.region.keys?.length) {
+  if (props.region.effect === '3d') {
     const projected =
       effective ??
-      props.focus?.regions.find((region) => matchesRegion(region) && time === region.end);
-    const region = projected ? { ...projected, keys: props.region.keys } : props.region;
+      props.focus?.regions.find((region) => matchesRegion(region) && time === region.end) ??
+      props.focus?.regions.find(matchesRegion);
+    const region = projected
+      ? {
+          ...props.region,
+          start: projected.start,
+          end: projected.end,
+          ...(projected.phaseClock ? { phaseClock: projected.phaseClock } : {}),
+          ...(projected.spatialClock ? { spatialClock: projected.spatialClock } : {}),
+          ...(projected.cursorFocus ? { cursorFocus: projected.cursorFocus } : {}),
+        }
+      : props.region;
+    const sampleTime = projected ? Math.max(projected.start, Math.min(projected.end, time)) : time;
     const key = props.selectedKeyId
-      ? props.region.keys.find(({ id }) => id === props.selectedKeyId)
+      ? props.region.keys?.find(({ id }) => id === props.selectedKeyId)
       : undefined;
-    return quickEditCropCamera(quickEditSpatialTargetCamera(region, time, key?.at), props);
+    return quickEditCropCamera(quickEditSpatialTargetCamera(region, sampleTime, key?.at), props);
   }
   const resolvedRegion = effective ?? props.region;
   const phase = evaluateQuickEditFocusPhase(resolvedRegion, time);

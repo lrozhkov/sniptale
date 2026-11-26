@@ -39,6 +39,7 @@ import { reviewTimelineNavigationBounds } from './track-projection';
 import { useReviewSelectionLifecycle } from './use-review-selection';
 import type { useReviewZoomEditor } from './zoom-editor';
 import { removeReviewWebcamItem } from './webcam-editor';
+import { deleteReviewCursorMotionPoint } from './cursor-motion-editor';
 import { useReviewText } from './use-review-text';
 import {
   reviewCommandSourceTime,
@@ -204,16 +205,14 @@ export function useReviewEditorWiring(args: {
         (args.advanced.cursorMotions ?? []).filter((m) => m.id !== id)
       ),
     deleteCursorMotionPoint: (motionId, pointId) =>
-      args.advancedState.setCursorMotions(
-        (args.advanced.cursorMotions ?? []).map((m) =>
-          m.id === motionId
-            ? {
-                ...m,
-                points: m.points.filter((p) => p.id !== pointId || p.at === 0 || p.at === 1),
-              }
-            : m
-        )
-      ),
+      deleteReviewCursorMotionPoint({
+        commands: args.commands,
+        motionId,
+        pointId,
+        onChange: args.advancedState.setCursorMotions,
+        select: args.setActiveSelection,
+        canStart: args.canStart,
+      }),
     deleteCursorFocus: (id) =>
       args.advancedState.setCursorFocusPath(deleteCursorFocusKey(cursorFocusPath, id)),
     setSelection: args.setActiveSelection,

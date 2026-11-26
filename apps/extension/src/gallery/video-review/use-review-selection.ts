@@ -431,14 +431,7 @@ export function useReviewSelectionLifecycle(args: {
     if (args.selection.kind === 'cursor-motion') {
       const { id, pointId } = args.selection;
       if (pointId) {
-        if (args.deleteCursorMotionPoint) {
-          const motion = args.advanced.cursorMotions?.find((m) => m.id === id);
-          const point = motion?.points.find((p) => p.id === pointId);
-          if (point && point.at > 0 && point.at < 1) {
-            args.deleteCursorMotionPoint(id, pointId);
-            args.setSelection({ kind: 'cursor-motion', id });
-          }
-        }
+        args.deleteCursorMotionPoint?.(id, pointId);
         return;
       }
       args.deleteCursorMotion?.(id);
@@ -447,10 +440,7 @@ export function useReviewSelectionLifecycle(args: {
     }
     if (args.selection.kind === 'zoom' && args.selection.keyId) {
       const { id, keyId } = args.selection;
-      if (args.deleteZoomKey) {
-        args.deleteZoomKey(id, keyId);
-        args.setSelection({ kind: 'zoom', id });
-      }
+      args.deleteZoomKey?.(id, keyId);
       return;
     }
     if (args.selection.kind === 'cursor-focus') {
@@ -497,7 +487,10 @@ export function useReviewSelectionLifecycle(args: {
     if (args.selection.kind === 'cursor-motion' && args.selection.pointId) {
       const { id, pointId } = args.selection;
       const motion = args.advanced.cursorMotions?.find((item) => item.id === id);
-      if (motion && !motion.points.some((point) => point.id === pointId)) {
+      if (
+        motion &&
+        (motion.points.length <= 2 || !motion.points.some((point) => point.id === pointId))
+      ) {
         args.setSelection({ kind: 'cursor-motion', id });
         return;
       }

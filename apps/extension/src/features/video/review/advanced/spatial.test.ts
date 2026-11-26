@@ -26,7 +26,7 @@ import {
 import { loadQuickEditAdvancedState } from './validation';
 import { createQuickEditAdvancedState } from './defaults';
 import { resolveQuickEditEffectiveState } from './effective';
-import { evaluateQuickEditSpatialKeyAtPhase } from './focus-keyframes';
+import { buildReviewTimeMap } from '../timeline';
 import type { QuickEditZoomRegion } from './types';
 
 const a = {
@@ -260,9 +260,9 @@ it('keeps legacy fixed 3D framing dependent on cursor context in the export rend
     ...legacy,
     keys: [keys[0]!, keys[1]!, { ...keys[2]!, cursorComposition: { ...legacy.cursorComposition } }],
   };
-  expect.soft(quickEditRegionNeedsSpatialRenderer(explicitEnd)).toBe(true);
-  expect.soft(camera(explicitEnd, 1)?.rotation[1] ?? 0).toBeCloseTo(0, 6);
-  expect(camera(explicitEnd, 3)?.rotation[1]).toBeLessThan(-0.03);
+  expect.soft(quickEditRegionNeedsSpatialRenderer(explicitEnd)).toBe(false);
+  expect.soft(camera(explicitEnd, 1)).toBeUndefined();
+  expect(camera(explicitEnd, 3)).toBeUndefined();
 
   const explicitOrbit = {
     ...legacy,
@@ -276,107 +276,127 @@ it('keeps legacy fixed 3D framing dependent on cursor context in the export rend
   expect.soft(camera(explicitOrbit, 3)).toBeUndefined();
 });
 
-it('blends the rendered 3D compositions with each key curve and reaches the End pose', () => {
-  const off = { mode: 'off', amount: 0.5, smoothness: 0.6 } as const;
-  const base = createQuickEditZoomRegion({ id: 'keyed-composition', at: 0, duration: 4 });
-  const region = {
-    ...base,
-    effect: '3d' as const,
-    enter: { type: 'none' as const, duration: 0 },
-    exit: { type: 'none' as const, duration: 0 },
-    cursorComposition: off,
+it('keeps manual keyed 3D rotation when saved automatic composition has no cursor data', () => {
+  const perspective = { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateZ: 16 };
+  const cursorComposition = { mode: 'left', amount: 0.7, smoothness: 0.5 } as const;
+  const region: QuickEditZoomRegion = {
+    ...createQuickEditZoomRegion({ id: 'manual-3d', at: 0, duration: 4 }),
+    effect: '3d',
+    cursorComposition,
     keys: [
-      { id: 'start', at: 0, transition: 'hold' as const },
-      {
-        id: 'left',
-        at: 0.25,
-        transition: 'linear' as const,
-        cursorComposition: { ...off, mode: 'left' as const },
-      },
-      {
-        id: 'right',
-        at: 0.5,
-        transition: 'ease-in-out' as const,
-        cursorComposition: { ...off, mode: 'right' as const },
-      },
-      { id: 'end', at: 1, cursorComposition: { ...off, mode: 'left' as const, amount: 0.2 } },
-    ].map((key) => ({
-      ...key,
-      family: '3d' as const,
-      perspective:
-        key.id === 'start'
-          ? { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateZ: 16 }
-          : DEFAULT_QUICK_EDIT_PERSPECTIVE,
+      { id: 'start', at: 0, family: '3d', perspective, cursorComposition },
+      { id: 'end', at: 1, family: '3d', perspective },
+    ],
+  };
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.zoom = true;
+  state.zoom = { enabled: true, regions: [region] };
+  const rendered = resolveQuickEditEffectiveState(state).zoomRegions[0]!;
+  const manual = { ...region, cursorComposition: { ...cursorComposition, mode: 'off' as const } };
+  delete manual.keys;
+  manual.perspective = perspective;
+  const expected = quickEditSpatialTargetCamera(manual, 2).spatial;
+  expect(expected).toBeDefined();
+  expect(quickEditSpatialTargetCamera(rendered, 2).spatial).toEqual(expected);
+});
+
+it('uses interval composition across keys only when an enabled cursor overlaps the effect', () => {
+  const composition = { mode: 'left', amount: 0.5, smoothness: 0.6 } as const;
+  const region: QuickEditZoomRegion = {
+    ...createQuickEditZoomRegion({ id: 'keyed-composition', at: 1, duration: 3 }),
+    effect: '3d',
+    enter: { type: 'none', duration: 0 },
+    exit: { type: 'none', duration: 0 },
+    cursorComposition: composition,
+    keys: [0, 0.5, 1].map((at, index) => ({
+      id: `key-${index}`,
+      at,
+      family: '3d',
+      perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateY: 20 },
+      cursorComposition: { ...composition, mode: 'right' },
     })),
   };
   const state = createQuickEditAdvancedState();
   state.ui.mode = 'advanced';
   state.ui.tracks.zoom = true;
   state.zoom = { enabled: true, regions: [region] };
-  state.cursorFocusPath = {
-    version: 1,
-    mode: 'fixed',
-    smoothing: 0.5,
-    sensitivity: 0.5,
-    gapPolicy: 'hold',
-    segments: [],
+  const cursor = {
+    id: 'cursor',
+    start: 2,
+    end: 3,
+    timeDomain: 'result',
+    enabled: true,
+    shape: 'pointer',
+    size: 32,
+    color: '#ffffff',
+    outline: '#111111',
+    shadow: true,
+    easing: 'smooth',
+    points: [
+      { id: 'start', at: 0, x: 0.25, y: 0.5 },
+      { id: 'end', at: 1, x: 0.75, y: 0.5 },
+    ],
+  } as const;
+  const sample = (motion: NonNullable<typeof state.cursorMotions>[number]) => {
+    state.cursorMotions = [motion];
+    const rendered = resolveQuickEditEffectiveState(state).zoomRegions[0]!;
+    const yaw = (time: number) => quickEditSpatialTargetCamera(rendered, time).spatial?.rotation[1];
+    return [yaw(1), yaw(2.5), yaw(4)];
   };
-  const effective = resolveQuickEditEffectiveState(state);
-  const rendered = effective.zoomRegions[0]!;
-  expect(rendered.cursorFocus?.path.mode).toBe('follow');
-  expect(
-    quickEditRegionNeedsSpatialRenderer({
-      ...rendered,
-      keys: region.keys.map((key) => ({ ...key, perspective: DEFAULT_QUICK_EDIT_PERSPECTIVE })),
-    })
-  ).toBe(true);
-  const sample = (time: number) => evaluateQuickEditCameraAtTime([rendered], time).spatial;
-  expect(sample(0.5)?.rotation[2]).toBeCloseTo(Math.sin((8 * Math.PI) / 180));
-  expect(sample(1)?.rotation[1]).toBeLessThan(-0.1);
-  expect(sample(1.25)?.rotation[1]).toBeCloseTo(Math.sin((-4.5 * Math.PI) / 180), 2);
-  expect(sample(1.5)?.rotation[1]).toBeCloseTo(0, 3);
-  expect(sample(1.99)?.rotation[1]).toBeGreaterThan(0.1);
-  expect(sample(2)?.rotation[1]).toBeGreaterThan(0.1);
-  expect(sample(2.5)?.rotation[1]).toBeGreaterThan(0.1);
-  expect(sample(3.99)?.rotation[1]).toBeLessThan(-0.05);
-  expect(quickEditSpatialTargetCamera(rendered, 4).spatial?.rotation[1]).toBeLessThan(-0.05);
-  const { cursorFocus: _cursorFocus, ...noRecordingCursor } = rendered;
-  expect(evaluateQuickEditCameraAtTime([noRecordingCursor], 1).spatial?.rotation[1]).toBeLessThan(
-    -0.1
-  );
-  const fixedPlan = (phase: number) =>
-    resolveReviewCursorOrientation(
-      evaluateQuickEditSpatialKeyAtPhase(noRecordingCursor, phase),
-      true
-    );
-  const leftPlan = fixedPlan(0.25);
-  expect(leftPlan).toBeDefined();
-  expect(fixedPlan(0.375)).toBe(leftPlan);
+  for (const yaw of sample({ ...cursor, points: [...cursor.points] })) {
+    expect(yaw).toBeLessThan(-0.1);
+  }
+  for (const variant of [{ enabled: false }, { start: 0, end: 1 }]) {
+    for (const yaw of sample({ ...cursor, ...variant, points: [...cursor.points] })) {
+      expect(yaw).toBeCloseTo(Math.sin((10 * Math.PI) / 180), 6);
+    }
+  }
+  state.zoom = {
+    enabled: true,
+    regions: [{ ...region, sourceAnchor: { start: 2, end: 5 } }],
+  };
+  state.audio.voiceoverSegments = buildReviewTimeMap(6, [
+    { id: 'cut', kind: 'cut', start: 0, end: 1, requestedStart: 0, requestedEnd: 1 },
+  ]);
+  const { timeDomain: _resultClock, ...legacyCursor } = cursor;
+  for (const yaw of sample({
+    ...legacyCursor,
+    start: 2.25,
+    end: 2.75,
+    points: [...cursor.points],
+  })) {
+    expect(yaw).toBeLessThan(-0.1);
+  }
+  expect(region.keys?.[1]).toMatchObject({ cursorComposition: { mode: 'right' } });
 });
 
-it('keeps the entrance continuous through an interior composition key with a different amount', () => {
-  const region = {
+it('keeps the entrance continuous through an interior manual 3D pose', () => {
+  const region: QuickEditZoomRegion = {
     ...createQuickEditZoomRegion({ id: 'spatial-enter', at: 0, duration: 4 }),
-    effect: '3d' as const,
-    enter: { type: 'linear' as const, duration: 0.1 },
-    exit: { type: 'none' as const, duration: 0 },
+    effect: '3d',
+    enter: { type: 'linear', duration: 0.1 },
+    exit: { type: 'none', duration: 0 },
     keys: [0, 0.1625, 1].map((at, index) => ({
       id: `enter-${index}`,
       at,
-      family: '3d' as const,
-      ...(index < 2 ? { transition: 'linear' as const } : {}),
-      perspective: DEFAULT_QUICK_EDIT_PERSPECTIVE,
-      cursorComposition: { mode: 'left' as const, amount: index === 0 ? 1 : 0.5, smoothness: 0.6 },
+      family: '3d',
+      ...(index < 2 ? { transition: 'linear' } : {}),
+      perspective: {
+        ...DEFAULT_QUICK_EDIT_PERSPECTIVE,
+        enabled: true,
+        rotateY: index === 0 ? 10 : 24,
+      },
     })),
   };
   const yaw = (time: number) => evaluateQuickEditCameraAtTime([region], time).spatial!.rotation[1];
-  expect(yaw(0.65)).toBeLessThan(-0.03);
+  expect(yaw(0.65)).toBeGreaterThan(0.03);
   expect(yaw(0.65 - 1e-5)).toBeCloseTo(yaw(0.65), 4);
   expect(yaw(0.65 + 1e-5)).toBeCloseTo(yaw(0.65), 4);
 });
 
 it.each(['fixed', 'follow-video'] as const)(
-  'tapers the window smoothly at a flat 3D key over Zoom with a %s background',
+  'keeps manual 3D framing and Orbit over Zoom with a %s background',
   (zoomBehavior) => {
     const region = {
       ...createQuickEditZoomRegion({ id: 'spatial-window', at: 0, duration: 4 }),
@@ -423,7 +443,7 @@ it.each(['fixed', 'follow-video'] as const)(
     expect(framing(1 - 1e-5).windowClip.width).toBeCloseTo(atKey.windowClip.width, 2);
     expect(framing(1 + 1e-5).windowClip.width).toBeCloseTo(atKey.windowClip.width, 2);
     expect(framing(1 + 1e-5).backgroundScale).toBeCloseTo(atKey.backgroundScale, 4);
-    expect(framing(2.5).windowClip.width).toBeGreaterThan(atKey.windowClip.width + 20);
+    expect(framing(2.5).windowClip.width).toBe(atKey.windowClip.width);
 
     const legacy = {
       ...region,
@@ -438,7 +458,7 @@ it.each(['fixed', 'follow-video'] as const)(
     const oldFlat = framing(0.5, legacy);
     expect(oldFlat.backgroundScale).toBe(zoomBehavior === 'follow-video' ? 2 : 1);
     expect(oldFlat.windowClip.width).toBe(zoomBehavior === 'follow-video' ? 200 : 100);
-    expect(framing(1 + 1e-5, legacy).windowClip.width).toBe(200);
+    expect(framing(2.5, legacy).windowClip.width).toBe(200);
 
     const opposingTilts = {
       ...region,

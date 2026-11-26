@@ -9,9 +9,20 @@ import {
   sameCursorAvailabilitySource,
   type CursorAvailabilityInterval,
 } from '../../features/video/project/cursor-trajectory/availability';
-import { reviewFocusSourceRange } from '../../features/video/review/focus-edits';
+import {
+  projectReviewFocus,
+  reviewFocusSourceRange,
+} from '../../features/video/review/focus-edits';
+import {
+  projectReviewCursorMotions,
+  projectReviewCursorPath,
+} from '../../features/video/review/timeline-placement';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { useReviewRecordingHistory } from './use-recording-history';
-import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
+import {
+  hasReviewCursorObservationsInInterval,
+  resolveReviewCursorFocusPath,
+} from '../../features/video/review/advanced/cursor-focus-path';
 import { ReviewTextPhrase } from './speech-phrase';
 import { ReviewTextVoiceForm } from './text-voice-panel';
 import { ReviewTextRewriteForm } from './text-rewrite-panel';
@@ -224,7 +235,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
   const miniSourceTime = selectedRegion ? props.toSourceTime(miniTime) : 0;
   const miniNeedsCursor =
     selectedRegion?.effect === '3d'
-      ? spatialPreviewNeedsCursorHistory(zoom.previewRegion(selectedRegion), selectedKeyId)
+      ? (zoom.previewRegion(selectedRegion).cursorComposition?.mode ?? 'off') !== 'off'
       : !!selectedRegion &&
         (selectedRegion.followCursor ?? advanced.cursorFocusPath?.mode === 'follow');
   const selectedHistory = useReviewRecordingHistory(
@@ -306,15 +317,30 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
         : undefined,
     [cameraSelected, resource.telemetry, resource.source, advanced.cursorFocusPath]
   );
+  const enabledCursorMotions =
+    advanced.cursorMotionEnabled !== false && advanced.ui.tracks.cursorMotion !== false
+      ? advanced.cursorMotions
+      : undefined;
+  const spatialCursor = useMemo(
+    () =>
+      selectedRegion?.effect === '3d'
+        ? spatialCursorAvailability(
+            selectedRegion,
+            segments,
+            inlineCursorPath,
+            enabledCursorMotions
+          )
+        : null,
+    [selectedRegion, segments, inlineCursorPath, enabledCursorMotions]
+  );
   const cursor = useSelectedCursorAvailability(
     resource.historyProject,
-    sourceInterval,
-    withCursorMotionPath(
-      inlineCursorPath,
-      advanced.cursorMotionEnabled !== false && advanced.ui.tracks.cursorMotion !== false
-        ? advanced.cursorMotions
-        : undefined
-    ),
+    spatialCursor?.intervals ?? (sourceInterval ? [sourceInterval] : []),
+    spatialCursor?.inline ??
+      cursorPathIntersects(
+        sourceInterval,
+        withCursorMotionPath(inlineCursorPath, enabledCursorMotions)
+      ),
     regionId
   );
   const selectedSourceStyle =
@@ -438,6 +464,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
               const staleSelectedKey = Boolean(selectedKeyId) && !target.selectedKey;
               const poseBlocked =
                 target.unreachable || target.requiresKeySelection || staleSelectedKey;
+              const hasCursor = cursor.available;
               return (
                 <ReviewZoomPreview
                   disabled={
@@ -446,7 +473,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                     selectedHistory.pending ||
                     poseBlocked
                   }
-                  region={previewTarget.editableRegion}
+                  region={selectedPreviewComposition(previewTarget.editableRegion, hasCursor)}
                   selectedKeyId={selectedKeyId}
                   previewing={previewing}
                   cursorFollowing={
@@ -456,7 +483,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
                     (region.followCursor ?? advanced.cursorFocusPath?.mode === 'follow')
                   }
                   spatialEdit={{
-                    region: target.editableRegion,
+                    region: selectedPreviewComposition(target.editableRegion, hasCursor),
                     revision: spatialRevision,
                     enabled: advanced.zoom.enabled && !poseBlocked,
                     axis: zoom.spatialAxis,
@@ -502,19 +529,9 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
   );
 }
 
-function spatialPreviewNeedsCursorHistory(
-  region: QuickEditZoomRegion,
-  selectedKeyId: string | undefined
-): boolean {
-  const usesOrbit = (composition: QuickEditZoomRegion['cursorComposition']) =>
-    composition?.mode === 'orbit' && composition.amount > 0;
-  if (!region.keys?.length) return usesOrbit(region.cursorComposition);
-  const selected = selectedKeyId ? region.keys.find((key) => key.id === selectedKeyId) : undefined;
-  if (selected?.family === '3d')
-    return usesOrbit(selected.cursorComposition ?? region.cursorComposition);
-  return region.keys.some(
-    (key) => key.family === '3d' && usesOrbit(key.cursorComposition ?? region.cursorComposition)
-  );
+function selectedPreviewComposition(region: QuickEditZoomRegion, hasCursor: boolean) {
+  if (region.effect !== '3d' || hasCursor || !region.cursorComposition) return region;
+  return { ...region, cursorComposition: { ...region.cursorComposition, mode: 'off' as const } };
 }
 
 /** The selected preview consumes the source/time-mapped camera policy shared with export. */
@@ -1148,63 +1165,120 @@ export function ReviewSelectedTextProperties(props: {
   );
 }
 
-/** The selected source interval owns admission; the playhead supplies only mini render facts. */
-function useSelectedCursorAvailability(
-  project: LoadedReview['historyProject'],
+type SelectedCursorPath = ReturnType<typeof resolveReviewCursorFocusPath> | undefined;
+
+function cursorPathIntersects(
   interval: CursorAvailabilityInterval | null,
-  path: ReturnType<typeof resolveReviewCursorFocusPath> | undefined,
-  selectionId: string | undefined
-) {
-  const retained = useRef({ project, interval, selectionId });
-  const previous = retained.current;
-  if (
-    !sameCursorAvailabilitySource(previous.project, project) ||
-    previous.selectionId !== selectionId ||
-    previous.interval?.startTime !== interval?.startTime ||
-    previous.interval?.duration !== interval?.duration ||
-    previous.interval?.sourceBinding?.clipId !== interval?.sourceBinding?.clipId
-  )
-    retained.current = { project, interval, selectionId };
-  const query = retained.current;
-  const reader = useMemo(() => createRecordingCursorAvailabilityReader(), []);
-  const [completed, setCompleted] = useState<{
-    project: LoadedReview['historyProject'];
-    interval: CursorAvailabilityInterval;
-    available: boolean;
-  } | null>(null);
-  useEffect(() => {
-    const { project, interval } = query;
-    if (!project || !interval) return;
-    const controller = new AbortController();
-    let active = true;
-    void reader
-      .available(project, interval, controller.signal)
-      .then((available) => {
-        if (active && !controller.signal.aborted) setCompleted({ project, interval, available });
-      })
-      .catch(() => {
-        if (active && !controller.signal.aborted)
-          setCompleted({ project, interval, available: false });
-      });
-    return () => {
-      active = false;
-      controller.abort();
-      reader.clear();
-    };
-  }, [query, reader]);
-  const inline =
+  path: SelectedCursorPath
+): boolean {
+  return (
     !!interval &&
     !!path?.segments.some(
       (segment) =>
         segment.keys.length > 0 &&
         segment.end >= interval.startTime &&
         segment.start <= interval.startTime + interval.duration
+    )
+  );
+}
+
+function spatialCursorAvailability(
+  region: QuickEditZoomRegion,
+  segments: readonly ReviewTimeSegment[],
+  inlinePath: SelectedCursorPath,
+  motions: QuickEditAdvancedState['cursorMotions']
+) {
+  const slices = projectReviewFocus([region], segments);
+  const resultClock =
+    segments.some((part) => part.kind === 'freeze') ||
+    motions?.some((motion) => motion.timeDomain === 'result') === true;
+  const path = resultClock
+    ? withCursorMotionPath(
+        projectReviewCursorPath(inlinePath, segments),
+        projectReviewCursorMotions(motions, segments)
+      )
+    : withCursorMotionPath(inlinePath, motions);
+  const inline =
+    !!path &&
+    slices.some(({ start, end }) =>
+      hasReviewCursorObservationsInInterval(
+        { path, ...(resultClock ? {} : { timeMap: segments }) },
+        start,
+        end
+      )
     );
-  const ready =
-    !!completed && completed.project === query.project && completed.interval === query.interval;
+  const intervals = slices.flatMap((slice) =>
+    segments.flatMap((part) => {
+      if (part.kind === 'cut') return [];
+      const start = Math.max(slice.start, part.resultStart);
+      const end = Math.min(slice.end, part.resultEnd);
+      if (end <= start) return [];
+      if (part.kind === 'freeze')
+        // Native cursor observations use integer microseconds. A hold samples one source frame.
+        return [{ startTime: part.frameTime ?? part.sourceStart, duration: 1e-6 }];
+      return [
+        {
+          startTime: part.sourceStart + (start - part.resultStart) * part.rate,
+          duration: (end - start) * part.rate,
+        },
+      ];
+    })
+  );
+  return { intervals, inline };
+}
+
+/** The selected spans own admission; the playhead supplies only mini render facts. */
+function useSelectedCursorAvailability(
+  project: LoadedReview['historyProject'],
+  intervals: readonly CursorAvailabilityInterval[],
+  inline: boolean,
+  selectionId: string | undefined
+) {
+  const retained = useRef({ project, intervals, selectionId });
+  const previous = retained.current;
+  if (
+    !sameCursorAvailabilitySource(previous.project, project) ||
+    previous.selectionId !== selectionId ||
+    previous.intervals.length !== intervals.length ||
+    previous.intervals.some((interval, index) => {
+      const next = intervals[index]!;
+      return (
+        interval.startTime !== next.startTime ||
+        interval.duration !== next.duration ||
+        interval.sourceBinding?.clipId !== next.sourceBinding?.clipId
+      );
+    })
+  )
+    retained.current = { project, intervals, selectionId };
+  const query = retained.current;
+  const reader = useMemo(() => createRecordingCursorAvailabilityReader(), []);
+  const [completed, setCompleted] = useState<{ query: typeof query; available: boolean } | null>(
+    null
+  );
+  useEffect(() => {
+    const { project, intervals } = query;
+    if (!project || !intervals.length) return;
+    const controller = new AbortController();
+    const find = async () => {
+      for (const interval of intervals) {
+        controller.signal.throwIfAborted();
+        if (await reader.available(project, interval, controller.signal)) return true;
+      }
+      return false;
+    };
+    const publish = (available: boolean) => {
+      if (!controller.signal.aborted) setCompleted({ query, available });
+    };
+    void find().then(publish, () => publish(false));
+    return () => {
+      controller.abort();
+      reader.clear();
+    };
+  }, [query, reader]);
+  const ready = completed?.query === query;
   return {
     available: inline || (ready && completed.available),
-    pending: !inline && !!project && !!interval && !ready,
+    pending: !inline && !!project && intervals.length > 0 && !ready,
   };
 }
 

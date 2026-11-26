@@ -3,11 +3,14 @@ import {
   createCursorActivationPlan,
   evaluateCursorActivation,
 } from '../../composition/motion/cursor-orientation';
-import { reviewCursorSpatialSettings } from './cursor-focus-path';
+import {
+  hasReviewCursorContextObservations,
+  reviewCursorSpatialSettings,
+} from './cursor-focus-path';
 import {
   evaluateQuickEditFocusPhase,
   evaluateQuickEditSpatialKeyAtPhase,
-  hasExplicitKeyed3dComposition,
+  type QuickEditSpatialFocusKey,
 } from './focus-keyframes';
 import { quickEditFocusType, resolveQuickEditFocusLink } from './focus-layout';
 import type { QuickEditCameraTransform, QuickEditZoomRegion } from './types';
@@ -18,25 +21,22 @@ import {
   interpolateCameraSpatial as interpolateQuickEditSpatial,
 } from '../../project/motion/spatial';
 
-const eligibleCursorAmount = (
-  region: QuickEditZoomRegion,
-  composition: QuickEditZoomRegion['cursorComposition'],
-  allowContextlessFixed = false
-): number | undefined =>
-  composition !== undefined &&
-  hasCursorComposition(composition) &&
-  (!!region.cursorFocus ||
-    (allowContextlessFixed &&
-      region.effect === '3d' &&
-      (composition.mode === 'left' || composition.mode === 'right')))
-    ? composition.amount
+const has3dCursorContext = (region: QuickEditZoomRegion): boolean =>
+  region.effect === '3d' &&
+  hasReviewCursorContextObservations(region.cursorFocus, region.start, region.end);
+
+const hasEligibleCursorContext = (region: QuickEditZoomRegion): boolean =>
+  region.effect === '3d' ? has3dCursorContext(region) : Boolean(region.cursorFocus);
+
+const eligibleCursorAmount = (region: QuickEditZoomRegion): number | undefined =>
+  region.cursorComposition !== undefined &&
+  hasCursorComposition(region.cursorComposition) &&
+  hasEligibleCursorContext(region)
+    ? region.cursorComposition.amount
     : undefined;
 
-const hasActiveCursorComposition = (
-  region: QuickEditZoomRegion,
-  allowContextlessFixed = false
-): boolean =>
-  eligibleCursorAmount(region, region.cursorComposition, allowContextlessFixed) !== undefined;
+const hasActiveCursorComposition = (region: QuickEditZoomRegion): boolean =>
+  eligibleCursorAmount(region) !== undefined;
 
 const hasEffectivePerspective = (
   region: QuickEditZoomRegion | null | undefined,
@@ -48,38 +48,9 @@ function resolveSpatialCursorActivation(region: QuickEditZoomRegion): {
   active: boolean;
   amount?: number;
 } {
-  if (region.effect === '3d' && region.keys?.length) {
-    let maxAmount: number | undefined;
-    for (const key of region.keys) {
-      if (key.family !== '3d') continue;
-      const amount = eligibleCursorAmount(
-        region,
-        key.cursorComposition ?? region.cursorComposition,
-        key.cursorComposition !== undefined
-      );
-      if (amount === undefined) continue;
-      maxAmount = Math.max(maxAmount ?? 0, amount);
-    }
-    return maxAmount === undefined ? { active: false } : { active: true, amount: maxAmount };
-  }
-  const amount = eligibleCursorAmount(region, region.cursorComposition);
+  const amount = eligibleCursorAmount(region);
   return amount === undefined ? { active: false } : { active: true, amount };
 }
-
-const hasKeyed3dPerspective = (region: QuickEditZoomRegion): boolean =>
-  hasExplicitKeyed3dComposition(region) &&
-  Boolean(
-    region.keys?.some((key) => {
-      if (key.family !== '3d') return false;
-      const explicit = key.cursorComposition !== undefined;
-      const composition = key.cursorComposition ?? region.cursorComposition;
-      if (eligibleCursorAmount(region, composition, explicit) !== undefined) return true;
-      if (composition && composition.mode !== 'off' && !hasCursorComposition(composition)) {
-        return false;
-      }
-      return hasQuickEditPerspective(key.perspective);
-    })
-  );
 
 export interface ResolvedQuickEditSpatialPose {
   region: QuickEditZoomRegion;
@@ -95,22 +66,12 @@ export function resolveQuickEditSpatialPose(
 ): ResolvedQuickEditSpatialPose {
   let cursorActive = false;
   let perspectiveWeight = 0;
-  const project = (
-    endpoint: QuickEditZoomRegion,
-    weight = 1,
-    explicitComposition = false
-  ): QuickEditZoomRegion => {
-    const endpointCursor = hasActiveCursorComposition(endpoint, explicitComposition);
-    if (endpointCursor) cursorActive = true;
-    const evaluated = reviewCursorSpatialSettings(
-      endpoint,
-      timelineTime,
-      false,
-      explicitComposition
-    );
-    if (hasEffectivePerspective(evaluated, endpointCursor)) {
-      perspectiveWeight += weight;
-    }
+  const project = (endpoint: QuickEditZoomRegion, keepPerspectiveWindow = false) => {
+    const endpointCursor = hasActiveCursorComposition(endpoint);
+    cursorActive = endpointCursor;
+    const evaluated = reviewCursorSpatialSettings(endpoint, timelineTime);
+    const manualSpan = !endpointCursor && keepPerspectiveWindow && evaluated.perspective?.enabled;
+    if (hasEffectivePerspective(evaluated, endpointCursor) || manualSpan) perspectiveWeight = 1;
     return evaluated;
   };
   if (region.effect === '3d' && region.keys?.length) {
@@ -120,11 +81,7 @@ export function resolveQuickEditSpatialPose(
       phase,
       project
     );
-    return {
-      region: evaluated,
-      cursorActive,
-      perspectiveWeight: Math.max(0, Math.min(1, perspectiveWeight)),
-    };
+    return { region: evaluated, cursorActive, perspectiveWeight };
   }
   const base =
     region.effect === '3d' && region.spatialMotion?.enabled
@@ -133,11 +90,11 @@ export function resolveQuickEditSpatialPose(
           fixedPhase ?? evaluateQuickEditFocusPhase(region, timelineTime)
         )
       : region;
-  const evaluated = project(base, 1, false);
+  const evaluated = project(base);
   return {
     region: evaluated,
     cursorActive,
-    perspectiveWeight: Math.max(0, Math.min(1, perspectiveWeight)),
+    perspectiveWeight,
   };
 }
 
@@ -145,35 +102,30 @@ export function resolveQuickEditSpatialPose(
 export function quickEditRegionNeedsSpatialRenderer(region: QuickEditZoomRegion): boolean {
   if (region.dormant || (quickEditFocusType(region) !== 'zoom' && region.effect !== '3d'))
     return false;
-  if (
-    region.effect === '3d' &&
-    region.spatialMotion?.enabled &&
-    hasQuickEditPerspective(region.spatialMotion.end)
-  )
-    return true;
-  if (
-    region.effect === '3d' &&
-    region.keys?.some((key) => {
-      if (key.family !== '3d') return false;
-      const explicit = key.cursorComposition !== undefined;
-      const composition = key.cursorComposition ?? region.cursorComposition;
-      if (
-        composition &&
-        composition.mode !== 'off' &&
-        (region.cursorFocus ||
-          (explicit && (composition.mode === 'left' || composition.mode === 'right')))
-      )
-        return hasCursorComposition(composition);
-      return hasQuickEditPerspective(key.perspective) || key.depthOfField?.enabled === true;
-    })
-  )
-    return true;
-  if (
-    region.cursorFocus &&
-    region.cursorComposition &&
-    (region.effect !== '3d' || region.cursorComposition.mode !== 'off')
-  )
+  if (region.effect === '3d') {
+    if (
+      has3dCursorContext(region) &&
+      region.cursorComposition &&
+      region.cursorComposition.mode !== 'off'
+    ) {
+      return hasCursorComposition(region.cursorComposition);
+    }
+    const spatialKeys = region.keys?.filter(
+      (key): key is QuickEditSpatialFocusKey => key.family === '3d'
+    );
+    if (spatialKeys?.length) {
+      return spatialKeys.some(
+        (key) => hasQuickEditPerspective(key.perspective) || key.depthOfField?.enabled === true
+      );
+    }
+    if (region.spatialMotion?.enabled && hasQuickEditPerspective(region.spatialMotion.end)) {
+      return true;
+    }
+    return hasQuickEditPerspective(region.perspective) || region.depthOfField?.enabled === true;
+  }
+  if (region.cursorFocus && region.cursorComposition) {
     return hasCursorComposition(region.cursorComposition);
+  }
   return hasQuickEditPerspective(region.perspective) || region.depthOfField?.enabled === true;
 }
 
@@ -269,8 +221,8 @@ export function applyReviewCameraSpatial(
     (sample.to.effect === '3d' &&
       (hasQuickEditPerspective(spatialFrom?.perspective) ||
         hasQuickEditPerspective(spatialTo.perspective) ||
-        (sample.from ? hasKeyed3dPerspective(sample.from) : false) ||
-        hasKeyed3dPerspective(sample.to))) ||
+        (!fromCursor && (fromResolved?.perspectiveWeight ?? 0) > 0) ||
+        (!toCursor && toResolved.perspectiveWeight > 0))) ||
     quickEditSpatialSpan(regions, timelineTime);
   if (lockBackground || spatialFrom?.depthOfField?.enabled || spatialTo.depthOfField?.enabled) {
     const activationProgress =

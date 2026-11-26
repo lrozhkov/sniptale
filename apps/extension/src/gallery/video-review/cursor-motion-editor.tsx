@@ -94,6 +94,58 @@ function editableCursorMotions(
   );
 }
 
+function isCursorMotionBoundaryPoint(
+  points: readonly QuickEditCursorMotion['points'][number][],
+  index: number
+): boolean {
+  const point = points[index];
+  return !point || index <= 0 || index >= points.length - 1 || point.at <= 0 || point.at >= 1;
+}
+
+function hasCursorMotionInteriorPoints(motion: QuickEditCursorMotion): boolean {
+  return motion.points.some((_, index) => !isCursorMotionBoundaryPoint(motion.points, index));
+}
+
+/** Shared live deletion owner for inspector and keyboard removal of interior Cursor Motion points. */
+export function deleteReviewCursorMotionPoint(args: {
+  commands: ReviewCommandPort;
+  motionId: string;
+  pointId: string;
+  onChange(motions: QuickEditCursorMotion[]): void;
+  select(selection: ReviewSelection, context?: ReviewCommandContext): void;
+  canStart?(): boolean;
+}): void {
+  if (args.canStart && !args.canStart()) return;
+  const context = args.commands.capture();
+  if (!context) return;
+  args.commands.admit(context, (accepted) => {
+    const unchanged = args.commands.isCurrent(
+      accepted,
+      'temporal',
+      (current) =>
+        JSON.stringify(current.advanced.cursorMotions) ===
+        JSON.stringify(accepted.advanced.cursorMotions)
+    );
+    if (!unchanged) return;
+    const currentMotions = accepted.advanced.cursorMotions ?? [];
+    const target = currentMotions.find((motion) => motion.id === args.motionId);
+    if (!target) return;
+    const index = target.points.findIndex((point) => point.id === args.pointId);
+    if (index < 0 || isCursorMotionBoundaryPoint(target.points, index)) return;
+    const remaining = target.points.filter((point) => point.id !== args.pointId);
+    const nextPoints =
+      remaining.length === 2
+        ? remaining.map(({ easing: _keyEasing, ...point }) => point)
+        : remaining;
+    args.onChange(
+      currentMotions.map((motion) =>
+        motion.id === target.id ? { ...motion, points: nextPoints } : motion
+      )
+    );
+    args.select({ kind: 'cursor-motion', id: target.id }, accepted);
+  });
+}
+
 export function useReviewCursorMotions(args: {
   commands: ReviewCommandPort;
   advanced: QuickEditAdvancedState;
@@ -121,7 +173,9 @@ export function useReviewCursorMotions(args: {
   const selection = args.selection;
   const selected =
     selection.kind === 'cursor-motion' ? motions.find((m) => m.id === selection.id) : undefined;
-  const pointId = selection.kind === 'cursor-motion' ? selection.pointId : undefined;
+  const selectedIsKeyed = selected ? hasCursorMotionInteriorPoints(selected) : false;
+  const pointId =
+    selectedIsKeyed && selection.kind === 'cursor-motion' ? selection.pointId : undefined;
   const update = (id: string, patch: Partial<QuickEditCursorMotion>) =>
     args.onChange(motions.map((m) => (m.id === id ? { ...m, ...patch } : m)));
   const choose = (id: string) => {
@@ -131,7 +185,12 @@ export function useReviewCursorMotions(args: {
   };
   const selectPoint = (motionId: string, targetPointId: string) => {
     const m = motions.find((item) => item.id === motionId);
-    if (!m || !m.points.some((point) => point.id === targetPointId)) return;
+    if (
+      !m ||
+      !hasCursorMotionInteriorPoints(m) ||
+      !m.points.some((point) => point.id === targetPointId)
+    )
+      return;
     args.select({ kind: 'cursor-motion', id: motionId, pointId: targetPointId });
   };
   const admitCurrentMotions = (run: (context: ReviewCommandContext) => void) => {
@@ -276,7 +335,8 @@ export function useReviewCursorMotions(args: {
     );
   };
   const pickPoint = (id: string, _time: number) => {
-    if (!selected) return;
+    if (!selected || !hasCursorMotionInteriorPoints(selected)) return;
+    if (!selected.points.some((point) => point.id === id)) return;
     args.select({ kind: 'cursor-motion', id: selected.id, pointId: id });
   };
   const selectedSlice = selected?.visualAnchor
@@ -407,6 +467,15 @@ export function useReviewCursorMotions(args: {
     const motion = motions.find((item) => item.id === motionId);
     return !!motion && findNearestVisiblePointAt(motion, targetPointId) !== null;
   };
+  const deletePoint = (motionId: string, targetPointId: string) =>
+    deleteReviewCursorMotionPoint({
+      commands: args.commands,
+      motionId,
+      pointId: targetPointId,
+      onChange: args.onChange,
+      select: args.select,
+      canStart: args.canStart,
+    });
   const canAddPoint = (() => {
     if (!selected || selected.points.length >= 256) return false;
     const resolvedAt = resolveCursorMotionPhaseAtResultTime(selected, args.time, args.segments);
@@ -449,6 +518,7 @@ export function useReviewCursorMotions(args: {
     pickPoint,
     addPoint,
     addPointAtResultTime,
+    deletePoint,
     overlay: selected
       ? {
           authoredMotion: true,
@@ -460,9 +530,9 @@ export function useReviewCursorMotions(args: {
             gapPolicy: 'hold' as const,
             segments: [cursorMotionSegment(selected)],
           },
-          ...(pointId === undefined ? {} : { selectedKeyId: pointId }),
+          ...(selectedIsKeyed && pointId !== undefined ? { selectedKeyId: pointId } : {}),
           time: overlayTime,
-          onSelect: pickPoint,
+          ...(selectedIsKeyed ? { onSelect: pickPoint } : {}),
           onSeek: seekMotion,
           onChange: (
             path: import('../../features/video/project/cursor-focus-path/types').CursorFocusPath
@@ -807,25 +877,28 @@ function CursorMotionPill({
     ((displayReviewVisualAnchor(m, display, at * (m.end - m.start)) - displayStart) /
       Math.max(0.001, displayEnd - displayStart)) *
     100;
-  const pointMarkers = m.points.map((p, i) => {
-    const { boundary, label } = resolveCursorMotionPointName(i, m.points.length);
-    const at = pointDraft?.id === p.id ? pointDraft.at : p.at;
-    const presented = resolveCursorMotionPointPresentedTime(m, at, segments);
-    const unreachable = presented === null;
-    const title = unreachable
-      ? `${label} · ${translate('gallery.videoReview.focusKeyHidden')}`
-      : `${label} · ${reviewTimeLabel(presented)}`;
-    return {
-      id: p.id,
-      positionPercent: pointPosition(at),
-      label,
-      title,
-      selected: selected && editor.pointId === p.id,
-      unreachable,
-      draggable: !unreachable && boundary === null,
-      boundary: boundary ?? undefined,
-    };
-  });
+  const isKeyed = hasCursorMotionInteriorPoints(m);
+  const pointMarkers = isKeyed
+    ? m.points.map((p, i) => {
+        const { boundary, label } = resolveCursorMotionPointName(i, m.points.length);
+        const at = pointDraft?.id === p.id ? pointDraft.at : p.at;
+        const presented = resolveCursorMotionPointPresentedTime(m, at, segments);
+        const unreachable = presented === null;
+        const title = unreachable
+          ? `${label} · ${translate('gallery.videoReview.focusKeyHidden')}`
+          : `${label} · ${reviewTimeLabel(presented)}`;
+        return {
+          id: p.id,
+          positionPercent: pointPosition(at),
+          label,
+          title,
+          selected: selected && editor.pointId === p.id,
+          unreachable,
+          draggable: !unreachable && boundary === null,
+          boundary: boundary ?? undefined,
+        };
+      })
+    : [];
   return (
     <div
       role="button"
@@ -1008,8 +1081,9 @@ export function ReviewCursorMotionInspector({
   const pointsListRef = useRef<HTMLDivElement>(null);
   const lastSelectedPointIdRef = useRef<string | null>(null);
   const m = editor.selected;
-  const selectedIndex = m ? m.points.findIndex((p) => p.id === editor.pointId) : -1;
-  const selected = m && selectedIndex >= 0 ? m.points[selectedIndex] : undefined;
+  const isKeyed = m ? hasCursorMotionInteriorPoints(m) : false;
+  const selectedIndex = isKeyed && m ? m.points.findIndex((p) => p.id === editor.pointId) : -1;
+  const selected = isKeyed && m && selectedIndex >= 0 ? m.points[selectedIndex] : undefined;
   if (selected) lastSelectedPointIdRef.current = selected.id;
   const restorePointFocus = useCallback(() => {
     const id = lastSelectedPointIdRef.current;
@@ -1040,12 +1114,14 @@ export function ReviewCursorMotionInspector({
     const presented = resolveCursorMotionPointPresentedTime(m, target.at, segments);
     editor.pickPoint(target.id, presented ?? m.start + target.at * (m.end - m.start));
   };
-  const transitionLabel = nextPoint
-    ? translate('gallery.videoReview.focusKeyTransitionTo').replace(
-        '{target}',
-        resolveCursorMotionPointName(selectedIndex + 1, m.points.length).label
-      )
-    : undefined;
+  const startLabel = translate('gallery.videoReview.cursorMotionStart');
+  const endLabel = translate('gallery.videoReview.cursorMotionEnd');
+  const xLabel = translate('gallery.videoReview.cursorMotionPointX');
+  const yLabel = translate('gallery.videoReview.cursorMotionPointY');
+  const animationLabel = translate('videoEditor.sidebar.inspectorGroupAnimation');
+  const transitionLabel = translate('gallery.videoReview.focusKeyTransition');
+  const startPoint = m.points[0];
+  const endPoint = m.points.length >= 2 ? m.points[m.points.length - 1] : undefined;
   const selectedPresented = selected
     ? resolveCursorMotionPointPresentedTime(m, selected.at, segments)
     : null;
@@ -1053,7 +1129,7 @@ export function ReviewCursorMotionInspector({
   const canRecover =
     selectedUnreachable && selected !== undefined && editor.canRecoverPoint(m.id, selected.id);
   const canDeleteSelectedPoint =
-    selected !== undefined && selectedIndex > 0 && selectedIndex < m.points.length - 1;
+    selected !== undefined && !isCursorMotionBoundaryPoint(m.points, selectedIndex);
   return (
     <fieldset
       disabled={busy}
@@ -1142,62 +1218,131 @@ export function ReviewCursorMotionInspector({
                     />
                   </div>
                 </ReviewDetails>
-                <div
-                  ref={pointsListRef}
-                  className="sniptale-parameter-stack"
-                  role="group"
-                  aria-label={translate('gallery.videoReview.cursorMotionPoints')}
-                >
-                  {m.points.map((point, index) => {
-                    const { label } = resolveCursorMotionPointName(index, m.points.length);
-                    const presented = resolveCursorMotionPointPresentedTime(m, point.at, segments);
-                    const unreachable = presented === null;
-                    return (
-                      <ReviewButton
-                        key={point.id}
-                        label={label}
-                        data-motion-point-row={point.id}
-                        data-keyframe-unreachable={unreachable ? 'true' : undefined}
-                        aria-pressed={selected?.id === point.id}
-                        className="review-cursor-point-row"
-                        onClick={() => {
-                          editor.pickPoint(
-                            point.id,
-                            presented ?? m.start + point.at * (m.end - m.start)
-                          );
-                        }}
-                      >
-                        <span className="review-cursor-point-body">
-                          <span className="review-cursor-point-name">{label}</span>
-                          <span className="review-cursor-point-values">
-                            {unreachable ? (
-                              translate('gallery.videoReview.focusKeyHidden')
-                            ) : (
-                              <>
-                                {translate('gallery.videoReview.intervalSeconds').replace(
-                                  '{value}',
-                                  formatNumber(presented, {
-                                    maximumFractionDigits: 2,
-                                  })
-                                )}
-                                {' · '}
-                                {translate('gallery.videoReview.cursorMotionPointX')}{' '}
-                                {formatNumber(point.x * 100, { maximumFractionDigits: 1 })}%{' · '}
-                                {translate('gallery.videoReview.cursorMotionPointY')}{' '}
-                                {formatNumber(point.y * 100, { maximumFractionDigits: 1 })}%
-                              </>
-                            )}
+                {isKeyed ? (
+                  <div
+                    ref={pointsListRef}
+                    className="sniptale-parameter-stack"
+                    role="group"
+                    aria-label={translate('gallery.videoReview.cursorMotionPoints')}
+                  >
+                    {m.points.map((point, index) => {
+                      const { label } = resolveCursorMotionPointName(index, m.points.length);
+                      const presented = resolveCursorMotionPointPresentedTime(
+                        m,
+                        point.at,
+                        segments
+                      );
+                      const unreachable = presented === null;
+                      return (
+                        <ReviewButton
+                          key={point.id}
+                          label={label}
+                          data-motion-point-row={point.id}
+                          data-keyframe-unreachable={unreachable ? 'true' : undefined}
+                          aria-pressed={selected?.id === point.id}
+                          className="review-cursor-point-row"
+                          onClick={() => {
+                            editor.pickPoint(
+                              point.id,
+                              presented ?? m.start + point.at * (m.end - m.start)
+                            );
+                          }}
+                        >
+                          <span className="review-cursor-point-body">
+                            <span className="review-cursor-point-name">{label}</span>
+                            <span className="review-cursor-point-values">
+                              {unreachable ? (
+                                translate('gallery.videoReview.focusKeyHidden')
+                              ) : (
+                                <>
+                                  {translate('gallery.videoReview.intervalSeconds').replace(
+                                    '{value}',
+                                    formatNumber(presented, {
+                                      maximumFractionDigits: 2,
+                                    })
+                                  )}
+                                  {' · '}
+                                  {translate('gallery.videoReview.cursorMotionPointX')}{' '}
+                                  {formatNumber(point.x * 100, { maximumFractionDigits: 1 })}%
+                                  {' · '}
+                                  {translate('gallery.videoReview.cursorMotionPointY')}{' '}
+                                  {formatNumber(point.y * 100, { maximumFractionDigits: 1 })}%
+                                </>
+                              )}
+                            </span>
                           </span>
-                        </span>
-                        <ChevronRight
-                          size={16}
-                          aria-hidden="true"
-                          className="review-cursor-point-chevron"
+                          <ChevronRight
+                            size={16}
+                            aria-hidden="true"
+                            className="review-cursor-point-chevron"
+                          />
+                        </ReviewButton>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    data-ui="gallery.videoReview.cursorMotionEndpoints"
+                    className="sniptale-parameter-stack"
+                  >
+                    {startPoint ? (
+                      <>
+                        <DraftNumericRow
+                          label={`${startLabel} ${xLabel}`}
+                          value={startPoint.x * 100}
+                          min={0}
+                          max={100}
+                          step={1}
+                          precision={1}
+                          rangePresentation="field"
+                          unit="%"
+                          onChange={(value) =>
+                            updatePointPosition(startPoint.id, { x: value / 100 })
+                          }
                         />
-                      </ReviewButton>
-                    );
-                  })}
-                </div>
+                        <DraftNumericRow
+                          label={`${startLabel} ${yLabel}`}
+                          value={startPoint.y * 100}
+                          min={0}
+                          max={100}
+                          step={1}
+                          precision={1}
+                          rangePresentation="field"
+                          unit="%"
+                          onChange={(value) =>
+                            updatePointPosition(startPoint.id, { y: value / 100 })
+                          }
+                        />
+                      </>
+                    ) : null}
+                    {endPoint ? (
+                      <>
+                        <DraftNumericRow
+                          label={`${endLabel} ${xLabel}`}
+                          value={endPoint.x * 100}
+                          min={0}
+                          max={100}
+                          step={1}
+                          precision={1}
+                          rangePresentation="field"
+                          unit="%"
+                          onChange={(value) => updatePointPosition(endPoint.id, { x: value / 100 })}
+                        />
+                        <DraftNumericRow
+                          label={`${endLabel} ${yLabel}`}
+                          value={endPoint.y * 100}
+                          min={0}
+                          max={100}
+                          step={1}
+                          precision={1}
+                          rangePresentation="field"
+                          unit="%"
+                          onChange={(value) => updatePointPosition(endPoint.id, { y: value / 100 })}
+                        />
+                      </>
+                    ) : null}
+                  </div>
+                )}
                 <ReviewButton
                   label={translate('gallery.videoReview.cursorMotionAddPoint')}
                   disabled={!editor.canAddPoint}
@@ -1290,39 +1435,46 @@ export function ReviewCursorMotionInspector({
               unit="%"
               onChange={(value) => updatePointPosition(selected.id, { y: value / 100 })}
             />
-            {transitionLabel ? (
-              <div data-ui="gallery.videoReview.cursorMotionPointEasing">
-                <SegmentedRow<CursorMotionPointEasing>
-                  columns={3}
-                  layout="stacked"
-                  ariaLabel={transitionLabel}
-                  label={transitionLabel}
-                  value={selected.easing ?? m.easing}
-                  options={[
-                    {
-                      value: 'linear',
-                      label: translate('gallery.videoReview.cursorMotionLinear'),
-                    },
-                    {
-                      value: 'smooth',
-                      label: translate('gallery.videoReview.cursorMotionSmooth'),
-                    },
-                    {
-                      value: 'hold',
-                      label: translate('gallery.videoReview.focusKeyHold'),
-                    },
-                  ]}
-                  onChange={(easing) => editor.updatePointEasing(m.id, selected.id, easing)}
-                />
-              </div>
+            {nextPoint ? (
+              <ReviewDetails
+                level="section"
+                preferenceId="gallery.videoReview.cursorMotionPointTransition"
+                label={`${animationLabel} · ${transitionLabel}`}
+                initiallyOpen
+              >
+                <div
+                  data-ui="gallery.videoReview.cursorMotionPointEasing"
+                  className="sniptale-parameter-stack"
+                >
+                  <SegmentedRow<CursorMotionPointEasing>
+                    columns={3}
+                    layout="stacked"
+                    ariaLabel={translate('gallery.videoReview.focusCurveType')}
+                    label={translate('gallery.videoReview.focusCurveType')}
+                    value={selected.easing ?? m.easing}
+                    options={[
+                      {
+                        value: 'linear',
+                        label: translate('gallery.videoReview.cursorMotionLinear'),
+                      },
+                      {
+                        value: 'smooth',
+                        label: translate('gallery.videoReview.cursorMotionSmooth'),
+                      },
+                      {
+                        value: 'hold',
+                        label: translate('gallery.videoReview.focusKeyHold'),
+                      },
+                    ]}
+                    onChange={(easing) => editor.updatePointEasing(m.id, selected.id, easing)}
+                  />
+                </div>
+              </ReviewDetails>
             ) : null}
             {canDeleteSelectedPoint ? (
               <ReviewButton
                 label={translate('gallery.videoReview.cursorMotionDeletePoint')}
-                onClick={() => {
-                  update({ points: m.points.filter((point) => point.id !== selected.id) });
-                  editor.choose(m.id);
-                }}
+                onClick={() => editor.deletePoint(m.id, selected.id)}
                 className={`${reviewDeleteButtonClassName} w-full justify-start`}
               >
                 <Trash2 size={15} aria-hidden="true" />

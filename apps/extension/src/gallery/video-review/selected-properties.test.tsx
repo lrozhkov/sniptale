@@ -23,6 +23,7 @@ import { createQuickEditZoomRegion } from '../../features/video/review/advanced/
 import { useReviewZoomEditor } from './zoom-editor';
 import type { RecordingTelemetryEntry } from '../../composition/persistence/recordings/contracts';
 import type { RecordingCursorTrajectoryStoreDependencies } from '../../composition/persistence/recordings/cursor-trajectory/contracts';
+import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import type { CursorTrajectoryDescriptor } from '../../features/video/project/cursor-trajectory/types';
 import type { CompositionJoinSettings } from '../../features/video/project/scene/composition-join';
 import { act, type ComponentProps, type ReactNode } from 'react';
@@ -511,15 +512,30 @@ async function desktopArchive() {
   if (!project) throw Error('Missinghistoryproject');
   return { source, telemetry, project, store, identity };
 }
-async function mountDesktop(options: { retired?: boolean; playback?: boolean } = {}) {
+async function mountDesktop(
+  options: {
+    retired?: boolean;
+    playback?: boolean;
+    spatial?: boolean;
+    edits?: ReviewEdit[];
+    inlinePath?: CursorFocusPath;
+  } = {}
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const data = await desktopArchive();
   if (options.retired) await data.store.retire(data.identity);
-  const initial = createQuickEditZoomRegion({
-    id: 'desktop-zoom',
-    at: 2.48433516957656,
-    duration: 4.335718703592214,
-  });
+  const initial = options.spatial
+    ? {
+        ...createQuickEditZoomRegion({ id: 'desktop-3d', at: 2, duration: 2 }),
+        effect: '3d' as const,
+        cursorComposition: { mode: 'left' as const, amount: 0.5, smoothness: 0.5 },
+        sourceAnchor: { start: 2, end: 6 },
+      }
+    : createQuickEditZoomRegion({
+        id: 'desktop-zoom',
+        at: 2.48433516957656,
+        duration: 4.335718703592214,
+      });
   let advanced = {
     ...createQuickEditAdvancedState(),
     ui: {
@@ -529,6 +545,7 @@ async function mountDesktop(options: { retired?: boolean; playback?: boolean } =
       tracks: { ...createQuickEditAdvancedState().ui.tracks, zoom: true },
     },
     zoom: { enabled: true, regions: [initial] },
+    ...(options.inlinePath ? { cursorFocusPath: options.inlinePath } : {}),
   };
   const setZoom = vi.fn(
     (update: Parameters<Parameters<typeof useReviewZoomEditor>[0]['setZoom']>[0]) => {
@@ -538,11 +555,11 @@ async function mountDesktop(options: { retired?: boolean; playback?: boolean } =
       };
     }
   );
-  const snapshot = { document: { edits: [] } };
+  const snapshot = { document: { edits: options.edits ?? [] } };
   const resource = {
     source: data.source,
     telemetry: data.telemetry,
-    historyProject: data.project,
+    historyProject: options.inlinePath ? undefined : data.project,
     file: new File(['video'], 'desktop.mp4', { type: 'video/mp4' }),
     session: { getSnapshot: () => snapshot },
   };
@@ -667,6 +684,86 @@ it('enables Cursor for a Desktop archive with null cursorTrack and prepares mini
   expect(view.project.cursorTrack?.samples).toEqual([]);
   expect(view.project.cursorTrack?.sourceObservations?.[0]?.samples).toEqual([]);
   expect(view.setZoom).toHaveBeenCalledOnce();
+});
+
+it('only admits 3D cursor observations in retained half-open source spans', async () => {
+  archive.override = async (_project, { startTime, duration }) =>
+    startTime <= 4 && 4 < startTime + duration;
+  const view = await mountDesktop({
+    spatial: true,
+    edits: [
+      { id: 'cut-middle', kind: 'cut', start: 3, end: 5, requestedStart: 3, requestedEnd: 5 },
+    ],
+  });
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(view.host.querySelector('[data-ui="camera.cursorStatus"]')).not.toBeNull();
+  });
+  expect(
+    view.host.querySelector('[data-ui="camera.composition"]')?.closest('fieldset')?.disabled
+  ).toBe(true);
+  expect(archive.calls.map(([, interval]) => interval)).toEqual([
+    { startTime: 2, duration: 1 },
+    { startTime: 5, duration: 1 },
+  ]);
+});
+
+it('admits 3D from a visible native cursor observation after excluding a Cut', async () => {
+  const view = await mountDesktop({
+    spatial: true,
+    edits: [
+      { id: 'cut-middle', kind: 'cut', start: 3, end: 5, requestedStart: 3, requestedEnd: 5 },
+    ],
+  });
+  const composition = view.host.querySelector('[data-ui="camera.composition"]')!;
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(composition.closest('fieldset')?.disabled).toBe(false);
+    expect(
+      archive.mini.mock.lastCall?.[0].focus?.regions.some((region) => region.cursorFocus)
+    ).toBe(true);
+  });
+  expect(archive.calls[0]?.[1]).toEqual({ startTime: 2, duration: 1 });
+});
+
+it.each([
+  [5.5, true],
+  [6, false],
+])('admits a manual Cursor Focus path at %s only within the 3D span', async (start, available) => {
+  const view = await mountDesktop({
+    spatial: true,
+    edits: [
+      { id: 'cut-middle', kind: 'cut', start: 3, end: 5, requestedStart: 3, requestedEnd: 5 },
+    ],
+    inlinePath: {
+      version: 1,
+      mode: 'fixed',
+      smoothing: 0.5,
+      sensitivity: 0.5,
+      gapPolicy: 'hold',
+      segments: [
+        {
+          id: 'after-effect',
+          binding: { kind: 'project' },
+          start,
+          end: 7,
+          keys: [start, 7].map((time) => ({
+            id: `key-${time}`,
+            time,
+            x: 0.7,
+            y: 0.5,
+            anchor: 'manual' as const,
+            interpolation: 'linear' as const,
+          })),
+        },
+      ],
+    },
+  });
+  expect(
+    view.host.querySelector('[data-ui="camera.composition"]')?.closest('fieldset')?.disabled
+  ).toBe(!available);
+  const regions = archive.mini.mock.lastCall?.[0].focus?.regions ?? [];
+  expect(regions.some((region) => region.cursorFocus)).toBe(available);
 });
 
 it('keeps Cursor enabled when an equivalent edit snapshot preserves the selected source interval', async () => {
@@ -1744,37 +1841,29 @@ it('scopes Focus keyframe adapter writes to the selected key across all 5 famili
   });
 });
 
-it('keeps 3D composition edits inside the selected key', () => {
-  const before = { mode: 'off', amount: 0.5, smoothness: 0.6 } as const;
-  const changed = { mode: 'left', amount: 0.7, smoothness: 0.35 } as const;
+it('keeps 3D composition on the interval and resolves an editable manual key', () => {
+  const composition = { mode: 'left', amount: 0.7, smoothness: 0.35 } as const;
   const region = {
     ...createQuickEditZoomRegion({ id: 'composition', at: 0, duration: 4 }),
     effect: '3d' as const,
-    cursorComposition: before,
+    cursorComposition: composition,
     keys: [0, 0.5, 1].map((at) => ({
       id: `spatial-${at}`,
       at,
       family: '3d' as const,
       perspective: DEFAULT_CAMERA_PERSPECTIVE,
+      cursorComposition: { ...composition, mode: 'right' as const },
     })),
   };
   const target = resolveEditableFocusTarget(region, 'spatial-0.5');
-  expect(target.editableRegion.cursorComposition).toEqual(before);
-  const patch = target.toRegionPatch({ cursorComposition: changed });
-  expect(patch).toMatchObject({
-    keys: [region.keys[0], { ...region.keys[1], cursorComposition: changed }, region.keys[2]],
+  expect(target.editableRegion.cursorComposition).toBeUndefined();
+  expect(target.editableRegion.perspective).toEqual(DEFAULT_CAMERA_PERSPECTIVE);
+  const perspective = { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateY: 25 };
+  expect(target.toRegionPatch({ perspective })).toEqual({
+    keys: [region.keys[0], { ...region.keys[1], perspective }, region.keys[2]],
   });
-  expect(patch?.cursorComposition).toBeUndefined();
-  const updated = { ...region, keys: patch!.keys! };
-  expect(
-    resolveEditableFocusTarget(updated, 'spatial-0.5').editableRegion.cursorComposition
-  ).toEqual(changed);
-  expect(resolveEditableFocusTarget(updated, 'spatial-0').editableRegion.cursorComposition).toEqual(
-    before
-  );
-  expect(resolveEditableFocusTarget(updated, 'spatial-1').editableRegion.cursorComposition).toEqual(
-    before
-  );
+  const next = { ...composition, mode: 'orbit' as const };
+  expect(target.toRegionPatch({ cursorComposition: next })).toEqual({ cursorComposition: next });
 });
 
 it('renders Focus points, terminal transition, hidden-key recovery, and Follow fields', () => {
@@ -2114,11 +2203,8 @@ it('exposes named Start and End boundary choices on keyed Zoom and disables bloc
   expect(authoredEndBtn.dataset['focusKeyRow']).toBe('end-k');
   act(() => authoredEndBtn.click());
   expect(onSelectKey).toHaveBeenLastCalledWith('end-k');
-  const deleteBtn = host.querySelector<HTMLButtonElement>(
-    '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
-  )!;
-  act(() => deleteBtn.click());
-  expect(onDeleteKey).toHaveBeenLastCalledWith('start-k');
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusInspectorDeleteKey"]')).toBeNull();
+  expect(onDeleteKey).not.toHaveBeenCalled();
 
   // Cut-hidden start and gap-blocked end boundaries are disabled and never call onAddKeyAtPhase.
   onAddKeyAtPhase.mockClear();

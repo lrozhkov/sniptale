@@ -86,7 +86,11 @@ describe('parseQuickEditFocusKeys', () => {
       middle,
       end,
     ]);
-    expect(deleteQuickEditFocusKey(region, 'end')?.keys).toEqual([first, middle]);
+    expect(deleteQuickEditFocusKey(region, 'start')).toBeNull();
+    expect(deleteQuickEditFocusKey(region, 'end')).toBeNull();
+    expect(deleteQuickEditFocusKey(region, 'middle')).toEqual(
+      createQuickEditZoomRegion({ id: 'zoom', at: 0 })
+    );
 
     const spotlight = createQuickEditSpotlight();
     const { area, strength, blur, roundness } = spotlight;
@@ -106,7 +110,7 @@ describe('parseQuickEditFocusKeys', () => {
     expect(
       parseQuickEditFocusKeys([{ ...spotStart, motionBlur }, spotEnd], 'spotlight')
     ).toBeNull();
-    expect(deleteQuickEditFocusKey(spotRegion, 'end')?.keys).toEqual([spotStart]);
+    expect(deleteQuickEditFocusKey(spotRegion, 'end')).toBeNull();
   });
 
   it('admits valid ordered keys for all five families and enforces key limits', () => {
@@ -705,7 +709,7 @@ describe('authoring helpers, time mapping, and unreachable key recovery', () => 
   });
 
   it.each(['spotlight', 'lens', 'border', '3d'] as const)(
-    'stores the original %s pose at both boundaries and selects a requested edge',
+    'stores the original %s pose at both boundaries and selects an interior key',
     (family) => {
       const base = createQuickEditZoomRegion({ id: family, at: 0, duration: 10 });
       const region =
@@ -724,10 +728,11 @@ describe('authoring helpers, time mapping, and unreachable key recovery', () => 
         let seq = 0;
         const authored = authorQuickEditFocusKeyAtPhase(region, phase, () => `key-${++seq}`)!;
         const keys = authored.region.keys!;
-        expect(keys.map(({ at }) => at)).toEqual(phase === 0.6 ? [0, 0.6, 1] : [0, 1]);
+        const interior = Math.max(MIN_FOCUS_KEY_GAP, Math.min(1 - MIN_FOCUS_KEY_GAP, phase));
+        expect(keys.map(({ at }) => at)).toEqual([0, interior, 1]);
         expect(keys[0]).toEqual(createQuickEditFocusKeyAtPhase(region, 0, keys[0]!.id));
         expect(keys.at(-1)).toEqual(createQuickEditFocusKeyAtPhase(region, 1, keys.at(-1)!.id));
-        expect(keys.find(({ id }) => id === authored.keyId)).toMatchObject({ at: phase, family });
+        expect(keys[1]).toMatchObject({ id: authored.keyId, at: interior, family });
       }
     }
   );
@@ -753,8 +758,9 @@ describe('authoring helpers, time mapping, and unreachable key recovery', () => 
     expect(new Set(authored!.region.keys?.map((k) => k.id)).size).toBe(3);
     expect(authored!.region.keys?.[1]?.id).toBe(authored!.keyId);
     expect(authored!.region.keys?.[1]?.family).toBe('3d');
+    expect(authored!.region.cursorComposition).toEqual(legacy3d.cursorComposition);
     for (const key of authored!.region.keys ?? []) {
-      expect(key).toMatchObject({ cursorComposition: legacy3d.cursorComposition });
+      expect(key).not.toHaveProperty('cursorComposition');
     }
     expect(
       parseQuickEditFocusKeys(
@@ -781,9 +787,10 @@ describe('authoring helpers, time mapping, and unreachable key recovery', () => 
       expect(canAuthorQuickEditFocusKeyAtPhase(legacy3d, phase)).toBe(true);
       const edge = authorQuickEditFocusKeyAtPhase(legacy3d, phase, nextId)!;
       expect(edge.region.spatialMotion).toBeUndefined();
-      expect(edge.region.keys?.map(({ at }) => at)).toEqual([0, 1]);
-      expect(edge.region.keys?.find(({ id }) => id === edge.keyId)).toMatchObject({
-        at: phase,
+      const interior = phase === 0 ? MIN_FOCUS_KEY_GAP : 1 - MIN_FOCUS_KEY_GAP;
+      expect(edge.region.keys?.map(({ at }) => at)).toEqual([0, interior, 1]);
+      expect(edge.region.keys?.[1]).toMatchObject({ id: edge.keyId, at: interior });
+      expect(edge.region.keys?.find(({ at }) => at === phase)).toMatchObject({
         perspective: expectedPerspective,
       });
     }

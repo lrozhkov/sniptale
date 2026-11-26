@@ -9,6 +9,7 @@ import {
 } from './selection-actions';
 import { InspectorDisclosurePreferences } from '../../composition/inspector-disclosures/state';
 import {
+  Fragment,
   createContext,
   useCallback,
   useContext,
@@ -93,6 +94,8 @@ export type ReviewInspectorSection = {
   /** Null omits a secondary disclosure icon; category navigation retains its meaningful icon. */
   disclosureIcon?: LucideIcon | null;
   content: ReactNode;
+  /** Optional standalone rendering in all-settings view when the section owns its own top-level disclosures. */
+  allContent?: ReactNode | undefined;
 };
 
 export const ReviewInspectorCloneContext = createContext<ReactNode>(null);
@@ -198,17 +201,21 @@ export function ReviewInspectorSections({
         className="flex min-w-0 max-w-full flex-col"
       >
         {context.value === 'all' && sections.length > 1 ? (
-          sections.map((section) => (
-            <ReviewDetails
-              key={section.id}
-              level="section"
-              label={section.label}
-              preferenceId={`group:${section.id}`}
-              initiallyOpen
-            >
-              <div data-section={section.id}>{section.content}</div>
-            </ReviewDetails>
-          ))
+          sections.map((section) =>
+            section.allContent !== undefined ? (
+              <Fragment key={section.id}>{section.allContent}</Fragment>
+            ) : (
+              <ReviewDetails
+                key={section.id}
+                level="section"
+                label={section.label}
+                preferenceId={`group:${section.id}`}
+                initiallyOpen
+              >
+                <div data-section={section.id}>{section.content}</div>
+              </ReviewDetails>
+            )
+          )
         ) : current ? (
           <>
             <ReviewInspectorSectionNavigation

@@ -40,6 +40,7 @@ import {
   deleteQuickEditFocusKey,
   moveQuickEditFocusKey,
   recoverUnreachableFocusKey,
+  resolveQuickEditFirstFocusKeyPhase,
   resolveQuickEditFocusKeyPresentedTime,
   resolveQuickEditFocusPhaseAtResultTime,
   updateQuickEditFocusKey,
@@ -641,13 +642,17 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     const sourceRegions = context ? context.advanced.zoom.regions : args.zoom.regions;
     const region = sourceRegions.find((item) => item.id === regionId);
     if (!region || region.dormant) return null;
+    const timeMap = context
+      ? buildReviewTimeMap(context.scope.sourceDuration, context.document.edits)
+      : args.timeMap;
     if (requireReachablePhase) {
-      const timeMap = context
-        ? buildReviewTimeMap(context.scope.sourceDuration, context.document.edits)
-        : args.timeMap;
       if (resolveQuickEditFocusKeyPresentedTime(region, phase, timeMap) === null) return null;
     }
-    const authored = authorQuickEditFocusKeyAtPhase(region, phase, () => crypto.randomUUID());
+    const targetPhase = region.keys?.length
+      ? phase
+      : resolveQuickEditFirstFocusKeyPhase(region, phase, timeMap);
+    if (targetPhase === null) return null;
+    const authored = authorQuickEditFocusKeyAtPhase(region, targetPhase, () => crypto.randomUUID());
     if (!authored) return null;
     args.setZoom((zoom) => ({
       ...zoom,
@@ -730,7 +735,11 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     if (!region || region.dormant) return false;
     const phase = resolveQuickEditFocusPhaseAtResultTime(region, resultTime, args.timeMap);
     if (phase === null) return false;
-    return canAuthorQuickEditFocusKeyAtPhase(region, phase);
+    const targetPhase = region.keys?.length
+      ? phase
+      : resolveQuickEditFirstFocusKeyPhase(region, phase, args.timeMap);
+    if (targetPhase === null) return false;
+    return canAuthorQuickEditFocusKeyAtPhase(region, targetPhase);
   };
   const moveKey = (regionId: string, keyId: string, nextAt: number): void => {
     args.setZoom((zoom) => {

@@ -126,12 +126,10 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     const id = editor.selected!.id;
     expect(editor.overlay?.path.segments[0]?.start).toBe(0);
     act(() => setTime(1));
-    expect(host.querySelectorAll('.review-cursor-point-row')).toHaveLength(2);
-    const pointRows = () => [...host.querySelectorAll('.review-cursor-point-row')];
-    expect(pointRows().map((row) => row.getAttribute('aria-label'))).toEqual([
-      'gallery.videoReview.focusKeyStart',
-      'gallery.videoReview.focusKeyEnd',
-    ]);
+    expect(host.querySelectorAll('.review-cursor-point-row')).toHaveLength(0);
+    const pointRows = () => [
+      ...host.querySelectorAll<HTMLButtonElement>('.review-cursor-point-row'),
+    ];
     const endpoints = editor.selected!.points;
     click('cursorMotionAddPoint');
     expect(editor.selected?.points).toHaveLength(3);
@@ -173,18 +171,27 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     act(() => appearance?.click());
     click('cursorShapePointer');
     expect(editor.selected!.shape).toBe('pointer');
-    act(() => host.querySelector<HTMLButtonElement>(`[data-motion-point-row="${key}"]`)!.click());
-    click('cursorMotionDeletePoint');
-    expect(editor.selected!.points).toHaveLength(2);
-    expect(host.querySelectorAll('.review-cursor-point-row')).toHaveLength(2);
-    act(() => host.querySelectorAll<HTMLButtonElement>('.review-cursor-point-row')[0]!.click());
+    expect(pointRows().map((row) => row.getAttribute('aria-label'))).toEqual([
+      'gallery.videoReview.focusKeyStart',
+      'gallery.videoReview.cursorMotionPoint',
+      'gallery.videoReview.focusKeyEnd',
+    ]);
+    act(() => pointRows()[0]!.click());
     expect(editor.time).toBe(0);
-    const deletePoint = drawer()?.querySelector<HTMLButtonElement>(
-      '[aria-label="gallery.videoReview.cursorMotionDeletePoint"]'
-    );
-    expect(deletePoint?.disabled ?? true).toBe(true);
-    act(() => host.querySelectorAll<HTMLButtonElement>('.review-cursor-point-row')[1]!.click());
+    expect(
+      drawer()?.querySelector('[aria-label="gallery.videoReview.cursorMotionDeletePoint"]')
+    ).toBeNull();
+    act(() => pointRows()[2]!.click());
     expect(editor.time).toBeLessThan(3);
+    expect(
+      drawer()?.querySelector('[aria-label="gallery.videoReview.cursorMotionDeletePoint"]')
+    ).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>(`[data-motion-point-row="${key}"]`)!.click());
+    const editedEndpoints = [editor.selected!.points[0], editor.selected!.points[2]];
+    click('cursorMotionDeletePoint');
+    expect(editor.selected!.points).toEqual(editedEndpoints);
+    expect(pointRows()).toHaveLength(0);
+    expect(drawer()).toBeNull();
     act(() => editor.choose(id));
     act(() => editor.choose('missing'));
     act(() => editor.pickPoint(key, 20));
