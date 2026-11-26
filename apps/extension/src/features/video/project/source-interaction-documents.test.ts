@@ -348,3 +348,23 @@ it('requires the result clock when an override retains a detached result press',
   expect(parseHydratableVideoProject({ ...project, version: 55, clips: [] })).toBeNull();
   expect(parseHydratableVideoProject({ ...project, clips: [video] })).toBeNull();
 });
+
+it('refuses Gallery per-point cursor motion easing at the Native source-interaction admission boundary', () => {
+  const { document } = fixture();
+  for (const easing of ['linear', 'smooth', 'hold'] as const) {
+    const withPointEasing = {
+      ...document,
+      cursorMotions: [
+        {
+          ...document.cursorMotions[0]!,
+          points: [
+            { ...document.cursorMotions[0]!.points[0]!, easing },
+            document.cursorMotions[0]!.points[1]!,
+          ],
+        },
+      ],
+    };
+    expect(parseVideoProjectSourceInteractionDocuments([withPointEasing])).toBeNull();
+  }
+  expect(parseVideoProjectSourceInteractionDocuments([document])).toEqual([document]);
+});

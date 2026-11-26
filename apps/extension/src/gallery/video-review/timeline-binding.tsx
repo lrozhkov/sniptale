@@ -2,7 +2,11 @@ import { reviewCommandInsertion, type ReviewCommandPort } from './command-contex
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import { ReviewInteractionAdd } from './interaction-editor';
 import type { ReviewCursorMotionEditor } from './cursor-motion-editor';
-import { ReviewCursorMotionTrack, ReviewCursorMotionAdd } from './cursor-motion-editor';
+import {
+  ReviewCursorMotionTrack,
+  ReviewCursorMotionAdd,
+  ReviewCursorMotionAddPoint,
+} from './cursor-motion-editor';
 import { ReviewTimelineMagnets } from './timeline-magnets';
 import { useFocusPlacement } from './focus-placement';
 import type { ReviewFocusType } from './zoom-editor';
@@ -188,6 +192,10 @@ function ReviewTimelineToolsBinding(
       availableFor?(type: ReviewFocusType): boolean;
       hint?: string | undefined;
       onToggle(type?: ReviewFocusType): void;
+      addKey?: {
+        available: boolean;
+        onAdd(): void;
+      };
     };
     selectedTrack: QuickEditTrack | null;
     trackHasActions: boolean;
@@ -535,6 +543,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 ) : selectedTrack === 'cursorMotion' && props.cursorMotion ? (
                   <>
                     <ReviewCursorMotionAdd editor={props.cursorMotion} busy={blocked} />
+                    <ReviewCursorMotionAddPoint editor={props.cursorMotion} busy={blocked} />
                     {props.interactionEditor ? (
                       <>
                         <ReviewInteractionAdd
@@ -585,6 +594,15 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
               }
               focusTool={{
                 ...focus.tool,
+                addKey: {
+                  available: props.zoom.canAddKeyAtResultTime(
+                    props.zoom.selection,
+                    props.outputTime
+                  ),
+                  onAdd: () => {
+                    props.zoom.addKeyAtPlayhead();
+                  },
+                },
                 onToggle: (type) => {
                   annotation.clear();
                   focus.tool.onToggle(type);

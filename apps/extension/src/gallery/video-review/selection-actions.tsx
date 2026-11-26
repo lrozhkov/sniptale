@@ -156,7 +156,8 @@ export function useReviewSelectionActions(
       disabled ||
       event.button !== 0 ||
       !(event.ctrlKey || event.metaKey || event.shiftKey) ||
-      !(event.target instanceof Element)
+      !(event.target instanceof Element) ||
+      event.target.closest('[data-focus-key],[data-motion-point]')
     )
       return false;
     const element = event.target.closest<HTMLElement>(
@@ -440,6 +441,7 @@ export function ReviewSelectionActionsSurface(props: {
               if (
                 (event.ctrlKey || event.metaKey || event.shiftKey) &&
                 event.target instanceof Element &&
+                !event.target.closest('[data-focus-key],[data-motion-point]') &&
                 event.target.closest(
                   '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
                 )

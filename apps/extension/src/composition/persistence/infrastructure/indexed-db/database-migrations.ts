@@ -1237,6 +1237,18 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
     ],
     diagnostic: 'Source style workspace stores are unavailable.',
   }),
+  contractOnlyMigration({
+    domainVersions: [{ domainId: 'mediaLibrary', from: 47, to: 48 }],
+    fromDatabaseVersion: 73,
+    toDatabaseVersion: 74,
+    stores: [VIDEO_WORKSPACES_STORE, VIDEO_WORKSPACE_HISTORY_STORE, VIDEO_WORKSPACE_DRAFTS_STORE],
+    validationStores: [
+      VIDEO_WORKSPACES_STORE,
+      VIDEO_WORKSPACE_HISTORY_STORE,
+      VIDEO_WORKSPACE_DRAFTS_STORE,
+    ],
+    diagnostic: 'Focus keyframe workspace stores are unavailable.',
+  }),
 ];
 
 function projectPrototypeAnimationPreferences(value: unknown) {

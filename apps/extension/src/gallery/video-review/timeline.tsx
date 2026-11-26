@@ -218,6 +218,18 @@ function ReviewTimelineSurface(props: TimelineProps) {
     snapRangePreview: !!props.snapRangePreview,
     boundaries: props.boundaries,
   });
+  const hoverIntent = useRef<{ pointerId: number } | null>(null);
+  const startHoverIntent = (pointerId: number) => {
+    if (hoverIntent.current) return;
+    hoverIntent.current = { pointerId };
+    props.onHoverIntent?.(true);
+  };
+  const releaseHoverIntent = (pointerId: number) => {
+    if (!hoverIntent.current || hoverIntent.current.pointerId !== pointerId) return false;
+    hoverIntent.current = null;
+    props.onHoverIntent?.(false);
+    return true;
+  };
   const rows: Partial<Record<QuickEditTrack, ReactNode>> = {
     keyboard: <ReviewTimelineEvents {...props} family="keyboard" width={width} zoom={zoom} />,
     mouse: <ReviewTimelineEvents {...props} family="mouse" width={width} zoom={zoom} />,
@@ -304,7 +316,7 @@ function ReviewTimelineSurface(props: TimelineProps) {
             }
             onPointerDownCapture={(event) => {
               if (event.target instanceof Node && event.currentTarget.contains(event.target)) {
-                if (event.button === 0) props.onHoverIntent?.(true);
+                if (event.button === 0) startHoverIntent(event.pointerId);
                 hover.clear();
               }
             }}
@@ -333,13 +345,21 @@ function ReviewTimelineSurface(props: TimelineProps) {
             }}
             onPointerUp={(event) => {
               plane.onPointerUp(event);
-              props.onHoverIntent?.(false);
+              releaseHoverIntent(event.pointerId);
               hover.clear();
             }}
-            onPointerCancel={() => {
+            onPointerCancel={(event) => {
               plane.onPointerCancel();
-              props.onHoverIntent?.(false);
+              releaseHoverIntent(event.pointerId);
               hover.clear();
+            }}
+            onLostPointerCapture={(event) => {
+              if (
+                event.target instanceof Node &&
+                event.currentTarget.contains(event.target) &&
+                releaseHoverIntent(event.pointerId)
+              )
+                hover.clear();
             }}
             onPointerLeave={hover.clear}
           >

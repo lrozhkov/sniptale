@@ -1,4 +1,8 @@
 import { cameraSpatialMotionPose } from '../../features/video/project/motion/spatial';
+import {
+  evaluateQuickEditFocusPhase,
+  evaluateQuickEditSpatialKeyAtPhase,
+} from '../../features/video/review/advanced/focus-keyframes';
 import { useEffect, useMemo, useState } from 'react';
 import { resolveQuickEditFocusLink } from '../../features/video/review/advanced/focus-layout';
 
@@ -15,6 +19,7 @@ import type {
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
+import type { SpatialAxis } from './spatial-gesture';
 import type { ZoomPreviewFrameLoader } from './use-zoom-preview-source';
 import {
   createReviewPreviewPresentation,
@@ -24,6 +29,7 @@ import {
 /** Selected framing data and commands; the caller retains authoring ownership. */
 export type ZoomPreviewProps = {
   region: QuickEditZoomRegion;
+  selectedKeyId?: string | undefined;
   cursorFollowing?: boolean;
   /** Keep completed follow geometry while the inspector owns a transient gesture. */
   previewing?: boolean;
@@ -31,6 +37,8 @@ export type ZoomPreviewProps = {
     region: QuickEditZoomRegion;
     revision: string;
     enabled?: boolean;
+    axis?: SpatialAxis | undefined;
+    onAxis?: ((axis: SpatialAxis) => void) | undefined;
     onCommit(revision: string, patch: QuickEditZoomRegionPatch): void;
   };
   focus?: { regions: readonly QuickEditZoomRegion[]; time: number } | undefined;
@@ -274,10 +282,12 @@ function resolvePreviewCamera(props: ZoomCameraScene) {
       time >= region.start &&
       time < region.end
   );
-  const target = quickEditCropCamera(
-    quickEditSpatialTargetCamera(cameraSpatialMotionPose(effective ?? props.region, 0.5), time),
-    props
-  );
+  const resolvedRegion = effective ?? props.region;
+  const phase = evaluateQuickEditFocusPhase(resolvedRegion, time);
+  const spatialPose = resolvedRegion.keys?.length
+    ? evaluateQuickEditSpatialKeyAtPhase(resolvedRegion, phase)
+    : cameraSpatialMotionPose(resolvedRegion, phase);
+  const target = quickEditCropCamera(quickEditSpatialTargetCamera(spatialPose, time), props);
   return effective?.cursorFocus?.path.mode === 'follow'
     ? evaluateReviewFollowCursor(
         effective,

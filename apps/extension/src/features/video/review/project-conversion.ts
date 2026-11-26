@@ -10,6 +10,7 @@ import {
 import type { VideoProjectCompositionJoin } from '../project/scene/joins-types';
 import { planReviewProjectAnnotations } from './project-annotations';
 import type { VideoProjectEffectSnapshot } from '../project/effect-instance/types';
+import { hasCursorMotionPointEasing } from '../project/cursor-motion';
 import { planReviewProjectMotion } from './project-motion';
 import { materializeVideoProjectCursorSourceObservations } from '../project/cursor-source-observations';
 import { planReviewProjectCursor } from './project-cursor';
@@ -672,7 +673,7 @@ function pendingContent(content: QuickEditAdvancedContent): ReviewProjectConvers
     captions: false,
     actionsEnabled: false,
     interactionTimeline: false,
-    zoom: false,
+    zoom: content.zoom.regions.some((region) => Boolean(region.keys?.length)),
     background: false,
     audio: false,
     sourceFilters: false,
@@ -685,7 +686,7 @@ function pendingContent(content: QuickEditAdvancedContent): ReviewProjectConvers
     presentation: false,
     cameraFollowDefaults: false,
     cursorFocusPath: false,
-    cursorMotions: false,
+    cursorMotions: hasCursorMotionPointEasing(content.cursorMotions),
     cursorMotionEnabled: false,
 
     actionAudio: false,

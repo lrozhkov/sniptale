@@ -982,3 +982,110 @@ describe('sourceStyles persistence validation', () => {
     ).toBeNull();
   });
 });
+
+describe('focus keyframes and cursor-motion per-point easing persistence (v38)', () => {
+  it('round-trips focus keys and per-point cursor easing in v38 and rejects them in v37', () => {
+    const base = createQuickEditAdvancedContent();
+    const zoomWithKeys = {
+      ...zoomRegion('zk', 1, 5),
+      enter: { type: 'ease-in-out' as const, duration: 0.3 },
+      exit: { type: 'ease-in-out' as const, duration: 0.3 },
+      keys: [
+        {
+          id: 'k0',
+          at: 0,
+          family: 'zoom' as const,
+          transition: 'linear' as const,
+          transform: { scale: 1.5, centerX: 0.25, centerY: 0.25 },
+        },
+        {
+          id: 'k1',
+          at: 1,
+          family: 'zoom' as const,
+          transform: { scale: 2.5, centerX: 0.75, centerY: 0.75 },
+        },
+      ],
+    };
+    const cursorMotionWithPointEasing = {
+      id: 'cm-1',
+      start: 1,
+      end: 5,
+      enabled: true,
+      shape: 'arrow' as const,
+      size: 48,
+      color: '#111111',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth' as const,
+      points: [
+        { id: 'p0', at: 0, x: 0.1, y: 0.2, easing: 'hold' as const },
+        { id: 'p1', at: 0.5, x: 0.5, y: 0.5, easing: 'linear' as const },
+        { id: 'p2', at: 1, x: 0.9, y: 0.8 },
+      ],
+    };
+
+    const withKeys = {
+      ...base,
+      zoom: { enabled: true, regions: [zoomWithKeys] },
+      cursorMotions: [cursorMotionWithPointEasing],
+    };
+    expect(loadQuickEditAdvancedContentState(JSON.parse(JSON.stringify(withKeys)))).toEqual(
+      withKeys
+    );
+    expect(
+      loadQuickEditAdvancedState(
+        JSON.parse(JSON.stringify({ ...withKeys, ui: createQuickEditAdvancedState().ui }))
+      )?.zoom.regions[0]?.keys
+    ).toEqual(zoomWithKeys.keys);
+
+    // v37 documents without v38 features load cleanly and upgrade to current schemaVersion.
+    expect(loadQuickEditAdvancedContentState({ ...base, schemaVersion: 37 })?.schemaVersion).toBe(
+      QUICK_EDIT_ADVANCED_SCHEMA_VERSION
+    );
+
+    // v37 documents carrying v38 focus keys or per-point cursor easing are refused.
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        schemaVersion: 37,
+        zoom: { enabled: true, regions: [zoomWithKeys] },
+      })
+    ).toBeNull();
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        schemaVersion: 37,
+        cursorMotions: [cursorMotionWithPointEasing],
+      })
+    ).toBeNull();
+
+    // Rejects simultaneous keys and enabled legacy 3D spatialMotion.
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        zoom: {
+          enabled: true,
+          regions: [
+            {
+              ...zoomRegion('d3', 1, 5),
+              effect: '3d' as const,
+              spatialMotion: {
+                enabled: true,
+                easing: 'linear' as const,
+                end: { enabled: true, rotateX: 10, rotateY: 0, rotateZ: 0, strength: 0.5 },
+              },
+              keys: [
+                {
+                  id: 'd0',
+                  at: 0,
+                  family: '3d' as const,
+                  perspective: { enabled: true, rotateX: 5, rotateY: 0, rotateZ: 0, strength: 0.5 },
+                },
+              ],
+            },
+          ],
+        },
+      })
+    ).toBeNull();
+  });
+});

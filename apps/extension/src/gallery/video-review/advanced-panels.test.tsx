@@ -670,3 +670,73 @@ it('dispatches shared source filter controls through the Gallery content adapter
       ?.getAttribute('aria-selected')
   ).toBe('true');
 });
+
+it('selects, adds at explicit result time, and deletes a Focus point through ReviewAdvancedPanels', () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  const focusRegion = {
+    ...createQuickEditZoomRegion({ id: 'focus', at: 1, duration: 4, endMax: 10 }),
+    keys: [
+      {
+        id: 'key-a',
+        family: 'zoom' as const,
+        at: 0.2,
+        transform: { scale: 2, centerX: 0.4, centerY: 0.4 },
+      },
+      {
+        id: 'key-b',
+        family: 'zoom' as const,
+        at: 0.8,
+        transform: { scale: 3, centerX: 0.6, centerY: 0.6 },
+      },
+    ],
+  };
+  initial.zoom.regions = [focusRegion];
+  let authored = initial;
+  function PointsHarness() {
+    const [advanced, setAdvanced] = useState(initial);
+    const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null);
+    const zoom = useReviewZoomEditor({
+      zoom: advanced.zoom,
+      setZoom: (update) => setAdvanced((current) => ({ ...current, zoom: update(current.zoom) })),
+      timelineDuration: 10,
+      selection: focusRegion.id,
+      selectedKeyId,
+      onSelectKey: (_id, keyId) => setSelectedKeyId(keyId ?? null),
+    });
+    authored = advanced;
+    return <ReviewAdvancedPanels advanced={advanced} zoom={zoom} focusTime={3} />;
+  }
+  act(() => root.render(<PointsHarness />));
+  act(() =>
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-points"]')!.click()
+  );
+
+  const keyARow = host.querySelector<HTMLButtonElement>('[data-focus-key-row="key-a"]')!;
+  const deleteButton = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
+  )!;
+  expect(deleteButton.disabled).toBe(true);
+  act(() => keyARow.click());
+  expect(keyARow.getAttribute('aria-pressed')).toBe('true');
+  expect(deleteButton.disabled).toBe(false);
+
+  const addButton = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.focusInspectorAddKey"]'
+  )!;
+  expect(addButton.disabled).toBe(false);
+  act(() => addButton.click());
+  const keysAfterAdd = authored.zoom.regions[0]!.keys!;
+  expect(keysAfterAdd.map((item) => item.at)).toEqual([0.2, 0.5, 0.8]);
+  const addedKey = keysAfterAdd[1]!;
+  expect(
+    host.querySelector(`[data-focus-key-row="${addedKey.id}"]`)?.getAttribute('aria-pressed')
+  ).toBe('true');
+  expect(addButton.disabled).toBe(true);
+
+  act(() => deleteButton.click());
+  expect(authored.zoom.regions).toHaveLength(1);
+  expect(authored.zoom.regions[0]).toMatchObject({ id: 'focus', start: 1, end: 5 });
+  expect(authored.zoom.regions[0]!.keys).toEqual(focusRegion.keys);
+  expect(addButton.disabled).toBe(false);
+});

@@ -888,6 +888,29 @@ it('keeps source-style timeline changes on exact mounted gesture and commit proo
   );
 });
 
+it.each([
+  [
+    'focus-keyframe-panel.tsx',
+    ['selected-properties.test.tsx', 'zoom-editor.test.tsx', 'zoom-inspector.test.tsx'],
+  ],
+  [
+    'keyframe-markers.tsx',
+    [
+      'cursor-motion-editor.test.tsx',
+      'review-selection.integration.test.tsx',
+      'use-review-selection.test.ts',
+      'zoom-track.test.tsx',
+    ],
+  ],
+] as const)('selects exact Gallery proof for %s', async (file, tests) => {
+  const { resolveLocalFocusedCoverageOwnerTests } =
+    await import('./focused-coverage-owner-tests.mjs');
+  const root = 'apps/extension/src/gallery/video-review';
+  expect(resolveLocalFocusedCoverageOwnerTests(`${root}/${file}`)).toEqual(
+    tests.map((test) => `${root}/${test}`)
+  );
+});
+
 it('selects source-style retained-byte, retry and future-version admission proof for database migrations', async () => {
   const module = await importOwnerMap();
   const root = 'apps/extension/src/composition/persistence/infrastructure/indexed-db';

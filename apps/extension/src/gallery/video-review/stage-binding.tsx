@@ -1,4 +1,5 @@
 import { prepareReviewCameraPlans } from '../../features/video/review/advanced/camera-plan-preparation';
+import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import type { ReviewCutPreviewBinding } from './cut-transition-preview';
@@ -72,6 +73,7 @@ type ReviewStageBindingProps = {
   background: QuickEditBackgroundSettings;
   outputTime: number;
   zoomOverlay: ReviewStageFocus | undefined;
+  selectedFocusKeyId?: string | undefined;
   focusPicker?: ReviewStageFocusPicker | undefined;
   focusTimeMap?: readonly ReviewTimeSegment[] | undefined;
   comments: readonly CanvasComment[];
@@ -99,6 +101,7 @@ function useReviewStageCamera(
     | 'url'
     | 'onError'
     | 'zoomOverlay'
+    | 'selectedFocusKeyId'
     | 'focusTimeMap'
     | 'outputTime'
     | 'preview'
@@ -115,9 +118,23 @@ function useReviewStageCamera(
     () => (selected ? projectReviewFocus([selected], props.focusTimeMap) : []),
     [selected, props.focusTimeMap]
   );
+  const hasKeys = Boolean(selected?.keys?.length);
+  const selectedKey = props.selectedFocusKeyId
+    ? selected?.keys?.find((key) => key.id === props.selectedFocusKeyId)
+    : undefined;
+  const keyPresentedTime =
+    selected && selectedKey
+      ? resolveQuickEditFocusKeyPresentedTime(selected, selectedKey.at, props.focusTimeMap)
+      : null;
+  const framingTargetTime = hasKeys
+    ? keyPresentedTime
+    : projected.length > 0
+      ? (projected[0]!.start + projected.at(-1)!.end) / 2
+      : null;
   const framing =
-    projected.length > 0 &&
-    Math.abs(props.outputTime - (projected[0]!.start + projected.at(-1)!.end) / 2) < 0.05;
+    framingTargetTime !== null &&
+    !(hasKeys && props.preview?.playing) &&
+    Math.abs(props.outputTime - framingTargetTime) < 0.05;
   const manualCamera =
     framing &&
     !props.preview?.playing &&
@@ -130,7 +147,11 @@ function useReviewStageCamera(
         props.zoomRegions.find((region) => region.id === target.id)?.cursorFocus?.path.mode !==
         'follow'
     )
-      ? selected.transform
+      ? selectedKey?.family === 'zoom'
+        ? selectedKey.transform
+        : selected.keys?.length
+          ? undefined
+          : selected.transform
       : undefined;
   const regions = useMemo(
     () =>
@@ -147,10 +168,21 @@ function useReviewStageCamera(
               ...(manualCamera ? { transform: region.transform } : {}),
             };
             if (!framing) return updated;
+            const pausedKeyFraming = !props.preview?.playing && Boolean(selectedKey);
             return {
               ...updated,
+              ...(pausedKeyFraming && selectedKey ? { keys: [selectedKey] } : {}),
               enter: { type: 'none' as const, duration: 0 },
               exit: { type: 'none' as const, duration: 0 },
+              ...(pausedKeyFraming && target.phaseClock
+                ? {
+                    phaseClock: {
+                      ...target.phaseClock,
+                      enter: { type: 'none' as const, duration: 0 },
+                      exit: { type: 'none' as const, duration: 0 },
+                    },
+                  }
+                : {}),
               ...(target.borderClock
                 ? {
                     borderClock: {
@@ -162,7 +194,7 @@ function useReviewStageCamera(
                 : {}),
             };
           }),
-    [projected, props.zoomRegions, manualCamera, framing]
+    [projected, props.zoomRegions, manualCamera, framing, props.preview?.playing, selectedKey]
   );
   const activeSlice = props.sourceStyles?.length
     ? resolveQuickEditSourceStyleSliceAtTime(props.sourceStyles, props.outputTime)

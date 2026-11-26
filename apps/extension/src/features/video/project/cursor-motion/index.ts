@@ -4,6 +4,15 @@ import { cursorFocusKeyControls, evaluateCursorFocusSegment } from '../cursor-fo
 
 export const CURSOR_MOTION_SHAPES = ['arrow', 'pointer', 'grab', 'text', 'crosshair'] as const;
 export type CursorMotionShape = (typeof CURSOR_MOTION_SHAPES)[number];
+export type CursorMotionPointEasing = 'linear' | 'smooth' | 'hold';
+export interface CursorMotionPoint {
+  id: string;
+  at: number;
+  x: number;
+  y: number;
+  /** Outgoing curve to the next point; omitted/forbidden on the terminal point. */
+  easing?: CursorMotionPointEasing;
+}
 export interface CursorMotion {
   id: string;
   start: number;
@@ -18,7 +27,7 @@ export interface CursorMotion {
   outline: string;
   shadow: boolean;
   easing: 'linear' | 'smooth';
-  points: { id: string; at: number; x: number; y: number }[];
+  points: CursorMotionPoint[];
 }
 const bounded = (v: unknown, min: number, max: number): v is number =>
   typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
@@ -40,6 +49,15 @@ const motionFields = new Set([
   'points',
 ]);
 const pointFields = new Set(['id', 'at', 'x', 'y']);
+const pointFieldsWithEasing = new Set(['id', 'at', 'x', 'y', 'easing']);
+function isPointEasing(value: unknown): value is CursorMotionPointEasing {
+  return value === 'linear' || value === 'smooth' || value === 'hold';
+}
+export function hasCursorMotionPointEasing(motions: readonly CursorMotion[] | undefined): boolean {
+  return Boolean(
+    motions?.some((motion) => motion.points.some((point) => point.easing !== undefined))
+  );
+}
 function isShape(value: unknown): value is CursorMotionShape {
   return (
     value === 'arrow' ||
@@ -50,8 +68,12 @@ function isShape(value: unknown): value is CursorMotionShape {
   );
 }
 /** Admit bounded data before history, rendering or camera planning consumes it. */
-export function parseCursorMotions(value: unknown): CursorMotion[] | null {
+export function parseCursorMotions(
+  value: unknown,
+  options?: { allowPointEasing?: boolean }
+): CursorMotion[] | null {
   if (!Array.isArray(value) || value.length > 512) return null;
+  const allowedPointFields = options?.allowPointEasing ? pointFieldsWithEasing : pointFields;
   const ids = new Set<string>();
   const result: CursorMotion[] = [];
   for (const raw of value) {
@@ -101,22 +123,33 @@ export function parseCursorMotions(value: unknown): CursorMotion[] | null {
     const points: CursorMotion['points'] = [];
     const pointIds = new Set<string>();
     let previous = -1;
-    for (const rawPoint of rawPoints) {
-      if (!isRecord(rawPoint) || Object.keys(rawPoint).some((key) => !pointFields.has(key)))
+    for (let pointIndex = 0; pointIndex < rawPoints.length; pointIndex++) {
+      const rawPoint: unknown = rawPoints[pointIndex];
+      if (!isRecord(rawPoint) || Object.keys(rawPoint).some((key) => !allowedPointFields.has(key)))
         return null;
-      const { id: pointId, at, x, y } = rawPoint;
+      const { id: pointId, at, x, y, easing: pointEasing } = rawPoint;
       if (
         !identity(pointId) ||
         pointIds.has(pointId) ||
         !bounded(at, 0, 1) ||
         at <= previous ||
         !bounded(x, 0, 1) ||
-        !bounded(y, 0, 1)
+        !bounded(y, 0, 1) ||
+        (pointEasing !== undefined &&
+          (!options?.allowPointEasing ||
+            pointIndex === rawPoints.length - 1 ||
+            !isPointEasing(pointEasing)))
       )
         return null;
       pointIds.add(pointId);
       previous = at;
-      points.push({ id: pointId, at, x, y });
+      points.push({
+        id: pointId,
+        at,
+        x,
+        y,
+        ...(pointEasing !== undefined ? { easing: pointEasing } : {}),
+      });
     }
     if (points[0]!.at !== 0 || points.at(-1)!.at !== 1) return null;
     const motion: CursorMotion = {
@@ -159,31 +192,39 @@ export function cursorMotionSegment(motion: CursorMotion): CursorFocusSegment {
   let segment = segments.get(motion);
   if (!segment) {
     const clock = motion.phaseClock ?? motion;
+    const spanEasing = (index: number): CursorMotionPointEasing =>
+      motion.points[index]!.easing ?? motion.easing;
     segment = {
       id: motion.id,
       binding: { kind: 'project' },
       start: motion.start,
       end: motion.end,
-      keys: motion.points.map((p) => ({
+      keys: motion.points.map((p, index) => ({
         id: p.id,
         time: clock.start + p.at * (clock.end - clock.start),
         x: p.x,
         y: p.y,
         anchor: 'manual' as const,
         authored: true as const,
-        interpolation: motion.easing,
+        interpolation: index < motion.points.length - 1 ? spanEasing(index) : motion.easing,
       })),
     };
     const curve = segment;
-    if (motion.easing === 'smooth')
+    const hasSmoothSpan = motion.points.some(
+      (_point, index) => index < motion.points.length - 1 && spanEasing(index) === 'smooth'
+    );
+    if (hasSmoothSpan)
       segment = {
         ...curve,
-        keys: curve.keys.map((k) => {
+        keys: curve.keys.map((k, index) => {
+          const incomingSmooth = index > 0 && spanEasing(index - 1) === 'smooth';
+          const outgoingSmooth = index < curve.keys.length - 1 && spanEasing(index) === 'smooth';
+          if (!incomingSmooth && !outgoingSmooth) return k;
           const c = cursorFocusKeyControls(curve, k.id, 0.5);
           return {
             ...k,
-            ...(c.incoming ? { incoming: c.incoming } : {}),
-            ...(c.outgoing ? { outgoing: c.outgoing } : {}),
+            ...(incomingSmooth && c.incoming ? { incoming: c.incoming } : {}),
+            ...(outgoingSmooth && c.outgoing ? { outgoing: c.outgoing } : {}),
           };
         }),
       };

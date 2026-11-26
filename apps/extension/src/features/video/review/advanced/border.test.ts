@@ -662,3 +662,54 @@ it.each([
   for (const origin of [null, 'unknown', 7])
     expect(parseQuickEditBorder({ ...region.border, origin })).toBeNull();
 });
+
+it('evaluates border keyframes independently of reveal and loop clock', () => {
+  const region = {
+    ...border(),
+    enter: { type: 'linear' as const, duration: 2 },
+    exit: { type: 'none' as const, duration: 0 },
+    border: {
+      ...createQuickEditBorder(),
+      reveal: 'draw' as const,
+      loop: false,
+    },
+    keys: [
+      {
+        id: 'b0',
+        at: 0,
+        family: 'border' as const,
+        transition: 'linear' as const,
+        border: {
+          area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+          color: '#000000ff',
+          width: 2,
+          roundness: 0.05,
+          style: 'solid' as const,
+        },
+      },
+      {
+        id: 'b1',
+        at: 1,
+        family: 'border' as const,
+        border: {
+          area: { x: 0.3, y: 0.3, width: 0.6, height: 0.6 },
+          color: '#ffffffff',
+          width: 10,
+          roundness: 0.25,
+          style: 'dashed' as const,
+        },
+      },
+    ],
+  };
+  // At t=1 (enter 50%, phase u=0.1): reveal draw progress is 0.5 while width/color interpolate independently.
+  const entering = evaluateQuickEditBordersAtTime({ ...geometry, regions: [region], time: 1 })[0]!;
+  expect(entering.end).toBeCloseTo(0.5, 8);
+  expect(entering.width).toBeCloseTo(2.8, 8);
+  expect(entering.style).toBe('solid');
+  // At t=5 (phase u=0.5): full reveal, midpoint RGBA color #808080ff, width 6, style still solid.
+  const mid = evaluateQuickEditBordersAtTime({ ...geometry, regions: [region], time: 5 })[0]!;
+  expect(mid.end).toBeCloseTo(1, 8);
+  expect(mid.color).toBe('#808080ff');
+  expect(mid.width).toBeCloseTo(6, 8);
+  expect(mid.style).toBe('solid');
+});

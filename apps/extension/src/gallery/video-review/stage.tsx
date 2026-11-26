@@ -962,16 +962,21 @@ function ReviewStageContent({
     sceneLayout && props.scene && overlayClip
       ? resolveReviewClickRaster(sceneLayout, props.scene.background, overlayClip)
       : undefined;
-  const windowFocus = !!props.zoom && !props.zoom.region.spotlight && !props.zoom.region.border;
+  const spatialFocus =
+    !!props.zoom && props.zoom.region.effect === '3d' && !!props.zoom.selectedKeyId;
+  const windowFocus =
+    !!props.zoom && !props.zoom.region.spotlight && !props.zoom.region.border && !spatialFocus;
+  const focusLayout = spatialFocus ? (sceneLayout ?? zoomLayout) : zoomLayout;
   const focus =
-    props.zoom && zoomLayout ? (
+    props.zoom && focusLayout ? (
       <ReviewStageFocusControl
         scene={props.scene ? { ...props.scene, source: props.source } : undefined}
+        camera={props.scene?.camera}
         projection={windowFocus ? windowProjection : projection}
-        key={props.zoom.region.id}
+        key={`${props.zoom.region.id}:${props.zoom.selectedKeyId ?? ''}`}
         focus={props.zoom}
         behindTargets={!!props.focusPicker}
-        layout={zoomLayout}
+        layout={focusLayout}
         output={size}
       />
     ) : null;
@@ -1063,7 +1068,7 @@ function ReviewStageContent({
             />
           </div>
         ) : null}
-        {windowFocus ? null : focus}
+        {windowFocus || spatialFocus ? null : focus}
       </div>
       {props.cursorPath?.authoredMotion && sceneLayout ? (
         <ReviewCursorMotionOverlay
@@ -1085,6 +1090,7 @@ function ReviewStageContent({
           {focus}
         </div>
       ) : null}
+      {spatialFocus ? focus : null}
     </>
   );
 }

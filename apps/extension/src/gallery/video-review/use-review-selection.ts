@@ -38,6 +38,8 @@ import type {
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
+import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
+import { resolveCursorMotionPointPresentedTime } from './keyframe-markers';
 
 type SelectionInterval = { start: number; end: number; domain: 'source' | 'result' };
 type SelectionNavigation = {
@@ -207,13 +209,32 @@ function selectionIntervals(
     }
     case 'cursor-motion': {
       const item = advanced.cursorMotions?.find((item) => item.id === selection.id);
-      return (item ? (projectReviewCursorMotions([item], segments) ?? []) : []).flatMap((item) =>
+      if (!item) return [];
+      if (selection.pointId) {
+        const targetPoint = item.points.find((p) => p.id === selection.pointId);
+        if (targetPoint) {
+          const presented = resolveCursorMotionPointPresentedTime(item, targetPoint.at, segments);
+          return presented !== null ? point(presented, 'result') : [];
+        }
+      }
+      return (projectReviewCursorMotions([item], segments) ?? []).flatMap((item) =>
         ranges(item, 'result')
       );
     }
     case 'zoom': {
       const item = advanced.zoom.regions.find((item) => item.id === selection.id);
       if (!item) return [];
+      if (selection.keyId) {
+        const key = item.keys?.find((k) => k.id === selection.keyId);
+        if (key) {
+          const presented = resolveQuickEditFocusKeyPresentedTime(
+            { ...item, dormant: false },
+            key.at,
+            segments
+          );
+          return presented !== null ? point(presented, 'result') : [];
+        }
+      }
       const projected = projectReviewFocus([{ ...item, dormant: false }], segments);
       return projected.flatMap((item) => ranges(item, 'result'));
     }
@@ -379,6 +400,7 @@ export function useReviewSelectionLifecycle(args: {
   historyPending?: boolean;
   deleteCursorFocus?(id: string): void;
   deleteCursorMotion?(id: string): void;
+  deleteCursorMotionPoint?(motionId: string, pointId: string): void;
   commit(operation: ReviewOperation): Promise<unknown>;
   run(action: () => Promise<unknown>): Promise<unknown>;
   deleteCanvas(id: string): void;
@@ -386,6 +408,7 @@ export function useReviewSelectionLifecycle(args: {
   deleteAnnotationEffect?(id: string): void;
   deleteSourceStyle?(id: string): void;
   deleteZoom(id: string): void;
+  deleteZoomKey?(regionId: string, keyId: string): void;
   deleteZoomLink(id: string): void;
   deleteAudio(lane: 'voiceover' | 'music', id: string): void;
   deleteOriginalAudio?(id: string): void;
@@ -406,8 +429,28 @@ export function useReviewSelectionLifecycle(args: {
       return;
     }
     if (args.selection.kind === 'cursor-motion') {
-      args.deleteCursorMotion?.(args.selection.id);
+      const { id, pointId } = args.selection;
+      if (pointId) {
+        if (args.deleteCursorMotionPoint) {
+          const motion = args.advanced.cursorMotions?.find((m) => m.id === id);
+          const point = motion?.points.find((p) => p.id === pointId);
+          if (point && point.at > 0 && point.at < 1) {
+            args.deleteCursorMotionPoint(id, pointId);
+            args.setSelection({ kind: 'cursor-motion', id });
+          }
+        }
+        return;
+      }
+      args.deleteCursorMotion?.(id);
       args.setSelection({ kind: 'none' });
+      return;
+    }
+    if (args.selection.kind === 'zoom' && args.selection.keyId) {
+      const { id, keyId } = args.selection;
+      if (args.deleteZoomKey) {
+        args.deleteZoomKey(id, keyId);
+        args.setSelection({ kind: 'zoom', id });
+      }
       return;
     }
     if (args.selection.kind === 'cursor-focus') {
@@ -443,6 +486,22 @@ export function useReviewSelectionLifecycle(args: {
   };
   useEffect(() => {
     if (args.selection.kind === 'cursor-focus' && args.historyPending) return;
+    if (args.selection.kind === 'zoom' && args.selection.keyId) {
+      const { id, keyId } = args.selection;
+      const region = args.advanced.zoom.regions.find((item) => item.id === id);
+      if (region && !region.keys?.some((key) => key.id === keyId)) {
+        args.setSelection({ kind: 'zoom', id });
+        return;
+      }
+    }
+    if (args.selection.kind === 'cursor-motion' && args.selection.pointId) {
+      const { id, pointId } = args.selection;
+      const motion = args.advanced.cursorMotions?.find((item) => item.id === id);
+      if (motion && !motion.points.some((point) => point.id === pointId)) {
+        args.setSelection({ kind: 'cursor-motion', id });
+        return;
+      }
+    }
     if (
       args.selection.kind !== 'none' &&
       !reviewSelectionExists(
@@ -477,8 +536,20 @@ export function reviewSelectionSourceTime(
   const midpoint = (range: { start: number; end: number } | undefined) =>
     range ? (range.start + range.end) / 2 : null;
   switch (selection.kind) {
-    case 'cursor-motion':
-      return midpoint(advanced.cursorMotions?.find((m) => m.id === selection.id));
+    case 'cursor-motion': {
+      const motion = advanced.cursorMotions?.find((m) => m.id === selection.id);
+      if (!motion) return null;
+      if (selection.pointId) {
+        const pt = motion.points.find((p) => p.id === selection.pointId);
+        if (pt) {
+          const segments = buildReviewTimeMap(duration, document.edits);
+          const presented = resolveCursorMotionPointPresentedTime(motion, pt.at, segments);
+          if (presented !== null)
+            return createTrackProjection(duration, document.edits).source(presented);
+        }
+      }
+      return midpoint(motion);
+    }
     case 'cursor-focus':
       return selection.time;
     case 'none':
@@ -527,14 +598,22 @@ export function reviewSelectionSourceTime(
           (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
         )
       );
-    case 'zoom':
-      return midpoint(
-        focusSourceRange(
-          advanced.zoom.regions.find((item) => item.id === selection.id && !item.dormant),
-          duration,
-          document.edits
-        )
+    case 'zoom': {
+      const region = advanced.zoom.regions.find(
+        (item) => item.id === selection.id && !item.dormant
       );
+      if (!region) return null;
+      if (selection.keyId) {
+        const key = region.keys?.find((k) => k.id === selection.keyId);
+        if (key) {
+          const segments = buildReviewTimeMap(duration, document.edits);
+          const presented = resolveQuickEditFocusKeyPresentedTime(region, key.at, segments);
+          if (presented !== null)
+            return createTrackProjection(duration, document.edits).source(presented);
+        }
+      }
+      return midpoint(focusSourceRange(region, duration, document.edits));
+    }
     case 'zoom-link': {
       const link = resolveQuickEditZoomLink(advanced.zoom.regions, selection.id);
       return link ? focusLinkSourceTime(link, duration, document.edits) : null;

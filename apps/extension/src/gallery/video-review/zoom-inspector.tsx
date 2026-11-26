@@ -44,9 +44,15 @@ import {
   fitQuickEditZoomTransitions,
   type QuickEditZoomRegionPatch,
 } from '../../features/video/review/advanced/zoom';
-import { Trash2, Copy, RotateCcw, Scan, Waves } from 'lucide-react';
+import { Trash2, Copy, RotateCcw, Scan, Waves, Waypoints } from 'lucide-react';
 import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
+import type { QuickEditFocusKeyEasing } from '../../features/video/review/advanced/focus-keyframes';
+import {
+  ReviewFocusActiveKeyBar,
+  ReviewFocusPointsSection,
+  resolveEditableFocusTarget,
+} from './focus-keyframe-panel';
 import {
   ReviewButton,
   ReviewInterval,
@@ -116,6 +122,15 @@ function ZoomTransitionSection(props: {
 /** Inspector form for the selected zoom region; edits clamp into the persisted contract. */
 export function ReviewZoomInspector(props: {
   region: QuickEditZoomRegion;
+  selectedKeyId?: string | null | undefined;
+  canAddKey?: boolean | undefined;
+  onSelectKey?(keyId: string): void;
+  onAddKey?(): void;
+  onDeleteKey?(keyId: string): void;
+  onRecoverKey?(keyId: string): void;
+  onChangeKeyTransition?(keyId: string, transition: QuickEditFocusKeyEasing): void;
+  spatialTool?: SpatialTool | undefined;
+  onSpatialToolChange?(tool: SpatialTool): void;
   cameraFollowDefaults?: CameraFollowSettings | undefined;
   cursorPath?: CursorFocusPath | undefined;
   cursorAvailable?: boolean | undefined;
@@ -132,8 +147,32 @@ export function ReviewZoomInspector(props: {
 }) {
   const { region, onChange } = props;
   const zoom = !region.border && !region.spotlight && region.effect !== '3d';
-  const [tool, onTool] = useState<SpatialTool>(region.effect === '3d' ? 'tilt' : 'position');
+  const [localTool, setLocalTool] = useState<SpatialTool>(
+    region.effect === '3d' ? 'tilt' : 'position'
+  );
+  const tool = props.spatialTool ?? localTool;
+  const onTool = props.onSpatialToolChange ?? setLocalTool;
   const map = useContext(ReviewIntervalMap);
+  const target = resolveEditableFocusTarget(region, props.selectedKeyId, map ?? undefined);
+  const previewTarget = resolveEditableFocusTarget(
+    props.spatialPreview ?? region,
+    props.selectedKeyId,
+    map ?? undefined
+  );
+  const changeTarget = (patch: QuickEditZoomRegionPatch) => {
+    const adapted = target.toRegionPatch(patch);
+    if (adapted) onChange(adapted);
+  };
+  const previewTargetPatch = props.onPreview
+    ? (patch: QuickEditZoomRegionPatch | null) => {
+        if (patch === null) {
+          props.onPreview?.(null);
+          return;
+        }
+        const adapted = target.toRegionPatch(patch);
+        if (adapted) props.onPreview?.(adapted);
+      }
+    : undefined;
   const sourceRange = region.sourceAnchor ?? (map ? reviewFocusSourceRange(region, map) : null);
   const following = region.followCursor ?? props.cursorPath?.mode === 'follow';
   const cursorAvailable =
@@ -145,6 +184,45 @@ export function ReviewZoomInspector(props: {
         segment.start <= (sourceRange?.end ?? region.end)
     ) ??
     false;
+  const staleSelectedKey = Boolean(props.selectedKeyId) && !target.selectedKey;
+  const poseRequiresKey = target.requiresKeySelection || staleSelectedKey;
+  const activeKeyBar =
+    region.keys?.length && props.onSelectKey ? (
+      <ReviewFocusActiveKeyBar
+        region={region}
+        selectedKeyId={props.selectedKeyId}
+        segments={map ?? undefined}
+        canAddKey={props.canAddKey ?? false}
+        onSelectKey={props.onSelectKey}
+        onAddKey={() => props.onAddKey?.()}
+      />
+    ) : null;
+  const selectKeyNotice = target.requiresKeySelection ? (
+    <p
+      role="status"
+      data-ui="gallery.videoReview.focusSelectKeyNotice"
+      className="review-inspector-notice"
+    >
+      {translate('gallery.videoReview.focusSelectKeyNotice')}
+    </p>
+  ) : null;
+  const followControls = (
+    <CameraFollowTargetControls
+      following={following}
+      cursorAvailable={cursorAvailable}
+      cursorPending={props.cursorPending}
+      onChange={(followCursor) =>
+        onChange({
+          followCursor,
+          ...(followCursor && !region.cursorComposition
+            ? {
+                cursorComposition: { ...DEFAULT_CURSOR_COMPOSITION, mode: 'off' },
+              }
+            : {}),
+        })
+      }
+    />
+  );
   return (
     <ReviewSpatialToolContext.Provider value={{ tool, onTool, resetTarget: null }}>
       <div data-ui="gallery.videoReview.zoomInspector" className="min-w-0 space-y-3">
@@ -183,31 +261,22 @@ export function ReviewZoomInspector(props: {
               icon: Scan,
               content: zoom ? (
                 <ReviewFocusFraming preview={props.preview}>
-                  <ReviewZoomPositionFields
-                    region={region}
-                    previewRegion={props.spatialPreview}
-                    tool={tool}
-                    followCursor={following}
-                    onChange={onChange}
-                    onPreview={props.onPreview}
-                    placement={
-                      <CameraFollowTargetControls
-                        following={following}
-                        cursorAvailable={cursorAvailable}
-                        cursorPending={props.cursorPending}
-                        onChange={(followCursor) =>
-                          onChange({
-                            followCursor,
-                            ...(followCursor && !region.cursorComposition
-                              ? {
-                                  cursorComposition: { ...DEFAULT_CURSOR_COMPOSITION, mode: 'off' },
-                                }
-                              : {}),
-                          })
-                        }
-                      />
-                    }
-                  />
+                  {activeKeyBar}
+                  {selectKeyNotice}
+                  {poseRequiresKey ? (
+                    followControls
+                  ) : (
+                    <ReviewZoomPositionFields
+                      region={target.editableRegion}
+                      previewRegion={previewTarget.editableRegion}
+                      tool={tool}
+                      followCursor={following}
+                      hasKeys={!!region.keys?.length}
+                      onChange={changeTarget}
+                      onPreview={previewTargetPatch}
+                      placement={followControls}
+                    />
+                  )}
                   {following ? (
                     <ReviewDetails
                       preferenceId="gallery.videoReview.cameraFollowPolicy"
@@ -235,19 +304,49 @@ export function ReviewZoomInspector(props: {
                 <ReviewFocusFraming
                   preview={region.spotlight || region.border ? undefined : props.preview}
                 >
+                  {activeKeyBar}
+                  {selectKeyNotice}
                   <ReviewFocusParameters
-                    region={region}
-                    previewRegion={props.spatialPreview}
+                    region={target.editableRegion}
+                    previewRegion={previewTarget.editableRegion}
                     tool={tool}
                     followCursor={following}
                     cursorAvailable={cursorAvailable}
                     focusPreview={props.preview}
-                    onChange={onChange}
-                    onPreview={props.onPreview}
+                    onChange={changeTarget}
+                    onPreview={previewTargetPatch}
+                    onGlobalChange={onChange}
+                    onGlobalPreview={props.onPreview}
+                    hasKeys={!!region.keys?.length}
+                    poseLocked={poseRequiresKey}
                   />
                 </ReviewFocusFraming>
               ),
             },
+            ...(props.onSelectKey
+              ? [
+                  {
+                    id: 'points',
+                    label: translate('gallery.videoReview.focusPoints'),
+                    icon: Waypoints,
+                    content: (
+                      <ReviewFocusPointsSection
+                        region={region}
+                        selectedKeyId={props.selectedKeyId}
+                        segments={map ?? undefined}
+                        canAddKey={props.canAddKey ?? false}
+                        onSelectKey={props.onSelectKey}
+                        onAddKey={() => props.onAddKey?.()}
+                        onDeleteKey={(keyId) => props.onDeleteKey?.(keyId)}
+                        onChangeTransition={(keyId, transition) =>
+                          props.onChangeKeyTransition?.(keyId, transition)
+                        }
+                        onRecoverKey={(keyId) => props.onRecoverKey?.(keyId)}
+                      />
+                    ),
+                  },
+                ]
+              : []),
             {
               id: 'animation',
               label: translate('videoEditor.sidebar.inspectorGroupAnimation'),
@@ -270,6 +369,7 @@ export function ReviewZoomInspector(props: {
             reviewInspectorActions(
               <ReviewFocusActions
                 region={region}
+                resetDisabled={poseRequiresKey}
                 onReset={props.onReset}
                 onDelete={props.onDelete}
                 onDuplicate={props.onDuplicate}
@@ -298,44 +398,68 @@ type FocusParameterProps = {
   followCursor?: boolean;
   cursorAvailable?: boolean;
   focusPreview?: ReactNode;
+  hasKeys?: boolean;
+  poseLocked?: boolean | undefined;
   onChange(patch: QuickEditZoomRegionPatch): void;
   onPreview?: ((patch: QuickEditZoomRegionPatch | null) => void) | undefined;
+  onGlobalChange?(patch: QuickEditZoomRegionPatch): void;
+  onGlobalPreview?: ((patch: QuickEditZoomRegionPatch | null) => void) | undefined;
 };
 
 /** Selected focus kind and disposable tool choose their precise parameter surface. */
 function ReviewFocusParameters(props: FocusParameterProps) {
   const { region, onChange } = props;
-  if (region.effect === '3d')
+  const onGlobalChange = props.onGlobalChange ?? onChange;
+  const onGlobalPreview = props.onGlobalPreview ?? props.onPreview;
+  if (region.effect === '3d') {
+    const followingComposition =
+      !!region.cursorComposition?.mode && region.cursorComposition.mode !== 'off';
     return (
       <>
         <CameraCompositionControls
           value={region.cursorComposition}
           previewValue={props.previewRegion?.cursorComposition}
-          onChange={(cursorComposition) => onChange({ cursorComposition })}
+          onChange={(cursorComposition) => onGlobalChange({ cursorComposition })}
           onPreview={(cursorComposition) =>
-            props.onPreview?.(cursorComposition ? { cursorComposition } : null)
+            onGlobalPreview?.(cursorComposition ? { cursorComposition } : null)
           }
         />
-        {region.cursorComposition?.mode && region.cursorComposition.mode !== 'off' ? null : (
+        {followingComposition ? (
+          <p
+            role="status"
+            data-ui="gallery.videoReview.focusFollowManualNotice"
+            className="review-inspector-notice"
+          >
+            {translate('gallery.videoReview.focusFollowManualNotice')}
+          </p>
+        ) : null}
+        {!props.poseLocked && (!followingComposition || props.hasKeys) ? (
           <>
             <ReviewSpatialInspector
               {...props}
               tool={props.tool === 'position' ? 'tilt' : props.tool}
             />
-            <SpatialMotionFields
-              perspective={region.perspective}
-              value={region.spatialMotion}
-              onChange={(spatialMotion) => onChange({ spatialMotion })}
-              onPreview={(spatialMotion) =>
-                props.onPreview?.(spatialMotion ? { spatialMotion } : null)
-              }
-            />
+            {!props.hasKeys && !followingComposition ? (
+              <SpatialMotionFields
+                perspective={region.perspective}
+                value={region.spatialMotion}
+                onChange={(spatialMotion) => onGlobalChange({ spatialMotion })}
+                onPreview={(spatialMotion) =>
+                  onGlobalPreview?.(spatialMotion ? { spatialMotion } : null)
+                }
+              />
+            ) : null}
           </>
-        )}
+        ) : null}
       </>
     );
+  }
   if (region.border)
-    return (
+    return props.poseLocked ? (
+      props.focusPreview ? (
+        <div className="review-focus-preview-group">{props.focusPreview}</div>
+      ) : null
+    ) : (
       <BorderAppearanceFields
         value={region.border}
         Details={ReviewDetails}
@@ -372,6 +496,44 @@ function ReviewFocusParameters(props: FocusParameterProps) {
     );
   if (region.spotlight) {
     const spotlight = region.spotlight;
+    const lensPlacement =
+      spotlight.effect === 'magnify' ? (
+        <>
+          <CameraFollowTargetControls
+            following={props.followCursor ?? false}
+            cursorAvailable={props.cursorAvailable ?? false}
+            showUnavailableStatus={false}
+            onChange={(followCursor) => onGlobalChange({ followCursor })}
+          />
+          {props.followCursor ? (
+            <p
+              role="status"
+              data-ui="gallery.videoReview.focusFollowManualNotice"
+              className="review-inspector-notice"
+            >
+              {translate('gallery.videoReview.focusFollowManualNotice')}
+            </p>
+          ) : null}
+        </>
+      ) : undefined;
+    if (props.poseLocked) {
+      return (
+        <>
+          {props.focusPreview ? (
+            <div
+              className={
+                spotlight.effect === 'magnify'
+                  ? 'review-focus-preview-group review-lens-shape'
+                  : 'review-focus-preview-group'
+              }
+            >
+              {props.focusPreview}
+            </div>
+          ) : null}
+          {lensPlacement}
+        </>
+      );
+    }
     return (
       <SpotlightAppearanceFields
         value={spotlight}
@@ -394,15 +556,7 @@ function ReviewFocusParameters(props: FocusParameterProps) {
               {choice}
             </div>
           ),
-          lensPlacement:
-            spotlight.effect === 'magnify' ? (
-              <CameraFollowTargetControls
-                following={props.followCursor ?? false}
-                cursorAvailable={props.cursorAvailable ?? false}
-                showUnavailableStatus={false}
-                onChange={(followCursor) => onChange({ followCursor })}
-              />
-            ) : undefined,
+          lensPlacement,
         }}
       />
     );
@@ -433,7 +587,16 @@ function ReviewZoomPositionFields(props: FocusParameterProps & { placement?: Rea
         onChange={(scale) => onChange({ scale })}
       />
       {props.placement}
-      {!props.followCursor ? (
+      {props.followCursor ? (
+        <p
+          role="status"
+          data-ui="gallery.videoReview.focusFollowManualNotice"
+          className="review-inspector-notice"
+        >
+          {translate('gallery.videoReview.focusFollowManualNotice')}
+        </p>
+      ) : null}
+      {!props.followCursor || props.hasKeys ? (
         <ReviewDetails
           preferenceId="gallery.videoReview.precisePosition"
           label={translate('gallery.videoReview.precisePosition')}
@@ -441,7 +604,6 @@ function ReviewZoomPositionFields(props: FocusParameterProps & { placement?: Rea
           <ReviewPreviewNumberRow
             enterBehavior="blur"
             label={translate('gallery.videoReview.zoomFocusX')}
-            disabled={props.followCursor ?? false}
             unit="%"
             min={0}
             max={100}
@@ -459,7 +621,6 @@ function ReviewZoomPositionFields(props: FocusParameterProps & { placement?: Rea
           <ReviewPreviewNumberRow
             enterBehavior="blur"
             label={translate('gallery.videoReview.zoomFocusY')}
-            disabled={props.followCursor ?? false}
             unit="%"
             min={0}
             max={100}
@@ -483,6 +644,7 @@ function ReviewZoomPositionFields(props: FocusParameterProps & { placement?: Rea
 /** Selected Focus actions share one size, availability policy and presentation. */
 function ReviewFocusActions(props: {
   region: QuickEditZoomRegion;
+  resetDisabled?: boolean | undefined;
   onReset(): void;
   onDelete(): void;
   onDuplicate?: (() => void) | undefined;
@@ -493,6 +655,12 @@ function ReviewFocusActions(props: {
       <ReviewButton
         selectionAction="reset"
         label={translate('gallery.videoReview.zoomResetPosition')}
+        title={translate(
+          props.resetDisabled
+            ? 'gallery.videoReview.focusSelectKeyNotice'
+            : 'gallery.videoReview.zoomResetPosition'
+        )}
+        disabled={!!props.resetDisabled}
         className={`${reviewTextButtonClassName} !w-full justify-start`}
         onClick={props.onReset}
       >

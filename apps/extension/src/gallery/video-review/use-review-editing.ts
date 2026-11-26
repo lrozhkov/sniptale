@@ -41,6 +41,7 @@ export function useReviewEditingTools(args: {
   canStart(): boolean;
 }) {
   const zoom = useReviewZoomEditor({
+    commands: args.commands,
     setZoom: args.advancedState.setZoom,
     zoom: args.zoom,
     timelineDuration: args.timelineDuration,
@@ -48,6 +49,10 @@ export function useReviewEditingTools(args: {
     selection: args.activeSelection.kind === 'zoom' ? args.activeSelection.id : null,
     onSelectionChange: (id, context) =>
       args.setActiveSelection(id ? { kind: 'zoom', id } : { kind: 'none' }, context),
+    selectedKeyId:
+      args.activeSelection.kind === 'zoom' ? (args.activeSelection.keyId ?? null) : null,
+    onSelectKey: (id, keyId, context) =>
+      args.setActiveSelection({ kind: 'zoom', id, ...(keyId ? { keyId } : {}) }, context),
     linkSelection: args.activeSelection.kind === 'zoom-link' ? args.activeSelection.id : null,
     onLinkSelectionChange: (id) =>
       args.setActiveSelection(id ? { kind: 'zoom-link', id } : { kind: 'none' }),

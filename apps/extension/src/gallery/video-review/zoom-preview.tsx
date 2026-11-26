@@ -120,6 +120,7 @@ export function ReviewZoomPreview(props: ZoomPreviewProps) {
     <PreparedZoomPreview
       {...snapshot}
       disabled={props.disabled || prepared.pending}
+      {...(props.selectedKeyId === undefined ? {} : { selectedKeyId: props.selectedKeyId })}
       {...(props.cursorFollowing === undefined ? {} : { cursorFollowing: props.cursorFollowing })}
       onChange={props.onChange}
       onPreview={props.onPreview}
@@ -231,6 +232,7 @@ function PreparedZoomPreview(
     region.motionBlur,
     region.spotlight,
     region.border,
+    region.keys,
     props.spatialEdit?.revision,
     props.sourceFilters,
   ]);
@@ -304,7 +306,7 @@ function PreparedZoomPreview(
           <ReviewSpotlightPreview
             {...surface}
             presented={presented}
-            key={region.id}
+            key={`${region.id}:${props.selectedKeyId ?? ''}`}
             region={region}
             focus={props.focus}
             view="area"
@@ -314,7 +316,7 @@ function PreparedZoomPreview(
         ) : (
           <ZoomPreviewCanvas
             {...surface}
-            key={region.id}
+            key={`${region.id}:${props.selectedKeyId ?? ''}`}
             previewScale={previewScale}
             view={view}
             onCenter={(patch) => props.onChange(authoredCenter(patch))}
@@ -338,6 +340,7 @@ function PreparedZoomPreview(
           <ZoomSpatialEditor
             edit={props.spatialEdit}
             region={presented?.view === view ? (presented.region ?? region) : region}
+            selectedKeyId={props.selectedKeyId}
             camera={presented?.view === view ? presented.camera : camera}
             layout={presented?.view === view ? presented.layout : layout}
             background={presented?.view === view ? presented.background : background}
@@ -492,17 +495,19 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
   const [navigation, setNavigation] = useState(defaults);
   // Reset disposable navigation before committing a new region, while retaining its DOM.
   if (navigation.regionId !== props.region.id) setNavigation(defaults);
-  const { zoomView, followView, localTool, axis } = navigation;
+  const { zoomView, followView, localTool, axis: localAxis } = navigation;
   const setZoomView = (zoomView: 'area' | 'result') =>
     setNavigation((current) => ({ ...current, zoomView }));
   const setFollowView = (followView: 'area' | 'result') =>
     setNavigation((current) => ({ ...current, followView }));
   const setLocalTool = (localTool: SpatialTool) =>
     setNavigation((current) => ({ ...current, localTool }));
-  const setAxis = (axis: SpatialAxis) => setNavigation((current) => ({ ...current, axis }));
+  const setLocalAxis = (axis: SpatialAxis) => setNavigation((current) => ({ ...current, axis }));
   const shared = useContext(ReviewSpatialToolContext);
   const selectedTool = shared?.tool ?? localTool;
   const setTool = shared?.onTool ?? setLocalTool;
+  const axis = props.spatialEdit?.axis ?? localAxis;
+  const setAxis = props.spatialEdit?.onAxis ?? setLocalAxis;
   const { region } = props;
   const overlay = !!(region.spotlight || region.border);
   const unavailable = !props.spatialEdit || overlay || props.cursorFollowing;
@@ -539,6 +544,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
 function ZoomSpatialEditor(props: {
   edit: NonNullable<ZoomPreviewProps['spatialEdit']>;
   region: QuickEditZoomRegion;
+  selectedKeyId?: string | undefined;
   camera: QuickEditZoomRegion['transform'];
   layout: ReturnType<typeof computeQuickEditSceneLayout>;
   background: QuickEditBackgroundSettings;
@@ -554,6 +560,7 @@ function ZoomSpatialEditor(props: {
   const geometry = resolveSpatialControlGeometry(region, camera, layout, background);
   const sceneKey = JSON.stringify([
     region.id,
+    props.selectedKeyId ?? null,
     sourceTime,
     output,
     layout.windowRect,
@@ -582,7 +589,7 @@ function ZoomSpatialEditor(props: {
 }
 
 /** The controls project from the same decorated source plane as the renderer. */
-function resolveSpatialControlGeometry(
+export function resolveSpatialControlGeometry(
   region: QuickEditZoomRegion,
   camera: QuickEditZoomRegion['transform'],
   layout: ReturnType<typeof computeQuickEditSceneLayout>,

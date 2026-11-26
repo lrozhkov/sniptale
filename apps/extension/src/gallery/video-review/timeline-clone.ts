@@ -14,6 +14,7 @@ import { anchorReviewVisualDisplay } from '../../features/video/review/visual-an
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { originalAudioRangeViews } from '../../features/video/review/advanced/original-audio-mutes';
 import { createReviewCut, createReviewSpeed } from '../../features/video/review/cuts';
+import { cloneQuickEditFocusKeys } from '../../features/video/review/advanced/focus-keyframes';
 import { sourceStyleDisplayRange, sourceStyleOccupiedDisplaySpans } from './use-source-styles';
 
 /** Find a complete free interval. Never shorten a copied item or overwrite existing content. */
@@ -152,9 +153,11 @@ export function cloneReviewTimelineSelection(args: {
         if (!source) return null;
         const { linkTo, linkEasing, borderClock: _clock, ...retained } = source;
         const target = linkTo ? zoomIds.get(linkTo) : undefined;
+        const clonedKeys = cloneQuickEditFocusKeys(source.keys, id);
         next.zoom.regions.push({
           ...structuredClone(retained),
           id: zoomIds.get(source.id)!,
+          ...(clonedKeys ? { keys: clonedKeys } : {}),
           ...(!source.border && !source.spotlight ? { overlapPolicy: 'suppress' as const } : {}),
           ...(target ? { linkTo: target, ...(linkEasing ? { linkEasing } : {}) } : {}),
         });

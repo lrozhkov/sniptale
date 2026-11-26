@@ -1,0 +1,644 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_CAMERA_DEPTH,
+  DEFAULT_CAMERA_PERSPECTIVE,
+  cameraSpatialMotionPose,
+} from '../../project/motion/spatial';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../project/scene/focus-appearance';
+import { buildReviewTimeMap } from '../timeline';
+import { anchorReviewVisual, anchorReviewVisualSource } from '../visual-anchor';
+import { createQuickEditZoomRegion } from './zoom';
+import {
+  MAX_QUICK_EDIT_FOCUS_KEYS,
+  MIN_FOCUS_KEY_GAP,
+  authorQuickEditFocusKeyAtPhase,
+  cloneQuickEditFocusKeys,
+  deleteQuickEditFocusKey,
+  evaluateQuickEditBorderKeyAtPhase,
+  evaluateQuickEditFocusPhase,
+  evaluateQuickEditSpatialKeyAtPhase,
+  evaluateQuickEditSpotlightKeyAtPhase,
+  evaluateQuickEditZoomKeyAtPhase,
+  insertQuickEditFocusKey,
+  materializeLegacySpatialMotionKeys,
+  moveQuickEditFocusKey,
+  parseQuickEditFocusKeys,
+  recoverUnreachableFocusKey,
+  resolveQuickEditFocusKeyPresentedTime,
+  resolveQuickEditFocusPhaseAtResultTime,
+  updateQuickEditFocusKey,
+  type QuickEditBorderFocusKey,
+  type QuickEditLensFocusKey,
+  type QuickEditSpatialFocusKey,
+  type QuickEditSpotlightFocusKey,
+  type QuickEditZoomFocusKey,
+} from './focus-keyframes';
+
+const zoomKey = (
+  id: string,
+  at: number,
+  scale: number,
+  centerX = 0.5,
+  centerY = 0.5,
+  transition?: QuickEditZoomFocusKey['transition']
+): QuickEditZoomFocusKey => ({
+  id,
+  at,
+  family: 'zoom',
+  ...(transition ? { transition } : {}),
+  transform: { scale, centerX, centerY },
+});
+
+describe('parseQuickEditFocusKeys', () => {
+  it('admits valid ordered keys for all five families and enforces key limits', () => {
+    const zoomKeys: QuickEditZoomFocusKey[] = [
+      zoomKey('z0', 0.1, 1.5, 0.25, 0.25, 'linear'),
+      zoomKey('z1', 0.9, 2.5, 0.75, 0.75),
+    ];
+    expect(parseQuickEditFocusKeys(zoomKeys, 'zoom')).toEqual(zoomKeys);
+
+    const spotlightKeys: QuickEditSpotlightFocusKey[] = [
+      {
+        id: 's0',
+        at: 0,
+        family: 'spotlight',
+        transition: 'ease-in-out',
+        spotlight: {
+          area: { x: 0.1, y: 0.1, width: 0.3, height: 0.3 },
+          effect: 'dim',
+          strength: 0.5,
+          blur: 8,
+          roundness: 0.05,
+        },
+      },
+      {
+        id: 's1',
+        at: 1,
+        family: 'spotlight',
+        spotlight: {
+          area: { x: 0.4, y: 0.4, width: 0.4, height: 0.4 },
+          effect: 'blur',
+          strength: 0.8,
+          blur: 20,
+          roundness: 0.2,
+        },
+      },
+    ];
+    expect(parseQuickEditFocusKeys(spotlightKeys, 'spotlight')).toEqual(spotlightKeys);
+
+    const lensKeys: QuickEditLensFocusKey[] = [
+      {
+        id: 'l0',
+        at: 0.2,
+        family: 'lens',
+        transition: 'hold',
+        spotlight: {
+          area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+          magnification: 2,
+          lensOptics: 'flat',
+          lensShape: 'rounded',
+          lensEdgeWidth: 8,
+          roundness: 0.1,
+        },
+      },
+      {
+        id: 'l1',
+        at: 0.8,
+        family: 'lens',
+        spotlight: {
+          area: { x: 0.5, y: 0.5, width: 0.3, height: 0.3 },
+          magnification: 3,
+          lensOptics: 'optical',
+          lensShape: 'circle',
+          lensEdgeWidth: 16,
+          roundness: 0.5,
+        },
+      },
+    ];
+    expect(parseQuickEditFocusKeys(lensKeys, 'lens')).toEqual(lensKeys);
+
+    const borderKeys: QuickEditBorderFocusKey[] = [
+      {
+        id: 'b0',
+        at: 0,
+        family: 'border',
+        transition: 'linear',
+        border: {
+          area: { x: 0.1, y: 0.1, width: 0.3, height: 0.3 },
+          color: '#ff0000ff',
+          width: 2,
+          roundness: 0.05,
+          style: 'solid',
+        },
+      },
+      {
+        id: 'b1',
+        at: 1,
+        family: 'border',
+        border: {
+          area: { x: 0.3, y: 0.3, width: 0.5, height: 0.5 },
+          color: '#0000ffff',
+          width: 8,
+          roundness: 0.2,
+          style: 'dashed',
+        },
+      },
+    ];
+    expect(parseQuickEditFocusKeys(borderKeys, 'border')).toEqual(borderKeys);
+
+    const spatialKeys: QuickEditSpatialFocusKey[] = [
+      {
+        id: 'p0',
+        at: 0,
+        family: '3d',
+        transition: 'linear',
+        perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: 10 },
+        depthOfField: { ...DEFAULT_CAMERA_DEPTH, enabled: true, mode: 'area' },
+      },
+      {
+        id: 'p1',
+        at: 1,
+        family: '3d',
+        perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateY: -20 },
+      },
+    ];
+    expect(parseQuickEditFocusKeys(spatialKeys, '3d')).toEqual(spatialKeys);
+
+    const atCap = Array.from({ length: MAX_QUICK_EDIT_FOCUS_KEYS }, (_, i) =>
+      zoomKey(`k-${i}`, i / (MAX_QUICK_EDIT_FOCUS_KEYS - 1), 1.5)
+    );
+    expect(parseQuickEditFocusKeys(atCap, 'zoom')).toHaveLength(MAX_QUICK_EDIT_FOCUS_KEYS);
+    const overCap = Array.from({ length: MAX_QUICK_EDIT_FOCUS_KEYS + 1 }, (_, i) =>
+      zoomKey(`k-${i}`, i / MAX_QUICK_EDIT_FOCUS_KEYS, 1.5)
+    );
+    expect(parseQuickEditFocusKeys(overCap, 'zoom')).toBeNull();
+  });
+
+  it('rejects empty, duplicate, unordered, terminal-transition, or mismatched keys', () => {
+    expect(parseQuickEditFocusKeys([], 'zoom')).toBeNull();
+    expect(parseQuickEditFocusKeys([zoomKey('a', 0, 2, 0.5, 0.5, 'linear')], 'zoom')).toBeNull();
+    expect(
+      parseQuickEditFocusKeys([zoomKey('a', 0.5, 2), zoomKey('a', 0.8, 3)], 'zoom')
+    ).toBeNull();
+    expect(
+      parseQuickEditFocusKeys([zoomKey('a', 0.5, 2), zoomKey('b', 0.5, 3)], 'zoom')
+    ).toBeNull();
+    expect(
+      parseQuickEditFocusKeys([zoomKey('a', 0.7, 2), zoomKey('b', 0.3, 3)], 'zoom')
+    ).toBeNull();
+    expect(parseQuickEditFocusKeys([zoomKey('a', -0.01, 2)], 'zoom')).toBeNull();
+    expect(parseQuickEditFocusKeys([zoomKey('a', 1.01, 2)], 'zoom')).toBeNull();
+    expect(parseQuickEditFocusKeys([zoomKey('a', 0.5, 2)], 'border')).toBeNull();
+    expect(parseQuickEditFocusKeys([{ ...zoomKey('a', 0.5, 2), extra: true }], 'zoom')).toBeNull();
+    expect(
+      parseQuickEditFocusKeys(
+        [
+          {
+            id: 'a',
+            at: 0.5,
+            family: 'zoom',
+            transform: { scale: 2, centerX: 0.5, centerY: 0.5, spatial: {} },
+          },
+        ],
+        'zoom'
+      )
+    ).toBeNull();
+    expect(
+      parseQuickEditFocusKeys(
+        [
+          {
+            id: 's0',
+            at: 0.5,
+            family: 'spotlight',
+            spotlight: {
+              area: { x: 0.1, y: 0.1, width: 0.3, height: 0.3 },
+              effect: 'magnify',
+              strength: 0.5,
+              blur: 8,
+              roundness: 0.05,
+            },
+          },
+        ],
+        'spotlight'
+      )
+    ).toBeNull();
+  });
+});
+
+describe('family evaluators and exact two-sided boundaries', () => {
+  it('holds outside the first/last key without extrapolation and respects linear, ease-in-out, and hold', () => {
+    const region = {
+      ...createQuickEditZoomRegion({ id: 'z', at: 0, duration: 10 }),
+      keys: [
+        zoomKey('k0', 0.2, 2, 0.25, 0.25, 'hold'),
+        zoomKey('k1', 0.5, 3, 0.5, 0.5, 'linear'),
+        zoomKey('k2', 0.8, 4, 0.75, 0.75),
+      ],
+    };
+    expect(evaluateQuickEditZoomKeyAtPhase(region, 0)).toEqual({
+      scale: 2,
+      centerX: 0.25,
+      centerY: 0.25,
+    });
+    expect(evaluateQuickEditZoomKeyAtPhase(region, 0.2)).toEqual({
+      scale: 2,
+      centerX: 0.25,
+      centerY: 0.25,
+    });
+    expect(evaluateQuickEditZoomKeyAtPhase(region, 0.5 - 1e-9)).toEqual({
+      scale: 2,
+      centerX: 0.25,
+      centerY: 0.25,
+    });
+    expect(evaluateQuickEditZoomKeyAtPhase(region, 0.5)).toEqual({
+      scale: 3,
+      centerX: 0.5,
+      centerY: 0.5,
+    });
+    expect(evaluateQuickEditZoomKeyAtPhase(region, 0.65).scale).toBeCloseTo(3.5, 10);
+    expect(evaluateQuickEditZoomKeyAtPhase(region, 0.8)).toEqual({
+      scale: 4,
+      centerX: 0.75,
+      centerY: 0.75,
+    });
+    expect(evaluateQuickEditZoomKeyAtPhase(region, 1)).toEqual({
+      scale: 4,
+      centerX: 0.75,
+      centerY: 0.75,
+    });
+
+    const eased = {
+      ...region,
+      keys: [zoomKey('e0', 0, 2, 0.5, 0.5), zoomKey('e1', 1, 3, 0.5, 0.5)],
+    };
+    expect(evaluateQuickEditZoomKeyAtPhase(eased, 0.25).scale).toBeCloseTo(2 + 0.15625, 10);
+  });
+
+  it('interpolates border RGBA colors and switches discrete border style only at t >= 1', () => {
+    const region = {
+      ...createQuickEditZoomRegion({ id: 'b', at: 0, duration: 10 }),
+      border: createQuickEditBorder(),
+      keys: [
+        {
+          id: 'b0',
+          at: 0,
+          family: 'border' as const,
+          transition: 'linear' as const,
+          border: {
+            area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+            color: '#000000ff',
+            width: 2,
+            roundness: 0.1,
+            style: 'solid' as const,
+          },
+        },
+        {
+          id: 'b1',
+          at: 1,
+          family: 'border' as const,
+          border: {
+            area: { x: 0.3, y: 0.5, width: 0.4, height: 0.4 },
+            color: '#ffffffff',
+            width: 10,
+            roundness: 0.3,
+            style: 'dashed' as const,
+          },
+        },
+      ],
+    };
+    const mid = evaluateQuickEditBorderKeyAtPhase(region, 0.5);
+    expect(mid.color).toBe('#808080ff');
+    expect(mid.width).toBeCloseTo(6, 10);
+    expect(mid.roundness).toBeCloseTo(0.2, 10);
+    expect(mid.area).toEqual({
+      x: expect.closeTo(0.2, 10),
+      y: expect.closeTo(0.3, 10),
+      width: expect.closeTo(0.3, 10),
+      height: expect.closeTo(0.3, 10),
+    });
+    expect(mid.style).toBe('solid');
+    expect(evaluateQuickEditBorderKeyAtPhase(region, 1 - 1e-9).style).toBe('solid');
+    expect(evaluateQuickEditBorderKeyAtPhase(region, 1).style).toBe('dashed');
+  });
+
+  it('evaluates spotlight cross-effect blend spans and 3D short-arc roll + legacy A/B materialization', () => {
+    const spotlightRegion = {
+      ...createQuickEditZoomRegion({ id: 's', at: 0, duration: 10 }),
+      spotlight: createQuickEditSpotlight(),
+      keys: [
+        {
+          id: 's0',
+          at: 0,
+          family: 'spotlight' as const,
+          transition: 'linear' as const,
+          spotlight: {
+            area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+            effect: 'dim' as const,
+            strength: 0.6,
+            blur: 0,
+            roundness: 0.1,
+          },
+        },
+        {
+          id: 's1',
+          at: 1,
+          family: 'spotlight' as const,
+          spotlight: {
+            area: { x: 0.5, y: 0.5, width: 0.4, height: 0.4 },
+            effect: 'blur' as const,
+            strength: 0,
+            blur: 16,
+            roundness: 0.2,
+          },
+        },
+      ],
+    };
+    expect(evaluateQuickEditSpotlightKeyAtPhase(spotlightRegion, 0)?.kind).toBe('single');
+    expect(evaluateQuickEditSpotlightKeyAtPhase(spotlightRegion, 0.5)).toMatchObject({
+      kind: 'blend',
+      t: 0.5,
+    });
+    expect(evaluateQuickEditSpotlightKeyAtPhase(spotlightRegion, 1)?.kind).toBe('single');
+
+    const legacy3d = {
+      ...createQuickEditZoomRegion({ id: 'd', at: 0, duration: 10 }),
+      effect: '3d' as const,
+      perspective: {
+        ...DEFAULT_CAMERA_PERSPECTIVE,
+        enabled: true,
+        rotateX: 10,
+        rotateY: -10,
+        rotateZ: 170,
+        strength: 0.4,
+      },
+      spatialMotion: {
+        enabled: true,
+        easing: 'ease-in-out' as const,
+        end: {
+          ...DEFAULT_CAMERA_PERSPECTIVE,
+          enabled: true,
+          rotateX: -10,
+          rotateY: 30,
+          rotateZ: -170,
+          strength: 0.8,
+        },
+      },
+    };
+    let seq = 0;
+    const materialized = materializeLegacySpatialMotionKeys(legacy3d, () => `m-${++seq}`);
+    expect(materialized).toHaveLength(2);
+    expect(materialized[0]?.transition).toBe('ease-in-out');
+    expect(materialized[1]?.transition).toBeUndefined();
+    const { spatialMotion: _legacyMotion, ...legacy3dBase } = legacy3d;
+    const keyframed = { ...legacy3dBase, keys: materialized };
+    for (const u of [0, 0.25, 0.5, 0.75, 1]) {
+      const evaluated = evaluateQuickEditSpatialKeyAtPhase(keyframed, u).perspective!;
+      const legacyPose = cameraSpatialMotionPose(legacy3d, u).perspective!;
+      expect(evaluated.rotateX).toBeCloseTo(legacyPose.rotateX, 10);
+      expect(evaluated.rotateY).toBeCloseTo(legacyPose.rotateY, 10);
+      expect(evaluated.strength).toBeCloseTo(legacyPose.strength, 10);
+    }
+    // Short-arc roll crosses +/-180 through 180 rather than spinning through 0.
+    expect(Math.abs(evaluateQuickEditSpatialKeyAtPhase(keyframed, 0.5).perspective!.rotateZ)).toBe(
+      180
+    );
+  });
+});
+
+describe('authoring helpers, time mapping, and unreachable key recovery', () => {
+  it('inserts, moves without crossing, updates without resetting globals, and deletes cleanly', () => {
+    const base = {
+      ...createQuickEditZoomRegion({ id: 'z', at: 0, duration: 10 }),
+      followCursor: true,
+      linkTo: 'next',
+    };
+    const withFirst = insertQuickEditFocusKey(base, zoomKey('k0', 0.2, 2, 0.2, 0.3, 'linear'))!;
+    expect(withFirst.keys).toHaveLength(1);
+    expect(withFirst.keys?.[0]?.transition).toBeUndefined();
+    expect(withFirst.followCursor).toBe(true);
+    expect(withFirst.linkTo).toBe('next');
+
+    // Rejects colliding gap below MIN_FOCUS_KEY_GAP.
+    expect(
+      insertQuickEditFocusKey(withFirst, zoomKey('k-close', 0.2 + MIN_FOCUS_KEY_GAP / 2, 2.5))
+    ).toBeNull();
+
+    const withSecond = insertQuickEditFocusKey(withFirst, zoomKey('k1', 0.8, 3, 0.8, 0.7))!;
+    expect(withSecond.keys?.map((k) => k.id)).toEqual(['k0', 'k1']);
+
+    // Cannot set outgoing transition on terminal key.
+    expect(updateQuickEditFocusKey(withSecond, 'k1', { transition: 'hold' })).toBeNull();
+    const withHold = updateQuickEditFocusKey(withSecond, 'k0', { transition: 'hold' })!;
+    expect(withHold.keys?.[0]?.transition).toBe('hold');
+    expect(withHold.followCursor).toBe(true);
+
+    // Cannot cross adjacent key when moving.
+    expect(moveQuickEditFocusKey(withHold, 'k0', 0.8)).toBeNull();
+    expect(moveQuickEditFocusKey(withHold, 'k0', 0.85)).toBeNull();
+    const moved = moveQuickEditFocusKey(withHold, 'k0', 0.4)!;
+    expect(moved.keys?.[0]?.at).toBe(0.4);
+
+    // Deleting terminal key strips dangling outgoing transition on the new terminal key.
+    const afterDelete = deleteQuickEditFocusKey(moved, 'k1')!;
+    expect(afterDelete.keys).toHaveLength(1);
+    expect(afterDelete.keys?.[0]?.transition).toBeUndefined();
+
+    // Deleting final key omits `keys` canonically.
+    const empty = deleteQuickEditFocusKey(afterDelete, 'k0')!;
+    expect(empty.keys).toBeUndefined();
+    expect(empty.followCursor).toBe(true);
+  });
+
+  it('maps visible keys across Speed and Freeze, hides cut keys without deletion, and recovers on demand', () => {
+    const authored = {
+      ...createQuickEditZoomRegion({ id: 'z', at: 0, duration: 10 }),
+      visualAnchor: anchorReviewVisualSource({ start: 0, end: 10 }),
+      keys: [
+        zoomKey('k0', 0.1, 1.5, 0.5, 0.5, 'linear'),
+        zoomKey('k-cut', 0.3, 2.5, 0.5, 0.5, 'linear'),
+        zoomKey('k2', 0.7, 3.0, 0.5, 0.5),
+      ],
+    };
+    const segments = buildReviewTimeMap(10, [
+      {
+        id: 'speed',
+        kind: 'speed',
+        start: 0,
+        end: 2,
+        requestedStart: 0,
+        requestedEnd: 2,
+        rate: 2,
+        audio: 'speed',
+      },
+      { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    ]);
+
+    // Source 1.0 (at=0.1) is in 2x speed [0,2) -> result time 0.5.
+    expect(resolveQuickEditFocusKeyPresentedTime(authored, 0.1, segments)).toBeCloseTo(0.5, 6);
+    // Source 3.0 (at=0.3) is inside cut [2,4) -> unreachable (null), authored key stays intact.
+    expect(resolveQuickEditFocusKeyPresentedTime(authored, 0.3, segments)).toBeNull();
+    // Source 7.0 (at=0.7) is after cut [2,4) + 2x speed [0,2) (1s result) -> result time 1 + (7 - 4) = 4.
+    expect(resolveQuickEditFocusKeyPresentedTime(authored, 0.7, segments)).toBeCloseTo(4, 6);
+    expect(authored.keys.map((k) => k.id)).toEqual(['k0', 'k-cut', 'k2']);
+
+    const recovered = recoverUnreachableFocusKey(authored, 'k-cut', segments)!;
+    expect(recovered).not.toBeNull();
+    expect(
+      resolveQuickEditFocusKeyPresentedTime(recovered, recovered.keys![1]!.at, segments)
+    ).not.toBeNull();
+
+    // Freeze inside a visual-anchored region keeps exact presented result time for keys in the freeze.
+    const freezeSegments = buildReviewTimeMap(10, [
+      {
+        id: 'hold',
+        kind: 'freeze',
+        start: 2,
+        end: 2,
+        requestedStart: 2,
+        requestedEnd: 2,
+        duration: 4,
+        frameTime: 2,
+        frameDuration: 0.04,
+      },
+    ]);
+    const frozenRegion = anchorReviewVisual(
+      {
+        ...createQuickEditZoomRegion({ id: 'f', at: 0, duration: 8 }),
+        keys: [zoomKey('f0', 0.5, 2, 0.5, 0.5)],
+      },
+      freezeSegments
+    );
+    expect(resolveQuickEditFocusKeyPresentedTime(frozenRegion, 0.5, freezeSegments)).toBeCloseTo(
+      4,
+      6
+    );
+    expect(
+      evaluateQuickEditFocusPhase(
+        {
+          start: 0,
+          end: 8,
+          phaseClock: {
+            offset: 0,
+            rate: 1,
+            duration: 8,
+            enter: authored.enter,
+            exit: authored.exit,
+          },
+        },
+        4
+      )
+    ).toBeCloseTo(0.5, 10);
+  });
+
+  it('inverts result time to authored phase across cuts, variable speed rates, visual anchors, and Freeze', () => {
+    const segments = buildReviewTimeMap(10, [
+      {
+        id: 'speed-fast',
+        kind: 'speed',
+        start: 0,
+        end: 2,
+        requestedStart: 0,
+        requestedEnd: 2,
+        rate: 2,
+        audio: 'speed',
+      },
+      { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+      {
+        id: 'speed-slow',
+        kind: 'speed',
+        start: 4,
+        end: 6,
+        requestedStart: 4,
+        requestedEnd: 6,
+        rate: 0.5,
+        audio: 'speed',
+      },
+    ]);
+    const visualAnchored = {
+      ...createQuickEditZoomRegion({ id: 'va', at: 0, duration: 10 }),
+      visualAnchor: anchorReviewVisualSource({ start: 0, end: 10 }),
+    };
+    const sourceAnchored = {
+      ...createQuickEditZoomRegion({ id: 'sa', at: 0, duration: 10 }),
+      sourceAnchor: { start: 0, end: 10 },
+    };
+
+    for (const region of [visualAnchored, sourceAnchored]) {
+      for (const phase of [0, 0.05, 0.1, 0.19, 0.45, 0.55, 0.7, 0.9, 1]) {
+        const presented = resolveQuickEditFocusKeyPresentedTime(region, phase, segments);
+        expect(presented).not.toBeNull();
+        const inverted = resolveQuickEditFocusPhaseAtResultTime(region, presented!, segments);
+        expect(inverted).toBeCloseTo(phase, 5);
+      }
+      // Out-of-bounds result times return null.
+      expect(resolveQuickEditFocusPhaseAtResultTime(region, -0.5, segments)).toBeNull();
+      expect(resolveQuickEditFocusPhaseAtResultTime(region, 20, segments)).toBeNull();
+      // Dormant regions return null.
+      expect(
+        resolveQuickEditFocusPhaseAtResultTime({ ...region, dormant: true }, 0.5, segments)
+      ).toBeNull();
+    }
+
+    // Freeze inside a visual-anchored region preserves forward/inverse phase round-trip.
+    const freezeSegments = buildReviewTimeMap(10, [
+      {
+        id: 'hold',
+        kind: 'freeze',
+        start: 2,
+        end: 2,
+        requestedStart: 2,
+        requestedEnd: 2,
+        duration: 4,
+        frameTime: 2,
+        frameDuration: 0.04,
+      },
+    ]);
+    const frozenRegion = anchorReviewVisual(
+      createQuickEditZoomRegion({ id: 'f', at: 0, duration: 8 }),
+      freezeSegments
+    );
+    for (const phase of [0, 0.25, 0.5, 0.75, 1]) {
+      const presented = resolveQuickEditFocusKeyPresentedTime(frozenRegion, phase, freezeSegments);
+      expect(presented).not.toBeNull();
+      expect(
+        resolveQuickEditFocusPhaseAtResultTime(frozenRegion, presented!, freezeSegments)
+      ).toBeCloseTo(phase, 5);
+    }
+  });
+
+  it('authors family keys atomically including legacy 3D materialization and clones keys with unique IDs', () => {
+    let seq = 0;
+    const nextId = () => `k-${++seq}`;
+    const legacy3d = {
+      ...createQuickEditZoomRegion({ id: 'd', at: 0, duration: 10 }),
+      effect: '3d' as const,
+      perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: 10, rotateY: 0 },
+      spatialMotion: {
+        enabled: true,
+        easing: 'linear' as const,
+        end: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: -10, rotateY: 20 },
+      },
+    };
+    const authored = authorQuickEditFocusKeyAtPhase(legacy3d, 0.5, nextId);
+    expect(authored).not.toBeNull();
+    expect(authored!.region.spatialMotion).toBeUndefined();
+    expect(authored!.region.keys?.map((k) => k.at)).toEqual([0, 0.5, 1]);
+    expect(new Set(authored!.region.keys?.map((k) => k.id)).size).toBe(3);
+    expect(authored!.region.keys?.[1]?.id).toBe(authored!.keyId);
+    expect(authored!.region.keys?.[1]?.family).toBe('3d');
+
+    // Refuses colliding phase on legacy 3D endpoints.
+    expect(authorQuickEditFocusKeyAtPhase(legacy3d, 0, nextId)).toBeNull();
+
+    // Cloned keys receive fresh unique IDs while preserving phase and payloads.
+    const cloned = cloneQuickEditFocusKeys(authored!.region.keys, nextId)!;
+    expect(cloned).toHaveLength(3);
+    for (let i = 0; i < cloned.length; i++) {
+      expect(cloned[i]!.id).not.toBe(authored!.region.keys![i]!.id);
+      expect(cloned[i]!.at).toBe(authored!.region.keys![i]!.at);
+    }
+  });
+});

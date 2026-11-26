@@ -21,6 +21,7 @@ import type { ReviewEdit } from '../../features/video/review/types';
 import { createTrackProjection } from './track-projection';
 import * as focusLayout from '../../features/video/review/advanced/focus-layout';
 import { reconcileReviewFocus } from '../../features/video/review/focus-edits';
+import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
 
 vi.mock('../../platform/i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../platform/i18n')>();
@@ -89,6 +90,9 @@ function renderTrack(
     duration?: number;
     compact?: boolean;
     selectedId?: string;
+    selectedKeyId?: string | null;
+    onSelectKey?: Parameters<typeof ReviewZoomTrack>[0]['onSelectKey'];
+    onMoveKey?: Parameters<typeof ReviewZoomTrack>[0]['onMoveKey'];
   }
 ) {
   act(() => {
@@ -111,7 +115,12 @@ function renderTrack(
           toOutputTime={overrides?.toOutputTime ?? ((source: number) => source)}
           projection={overrides?.projection}
           selectedId={overrides?.selectedId ?? null}
+          {...(overrides?.selectedKeyId !== undefined
+            ? { selectedKeyId: overrides.selectedKeyId }
+            : {})}
           onSelect={vi.fn()}
+          {...(overrides?.onSelectKey ? { onSelectKey: overrides.onSelectKey } : {})}
+          {...(overrides?.onMoveKey ? { onMoveKey: overrides.onMoveKey } : {})}
           onDragCommit={onDragCommit}
           {...(overrides?.enabled === undefined ? {} : { enabled: overrides.enabled })}
           {...(overrides?.onLink ? { onLink: overrides.onLink } : {})}
@@ -868,5 +877,227 @@ it.each([false, true])(
     expect(track.blocks).toHaveLength(2);
     expect(track.blocks[0]!.style.top).not.toBe(track.blocks[1]!.style.top);
     expect(track.lane.style.height).toBe('72px');
+  }
+);
+
+it('ignores secondary pointers during a Focus keyframe drag and discards on owner cancel', async () => {
+  const onMoveKey = vi.fn();
+  const keyed: QuickEditZoomRegion = {
+    ...zoom('a', 0, 10),
+    keys: [
+      { id: 'k1', at: 0.2, family: 'zoom', transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 } },
+      { id: 'k2', at: 0.8, family: 'zoom', transform: { scale: 2, centerX: 0.5, centerY: 0.5 } },
+    ],
+  };
+  const track = renderTrack([keyed], vi.fn(), null, {
+    selectedId: 'a',
+    selectedKeyId: 'k1',
+    onMoveKey,
+    onSelectKey: vi.fn(),
+  });
+  const block = track.blocks[0]!;
+  const captured = new Set<number>();
+  Object.assign(block, {
+    setPointerCapture: vi.fn((id: number) => captured.add(id)),
+    hasPointerCapture: vi.fn((id: number) => captured.has(id)),
+    releasePointerCapture: vi.fn((id: number) => captured.delete(id)),
+  });
+  const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      target.dispatchEvent(event);
+    });
+  const k1 = block.querySelector<HTMLElement>('[data-focus-key="k1"]')!;
+  const k2 = block.querySelector<HTMLElement>('[data-focus-key="k2"]')!;
+
+  await dispatchPointer(k1, 'pointerdown', 200, 1);
+  await dispatchPointer(block, 'pointermove', 300, 1);
+  expect(Number.parseFloat(k1.style.left)).toBeCloseTo(30);
+
+  await dispatchPointer(k2, 'pointerdown', 800, 2);
+  await dispatchPointer(block, 'pointermove', 700, 2);
+  await dispatchPointer(block, 'pointerup', 700, 2);
+  await dispatchPointer(block, 'pointercancel', 700, 2);
+  await dispatchPointer(block, 'lostpointercapture', 700, 2);
+  expect(onMoveKey).not.toHaveBeenCalled();
+  expect(Number.parseFloat(k1.style.left)).toBeCloseTo(30);
+
+  await dispatchPointer(block, 'pointerup', 300, 1);
+  expect(onMoveKey).toHaveBeenCalledTimes(1);
+  expect(onMoveKey).toHaveBeenLastCalledWith('a', 'k1', expect.closeTo(0.3, 6));
+
+  await dispatchPointer(k1, 'pointerdown', 200, 3);
+  await dispatchPointer(block, 'pointermove', 350, 3);
+  await dispatchPointer(block, 'pointercancel', 350, 3);
+  await dispatchPointer(block, 'pointerup', 350, 3);
+  expect(onMoveKey).toHaveBeenCalledTimes(1);
+  expect(Number.parseFloat(k1.style.left)).toBeCloseTo(20);
+});
+
+it('retains the last visible Focus keyframe phase instead of clamping into a Cut-hidden neighbor', async () => {
+  const cut: ReviewEdit = {
+    id: 'cut',
+    kind: 'cut',
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+  };
+  const projection = createTrackProjection(10, [cut]);
+  const onMoveKey = vi.fn();
+  const region: QuickEditZoomRegion = {
+    ...zoom('a', 0, 8),
+    sourceAnchor: { start: 0, end: 10 },
+    keys: [
+      { id: 'k1', at: 0.2, family: 'zoom', transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 } },
+      {
+        id: 'kHidden',
+        at: 0.5,
+        family: 'zoom',
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      },
+      { id: 'k3', at: 0.8, family: 'zoom', transform: { scale: 2.5, centerX: 0.5, centerY: 0.5 } },
+    ],
+  };
+  const track = renderTrack([region], vi.fn(), null, {
+    projection,
+    edits: [cut],
+    duration: projection.resultDuration,
+    selectedId: 'a',
+    selectedKeyId: 'k1',
+    onMoveKey,
+    onSelectKey: vi.fn(),
+  });
+  const block = track.blocks[0]!;
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      target.dispatchEvent(event);
+    });
+  const k1 = block.querySelector<HTMLElement>('[data-focus-key="k1"]')!;
+  const k3 = block.querySelector<HTMLElement>('[data-focus-key="k3"]')!;
+
+  // Forward drag across Cut toward visible 0.65 must retain visible 0.3, not clamp to hidden 0.499.
+  await dispatchPointer(k1, 'pointerdown', 200, 1);
+  await dispatchPointer(block, 'pointermove', 300, 1);
+  await dispatchPointer(block, 'pointermove', 650, 1);
+  await dispatchPointer(block, 'pointerup', 650, 1);
+  expect(onMoveKey).toHaveBeenCalledTimes(1);
+  expect(onMoveKey).toHaveBeenLastCalledWith('a', 'k1', expect.closeTo(0.3, 6));
+
+  // Backward drag across Cut toward visible 0.35 must retain visible 0.7, not clamp to hidden 0.501.
+  await dispatchPointer(k3, 'pointerdown', 800, 2);
+  await dispatchPointer(block, 'pointermove', 700, 2);
+  await dispatchPointer(block, 'pointermove', 350, 2);
+  await dispatchPointer(block, 'pointerup', 350, 2);
+  expect(onMoveKey).toHaveBeenCalledTimes(2);
+  expect(onMoveKey).toHaveBeenLastCalledWith('a', 'k3', expect.closeTo(0.7, 6));
+});
+
+it.each([
+  { placement: 'leading', start: 1, holdAt: 1, span: 4 },
+  { placement: 'leading at frame zero', start: 0, holdAt: 0, span: 4 },
+  { placement: 'interior', start: 1, holdAt: 2, span: 4 },
+  { placement: 'trailing', start: 1, holdAt: 3, span: 2 },
+])(
+  'aligns source-anchored Focus key markers and drag after a $placement Hold',
+  async ({ start, holdAt, span }) => {
+    const end = start + 2;
+    const hold: ReviewEdit = {
+      id: 'hold',
+      kind: 'freeze',
+      start: holdAt,
+      end: holdAt,
+      requestedStart: holdAt,
+      requestedEnd: holdAt,
+      duration: 2,
+      frameTime: holdAt,
+      frameDuration: 0.04,
+    };
+    const region = zoom('a', start, end);
+    const authored: QuickEditZoomRegion = {
+      ...region,
+      sourceAnchor: { start, end },
+      keys: [
+        { id: 'early', at: 0.125, family: 'zoom', transform: region.transform },
+        { id: 'k1', at: 0.375, family: 'zoom', transform: region.transform },
+      ],
+    };
+    const regions = reconcileReviewFocus({
+      regions: [authored],
+      duration: 10,
+      before: [],
+      after: [hold],
+      edit: hold,
+      preserveUnderCuts: true,
+    });
+    const projection = createTrackProjection(10, [hold]);
+    const segments = projection.display.parts.map((part) => part.segment);
+    const reconciled = regions[0]!;
+    const presentedTime = resolveQuickEditFocusKeyPresentedTime(reconciled, 0.375, segments);
+    expect(presentedTime).toBeCloseTo(start + span * 0.375, 6);
+
+    const onMoveKey = vi.fn();
+    const track = renderTrack(regions, vi.fn(), null, {
+      projection,
+      edits: [hold],
+      duration: projection.resultDuration,
+      selectedId: 'a',
+      selectedKeyId: 'k1',
+      onMoveKey,
+      onSelectKey: vi.fn(),
+    });
+    const block = track.blocks[0]!;
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const earlyMarker = block.querySelector<HTMLElement>('[data-focus-key="early"]')!;
+    const marker = block.querySelector<HTMLElement>('[data-focus-key="k1"]')!;
+    const laneRect = track.lane.getBoundingClientRect();
+    const blockLeftPercent = Number.parseFloat(block.style.left);
+    const blockWidthPercent = Number.parseFloat(block.style.width);
+    const markerLeftPercent = Number.parseFloat(marker.style.left);
+    const expectedDisplayTime = projection.display.resultToDisplay(presentedTime!);
+    const blockStartDisplay = (blockLeftPercent / 100) * projection.display.duration;
+    const blockWidthDisplay = (blockWidthPercent / 100) * projection.display.duration;
+    expect.soft(blockStartDisplay).toBeCloseTo(start, 6);
+    expect.soft(blockWidthDisplay).toBeCloseTo(span, 6);
+    expect.soft(Number.parseFloat(earlyMarker.style.left)).toBeCloseTo(12.5, 4);
+    expect.soft(markerLeftPercent).toBeCloseTo(37.5, 4);
+    expect
+      .soft(blockStartDisplay + (blockWidthDisplay * markerLeftPercent) / 100)
+      .toBeCloseTo(expectedDisplayTime, 6);
+
+    const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+      act(async () => {
+        const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0 });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+    const markerX =
+      laneRect.left +
+      ((blockLeftPercent + (blockWidthPercent * markerLeftPercent) / 100) / 100) * laneRect.width;
+    const dragPx = 25;
+    const expectedDeltaPhase = ((dragPx / laneRect.width) * projection.display.duration) / span;
+
+    await dispatchPointer(marker, 'pointerdown', markerX, 1);
+    await dispatchPointer(block, 'pointermove', markerX + dragPx, 1);
+    await dispatchPointer(block, 'pointerup', markerX + dragPx, 1);
+
+    expect(onMoveKey).toHaveBeenCalledTimes(1);
+    expect(onMoveKey).toHaveBeenLastCalledWith(
+      'a',
+      'k1',
+      expect.closeTo(0.375 + expectedDeltaPhase, 4)
+    );
   }
 );

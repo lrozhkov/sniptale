@@ -21,7 +21,7 @@ export type { QuickEditVoiceoverAnchor } from '../time-segment';
 import type { QuickEditWebcam } from './webcam';
 import type { ReviewSpeechTranscript } from '../speech-transcript';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 37;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 38;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -163,6 +163,8 @@ export interface QuickEditZoomRegion extends ReviewVisualPlacement {
   linkEasing?: QuickEditZoomLinkEasing;
   /** Camera copies yield to existing intervals and remain editable during a conflict. */
   overlapPolicy?: 'suppress';
+  /** Optional ordered per-keyframe animation values in normalized authored phase [0, 1]. */
+  keys?: import('./focus-keyframes').QuickEditFocusKey[];
   /** Kept but not applied: its interval could not be proven in result time. */
   dormant?: boolean;
 }

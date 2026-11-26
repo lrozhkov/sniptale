@@ -199,12 +199,26 @@ export function projectReviewFocusGroups(
     const spans = projectSourceFocusPhases(
       { sourceStart: anchor.start, sourceEnd: anchor.end, enter: region.enter, exit: region.exit },
       sourceSpans,
-      { splitAtRates: inserted || !!region.border || region.effect === '3d' }
+      {
+        splitAtRates:
+          inserted || !!region.border || region.effect === '3d' || Boolean(region.keys?.length),
+      }
     );
     return spans.map((span, index) => {
       const { linkTo: _linkTo, linkEasing: _linkEasing, ...withoutLink } = region;
       return {
         ...withoutLink,
+        ...(region.keys?.length
+          ? {
+              phaseClock: {
+                offset: span.sourceStart - anchor.start,
+                rate: span.rate,
+                duration: anchor.end - anchor.start,
+                enter: region.enter,
+                exit: region.exit,
+              },
+            }
+          : {}),
         ...(region.effect === '3d'
           ? {
               spatialClock: {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, startTransition, Suspense, useState } from 'react';
+import { act, startTransition, Suspense, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
@@ -11,7 +11,10 @@ import {
   ReviewCursorMotionTrack,
   ReviewCursorMotionAdd,
 } from './cursor-motion-editor';
+import { reviewSelectionSeekTarget } from './use-review-selection';
 import { createTrackProjection } from './track-projection';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { translate } from '../../platform/i18n';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
@@ -37,6 +40,8 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
   let admitted = true;
   function Editor() {
     const [advanced, change] = useState(createQuickEditAdvancedState);
+    const latestAdvanced = useRef(advanced);
+    latestAdvanced.current = advanced;
     const [selection, selectionChange] = useState<ReviewSelection>({ kind: 'none' });
     const [time, seek] = useState(0);
     content = advanced;
@@ -46,21 +51,39 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
         duration: 12,
         time,
         resultTime: time,
-        advanced,
+        advanced: latestAdvanced.current,
         selection,
       })),
       advanced,
       time,
       duration: 12,
       selection,
-      onChange: (cursorMotions) => change((old) => ({ ...old, cursorMotions })),
+      onChange: (cursorMotions) => {
+        latestAdvanced.current = { ...latestAdvanced.current, cursorMotions };
+        change((old) => ({ ...old, cursorMotions }));
+      },
       onEnabledChange: (cursorMotionEnabled) => {
         enabled(cursorMotionEnabled);
+        latestAdvanced.current = { ...latestAdvanced.current, cursorMotionEnabled };
         change((old) => ({ ...old, cursorMotionEnabled }));
       },
       select: (value) => {
         select(value);
         selectionChange(value);
+        const target = reviewSelectionSeekTarget(value, {
+          document: {
+            edits: [],
+            annotations: [],
+            canvasComments: [],
+            advancedContent: latestAdvanced.current,
+          },
+          advanced: latestAdvanced.current,
+          duration: 12,
+          markers: [],
+          sourceTime: time,
+          resultTime: time,
+        });
+        if (target) seek(target.time);
       },
       seek,
       canStart: () => admitted,
@@ -425,6 +448,208 @@ it('skips the cursor lane body for fresh controller callbacks and unrelated live
     ).toBe(`${(2 / 12) * 100}%`);
   } finally {
     act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('ignores secondary pointers during a Cursor point drag and discards on owner cancel', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const motion = {
+    id: 'm1',
+    start: 0,
+    end: 5,
+    enabled: true,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+      { id: 'p1', at: 0.2, x: 0.5, y: 0.5 },
+      { id: 'p2', at: 1, x: 0.8, y: 0.8 },
+    ],
+  };
+  const siblingMotion = { ...motion, id: 'm2', start: 5, end: 10 };
+  const onChange = vi.fn();
+  const projection = createTrackProjection(10, []);
+  function Harness() {
+    const editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({ duration: 10, time: 0 })),
+      advanced: {
+        ...createQuickEditAdvancedState(),
+        cursorMotions: [motion, siblingMotion],
+      },
+      time: 0,
+      duration: 10,
+      selection: { kind: 'cursor-motion', id: 'm1', pointId: 'p1' },
+      onChange,
+      onEnabledChange: vi.fn(),
+      select: vi.fn(),
+      seek: vi.fn(),
+      canStart: () => true,
+      setMessage: vi.fn(),
+      projection,
+    });
+    return <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const pill = host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:m1"]')!;
+    const sibling = host.querySelector<HTMLElement>(
+      '[data-review-removal-key="cursor-motion:m2"]'
+    )!;
+    const siblingCapture = vi.fn();
+    Object.assign(sibling, {
+      setPointerCapture: siblingCapture,
+      hasPointerCapture: () => false,
+    });
+    const captured = new Set<number>();
+    Object.assign(pill, {
+      setPointerCapture: vi.fn((id: number) => captured.add(id)),
+      hasPointerCapture: vi.fn((id: number) => captured.has(id)),
+      releasePointerCapture: vi.fn((id: number) => captured.delete(id)),
+    });
+    vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1000, 40)
+    );
+    const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+      act(() => {
+        const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey: true });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+    const p1 = pill.querySelector<HTMLElement>('[data-motion-point="p1"]')!;
+
+    dispatchPointer(p1, 'pointerdown', 100, 1);
+    dispatchPointer(pill, 'pointermove', 150, 1);
+    expect(Number.parseFloat(p1.style.left)).toBeCloseTo(30);
+
+    dispatchPointer(pill, 'pointerdown', 800, 2);
+    dispatchPointer(pill, 'pointermove', 700, 2);
+    dispatchPointer(pill, 'pointerup', 700, 2);
+    dispatchPointer(pill, 'pointercancel', 700, 2);
+    dispatchPointer(pill, 'lostpointercapture', 700, 2);
+    dispatchPointer(sibling, 'pointerdown', 750, 2);
+    dispatchPointer(sibling, 'pointermove', 650, 2);
+    dispatchPointer(sibling, 'pointerup', 650, 2);
+    expect(siblingCapture).not.toHaveBeenCalled();
+    expect(onChange).not.toHaveBeenCalled();
+    expect(Number.parseFloat(p1.style.left)).toBeCloseTo(30);
+
+    dispatchPointer(pill, 'pointerup', 150, 1);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]![0][0].points[1].at).toBeCloseTo(0.3, 6);
+
+    dispatchPointer(p1, 'pointerdown', 100, 3);
+    dispatchPointer(pill, 'pointermove', 175, 3);
+    dispatchPointer(pill, 'pointercancel', 175, 3);
+    dispatchPointer(pill, 'pointerup', 175, 3);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(Number.parseFloat(p1.style.left)).toBeCloseTo(20);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('retains the last visible Cursor point phase instead of clamping into a Cut-hidden neighbor', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+  };
+  const projection = createTrackProjection(10, [cut]);
+  const segments = buildReviewTimeMap(10, [cut]);
+  const motion = {
+    id: 'm1',
+    start: 0,
+    end: 10,
+    visualAnchor: anchorReviewVisualSource({ start: 0, end: 10 }),
+    enabled: true,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.1, y: 0.1 },
+      { id: 'p1', at: 0.2, x: 0.3, y: 0.3 },
+      { id: 'pHidden', at: 0.5, x: 0.5, y: 0.5 },
+      { id: 'p3', at: 0.8, x: 0.7, y: 0.7 },
+      { id: 'p4', at: 1, x: 0.9, y: 0.9 },
+    ],
+  };
+  const onChange = vi.fn();
+  function Harness() {
+    const editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({ duration: 10, time: 0 })),
+      advanced: { ...createQuickEditAdvancedState(), cursorMotions: [motion] },
+      time: 0,
+      duration: 8,
+      selection: { kind: 'cursor-motion', id: 'm1', pointId: 'p1' },
+      onChange,
+      onEnabledChange: vi.fn(),
+      select: vi.fn(),
+      seek: vi.fn(),
+      canStart: () => true,
+      setMessage: vi.fn(),
+      projection,
+      segments,
+    });
+    return <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const pill = host.querySelector<HTMLElement>('[data-review-removal-key="cursor-motion:m1"]')!;
+    Object.assign(pill, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    vi.spyOn(pill.parentElement!, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(0, 0, 1000, 40)
+    );
+    const dispatchPointer = (target: Element, type: string, x: number, pointerId: number) =>
+      act(() => {
+        const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, altKey: true });
+        Object.defineProperty(event, 'pointerId', { value: pointerId });
+        target.dispatchEvent(event);
+      });
+    const p1 = pill.querySelector<HTMLElement>('[data-motion-point="p1"]')!;
+    const p3 = pill.querySelector<HTMLElement>('[data-motion-point="p3"]')!;
+
+    // Forward drag across Cut toward visible 0.65 must retain visible 0.3, not clamp to hidden 0.499.
+    dispatchPointer(p1, 'pointerdown', 200, 1);
+    dispatchPointer(pill, 'pointermove', 300, 1);
+    dispatchPointer(pill, 'pointermove', 650, 1);
+    dispatchPointer(pill, 'pointerup', 650, 1);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange.mock.calls[0]![0][0].points[1].at).toBeCloseTo(0.3, 6);
+
+    // Backward drag across Cut toward visible 0.35 must retain visible 0.7, not clamp to hidden 0.501.
+    dispatchPointer(p3, 'pointerdown', 800, 2);
+    dispatchPointer(pill, 'pointermove', 700, 2);
+    dispatchPointer(pill, 'pointermove', 350, 2);
+    dispatchPointer(pill, 'pointerup', 350, 2);
+    expect(onChange).toHaveBeenCalledTimes(2);
+    expect(onChange.mock.calls[1]![0][0].points[3].at).toBeCloseTo(0.7, 6);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

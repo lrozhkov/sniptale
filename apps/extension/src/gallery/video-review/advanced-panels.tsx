@@ -26,6 +26,7 @@ type ReviewAdvancedPanelsProps = {
   cursorPath?: CursorFocusPath;
   cursorAvailable?: boolean | undefined;
   cursorPending?: boolean | undefined;
+  focusTime?: number | undefined;
   zoom: ReturnType<typeof useReviewZoomEditor>;
   /** Optional framing preview mounted inside the selected region inspector. */
   zoomPreview?(region: QuickEditZoomRegion, previewing?: boolean): ReactNode;
@@ -71,6 +72,23 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
       ) : zoomRegion ? (
         <ReviewZoomInspector
           region={zoomRegion}
+          selectedKeyId={args.zoom.selectedKeyId}
+          canAddKey={args.zoom.canAddKeyAtResultTime(zoomRegion.id, args.focusTime ?? null)}
+          onSelectKey={(keyId) => args.zoom.selectKey(zoomRegion.id, keyId)}
+          onAddKey={() => {
+            if (args.focusTime !== undefined)
+              args.zoom.addKeyAtResultTime(zoomRegion.id, args.focusTime);
+            else args.zoom.addKeyAtPlayhead();
+          }}
+          onDeleteKey={(keyId) => args.zoom.deleteKey(zoomRegion.id, keyId)}
+          onRecoverKey={(keyId) => {
+            args.zoom.recoverKey(zoomRegion.id, keyId);
+          }}
+          onChangeKeyTransition={(keyId, transition) =>
+            args.zoom.updateKeyTransition(zoomRegion.id, keyId, transition)
+          }
+          spatialTool={args.zoom.spatialTool}
+          onSpatialToolChange={args.zoom.setSpatialTool}
           conflictSuppressed={
             !zoomRegion.dormant &&
             !resolveQuickEditActiveFocusRegions(args.advanced.zoom.regions).some(

@@ -126,3 +126,66 @@ it('disables drawing and camera override together, persists the switch and resto
   const { cursorMotions: _motions, ...old } = state;
   expect(loadQuickEditAdvancedState({ ...old, schemaVersion: 28 })).not.toBeNull();
 });
+
+it('keeps native parseCursorMotions strict while admitting Gallery per-point easing and mixed curves', () => {
+  const mixed: CursorMotion = {
+    ...motion,
+    start: 0,
+    end: 6,
+    easing: 'linear',
+    points: [
+      { id: 'p0', at: 0, x: 0.1, y: 0.2, easing: 'hold' },
+      { id: 'p1', at: 1 / 3, x: 0.4, y: 0.8, easing: 'linear' },
+      { id: 'p2', at: 2 / 3, x: 0.8, y: 0.4, easing: 'smooth' },
+      { id: 'p3', at: 1, x: 0.9, y: 0.9 },
+    ],
+  };
+
+  // Native default parser boundary refuses Gallery per-point easing.
+  expect(parseCursorMotions([mixed])).toBeNull();
+  expect(parseCursorMotions([mixed], { allowPointEasing: true })).toEqual([mixed]);
+
+  // Terminal point outgoing easing and unknown easing modes are rejected.
+  expect(
+    parseCursorMotions(
+      [
+        {
+          ...mixed,
+          points: mixed.points.map((point, index) =>
+            index === mixed.points.length - 1 ? { ...point, easing: 'linear' } : point
+          ),
+        },
+      ],
+      { allowPointEasing: true }
+    )
+  ).toBeNull();
+  expect(
+    parseCursorMotions(
+      [
+        {
+          ...mixed,
+          points: [{ ...mixed.points[0]!, easing: 'bounce' }, ...mixed.points.slice(1)],
+        },
+      ],
+      { allowPointEasing: true }
+    )
+  ).toBeNull();
+
+  // Hold span [0, 2) stays locked to p0 until exact boundary t = 2.
+  expect(evaluateCursorMotion([mixed], 1.9999)).toMatchObject({ x: 0.1, y: 0.2 });
+  expect(evaluateCursorMotion([mixed], 2)).toMatchObject({ x: 0.4, y: 0.8 });
+
+  // Linear span [2, 4) is pure linear without curvature from the adjacent smooth span [4, 6).
+  const linearMid = evaluateCursorMotion([mixed], 3)!;
+  expect(linearMid.x).toBeCloseTo(0.6, 10);
+  expect(linearMid.y).toBeCloseTo(0.6, 10);
+
+  // Smooth span [4, 6) curves away from linear midpoint and shares the exact curve with camera follow.
+  const smoothMid = evaluateCursorMotion([mixed], 5)!;
+  expect(smoothMid.y).not.toBeCloseTo(0.65, 3);
+  const path = withCursorMotionPath(undefined, [mixed])!;
+  for (const time of [0.5, 1.999, 2, 3, 4, 5, 5.9]) {
+    const drawn = evaluateCursorMotion([mixed], time)!;
+    expect(evaluateReviewCursorFocus(path, time)).toMatchObject({ x: drawn.x, y: drawn.y });
+  }
+});

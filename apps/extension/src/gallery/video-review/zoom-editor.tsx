@@ -21,7 +21,7 @@ import {
 } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import type { ReviewCommandContext } from './command-context';
+import type { ReviewCommandContext, ReviewCommandPort } from './command-context';
 import {
   availableQuickEditZoomRange,
   createQuickEditZoomRegion,
@@ -32,6 +32,22 @@ import {
   updateQuickEditZoomRegion,
   type QuickEditZoomRegionPatch,
 } from '../../features/video/review/advanced/zoom';
+import {
+  MAX_QUICK_EDIT_FOCUS_KEYS,
+  MIN_FOCUS_KEY_GAP,
+  authorQuickEditFocusKeyAtPhase,
+  cloneQuickEditFocusKeys,
+  createQuickEditFocusKeyAtPhase,
+  deleteQuickEditFocusKey,
+  moveQuickEditFocusKey,
+  recoverUnreachableFocusKey,
+  resolveQuickEditFocusKeyPresentedTime,
+  resolveQuickEditFocusPhaseAtResultTime,
+  updateQuickEditFocusKey,
+  type QuickEditFocusKeyEasing,
+  type QuickEditFocusKeyPatch,
+} from '../../features/video/review/advanced/focus-keyframes';
+import type { SpatialAxis, SpatialTool } from './spatial-gesture';
 
 type ZoomState = QuickEditAdvancedState['zoom'];
 
@@ -194,7 +210,7 @@ function applyZoomChange(
 }
 
 /** Reset effect parameters while preserving its authored interval, kind and link relationship. */
-function resetFocusSettings(zoom: ZoomState, id: string): ZoomState {
+function resetFocusSettings(zoom: ZoomState, id: string, selectedKeyId?: string | null): ZoomState {
   const selected = zoom.regions.find((region) => region.id === id);
   if (!selected) return zoom;
   const defaults = withReviewFocusType(
@@ -207,6 +223,28 @@ function resetFocusSettings(zoom: ZoomState, id: string): ZoomState {
     }),
     quickEditFocusType(selected)
   );
+  if (selected.keys?.length || selectedKeyId) {
+    if (!selectedKeyId) return zoom;
+    const defaultKey = createQuickEditFocusKeyAtPhase(defaults, 0, selectedKeyId);
+    if (!defaultKey) return zoom;
+    const keyPatch: QuickEditFocusKeyPatch =
+      defaultKey.family === 'zoom'
+        ? { transform: defaultKey.transform }
+        : defaultKey.family === 'spotlight' || defaultKey.family === 'lens'
+          ? { spotlight: defaultKey.spotlight }
+          : defaultKey.family === 'border'
+            ? { border: defaultKey.border }
+            : {
+                perspective: defaultKey.perspective,
+                depthOfField: defaultKey.depthOfField ?? null,
+              };
+    const updated = updateQuickEditFocusKey(selected, selectedKeyId, keyPatch);
+    if (!updated) return zoom;
+    return {
+      ...zoom,
+      regions: zoom.regions.map((region) => (region.id === id ? updated : region)),
+    };
+  }
   const reset = fitQuickEditZoomTransitions({
     ...defaults,
     ...(selected.timeDomain ? { timeDomain: selected.timeDomain } : {}),
@@ -342,6 +380,7 @@ function applyZoomCommit(
 }
 
 type ZoomEditorArgs = {
+  commands?: ReviewCommandPort;
   setEnabled?(enabled: boolean): void;
   setZoom(update: (zoom: ZoomState) => ZoomState): void;
   zoom: ZoomState;
@@ -349,6 +388,8 @@ type ZoomEditorArgs = {
   timeMap?: readonly ReviewTimeSegment[];
   selection?: string | null;
   onSelectionChange?(id: string | null, context?: ReviewCommandContext): void;
+  selectedKeyId?: string | null;
+  onSelectKey?(id: string, keyId?: string, context?: ReviewCommandContext): void;
   /** Transient gap-link selection; lives beside the region selection, never persisted. */
   linkSelection?: string | null;
   onLinkSelectionChange?(id: string | null): void;
@@ -414,9 +455,11 @@ function duplicateFocus(args: ZoomEditorArgs, id: string): string | null {
   const original = args.zoom.regions.find((item) => item.id === id);
   if (!original || original.dormant) return null;
   const { linkTo: _link, linkEasing: _easing, borderClock: _clock, ...values } = original;
+  const clonedKeys = cloneQuickEditFocusKeys(original.keys, () => crypto.randomUUID());
   const copy: QuickEditZoomRegion = {
     ...structuredClone(values),
     id: `zoom-${crypto.randomUUID()}`,
+    ...(clonedKeys ? { keys: clonedKeys } : {}),
     ...(!original.border && !original.spotlight ? { overlapPolicy: 'suppress' as const } : {}),
   };
   args.setZoom((zoom) => ({
@@ -472,15 +515,31 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
   const setDraft = previewChanges.write;
   const [insertionType, setInsertionType] = useState<ReviewFocusType>('zoom');
   const [drawing, setDrawing] = useState(false);
+  const [spatialTool, setSpatialTool] = useState<SpatialTool>('tilt');
+  const [spatialAxis, setSpatialAxis] = useState<SpatialAxis>('both');
   const [localSelection, setLocalSelection] = useState<string | null>(null);
+  const [localKeySelection, setLocalKeySelection] = useState<string | null>(null);
   const selection = args.selection === undefined ? localSelection : args.selection;
+  const selectedKeyId = args.selectedKeyId === undefined ? localKeySelection : args.selectedKeyId;
   useEffect(() => {
     setDraft(null);
+    setSpatialTool('tilt');
+    setSpatialAxis('both');
   }, [selection, setDraft]);
+  useEffect(() => {
+    setDraft(null);
+  }, [selectedKeyId, setDraft]);
   const setSelection = (id: string | null, context?: ReviewCommandContext) => {
     if (args.selection === undefined) setLocalSelection(id);
+    if (args.selectedKeyId === undefined) setLocalKeySelection(null);
     if (context) args.onSelectionChange?.(id, context);
     else args.onSelectionChange?.(id);
+  };
+  const selectKey = (id: string, keyId?: string, context?: ReviewCommandContext) => {
+    if (args.selection === undefined) setLocalSelection(id);
+    if (args.selectedKeyId === undefined) setLocalKeySelection(keyId ?? null);
+    if (args.onSelectKey) args.onSelectKey(id, keyId, context);
+    else setSelection(id, context);
   };
   const [localLinkSelection, setLocalLinkSelection] = useState<string | null>(null);
   const linkSelection = args.linkSelection === undefined ? localLinkSelection : args.linkSelection;
@@ -499,7 +558,11 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     }));
     setSelection(selection === id ? null : selection);
   };
-  const resetPosition = (id: string) => args.setZoom((zoom) => resetFocusSettings(zoom, id));
+  const resetPosition = (id: string) => {
+    setDraft(null);
+    const keyId = selection === id ? selectedKeyId : null;
+    args.setZoom((zoom) => resetFocusSettings(zoom, id, keyId));
+  };
   const change = (id: string, patch: QuickEditZoomRegionPatch) => {
     setDraft(null);
     args.setZoom((zoom) => applyZoomChange(args.timelineDuration, zoom, id, patch, args.timeMap));
@@ -564,13 +627,189 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     });
   const selected = (zoom: ZoomState): QuickEditZoomRegion | null =>
     zoom.regions.find((item) => item.id === selection) ?? null;
+  const commitFocusKeyAtPhase = (
+    regionId: string,
+    phase: number,
+    context?: ReviewCommandContext
+  ): string | null => {
+    const sourceRegions = context ? context.advanced.zoom.regions : args.zoom.regions;
+    const region = sourceRegions.find((item) => item.id === regionId);
+    if (!region || region.dormant) return null;
+    const authored = authorQuickEditFocusKeyAtPhase(region, phase, () => crypto.randomUUID());
+    if (!authored) return null;
+    args.setZoom((zoom) => ({
+      ...zoom,
+      regions: zoom.regions.map((item) => (item.id === regionId ? authored.region : item)),
+    }));
+    selectKey(regionId, authored.keyId, context);
+    return authored.keyId;
+  };
+  const commitFocusKeyAtResultTime = (
+    regionId: string,
+    resultTime: number,
+    context?: ReviewCommandContext
+  ): string | null => {
+    const sourceRegions = context ? context.advanced.zoom.regions : args.zoom.regions;
+    const region = sourceRegions.find((item) => item.id === regionId);
+    if (!region || region.dormant) return null;
+    const timeMap = context
+      ? buildReviewTimeMap(context.scope.sourceDuration, context.document.edits)
+      : args.timeMap;
+    const phase = resolveQuickEditFocusPhaseAtResultTime(region, resultTime, timeMap);
+    if (phase === null) return null;
+    return commitFocusKeyAtPhase(regionId, phase, context);
+  };
+  const admitFocusKey = (
+    run: (accepted: ReviewCommandContext) => string | null,
+    supplied?: ReviewCommandContext
+  ): string | null => {
+    const commands = args.commands;
+    if (supplied) {
+      if (commands && !commands.isCurrent(supplied, 'temporal')) return null;
+      return run(supplied);
+    }
+    if (!commands) return null;
+    const captured = commands.capture();
+    if (!captured) return null;
+    let created: string | null = null;
+    commands.admit(captured, (accepted) => {
+      const unchanged = commands.isCurrent(
+        accepted,
+        'temporal',
+        (current) =>
+          JSON.stringify(current.advanced.zoom.regions) ===
+          JSON.stringify(accepted.advanced.zoom.regions)
+      );
+      if (unchanged) created = run(accepted);
+    });
+    return created;
+  };
+  const addKeyAtPhase = (
+    regionId: string,
+    phase: number,
+    context?: ReviewCommandContext
+  ): string | null =>
+    args.commands
+      ? admitFocusKey((accepted) => commitFocusKeyAtPhase(regionId, phase, accepted), context)
+      : commitFocusKeyAtPhase(regionId, phase, context);
+  const addKeyAtResultTime = (
+    regionId: string,
+    resultTime: number,
+    context?: ReviewCommandContext
+  ): string | null =>
+    args.commands
+      ? admitFocusKey(
+          (accepted) => commitFocusKeyAtResultTime(regionId, resultTime, accepted),
+          context
+        )
+      : commitFocusKeyAtResultTime(regionId, resultTime, context);
+  const addKeyAtPlayhead = (): string | null =>
+    admitFocusKey((accepted) => {
+      if (accepted.selection.kind !== 'zoom' || accepted.position.resultTime === null) return null;
+      return commitFocusKeyAtResultTime(
+        accepted.selection.id,
+        accepted.position.resultTime,
+        accepted
+      );
+    });
+  const canAddKeyAtResultTime = (regionId: string | null, resultTime: number | null): boolean => {
+    if (!regionId || resultTime === null || !Number.isFinite(resultTime)) return false;
+    const region = args.zoom.regions.find((item) => item.id === regionId);
+    if (!region || region.dormant) return false;
+    const existing = region.keys ?? [];
+    if (existing.length >= MAX_QUICK_EDIT_FOCUS_KEYS) return false;
+    const phase = resolveQuickEditFocusPhaseAtResultTime(region, resultTime, args.timeMap);
+    if (phase === null) return false;
+    if (existing.some((item) => Math.abs(item.at - phase) < MIN_FOCUS_KEY_GAP)) return false;
+    if (
+      quickEditFocusType(region) === '3d' &&
+      !existing.length &&
+      region.spatialMotion?.enabled &&
+      (phase < MIN_FOCUS_KEY_GAP || 1 - phase < MIN_FOCUS_KEY_GAP)
+    )
+      return false;
+    return true;
+  };
+  const moveKey = (regionId: string, keyId: string, nextAt: number): void => {
+    args.setZoom((zoom) => {
+      const region = zoom.regions.find((item) => item.id === regionId);
+      if (!region) return zoom;
+      if (resolveQuickEditFocusKeyPresentedTime(region, nextAt, args.timeMap) === null) return zoom;
+      const moved = moveQuickEditFocusKey(region, keyId, nextAt);
+      if (!moved) return zoom;
+      return {
+        ...zoom,
+        regions: zoom.regions.map((item) => (item.id === regionId ? moved : item)),
+      };
+    });
+  };
+  const deleteKey = (regionId: string, keyId: string): void => {
+    args.setZoom((zoom) => {
+      const region = zoom.regions.find((item) => item.id === regionId);
+      if (!region) return zoom;
+      const updated = deleteQuickEditFocusKey(region, keyId);
+      if (!updated) return zoom;
+      return {
+        ...zoom,
+        regions: zoom.regions.map((item) => (item.id === regionId ? updated : item)),
+      };
+    });
+  };
+  const updateKeyTransition = (
+    regionId: string,
+    keyId: string,
+    transition: QuickEditFocusKeyEasing
+  ): void => {
+    args.setZoom((zoom) => {
+      const region = zoom.regions.find((item) => item.id === regionId);
+      if (!region) return zoom;
+      const updated = updateQuickEditFocusKey(region, keyId, { transition });
+      if (!updated) return zoom;
+      return {
+        ...zoom,
+        regions: zoom.regions.map((item) => (item.id === regionId ? updated : item)),
+      };
+    });
+  };
+  const recoverKey = (regionId: string, keyId: string): boolean => {
+    const region = args.zoom.regions.find((item) => item.id === regionId);
+    if (!region) return false;
+    const recovered = recoverUnreachableFocusKey(region, keyId, args.timeMap);
+    if (!recovered || recovered === region) return false;
+    args.setZoom((zoom) => {
+      const current = zoom.regions.find((item) => item.id === regionId);
+      if (!current) return zoom;
+      const next = recoverUnreachableFocusKey(current, keyId, args.timeMap);
+      if (!next || next === current) return zoom;
+      return {
+        ...zoom,
+        regions: zoom.regions.map((item) => (item.id === regionId ? next : item)),
+      };
+    });
+    selectKey(regionId, keyId);
+    return true;
+  };
   return {
     insertionType,
     setInsertionType,
     drawing,
     setDrawing,
+    spatialTool,
+    setSpatialTool,
+    spatialAxis,
+    setSpatialAxis,
     selection,
     setSelection,
+    selectedKeyId,
+    selectKey,
+    addKeyAtPhase,
+    addKeyAtResultTime,
+    addKeyAtPlayhead,
+    canAddKeyAtResultTime,
+    moveKey,
+    deleteKey,
+    updateKeyTransition,
+    recoverKey,
     linkSelection,
     setLinkSelection,
     add,
@@ -659,6 +898,8 @@ function focusRevision(region: QuickEditZoomRegion | undefined): string {
     region.border,
     region.perspective,
     region.depthOfField,
+    region.spatialMotion,
+    region.keys,
     region.linkTo,
     region.linkEasing,
     camera.scale,

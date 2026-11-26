@@ -4,6 +4,7 @@ import {
   evaluateCursorActivation,
 } from '../../composition/motion/cursor-orientation';
 import { reviewCursorSpatialSettings } from './cursor-focus-path';
+import { evaluateQuickEditFocusPhase, evaluateQuickEditSpatialKeyAtPhase } from './focus-keyframes';
 import { quickEditFocusType, resolveQuickEditFocusLink } from './focus-layout';
 import type { QuickEditCameraTransform, QuickEditZoomRegion } from './types';
 import {
@@ -20,6 +21,15 @@ export function quickEditRegionNeedsSpatialRenderer(region: QuickEditZoomRegion)
     region.effect === '3d' &&
     region.spatialMotion?.enabled &&
     hasQuickEditPerspective(region.spatialMotion.end)
+  )
+    return true;
+  if (
+    region.effect === '3d' &&
+    region.keys?.some(
+      (key) =>
+        key.family === '3d' &&
+        (hasQuickEditPerspective(key.perspective) || key.depthOfField?.enabled === true)
+    )
   )
     return true;
   if (region.cursorFocus && region.cursorComposition)
@@ -67,6 +77,12 @@ export function quickEditSpatialTargetCamera(
   region: QuickEditZoomRegion,
   timelineTime = region.start
 ): QuickEditCameraTransform {
+  if (region.effect === '3d' && region.keys?.length) {
+    region = evaluateQuickEditSpatialKeyAtPhase(
+      region,
+      evaluateQuickEditFocusPhase(region, timelineTime)
+    );
+  }
   region = reviewCursorSpatialSettings(region, timelineTime);
   if (!quickEditRegionNeedsSpatialRenderer(region)) return region.transform;
   return {

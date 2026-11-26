@@ -11,6 +11,8 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewStageBinding } from './stage-binding';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
+import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
 import {
   DEFAULT_CAMERA_DEPTH,
   DEFAULT_CAMERA_PERSPECTIVE,
@@ -341,3 +343,293 @@ it.each(['plain', 'crop', 'spatial', 'spatial-neighbor'] as const)(
     }
   }
 );
+
+it.each(['spotlight', 'lens'] as const)(
+  'shows full authored %s pose during paused framing inside enter envelope and restores envelope on playback',
+  (kind) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const root = createRoot(document.createElement('div'));
+    const map = buildReviewTimeMap(10, [
+      {
+        id: 'speed',
+        kind: 'speed',
+        start: 0,
+        end: 6,
+        requestedStart: 0,
+        requestedEnd: 6,
+        rate: 2,
+        audio: 'speed',
+      },
+    ]);
+    const baseSpotlight = createQuickEditSpotlight();
+    const selected = {
+      ...createQuickEditZoomRegion({ id: 'focus', at: 1, duration: 2 }),
+      sourceAnchor: { start: 2, end: 6 },
+      enter: { type: 'ease-in-out' as const, duration: 1 },
+      exit: { type: 'ease-in-out' as const, duration: 1 },
+      spotlight:
+        kind === 'lens'
+          ? {
+              ...baseSpotlight,
+              effect: 'magnify' as const,
+              magnification: 2.5,
+              lensShape: 'circle' as const,
+              lensOptics: 'optical' as const,
+            }
+          : {
+              ...baseSpotlight,
+              effect: 'dim' as const,
+              strength: 0.65,
+              reveal: 'contract' as const,
+            },
+      keys: [
+        kind === 'lens'
+          ? {
+              id: 'k1',
+              at: 0.1,
+              family: 'lens' as const,
+              spotlight: {
+                area: { x: 0.25, y: 0.25, width: 0.4, height: 0.4 },
+                magnification: 2.5,
+                lensShape: 'circle' as const,
+                lensOptics: 'optical' as const,
+                roundness: 0.04,
+              },
+            }
+          : {
+              id: 'k1',
+              at: 0.1,
+              family: 'spotlight' as const,
+              spotlight: {
+                area: { x: 0.25, y: 0.25, width: 0.4, height: 0.4 },
+                effect: 'dim' as const,
+                strength: 0.65,
+                blur: 12,
+                roundness: 0.04,
+              },
+            },
+      ],
+    };
+    const projected = projectReviewFocus([selected], map);
+    const presentedTime = resolveQuickEditFocusKeyPresentedTime(selected, 0.1, map)!;
+    const geometry = {
+      output: { width: 320, height: 180 },
+      video: { x: 0, y: 0, width: 320, height: 180 },
+      scale: 1,
+    };
+    const normal = evaluateQuickEditSpotlightsAtTime({
+      ...geometry,
+      regions: projected,
+      time: presentedTime,
+    })[0]!;
+    expect(normal.presence).toBeLessThan(0.9);
+    const authored = evaluateQuickEditSpotlightsAtTime({
+      ...geometry,
+      regions: projected.map((region) => ({
+        ...region,
+        enter: { type: 'none' as const, duration: 0 },
+        exit: { type: 'none' as const, duration: 0 },
+        ...(region.phaseClock
+          ? {
+              phaseClock: {
+                ...region.phaseClock,
+                enter: { type: 'none' as const, duration: 0 },
+                exit: { type: 'none' as const, duration: 0 },
+              },
+            }
+          : {}),
+      })),
+      time: presentedTime,
+    })[0]!;
+    expect(authored.presence).toBe(1);
+    const baseProps: Parameters<typeof ReviewStageBinding>[0] = {
+      url: 'blob:video',
+      source: { width: 320, height: 180, duration: 10, size: 1, mimeType: 'video/webm' },
+      video: { current: null },
+      drawing: false,
+      region: undefined,
+      zoomRegions: projected,
+      focusTimeMap: map,
+      background: { enabled: false },
+      outputTime: presentedTime,
+      time: 2.4,
+      zoomOverlay: {
+        region: selected,
+        onPreview: vi.fn(),
+        onChange: vi.fn(),
+        onInteract: vi.fn(),
+      },
+      selectedFocusKeyId: 'k1',
+      comments: [],
+      annotations: [],
+      canvasComments: {
+        selectedId: null,
+        onSelect: vi.fn(),
+        onPatch: vi.fn(async () => {}),
+        setGeometry: vi.fn(),
+      },
+      overlaysVisible: true,
+      busy: false,
+      onRegion: vi.fn(),
+      onReady: vi.fn(),
+      onTime: vi.fn(),
+      onPlaying: vi.fn(),
+      onError: vi.fn(),
+    };
+    try {
+      act(() => root.render(<ReviewStageBinding {...baseProps} />));
+      const pausedFrame = evaluateQuickEditSpotlightsAtTime({
+        ...geometry,
+        regions: scene!.focus!.regions,
+        time: scene!.focus!.time,
+      })[0]!;
+      expect(pausedFrame).toEqual(authored);
+      expect(scene!.focus!.regions[0]!.phaseClock).toMatchObject({
+        offset: projected[0]!.phaseClock!.offset,
+        rate: projected[0]!.phaseClock!.rate,
+        duration: projected[0]!.phaseClock!.duration,
+      });
+
+      const playingPreview = {
+        playing: true,
+        sourceToResult: (t: number) => t,
+      } as NonNullable<Parameters<typeof ReviewStageBinding>[0]['preview']>;
+      act(() => root.render(<ReviewStageBinding {...baseProps} preview={playingPreview} />));
+      const playingFrame = evaluateQuickEditSpotlightsAtTime({
+        ...geometry,
+        regions: scene!.focus!.regions,
+        time: scene!.focus!.time,
+      })[0]!;
+      expect(playingFrame).toEqual(normal);
+      expect(playingFrame.presence).toBeLessThan(0.9);
+    } finally {
+      act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
+it('does not replace normal scene state at the projected midpoint when a Cut-hidden key is selected', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const root = createRoot(document.createElement('div'));
+  const map = buildReviewTimeMap(10, [
+    {
+      id: 'cut',
+      kind: 'cut',
+      start: 4,
+      end: 6,
+      requestedStart: 4,
+      requestedEnd: 6,
+    },
+  ]);
+  const baseSpotlight = createQuickEditSpotlight();
+  const selected = {
+    ...createQuickEditZoomRegion({ id: 'focus', at: 0, duration: 8 }),
+    sourceAnchor: { start: 0, end: 10 },
+    enter: { type: 'ease-in-out' as const, duration: 1 },
+    exit: { type: 'ease-in-out' as const, duration: 1 },
+    spotlight: { ...baseSpotlight, effect: 'dim' as const, strength: 0.25 },
+    keys: [
+      {
+        id: 'kStart',
+        at: 0.2,
+        family: 'spotlight' as const,
+        spotlight: {
+          area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+          effect: 'dim' as const,
+          strength: 0.25,
+          blur: 12,
+          roundness: 0.04,
+        },
+      },
+      {
+        id: 'kHidden',
+        at: 0.5,
+        family: 'spotlight' as const,
+        spotlight: {
+          area: { x: 0.6, y: 0.6, width: 0.3, height: 0.3 },
+          effect: 'dim' as const,
+          strength: 0.9,
+          blur: 12,
+          roundness: 0.04,
+        },
+      },
+      {
+        id: 'kMid',
+        at: 0.6,
+        family: 'spotlight' as const,
+        spotlight: {
+          area: { x: 0.2, y: 0.2, width: 0.3, height: 0.3 },
+          effect: 'dim' as const,
+          strength: 0.2,
+          blur: 12,
+          roundness: 0.04,
+        },
+      },
+    ],
+  };
+  expect(resolveQuickEditFocusKeyPresentedTime(selected, 0.5, map)).toBeNull();
+  const projected = projectReviewFocus([selected], map);
+  const projectedMidpoint = (projected[0]!.start + projected.at(-1)!.end) / 2;
+  const geometry = {
+    output: { width: 320, height: 180 },
+    video: { x: 0, y: 0, width: 320, height: 180 },
+    scale: 1,
+  };
+  const normal = evaluateQuickEditSpotlightsAtTime({
+    ...geometry,
+    regions: projected,
+    time: projectedMidpoint,
+  })[0]!;
+  try {
+    act(() =>
+      root.render(
+        <ReviewStageBinding
+          url="blob:video"
+          source={{ width: 320, height: 180, duration: 10, size: 1, mimeType: 'video/webm' }}
+          video={{ current: null }}
+          drawing={false}
+          region={undefined}
+          zoomRegions={projected}
+          focusTimeMap={map}
+          background={{ enabled: false }}
+          outputTime={projectedMidpoint}
+          time={6}
+          zoomOverlay={{
+            region: selected,
+            onPreview: vi.fn(),
+            onChange: vi.fn(),
+            onInteract: vi.fn(),
+          }}
+          selectedFocusKeyId="kHidden"
+          comments={[]}
+          annotations={[]}
+          canvasComments={{
+            selectedId: null,
+            onSelect: vi.fn(),
+            onPatch: vi.fn(async () => {}),
+            setGeometry: vi.fn(),
+          }}
+          overlaysVisible
+          busy={false}
+          onRegion={vi.fn()}
+          onReady={vi.fn()}
+          onTime={vi.fn()}
+          onPlaying={vi.fn()}
+          onError={vi.fn()}
+        />
+      )
+    );
+    const rendered = evaluateQuickEditSpotlightsAtTime({
+      ...geometry,
+      regions: scene!.focus!.regions,
+      time: scene!.focus!.time,
+    })[0]!;
+    expect(rendered).toEqual(normal);
+    expect(rendered.dim).toBeCloseTo(0.2, 6);
+    expect(scene!.focus!.regions.every((region) => region.keys?.length === 3)).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

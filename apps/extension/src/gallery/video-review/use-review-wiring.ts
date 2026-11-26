@@ -203,6 +203,17 @@ export function useReviewEditorWiring(args: {
       args.advancedState.setCursorMotions(
         (args.advanced.cursorMotions ?? []).filter((m) => m.id !== id)
       ),
+    deleteCursorMotionPoint: (motionId, pointId) =>
+      args.advancedState.setCursorMotions(
+        (args.advanced.cursorMotions ?? []).map((m) =>
+          m.id === motionId
+            ? {
+                ...m,
+                points: m.points.filter((p) => p.id !== pointId || p.at === 0 || p.at === 1),
+              }
+            : m
+        )
+      ),
     deleteCursorFocus: (id) =>
       args.advancedState.setCursorFocusPath(deleteCursorFocusKey(cursorFocusPath, id)),
     setSelection: args.setActiveSelection,
@@ -236,6 +247,7 @@ export function useReviewEditorWiring(args: {
       args.advancedState.setSourceStyles((styles) => styles.filter((item) => item.id !== id), true),
     deleteText: (id) => text.remove([id]),
     deleteZoom: args.zoom.remove,
+    deleteZoomKey: args.zoom.deleteKey,
     deleteZoomLink: (id) => args.zoom.change(id, { linkTo: null }),
     deleteAudio: audio.removeClip,
     deleteOriginalAudio: audio.removeOriginal,

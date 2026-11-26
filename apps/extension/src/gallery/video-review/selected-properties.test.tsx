@@ -45,6 +45,15 @@ import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header
 import { Palette } from 'lucide-react';
 import type { ReviewSourceStyleEditor } from './use-source-styles';
 import type { ReviewEdit } from '../../features/video/review/types';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../features/video/project/scene/focus-appearance';
+import { DEFAULT_CAMERA_PERSPECTIVE } from '../../features/video/project/motion/spatial';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { evaluateQuickEditSpotlightKeyAtPhase } from '../../features/video/review/advanced/focus-keyframes';
+import { resolveEditableFocusTarget, ReviewFocusPointsSection } from './focus-keyframe-panel';
+import { ReviewZoomInspector } from './zoom-inspector';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -1415,4 +1424,386 @@ it('evaluates Source Style cut overlap against authored source and live freeze s
   expect(renderNotice(freezeStyle, [freezeEdit, cut('cut-boundary', 4, 5)])).toBeNull();
   // Ordinary removed-freeze state is not reported as a Cut overlap even when a cut spans its former sourceTime.
   expect(renderNotice(freezeStyle, [cut('cut-removed-freeze', 3, 5)])).toBeNull();
+});
+
+it('scopes Focus keyframe adapter writes to the selected key across all 5 families and preserves globals', () => {
+  // Zoom: updates only k1 while preserving k2 and root transform/followCursor.
+  const zoomRegion = {
+    ...createQuickEditZoomRegion({ id: 'z1', at: 0, duration: 4 }),
+    followCursor: true,
+    keys: [
+      {
+        id: 'k1',
+        at: 0.25,
+        family: 'zoom' as const,
+        transform: { scale: 2, centerX: 0.2, centerY: 0.3 },
+      },
+      {
+        id: 'k2',
+        at: 0.75,
+        family: 'zoom' as const,
+        transform: { scale: 3, centerX: 0.8, centerY: 0.7 },
+      },
+    ],
+  };
+  const zoomTarget = resolveEditableFocusTarget(zoomRegion, 'k1');
+  expect(zoomTarget.editableRegion.transform).toEqual({ scale: 2, centerX: 0.2, centerY: 0.3 });
+  const zoomPatch = zoomTarget.toRegionPatch({ centerX: 0.4, scale: 2.5 });
+  expect(zoomPatch?.scale).toBeUndefined();
+  expect(zoomPatch?.centerX).toBeUndefined();
+  expect(zoomPatch?.keys?.[0]).toMatchObject({
+    id: 'k1',
+    transform: { scale: 2.5, centerX: 0.4, centerY: 0.3 },
+  });
+  expect(zoomPatch?.keys?.[1]).toEqual(zoomRegion.keys[1]);
+
+  // Spotlight & Lens & Border: updates only selected key area while leaving root reveal/motion untouched.
+  const baseSpotlight = createQuickEditSpotlight();
+  const spotlightRegion = {
+    ...createQuickEditZoomRegion({ id: 's1', at: 0, duration: 4 }),
+    spotlight: baseSpotlight,
+    keys: [
+      {
+        id: 'sk1',
+        at: 0.3,
+        family: 'spotlight' as const,
+        spotlight: {
+          area: { x: 0.1, y: 0.1, width: 0.3, height: 0.3 },
+          effect: 'dim' as const,
+          strength: 0.6,
+          blur: 8,
+          roundness: 0.05,
+        },
+      },
+    ],
+  };
+  const spotTarget = resolveEditableFocusTarget(spotlightRegion, 'sk1');
+  const spotPatch = spotTarget.toRegionPatch({
+    spotlight: {
+      ...spotTarget.editableRegion.spotlight!,
+      area: { x: 0.2, y: 0.2, width: 0.3, height: 0.3 },
+    },
+  });
+  expect(spotPatch?.spotlight).toBeUndefined();
+  expect(spotPatch?.keys?.[0]).toMatchObject({
+    id: 'sk1',
+    spotlight: { area: { x: 0.2, y: 0.2, width: 0.3, height: 0.3 } },
+  });
+
+  const lensRegion = {
+    ...createQuickEditZoomRegion({ id: 'l1', at: 0, duration: 4 }),
+    spotlight: {
+      ...baseSpotlight,
+      effect: 'magnify' as const,
+      magnification: 2,
+      lensShape: 'circle' as const,
+    },
+    keys: [
+      {
+        id: 'lk1',
+        at: 0.4,
+        family: 'lens' as const,
+        spotlight: {
+          area: { x: 0.2, y: 0.2, width: 0.25, height: 0.25 },
+          magnification: 2.5,
+          lensOptics: 'flat' as const,
+          lensShape: 'circle' as const,
+          roundness: 0.1,
+        },
+      },
+    ],
+  };
+  const lensTarget = resolveEditableFocusTarget(lensRegion, 'lk1');
+  const lensPatch = lensTarget.toRegionPatch({
+    spotlight: { ...lensTarget.editableRegion.spotlight!, magnification: 3 },
+  });
+  expect(lensPatch?.spotlight).toBeUndefined();
+  expect(lensPatch?.keys?.[0]).toMatchObject({ id: 'lk1', spotlight: { magnification: 3 } });
+
+  const baseBorder = createQuickEditBorder();
+  const borderRegion = {
+    ...createQuickEditZoomRegion({ id: 'b1', at: 0, duration: 4 }),
+    border: baseBorder,
+    keys: [
+      {
+        id: 'bk1',
+        at: 0.5,
+        family: 'border' as const,
+        border: {
+          area: { x: 0.15, y: 0.15, width: 0.4, height: 0.4 },
+          color: '#ff0000ff',
+          width: 4,
+          roundness: 0.08,
+          style: 'solid' as const,
+        },
+      },
+    ],
+  };
+  const borderTarget = resolveEditableFocusTarget(borderRegion, 'bk1');
+  const borderPatch = borderTarget.toRegionPatch({
+    border: { ...borderTarget.editableRegion.border!, width: 8 },
+  });
+  expect(borderPatch?.border).toBeUndefined();
+  expect(borderPatch?.keys?.[0]).toMatchObject({ id: 'bk1', border: { width: 8 } });
+
+  // 3D: updates only selected key perspective, strips stray zoom transform and legacy spatialMotion.
+  const spatialRegion = {
+    ...createQuickEditZoomRegion({ id: 'd1', at: 0, duration: 4 }),
+    effect: '3d' as const,
+    perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: -10, rotateY: 10 },
+    keys: [
+      {
+        id: 'dk1',
+        at: 0.2,
+        family: '3d' as const,
+        perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: -15, rotateY: 20 },
+      },
+      {
+        id: 'dk2',
+        at: 0.8,
+        family: '3d' as const,
+        perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: 5, rotateY: -5 },
+      },
+    ],
+  };
+  const spatialTarget = resolveEditableFocusTarget(spatialRegion, 'dk1');
+  const spatialPatch = spatialTarget.toRegionPatch({
+    centerX: 0.1,
+    spatialMotion: {
+      enabled: true,
+      easing: 'linear',
+      end: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: 30 },
+    },
+    perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: -25, rotateY: 20 },
+  });
+  expect(spatialPatch?.centerX).toBeUndefined();
+  expect(spatialPatch?.spatialMotion).toBeUndefined();
+  expect(spatialPatch?.perspective).toBeUndefined();
+  expect(spatialPatch?.keys?.[0]).toMatchObject({
+    id: 'dk1',
+    perspective: { rotateX: -25, rotateY: 20 },
+  });
+  expect(spatialPatch?.keys?.[1]).toEqual(spatialRegion.keys[1]);
+  // Stray 2D zoom transform patch on a keyed 3D region produces no global mutation.
+  expect(spatialTarget.toRegionPatch({ centerX: 0.2, centerY: 0.4, scale: 2 })).toBeNull();
+  // Stale or missing selectedKeyId never silently falls back to patching global transform/perspective.
+  expect(
+    resolveEditableFocusTarget(spatialRegion, 'missing-key').toRegionPatch({
+      perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: 30, rotateY: 10 },
+    })
+  ).toBeNull();
+
+  // Legacy unkeyed region passes patches straight through.
+  const legacyRegion = createQuickEditZoomRegion({ id: 'legacy', at: 0, duration: 4 });
+  expect(
+    resolveEditableFocusTarget(legacyRegion, undefined).toRegionPatch({ centerX: 0.3 })
+  ).toEqual({
+    centerX: 0.3,
+  });
+});
+
+it('renders Focus points, terminal transition, hidden-key recovery, and Follow fields', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  const segments = buildReviewTimeMap(10, [
+    { id: 'cut-mid', kind: 'cut', start: 2, end: 6, requestedStart: 2, requestedEnd: 6 },
+  ]);
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'z-pts', at: 0, duration: 8 }),
+    sourceAnchor: { start: 0, end: 8 },
+    followCursor: true,
+    keys: [
+      {
+        id: 'k1',
+        at: 0.125,
+        family: 'zoom' as const,
+        transition: 'linear' as const,
+        transform: { scale: 2, centerX: 0.2, centerY: 0.3 },
+      },
+      {
+        id: 'k2-hidden',
+        at: 0.5,
+        family: 'zoom' as const,
+        transform: { scale: 2.5, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'k3-last',
+        at: 0.875,
+        family: 'zoom' as const,
+        transform: { scale: 3, centerX: 0.8, centerY: 0.7 },
+      },
+    ],
+  };
+  const onRecover = vi.fn();
+  const onTransition = vi.fn();
+
+  // Non-terminal visible key shows outgoing transition, no hidden notice.
+  act(() =>
+    root.render(
+      <ReviewFocusPointsSection
+        region={region}
+        selectedKeyId="k1"
+        segments={segments}
+        canAddKey
+        onSelectKey={vi.fn()}
+        onAddKey={vi.fn()}
+        onDeleteKey={vi.fn()}
+        onChangeTransition={onTransition}
+        onRecoverKey={onRecover}
+      />
+    )
+  );
+  expect(host.querySelectorAll('[data-focus-key-row]')).toHaveLength(3);
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).not.toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyHiddenNotice"]')).toBeNull();
+
+  // Cut-hidden interior key shows recovery notice and invokes onRecoverKey.
+  act(() =>
+    root.render(
+      <ReviewFocusPointsSection
+        region={region}
+        selectedKeyId="k2-hidden"
+        segments={segments}
+        canAddKey
+        onSelectKey={vi.fn()}
+        onAddKey={vi.fn()}
+        onDeleteKey={vi.fn()}
+        onChangeTransition={onTransition}
+        onRecoverKey={onRecover}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyHiddenNotice"]')).not.toBeNull();
+  const recoverButton = host.querySelector(
+    '[data-ui="gallery.videoReview.focusKeyRecover"]'
+  ) as HTMLButtonElement;
+  expect(recoverButton).not.toBeNull();
+  act(() => recoverButton.click());
+  expect(onRecover).toHaveBeenCalledWith('k2-hidden');
+
+  // Terminal key omits outgoing transition control.
+  act(() =>
+    root.render(
+      <ReviewFocusPointsSection
+        region={region}
+        selectedKeyId="k3-last"
+        segments={segments}
+        canAddKey
+        onSelectKey={vi.fn()}
+        onAddKey={vi.fn()}
+        onDeleteKey={vi.fn()}
+        onChangeTransition={onTransition}
+        onRecoverKey={onRecover}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusKeyTransition"]')).toBeNull();
+
+  // ReviewZoomInspector with followCursor ON keeps manual notice and manual coordinates accessible.
+  act(() =>
+    root.render(
+      <ReviewZoomInspector
+        region={region}
+        selectedKeyId="k1"
+        canAddKey
+        onSelectKey={vi.fn()}
+        onAddKey={vi.fn()}
+        onDeleteKey={vi.fn()}
+        onRecoverKey={onRecover}
+        onChangeKeyTransition={onTransition}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusActiveKeyBar"]')).not.toBeNull();
+  expect(
+    host.querySelector('[data-ui="gallery.videoReview.focusFollowManualNotice"]')
+  ).not.toBeNull();
+});
+
+it('uses default Lens appearance instead of custom baseline when optional key fields are absent', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+  const lensRegion = {
+    ...createQuickEditZoomRegion({ id: 'lens-reset', at: 0, duration: 4 }),
+    spotlight: {
+      ...createQuickEditSpotlight(),
+      effect: 'magnify' as const,
+      magnification: 3.4,
+      lensOptics: 'optical' as const,
+      lensShape: 'rounded' as const,
+      lensEdgeWidth: 22,
+      roundness: 0.18,
+    },
+    keys: [
+      {
+        id: 'lk-reset',
+        at: 0.5,
+        family: 'lens' as const,
+        spotlight: {
+          area: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+          lensOptics: 'optical' as const,
+          roundness: 0.04,
+        },
+      },
+    ],
+  };
+
+  const runtime = evaluateQuickEditSpotlightKeyAtPhase(lensRegion, 0.5);
+  expect(runtime?.kind).toBe('single');
+  if (runtime?.kind !== 'single') throw new Error('Expected single spotlight pose.');
+
+  const target = resolveEditableFocusTarget(lensRegion, 'lk-reset');
+  expect(target.editableRegion.spotlight).toEqual(runtime.spotlight);
+  expect(target.editableRegion.spotlight?.lensEdgeWidth).toBeUndefined();
+  expect(target.editableRegion.spotlight?.magnification).toBeUndefined();
+  expect(target.editableRegion.spotlight?.lensShape).toBeUndefined();
+
+  // Editing another key field must keep global baseline untouched and not leak baseline lensEdgeWidth.
+  const patch = target.toRegionPatch({
+    spotlight: { ...target.editableRegion.spotlight!, roundness: 0.1 },
+  });
+  expect(patch?.spotlight).toBeUndefined();
+  expect(patch?.keys?.[0]).toMatchObject({ id: 'lk-reset', spotlight: { roundness: 0.1 } });
+  expect(
+    patch?.keys?.[0]?.family === 'lens' ? patch.keys[0].spotlight.lensEdgeWidth : 'wrong'
+  ).toBeUndefined();
+  expect(lensRegion.spotlight.lensEdgeWidth).toBe(22);
+
+  // Mounted inspector displays the rendered default (8%) rather than the customized global baseline (22%).
+  act(() =>
+    root.render(
+      <ReviewZoomInspector
+        region={lensRegion}
+        selectedKeyId="lk-reset"
+        canAddKey
+        onSelectKey={vi.fn()}
+        onAddKey={vi.fn()}
+        onDeleteKey={vi.fn()}
+        onRecoverKey={vi.fn()}
+        onChangeKeyTransition={vi.fn()}
+        onChange={vi.fn()}
+        onReset={vi.fn()}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  const edgeWidthInput = host.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.clickLensEdgeWidth"]'
+  );
+  expect(edgeWidthInput?.value).toBe('8');
 });

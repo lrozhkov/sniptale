@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { createCanvasComment } from '../../features/video/review/comments';
 import type { ReviewDocument, ReviewSelection } from '../../features/video/review/types';
 import {
@@ -18,6 +19,7 @@ import {
   anchorReviewVisualSource,
 } from '../../features/video/review/visual-anchor';
 import { anchorReviewVoiceover } from '../../features/video/review/voiceover-edits';
+import { cloneReviewTimelineSelection } from './timeline-clone';
 
 const document: ReviewDocument = {
   edits: [{ id: 'e', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 }],
@@ -891,4 +893,147 @@ it('seeks the selected outer Style from inside a peer with its own freeze span',
       { ...baseContext, sourceTime: 4, resultTime: 5 }
     )
   ).toBeNull();
+});
+
+it('seeks exact presented frame for Focus keys and CursorMotion points and does not seek cut-hidden keys', () => {
+  const edits: ReviewDocument['edits'] = [
+    {
+      id: 'speed-2x',
+      kind: 'speed',
+      start: 0,
+      end: 2,
+      requestedStart: 0,
+      requestedEnd: 2,
+      rate: 2,
+      audio: 'speed',
+    },
+    { id: 'cut-mid', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+  ];
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.zoom.regions = [
+    {
+      id: 'z-keyed',
+      start: 0,
+      end: 7,
+      sourceAnchor: { start: 0, end: 10 },
+      visualAnchor: anchorReviewVisualSource({ start: 0, end: 10 }),
+      transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      enter: { type: 'none', duration: 0 },
+      exit: { type: 'none', duration: 0 },
+      keys: [
+        {
+          id: 'k0',
+          at: 0.1,
+          family: 'zoom',
+          transition: 'linear',
+          transform: { scale: 1.5, centerX: 0.25, centerY: 0.25 },
+        },
+        {
+          id: 'k-cut',
+          at: 0.3,
+          family: 'zoom',
+          transition: 'ease-in-out',
+          transform: { scale: 2.5, centerX: 0.5, centerY: 0.5 },
+        },
+        {
+          id: 'k2',
+          at: 0.7,
+          family: 'zoom',
+          transform: { scale: 3, centerX: 0.75, centerY: 0.75 },
+        },
+      ],
+    },
+  ];
+  advanced.cursorMotions = [
+    {
+      id: 'cm-1',
+      start: 0,
+      end: 10,
+      visualAnchor: anchorReviewVisualSource({ start: 0, end: 10 }),
+      enabled: true,
+      shape: 'arrow',
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth',
+      points: [
+        { id: 'p0', at: 0, x: 0.1, y: 0.1, easing: 'linear' },
+        { id: 'p1', at: 0.3, x: 0.5, y: 0.5, easing: 'hold' },
+        { id: 'p2', at: 0.7, x: 0.8, y: 0.8, easing: 'smooth' },
+        { id: 'p3', at: 1, x: 0.9, y: 0.9 },
+      ],
+    },
+  ];
+  const doc = { ...document, edits };
+  const baseContext = {
+    document: doc,
+    advanced,
+    duration: 20,
+    markers: [],
+    sourceTime: 1,
+    resultTime: 0.5,
+  };
+
+  // Focus key k0 is at resultTime 0.5 (already there -> no seek);
+  // k2 is at resultTime 4 (inside same pill -> seeks to 4).
+  expect(
+    reviewSelectionSeekTarget({ kind: 'zoom', id: 'z-keyed', keyId: 'k0' }, baseContext)
+  ).toBeNull();
+  expect(
+    reviewSelectionSeekTarget({ kind: 'zoom', id: 'z-keyed', keyId: 'k2' }, baseContext)
+  ).toEqual({
+    domain: 'result',
+    time: 4,
+  });
+
+  // Cut-hidden Focus key k-cut remains valid in selection without seeking to a neighbor frame.
+  expect(
+    reviewSelectionExists({ kind: 'zoom', id: 'z-keyed', keyId: 'k-cut' }, doc, advanced)
+  ).toBe(true);
+  expect(
+    reviewSelectionSeekTarget({ kind: 'zoom', id: 'z-keyed', keyId: 'k-cut' }, baseContext)
+  ).toBeNull();
+
+  // CursorMotion point p2 seeks to exact resultTime 4; cut-hidden point p1 does not seek.
+  expect(
+    reviewSelectionSeekTarget({ kind: 'cursor-motion', id: 'cm-1', pointId: 'p2' }, baseContext)
+  ).toEqual({ domain: 'result', time: 4 });
+  expect(
+    reviewSelectionSeekTarget({ kind: 'cursor-motion', id: 'cm-1', pointId: 'p1' }, baseContext)
+  ).toBeNull();
+
+  // Cloning Focus and CursorMotion remaps all key/point IDs uniquely and preserves time and easing.
+  const cloneContent = {
+    ...createQuickEditAdvancedContent(),
+    zoom: advanced.zoom,
+    cursorMotions: advanced.cursorMotions,
+  };
+  expect(loadQuickEditAdvancedContentState(cloneContent)).not.toBeNull();
+  let seq = 0;
+  const cloned = cloneReviewTimelineSelection({
+    content: cloneContent,
+    edits,
+    selections: [
+      { kind: 'zoom', id: 'z-keyed' },
+      { kind: 'cursor-motion', id: 'cm-1' },
+    ],
+    duration: 20,
+    id: () => `clone-${++seq}`,
+  });
+  expect(cloned).not.toBeNull();
+  const clonedZoom = cloned!.content.zoom.regions.find((r) => r.id !== 'z-keyed')!;
+  expect(clonedZoom.keys).toHaveLength(3);
+  expect(clonedZoom.keys!.map((k) => k.id)).not.toEqual(['k0', 'k-cut', 'k2']);
+  expect(new Set(clonedZoom.keys!.map((k) => k.id)).size).toBe(3);
+  expect(clonedZoom.keys!.map((k) => k.at)).toEqual([0.1, 0.3, 0.7]);
+  expect(clonedZoom.keys![0]!.transition).toBe('linear');
+  expect(clonedZoom.keys![1]!.transition).toBe('ease-in-out');
+  const clonedMotion = cloned!.content.cursorMotions!.find((m) => m.id !== 'cm-1')!;
+  expect(clonedMotion.points).toHaveLength(4);
+  expect(clonedMotion.points.map((p) => p.id)).not.toEqual(['p0', 'p1', 'p2', 'p3']);
+  expect(new Set(clonedMotion.points.map((p) => p.id)).size).toBe(4);
+  expect(clonedMotion.points.map((p) => p.at)).toEqual([0, 0.3, 0.7, 1]);
+  expect(clonedMotion.points.map((p) => p.easing)).toEqual(['linear', 'hold', 'smooth', undefined]);
 });

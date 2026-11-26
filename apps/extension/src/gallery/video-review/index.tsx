@@ -960,7 +960,10 @@ type PreviewEditorInput = Pick<
   zoom: Pick<
     EditorState['zoom'],
     'selected' | 'previewRegion' | 'preview' | 'previewChanges' | 'change' | 'setSelection'
-  >;
+  > &
+    Partial<
+      Pick<EditorState['zoom'], 'revision' | 'changeAtRevision' | 'spatialTool' | 'spatialAxis'>
+    >;
 } & Pick<EditorState, 'readPosition'>;
 
 /** Root composition adapts editor owners once; preview consumers receive only their own ports. */
@@ -1266,6 +1269,10 @@ export function useReviewPreviewInputs(
         previewChanges: state.zoom.previewChanges,
         change: state.zoom.change,
         setSelection: state.zoom.setSelection,
+        ...(state.zoom.revision ? { revision: state.zoom.revision } : {}),
+        ...(state.zoom.changeAtRevision ? { changeAtRevision: state.zoom.changeAtRevision } : {}),
+        ...(state.zoom.spatialTool ? { spatialTool: state.zoom.spatialTool } : {}),
+        ...(state.zoom.spatialAxis ? { spatialAxis: state.zoom.spatialAxis } : {}),
       },
       authoredZoom: state.advanced.zoom,
       cursorPath,

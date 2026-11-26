@@ -423,3 +423,67 @@ it('refuses Native conversion when sourceStyles are authored without mutating th
   });
   expect(input).toEqual(before);
 });
+
+it('refuses Native conversion for Focus keyframes and per-point CursorMotion easing without data loss', () => {
+  const focusInput = fixture();
+  focusInput.document.advancedContent.zoom = {
+    enabled: true,
+    regions: [
+      {
+        id: 'z-keyed',
+        start: 1,
+        end: 4,
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+        enter: { type: 'ease-in-out', duration: 0.3 },
+        exit: { type: 'ease-in-out', duration: 0.3 },
+        keys: [
+          {
+            id: 'k0',
+            at: 0,
+            family: 'zoom',
+            transition: 'linear',
+            transform: { scale: 1.5, centerX: 0.25, centerY: 0.5 },
+          },
+          {
+            id: 'k1',
+            at: 1,
+            family: 'zoom',
+            transform: { scale: 2.5, centerX: 0.75, centerY: 0.5 },
+          },
+        ],
+      },
+    ],
+  };
+  const focusBefore = structuredClone(focusInput);
+  expect(planReviewProjectConversion(focusInput)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'zoom' }],
+  });
+  expect(focusInput).toEqual(focusBefore);
+
+  const cursorInput = fixture();
+  cursorInput.document.advancedContent.cursorMotions = [
+    {
+      id: 'cm-eased',
+      start: 1,
+      end: 4,
+      enabled: true,
+      shape: 'arrow',
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth',
+      points: [
+        { id: 'p0', at: 0, x: 0.2, y: 0.2, easing: 'hold' },
+        { id: 'p1', at: 1, x: 0.8, y: 0.8 },
+      ],
+    },
+  ];
+  const cursorBefore = structuredClone(cursorInput);
+  expect(planReviewProjectConversion(cursorInput)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'cursorMotions' }],
+  });
+  expect(cursorInput).toEqual(cursorBefore);
+});

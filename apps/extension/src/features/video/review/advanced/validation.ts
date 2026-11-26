@@ -31,7 +31,8 @@ import {
 } from '../../project/motion/spatial';
 import { parseReviewClickAnimations } from './click-animation';
 
-import { quickEditFocusConflicts } from './focus-layout';
+import { quickEditFocusConflicts, quickEditFocusType } from './focus-layout';
+import { parseQuickEditFocusKeys } from './focus-keyframes';
 import { hasSourceStyleCollectionOverlap, MAX_QUICK_EDIT_SOURCE_STYLES } from './source-style';
 import { parseSourceAudioGainRanges } from '../../audio/source-envelope';
 import { parseOriginalAudioMutes, validOriginalAudioMuteBindings } from './original-audio-mutes';
@@ -90,16 +91,19 @@ const MIN_QUICK_EDIT_CAMERA_SCALE = 1;
 const MAX_QUICK_EDIT_ZOOM_REGIONS = 512;
 const MAX_QUICK_EDIT_AUDIO_CLIPS = 512;
 /** Quick-editor timeline coordinates are seconds, bounded like video project durations. */
-function parseReviewCursorMotions(raw: unknown): QuickEditCursorMotion[] | null {
+function parseReviewCursorMotions(
+  raw: unknown,
+  allowPointEasing: boolean
+): QuickEditCursorMotion[] | null {
   if (!Array.isArray(raw) || raw.length > 512) return null;
   if (!raw.some((entry) => isRecord(entry) && entry['visualAnchor'] !== undefined))
-    return parseCursorMotions(raw);
+    return parseCursorMotions(raw, { allowPointEasing });
   const motions: QuickEditCursorMotion[] = [];
   const ids = new Set<string>();
   for (const entry of raw) {
     if (!isRecord(entry)) return null;
     const { visualAnchor: value, ...fields } = entry;
-    const motion = parseCursorMotions([fields])?.[0];
+    const motion = parseCursorMotions([fields], { allowPointEasing })?.[0];
     if (!motion || ids.has(motion.id)) return null;
     const visualAnchor = parseReviewVisualAnchor(value, motion.end - motion.start);
     if (visualAnchor === null || (visualAnchor && motion.phaseClock)) return null;
@@ -331,6 +335,13 @@ function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
   )
     return null;
   if (value['overlapPolicy'] !== undefined && value['overlapPolicy'] !== 'suppress') return null;
+  const focusFamily = quickEditFocusType({
+    ...(value['effect'] === '3d' ? { effect: '3d' as const } : {}),
+    ...(spotlight ? { spotlight } : {}),
+    ...(border ? { border } : {}),
+  });
+  const keys = parseQuickEditFocusKeys(value['keys'], focusFamily);
+  if (keys === null || (keys && spatialMotion?.enabled)) return null;
   return {
     ...(value['timeDomain'] === 'result' ? { timeDomain: 'result' as const } : {}),
     ...(visualAnchor ? { visualAnchor } : {}),
@@ -360,6 +371,7 @@ function parseZoomRegion(value: unknown): QuickEditZoomRegion | null {
       ? { linkEasing: value['linkEasing'] }
       : {}),
     ...(value['overlapPolicy'] === 'suppress' ? { overlapPolicy: 'suppress' as const } : {}),
+    ...(keys ? { keys } : {}),
     ...(typeof value['dormant'] === 'boolean' ? { dormant: value['dormant'] } : {}),
   };
 }
@@ -664,7 +676,12 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
   )
     return null;
   const cursorMotions =
-    raw['cursorMotions'] === undefined ? undefined : parseReviewCursorMotions(raw['cursorMotions']);
+    raw['cursorMotions'] === undefined
+      ? undefined
+      : parseReviewCursorMotions(
+          raw['cursorMotions'],
+          supportsAdvancedSchema(raw['schemaVersion'], 38)
+        );
   if (
     cursorMotions === null ||
     (cursorMotions && !supportsAdvancedSchema(raw['schemaVersion'], 29))
@@ -704,6 +721,11 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     return null;
   if (raw['webcam'] !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 3)) return null;
   const zoom = parseZoomState(raw['zoom'], supportsAdvancedSchema(raw['schemaVersion'], 3));
+  if (
+    zoom?.regions.some((r) => r.keys !== undefined) &&
+    !supportsAdvancedSchema(raw['schemaVersion'], 38)
+  )
+    return null;
   if (
     zoom?.regions.some((r) => r.effect === '3d') &&
     !supportsAdvancedSchema(raw['schemaVersion'], 33)
@@ -878,7 +900,7 @@ function supportsAdvancedSchema(version: unknown, firstHistorical: number): bool
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

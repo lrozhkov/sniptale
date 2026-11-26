@@ -1,4 +1,9 @@
 import { resolveQuickEditActiveFocusRegions } from './focus-layout';
+import {
+  evaluateQuickEditFocusPhase,
+  evaluateQuickEditSpatialKeyAtPhase,
+  evaluateQuickEditZoomKeyAtPhase,
+} from './focus-keyframes';
 import { cameraSpatialMotionPose } from '../../project/motion/spatial';
 import { reviewCursorSpatialSettings } from './cursor-focus-path';
 import { cameraTransitionProgress } from '../../project/motion/transitions';
@@ -83,7 +88,27 @@ export type QuickEditCameraLinkPlan = {
   fit?: WindowCameraLinkFit;
 } & ({ status: 'ready' } | ({ status: 'conflict' } & QuickEditCameraConflict));
 
-function cameraPerspectiveValues(region: QuickEditZoomRegion, time = region.start) {
+function zoomCameraAtPhase(region: QuickEditZoomRegion, phase: number): QuickEditCameraTransform {
+  return region.keys?.length ? evaluateQuickEditZoomKeyAtPhase(region, phase) : region.transform;
+}
+
+function zoomCameraAtTime(region: QuickEditZoomRegion, time: number): QuickEditCameraTransform {
+  return region.keys?.length
+    ? evaluateQuickEditZoomKeyAtPhase(region, evaluateQuickEditFocusPhase(region, time))
+    : region.transform;
+}
+
+function cameraPerspectiveValues(
+  region: QuickEditZoomRegion,
+  time = region.start,
+  fixedPhase?: number
+) {
+  if (region.effect === '3d' && region.keys?.length) {
+    region = evaluateQuickEditSpatialKeyAtPhase(
+      region,
+      fixedPhase ?? evaluateQuickEditFocusPhase(region, time)
+    );
+  }
   region = reviewCursorSpatialSettings(region, time);
   return hasQuickEditPerspective(region.perspective)
     ? [
@@ -106,10 +131,14 @@ function compatibleReviewCameraPhases(left: QuickEditZoomRegion, right: QuickEdi
     enter.type === 'ease-in-out' &&
     exit.duration > 0 &&
     exit.duration === enter.duration;
-  if ((!held && !matchedEase) || left.transform.scale !== right.transform.scale) return false;
   if (
-    JSON.stringify(cameraPerspectiveValues(left, left.end)) !==
-    JSON.stringify(cameraPerspectiveValues(right))
+    (!held && !matchedEase) ||
+    zoomCameraAtPhase(left, 1).scale !== zoomCameraAtPhase(right, 0).scale
+  )
+    return false;
+  if (
+    JSON.stringify(cameraPerspectiveValues(left, left.end, 1)) !==
+    JSON.stringify(cameraPerspectiveValues(right, right.start, 0))
   )
     return false;
   return true;
@@ -229,16 +258,28 @@ export function resolveReviewCameraLinkPlan(
   target: QuickEditZoomRegion,
   scene?: QuickEditCameraSceneInput
 ): QuickEditCameraLinkPlan {
-  const from = evaluateReviewSceneFollow(regions, source, source.end, source.transform, scene);
-  const to = evaluateReviewSceneFollow(regions, target, target.start, target.transform, scene);
+  const from = evaluateReviewSceneFollow(
+    regions,
+    source,
+    source.end,
+    zoomCameraAtPhase(source, 1),
+    scene
+  );
+  const to = evaluateReviewSceneFollow(
+    regions,
+    target,
+    target.start,
+    zoomCameraAtPhase(target, 0),
+    scene
+  );
   const a = cameraTranslation(from),
     b = cameraTranslation(to);
   const changed =
     from.scale !== to.scale ||
     a.x !== b.x ||
     a.y !== b.y ||
-    JSON.stringify(cameraPerspectiveValues(source, source.end)) !==
-      JSON.stringify(cameraPerspectiveValues(target));
+    JSON.stringify(cameraPerspectiveValues(source, source.end, 1)) !==
+      JSON.stringify(cameraPerspectiveValues(target, target.start, 0));
   const discontinuities = changed
     ? [source.end, target.start].map((time) => ({ time, reason: 'nominal' as const }))
     : [];
@@ -334,8 +375,20 @@ function reviewCameraLinkConflict(
   if (!context || !input) return { conflict: conflict('unproven') };
   const endpointFailure = reviewCameraLinkEndpointFailure(regions, source, target, input);
   if (endpointFailure) return { conflict: conflict(endpointFailure.reason, endpointFailure.time) };
-  const from = evaluateReviewSceneFollow(regions, source, source.end, source.transform, input);
-  const to = evaluateReviewSceneFollow(regions, target, target.start, target.transform, input);
+  const from = evaluateReviewSceneFollow(
+    regions,
+    source,
+    source.end,
+    zoomCameraAtPhase(source, 1),
+    input
+  );
+  const to = evaluateReviewSceneFollow(
+    regions,
+    target,
+    target.start,
+    zoomCameraAtPhase(target, 0),
+    input
+  );
   const { output, layout, policy } = reviewCameraGeometryInputs(input, context);
   const key = reviewCameraGapSignature({ source, target, from, to, scene: input, policy });
   let cached = linkProofs.get(context);
@@ -707,7 +760,9 @@ function evaluateQuickEditZoomCameraAtTime(
       regions,
       sample.to,
       sample.phase === 'link' ? sample.to.start : timelineTime,
-      sample.to.transform,
+      sample.phase === 'link'
+        ? zoomCameraAtPhase(sample.to, 0)
+        : zoomCameraAtTime(sample.to, timelineTime),
       scene
     );
   const from =
@@ -717,7 +772,9 @@ function evaluateQuickEditZoomCameraAtTime(
           regions,
           sample.from,
           sample.phase === 'link' ? sample.from.end : timelineTime,
-          sample.from.transform,
+          sample.phase === 'link'
+            ? zoomCameraAtPhase(sample.from, 1)
+            : zoomCameraAtTime(sample.from, timelineTime),
           scene
         )
       : QUICK_EDIT_IDENTITY_CAMERA);
@@ -882,22 +939,29 @@ export function evaluateQuickEditCameraAtTime(
     active
   );
   if (!sample) return camera;
-  const pose = (r: QuickEditZoomRegion, time: number) =>
-    cameraSpatialMotionPose(
-      r,
-      r.spatialClock
-        ? (r.spatialClock.offset + (time - r.start) * r.spatialClock.rate) / r.spatialClock.duration
-        : (time - r.start) / (r.end - r.start)
-    );
+  const pose = (r: QuickEditZoomRegion, time: number, fixedPhase?: number) => {
+    const phase = fixedPhase ?? evaluateQuickEditFocusPhase(r, time);
+    return r.keys?.length
+      ? evaluateQuickEditSpatialKeyAtPhase(r, phase)
+      : cameraSpatialMotionPose(r, phase);
+  };
   return applyReviewCameraSpatial(
     active,
     timelineTime,
     {
       ...sample,
       from: sample.from
-        ? pose(sample.from, sample.phase === 'link' ? sample.from.end : timelineTime)
+        ? pose(
+            sample.from,
+            sample.phase === 'link' ? sample.from.end : timelineTime,
+            sample.phase === 'link' ? 1 : undefined
+          )
         : null,
-      to: pose(sample.to, sample.phase === 'link' ? sample.to.start : timelineTime),
+      to: pose(
+        sample.to,
+        sample.phase === 'link' ? sample.to.start : timelineTime,
+        sample.phase === 'link' ? 0 : undefined
+      ),
     },
     camera
   );

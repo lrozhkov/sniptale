@@ -793,6 +793,27 @@ action-feedback-click-fields.test.tsx',
     testFiles: ['apps/extension/src/gallery/video-review/cursor-path-overlay.test.tsx'],
   },
   {
+    owner: 'gallery-review-focus-keyframe-inspector',
+    productionFile: 'apps/extension/src/gallery/video-review/focus-keyframe-panel.tsx',
+    reason: 'Mounted inspectors and editor commands prove pose isolation, selection and reset.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/selected-properties.test.tsx',
+      'apps/extension/src/gallery/video-review/zoom-editor.test.tsx',
+      'apps/extension/src/gallery/video-review/zoom-inspector.test.tsx',
+    ],
+  },
+  {
+    owner: 'gallery-review-keyframe-timeline-markers',
+    productionFile: 'apps/extension/src/gallery/video-review/keyframe-markers.tsx',
+    reason: 'Focus and Cursor tracks prove marker gestures and exact result-time selection.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/cursor-motion-editor.test.tsx',
+      'apps/extension/src/gallery/video-review/review-selection.integration.test.tsx',
+      'apps/extension/src/gallery/video-review/use-review-selection.test.ts',
+      'apps/extension/src/gallery/video-review/zoom-track.test.tsx',
+    ],
+  },
+  {
     owner: 'gallery-review-result-time-lane-adapters',
     productionFile: 'apps/extension/src/gallery/video-review/timeline-lane-bindings.tsx',
     reason: `Timeline binding and audio placement suites render these adapters with real

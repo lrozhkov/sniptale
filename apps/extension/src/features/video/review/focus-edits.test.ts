@@ -259,3 +259,57 @@ it('holds camera phase without slowing the enter animation before an inserted fr
     );
   }
 });
+
+it('locks keyed sourceAnchor phaseClock across Cut and Speed without deleting hidden keys', () => {
+  const original = {
+    ...focus('keyframed', 0, 10),
+    sourceAnchor: { start: 0, end: 10 },
+    enter: { type: 'none' as const, duration: 0 },
+    exit: { type: 'none' as const, duration: 0 },
+    keys: [
+      {
+        id: 'k0',
+        at: 0,
+        family: 'zoom' as const,
+        transition: 'linear' as const,
+        transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'k1',
+        at: 0.5,
+        family: 'zoom' as const,
+        transition: 'linear' as const,
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      },
+      {
+        id: 'k2',
+        at: 1,
+        family: 'zoom' as const,
+        transform: { scale: 3, centerX: 0.5, centerY: 0.5 },
+      },
+    ],
+  };
+  const map = buildReviewTimeMap(10, [
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 0,
+      end: 4,
+      requestedStart: 0,
+      requestedEnd: 4,
+      rate: 2,
+      audio: 'speed',
+    },
+    cut(4, 6),
+  ]);
+  const projected = projectReviewFocus([original], map);
+  expect(projected).toHaveLength(2);
+  expect(projected[0]?.phaseClock).toMatchObject({ offset: 0, rate: 2, duration: 10 });
+  expect(projected[1]?.phaseClock).toMatchObject({ offset: 6, rate: 1, duration: 10 });
+  // Result t=1 -> source 2 -> phase 0.2 -> scale 1.4.
+  expect(evaluateQuickEditCameraAtTime(projected, 1).scale).toBeCloseTo(1.4, 8);
+  // Result t=4 -> source 8 -> phase 0.8 -> scale 2.6.
+  expect(evaluateQuickEditCameraAtTime(projected, 4).scale).toBeCloseTo(2.6, 8);
+  // Authored key at 0.5 (source 5, inside cut [4,6)) is preserved intact on the authored region.
+  expect(original.keys.map((key) => key.id)).toEqual(['k0', 'k1', 'k2']);
+});

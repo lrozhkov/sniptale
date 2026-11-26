@@ -166,7 +166,7 @@ export type ReviewOperation = { id: string; at: number } & (
  * through the same owner, so a stale edit never hides behind a newer selection.
  */
 export type ReviewSelection =
-  | { kind: 'cursor-motion'; id: string }
+  | { kind: 'cursor-motion'; id: string; pointId?: string }
   | { kind: 'cursor-focus'; id: string; time: number }
   | { kind: 'none' }
   | { kind: 'webcam' }
@@ -180,6 +180,6 @@ export type ReviewSelection =
   | { kind: 'canvas-comment'; id: string }
   | { kind: 'text'; id: string }
   | { kind: 'original-audio'; id: string }
-  | { kind: 'zoom'; id: string }
+  | { kind: 'zoom'; id: string; keyId?: string }
   | { kind: 'zoom-link'; id: string }
   | { kind: 'audio'; lane: 'voiceover' | 'music'; id: string };

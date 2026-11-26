@@ -294,3 +294,190 @@ it('contract phases read canvas dimension accessors for every focus effect', () 
     }
   }
 });
+
+it('evaluates spotlight/lens keys, u=1->u=0 links, and manual coordinates under follow', () => {
+  const video = { x: 0, y: 0, width: 100, height: 100 };
+  const spotlightA = {
+    ...createQuickEditZoomRegion({ id: 'sa', at: 0, duration: 4 }),
+    enter: { type: 'none' as const, duration: 0 },
+    exit: { type: 'none' as const, duration: 0 },
+    linkTo: 'sb',
+    linkEasing: 'linear' as const,
+    spotlight: createQuickEditSpotlight(),
+    keys: [
+      {
+        id: 's0',
+        at: 0,
+        family: 'spotlight' as const,
+        transition: 'linear' as const,
+        spotlight: {
+          area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+          effect: 'dim' as const,
+          strength: 0.8,
+          blur: 0,
+          roundness: 0.1,
+        },
+      },
+      {
+        id: 's1',
+        at: 1,
+        family: 'spotlight' as const,
+        spotlight: {
+          area: { x: 0.5, y: 0.5, width: 0.4, height: 0.4 },
+          effect: 'blur' as const,
+          strength: 0,
+          blur: 20,
+          roundness: 0.2,
+        },
+      },
+    ],
+  };
+  const spotlightB = {
+    ...createQuickEditZoomRegion({ id: 'sb', at: 6, duration: 4 }),
+    enter: { type: 'none' as const, duration: 0 },
+    exit: { type: 'none' as const, duration: 0 },
+    spotlight: createQuickEditSpotlight(),
+    keys: [
+      {
+        id: 'sb0',
+        at: 0,
+        family: 'spotlight' as const,
+        spotlight: {
+          area: { x: 0.1, y: 0.1, width: 0.2, height: 0.2 },
+          effect: 'dim' as const,
+          strength: 0.4,
+          blur: 0,
+          roundness: 0.1,
+        },
+      },
+    ],
+  };
+
+  // Midpoint inside spotlightA cross-blends dim and blur.
+  const mid = evaluateQuickEditSpotlightAtTime({
+    regions: [spotlightA, spotlightB],
+    time: 2,
+    output: video,
+    video,
+    scale: 1,
+  })!;
+  expect(mid.opening).toEqual({ x: 30, y: 30, width: 30, height: 30 });
+  expect(mid.dim).toBeCloseTo(0.4, 8);
+  expect(mid.blur).toBeCloseTo(10, 8);
+
+  // Link gap [4, 6) blends from spotlightA(u=1) blur=20 to spotlightB(u=0) dim=0.4.
+  const linkedMid = evaluateQuickEditSpotlightAtTime({
+    regions: [spotlightA, spotlightB],
+    time: 5,
+    output: video,
+    video,
+    scale: 1,
+  })!;
+  expect(linkedMid.dim).toBeCloseTo(0.2, 8);
+  expect(linkedMid.blur).toBeCloseTo(10, 8);
+
+  // Lens keyframes keep saved manual area when followCursor is toggled on and off.
+  const lens = {
+    ...createQuickEditZoomRegion({ id: 'lens-k', at: 0, duration: 4 }),
+    enter: { type: 'none' as const, duration: 0 },
+    exit: { type: 'none' as const, duration: 0 },
+    spotlight: { ...createQuickEditSpotlight(), effect: 'magnify' as const },
+    followCursor: true,
+    keys: [
+      {
+        id: 'l0',
+        at: 0,
+        family: 'lens' as const,
+        transition: 'linear' as const,
+        spotlight: {
+          area: { x: 0.1, y: 0.2, width: 0.2, height: 0.2 },
+          magnification: 2,
+          lensOptics: 'flat' as const,
+          lensShape: 'rounded' as const,
+          lensEdgeWidth: 6,
+          roundness: 0.1,
+        },
+      },
+      {
+        id: 'l1',
+        at: 1,
+        family: 'lens' as const,
+        spotlight: {
+          area: { x: 0.5, y: 0.4, width: 0.4, height: 0.4 },
+          magnification: 4,
+          lensOptics: 'optical' as const,
+          lensShape: 'rounded' as const,
+          lensEdgeWidth: 14,
+          roundness: 0.2,
+        },
+      },
+    ],
+    cursorFocus: {
+      path: {
+        version: 1 as const,
+        mode: 'follow' as const,
+        gapPolicy: 'hold' as const,
+        smoothing: 0,
+        sensitivity: 0.5,
+        segments: [
+          {
+            id: 'seg',
+            binding: { kind: 'project' as const },
+            start: 0,
+            end: 4,
+            keys: [
+              {
+                id: 'c0',
+                time: 0,
+                x: 0.8,
+                y: 0.8,
+                anchor: 'manual' as const,
+                interpolation: 'linear' as const,
+              },
+              {
+                id: 'c1',
+                time: 4,
+                x: 0.8,
+                y: 0.8,
+                anchor: 'manual' as const,
+                interpolation: 'linear' as const,
+              },
+            ],
+          },
+        ],
+      },
+    },
+  };
+  const followed = evaluateQuickEditSpotlightAtTime({
+    regions: [lens],
+    time: 2,
+    output: video,
+    video,
+    scale: 1,
+  })!;
+  // Interpolated size is 30x30, centered at cursor (80, 80) -> x=65, y=65; scale=3, edgeWidth=10.
+  expect(followed.opening).toEqual({
+    x: expect.closeTo(65, 8),
+    y: expect.closeTo(65, 8),
+    width: expect.closeTo(30, 8),
+    height: expect.closeTo(30, 8),
+  });
+  expect(followed.lens?.scale).toBeCloseTo(3, 8);
+  expect(followed.lens?.edgeWidth).toBeCloseTo(10, 8);
+
+  // Turning followCursor off uses the preserved manual key coordinates without mutation.
+  const manual = evaluateQuickEditSpotlightAtTime({
+    regions: [{ ...lens, followCursor: false }],
+    time: 2,
+    output: video,
+    video,
+    scale: 1,
+  })!;
+  expect(manual.opening).toEqual({
+    x: expect.closeTo(30, 8),
+    y: expect.closeTo(30, 8),
+    width: expect.closeTo(30, 8),
+    height: expect.closeTo(30, 8),
+  });
+  expect(lens.keys[0]?.spotlight.area).toEqual({ x: 0.1, y: 0.2, width: 0.2, height: 0.2 });
+});

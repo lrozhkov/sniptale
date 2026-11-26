@@ -1393,3 +1393,55 @@ it.each([
     test.placement
   );
 });
+
+it('releases hover intent once on lost capture, pointerup, or pointercancel only for the active pointer', () => {
+  const onHoverIntent = vi.fn();
+  const { host, props } = renderTimeline({
+    onHoverIntent,
+    zoomTrack: (
+      <div data-ui="gallery.videoReview.zoomLane">
+        <button
+          type="button"
+          data-focus-key="key-1"
+          onPointerDown={(event) => event.stopPropagation()}
+        />
+      </div>
+    ),
+  });
+  const key = host.querySelector<HTMLButtonElement>('[data-focus-key="key-1"]')!;
+  const dispatchPointer = (type: string, pointerId: number, button = 0) => {
+    const event = new MouseEvent(type, { bubbles: true, button });
+    Object.defineProperty(event, 'pointerId', { value: pointerId });
+    act(() => {
+      key.dispatchEvent(event);
+    });
+  };
+
+  dispatchPointer('pointerdown', 7);
+  expect(onHoverIntent.mock.calls).toEqual([[true]]);
+
+  dispatchPointer('pointerdown', 8);
+  dispatchPointer('lostpointercapture', 8);
+  dispatchPointer('pointerup', 8);
+  dispatchPointer('pointercancel', 8);
+  expect(onHoverIntent.mock.calls).toEqual([[true]]);
+
+  dispatchPointer('lostpointercapture', 7);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+  dispatchPointer('pointerup', 7);
+  dispatchPointer('pointercancel', 7);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+  expect(props.onSeek).not.toHaveBeenCalled();
+
+  onHoverIntent.mockClear();
+  dispatchPointer('pointerdown', 11);
+  dispatchPointer('pointerup', 11);
+  dispatchPointer('lostpointercapture', 11);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+
+  onHoverIntent.mockClear();
+  dispatchPointer('pointerdown', 12);
+  dispatchPointer('pointercancel', 12);
+  dispatchPointer('lostpointercapture', 12);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+});

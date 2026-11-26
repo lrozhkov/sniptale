@@ -7,6 +7,13 @@ import { useReviewZoomEditor, withReviewFocusType } from './zoom-editor';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { reconcileReviewFocus, projectReviewFocus } from '../../features/video/review/focus-edits';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import {
+  createQuickEditBorder,
+  createQuickEditSpotlight,
+} from '../../features/video/project/scene/focus-appearance';
+import { ReviewFocusActiveKeyBar, resolveEditableFocusTarget } from './focus-keyframe-panel';
+import { ReviewZoomInspector } from './zoom-inspector';
+import { translate } from '../../platform/i18n';
 import type {
   QuickEditZoomRegion,
   QuickEditZoomState,
@@ -775,6 +782,55 @@ it('keeps a camera copy inactive through reset and activates it after moving cle
   expect(projectReviewFocus(state.regions).map((r) => r.id)).toEqual(['original', id]);
 });
 
+it.each(['first', null])('preserves the Focus key sequence when resetting target %s', (keyId) => {
+  const original: QuickEditZoomRegion = {
+    ...region('keyed', 2, 5),
+    followCursor: true,
+    keys: [
+      {
+        id: 'first',
+        family: 'zoom',
+        at: 0.2,
+        transition: 'hold',
+        transform: { scale: 2.5, centerX: 0.3, centerY: 0.65 },
+      },
+      {
+        id: 'last',
+        family: 'zoom',
+        at: 0.8,
+        transform: { scale: 3, centerX: 0.6, centerY: 0.45 },
+      },
+    ],
+  };
+  const zoom = { enabled: true, regions: [original] };
+  const setZoom = vi.fn();
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+  function Harness() {
+    editor = useReviewZoomEditor({
+      zoom,
+      setZoom,
+      timelineDuration: 10,
+      selection: original.id,
+      selectedKeyId: keyId,
+    });
+    return null;
+  }
+  act(() => root.render(<Harness />));
+  act(() => editor.resetPosition(original.id));
+  const reset = setZoom.mock.calls.length ? apply(setZoom, zoom) : zoom;
+  expect(reset.regions[0]).toEqual(
+    keyId
+      ? {
+          ...original,
+          keys: [
+            { ...original.keys![0], transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 } },
+            original.keys![1],
+          ],
+        }
+      : original
+  );
+});
+
 it('keeps hidden focus placement through Reset and permits insertion on different footage', () => {
   const focus: QuickEditZoomRegion = {
     ...region('hidden', 2, 5),
@@ -809,4 +865,423 @@ it('keeps hidden focus placement through Reset and permits insertion on differen
     start: 9,
     end: 11,
   });
+});
+
+it('resets selected key pose for spotlight, lens, border, and 3d while keeping siblings', () => {
+  const defaultSpotlight = createQuickEditSpotlight();
+  const defaultBorder = createQuickEditBorder();
+  const cases: Array<{
+    name: string;
+    region: QuickEditZoomRegion;
+    expectedFirstKey: NonNullable<QuickEditZoomRegion['keys']>[number];
+  }> = [
+    {
+      name: 'spotlight',
+      region: {
+        ...withReviewFocusType(region('spot', 1, 5), 'spotlight'),
+        spotlight: { ...defaultSpotlight, reveal: 'contract', exitReveal: 'contract' },
+        linkTo: 'next',
+        keys: [
+          {
+            id: 'k1',
+            family: 'spotlight',
+            at: 0.25,
+            transition: 'linear',
+            spotlight: {
+              area: { x: 0.1, y: 0.1, width: 0.3, height: 0.3 },
+              effect: 'blur',
+              strength: 0.9,
+              blur: 24,
+              roundness: 0.2,
+            },
+          },
+          {
+            id: 'k2',
+            family: 'spotlight',
+            at: 0.75,
+            spotlight: {
+              area: { x: 0.4, y: 0.4, width: 0.4, height: 0.4 },
+              effect: 'dim',
+              strength: 0.4,
+              blur: 6,
+              roundness: 0.1,
+            },
+          },
+        ],
+      },
+      expectedFirstKey: {
+        id: 'k1',
+        family: 'spotlight',
+        at: 0.25,
+        transition: 'linear',
+        spotlight: {
+          area: defaultSpotlight.area,
+          effect: 'dim',
+          strength: defaultSpotlight.strength,
+          blur: defaultSpotlight.blur,
+          roundness: defaultSpotlight.roundness,
+        },
+      },
+    },
+    {
+      name: 'lens',
+      region: {
+        ...withReviewFocusType(region('lens', 1, 5), 'lens'),
+        followCursor: true,
+        spotlight: {
+          ...withReviewFocusType(region('lens', 1, 5), 'lens').spotlight!,
+          reveal: 'contract',
+          exitReveal: 'contract',
+        },
+        keys: [
+          {
+            id: 'k1',
+            family: 'lens',
+            at: 0.2,
+            transition: 'hold',
+            spotlight: {
+              area: { x: 0.1, y: 0.2, width: 0.25, height: 0.25 },
+              magnification: 3.5,
+              lensOptics: 'optical',
+              lensShape: 'rounded',
+              lensEdgeWidth: 16,
+              roundness: 0.3,
+            },
+          },
+          {
+            id: 'k2',
+            family: 'lens',
+            at: 0.8,
+            spotlight: {
+              area: { x: 0.5, y: 0.5, width: 0.3, height: 0.3 },
+              magnification: 2.5,
+              lensOptics: 'flat',
+              lensShape: 'circle',
+              roundness: 0.04,
+            },
+          },
+        ],
+      },
+      expectedFirstKey: {
+        id: 'k1',
+        family: 'lens',
+        at: 0.2,
+        transition: 'hold',
+        spotlight: {
+          area: defaultSpotlight.area,
+          magnification: 2,
+          lensOptics: 'flat',
+          lensShape: 'circle',
+          roundness: defaultSpotlight.roundness,
+        },
+      },
+    },
+    {
+      name: 'border',
+      region: {
+        ...withReviewFocusType(region('border', 1, 5), 'border'),
+        border: { ...defaultBorder, reveal: 'draw', loop: true, motion: 'pulse' },
+        keys: [
+          {
+            id: 'k1',
+            family: 'border',
+            at: 0.3,
+            transition: 'ease-in-out',
+            border: {
+              area: { x: 0.15, y: 0.15, width: 0.4, height: 0.4 },
+              color: '#ff0000ff',
+              width: 10,
+              roundness: 0.25,
+              style: 'dashed',
+            },
+          },
+          {
+            id: 'k2',
+            family: 'border',
+            at: 0.7,
+            border: {
+              area: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
+              color: '#00ff00ff',
+              width: 6,
+              roundness: 0.1,
+              style: 'dotted',
+            },
+          },
+        ],
+      },
+      expectedFirstKey: {
+        id: 'k1',
+        family: 'border',
+        at: 0.3,
+        transition: 'ease-in-out',
+        border: {
+          area: defaultBorder.area,
+          color: defaultBorder.color,
+          width: defaultBorder.width,
+          roundness: defaultBorder.roundness,
+          style: defaultBorder.style,
+        },
+      },
+    },
+    {
+      name: '3d',
+      region: {
+        ...withReviewFocusType(region('spatial', 1, 5), '3d'),
+        cursorComposition: { mode: 'orbit', amount: 0.7, smoothness: 0.4 },
+        linkTo: 'next',
+        keys: [
+          {
+            id: 'k1',
+            family: '3d',
+            at: 0.2,
+            transition: 'linear',
+            perspective: { enabled: true, rotateX: 25, rotateY: -30, rotateZ: 15, strength: 0.9 },
+            depthOfField: {
+              enabled: true,
+              mode: 'area',
+              x: 0.4,
+              y: 0.6,
+              width: 0.3,
+              softness: 0.2,
+              strength: 0.7,
+            },
+          },
+          {
+            id: 'k2',
+            family: '3d',
+            at: 0.9,
+            perspective: { enabled: true, rotateX: -5, rotateY: 5, rotateZ: 0, strength: 0.5 },
+          },
+        ],
+      },
+      expectedFirstKey: {
+        id: 'k1',
+        family: '3d',
+        at: 0.2,
+        transition: 'linear',
+        perspective: { enabled: true, rotateX: -12, rotateY: 18, rotateZ: 0, strength: 0.5 },
+      },
+    },
+  ];
+
+  for (const item of cases) {
+    const zoom: QuickEditZoomState = { enabled: true, regions: [item.region] };
+    const setZoom = vi.fn();
+    let editor!: ReturnType<typeof useReviewZoomEditor>;
+    function Harness() {
+      editor = useReviewZoomEditor({
+        zoom,
+        setZoom,
+        timelineDuration: 10,
+        selection: item.region.id,
+        selectedKeyId: 'k1',
+      });
+      return null;
+    }
+    act(() => root.render(<Harness />));
+    act(() => editor.resetPosition(item.region.id));
+    const reset = apply(setZoom, zoom);
+    expect(reset.regions[0], item.name).toEqual({
+      ...item.region,
+      keys: [item.expectedFirstKey, item.region.keys![1]],
+    });
+    if (item.name === '3d') {
+      expect('depthOfField' in reset.regions[0]!.keys![0]!).toBe(false);
+    }
+  }
+});
+
+it('rejects keyed reset when the selected key disappeared or belongs to another region', () => {
+  const keyed: QuickEditZoomRegion = {
+    ...region('keyed', 2, 5),
+    keys: [
+      {
+        id: 'first',
+        family: 'zoom',
+        at: 0.2,
+        transform: { scale: 2.5, centerX: 0.3, centerY: 0.65 },
+      },
+    ],
+  };
+  const zoom: QuickEditZoomState = { enabled: true, regions: [keyed] };
+  const setZoom = vi.fn();
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+
+  function MissingKeyHarness() {
+    editor = useReviewZoomEditor({
+      zoom,
+      setZoom,
+      timelineDuration: 10,
+      selection: keyed.id,
+      selectedKeyId: 'gone',
+    });
+    return null;
+  }
+  act(() => root.render(<MissingKeyHarness />));
+  act(() => editor.resetPosition(keyed.id));
+  expect(apply(setZoom, zoom)).toBe(zoom);
+
+  // Concurrent removal of the last key before reset executes must not wipe the region.
+  const unkeyedAfterDelete: QuickEditZoomState = {
+    enabled: true,
+    regions: [region('keyed', 2, 5)],
+  };
+  expect(apply(setZoom, unkeyedAfterDelete)).toBe(unkeyedAfterDelete);
+
+  function StaleSelectionHarness() {
+    editor = useReviewZoomEditor({
+      zoom,
+      setZoom,
+      timelineDuration: 10,
+      selection: 'other-region',
+      selectedKeyId: 'first',
+    });
+    return null;
+  }
+  act(() => root.render(<StaleSelectionHarness />));
+  act(() => editor.resetPosition(keyed.id));
+  expect(apply(setZoom, zoom)).toBe(zoom);
+});
+
+it('blocks silent root pose patches and disables Reset on keyed regions without a selected key', () => {
+  const keyed: QuickEditZoomRegion = {
+    ...region('keyed', 2, 5),
+    keys: [
+      {
+        id: 'first',
+        family: 'zoom',
+        at: 0.2,
+        transform: { scale: 2.5, centerX: 0.3, centerY: 0.65 },
+      },
+      {
+        id: 'last',
+        family: 'zoom',
+        at: 0.8,
+        transform: { scale: 3, centerX: 0.6, centerY: 0.45 },
+      },
+    ],
+  };
+  const target = resolveEditableFocusTarget(keyed, null);
+  expect(target.requiresKeySelection).toBe(true);
+  expect(target.toRegionPatch({ scale: 2, centerX: 0.4 })).toBeNull();
+
+  const onSelectKey = vi.fn();
+  const onChange = vi.fn();
+  const onReset = vi.fn();
+  act(() =>
+    root.render(
+      <ReviewZoomInspector
+        region={keyed}
+        selectedKeyId={null}
+        onSelectKey={onSelectKey}
+        onChange={onChange}
+        onReset={onReset}
+        onDelete={vi.fn()}
+      />
+    )
+  );
+  expect(host.querySelector('[data-ui="gallery.videoReview.focusSelectKeyNotice"]')).not.toBeNull();
+  expect(
+    host.querySelector(`[aria-label="${translate('gallery.videoReview.zoomScale')}"]`)
+  ).toBeNull();
+  expect(host.querySelector('[data-ui="camera.followTarget"]')).not.toBeNull();
+  const resetButton = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]')!;
+  expect(resetButton.disabled).toBe(true);
+
+  const nextKeyLabel = translate('gallery.videoReview.focusKeyNext');
+  const nextButton = host.querySelector<HTMLButtonElement>(
+    `[data-ui="gallery.videoReview.focusActiveKeyBar"] button[aria-label="${nextKeyLabel}"]`
+  )!;
+  expect(nextButton.disabled).toBe(false);
+  act(() => nextButton.click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('first');
+
+  onSelectKey.mockClear();
+  act(() =>
+    root.render(
+      <ReviewFocusActiveKeyBar
+        region={keyed}
+        selectedKeyId={null}
+        canAddKey={false}
+        onSelectKey={onSelectKey}
+        onAddKey={vi.fn()}
+      />
+    )
+  );
+  const currentButton = host.querySelector<HTMLButtonElement>('.review-focus-key-current')!;
+  act(() => currentButton.click());
+  expect(onSelectKey).toHaveBeenLastCalledWith('first');
+});
+
+it('adds and selects Focus keys from result time via onSelectKey and ignores invalid proposals', () => {
+  const focus = {
+    ...region('focus', 2, 6),
+    transform: { scale: 2, centerX: 0.4, centerY: 0.6 },
+  };
+  const sibling = region('sibling', 7, 9);
+  let state: QuickEditZoomState = { enabled: true, regions: [focus, sibling] };
+  let editor!: ReturnType<typeof useReviewZoomEditor>;
+  const onSelectKey = vi.fn<(id: string, keyId?: string) => void>();
+
+  function ControlledKeyHarness() {
+    const [zoom, setZoom] = useState<QuickEditZoomState>(state);
+    const [selection, setSelection] = useState<string | null>(focus.id);
+    const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null);
+    state = zoom;
+    editor = useReviewZoomEditor({
+      zoom,
+      setZoom,
+      timelineDuration: 10,
+      selection,
+      selectedKeyId,
+      onSelectKey: (id, keyId) => {
+        onSelectKey(id, keyId);
+        setSelection(id);
+        setSelectedKeyId(keyId ?? null);
+      },
+    });
+    return null;
+  }
+
+  act(() => root.render(<ControlledKeyHarness />));
+
+  let firstKeyId: string | null = null;
+  act(() => {
+    firstKeyId = editor.addKeyAtResultTime(focus.id, 4);
+  });
+  expect(firstKeyId).toEqual(expect.any(String));
+  expect(state.regions[0]!.keys).toEqual([
+    {
+      id: firstKeyId,
+      family: 'zoom',
+      at: 0.5,
+      transform: focus.transform,
+    },
+  ]);
+  expect(state.regions[1]).toEqual(sibling);
+  expect(onSelectKey).toHaveBeenLastCalledWith(focus.id, firstKeyId);
+  expect(editor.selectedKeyId).toBe(firstKeyId);
+
+  let secondKeyId: string | null = null;
+  act(() => {
+    secondKeyId = editor.addKeyAtResultTime(focus.id, 5);
+  });
+  expect(secondKeyId).toEqual(expect.any(String));
+  expect(state.regions[0]!.keys?.map((item) => item.at)).toEqual([0.5, 0.75]);
+  expect(editor.selectedKeyId).toBe(secondKeyId);
+
+  act(() => editor.selectKey(focus.id, firstKeyId!));
+  expect(onSelectKey).toHaveBeenLastCalledWith(focus.id, firstKeyId);
+  expect(editor.selectedKeyId).toBe(firstKeyId);
+
+  const beforeRefusals = state;
+  onSelectKey.mockClear();
+  act(() => {
+    expect(editor.addKeyAtResultTime(focus.id, 4)).toBeNull();
+    expect(editor.addKeyAtResultTime(focus.id, 1)).toBeNull();
+    expect(editor.addKeyAtResultTime('missing', 4)).toBeNull();
+  });
+  expect(state).toBe(beforeRefusals);
+  expect(onSelectKey).not.toHaveBeenCalled();
+  expect(editor.selectedKeyId).toBe(firstKeyId);
 });
