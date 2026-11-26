@@ -123,12 +123,10 @@ test('ordinary voiceover recognition links canonical text and excludes Music', a
         exact: true,
       })
     ).toHaveCount(0);
-    await dialog
-      .getByRole('button', { name: label('gallery.videoReview.textTrackOpen'), exact: true })
-      .click();
+    await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
     const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
     await document
-      .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
+      .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
       .click();
     await expect(document.locator('[data-ui="gallery.videoReview.textPhrase"]')).toHaveCount(6);
     await page.screenshot({
@@ -137,11 +135,9 @@ test('ordinary voiceover recognition links canonical text and excludes Music', a
     });
     await page.reload();
     await expect(dialog).toBeVisible();
-    await dialog
-      .getByRole('button', { name: label('gallery.videoReview.textTrackOpen'), exact: true })
-      .click();
+    await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
     await document
-      .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
+      .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
       .click();
     await expect(document.locator('[data-ui="gallery.videoReview.textPhrase"]')).toHaveCount(6);
     expect((await persistedReviewContent(page))?.audio.music).toHaveLength(1);

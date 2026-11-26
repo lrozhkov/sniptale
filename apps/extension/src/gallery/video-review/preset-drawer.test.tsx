@@ -5,10 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { translate } from '../../platform/i18n';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import {
+  ReviewDetailDrawerChrome,
+  ReviewDetailDrawerFooter,
   ReviewInspectorDetailDrawer,
   ReviewPresetDrawerHost,
   ReviewPresetDrawerProvider,
   ReviewPresetField,
+  useReviewDetailDrawerBackDisabled,
 } from './preset-drawer';
 
 vi.mock('../../platform/i18n', async (original) => ({
@@ -304,5 +307,83 @@ describe('Gallery preset drawer', () => {
     expect(host.querySelector('[data-playing="5"]')).not.toBeNull();
     act(() => window.dispatchEvent(new Event('blur')));
     expect(host.querySelector('[data-playing]')).toBeNull();
+  });
+
+  it('portals fixed chrome and footer slots inside the detail drawer and falls back inline standalone', () => {
+    act(() =>
+      root.render(
+        <ReviewPresetDrawerHost scope="slots">
+          <ReviewInspectorDetailDrawer title="Voice" parentTitle="Track" onBack={vi.fn()}>
+            <ReviewDetailDrawerChrome>
+              <div data-test-chrome>Source selector</div>
+            </ReviewDetailDrawerChrome>
+            <div data-test-body>Form body</div>
+            <ReviewDetailDrawerFooter>
+              <button type="button" data-test-footer>
+                Apply
+              </button>
+            </ReviewDetailDrawerFooter>
+          </ReviewInspectorDetailDrawer>
+        </ReviewPresetDrawerHost>
+      )
+    );
+    const chrome = host.querySelector('.review-preset-chrome [data-test-chrome]');
+    const body = host.querySelector('.review-detail-scroll [data-test-body]');
+    const footer = host.querySelector('.review-preset-footer [data-test-footer]');
+    expect(chrome?.textContent).toBe('Source selector');
+    expect(body?.textContent).toBe('Form body');
+    expect(footer?.textContent).toBe('Apply');
+    expect(host.querySelector('.review-detail-scroll [data-test-chrome]')).toBeNull();
+    expect(host.querySelector('.review-detail-scroll [data-test-footer]')).toBeNull();
+
+    act(() =>
+      root.render(
+        <div>
+          <ReviewDetailDrawerChrome>
+            <div data-test-chrome>Standalone chrome</div>
+          </ReviewDetailDrawerChrome>
+          <ReviewDetailDrawerFooter>
+            <button type="button" data-test-footer>
+              Standalone apply
+            </button>
+          </ReviewDetailDrawerFooter>
+        </div>
+      )
+    );
+    expect(host.querySelector('[data-test-chrome]')?.textContent).toBe('Standalone chrome');
+    expect(host.querySelector('.review-text-form-actions [data-test-footer]')?.textContent).toBe(
+      'Standalone apply'
+    );
+  });
+
+  it('blocks Back and Escape while backDisabled is active via prop or embedded form hook', () => {
+    const onBack = vi.fn();
+    function EmbeddedLock({ locked }: { locked: boolean }) {
+      useReviewDetailDrawerBackDisabled(locked);
+      return <div data-test-embedded>Body</div>;
+    }
+    const renderDrawer = (locked: boolean) =>
+      act(() =>
+        root.render(
+          <ReviewPresetDrawerHost scope="lock">
+            <ReviewInspectorDetailDrawer title="Rewrite" onBack={onBack}>
+              <EmbeddedLock locked={locked} />
+            </ReviewInspectorDetailDrawer>
+          </ReviewPresetDrawerHost>
+        )
+      );
+
+    renderDrawer(true);
+    const drawer = select<HTMLElement>('[data-ui="gallery.videoReview.pointDrawer"]');
+    const backBtn = byLabel('gallery.videoReview.historyBack');
+    expect(backBtn.disabled).toBe(true);
+    click(backBtn);
+    press(drawer, 'Escape');
+    expect(onBack).not.toHaveBeenCalled();
+
+    renderDrawer(false);
+    expect(byLabel('gallery.videoReview.historyBack').disabled).toBe(false);
+    press(drawer, 'Escape');
+    expect(onBack).toHaveBeenCalledOnce();
   });
 });

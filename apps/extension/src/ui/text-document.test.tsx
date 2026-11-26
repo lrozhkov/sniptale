@@ -204,3 +204,165 @@ it('keeps prose selectable under the actual extension and modal descendant style
     styles.remove();
   }
 });
+
+it('supports opt-in roving keyboard navigation and Enter edit without changing default semantics', () => {
+  const onEdit = vi.fn();
+  function RovingHarness() {
+    const [selected, setSelected] = useState<string[]>([]);
+    return (
+      <TextDocument
+        keyboardMode="roving"
+        label="Document"
+        phrases={[
+          { id: 'a', text: 'First phrase.' },
+          { id: 'b', text: 'Second phrase.' },
+          { id: 'c', text: 'Third phrase.' },
+        ]}
+        selectedIds={selected}
+        onSelection={(ids) => {
+          selection(ids);
+          setSelected(ids);
+        }}
+        onActivate={activate}
+        onEdit={onEdit}
+      />
+    );
+  }
+  act(() => root.render(<RovingHarness />));
+  expect(phrase('a').tabIndex).toBe(0);
+  expect(phrase('b').tabIndex).toBe(-1);
+  expect(phrase('c').tabIndex).toBe(-1);
+
+  act(() => {
+    phrase('a').focus();
+    phrase('a').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  });
+  expect(document.activeElement).toBe(phrase('b'));
+  expect(phrase('b').tabIndex).toBe(0);
+  expect(phrase('a').tabIndex).toBe(-1);
+
+  act(() => phrase('b').dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })));
+  expect(selection).toHaveBeenLastCalledWith(['b']);
+  expect(activate).toHaveBeenLastCalledWith('b');
+  expect(onEdit).not.toHaveBeenCalled();
+
+  act(() =>
+    phrase('b').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  );
+  expect(onEdit).toHaveBeenCalledExactlyOnceWith('b');
+
+  act(() => phrase('b').dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+  expect(document.activeElement).toBe(phrase('c'));
+  act(() =>
+    phrase('c').dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+  );
+  expect(document.activeElement).toBe(phrase('a'));
+});
+
+it('keeps single multiline phrase full-width block with text cursor for empty-line selection', () => {
+  mount([{ id: 'only', text: 'Line 1\n\nLine 3' }]);
+  const node = phrase('only');
+  expect(node.className).toContain('block');
+  expect(node.className).toContain('w-full');
+  expect(node.style.userSelect).toBe('text');
+  expect(node.style.cursor).toBe('text');
+});
+
+it('applies track reading visuals only when appearance="track" is opted in', () => {
+  mount();
+  const defaultDoc = host.querySelector<HTMLElement>('[data-ui="text-document"]')!;
+  expect(defaultDoc.dataset['appearance']).toBeUndefined();
+  expect(defaultDoc.className).toContain('[font-family:var(--sniptale-font-document-sans)]');
+  expect(defaultDoc.className).toContain('text-sm');
+  expect(defaultDoc.className).toContain('leading-relaxed');
+  expect(defaultDoc.className).not.toContain('text-xs');
+  expect(defaultDoc.className).not.toContain('leading-6');
+  expect(defaultDoc.className).not.toContain('leading-[1.65]');
+  expect(phrase('a').className).toContain('hover:bg-[var(--sniptale-color-surface-hover)]');
+  expect(phrase('a').className).not.toContain('hover:bg-[var(--sniptale-color-field-hover)]');
+  expect(phrase('a').className).not.toContain('py-[1px]');
+  act(() => phrase('a').click());
+  expect(phrase('a').className).toContain('bg-[var(--sniptale-color-surface-hover)]');
+  expect(phrase('a').className).not.toContain('ring-inset');
+  expect(phrase('a').className).not.toContain('var(--sniptale-color-accent)');
+
+  act(() =>
+    root.render(
+      <TextDocument
+        appearance="track"
+        label="Document"
+        phrases={[{ id: 'a', text: 'First phrase.' }]}
+        selectedIds={['a']}
+        onSelection={selection}
+        onActivate={activate}
+      />
+    )
+  );
+  const trackDoc = host.querySelector<HTMLElement>('[data-ui="text-document"]')!;
+  expect(trackDoc.dataset['appearance']).toBe('track');
+  expect(trackDoc.className).toContain('[font-family:var(--sniptale-font-document-sans)]');
+  expect(trackDoc.className).toContain('text-sm');
+  expect(trackDoc.className).toContain('leading-[1.65]');
+  expect(phrase('a').className).toContain('py-[1px]');
+  expect(phrase('a').className).toContain('var(--sniptale-color-accent)');
+});
+
+it('excludes whitespace-only phrases from track commands while preserving the native range', () => {
+  const indented = [
+    { id: 'a', text: 'First phrase.' },
+    { id: 'b', text: '   Second phrase.' },
+  ];
+  const renderWith = (appearance?: 'default' | 'track') =>
+    act(() =>
+      root.render(
+        <TextDocument
+          appearance={appearance}
+          label="Document"
+          phrases={indented}
+          selectedIds={[]}
+          onSelection={selection}
+          onActivate={activate}
+        />
+      )
+    );
+
+  renderWith('track');
+  pointer('a', 'pointerdown', 10, 10);
+  const trackRange = document.createRange();
+  trackRange.setStart(phrase('a').firstChild!, 3);
+  trackRange.setEnd(phrase('b').firstChild!, 2);
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(trackRange);
+  const trackCopied = document.getSelection()!.toString();
+  pointer('b', 'pointermove', 40, 10);
+  pointer('b', 'pointerup', 40, 10);
+  expect(selection).toHaveBeenLastCalledWith(['a']);
+  expect(document.getSelection()!.getRangeAt(0)).toBe(trackRange);
+  expect(document.getSelection()!.toString()).toBe(trackCopied);
+  const copy = new Event('copy', { bubbles: true, cancelable: true });
+  act(() => phrase('b').dispatchEvent(copy));
+  expect(copy.defaultPrevented).toBe(false);
+  expect(document.getSelection()!.toString()).toBe(trackCopied);
+
+  selection.mockClear();
+  pointer('b', 'pointerdown', 10, 10);
+  const spacesOnly = document.createRange();
+  spacesOnly.setStart(phrase('b').firstChild!, 0);
+  spacesOnly.setEnd(phrase('b').firstChild!, 2);
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(spacesOnly);
+  pointer('b', 'pointermove', 25, 10);
+  pointer('b', 'pointerup', 25, 10);
+  expect(selection).not.toHaveBeenCalled();
+
+  renderWith(undefined);
+  pointer('a', 'pointerdown', 10, 10);
+  const defaultRange = document.createRange();
+  defaultRange.setStart(phrase('a').firstChild!, 3);
+  defaultRange.setEnd(phrase('b').firstChild!, 2);
+  document.getSelection()!.removeAllRanges();
+  document.getSelection()!.addRange(defaultRange);
+  pointer('b', 'pointermove', 40, 10);
+  pointer('b', 'pointerup', 40, 10);
+  expect(selection).toHaveBeenLastCalledWith(['a', 'b']);
+});

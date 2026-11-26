@@ -3,11 +3,18 @@ import { createReviewCommandFixture } from './editor-fixture.test-support';
 import type { ReviewSelection } from '../../features/video/review/types';
 
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
+import { Captions } from 'lucide-react';
 import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewTextDocumentPanel } from './text-panel';
+import { ReviewPresetDrawerHost } from './preset-drawer';
 import { ReviewSelectedTextProperties } from './selected-properties';
+import { ReviewTrackWorkspace } from './track-workspace';
+import {
+  createReviewInspectorTrackView,
+  type ReviewInspectorTrackView,
+} from './inspector-navigation';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { ReviewTextVoiceAccess } from './use-text-voice';
@@ -84,11 +91,17 @@ function Fixture({
   voice,
   selectedId,
   sourceClock = false,
+  sourceTime = 0,
+  scope = 'track',
+  trackView,
 }: {
   count?: number;
   voice?: ReviewTextVoiceAccess;
   selectedId?: string;
   sourceClock?: boolean;
+  sourceTime?: number;
+  scope?: string;
+  trackView?: ReviewInspectorTrackView;
 }) {
   const document = useRef<ReviewTextDocument>({
     version: 1,
@@ -104,14 +117,14 @@ function Fixture({
   const editor = useReviewText({
     commands: createReviewCommandFixture(() => ({
       duration: 600,
-      time: 0,
+      time: sourceTime,
       selection,
       advanced: { ...createQuickEditAdvancedState(), text: document.current },
     })),
     document: document.current,
     sourceDuration: 600,
     edits: [],
-    sourceTime: 0,
+    sourceTime,
     setText: (update) => {
       document.current = update(document.current) ?? { version: 1, fragments: [] };
       refresh((version) => version + 1);
@@ -121,19 +134,45 @@ function Fixture({
     seek,
     pause: vi.fn(),
   });
+  const panel = (
+    <ReviewTextDocumentPanel editor={editor} snapshots={[]} busy={false} voice={voice} />
+  );
   return (
     <InspectorLayout>
       {inspectedId ? (
         <ReviewSelectedTextProperties editor={editor} id={inspectedId} busy={false} voice={voice} />
       ) : (
-        <ReviewTextDocumentPanel editor={editor} snapshots={[]} busy={false} voice={voice} />
+        <ReviewPresetDrawerHost scope={scope}>
+          {trackView ? (
+            <ReviewTrackWorkspace
+              id="text-track"
+              track="text"
+              view={trackView}
+              list={panel}
+              sections={[
+                {
+                  id: 'captions',
+                  label: 'Text in video',
+                  icon: Captions,
+                  content: (
+                    <button type="button" data-test-captions>
+                      Caption setting
+                    </button>
+                  ),
+                },
+              ]}
+            />
+          ) : (
+            panel
+          )}
+        </ReviewPresetDrawerHost>
       )}
     </InspectorLayout>
   );
 }
-function cards() {
+function list() {
   const control = host.querySelector<HTMLButtonElement>(
-    '[data-ui="text-document.commands"] [title="gallery.videoReview.textViewCards"]'
+    '[data-ui="text-document.commands"] [title="gallery.videoReview.textViewList"]'
   );
   if (control) act(() => control.click());
 }
@@ -183,26 +222,41 @@ afterEach(() => {
 const button = (label: string) =>
   host.querySelector<HTMLButtonElement>(`[aria-label="gallery.videoReview.${label}"]`)!;
 
+const detail = () =>
+  host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+const rowOpen = (id: string) =>
+  host.querySelector<HTMLButtonElement>('[data-text-open="' + id + '"]')!;
+const rows = () => host.querySelectorAll<HTMLElement>('[data-text-open]');
+const closeDetail = () => act(() => button('textPhraseBack').click());
+
 it('keeps document commands beside search', () => {
   act(() => root.render(<Fixture count={3} voice={voiceAccess()} />));
-  cards();
+  list();
   const searchRow = host.querySelector('input[type="search"]')!.parentElement!.parentElement!;
   expect(searchRow.contains(button('subtitlesTitle'))).toBe(true);
   expect(searchRow.contains(button('textRewriteAll'))).toBe(true);
   expect(searchRow.contains(button('textFragmentAdd'))).toBe(true);
 });
 
-it('keeps jump metadata independent from expansion', () => {
+it('keeps jump metadata independent from opening the detail drawer', () => {
   act(() => root.render(<Fixture count={3} />));
-  cards();
+  list();
   const card = host.querySelector('[data-text-id="text-1"]')!;
   const jump = card.querySelector<HTMLButtonElement>(
     '[aria-label="gallery.videoReview.speechJump"]'
   )!;
   expect(jump.textContent).toContain('2');
   expect(jump.textContent).toContain('00:04.00–00:07.00');
-  expect(jump.getAttribute('aria-description')).toBe('2 · 00:04.00–00:07.00');
-  expect(card.querySelector('button[aria-expanded]')!.textContent).toBe('Phrase 1');
+  const jumpDescriptionId = jump.getAttribute('aria-describedby');
+  expect(jumpDescriptionId).toBeTruthy();
+  expect(document.getElementById(jumpDescriptionId!)?.textContent).toBe('2 · 00:04.00–00:07.00');
+  const open = card.querySelector<HTMLButtonElement>('[data-text-open]')!;
+  const openDescriptionId = open.getAttribute('aria-describedby');
+  expect(openDescriptionId).toBeTruthy();
+  expect(document.getElementById(openDescriptionId!)?.textContent).toBe(
+    'gallery.videoReview.textPhraseEdit'
+  );
+  expect(open.textContent).toBe('Phrase 1');
   act(() => jump.click());
   expect(seek).toHaveBeenCalledWith(4, false);
   expect(host.querySelectorAll('textarea')).toHaveLength(0);
@@ -210,11 +264,11 @@ it('keeps jump metadata independent from expansion', () => {
 
 it('opens exclusive local subtitles without configured voice access and returns focus to scope trigger', () => {
   act(() => root.render(<Fixture count={3} />));
-  cards();
+  list();
   act(() => button('subtitlesTitle').click());
   expect(host.querySelector('[data-form]')?.getAttribute('data-ids')).toBe('text-0,text-1,text-2');
   expect(host.querySelector('[data-form]')?.getAttribute('data-whole')).toBe('true');
-  expect(host.querySelector('[data-ui="gallery.videoReview.textDocument"]')).toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.textDocument"]')).not.toBeNull();
   act(() => host.querySelector<HTMLButtonElement>('[data-form] button')!.click());
   expect(document.activeElement).toBe(button('subtitlesTitle'));
   act(() => button('speechBatch').click());
@@ -228,7 +282,7 @@ it('opens exclusive local subtitles without configured voice access and returns 
 
 it('opens all-text rewriting independently of search and filtered batch scope, returning focus to its trigger', () => {
   act(() => root.render(<Fixture count={3} voice={voiceAccess()} />));
-  cards();
+  list();
   const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -251,7 +305,7 @@ it('opens all-text rewriting independently of search and filtered batch scope, r
   expect(host.querySelector('[data-form]')?.getAttribute('data-ids')).toBe('text-2');
   expect(host.querySelector('[data-form]')?.getAttribute('data-whole')).toBe('false');
   act(() => host.querySelector<HTMLButtonElement>('[data-form] button')!.click());
-  act(() => host.querySelector<HTMLButtonElement>('[data-text-id] button[aria-expanded]')!.click());
+  act(() => host.querySelector<HTMLButtonElement>('[data-text-open]')!.click());
   act(() =>
     host.querySelector<HTMLButtonElement>('[data-text-voice-trigger="rewrite:text-2"]')!.click()
   );
@@ -267,7 +321,7 @@ it('keeps a selected fragment form exclusive and drops it on selection change or
   const voice = voiceAccess();
   const render = (selectedId: string) =>
     act(() => root.render(<Fixture count={2} voice={voice} selectedId={selectedId} />));
-  cards();
+  list();
   render('text-0');
   act(() =>
     host.querySelector<HTMLButtonElement>('[data-text-voice-trigger="rewrite:selected"]')!.click()
@@ -280,13 +334,13 @@ it('keeps a selected fragment form exclusive and drops it on selection change or
   act(() => host.querySelector<HTMLButtonElement>('[data-form] button')!.click());
   expect(document.activeElement).toBe(host.querySelector('[data-text-voice-trigger="selected"]'));
   render('missing');
-  expect(host.childElementCount).toBe(0);
+  expect(host.querySelector('textarea')).toBeNull();
 });
 
 it('edits, hides and removes canonical text without changing timing or mounting an audio controller', () => {
   act(() => root.render(<Fixture count={1} />));
-  cards();
-  act(() => host.querySelector<HTMLButtonElement>('[data-text-id] button[aria-expanded]')!.click());
+  list();
+  act(() => host.querySelector<HTMLButtonElement>('[data-text-open]')!.click());
   const textarea = host.querySelector('textarea')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
@@ -314,30 +368,38 @@ it('edits, hides and removes canonical text without changing timing or mounting 
   expect(current.fragments).toHaveLength(0);
 });
 
-it('opens exactly one card under rapid clicks, allows all closed and keeps seek separate', () => {
+it('opens one details drawer, keeps seeking separate, and restores the opening row', () => {
   act(() => root.render(<Fixture count={3} />));
-  cards();
-  const summaries = () =>
-    host.querySelectorAll<HTMLButtonElement>('[data-text-id] button[aria-expanded]');
-  act(() => {
-    summaries()[0]!.click();
-    summaries()[1]!.click();
-  });
-  expect(host.querySelectorAll('textarea')).toHaveLength(1);
-  const open = host.querySelector('[data-text-id="text-1"]')!;
-  expect(open.querySelector('button[aria-expanded]')?.textContent).not.toContain('Phrase 1');
-  act(() =>
-    open.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.speechJump"]')!.click()
-  );
+  list();
+  const row = rowOpen('text-1');
+  const jump = row
+    .closest('article')!
+    .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.speechJump"]')!;
+  act(() => jump.click());
   expect(seek).toHaveBeenCalledWith(4, false);
+  expect(detail()).toBeNull();
+  act(() => row.click());
+  expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 1');
   expect(host.querySelectorAll('textarea')).toHaveLength(1);
-  act(() => summaries()[1]!.click());
-  expect(host.querySelectorAll('textarea')).toHaveLength(0);
+  closeDetail();
+  expect(detail()).toBeNull();
+  expect(document.activeElement).toBe(row);
+});
+
+it('reopens the same phrase after the inspector releases its drawer', () => {
+  act(() => root.render(<Fixture count={3} />));
+  list();
+  act(() => rowOpen('text-1').click());
+  expect(detail()).not.toBeNull();
+  act(() => root.render(<Fixture count={3} scope="different inspector" />));
+  expect(detail()).toBeNull();
+  act(() => rowOpen('text-1').click());
+  expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 1');
 });
 
 it('selects all matching phrases beyond the first fifty rendered rows and removes text in one action', () => {
   act(() => root.render(<Fixture />));
-  cards();
+  list();
   expect(host.querySelectorAll('[data-ui="gallery.videoReview.textPhrase"]')).toHaveLength(50);
   act(() => button('speechBatch').click());
   act(() => button('textFragmentSelectFound').click());
@@ -349,7 +411,7 @@ it('selects all matching phrases beyond the first fifty rendered rows and remove
 
 it('creates an empty manual fragment without mounting speech API and focuses its editor', () => {
   act(() => root.render(<Fixture count={1} />));
-  cards();
+  list();
   act(() => button('textFragmentAdd').click());
   expect(current.fragments).toHaveLength(2);
   const created = current.fragments[1]!;
@@ -359,10 +421,11 @@ it('creates an empty manual fragment without mounting speech API and focuses its
 
 it('keeps large documents paged when a new fragment opens beyond the rendered page', () => {
   act(() => root.render(<Fixture />));
-  cards();
+  list();
   act(() => button('textFragmentAdd').click());
   expect(current.fragments).toHaveLength(121);
-  expect(host.querySelectorAll('[data-ui="gallery.videoReview.textPhrase"]')).toHaveLength(51);
+  expect(rows()).toHaveLength(50);
+  expect(detail()).not.toBeNull();
   expect(host.querySelectorAll('textarea')).toHaveLength(1);
   expect(document.activeElement).toBe(host.querySelector('textarea'));
   expect(HTMLElement.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
@@ -370,7 +433,7 @@ it('keeps large documents paged when a new fragment opens beyond the rendered pa
 
 it('limits batch deletion to matching selection and resets an empty search without losing other text', () => {
   act(() => root.render(<Fixture />));
-  cards();
+  list();
   act(() => button('speechBatch').click());
   act(() => button('textFragmentSelectFound').click());
   act(() => button('textFragmentFilters').click());
@@ -397,7 +460,7 @@ it('limits batch deletion to matching selection and resets an empty search witho
 
 it('keeps a selected text detail distinct from an expandable numbered list row', () => {
   act(() => root.render(<Fixture count={1} selectedId="text-0" />));
-  cards();
+  list();
   const article = host.querySelector('[data-ui="gallery.videoReview.textPhrase"]')!;
   expect(article.querySelector(':scope > div:first-child button[aria-expanded]')).toBeNull();
   expect(article.querySelector('textarea')?.rows).toBe(6);
@@ -415,7 +478,7 @@ it('keeps a selected text detail distinct from an expandable numbered list row',
 it('passes the current source-clock fragment cap into the selected voice form without joining the session', () => {
   const voice = voiceAccess();
   act(() => root.render(<Fixture count={2} voice={voice} selectedId="text-1" sourceClock />));
-  cards();
+  list();
   act(() => host.querySelector<HTMLButtonElement>('[data-text-voice-trigger="selected"]')!.click());
   expect(host.querySelector('[data-form="voice"]')?.getAttribute('data-maximum')).toBe('596');
   expect(voice.beforeRequest).not.toHaveBeenCalled();
@@ -425,11 +488,11 @@ it('passes the current source-clock fragment cap into the selected voice form wi
 it('keeps voice unavailable for a newly created blank fragment until the user enters text', () => {
   const voice = voiceAccess();
   act(() => root.render(<Fixture count={1} voice={voice} />));
-  cards();
+  list();
   act(() => button('textFragmentAdd').click());
   const id = current.fragments[1]!.id;
   act(() => root.render(<Fixture count={1} voice={voice} selectedId={id} />));
-  cards();
+  list();
   const start = host.querySelector<HTMLButtonElement>('[data-text-voice-trigger="selected"]')!;
   expect(start.disabled).toBe(true);
   act(() => start.click());
@@ -438,21 +501,13 @@ it('keeps voice unavailable for a newly created blank fragment until the user en
   expect(document.activeElement).toBe(host.querySelector('textarea'));
 });
 
-it('defaults to connected full text and keeps filtering and the keyed editor through view changes', () => {
+it('defaults to connected text and keeps search and selected phrase after closing the editor', () => {
   act(() => root.render(<Fixture />));
   expect(host.querySelectorAll('[data-text-phrase-id]')).toHaveLength(120);
   expect(host.querySelector('[aria-label="gallery.videoReview.textFragmentMore"]')).toBeNull();
   const last = host.querySelector<HTMLElement>('[data-text-phrase-id="text-119"]')!;
   act(() => last.click());
   expect(seek).toHaveBeenLastCalledWith(476, false);
-  act(() => button('textPhraseEdit').click());
-  const field = host.querySelector('textarea')!;
-  expect(field.value).toBe('Phrase 119');
-  expect(document.activeElement).toBe(field);
-  cards();
-  expect(host.querySelector('textarea')).toBe(field);
-  act(() => button('textViewDocument').click());
-  expect(host.querySelector('textarea')).toBe(field);
   const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
@@ -461,25 +516,17 @@ it('defaults to connected full text and keeps filtering and the keyed editor thr
     );
     search.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  expect(host.querySelectorAll('[data-text-phrase-id]')).toHaveLength(1);
-  cards();
-  expect(host.querySelectorAll('[data-text-id]')).toHaveLength(1);
+  act(() => button('textPhraseEdit').click());
+  expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 119');
+  expect(document.activeElement).toBe(detail()?.querySelector('textarea'));
+  closeDetail();
+  expect(document.activeElement).toBe(button('textPhraseEdit'));
+  expect(search.value).toBe('Phrase 119');
+  expect(last.getAttribute('aria-pressed')).toBe('true');
+  list();
+  expect(rows()).toHaveLength(1);
   act(() => button('textViewDocument').click());
   expect(host.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe('Phrase 119');
-});
-
-it('retains active phrase commands when an open Card switches to Document without batch selection', () => {
-  act(() => root.render(<Fixture count={2} voice={voiceAccess()} />));
-  cards();
-  act(() =>
-    host.querySelector<HTMLButtonElement>('[data-text-id="text-0"] button[aria-expanded]')!.click()
-  );
-  act(() => button('textViewDocument').click());
-  expect(
-    host.querySelector('[data-ui="text-document.actions"]')?.getAttribute('data-selected-count')
-  ).toBe('1');
-  act(() => button('textRewriteSelected').click());
-  expect(host.querySelector('[data-form="rewrite"]')?.getAttribute('data-ids')).toBe('text-0');
 });
 
 it('keeps Document mounted through real phrase navigation instead of routing to the fragment inspector', () => {
@@ -497,4 +544,389 @@ it('keeps Document mounted through real phrase navigation instead of routing to 
   expect(host.querySelector('[data-ui="gallery.videoReview.textDocument"]')).toBe(documentRoot);
   expect(first.getAttribute('aria-pressed')).toBe('true');
   expect(host.querySelectorAll('[data-text-phrase-id]')).toHaveLength(56);
+});
+
+it('steps filtered phrases via prev/next without remounting and keeps non-duplicate headers', () => {
+  act(() => root.render(<Fixture count={4} voice={voiceAccess()} />));
+  list();
+  const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+      search,
+      'Phrase'
+    );
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => rowOpen('text-1').click());
+  const drawer = detail()!;
+  expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.trackTab');
+  expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.textFragment 2');
+
+  act(() => button('focusKeyNext').click());
+  expect(detail()).toBe(drawer);
+  expect(drawer.querySelector('textarea')?.value).toBe('Phrase 2');
+  expect(drawer.querySelector('h2')?.textContent).toContain('gallery.videoReview.textFragment 3');
+
+  act(() => button('focusKeyPrev').click());
+  expect(detail()).toBe(drawer);
+  expect(drawer.querySelector('textarea')?.value).toBe('Phrase 1');
+
+  closeDetail();
+  expect(detail()).toBeNull();
+  expect(document.activeElement).toBe(rowOpen('text-1'));
+
+  act(() => button('subtitlesTitle').click());
+  const opHeader = host.querySelector(
+    '[data-ui="gallery.videoReview.textOperationDrawer"] h2'
+  )?.textContent;
+  expect(opHeader).toContain('gallery.videoReview.trackTab');
+  expect(opHeader).toContain('gallery.videoReview.subtitlesFileTitle');
+});
+
+it('returns focus to the document phrase after Enter/Escape and to operation triggers after Back', () => {
+  act(() => root.render(<Fixture count={3} voice={voiceAccess()} />));
+  const targetPhrase = host.querySelector<HTMLElement>('[data-text-phrase-id="text-1"]')!;
+  act(() => {
+    targetPhrase.focus();
+    targetPhrase.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 1');
+  const voiceTrigger = detail()!.querySelector<HTMLButtonElement>(
+    '[data-text-voice-trigger="fragment:text-1"]'
+  )!;
+  act(() => voiceTrigger.click());
+  expect(host.querySelector('[data-form="voice"]')).not.toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('[data-form] button')!.click());
+  expect(host.querySelector('[data-form="voice"]')).toBeNull();
+  expect(document.activeElement).toBe(
+    detail()!.querySelector('[data-text-voice-trigger="fragment:text-1"]')
+  );
+
+  const rewriteTrigger = detail()!.querySelector<HTMLButtonElement>(
+    '[data-text-voice-trigger="rewrite:text-1"]'
+  )!;
+  act(() => rewriteTrigger.click());
+  expect(host.querySelector('[data-form="rewrite"]')).not.toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('[data-form] button')!.click());
+  expect(host.querySelector('[data-form="rewrite"]')).toBeNull();
+  expect(document.activeElement).toBe(
+    detail()!.querySelector('[data-text-voice-trigger="rewrite:text-1"]')
+  );
+
+  const textarea = detail()!.querySelector('textarea')!;
+  act(() => {
+    textarea.focus();
+    textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(detail()).toBeNull();
+  expect(document.activeElement).toBe(targetPhrase);
+});
+
+it('switches drawer and split pane across 523/524/525 without remounting or resetting an operation', () => {
+  const observers = new Set<{ cb: ResizeObserverCallback; targets: Set<Element> }>();
+  let currentWidth = 523;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private readonly entry: { cb: ResizeObserverCallback; targets: Set<Element> };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb, targets: new Set() };
+        observers.add(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+        observers.delete(this.entry);
+      }
+    }
+  );
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  const rectSpy = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset?.['ui'] === 'gallery.videoReview.textDocument') {
+        return {
+          width: currentWidth,
+          height: 500,
+          top: 0,
+          left: 0,
+          right: currentWidth,
+          bottom: 500,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return originalRect.call(this);
+    });
+
+  const resizeTo = (width: number) => {
+    currentWidth = width;
+    act(() => {
+      for (const entry of observers) {
+        for (const target of entry.targets) {
+          if (
+            target instanceof HTMLElement &&
+            target.dataset['ui'] === 'gallery.videoReview.textDocument'
+          ) {
+            entry.cb([], {} as ResizeObserver);
+          }
+        }
+      }
+    });
+  };
+
+  try {
+    act(() => root.render(<Fixture count={3} voice={voiceAccess()} />));
+    list();
+    act(() => rowOpen('text-1').click());
+    expect(detail()).not.toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.textSplitDetail"]')).toBeNull();
+    expect(host.querySelectorAll('textarea')).toHaveLength(1);
+
+    const textarea = host.querySelector('textarea')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        textarea,
+        'Edited across resize'
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+    resizeTo(524);
+    expect(detail()).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.textSplitDetail"]')).not.toBeNull();
+    expect(host.querySelectorAll('textarea')).toHaveLength(1);
+    expect(host.querySelector('textarea')?.value).toBe('Edited across resize');
+
+    resizeTo(525);
+    expect(host.querySelectorAll('textarea')).toHaveLength(1);
+    expect(host.querySelector('textarea')?.value).toBe('Edited across resize');
+
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[data-text-voice-trigger="fragment:text-1"]')!.click()
+    );
+    const opForm = host.querySelector('[data-form="voice"]');
+    expect(opForm).not.toBeNull();
+
+    resizeTo(523);
+    expect(host.querySelector('[data-form="voice"]')).toBe(opForm);
+    resizeTo(525);
+    expect(host.querySelector('[data-form="voice"]')).toBe(opForm);
+
+    act(() => host.querySelector<HTMLButtonElement>('[data-form] button')!.click());
+    expect(host.querySelector('[data-form="voice"]')).toBeNull();
+    expect(document.activeElement).toBe(
+      host.querySelector('[data-text-voice-trigger="fragment:text-1"]')
+    );
+
+    closeDetail();
+    expect(host.querySelector('textarea')).toBeNull();
+    expect(document.activeElement).toBe(rowOpen('text-1'));
+  } finally {
+    rectSpy.mockRestore();
+  }
+});
+
+function mockPanelWidth(initialWidth: number) {
+  const observers = new Set<{ cb: ResizeObserverCallback; targets: Set<Element> }>();
+  let currentWidth = initialWidth;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private readonly entry: { cb: ResizeObserverCallback; targets: Set<Element> };
+      constructor(cb: ResizeObserverCallback) {
+        this.entry = { cb, targets: new Set() };
+        observers.add(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+        observers.delete(this.entry);
+      }
+    }
+  );
+  const originalRect = HTMLElement.prototype.getBoundingClientRect;
+  const rectSpy = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset?.['ui'] === 'gallery.videoReview.textDocument') {
+        return {
+          width: currentWidth,
+          height: 500,
+          top: 0,
+          left: 0,
+          right: currentWidth,
+          bottom: 500,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        } as DOMRect;
+      }
+      return originalRect.call(this);
+    });
+  return {
+    resizeTo(width: number) {
+      currentWidth = width;
+      act(() => {
+        for (const entry of observers) {
+          for (const target of entry.targets) {
+            if (
+              target instanceof HTMLElement &&
+              target.dataset['ui'] === 'gallery.videoReview.textDocument'
+            ) {
+              entry.cb([], {} as ResizeObserver);
+            }
+          }
+        }
+      });
+    },
+    restore() {
+      rectSpy.mockRestore();
+    },
+  };
+}
+
+function placeTestCaret(textarea: HTMLTextAreaElement, position: number) {
+  act(() => {
+    textarea.focus();
+    textarea.setSelectionRange(position, position);
+    textarea.dispatchEvent(new KeyboardEvent('keyup', { key: 'ArrowRight', bubbles: true }));
+  });
+}
+
+it('keeps wide layout and opened fragment without opening a portal when track tab is hidden', () => {
+  const width = mockPanelWidth(524);
+  const trackView = createReviewInspectorTrackView();
+  try {
+    act(() => root.render(<Fixture count={3} sourceTime={5} trackView={trackView} />));
+    list();
+    act(() => rowOpen('text-1').click());
+    const textarea = host.querySelector('textarea')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(
+        textarea,
+        'Edited before captions'
+      );
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    placeTestCaret(textarea, 6);
+    expect(button('textFragmentSplit').disabled).toBe(false);
+
+    width.resizeTo(0);
+    expect(detail()).toBeNull();
+    expect(
+      host
+        .querySelector('[data-ui="gallery.videoReview.textDocument"]')
+        ?.getAttribute('data-layout')
+    ).toBe('split');
+
+    act(() => trackView.choose('text', 'captions'));
+    width.resizeTo(0);
+
+    expect(detail()).toBeNull();
+    const captionControl = host.querySelector<HTMLButtonElement>('[data-test-captions]')!;
+    expect(captionControl).not.toBeNull();
+    expect(captionControl.closest('[inert]')).toBeNull();
+    expect(
+      host
+        .querySelector('[data-ui="gallery.videoReview.textDocument"]')
+        ?.getAttribute('data-layout')
+    ).toBe('split');
+
+    width.resizeTo(524);
+    act(() => trackView.choose('text', 'list'));
+    expect(detail()).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.textSplitDetail"]')).not.toBeNull();
+    const restored = host.querySelector('textarea')!;
+    expect(restored.value).toBe('Edited before captions');
+    expect(restored.selectionStart).toBe(6);
+    expect(button('textFragmentSplit').disabled).toBe(false);
+  } finally {
+    width.restore();
+  }
+});
+
+it('retains Split caret position across 523/524/525 for the same fragment without transferring to another', () => {
+  const width = mockPanelWidth(523);
+  try {
+    act(() => root.render(<Fixture count={3} sourceTime={5} />));
+    list();
+    act(() => rowOpen('text-1').click());
+    const narrowTextarea = detail()!.querySelector('textarea')!;
+    placeTestCaret(narrowTextarea, 6);
+    expect(button('textFragmentSplit').disabled).toBe(false);
+
+    width.resizeTo(524);
+    expect(detail()).toBeNull();
+    const wideTextarea = host.querySelector<HTMLTextAreaElement>(
+      '[data-ui="gallery.videoReview.textSplitDetail"] textarea'
+    )!;
+    expect(wideTextarea.selectionStart).toBe(6);
+    expect(wideTextarea.selectionEnd).toBe(6);
+    expect(button('textFragmentSplit').disabled).toBe(false);
+
+    width.resizeTo(525);
+    expect(host.querySelector('textarea')?.selectionStart).toBe(6);
+    expect(button('textFragmentSplit').disabled).toBe(false);
+
+    width.resizeTo(523);
+    const returnedTextarea = detail()!.querySelector('textarea')!;
+    expect(returnedTextarea.selectionStart).toBe(6);
+    expect(returnedTextarea.selectionEnd).toBe(6);
+    expect(button('textFragmentSplit').disabled).toBe(false);
+
+    act(() => button('focusKeyNext').click());
+    expect(detail()?.querySelector('textarea')?.value).toBe('Phrase 2');
+    expect(button('textFragmentSplit').disabled).toBe(true);
+  } finally {
+    width.restore();
+  }
+});
+
+it('returns focus to the exact right-column batch button when matching left batch controls exist', () => {
+  const width = mockPanelWidth(524);
+  try {
+    act(() => root.render(<Fixture count={3} voice={voiceAccess()} />));
+    list();
+    act(() => button('speechBatch').click());
+    const checks = host.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    act(() => checks[0]!.click());
+    act(() => checks[1]!.click());
+
+    const rightPane = () =>
+      host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.textSplitDetail"]')!;
+    expect(host.querySelector('[data-ui="text-document.batch"]')).not.toBeNull();
+    expect(rightPane()).not.toBeNull();
+
+    for (const [key, formKind] of [
+      ['split:voice', 'voice'],
+      ['split:rewrite', 'rewrite'],
+      ['split:subtitles', 'subtitles'],
+    ] as const) {
+      const trigger = rightPane().querySelector<HTMLButtonElement>(
+        `[data-text-voice-trigger="${key}"]`
+      )!;
+      expect(trigger).not.toBeNull();
+      act(() => trigger.click());
+      expect(host.querySelector(`[data-form="${formKind}"]`)).not.toBeNull();
+      act(() => host.querySelector<HTMLButtonElement>('[data-form] button')!.click());
+      expect(host.querySelector(`[data-form="${formKind}"]`)).toBeNull();
+      expect(document.activeElement).toBe(
+        rightPane().querySelector(`[data-text-voice-trigger="${key}"]`)
+      );
+    }
+  } finally {
+    width.restore();
+  }
 });

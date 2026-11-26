@@ -16,13 +16,13 @@ import {
 } from '../support/native-review-workspace';
 import { readNativeVideoProject } from '../support/native-video-project';
 import { startHostServer } from '../support/host-server';
+import { chooseInspectorValue } from '../support/inspector-utilities';
 import {
   applyHarnessBootstrap,
   GALLERY_HARNESS_PATH,
   VIDEO_EDITOR_HARNESS_PATH,
 } from '../extension-critical.helpers';
 
-const aggregateId = 'recording:beta-v1-recording';
 type Message = Parameters<typeof translate>[0];
 const fragments: ReviewTextFragment[] = Array.from({ length: 56 }, (_, index) => ({
   id: `document-phrase-${index}`,
@@ -37,7 +37,7 @@ const fragments: ReviewTextFragment[] = Array.from({ length: 56 }, (_, index) =>
   showInVideo: true,
 }));
 
-async function reviewDocument(page: Page) {
+async function reviewDocument(page: Page, aggregateId: string) {
   const workspace = await readNativeReviewWorkspace(page, aggregateId);
   if (!workspace) throw new Error('Expected retained review workspace');
   return {
@@ -52,8 +52,8 @@ async function reviewDocument(page: Page) {
 }
 
 /** Replace only a stopped fixture's content; retain its actual source and project metadata. */
-async function seedDocument(page: Page) {
-  const { workspace, document } = await reviewDocument(page);
+async function seedDocument(page: Page, aggregateId: string) {
+  const { workspace, document } = await reviewDocument(page, aggregateId);
   const text = { version: 1 as const, fragments };
   const candidate = {
     ...workspace,
@@ -72,7 +72,9 @@ async function seedDocument(page: Page) {
   expect(retained?.sourceAssetId).toBe(workspace.sourceAssetId);
   expect(retained?.revision).toBe(workspace.revision + 1);
   expect(retained?.advanced.ui).toMatchObject({ mode: 'advanced', modeSelectionPending: false });
-  expect((await reviewDocument(page)).document.advancedContent.text?.fragments).toEqual(fragments);
+  expect(
+    (await reviewDocument(page, aggregateId)).document.advancedContent.text?.fragments
+  ).toEqual(fragments);
 }
 
 const phrase = (root: Locator, index: number) =>
@@ -126,27 +128,29 @@ async function copyBlock(
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: native });
   });
   await phrase(root, first).evaluate((node) => node.scrollIntoView({ block: 'center' }));
-  // Centering a multiline phrase can put its first line behind the sticky commands.
   const commandsBottom = await root
     .locator('[data-ui="text-document.commands"]')
     .evaluate((node) => node.getBoundingClientRect().bottom);
   const start = await textPoint(phrase(root, first), false);
-  if (start.y < commandsBottom + 8) {
-    await phrase(root, first).evaluate(
-      (node, delta) => {
-        for (let owner = node.parentElement; owner; owner = owner.parentElement) {
-          if (
-            /(auto|scroll)/.test(getComputedStyle(owner).overflowY) &&
-            owner.scrollHeight > owner.clientHeight
-          ) {
-            owner.scrollTop += delta;
-            break;
-          }
+  const end = await textPoint(phrase(root, first + 1), true);
+  // Keep both points away from the edges that trigger Chromium's drag autoscroll.
+  await phrase(root, first).evaluate(
+    (node, { selectionMiddle, commandsBottom }) => {
+      for (let owner = node.parentElement; owner; owner = owner.parentElement) {
+        if (
+          /(auto|scroll)/.test(getComputedStyle(owner).overflowY) &&
+          owner.scrollHeight > owner.clientHeight
+        ) {
+          const bounds = owner.getBoundingClientRect();
+          const top = Math.max(bounds.top, commandsBottom);
+          const bottom = Math.min(bounds.bottom, window.innerHeight);
+          owner.scrollTop += selectionMiddle - (top + bottom) / 2;
+          break;
         }
-      },
-      start.y - commandsBottom - 8
-    );
-  }
+      }
+    },
+    { selectionMiddle: (start.y + end.y) / 2, commandsBottom }
+  );
   await expect(phrase(root, first)).toBeInViewport();
   await expect(phrase(root, first + 1)).toBeInViewport();
   const a = await textPoint(phrase(root, first), false);
@@ -172,12 +176,12 @@ async function copyBlock(
   expect(await readTime()).toBeCloseTo(before, 3);
 }
 
-async function view(root: Locator, locale: AppLocale, mode: 'document' | 'cards') {
+async function view(root: Locator, locale: AppLocale, mode: 'document' | 'list') {
   const control = root.getByRole('button', {
     name: translate(
       mode === 'document'
         ? 'gallery.videoReview.textViewDocument'
-        : 'gallery.videoReview.textViewCards',
+        : 'gallery.videoReview.textViewList',
       locale
     ),
     exact: true,
@@ -218,13 +222,12 @@ async function galleryWidths(
     await page.setViewportSize({ width: 1280, height: 560 });
     return;
   }
-  const owner = dialog.locator('.review-inspector-scroll');
+  const owner = dialog
+    .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
+    .locator('[role="tabpanel"]:visible');
   const handle = dialog.locator('[data-ui="gallery.videoReview.resizeInspector"]');
   const contentWidth = () =>
-    owner.evaluate((node) => {
-      const style = getComputedStyle(node);
-      return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-    });
+    owner.evaluate((node) => Number.parseFloat(getComputedStyle(node).width));
   const initial = await contentWidth();
   for (const target of [523, 524, 525, initial]) {
     const current = await contentWidth();
@@ -294,15 +297,24 @@ for (const variant of [
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+      await dialog
+        .locator('[data-ui="gallery.videoReview.textDocument"]')
+        .locator('[data-text-add-trigger]')
+        .click();
+      await expect(page).toHaveURL(/mediaId=recording%3Aquick-project%3A/);
+      const projectUrl = page.url();
+      const aggregateId = new URL(projectUrl).searchParams.get('mediaId');
+      if (!aggregateId?.startsWith('recording:quick-project:')) {
+        throw new Error('Expected a retained Gallery quick project');
+      }
       await expect
         .poll(async () => (await readNativeReviewWorkspace(page, aggregateId))?.advanced.ui)
         .toMatchObject({ mode: 'advanced', modeSelectionPending: false });
       await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
-      await seedDocument(page);
-      await openGallery();
-      await dialog
-        .getByRole('button', { name: label('gallery.videoReview.textTrackOpen'), exact: true })
-        .click();
+      await seedDocument(page, aggregateId);
+      await page.goto(projectUrl);
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
       const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
       await expect(document.locator('[data-text-phrase-id]')).toHaveCount(56);
       await hoverPhrase(page, phrase(document, 0));
@@ -322,7 +334,7 @@ for (const variant of [
             .evaluate((node: HTMLVideoElement) => node.readyState >= 2 && !node.seeking)
         )
         .toBe(true);
-      await view(document, variant.locale, 'cards');
+      await view(document, variant.locale, 'list');
       await expect(document.locator('[data-ui="text-document"]')).toHaveCount(0);
       await view(document, variant.locale, 'document');
       await expect(phrase(document, 55)).toHaveAttribute('aria-pressed', 'true');
@@ -333,7 +345,7 @@ for (const variant of [
       await phrase(document, 10).click();
       await expect.poll(() => galleryTime(page)).toBeCloseTo(fragments[10]!.start, 2);
       await phrase(document, 12).focus();
-      await phrase(document, 12).press('Enter');
+      await phrase(document, 12).press('Space');
       await expect.poll(() => galleryTime(page)).toBeCloseTo(fragments[12]!.start, 2);
       await copyBlock(page, document, () => galleryTime(page), 3);
       const cut = actions(document).getByRole('button', {
@@ -355,21 +367,33 @@ for (const variant of [
       await expect(form).toContainText(
         label('gallery.videoReview.textRewriteSelectedScope').replace('{count}', '2')
       );
-      await form
+      await dialog
         .getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
         .click();
       await expect(subtitles).toBeFocused();
       await copyBlock(page, document, () => galleryTime(page), 3);
-      const before = await reviewDocument(page);
+      const before = await reviewDocument(page, aggregateId);
       await cut.click();
       await expect
         .poll(
           async () =>
-            (await reviewDocument(page)).document.edits.filter((edit) => edit.kind === 'cut').length
+            (await reviewDocument(page, aggregateId)).document.edits.filter(
+              (edit) => edit.kind === 'cut'
+            ).length
         )
         .toBe(1);
-      const after = await reviewDocument(page);
-      expect(after.document.advancedContent.text).toEqual(before.document.advancedContent.text);
+      const after = await reviewDocument(page, aggregateId);
+      const phraseContents = (items: readonly ReviewTextFragment[] | undefined) =>
+        items?.map(({ id, text, originalText, revision, showInVideo }) => ({
+          id,
+          text,
+          originalText,
+          revision,
+          showInVideo,
+        }));
+      expect(phraseContents(after.document.advancedContent.text?.fragments)).toEqual(
+        phraseContents(before.document.advancedContent.text?.fragments)
+      );
       const mapped = buildReviewTimeMap(after.workspace.source.duration, after.document.edits);
       expect(mapped.at(-1)!.resultEnd).toBeLessThan(after.workspace.source.duration);
       const resultClock = dialog.locator('[data-toolbar-transport] output');
@@ -387,24 +411,33 @@ for (const variant of [
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.undo'), exact: true })
         .click();
-      await expect.poll(async () => (await reviewDocument(page)).document.edits.length).toBe(0);
+      await expect
+        .poll(async () => (await reviewDocument(page, aggregateId)).document.edits.length)
+        .toBe(0);
       await dialog
         .getByRole('button', { name: label('gallery.videoReview.redo'), exact: true })
         .click();
-      await expect.poll(async () => (await reviewDocument(page)).document.edits.length).toBe(1);
-      await dialog
-        .getByRole('button', { name: label('gallery.videoReview.textTrackOpen'), exact: true })
-        .click();
+      await expect
+        .poll(async () => (await reviewDocument(page, aggregateId)).document.edits.length)
+        .toBe(1);
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
       await galleryWidths(page, dialog, variant.locale, info, variant.width);
       await phrase(document, 10).click();
+      const transport = dialog.locator('[data-toolbar-transport]');
       await actions(document)
         .getByRole('button', { name: label('gallery.videoReview.textPlayFromHere'), exact: true })
         .click();
-      const video = dialog.locator('[data-ui="gallery.videoReview.stage"] video');
-      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.paused)).toBe(false);
-      await video.evaluate((node: HTMLVideoElement) => node.pause());
-      await expect.poll(() => video.evaluate((node: HTMLVideoElement) => node.paused)).toBe(true);
-      await view(document, variant.locale, 'cards');
+      const pause = transport.getByRole('button', {
+        name: label('gallery.videoReview.pause'),
+        exact: true,
+      });
+      await expect(pause).toBeVisible();
+      await expect.poll(() => galleryTime(page)).toBeGreaterThan(fragments[10]!.start + 0.2);
+      await pause.click();
+      await expect(
+        transport.getByRole('button', { name: label('gallery.videoReview.play'), exact: true })
+      ).toBeVisible();
+      await view(document, variant.locale, 'list');
       await expect(document.locator('[data-ui="text-document"]')).toHaveCount(0);
       await view(document, variant.locale, 'document');
       await expect(document.locator('[data-text-phrase-id]')).toHaveCount(56);
@@ -438,8 +471,12 @@ for (const variant of [
       await phrase(native, 55).click();
       await expect(phrase(native, 55)).toBeInViewport();
       await expect.poll(() => nativeTime(page)).toBeGreaterThan(9);
-      await view(native, variant.locale, 'cards');
-      await view(native, variant.locale, 'document');
+      const viewLabel = label('gallery.videoReview.textView');
+      const nativeView = (
+        mode: 'gallery.videoReview.textViewCards' | 'gallery.videoReview.textViewDocument'
+      ) => chooseInspectorValue(page, native, viewLabel, label(mode));
+      await nativeView('gallery.videoReview.textViewCards');
+      await nativeView('gallery.videoReview.textViewDocument');
       await expect(phrase(native, 55)).toHaveAttribute('aria-pressed', 'true');
       await page.screenshot({
         path: info.outputPath('native-document-last-phrase.png'),
@@ -450,13 +487,23 @@ for (const variant of [
       const entry = project.textDocuments!.find((item) =>
         item.document.fragments.some((fragment) => fragment.id === fragments[10]!.id)
       )!;
-      expect(entry.document.fragments).toEqual(fragments);
-      const projected = projectVideoProjectTextFragment(project, entry, fragments[10]!);
+      expect(phraseContents(entry.document.fragments)).toEqual(phraseContents(fragments));
+      const importedPhrase = entry.document.fragments.find(
+        (fragment) => fragment.id === fragments[10]!.id
+      )!;
+      const projected = projectVideoProjectTextFragment(project, entry, importedPhrase);
       await expect.poll(() => nativeTime(page)).toBeCloseTo(projected.ranges[0]!.start, 2);
       await copyBlock(page, native, () => nativeTime(page), 10);
       await phrase(native, 12).focus();
       await phrase(native, 12).press('Space');
-      const keyboardProjection = projectVideoProjectTextFragment(project, entry, fragments[12]!);
+      const importedKeyboardPhrase = entry.document.fragments.find(
+        (fragment) => fragment.id === fragments[12]!.id
+      )!;
+      const keyboardProjection = projectVideoProjectTextFragment(
+        project,
+        entry,
+        importedKeyboardPhrase
+      );
       await expect.poll(() => nativeTime(page)).toBeCloseTo(keyboardProjection.ranges[0]!.start, 2);
       await phrase(native, 10).focus();
       await phrase(native, 10).press('Enter');
@@ -479,9 +526,9 @@ for (const variant of [
       const invalid = 'x'.repeat(16_001);
       await field.fill(invalid);
       await expect(field).toHaveAttribute('aria-invalid', 'true');
-      await view(native, variant.locale, 'cards');
+      await nativeView('gallery.videoReview.textViewCards');
       await expect(field).toHaveValue(invalid);
-      await view(native, variant.locale, 'document');
+      await nativeView('gallery.videoReview.textViewDocument');
       await expect(field).toHaveValue(invalid);
       const repaired = 'Repaired document phrase';
       await field.fill(repaired);

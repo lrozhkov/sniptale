@@ -19,6 +19,7 @@ import { renderAudioRecordingTrimPanel } from '../../composition/audio-recording
 import { formatDurationLabel } from '../../composition/audio-recording/format';
 import type { AudioTrimRange } from '../../composition/audio-recording/session-types';
 import { translate } from '../../platform/i18n';
+import { ReviewDetailDrawerFooter } from './preset-drawer';
 import type { useReviewVoiceoverRecording } from './voiceover-recording';
 import './voiceover-inspector.css';
 
@@ -247,28 +248,28 @@ export function VoiceoverTransport(props: {
   session: RecordingSession;
   limit: number | undefined;
   invalid: boolean;
+  drawerFooter?: boolean | undefined;
 }) {
   const { transport } = props.session.controller;
   const capturing = transport.status === 'recording' || transport.status === 'paused';
-  return (
-    <div
-      className="review-voiceover-transport flex flex-wrap items-center gap-2 text-xs"
-      role="status"
-    >
-      <span className="mr-auto inline-flex items-baseline gap-1 tabular-nums">
-        {translate(
+  const duration = (
+    <span className="mr-auto inline-flex items-baseline gap-1 tabular-nums">
+      {translate(
+        capturing && props.limit !== undefined
+          ? 'videoEditor.app.recordAudioRemaining'
+          : 'videoEditor.app.recordAudioDurationLabel'
+      )}{' '}
+      <strong>
+        {formatDurationLabel(
           capturing && props.limit !== undefined
-            ? 'videoEditor.app.recordAudioRemaining'
-            : 'videoEditor.app.recordAudioDurationLabel'
-        )}{' '}
-        <strong>
-          {formatDurationLabel(
-            capturing && props.limit !== undefined
-              ? Math.max(0, props.limit - transport.elapsedSeconds)
-              : transport.elapsedSeconds
-          )}
-        </strong>
-      </span>
+            ? Math.max(0, props.limit - transport.elapsedSeconds)
+            : transport.elapsedSeconds
+        )}
+      </strong>
+    </span>
+  );
+  const buttons = (
+    <>
       {transport.status === 'recording' ? (
         <ProductActionButton tone="secondary" onClick={transport.pauseRecording}>
           <Pause size={16} aria-hidden="true" />
@@ -295,6 +296,28 @@ export function VoiceoverTransport(props: {
           {translate('videoEditor.app.recordAudioStart')}
         </ProductActionButton>
       )}
+    </>
+  );
+  if (props.drawerFooter) {
+    return (
+      <>
+        <div
+          className="review-voiceover-transport flex flex-wrap items-center gap-2 text-xs"
+          role="status"
+        >
+          {duration}
+        </div>
+        <ReviewDetailDrawerFooter>{buttons}</ReviewDetailDrawerFooter>
+      </>
+    );
+  }
+  return (
+    <div
+      className="review-voiceover-transport flex flex-wrap items-center gap-2 text-xs"
+      role="status"
+    >
+      {duration}
+      {buttons}
     </div>
   );
 }
@@ -303,11 +326,14 @@ export function VoiceoverTakeReview({
   session,
   durationLimit,
   saveLabel,
+  drawerFooter,
 }: {
   session: RecordingSession;
   durationLimit: ReturnType<typeof useRecordingDurationLimit>;
   saveLabel?: string;
+  drawerFooter?: boolean | undefined;
 }) {
+  const fullSaveLabel = saveLabel ?? translate('videoEditor.app.recordAudioSave');
   return (
     <>
       {durationLimit.invalid ? (
@@ -321,28 +347,60 @@ export function VoiceoverTakeReview({
         session.isSaving || session.starting,
         true
       )}
-      <footer className="flex flex-wrap justify-end gap-2 border-t border-[var(--sniptale-color-border-soft)] pt-3">
-        <AudioRecordingDownloadButton
-          disabled={session.isSaving || session.isDownloading}
-          onDownload={session.downloadTake}
-        />
-        <ProductActionButton
-          tone="secondary"
-          disabled={session.isSaving || session.starting || durationLimit.invalid}
-          onClick={session.startRecording}
-        >
-          <RotateCcw size={16} aria-hidden="true" />
-          {translate('videoEditor.app.recordAudioAgain')}
-        </ProductActionButton>
-        <ProductActionButton
-          tone="primary"
-          disabled={session.isSaving}
-          onClick={() => void session.saveRecording()}
-        >
-          <Save size={16} aria-hidden="true" />
-          {saveLabel ?? translate('videoEditor.app.recordAudioSave')}
-        </ProductActionButton>
-      </footer>
+      {drawerFooter ? (
+        <ReviewDetailDrawerFooter>
+          <span className="review-voiceover-footer-download">
+            <AudioRecordingDownloadButton
+              iconOnly
+              disabled={session.isSaving || session.isDownloading}
+              onDownload={session.downloadTake}
+            />
+          </span>
+          <ProductActionButton
+            tone="secondary"
+            title={translate('videoEditor.app.recordAudioAgain')}
+            aria-label={translate('videoEditor.app.recordAudioAgain')}
+            disabled={session.isSaving || session.starting || durationLimit.invalid}
+            onClick={session.startRecording}
+          >
+            <RotateCcw size={16} aria-hidden="true" />
+            {translate('gallery.videoReview.textVoiceRecordAgainShort')}
+          </ProductActionButton>
+          <ProductActionButton
+            tone="primary"
+            title={fullSaveLabel}
+            aria-label={fullSaveLabel}
+            disabled={session.isSaving}
+            onClick={() => void session.saveRecording()}
+          >
+            <Save size={16} aria-hidden="true" />
+            {translate('gallery.videoReview.textVoiceApplyShort')}
+          </ProductActionButton>
+        </ReviewDetailDrawerFooter>
+      ) : (
+        <footer className="flex flex-wrap justify-end gap-2 border-t border-[var(--sniptale-color-border-soft)] pt-3">
+          <AudioRecordingDownloadButton
+            disabled={session.isSaving || session.isDownloading}
+            onDownload={session.downloadTake}
+          />
+          <ProductActionButton
+            tone="secondary"
+            disabled={session.isSaving || session.starting || durationLimit.invalid}
+            onClick={session.startRecording}
+          >
+            <RotateCcw size={16} aria-hidden="true" />
+            {translate('videoEditor.app.recordAudioAgain')}
+          </ProductActionButton>
+          <ProductActionButton
+            tone="primary"
+            disabled={session.isSaving}
+            onClick={() => void session.saveRecording()}
+          >
+            <Save size={16} aria-hidden="true" />
+            {fullSaveLabel}
+          </ProductActionButton>
+        </footer>
+      )}
     </>
   );
 }

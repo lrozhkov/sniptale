@@ -55,6 +55,8 @@ function render(
     whole?: boolean;
     ids?: string[];
     document?: ReviewTextDocument;
+    embeddedHeader?: boolean;
+    onClose?: () => void;
   } = {}
 ) {
   act(() =>
@@ -68,7 +70,8 @@ function render(
           wholeDocument={options.whole ?? true}
           mainOffset={options.offset === undefined ? 0 : options.offset}
           disabled={options.disabled ?? false}
-          onClose={vi.fn()}
+          embeddedHeader={options.embeddedHeader}
+          onClose={options.onClose ?? vi.fn()}
         />
       </ReviewIntervalMap.Provider>
     )
@@ -208,4 +211,44 @@ it('retains options on immediate failure and ignores terminal UI update after le
   act(() => root.render(null));
   act(() => finished('complete'));
   expect(host.textContent).toBe('');
+});
+
+it('switches standalone vs embedded header chrome and controls Escape propagation', () => {
+  const onClose = vi.fn();
+  const parentKeyDown = vi.fn();
+  const parent = host.parentElement!;
+  parent.addEventListener('keydown', parentKeyDown);
+  try {
+    render({ onClose });
+    const standaloneForm = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.textSubtitles"]'
+    )!;
+    expect(standaloneForm.querySelector('header h2')?.textContent).toBe(
+      'gallery.videoReview.subtitlesTitle'
+    );
+    act(() => {
+      standaloneForm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      standaloneForm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(parentKeyDown).not.toHaveBeenCalled();
+    act(() => button('textVoiceBack').click());
+    expect(onClose).toHaveBeenCalledOnce();
+
+    render({ embeddedHeader: true, onClose });
+    const embeddedForm = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.textSubtitles"]'
+    )!;
+    expect(embeddedForm.querySelector('header')).toBeNull();
+    expect(host.querySelector('button[aria-label="gallery.videoReview.textVoiceBack"]')).toBeNull();
+    act(() => {
+      embeddedForm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(parentKeyDown).not.toHaveBeenCalled();
+    act(() => {
+      embeddedForm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(parentKeyDown).toHaveBeenCalledOnce();
+  } finally {
+    parent.removeEventListener('keydown', parentKeyDown);
+  }
 });

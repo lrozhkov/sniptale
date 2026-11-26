@@ -30,8 +30,42 @@ type Slot = {
   setScope(scope: string): void;
   setTarget(target: HTMLDivElement | null): void;
 };
+type DetailDrawerSlots = {
+  chrome: HTMLDivElement | null;
+  footer: HTMLElement | null;
+};
 const DrawerSlot = createContext<Slot | null>(null);
 const DetailParentTitleContext = createContext<string | undefined>(undefined);
+const DetailDrawerSlotsContext = createContext<DetailDrawerSlots | null>(null);
+const DetailDrawerBackDisabledContext = createContext<((disabled: boolean) => void) | null>(null);
+
+/** Synchronizes an embedded form's back-disabled state with its enclosing detail drawer. */
+export function useReviewDetailDrawerBackDisabled(disabled: boolean) {
+  const setDisabled = useContext(DetailDrawerBackDisabledContext);
+  useLayoutEffect(() => {
+    if (!setDisabled) return;
+    setDisabled(disabled);
+    return () => setDisabled(false);
+  }, [setDisabled, disabled]);
+}
+
+/** Places fixed sub-header chrome inside the enclosing detail drawer, or inline when standalone. */
+export function ReviewDetailDrawerChrome(props: { children: ReactNode }) {
+  const slots = useContext(DetailDrawerSlotsContext);
+  if (slots) {
+    return slots.chrome ? createPortal(props.children, slots.chrome) : null;
+  }
+  return <>{props.children}</>;
+}
+
+/** Places fixed footer actions inside the enclosing detail drawer, or inline when standalone. */
+export function ReviewDetailDrawerFooter(props: { children: ReactNode; className?: string }) {
+  const slots = useContext(DetailDrawerSlotsContext);
+  if (slots) {
+    return slots.footer ? createPortal(props.children, slots.footer) : null;
+  }
+  return <div className={props.className ?? 'review-text-form-actions'}>{props.children}</div>;
+}
 
 function activeElementFor(element: HTMLElement | null): Element | null {
   if (!element) return null;
@@ -134,25 +168,51 @@ export function ReviewPresetDrawerHost(props: {
 /** Point-detail curtain sharing the inspector drawer host, lease, motion, and native scroll owner. */
 export function ReviewInspectorDetailDrawer(props: {
   title: string;
+  parentTitle?: string | undefined;
+  backLabel?: string | undefined;
+  backDisabled?: boolean | undefined;
+  navLabel?: string | undefined;
+  previousLabel?: string | undefined;
+  nextLabel?: string | undefined;
+  dataUi?: string | undefined;
+  focusKey?: string | undefined;
+  restoreOnRemoval?: boolean | undefined;
   onBack(): void;
+  onRelease?: (() => void) | undefined;
   previous?: (() => void) | undefined;
   next?: (() => void) | undefined;
+  chrome?: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
   restoreFocus?: (() => HTMLElement | null) | undefined;
 }) {
   const slot = useContext(DrawerSlot);
-  const parentTitle = useContext(DetailParentTitleContext);
+  const contextParentTitle = useContext(DetailParentTitleContext);
+  const parentTitle = props.parentTitle?.trim() || contextParentTitle;
   const titleId = useId();
   const owner = useRef(Symbol());
   const drawerNode = useRef<HTMLElement | null>(null);
+  const [chromeNode, setChromeNode] = useState<HTMLDivElement | null>(null);
+  const [footerNode, setFooterNode] = useState<HTMLElement | null>(null);
+  const [contentBackDisabled, setContentBackDisabled] = useState(false);
+  const backDisabled = Boolean(props.backDisabled || contentBackDisabled);
   const attachDrawer = useCallback((node: HTMLElement | null) => {
     drawerNode.current = node;
   }, []);
+  const slots = useMemo<DetailDrawerSlots>(
+    () => ({ chrome: chromeNode, footer: footerNode }),
+    [chromeNode, footerNode]
+  );
   const back = useRef<HTMLButtonElement>(null);
   const previous = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const activatedNav = useRef<'previous' | 'next' | null>(null);
   const restoreOnUnmount = useRef(false);
+  const restoreOnRemoval = useRef(props.restoreOnRemoval);
+  restoreOnRemoval.current = props.restoreOnRemoval;
+  const wasOpen = useRef(false);
+  const onRelease = useRef(props.onRelease);
+  onRelease.current = props.onRelease;
   const restoreFocusRef = useRef(props.restoreFocus);
   restoreFocusRef.current = props.restoreFocus;
   const open = slot ? slot.active === owner.current : true;
@@ -169,7 +229,7 @@ export function ReviewInspectorDetailDrawer(props: {
       const container = drawerNode.current;
       const active = activeElementFor(container);
       const shouldRestore =
-        restoreOnUnmount.current &&
+        (restoreOnUnmount.current || restoreOnRemoval.current) &&
         container !== null &&
         active !== null &&
         container.contains(active);
@@ -185,12 +245,17 @@ export function ReviewInspectorDetailDrawer(props: {
 
   useLayoutEffect(() => {
     if (open) {
-      back.current?.focus({ preventScroll: true });
+      const active = activeElementFor(drawerNode.current);
+      if (wasOpen.current || !active || !drawerNode.current?.contains(active)) {
+        back.current?.focus({ preventScroll: true });
+      }
     } else {
       restoreOnUnmount.current = false;
       activatedNav.current = null;
+      if (wasOpen.current) onRelease.current?.();
     }
-  }, [open]);
+    wasOpen.current = open;
+  }, [open, props.focusKey]);
 
   useLayoutEffect(() => {
     restoreOnUnmount.current = false;
@@ -209,6 +274,7 @@ export function ReviewInspectorDetailDrawer(props: {
   }, [open, hasPrevious, hasNext, props.title]);
 
   const close = () => {
+    if (backDisabled) return;
     restoreOnUnmount.current = true;
     props.onBack();
   };
@@ -226,7 +292,7 @@ export function ReviewInspectorDetailDrawer(props: {
     if (event.key === 'Escape' && !event.defaultPrevented) {
       event.preventDefault();
       event.stopPropagation();
-      close();
+      if (!backDisabled) close();
       return;
     }
     event.stopPropagation();
@@ -234,9 +300,10 @@ export function ReviewInspectorDetailDrawer(props: {
 
   if (!open) return null;
 
-  const backLabel = translate('gallery.videoReview.historyBack');
-  const prevLabel = translate('gallery.videoReview.focusKeyPrev');
-  const nextLabel = translate('gallery.videoReview.focusKeyNext');
+  const backLabel = props.backLabel ?? translate('gallery.videoReview.historyBack');
+  const prevLabel = props.previousLabel ?? translate('gallery.videoReview.focusKeyPrev');
+  const nextLabel = props.nextLabel ?? translate('gallery.videoReview.focusKeyNext');
+  const navLabel = props.navLabel ?? translate('gallery.videoReview.focusPoints');
   const showStepButtons = props.previous !== undefined || props.next !== undefined;
   const fullTitle = parentTitle ? `${parentTitle} · ${props.title}` : props.title;
 
@@ -245,7 +312,7 @@ export function ReviewInspectorDetailDrawer(props: {
       ref={attachDrawer}
       className="review-preset-drawer review-detail-drawer"
       aria-labelledby={titleId}
-      data-ui="gallery.videoReview.pointDrawer"
+      data-ui={props.dataUi ?? 'gallery.videoReview.pointDrawer'}
       data-local-space-activation="true"
       onKeyDown={onKeyDown}
       onBlur={(event) => {
@@ -266,6 +333,7 @@ export function ReviewInspectorDetailDrawer(props: {
           className="review-detail-back"
           aria-label={backLabel}
           title={backLabel}
+          disabled={backDisabled}
           onClick={close}
         >
           <ArrowLeft size={16} aria-hidden="true" />
@@ -293,11 +361,7 @@ export function ReviewInspectorDetailDrawer(props: {
           </h2>
         </div>
         {showStepButtons ? (
-          <div
-            className="review-detail-nav"
-            role="group"
-            aria-label={translate('gallery.videoReview.focusPoints')}
-          >
+          <div className="review-detail-nav" role="group" aria-label={navLabel}>
             <ContentToolbarButton
               ref={previous}
               type="button"
@@ -337,11 +401,21 @@ export function ReviewInspectorDetailDrawer(props: {
           </div>
         ) : null}
       </header>
-      <div className="review-preset-scroll review-detail-scroll">
-        <PreviewNumericIdleEscapeContext value={true}>
-          {props.children}
-        </PreviewNumericIdleEscapeContext>
+      <div className="review-preset-chrome" ref={setChromeNode}>
+        {props.chrome}
       </div>
+      <div className="review-preset-scroll review-detail-scroll">
+        <DetailDrawerSlotsContext value={slots}>
+          <DetailDrawerBackDisabledContext value={setContentBackDisabled}>
+            <PreviewNumericIdleEscapeContext value={true}>
+              {props.children}
+            </PreviewNumericIdleEscapeContext>
+          </DetailDrawerBackDisabledContext>
+        </DetailDrawerSlotsContext>
+      </div>
+      <footer className="review-preset-footer" ref={setFooterNode}>
+        {props.footer}
+      </footer>
     </section>
   );
 

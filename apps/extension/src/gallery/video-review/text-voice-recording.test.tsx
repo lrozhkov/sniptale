@@ -287,7 +287,9 @@ it('keeps the human take on publication failure and retries its receipt without 
   expect(candidate.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
   expect(candidate.session.getSnapshot().document.advancedContent.audio.voiceover).toHaveLength(1);
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
-  expect(host.textContent).toContain('gallery.videoReview.textVoiceLocalSave');
+  expect(
+    host.querySelector('button[aria-label="gallery.videoReview.textVoiceLocalSave"]')
+  ).not.toBeNull();
   await click('gallery.videoReview.textVoiceLocalSave');
   expect(publish).toHaveBeenCalledTimes(2);
   expect(io.prepared).toHaveBeenCalledOnce();
@@ -303,7 +305,9 @@ it('keeps a declined restart and acquires exactly once after confirmed discard',
   await click('videoEditor.app.recordAudioAgain');
   await click('videoEditor.app.recordAudioKeep');
   expect(created).toBe(1);
-  expect(host.textContent).toContain('gallery.videoReview.textVoiceLocalSave');
+  expect(
+    host.querySelector('button[aria-label="gallery.videoReview.textVoiceLocalSave"]')
+  ).not.toBeNull();
   await click('videoEditor.app.recordAudioAgain');
   await click('videoEditor.app.recordAudioDiscard');
   expect(created).toBe(2);

@@ -594,7 +594,7 @@ it('stops the loader on failed model discovery and resumes it only for an explic
 it('preserves the AI profile across Gallery selection and requires no model for the local mode', async () => {
   const { beforeRequest } = await render();
   await click('Provider Two');
-  await click('gallery.videoReview.textVoiceGallery');
+  await click('gallery.videoReview.textVoiceAudioFile');
   expect(host.querySelector('[data-ui="gallery.videoReview.textVoiceGallery"]')).not.toBeNull();
   expect(beforeRequest).not.toHaveBeenCalled();
   await click('gallery.videoReview.textVoiceAI');
@@ -602,7 +602,7 @@ it('preserves the AI profile across Gallery selection and requires no model for 
   await approve();
   expect(mocks.generate.mock.calls[0]?.[2]).toMatchObject({ modelId: 'model2' });
   mocks.failCatalog = true;
-  await click('gallery.videoReview.textVoiceGallery');
+  await click('gallery.videoReview.textVoiceAudioFile');
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(
     host
@@ -615,7 +615,7 @@ it('keeps batch local modes unavailable and routes Back and mode changes through
   const batch = await render(['first', 'second']);
   for (const key of [
     'gallery.videoReview.textVoiceMicrophone',
-    'gallery.videoReview.textVoiceGallery',
+    'gallery.videoReview.textVoiceAudioFile',
   ]) {
     const button = [
       ...host.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button,input[type=checkbox]'),
@@ -637,7 +637,7 @@ it('keeps batch local modes unavailable and routes Back and mode changes through
     },
   };
   await act(async () => root.render(<ReviewTextVoiceForm {...props} ids={['first']} />));
-  await click('gallery.videoReview.textVoiceGallery');
+  await click('gallery.videoReview.textVoiceAudioFile');
   expect(beforeAction).toHaveBeenCalledOnce();
   expect(host.querySelector('[data-ui="gallery.videoReview.textVoiceGallery"]')).toBeNull();
   await act(async () => beforeAction.mock.calls[0]![0]());

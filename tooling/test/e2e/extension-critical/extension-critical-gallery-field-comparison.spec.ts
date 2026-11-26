@@ -523,28 +523,28 @@ async function captureAuthoredText(
   const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
   await review.locator('[data-review-header-track="text"] [data-review-track-select]').click();
   await review
-    .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
+    .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
     .click();
   const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
-  await document
-    .getByRole('button', {
-      name: label('gallery.videoReview.textFragmentAdd'),
+  await document.locator('[data-text-add-trigger]').click();
+  const text = review
+    .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
+    .getByRole('textbox', {
+      name: label('gallery.videoReview.speechText'),
       exact: true,
-    })
-    .click();
-  const text = document.getByRole('textbox', {
-    name: label('gallery.videoReview.speechText'),
-    exact: true,
-  });
+    });
   await text.fill('First line.\nSecond line.');
   await text.press('Tab');
-  await captureSections(page, inspector, info, 'advanced-text-authored-fragment');
+  await capture(page, inspector, info, 'advanced-text-authored-fragment');
+  await review
+    .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+    .click();
   await inspector.locator('[data-inspector-tab-motion="list"]:visible').getByRole('tab').click();
   await document.locator('[data-text-voice-trigger="subtitles:all"]:visible').first().click();
   const subtitles = inspector.locator('[data-ui="gallery.videoReview.textSubtitles"]');
   await expect(subtitles).toBeVisible();
   await capture(page, inspector, info, 'advanced-text-subtitle-export');
-  await subtitles
+  await inspector
     .getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
     .click();
 }

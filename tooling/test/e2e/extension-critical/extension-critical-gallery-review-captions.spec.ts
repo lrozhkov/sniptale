@@ -1,4 +1,7 @@
-import { replaceNativeReviewWorkspace } from '../support/native-review-workspace';
+import {
+  readNativeReviewWorkspace,
+  replaceNativeReviewWorkspace,
+} from '../support/native-review-workspace';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { translate } from '../support/catalog-fixture';
@@ -11,11 +14,11 @@ import {
 import { startHostServer } from '../support/host-server';
 import { seedReviewVideo, clickReviewExport } from '../support/quick-editor-media-fixture';
 import { persistedReviewContent } from '../support/voiceover-speech-fixture';
-import { webcamVideoPixels, readWebcamWorkspace } from '../support/quick-editor-webcam-proof';
+import { webcamVideoPixels } from '../support/quick-editor-webcam-proof';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 async function resizeInspector(page: Page, dialog: Locator, width: number) {
-  const content = dialog.locator('.review-inspector-scroll');
+  const content = captionTrackPanel(dialog);
   const read = () => content.evaluate((node) => Number.parseFloat(getComputedStyle(node).width));
   const current = await read();
   const handle = (await dialog
@@ -30,9 +33,19 @@ async function resizeInspector(page: Page, dialog: Locator, width: number) {
   await expect.poll(read).toBe(width);
 }
 
+function captionTrackPanel(dialog: Locator) {
+  return dialog
+    .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
+    .locator('[role="tabpanel"]:visible');
+}
+
 /** One admitted history fixture sets the pixel proof style without bypassing project validation. */
 async function seedPixelStyle(page: Page, conflict = false) {
-  const saved = await readWebcamWorkspace(page);
+  const aggregateId = new URL(page.url()).searchParams.get('mediaId');
+  if (!aggregateId?.startsWith('recording:quick-project:')) {
+    throw new Error('Expected the active Gallery quick project');
+  }
+  const saved = await readNativeReviewWorkspace(page, aggregateId);
   if (!saved) throw new Error('Missing saved caption document');
   const before = replayReviewHistory(
     saved.history,
@@ -140,24 +153,26 @@ for (const variant of [
       await page.reload();
       await open();
       await button('gallery.videoReview.advancedEditing').click();
-      await button('gallery.videoReview.textTrackOpen').click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
       const trackText = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
-      await trackText
-        .getByRole('button', { name: label('gallery.videoReview.textFragmentAdd'), exact: true })
-        .click();
-      await trackText
+      await trackText.locator('[data-text-add-trigger]').click();
+      const fragment = dialog.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+      await fragment
         .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
         .fill('Первая фраза');
       await expect
         .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.text)
         .toBe('Первая фраза');
-      await button('gallery.videoReview.scene').click();
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+        .click();
+      const captionsTab = dialog.getByRole('tab', {
+        name: label('gallery.videoReview.captions'),
+        exact: true,
+      });
+      await captionsTab.click();
       const controls = dialog.locator('[data-ui="gallery.videoReview.captionScene"]');
-      if (!(await controls.isVisible()))
-        await dialog
-          .getByRole('heading', { name: label('gallery.videoReview.captions'), exact: true })
-          .locator('..')
-          .click();
+      await expect(controls).toBeVisible();
       const enable = controls.getByRole('switch', {
         name: label('gallery.videoReview.captionsEnabled'),
         exact: true,
@@ -190,9 +205,9 @@ for (const variant of [
       await expect(enable).toHaveAttribute('aria-checked', 'false');
       await button('gallery.videoReview.redo').click();
       await expect(enable).toHaveAttribute('aria-checked', 'true');
-      const initialWidth = await dialog
-        .locator('.review-inspector-scroll')
-        .evaluate((node) => Number.parseFloat(getComputedStyle(node).width));
+      const initialWidth = await captionTrackPanel(dialog).evaluate((node) =>
+        Number.parseFloat(getComputedStyle(node).width)
+      );
       for (const width of variant.width === 1920
         ? [523, 524, 525, 640, initialWidth]
         : [420, initialWidth]) {
@@ -210,27 +225,29 @@ for (const variant of [
         expect(errors).toEqual([]);
       }
       await page.screenshot({ path: info.outputPath('captions-scene.png'), fullPage: false });
-      await button('gallery.videoReview.textTrackOpen').click();
-      const phrase = trackText
-        .locator('[data-ui="gallery.videoReview.textPhrase"] button[aria-expanded]')
-        .first();
-      if ((await phrase.getAttribute('aria-expanded')) === 'false') await phrase.click();
-      const visibility = trackText.getByRole('switch', {
+      await dialog
+        .getByRole('tab', { name: label('gallery.videoReview.trackTab'), exact: true })
+        .click();
+      await trackText
+        .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
+        .click();
+      await trackText.locator('[data-text-open]').first().click();
+      const visibility = fragment.getByRole('switch', {
         name: label('gallery.videoReview.textFragmentShown'),
         exact: true,
       });
       await expect(visibility).toHaveAttribute('aria-checked', 'true');
-      await trackText
+      await fragment
         .getByRole('heading', { name: label('gallery.videoReview.captionStyle'), exact: true })
         .locator('..')
         .click();
-      const inherit = trackText.getByRole('switch', {
+      const inherit = fragment.getByRole('switch', {
         name: label('gallery.videoReview.captionInherit'),
         exact: true,
       });
       await inherit.click();
       await expect(inherit).toHaveAttribute('aria-checked', 'false');
-      await trackText
+      await fragment
         .locator('[data-ui="gallery.videoReview.captionStyle"]')
         .getByRole('button', { name: label('gallery.videoReview.captionTop'), exact: true })
         .click();
@@ -240,7 +257,7 @@ for (const variant of [
       await visibility.click();
       await expect(visibility).toHaveAttribute('aria-checked', 'false');
       await expect(
-        trackText.getByRole('heading', {
+        fragment.getByRole('heading', {
           name: label('gallery.videoReview.captionStyle'),
           exact: true,
         })
@@ -361,12 +378,16 @@ for (const variant of [
         expect(unexpectedDownloads).toEqual([]);
         page.off('download', onDownload);
         await page.screenshot({ path: info.outputPath('captions-conflict.png'), fullPage: false });
-        await button('gallery.videoReview.textTrackOpen').click();
-        const expanded = trackText
-          .locator('[data-ui="gallery.videoReview.textPhrase"] button[aria-expanded]')
-          .first();
-        if ((await expanded.getAttribute('aria-expanded')) === 'false') await expanded.click();
-        await trackText
+        await dialog
+          .locator('[data-review-header-track="text"] [data-review-track-select]')
+          .click();
+        const list = trackText.getByRole('button', {
+          name: label('gallery.videoReview.textViewList'),
+          exact: true,
+        });
+        if ((await list.getAttribute('aria-pressed')) !== 'true') await list.click();
+        await trackText.locator('[data-text-open]').first().click();
+        await fragment
           .getByRole('switch', {
             name: label('gallery.videoReview.textFragmentShown'),
             exact: true,
@@ -375,6 +396,9 @@ for (const variant of [
         await expect
           .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.showInVideo)
           .toBe(false);
+        await dialog
+          .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+          .click();
         await expect(alert).toHaveCount(0);
         const hiddenDownload = page.waitForEvent('download');
         await clickReviewExport(button, 'gallery.videoReview.downloadVideo');

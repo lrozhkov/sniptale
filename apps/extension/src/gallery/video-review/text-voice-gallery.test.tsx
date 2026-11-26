@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewTextVoiceGallery } from './text-voice-gallery';
 import { useReviewTextVoiceOperation } from './use-text-voice';
+import { UnsupportedAudioFileError } from '../../workflows/video-review/audio-import';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { ReviewLocalTextVoicePreview } from '../../workflows/video-review/text-voice-local';
@@ -204,7 +205,7 @@ async function render() {
     });
     return (
       <>
-        <ReviewTextVoiceGallery operation={operation} />
+        <ReviewTextVoiceGallery operation={operation} hasTake={operation.previews.length > 0} />
         <button
           aria-label="change-profile"
           onClick={() =>
@@ -321,4 +322,31 @@ it('fences delayed audition after close and cancels a pending choice without acc
   expect(io.cleanup).toHaveBeenCalledOnce();
   expect(io.apply).not.toHaveBeenCalled();
   expect(host.textContent).toContain('0');
+});
+
+it('presents known selection refusals, generic fallback, retry, and replace label after take', async () => {
+  await render();
+  const cases = [
+    { error: new UnsupportedAudioFileError('size'), expected: 'gallery.videoReview.musicTooLarge' },
+    {
+      error: new UnsupportedAudioFileError('type'),
+      expected: 'gallery.videoReview.musicUnsupported',
+    },
+    { error: new Error('stale'), expected: 'gallery.videoReview.speechChanged' },
+    { error: new Error('unknown-failure'), expected: 'gallery.videoReview.musicFailed' },
+  ];
+  for (const entry of cases) {
+    io.prepare.mockRejectedValueOnce(entry.error);
+    await click('gallery.videoReview.musicAdd: Speech.wav');
+    expect(document.querySelector('dialog')).not.toBeNull();
+    expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain(entry.expected);
+  }
+  await click('gallery.videoReview.musicAdd: Speech.wav');
+  expect(document.querySelector('dialog')).toBeNull();
+  const replaceButton = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.textVoiceReplaceAudio"]'
+  );
+  expect(replaceButton).not.toBeNull();
+  await click('gallery.videoReview.textVoiceReplaceAudio');
+  expect(document.querySelector('dialog')).not.toBeNull();
 });

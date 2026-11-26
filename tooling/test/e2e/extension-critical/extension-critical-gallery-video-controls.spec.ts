@@ -587,14 +587,18 @@ for (const size of [
           fullPage: false,
           animations: 'disabled',
         });
-        await command('gallery.videoReview.textTrackOpen').click();
-        const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
-        await document
-          .getByRole('button', { name: label('gallery.videoReview.textFragmentAdd'), exact: true })
+        await review
+          .locator('[data-review-header-track="text"] [data-review-track-select]')
           .click();
-        await document
+        const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
+        await document.locator('[data-text-add-trigger]').click();
+        await review
+          .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
           .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
           .fill('Один фрагмент текста');
+        await review
+          .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+          .click();
         await review
           .locator('[data-ui="gallery.videoReview.textTrack"] [data-text-id]')
           .first()
@@ -683,18 +687,17 @@ for (const size of [
           .locator('[data-review-header-track="text"] [data-review-track-select]')
           .click();
         const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
-        await document
-          .getByRole('button', {
-            name: label('gallery.videoReview.textFragmentAdd'),
-            exact: true,
-          })
-          .click();
-        await document
+        await document.locator('[data-text-add-trigger]').click();
+        await review
+          .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
           .getByRole('textbox', {
             name: label('gallery.videoReview.speechText'),
             exact: true,
           })
           .fill('Проверка записи одного фрагмента');
+        await review
+          .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+          .click();
         await review
           .locator('[data-ui="gallery.videoReview.textTrack"] [data-text-id]')
           .first()

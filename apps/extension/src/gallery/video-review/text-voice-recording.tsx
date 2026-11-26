@@ -21,6 +21,7 @@ import {
   VoiceoverTransport,
 } from './voiceover-panel';
 import type { ReviewTextVoiceAccess, useReviewTextVoiceOperation } from './use-text-voice';
+import './voiceover-inspector.css';
 
 type Operation = ReturnType<typeof useReviewTextVoiceOperation>;
 type Basis = ReturnType<typeof captureReviewTextTakeBasis>;
@@ -356,18 +357,23 @@ function TextVoiceRecordingBody(
   const capturing = transport.status === 'recording' || transport.status === 'paused';
   return (
     <div
-      className="review-voiceover-inspector sniptale-inspector-surface
-        sniptale-compact-switches min-w-0 space-y-2"
+      className="review-voiceover-inspector review-text-voice-recording
+        sniptale-compact-switches sniptale-parameter-stack min-w-0"
       data-ui="gallery.videoReview.textVoiceRecording"
+      onFocusCapture={(event) => {
+        if (event.target instanceof HTMLInputElement && event.target.type === 'number')
+          event.target.select();
+      }}
     >
       {trim ? (
         <VoiceoverTakeReview
+          drawerFooter
           session={session}
           durationLimit={recording.durationLimit}
           saveLabel={translate('gallery.videoReview.textVoiceLocalSave')}
         />
       ) : (
-        <>
+        <div className="review-text-recording-setup-grid">
           <VoiceoverCaptureOptions
             session={session}
             capturing={capturing}
@@ -376,21 +382,26 @@ function TextVoiceRecordingBody(
             durationLimit={recording.durationLimit}
             maximum={recording.maximum}
           />
-          <VoiceoverTransport
-            session={session}
-            limit={recording.durationLimit.seconds}
-            invalid={recording.durationLimit.invalid || !!props.disabled || props.operation.running}
-          />
-          <RecordingLevelMeter meter={session.controller.meter} preparing={session.starting} />
-        </>
+          <div className="review-voiceover-meter-strip">
+            <VoiceoverTransport
+              drawerFooter
+              session={session}
+              limit={recording.durationLimit.seconds}
+              invalid={
+                recording.durationLimit.invalid || !!props.disabled || props.operation.running
+              }
+            />
+            <RecordingLevelMeter meter={session.controller.meter} preparing={session.starting} />
+          </div>
+        </div>
       )}
       {session.starting && (
-        <p role="status" className="text-xs">
+        <p role="status" className="review-text-form-note">
           {translate('videoEditor.app.recordAudioPreparing')}
         </p>
       )}
       {(recording.view.error || session.saveError || transport.error) && (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="review-text-form-alert">
           {session.saveError || transport.error || translate('gallery.videoReview.speechChanged')}
         </p>
       )}

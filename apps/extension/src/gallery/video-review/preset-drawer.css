@@ -113,6 +113,10 @@
   overscroll-behavior: contain;
 }
 
+.review-detail-drawer {
+  container: review-detail-drawer / inline-size;
+}
+
 .review-detail-drawer > .review-preset-header {
   padding: 10px 12px 8px;
 }
@@ -188,14 +192,39 @@
   height: 20px;
 }
 
+.review-detail-drawer > .review-preset-chrome {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--sniptale-color-border-soft);
+}
+
+.review-detail-drawer > .review-preset-chrome:empty,
+.review-detail-drawer > .review-preset-footer:empty {
+  display: none;
+}
+
+.review-detail-drawer > .review-preset-footer {
+  min-block-size: 44px;
+  padding: 6px 12px;
+  gap: 6px;
+}
+
 .review-detail-scroll {
   min-inline-size: 0;
-  padding: 10px 12px 12px;
+  padding: 8px 12px 12px;
   overflow-x: hidden;
   overflow-y: auto;
 }
 
-.review-detail-scroll > fieldset {
+:is(
+    [data-ui='gallery.videoReview.textPhraseDrawer'],
+    [data-ui='gallery.videoReview.textOperationDrawer']
+  )
+  > .review-detail-scroll {
+  padding-inline: 4px;
+}
+
+.review-detail-scroll > fieldset,
+.review-detail-scroll > article {
   min-inline-size: 0;
 }
 
@@ -204,8 +233,25 @@
     padding: 8px 12px 6px;
   }
 
+  .review-detail-drawer > .review-preset-chrome {
+    padding: 6px 12px;
+  }
+
+  .review-detail-drawer > .review-preset-footer {
+    min-block-size: 40px;
+    padding: 4px 12px;
+  }
+
   .review-detail-scroll {
-    padding: 8px 10px 10px;
+    padding: 6px 10px 10px;
+  }
+
+  :is(
+      [data-ui='gallery.videoReview.textPhraseDrawer'],
+      [data-ui='gallery.videoReview.textOperationDrawer']
+    )
+    > .review-detail-scroll {
+    padding-inline: 4px;
   }
 }
 

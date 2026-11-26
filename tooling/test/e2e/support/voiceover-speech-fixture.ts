@@ -237,10 +237,11 @@ export async function installSpeechPortFixture(page: Page, phraseCount?: number)
 }
 
 async function persistedReviewState(page: Page) {
-  const workspace = await readNativeReviewWorkspace(
-    page,
-    `recording:${betaV1Fixture.records.recordings[0].id}`
-  );
+  const mediaId = new URL(page.url()).searchParams.get('mediaId');
+  const aggregateId = mediaId?.startsWith('recording:quick-project:')
+    ? mediaId
+    : `recording:${betaV1Fixture.records.recordings[0].id}`;
+  const workspace = await readNativeReviewWorkspace(page, aggregateId);
   if (!workspace) return null;
   const document = replayReviewHistory(
     workspace.history,

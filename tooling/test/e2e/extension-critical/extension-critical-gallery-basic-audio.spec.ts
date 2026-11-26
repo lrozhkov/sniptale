@@ -235,20 +235,17 @@ for (const viewport of [
       const button = (key: Parameters<typeof translate>[0]) =>
         dialog.getByRole('button', { name: translate(key, 'en'), exact: true });
       await button('gallery.videoReview.advancedEditing').click();
-      await button('gallery.videoReview.textTrackOpen').click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
       const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
-      await document
-        .getByRole('button', {
-          name: translate('gallery.videoReview.textFragmentAdd', 'en'),
-          exact: true,
-        })
-        .click();
-      await document
+      await document.locator('[data-text-add-trigger]').click();
+      const detail = dialog.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+      await detail
         .getByRole('textbox', {
           name: translate('gallery.videoReview.speechText', 'en'),
           exact: true,
         })
         .fill('A silent video can have its own script.');
+      await button('gallery.videoReview.textPhraseBack').click();
       await document
         .getByRole('button', {
           name: translate('gallery.videoReview.speechGenerateSelected', 'en'),
@@ -272,7 +269,7 @@ for (const viewport of [
       });
       for (const key of [
         'gallery.videoReview.textVoiceMicrophone',
-        'gallery.videoReview.textVoiceGallery',
+        'gallery.videoReview.textVoiceAudioFile',
       ] as const) {
         await button(key).click();
         await expect(mute).toBeDisabled();

@@ -21,6 +21,7 @@ export interface AudioLibraryPickerProps {
   onSelect(id: string): Promise<void>;
   onUpload(file: File): Promise<void>;
   onRetry?: (() => Promise<void>) | undefined;
+  describeSelectionError?: ((cause: unknown) => string | undefined) | undefined;
   onPreview(id: string): Promise<void>;
   onStopPreview(): void;
   playingId: string | null;
@@ -77,17 +78,19 @@ function MusicLibraryContent(props: AudioLibraryPickerProps) {
   const state = useAudioLibraryState();
   const pending = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [failure, setFailure] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const run = async (id: string, action: () => Promise<void>) => {
     if (pending.current) return;
     pending.current = true;
     setBusy(id);
-    setFailure(false);
+    setFailure(null);
     props.onStopPreview();
     try {
       await action();
-    } catch {
-      setFailure(true);
+    } catch (cause) {
+      setFailure(
+        props.describeSelectionError?.(cause) ?? translate('gallery.videoReview.musicFailed')
+      );
     } finally {
       pending.current = false;
       setBusy(null);
@@ -104,7 +107,7 @@ function MusicLibraryContent(props: AudioLibraryPickerProps) {
       />
       {(props.error || failure) && (
         <div role="alert" className="shrink-0 px-4 py-2 text-sm">
-          <p>{props.error || translate('gallery.videoReview.musicFailed')}</p>
+          <p>{props.error || failure}</p>
           {props.onRetry && (
             <ContentToolbarButton
               tone="outline"
@@ -151,8 +154,10 @@ function MusicLibraryContent(props: AudioLibraryPickerProps) {
                 onListen={() => {
                   if (props.playingId === item.id) props.onStopPreview();
                   else {
-                    setFailure(false);
-                    void props.onPreview(item.id).catch(() => setFailure(true));
+                    setFailure(null);
+                    void props
+                      .onPreview(item.id)
+                      .catch(() => setFailure(translate('gallery.videoReview.musicFailed')));
                   }
                 }}
                 onAdd={() => void run(item.id, () => props.onSelect(item.id))}

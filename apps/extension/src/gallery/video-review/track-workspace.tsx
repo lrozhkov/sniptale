@@ -1,4 +1,10 @@
-import { useCallback, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useSyncExternalStore,
+  type ReactNode,
+} from 'react';
 import type { ReviewInspectorTrackView } from './inspector-navigation';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import { ReviewInspectorActionTray, type ReviewInspectorSection } from './inspector-sections';
@@ -52,6 +58,13 @@ export function ReviewTrackWorkspaceHeading({ id, track }: { id: string; track: 
   );
 }
 
+const TrackWorkspaceListVisibleContext = createContext(true);
+
+/** Reports whether the enclosing track workspace currently shows its list tabpanel. */
+export function useReviewTrackListVisible() {
+  return useContext(TrackWorkspaceListVisibleContext);
+}
+
 /** Lane lists stay mounted while the common section row selects individual settings. */
 export function ReviewTrackWorkspace({
   id,
@@ -97,9 +110,13 @@ export function ReviewTrackWorkspace({
         aria-labelledby={choices.length > 1 ? `${id}-list-tab` : undefined}
         hidden={selected !== 'list'}
         style={{ display: selected !== 'list' ? 'none' : undefined }}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto"
+        className={`flex min-h-0 flex-1 flex-col ${
+          track === 'text' ? 'overflow-clip' : 'overflow-y-auto'
+        }`}
       >
-        {list}
+        <TrackWorkspaceListVisibleContext value={selected === 'list'}>
+          {list}
+        </TrackWorkspaceListVisibleContext>
       </div>
       {selected !== 'list' && current ? (
         <div

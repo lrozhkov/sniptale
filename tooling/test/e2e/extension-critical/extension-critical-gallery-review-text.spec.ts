@@ -11,7 +11,11 @@ import {
   persistedReviewContent,
   syntheticSpeechWav,
 } from '../support/voiceover-speech-fixture';
-import { installTextPortFixture, textModelResponse } from '../support/text-rewrite-fixture';
+import {
+  installTextPortFixture,
+  releaseTextRewrite,
+  textModelResponse,
+} from '../support/text-rewrite-fixture';
 
 async function parseNativeSubtitles(page: Page, text: string) {
   return page.evaluate(async (content) => {
@@ -45,25 +49,30 @@ async function checkSubtitles(
   outputPath: (name: string) => string,
   height: number
 ) {
-  const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
+  const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]:visible');
   const second = document.locator('[data-ui="gallery.videoReview.textPhrase"]').nth(1);
-  const expand = second.locator('button[aria-expanded]');
-  if ((await expand.getAttribute('aria-expanded')) === 'false') await expand.click();
+  const open = second.locator('[data-text-open]');
+  await open.click();
+  const detail = dialog.locator(
+    '[data-ui="gallery.videoReview.textPhraseDrawer"], [data-ui="gallery.videoReview.textSplitDetail"]'
+  );
   const literal = 'Вторая фраза — Łukasz 中文 <b>& -->\n\nСледующая строка';
-  await second
+  await detail
     .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
     .fill(literal);
   await expect
     .poll(async () => (await persistedReviewContent(page))!.text!.fragments[1]!.text)
     .toBe(literal);
   const before = (await persistedReviewContent(page))!;
+  await detail.getByRole('button', { name: label('gallery.videoReview.textPhraseBack') }).click();
+  await expect(open).toBeFocused();
   await document.getByRole('searchbox').fill('Вторая');
   await document
     .getByRole('button', { name: label('gallery.videoReview.subtitlesTitle'), exact: true })
     .click();
   const form = dialog.locator('[data-ui="gallery.videoReview.textSubtitles"]');
-  await expect(document).toHaveCount(0);
-  await form
+  await expect(document.locator('xpath=ancestor::*[@inert][1]')).toHaveCount(1);
+  await dialog
     .getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
     .scrollIntoViewIfNeeded();
   await page.screenshot({ path: outputPath('subtitles-options.png'), fullPage: false });
@@ -77,7 +86,7 @@ async function checkSubtitles(
   await expect(form.locator('pre')).toContainText('Первая фраза');
   for (const width of [523, 524, 525]) {
     await resizeInspectorContent(page, dialog, width);
-    await form
+    await dialog
       .getByRole('button', { name: label('gallery.videoReview.subtitlesDownload'), exact: true })
       .scrollIntoViewIfNeeded();
     await page.screenshot({
@@ -85,7 +94,7 @@ async function checkSubtitles(
       fullPage: false,
     });
   }
-  const launch = form.getByRole('button', {
+  const launch = dialog.getByRole('button', {
     name: label('gallery.videoReview.subtitlesDownload'),
     exact: true,
   });
@@ -125,7 +134,7 @@ async function checkSubtitles(
   expect(await readFile(outputPath('subtitles.srt'), 'utf8')).toContain(
     'Первая фраза\nВторая фраза'
   );
-  await form
+  await dialog
     .getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
     .click();
   await expect(
@@ -143,7 +152,7 @@ async function checkFullTextRewrite(
   label: (key: Parameters<typeof translate>[0]) => string,
   capture: (name: string) => Promise<unknown>
 ) {
-  const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
+  const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]:visible');
   const before = await persistedReviewContent(page);
   await document.getByRole('searchbox').fill('Вторая');
   await expect(document.locator('[data-ui="gallery.videoReview.textPhrase"]')).toHaveCount(1);
@@ -181,9 +190,23 @@ async function checkFullTextRewrite(
   await structure.click();
   await expect(structure).toHaveAttribute('aria-checked', 'true');
   await capture('text-rewrite-permissions.png');
-  await form
+  await installTextPortFixture(page, true);
+  const drawer = dialog.locator('[data-ui="gallery.videoReview.textOperationDrawer"]');
+  await drawer
+    .locator(':scope > footer')
     .getByRole('button', { name: label('gallery.videoReview.textRewriteStart'), exact: true })
     .click();
+  const back = drawer.getByRole('button', {
+    name: label('gallery.videoReview.textVoiceBack'),
+    exact: true,
+  });
+  const cancel = form.getByRole('button', { name: label('common.actions.cancel'), exact: true });
+  await expect(cancel).toBeVisible();
+  await expect(back).toBeDisabled();
+  await cancel.press('Escape');
+  await expect(drawer).toBeVisible();
+  await expect(cancel).toBeVisible();
+  await releaseTextRewrite(page);
   await expect(form).toContainText(
     label('gallery.videoReview.textRewritePreview').replace('{count}', '1')
   );
@@ -221,7 +244,7 @@ async function checkFullTextRewrite(
     timeDomain: 'result',
     derivedFrom: before!.text!.fragments.map((fragment) => fragment.id),
   });
-  await form
+  await dialog
     .getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
     .click();
   await expect(document.getByRole('searchbox')).toHaveValue('Вторая');
@@ -306,7 +329,7 @@ async function checkTextRewrite(
   expect(after.audio).toEqual(audio);
   expect(after.text!.fragments[0]!.text).toBe(replacement);
   expect(after.text!.fragments[0]!.id).toBe(before!.text!.fragments[0]!.id);
-  await form
+  await dialog
     .getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
     .click();
   await expect(
@@ -318,7 +341,7 @@ async function checkTextRewrite(
   await expect(
     dialog.getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
   ).toHaveValue(originalText);
-  expect((await persistedReviewContent(page))!.text).toEqual(before!.text);
+  await expect.poll(async () => (await persistedReviewContent(page))!.text).toEqual(before!.text);
   await dialog
     .getByRole('button', { name: label('gallery.videoReview.textRewriteTitle'), exact: true })
     .click();
@@ -335,7 +358,7 @@ async function checkTextRewrite(
   expect(alternative.audio).toEqual(audio);
   expect(alternative.text!.fragments.slice(0, 2)).toEqual(before!.text!.fragments);
   expect(alternative.text!.fragments[2]!.showInVideo).toBe(false);
-  await form
+  await dialog
     .getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
     .click();
   await dialog
@@ -345,6 +368,22 @@ async function checkTextRewrite(
     .poll(async () => (await persistedReviewContent(page))!.text!.fragments.length)
     .toBe(2);
   expect((await persistedReviewContent(page))!.text).toEqual(before!.text);
+}
+
+async function installTestMicrophone(page: Page) {
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+      configurable: true,
+      value: async () => {
+        const context = new AudioContext();
+        const oscillator = context.createOscillator();
+        const destination = context.createMediaStreamDestination();
+        oscillator.connect(destination);
+        oscillator.start();
+        return destination.stream;
+      },
+    });
+  });
 }
 
 async function checkLocalTakes(
@@ -366,26 +405,12 @@ async function checkLocalTakes(
   const recording = voice.locator('[data-ui="gallery.videoReview.textVoiceRecording"]');
   await expect(recording).toBeVisible();
   await expect(recording.locator('dialog')).toHaveCount(0);
-  await page.evaluate(() => {
-    Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
-      configurable: true,
-      value: async () => {
-        const context = new AudioContext();
-        const oscillator = context.createOscillator();
-        const destination = context.createMediaStreamDestination();
-        oscillator.connect(destination);
-        oscillator.start();
-        return destination.stream;
-      },
-    });
-  });
+  await installTestMicrophone(page);
   await button('videoEditor.app.recordAudioStart').click();
   await expect(recording.getByRole('meter')).toBeVisible();
   await button('videoEditor.app.recordAudioPause').click();
   const dialog = voice.locator('xpath=ancestor::dialog[1]');
-  const inspectorWidth = await dialog
-    .locator('.review-inspector-scroll')
-    .evaluate((element) => Number.parseFloat(getComputedStyle(element).width));
+  const inspectorWidth = await inspectorContentWidth(dialog);
   for (const width of [420, 640, inspectorWidth]) {
     await resizeInspectorContent(page, dialog, width);
     await expect(recording.getByRole('meter')).toBeVisible();
@@ -401,7 +426,7 @@ async function checkLocalTakes(
   await expect(takes).toHaveCount(1);
   await apply.click();
   await expect(takes).toHaveCount(2);
-  await button('gallery.videoReview.textVoiceGallery').click();
+  await button('gallery.videoReview.textVoiceAudioFile').click();
   await button('gallery.videoReview.textVoiceChooseAudio').click();
   const drawer = page.getByRole('dialog', {
     name: label('gallery.videoReview.textVoiceAudioGallery'),
@@ -419,7 +444,7 @@ async function checkLocalTakes(
     .getByRole('button', { name: label('gallery.videoReview.speechApply'), exact: true })
     .click();
   await expect(takes).toHaveCount(3);
-  await button('gallery.videoReview.textVoiceChooseAudio').click();
+  await button('gallery.videoReview.textVoiceReplaceAudio').click();
   await expect(drawer).toBeVisible();
   await drawer.getByRole('searchbox').fill('text-gallery');
   await expect(drawer.locator('li')).toHaveCount(1);
@@ -493,6 +518,7 @@ async function checkLocalTakes(
 }
 
 async function checkTextGesture(page: Page, block: Locator, undo: Locator, redo: Locator) {
+  await page.locator('[data-ui="gallery.videoReview.resizeTimeline"]').press('End');
   await block.scrollIntoViewIfNeeded();
   await block.evaluate((element) => {
     const viewport = element.closest<HTMLElement>(
@@ -500,25 +526,37 @@ async function checkTextGesture(page: Page, block: Locator, undo: Locator, redo:
     )!;
     const ruler = viewport.querySelector<HTMLElement>('[data-ui="gallery.videoReview.rulerRow"]')!;
     viewport.scrollLeft = 0;
-    viewport.scrollTop +=
-      element.getBoundingClientRect().top -
-      viewport.getBoundingClientRect().top -
-      ruler.getBoundingClientRect().height -
-      4;
+    const clip = viewport.getBoundingClientRect();
+    const safeTop = Math.max(
+      ruler.getBoundingClientRect().bottom,
+      ...Array.from(
+        viewport.querySelectorAll('[data-review-track-pinned]'),
+        (lane) => lane.getBoundingClientRect().bottom
+      )
+    );
+    const block = element.getBoundingClientRect();
+    viewport.scrollTop += (block.top + block.bottom - safeTop - clip.bottom) / 2;
   });
+  const hitPoint = () =>
+    block.evaluate((element) => {
+      const rect = element.getBoundingClientRect();
+      const viewport = element.closest('[data-ui="gallery.videoReview.timelineViewport"]')!;
+      const clip = viewport.getBoundingClientRect();
+      const left = Math.max(rect.left + 12, clip.left);
+      const right = Math.min(rect.right - 12, clip.right);
+      const top = Math.max(rect.top, clip.top);
+      const bottom = Math.min(rect.bottom, clip.bottom);
+      if (left >= right || top >= bottom) return null;
+      const point = { x: (left + right) / 2, y: (top + bottom) / 2 };
+      return element.contains(document.elementFromPoint(point.x, point.y)) ? point : null;
+    });
+  await expect.poll(hitPoint).not.toBeNull();
   const initial = (await block.boundingBox())!;
-  await expect
-    .poll(() =>
-      block.evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        return element.contains(document.elementFromPoint(rect.x + 20, rect.y + rect.height / 2));
-      })
-    )
-    .toBe(true);
+  const start = (await hitPoint())!;
   const drag = async () => {
-    await page.mouse.move(initial.x + 20, initial.y + initial.height / 2);
+    await page.mouse.move(start.x, start.y);
     await page.mouse.down();
-    await page.mouse.move(initial.x + 50, initial.y + initial.height / 2, { steps: 5 });
+    await page.mouse.move(start.x + 30, start.y, { steps: 5 });
   };
   await drag();
   await page.keyboard.press('Escape');
@@ -533,14 +571,23 @@ async function checkTextGesture(page: Page, block: Locator, undo: Locator, redo:
   await expect.poll(async () => (await block.boundingBox())!.x).toBeGreaterThan(initial.x + 20);
 }
 
+function inspectorContentWidth(dialog: Locator) {
+  return dialog.locator('[data-ui="gallery.videoReview.inspector"]').evaluate((element) => {
+    const style = getComputedStyle(element);
+    return element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  });
+}
+
 async function resizeInspectorContent(
   page: Page,
   dialog: Locator,
   width: number,
-  content = dialog.locator('.review-inspector-scroll')
+  content?: Locator
 ) {
   const readWidth = () =>
-    content.evaluate((element) => Number.parseFloat(getComputedStyle(element).width));
+    content
+      ? content.evaluate((element) => Number.parseFloat(getComputedStyle(element).width))
+      : inspectorContentWidth(dialog);
   const current = await readWidth();
   const handle = (await dialog
     .locator('[data-ui="gallery.videoReview.resizeInspector"]')
@@ -564,12 +611,13 @@ async function inspectTextSearch(
   const search = document.getByRole('searchbox');
   const commands = [
     'gallery.videoReview.subtitlesTitle',
-    'gallery.videoReview.textRewriteAll',
     'gallery.videoReview.textFragmentAdd',
   ] as const;
   const searchBox = (await search.boundingBox())!;
   for (const key of commands) {
-    const command = document.getByRole('button', { name: label(key), exact: true });
+    const command = document
+      .locator('.review-text-chrome')
+      .getByRole('button', { name: label(key), exact: true });
     const box = (await command.boundingBox())!;
     expect(
       Math.abs(box.y + box.height / 2 - searchBox.y - searchBox.height / 2)
@@ -639,6 +687,269 @@ async function inspectTextSearch(
   await toggle.click();
 }
 
+test('subtitle document keeps a multiline phrase selectable through blank lines', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  const host = await startHostServer();
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, 'en');
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': 'en' },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    const dialog = page.locator('dialog');
+    const button = (key: Parameters<typeof translate>[0]) =>
+      dialog.getByRole('button', { name: label(key), exact: true });
+    await button('gallery.videoReview.advancedEditing').click();
+    await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+    await dialog
+      .locator('[data-ui="gallery.videoReview.textDocument"]')
+      .locator('[data-text-add-trigger]')
+      .click();
+    const field = dialog.getByRole('textbox', {
+      name: label('gallery.videoReview.speechText'),
+      exact: true,
+    });
+    await field.fill('First line\n\nFinal line');
+    await dialog.getByRole('button', { name: label('gallery.videoReview.textPhraseBack') }).click();
+    const prose = dialog.locator('[data-ui="text-document"]:visible');
+    const phrase = prose.locator('[data-text-phrase-id]');
+    await expect(phrase).toContainText('Final line');
+    await phrase.scrollIntoViewIfNeeded();
+    const geometry = await phrase.evaluate((element) => {
+      function bounds(start: number, end: number) {
+        const range = document.createRange();
+        range.setStart(element.firstChild!, start);
+        range.setEnd(element.firstChild!, end);
+        const { x, y, height } = range.getBoundingClientRect();
+        return { x: x + 1, y: y + height / 2 };
+      }
+      return { first: bounds(0, 5), final: bounds(12, 17) };
+    });
+    const beforeSelection = (await phrase.boundingBox())!;
+    const middle = { x: geometry.first.x + 12, y: (geometry.first.y + geometry.final.y) / 2 };
+    await page.mouse.move(middle.x, middle.y);
+    const target = await page.evaluate(({ x, y }) => {
+      const node = document.elementFromPoint(x, y);
+      return {
+        cursor: node && getComputedStyle(node).cursor,
+        phrase: !!node?.closest('[data-text-phrase-id]'),
+      };
+    }, middle);
+    expect(target).toEqual({ cursor: 'text', phrase: true });
+    await page.mouse.move(geometry.first.x, geometry.first.y);
+    await page.mouse.down();
+    await page.mouse.move(middle.x, middle.y, { steps: 6 });
+    await page.mouse.move(geometry.final.x + 39, geometry.final.y, { steps: 6 });
+    await page.mouse.up();
+    await expect
+      .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+      .toMatch(/First line\s+Final/);
+    await expect(phrase).toHaveAttribute('aria-pressed', 'true');
+    expect((await phrase.boundingBox())!.y).toBeCloseTo(beforeSelection.y, 0);
+    await page.screenshot({ path: info.outputPath('document-selection.png'), fullPage: false });
+    await phrase.press('Enter');
+    await expect(field).toHaveValue('First line\n\nFinal line');
+    await field.press('Escape');
+    await expect(phrase).toBeFocused();
+
+    await dialog
+      .locator('[data-ui="gallery.videoReview.textDocument"]')
+      .locator('[data-text-add-trigger]')
+      .click();
+    await field.fill('    Second phrase');
+    await button('gallery.videoReview.textPhraseBack').click();
+    await expect(phrase).toHaveCount(2);
+    const point = (index: number, offset: number) =>
+      phrase.nth(index).evaluate((element, position) => {
+        const range = document.createRange();
+        range.setStart(element.firstChild!, position);
+        range.collapse(true);
+        const { x, y, height } = range.getBoundingClientRect();
+        return { x, y: y + height / 2 };
+      }, offset);
+    const start = await point(0, 12);
+    const indent = await point(1, 2);
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(indent.x, indent.y, { steps: 8 });
+    await page.mouse.up();
+    await expect
+      .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+      .toMatch(/Final line {2}$/);
+    await expect(phrase.first()).toHaveAttribute('aria-pressed', 'true');
+    await expect(phrase.last()).toHaveAttribute('aria-pressed', 'false');
+  } finally {
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
+
+for (const variant of [
+  { width: 1280, height: 560, locale: 'ru', theme: 'light' },
+  { width: 1920, height: 900, locale: 'en', theme: 'dark' },
+] as const) {
+  test(`subtitle audio file previews and applies after a rejected upload at ${variant.width}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: variant.width, height: variant.height });
+    const host = await startHostServer();
+    const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: {
+          'sniptale-locale-preference': variant.locale,
+          'sniptale-theme-preference': variant.theme,
+        },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${variant.theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const button = (key: Parameters<typeof translate>[0], root = dialog) =>
+        root.getByRole('button', { name: label(key), exact: true });
+      await button('gallery.videoReview.advancedEditing').click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+      const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]:visible');
+      await document.locator('[data-text-add-trigger]').click();
+      const field = dialog.getByRole('textbox', {
+        name: label('gallery.videoReview.speechText'),
+        exact: true,
+      });
+      await field.fill('Narrate this caption.');
+      await button('gallery.videoReview.textPhraseBack').click();
+      await dialog.locator('[data-ui="text-document"]:visible [data-text-phrase-id]').click();
+      await button('gallery.videoReview.speechGenerateSelected', document).click();
+      const voice = dialog.locator('[data-ui="gallery.videoReview.textVoice"]');
+      await button('gallery.videoReview.textVoiceAudioFile', dialog).click();
+      await button('gallery.videoReview.textVoiceChooseAudio', voice).click();
+      const library = page.getByRole('dialog', {
+        name: label('gallery.videoReview.textVoiceAudioGallery'),
+        exact: true,
+      });
+      const input = library.locator('input[type="file"]');
+      await input.setInputFiles({
+        name: 'overrun.wav',
+        mimeType: 'audio/wav',
+        buffer: syntheticSpeechWav(13),
+      });
+      await expect(library.getByRole('alert')).toContainText(
+        label('gallery.videoReview.textVoiceAudioTooLong')
+      );
+      const takes = dialog.locator('[data-audio-lane="voiceover"] [data-audio-id]');
+      await expect(takes).toHaveCount(0);
+      await input.setInputFiles({
+        name: 'caption-audio.wav',
+        mimeType: 'audio/wav',
+        buffer: syntheticSpeechWav(1),
+      });
+      await expect(library).toBeHidden();
+      const audio = voice.locator('audio');
+      await expect
+        .poll(() => audio.evaluate((node: HTMLAudioElement) => node.duration))
+        .toBeCloseTo(1, 1);
+      await audio.evaluate((node: HTMLAudioElement) => node.play());
+      await expect
+        .poll(() => audio.evaluate((node: HTMLAudioElement) => node.currentTime))
+        .toBeGreaterThan(0);
+      await expect(takes).toHaveCount(0);
+      await button('gallery.videoReview.speechApply', voice).click();
+      await expect(takes).toHaveCount(1);
+      await expect
+        .poll(async () => (await persistedSpeech(page))?.clip.textSnapshot?.kind)
+        .toBe('gallery');
+      await page.screenshot({
+        path: info.outputPath('subtitle-audio-applied.png'),
+        fullPage: false,
+      });
+
+      await installTestMicrophone(page);
+      await button('gallery.videoReview.textVoiceMicrophone', dialog).click();
+      const recording = voice.locator('[data-ui="gallery.videoReview.textVoiceRecording"]');
+      await expect(voice.locator('audio')).toHaveCount(0);
+      const initialWidth = await inspectorContentWidth(dialog);
+      const operationDrawer = dialog.locator('[data-ui="gallery.videoReview.textOperationDrawer"]');
+      const footer = operationDrawer.locator(':scope > footer');
+      for (const width of [523, 524, 525, 640, initialWidth]) {
+        await resizeInspectorContent(page, dialog, width);
+        const bounds = (await operationDrawer.boundingBox())!;
+        const setup = recording.locator('[data-ui="audio-recording.setup"]');
+        const buttonBounds = (await button(
+          'videoEditor.app.recordAudioStart',
+          footer
+        ).boundingBox())!;
+        const setupBounds = (await setup.boundingBox())!;
+        expect(setupBounds.x).toBeGreaterThanOrEqual(bounds.x - 1);
+        expect(buttonBounds.x + buttonBounds.width).toBeLessThanOrEqual(
+          bounds.x + bounds.width + 1
+        );
+        if (width === 640) {
+          const level = (await recording.locator('.review-voiceover-meter-strip').boundingBox())!;
+          expect(level.x).toBeGreaterThanOrEqual(setupBounds.x + setupBounds.width - 1);
+          expect(level.x + level.width).toBeLessThanOrEqual(bounds.x + bounds.width + 1);
+          await page.screenshot({
+            path: info.outputPath('subtitle-microphone-wide.png'),
+            fullPage: false,
+            animations: 'disabled',
+          });
+        }
+      }
+      const start = button('videoEditor.app.recordAudioStart', dialog);
+      const microphone = button(
+        'gallery.videoReview.textVoiceMicrophone',
+        operationDrawer.locator(':scope > .review-preset-chrome')
+      );
+      await expect(start).toBeInViewport();
+      await expect(microphone).toBeInViewport();
+      await page.screenshot({
+        path: info.outputPath('subtitle-microphone-ready.png'),
+        fullPage: false,
+        animations: 'disabled',
+      });
+      await start.click();
+      await expect(recording.getByRole('meter')).toBeVisible();
+      await button('gallery.videoReview.textVoiceBack').press('Escape');
+      const discard = page.getByRole('alertdialog', {
+        name: label('videoEditor.app.recordAudioDiscardTitle'),
+      });
+      await expect(discard).toBeVisible();
+      await button('videoEditor.app.recordAudioKeep', discard).click();
+      await expect(discard).toBeHidden();
+      await expect(recording.getByRole('meter')).toBeVisible();
+      const resume = button('videoEditor.app.recordAudioResume', dialog);
+      if (await resume.isVisible()) await resume.click();
+      // MediaRecorder requires enough elapsed time to produce a decodable take.
+      await page.waitForTimeout(1200);
+      const stop = button('videoEditor.app.recordAudioStop', dialog);
+      await expect(stop).toBeInViewport();
+      await stop.click();
+      const apply = button('gallery.videoReview.textVoiceLocalSave', dialog);
+      await expect(apply).toBeInViewport();
+      await expect(microphone).toBeInViewport();
+      await page.screenshot({ path: info.outputPath('subtitle-microphone.png'), fullPage: false });
+      await apply.click();
+      await expect(takes).toHaveCount(2);
+      await expect
+        .poll(async () =>
+          (await persistedSpeech(page))?.clips.map((clip) => clip.textSnapshot?.kind)
+        )
+        .toEqual(['gallery', 'microphone']);
+    } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
 for (const variant of [
   { width: 1280, height: 560, locale: 'ru', theme: 'light' },
   { width: 1920, height: 900, locale: 'en', theme: 'dark' },
@@ -702,43 +1013,68 @@ for (const variant of [
       expect(hitGeometry.reachable, JSON.stringify(hitGeometry)).toBe(true);
       await textTrack.click();
       await dialog
-        .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
+        .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
         .click();
       await inspectTextSearch(
-        dialog.locator('[data-ui="gallery.videoReview.textDocument"]'),
+        dialog.locator('[data-ui="gallery.videoReview.textDocument"]:visible'),
         page,
         variant.locale,
         info.outputPath('text-search-filters.png')
       );
-      const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
+      const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]:visible');
       for (const text of ['Первая фраза', 'Вторая фраза с длинным названием']) {
-        await document
-          .getByRole('button', {
-            name: label('gallery.videoReview.textFragmentAdd'),
-            exact: true,
-          })
-          .click();
-        const field = document.getByRole('textbox', {
+        await document.locator('[data-text-add-trigger]').click();
+        const field = dialog.getByRole('textbox', {
           name: label('gallery.videoReview.speechText'),
           exact: true,
         });
         await field.fill(text);
-        await field.press('Tab');
+        const back = dialog.getByRole('button', {
+          name: label('gallery.videoReview.textPhraseBack'),
+        });
+        await back.click();
       }
       const cards = document.locator('[data-ui="gallery.videoReview.textPhrase"]');
+      if (variant.width === 1920) {
+        const search = document.getByRole('searchbox');
+        await search.fill('No matching text in this fixture');
+        await expect(
+          document.getByText(label('gallery.videoReview.textFragmentEmpty'))
+        ).toBeVisible();
+        await page.screenshot({
+          path: info.outputPath('subtitles-no-matches.png'),
+          fullPage: false,
+          animations: 'disabled',
+        });
+        await search.clear();
+      }
       const second = cards.nth(1);
-      const expand = second.locator('button[aria-expanded]');
-      await expand.click();
-      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      const open = second.locator('[data-text-open]');
+      const detail = dialog.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+      await open.focus();
+      await open.press('Enter');
+      await expect(detail.getByRole('textbox')).toHaveValue('Вторая фраза с длинным названием');
+      const steps = detail.locator('.review-detail-nav-button');
+      await expect(steps).toHaveCount(2);
+      await steps.first().click();
+      await expect(detail.getByRole('textbox')).toHaveValue('Первая фраза');
+      await steps.last().click();
+      await expect(detail.getByRole('textbox')).toHaveValue('Вторая фраза с длинным названием');
+      const back = detail.getByRole('button', {
+        name: label('gallery.videoReview.textPhraseBack'),
+      });
+      await back.press('Escape');
+      await expect(detail).toHaveCount(0);
+      await expect(open).toBeFocused();
       const jump = second.getByRole('button', {
         name: label('gallery.videoReview.speechJump'),
         exact: true,
       });
       await expect(jump).toContainText('2');
-      await expect(jump).toHaveAttribute('aria-description', /^2 · \d{2}:/);
+      await expect(jump).toHaveAccessibleDescription(/^2 · \d{2}:/);
       await expect(jump).toContainText(/\d{2}:\d{2}\.\d{2}–\d{2}:\d{2}\.\d{2}/);
       await jump.click();
-      await expect(expand).toHaveAttribute('aria-expanded', 'false');
+      await expect(detail).toHaveCount(0);
       const inspector = dialog
         .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
         .locator('[role="tabpanel"]:visible');
@@ -750,11 +1086,130 @@ for (const variant of [
         if (width !== initialWidth) await resizeInspectorContent(page, dialog, width, inspector);
         await jump.scrollIntoViewIfNeeded();
         const bounds = (await inspector.boundingBox())!;
-        for (const control of [jump, expand]) {
+        for (const control of [jump, open]) {
           const box = (await control.boundingBox())!;
           expect(box.x).toBeGreaterThanOrEqual(bounds.x);
           expect(box.x + box.width).toBeLessThanOrEqual(bounds.x + bounds.width);
         }
+      }
+      if (variant.width === 1920) {
+        const field = dialog.getByRole('textbox', {
+          name: label('gallery.videoReview.speechText'),
+          exact: true,
+        });
+        const split = dialog.getByRole('button', {
+          name: label('gallery.videoReview.textFragmentSplit'),
+          exact: true,
+        });
+        const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+        const ruler = (await plane.locator('[data-ui="gallery.videoReview.ruler"]').boundingBox())!;
+        const duration = Number(await plane.getAttribute('aria-valuemax'));
+        await page.mouse.click(ruler.x + ruler.width / duration, ruler.y + 12);
+        await resizeInspectorContent(page, dialog, 523);
+        await open.click();
+        await expect(detail).toBeVisible();
+        await field.fill('Текст сохранён при изменении ширины');
+        await field.press('Home');
+        await field.press('ArrowRight');
+        await expect(split).toBeEnabled();
+        await resizeInspectorContent(page, dialog, 524);
+        await expect(detail).toHaveCount(0);
+        await expect(field).toHaveCount(1);
+        await expect(field).toHaveValue('Текст сохранён при изменении ширины');
+        await expect(split).toBeEnabled();
+        await expect
+          .poll(() => field.evaluate((node: HTMLTextAreaElement) => node.selectionStart))
+          .toBe(1);
+        const [listBounds, fieldBounds] = await Promise.all([
+          open.boundingBox(),
+          field.boundingBox(),
+        ]);
+        expect(fieldBounds!.x).toBeGreaterThanOrEqual(listBounds!.x + listBounds!.width - 1);
+        const searchRow = document.locator('.review-text-search-row');
+        const searchBounds = (await searchRow.boundingBox())!;
+        for (const command of await searchRow.locator('button:visible').all()) {
+          const commandBounds = (await command.boundingBox())!;
+          expect(commandBounds.x + commandBounds.width).toBeLessThanOrEqual(
+            searchBounds.x + searchBounds.width + 1
+          );
+        }
+        await expect
+          .poll(() => document.evaluate((panel) => panel.closest('[role="tabpanel"]')?.scrollLeft))
+          .toBe(0);
+        await resizeInspectorContent(page, dialog, 525);
+        await expect(field).toHaveValue('Текст сохранён при изменении ширины');
+        await page.screenshot({
+          path: info.outputPath('subtitles-wide-detail.png'),
+          fullPage: false,
+          animations: 'disabled',
+        });
+        const splitDetail = dialog.locator('[data-ui="gallery.videoReview.textSplitDetail"]');
+        await dialog
+          .getByRole('tab', { name: label('gallery.videoReview.captions'), exact: true })
+          .click();
+        await expect(document).toHaveCount(0);
+        await page.evaluate(
+          () =>
+            new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+        );
+        await expect(detail).toHaveCount(0);
+        const captions = dialog
+          .locator('[data-ui="gallery.videoReview.captionScene"]')
+          .getByRole('switch', { name: label('gallery.videoReview.captionsEnabled'), exact: true });
+        await captions.click();
+        await expect(captions).toHaveAttribute('aria-checked', 'true');
+        await dialog
+          .getByRole('tab', { name: label('gallery.videoReview.trackTab'), exact: true })
+          .click();
+        await expect(field).toHaveValue('Текст сохранён при изменении ширины');
+        await expect(split).toBeEnabled();
+        await resizeInspectorContent(page, dialog, 523);
+        await expect(detail).toBeVisible();
+        await expect(split).toBeEnabled();
+        await expect
+          .poll(() => field.evaluate((node: HTMLTextAreaElement) => node.selectionStart))
+          .toBe(1);
+        await resizeInspectorContent(page, dialog, 525);
+        await splitDetail
+          .getByRole('button', { name: label('gallery.videoReview.textPhraseBack') })
+          .click();
+        await expect(open).toBeFocused();
+        await expect(splitDetail).toHaveText('');
+        await page.screenshot({
+          path: info.outputPath('subtitles-wide-idle.png'),
+          fullPage: false,
+          animations: 'disabled',
+        });
+        const batch = document.getByRole('button', {
+          name: label('gallery.videoReview.speechBatch'),
+          exact: true,
+        });
+        await batch.click();
+        const batchBar = document.locator('[data-ui="text-document.batch"]');
+        await batchBar
+          .getByRole('button', {
+            name: label('gallery.videoReview.textFragmentSelectFound'),
+            exact: true,
+          })
+          .click();
+        const rightSubtitles = splitDetail.getByRole('button', {
+          name: label('gallery.videoReview.subtitlesSelected'),
+          exact: true,
+        });
+        await rightSubtitles.click();
+        const operation = dialog.locator('[data-ui="gallery.videoReview.textOperationDrawer"]');
+        await operation
+          .getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
+          .click();
+        await expect(rightSubtitles).toBeFocused();
+        await batchBar
+          .getByRole('button', { name: label('gallery.videoReview.speechDeselectAll') })
+          .click();
+        await batch.click();
+        await open.click();
+        await resizeInspectorContent(page, dialog, 523);
+        await expect(detail).toBeVisible();
+        await expect(field).toHaveValue('Текст сохранён при изменении ширины');
       }
       await page.screenshot({ path: info.outputPath('text-list-jump.png'), fullPage: false });
     } finally {
@@ -819,15 +1274,17 @@ for (const variant of [
       const button = (key: Parameters<typeof translate>[0]) =>
         dialog.getByRole('button', { name: label(key), exact: true });
       await button('gallery.videoReview.advancedEditing').click();
-      await button('gallery.videoReview.textTrackOpen').click();
-      await button('gallery.videoReview.textViewCards').click();
-      const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+      await button('gallery.videoReview.textViewList').click();
+      const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]:visible');
       const track = dialog.locator('[data-ui="gallery.videoReview.textTrack"]');
       await expect(document).toBeVisible();
-      await document
-        .getByRole('button', { name: label('gallery.videoReview.textFragmentAdd'), exact: true })
-        .click();
-      const textbox = document.getByRole('textbox', {
+      await document.locator('[data-text-add-trigger]').click();
+      const detail = dialog.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+      const closeDetail = detail.getByRole('button', {
+        name: label('gallery.videoReview.textPhraseBack'),
+      });
+      const textbox = detail.getByRole('textbox', {
         name: label('gallery.videoReview.speechText'),
         exact: true,
       });
@@ -840,28 +1297,28 @@ for (const variant of [
       await expect
         .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.text)
         .toBe('Первая фраза');
-      await document
-        .getByRole('button', { name: label('gallery.videoReview.textFragmentAdd'), exact: true })
-        .click();
+      await closeDetail.click();
+      await document.locator('[data-text-add-trigger]').click();
       await expect(textbox).toHaveCount(1);
       await textbox.fill('Вторая фраза');
+      await closeDetail.click();
       await expect(track.locator('[data-text-id]')).toHaveCount(2);
       const blocks = track.locator('[data-text-id]');
       const first = (await blocks.nth(0).boundingBox())!;
       const second = (await blocks.nth(1).boundingBox())!;
       expect(first.y + first.height <= second.y || second.y + second.height <= first.y).toBe(true);
       const cards = document.locator('[data-ui="gallery.videoReview.textPhrase"]');
-      await cards.nth(0).locator('button[aria-expanded]').click();
+      await cards.nth(0).locator('[data-text-open]').click();
       await expect(textbox).toHaveValue('Первая фраза');
-      await cards.nth(0).locator('button[aria-expanded]').click();
+      await closeDetail.click();
       await expect(textbox).toHaveCount(0);
       await document.getByRole('searchbox').fill('Вторая');
       await expect(cards).toHaveCount(1);
       await document.getByRole('searchbox').fill('');
       await expect(cards).toHaveCount(2);
-      await cards.nth(1).locator('button[aria-expanded]').click();
+      await cards.nth(1).locator('[data-text-open]').click();
       await expect(textbox).toHaveValue('Вторая фраза');
-      const visibility = document.getByRole('switch', {
+      const visibility = detail.getByRole('switch', {
         name: label('gallery.videoReview.textFragmentShown'),
         exact: true,
       });
@@ -870,7 +1327,7 @@ for (const variant of [
       const switchBox = (await visibility.boundingBox())!;
       expect(switchBox.y + switchBox.height).toBeLessThanOrEqual(variant.height);
       await page.screenshot({ path: info.outputPath('text-document.png'), fullPage: false });
-      await document
+      await detail
         .getByRole('button', {
           name: label('gallery.videoReview.speechGenerate'),
           exact: true,
@@ -881,10 +1338,13 @@ for (const variant of [
       await expect(button('gallery.videoReview.textVoiceBack')).toBeFocused();
       await expect(voice.locator('svg.animate-spin')).toHaveCount(0);
       await chooseInspectorValue(page, voice, label('gallery.videoReview.speechFormat'), 'MP3');
-      await expect(voice.getByRole('button', { name: 'MP3', exact: true })).toBeFocused();
-      const initialInspectorWidth = await dialog
-        .locator('.review-inspector-scroll')
-        .evaluate((element) => Number.parseFloat(getComputedStyle(element).width));
+      const format = voice.getByRole('button', {
+        name: label('gallery.videoReview.speechFormat'),
+        exact: true,
+      });
+      await expect(format).toContainText('MP3');
+      await expect(format).toBeFocused();
+      const initialInspectorWidth = await inspectorContentWidth(dialog);
       for (const width of [420, 523, 524, 525, 640, initialInspectorWidth]) {
         await resizeInspectorContent(page, dialog, width);
         await expect(voice).toBeVisible();
@@ -898,13 +1358,10 @@ for (const variant of [
       await expect(muteSource).toHaveAttribute('aria-checked', 'false');
       await muteSource.click();
       await expect(muteSource).toHaveAttribute('aria-checked', 'true');
-      await expect(document).toHaveCount(0);
-      await expect(
-        dialog.locator('[data-ui="gallery.videoReview.inspectorNavigation"] button')
-      ).toHaveCount(3);
       await button('gallery.videoReview.textVoiceBack').scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('text-voice-form.png'), fullPage: false });
-      await voice
+      await dialog
+        .locator('[data-ui="gallery.videoReview.textOperationDrawer"]')
         .getByRole('button', {
           name: label('gallery.videoReview.speechGenerate'),
           exact: true,
@@ -932,13 +1389,11 @@ for (const variant of [
         .click();
       await expect(voice.locator('audio')).toHaveCount(1);
       expect(await requestCount()).toBe(1);
-      await button('videoEditor.app.panelFullHeight').click();
       for (const width of [420, 523, 524, 525, 640, initialInspectorWidth]) {
         await resizeInspectorContent(page, dialog, width);
         await expect(voice.locator('audio')).toHaveCount(1);
         expect(runtimeErrors).toEqual([]);
       }
-      await button('videoEditor.app.panelRestoreHeight').click();
       const apply = voice.getByRole('button', {
         name: label('gallery.videoReview.speechApply'),
         exact: true,
@@ -957,31 +1412,26 @@ for (const variant of [
       await button('gallery.videoReview.textVoiceBack').press('Enter');
       await expect(document).toBeVisible();
       await expect(
-        document.getByRole('button', {
+        detail.getByRole('button', {
           name: label('gallery.videoReview.speechGenerate'),
           exact: true,
         })
       ).toBeFocused();
       await expect(
-        document.getByRole('button', {
+        detail.getByRole('button', {
           name: label('gallery.videoReview.speechGenerate'),
           exact: true,
         })
       ).toBeInViewport();
       await expect(textbox).toHaveValue('Вторая фраза');
+      await closeDetail.click();
       if (variant.width === 1920) {
         for (const width of [523, 524, 525]) {
           await resizeInspectorContent(page, dialog, width);
-          await expect(
-            dialog.locator('[data-ui="gallery.videoReview.inspectorNavigation"] button')
-          ).toHaveCount(3);
           await expect(document).toBeVisible();
           for (const control of [
             document.getByRole('searchbox'),
-            document.getByRole('button', {
-              name: label('gallery.videoReview.textFragmentAdd'),
-              exact: true,
-            }),
+            document.locator('[data-text-add-trigger]'),
           ]) {
             const bounds = (await control.boundingBox())!;
             expect(bounds.x + bounds.width).toBeLessThanOrEqual(variant.width);
@@ -1015,8 +1465,9 @@ for (const variant of [
           page.screenshot({ path: info.outputPath(name), fullPage: false, animations: 'disabled' }),
         variant.height
       );
-      await button('gallery.videoReview.textTrackOpen').click();
-      await button('gallery.videoReview.textViewCards').click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+      const list = button('gallery.videoReview.textViewList');
+      if ((await list.getAttribute('aria-pressed')) !== 'true') await list.click();
       await expect(document).toBeVisible();
       await expect(
         dialog.getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
@@ -1031,32 +1482,22 @@ for (const variant of [
           exact: true,
         })
         .press('Enter');
-      await document
+      const selectedActions = document.locator('[data-ui="text-document.batch"]');
+      await selectedActions
         .getByRole('button', {
           name: label('gallery.videoReview.textFragmentSelectFound'),
           exact: true,
         })
         .press('Enter');
-      await document
-        .getByRole('button', {
-          name: label('gallery.videoReview.speechGenerateSelected'),
-          exact: true,
-        })
-        .press('Enter');
+      const batchVoice = selectedActions.getByRole('button', {
+        name: label('gallery.videoReview.speechGenerateSelected'),
+        exact: true,
+      });
+      await batchVoice.press('Enter');
       await expect(button('gallery.videoReview.textVoiceBack')).toBeFocused();
       await button('gallery.videoReview.textVoiceBack').press('Enter');
-      await expect(
-        document.getByRole('button', {
-          name: label('gallery.videoReview.speechGenerateSelected'),
-          exact: true,
-        })
-      ).toBeFocused();
-      await expect(
-        document.getByRole('button', {
-          name: label('gallery.videoReview.speechGenerateSelected'),
-          exact: true,
-        })
-      ).toBeInViewport();
+      await expect(batchVoice).toBeFocused();
+      await expect(batchVoice).toBeInViewport();
       await document
         .getByRole('button', {
           name: label('gallery.videoReview.speechBatch'),
@@ -1093,8 +1534,8 @@ for (const variant of [
       await page.reload();
       // The retained route restores review directly; do not click the gallery behind its dialog.
       await expect(dialog).toBeVisible();
-      await button('gallery.videoReview.textTrackOpen').click();
-      await button('gallery.videoReview.textViewCards').click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+      await button('gallery.videoReview.textViewList').click();
       await expect(cards).toHaveCount(2);
       await expect(cards.nth(0)).toContainText('Первая фраза');
       await expect(cards.nth(1)).toContainText('Вторая фраза');

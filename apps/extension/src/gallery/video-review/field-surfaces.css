@@ -71,4 +71,49 @@
     min-height: var(--review-field-control-height) !important;
     padding-block: 0 !important;
   }
+
+  .sniptale-compact-workspace
+    [data-ui='gallery.videoReview.inspector']
+    :is(
+      [data-ui='gallery.videoReview.textVoice'],
+      [data-ui='gallery.videoReview.textSubtitles'],
+      [data-ui='gallery.videoReview.captionScene'],
+      [data-ui='gallery.videoReview.textPhrase']
+    )
+    .sniptale-parameter-row.sniptale-boolean-parameter {
+    grid-template-columns: minmax(0, 1fr) max-content !important;
+    column-gap: 8px;
+    align-items: center;
+  }
+}
+
+[data-ui='gallery.videoReview.inspector']
+  :is(
+    [data-ui='gallery.videoReview.textVoice'],
+    [data-ui='gallery.videoReview.textSubtitles'],
+    [data-ui='gallery.videoReview.captionScene'],
+    [data-ui='gallery.videoReview.textPhrase']
+  )
+  .sniptale-parameter-row.sniptale-boolean-parameter
+  > .sniptale-parameter-name
+  > span:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.review-caption-dependent {
+  min-inline-size: 0;
+}
+
+.review-caption-dependent .sniptale-parameter-row > .sniptale-parameter-name {
+  padding-inline-start: 8px;
+}
+
+.review-caption-disabled-hint {
+  margin: 0;
+  padding-inline: 8px;
+  color: var(--sniptale-color-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
 }

@@ -19,6 +19,7 @@ export function AudioLibrarySelection(props: {
   onSelect(selection: AudioLibrarySelectionValue): Promise<void> | undefined;
   onClose(): void;
   onBeforePreview?(): void;
+  describeSelectionError?: ((cause: unknown) => string | undefined) | undefined;
 }) {
   const anchor = useRef<HTMLDivElement>(null);
   const [state, setState] = useState({
@@ -100,6 +101,7 @@ export function AudioLibrarySelection(props: {
           onClose={close}
           onSelect={(id) => choose({ kind: 'library', id })}
           onUpload={(file) => choose({ kind: 'file', file })}
+          describeSelectionError={props.describeSelectionError}
           onPreview={audition}
           onStopPreview={stop}
           playingId={state.playingId}

@@ -292,7 +292,9 @@ export function ReviewInspector(props: {
                         <ReviewProjectActions {...props} />
                       </section>
                     ) : shown === 'text' ? (
-                      props.textDocument
+                      props.trackWorkspace ? null : (
+                        props.textDocument
+                      )
                     ) : shown === 'speech' ? (
                       props.speech
                     ) : shown === 'scene' ? (

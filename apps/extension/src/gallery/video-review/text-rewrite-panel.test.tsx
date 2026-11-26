@@ -7,6 +7,7 @@ import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewTextRewriteForm } from './text-rewrite-panel';
+import { ReviewInspectorDetailDrawer, ReviewPresetDrawerHost } from './preset-drawer';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { ReviewTextVoiceAccess } from './use-text-voice';
@@ -269,9 +270,17 @@ it('cancels waiting work without publishing its late preview and reloads a faile
   );
   await click('textRewriteStart');
   expect(host.querySelector('[role="status"]')).not.toBeNull();
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.textVoiceBack"]')
+      ?.disabled
+  ).toBe(true);
   await act(async () =>
     host.querySelector<HTMLButtonElement>('[aria-label="common.actions.cancel"]')!.click()
   );
+  expect(
+    host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.textVoiceBack"]')
+      ?.disabled
+  ).toBe(false);
   await act(async () =>
     resolve({
       ...jobs.generate.mock.calls[0]![1],
@@ -397,4 +406,112 @@ it('explains a provider quota failure and retains authored text for explicit ret
   await click('textRewriteStart');
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(jobs.generate).toHaveBeenCalledTimes(2);
+});
+
+it('blocks drawer Back and Escape during rewrite while preserving Cancel and Apply retry', async () => {
+  const onClose = vi.fn();
+  await act(async () =>
+    root.render(
+      <InspectorLayout>
+        <ReviewPresetDrawerHost scope="rewrite-embedded">
+          <ReviewInspectorDetailDrawer
+            dataUi="gallery.videoReview.textOperationDrawer"
+            backLabel="gallery.videoReview.textVoiceBack"
+            title="gallery.videoReview.textRewriteTitle"
+            onBack={onClose}
+          >
+            <ReviewTextRewriteForm
+              embeddedHeader
+              access={access()}
+              ids={['text']}
+              wholeDocument={false}
+              onClose={onClose}
+            />
+          </ReviewInspectorDetailDrawer>
+        </ReviewPresetDrawerHost>
+      </InspectorLayout>
+    )
+  );
+  await fill(host.querySelector('textarea')!, 'Shorten');
+
+  let resolveGenerate!: (preview: ReviewTextRewritePreview) => void;
+  jobs.generate.mockImplementationOnce(
+    () =>
+      new Promise<ReviewTextRewritePreview>((done) => {
+        resolveGenerate = done;
+      })
+  );
+  await click('textRewriteStart');
+
+  const drawer = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.textOperationDrawer"]'
+  )!;
+  const drawerBack = () =>
+    drawer.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.textVoiceBack"]')!;
+  const pressEscape = () =>
+    act(() => {
+      drawer.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+
+  expect(drawerBack().disabled).toBe(true);
+  await act(async () => drawerBack().click());
+  pressEscape();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="common.actions.cancel"]')!.click()
+  );
+  expect(drawerBack().disabled).toBe(false);
+  expect(host.querySelector('[data-ui="gallery.videoReview.textRewrite"]')).not.toBeNull();
+  await act(async () =>
+    resolveGenerate({
+      ...jobs.generate.mock.calls[0]![1],
+      proposal: { version: 1, fragments: [{ fromIds: ['text'], text: 'Late' }] },
+    })
+  );
+
+  await click('textRewriteStart');
+  expect(host.querySelectorAll('textarea')).toHaveLength(2);
+
+  let rejectApply!: (error: Error) => void;
+  jobs.apply.mockImplementationOnce(
+    () =>
+      new Promise<void>((_done, fail) => {
+        rejectApply = fail;
+      })
+  );
+  await click('textRewriteReplace');
+  expect(drawerBack().disabled).toBe(true);
+  expect(host.querySelector('[aria-label="common.actions.cancel"]')).toBeNull();
+  await act(async () => drawerBack().click());
+  pressEscape();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await act(async () => rejectApply(new Error('write failed')));
+  expect(drawerBack().disabled).toBe(false);
+  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+    'gallery.videoReview.speechFailed'
+  );
+  expect(host.querySelectorAll('textarea')).toHaveLength(2);
+
+  let resolveApply!: () => void;
+  jobs.apply.mockImplementationOnce(
+    () =>
+      new Promise<void>((done) => {
+        resolveApply = done;
+      })
+  );
+  await click('textRewriteReplace');
+  expect(drawerBack().disabled).toBe(true);
+  pressEscape();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await act(async () => resolveApply());
+  expect(jobs.apply).toHaveBeenCalledTimes(2);
+  expect(drawerBack().disabled).toBe(false);
+  expect(host.textContent).toContain('gallery.videoReview.textRewriteApplied');
+  pressEscape();
+  expect(onClose).toHaveBeenCalledOnce();
 });
