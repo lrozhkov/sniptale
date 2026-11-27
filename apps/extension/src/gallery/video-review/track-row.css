@@ -295,11 +295,20 @@
   isolation: isolate;
 }
 
+.review-pinned-surface,
+[data-review-track-pinned],
+[data-ui='gallery.videoReview.rulerRow'] {
+  background: linear-gradient(
+      var(--sniptale-color-surface-panel),
+      var(--sniptale-color-surface-panel)
+    )
+    var(--sniptale-color-surface-canvas);
+}
+
 [data-review-track-pinned] {
   position: sticky;
   top: var(--review-pinned-track-top, auto);
   z-index: 15;
-  background: var(--sniptale-color-surface-panel);
 }
 
 [data-review-track-pinned]::before {

@@ -8,6 +8,77 @@ import {
   persistedFocus,
 } from '../support/quick-editor-media-fixture';
 
+for (const [width, height, theme] of [
+  [1280, 560, 'light'],
+  [1280, 720, 'dark'],
+  [1920, 900, 'light'],
+] as const) {
+  test(`pinned timeline surfaces cover scrolling rows at ${width}x${height} ${theme}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: {
+          'sniptale-locale-preference': 'en',
+          'sniptale-theme-preference': theme,
+        },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .getByRole('button', {
+          name: translate('gallery.videoReview.advancedEditing', 'en'),
+          exact: true,
+        })
+        .click();
+      const viewport = dialog.locator('[data-ui="gallery.videoReview.timelineViewport"]');
+      const pinned = viewport.locator('[data-review-track="source"][data-review-track-pinned]');
+      const keyboard = viewport.locator('[data-review-track="keyboard"]');
+      const list = dialog.locator('[data-ui="gallery.videoReview.trackListViewport"]');
+      await expect(pinned).toBeVisible();
+      const beforeTop = (await pinned.boundingBox())!.y;
+      const bounds = (await viewport.boundingBox())!;
+      await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height - 10);
+      await page.mouse.wheel(0, 38);
+      await expect.poll(() => viewport.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+      await expect.poll(() => list.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+      const pinnedBox = (await pinned.boundingBox())!;
+      const keyboardBox = (await keyboard.boundingBox())!;
+      expect(Math.abs(pinnedBox.y - beforeTop)).toBeLessThanOrEqual(1);
+      expect(keyboardBox.y).toBeLessThan(pinnedBox.y + pinnedBox.height);
+      expect(keyboardBox.y + keyboardBox.height).toBeGreaterThan(pinnedBox.y);
+
+      const backgroundAlpha = (locator: Locator, pseudoElement?: '::before') =>
+        locator.evaluate((node, pseudo) => {
+          const canvas = document.createElement('canvas');
+          const graphics = canvas.getContext('2d', { willReadFrequently: true })!;
+          graphics.fillStyle = getComputedStyle(node, pseudo).backgroundColor;
+          graphics.fillRect(0, 0, 1, 1);
+          return graphics.getImageData(0, 0, 1, 1).data[3];
+        }, pseudoElement);
+      await page.screenshot({ path: info.outputPath('pinned-track-scroll.png'), fullPage: false });
+      expect(await backgroundAlpha(pinned)).toBe(255);
+      expect(await backgroundAlpha(pinned, '::before')).toBe(255);
+      expect(await backgroundAlpha(list.locator('[data-review-track-group="pinned"]'))).toBe(255);
+      expect(await backgroundAlpha(list.locator(':scope > div').first())).toBe(255);
+      expect(
+        await backgroundAlpha(viewport.locator('[data-ui="gallery.videoReview.rulerRow"]'))
+      ).toBe(255);
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
 for (const viewport of [
   { width: 1280, height: 560 },
   { width: 1920, height: 900 },

@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from 'react';
 import { observeReviewRemovalMotion } from './timeline-removal-motion';
+import './track-row.css';
 
 type Row = { body: HTMLDivElement; header: HTMLDivElement; ruler: boolean };
 type Registry = { register(row: Row): () => void };
@@ -134,12 +135,12 @@ export function ReviewTimelinePanes(props: {
           >
             <div
               ref={controls}
-              className="sticky top-0 z-40 overflow-hidden bg-[var(--sniptale-color-surface-panel)]"
+              className="review-pinned-surface sticky top-0 z-40 overflow-hidden"
             />
             <div
               ref={pinnedHeaders}
               data-review-track-group="pinned"
-              className="sticky z-30 bg-[var(--sniptale-color-surface-panel)]"
+              className="review-pinned-surface sticky z-30"
             />
             <div ref={content} data-review-track-group="scrolling" className="relative isolate" />
           </div>
