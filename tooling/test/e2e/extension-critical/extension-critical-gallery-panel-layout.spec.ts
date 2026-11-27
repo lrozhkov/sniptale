@@ -600,3 +600,88 @@ for (const [width, height] of [
     }
   });
 }
+
+test('Gallery workspace keeps the inspector accessible below its desktop minimum', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1280, height: 560 });
+  const host = await startHostServer();
+  try {
+    await applyHarnessBootstrap(page, {
+      preserveMediaLibrary: true,
+      storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': 'light' },
+    });
+    await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=light`);
+    await page.locator('[data-ui="gallery.page.root"]').waitFor();
+    await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+    await page.reload();
+    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+    const scroll = dialog.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
+    const workspace = dialog.locator('[data-ui="gallery.videoReview.workspace"]');
+    const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+    const toolbar = dialog.locator('.review-timeline-toolbar');
+    for (const [width, height] of [
+      [1279, 560],
+      [1280, 560],
+      [1281, 560],
+      [1200, 560],
+      [1024, 560],
+      [1280, 720],
+      [1920, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(async () => (await workspace.boundingBox())!.width)
+        .toBeGreaterThanOrEqual(1254);
+      const range = await scroll.evaluate((node) => node.scrollWidth - node.clientWidth);
+      if (width >= 1280) {
+        expect(range).toBe(0);
+        await expect(toolbar).toHaveAttribute('data-layout', 'balanced');
+        continue;
+      }
+      expect(range).toBeGreaterThan(0);
+      await scroll.evaluate((node) => {
+        node.scrollLeft = node.scrollWidth;
+      });
+      await expect
+        .poll(async () => {
+          const inspectorBox = (await inspector.boundingBox())!;
+          const viewport = (await scroll.boundingBox())!;
+          return inspectorBox.x + inspectorBox.width - viewport.x - viewport.width;
+        })
+        .toBeLessThanOrEqual(1);
+    }
+    for (const mode of ['basic', 'advanced'] as const) {
+      await page.setViewportSize({ width: 1024, height: 560 });
+      if (mode === 'advanced') {
+        await toolbar
+          .getByRole('button', {
+            name: translate('gallery.videoReview.advancedEditing', 'en'),
+            exact: true,
+          })
+          .click();
+        await expect(
+          dialog.getByRole('separator', {
+            name: translate('videoEditor.sidebar.resizeInspector', 'en'),
+          })
+        ).toHaveAttribute('aria-valuemax', '742');
+      }
+      await scroll.evaluate((node) => {
+        node.scrollLeft = node.scrollWidth;
+      });
+      await inspector.getByRole('tab', { name: 'About project', exact: true }).click();
+      await expect(
+        inspector.getByRole('tab', { name: 'About project', exact: true })
+      ).toHaveAttribute('aria-selected', 'true');
+      await page.screenshot({
+        path: info.outputPath(`workspace-1024-${mode}.png`),
+        fullPage: false,
+      });
+    }
+  } finally {
+    host.server.closeAllConnections();
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});

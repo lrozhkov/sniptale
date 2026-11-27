@@ -472,7 +472,7 @@ function ReviewEditor({
               gridTemplateColumns: `minmax(0,1fr) ${panels.inspectorWidth}px`,
               gridTemplateRows: `minmax(0,1fr) ${timelineRow}`,
             }}
-            className="grid h-full min-h-0 min-w-0"
+            className="grid h-full min-h-0 min-w-[1254px]"
           >
             <div className="contents" inert={voiceover.recording}>
               <ReviewRecordingHistoryContext.Provider value={recordingHistorySource}>
