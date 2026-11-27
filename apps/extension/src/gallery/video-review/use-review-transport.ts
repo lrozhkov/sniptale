@@ -15,6 +15,7 @@ import type {
   QuickEditAudioClip,
   QuickEditOriginalAudio,
 } from '../../features/video/review/advanced/types';
+import { resolveQuickEditEffectiveEdits } from '../../features/video/review/advanced/effective';
 import { useReviewPlayback } from './use-playback';
 import { useReviewTimeMap } from './use-review-time';
 import { useReviewEditorAudioRuntime } from './use-review-audio-runtime';
@@ -23,6 +24,7 @@ import type { LoadedReview } from './use-session';
 /** One transport owner: source-time playback, the review time map, and preview audio. */
 export function useReviewTransport(args: {
   resource: LoadedReview;
+  mode?: 'basic' | 'advanced';
   edits: readonly ReviewEdit[];
   originalAudio: QuickEditOriginalAudio;
   voiceover: readonly QuickEditAudioClip[];
@@ -43,13 +45,33 @@ export function useReviewTransport(args: {
   mappedOriginal?: boolean;
 }) {
   const { session, source } = args.resource;
+  const mode = args.mode ?? 'advanced';
   const playbackAudio = useRef<ReturnType<typeof useReviewEditorAudioRuntime> | null>(null);
-  const readEdits = useCallback(() => session.getSnapshot().document.edits, [session]);
+  const effectiveEditsCache = useRef<{
+    raw: readonly ReviewEdit[];
+    mode: 'basic' | 'advanced';
+    effective: readonly ReviewEdit[];
+  } | null>(null);
+  const readEdits = useCallback(() => {
+    const raw = session.getSnapshot().document.edits;
+    const cached = effectiveEditsCache.current;
+    if (cached && cached.raw === raw && cached.mode === mode) return cached.effective;
+    const effective = resolveQuickEditEffectiveEdits(raw, mode);
+    effectiveEditsCache.current = { raw, mode, effective };
+    return effective;
+  }, [session, mode]);
   const acceptedEdits = readEdits();
+  const effectivePropEdits = useMemo(
+    () =>
+      args.edits === effectiveEditsCache.current?.raw && effectiveEditsCache.current.mode === mode
+        ? effectiveEditsCache.current.effective
+        : resolveQuickEditEffectiveEdits(args.edits, mode),
+    [args.edits, mode]
+  );
   const playback = useReviewPlayback({
     sourceId: args.resource.url,
     duration: source.duration,
-    edits: args.edits,
+    edits: effectivePropEdits,
     readEdits,
     original: args.originalAudio,
     silent: args.silent ?? false,

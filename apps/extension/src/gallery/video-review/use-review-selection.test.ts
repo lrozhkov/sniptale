@@ -173,6 +173,7 @@ it('keeps freeze/result selection inside inserted time and projects the full mus
     frameDuration: 0.04,
   };
   const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
   const clip = anchorReviewVoiceover(
     {
       id: 'music',
@@ -656,6 +657,7 @@ it('selects the full bounding interval across lanes and gaps without changing au
 
 it('retains freeze extents, speed mapping and cut-only editing intervals', () => {
   const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
   const freeze = {
     id: 'freeze',
     kind: 'freeze' as const,
@@ -736,9 +738,11 @@ it('selects and seeks the exact transition interval inside a freeze', () => {
       freezeStart: { freezeId: 'hold', offset: 0.25 },
     },
   ];
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
   const context = {
     document: { ...document, edits },
-    advanced: createQuickEditAdvancedState(),
+    advanced,
     duration: 12,
     markers: [],
     sourceTime: 4,

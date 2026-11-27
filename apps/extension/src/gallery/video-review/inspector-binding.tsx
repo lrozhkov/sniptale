@@ -201,7 +201,7 @@ type ReviewInspectorCommands = Pick<
   setHovered(annotation: ReviewAnnotation | null): void;
   setBusy(value: boolean): void;
   setMessage(value: string | null): void;
-  selectComment(annotation: ReviewAnnotation): void;
+  selectComment(annotation: ReviewAnnotation, options?: { edit?: boolean; seek?: boolean }): void;
   add(marker?: ReviewTelemetryMarker): void;
   leaveNewNote(): void;
   retryAdvanced(): Promise<void>;
@@ -421,6 +421,7 @@ export function ReviewInspectorBinding({
         run: state.commands.run,
         flushAnnotations: state.editors.annotationEffects.flush,
         flushAdvanced: state.commands.flushAdvanced,
+        setMessage: state.commands.setMessage,
       }}
       resource={resource}
       audio={audio}
@@ -661,7 +662,8 @@ export function ReviewInspectorBinding({
         onClose={() => leave(onClose)}
         rangeSelected={!!state.model.playbackRange}
         onAdd={state.commands.add}
-        onSelect={state.commands.selectComment}
+        onSelect={(annotation) => state.commands.selectComment(annotation)}
+        onSeek={(annotation) => state.commands.selectComment(annotation, { seek: true })}
         onHover={state.commands.setHovered}
         onOpenVideoEditor={() => {
           state.media.pause();
@@ -914,17 +916,10 @@ function reviewInspectorNoteActions(
   resource: LoadedReview
 ): Pick<Parameters<typeof ReviewInspector>[0], 'onEdit' | 'onDelete' | 'onReport'> {
   const { busy } = state.model;
-  const { composer } = state.editors;
   const { run } = state.commands;
   const session = state.session;
   return {
-    onEdit: (annotation) =>
-      state.commands.beforeAction(() => {
-        if (state.commands.canStart()) {
-          state.commands.selectComment(annotation);
-          composer.change(annotation, annotation);
-        }
-      }),
+    onEdit: (annotation) => state.commands.selectComment(annotation, { edit: true }),
     onDelete: (annotation) => {
       if (state.commands.canStart())
         void run(() =>
@@ -964,6 +959,8 @@ function ReviewCommentComposer({
       key={annotation.id}
       annotation={annotation}
       busy={busy || composer.finishing}
+      focusVersion={composer.focusVersion}
+      notice={composer.switchRefusal ? translate('gallery.videoReview.emptyCommentSwitch') : null}
       onLeave={state.commands.leaveNewNote}
       onChange={composer.change}
       onSave={() =>

@@ -565,6 +565,7 @@ it('keeps toolbar controls enabled through a quick split edit', async () => {
     await act(async () =>
       fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
     );
+    await fixture.click('advancedEditing');
     const speed = fixture.button('speedMode');
     const split = fixture.host.querySelector<HTMLButtonElement>('button[data-edge="split"]')!;
     const fieldset = speed.closest('fieldset')!;

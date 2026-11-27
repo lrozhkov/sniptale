@@ -29,6 +29,7 @@ import {
 import {
   type QuickEditExportPlan,
   type QuickEditExportReason,
+  resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
 import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
@@ -589,6 +590,7 @@ function reviewExportInputPlan(
   renderSettings: ReviewRenderSettings,
   selection?: ReviewFragmentSelection
 ): QuickEditExportPlan {
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, ui.mode);
   const fragment =
     selection && index
       ? createReviewFragment({
@@ -596,11 +598,11 @@ function reviewExportInputPlan(
           duration: index.duration,
           boundaries: index.boundaries,
           snapToKeyframes: ui.mode !== 'advanced',
-          edits: document.edits,
+          edits: effectiveEdits,
         })
       : null;
   const advanced = { ui: ui, ...document.advancedContent };
-  const fullMap = buildReviewTimeMap(duration, document.edits);
+  const fullMap = buildReviewTimeMap(duration, effectiveEdits);
   const actionPlan = buildReviewActionAudioPlan({
     markers: projectReviewTelemetry(
       telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
@@ -630,7 +632,7 @@ function reviewExportInputPlan(
     recordedCursorAvailable: hasUsableRecordedCursorTrack(telemetry),
     index,
     renderSettings,
-    document: fragment ? { ...document, edits: fragment.edits } : document,
+    document: { ...document, edits: [...(fragment ? fragment.edits : effectiveEdits)] },
     advanced,
     actionAudioPresent,
     ...(index ? { videoCopyBoundaries: index.boundaries } : {}),
@@ -670,8 +672,12 @@ async function downloadReviewExport(args: {
       return;
     }
     const state = resource.session.getSnapshot();
+    const effectiveEdits = resolveQuickEditEffectiveEdits(
+      state.document.edits,
+      state.snapshot.workspace.advanced.ui.mode
+    );
     const applied =
-      plan.video === 'render' || plan.audio === 'process' || state.document.edits.length > 0;
+      plan.video === 'render' || plan.audio === 'process' || effectiveEdits.length > 0;
     if (!applied) {
       downloadGalleryBlob(resource.file, resource.filename);
       args.onCopy();

@@ -1,4 +1,7 @@
-import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveFeatures,
+  type QuickEditSimpleEditConflict,
+} from '../../features/video/review/advanced/effective';
 import { reviewCursorFocusTimelineKeys } from '../../features/video/project/cursor-focus-path/timeline';
 import {
   deriveReviewCursorFocusPath,
@@ -107,6 +110,7 @@ export function useReviewEditorWiring(args: {
   actionsVisible: boolean;
   play(): void;
   timelineSelection: ReviewAnchor;
+  onEditConflict?: ((conflict: QuickEditSimpleEditConflict) => void) | undefined;
   cuts: Pick<ReturnType<typeof useReviewEdits>, 'cutting' | 'setCutting' | 'remove' | 'toggle'>;
 }) {
   const annotationToolCancellation = useRef<(() => boolean) | null>(null);
@@ -258,6 +262,18 @@ export function useReviewEditorWiring(args: {
       args.advancedState.setWebcam((camera) =>
         camera ? removeReviewWebcamItem(camera, selection) : camera
       ),
+    onEditConflict: args.onEditConflict,
+    prepareEditRemoval: async () => {
+      const context = args.commands.capture();
+      await args.advancedState.flush();
+      if (context && !args.commands.isCurrent(context, 'temporal')) return null;
+      const snapshot = args.session.getSnapshot();
+      return {
+        document: snapshot.document,
+        mode: args.advancedState.readCurrent().ui.mode,
+        source: snapshot.snapshot.workspace.source,
+      };
+    },
     clearAnnotation: () => args.clearAnnotation(null),
   });
   const history = createReviewHistoryActions({

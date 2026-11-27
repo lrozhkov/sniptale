@@ -62,7 +62,10 @@ import type { useReviewText } from './use-review-text';
 import { ReviewWebcamTrack } from './webcam-track';
 import type { useReviewWebcamEditor } from './webcam-editor';
 import { nearestReviewBoundary } from '../../features/video/review/cuts';
-import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveFeatures,
+} from '../../features/video/review/advanced/effective';
 import type {
   QuickEditAdvancedState,
   QuickEditAudioState,
@@ -337,23 +340,32 @@ function ReviewTimelineToolsBinding(
 
 /** One timeline binding: tools, zoom track, edit lanes, and the selection contract. */
 export function ReviewTimelineBinding(props: TimelineBindingProps) {
+  const effectiveEdits = useMemo(
+    () => resolveQuickEditEffectiveEdits(props.edits, props.advanced.ui.mode),
+    [props.edits, props.advanced.ui.mode]
+  );
+  const rawEdits = props.edits;
+  const effectiveProps = useMemo(
+    () => (effectiveEdits === props.edits ? props : { ...props, edits: effectiveEdits }),
+    [props, effectiveEdits]
+  );
   const blocked = props.busy || props.composerBusy || props.editing.exporter.phase !== 'idle';
   const [compact, setCompact] = useState(false);
   const [compactWidth, setCompactWidth] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   const [showPinnedOnly, setShowPinnedOnly] = useState(false);
   const projection = useMemo(
-    () => createTrackProjection(props.source.duration, props.edits),
-    [props.source.duration, props.edits]
+    () => createTrackProjection(props.source.duration, effectiveEdits),
+    [props.source.duration, effectiveEdits]
   );
   const features = resolveQuickEditEffectiveFeatures(props.advanced);
   const collapsed = features.mode === 'advanced' && showPinnedOnly;
   const compactTrackList = features.mode === 'advanced' && compactWidth;
   const configurationVisible = features.mode === 'advanced' && configuring && !collapsed;
   const trackOrder = useReviewTrackOrder(configurationVisible && !blocked);
-  useOriginalAudioPlacement(props);
-  const focus = useFocusPlacement(props, projection);
-  const annotation = useAnnotationPlacement(props);
+  useOriginalAudioPlacement(effectiveProps);
+  const focus = useFocusPlacement(effectiveProps, projection);
+  const annotation = useAnnotationPlacement(effectiveProps);
   const cancelAnnotationTool = props.annotationToolCancellation;
   const clearAnnotation = annotation.clear;
   useEffect(() => {
@@ -468,7 +480,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 projection={projection}
                 selectedId={props.selectedAnnotationEffectId ?? null}
                 snapTimes={[
-                  ...props.edits.flatMap((edit) => [edit.start, edit.end]),
+                  ...effectiveEdits.flatMap((edit) => [edit.start, edit.end]),
                   ...reviewLoopSnapTimes(props),
                 ]}
                 beforeAction={props.beforeAction}
@@ -496,7 +508,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           onPlaybackRange={props.onPlaybackRange}
           sourceRangeTool={!!props.editing.mode}
           sourceRangeKind={props.editing.mode ?? undefined}
-          placementHints={reviewCursorPlacementHints(props, focus.tool.hint)}
+          placementHints={reviewCursorPlacementHints(effectiveProps, focus.tool.hint)}
           zoomAnchor={props.zoomAnchor}
           beforeAction={props.beforeAction}
           onOpenExport={() => (props.beforeAction ?? ((action) => action()))(props.onOpenExport)}
@@ -509,6 +521,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             features.mode === 'basic' ? (
               <ReviewModeControl
                 advanced={props.advanced}
+                edits={rawEdits}
                 busy={blocked}
                 setMode={(mode) =>
                   (props.beforeAction ?? ((action) => action()))(() => props.setMode(mode))
@@ -521,7 +534,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           duration={props.source.duration}
           tools={
             <ReviewTimelineToolsBinding
-              {...props}
+              {...effectiveProps}
               selectedTrack={selectedTrack}
               trackHasActions={selectable[selectedTrack]}
               trackTools={
@@ -673,7 +686,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 advanced={props.advanced}
                 resultDuration={props.resultDuration}
                 outputTime={props.outputTime}
-                edits={props.edits}
+                edits={effectiveEdits}
                 snapTimes={reviewLoopSnapTimes(props)}
                 zoom={props.zoom}
                 toOutputTime={props.toOutputTime}
@@ -683,7 +696,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           {...(props.advanced.ui.mode !== 'advanced' && props.editing.exporter.index
             ? { boundaries: props.editing.exporter.index.boundaries }
             : {})}
-          {...reviewTimelineAudioTrack(props, features, projection, compact)}
+          {...reviewTimelineAudioTrack(effectiveProps, features, projection, compact)}
           onTrackRangeCommit={(range) => {
             props.onPlaybackRange?.(range);
             props.onSeek(range.start);
@@ -698,7 +711,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           playing={props.playing}
           navigationRevision={props.navigationRevision}
           selection={reviewTimelineSourceSelection(props)}
-          edits={props.edits}
+          edits={effectiveEdits}
           onFreezeMove={props.editing.moveFreeze}
           onFreezeDurationChange={(edit, duration) =>
             props.editing.changeFreezeDuration(edit, duration)

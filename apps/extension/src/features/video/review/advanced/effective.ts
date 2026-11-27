@@ -23,9 +23,11 @@ import {
   projectReviewCursorPath,
   projectReviewWebcam,
 } from '../timeline-placement';
+import { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS } from '../document';
 import { reviewVisibleEditBoundaries } from '../timeline';
-import type { ReviewDocument } from '../types';
+import type { ReviewDocument, ReviewEdit, ReviewSource } from '../types';
 import type {
+  QuickEditAdvancedContent,
   QuickEditAdvancedState,
   QuickEditAudioClip,
   QuickEditBackgroundSettings,
@@ -491,6 +493,195 @@ export type QuickEditExportPlan =
       reasons: readonly QuickEditExportReason[];
     };
 
+export type QuickEditSimpleEditConflict =
+  | 'hidden-freeze'
+  | 'hidden-cut-transition'
+  | 'hidden-advanced-item';
+
+/** True when persisted edits include Advanced-only freezes, standalone transitions, or cut transitions. */
+export function hasSuppressedAdvancedEdits(edits: readonly ReviewEdit[] | undefined): boolean {
+  if (!edits?.length) return false;
+  return edits.some(
+    (edit) =>
+      edit.kind === 'freeze' ||
+      edit.kind === 'transition' ||
+      (edit.kind === 'cut' && !!edit.transition)
+  );
+}
+
+/**
+ * Projects persisted edits for the active workspace mode without mutating stored history:
+ * basic mode suppresses freezes, standalone transitions, and cut transitions while preserving
+ * input identity when none are present or when in advanced mode.
+ */
+export function resolveQuickEditEffectiveEdits(
+  edits: readonly ReviewEdit[],
+  mode: 'basic' | 'advanced'
+): readonly ReviewEdit[] {
+  if (mode === 'advanced' || !hasSuppressedAdvancedEdits(edits)) return edits;
+  const projected: ReviewEdit[] = [];
+  for (const edit of edits) {
+    if (edit.kind === 'freeze' || edit.kind === 'transition') continue;
+    if (edit.kind === 'cut' && edit.transition) {
+      const { transition: _transition, ...cut } = edit;
+      projected.push(cut);
+      continue;
+    }
+    projected.push(edit);
+  }
+  return projected;
+}
+
+/**
+ * Refuses only destructive Simple-mode mutations that would silently wipe hidden Advanced edits
+ * or authored result-time Advanced items:
+ * - adding or resizing a cut so it covers a hidden freeze (dropping freeze-anchored items),
+ * - deleting a cut that carries a hidden cut transition, or
+ * - any edit whose canonical replay drops existing authored result-time Advanced items
+ *   or shortens result-domain audio.
+ */
+export function resolveQuickEditSimpleEditConflict(args: {
+  mode: 'basic' | 'advanced';
+  edits: readonly ReviewEdit[];
+  before: ReviewEdit | null;
+  after: ReviewEdit | null;
+  document?: ReviewDocument | undefined;
+  source?: ReviewSource | undefined;
+}): QuickEditSimpleEditConflict | null {
+  if (args.mode === 'advanced') return null;
+  if (args.after === null && args.before?.kind === 'cut' && args.before.transition) {
+    return 'hidden-cut-transition';
+  }
+  if (
+    args.after?.kind === 'cut' &&
+    args.edits.some(
+      (edit) =>
+        edit.kind === 'freeze' && args.after!.start <= edit.start && edit.start < args.after!.end
+    )
+  ) {
+    return 'hidden-freeze';
+  }
+  if (args.document && args.source) {
+    const next = replayProspectiveReviewEdit(args.document, args.before, args.after, args.source);
+    if (next && hasRemovedAuthoredResultItems(args.document.advancedContent, next.advancedContent))
+      return 'hidden-advanced-item';
+  }
+  return null;
+}
+
+/** Validates an ordered multi-edit plan in Simple mode before any commit is issued. */
+export function resolveQuickEditSimpleEditPlanConflict(args: {
+  mode: 'basic' | 'advanced';
+  document: ReviewDocument;
+  source: ReviewSource;
+  operations: readonly { before: ReviewEdit | null; after: ReviewEdit | null }[];
+}): QuickEditSimpleEditConflict | null {
+  if (args.mode === 'advanced') return null;
+  let current = args.document;
+  for (const step of args.operations) {
+    const conflict = resolveQuickEditSimpleEditConflict({
+      mode: args.mode,
+      edits: current.edits,
+      before: step.before,
+      after: step.after,
+      document: current,
+      source: args.source,
+    });
+    if (conflict) return conflict;
+    const next = replayProspectiveReviewEdit(current, step.before, step.after, args.source);
+    if (next) current = next;
+  }
+  return null;
+}
+
+function replayProspectiveReviewEdit(
+  document: ReviewDocument,
+  before: ReviewEdit | null,
+  after: ReviewEdit | null,
+  source: ReviewSource
+): ReviewDocument | null {
+  try {
+    return applyReviewOperation(
+      document,
+      {
+        id: 'prospective-edit',
+        at: 0,
+        target: 'edit',
+        before,
+        after,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      source
+    );
+  } catch {
+    return null;
+  }
+}
+
+function hasRemovedKey<T>(
+  before: readonly T[] | undefined,
+  after: readonly T[] | undefined,
+  key: (item: T) => string
+): boolean {
+  if (!before?.length) return false;
+  const retained = new Set((after ?? []).map(key));
+  return before.some((item) => !retained.has(key(item)));
+}
+
+const RESULT_AUDIO_DURATION_TOLERANCE = 1e-6;
+
+function hasRemovedOrShortenedResultAudio(
+  before: readonly QuickEditAudioClip[],
+  after: readonly QuickEditAudioClip[]
+): boolean {
+  const resultClips = before.filter((clip) => clip.timeDomain === 'result');
+  if (!resultClips.length) return false;
+  const retained = new Map(after.map((clip) => [clip.id, clip]));
+  return resultClips.some((clip) => {
+    const next = retained.get(clip.id);
+    return !next || next.duration < clip.duration - RESULT_AUDIO_DURATION_TOLERANCE;
+  });
+}
+
+function hasRemovedAuthoredResultItems(
+  before: QuickEditAdvancedContent,
+  after: QuickEditAdvancedContent
+): boolean {
+  return (
+    hasRemovedOrShortenedResultAudio(before.audio.music, after.audio.music) ||
+    hasRemovedOrShortenedResultAudio(before.audio.voiceover, after.audio.voiceover) ||
+    hasRemovedKey(
+      before.annotationEffects?.instances.filter((item) => item.timeDomain === 'result'),
+      after.annotationEffects?.instances,
+      (item) => item.id
+    ) ||
+    hasRemovedKey(
+      before.cursorMotions?.filter((motion) => motion.timeDomain === 'result'),
+      after.cursorMotions,
+      (motion) => motion.id
+    ) ||
+    (before.webcam?.timeDomain === 'result' &&
+      (hasRemovedKey(before.webcam.hiddenRanges, after.webcam?.hiddenRanges, (item) => item.id) ||
+        hasRemovedKey(before.webcam.positions, after.webcam?.positions, (item) => item.id))) ||
+    hasRemovedKey(
+      before.interactionTimeline?.presses.filter((item) => item.timeDomain === 'result'),
+      after.interactionTimeline?.presses,
+      (item) => item.id
+    ) ||
+    hasRemovedKey(
+      before.interactionTimeline?.overrides.filter((item) => item.timeDomain === 'result'),
+      after.interactionTimeline?.overrides,
+      (item) => `${item.ref.kind}:${item.ref.id}`
+    ) ||
+    hasRemovedKey(
+      before.text?.fragments.filter((fragment) => fragment.timeDomain === 'result'),
+      after.text?.fragments,
+      (fragment) => fragment.id
+    ) ||
+    hasRemovedKey(before.zoom.regions, after.zoom.regions, (region) => region.id)
+  );
+}
+
 /**
  * Export decisions follow effective track enablement and stored content. Visual
  * changes route to the frame renderer; audio-only changes require audio encoding.
@@ -509,21 +700,21 @@ export function resolveQuickEditExportPlan(args: {
   videoRenderAvailable?: boolean;
   videoCopyBoundaries?: readonly number[];
 }): QuickEditExportPlan {
+  const effectiveEdits = resolveQuickEditEffectiveEdits(args.document.edits, args.advanced.ui.mode);
   const preciseEdits =
     args.videoCopyBoundaries !== undefined &&
-    reviewVisibleEditBoundaries(args.document.edits).some(
+    reviewVisibleEditBoundaries(effectiveEdits).some(
       (time) => !args.videoCopyBoundaries!.some((boundary) => Math.abs(boundary - time) < 0.000001)
     );
   const visual: QuickEditExportReason[] = preciseEdits ? ['precise-edits'] : [];
-  if (args.document.edits.some((edit) => edit.kind === 'cut' && edit.transition))
+  if (effectiveEdits.some((edit) => edit.kind === 'cut' && edit.transition))
     visual.push('cut-transition');
-  if (args.document.edits.some((edit) => edit.kind === 'transition'))
-    visual.push('source-transition');
+  if (effectiveEdits.some((edit) => edit.kind === 'transition')) visual.push('source-transition');
   if (
-    args.document.edits.some(
+    effectiveEdits.some(
       (edit) =>
         edit.kind === 'freeze' &&
-        !args.document.edits.some(
+        !effectiveEdits.some(
           (cut) => cut.kind === 'cut' && cut.start <= edit.start && edit.start < cut.end
         )
     )
@@ -631,8 +822,12 @@ export function resolveQuickEditExportPlan(args: {
 }
 
 /** Non-empty advanced content worth a "saved and temporarily not applied" hint. */
-export function hasSuppressedAdvancedFeatures(state: QuickEditAdvancedState): boolean {
+export function hasSuppressedAdvancedFeatures(
+  state: QuickEditAdvancedState,
+  edits?: readonly ReviewEdit[]
+): boolean {
   return (
+    hasSuppressedAdvancedEdits(edits) ||
     hasPresentationEffects(state) ||
     !!state.keyAnimations?.some((item) => item.enabled) ||
     !!state.clickAnimations?.some((item) => item.effect !== 'off') ||

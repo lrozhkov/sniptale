@@ -1,8 +1,10 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { translate } from '../support/catalog-fixture';
-import { seedReviewVideo } from '../support/quick-editor-media-fixture';
+import { clickReviewExport, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { startHostServer } from '../support/host-server';
+import { syntheticSpeechWav } from '../support/voiceover-speech-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 async function checkChoiceLayout(page: Page, info: TestInfo) {
@@ -248,6 +250,152 @@ for (const variant of [
       await expect(chooser).toHaveCount(0);
       await page.screenshot({ path: info.outputPath('chosen-mode-reopened.png'), fullPage: false });
     } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
+for (const { width, height, theme } of [
+  { width: 1280, height: 560, theme: 'light' },
+  { width: 1920, height: 900, theme: 'dark' },
+] as const) {
+  test(`Simple hides saved advanced timeline edits and restores them at ${width}`, async ({
+    page,
+  }, info) => {
+    const host = await startHostServer();
+    const dialog = page.getByRole('dialog');
+    const button = (key: Parameters<typeof translate>[0]) =>
+      dialog.getByRole('button', { name: translate(key, 'en'), exact: true });
+    try {
+      await page.setViewportSize({ width, height });
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(
+        page,
+        'review-vp8-opus.webm',
+        { width: 160, height: 90, duration: 12 },
+        false,
+        false,
+        undefined,
+        undefined,
+        { modeChoice: 'manual' }
+      );
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await dialog.locator('[data-ui="gallery.videoReview.modeChoice.advanced"]').click();
+      const switchMode = button('gallery.videoReview.advancedEditing');
+      const transition = dialog.locator('[data-edit-kind="transition"]');
+      const freeze = dialog.locator('[data-ui="gallery.videoReview.freezeBlock"]');
+      const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+      const duration = async () => Number(await plane.getAttribute('aria-valuemax'));
+      const originalDuration = await duration();
+      await button('gallery.videoReview.transitionMode').click();
+      await expect(transition).toHaveCount(1);
+      await dialog
+        .locator('[data-review-header-track="source"] [data-review-track-select]')
+        .click();
+      const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+      const box = (await ruler.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + 8);
+      await button('gallery.videoReview.freezeFrame').click();
+      await expect(freeze).toHaveCount(1);
+      await expect.poll(duration).toBeGreaterThan(originalDuration);
+      const advancedDuration = await duration();
+
+      await button('gallery.videoReview.moreActions').click();
+      await page
+        .getByRole('menuitem', {
+          name: translate('gallery.videoReview.returnBasicMode', 'en'),
+          exact: true,
+        })
+        .click();
+      await expect(switchMode).toHaveAttribute('aria-pressed', 'false');
+      await expect(button('gallery.videoReview.transitionMode')).toHaveCount(0);
+      await expect(button('gallery.videoReview.freezeFrame')).toHaveCount(0);
+      await expect(transition).toHaveCount(0);
+      await expect(freeze).toHaveCount(0);
+      await expect.poll(duration).toBeCloseTo(originalDuration, 2);
+      await page.screenshot({
+        path: info.outputPath('simple-with-hidden-effects.png'),
+        fullPage: false,
+      });
+      if (width === 1920) {
+        const download = page.waitForEvent('download');
+        await clickReviewExport(button, 'gallery.videoReview.downloadVideo');
+        const exported = await readFile(await (await download).path());
+        const input = await readFile(new URL('../fixtures/review-vp8-opus.webm', import.meta.url));
+        expect(exported.equals(input)).toBe(true);
+        await expect
+          .poll(async () => {
+            const id = new URL(page.url()).searchParams.get('mediaId');
+            return id && (await readNativeReviewWorkspace(page, id))?.advanced.ui.mode;
+          })
+          .toBe('basic');
+        await page.reload();
+        await expect(switchMode).toHaveAttribute('aria-pressed', 'false');
+        await expect(transition).toHaveCount(0);
+        await expect(freeze).toHaveCount(0);
+      }
+
+      await switchMode.click();
+      await expect(switchMode).toHaveCount(0);
+      await expect(transition).toHaveCount(1);
+      await expect(freeze).toHaveCount(1);
+      await expect.poll(duration).toBeCloseTo(advancedDuration, 2);
+      if (width === 1920) {
+        const music = dialog.locator('[data-audio-lane="music"]');
+        await music.scrollIntoViewIfNeeded();
+        await music.evaluate(
+          (lane, { bytes, timelineDuration }) => {
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(
+              new File([Uint8Array.from(bytes)], 'Retained music.wav', { type: 'audio/wav' })
+            );
+            const rect = lane.getBoundingClientRect();
+            const clientX = rect.x + (rect.width * 2.4) / timelineDuration;
+            lane.dispatchEvent(
+              new DragEvent('drop', { dataTransfer, clientX, bubbles: true, cancelable: true })
+            );
+          },
+          { bytes: [...syntheticSpeechWav(0.5)], timelineDuration: advancedDuration }
+        );
+        const clip = music.locator('[data-audio-id]');
+        await expect(clip).toHaveCount(1);
+        const clipId = await clip.getAttribute('data-audio-id');
+        await button('gallery.videoReview.moreActions').click();
+        await page
+          .getByRole('menuitem', {
+            name: translate('gallery.videoReview.returnBasicMode', 'en'),
+            exact: true,
+          })
+          .click();
+        await expect(switchMode).toHaveAttribute('aria-pressed', 'false');
+        await ruler.scrollIntoViewIfNeeded();
+        const simple = (await ruler.boundingBox())!;
+        await page.mouse.move(simple.x + simple.width / 12, simple.y + 8);
+        await page.mouse.down();
+        await page.mouse.move(simple.x + (simple.width * 4) / 12, simple.y + 8, { steps: 5 });
+        await page.mouse.up();
+        await button('gallery.videoReview.cutMode').click();
+        await expect(
+          dialog.getByText(
+            translate('gallery.videoReview.simpleConflictHiddenAdvancedItem', 'en'),
+            {
+              exact: true,
+            }
+          )
+        ).toBeVisible();
+        await expect(dialog.locator('[data-ui="gallery.videoReview.editBlock"]')).toHaveCount(0);
+        await switchMode.click();
+        await expect(clip).toHaveAttribute('data-audio-id', clipId!);
+      }
+    } finally {
+      host.server.closeAllConnections();
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }
   });

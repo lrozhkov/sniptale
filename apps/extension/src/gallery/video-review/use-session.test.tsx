@@ -382,3 +382,54 @@ it('keeps the accepted note as the before-state when text changes after a failed
   });
   expect(saved.draft).toBeNull();
 });
+
+it('switches existing edits by discarding unchanged, committing modified, and refusing emptied text', async () => {
+  const { session, deps } = setup();
+  act(() => composer.change(annotation, null));
+  await act(async () => composer.save({ durable: true }));
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+
+  act(() => composer.change(annotation, annotation));
+  await act(async () => {
+    await expect(composer.finishForSwitch()).resolves.toBe('completed');
+  });
+  expect(composer.annotation).toBeNull();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+
+  const edited = { ...annotation, text: 'Updated note' };
+  act(() => composer.change(edited, annotation));
+  await act(async () => {
+    await expect(composer.finishForSwitch()).resolves.toBe('completed');
+  });
+  expect(composer.annotation).toBeNull();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+  expect(session.getSnapshot().snapshot.workspace.history[1]).toMatchObject({
+    target: 'annotation',
+    before: annotation,
+    after: edited,
+  });
+
+  act(() => composer.change({ ...edited, text: '   ' }, edited));
+  await act(async () => {
+    await expect(composer.finishForSwitch()).resolves.toBe('empty-existing');
+  });
+  expect(composer.annotation?.text).toBe('   ');
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+  act(() => composer.markSwitchRefused());
+  expect(composer.switchRefusal).toBe(true);
+  expect(composer.focusVersion).toBe(1);
+  act(() => composer.change({ ...edited, text: 'Restored' }, edited));
+  expect(composer.switchRefusal).toBe(false);
+
+  const allow = refuseRecoveryPublication(deps, true);
+  await act(async () => {
+    await expect(composer.finishForSwitch({ durable: true })).rejects.toThrow('Quota');
+  });
+  expect(composer.annotation?.text).toBe('Restored');
+  allow();
+  await act(async () => {
+    await expect(composer.finishForSwitch({ durable: true })).resolves.toBe('completed');
+  });
+  expect(composer.annotation).toBeNull();
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+});

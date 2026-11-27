@@ -23,6 +23,10 @@ import {
   isQuickEditCursorMotionAppearanceInherited,
   isQuickEditCursorMotionPathInherited,
 } from '../../features/video/review/advanced/cursor-appearance';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditSimpleEditConflict,
+} from '../../features/video/review/advanced/effective';
 import { createTrackProjection } from './track-projection';
 import { translate, formatNumber, type AppLocale } from '../../platform/i18n';
 import type { ReviewAudioAsset } from './use-review-audio';
@@ -66,6 +70,7 @@ export type ReviewTrackItem = {
 export function reviewTrackItems(args: {
   track: QuickEditTrack;
   document: ReviewDocument;
+  mode?: 'basic' | 'advanced';
   source: ReviewSource;
   filename: string;
   assets: ReadonlyMap<string, ReviewAudioAsset>;
@@ -74,7 +79,12 @@ export function reviewTrackItems(args: {
 }): ReviewTrackItem[] {
   const { track, document, source } = args;
   const content = document.advancedContent;
-  const axis = createTrackProjection(source.duration, document.edits);
+  const mode =
+    args.mode ??
+    (content as { ui?: { mode?: 'basic' | 'advanced' } } | undefined)?.ui?.mode ??
+    'advanced';
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, mode);
+  const axis = createTrackProjection(source.duration, effectiveEdits);
   const number = (value: number) => formatNumber(value, { maximumFractionDigits: 2 }, args.locale);
   const title = translate(reviewTrackTitleKeys[track]);
   const base = (selection: ReviewSelection): ReviewTrackItem => ({
@@ -90,33 +100,47 @@ export function reviewTrackItems(args: {
   if (track === 'source')
     rows = [
       base({ kind: 'none' }),
-      ...document.edits.map((edit) => ({
-        id: edit.id,
-        start: edit.start,
-        end: edit.end,
-        label: translate(
-          edit.kind === 'freeze'
-            ? 'gallery.videoReview.freezeFrame'
-            : edit.kind === 'cut'
-              ? 'gallery.videoReview.cutLabel'
-              : edit.kind === 'transition'
-                ? 'gallery.videoReview.transitionMode'
-                : 'gallery.videoReview.speedMode'
-        ),
-        detail:
-          edit.kind === 'freeze'
-            ? formatNumber(
-                edit.duration,
-                { style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: 2 },
-                args.locale
-              )
-            : edit.kind === 'speed'
-              ? `${number(edit.rate)}×`
-              : '',
-        selection: { kind: 'edit' as const, id: edit.id },
-        timelineKey: `edit:${edit.id}`,
-        removable: true,
-      })),
+      ...effectiveEdits.map((edit) => {
+        const rawEdit = document.edits.find((item) => item.id === edit.id) ?? edit;
+        return {
+          id: edit.id,
+          start: edit.start,
+          end: edit.end,
+          label: translate(
+            edit.kind === 'freeze'
+              ? 'gallery.videoReview.freezeFrame'
+              : edit.kind === 'cut'
+                ? 'gallery.videoReview.cutLabel'
+                : edit.kind === 'transition'
+                  ? 'gallery.videoReview.transitionMode'
+                  : 'gallery.videoReview.speedMode'
+          ),
+          detail:
+            edit.kind === 'freeze'
+              ? formatNumber(
+                  edit.duration,
+                  {
+                    style: 'unit',
+                    unit: 'second',
+                    unitDisplay: 'short',
+                    maximumFractionDigits: 2,
+                  },
+                  args.locale
+                )
+              : edit.kind === 'speed'
+                ? `${number(edit.rate)}×`
+                : '',
+          selection: { kind: 'edit' as const, id: edit.id },
+          timelineKey: `edit:${edit.id}`,
+          removable:
+            resolveQuickEditSimpleEditConflict({
+              mode,
+              edits: document.edits,
+              before: rawEdit,
+              after: null,
+            }) === null,
+        };
+      }),
     ];
   if (track === 'cursorMotion')
     rows = (content.cursorMotions ?? []).map((m) => {

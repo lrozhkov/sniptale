@@ -211,6 +211,16 @@ export function createReviewAdvancedContentOperation(args: {
   return { ...args, target: 'advancedContent' };
 }
 
+/** Canonical preservation flags attached by the session when committing an edit. */
+export const CANONICAL_REVIEW_EDIT_FLAGS = {
+  preserveFocusAnchors: true,
+  preserveUnderCuts: true,
+  preserveVisualAnchors: true,
+  preserveVoiceoverAnchors: true,
+  preserveTextAnchors: true,
+  normalizeVoiceoverTempo: true,
+} as const;
+
 /** Applies a validated operation without changing its inputs or the original media. */
 export function applyReviewOperation(
   document: ReviewDocument,

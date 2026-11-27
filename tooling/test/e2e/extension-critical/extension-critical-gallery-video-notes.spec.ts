@@ -47,7 +47,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           });
           await page.mouse.up();
           await button('gallery.videoReview.comments').click();
-          await button('gallery.videoReview.commentRange').click();
+          await dialog.locator('[data-ui="gallery.videoReview.feedAddComment"]').click();
           const form = dialog.locator('[data-ui="gallery.videoReview.commentComposer"]');
           const field = form.getByRole('textbox', {
             name: label('gallery.videoReview.commentText'),
@@ -79,7 +79,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           expect(markerBox.width).toBeGreaterThan(16);
           const row = dialog.locator('.review-inspector-list > li');
           await expect(row).toHaveCount(1);
-          await row.getByRole('button').first().click();
+          await row.locator('[data-note-row]').click();
           await row.hover();
           const edit = row.getByRole('button', {
             name: label('gallery.videoReview.editComment'),
@@ -141,7 +141,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           await page.screenshot({ path: testInfo.outputPath('edit-note.png'), fullPage: false });
           await button('gallery.videoReview.save').click();
           await expect(row).toContainText('An edited note');
-          await row.getByRole('button').first().click();
+          await row.locator('[data-note-row]').click();
           await row.hover();
           await remove.click();
           await expect(row).toHaveCount(0);
@@ -155,9 +155,78 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
             .click();
           await button('gallery.videoReview.comments').click();
           await expect(row).toContainText('An edited note');
-          await row.getByRole('button').first().click();
+          await row.locator('[data-note-row]').click();
           await expect(remove).toBeVisible();
-          await button('common.actions.close').click();
+          if (variant.locale === 'en' && variant.theme === 'dark') {
+            if (viewport.size.width === 1920) {
+              await button('gallery.videoReview.advancedEditing').click();
+              await button('gallery.videoReview.comments').click();
+            }
+            const add = dialog.locator('[data-ui="gallery.videoReview.headerAddComment"]');
+            const original = row.filter({ hasText: 'An edited note' }).locator('[data-note-row]');
+            await expect(add).toBeVisible();
+            await original.dblclick();
+            await expect(field).toBeFocused();
+            expect(await field.evaluate((node: HTMLTextAreaElement) => node.selectionStart)).toBe(
+              'An edited note'.length
+            );
+            await field.fill('Saved while switching');
+            await add.click();
+            await expect(row.filter({ hasText: 'Saved while switching' })).toBeVisible();
+            await expect(field).toBeFocused();
+            await expect(field).toHaveValue('');
+            await field.fill('A second note');
+            await field.press('Control+Enter');
+            const second = row.filter({ hasText: 'A second note' }).locator('[data-note-row]');
+            await expect(second).toBeFocused();
+            await second.dblclick();
+            await field.fill('Discarded at the keyboard');
+            await field.press('Escape');
+            await expect(form).toHaveCount(0);
+            await expect(second).toBeFocused();
+            await expect(add).toBeVisible();
+            const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+            expect(
+              await inspector.evaluate((node) => node.scrollWidth - node.clientWidth)
+            ).toBeLessThanOrEqual(1);
+            await page.screenshot({
+              path: testInfo.outputPath('notes-after-switch.png'),
+              fullPage: false,
+            });
+            if (viewport.size.width === 1280) {
+              await page.setViewportSize({ width: 1200, height: 560 });
+              await expect(add).toBeVisible();
+              expect(
+                await inspector.evaluate((node) => node.scrollWidth - node.clientWidth)
+              ).toBeLessThanOrEqual(1);
+              await second.dblclick();
+              await field.fill('');
+              await add.click();
+              await expect(
+                dialog.locator('[data-ui="gallery.videoReview.commentRefusal"]')
+              ).toBeVisible();
+              await expect(field).toBeFocused();
+              await field.press('Escape');
+              await expect(second).toBeVisible();
+              const span = (await ruler.boundingBox())!;
+              await page.mouse.click(span.x + span.width / 4, span.y + span.height / 2);
+              const video = dialog.locator('video').first();
+              const currentTime = () =>
+                video.evaluate((node: HTMLVideoElement) => node.currentTime);
+              await expect.poll(currentTime).toBeCloseTo(3, 1);
+              await row
+                .filter({ hasText: 'Saved while switching' })
+                .locator('[data-ui="gallery.videoReview.noteTimestamp"]')
+                .click();
+              await expect.poll(currentTime).toBeCloseTo(2, 1);
+            }
+          }
+          if (variant.locale === 'en' && variant.theme === 'dark' && viewport.size.width === 1920) {
+            await button('gallery.videoReview.moreActions').click();
+            await page
+              .getByRole('menuitem', { name: label('common.actions.close'), exact: true })
+              .click();
+          } else await button('common.actions.close').click();
         } finally {
           await new Promise<void>((resolve) => host.server.close(() => resolve()));
         }

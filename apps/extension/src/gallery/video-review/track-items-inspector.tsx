@@ -9,6 +9,8 @@ import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review
 import type { useReviewAudio } from './use-review-audio';
 import { HistoryCheckbox } from './action-history-list';
 import { ReviewButton, reviewDeleteButtonClassName, reviewTimeLabel } from './controls';
+import { resolveQuickEditSimpleEditPlanConflict } from '../../features/video/review/advanced/effective';
+import { simpleEditConflictMessageKey } from './use-edits';
 import { reviewTrackItems, removeReviewTrackItems, type ReviewTrackItem } from './track-items';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { ReviewSearchField } from './search-field';
@@ -22,6 +24,7 @@ type CollectionCommands = {
   run(action: () => Promise<unknown>): Promise<unknown>;
   flushAnnotations(): Promise<void>;
   flushAdvanced(): Promise<void>;
+  setMessage?: ((message: string | null) => void) | undefined;
 };
 
 /** Track collections share History row/checkbox styling and keep batch choice separate from opening. */
@@ -133,6 +136,24 @@ export function ReviewTrackItemsInspector(props: {
         await commands.flushAnnotations();
         await commands.flushAdvanced();
         if (track === 'source') {
+          const snapshot = commands.session.getSnapshot();
+          const currentDocument = snapshot.document;
+          const activeMode = snapshot.snapshot?.workspace?.advanced?.ui?.mode ?? advanced.ui.mode;
+          const source = snapshot.snapshot?.workspace?.source ?? resource.source;
+          const operations = checked
+            .map((id) => currentDocument.edits.find((item) => item.id === id))
+            .filter((item): item is NonNullable<typeof item> => !!item)
+            .map((before) => ({ before, after: null }));
+          const conflict = resolveQuickEditSimpleEditPlanConflict({
+            mode: activeMode,
+            document: currentDocument,
+            source,
+            operations,
+          });
+          if (conflict) {
+            commands.setMessage?.(translate(simpleEditConflictMessageKey(conflict)));
+            return;
+          }
           for (const id of ids) {
             const before = commands.session
               .getSnapshot()

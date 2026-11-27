@@ -2355,3 +2355,81 @@ it('uses default Lens appearance instead of custom baseline when optional key fi
   );
   expect(edgeWidthInput?.value).toBe('8');
 });
+
+it('hides advanced edit controls in Simple mode', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const cut: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    transition: { type: 'dissolve', before: 0.3, after: 0.3 },
+  };
+  const freeze: ReviewEdit = {
+    id: 'freeze-1',
+    kind: 'freeze',
+    start: 5,
+    end: 5,
+    requestedStart: 5,
+    requestedEnd: 5,
+    duration: 2,
+    frameTime: 4.96,
+    frameDuration: 0.04,
+  };
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const renderSelected = (mode: 'basic' | 'advanced', selected: ReviewEdit) => {
+    const advanced = {
+      ...createQuickEditAdvancedState(),
+      ui: { ...createQuickEditAdvancedState().ui, mode },
+    };
+    const props = {
+      selection: { kind: 'edit', id: selected.id },
+      advanced,
+      editing: {
+        selected,
+        exporter: { phase: 'idle', index: null },
+        commands: {
+          canApply: vi.fn(() => true),
+          apply: vi.fn(),
+          remove: vi.fn(),
+          changeRate: vi.fn(),
+          changeAudio: vi.fn(),
+          changeFreezeDuration: vi.fn(),
+          changeTransition: vi.fn(),
+        },
+      },
+      resource: {
+        source: { duration: 10, width: 320, height: 180 },
+        file: null,
+        snapshot: { workspace: { aggregateId: 'recording:simple-edit-ui' } },
+        session: { getSnapshot: () => ({ document: { edits: [cut, freeze] } }) },
+      },
+      busy: false,
+      markers: [],
+      zoom: {},
+      audio: {},
+      canvasComments: {},
+      toSourceTime: (time: number) => time,
+      onFocus: vi.fn(),
+    } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
+    return act(async () => root.render(<ReviewSelectedProperties {...props} />));
+  };
+
+  try {
+    await renderSelected('basic', cut);
+    expect(host.querySelector('[data-ui="gallery.videoReview.cutTransition"]')).toBeNull();
+
+    await renderSelected('advanced', cut);
+    expect(host.querySelector('[data-ui="gallery.videoReview.cutTransition"]')).not.toBeNull();
+
+    await renderSelected('basic', freeze);
+    expect(host.textContent).toBe('');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

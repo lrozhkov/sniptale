@@ -118,6 +118,9 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
     await page.reload();
     await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
     await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await dialog
+      .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
+      .click();
     await expect(tool).toBeEnabled();
     await tool.click();
     await expect(block).toHaveCount(1);
@@ -352,7 +355,10 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
       .toMatch(/^color\(srgb /);
     await page.screenshot({ path: info.outputPath('standalone-transition.png'), fullPage: false });
 
-    await dialog.getByRole('button', { name: label('common.actions.close'), exact: true }).click();
+    await dialog
+      .getByRole('button', { name: label('gallery.videoReview.moreActions'), exact: true })
+      .click();
+    await page.getByRole('menuitem', { name: label('common.actions.close'), exact: true }).click();
     await page.locator('[data-ui="gallery.videoReview.enter"]').click();
     await page.locator('button.gallery-preview-related[title="beta-v1.webm"]').click();
     await expect(block).toHaveCount(1);
@@ -361,7 +367,7 @@ test('authors a standalone transition on the source timeline', async ({ page }, 
     await expect(scope).toContainText(label('gallery.videoReview.transitionScopeVideo'));
     const button = (key: Parameters<typeof label>[0]) =>
       dialog.getByRole('button', { name: label(key), exact: true });
-    await button('gallery.videoReview.advancedEditing').click();
+    await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
     await dialog
       .getByRole('tab', { name: label('videoEditor.sidebar.inspectorGroupStyle'), exact: true })
       .click();
@@ -813,6 +819,8 @@ test('drags a standalone transition over a cut and across a freeze without chang
     await page.reload();
     await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
     await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await button('gallery.videoReview.advancedEditing').click();
+    await button('gallery.videoReview.sourceVideo').click();
     await button('gallery.videoReview.transitionMode').click();
     await expect(transition).toHaveCount(1);
     const selectStart = await coordinate(4);
@@ -829,8 +837,6 @@ test('drags a standalone transition over a cut and across a freeze without chang
     await expect.poll(() => startOf(cut)).toBe(cutStart);
     await page.screenshot({ path: info.outputPath('transition-on-cut.png'), fullPage: false });
 
-    await button('gallery.videoReview.advancedEditing').click();
-    await button('gallery.videoReview.sourceVideo').click();
     const holdAt = await coordinate(11.5);
     await page.mouse.click(holdAt.x, holdAt.y);
     await button('gallery.videoReview.freezeFrame').click();
@@ -945,6 +951,7 @@ test('previews and plays ordinary standalone transitions on moving footage', asy
     await page.reload();
     await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
     await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+    await button('gallery.videoReview.advancedEditing').click();
     const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
     const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
     const seek = async (time: number) => {
@@ -970,7 +977,6 @@ test('previews and plays ordinary standalone transitions on moving footage', asy
     await drawer.getByRole('button', { name: 'Directional slide', exact: true }).dblclick();
     await expect(preset).toContainText('Directional slide');
 
-    await button('gallery.videoReview.advancedEditing').click();
     const annotationTrack = dialog.locator(
       '[data-review-header-track="annotationEffects"] [data-review-track-select]'
     );

@@ -34,7 +34,10 @@ import type { ReviewSpeechFlushRegistration } from './speech-edit-guard';
 import { ReviewSpeechPanel } from './speech-panel';
 import type { ReviewBeforeAction } from './note-transitions';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveState,
+} from '../../features/video/review/advanced/effective';
 import {
   SOURCE_STYLE_EDGE_EPSILON,
   isQuickEditSourceStyleFamilyInherited,
@@ -207,18 +210,22 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
           (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
         )
       : undefined;
+  const rawEdits = resource.session.getSnapshot().document.edits;
+  const edits = useMemo(
+    () => resolveQuickEditEffectiveEdits(rawEdits, advanced.ui.mode),
+    [rawEdits, advanced.ui.mode]
+  );
   const plan = marker
     ? planReviewActionEdits({
         marker,
         duration: resource.source.duration,
-        edits: resource.session.getSnapshot().document.edits,
+        edits,
         regions: advanced.zoom.regions,
         boundaries: editing.exporter.index?.boundaries,
         snapToKeyframes: advanced.ui.mode !== 'advanced',
       })
     : null;
   const previewLoader = useZoomPreviewSource(resource.file);
-  const edits = resource.session.getSnapshot().document.edits;
   const segments = useMemo(
     () => buildReviewTimeMap(resource.source.duration, edits),
     [resource.source.duration, edits]
@@ -710,7 +717,9 @@ function SelectedEdit(
   props: Pick<SelectedPropertiesProps, 'editing' | 'advanced' | 'resource' | 'busy'>
 ) {
   const { editing, resource, busy } = props;
+  const advancedMode = props.advanced.ui.mode === 'advanced';
   const selected = editing.selected!;
+  if (!advancedMode && (selected.kind === 'freeze' || selected.kind === 'transition')) return null;
   if (selected.kind === 'freeze')
     return (
       <div className="space-y-3">
@@ -739,6 +748,42 @@ function SelectedEdit(
         />
       </div>
     );
+  const primarySection =
+    selected.kind === 'speed'
+      ? {
+          id: 'speed',
+          label: translate('gallery.videoReview.speedMode'),
+          icon: Gauge,
+          content: (
+            <ReviewSpeedOptions
+              layout="inspector"
+              rate={selected.rate}
+              audio={selected.audio}
+              busy={busy}
+              onRate={(value) => editing.commands.changeRate(selected.id, value)}
+              onAudio={(value) => editing.commands.changeAudio(selected.id, value)}
+            />
+          ),
+        }
+      : advancedMode
+        ? {
+            id: 'transition',
+            label: translate(
+              selected.kind === 'transition'
+                ? 'gallery.videoReview.transitionMode'
+                : 'gallery.videoReview.cutTransition'
+            ),
+            icon: Blend,
+            content: (
+              <CutTransitionFields
+                key={selected.id}
+                edit={selected}
+                disabled={busy}
+                onChange={(value) => editing.commands.changeTransition(selected.id, value)}
+              />
+            ),
+          }
+        : null;
   return (
     <div className="space-y-3">
       <ReviewInterval start={selected.start} end={selected.end} />
@@ -749,39 +794,7 @@ function SelectedEdit(
       ) : null}
       <ReviewInspectorSections
         sections={[
-          selected.kind === 'speed'
-            ? {
-                id: 'speed',
-                label: translate('gallery.videoReview.speedMode'),
-                icon: Gauge,
-                content: (
-                  <ReviewSpeedOptions
-                    layout="inspector"
-                    rate={selected.rate}
-                    audio={selected.audio}
-                    busy={busy}
-                    onRate={(value) => editing.commands.changeRate(selected.id, value)}
-                    onAudio={(value) => editing.commands.changeAudio(selected.id, value)}
-                  />
-                ),
-              }
-            : {
-                id: 'transition',
-                label: translate(
-                  selected.kind === 'transition'
-                    ? 'gallery.videoReview.transitionMode'
-                    : 'gallery.videoReview.cutTransition'
-                ),
-                icon: Blend,
-                content: (
-                  <CutTransitionFields
-                    key={selected.id}
-                    edit={selected}
-                    disabled={busy}
-                    onChange={(value) => editing.commands.changeTransition(selected.id, value)}
-                  />
-                ),
-              },
+          ...(primarySection ? [primarySection] : []),
           reviewInspectorActions(
             <ReviewButton
               selectionAction="delete"

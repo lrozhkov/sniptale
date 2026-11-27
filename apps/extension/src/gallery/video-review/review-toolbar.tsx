@@ -184,6 +184,7 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
           <ReviewTimelineTools
             showPointer={false}
             sourceTools={track === 'source'}
+            showTransition={advanced.ui.mode === 'advanced'}
             mode={
               props.focusTool?.active
                 ? 'focus'
@@ -259,11 +260,13 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
 /** Workspace mode changes leave advanced content intact. */
 export function ReviewModeControl(props: {
   advanced: QuickEditAdvancedState;
+  edits?: readonly ReviewEdit[];
   busy: boolean;
   compact?: boolean;
   setMode(mode: 'basic' | 'advanced'): void;
 }) {
   const advanced = props.advanced.ui.mode === 'advanced';
+  const suppressed = !advanced && hasSuppressedAdvancedFeatures(props.advanced, props.edits);
   const buttonClassName = props.compact ? reviewCompactTrackButtonClassName : plain;
   return (
     <ReviewButton
@@ -271,16 +274,25 @@ export function ReviewModeControl(props: {
       toolbarPriority={5}
       toolbarLabel={props.compact ? undefined : translate('gallery.videoReview.advancedEditing')}
       title={translate(
-        !advanced && hasSuppressedAdvancedFeatures(props.advanced)
+        suppressed
           ? 'gallery.videoReview.advancedSuppressedHint'
           : 'gallery.videoReview.advancedEditingHint'
       )}
+      data-suppressed-advanced={suppressed ? 'true' : undefined}
       aria-pressed={advanced}
       disabled={props.busy}
-      className={`${buttonClassName} ${props.compact ? '!h-6 !min-h-6 !w-6 !px-1' : '!w-auto gap-2'}`}
+      className={`${buttonClassName} ${props.compact ? '!h-6 !min-h-6 !w-6 !px-1' : '!w-auto gap-2'} ${
+        suppressed ? '!border-[var(--sniptale-color-accent)]' : ''
+      }`}
       onClick={() => props.setMode(advanced ? 'basic' : 'advanced')}
     >
       <PanelsTopLeft size={props.compact ? 14 : 16} className="shrink-0" aria-hidden="true" />
+      {suppressed ? (
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--sniptale-color-accent)]"
+          aria-hidden="true"
+        />
+      ) : null}
     </ReviewButton>
   );
 }

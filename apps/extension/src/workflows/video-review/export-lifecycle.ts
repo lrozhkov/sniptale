@@ -68,6 +68,7 @@ import {
 import type { ReviewExportClipPlan } from './audio-render';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import {
+  resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveState,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
@@ -332,13 +333,14 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     ui: workspace.advanced.ui,
     ...document.advancedContent,
   };
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
   const fragment = args.selection
     ? createReviewFragment({
         selection: args.selection,
         duration: index.duration,
         boundaries: index.boundaries,
         snapToKeyframes: advanced.ui.mode !== 'advanced',
-        edits: document.edits,
+        edits: effectiveEdits,
       })
     : null;
   if (
@@ -347,9 +349,9 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   )
     throw new Error('A nonempty fragment requires a temporary download or preview.');
   const includeBookends = !fragment;
-  const edits = fragment?.edits ?? document.edits;
+  const edits = [...(fragment?.edits ?? effectiveEdits)];
   const renderSettings = advanced.ui.mode === 'advanced' ? args.renderSettings : undefined;
-  const fullMap = buildReviewTimeMap(index.duration, document.edits);
+  const fullMap = buildReviewTimeMap(index.duration, effectiveEdits);
   const actionPlan = buildReviewActionAudioPlan({
     markers: projectReviewTelemetry(
       original.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
@@ -383,7 +385,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
       ? {
           project: original.historyProject,
           source: original.source,
-          edits: document.edits,
+          edits: effectiveEdits,
           settings: advanced.actionAudio,
           applied: true,
           interactionTimeline: advanced.interactionTimeline,
@@ -448,6 +450,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     advanced,
     fragment,
     includeBookends,
+    effectiveEdits,
     edits,
     renderSettings,
     outputProfile,
@@ -526,7 +529,7 @@ async function exportWithRetainedResources(
         telemetry: prepared.original.telemetry,
         source: prepared.original.source,
         advanced,
-        edits: prepared.document.edits,
+        edits: prepared.effectiveEdits,
       });
     if (prepared.recordingAudioRequest)
       recordingActionSource = createReviewRecordingActionAudioSource(
@@ -858,13 +861,18 @@ async function renderPreparedReviewExport(
         cursorFacts: { facts: original.telemetry, source: original.source },
         ...(output.recordingHistory ? { recordingHistory: output.recordingHistory } : {}),
         ...(prepared.fragment && edits.some((edit) => edit.kind === 'transition')
-          ? { transitionFragment: { edits: document.edits, offset: fragmentOffset } }
+          ? { transitionFragment: { edits: prepared.effectiveEdits, offset: fragmentOffset } }
           : {}),
-        captionTimeMap: buildReviewTimeMap(index.duration, document.edits),
+        captionTimeMap: buildReviewTimeMap(index.duration, prepared.effectiveEdits),
         ...(prepared.workspace.effectSnapshots
           ? { effectSnapshots: prepared.workspace.effectSnapshots }
           : {}),
-        ...reviewExportPresentations(original.telemetry, advanced, index.duration, document.edits),
+        ...reviewExportPresentations(
+          original.telemetry,
+          advanced,
+          index.duration,
+          prepared.effectiveEdits
+        ),
         comments: resolveQuickEditEffectiveFeatures(advanced).overlaysVisible
           ? resolveOverlayComments(document)
           : [],

@@ -546,6 +546,244 @@ it('retains the requested playhead while admission finishes the previous draft',
   }
 });
 
+it('edits notes with the keyboard and restores focus', async () => {
+  const fixture = createEditorFixture(integration);
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('comments');
+    const headerAdd = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.headerAddComment"]'
+    )!;
+    expect(headerAdd).not.toBeNull();
+    await act(async () => headerAdd.click());
+    await fixture.fill('Keyboard note');
+    const newField = fixture.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    // IME composition ignores Ctrl+Enter and Escape
+    const imeEnter = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    Object.defineProperty(imeEnter, 'isComposing', { value: true });
+    await act(async () => newField.dispatchEvent(imeEnter));
+    expect(fixture.host.querySelector('textarea')).toBe(newField);
+
+    // Ctrl+Enter saves and focuses saved row
+    await act(async () =>
+      newField.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    );
+    expect(fixture.host.querySelector('textarea')).toBeNull();
+    expect(fixture.snapshot.workspace.history).toHaveLength(1);
+    const savedRow = fixture.host.querySelector<HTMLButtonElement>('button[data-note-row]')!;
+    expect(document.activeElement).toBe(savedRow);
+
+    // Double-click opens inline edit with caret at end
+    await act(async () => savedRow.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    const editField = fixture.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(editField).not.toBeNull();
+    expect(editField.value).toBe('Keyboard note');
+    expect(document.activeElement).toBe(editField);
+    expect(editField.selectionStart).toBe('Keyboard note'.length);
+    expect(editField.selectionEnd).toBe('Keyboard note'.length);
+
+    // Escape discards without leaving notes and restores focus to row
+    await act(async () =>
+      editField.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
+    );
+    expect(fixture.back).not.toHaveBeenCalled();
+    expect(fixture.host.querySelector('textarea')).toBeNull();
+    expect(document.activeElement).toBe(
+      fixture.host.querySelector<HTMLButtonElement>('button[data-note-row]')
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('switches notes, preserves failed drafts, and seeks by timestamp', async () => {
+  const fixture = createEditorFixture(integration);
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.selectRulerRange(1, 3);
+    await fixture.click('comments');
+    await fixture.click('commentRange');
+    await fixture.fill('Note A');
+    await fixture.click('save');
+    await fixture.click('clearPlaybackRange');
+    await fixture.selectRulerRange(3.5, 3.5);
+    await fixture.click('addComment');
+    await fixture.fill('Note B');
+    await fixture.click('save');
+    expect(fixture.snapshot.workspace.history).toHaveLength(2);
+
+    const noteButton = (text: string, selector: string) => {
+      const row = [...fixture.host.querySelectorAll<HTMLButtonElement>('[data-note-row]')]
+        .find((button) => button.textContent === text)
+        ?.closest('li');
+      const button = row?.querySelector<HTMLButtonElement>(selector);
+      if (!button) throw new Error(`Missing note action for ${text}`);
+      return button;
+    };
+    const editNote = (text: string) =>
+      act(async () => noteButton(text, '[aria-label="gallery.videoReview.editComment"]').click());
+
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    await act(async () => {
+      video.currentTime = 2;
+      video.dispatchEvent(new Event('timeupdate'));
+      noteButton('Note A', '[data-ui="gallery.videoReview.noteTimestamp"]').click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+
+    await editNote('Note A');
+    await fixture.fill('Note A edited');
+    await editNote('Note B');
+    expect(fixture.snapshot.workspace.history).toHaveLength(3);
+    expect(fixture.host.querySelector('textarea')?.value).toBe('Note B');
+    expect(fixture.host.textContent).toContain('Note A edited');
+
+    // Leave Note B unchanged and click header Add -> discards B without extra history and opens new note
+    await act(async () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.headerAddComment"]')!
+        .click()
+    );
+    expect(fixture.snapshot.workspace.history).toHaveLength(3);
+    const freshField = fixture.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(freshField.value).toBe('');
+    expect(document.activeElement).toBe(freshField);
+    await fixture.click('discard');
+
+    // Empty existing Note A -> attempt switch refuses with localized hint and keeps focus
+    await editNote('Note A edited');
+    await fixture.fill('   ');
+    await editNote('Note B');
+    expect(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.commentRefusal"]')?.textContent
+    ).toBe('gallery.videoReview.emptyCommentSwitch');
+    const refusedField = fixture.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(refusedField.value).toBe('   ');
+    expect(document.activeElement).toBe(refusedField);
+
+    // Non-empty change with failing commit keeps draft and allows retry
+    await fixture.fill('Retry note A');
+    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.commentRefusal"]')).toBeNull();
+    vi.spyOn(fixture.liveSession, 'commit').mockRejectedValueOnce(new Error('Quota'));
+    await editNote('Note B');
+    expect(fixture.host.querySelector('textarea')?.value).toBe('Retry note A');
+    expect(fixture.host.textContent).toContain('gallery.videoReview.saveFailed');
+
+    await editNote('Note B');
+    expect(fixture.host.querySelector('textarea')?.value).toBe('Note B');
+    expect(fixture.host.textContent).toContain('Retry note A');
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('upgrades pending note switch on double-click of the same target without duplicate save', async () => {
+  const fixture = createEditorFixture(integration);
+  let release!: () => void;
+  let rejectSave!: (error: Error) => void;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('comments');
+    await fixture.click('addComment');
+    await fixture.fill('Note A');
+    await fixture.click('save');
+    await fixture.click('addComment');
+    await fixture.fill('Note B');
+    await fixture.click('save');
+    expect(fixture.snapshot.workspace.history).toHaveLength(2);
+
+    const rowFor = (text: string) => {
+      const row = [
+        ...fixture.host.querySelectorAll<HTMLButtonElement>('button[data-note-row]'),
+      ].find((button) => button.textContent === text);
+      if (!row) throw new Error(`Missing note row for ${text}`);
+      return row;
+    };
+
+    // Dirty existing Note A, then hold its durable commit pending while physically double-clicking Note B.
+    await act(async () =>
+      rowFor('Note A').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    );
+    await fixture.fill('Note A edited');
+    const originalCommit = fixture.liveSession.commit;
+    const commitSpy = vi
+      .spyOn(fixture.liveSession, 'commit')
+      .mockImplementationOnce(async (...args) => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return originalCommit(...args);
+      });
+
+    const rowB = rowFor('Note B');
+    await act(async () => {
+      rowB.click();
+    });
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      rowB.click();
+      rowB.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    // Second click + double-click upgrades the same pending switch without starting another save.
+    expect(commitSpy).toHaveBeenCalledTimes(1);
+
+    await act(async () => release());
+    expect(fixture.snapshot.workspace.history).toHaveLength(3);
+    expect(fixture.host.textContent).toContain('Note A edited');
+    const fieldB = fixture.host.querySelector<HTMLTextAreaElement>('textarea')!;
+    expect(fieldB).not.toBeNull();
+    expect(fieldB.value).toBe('Note B');
+    expect(document.activeElement).toBe(fieldB);
+    expect(fieldB.selectionStart).toBe('Note B'.length);
+    expect(fieldB.selectionEnd).toBe('Note B'.length);
+
+    // A rejected save leaves the current draft open.
+    await fixture.fill('Note B edited');
+    commitSpy.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectSave = reject;
+        })
+    );
+    const rowA = rowFor('Note A edited');
+    await act(async () => {
+      rowA.click();
+    });
+    await act(async () => {
+      rowA.click();
+      rowA.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    await act(async () => rejectSave(new Error('Quota')));
+    expect(fixture.host.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe(
+      'Note B edited'
+    );
+    expect(fixture.host.textContent).toContain('gallery.videoReview.saveFailed');
+  } finally {
+    release?.();
+    await fixture.cleanup();
+  }
+});
+
 vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
   ensureNativeEditingRootAvailable: vi.fn(async () => undefined),
 }));

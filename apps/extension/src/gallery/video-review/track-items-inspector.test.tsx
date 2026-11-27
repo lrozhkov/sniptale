@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewTrackItemsInspector as TrackItemsSurface } from './track-items-inspector';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
@@ -195,13 +196,8 @@ it('renders inside chevrons on actionable rows, omits static actions, and forwar
   document.body.append(host);
   const root = createRoot(host);
   const advanced = createQuickEditAdvancedState();
-  advanced.webcam = {
-    assetId: 'cam-1',
-    visible: true,
-    placement: { x: 0.8, y: 0.8, width: 0.2, height: 0.2 },
-    hiddenRanges: [],
-    positions: [],
-  };
+  const size = { width: 1280, height: 720 };
+  advanced.webcam = createQuickEditWebcam('cam-1', size, size);
   const documentState = {
     advancedContent: advanced,
     edits: [],

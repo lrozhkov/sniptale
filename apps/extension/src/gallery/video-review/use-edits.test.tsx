@@ -1,11 +1,20 @@
 // @vitest-environment jsdom
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { ReviewEdit } from '../../features/video/review/types';
-import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import {
+  createQuickEditAdvancedContent,
+  createQuickEditAdvancedState,
+} from '../../features/video/review/advanced/defaults';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import { useReviewEdits } from './use-edits';
+import { useReviewEditingTools } from './use-review-editing';
+import { createVideoReviewSession } from '../../workflows/video-review/session';
+import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
+import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { useReviewAdvanced } from './use-advanced';
+import { useReviewSnapshot } from './use-session';
 
 it('refuses a whole move when independent keyframe snapping would resize the edit', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -399,9 +408,12 @@ it('inserts a transition from the captured playhead inside a retained ruler rang
   };
   const range = { start: 2, end: 6 };
   const edits = [prior];
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
   const commands = createReviewCommandFixture(() => ({
     duration: 10,
     time: 4,
+    advanced,
     range,
     document: {
       annotations: [],
@@ -502,6 +514,330 @@ it('retains the standalone split offset on movement and sets it from inspector t
       ])
     );
   } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+let dispose: (() => void) | undefined;
+afterEach(() => {
+  dispose?.();
+  dispose = undefined;
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function mount(overrides: Partial<Parameters<typeof useReviewEdits>[0]> = {}) {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const commit = vi.fn(async () => true);
+  const onInvalid = vi.fn();
+  const onConflict = vi.fn();
+  const pause = vi.fn();
+  const seek = vi.fn();
+  const setSelection = vi.fn();
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewEdits>;
+  let props: Parameters<typeof useReviewEdits>[0] = {
+    mode: 'basic',
+    duration: 10,
+    boundaries: [0, 2, 4, 6, 8, 10],
+    snapToKeyframes: true,
+    edits: [],
+    selection: { kind: 'range', start: 0, end: 2 },
+    pause,
+    seek,
+    setSelection,
+    commit,
+    onInvalid,
+    onConflict,
+    ...overrides,
+  };
+  function Probe() {
+    hook = useReviewEdits(props);
+    return null;
+  }
+  const render = () => act(() => root.render(<Probe />));
+  render();
+  dispose = () => act(() => root.unmount());
+  return {
+    get: () => hook,
+    commit,
+    onInvalid,
+    onConflict,
+    rerender(next: Partial<Parameters<typeof useReviewEdits>[0]>) {
+      props = { ...props, ...next };
+      render();
+    },
+  };
+}
+
+it('gates advanced mutations in Simple and accepts compatible edits', async () => {
+  const freeze: ReviewEdit = {
+    id: 'freeze-1',
+    kind: 'freeze',
+    start: 7,
+    end: 7,
+    requestedStart: 7,
+    requestedEnd: 7,
+    duration: 2,
+    frameTime: 6.96,
+    frameDuration: 0.04,
+  };
+  const cutWithTransition: ReviewEdit = {
+    id: 'cut-join',
+    kind: 'cut',
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    transition: { type: 'dissolve', before: 0.3, after: 0.3 },
+  };
+  const probe = mount({
+    mode: 'basic',
+    edits: [cutWithTransition, freeze],
+    selectedEditId: 'cut-join',
+  });
+
+  // Standalone transition and freeze edits are gated off in basic mode.
+  expect(probe.get().canApply('transition', { kind: 'range', start: 4, end: 6 })).toBe(false);
+  expect(await act(() => probe.get().toggle('transition'))).toBe(false);
+  expect(
+    probe.get().changeSelectedTransition({ type: 'dissolve', before: 0.4, after: 0.4 })
+  ).toBeUndefined();
+  expect(probe.get().moveFreeze(freeze, 5)).toBeUndefined();
+  expect(probe.get().changeFreezeDuration(freeze, 3)).toBeUndefined();
+  expect(probe.commit).not.toHaveBeenCalled();
+
+  // Adding a cut covering a hidden freeze is refused with hidden-freeze conflict.
+  const freezeCutResult = await act(() =>
+    probe.get().commitRange({ kind: 'range', start: 6, end: 8 }, null, 'cut')
+  );
+  expect(freezeCutResult).toBe(false);
+  expect(probe.onConflict).toHaveBeenCalledExactlyOnceWith('hidden-freeze');
+  expect(probe.commit).not.toHaveBeenCalled();
+
+  // Deleting a cut with a hidden cut.transition is refused with hidden-cut-transition conflict.
+  probe.onConflict.mockClear();
+  const deleteResult = await act(() => probe.get().remove());
+  expect(deleteResult).toBe(false);
+  expect(probe.onConflict).toHaveBeenCalledExactlyOnceWith('hidden-cut-transition');
+  expect(probe.commit).not.toHaveBeenCalled();
+
+  // Resizing a cut with a hidden cut.transition preserves canonical rawBefore and after.transition.
+  const projectedCut: ReviewEdit = {
+    id: 'cut-join',
+    kind: 'cut',
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  const resizeResult = await act(() =>
+    probe.get().commitRange({ kind: 'range', start: 2, end: 6 }, projectedCut)
+  );
+  expect(resizeResult).toBe(true);
+  expect(probe.commit).toHaveBeenCalledExactlyOnceWith(
+    cutWithTransition,
+    expect.objectContaining({
+      id: 'cut-join',
+      kind: 'cut',
+      start: 2,
+      end: 6,
+      transition: cutWithTransition.transition,
+    }),
+    undefined
+  );
+
+  // Adding a non-conflicting speed edit succeeds in basic mode.
+  probe.commit.mockClear();
+  const speedResult = await act(() =>
+    probe.get().commitRange({ kind: 'range', start: 6, end: 8 }, null, 'speed')
+  );
+  expect(speedResult).toBe(true);
+  expect(probe.commit).toHaveBeenCalledOnce();
+});
+
+it('protects saved music in Simple and preserves Advanced cut behavior', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let saved: VideoWorkspaceSnapshot = {
+    workspace: {
+      aggregateId: 'recording:music-guard',
+      sourceAssetId: 'asset:source',
+      formatVersion: 1,
+      source: { duration: 6, width: 1280, height: 720, mimeType: 'video/webm', size: 200 },
+      revision: 1,
+      cursor: 0,
+      advanced: createQuickEditAdvancedState(),
+      history: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  };
+  const session = createVideoReviewSession(structuredClone(saved), {
+    saveVideoWorkspaceDraft: vi.fn(async () => structuredClone(saved)),
+    saveVideoWorkspaceAdvanced: vi.fn(async () => structuredClone(saved)),
+    saveVideoWorkspaceSnapshot: vi.fn(async (args) => {
+      const workspace = parseVideoWorkspace(args.workspace);
+      if (!workspace) throw new Error('Invalid fixture publication');
+      saved = {
+        workspace: { ...workspace, revision: saved.workspace.revision + 1 },
+        draft: null,
+      };
+      return structuredClone(saved);
+    }),
+    commitVideoWorkspace: vi.fn(async () => structuredClone(saved)),
+    moveVideoWorkspaceHistory: vi.fn(async () => structuredClone(saved)),
+    readVideoWorkspace: vi.fn(async () => structuredClone(saved)),
+    acquireSyncCheckpointEdit: vi.fn(async () => ({ release: vi.fn(async () => undefined) })),
+  });
+  // Admit a valid Advanced-authored result-domain music clip at 2..3s through the real session.
+  const beforeContent = session.getSnapshot().document.advancedContent;
+  await session.commit({
+    id: 'admit-music',
+    at: 1,
+    target: 'advancedContent',
+    before: beforeContent,
+    after: {
+      ...beforeContent,
+      audio: {
+        ...beforeContent.audio,
+        music: [
+          {
+            id: 'music-1',
+            assetId: 'project-asset:music-1',
+            timelineStart: 2,
+            sourceOffset: 0,
+            duration: 1,
+            volume: 1,
+            muted: false,
+            fadeIn: 0,
+            fadeOut: 0,
+            timeDomain: 'result',
+          },
+        ],
+      },
+    },
+  });
+
+  const onConflict = vi.fn();
+  const onInvalid = vi.fn();
+  const root = createRoot(document.createElement('div'));
+  let tools!: ReturnType<typeof useReviewEditingTools>;
+  let advancedState!: ReturnType<typeof useReviewAdvanced>;
+  function Harness() {
+    const snapshot = useReviewSnapshot(session);
+    advancedState = useReviewAdvanced(session, vi.fn());
+    const commands = createReviewCommandFixture(() => ({
+      duration: 6,
+      time: 0,
+      advanced: advancedState.readCurrent(),
+      document: snapshot.document,
+    }));
+    tools = useReviewEditingTools({
+      commands,
+      advancedState,
+      zoom: advancedState.advanced.zoom,
+      timelineDuration: 6,
+      timelineSelection: { kind: 'point', time: 0 },
+      activeSelection: { kind: 'none' },
+      setActiveSelection: vi.fn(),
+      sourceDuration: 6,
+      sourceTime: 0,
+      file: new Blob(['video']),
+      exporter: {
+        index: {
+          duration: 6,
+          width: 1280,
+          height: 720,
+          boundaries: [0, 1, 2, 3, 4, 5, 6],
+          videoCodec: 'vp8',
+          audioCodec: null,
+          container: 'webm',
+          rotation: 0,
+          processedVideoCodec: 'vp9',
+        },
+        phase: 'idle',
+        result: null,
+      } as unknown as Parameters<typeof useReviewEditingTools>[0]['exporter'],
+      edits: snapshot.document.edits,
+      pause: vi.fn(),
+      seek: vi.fn(),
+      seekResult: vi.fn(),
+      setTimelineSelection: vi.fn(),
+      onInvalid,
+      onConflict,
+      session,
+      run: async (action) => action(),
+      busy: false,
+      canStart: () => true,
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    expect(advancedState.advanced.ui.mode).toBe('basic');
+
+    // 1. Simple cut 1..4s covering 2..3s result-domain music is refused with zero session mutation.
+    const historyBefore = session.getSnapshot().snapshot.workspace.history.length;
+    const refusedAdd = await act(() =>
+      tools.cuts.commitRange({ kind: 'range', start: 1, end: 4 }, null, 'cut')
+    );
+    expect(refusedAdd).toBe(false);
+    expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBefore);
+    expect(session.getSnapshot().document.edits).toHaveLength(0);
+    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
+      expect.objectContaining({ id: 'music-1', timelineStart: 2, duration: 1 }),
+    ]);
+
+    // 2. Compatible Simple cut 0..1s commits, retimes music to 1..2s, and keeps the clip.
+    onConflict.mockClear();
+    const compatibleAdd = await act(() =>
+      tools.cuts.commitRange({ kind: 'range', start: 0, end: 1 }, null, 'cut')
+    );
+    expect(compatibleAdd).toBe(true);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(session.getSnapshot().document.edits).toHaveLength(1);
+    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
+      expect.objectContaining({ id: 'music-1', timelineStart: 1, duration: 1 }),
+    ]);
+
+    // 3. Resizing cut 0..1s to 0..4s in Simple mode is refused and leaves cut + music intact.
+    const existingCut = session.getSnapshot().document.edits[0]!;
+    const refusedResize = await act(() =>
+      tools.cuts.commitRange({ kind: 'range', start: 0, end: 4 }, existingCut)
+    );
+    expect(refusedResize).toBe(false);
+    expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
+    expect(session.getSnapshot().document.edits[0]).toMatchObject({ start: 0, end: 1 });
+    expect(session.getSnapshot().document.advancedContent.audio.music).toHaveLength(1);
+
+    // 4. Moving cut 0..1s to 2..3s in Simple mode is refused and leaves cut + music intact.
+    onConflict.mockClear();
+    const refusedMove = await act(() =>
+      tools.cuts.commitRange({ kind: 'range', start: 2, end: 3 }, existingCut)
+    );
+    expect(refusedMove).toBe(false);
+    expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
+    expect(session.getSnapshot().document.edits[0]).toMatchObject({ start: 0, end: 1 });
+    expect(session.getSnapshot().document.advancedContent.audio.music).toHaveLength(1);
+
+    // 5. Switching to Advanced mode retains prior behavior: cut 0..4s commits and drops collapsed clip.
+    onConflict.mockClear();
+    await act(async () => {
+      advancedState.setMode('advanced');
+      await advancedState.flush();
+    });
+    const advancedResize = await act(() =>
+      tools.cuts.commitRange({ kind: 'range', start: 0, end: 4 }, existingCut)
+    );
+    expect(advancedResize).toBe(true);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(session.getSnapshot().document.edits[0]).toMatchObject({ start: 0, end: 4 });
+    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([]);
+  } finally {
+    await session.dispose();
     act(() => root.unmount());
     vi.unstubAllGlobals();
   }

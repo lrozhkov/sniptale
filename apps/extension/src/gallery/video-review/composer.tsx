@@ -11,6 +11,8 @@ import { useReviewVoice } from './voice';
 export function ReviewComposer(props: {
   annotation: ReviewAnnotation;
   busy: boolean;
+  focusVersion?: number | undefined;
+  notice?: string | null | undefined;
   onChange(value: ReviewAnnotation): void;
   onSave(): void;
   onDiscard(): void;
@@ -30,12 +32,53 @@ export function ReviewComposer(props: {
     if (props.busy) cancelVoice.current();
   }, [props.busy]);
   useEffect(() => {
-    textarea.current?.focus({ preventScroll: true });
-    textarea.current?.scrollIntoView?.({ block: 'nearest' });
+    const field = textarea.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    const end = field.value.length;
+    field.setSelectionRange(end, end);
+    field.scrollIntoView?.({ block: 'nearest' });
   }, [props.annotation.id]);
+  useEffect(() => {
+    if (!props.focusVersion) return;
+    const field = textarea.current;
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    const end = field.value.length;
+    field.setSelectionRange(end, end);
+  }, [props.focusVersion]);
   const { anchor } = props.annotation;
   return (
     <section
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.key === 'Process' || event.repeat) return;
+        if (
+          event.key === 'Escape' &&
+          !event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (props.busy) return;
+          voice.cancel();
+          props.onDiscard();
+          return;
+        }
+        if (
+          event.key === 'Enter' &&
+          (event.ctrlKey || event.metaKey) &&
+          !event.altKey &&
+          !event.shiftKey
+        ) {
+          event.preventDefault();
+          event.stopPropagation();
+          if (props.busy || !props.annotation.text.trim()) return;
+          voice.cancel();
+          props.onSave();
+        }
+      }}
       onBlur={(event) => {
         const target = event.relatedTarget;
         if (!(target instanceof Element) || event.currentTarget.contains(target)) return;
@@ -119,6 +162,15 @@ export function ReviewComposer(props: {
           <SquareDashed size={14} />
           <span>{translate('gallery.videoReview.removeRegion')}</span>
         </ReviewButton>
+      ) : null}
+      {props.notice ? (
+        <p
+          role="status"
+          data-ui="gallery.videoReview.commentRefusal"
+          className="text-xs text-[var(--sniptale-color-text-muted)]"
+        >
+          {props.notice}
+        </p>
       ) : null}
       {voice.state.errorCode ? (
         <p role="alert" className="text-xs">

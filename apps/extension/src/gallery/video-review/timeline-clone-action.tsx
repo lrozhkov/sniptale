@@ -4,6 +4,11 @@ import { Copy } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { ReviewDocument } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditSimpleEditPlanConflict,
+} from '../../features/video/review/advanced/effective';
+import { simpleEditConflictMessageKey } from './use-edits';
 import type { LoadedReview } from './use-session';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { ReviewInspectorCloneContext } from './inspector-sections';
@@ -37,12 +42,13 @@ export function ReviewTimelineCloneScope({
   children: ReactNode;
 }) {
   const [pending, setPending] = useState(false);
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
   // These inspectors already expose a copy command through their own authoring owner.
   const available =
     selection.kind !== 'cursor-motion' &&
     selection.kind !== 'zoom' &&
     selection.kind !== 'annotation-effect' &&
-    canCloneReviewSelection(selection, advanced, [selection], document.edits);
+    canCloneReviewSelection(selection, advanced, [selection], effectiveEdits);
   const disabled = pending || busy;
   const copy = async () => {
     if (!available || disabled || !commands.canStart()) return;
@@ -50,15 +56,35 @@ export function ReviewTimelineCloneScope({
     try {
       await commands.run(async () => {
         await commands.flushAdvanced();
-        const document = commands.session.getSnapshot().document;
+        const snapshot = commands.session.getSnapshot();
+        const document = snapshot.document;
+        const activeMode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
+        const source = snapshot.snapshot?.workspace.source ?? {
+          duration,
+          width: 1,
+          height: 1,
+          mimeType: 'video/webm',
+          size: 1,
+        };
+        const projectedEdits = resolveQuickEditEffectiveEdits(document.edits, activeMode);
         const plan = cloneReviewTimelineSelection({
           content: document.advancedContent,
-          edits: document.edits,
+          edits: projectedEdits,
           selections: [selection],
           duration,
         });
         if (!plan) {
           commands.setMessage(translate('gallery.videoReview.timelineSelectionCloneUnavailable'));
+          return;
+        }
+        const conflict = resolveQuickEditSimpleEditPlanConflict({
+          mode: activeMode,
+          document,
+          source,
+          operations: plan.edits.map((copy) => ({ before: null, after: copy })),
+        });
+        if (conflict) {
+          commands.setMessage(translate(simpleEditConflictMessageKey(conflict)));
           return;
         }
         await commitReviewTimelineClonePlan(

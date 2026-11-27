@@ -5,6 +5,11 @@ import type { useReviewAdvanced } from './use-advanced';
 import { commitReviewEdit, useReviewEdits } from './use-edits';
 import type { useReviewExport } from './use-export';
 import { useReviewZoomEditor } from './zoom-editor';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditSimpleEditConflict,
+  type QuickEditSimpleEditConflict,
+} from '../../features/video/review/advanced/effective';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import {
   reviewCommandSourceTime,
@@ -35,17 +40,20 @@ export function useReviewEditingTools(args: {
   seekResult(value: number): void;
   setTimelineSelection(value: ReviewAnchor): void;
   onInvalid(): void;
+  onConflict?(conflict: QuickEditSimpleEditConflict): void;
   session: Session;
   run(action: () => Promise<unknown>, deferBusy?: true): Promise<unknown>;
   busy: boolean;
   canStart(): boolean;
 }) {
+  const mode = args.advancedState.advanced.ui.mode;
+  const effectiveEdits = resolveQuickEditEffectiveEdits(args.edits, mode);
   const zoom = useReviewZoomEditor({
     commands: args.commands,
     setZoom: args.advancedState.setZoom,
     zoom: args.zoom,
     timelineDuration: args.timelineDuration,
-    timeMap: buildReviewTimeMap(args.sourceDuration, args.edits),
+    timeMap: buildReviewTimeMap(args.sourceDuration, effectiveEdits),
     selection: args.activeSelection.kind === 'zoom' ? args.activeSelection.id : null,
     onSelectionChange: (id, context) =>
       args.setActiveSelection(id ? { kind: 'zoom', id } : { kind: 'none' }, context),
@@ -68,13 +76,15 @@ export function useReviewEditingTools(args: {
     [args.file]
   );
   const cuts = useReviewEdits({
+    mode,
     duration: args.sourceDuration,
     selection: args.timelineSelection,
-    snapToKeyframes: args.advancedState.advanced.ui.mode !== 'advanced',
+    snapToKeyframes: mode !== 'advanced',
     ...(args.exporter.index ? { boundaries: args.exporter.index.boundaries } : {}),
     edits: args.edits,
     pause: args.pause,
     onInvalid: args.onInvalid,
+    ...(args.onConflict ? { onConflict: args.onConflict } : {}),
     seek: args.seek,
     setSelection: args.setTimelineSelection,
     selectedEditId: args.activeSelection.kind === 'edit' ? args.activeSelection.id : null,
@@ -89,6 +99,19 @@ export function useReviewEditingTools(args: {
             async () => {
               await args.advancedState.flush();
               if (context && !args.commands.isCurrent(context, 'temporal')) return;
+              const current = args.session.getSnapshot();
+              const conflict = resolveQuickEditSimpleEditConflict({
+                mode: args.advancedState.readCurrent().ui.mode,
+                edits: current.document.edits,
+                before,
+                after,
+                document: current.document,
+                source: current.snapshot.workspace.source,
+              });
+              if (conflict) {
+                args.onConflict?.(conflict);
+                return;
+              }
               return action();
             },
             before?.kind === 'transition' &&
@@ -121,7 +144,8 @@ export function useReviewEditingTools(args: {
     return pending ?? Promise.resolve(undefined);
   };
   const performFreeze = async (context: ReviewCommandContext) => {
-    if (request.current || args.busy || !args.canStart()) return;
+    if (context.advanced.ui.mode !== 'advanced' || request.current || args.busy || !args.canStart())
+      return;
     const sourceTime = reviewCommandSourceTime(context);
     if (sourceTime === null) return;
     if (
@@ -201,7 +225,10 @@ export function useReviewEditingTools(args: {
           values[3]
         ).then((result) => result ?? false),
       addFreeze: () =>
-        request.current || args.busy || !args.canStart()
+        latest.current.advancedState.advanced.ui.mode !== 'advanced' ||
+        request.current ||
+        args.busy ||
+        !args.canStart()
           ? Promise.resolve(undefined)
           : activate(performFreeze),
       freezing,

@@ -1,14 +1,22 @@
 import { createSourceImageFilter } from '../../../image-filters/contract';
 import { createQuickEditWatermark } from '../../project/scene/watermark';
 import { loadQuickEditAdvancedState, loadQuickEditAdvancedContentState } from './validation';
-import { reviewAdvancedContentBaseline } from '../document';
-import { expect, it } from 'vitest';
-import { createQuickEditAdvancedState } from './defaults';
 import {
+  applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  reviewAdvancedContentBaseline,
+} from '../document';
+import { expect, it } from 'vitest';
+import { createQuickEditAdvancedContent, createQuickEditAdvancedState } from './defaults';
+import {
+  hasSuppressedAdvancedEdits,
   hasSuppressedAdvancedFeatures,
+  resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveFeatures,
   resolveQuickEditEffectiveState,
   resolveQuickEditExportPlan,
+  resolveQuickEditSimpleEditConflict,
+  resolveQuickEditSimpleEditPlanConflict,
 } from './effective';
 import { createCanvasComment } from '../comments';
 import type { QuickEditAdvancedState } from './types';
@@ -520,41 +528,78 @@ it('suppresses disabled focus and added audio in preview/export while retaining 
   expect({ zoom: state.zoom, audio: state.audio }).toEqual(content);
 });
 
-it.each(['basic', 'advanced'] as const)(
-  'renders configured cut transitions in %s mode or reports missing encoder',
-  (mode) => {
-    const advanced = createQuickEditAdvancedState();
-    advanced.ui.mode = mode;
-    const document = {
-      canvasComments: [],
-      edits: [
-        {
-          id: 'cut',
-          kind: 'cut' as const,
-          start: 2,
-          end: 4,
-          requestedStart: 2,
-          requestedEnd: 4,
-          transition: { type: 'dissolve' as const, before: 0.5, after: 0.5 },
-        },
-      ],
-    };
-    expect(
-      resolveQuickEditExportPlan({ document, advanced, videoRenderAvailable: true })
-    ).toMatchObject({
-      kind: 'ready',
-      video: 'render',
-      audio: 'copy',
-      reasons: ['cut-transition'],
-    });
-    expect(
-      resolveQuickEditExportPlan({ document, advanced, videoRenderAvailable: false })
-    ).toMatchObject({
-      kind: 'unavailable',
-      reasons: ['video-encoder'],
-    });
-  }
-);
+it('renders configured cut transitions in advanced mode and suppresses them to packet copy in basic mode', () => {
+  const advanced = createQuickEditAdvancedState();
+  const document = {
+    canvasComments: [],
+    edits: [
+      {
+        id: 'cut',
+        kind: 'cut' as const,
+        start: 2,
+        end: 4,
+        requestedStart: 2,
+        requestedEnd: 4,
+        transition: { type: 'dissolve' as const, before: 0.5, after: 0.5 },
+      },
+    ],
+  };
+  const videoCopyBoundaries = [0, 2, 4, 6];
+
+  advanced.ui.mode = 'advanced';
+  expect(
+    resolveQuickEditExportPlan({
+      document,
+      advanced,
+      videoRenderAvailable: true,
+      videoCopyBoundaries,
+    })
+  ).toMatchObject({
+    kind: 'ready',
+    video: 'render',
+    audio: 'copy',
+    reasons: ['cut-transition'],
+  });
+  expect(
+    resolveQuickEditExportPlan({
+      document,
+      advanced,
+      videoRenderAvailable: false,
+      videoCopyBoundaries,
+    })
+  ).toMatchObject({
+    kind: 'unavailable',
+    reasons: ['video-encoder'],
+  });
+
+  advanced.ui.mode = 'basic';
+  expect(
+    resolveQuickEditExportPlan({
+      document,
+      advanced,
+      videoRenderAvailable: true,
+      videoCopyBoundaries,
+    })
+  ).toEqual({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+    reasons: [],
+  });
+  expect(
+    resolveQuickEditExportPlan({
+      document,
+      advanced,
+      videoRenderAvailable: false,
+      videoCopyBoundaries,
+    })
+  ).toEqual({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+    reasons: [],
+  });
+});
 
 it('applies Basic original gain independently of suppressed visuals and added audio', () => {
   const state = advancedWithContent();
@@ -996,7 +1041,7 @@ it.each([false, true])(
   }
 );
 
-it('requires frame rendering for a freeze even when insertion is a packet-copy boundary', () => {
+it('renders boundary freezes in Advanced and copies through in Simple', () => {
   const advanced = createQuickEditAdvancedState();
   const document = {
     canvasComments: [],
@@ -1015,6 +1060,22 @@ it('requires frame rendering for a freeze even when insertion is a packet-copy b
     ],
   };
   const args = { advanced, document, videoCopyBoundaries: [0, 2, 4] };
+
+  advanced.ui.mode = 'basic';
+  expect(resolveQuickEditExportPlan(args)).toEqual({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+    reasons: [],
+  });
+  expect(resolveQuickEditExportPlan({ ...args, videoRenderAvailable: false })).toEqual({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+    reasons: [],
+  });
+
+  advanced.ui.mode = 'advanced';
   expect(resolveQuickEditExportPlan(args)).toMatchObject({
     kind: 'ready',
     video: 'render',
@@ -1077,4 +1138,468 @@ it('applies source styles only in advanced mode and renders frames only for visi
     video: 'copy',
     audio: 'copy',
   });
+});
+
+it('projects effective edits for basic vs advanced mode without mutating persisted edits', () => {
+  const plainCut = {
+    id: 'cut-plain',
+    kind: 'cut' as const,
+    start: 0,
+    end: 2,
+    requestedStart: 0,
+    requestedEnd: 2,
+  };
+  const cutWithTransition = {
+    id: 'cut-join',
+    kind: 'cut' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    transition: { type: 'dissolve' as const, before: 0.3, after: 0.3 },
+  };
+  const standaloneTransition = {
+    id: 'trans-1',
+    kind: 'transition' as const,
+    start: 5,
+    end: 6,
+    split: 5.5,
+    requestedStart: 5,
+    requestedEnd: 6,
+    effect: { type: 'dissolve' as const },
+  };
+  const freeze = {
+    id: 'freeze-1',
+    kind: 'freeze' as const,
+    start: 7,
+    end: 7,
+    requestedStart: 7,
+    requestedEnd: 7,
+    duration: 2,
+    frameTime: 6.96,
+    frameDuration: 0.04,
+  };
+  const speed = {
+    id: 'speed-1',
+    kind: 'speed' as const,
+    start: 8,
+    end: 10,
+    requestedStart: 8,
+    requestedEnd: 10,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+
+  // Basic-only projects keep exact reference identity and report no suppressed advanced edits.
+  const basicOnly = [plainCut, speed];
+  expect(hasSuppressedAdvancedEdits(basicOnly)).toBe(false);
+  expect(resolveQuickEditEffectiveEdits(basicOnly, 'basic')).toBe(basicOnly);
+
+  const mixed = [plainCut, cutWithTransition, standaloneTransition, freeze, speed];
+  expect(hasSuppressedAdvancedEdits(mixed)).toBe(true);
+  expect(resolveQuickEditEffectiveEdits(mixed, 'advanced')).toBe(mixed);
+
+  const projected = resolveQuickEditEffectiveEdits(mixed, 'basic');
+  expect(projected).toEqual([
+    plainCut,
+    { id: 'cut-join', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    speed,
+  ]);
+  expect(cutWithTransition.transition).toEqual({ type: 'dissolve', before: 0.3, after: 0.3 });
+
+  // Export plan copies video in basic mode when only hidden freeze/transition/cut-transition exist.
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'basic';
+  expect(hasSuppressedAdvancedFeatures(state, basicOnly)).toBe(false);
+  expect(hasSuppressedAdvancedFeatures(state, [freeze])).toBe(true);
+  expect(hasSuppressedAdvancedFeatures(state, [standaloneTransition])).toBe(true);
+  expect(hasSuppressedAdvancedFeatures(state, [cutWithTransition])).toBe(true);
+  expect(
+    resolveQuickEditExportPlan({
+      document: { edits: [cutWithTransition, standaloneTransition, freeze], canvasComments: [] },
+      advanced: state,
+      videoCopyBoundaries: [0, 2, 4, 6, 8, 10],
+    })
+  ).toEqual({ kind: 'ready', video: 'copy', audio: 'copy', reasons: [] });
+
+  state.ui.mode = 'advanced';
+  expect(
+    resolveQuickEditExportPlan({
+      document: { edits: [cutWithTransition, standaloneTransition, freeze], canvasComments: [] },
+      advanced: state,
+      videoCopyBoundaries: [0, 2, 4, 6, 8, 10],
+    })
+  ).toMatchObject({
+    kind: 'ready',
+    video: 'render',
+    reasons: expect.arrayContaining(['cut-transition', 'source-transition', 'freeze-frame']),
+  });
+
+  // Simple-mode conflict guard refuses only destructive conflicts.
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: mixed,
+      before: null,
+      after: { id: 'new-cut', kind: 'cut', start: 6, end: 8, requestedStart: 6, requestedEnd: 8 },
+    })
+  ).toBe('hidden-freeze');
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: mixed,
+      before: cutWithTransition,
+      after: null,
+    })
+  ).toBe('hidden-cut-transition');
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: mixed,
+      before: cutWithTransition,
+      after: { ...cutWithTransition, end: 4.5, requestedEnd: 4.5 },
+    })
+  ).toBeNull();
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: mixed,
+      before: null,
+      after: {
+        id: 'new-speed',
+        kind: 'speed',
+        start: 6,
+        end: 8,
+        requestedStart: 6,
+        requestedEnd: 8,
+        rate: 2,
+        audio: 'speed',
+      },
+    })
+  ).toBeNull();
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'advanced',
+      edits: mixed,
+      before: cutWithTransition,
+      after: null,
+    })
+  ).toBeNull();
+});
+
+it('refuses Simple edits whose canonical replay drops authored result-time items', () => {
+  const source = { duration: 6, width: 1280, height: 720, mimeType: 'video/webm', size: 100 };
+  const musicClip = {
+    id: 'music-1',
+    assetId: 'asset-music-1',
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 1,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  };
+  const document = {
+    annotations: [],
+    canvasComments: [],
+    edits: [],
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      audio: {
+        ...createQuickEditAdvancedContent().audio,
+        music: [musicClip],
+      },
+    },
+  };
+  const coveringCut = {
+    id: 'cut-cover',
+    kind: 'cut' as const,
+    start: 1,
+    end: 4,
+    requestedStart: 1,
+    requestedEnd: 4,
+  };
+  const compatibleCut = {
+    id: 'cut-before',
+    kind: 'cut' as const,
+    start: 0,
+    end: 1,
+    requestedStart: 0,
+    requestedEnd: 1,
+  };
+
+  // Covering cut in Simple mode is refused before writes.
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: document.edits,
+      before: null,
+      after: coveringCut,
+      document,
+      source,
+    })
+  ).toBe('hidden-advanced-item');
+
+  // Compatible cut in Simple mode is allowed and retimes the music clip via canonical replay.
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: document.edits,
+      before: null,
+      after: compatibleCut,
+      document,
+      source,
+    })
+  ).toBeNull();
+  const retimed = applyReviewOperation(
+    document,
+    {
+      id: 'op-compatible',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: compatibleCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    source
+  );
+  expect(retimed.advancedContent.audio.music).toEqual([
+    expect.objectContaining({ id: 'music-1', timelineStart: 1, duration: 1 }),
+  ]);
+
+  // Advanced mode retains prior behavior without conflict refusal.
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'advanced',
+      edits: document.edits,
+      before: null,
+      after: coveringCut,
+      document,
+      source,
+    })
+  ).toBeNull();
+
+  // Multi-cut plan refuses entire plan when a later step drops an authored result-time clip.
+  expect(
+    resolveQuickEditSimpleEditPlanConflict({
+      mode: 'basic',
+      document,
+      source,
+      operations: [
+        { before: null, after: compatibleCut },
+        {
+          before: null,
+          after: {
+            id: 'cut-second',
+            kind: 'cut',
+            start: 1.5,
+            end: 4,
+            requestedStart: 1.5,
+            requestedEnd: 4,
+          },
+        },
+      ],
+    })
+  ).toBe('hidden-advanced-item');
+});
+
+it('refuses Simple edits that clip result-domain audio duration while allowing timing shifts', () => {
+  const source = { duration: 6, width: 1280, height: 720, mimeType: 'video/webm', size: 100 };
+  const resultMusic = {
+    id: 'music-tail',
+    assetId: 'asset-music-tail',
+    timelineStart: 4,
+    sourceOffset: 0,
+    duration: 2,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  };
+  const baseDoc = {
+    annotations: [],
+    canvasComments: [],
+    edits: [],
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      audio: {
+        ...createQuickEditAdvancedContent().audio,
+        music: [resultMusic],
+      },
+    },
+  };
+  const tailCut = {
+    id: 'cut-tail',
+    kind: 'cut' as const,
+    start: 5,
+    end: 6,
+    requestedStart: 5,
+    requestedEnd: 6,
+  };
+
+  // Canonical replay of trailing cut 5-6s keeps same ID but clips duration 2->1.
+  const clipped = applyReviewOperation(
+    baseDoc,
+    {
+      id: 'op-tail-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: tailCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    source
+  );
+  expect(clipped.advancedContent.audio.music).toEqual([
+    expect.objectContaining({ id: 'music-tail', timelineStart: 4, duration: 1 }),
+  ]);
+
+  // Simple mode refuses the trailing cut; Advanced mode still allows it.
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: baseDoc.edits,
+      before: null,
+      after: tailCut,
+      document: baseDoc,
+      source,
+    })
+  ).toBe('hidden-advanced-item');
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'advanced',
+      edits: baseDoc.edits,
+      before: null,
+      after: tailCut,
+      document: baseDoc,
+      source,
+    })
+  ).toBeNull();
+
+  // Result-domain voiceover duration loss is equally refused in Simple mode.
+  const voiceoverDoc = {
+    ...baseDoc,
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      audio: {
+        ...createQuickEditAdvancedContent().audio,
+        voiceover: [{ ...resultMusic, id: 'vo-tail', assetId: 'asset-vo-tail' }],
+      },
+    },
+  };
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: voiceoverDoc.edits,
+      before: null,
+      after: tailCut,
+      document: voiceoverDoc,
+      source,
+    })
+  ).toBe('hidden-advanced-item');
+
+  // Compatible retime (cut 0-1s shifts 4->3 with duration 2 intact) remains allowed in Simple mode.
+  const shiftCut = {
+    id: 'cut-shift',
+    kind: 'cut' as const,
+    start: 0,
+    end: 1,
+    requestedStart: 0,
+    requestedEnd: 1,
+  };
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: baseDoc.edits,
+      before: null,
+      after: shiftCut,
+      document: baseDoc,
+      source,
+    })
+  ).toBeNull();
+  const shifted = applyReviewOperation(
+    baseDoc,
+    {
+      id: 'op-shift-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: shiftCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    source
+  );
+  expect(shifted.advancedContent.audio.music).toEqual([
+    expect.objectContaining({ id: 'music-tail', timelineStart: 3, duration: 2 }),
+  ]);
+
+  // Deleting a 0.5x speed edit on source 4-6s with result music at 6-8s retimes to 5 and clips 2->1.
+  const halfSpeed = {
+    id: 'speed-half',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 0.5 as const,
+    audio: 'speed' as const,
+  };
+  const speedDoc = {
+    annotations: [],
+    canvasComments: [],
+    edits: [halfSpeed],
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      audio: {
+        ...createQuickEditAdvancedContent().audio,
+        music: [{ ...resultMusic, timelineStart: 6, duration: 2 }],
+      },
+    },
+  };
+  const afterSpeedDelete = applyReviewOperation(
+    speedDoc,
+    {
+      id: 'op-del-speed',
+      at: 3,
+      target: 'edit',
+      before: halfSpeed,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    source
+  );
+  expect(afterSpeedDelete.advancedContent.audio.music).toEqual([
+    expect.objectContaining({ id: 'music-tail', timelineStart: 5, duration: 1 }),
+  ]);
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: speedDoc.edits,
+      before: halfSpeed,
+      after: null,
+      document: speedDoc,
+      source,
+    })
+  ).toBe('hidden-advanced-item');
+  expect(
+    resolveQuickEditSimpleEditPlanConflict({
+      mode: 'basic',
+      document: speedDoc,
+      source,
+      operations: [{ before: halfSpeed, after: null }],
+    })
+  ).toBe('hidden-advanced-item');
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'advanced',
+      edits: speedDoc.edits,
+      before: halfSpeed,
+      after: null,
+      document: speedDoc,
+      source,
+    })
+  ).toBeNull();
 });

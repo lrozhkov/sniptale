@@ -1169,3 +1169,78 @@ it('stops after initDB when aborted before preview transition or writer creation
     if (stubbedWindow) vi.unstubAllGlobals();
   }
 });
+
+it('copies video in basic mode while suppressing saved freeze, standalone transition, and cut transition', async () => {
+  const { args, deps } = fixture();
+  args.snapshot.workspace.advanced.ui.mode = 'basic';
+  args.snapshot.workspace.history = [
+    {
+      id: 'op-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'cut-join',
+        kind: 'cut',
+        start: 0,
+        end: 2,
+        requestedStart: 0,
+        requestedEnd: 2,
+        transition: { type: 'dissolve', before: 0.3, after: 0.3 },
+      },
+    },
+    {
+      id: 'op-trans',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'trans-1',
+        kind: 'transition',
+        start: 2,
+        end: 3,
+        split: 2.5,
+        requestedStart: 2,
+        requestedEnd: 3,
+        effect: { type: 'dissolve' },
+      },
+    },
+    {
+      id: 'op-freeze',
+      at: 3,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'freeze-1',
+        kind: 'freeze',
+        start: 3,
+        end: 3,
+        requestedStart: 3,
+        requestedEnd: 3,
+        duration: 2,
+        frameTime: 2.96,
+        frameDuration: 0.04,
+      },
+    },
+  ];
+  args.snapshot.workspace.cursor = 3;
+
+  await exportReviewedVideo(args, deps);
+
+  expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+  expect(deps.writeReviewPackets).toHaveBeenCalledOnce();
+  expect(deps.writeReviewPackets).toHaveBeenCalledWith(
+    expect.objectContaining({
+      edits: [
+        {
+          id: 'cut-join',
+          kind: 'cut',
+          start: 0,
+          end: 2,
+          requestedStart: 0,
+          requestedEnd: 2,
+        },
+      ],
+    })
+  );
+});

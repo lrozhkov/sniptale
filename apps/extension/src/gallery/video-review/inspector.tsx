@@ -113,6 +113,7 @@ export function ReviewInspector(props: {
   rangeSelected?: boolean;
   onAdd(): void;
   onSelect(value: ReviewAnnotation): void;
+  onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
@@ -135,6 +136,7 @@ export function ReviewInspector(props: {
   const previewHost = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
+  const headerAddButtonRef = useRef<HTMLButtonElement>(null);
   const [actionTrayHost, setActionTrayHost] = useState<HTMLDivElement | null>(null);
   const [selectedHeaderSectionHost, setSelectedHeaderSectionHost] =
     useState<HTMLSpanElement | null>(null);
@@ -303,6 +305,42 @@ export function ReviewInspector(props: {
   useEffect(() => {
     if (shown === 'preview') previewHost.current?.focus({ preventScroll: true });
   }, [shown]);
+  const previousEditingId = useRef<string | undefined>(props.editingId);
+  const pendingNoteFocusId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const prev = previousEditingId.current;
+    previousEditingId.current = props.editingId;
+    if (props.editingId || shown !== 'comments') {
+      pendingNoteFocusId.current = null;
+      return;
+    }
+    if (prev && !props.editingId) {
+      pendingNoteFocusId.current = prev;
+    }
+    if (!pendingNoteFocusId.current || props.busy) return;
+    const inspector = inspectorRef.current;
+    if (!inspector) return;
+    const closedId = pendingNoteFocusId.current;
+    pendingNoteFocusId.current = null;
+    if (!isNeutralFocus(inspector, getActiveElement(inspector))) return;
+    const row = [...inspector.querySelectorAll<HTMLButtonElement>('button[data-note-row]')].find(
+      (button) => button.dataset['noteRow'] === closedId
+    );
+    if (isControlFocusable(row ?? null)) {
+      row!.focus({ preventScroll: true });
+      return;
+    }
+    const feedAdd = inspector.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.feedAddComment"]'
+    );
+    if (isControlFocusable(feedAdd)) {
+      feedAdd.focus({ preventScroll: true });
+      return;
+    }
+    if (isControlFocusable(headerAddButtonRef.current)) {
+      headerAddButtonRef.current.focus({ preventScroll: true });
+    }
+  }, [props.editingId, props.busy, props.annotations, shown]);
   return (
     <ReviewIntervalHintContext value={hintOwner}>
       <InspectorLayout>
@@ -366,6 +404,7 @@ export function ReviewInspector(props: {
                 {...props}
                 onBack={props.onBack}
                 backButtonRef={backButtonRef}
+                headerAddButtonRef={headerAddButtonRef}
                 navTransition={navTransition}
                 actionMenu={
                   <ReviewInspectorActionMenu
@@ -691,6 +730,7 @@ function ReviewAnnotationList(props: {
   composer?: ReactNode;
   busy: boolean;
   onSelect(value: ReviewAnnotation): void;
+  onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
@@ -717,21 +757,35 @@ function ReviewAnnotationList(props: {
             props.composer
           ) : (
             <>
-              <button
-                type="button"
-                className="block w-full text-left"
-                aria-pressed={props.selectedId === annotation.id}
-                onClick={() => props.onSelect(annotation)}
-              >
-                <span className="text-xs tabular-nums text-[var(--sniptale-color-text-muted)]">
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  data-ui="gallery.videoReview.noteTimestamp"
+                  title={translate('gallery.videoReview.seekComment')}
+                  disabled={props.busy}
+                  className="review-note-timestamp text-xs tabular-nums"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    (props.onSeek ?? props.onSelect)(annotation);
+                  }}
+                >
                   {annotation.anchor.kind === 'point'
                     ? reviewTimeLabel(annotation.anchor.time)
                     : `${reviewTimeLabel(annotation.anchor.start)}–${reviewTimeLabel(annotation.anchor.end)}`}
-                </span>
-                <span className="mt-1 block whitespace-pre-wrap break-words text-sm">
-                  {annotation.text}
-                </span>
-              </button>
+                </button>
+                <button
+                  type="button"
+                  data-note-row={annotation.id}
+                  className="review-note-body mt-1 block w-full text-left"
+                  aria-pressed={props.selectedId === annotation.id}
+                  onClick={() => props.onSelect(annotation)}
+                  onDoubleClick={() => props.onEdit(annotation)}
+                >
+                  <span className="block whitespace-pre-wrap break-words text-sm">
+                    {annotation.text}
+                  </span>
+                </button>
+              </div>
               <div className="review-inspector-row-actions flex justify-end gap-1">
                 <ReviewButton
                   label={translate('gallery.videoReview.editComment')}
@@ -839,6 +893,7 @@ function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
             )}
             disabled={props.busy || !!props.composer}
             className={`${reviewTextButtonClassName} !w-full justify-center`}
+            data-ui="gallery.videoReview.feedAddComment"
             onClick={() => props.onAdd()}
           >
             <Plus size={16} aria-hidden="true" />
@@ -864,6 +919,7 @@ function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
         selectedId={props.selectedId}
         busy={props.busy}
         onSelect={props.onSelect}
+        onSeek={props.onSeek}
         onHover={props.onHover}
         onEdit={props.onEdit}
         onDelete={props.onDelete}
@@ -898,6 +954,7 @@ function ReviewInspectorHeader(
     presentation: 'all' | 'sections';
     onPresentationChange(): void;
     backButtonRef: RefObject<HTMLButtonElement | null>;
+    headerAddButtonRef: RefObject<HTMLButtonElement | null>;
     navTransition: 'forward' | 'back' | null;
   }
 ) {
@@ -988,6 +1045,32 @@ function ReviewInspectorHeader(
         )}
       </div>
 
+      {props.section === 'comments' ? (
+        <ContentToolbarButton
+          ref={props.headerAddButtonRef}
+          type="button"
+          tone="utility"
+          size="compact"
+          dataUi="gallery.videoReview.headerAddComment"
+          title={translate(
+            props.rangeSelected
+              ? 'gallery.videoReview.newCommentRange'
+              : 'gallery.videoReview.newComment'
+          )}
+          aria-label={translate(
+            props.rangeSelected
+              ? 'gallery.videoReview.newCommentRange'
+              : 'gallery.videoReview.newComment'
+          )}
+          disabled={props.busy || !!props.recording}
+          onPointerDown={(event) => {
+            if (event.button === 0) event.preventDefault();
+          }}
+          onClick={() => props.onAdd()}
+        >
+          <Plus size={16} aria-hidden="true" />
+        </ContentToolbarButton>
+      ) : null}
       {props.section === 'selected' && props.hasMultipleSections ? (
         <ContentToolbarButton
           type="button"

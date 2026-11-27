@@ -105,9 +105,30 @@
 .review-inspector-list > li:focus-within {
   background: var(--sniptale-color-surface-hover);
 }
-.review-inspector-list > li > button > span:last-child {
+.review-inspector-list > li > button > span:last-child,
+.review-inspector-list .review-note-body > span {
   font-size: 12px;
   line-height: 1.5;
+}
+.review-inspector-list .review-note-timestamp {
+  display: inline-flex;
+  align-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--sniptale-radius-sm);
+  background: transparent;
+  color: var(--sniptale-color-text-muted);
+  cursor: pointer;
+}
+.review-inspector-list .review-note-timestamp:hover:not(:disabled) {
+  color: var(--sniptale-color-text-primary);
+  text-decoration: underline;
+}
+.review-inspector-list .review-note-timestamp:focus-visible,
+.review-inspector-list .review-note-body:focus-visible {
+  outline: 1px solid var(--sniptale-color-border-strong);
+  outline-offset: 2px;
+  border-radius: var(--sniptale-radius-sm);
 }
 
 @media (hover: hover) and (pointer: fine) {

@@ -1638,3 +1638,163 @@ it('opens Quick Preview from the toolbar without downloading, isolates keys, and
     await fixture.cleanup();
   }
 });
+
+it('preserves a hidden cut transition when Delete is pressed in Simple mode', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'op-cut-join',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'cut-join',
+          kind: 'cut',
+          start: 1,
+          end: 2,
+          requestedStart: 1,
+          requestedEnd: 2,
+          transition: { type: 'dissolve', before: 0.25, after: 0.25 },
+        },
+      },
+    ],
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    const cut = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:cut-join"] button'
+    )!;
+    expect(cut).not.toBeNull();
+    const retained = fixture.snapshot.workspace.history;
+    await act(async () => cut.click());
+    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.cutTransition"]')).toBeNull();
+    await act(async () => fixture.key(new KeyboardEvent('keydown', { key: 'Delete' })));
+    expect(fixture.snapshot.workspace.history).toEqual(retained);
+    expect(fixture.host.textContent).toContain(
+      'gallery.videoReview.simpleConflictHiddenCutTransition'
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('refuses Simple keyboard and Source track removal when deleting speed clips result audio', async () => {
+  const speedEdit = {
+    id: 'speed-half',
+    kind: 'speed' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    rate: 0.5 as const,
+    audio: 'speed' as const,
+  };
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const content = createQuickEditAdvancedContent();
+  content.audio.music = [
+    {
+      id: 'music-result',
+      assetId: 'asset:music',
+      timelineStart: 4,
+      sourceOffset: 0,
+      duration: 2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      timeDomain: 'result',
+    },
+  ];
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'op-speed-half',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: speedEdit,
+      },
+      {
+        id: 'op-music',
+        at: 2,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    const speedBlock = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:speed-half"] button'
+    )!;
+    expect(speedBlock).not.toBeNull();
+    const retainedHistory = structuredClone(fixture.snapshot.workspace.history);
+    const retainedCursor = fixture.snapshot.workspace.cursor;
+
+    // 1. Direct keyboard Delete refuses before any history write and keeps duration intact.
+    await act(async () => speedBlock.click());
+    await act(async () => fixture.key(new KeyboardEvent('keydown', { key: 'Delete' })));
+    await act(async () => {});
+    expect(fixture.snapshot.workspace.history).toEqual(retainedHistory);
+    expect(fixture.snapshot.workspace.cursor).toBe(retainedCursor);
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.audio.music[0]?.duration
+    ).toBe(2);
+    expect(fixture.host.textContent).toContain(
+      'gallery.videoReview.simpleConflictHiddenAdvancedItem'
+    );
+
+    // 2. Source track checked Delete refuses before any history write and preserves checked state.
+    await act(async () => {
+      fixture.host
+        .querySelector<HTMLButtonElement>(
+          '[data-review-header-track="source"] [data-review-track-select]'
+        )!
+        .click();
+    });
+    const speedRow = fixture.host.querySelector<HTMLLIElement>('[data-track-item="speed-half"]')!;
+    expect(speedRow).not.toBeNull();
+    await act(async () =>
+      speedRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+    );
+    expect(speedRow.getAttribute('data-selected')).toBe('true');
+    await act(async () => {
+      fixture.host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.trackItemsDeleteSelected"]'
+        )!
+        .click();
+    });
+    await act(async () => {});
+    expect(fixture.snapshot.workspace.history).toEqual(retainedHistory);
+    expect(fixture.snapshot.workspace.cursor).toBe(retainedCursor);
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.audio.music[0]?.duration
+    ).toBe(2);
+    expect(speedRow.getAttribute('data-selected')).toBe('true');
+  } finally {
+    await fixture.cleanup();
+  }
+});

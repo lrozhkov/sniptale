@@ -47,7 +47,10 @@ import { AudioLibraryPicker } from '../../composition/audio-library/picker';
 import { ReviewPanelResizeHandle, useReviewPanelLayout } from './panel-layout';
 import { ReviewPreviewBinding, type ReviewPreviewInputs } from './preview-binding';
 import type { ReviewStageBinding } from './stage-binding';
-import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveFeatures,
+} from '../../features/video/review/advanced/effective';
 import {
   isQuickEditSourceStyleFamilyInherited,
   projectQuickEditSourceStyles,
@@ -124,7 +127,7 @@ function useEditorPresentationPreview(
         ? {
             file: resource.file,
             index: editing.exporter.index,
-            edits: snapshot.document.edits,
+            edits: resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
             advanced,
             fragmentOffset: 0,
             renderSettings: editing.exporter.renderSettings,
@@ -256,6 +259,10 @@ function ReviewEditor({
   const music = useReviewMusicImport(state);
   const { audio, canvasComments, editing, snapshot, composer, advanced, features, zoom, busy } =
     state;
+  const effectiveEdits = useMemo(
+    () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
+    [snapshot.document.edits, advanced.ui.mode]
+  );
   const inspectorCurrent = useRef(state);
   inspectorCurrent.current = state;
   const inspectorEditCommands = useMemo(
@@ -635,7 +642,7 @@ function ReviewEditor({
                   exporter={editing.exporter}
                   fragment={
                     inspectorFragment
-                      ? { selection: inspectorFragment, edits: snapshot.document.edits }
+                      ? { selection: inspectorFragment, edits: effectiveEdits }
                       : undefined
                   }
                   toolKey={`${editing.mode}:${zoom.drawing}:${zoom.insertionType}:${audio.originalTool}`}
@@ -643,7 +650,7 @@ function ReviewEditor({
                     void state.run(() => openGalleryPage({ mediaId }));
                   }}
                   advanced={advanced.ui.mode === 'advanced'}
-                  hasEdits={snapshot.document.edits.length > 0}
+                  hasEdits={effectiveEdits.length > 0}
                   busy={busy}
                   composerBusy={!!composer.before}
                   onExport={() => state.beforeAction(() => void editing.exporter.start())}
@@ -1193,6 +1200,10 @@ export function useReviewPreviewInputs(
     });
     return changed ? next : projectedSourceStyles;
   }, [projectedSourceStyles, sourceStylePreviewId, sourceStylePreviewBackground]);
+  const effectiveEdits = useMemo(
+    () => resolveQuickEditEffectiveEdits(state.snapshot.document.edits, state.advanced.ui.mode),
+    [state.snapshot.document.edits, state.advanced.ui.mode]
+  );
   const scene = useMemo<ReviewPreviewInputs['scene']>(
     () => ({
       source: state.source,
@@ -1209,7 +1220,7 @@ export function useReviewPreviewInputs(
       recordedCursor: state.features.recordedCursor,
       comments: state.snapshot.document.canvasComments,
       annotations: state.snapshot.document.annotations,
-      edits: state.snapshot.document.edits,
+      edits: effectiveEdits,
       overlaysVisible: state.features.overlaysVisible,
       annotationEffects: annotations,
       captions,
@@ -1234,7 +1245,7 @@ export function useReviewPreviewInputs(
       state.features.recordedCursor,
       state.snapshot.document.canvasComments,
       state.snapshot.document.annotations,
-      state.snapshot.document.edits,
+      effectiveEdits,
       state.features.overlaysVisible,
       annotations,
       captions,

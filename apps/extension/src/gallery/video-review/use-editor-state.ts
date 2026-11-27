@@ -26,7 +26,8 @@ import { useReviewWatermark } from './use-review-watermark';
 import { createReviewSpeechEditGuard } from './speech-edit-guard';
 import { scheduleReviewKeys } from '../../features/video/review/key-animation';
 import { scheduleReviewClicks } from '../../features/video/review/click-animation';
-import { useReviewNoteTransitions } from './note-transitions';
+import { useReviewNoteTransitions, type ReviewNoteSwitchOptions } from './note-transitions';
+import { simpleEditConflictMessageKey } from './use-edits';
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import {
   attachReviewRecordingWindow,
@@ -45,7 +46,10 @@ import { useReviewSourceStyles } from './use-source-styles';
 import { useReviewComposer, useReviewSnapshot, type LoadedReview } from './use-session';
 import { useReviewExport } from './use-export';
 import { useReviewAdvanced } from './use-advanced';
-import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveState,
+} from '../../features/video/review/advanced/effective';
 import { useReviewTransport } from './use-review-transport';
 import {
   reviewSelectionSeekTarget,
@@ -120,6 +124,8 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     actionsVisible: advanced.ui.tracks.actions,
     play,
     timelineSelection: selection,
+    onEditConflict: (conflict) =>
+      core.setMessage(translate(simpleEditConflictMessageKey(conflict))),
     cuts,
   });
   core.selectionNavigation.current = (selection, context) => {
@@ -132,7 +138,10 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
       markers: wiring.projected.markers,
       sourceTime: reviewCommandSourceTime(context) ?? NaN,
       resultTime: context.position.resultTime ?? NaN,
-      segments: buildReviewTimeMap(context.scope.sourceDuration, currentDocument.edits),
+      segments: buildReviewTimeMap(
+        context.scope.sourceDuration,
+        resolveQuickEditEffectiveEdits(currentDocument.edits, currentAdvanced.ui.mode)
+      ),
     });
     if (target?.domain === 'result') core.seekResult(target.time);
     else if (target) core.seek(target.time, false);
@@ -175,9 +184,13 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     ]
   );
   const state = assembleReviewEditorState(core, wiring);
+  const effectiveEdits = useMemo(
+    () => resolveQuickEditEffectiveEdits(state.snapshot.document.edits, state.advanced.ui.mode),
+    [state.snapshot.document.edits, state.advanced.ui.mode]
+  );
   const cursorProjection = useMemo(
-    () => createTrackProjection(source.duration, state.snapshot.document.edits),
-    [source.duration, state.snapshot.document.edits]
+    () => createTrackProjection(source.duration, effectiveEdits),
+    [source.duration, effectiveEdits]
   );
   const cursorMotions = useMemo(
     () =>
@@ -240,7 +253,7 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     advanced: state.advanced,
     advancedState,
     sourceDuration: source.duration,
-    edits: state.snapshot.document.edits,
+    edits: effectiveEdits,
     time: state.time,
     resultTime: state.timeline.sceneOutputTime,
     insertionRange:
@@ -273,8 +286,12 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
   const timeline = useReviewEditorTimeline(resource, base, mappedOriginal);
   const commands = base.commands;
   const insertionProjection = useMemo(
-    () => createTrackProjection(resource.source.duration, base.snapshot.document.edits),
-    [resource.source.duration, base.snapshot.document.edits]
+    () =>
+      createTrackProjection(
+        resource.source.duration,
+        resolveQuickEditEffectiveEdits(base.snapshot.document.edits, base.advanced.ui.mode)
+      ),
+    [resource.source.duration, base.snapshot.document.edits, base.advanced.ui.mode]
   );
   base.stopForEdit.current = () => {
     const status = timeline.transport.getStatusSnapshot();
@@ -465,6 +482,13 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       .then(() => base.beforeAction(action))
       .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed')));
   };
+  const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) => {
+    if (!annotationEffects.hasPending()) return base.beforeNoteSwitch(action, options);
+    void annotationEffects
+      .flush()
+      .then(() => base.beforeNoteSwitch(action, options))
+      .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed')));
+  };
   base.commandAdmission.current = beforeAction;
   const cursorHistoryCapability = useMemo(
     () =>
@@ -512,6 +536,13 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       }
     },
     beforeAction,
+    beforeNoteSwitch,
+    nonTransitionBusy:
+      base.nonTransitionBusy ||
+      webcam.pending ||
+      watermark.pending ||
+      presentation.pending ||
+      annotationEffects.pending,
     busy:
       base.busy ||
       webcam.pending ||
@@ -594,9 +625,12 @@ function useReviewEditorBase(resource: LoadedReview) {
   } = useReviewActionStatus(composer);
   const transitions = useReviewNoteTransitions({
     isNew: () => !!composer.getCurrent().annotation && !composer.getCurrent().before,
+    hasDraft: () => !!composer.getCurrent().annotation,
     finishNew: composer.finishNew,
+    finishForSwitch: composer.finishForSwitch,
     blocked: isBusy,
     leaveAllowed: () => !snapshot.error,
+    onEmptyExisting: () => composer.markSwitchRefused(),
     onFailure: () => setMessage(translate('gallery.videoReview.saveFailed')),
   });
   const speechGuardRef = useRef<ReturnType<typeof createReviewSpeechEditGuard> | null>(null);
@@ -608,6 +642,9 @@ function useReviewEditorBase(resource: LoadedReview) {
     await speechGuard.perform(async () => await transitions.perform(action));
   const beforeAction: typeof transitions.beforeAction = (action) => {
     void speechGuard.perform(() => transitions.beforeAction(action));
+  };
+  const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) => {
+    void speechGuard.perform(() => transitions.performNoteSwitch(action, options));
   };
   const commandAdmission = useRef(beforeAction);
   commandAdmission.current = beforeAction;
@@ -716,7 +753,8 @@ function useReviewEditorBase(resource: LoadedReview) {
       (activeSelectionRef.current.kind === 'source-style' &&
         activeSelectionRef.current.id === target.id),
   });
-  const busy = actionBusy || backgroundImport.pending || transitions.pending;
+  const nonTransitionBusy = actionBusy || backgroundImport.pending;
+  const busy = nonTransitionBusy || transitions.pending;
   return {
     session,
     stopForEdit,
@@ -750,6 +788,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     discardPendingKeyPress,
     backgroundImport,
     actionBusy,
+    nonTransitionBusy,
     busy,
     setBusy,
     message,
@@ -758,6 +797,7 @@ function useReviewEditorBase(resource: LoadedReview) {
     runComposer: raw,
     performAction,
     beforeAction,
+    beforeNoteSwitch,
     registerSpeechFlush: speechGuard.register,
     flushSpeech: speechGuard.flush,
     leaveNewNote: transitions.leave,
@@ -792,6 +832,10 @@ function useReviewEditorTimeline(
   const onTransportFailure = (failure: ReviewTransportFailure) => {
     setMessage(reviewPlaybackFailureMessage(failure));
   };
+  const effectiveEdits = useMemo(
+    () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
+    [snapshot.document.edits, advanced.ui.mode]
+  );
   const {
     video,
     pause,
@@ -819,7 +863,8 @@ function useReviewEditorTimeline(
     actionSoundPreview,
   } = useReviewTransport({
     resource,
-    edits: snapshot.document.edits,
+    mode: advanced.ui.mode,
+    edits: effectiveEdits,
     originalAudio: features.originalAudio,
     voiceover: features.voiceover,
     music: features.music,
@@ -892,6 +937,7 @@ function useReviewEditorTimeline(
     seekResult,
     setTimelineSelection: setSelection,
     onInvalid: () => setMessage(translate('gallery.videoReview.invalidEditRange')),
+    onConflict: (conflict) => setMessage(translate(simpleEditConflictMessageKey(conflict))),
     session,
     run: (action, deferBusy) => run(action, undefined, deferBusy ? { deferBusy: true } : undefined),
     busy,
@@ -952,7 +998,15 @@ function assembleReviewEditorState(
     text,
     canvasComments,
     telemetry,
-    ...reviewAdvancedControls(advancedState, setActiveSelection, core.beforeAction),
+    ...reviewAdvancedControls(
+      advancedState,
+      setActiveSelection,
+      core.beforeAction,
+      core.pause,
+      () => {
+        if (core.playbackRange?.result) core.setPlaybackRange(null);
+      }
+    ),
     projected,
     insertionPoint: (at: number) => {
       const path = wiring.cursorFocusPath;
@@ -995,15 +1049,55 @@ function assembleReviewEditorState(
             core.setSelection({ kind: 'point', time });
         });
     },
-    selectComment: (annotation: ReviewAnnotation) => {
+    selectComment: (annotation: ReviewAnnotation, options?: { edit?: boolean; seek?: boolean }) => {
+      const current = composer.getCurrent().annotation;
+      if (current && current.id === annotation.id) {
+        if (options?.seek) {
+          const target =
+            annotation.anchor.kind === 'point' ? annotation.anchor.time : annotation.anchor.start;
+          core.seek(target, false);
+        }
+        return;
+      }
+      if (options?.edit && (core.nonTransitionBusy || wiring.exporter.phase !== 'idle')) return;
       const context = core.commands.capture();
-      if (context)
-        core.commands.admit(context, () => {
-          comments.select(annotation, context);
-          setActiveSelection({ kind: 'annotation', id: annotation.id }, context);
+      if (!context) return;
+      let edit = Boolean(options?.edit);
+      const switchOptions: ReviewNoteSwitchOptions = edit
+        ? { targetId: annotation.id, mode: 'edit' }
+        : {
+            targetId: annotation.id,
+            mode: 'select',
+            upgrade: () => {
+              edit = true;
+            },
+          };
+      core.beforeNoteSwitch(() => {
+        core.commands.admit(context, (accepted) => {
+          comments.select(annotation, accepted);
+          setActiveSelection({ kind: 'annotation', id: annotation.id }, accepted);
+          if (options?.seek) {
+            const target =
+              annotation.anchor.kind === 'point' ? annotation.anchor.time : annotation.anchor.start;
+            core.seek(target, false);
+          }
+          if (edit) {
+            const latest = core.session
+              .getSnapshot()
+              .document.annotations.find((item) => item.id === annotation.id);
+            if (latest) composer.change(latest, latest);
+          }
         });
+      }, switchOptions);
     },
-    add: (marker?: ReviewTelemetryMarker) => comments.add(marker),
+    add: (marker?: ReviewTelemetryMarker) => {
+      if (core.busy || wiring.exporter.phase !== 'idle') return;
+      const context = core.commands.capture();
+      if (!context) return;
+      core.beforeNoteSwitch(() => {
+        comments.add(marker, context);
+      });
+    },
     displayRegion: reviewRegion(
       time,
       composer.annotation,
@@ -1018,13 +1112,19 @@ function assembleReviewEditorState(
 function reviewAdvancedControls(
   advancedState: ReturnType<typeof useReviewAdvanced>,
   setActiveSelection: ReturnType<typeof useReviewSelection>['setSelection'],
-  beforeAction: ReturnType<typeof useReviewNoteTransitions>['beforeAction']
+  beforeAction: ReturnType<typeof useReviewNoteTransitions>['beforeAction'],
+  pause: () => void,
+  clearResultPlaybackRange: () => void
 ) {
   return {
     setCursorFocusPath: advancedState.setCursorFocusPath,
     setCameraFollowDefaults: advancedState.setCameraFollowDefaults,
     setMode: (mode: 'basic' | 'advanced') =>
       beforeAction(() => {
+        if (mode === 'basic') {
+          pause();
+          clearResultPlaybackRange();
+        }
         setActiveSelection({ kind: 'none' });
         advancedState.setMode(mode);
       }),

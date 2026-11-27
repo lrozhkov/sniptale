@@ -32,7 +32,10 @@ import {
   MousePointer2,
 } from 'lucide-react';
 import { translate } from '../../platform/i18n';
-import type { QuickEditExportReason } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  type QuickEditExportReason,
+} from '../../features/video/review/advanced/effective';
 import type { QuickEditCameraConflict } from '../../features/video/review/advanced/scene';
 import { formatPreciseTime } from '../../composition/library-preview/time-format';
 import {
@@ -100,6 +103,7 @@ export function ReviewTimelineTools(props: {
   mode: 'cut' | 'speed' | 'audio' | 'focus' | 'annotation' | null;
   sourceTools?: boolean;
   showPointer?: boolean;
+  showTransition?: boolean;
   available: boolean;
   cutAvailable?: boolean;
   cutHint?: string | undefined;
@@ -142,17 +146,19 @@ export function ReviewTimelineTools(props: {
           >
             <Scissors size={16} />
           </ReviewButton>
-          <ReviewButton
-            trackTool
-            label={translate('gallery.videoReview.transitionMode')}
-            toolbarLabel={translate('gallery.videoReview.transitionMode')}
-            title={props.transitionHint ?? translate('gallery.videoReview.transitionMode')}
-            className={plain}
-            disabled={!props.available || props.busy || props.transitionAvailable === false}
-            onClick={() => props.onToggle('transition')}
-          >
-            <Blend size={16} aria-hidden />
-          </ReviewButton>
+          {props.showTransition !== false ? (
+            <ReviewButton
+              trackTool
+              label={translate('gallery.videoReview.transitionMode')}
+              toolbarLabel={translate('gallery.videoReview.transitionMode')}
+              title={props.transitionHint ?? translate('gallery.videoReview.transitionMode')}
+              className={plain}
+              disabled={!props.available || props.busy || props.transitionAvailable === false}
+              onClick={() => props.onToggle('transition')}
+            >
+              <Blend size={16} aria-hidden />
+            </ReviewButton>
+          ) : null}
           <ReviewToolGroup
             active={props.mode === 'speed'}
             label={translate('gallery.videoReview.speedMode')}
@@ -435,6 +441,10 @@ export function ReviewFragmentAction(props: {
   ): void;
 }) {
   const { selection, index, edits } = props;
+  const effectiveEdits = useMemo(
+    () => (props.snapToKeyframes === true ? resolveQuickEditEffectiveEdits(edits, 'basic') : edits),
+    [edits, props.snapToKeyframes]
+  );
   const preview = props.mode === 'preview';
   const fragment = useMemo(
     () =>
@@ -444,10 +454,10 @@ export function ReviewFragmentAction(props: {
             duration: index.duration,
             boundaries: index.boundaries,
             snapToKeyframes: props.snapToKeyframes !== false,
-            edits,
+            edits: effectiveEdits,
           })
         : null,
-    [selection, index, edits, props.snapToKeyframes]
+    [selection, index, effectiveEdits, props.snapToKeyframes]
   );
   if (selection.kind !== 'range' && !props.persistent) return null;
   const audioUnavailable =

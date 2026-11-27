@@ -1722,3 +1722,173 @@ it('keeps segmented override, scene route, and single-group selected items out o
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps the Notes header Add available in both modes and restores focus', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onAdd = vi.fn();
+  const onSelect = vi.fn();
+  const onSeek = vi.fn();
+  const onEdit = vi.fn();
+  const onHover = vi.fn();
+  const noteA = { id: 'a', text: 'Alpha', anchor: { kind: 'point' as const, time: 1 } };
+  const noteB = { id: 'b', text: 'Beta', anchor: { kind: 'range' as const, start: 2, end: 4 } };
+  const render = (props: {
+    settingsAvailable?: boolean;
+    rangeSelected?: boolean;
+    editingId?: string;
+    composer?: ReactNode;
+    annotations?: (typeof noteA | typeof noteB)[];
+  }) =>
+    root.render(
+      <ReviewInspector
+        filename="clip.webm"
+        annotations={props.annotations ?? [noteA, noteB]}
+        selectedId={noteA.id}
+        busy={false}
+        message={null}
+        settingsAvailable={props.settingsAvailable ?? false}
+        rangeSelected={props.rangeSelected ?? false}
+        editingId={props.editingId}
+        composer={props.composer}
+        scene={<p>Scene</p>}
+        onBack={vi.fn()}
+        onAdd={onAdd}
+        onSelect={onSelect}
+        onSeek={onSeek}
+        onHover={onHover}
+        onEdit={onEdit}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        {null}
+      </ReviewInspector>
+    );
+  try {
+    await act(async () => render({ settingsAvailable: false }));
+    const headerAdd = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.headerAddComment"]'
+    );
+    const feedAdd = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.feedAddComment"]'
+    );
+    expect(headerAdd).not.toBeNull();
+    expect(feedAdd).not.toBeNull();
+    expect(headerAdd!.getAttribute('aria-label')).toBe('gallery.videoReview.newComment');
+    expect(headerAdd!.getAttribute('title')).toBe('gallery.videoReview.newComment');
+    expect(feedAdd!.getAttribute('aria-label')).toBe('gallery.videoReview.addComment');
+    act(() => headerAdd!.click());
+    expect(onAdd).toHaveBeenCalledTimes(1);
+
+    await act(async () => render({ settingsAvailable: false, rangeSelected: true }));
+    expect(
+      host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.headerAddComment"]')!
+        .getAttribute('aria-label')
+    ).toBe('gallery.videoReview.newCommentRange');
+    expect(
+      host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.headerAddComment"]')!
+        .getAttribute('title')
+    ).toBe('gallery.videoReview.newCommentRange');
+    expect(
+      host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.feedAddComment"]')!
+        .getAttribute('aria-label')
+    ).toBe('gallery.videoReview.commentRange');
+    await act(async () => render({ settingsAvailable: false, rangeSelected: false }));
+
+    // Explicit timestamp seek vs row select vs double-click edit
+    const timestamps = host.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.noteTimestamp"]'
+    );
+    const rows = host.querySelectorAll<HTMLButtonElement>('button[data-note-row]');
+    act(() => timestamps[1]!.click());
+    expect(onSeek).toHaveBeenCalledWith(noteB);
+    expect(onEdit).not.toHaveBeenCalled();
+    act(() => rows[1]!.click());
+    expect(onSelect).toHaveBeenCalledWith(noteB);
+    expect(onEdit).not.toHaveBeenCalled();
+    act(() => rows[1]!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+    expect(onEdit).toHaveBeenCalledWith(noteB);
+
+    // Header Add stays visible while composer is active in Advanced mode too
+    await act(async () =>
+      render({
+        settingsAvailable: true,
+        editingId: noteA.id,
+        composer: (
+          <section data-ui="gallery.videoReview.commentComposer">
+            <textarea defaultValue={noteA.text} />
+          </section>
+        ),
+      })
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.headerAddComment"]')).not.toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.feedAddComment"]')).toBeNull();
+
+    // Closing an existing note composer restores focus to its row
+    const fieldA = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => fieldA.focus());
+    await act(async () => render({ settingsAvailable: true }));
+    expect(document.activeElement).toBe(
+      host.querySelector<HTMLButtonElement>('button[data-note-row="a"]')
+    );
+
+    // Switching directly to another draft preserves focus on the new draft
+    await act(async () =>
+      render({
+        settingsAvailable: true,
+        editingId: noteA.id,
+        composer: (
+          <section data-ui="gallery.videoReview.commentComposer">
+            <textarea defaultValue={noteA.text} />
+          </section>
+        ),
+      })
+    );
+    await act(async () =>
+      render({
+        settingsAvailable: true,
+        editingId: noteB.id,
+        composer: (
+          <section data-ui="gallery.videoReview.commentComposer">
+            <textarea defaultValue={noteB.text} autoFocus />
+          </section>
+        ),
+      })
+    );
+    const fieldB = host.querySelector<HTMLTextAreaElement>('textarea')!;
+    act(() => fieldB.focus());
+    expect(document.activeElement).toBe(fieldB);
+
+    // Discarding a new note restores focus to the Add button
+    await act(async () =>
+      render({
+        settingsAvailable: false,
+        editingId: 'draft-new',
+        composer: (
+          <section data-ui="gallery.videoReview.commentComposer">
+            <textarea defaultValue="" />
+          </section>
+        ),
+      })
+    );
+    act(() => host.querySelector<HTMLTextAreaElement>('textarea')!.focus());
+    await act(async () => render({ settingsAvailable: false }));
+    expect(document.activeElement).toBe(
+      host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.feedAddComment"]')
+    );
+
+    // Header Add does not render outside comments section
+    await act(async () => render({ settingsAvailable: true }));
+    await act(async () => currentNavigation.setSection('scene'));
+    expect(host.querySelector('[data-ui="gallery.videoReview.headerAddComment"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

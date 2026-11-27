@@ -8,7 +8,12 @@ import { reviewInteractionFamily } from '../../features/video/review/interaction
 import { resolveReviewTimelineSelection } from './timeline-batch-selection';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
-import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveFeatures,
+  resolveQuickEditSimpleEditConflict,
+  type QuickEditSimpleEditConflict,
+} from '../../features/video/review/advanced/effective';
 import { originalAudioRangeViews } from '../../features/video/review/advanced/original-audio-mutes';
 import { createTrackProjection } from './track-projection';
 import {
@@ -29,8 +34,10 @@ import { retimeReviewVoiceover } from '../../features/video/review/voiceover-tim
 import { useEffect, useRef, useState } from 'react';
 import type {
   ReviewDocument,
+  ReviewEdit,
   ReviewOperation,
   ReviewSelection,
+  ReviewSource,
 } from '../../features/video/review/types';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type {
@@ -81,7 +88,11 @@ export function reviewSelectionInterval(
   selections: readonly ReviewSelection[],
   context: SelectionGeometry
 ) {
-  const display = createReviewDisplayMap(context.duration, context.document.edits);
+  const effectiveEdits = resolveQuickEditEffectiveEdits(
+    context.document.edits,
+    context.advanced.ui.mode
+  );
+  const display = createReviewDisplayMap(context.duration, effectiveEdits);
   const intervals = selections.map((selection) => selectionIntervals(selection, context));
   if (!intervals.length || intervals.some((ranges) => !ranges.length)) return null;
   let start = Infinity;
@@ -137,16 +148,17 @@ function selectionIntervals(
   ) => (value ? [{ ...value, domain }] : []);
   const point = (time: number | undefined, domain: SelectionInterval['domain'] = 'source') =>
     time === undefined ? [] : ranges({ start: time, end: time }, domain);
-  const segments = context.segments ?? buildReviewTimeMap(duration, document.edits);
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
+  const segments = context.segments ?? buildReviewTimeMap(duration, effectiveEdits);
   switch (selection.kind) {
     case 'none':
       return [];
     case 'cursor-focus':
       return point(selection.time);
     case 'edit': {
-      const edit = document.edits.find((item) => item.id === selection.id);
+      const edit = effectiveEdits.find((item) => item.id === selection.id);
       if (edit?.kind === 'transition' && segments.some((segment) => segment.kind === 'freeze')) {
-        const display = createReviewDisplayMap(duration, document.edits);
+        const display = createReviewDisplayMap(duration, effectiveEdits);
         const view = reviewTransitionDisplayRange(edit, display);
         const occupiesHold = display.parts.some(
           (part) =>
@@ -299,12 +311,29 @@ function selectionIntervals(
 /** Builds the history deletion represented by a text or edit selection. */
 export function selectedHistoryRemoval(
   selection: ReviewSelection,
-  document: ReviewDocument
+  document: ReviewDocument,
+  mode: 'basic' | 'advanced' = 'advanced',
+  source?: ReviewSource | undefined
 ): ReviewOperation | null {
   const at = Date.now();
   if (selection.kind === 'edit') {
     const before = document.edits.find((item) => item.id === selection.id);
-    return before ? { id: crypto.randomUUID(), at, target: 'edit', before, after: null } : null;
+    if (!before) return null;
+    if (
+      mode !== 'advanced' &&
+      (before.kind === 'freeze' ||
+        before.kind === 'transition' ||
+        resolveQuickEditSimpleEditConflict({
+          mode,
+          edits: document.edits,
+          before,
+          after: null,
+          document,
+          source,
+        }) !== null)
+    )
+      return null;
+    return { id: crypto.randomUUID(), at, target: 'edit', before, after: null };
   }
   if (selection.kind === 'annotation') {
     const before = document.annotations.find((item) => item.id === selection.id);
@@ -356,7 +385,10 @@ export function reviewSelectionExists(
         (marker) => marker.ref.kind === selection.ref.kind && marker.ref.id === selection.ref.id
       )
     );
-  if (selection.kind === 'edit') return document.edits.some((item) => item.id === selection.id);
+  if (selection.kind === 'edit')
+    return resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode).some(
+      (item) => item.id === selection.id
+    );
   if (selection.kind === 'source-style')
     return !!advanced.sourceStyles?.some((item) => item.id === selection.id);
   if (selection.kind === 'annotation')
@@ -424,6 +456,14 @@ export function useReviewSelectionLifecycle(args: {
   deleteWebcam?(
     selection: Extract<ReviewSelection, { kind: 'webcam' | 'webcam-position' | 'webcam-hidden' }>
   ): void;
+  onEditConflict?: ((conflict: QuickEditSimpleEditConflict) => void) | undefined;
+  prepareEditRemoval?:
+    | (() => Promise<{
+        document: ReviewDocument;
+        mode: 'basic' | 'advanced';
+        source?: ReviewSource | undefined;
+      } | null>)
+    | undefined;
   clearAnnotation(): void;
 }) {
   const remove = () => {
@@ -469,7 +509,46 @@ export function useReviewSelectionLifecycle(args: {
       args.setSelection({ kind: 'none' });
       return;
     }
-    const historyRemoval = selectedHistoryRemoval(args.selection, args.document);
+    if (args.selection.kind === 'edit') {
+      const selectedId = args.selection.id;
+      void args.run(async () => {
+        const resolved = args.prepareEditRemoval
+          ? await args.prepareEditRemoval()
+          : { document: args.document, mode: args.advanced.ui.mode, source: undefined };
+        if (!resolved) return;
+        const before = resolved.document.edits.find((item) => item.id === selectedId);
+        if (!before) {
+          args.setSelection({ kind: 'none' });
+          return;
+        }
+        const removal = selectedHistoryRemoval(
+          { kind: 'edit', id: selectedId },
+          resolved.document,
+          resolved.mode,
+          resolved.source
+        );
+        if (removal) {
+          await args.commit(removal);
+          args.setSelection({ kind: 'none' });
+          return;
+        }
+        const conflict = resolveQuickEditSimpleEditConflict({
+          mode: resolved.mode,
+          edits: resolved.document.edits,
+          before,
+          after: null,
+          document: resolved.document,
+          source: resolved.source,
+        });
+        if (conflict) args.onEditConflict?.(conflict);
+      });
+      return;
+    }
+    const historyRemoval = selectedHistoryRemoval(
+      args.selection,
+      args.document,
+      args.advanced.ui.mode
+    );
     if (historyRemoval) void args.run(() => args.commit(historyRemoval));
     else if (args.selection.kind === 'canvas-comment') args.deleteCanvas(args.selection.id);
     else if (args.selection.kind === 'annotation-effect')
@@ -543,6 +622,7 @@ export function reviewSelectionSourceTime(
   originalAudioVisible = true
 ): number | null {
   if (!selectionTrackVisible(selection, advanced, originalAudioVisible, markers)) return null;
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
   const midpoint = (range: { start: number; end: number } | undefined) =>
     range ? (range.start + range.end) / 2 : null;
   switch (selection.kind) {
@@ -552,10 +632,10 @@ export function reviewSelectionSourceTime(
       if (selection.pointId) {
         const pt = motion.points.find((p) => p.id === selection.pointId);
         if (pt) {
-          const segments = buildReviewTimeMap(duration, document.edits);
+          const segments = buildReviewTimeMap(duration, effectiveEdits);
           const presented = resolveCursorMotionPointPresentedTime(motion, pt.at, segments);
           if (presented !== null)
-            return createTrackProjection(duration, document.edits).source(presented);
+            return createTrackProjection(duration, effectiveEdits).source(presented);
         }
       }
       return midpoint(motion);
@@ -571,7 +651,7 @@ export function reviewSelectionSourceTime(
     case 'webcam-hidden':
       return midpoint(advanced.webcam?.hiddenRanges.find((item) => item.id === selection.id));
     case 'edit':
-      return midpoint(document.edits.find((item) => item.id === selection.id));
+      return midpoint(effectiveEdits.find((item) => item.id === selection.id));
     case 'source-style': {
       const style = advanced.sourceStyles?.find((item) => item.id === selection.id);
       return style ? midpoint(reviewVisualAnchorSourceRange(style.visualAnchor)) : null;
@@ -587,7 +667,7 @@ export function reviewSelectionSourceTime(
     case 'annotation-effect': {
       const clip = advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
       if (clip) {
-        const projection = createTrackProjection(duration, document.edits);
+        const projection = createTrackProjection(duration, effectiveEdits);
         if (clip.start >= projection.resultDuration) return null;
         return projection.source((clip.start + Math.min(clip.end, projection.resultDuration)) / 2);
       }
@@ -599,7 +679,7 @@ export function reviewSelectionSourceTime(
       const fragment = advanced.text?.fragments.find((item) => item.id === selection.id);
       if (!fragment) return null;
       if (fragment.timeDomain === 'source') return midpoint(fragment);
-      const projection = createTrackProjection(duration, document.edits);
+      const projection = createTrackProjection(duration, effectiveEdits);
       return (projection.source(fragment.start) + projection.source(fragment.end, 'end')) / 2;
     }
     case 'telemetry':
@@ -616,17 +696,17 @@ export function reviewSelectionSourceTime(
       if (selection.keyId) {
         const key = region.keys?.find((k) => k.id === selection.keyId);
         if (key) {
-          const segments = buildReviewTimeMap(duration, document.edits);
+          const segments = buildReviewTimeMap(duration, effectiveEdits);
           const presented = resolveQuickEditFocusKeyPresentedTime(region, key.at, segments);
           if (presented !== null)
-            return createTrackProjection(duration, document.edits).source(presented);
+            return createTrackProjection(duration, effectiveEdits).source(presented);
         }
       }
-      return midpoint(focusSourceRange(region, duration, document.edits));
+      return midpoint(focusSourceRange(region, duration, effectiveEdits));
     }
     case 'zoom-link': {
       const link = resolveQuickEditZoomLink(advanced.zoom.regions, selection.id);
-      return link ? focusLinkSourceTime(link, duration, document.edits) : null;
+      return link ? focusLinkSourceTime(link, duration, effectiveEdits) : null;
     }
     case 'original-audio':
       return midpoint(
@@ -645,7 +725,7 @@ export function reviewSelectionSourceTime(
           reviewVoiceoverRange(retimeReviewVoiceover(clip, advanced.audio.voiceoverSegments))
         );
       const range = reviewVoiceoverRange(clip);
-      const projection = createTrackProjection(duration, document.edits);
+      const projection = createTrackProjection(duration, effectiveEdits);
       return (projection.source(range.start) + projection.source(range.end, 'end')) / 2;
     }
   }
@@ -654,7 +734,7 @@ export function reviewSelectionSourceTime(
 function focusSourceRange(
   region: QuickEditZoomRegion | undefined,
   duration: number,
-  edits: ReviewDocument['edits']
+  edits: readonly ReviewEdit[]
 ) {
   if (!region || region.dormant) return undefined;
   if (region.sourceAnchor) return region.sourceAnchor;
@@ -707,7 +787,7 @@ function selectionTrackVisible(
 function focusLinkSourceTime(
   link: { source: QuickEditZoomRegion; target: QuickEditZoomRegion },
   duration: number,
-  edits: ReviewDocument['edits']
+  edits: readonly ReviewEdit[]
 ) {
   const projection = createTrackProjection(duration, edits);
   const from = link.source.sourceAnchor;
