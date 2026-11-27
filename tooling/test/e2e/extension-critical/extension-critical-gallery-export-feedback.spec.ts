@@ -42,8 +42,39 @@ for (const variant of [
         await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
         await page.locator('[data-ui="gallery.videoReview.enter"]').click();
         await button('gallery.videoReview.advancedEditing').click();
-        await button('gallery.videoReview.scene').click();
-        await button('gallery.videoReview.backgroundSolid').click();
+        await dialog
+          .locator('[data-review-header-track="source"] [data-review-track-select]')
+          .click();
+        await dialog
+          .getByRole('tab', {
+            name: label('videoEditor.sidebar.inspectorGroupStyle'),
+            exact: true,
+          })
+          .click();
+        const style = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+        const solid = style.getByRole('button', {
+          name: label('gallery.videoReview.backgroundSolid'),
+          exact: true,
+        });
+        if (await solid.count()) await solid.click();
+        else {
+          await style
+            .getByRole('button', { name: label('gallery.videoReview.background'), exact: true })
+            .and(style.locator('[aria-haspopup="listbox"]'))
+            .click();
+          await page
+            .getByRole('option', {
+              name: label('gallery.videoReview.backgroundSolid'),
+              exact: true,
+            })
+            .click();
+        }
+        const back = dialog.locator('[data-ui="gallery.videoReview.inspectorBack"]');
+        const more = dialog.locator('[data-ui="gallery.videoReview.moreActions"]');
+        const basicMode = page.getByRole('menuitem', {
+          name: label('gallery.videoReview.returnBasicMode'),
+          exact: true,
+        });
         await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
         const detailField = dialog.locator('[data-ui="video.exportDetailEnhancement"]');
         const detailChoice = detailField.getByRole('button', {
@@ -51,10 +82,9 @@ for (const variant of [
           exact: true,
         });
         await detailChoice.scrollIntoViewIfNeeded();
-        await expect(detailField).toContainText(
-          label('videoEditor.exportDialog.detailEnhancementHint')
-        );
-        await expect(detailField).toContainText(
+        const title = await detailField.getAttribute('title');
+        expect(title).toContain(label('videoEditor.exportDialog.detailEnhancementHint'));
+        expect(title).toContain(
           label('videoEditor.exportDialog.detailEnhancementWebGpuUnavailable')
         );
         await detailChoice.focus();
@@ -74,14 +104,16 @@ for (const variant of [
         await expect(detailChoice).toContainText(
           label('videoEditor.exportDialog.detailEnhancementBicubic')
         );
-        await detailChoice.click();
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await detailChoice.focus();
+        await detailChoice.press('Enter');
         await page
           .getByRole('option', {
             name: label('videoEditor.exportDialog.detailEnhancementOff'),
             exact: true,
           })
           .click();
-        await button('gallery.videoReview.scene').click();
+        await back.click();
 
         // Hold the real encoder flush so every busy state can be inspected deterministically.
         await page.evaluate(() => {
@@ -106,7 +138,7 @@ for (const variant of [
         const video = dialog.locator('video').first();
         for (const outcome of ['complete', 'cancel', 'error'] as const) {
           if (outcome === 'cancel') {
-            await button('gallery.videoReview.scene').click();
+            await back.click();
             await expect(dialog.getByRole('progressbar')).toHaveCount(0);
             const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
             const box = (await ruler.boundingBox())!;
@@ -134,7 +166,10 @@ for (const variant of [
           await expect(dialog.getByRole('progressbar')).toBeVisible();
           await expect(button('gallery.videoReview.play')).toBeDisabled();
           await expect(button('gallery.videoReview.cutMode')).toBeDisabled();
-          await expect(button('gallery.videoReview.advancedEditing')).toBeDisabled();
+          await more.press('ArrowDown');
+          await expect(basicMode).toBeDisabled();
+          await page.keyboard.press('Escape');
+          await expect(basicMode).toBeHidden();
           await expect
             .poll(() => video.evaluate((node) => node instanceof HTMLVideoElement && node.paused))
             .toBe(true);
@@ -174,8 +209,11 @@ for (const variant of [
             });
           } else await expect(dialog.getByRole('progressbar')).toHaveCount(0);
           await expect(button('gallery.videoReview.play')).toBeEnabled();
-          await expect(button('gallery.videoReview.advancedEditing')).toBeEnabled();
           await expect(button('gallery.videoReview.exportVideo')).toBeEnabled();
+          await more.press('ArrowDown');
+          await expect(basicMode).toBeEnabled();
+          await page.keyboard.press('Escape');
+          await expect(basicMode).toBeHidden();
           if (outcome === 'error')
             await expect(
               dialog
