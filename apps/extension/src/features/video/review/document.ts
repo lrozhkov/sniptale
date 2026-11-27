@@ -57,6 +57,7 @@ export function reviewAdvancedContentBaseline(state: {
   actionAudio?: QuickEditAdvancedContent['actionAudio'];
   interactionTimeline?: QuickEditAdvancedContent['interactionTimeline'];
   cursorFocusPath?: QuickEditAdvancedContent['cursorFocusPath'];
+  cursorAppearance?: QuickEditAdvancedContent['cursorAppearance'];
   cursorMotions?: QuickEditAdvancedContent['cursorMotions'];
   cursorMotionEnabled?: boolean;
   sourceFilters?: QuickEditAdvancedContent['sourceFilters'];
@@ -83,6 +84,7 @@ export function reviewAdvancedContentBaseline(state: {
     ...(state.actionAudio ? { actionAudio: state.actionAudio } : {}),
     ...(state.interactionTimeline ? { interactionTimeline: state.interactionTimeline } : {}),
     ...(state.cursorFocusPath ? { cursorFocusPath: state.cursorFocusPath } : {}),
+    ...(state.cursorAppearance ? { cursorAppearance: state.cursorAppearance } : {}),
     ...(state.cursorMotions ? { cursorMotions: state.cursorMotions } : {}),
     ...(state.cursorMotionEnabled === undefined
       ? {}

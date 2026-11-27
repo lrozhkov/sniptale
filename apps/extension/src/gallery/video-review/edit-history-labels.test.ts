@@ -1,5 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
+import { createDefaultQuickEditCursorAppearance } from '../../features/video/review/advanced/cursor-appearance';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import type { QuickEditSourceStyle } from '../../features/video/review/advanced/types';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
@@ -82,6 +83,25 @@ it('reports cursor visibility and specific appearance values from a retained cli
       'Position 25% / 25% → 50% / 25%',
       'Cursor point (0:01.100) added',
     ].join(' · ')
+  );
+});
+
+it('labels cursor track appearance changes alongside detailed cursor edits', () => {
+  const before = createQuickEditAdvancedContent();
+  const after = structuredClone(before);
+  after.cursorAppearance = {
+    ...createDefaultQuickEditCursorAppearance(true),
+    mode: 'fixed',
+    size: 64,
+  };
+  const operation: ReviewOperation = { id: 'op', at: 1, target: 'advancedContent', before, after };
+  expect(reviewEditHistoryTitle(operation, 'en')).toBe('Cursor updated');
+  expect(reviewEditHistoryTitle(operation, 'ru')).not.toBe(reviewEditHistoryTitle(operation, 'en'));
+
+  const withVisibility = structuredClone(after);
+  withVisibility.cursorMotionEnabled = false;
+  expect(reviewEditHistoryTitle({ ...operation, before, after: withVisibility }, 'en')).toBe(
+    'Cursor visibility disabled · Cursor updated'
   );
 });
 

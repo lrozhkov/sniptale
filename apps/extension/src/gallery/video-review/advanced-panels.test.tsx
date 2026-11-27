@@ -741,3 +741,41 @@ it('selects, adds at explicit result time, and deletes a Focus point through Rev
   expect(authored.zoom.regions[0]!.keys).toEqual(focusRegion.keys);
   expect(addButton.disabled).toBe(false);
 });
+
+it('renders separate Appearance and Trajectory sections for the Cursor track without source controls', () => {
+  const advanced = createQuickEditAdvancedState();
+  act(() =>
+    root.render(
+      <ReviewSceneProperties
+        track="cursorMotion"
+        cursorAppearance={<div data-testid="cursor-appearance-slot">appearance</div>}
+        cursorPath={<div data-testid="cursor-path-slot">path</div>}
+        background={advanced.background}
+        canvas={advanced.canvas}
+        source={{ width: 320, height: 180 }}
+        audio={advanced.audio}
+        hasOriginalAudio={false}
+        onCanvas={vi.fn()}
+        onOriginalVolume={vi.fn()}
+        onLaneVolume={vi.fn()}
+        busy={false}
+        pending={false}
+        failed={false}
+        onImportImage={vi.fn()}
+        setBackground={vi.fn()}
+      />
+    )
+  );
+  const appearanceTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-controls$="-cursor-appearance"]'
+  );
+  const pathTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-controls$="-cursor-path"]'
+  );
+  expect(appearanceTab).not.toBeNull();
+  expect(pathTab).not.toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-canvas"]')).toBeNull();
+  expect(host.querySelector('[data-testid="cursor-appearance-slot"]')).not.toBeNull();
+  act(() => pathTab!.click());
+  expect(host.querySelector('[data-testid="cursor-path-slot"]')).not.toBeNull();
+});

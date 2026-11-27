@@ -230,3 +230,28 @@ it('reprojects camera visibility and positions when an inserted video interval c
   expect(projectReviewWebcam(edited, map)?.hiddenRanges[0]).toMatchObject({ start: 1, end: 2 });
   expect(webcam).toEqual(original);
 });
+
+it('preserves Gallery cursor motion inheritance flags across visualAnchor and freeze projection', () => {
+  const map = timeMap(2);
+  const motion = {
+    id: 'inherited',
+    start: 2,
+    end: 6,
+    timeDomain: 'result' as const,
+    enabled: true,
+    inherit: { appearance: true as const, path: true as const },
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'linear' as const,
+    points: [
+      { id: 'a', at: 0, x: 0.2, y: 0.3 },
+      { id: 'b', at: 1, x: 0.8, y: 0.7 },
+    ],
+  };
+  const projected = projectReviewCursorMotions([motion], map);
+  expect(projected?.[0]?.inherit).toEqual({ appearance: true, path: true });
+  expect(projectReviewCursorMotions([motion], map)).toEqual(projected);
+});

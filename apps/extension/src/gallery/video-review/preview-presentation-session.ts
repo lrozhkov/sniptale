@@ -8,6 +8,13 @@ import { quickEditMotionBlurCameras } from '../../features/video/review/advanced
 import type { QuickEditCameraTransform } from '../../features/video/review/advanced/types';
 import { createEffectRuntimeSandboxExecutor } from '../../workflows/video/effect-runtime-sandbox';
 import { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
+import { createReviewRecordedCursorHistoryCache } from '../../workflows/video-review/recording-render';
+import {
+  hasActiveReviewRecordedCursorOverlay,
+  hasUsableRecordedCursorTrack,
+  isQuickEditCursorMotionPathInherited,
+} from '../../features/video/review/advanced/cursor-appearance';
+import type { ReviewPreviewRecordingHistorySource } from './use-recording-history';
 import {
   isRecordedCameraPathRefresh,
   sameReviewPreviewSceneKey,
@@ -149,6 +156,12 @@ class ManualPresentationSession {
   private cameraDescription: Description | null = null;
   private resultTime = 0;
   private front: PresentedFrame | null = null;
+  private cursorHistory: {
+    sourceIdentity: string;
+    project: ReviewPreviewRecordingHistorySource['project'];
+    telemetry: ReviewPreviewRecordingHistorySource['telemetry'];
+    cache: ReturnType<typeof createReviewRecordedCursorHistoryCache>;
+  } | null = null;
   private cameraSource: CameraSource | null = null;
   private cameraEvidence = 0;
   private cameraState: PresentationCameraState = { phase: 'loading', duration: 0, ready: false };
@@ -804,6 +817,52 @@ class ManualPresentationSession {
     }
   };
 
+  private disposeCursorHistory() {
+    this.cursorHistory?.cache.dispose();
+    this.cursorHistory = null;
+  }
+
+  private transitionRecordedCursorAt(
+    description: Description,
+    transition: Parameters<typeof captureReviewPreviewFrame>[0]['transition']
+  ): RenderFrame['recordedCursorAt'] {
+    if (!needsTransitionRecordedCursor(description.scene, transition)) return undefined;
+    const source = this.latest().input.recordingHistory;
+    if (!source || source.sourceIdentity !== this.sourceIdentity) {
+      this.disposeCursorHistory();
+      return undefined;
+    }
+    if (
+      !this.cursorHistory ||
+      this.cursorHistory.sourceIdentity !== source.sourceIdentity ||
+      this.cursorHistory.project !== source.project ||
+      this.cursorHistory.telemetry !== source.telemetry
+    ) {
+      this.disposeCursorHistory();
+      this.cursorHistory = {
+        sourceIdentity: source.sourceIdentity,
+        project: source.project,
+        telemetry: source.telemetry,
+        cache: createReviewRecordedCursorHistoryCache({
+          project: source.project,
+          telemetry: source.telemetry,
+          sourceDuration: source.sourceDuration,
+        }),
+      };
+    }
+    const active = this.cursorHistory;
+    return async (sourceTime, signal) => {
+      signal.throwIfAborted();
+      if (this.disposed || this.cursorHistory !== active) return null;
+      try {
+        return await active.cache.read(sourceTime, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return null;
+      }
+    };
+  }
+
   private captureFrame(
     description: Description,
     video: HTMLVideoElement,
@@ -820,12 +879,14 @@ class ManualPresentationSession {
     const snapshot = this.latest();
     const cameraSource = this.cameraSource;
     const cameraState = this.cameraState;
+    const recordedCursorAt = this.transitionRecordedCursorAt(description, transition);
     const args = {
       video,
       description,
       sequence: this.sequence,
       time,
       transition,
+      ...(recordedCursorAt ? { recordedCursorAt } : {}),
       sourceTime: () => sourceTime,
       reserveSource: (bytes: number) =>
         this.admission.reserveSource(bytes, prepared.allocationAssets),
@@ -1823,6 +1884,7 @@ class ManualPresentationSession {
     this.reportClock(this.playing && !this.waiting && !this.diagnosed && !this.contextLost);
     if (!active) {
       this.clearFront();
+      this.disposeCursorHistory();
       this.cancelSourceFrameCallback();
       this.cameraSource?.dispose();
       this.cameraSource = null;
@@ -1841,6 +1903,7 @@ class ManualPresentationSession {
     this.cancelSourceFrameCallback();
     this.waiting = false;
     this.scheduler.invalidate();
+    this.disposeCursorHistory();
     this.renderer.dispose();
     this.resetSource();
     this.renderer = this.createRenderer();
@@ -1857,6 +1920,7 @@ class ManualPresentationSession {
     this.reportClock(false);
     this.cancelSourceFrameCallback();
     this.scheduler.dispose();
+    this.disposeCursorHistory();
     this.resetSource();
     for (const event of ['loadedmetadata', 'loadeddata', 'seeked', 'timeupdate'])
       this.video?.removeEventListener(event, this.ready);
@@ -1866,6 +1930,28 @@ class ManualPresentationSession {
     this.renderer.dispose();
     this.admission.resources.dispose();
   }
+}
+
+function needsTransitionRecordedCursor(
+  scene: Description['scene'],
+  transition: Parameters<typeof captureReviewPreviewFrame>[0]['transition']
+): boolean {
+  if (
+    !transition?.frames ||
+    transition.blend.plan.scope === 'video' ||
+    transition.blend.plan.type === 'fade-black'
+  )
+    return false;
+  if (hasActiveReviewRecordedCursorOverlay(scene.cursorAppearance, scene.recordedCursor))
+    return true;
+  return (
+    hasUsableRecordedCursorTrack(scene.recordedCursor) &&
+    Boolean(
+      scene.cursorMotions?.some(
+        (motion) => motion.enabled && isQuickEditCursorMotionPathInherited(motion)
+      )
+    )
+  );
 }
 
 function samePreviewSourceDemand(left: PreviewSourceDemand, right: PreviewSourceDemand): boolean {

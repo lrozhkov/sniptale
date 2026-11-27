@@ -8,8 +8,11 @@ import {
   deriveReviewCursorFocusPath,
   hasReviewCursorObservationsInInterval,
   resolveReviewCursorFocusPath,
-  type ReviewCursorFacts,
 } from './cursor-focus-path';
+import {
+  isQuickEditCursorMotionPathInherited,
+  type ReviewCursorRecordedFacts,
+} from './cursor-appearance';
 import { resolvePresentationSettings } from './presentation';
 import { resolveOriginalSourceAudio } from './original-audio-mutes';
 import { projectReviewVoiceover } from '../voiceover-edits';
@@ -125,24 +128,26 @@ interface QuickEditEffectiveState extends QuickEditEffectiveFeatures {
   text: QuickEditAdvancedState['text'];
   presentation: QuickEditAdvancedState['presentation'];
   annotationEffects: QuickEditAdvancedState['annotationEffects'];
+  cursorAppearance?: QuickEditAdvancedState['cursorAppearance'];
   cursorMotions?: QuickEditAdvancedState['cursorMotions'];
+  recordedCursor?: ReviewCursorRecordedFacts | null | undefined;
   originalAudio: QuickEditOriginalAudio;
   voiceover: readonly QuickEditAudioClip[];
   music: readonly QuickEditAudioClip[];
 }
 
 type CursorFactsInput = {
-  facts: ReviewCursorFacts | null;
+  facts: ReviewCursorRecordedFacts | null;
   source: { width: number; height: number; duration: number };
 };
 interface CursorRegionCache {
   key: string;
-  facts: ReviewCursorFacts | null | undefined;
+  facts: ReviewCursorRecordedFacts | null | undefined;
   paths: ReturnType<typeof createCursorPaths>;
   project(region: QuickEditZoomRegion): QuickEditZoomRegion;
 }
 const cursorRegions = new WeakMap<
-  QuickEditAdvancedState | ReviewCursorFacts,
+  QuickEditAdvancedState | ReviewCursorRecordedFacts,
   CursorRegionCache[]
 >();
 
@@ -169,16 +174,21 @@ export function resolveQuickEditEffectiveState(
       ))
       ? state.annotationEffects
       : undefined;
+  const cursorTrackActive =
+    advanced && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false;
   return {
     ...features,
     ...(state.sourceFilters ? { sourceFilters: state.sourceFilters } : {}),
     ...(advanced && state.sourceStyles?.length ? { sourceStyles: state.sourceStyles } : {}),
-    cursorMotions:
-      advanced && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-        ? usesResultCursorClock(state)
-          ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
-          : state.cursorMotions
-        : undefined,
+    ...(cursorTrackActive && state.cursorAppearance
+      ? { cursorAppearance: state.cursorAppearance }
+      : {}),
+    cursorMotions: cursorTrackActive
+      ? usesResultCursorClock(state)
+        ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
+        : state.cursorMotions
+      : undefined,
+    ...(cursorTrackActive && cursorFacts?.facts ? { recordedCursor: cursorFacts.facts } : {}),
     zoomRegions: resolveCursorRegions(state, features, cursorFacts),
     background: advanced ? state.background : { enabled: false },
     canvas: advanced ? state.canvas : undefined,
@@ -246,12 +256,13 @@ function resolveCursorRegions(
         ? (region.cursorComposition?.mode ?? 'off') !== 'off'
         : (region.followCursor ?? state.cursorFocusPath?.mode === 'follow')
     );
+  const manualCursorMotions =
+    state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
+      ? state.cursorMotions?.filter((motion) => !isQuickEditCursorMotionPathInherited(motion))
+      : undefined;
   const key = JSON.stringify({
     needsCursor,
-    cursorMotions:
-      state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-        ? state.cursorMotions
-        : undefined,
+    cursorMotions: manualCursorMotions,
     defaults: state.cameraFollowDefaults,
     applied: features.zoomApplied,
     path: state.cursorFocusPath,
@@ -287,10 +298,7 @@ function resolveCursorRegions(
     needsCursor,
     source: cursorFacts?.source,
     segments: state.cursorFocusPath?.segments,
-    cursorMotions:
-      state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-        ? state.cursorMotions
-        : undefined,
+    cursorMotions: manualCursorMotions,
   });
   const paths =
     previous?.paths ??
@@ -322,12 +330,16 @@ function createCursorPaths(
       : state.cursorFocusPath
     : undefined;
   const resultClock = usesResultCursorClock(state);
-  const motions =
+  // Inherited-path Gallery clips follow recorded observations; dormant manual points must not override camera follow.
+  const manualPathMotions =
     needsCursor && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-      ? resultClock
-        ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
-        : state.cursorMotions
+      ? state.cursorMotions?.filter((motion) => !isQuickEditCursorMotionPathInherited(motion))
       : undefined;
+  const motions = manualPathMotions
+    ? resultClock
+      ? projectReviewCursorMotions(manualPathMotions, state.audio.voiceoverSegments)
+      : manualPathMotions
+    : undefined;
   const cursorPath = withCursorMotionPath(
     resultClock ? projectReviewCursorPath(basePath, state.audio.voiceoverSegments) : basePath,
     motions
@@ -492,6 +504,8 @@ export function resolveQuickEditExportPlan(args: {
   presentationAudioPresent?: boolean;
   /** Actual retained main-time cues, resolved from immutable normalized telemetry. */
   actionAudioPresent?: boolean;
+  /** True when separable recorded cursor observations are available for track appearance overrides. */
+  recordedCursorAvailable?: boolean;
   videoRenderAvailable?: boolean;
   videoCopyBoundaries?: readonly number[];
 }): QuickEditExportPlan {
@@ -575,7 +589,13 @@ export function resolveQuickEditExportPlan(args: {
   if (effective.webcam) visual.push('webcam');
   if (features.watermarkApplied) visual.push('watermark');
   if (features.captionsApplied) visual.push('captions');
-  if (effective.cursorMotions?.some((m) => m.enabled)) visual.push('cursor-motion');
+  if (
+    effective.cursorMotions?.some((m) => m.enabled) ||
+    (args.recordedCursorAvailable === true &&
+      effective.cursorAppearance !== undefined &&
+      effective.cursorAppearance.mode !== 'inherit')
+  )
+    visual.push('cursor-motion');
   if (effective.annotationEffects) visual.push('annotation-effects');
   if (features.zoomApplied && effective.zoomRegions.length > 0) visual.push('zoom');
   if (features.backgroundApplied) visual.push('background');
@@ -618,6 +638,7 @@ export function hasSuppressedAdvancedFeatures(state: QuickEditAdvancedState): bo
     !!state.clickAnimations?.some((item) => item.effect !== 'off') ||
     !!state.actionAudio?.some((item) => item.enabled && item.presetId && item.volume > 0) ||
     !!state.cursorMotions?.length ||
+    (!!state.cursorAppearance && state.cursorAppearance.mode !== 'inherit') ||
     !!state.canvas ||
     !!state.windowHeader ||
     !!state.sourceStyles?.length ||

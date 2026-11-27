@@ -8467,7 +8467,22 @@
       "cursorMotionPoints": "Points",
       "audioFades": "Fades",
       "cursorMotionPointX": "X",
-      "cursorMotionPointY": "Y"
+      "cursorMotionPointY": "Y",
+      "cursorAppearanceTitle": "Appearance",
+      "cursorAppearanceMode": "Display mode",
+      "cursorAppearanceRecorded": "Recorded",
+      "cursorAppearanceDynamic": "Dynamic",
+      "cursorAppearanceFixed": "Fixed",
+      "cursorAppearanceDynamicShapeHint": "Shape follows recorded cursor actions; ordinary moves use the arrow.",
+      "cursorAppearanceHistoryLoading": "Loading recorded cursor history. Your selected appearance is preserved.",
+      "cursorAppearanceHistoryPartial": "Recorded cursor history is incomplete. Missing intervals stay empty.",
+      "cursorAppearanceHistoryUnavailable": "Recorded cursor history is unavailable. Your saved appearance is preserved.",
+      "cursorAppearanceEmbeddedFallback": "The cursor is already baked into this video. Track appearance applies only to manual cursor clips.",
+      "cursorMotionPathTitle": "Trajectory",
+      "cursorMotionPathMode": "Path source",
+      "cursorPathRecorded": "Recorded",
+      "cursorPathManual": "Custom path",
+      "cursorMotionRecordedPathHint": "This interval follows the recorded cursor trajectory. Switch to Custom path to edit manual points."
     },
     "recovery": {
       "checkingTitle": "Checking local data",

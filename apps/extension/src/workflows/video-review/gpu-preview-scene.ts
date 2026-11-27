@@ -2,7 +2,8 @@ import {
   hasSourceImageFilters,
   sourceImageFilterPlaneSize,
 } from '../../features/image-filters/contract';
-import { cursorMotionArtwork } from '../../features/video/project/cursor-motion/paint';
+import { projectCursorArtwork } from '../../features/video/project/cursor-motion/paint';
+import { resolveReviewCursorFrame } from '../../features/video/review/advanced/cursor-appearance';
 import { resolveGpuPreviewGroupRasters } from '../../features/video/composition/canvas/gpu-preview-plan';
 import { preparedSourceGpuLayers } from '../../features/video/composition/export-enhancement/prepared-source';
 import type { ReviewExportSamplingFrame } from './export-source-sampling';
@@ -174,13 +175,14 @@ export async function buildReviewGpuScene(args: {
       ? {}
       : { cache: { key: 'background', revision: artwork.backgroundRevision } }),
   };
-  const cursor = cursorMotionArtwork(
-    currentScene.cursorMotions,
+  const resolvedCursor = resolveReviewCursorFrame({
+    cursorMotions: currentScene.cursorMotions,
+    cursorAppearance: currentScene.cursorAppearance,
+    recordedFacts: currentScene.recordedCursor,
     sourceTime,
-    base.videoRect,
-    currentScene.source.height,
-    currentGeometry.resultTime
-  );
+    resultTime: currentGeometry.resultTime,
+  });
+  const cursor = projectCursorArtwork(resolvedCursor, base.videoRect, currentScene.source.height);
   const visibleVideo = base.visibleVideoRect ?? base.videoRect;
   const clampVideoTop =
     header &&
@@ -286,16 +288,10 @@ export async function buildReviewGpuScene(args: {
     );
     const plane = reviewGpuSourcePlane(pose.layout, currentScene.background);
     const planeLayers = originalLayers.map((layer) => {
-      if (cursor && layer.source === cursor.canvas)
+      if (cursor && resolvedCursor && layer.source === cursor.canvas)
         return {
           ...layer,
-          rect: cursorMotionArtwork(
-            currentScene.cursorMotions,
-            sourceTime,
-            plane.video,
-            currentScene.source.height,
-            currentGeometry.resultTime
-          )!.rect,
+          rect: projectCursorArtwork(resolvedCursor, plane.video, currentScene.source.height)!.rect,
           clip: { rect: plane.clip, radius: radius * plane.clipScale },
         };
       if (layer.source === artwork.decoration)

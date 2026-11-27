@@ -1,4 +1,8 @@
-import { cursorMotionArtwork } from '../../features/video/project/cursor-motion/paint';
+import { projectCursorArtwork } from '../../features/video/project/cursor-motion/paint';
+import {
+  resolveReviewCursorFrame,
+  type ReviewCursorRecordedFacts,
+} from '../../features/video/review/advanced/cursor-appearance';
 import { isCanvasCommentVisibleAt } from '../../features/video/review/comments';
 import { quickEditPlaneProjection } from '../../features/video/composition/motion/spatial-geometry';
 import {
@@ -7,7 +11,11 @@ import {
 } from '../../features/video/review/click-animation';
 import { evaluateQuickEditBordersAtTime } from '../../features/video/review/advanced/border';
 import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
-import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditCursorAppearance,
+  QuickEditCursorMotion,
+  QuickEditZoomRegion,
+} from '../../features/video/review/advanced/types';
 import {
   computeQuickEditSceneCamera,
   computeQuickEditSpatialWindow,
@@ -35,7 +43,9 @@ import type { ReviewExportSamplingFrame } from './export-source-sampling';
 /** Sharp content annotations project together; viewport comments remain in output space. */
 export function drawReviewSceneOverlays(args: {
   scene: Parameters<typeof drawReviewSceneComments>[1] & {
-    cursorMotions?: import('../../features/video/project/cursor-motion').CursorMotion[] | undefined;
+    cursorAppearance?: QuickEditCursorAppearance | undefined;
+    cursorMotions?: QuickEditCursorMotion[] | undefined;
+    recordedCursor?: ReviewCursorRecordedFacts | null | undefined;
     layout: ReturnType<
       typeof import('../../features/video/review/advanced/scene').computeQuickEditSceneLayout
     >;
@@ -126,12 +136,17 @@ export function drawReviewSceneOverlays(args: {
   const clicks =
     args.exportSampling?.plan.clickFrames ??
     evaluateReviewClicks(args.clicks ?? [], args.globalResultTime);
-  const cursor = cursorMotionArtwork(
-    scene.cursorMotions,
-    scene.sourceTime ?? 0,
+  const resolvedCursor = resolveReviewCursorFrame({
+    cursorMotions: scene.cursorMotions,
+    cursorAppearance: scene.cursorAppearance,
+    recordedFacts: scene.recordedCursor,
+    sourceTime: scene.sourceTime,
+    resultTime: args.globalResultTime,
+  });
+  const cursor = projectCursorArtwork(
+    resolvedCursor,
     overlayLayout.videoTransform,
-    (args.sourceWidth * overlayLayout.videoTransform.height) / overlayLayout.videoTransform.width,
-    args.globalResultTime
+    (args.sourceWidth * overlayLayout.videoTransform.height) / overlayLayout.videoTransform.width
   );
   const hasContentComment = burned.some(
     (comment) =>

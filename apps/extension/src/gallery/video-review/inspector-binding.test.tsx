@@ -261,6 +261,7 @@ function ReviewInspectorBinding(props: FixtureProps) {
         setWindowHeader: state.setWindowHeader,
         setSourceFilters: state.setSourceFilters,
         setCameraFollowDefaults: state.setCameraFollowDefaults,
+        setCursorAppearance: state.setCursorAppearance,
         beforeAction: state.beforeAction,
         run: state.run,
         runComposer: state.runComposer,

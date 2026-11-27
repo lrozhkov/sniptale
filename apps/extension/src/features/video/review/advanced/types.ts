@@ -21,7 +21,7 @@ export type { QuickEditVoiceoverAnchor } from '../time-segment';
 import type { QuickEditWebcam } from './webcam';
 import type { ReviewSpeechTranscript } from '../speech-transcript';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 41;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 42;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -302,6 +302,8 @@ export interface QuickEditAdvancedContent {
   sourceFilters?: import('../../../image-filters/contract').SourceImageFilterStack;
   /** Non-overlapping authored overrides of the base background, window header, and source filters. */
   sourceStyles?: QuickEditSourceStyle[];
+  /** Gallery cursor track appearance; absent on legacy workspaces until explicitly edited. */
+  cursorAppearance?: QuickEditCursorAppearance;
   cursorMotionEnabled?: boolean;
   cursorMotions?: QuickEditCursorMotion[];
   cameraFollowDefaults?: import('../../project/camera/cursor-policy').CameraFollowSettings;
@@ -327,8 +329,30 @@ export interface QuickEditAdvancedContent {
   audio: QuickEditAudioState;
 }
 
+export type QuickEditCursorAppearanceMode = 'inherit' | 'dynamic' | 'fixed';
+
+export type QuickEditCursorAppearanceSet = 'apple';
+
+export interface QuickEditCursorAppearance {
+  mode: QuickEditCursorAppearanceMode;
+  set: QuickEditCursorAppearanceSet;
+  shape: import('../../project/cursor-motion').CursorMotionShape;
+  size: number;
+  color: string;
+  outline: string;
+  shadow: boolean;
+}
+
+export interface QuickEditCursorMotionInherit {
+  appearance?: true;
+  path?: true;
+}
+
 export type QuickEditCursorMotion = import('../../project/cursor-motion').CursorMotion &
-  ReviewVisualPlacement;
+  ReviewVisualPlacement & {
+    /** Gallery-only inheritance flags; absent on legacy clips means explicit custom style and path. */
+    inherit?: QuickEditCursorMotionInherit;
+  };
 
 export type QuickEditSourceStyleFamily = 'background' | 'windowHeader' | 'sourceFilters';
 

@@ -41,7 +41,9 @@ import type { ReviewWebcamStageBinding } from './webcam-overlay';
  */
 type ReviewStageBindingProps = {
   previewOverlay?: ReactNode;
-  cursorMotions?: import('../../features/video/project/cursor-motion').CursorMotion[] | undefined;
+  cursorAppearance?: Parameters<typeof ReviewStage>[0]['cursorAppearance'];
+  cursorMotions?: Parameters<typeof ReviewStage>[0]['cursorMotions'];
+  recordedCursor?: Parameters<typeof ReviewStage>[0]['recordedCursor'];
   cursorPath?: Parameters<typeof ReviewStage>[0]['cursorPath'];
   captions?: Parameters<typeof ReviewStage>[0]['captions'];
   annotationEffects?: Parameters<typeof ReviewStage>[0]['annotationEffects'];
@@ -368,7 +370,9 @@ export function ReviewStageBinding(props: ReviewStageBindingProps) {
         webcam={props.webcam}
         focusPicker={props.focusPicker}
         cursorPath={props.cursorPath}
+        cursorAppearance={props.cursorAppearance}
         cursorMotions={props.cursorMotions}
+        recordedCursor={props.recordedCursor}
         backgroundImageUrl={image.url}
         backgroundPending={props.backgroundPending}
         cutPreview={props.cutPreview}

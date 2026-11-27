@@ -10,6 +10,7 @@ import {
   ReviewCursorMotionInspector,
   ReviewCursorMotionTrack,
   ReviewCursorMotionAdd,
+  ReviewCursorMotionAddPoint,
 } from './cursor-motion-editor';
 import { reviewSelectionSeekTarget } from './use-review-selection';
 import { createTrackProjection } from './track-projection';
@@ -122,10 +123,14 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     admitted = true;
     click('cursorMotionAdd');
     expect(editor.selected?.points).toHaveLength(2);
+    expect(editor.selected?.inherit).toEqual({ appearance: true });
     expect(editor.pointId).toBeUndefined();
     const id = editor.selected!.id;
     expect(editor.overlay?.path.segments[0]?.start).toBe(0);
     act(() => setTime(1));
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-path"]')!.click()
+    );
     expect(host.querySelectorAll('.review-cursor-point-row')).toHaveLength(0);
     const pointRows = () => [
       ...host.querySelectorAll<HTMLButtonElement>('.review-cursor-point-row'),
@@ -164,13 +169,20 @@ it('authors cursor intervals and points; edits, copies and toggles without accep
     act(() => editor.overlay!.onChange({ ...path, segments: [] }));
     act(() => drawer()?.querySelector<HTMLButtonElement>('header button')?.click());
     expect(drawer()).toBeNull();
-    const appearance = [...host.querySelectorAll('summary')].find(
-      (element) => element.textContent === 'videoEditor.effectsLibrary.objectAppearance'
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-appearance"]')!.click()
     );
-    expect(appearance).toBeDefined();
-    act(() => appearance?.click());
+    expect(
+      host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.cursorShapePointer"]')
+        ?.disabled
+    ).toBe(true);
+    click('styleModeCustom');
+    expect(editor.selected!.inherit).toBeUndefined();
     click('cursorShapePointer');
     expect(editor.selected!.shape).toBe('pointer');
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-path"]')!.click()
+    );
     expect(pointRows().map((row) => row.getAttribute('aria-label'))).toEqual([
       'gallery.videoReview.focusKeyStart',
       'gallery.videoReview.cursorMotionPoint',
@@ -683,6 +695,243 @@ it('retains the last visible Cursor point phase instead of clamping into a Cut-h
     dispatchPointer(pill, 'pointerup', 350, 2);
     expect(onChange).toHaveBeenCalledTimes(2);
     expect(onChange.mock.calls[1]![0][0].points[3].at).toBeCloseTo(0.7, 6);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('toggles appearance and path inherit independently, keeping dormant values and clearing point selection', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const projection = createTrackProjection(10, []);
+  const readyHistory = {
+    status: 'ready' as const,
+    hasRecordedTrack: true,
+    embeddedFallback: false,
+    canRenderRecordedOverlay: true,
+  };
+  let editor!: ReturnType<typeof useReviewCursorMotions>;
+  let currentSelection: ReviewSelection = { kind: 'cursor-motion', id: 'clip', pointId: 'p1' };
+  const initialAdvanced: QuickEditAdvancedState = {
+    ...createQuickEditAdvancedState(),
+    cursorAppearance: {
+      mode: 'fixed',
+      set: 'apple',
+      shape: 'grab',
+      size: 64,
+      color: '#112233',
+      outline: '#ffffff',
+      shadow: false,
+    },
+    cursorMotions: [
+      {
+        id: 'clip',
+        start: 1,
+        end: 6,
+        timeDomain: 'result',
+        enabled: true,
+        shape: 'pointer',
+        size: 36,
+        color: '#cc0000',
+        outline: '#eeeeee',
+        shadow: true,
+        easing: 'linear',
+        points: [
+          { id: 'p0', at: 0, x: 0.1, y: 0.2 },
+          { id: 'p1', at: 0.5, x: 0.4, y: 0.6 },
+          { id: 'p2', at: 1, x: 0.9, y: 0.8 },
+        ],
+      },
+    ],
+  };
+
+  function Harness() {
+    const [advanced, setAdvanced] = useState(initialAdvanced);
+    const latestAdvanced = useRef(advanced);
+    latestAdvanced.current = advanced;
+    const [selection, setSelection] = useState<ReviewSelection>(currentSelection);
+    currentSelection = selection;
+    editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({
+        duration: 10,
+        time: 3,
+        resultTime: 3,
+        advanced: latestAdvanced.current,
+        selection,
+      })),
+      advanced,
+      time: 3,
+      duration: 10,
+      selection,
+      onChange: (cursorMotions) => {
+        latestAdvanced.current = { ...latestAdvanced.current, cursorMotions };
+        setAdvanced((prev) => ({ ...prev, cursorMotions }));
+      },
+      onEnabledChange: vi.fn(),
+      select: (next) => setSelection(next),
+      seek: vi.fn(),
+      canStart: () => true,
+      setMessage: vi.fn(),
+      projection,
+      historyCapability: readyHistory,
+    });
+    return (
+      <>
+        <ReviewCursorMotionAddPoint editor={editor} busy={false} />
+        <ReviewCursorMotionTrack editor={editor} busy={false} projection={projection} />
+        <InspectorLayout>
+          <ReviewCursorMotionInspector editor={editor} busy={false} />
+        </InspectorLayout>
+      </>
+    );
+  }
+
+  try {
+    act(() => root.render(<Harness />));
+    // Legacy clip without inherit keeps explicit custom style and manual path with selected interior point.
+    expect(editor.selected?.inherit).toBeUndefined();
+    expect(editor.pointId).toBe('p1');
+    expect(editor.overlay).toBeDefined();
+    expect(host.querySelectorAll('[data-motion-point]')).toHaveLength(3);
+
+    // Switch Appearance to Track default: dormant local style stays intact.
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.styleModeTrackDefault"]'
+        )!
+        .click()
+    );
+    expect(editor.selected?.inherit).toEqual({ appearance: true });
+    expect(editor.selected?.shape).toBe('pointer');
+    expect(editor.selected?.color).toBe('#cc0000');
+    expect(editor.selected?.size).toBe(36);
+
+    // Switch to Path tab and switch Trajectory to Recorded: clears selected pointId, hides markers/overlay, disables Add Point.
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-path"]')!.click()
+    );
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.cursorPathRecorded"]')!
+        .click()
+    );
+    expect(editor.selected?.inherit).toEqual({ appearance: true, path: true });
+    expect(currentSelection).toEqual({ kind: 'cursor-motion', id: 'clip' });
+    expect(editor.pointId).toBeUndefined();
+    expect(editor.overlay).toBeUndefined();
+    expect(host.querySelectorAll('[data-motion-point]')).toHaveLength(0);
+    expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBeNull();
+    const toolbarAddPoint = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.cursorMotionAddPoint"]'
+    )!;
+    expect(toolbarAddPoint).not.toBeNull();
+    expect(toolbarAddPoint.disabled).toBe(true);
+
+    // Blocked manual point mutations on recorded path keep dormant points untouched.
+    act(() => editor.addPoint());
+    act(() => editor.movePoint('clip', 'p1', 0.7));
+    act(() => editor.deletePoint('clip', 'p1'));
+    expect(editor.selected?.points).toHaveLength(3);
+    expect(editor.selected?.points[1]?.at).toBe(0.5);
+    expect(editor.selected?.easing).toBe('linear');
+
+    // Pill interval remains selectable and resizable while recorded path is active.
+    act(() => editor.move('clip', 2, 7));
+    expect(editor.selected?.start).toBe(2);
+    expect(editor.selected?.end).toBe(7);
+
+    // Switch back to Custom path and Custom appearance: dormant points, easing, and local style return intact.
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.cursorPathManual"]')!
+        .click()
+    );
+    expect(editor.selected?.inherit).toEqual({ appearance: true });
+    expect(editor.overlay).toBeDefined();
+    expect(host.querySelectorAll('[data-motion-point]')).toHaveLength(3);
+    expect(editor.selected?.points.map((point) => point.id)).toEqual(['p0', 'p1', 'p2']);
+    expect(editor.selected?.easing).toBe('linear');
+
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-appearance"]')!.click()
+    );
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.styleModeCustom"]')!
+        .click()
+    );
+    expect(editor.selected?.inherit).toBeUndefined();
+    expect(editor.selected?.shape).toBe('pointer');
+    expect(editor.selected?.color).toBe('#cc0000');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hides the recorded path toggle on imported video without recorded cursor history', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced: QuickEditAdvancedState = {
+    ...createQuickEditAdvancedState(),
+    cursorMotions: [
+      {
+        id: 'clip',
+        start: 0,
+        end: 3,
+        timeDomain: 'result',
+        enabled: true,
+        inherit: { appearance: true },
+        shape: 'arrow',
+        size: 48,
+        color: '#000000',
+        outline: '#ffffff',
+        shadow: true,
+        easing: 'smooth',
+        points: [
+          { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+          { id: 'p1', at: 1, x: 0.8, y: 0.8 },
+        ],
+      },
+    ],
+  };
+  function Harness() {
+    const editor = useReviewCursorMotions({
+      commands: createReviewCommandFixture(() => ({ duration: 10, time: 1, advanced })),
+      advanced,
+      time: 1,
+      duration: 10,
+      selection: { kind: 'cursor-motion', id: 'clip' },
+      onChange: vi.fn(),
+      onEnabledChange: vi.fn(),
+      select: vi.fn(),
+      seek: vi.fn(),
+      canStart: () => true,
+      setMessage: vi.fn(),
+    });
+    return (
+      <InspectorLayout>
+        <ReviewCursorMotionInspector editor={editor} busy={false} />
+      </InspectorLayout>
+    );
+  }
+  try {
+    act(() => root.render(<Harness />));
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-path"]')!.click()
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.cursorMotionPathMode"]')).toBeNull();
+    expect(
+      host.querySelector('[data-ui="gallery.videoReview.cursorMotionEndpoints"]')
+    ).not.toBeNull();
   } finally {
     act(() => root.unmount());
     host.remove();

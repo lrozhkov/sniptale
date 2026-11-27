@@ -28,6 +28,7 @@ const advancedLabels = {
   audio: null,
   sourceFilters: 'videoEditor.sidebar.sourceFiltersTitle',
   sourceStyles: null,
+  cursorAppearance: 'gallery.videoReview.cursorMotionTrack',
   cursorMotionEnabled: null,
   cursorMotions: null,
   cameraFollowDefaults: null,

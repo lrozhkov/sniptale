@@ -67,6 +67,7 @@ import {
   resolveQuickEditEffectiveState,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
+import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
 import { saveRecordingsBatchSafely } from '../media-hub/store';
 import { resolveReviewAssetBytes } from './asset-bytes';
 import { loadVideoReviewSource } from './source';
@@ -381,6 +382,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const plan = configuredReviewExportPlan({
     includeBookends,
     recordingHistory: !!original.historyProject,
+    recordedCursorAvailable: hasUsableRecordedCursorTrack(original.telemetry),
     index,
     renderSettings,
     document: { ...document, edits },

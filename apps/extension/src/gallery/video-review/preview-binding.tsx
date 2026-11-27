@@ -48,7 +48,9 @@ type ReviewPreviewScene = Pick<
   | 'comments'
   | 'annotations'
   | 'overlaysVisible'
+  | 'cursorAppearance'
   | 'cursorMotions'
+  | 'recordedCursor'
   | 'annotationEffects'
   | 'captions'
   | 'keyCues'
@@ -293,7 +295,9 @@ function ReviewPreviewStage(
       previewOverlay={props.previewOverlay}
       captions={scene.captions}
       onCaptionSelect={commands.onCaptionSelect}
+      cursorAppearance={scene.cursorAppearance}
       cursorMotions={scene.cursorMotions}
+      recordedCursor={scene.recordedCursor}
       cursorPath={
         sceneEditable &&
         overlays.advanced &&

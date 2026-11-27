@@ -26,6 +26,7 @@ function reviewPreviewRenderFrame(
     sequence: number;
     time: number;
     transition: ReturnType<ReturnType<typeof useReviewCutTransitionProvider>['read']>;
+    recordedCursorAt?: RenderFrame['recordedCursorAt'];
   },
   sourceTime: number,
   source: RenderFrame['source'],
@@ -44,6 +45,7 @@ function reviewPreviewRenderFrame(
     ...(args.transition?.frames
       ? { transition: { blend: args.transition.blend, frames: args.transition.frames } }
       : {}),
+    ...(args.recordedCursorAt ? { recordedCursorAt: args.recordedCursorAt } : {}),
   };
 }
 
@@ -100,6 +102,7 @@ export function captureReviewPreviewFrame(args: {
   sequence: number;
   time: number;
   transition: ReturnType<ReturnType<typeof useReviewCutTransitionProvider>['read']>;
+  recordedCursorAt?: RenderFrame['recordedCursorAt'];
   sourceTime(): number;
   reserveSource(bytes: number): { release(): void };
   captureCamera(): ReviewWebcamFrameLease | undefined;
@@ -193,6 +196,7 @@ export function captureDecodedReviewPreviewFrame(args: {
   sequence: number;
   time: number;
   transition: ReturnType<ReturnType<typeof useReviewCutTransitionProvider>['read']>;
+  recordedCursorAt?: RenderFrame['recordedCursorAt'];
   reserveSource(bytes: number): { release(): void };
   captureCamera(): ReviewWebcamFrameLease | undefined;
 }) {

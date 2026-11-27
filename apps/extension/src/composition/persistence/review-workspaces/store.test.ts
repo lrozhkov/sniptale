@@ -1498,6 +1498,182 @@ it('publishes native text atomically through conflict, retry, history and reopen
   expect(authored((await openVideoWorkspace(id, source)).workspace)).toEqual(lane);
 });
 
+it('publishes cursorAppearance and motion inherit atomically on conflict, retry, undo/redo, reopen', async () => {
+  const { workspace } = await openVideoWorkspace(id, source);
+  const before = reviewAdvancedContentBaseline(workspace.advanced);
+  expect(before).not.toHaveProperty('cursorAppearance');
+
+  const cursorAppearance = {
+    mode: 'fixed' as const,
+    set: 'apple' as const,
+    shape: 'crosshair' as const,
+    size: 60,
+    color: '#224466',
+    outline: '#ffffff',
+    shadow: false,
+  };
+  const cursorMotions = [
+    {
+      id: 'cursor-clip',
+      start: 2,
+      end: 5,
+      timeDomain: 'result' as const,
+      enabled: true,
+      shape: 'grab' as const,
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth' as const,
+      points: [
+        { id: 'pt-0', at: 0, x: 0.15, y: 0.25, easing: 'linear' as const },
+        { id: 'pt-1', at: 1, x: 0.85, y: 0.75 },
+      ],
+      inherit: { appearance: true as const, path: true as const },
+    },
+  ];
+  const args = {
+    aggregateId: id,
+    expectedRevision: workspace.revision,
+    expectedSourceAssetId: workspace.sourceAssetId,
+    operation: {
+      id: 'cursor-appearance-add',
+      at: 1,
+      target: 'advancedContent' as const,
+      before,
+      after: { ...before, cursorAppearance, cursorMotions },
+    },
+  };
+
+  await expect(
+    commitVideoWorkspace({
+      ...args,
+      operation: {
+        ...args.operation,
+        after: { ...args.operation.after, schemaVersion: 41 as typeof before.schemaVersion },
+      },
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect((await readVideoWorkspace(id))?.workspace).toEqual(workspace);
+
+  harness.failure = true;
+  await expect(commitVideoWorkspace(args)).rejects.toMatchObject({ name: 'QuotaExceededError' });
+  expect((await readVideoWorkspace(id))?.workspace).toEqual(workspace);
+  harness.failure = false;
+
+  const [accepted, stale] = await Promise.allSettled([
+    commitVideoWorkspace(args),
+    commitVideoWorkspace({
+      ...args,
+      operation: { ...args.operation, id: 'parallel-cursor-appearance' },
+    }),
+  ]);
+  if (accepted.status !== 'fulfilled') throw accepted.reason;
+  expect(stale).toMatchObject({ status: 'rejected', reason: { code: 'conflict' } });
+
+  const { replayReviewHistory } = await import('../../../features/video/review/document');
+  const authored = (value: typeof workspace) =>
+    replayReviewHistory(
+      value.history,
+      value.cursor,
+      value.source,
+      reviewAdvancedContentBaseline(value.advanced)
+    ).advancedContent;
+
+  expect(authored(accepted.value.workspace).cursorAppearance).toEqual(cursorAppearance);
+  expect(authored(accepted.value.workspace).cursorMotions).toEqual(cursorMotions);
+
+  const undone = await moveVideoWorkspaceHistory({
+    ...args,
+    expectedRevision: accepted.value.workspace.revision,
+    direction: 'undo',
+  });
+  expect(authored(undone.workspace)).not.toHaveProperty('cursorAppearance');
+  expect(authored(undone.workspace).cursorMotions).toBeUndefined();
+
+  const redone = await moveVideoWorkspaceHistory({
+    ...args,
+    expectedRevision: undone.workspace.revision,
+    direction: 'redo',
+  });
+  expect(authored(redone.workspace).cursorAppearance).toEqual(cursorAppearance);
+  expect(authored(redone.workspace).cursorMotions).toEqual(cursorMotions);
+
+  const reopened = await openVideoWorkspace(id, source);
+  expect(authored(reopened.workspace).cursorAppearance).toEqual(cursorAppearance);
+  expect(authored(reopened.workspace).cursorMotions).toEqual(cursorMotions);
+});
+
+it('reopens v41 workspace and history with mixed anchored and overlapping unanchored cursor motions', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const mkMotion = (motionId: string, start: number, end: number) => ({
+    id: motionId,
+    start,
+    end,
+    timeDomain: 'result' as const,
+    enabled: true,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth' as const,
+    points: [
+      { id: `${motionId}-p0`, at: 0, x: 0.2, y: 0.2 },
+      { id: `${motionId}-p1`, at: 1, x: 0.8, y: 0.8 },
+    ],
+  });
+  const mixed = [
+    mkMotion('cursor-a', 1, 3),
+    mkMotion('cursor-b', 2, 4),
+    {
+      ...mkMotion('cursor-c', 5, 6),
+      visualAnchor: [{ start: 5, end: 6, offset: 0, rate: 1 }],
+    },
+  ];
+  const v41Advanced = {
+    ...opened.workspace.advanced,
+    schemaVersion: 41,
+    cursorMotionEnabled: true,
+    cursorMotions: mixed,
+  };
+  const before = {
+    ...reviewAdvancedContentBaseline(opened.workspace.advanced),
+    schemaVersion: 41,
+    cursorMotionEnabled: true,
+    cursorMotions: mixed,
+  };
+  const after = {
+    ...before,
+    cursorMotions: [mixed[0], mixed[1], { ...mixed[2], shape: 'pointer' as const }],
+  };
+  replaceLegacyWorkspaceFixture(rows, id, {
+    ...opened.workspace,
+    advanced: v41Advanced,
+    cursor: 0,
+    history: [{ id: 'v41-mixed-op', at: 2, target: 'advancedContent', before, after }],
+  });
+
+  const reopened = await openVideoWorkspace(id, source);
+  expect(reopened.workspace.advanced.cursorMotions).toEqual(mixed);
+  expect((await readVideoWorkspace(id))?.workspace.advanced.cursorMotions).toEqual(mixed);
+
+  const redone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: reopened.workspace.revision,
+    expectedSourceAssetId: reopened.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  const { replayReviewHistory } = await import('../../../features/video/review/document');
+  const replayed = replayReviewHistory(
+    redone.workspace.history,
+    redone.workspace.cursor,
+    redone.workspace.source,
+    reviewAdvancedContentBaseline(redone.workspace.advanced)
+  ).advancedContent;
+  expect(replayed.cursorMotions).toEqual(after.cursorMotions);
+});
+
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.
 vi.mock('../../../features/editor-history/policy', async (load) => ({
   ...(await load<typeof import('../../../features/editor-history/policy')>()),

@@ -18,6 +18,11 @@ import {
   changeOriginalAudioMute,
 } from '../../features/video/review/advanced/original-audio-mutes';
 import { reviewVoiceoverRange } from '../../features/video/review/voiceover-edits';
+import {
+  DEFAULT_QUICK_EDIT_CURSOR_STYLE,
+  isQuickEditCursorMotionAppearanceInherited,
+  isQuickEditCursorMotionPathInherited,
+} from '../../features/video/review/advanced/cursor-appearance';
 import { createTrackProjection } from './track-projection';
 import { translate, formatNumber, type AppLocale } from '../../platform/i18n';
 import type { ReviewAudioAsset } from './use-review-audio';
@@ -114,16 +119,37 @@ export function reviewTrackItems(args: {
       })),
     ];
   if (track === 'cursorMotion')
-    rows = (content.cursorMotions ?? []).map((m) => ({
-      id: m.id,
-      start: m.start,
-      end: m.end,
-      label: translate(reviewCursorMotionShapeTitleKeys[m.shape]),
-      detail: `${m.points.length} · ${m.size}px`,
-      selection: { kind: 'cursor-motion' as const, id: m.id },
-      timelineKey: `cursor-motion:${m.id}`,
-      removable: true,
-    }));
+    rows = (content.cursorMotions ?? []).map((m) => {
+      const appearanceInherited = isQuickEditCursorMotionAppearanceInherited(m);
+      const pathInherited = isQuickEditCursorMotionPathInherited(m);
+      const trackAppearance = content.cursorAppearance;
+      const size = appearanceInherited
+        ? (trackAppearance?.size ?? DEFAULT_QUICK_EDIT_CURSOR_STYLE.size)
+        : m.size;
+      const label =
+        appearanceInherited && trackAppearance?.mode === 'dynamic'
+          ? translate('gallery.videoReview.cursorAppearanceDynamic')
+          : translate(
+              reviewCursorMotionShapeTitleKeys[
+                appearanceInherited
+                  ? (trackAppearance?.shape ?? DEFAULT_QUICK_EDIT_CURSOR_STYLE.shape)
+                  : m.shape
+              ]
+            );
+      const pathDetail = pathInherited
+        ? translate('gallery.videoReview.cursorPathRecorded')
+        : String(m.points.length);
+      return {
+        id: m.id,
+        start: m.start,
+        end: m.end,
+        label,
+        detail: `${pathDetail} · ${size}px`,
+        selection: { kind: 'cursor-motion' as const, id: m.id },
+        timelineKey: `cursor-motion:${m.id}`,
+        removable: true,
+      };
+    });
   if (track === 'zoom') {
     const active = new Set(
       resolveQuickEditActiveFocusRegions(content.zoom.regions).map((item) => item.id)

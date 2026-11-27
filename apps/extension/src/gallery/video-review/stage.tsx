@@ -105,7 +105,9 @@ type ReviewStageCommentBinding = {
 
 type ReviewStageProps = {
   previewOverlay?: ReactNode;
-  cursorMotions?: import('../../features/video/project/cursor-motion').CursorMotion[] | undefined;
+  cursorAppearance?: Parameters<typeof useStagePresentation>[0]['cursorAppearance'];
+  cursorMotions?: Parameters<typeof useStagePresentation>[0]['cursorMotions'];
+  recordedCursor?: Parameters<typeof useStagePresentation>[0]['recordedCursor'];
   cursorPath?: Omit<Parameters<typeof ReviewCursorPathOverlay>[0], 'width' | 'height'> | undefined;
   annotationEditing?: ReviewAnnotationEditing | undefined;
   onAnnotationGeometry?: ReviewAnnotationEditing['editor']['setGeometry'] | undefined;

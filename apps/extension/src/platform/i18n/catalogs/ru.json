@@ -8467,7 +8467,22 @@
       "cursorMotionPoints": "Точки",
       "audioFades": "Нарастание и затухание",
       "cursorMotionPointX": "X",
-      "cursorMotionPointY": "Y"
+      "cursorMotionPointY": "Y",
+      "cursorAppearanceTitle": "Внешний вид",
+      "cursorAppearanceMode": "Режим отображения",
+      "cursorAppearanceRecorded": "По записи",
+      "cursorAppearanceDynamic": "Динамический",
+      "cursorAppearanceFixed": "Фиксированный",
+      "cursorAppearanceDynamicShapeHint": "Форма следует за записанными действиями; при обычном движении используется стрелка.",
+      "cursorAppearanceHistoryLoading": "Загружаем историю курсора. Выбранный внешний вид сохранён.",
+      "cursorAppearanceHistoryPartial": "История курсора неполная. На пропусках курсор не отображается.",
+      "cursorAppearanceHistoryUnavailable": "История курсора недоступна. Сохранённые настройки вида сохранены.",
+      "cursorAppearanceEmbeddedFallback": "Курсор уже впечён в это видео. Стиль дорожки применяется только к ручным элементам курсора.",
+      "cursorMotionPathTitle": "Траектория",
+      "cursorMotionPathMode": "Источник траектории",
+      "cursorPathRecorded": "Из записи",
+      "cursorPathManual": "Свой путь",
+      "cursorMotionRecordedPathHint": "Этот интервал следует за записанной траекторией курсора. Переключите на «Свой путь», чтобы редактировать точки."
     },
     "recovery": {
       "checkingTitle": "Проверяем локальные данные",

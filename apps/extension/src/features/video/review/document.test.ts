@@ -1277,3 +1277,100 @@ it('replays sourceStyles through baseline and undo/redo without mutating geometr
   expect(history).toEqual(historySnapshot);
   expect(baseline).toEqual(baselineSnapshot);
 });
+
+it('preserves cursorAppearance and motion inherit with dormant data across baseline, undo/redo, and retiming', () => {
+  const baselineWithoutAppearance = reviewAdvancedContentBaseline(createQuickEditAdvancedContent());
+  expect(baselineWithoutAppearance).not.toHaveProperty('cursorAppearance');
+
+  const appearance = {
+    mode: 'fixed' as const,
+    set: 'apple' as const,
+    shape: 'pointer' as const,
+    size: 52,
+    color: '#112233',
+    outline: '#ffffff',
+    shadow: true,
+  };
+  const motion = {
+    id: 'm-inherit',
+    start: 3,
+    end: 8,
+    timeDomain: 'result' as const,
+    enabled: true,
+    shape: 'grab' as const,
+    size: 40,
+    color: '#223344',
+    outline: '#eeeeee',
+    shadow: false,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.25, easing: 'linear' as const },
+      { id: 'p1', at: 1, x: 0.75, y: 0.8 },
+    ],
+    inherit: { appearance: true as const, path: true as const },
+  };
+  const authored = {
+    ...baselineWithoutAppearance,
+    cursorAppearance: appearance,
+    cursorMotions: [motion],
+  };
+  expect(reviewAdvancedContentBaseline(authored)).toEqual(authored);
+
+  const setOp = createReviewAdvancedContentOperation({
+    id: 'set-cursor-appearance',
+    at: 1,
+    before: baselineWithoutAppearance,
+    after: authored,
+  })!;
+  const resetOp = createReviewAdvancedContentOperation({
+    id: 'reset-cursor-appearance',
+    at: 2,
+    before: authored,
+    after: baselineWithoutAppearance,
+  })!;
+  const history: ReviewOperation[] = [setOp, resetOp];
+  expect(
+    replayReviewHistory(history, 0, source, baselineWithoutAppearance).advancedContent
+  ).not.toHaveProperty('cursorAppearance');
+  expect(
+    replayReviewHistory(history, 1, source, baselineWithoutAppearance).advancedContent
+  ).toEqual(authored);
+  expect(
+    replayReviewHistory(history, 2, source, baselineWithoutAppearance).advancedContent
+  ).not.toHaveProperty('cursorAppearance');
+
+  const freeze = {
+    id: 'freeze-cursor',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  };
+  const beforeRetime = {
+    annotations: [],
+    canvasComments: [],
+    edits: [freeze],
+    advancedContent: authored,
+  };
+  const resized = applyReviewOperation(
+    beforeRetime,
+    {
+      id: 'resize-freeze',
+      at: 3,
+      target: 'edit',
+      before: freeze,
+      after: { ...freeze, duration: 3 },
+    },
+    source
+  );
+  expect(resized.advancedContent.cursorAppearance).toEqual(appearance);
+  expect(resized.advancedContent.cursorMotions?.[0]).toEqual({
+    ...motion,
+    start: 3,
+    end: 9,
+  });
+});

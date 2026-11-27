@@ -2008,12 +2008,27 @@ it('forwards freezeSampleIdentity only during live GPU freeze without transition
     source: { kind: 'freeze', sourceTime: 1.25, mediaTime: 1.25, segmentId: 'freeze:0' },
   };
   const originalRead = f.cut.read;
-  f.cut.read = (() => ({
-    blend: {} as NonNullable<ReturnType<typeof f.cut.read>>['blend'],
-    frames: {} as NonNullable<ReturnType<typeof f.cut.read>>['frames'],
+  const blend = reviewCutTransitionAt(1, [
+    {
+      id: 'cut-after-freeze',
+      type: 'dissolve',
+      seam: 1,
+      before: 0.25,
+      after: 0.25,
+      left: { start: 0, end: 1.25 },
+      right: { start: 2, end: 3 },
+    },
+  ])!;
+  f.cut.read = () => ({
+    blend,
+    allocationBytes: null,
+    frames: {
+      left: { timestamp: 1.25, draw: vi.fn(), close: vi.fn() },
+      right: { timestamp: 2, draw: vi.fn(), close: vi.fn() },
+    },
     lease: { active: true, retain: () => () => {} },
     failed: false,
-  })) as unknown as typeof f.cut.read;
+  });
   expect(await captureOnce()).toBeUndefined();
   expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
   f.cut.read = originalRead;

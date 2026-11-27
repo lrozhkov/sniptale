@@ -18,6 +18,7 @@ import type { createReviewPreviewRenderer } from '../../workflows/video-review/r
 import type { ReviewCutPreviewBinding } from './cut-transition-preview';
 import type { ReviewWebcamStageBinding } from './webcam-overlay';
 import type { QuickEditWebcamPlacement } from '../../features/video/review/advanced/webcam';
+import type { ReviewPreviewRecordingHistorySource } from './use-recording-history';
 
 export type Renderer = ReturnType<typeof createReviewPreviewRenderer>;
 export type PresentedFrame = Awaited<ReturnType<Renderer['renderPresentation']>>;
@@ -33,6 +34,8 @@ export interface PresentationInput {
   video: RefObject<HTMLVideoElement | null>;
   host: RefObject<HTMLDivElement | null>;
   sourceIdentity: string;
+  /** Optional archive source for resolving distant transition endpoint cursor facts on demand. */
+  recordingHistory?: ReviewPreviewRecordingHistorySource | undefined;
   /** Originating session resources are read within the existing prepare transaction. */
   readAsset?: (reference: string, signal: AbortSignal) => Promise<Blob | null>;
   sourceFrameRate?: number | undefined;

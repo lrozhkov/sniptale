@@ -1,5 +1,9 @@
 import { parseReviewVisualAnchor } from '../visual-anchor';
 import type { QuickEditCursorMotion } from './types';
+import {
+  parseQuickEditCursorAppearance,
+  parseQuickEditCursorMotionInherit,
+} from './cursor-appearance';
 import { parseCameraSpatialMotion } from '../../project/motion/spatial';
 import { parseReviewInteractionTimeline } from '../interaction-timeline';
 
@@ -95,22 +99,45 @@ const MAX_QUICK_EDIT_AUDIO_CLIPS = 512;
 /** Quick-editor timeline coordinates are seconds, bounded like video project durations. */
 function parseReviewCursorMotions(
   raw: unknown,
-  allowPointEasing: boolean
+  allowPointEasing: boolean,
+  allowInherit: boolean
 ): QuickEditCursorMotion[] | null {
   if (!Array.isArray(raw) || raw.length > 512) return null;
-  if (!raw.some((entry) => isRecord(entry) && entry['visualAnchor'] !== undefined))
-    return parseCursorMotions(raw, { allowPointEasing });
+  const hasVisualAnchor = raw.some(
+    (entry) => isRecord(entry) && entry['visualAnchor'] !== undefined
+  );
+  const hasInherit = raw.some((entry) => isRecord(entry) && entry['inherit'] !== undefined);
+  if (!hasVisualAnchor && !hasInherit) return parseCursorMotions(raw, { allowPointEasing });
   const motions: QuickEditCursorMotion[] = [];
   const ids = new Set<string>();
   for (const entry of raw) {
     if (!isRecord(entry)) return null;
-    const { visualAnchor: value, ...fields } = entry;
+    const { visualAnchor: value, inherit: rawInherit, ...fields } = entry;
+    if (rawInherit !== undefined && !allowInherit) return null;
+    const inherit = parseQuickEditCursorMotionInherit(rawInherit);
+    if (inherit === null) return null;
     const motion = parseCursorMotions([fields], { allowPointEasing })?.[0];
     if (!motion || ids.has(motion.id)) return null;
     const visualAnchor = parseReviewVisualAnchor(value, motion.end - motion.start);
     if (visualAnchor === null || (visualAnchor && motion.phaseClock)) return null;
+    if (
+      !hasVisualAnchor &&
+      motion.enabled &&
+      motions.some(
+        (other) =>
+          other.enabled &&
+          other.timeDomain === motion.timeDomain &&
+          other.start < motion.end &&
+          other.end > motion.start
+      )
+    )
+      return null;
     ids.add(motion.id);
-    motions.push(visualAnchor ? { ...motion, visualAnchor } : motion);
+    motions.push({
+      ...motion,
+      ...(visualAnchor ? { visualAnchor } : {}),
+      ...(inherit ? { inherit } : {}),
+    });
   }
   return motions;
 }
@@ -727,6 +754,15 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     (cameraFollowDefaults && !supportsAdvancedSchema(raw['schemaVersion'], 20))
   )
     return null;
+  const cursorAppearance =
+    raw['cursorAppearance'] === undefined
+      ? undefined
+      : parseQuickEditCursorAppearance(raw['cursorAppearance']);
+  if (
+    cursorAppearance === null ||
+    (cursorAppearance !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 42))
+  )
+    return null;
   const cursorMotionEnabled = raw['cursorMotionEnabled'];
   if (
     cursorMotionEnabled !== undefined &&
@@ -738,7 +774,8 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
       ? undefined
       : parseReviewCursorMotions(
           raw['cursorMotions'],
-          supportsAdvancedSchema(raw['schemaVersion'], 38)
+          supportsAdvancedSchema(raw['schemaVersion'], 38),
+          supportsAdvancedSchema(raw['schemaVersion'], 42)
         );
   if (
     cursorMotions === null ||
@@ -891,6 +928,7 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
     ...(cameraFollowDefaults ? { cameraFollowDefaults } : {}),
     ...(cursorFocusPath ? { cursorFocusPath } : {}),
+    ...(cursorAppearance ? { cursorAppearance } : {}),
     ...(cursorMotions ? { cursorMotions } : {}),
     ...(cursorMotionEnabled === undefined ? {} : { cursorMotionEnabled }),
     zoom,
@@ -972,7 +1010,7 @@ function supportsAdvancedSchema(version: unknown, firstHistorical: number): bool
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

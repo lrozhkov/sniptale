@@ -8,6 +8,7 @@ import type {
   QuickEditSourceStyle,
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
+import type { ReviewCursorRecordedFacts } from '../../features/video/review/advanced/cursor-appearance';
 import type { CanvasCommentExport } from '../../features/video/review/comments';
 import type { ReviewClickCue } from '../../features/video/review/click-animation';
 import type { ReviewKeyCue } from '../../features/video/review/key-animation';
@@ -18,7 +19,10 @@ type Size = { width: number; height: number };
 
 export type PreviewSceneDimensions = { canonical: Size; backing: Size };
 export type PreviewScene = {
+  cursorAppearance?: QuickEditAdvancedState['cursorAppearance'];
   cursorMotions?: QuickEditAdvancedState['cursorMotions'];
+  /** Bounded recorded cursor window; identity-tracked without serializing raw samples. */
+  recordedCursor?: ReviewCursorRecordedFacts | null | undefined;
   annotationEffects?: Omit<ReviewAnnotationScene, 'planes'> | undefined;
   captions?:
     | {
@@ -72,13 +76,17 @@ export function createReviewPreviewSceneCapture(): (scene: PreviewScene) => Prev
     }
     return captured;
   };
-  return (scene) => ({
-    ...structuredClone({ ...scene, zoomRegions: [] }),
-    zoomRegions: scene.zoomRegions.map(({ cursorFocus, ...region }) => ({
-      ...structuredClone(region),
-      ...(cursorFocus ? { cursorFocus: captureContext(cursorFocus) } : {}),
-    })),
-  });
+  return (scene) => {
+    const { zoomRegions, recordedCursor, ...rest } = scene;
+    return {
+      ...structuredClone(rest),
+      ...(recordedCursor !== undefined ? { recordedCursor } : {}),
+      zoomRegions: zoomRegions.map(({ cursorFocus, ...region }) => ({
+        ...structuredClone(region),
+        ...(cursorFocus ? { cursorFocus: captureContext(cursorFocus) } : {}),
+      })),
+    };
+  };
 }
 
 type PathKey = { metadata: string; segments: string };
@@ -261,6 +269,7 @@ export type PreviewSceneKey = {
   camera: CameraKey;
   context: string;
   annotationSources: readonly string[];
+  recordedCursor: ReviewCursorRecordedFacts | null;
 };
 
 export function reviewPreviewSceneKey(scene: PreviewScene, context?: unknown): PreviewSceneKey {
@@ -295,6 +304,7 @@ export function reviewPreviewSceneKey(scene: PreviewScene, context?: unknown): P
       {
         ...scene,
         zoomRegions: undefined,
+        recordedCursor: undefined,
         sourceStyles: compactSourceStyles(scene.sourceStyles),
         ...(annotations
           ? {
@@ -313,6 +323,7 @@ export function reviewPreviewSceneKey(scene: PreviewScene, context?: unknown): P
     annotationSources: annotations?.snapshots.map((snapshot) => snapshot.source) ?? [],
     camera: cameraKey,
     context: JSON.stringify(context, orderedSceneValue) ?? '',
+    recordedCursor: scene.recordedCursor ?? null,
   };
 }
 
@@ -322,6 +333,7 @@ export function sameReviewPreviewSceneKey(left: PreviewSceneKey, right: PreviewS
     sameCameraKey(left.camera, right.camera) &&
     left.content === right.content &&
     left.context === right.context &&
+    left.recordedCursor === right.recordedCursor &&
     left.annotationSources.length === right.annotationSources.length &&
     left.annotationSources.every((source, index) => source === right.annotationSources[index])
   );
@@ -341,7 +353,7 @@ export function isRecordedCameraPathRefresh(
     !left.annotationSources.every((source, index) => source === right.annotationSources[index])
   )
     return false;
-  let observationsChanged = false;
+  let observationsChanged = left.recordedCursor !== right.recordedCursor;
   for (let index = 0; index < left.camera.paths.length; index++) {
     const previous = left.camera.paths[index];
     const next = right.camera.paths[index];
@@ -428,6 +440,7 @@ export function reviewPreviewPreparationKey(
         ...scene,
         sourceFilters: undefined,
         sourceStyles: undefined,
+        recordedCursor: undefined,
         zoomRegions: [],
         ...(annotationEffects
           ? {

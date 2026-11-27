@@ -7,9 +7,15 @@ import { createQuickEditWebcam } from './webcam';
 import { createQuickEditWatermark } from '../../project/scene/watermark';
 import { expect, it } from 'vitest';
 import { buildReviewTimeMap } from '../timeline';
+import { anchorReviewVisualSource } from '../visual-anchor';
 import { migrateQuickEditAdvancedV1 } from './migration';
 import { createQuickEditAdvancedState } from './defaults';
-import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION, type QuickEditAdvancedState } from './types';
+import {
+  QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+  type QuickEditAdvancedState,
+  type QuickEditCursorAppearance,
+  type QuickEditCursorMotion,
+} from './types';
 
 /** cut [0,2) + speed [2,6)x2 + keep [6,12): source 8 sits at result time 4. */
 const segments = buildReviewTimeMap(12, [
@@ -247,3 +253,177 @@ it.each([6, 7])(
     expect(loadQuickEditAdvancedState(undefined)).not.toHaveProperty('presentation');
   }
 );
+
+it('admits v41 without injecting cursorAppearance and gates v42 appearance and motion inherit', () => {
+  const baseMotion: QuickEditCursorMotion = {
+    id: 'cursor-1',
+    start: 1,
+    end: 4,
+    timeDomain: 'result',
+    enabled: true,
+    shape: 'pointer',
+    size: 56,
+    color: '#102030',
+    outline: '#f0f0f0',
+    shadow: true,
+    easing: 'smooth',
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.3, easing: 'linear' },
+      { id: 'p1', at: 1, x: 0.8, y: 0.7 },
+    ],
+    visualAnchor: anchorReviewVisualSource({ start: 1, end: 4 }),
+  };
+  const legacyV41 = {
+    ...createQuickEditAdvancedState(),
+    schemaVersion: 41,
+    cursorMotionEnabled: true,
+    cursorMotions: [baseMotion],
+  };
+  const loadedLegacy = loadQuickEditAdvancedState(legacyV41);
+  expect(loadedLegacy).not.toBeNull();
+  expect(loadedLegacy?.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+  expect(loadedLegacy).not.toHaveProperty('cursorAppearance');
+  expect(loadedLegacy?.cursorMotions).toEqual([baseMotion]);
+  expect(loadedLegacy?.cursorMotions?.[0]).not.toHaveProperty('inherit');
+
+  const { ui: _legacyUi, ...legacyV41Content } = legacyV41;
+  const loadedLegacyContent = loadQuickEditAdvancedContentState(legacyV41Content);
+  expect(loadedLegacyContent).not.toBeNull();
+  expect(loadedLegacyContent).not.toHaveProperty('cursorAppearance');
+  expect(loadedLegacyContent?.cursorMotions).toEqual([baseMotion]);
+
+  const appearance: QuickEditCursorAppearance = {
+    mode: 'dynamic',
+    set: 'apple',
+    shape: 'grab',
+    size: 64,
+    color: '#112233',
+    outline: '#ffffff',
+    shadow: false,
+  };
+  const inheritedMotion: QuickEditCursorMotion = {
+    ...baseMotion,
+    inherit: { appearance: true, path: true },
+  };
+  const currentV42: QuickEditAdvancedState = {
+    ...createQuickEditAdvancedState(),
+    schemaVersion: 42,
+    cursorAppearance: appearance,
+    cursorMotionEnabled: true,
+    cursorMotions: [inheritedMotion],
+  };
+  const loadedV42 = loadQuickEditAdvancedState(currentV42);
+  expect(loadedV42).toEqual(currentV42);
+  const contentV42 = reviewAdvancedContentBaseline(currentV42);
+  expect(loadQuickEditAdvancedContentState(contentV42)).toEqual(contentV42);
+
+  // Reject v42-only fields under v41 or future schema versions.
+  for (const schemaVersion of [41, QUICK_EDIT_ADVANCED_SCHEMA_VERSION + 1]) {
+    expect(
+      loadQuickEditAdvancedState({
+        ...createQuickEditAdvancedState(),
+        schemaVersion,
+        cursorAppearance: appearance,
+      })
+    ).toBeNull();
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+        schemaVersion,
+        cursorAppearance: appearance,
+      })
+    ).toBeNull();
+    expect(
+      loadQuickEditAdvancedState({
+        ...createQuickEditAdvancedState(),
+        schemaVersion,
+        cursorMotions: [inheritedMotion],
+      })
+    ).toBeNull();
+  }
+
+  // Dormant local points and style remain required even when inheriting both appearance and path.
+  const { points: _droppedPoints, ...missingPointsMotion } = inheritedMotion;
+  expect(
+    loadQuickEditAdvancedState({
+      ...currentV42,
+      cursorMotions: [missingPointsMotion],
+    })
+  ).toBeNull();
+
+  // Unknown fields on cursorAppearance or inherit are rejected.
+  expect(
+    loadQuickEditAdvancedState({
+      ...currentV42,
+      cursorAppearance: { ...appearance, unknown: 1 },
+    })
+  ).toBeNull();
+  expect(
+    loadQuickEditAdvancedState({
+      ...currentV42,
+      cursorMotions: [{ ...baseMotion, inherit: { appearance: true, unknown: true } }],
+    })
+  ).toBeNull();
+});
+
+it('admits v41 mixed anchored and overlapping unanchored motions while rejecting unanchored overlaps', () => {
+  const mkMotion = (id: string, start: number, end: number): QuickEditCursorMotion => ({
+    id,
+    start,
+    end,
+    timeDomain: 'result',
+    enabled: true,
+    shape: 'arrow',
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'smooth',
+    points: [
+      { id: `${id}-p0`, at: 0, x: 0.2, y: 0.3 },
+      { id: `${id}-p1`, at: 1, x: 0.8, y: 0.7 },
+    ],
+  });
+  const a = mkMotion('cursor-a', 1, 3);
+  const b = mkMotion('cursor-b', 2, 4);
+  const c: QuickEditCursorMotion = {
+    ...mkMotion('cursor-c', 5, 6),
+    visualAnchor: [{ start: 5, end: 6, offset: 0, rate: 1 }],
+  };
+
+  const legacyMixed = {
+    ...createQuickEditAdvancedState(),
+    schemaVersion: 41,
+    cursorMotionEnabled: true,
+    cursorMotions: [a, b, c],
+  };
+  const loaded = loadQuickEditAdvancedState(legacyMixed);
+  expect(loaded?.cursorMotions).toEqual([a, b, c]);
+  const { ui: _ui, ...legacyMixedContent } = legacyMixed;
+  expect(loadQuickEditAdvancedContentState(legacyMixedContent)?.cursorMotions).toEqual([a, b, c]);
+
+  // Without any visualAnchor, overlapping enabled motions remain rejected, including inherit-only arrays.
+  expect(
+    loadQuickEditAdvancedState({ ...createQuickEditAdvancedState(), cursorMotions: [a, b] })
+  ).toBeNull();
+  expect(
+    loadQuickEditAdvancedState({
+      ...createQuickEditAdvancedState(),
+      cursorMotions: [{ ...a, inherit: { appearance: true } }, b],
+    })
+  ).toBeNull();
+
+  // Strict v41 gating of inherit still applies to mixed anchored arrays.
+  expect(
+    loadQuickEditAdvancedState({
+      ...legacyMixed,
+      cursorMotions: [a, b, { ...c, inherit: { appearance: true } }],
+    })
+  ).toBeNull();
+  expect(
+    loadQuickEditAdvancedState({
+      ...createQuickEditAdvancedState(),
+      cursorMotions: [a, b, { ...c, inherit: { appearance: true } }],
+    })?.cursorMotions
+  ).toEqual([a, b, { ...c, inherit: { appearance: true } }]);
+});

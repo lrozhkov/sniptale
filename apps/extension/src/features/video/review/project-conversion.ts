@@ -686,7 +686,10 @@ function pendingContent(content: QuickEditAdvancedContent): ReviewProjectConvers
     presentation: false,
     cameraFollowDefaults: false,
     cursorFocusPath: false,
-    cursorMotions: hasCursorMotionPointEasing(content.cursorMotions),
+    cursorAppearance: content.cursorAppearance !== undefined,
+    cursorMotions:
+      hasCursorMotionPointEasing(content.cursorMotions) ||
+      Boolean(content.cursorMotions?.some((motion) => motion.inherit !== undefined)),
     cursorMotionEnabled: false,
 
     actionAudio: false,

@@ -740,3 +740,67 @@ it('invalidates Style scene key across geometry, scopes, appearance, and timing 
   const afterMutation = reviewPreviewSceneKey({ ...baseScene, sourceStyles: mutableSlices });
   expect(sameReviewPreviewSceneKey(beforeMutation, afterMutation)).toBe(false);
 });
+
+it('tracks recordedCursor by reference without serializing raw samples or invalidating preparation keys', () => {
+  const firstFacts = {
+    cursorTrack: {
+      captureMode: 'separate' as const,
+      skin: {
+        animationPreset: 'NONE' as const,
+        color: '#000000',
+        hidden: false,
+        preset: 'ARROW' as const,
+        scale: 1,
+        shadow: true,
+      },
+      samples: [
+        {
+          id: 'raw-sample-secret-token',
+          time: 0.5,
+          x: 100,
+          y: 200,
+          visible: true,
+          recordingPoint: { x: 0.1, y: 0.2 },
+          observation: 'observed' as const,
+        },
+      ],
+    },
+    actionEvents: [],
+    signals: [],
+  };
+  const nextFacts = { ...firstFacts };
+  const base: PreviewScene = {
+    ...scene(),
+    cursorAppearance: {
+      mode: 'dynamic',
+      set: 'apple',
+      shape: 'arrow',
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+    },
+    recordedCursor: firstFacts,
+  };
+  const firstKey = reviewPreviewSceneKey(base);
+  const sameKey = reviewPreviewSceneKey({ ...base });
+  const refreshedKey = reviewPreviewSceneKey({ ...base, recordedCursor: nextFacts });
+  expect(firstKey.content).not.toContain('raw-sample-secret-token');
+  expect(sameReviewPreviewSceneKey(firstKey, sameKey)).toBe(true);
+  expect(sameReviewPreviewSceneKey(firstKey, refreshedKey)).toBe(false);
+  expect(isRecordedCameraPathRefresh(firstKey, refreshedKey)).toBe(true);
+
+  const dims = {
+    canonical: { width: 1280, height: 720 },
+    backing: { width: 1280, height: 720 },
+  };
+  expect(reviewPreviewPreparationKey(base, dims, false)).toBe(
+    reviewPreviewPreparationKey({ ...base, recordedCursor: nextFacts }, dims, false)
+  );
+
+  const capture = createReviewPreviewSceneCapture();
+  const captured = capture(base);
+  expect(captured.recordedCursor).toBe(firstFacts);
+  expect(captured.cursorAppearance).toEqual(base.cursorAppearance);
+  expect(captured.cursorAppearance).not.toBe(base.cursorAppearance);
+});

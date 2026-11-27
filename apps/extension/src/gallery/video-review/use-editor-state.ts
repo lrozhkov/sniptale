@@ -12,6 +12,7 @@ import { createTrackProjection } from './track-projection';
 import { projectReviewCursorMotions } from '../../features/video/review/timeline-placement';
 import { evaluateCursorFocusSegment } from '../../features/video/project/cursor-focus-path/evaluator';
 import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
+import { resolveReviewCursorHistoryCapability } from '../../features/video/review/advanced/cursor-appearance';
 import { createReviewInteractionEditor, type ReviewPendingKeyPress } from './interaction-editor';
 import { useReviewCursorMotions } from './cursor-motion-editor';
 import { useReviewRecordingHistory } from './use-recording-history';
@@ -214,6 +215,8 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     seek: state.seekResult,
     canStart: state.canStart,
     setMessage: state.setMessage,
+    historyCapability: core.cursorHistoryCapability,
+    onRetryHistory: core.history.retry,
   });
   const interactionEditor = createReviewInteractionEditor({
     ...state,
@@ -463,12 +466,28 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed')));
   };
   base.commandAdmission.current = beforeAction;
+  const cursorHistoryCapability = useMemo(
+    () =>
+      resolveReviewCursorHistoryCapability(historyTelemetry ?? resource.telemetry, {
+        initialLoading: history.initialLoading,
+        incomplete: history.incomplete,
+        failed: history.failed,
+      }),
+    [
+      historyTelemetry,
+      resource.telemetry,
+      history.initialLoading,
+      history.incomplete,
+      history.failed,
+    ]
+  );
   return {
     ...base,
     ...timeline,
     commands,
     history,
     historyTelemetry,
+    cursorHistoryCapability,
     setHistoryRange,
     cursorArchiveAvailable: !!resource.telemetry?.cursorTrajectory?.totalSamples,
     features,
@@ -1025,6 +1044,7 @@ function reviewAdvancedControls(
     setWindowHeader: advancedState.setWindowHeader,
     setSourceFilters: advancedState.setSourceFilters,
     setSourceStyles: advancedState.setSourceStyles,
+    setCursorAppearance: advancedState.setCursorAppearance,
     setCursorMotions: advancedState.setCursorMotions,
     setCursorMotionEnabled: advancedState.setCursorMotionEnabled,
     setText: advancedState.setText,

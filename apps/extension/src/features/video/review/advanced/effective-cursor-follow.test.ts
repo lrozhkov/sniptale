@@ -123,3 +123,88 @@ it('reuses camera plans after unrelated settings snapshots and invalidates chang
     resolveQuickEditEffectiveState(state, { ...input, facts: { ...input.facts } }).zoomRegions
   ).not.toBe(original.zoomRegions);
 });
+
+it('excludes inherited-path cursor clips from manual camera-follow override while exposing track appearance', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.zoom = true;
+  state.ui.tracks.cursorMotion = true;
+  state.zoom.enabled = true;
+  state.cursorAppearance = {
+    mode: 'fixed',
+    set: 'apple',
+    shape: 'pointer',
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+  };
+  state.cursorFocusPath = {
+    version: 1,
+    smoothing: 0.5,
+    sensitivity: 0.5,
+    mode: 'follow',
+    gapPolicy: 'hold',
+    segments: [
+      {
+        id: 'recorded',
+        binding: { kind: 'project' },
+        start: 0,
+        end: 4,
+        keys: [
+          { id: 'a', time: 0, x: 0.2, y: 0.5, anchor: 'movement', interpolation: 'linear' },
+          { id: 'b', time: 4, x: 0.2, y: 0.5, anchor: 'movement', interpolation: 'linear' },
+        ],
+      },
+    ],
+  };
+  state.zoom.regions = [
+    Object.assign(createQuickEditZoomRegion({ id: 'camera', at: 0, duration: 4, endMax: 4 }), {
+      followCursor: true,
+      enter: { type: 'none', duration: 0 },
+      exit: { type: 'none', duration: 0 },
+    }),
+  ];
+  const baseEffective = resolveQuickEditEffectiveState(state);
+  const baseCenterX = evaluateQuickEditCameraAtTime(baseEffective.zoomRegions, 2, {
+    source: { width: 1000, height: 600 },
+    background: { enabled: false },
+  }).centerX;
+
+  state.cursorMotions = [
+    {
+      id: 'inherited-path-clip',
+      start: 0,
+      end: 4,
+      timeDomain: 'result',
+      enabled: true,
+      inherit: { path: true },
+      shape: 'arrow',
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'linear',
+      points: [
+        { id: 'p1', at: 0, x: 0.9, y: 0.5 },
+        { id: 'p2', at: 1, x: 0.9, y: 0.5 },
+      ],
+    },
+  ];
+  const withInherited = resolveQuickEditEffectiveState(state);
+  expect(withInherited.cursorAppearance).toEqual(state.cursorAppearance);
+  const inheritedCenterX = evaluateQuickEditCameraAtTime(withInherited.zoomRegions, 2, {
+    source: { width: 1000, height: 600 },
+    background: { enabled: false },
+  }).centerX;
+  expect(inheritedCenterX).toBeCloseTo(baseCenterX, 5);
+
+  // Disabling cursor track suppresses effective cursorAppearance and recordedCursor.
+  state.ui.tracks.cursorMotion = false;
+  const suppressed = resolveQuickEditEffectiveState(state, {
+    facts: { cursorTrack: null, actionEvents: [], signals: [] },
+    source: { width: 1000, height: 600, duration: 4 },
+  });
+  expect(suppressed.cursorAppearance).toBeUndefined();
+  expect(suppressed.recordedCursor).toBeUndefined();
+});

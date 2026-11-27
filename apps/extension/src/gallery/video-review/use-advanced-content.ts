@@ -1,4 +1,5 @@
 import { parseSourceImageFilterStack } from '../../features/image-filters/contract';
+import { parseQuickEditCursorAppearance } from '../../features/video/review/advanced/cursor-appearance';
 import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION } from '../../features/video/review/advanced/types';
 import { authoredCursorFocusPath } from '../../features/video/project/cursor-focus-path/authoring';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
@@ -297,6 +298,17 @@ function reviewContentCommands(
         const { presentation: _previous, ...rest } = content;
         return presentation ? { ...rest, presentation } : rest;
       }),
+    setCursorAppearance: (value: QuickEditAdvancedContent['cursorAppearance']) => {
+      const cursorAppearance =
+        value === undefined ? undefined : parseQuickEditCursorAppearance(value);
+      if (cursorAppearance === null) return;
+      stage((content) => {
+        const { cursorAppearance: _previous, ...rest } = content;
+        return cursorAppearance
+          ? { ...rest, schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION, cursorAppearance }
+          : rest;
+      });
+    },
     setCursorMotionEnabled: (cursorMotionEnabled: boolean) =>
       stage((content) => ({
         ...content,

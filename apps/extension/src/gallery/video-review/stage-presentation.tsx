@@ -3,6 +3,7 @@ import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
 import { DelayedLoadingFallback } from '@sniptale/ui/loading-delay';
 import {
+  useContext,
   useEffect,
   useState,
   useMemo,
@@ -10,6 +11,7 @@ import {
   type RefObject,
   type PointerEvent,
 } from 'react';
+import { ReviewRecordingHistoryContext } from './use-recording-history';
 import { sameQuickEditCamera } from '../../features/video/review/advanced/motion-blur';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
 import { resolveQuickEditSourceAppearanceAtTime } from '../../features/video/review/advanced/source-style';
@@ -33,7 +35,9 @@ type PreviewInput = Parameters<typeof useReviewPreviewPresentation>[0];
 /** Presentation input is independent of the stage component that consumes this adapter. */
 type PresentationProps = {
   annotationEditing?: Pick<ReviewAnnotationEditing, 'editor'> | undefined;
-  cursorMotions?: import('../../features/video/project/cursor-motion').CursorMotion[] | undefined;
+  cursorAppearance?: PreviewInput['scene']['cursorAppearance'];
+  cursorMotions?: PreviewInput['scene']['cursorMotions'];
+  recordedCursor?: PreviewInput['scene']['recordedCursor'];
   captions?: PreviewInput['scene']['captions'];
   annotationEffects?: PreviewInput['scene']['annotationEffects'];
   readAsset?: PreviewInput['readAsset'];
@@ -75,7 +79,9 @@ type PresentationProps = {
 function stagePresentationScene(
   props: Pick<
     PresentationProps,
+    | 'cursorAppearance'
     | 'cursorMotions'
+    | 'recordedCursor'
     | 'source'
     | 'captions'
     | 'annotationEffects'
@@ -89,7 +95,9 @@ function stagePresentationScene(
   >
 ): Parameters<typeof useReviewPreviewPresentation>[0]['scene'] {
   return {
+    ...(props.cursorAppearance ? { cursorAppearance: props.cursorAppearance } : {}),
     ...(props.cursorMotions ? { cursorMotions: props.cursorMotions } : {}),
+    ...(props.recordedCursor !== undefined ? { recordedCursor: props.recordedCursor } : {}),
     ...(props.captions ? { captions: props.captions } : {}),
     ...(props.annotationEffects ? { annotationEffects: props.annotationEffects } : {}),
     outerFadePlan: props.outerFadePlan,
@@ -165,11 +173,15 @@ export function useStagePresentation(
       globalThis.window.removeEventListener('keydown', cancel);
     };
   }, []);
+  const recordingHistory = useContext(ReviewRecordingHistoryContext);
   const presentation = useReviewPreviewPresentation({
     video: props.video,
     ...(onGeometry ? { onGeometry } : {}),
     host: publication,
     sourceIdentity: props.url,
+    ...(recordingHistory && recordingHistory.sourceIdentity === props.url
+      ? { recordingHistory }
+      : {}),
     ...(props.preview?.onPresentationActive
       ? { onPresentationActive: props.preview.onPresentationActive }
       : {}),

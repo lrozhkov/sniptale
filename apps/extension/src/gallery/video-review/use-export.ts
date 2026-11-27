@@ -30,6 +30,7 @@ import {
   type QuickEditExportReason,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
+import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
 import { downloadGalleryBlob } from '../shared/download';
 import type { LoadedReview } from './use-session';
 import { createReviewExportDiagnostics } from '../../workflows/video-review/export-diagnostics';
@@ -523,6 +524,7 @@ function reviewExportInputPlan(
     );
   return configuredReviewExportPlan({
     includeBookends: !selection,
+    recordedCursorAvailable: hasUsableRecordedCursorTrack(telemetry),
     index,
     renderSettings,
     document: fragment ? { ...document, edits: fragment.edits } : document,

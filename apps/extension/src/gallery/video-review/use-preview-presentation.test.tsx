@@ -1102,3 +1102,101 @@ it('refreshes a paused frame when only the transition scope changes', () => {
     )
   ).toBe(changed);
 });
+
+it('uses manual preview for separable cursor overrides and native preview for inherit or embedded-fallback', () => {
+  function Harness({ input }: { input: ReviewPreviewPresentationInput }) {
+    result = useReviewPreviewPresentation(input);
+    return null;
+  }
+  const separateFacts = {
+    cursorTrack: {
+      captureMode: 'separate' as const,
+      skin: {
+        animationPreset: 'NONE' as const,
+        color: '#000000',
+        hidden: false,
+        preset: 'ARROW' as const,
+        scale: 1,
+        shadow: true,
+      },
+      samples: [
+        {
+          id: 's1',
+          time: 0,
+          x: 100,
+          y: 50,
+          visible: true,
+          recordingPoint: { x: 0.5, y: 0.5 },
+          observation: 'observed' as const,
+        },
+      ],
+    },
+    actionEvents: [],
+    signals: [],
+  };
+  const appearance = {
+    mode: 'dynamic' as const,
+    set: 'apple' as const,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+  };
+  const baseInput: ReviewPreviewPresentationInput = {
+    ...props,
+    preferences: { ...DEFAULT_QUICK_PREVIEW_PREFERENCES, pausedQuality: 'same' },
+    scene: { ...props.scene, zoomRegions: [], keys: [], clicks: [], comments: [] },
+  };
+
+  act(() => {
+    root.render(
+      <Harness
+        input={{
+          ...baseInput,
+          scene: {
+            ...baseInput.scene,
+            cursorAppearance: { ...appearance, mode: 'inherit' },
+            recordedCursor: separateFacts,
+          },
+        }}
+      />
+    );
+  });
+  expect(result.active).toBe(false);
+
+  act(() => {
+    root.render(
+      <Harness
+        input={{
+          ...baseInput,
+          scene: {
+            ...baseInput.scene,
+            cursorAppearance: appearance,
+            recordedCursor: {
+              ...separateFacts,
+              cursorTrack: { ...separateFacts.cursorTrack, captureMode: 'embedded-fallback' },
+            },
+          },
+        }}
+      />
+    );
+  });
+  expect(result.active).toBe(false);
+
+  act(() => {
+    root.render(
+      <Harness
+        input={{
+          ...baseInput,
+          scene: {
+            ...baseInput.scene,
+            cursorAppearance: appearance,
+            recordedCursor: separateFacts,
+          },
+        }}
+      />
+    );
+  });
+  expect(result.active).toBe(true);
+});

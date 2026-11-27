@@ -133,6 +133,7 @@ export function ReviewSceneProperties(props: {
   renderSections?: ((sections: readonly ReviewInspectorSection[]) => ReactNode) | undefined;
   track?: import('../../features/video/review/advanced/types').QuickEditTrack;
   cropPreview?: { file: File; time: number } | undefined;
+  cursorAppearance?: ReactNode;
   cursorPath?: ReactNode;
   focus?: { advanced: QuickEditAdvancedState; time: number } | undefined;
   background: QuickEditAdvancedState['background'];
@@ -291,6 +292,16 @@ export function ReviewSceneProperties(props: {
                   },
                 ]
               : []),
+            ...(props.cursorAppearance
+              ? [
+                  {
+                    id: 'cursor-appearance',
+                    label: translate('gallery.videoReview.cursorAppearanceTitle'),
+                    icon: Palette,
+                    content: props.cursorAppearance,
+                  },
+                ]
+              : []),
             ...(props.cursorPath
               ? [
                   {
@@ -307,7 +318,7 @@ export function ReviewSceneProperties(props: {
               (props.track === 'source'
                 ? ['canvas', 'style', 'presentation', 'watermark']
                 : props.track === 'cursorMotion'
-                  ? ['cursor-path']
+                  ? ['cursor-appearance', 'cursor-path']
                   : props.track === 'text'
                     ? ['captions']
                     : props.track === 'voiceover' ||

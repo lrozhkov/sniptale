@@ -27,6 +27,7 @@ import type {
   VideoPreviewRenderer,
 } from '../../features/video/preview/preferences';
 import type { ReviewRecordingRenderSource } from './recording-render';
+import type { ReviewCursorRecordedFacts } from '../../features/video/review/advanced/cursor-appearance';
 import { prepareReviewCameraPlans } from '../../features/video/review/advanced/camera-plan-preparation';
 import { reviewWatermarkAssets } from './asset-bytes';
 import {
@@ -168,6 +169,9 @@ type Frame = {
   playback?: boolean;
   exportEnhancer?: ExportEnhancer;
   recordingHistory?: ReviewRecordingRenderSource;
+  recordedCursorAt?:
+    | ((sourceTime: number, signal: AbortSignal) => Promise<ReviewCursorRecordedFacts | null>)
+    | undefined;
   fps?: number;
   generation: number;
   sourceTime: number;
@@ -680,8 +684,19 @@ async function recordingHistoryScene(
         zoomRegions: history.effective.zoomRegions,
         clicks: history.clickCues,
         keys: history.keyCues,
+        recordedCursor: history.effective.recordedCursor,
       }
     : prepared.scene;
+}
+
+async function readRecordedCursorScene(
+  scene: Scene,
+  readRecordedCursor: NonNullable<Frame['recordedCursorAt']>,
+  sourceTime: number,
+  signal: AbortSignal
+): Promise<Scene> {
+  const recordedCursor = await readRecordedCursor(sourceTime, signal);
+  return recordedCursor ? { ...scene, recordedCursor } : scene;
 }
 
 async function drawPreparedFrame(
@@ -703,11 +718,13 @@ async function drawPreparedFrame(
   signal.throwIfAborted();
   const historyScenes = new Map<string, Promise<Scene>>();
   const readHistoryScene = (resultTime: number, sourceTime: number): Promise<Scene> => {
-    if (!frame.recordingHistory) return Promise.resolve(prepared.scene);
-    const key = `${sourceTime}:${resultTime}`;
+    if (!frame.recordingHistory && !frame.recordedCursorAt) return Promise.resolve(prepared.scene);
+    const key = frame.recordingHistory ? `${sourceTime}:${resultTime}` : `cursor:${sourceTime}`;
     let pending = historyScenes.get(key);
     if (!pending) {
-      pending = recordingHistoryScene(prepared, { ...frame, resultTime, sourceTime }, signal);
+      pending = frame.recordingHistory
+        ? recordingHistoryScene(prepared, { ...frame, resultTime, sourceTime }, signal)
+        : readRecordedCursorScene(prepared.scene, frame.recordedCursorAt!, sourceTime, signal);
       historyScenes.set(key, pending);
     }
     return pending;
@@ -785,7 +802,7 @@ async function drawPreparedFrame(
         ...(frame.transition ? { transition: frame.transition } : {}),
         ...(allowAnnotatedGlOverlap ? { allowAnnotatedGlOverlap: true } : {}),
         admit: (bitmaps: readonly Size[]) => admit(frame, bitmaps),
-        ...(frame.recordingHistory
+        ...(frame.recordingHistory || frame.recordedCursorAt
           ? {
               sceneAt: (resultTime: number, sourceTime: number) =>
                 readHistoryScene(resultTime, sourceTime),
@@ -1046,7 +1063,9 @@ async function drawPreparedCanvasFrame(
           .map((comment) =>
             resolvedScene.showEditorComments ? { ...comment, renderToVideo: true } : comment
           ),
+        cursorAppearance: resolvedScene.cursorAppearance,
         cursorMotions: resolvedScene.cursorMotions,
+        recordedCursor: resolvedScene.recordedCursor,
         sourceTime: frame.sourceTime,
         currentTime: frame.resultTime,
         cameraScale: request.camera.scale,
@@ -2073,7 +2092,7 @@ export function createReviewPreviewRenderer(args: {
         exportEnhancer: !!(frame.exportEnhancer || args.exportEnhancer),
         camera: !!frame.camera,
         cameraOverride: !!frame.cameraTransform,
-        recordingHistory: !!frame.recordingHistory,
+        recordingHistory: Boolean(frame.recordingHistory || frame.recordedCursorAt),
         boundary: !!frame.boundary,
       });
     const frameStyleTransition = !frame.transition

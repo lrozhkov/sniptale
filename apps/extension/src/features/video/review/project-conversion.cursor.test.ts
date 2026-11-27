@@ -627,3 +627,55 @@ it('retains authored result cursor phase after relocation and Native rate change
     expect(focus?.y).toBeCloseTo(expected.y, 8);
   }
 });
+
+it('refuses unmapped Gallery cursorAppearance track settings without mutating the source', () => {
+  const input = fixture();
+  input.document.advancedContent.cursorAppearance = {
+    mode: 'fixed',
+    set: 'apple',
+    shape: 'pointer',
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+  };
+  const before = structuredClone(input);
+  expect(planReviewProjectConversion(input)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'cursorAppearance' }],
+  });
+  expect(input).toEqual(before);
+});
+
+it.each([{ appearance: true }, { path: true }, { appearance: true, path: true }] as const)(
+  'refuses unmapped Gallery cursorMotions inheritance %j without mutating the source',
+  (inherit) => {
+    const input = fixture();
+    input.document.advancedContent.cursorMotionEnabled = true;
+    input.document.advancedContent.cursorMotions = [
+      {
+        id: 'inherited-cursor',
+        start: 1,
+        end: 7,
+        enabled: true,
+        shape: 'pointer',
+        size: 44,
+        color: '#eeeeee',
+        outline: '#252525',
+        shadow: true,
+        easing: 'smooth',
+        points: [
+          { id: 'from', at: 0, x: 0.2, y: 0.3 },
+          { id: 'to', at: 1, x: 0.8, y: 0.7 },
+        ],
+        inherit: { ...inherit },
+      },
+    ];
+    const before = structuredClone(input);
+    expect(planReviewProjectConversion(input)).toEqual({
+      status: 'blocked',
+      issues: [{ kind: 'unmapped-content', field: 'cursorMotions' }],
+    });
+    expect(input).toEqual(before);
+  }
+);

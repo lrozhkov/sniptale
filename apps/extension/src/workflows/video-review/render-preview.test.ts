@@ -40,6 +40,11 @@ import { anchorReviewVisualSource } from '../../features/video/review/visual-anc
 import { createPreviewRenderResources } from './preview-render-resources';
 import { resolvePreviewRenderAllocation } from './preview-render-allocation';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
+import {
+  resolveReviewCursorFrame,
+  type ReviewCursorRecordedFacts,
+} from '../../features/video/review/advanced/cursor-appearance';
+import { normalizeVideoProjectCursorSkin } from '../../features/video/project/cursor';
 import type { ReviewPreviewStyleResources } from './preview-source-style';
 
 const io = vi.hoisted(() => ({
@@ -6798,3 +6803,210 @@ it.each([
     }
   }
 );
+
+it('resolves distant endpoint recordedCursor through recordedCursorAt on Canvas and GPU transitions', async () => {
+  const windowA: ReviewCursorRecordedFacts = {
+    cursorTrack: {
+      captureMode: 'separate',
+      skin: normalizeVideoProjectCursorSkin(undefined),
+      samples: [
+        {
+          id: 'a0',
+          time: 1,
+          x: 0.15,
+          y: 0.25,
+          visible: true,
+          recordingPoint: { x: 0.15, y: 0.25 },
+          captureSegment: 0,
+        },
+      ],
+    },
+    actionEvents: [
+      {
+        id: 'btn-a',
+        kind: 'CLICK',
+        time: 1,
+        duration: 0,
+        point: { x: 0.15, y: 0.25 },
+        recordingPoint: { x: 0.15, y: 0.25 },
+        label: 'Click',
+        data: { targetKind: 'button', targetSource: 'html' },
+        preset: 'NONE',
+      },
+    ],
+    signals: [],
+  };
+  const windowB: ReviewCursorRecordedFacts = {
+    cursorTrack: {
+      captureMode: 'separate',
+      skin: normalizeVideoProjectCursorSkin(undefined),
+      samples: [
+        {
+          id: 'b0',
+          time: 40,
+          x: 0.85,
+          y: 0.75,
+          visible: true,
+          recordingPoint: { x: 0.85, y: 0.75 },
+          captureSegment: 0,
+        },
+      ],
+    },
+    actionEvents: [
+      {
+        id: 'drag-b',
+        kind: 'CLICK',
+        time: 39.95,
+        duration: 0,
+        point: { x: 0.8, y: 0.75 },
+        recordingPoint: { x: 0.8, y: 0.75 },
+        label: 'Click',
+        data: { completion: 'released', upTime: 40.05, upX: 0.85, upY: 0.75, gestureType: 'drag' },
+        preset: 'NONE',
+      },
+    ],
+    signals: [],
+  };
+  const dynamicAppearance = {
+    mode: 'dynamic' as const,
+    set: 'apple' as const,
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+  };
+  const transition = {
+    blend: reviewCutTransitionAt(1.25, [
+      {
+        id: 'cut-long',
+        type: 'dissolve' as const,
+        seam: 1.5,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 1.5 },
+        right: { start: 40, end: 60 },
+      },
+    ])!,
+    frames: {
+      left: { timestamp: 1, draw: vi.fn(), close: vi.fn() },
+      right: { timestamp: 40, draw: vi.fn(), close: vi.fn() },
+    },
+  };
+  const recordedCursorAt = vi.fn(async (sourceTime: number) =>
+    sourceTime >= 20 ? windowB : windowA
+  );
+  const baseScene = {
+    ...scene(),
+    cursorAppearance: dynamicAppearance,
+    recordedCursor: windowA,
+  };
+
+  // Canvas2D route resolves independent endpoint cursor windows and distinct positions/shapes.
+  {
+    const { resources } = setup();
+    const renderer = createReviewPreviewRenderer({ resources, renderer: 'legacy' });
+    const signal = new AbortController().signal;
+    io.frame.mockImplementation((_ctx, req) => req.drawOverlays?.());
+    io.overlays.mockClear();
+    const prepared = await renderer.prepare(baseScene, dimensions, signal);
+    try {
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 1,
+          resultTime: 1.25,
+          source: { timestamp: 1, backing: dimensions.backing, draw: vi.fn() },
+          transition,
+          recordedCursorAt,
+        },
+        signal
+      );
+      expect(io.overlays).toHaveBeenCalledTimes(2);
+      const first = resolveReviewCursorFrame({
+        cursorAppearance: io.overlays.mock.calls[0]![0].scene.cursorAppearance,
+        recordedFacts: io.overlays.mock.calls[0]![0].scene.recordedCursor,
+        sourceTime: io.overlays.mock.calls[0]![0].scene.sourceTime,
+        resultTime: 1.25,
+      });
+      const second = resolveReviewCursorFrame({
+        cursorAppearance: io.overlays.mock.calls[1]![0].scene.cursorAppearance,
+        recordedFacts: io.overlays.mock.calls[1]![0].scene.recordedCursor,
+        sourceTime: io.overlays.mock.calls[1]![0].scene.sourceTime,
+        resultTime: 1.25,
+      });
+      expect(first).toMatchObject({ x: 0.15, y: 0.25, style: { shape: 'pointer' } });
+      expect(second).toMatchObject({ x: 0.85, y: 0.75, style: { shape: 'grab' } });
+      out.release();
+    } finally {
+      prepared.release();
+      renderer.dispose();
+    }
+  }
+
+  // GPU route receives sceneAt backed by recordedCursorAt for both distant endpoints.
+  {
+    const { resources } = setup();
+    let capturedSceneAt:
+      | ((resultTime: number, sourceTime: number) => Promise<typeof baseScene>)
+      | undefined;
+    const gpu = {
+      allocatedBytes: 0,
+      render: vi.fn(async (input: { sceneAt?: typeof capturedSceneAt }) => {
+        capturedSceneAt = input.sceneAt;
+        return true;
+      }),
+      renderPresentation: vi.fn(),
+      releaseScene: vi.fn(),
+      dispose: vi.fn(),
+    };
+    io.gpu.mockReturnValue(gpu);
+    vi.stubGlobal('navigator', { gpu: {} });
+    const renderer = createReviewPreviewRenderer({ resources, renderer: 'gpu' });
+    const signal = new AbortController().signal;
+    const prepared = await renderer.prepare(baseScene, dimensions, signal);
+    try {
+      const out = await renderer.render(
+        prepared,
+        {
+          ...frame(),
+          sourceTime: 1,
+          resultTime: 1.25,
+          source: {
+            timestamp: 1,
+            backing: dimensions.backing,
+            draw: vi.fn(),
+            videoFrame: () => ({}) as VideoFrame,
+          },
+          transition,
+          recordedCursorAt,
+        },
+        signal
+      );
+      expect(capturedSceneAt).toBeDefined();
+      const leftScene = await capturedSceneAt!(1.25, 1);
+      const rightScene = await capturedSceneAt!(1.25, 40);
+      expect(
+        resolveReviewCursorFrame({
+          cursorAppearance: leftScene.cursorAppearance,
+          recordedFacts: leftScene.recordedCursor,
+          sourceTime: 1,
+          resultTime: 1.25,
+        })
+      ).toMatchObject({ x: 0.15, y: 0.25, style: { shape: 'pointer' } });
+      expect(
+        resolveReviewCursorFrame({
+          cursorAppearance: rightScene.cursorAppearance,
+          recordedFacts: rightScene.recordedCursor,
+          sourceTime: 40,
+          resultTime: 1.25,
+        })
+      ).toMatchObject({ x: 0.85, y: 0.75, style: { shape: 'grab' } });
+      out.release();
+    } finally {
+      prepared.release();
+      renderer.dispose();
+    }
+  }
+});

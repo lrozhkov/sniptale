@@ -8,6 +8,11 @@ import { ReviewWebcamInspector } from './webcam-inspector';
 import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
 
 import { ReviewCursorMotionInspector } from './cursor-motion-editor';
+import { ReviewCursorAppearanceEditor } from './cursor-appearance-editor';
+import {
+  resolveReviewCursorHistoryCapability,
+  type ReviewCursorHistoryCapability,
+} from '../../features/video/review/advanced/cursor-appearance';
 import { ReviewTimelineCloneScope } from './timeline-clone-action';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import { ReviewTimelineBatchInspector } from './timeline-batch-inspector';
@@ -126,6 +131,12 @@ type ReviewInspectorModel = {
   };
   cursorFocusPath: CursorFocusPath;
   cursorFocusKeys: readonly CursorFocusTimelineKey[];
+  cursorHistory?:
+    | {
+        capability: ReviewCursorHistoryCapability;
+        retry?: (() => void) | undefined;
+      }
+    | undefined;
   segments: readonly ReviewTimeSegment[];
   resultDuration: number;
   busy: boolean;
@@ -169,6 +180,7 @@ type ReviewInspectorCommands = Pick<
   | 'setSourceFilters'
   | 'setCameraFollowDefaults'
 > & {
+  setCursorAppearance?: AdvancedControls['setCursorAppearance'] | undefined;
   activation: ReviewCommandPort;
   beforeAction: ReviewBeforeAction;
   run(
@@ -505,6 +517,7 @@ export function ReviewInspectorBinding({
             <ReviewScenePropertiesBinding
               track={inspectorTrack}
               file={resource.file}
+              telemetry={resource.telemetry}
               state={state}
               source={resource.source}
               audio={audio}
@@ -603,6 +616,7 @@ export function ReviewInspectorBinding({
         scene={
           <ReviewScenePropertiesBinding
             file={resource.file}
+            telemetry={resource.telemetry}
             state={state}
             source={resource.source}
             audio={audio}
@@ -953,6 +967,7 @@ function focusRecordedAction(
 /** Scene controls share busy admission and the existing scene/audio writers. */
 function ReviewScenePropertiesBinding({
   file,
+  telemetry,
   state,
   source,
   audio,
@@ -963,6 +978,7 @@ function ReviewScenePropertiesBinding({
   renderSections?: ComponentProps<typeof ReviewSceneProperties>['renderSections'];
   track?: QuickEditTrack;
   file: File;
+  telemetry?: LoadedReview['telemetry'];
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
   state: ReviewInspectorAccess;
   source: LoadedReview['source'];
@@ -970,12 +986,25 @@ function ReviewScenePropertiesBinding({
 }) {
   const { busy } = state.model;
   const position = state.media.readPosition();
+  const cursorHistoryCapability =
+    state.model.cursorHistory?.capability ?? resolveReviewCursorHistoryCapability(telemetry);
   return (
     <ReviewSceneProperties
       renderSections={renderSections}
       {...(track ? { track } : {})}
       headerIdentity={state.model.workspace.aggregateId}
       cropPreview={{ file, time: position.sourceTime }}
+      cursorAppearance={
+        state.commands.setCursorAppearance ? (
+          <ReviewCursorAppearanceEditor
+            value={state.model.advanced.cursorAppearance}
+            capability={cursorHistoryCapability}
+            disabled={busy || state.output.phase !== 'idle'}
+            onChange={state.commands.setCursorAppearance}
+            onRetry={state.model.cursorHistory?.retry}
+          />
+        ) : undefined
+      }
       cursorPath={
         <ReviewCursorPathSettings
           path={state.model.cursorFocusPath}

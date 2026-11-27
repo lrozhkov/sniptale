@@ -2,6 +2,7 @@ import { openGalleryPage } from '../../platform/navigation/extension-pages';
 import { ReviewPresetDrawerProvider } from './preset-drawer';
 import { ReviewInspectorActions } from './edit-actions';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
+import { ReviewRecordingHistoryContext } from './use-recording-history';
 import { useReviewLiveSeek } from './use-live-seek';
 import { Magnet } from 'lucide-react';
 import { ReviewLiveSeekIcon } from './live-seek-icon';
@@ -187,6 +188,18 @@ function ReviewEditor({
     if (context) state.commands.admit(context, () => {});
   };
   const previewInputs = useReviewPreviewInputs(resource, state);
+  const recordingHistorySource = useMemo(
+    () =>
+      resource.historyProject && resource.telemetry
+        ? {
+            sourceIdentity: resource.url,
+            project: resource.historyProject,
+            telemetry: resource.telemetry,
+            sourceDuration: resource.source.duration,
+          }
+        : null,
+    [resource.url, resource.historyProject, resource.telemetry, resource.source.duration]
+  );
   usePageLocaleMetadata(
     'videoEditor.app.documentTitle',
     state.snapshot.snapshot.workspace.project?.name ?? resource.filename
@@ -447,30 +460,32 @@ function ReviewEditor({
             className="grid h-full min-h-0 min-w-0"
           >
             <div className="contents" inert={voiceover.recording}>
-              <ReviewPreviewBinding
-                annotationMagnetEnabled={annotationMagnetEnabled}
-                previewOverlay={
-                  <canvas
-                    ref={liveSeek.canvas}
-                    hidden={!liveSeek.visible}
-                    data-ui="gallery.videoReview.liveSeekFrame"
-                    data-time={liveSeek.time ?? undefined}
-                    className="pointer-events-none absolute inset-0 z-30 h-full w-full"
-                  />
-                }
-                onOpenPreviewSettings={navigation.openPreview}
-                previewPreferences={previewPreferences.preferences}
-                onPreviewRaster={previewSettings.setRaster}
-                onPreviewRendererStatus={setPreviewRendererStatus}
-                {...previewInputs}
-                onPresentedTime={onLiveSeekPresented}
-                sceneActive={
-                  features.mode === 'advanced' &&
-                  navigation.shown === 'track' &&
-                  trackNavigation.track === 'source'
-                }
-                watermarkEditingAvailability={trackNavigation.view.sourceSettings}
-              />
+              <ReviewRecordingHistoryContext.Provider value={recordingHistorySource}>
+                <ReviewPreviewBinding
+                  annotationMagnetEnabled={annotationMagnetEnabled}
+                  previewOverlay={
+                    <canvas
+                      ref={liveSeek.canvas}
+                      hidden={!liveSeek.visible}
+                      data-ui="gallery.videoReview.liveSeekFrame"
+                      data-time={liveSeek.time ?? undefined}
+                      className="pointer-events-none absolute inset-0 z-30 h-full w-full"
+                    />
+                  }
+                  onOpenPreviewSettings={navigation.openPreview}
+                  previewPreferences={previewPreferences.preferences}
+                  onPreviewRaster={previewSettings.setRaster}
+                  onPreviewRendererStatus={setPreviewRendererStatus}
+                  {...previewInputs}
+                  onPresentedTime={onLiveSeekPresented}
+                  sceneActive={
+                    features.mode === 'advanced' &&
+                    navigation.shown === 'track' &&
+                    trackNavigation.track === 'source'
+                  }
+                  watermarkEditingAvailability={trackNavigation.view.sourceSettings}
+                />
+              </ReviewRecordingHistoryContext.Provider>
             </div>
             <ReviewInspectorBinding
               onProject={() => {
@@ -537,6 +552,10 @@ function ReviewEditor({
                 playing: state.playing,
                 cursorFocusPath: state.cursorFocusPath,
                 cursorFocusKeys: state.cursorFocusKeys,
+                cursorHistory: {
+                  capability: state.cursorHistoryCapability,
+                  retry: state.history.retry,
+                },
                 projected: {
                   markers: state.projected.markers,
                   captureCapabilities: state.projected.captureCapabilities,
@@ -572,6 +591,7 @@ function ReviewEditor({
                 setWindowHeader: state.setWindowHeader,
                 setSourceFilters: state.setSourceFilters,
                 setCameraFollowDefaults: state.setCameraFollowDefaults,
+                setCursorAppearance: state.setCursorAppearance,
                 beforeAction: state.beforeAction,
                 run: state.run,
                 runComposer: state.runComposer,
@@ -1004,7 +1024,9 @@ type PreviewEditorInput = Pick<
   text: Pick<EditorState['text'], 'jump'>;
   features: Pick<
     EditorState['features'],
+    | 'cursorAppearance'
     | 'cursorMotions'
+    | 'recordedCursor'
     | 'webcam'
     | 'canvas'
     | 'sourceFilters'
@@ -1174,7 +1196,9 @@ export function useReviewPreviewInputs(
       zoomRegions: state.features.zoomRegions,
       zoomApplied: state.features.zoomApplied,
       zoomTrackVisible: state.features.zoomTrackVisible,
+      cursorAppearance: state.features.cursorAppearance,
       cursorMotions: state.features.cursorMotions,
+      recordedCursor: state.features.recordedCursor,
       comments: state.snapshot.document.canvasComments,
       annotations: state.snapshot.document.annotations,
       edits: state.snapshot.document.edits,
@@ -1197,7 +1221,9 @@ export function useReviewPreviewInputs(
       state.features.zoomRegions,
       state.features.zoomApplied,
       state.features.zoomTrackVisible,
+      state.features.cursorAppearance,
       state.features.cursorMotions,
+      state.features.recordedCursor,
       state.snapshot.document.canvasComments,
       state.snapshot.document.annotations,
       state.snapshot.document.edits,

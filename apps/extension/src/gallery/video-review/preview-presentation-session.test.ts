@@ -11,7 +11,8 @@ import {
   reviewPreviewSceneKey,
   type PreviewScene,
 } from '../../workflows/video-review/preview-scene';
-import type { Description, PresentationInput } from './preview-presentation-state';
+import type { Description, PresentationInput, RenderFrame } from './preview-presentation-state';
+import { normalizeVideoProjectCursorSkin } from '../../features/video/project/cursor';
 import type { GpuPreviewRenderer } from '../../features/video/composition/canvas/gpu-preview';
 import type { PreviewGpuCanvasFactory } from '../../workflows/video-review/preview-render-resources';
 const io = vi.hoisted(() => ({
@@ -29,6 +30,10 @@ const io = vi.hoisted(() => ({
     >(),
   sourceProvider:
     vi.fn<typeof import('../../workflows/video/preview-source').createPreviewSourceProvider>(),
+  cursorCache:
+    vi.fn<
+      typeof import('../../workflows/video-review/recording-render').createReviewRecordedCursorHistoryCache
+    >(),
   decodedFrame:
     vi.fn<typeof import('./preview-presentation-frame').captureDecodedReviewPreviewFrame>(),
   dispose: vi.fn(),
@@ -43,6 +48,18 @@ vi.mock('../../workflows/video/effect-runtime-sandbox', () => ({
 vi.mock('../../workflows/video/preview-source', () => ({
   createPreviewSourceProvider: io.sourceProvider,
 }));
+vi.mock('../../workflows/video-review/recording-render', async (original) => {
+  const actual = await original<typeof import('../../workflows/video-review/recording-render')>();
+  return {
+    ...actual,
+    createReviewRecordedCursorHistoryCache: (
+      ...args: Parameters<typeof actual.createReviewRecordedCursorHistoryCache>
+    ) =>
+      io.cursorCache.getMockImplementation()
+        ? io.cursorCache(...args)
+        : actual.createReviewRecordedCursorHistoryCache(...args),
+  };
+});
 vi.mock('./preview-presentation-frame', async (original) => {
   const actual = await original<typeof import('./preview-presentation-frame')>();
   return {
@@ -70,6 +87,7 @@ afterEach(() => {
   io.dispose.mockClear();
   io.executor.mockClear();
   io.sourceProvider.mockReset();
+  io.cursorCache.mockReset();
   io.decodedFrame.mockReset();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -1130,4 +1148,257 @@ it('keeps hard camera updates for unsupported routes and invalidated transport',
   prep.release();
   owner.dispose();
   host.remove();
+});
+
+function isCapturedCursorFrame(value: unknown): value is Pick<RenderFrame, 'recordedCursorAt'> {
+  if (typeof value !== 'object' || value === null || !('resultTime' in value)) return false;
+  return (
+    !('recordedCursorAt' in value) ||
+    value.recordedCursorAt === undefined ||
+    typeof value.recordedCursorAt === 'function'
+  );
+}
+
+async function captureCursorFrame(
+  hooks: Parameters<typeof import('./preview-presentation').createReviewPreviewPresentation>[0],
+  ...args: Parameters<
+    Parameters<
+      typeof import('./preview-presentation').createReviewPreviewPresentation
+    >[0]['capture']
+  >
+): Promise<{ value: Pick<RenderFrame, 'recordedCursorAt'>; release(): void }> {
+  const captured = await hooks.capture(...args);
+  if (!isCapturedCursorFrame(captured.value)) {
+    throw new Error('Expected captured render frame.');
+  }
+  return { value: captured.value, release: captured.release };
+}
+
+it('supplies gated transition recordedCursorAt only for active two-sided recorded cursor blends', async () => {
+  const dispose = vi.fn();
+  const read = vi.fn(async (time: number) => ({
+    recordingId: 'rec-1',
+    createdAt: 1,
+    updatedAt: 1,
+    captureMode: 'TAB' as const,
+    viewport: null,
+    cursorTrack: {
+      captureMode: 'separate' as const,
+      skin: normalizeVideoProjectCursorSkin(undefined),
+      samples: [
+        {
+          id: `s-${time}`,
+          time,
+          x: time >= 20 ? 0.85 : 0.15,
+          y: 0.5,
+          visible: true,
+          recordingPoint: { x: time >= 20 ? 0.85 : 0.15, y: 0.5 },
+          captureSegment: 0,
+        },
+      ],
+    },
+    actionEvents: [],
+    signals: [],
+  }));
+  io.cursorCache.mockReturnValue({ read, dispose });
+  io.renderer.mockReturnValue({
+    dispose: vi.fn(),
+    maximumInFlight: () => 1,
+    prepare: vi.fn(async () => ({
+      generation: 1,
+      watermarkBounds: { x: 0, y: 0, width: 0, height: 0 },
+      allocationAssets: {
+        backgroundBitmap: null,
+        headerBitmap: null,
+        watermark: null,
+        previousWatermarkCache: null,
+      },
+      captionConflicts: [],
+      release: vi.fn(),
+    })),
+  } as unknown as ReturnType<typeof io.renderer>);
+
+  const video = document.createElement('video');
+  Object.defineProperty(video, 'readyState', { value: 2 });
+  Object.defineProperty(video, 'videoWidth', { value: 160 });
+  Object.defineProperty(video, 'videoHeight', { value: 90 });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    drawImage: vi.fn(),
+  } as unknown as CanvasRenderingContext2D);
+
+  const recordedCursor = {
+    cursorTrack: {
+      captureMode: 'separate' as const,
+      skin: normalizeVideoProjectCursorSkin(undefined),
+      samples: [
+        {
+          id: 's0',
+          time: 1,
+          x: 0.15,
+          y: 0.5,
+          visible: true,
+          recordingPoint: { x: 0.15, y: 0.5 },
+          captureSegment: 0,
+        },
+      ],
+    },
+    actionEvents: [],
+    signals: [],
+  };
+  type ActiveTransition = ReturnType<
+    ReturnType<typeof import('./cut-transition-preview').useReviewCutTransitionProvider>['read']
+  >;
+  let activeTransition: ActiveTransition = null;
+  const cut = {
+    plans: [],
+    blend: null,
+    current: null,
+    retry: vi.fn(),
+    read: vi.fn(() => activeTransition),
+  };
+  const recordingHistory = {
+    sourceIdentity: 'blob:source-a',
+    project: { duration: 60 } as unknown as NonNullable<
+      PresentationInput['recordingHistory']
+    >['project'],
+    telemetry: { recordingId: 'rec-1' } as unknown as NonNullable<
+      PresentationInput['recordingHistory']
+    >['telemetry'],
+    sourceDuration: 60,
+  };
+  const input = {
+    sourceIdentity: 'blob:source-a',
+    recordingHistory,
+    video: { current: video },
+    host: { current: document.createElement('div') },
+    playing: false,
+    preferences: { renderer: 'legacy', frameRate: 'current', pausedQuality: 'same' },
+    sourceToResult: (time: number) => time,
+  };
+  const owner = createManualPresentationOwner(
+    (() => ({ input, cut, placement: null })) as unknown as Parameters<
+      typeof createManualPresentationOwner
+    >[0],
+    vi.fn(),
+    vi.fn(),
+    vi.fn()
+  );
+  const hooks = io.presentation.mock.lastCall![0];
+  const makeDesc = (mode: 'inherit' | 'dynamic'): Description => ({
+    renderer: 'legacy',
+    dimensions: { canonical: { width: 160, height: 90 }, backing: { width: 160, height: 90 } },
+    cameraTransform: undefined,
+    sourceTime: 1,
+    fps: 30,
+    scene: {
+      source: { width: 160, height: 90 },
+      background: { enabled: false },
+      zoomRegions: [],
+      comments: [],
+      keys: [],
+      clicks: [],
+      cursorAppearance: {
+        mode,
+        set: 'apple',
+        shape: 'arrow',
+        size: 48,
+        color: '#000000',
+        outline: '#ffffff',
+        shadow: true,
+      },
+      recordedCursor,
+    },
+  });
+  const signal = new AbortController().signal;
+  const dynamicDesc = makeDesc('dynamic');
+  const prep = await hooks.prepare(
+    { scene: dynamicDesc, generation: '1', quality: 'selected', time: 1.25 },
+    signal
+  );
+
+  // Ordinary frame (no transition) does not create cache or attach recordedCursorAt.
+  const ordinary = await captureCursorFrame(hooks, prep.value, 1.25, signal);
+  expect(ordinary.value.recordedCursorAt).toBeUndefined();
+  expect(io.cursorCache).not.toHaveBeenCalled();
+  ordinary.release();
+
+  // Video-scoped transition does not attach recordedCursorAt.
+  const lease = { active: true, retain: () => () => {} };
+  const scenePlan = {
+    id: 'cut-v',
+    type: 'dissolve' as const,
+    seam: 1.5,
+    before: 0.5,
+    after: 0.5,
+    left: { start: 0, end: 1.5, frameTime: 1 },
+    right: { start: 40, end: 60, frameTime: 40 },
+  };
+  const videoScopedTransition: NonNullable<ActiveTransition> = {
+    blend: {
+      plan: { ...scenePlan, scope: 'video' },
+      incoming: 0.5,
+      beforeSeam: true,
+      black: 0,
+    },
+    allocationBytes: null,
+    frames: {
+      left: { timestamp: 1, draw: vi.fn(), close: vi.fn() },
+      right: { timestamp: 40, draw: vi.fn(), close: vi.fn() },
+    },
+    lease,
+    failed: false,
+  };
+  activeTransition = videoScopedTransition;
+  const videoScoped = await captureCursorFrame(hooks, prep.value, 1.25, signal);
+  expect(videoScoped.value.recordedCursorAt).toBeUndefined();
+  expect(io.cursorCache).not.toHaveBeenCalled();
+  videoScoped.release();
+
+  // Whole-scene dissolve with active dynamic appearance supplies recordedCursorAt and reuses cache.
+  activeTransition = {
+    ...videoScopedTransition,
+    blend: {
+      ...videoScopedTransition.blend,
+      plan: scenePlan,
+    },
+  };
+  const sceneScoped = await captureCursorFrame(hooks, prep.value, 1.25, signal);
+  expect(sceneScoped.value.recordedCursorAt).toBeDefined();
+  expect(io.cursorCache).toHaveBeenCalledOnce();
+  expect(
+    (await sceneScoped.value.recordedCursorAt!(40, signal))?.cursorTrack?.samples[0]?.recordingPoint
+      ?.x
+  ).toBe(0.85);
+  sceneScoped.release();
+
+  // Non-abort read failure fails soft to null instead of wedging presentation.
+  read.mockRejectedValueOnce(new Error('archive-io'));
+  const softFail = await captureCursorFrame(hooks, prep.value, 1.3, signal);
+  expect(await softFail.value.recordedCursorAt!(40, signal)).toBeNull();
+  softFail.release();
+
+  // Inactive cursor appearance ('inherit') does not attach recordedCursorAt.
+  const inheritPrep = await hooks.prepare(
+    { scene: makeDesc('inherit'), generation: '2', quality: 'selected', time: 1.25 },
+    signal
+  );
+  const inactive = await captureCursorFrame(hooks, inheritPrep.value, 1.25, signal);
+  expect(inactive.value.recordedCursorAt).toBeUndefined();
+  inactive.release();
+  inheritPrep.release();
+
+  // Source identity mismatch disposes previous cache and refuses cross-source reads.
+  input.recordingHistory = { ...recordingHistory, sourceIdentity: 'blob:source-other' };
+  const mismatched = await captureCursorFrame(hooks, prep.value, 1.25, signal, {
+    scene: dynamicDesc,
+    generation: '1',
+    quality: 'selected',
+    time: 1.25,
+  });
+  expect(mismatched.value.recordedCursorAt).toBeUndefined();
+  expect(dispose).toHaveBeenCalledOnce();
+  mismatched.release();
+
+  prep.release();
+  owner.dispose();
 });

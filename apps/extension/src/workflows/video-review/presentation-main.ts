@@ -207,7 +207,9 @@ class PresentationMain {
       windowHeader: effective.windowHeader,
       watermark: effective.watermark,
       webcam: effective.webcam,
+      cursorAppearance: effective.cursorAppearance,
       cursorMotions: effective.cursorMotions,
+      recordedCursor: effective.recordedCursor,
       zoomRegions: effective.zoomRegions,
       comments: (this.args.comments ?? []).filter((comment) => comment.renderToVideo),
       keys: this.args.keyCues ?? [],
@@ -269,6 +271,7 @@ class PresentationMain {
         zoomRegions: history.effective.zoomRegions,
         keys: history.keyCues,
         clicks: history.clickCues,
+        recordedCursor: history.effective.recordedCursor,
       };
     }
     if (effective.captions) {
@@ -418,6 +421,7 @@ class PresentationMain {
           zoomRegions: history.effective.zoomRegions,
           keys: history.keyCues,
           clicks: history.clickCues,
+          recordedCursor: history.effective.recordedCursor,
         };
       }
       prepared = await this.renderer.prepare(this.scene!, this.args.dimensions, signal);

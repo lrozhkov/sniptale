@@ -182,6 +182,7 @@ function composeReviewAdvanced(
     sourceFilters: _baselineSourceFilters,
     sourceStyles: _baselineSourceStyles,
     cursorFocusPath: _baselineCursorFocusPath,
+    cursorAppearance: _baselineCursorAppearance,
     cursorMotions: _baselineCursorMotions,
     cursorMotionEnabled: _baselineCursorMotionEnabled,
     annotationEffects: _baselineAnnotationEffects,

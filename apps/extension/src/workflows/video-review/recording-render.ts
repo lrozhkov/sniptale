@@ -130,3 +130,77 @@ export function createReviewRecordingRenderSource(
   };
 }
 export type ReviewRecordingRenderSource = ReturnType<typeof createReviewRecordingRenderSource>;
+
+const CURSOR_WINDOW_RADIUS_SECONDS = 2;
+const CURSOR_WINDOW_MARGIN_SECONDS = 1;
+
+/** Bounded two-window archive cursor reader for preview transition endpoints. */
+export function createReviewRecordedCursorHistoryCache(
+  args: {
+    project: VideoProject;
+    telemetry: RecordingTelemetryEntry;
+    sourceDuration: number;
+  },
+  dependencies = { createReader: createReviewRecordingHistorySource }
+) {
+  const reader = dependencies.createReader(args.project, args.telemetry);
+  type Prepared = Awaited<ReturnType<typeof reader.read>>;
+  const views: { validStart: number; validEnd: number; prepared: Prepared }[] = [];
+  let queue: Promise<void> = Promise.resolve();
+  let disposed = false;
+  const findCached = (time: number): Prepared | undefined => {
+    const index = views.findIndex(
+      (view) =>
+        time >= view.validStart &&
+        time <= view.validEnd &&
+        reader.covers(view.prepared.project, time)
+    );
+    if (index < 0) return undefined;
+    const [hit] = views.splice(index, 1);
+    views.unshift(hit!);
+    return hit!.prepared;
+  };
+  return {
+    async read(sourceTime: number, signal?: AbortSignal): Promise<RecordingTelemetryEntry | null> {
+      if (disposed || !Number.isFinite(sourceTime)) return null;
+      signal?.throwIfAborted();
+      const time = Math.max(0, Math.min(args.sourceDuration, sourceTime));
+      const immediate = findCached(time);
+      if (immediate) return immediate.telemetry;
+      let releaseQueue!: () => void;
+      const predecessor = queue;
+      queue = new Promise<void>((resolve) => {
+        releaseQueue = resolve;
+      });
+      try {
+        await predecessor;
+        signal?.throwIfAborted();
+        if (disposed) return null;
+        const cached = findCached(time);
+        if (cached) return cached.telemetry;
+        const range = {
+          start: Math.max(0, time - CURSOR_WINDOW_RADIUS_SECONDS),
+          end: Math.min(args.sourceDuration, time + CURSOR_WINDOW_RADIUS_SECONDS),
+        };
+        const prepared = await reader.read(time, range, signal);
+        signal?.throwIfAborted();
+        if (disposed) return null;
+        views.unshift({
+          validStart: Math.max(0, time - CURSOR_WINDOW_MARGIN_SECONDS),
+          validEnd: Math.min(args.sourceDuration, time + CURSOR_WINDOW_MARGIN_SECONDS),
+          prepared,
+        });
+        if (views.length > 2) views.pop();
+        return prepared.telemetry;
+      } finally {
+        releaseQueue();
+      }
+    },
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      views.length = 0;
+      reader.dispose();
+    },
+  };
+}

@@ -1,5 +1,6 @@
 import { hasReviewTransitions } from '../../features/video/review/transition-edit';
 import { hasSourceImageFilters } from '../../features/image-filters/contract';
+import { hasActiveReviewRecordedCursorOverlay } from '../../features/video/review/advanced/cursor-appearance';
 import {
   useCallback,
   useEffect,
@@ -87,6 +88,10 @@ export function useReviewPreviewPresentation(input: ReviewPreviewPresentationInp
           (clip) => clip.enabled && clip.text.trim()
         ))) ||
     !!input.scene.cursorMotions?.some((m) => m.enabled) ||
+    hasActiveReviewRecordedCursorOverlay(
+      input.scene.cursorAppearance,
+      input.scene.recordedCursor
+    ) ||
     !!input.scene.captions?.settings?.enabled ||
     !!input.cut?.edits.some((edit) => edit.kind === 'freeze') ||
     input.scene.webcam?.timeDomain === 'result' ||

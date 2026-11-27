@@ -1,7 +1,6 @@
 import { projectReviewVisualAnchor } from './visual-anchor';
 import type { QuickEditCursorMotion } from './advanced/types';
 import type { ReviewTimeSegment } from './time-segment';
-import type { CursorMotion } from '../project/cursor-motion';
 import type { QuickEditWebcam } from './advanced/webcam';
 import type { CursorFocusPath, CursorFocusKey } from '../project/cursor-focus-path/types';
 import { evaluateCursorFocusSegment } from '../project/cursor-focus-path/evaluator';
@@ -16,8 +15,8 @@ const webcamProjections = new WeakMap<
   WeakMap<readonly ReviewTimeSegment[], QuickEditWebcam>
 >();
 const cursorMotionProjections = new WeakMap<
-  readonly CursorMotion[],
-  WeakMap<readonly ReviewTimeSegment[], CursorMotion[]>
+  readonly QuickEditCursorMotion[],
+  WeakMap<readonly ReviewTimeSegment[], QuickEditCursorMotion[]>
 >();
 
 /** Recorded observations hold their captured position while the project clock keeps advancing. */
@@ -154,13 +153,13 @@ export function projectReviewWebcam(
 export function projectReviewCursorMotions(
   motions: readonly QuickEditCursorMotion[] | undefined,
   segments?: readonly ReviewTimeSegment[]
-) {
+): QuickEditCursorMotion[] | undefined {
   if (!motions) return undefined;
   if (!segments) return [...motions];
   let projections = cursorMotionProjections.get(motions);
   const cached = projections?.get(segments);
   if (cached) return cached;
-  const projected = motions.flatMap<CursorMotion>((motion) => {
+  const projected = motions.flatMap<QuickEditCursorMotion>((motion) => {
     if (motion.visualAnchor) {
       const { visualAnchor, ...authored } = motion;
       return projectReviewVisualAnchor(visualAnchor, segments).map((slice, index) => {
