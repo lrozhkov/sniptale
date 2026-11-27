@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act, useState } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { Info } from 'lucide-react';
 import { ReviewButton } from './controls';
 import { ReviewInspector as Inspector } from './inspector';
+import { ReviewInspectorSectionNavigationVariantContext } from './inspector-section-navigation';
 import { useReviewInspectorNavigation } from './inspector-navigation';
 import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
@@ -1531,6 +1532,193 @@ it('focuses Back after pointer open and preserves valid origins across Preview',
     await act(async () => root.unmount());
     host.remove();
     outside.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps selected-item tabs and breadcrumb in sync across inspector views', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let width = 760;
+  const resizeCallbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallbacks.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    font: '',
+    measureText: (t: string) => ({ width: t.length * 7 }),
+  } as unknown as CanvasRenderingContext2D);
+  const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    if (this.getAttribute('role') === 'tablist') return width;
+    if (!this.classList.contains('review-inspector-tab-label')) return 0;
+    const list = this.closest<HTMLElement>('[role="tablist"]');
+    if (!list || list.getAttribute('data-track-layout') === 'icons') return 0;
+    const w = Number.parseFloat(
+      this.closest<HTMLElement>('[data-inspector-tab-motion]')?.style.getPropertyValue(
+        '--review-tab-width'
+      ) ?? ''
+    );
+    const natural = (this.textContent?.length ?? 0) * 7;
+    return Math.min(natural, Number.isFinite(w) ? Math.max(0, Math.floor(w - 32)) : width);
+  });
+  const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    if (!this.classList.contains('review-inspector-tab-label')) return 0;
+    const list = this.closest<HTMLElement>('[role="tablist"]');
+    return !list || list.getAttribute('data-track-layout') === 'icons'
+      ? 0
+      : (this.textContent?.length ?? 0) * 7;
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const sections = [
+    { id: 'framing', label: 'Framing', icon: Info, content: <div>Framing</div> },
+    { id: 'anim', label: 'Animation', icon: Info, content: <div>Anim</div> },
+    { id: 'blur', label: 'Motion blur', icon: Info, content: <div>Blur</div> },
+    { id: 'extra', label: 'Long section label', icon: Info, content: <div>Extra</div> },
+  ];
+  const render = (recording = false) =>
+    root.render(
+      <ReviewInspector
+        filename="clip.webm"
+        annotations={[]}
+        selectedId={null}
+        busy={false}
+        message={null}
+        selectionLabel="Zoom"
+        contextKey="zoom:1"
+        preview={<div>Preview</div>}
+        recording={recording ? <div>Recording</div> : undefined}
+        onBack={vi.fn()}
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onHover={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        <ReviewInspectorSections sections={sections} />
+      </ReviewInspector>
+    );
+  const crumb = () => host.querySelector('[data-ui="gallery.videoReview.selectedHeadingSection"]');
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  try {
+    await act(async () => render());
+    expect(host.querySelector('[role="tablist"]')?.getAttribute('data-variant')).toBe('track');
+    expect(crumb()).toBeNull();
+    width = 305;
+    await act(async () => resizeCallbacks.forEach((cb) => cb([], {} as ResizeObserver)));
+    expect(crumb()?.textContent).toBe('Framing');
+    const renders = ownerRenders;
+    tabs()[0]!.focus();
+    await act(async () =>
+      tabs()[0]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    );
+    expect(crumb()?.textContent).toBe('Animation');
+    expect(document.activeElement).toBe(tabs()[1]);
+    expect(ownerRenders).toBe(renders);
+    const toggle = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorPresentation"]'
+    )!;
+    await act(async () => toggle.click());
+    expect(crumb()).toBeNull();
+    await act(async () => toggle.click());
+    expect(crumb()?.textContent).toBe('Animation');
+    await act(async () => currentNavigation.openPreview());
+    expect(crumb()).toBeNull();
+    await act(async () => currentNavigation.closePreview());
+    expect(crumb()?.textContent).toBe('Animation');
+    await act(async () => render(true));
+    await act(async () => currentNavigation.openRecording());
+    expect(crumb()).toBeNull();
+    width = 760;
+    await act(async () => render(false));
+    expect(crumb()).toBeNull();
+    expect(host.querySelector('[role="tablist"]')?.getAttribute('data-track-layout')).toBe(
+      'labels'
+    );
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    ctx.mockRestore();
+    cw.mockRestore();
+    sw.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps segmented override, scene route, and single-group selected items out of B2 breadcrumbs', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const two = [
+    { id: 'one', label: 'One', icon: Info, content: <div>One</div> },
+    { id: 'two', label: 'Two', icon: Info, content: <div>Two</div> },
+  ];
+  const render = (children: ReactNode, scene?: ReactNode) =>
+    root.render(
+      <ReviewInspector
+        filename="clip.webm"
+        annotations={[]}
+        selectedId={null}
+        busy={false}
+        message={null}
+        selectionLabel="Style"
+        contextKey="style:1"
+        settingsAvailable
+        scene={scene}
+        onBack={vi.fn()}
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onHover={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        {children}
+      </ReviewInspector>
+    );
+  try {
+    await act(async () =>
+      render(
+        <ReviewInspectorSectionNavigationVariantContext value="segmented">
+          <ReviewInspectorSections sections={two} />
+        </ReviewInspectorSectionNavigationVariantContext>
+      )
+    );
+    expect(
+      host
+        .querySelector('[data-ui="gallery.videoReview.inspectorSectionNavigation"]')
+        ?.getAttribute('data-variant')
+    ).toBe('segmented');
+    expect(host.querySelector('[data-ui="gallery.videoReview.selectedHeadingSection"]')).toBeNull();
+    await act(async () => render(<ReviewInspectorSections sections={[two[0]!]} />));
+    expect(host.querySelector('[role="tablist"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.selectedHeadingSection"]')).toBeNull();
+    await act(async () =>
+      render(<ReviewInspectorSections sections={two} />, <ReviewInspectorSections sections={two} />)
+    );
+    await act(async () => currentNavigation.setSection('scene'));
+    expect(
+      host
+        .querySelector('[data-ui="gallery.videoReview.inspectorSectionNavigation"]')
+        ?.getAttribute('data-variant')
+    ).toBe('default');
+    expect(host.querySelector('[data-ui="gallery.videoReview.selectedHeadingSection"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

@@ -788,6 +788,7 @@
   display: contents;
 }
 .review-track-heading:has(.review-track-heading-section) {
+  gap: 6px;
   font-size: 13px;
   line-height: 18px;
 }

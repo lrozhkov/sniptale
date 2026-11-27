@@ -8,6 +8,7 @@ import {
   ReviewInspectorSections,
   reviewInspectorActions,
 } from './inspector-sections';
+import { ReviewInspectorSectionNavigationVariantContext } from './inspector-section-navigation';
 
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
@@ -145,6 +146,62 @@ it('remembers all-settings disclosures when tabs use local selection', async () 
     expect(host.querySelector<HTMLDetailsElement>('details')?.open).toBe(false);
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('limits selected header breadcrumbs to one top-level group when nested or sibling groups mount', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const slot = document.createElement('span');
+  document.body.append(host, slot);
+  const root = createRoot(host);
+  const inner = [
+    { id: 'ia', label: 'Inner A', icon: Info, content: <div>IA</div> },
+    { id: 'ib', label: 'Inner B', icon: SlidersHorizontal, content: <div>IB</div> },
+  ];
+  const primary = [
+    {
+      id: 'text',
+      label: 'Text',
+      icon: Info,
+      content: <ReviewInspectorSections sections={inner} />,
+    },
+    { id: 'appearance', label: 'Appearance', icon: SlidersHorizontal, content: <div>App</div> },
+  ];
+  const sibling = [
+    { id: 'sa', label: 'Sibling A', icon: Info, content: <div>SA</div> },
+    { id: 'sb', label: 'Sibling B', icon: SlidersHorizontal, content: <div>SB</div> },
+  ];
+  const actions = reviewInspectorActions(<button>Delete</button>);
+  const render = (showPrimary: boolean) =>
+    root.render(
+      <ReviewInspectorPresentation value="sections" section="selected" headerSectionSlot={slot}>
+        <ReviewInspectorSectionNavigationVariantContext value="track">
+          {showPrimary ? <ReviewInspectorSections sections={primary} /> : null}
+          <ReviewInspectorSections sections={sibling} rememberSection={false} />
+          <ReviewInspectorSections sections={[actions]} />
+        </ReviewInspectorSectionNavigationVariantContext>
+      </ReviewInspectorPresentation>
+    );
+  const crumbs = () =>
+    slot.querySelectorAll('[data-ui="gallery.videoReview.selectedHeadingSection"]');
+  try {
+    await act(async () => render(true));
+    expect(crumbs()).toHaveLength(1);
+    expect(crumbs()[0]?.textContent).toBe('Text');
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-label="Appearance"]')!.click()
+    );
+    expect(crumbs()).toHaveLength(1);
+    expect(crumbs()[0]?.textContent).toBe('Appearance');
+    await act(async () => render(false));
+    expect(crumbs()).toHaveLength(1);
+    expect(crumbs()[0]?.textContent).toBe('Sibling A');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    slot.remove();
     vi.unstubAllGlobals();
   }
 });

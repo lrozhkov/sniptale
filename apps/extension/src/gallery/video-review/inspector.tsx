@@ -1,6 +1,9 @@
 import { ReviewPresetDrawerHost } from './preset-drawer';
 import { ReviewInspectorActionMenu } from './inspector-action-menu';
-import { ReviewTrackWorkspaceVisibleContext } from './inspector-section-navigation';
+import {
+  ReviewInspectorSectionNavigationVariantContext,
+  ReviewTrackWorkspaceVisibleContext,
+} from './inspector-section-navigation';
 import { ReviewIntervalHintContext, type ReviewIntervalHintOwner } from './interval-timing';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
@@ -133,6 +136,8 @@ export function ReviewInspector(props: {
   const inspectorRef = useRef<HTMLElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
   const [actionTrayHost, setActionTrayHost] = useState<HTMLDivElement | null>(null);
+  const [selectedHeaderSectionHost, setSelectedHeaderSectionHost] =
+    useState<HTMLSpanElement | null>(null);
   const selectionScope = props.selectionPreferenceScope ?? props.selectionLabel ?? '';
   const effectiveSelectionScopeKey =
     props.selectionScopeKey ?? props.presetDrawerScope ?? selectionScope;
@@ -163,6 +168,7 @@ export function ReviewInspector(props: {
   const hasTrackWorkspace = !!props.trackWorkspace;
   const trackWorkspaceVisible =
     !recordingShown && ['track', 'history', 'speech', 'text', 'project'].includes(shown);
+  const selectedVisible = !recordingShown && shown === 'selected';
   const previousNav = useRef({
     shown,
     recordingShown,
@@ -369,6 +375,7 @@ export function ReviewInspector(props: {
                   />
                 }
                 hintOwner={hintOwner}
+                onSelectedSectionSlot={setSelectedHeaderSectionHost}
                 section={recordingShown ? 'recording' : shown}
                 hasMultipleSections={
                   sectionCount.scope === selectionScope && sectionCount.count > 1
@@ -464,6 +471,7 @@ export function ReviewInspector(props: {
                     section={shown}
                     selectionScope={props.selectionPreferenceScope}
                     onSectionCountChange={shown === 'selected' ? onSectionCountChange : undefined}
+                    headerSectionSlot={selectedVisible ? selectedHeaderSectionHost : null}
                   >
                     {shown === 'preview' ? (
                       <div
@@ -490,7 +498,11 @@ export function ReviewInspector(props: {
                     ) : shown === 'scene' ? (
                       props.scene
                     ) : shown === 'selected' ? (
-                      props.children
+                      <ReviewTrackWorkspaceVisibleContext value={selectedVisible}>
+                        <ReviewInspectorSectionNavigationVariantContext value="track">
+                          {props.children}
+                        </ReviewInspectorSectionNavigationVariantContext>
+                      </ReviewTrackWorkspaceVisibleContext>
                     ) : (
                       <ReviewNotes {...props} />
                     )}
@@ -879,6 +891,7 @@ const inspectorSectionLabels = {
 function ReviewInspectorHeader(
   props: Parameters<typeof ReviewInspector>[0] & {
     hintOwner: ReviewIntervalHintOwner;
+    onSelectedSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
     section: InspectorSection;
     actionMenu: ReactNode;
     hasMultipleSections: boolean;
@@ -935,7 +948,11 @@ function ReviewInspectorHeader(
           <div className="min-w-0 flex-1">
             <h2
               ref={props.hintOwner.title}
-              className="flex min-w-0 items-center gap-2 text-sm font-semibold"
+              className={
+                props.section === 'selected'
+                  ? 'review-track-heading flex min-w-0 items-center gap-2 text-sm font-semibold'
+                  : 'flex min-w-0 items-center gap-2 text-sm font-semibold'
+              }
             >
               {SelectionIcon ? (
                 <SelectionIcon
@@ -944,7 +961,11 @@ function ReviewInspectorHeader(
                   className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
                 />
               ) : null}
-              <span className="truncate">
+              <span
+                className={
+                  props.section === 'selected' ? 'review-track-heading-title truncate' : 'truncate'
+                }
+              >
                 {['track', 'speech', 'text', 'history'].includes(props.section) && props.trackTitle
                   ? props.trackTitle
                   : props.section === 'history' && props.historyTitle
@@ -955,6 +976,13 @@ function ReviewInspectorHeader(
                         ? props.selectionLabel
                         : translate(inspectorSectionLabels[props.section])}
               </span>
+              {props.section === 'selected' && props.onSelectedSectionSlot ? (
+                <span
+                  ref={props.onSelectedSectionSlot}
+                  className="review-track-heading-slot"
+                  data-ui="gallery.videoReview.selectedHeadingSectionSlot"
+                />
+              ) : null}
             </h2>
           </div>
         )}
