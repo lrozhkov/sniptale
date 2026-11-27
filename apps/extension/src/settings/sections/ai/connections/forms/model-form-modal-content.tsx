@@ -199,20 +199,14 @@ function ModelCatalogFields(props: ModelFormModalContentProps) {
         label={translate('settings.aiProviders.modelCatalogTitle')}
         error={props.errors['modelCode'] ?? props.errors['displayName']}
       >
-        {props.catalog.models.length > 0 ? (
-          <AIModelSelector
-            portalMenu
-            models={props.catalog.models}
-            providers={props.providers}
-            selectedModelId={selected?.id ?? null}
-            onSelect={props.catalog.onSelect}
-            disabled={props.isSaving}
-          />
-        ) : (
-          <p className="text-[13px] leading-[18px] text-[var(--sniptale-color-text-muted)]">
-            {translate('settings.aiProviders.modelCatalogEmpty')}
-          </p>
-        )}
+        <AIModelSelector
+          portalMenu
+          models={props.catalog.models}
+          providers={props.providers}
+          selectedModelId={selected?.id ?? null}
+          onSelect={props.catalog.onSelect}
+          disabled={props.isSaving}
+        />
       </ProductField>
       <ProductActionButton compact tone="secondary" onClick={props.catalog.onManual}>
         {translate(

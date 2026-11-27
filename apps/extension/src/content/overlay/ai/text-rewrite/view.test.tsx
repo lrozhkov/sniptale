@@ -500,3 +500,31 @@ it('clears provider evidence on a trusted explicit model choice without replay',
   expect(shadow.querySelector('[data-ui="content.ai-text.feedback"]')).toBeNull();
   expect(mocks.request).toHaveBeenCalledOnce();
 });
+
+it('shows a loading selector with status until the delayed catalog resolves without implicit saves', async () => {
+  const catalog = await mocks.models.mock.results[0]!.value;
+  const pending = deferred<typeof catalog>();
+  await click(ui('content.toolbar.ai-text'));
+  mocks.models.mockReturnValueOnce(pending.promise);
+  await click(ui('content.toolbar.ai-text'));
+  await selectTarget();
+  await fill('Shorten this');
+  const loading = shadow.querySelector<HTMLButtonElement>('.sniptale-ai-model-selector-missing');
+  expect(loading?.disabled).toBe(true);
+  expect(loading?.dataset['state']).toBe('loading');
+  expect(loading?.getAttribute('aria-busy')).toBe('true');
+  expect(loading?.classList.contains('sniptale-select-sm')).toBe(true);
+  expect(loading?.textContent).toContain('common.states.loading');
+  expect(loading?.textContent).not.toContain('aiModal.modelsNotAvailable');
+  expect(shadow.querySelector('[role="status"]')?.textContent).toBe('common.states.loading');
+  expect(shadow.querySelector('[role="alert"]')).toBeNull();
+  expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(true);
+  expect(mocks.remember).not.toHaveBeenCalled();
+  await act(async () => pending.resolve(catalog));
+  const trigger = shadow.querySelector<HTMLButtonElement>('.sniptale-ai-model-selector-trigger');
+  expect(trigger?.disabled).toBe(false);
+  expect(trigger?.textContent).toContain('Text model');
+  expect(shadow.querySelector('[role="status"]')).toBeNull();
+  expect(ui<HTMLButtonElement>('content.ai-text.submit').disabled).toBe(false);
+  expect(mocks.remember).not.toHaveBeenCalled();
+});

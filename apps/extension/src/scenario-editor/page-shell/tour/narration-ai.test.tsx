@@ -729,3 +729,28 @@ it('keeps unknown provider evidence generic and excludes arbitrary server text',
   expect(host.textContent).not.toContain('PRIVATE_SERVER_ERROR_BODY');
   expect(io.generate).toHaveBeenCalledTimes(3);
 });
+
+it('announces initial catalog loading once through the shared selector without a duplicate status', async () => {
+  let finish!: (value: Catalog) => void;
+  io.catalog.mockImplementationOnce(
+    () =>
+      new Promise<Catalog>((resolve) => {
+        finish = resolve;
+      })
+  );
+  await act(async () =>
+    root.render(
+      <TourNarrationAI
+        key={++formVersion}
+        targets={targets}
+        access={access}
+        disabled={false}
+        t={createTranslator('en')}
+      />
+    )
+  );
+  expect(host.querySelectorAll('[role="status"]')).toHaveLength(1);
+  expect(host.querySelector('[role="status"]')?.classList.contains('sr-only')).toBe(true);
+  await act(async () => finish(fixture));
+  expect(host.querySelectorAll('[role="status"]')).toHaveLength(0);
+});

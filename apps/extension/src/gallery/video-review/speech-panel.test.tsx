@@ -46,6 +46,7 @@ import type {
 } from '../../workflows/video-review/recognition';
 import { translate } from '../../platform/i18n';
 import { AudioJobProviderError } from '../../workflows/audio-jobs/failure';
+import type { AIScenarioSelection } from '../../contracts/settings/ai-catalog';
 import { createReviewSpeechEditGuard } from './speech-edit-guard';
 const mocks = vi.hoisted(() => ({
   prepare: vi.fn(),
@@ -55,6 +56,8 @@ const mocks = vi.hoisted(() => ({
   multimodal: false,
   destination: 'a',
   remember: vi.fn(),
+  remembered: null as AIScenarioSelection | null,
+  catalogFailed: false,
 }));
 vi.mock('../../workflows/video-review/recognition', () => ({
   prepareReviewRecognition: mocks.prepare,
@@ -64,46 +67,56 @@ vi.mock('../../workflows/video-review/recognition', () => ({
 }));
 vi.mock('../../workflows/ai-settings/query', () => ({
   rememberAIScenarioModelSelection: mocks.remember,
-  requestAIScenarioModelSelection: async () => ({
-    models: [
-      {
-        id: 'model',
-        modelCode: 'speech-model',
-        displayName: 'Model',
-        providerId: 'provider',
-        ...(mocks.multimodal
-          ? {
-              operation: 'transcription',
-              audio: {
-                transcription: {
-                  transport: 'audio-chat',
-                  chatProtocol: 'bothub',
-                  structuredOutput: 'json_schema',
-                  responseFormat: 'json',
-                  timestampGranularity: 'none',
+  requestAIScenarioModelSelection: async () => {
+    if (mocks.catalogFailed) throw new Error('catalog unavailable');
+    return {
+      models: [
+        {
+          id: 'model',
+          modelCode: 'speech-model',
+          displayName: 'Model',
+          providerId: 'provider',
+          ...(mocks.multimodal
+            ? {
+                operation: 'transcription',
+                audio: {
+                  transcription: {
+                    transport: 'audio-chat',
+                    chatProtocol: 'bothub',
+                    structuredOutput: 'json_schema',
+                    responseFormat: 'json',
+                    timestampGranularity: 'none',
+                  },
                 },
-              },
-            }
-          : {}),
-      },
-    ],
-    providers: [
-      {
-        id: 'provider',
-        name: 'Provider',
-        connectionType: 'openai-compatible',
-        incarnation: 'initial',
-        destinationBinding: `sha256:${mocks.destination.repeat(64)}`,
-        destinationKind: 'external',
-        hasStoredApiKey: true,
-        createdAt: 1,
-      },
-    ],
-    scenario: 'gallery-transcription',
-    remembered: null,
-    resolution: { status: 'initial', modelId: 'model', previousSelection: null, reason: null },
-    globalSystemPrompt: '',
-  }),
+              }
+            : {}),
+        },
+      ],
+      providers: [
+        {
+          id: 'provider',
+          name: 'Provider',
+          connectionType: 'openai-compatible',
+          incarnation: 'initial',
+          destinationBinding: `sha256:${mocks.destination.repeat(64)}`,
+          destinationKind: 'external',
+          hasStoredApiKey: true,
+          createdAt: 1,
+        },
+      ],
+      scenario: 'gallery-transcription',
+      remembered: mocks.remembered,
+      resolution: mocks.remembered
+        ? {
+            status: 'unavailable',
+            modelId: null,
+            previousSelection: mocks.remembered,
+            reason: 'model-unavailable',
+          }
+        : { status: 'initial', modelId: 'model', previousSelection: null, reason: null },
+      globalSystemPrompt: '',
+    };
+  },
 }));
 vi.mock('../../features/ai/model-selector', () => ({
   AIModelSelector: (props: {
@@ -117,6 +130,7 @@ vi.mock('../../features/ai/model-selector', () => ({
       onMouseDown={props.onOpen}
       onChange={(event) => props.onSelect(event.target.value)}
     >
+      <option value="" />
       <option value="model">Model</option>
     </select>
   ),
@@ -142,6 +156,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.multimodal = false;
   mocks.destination = 'a';
+  mocks.remembered = null;
+  mocks.catalogFailed = false;
   mocks.remember.mockResolvedValue(undefined);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   host = document.createElement('div');
@@ -662,4 +678,74 @@ it('shows gain and processing in Basic without starting recognition or model req
   expect(mocks.remember).not.toHaveBeenCalled();
   expect(recognitionHook).not.toHaveBeenCalled();
   recognitionHook.mockRestore();
+});
+
+it('renders unavailable model warning with bdi once before the recognition action row', async () => {
+  mocks.remembered = {
+    modelId: 'missing',
+    modelCode: 'missing-code',
+    providerId: 'provider',
+    providerIncarnation: 'initial',
+    displayName: 'Retired transcription model',
+    source: 'explicit',
+    selectedAt: 1,
+  };
+  await mount();
+  const alerts = host.querySelectorAll<HTMLElement>('[role="alert"]');
+  expect(alerts).toHaveLength(1);
+  const warning = alerts[0]!;
+  expect(warning.querySelector('bdi')?.textContent).toBe('Retired transcription model');
+  expect(warning.textContent).toContain(translate('aiModal.modelSelectionUnavailable'));
+  const start = button(translate('gallery.videoReview.recognitionStart'));
+  expect(Boolean(warning.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(
+    true
+  );
+  expect(start.disabled).toBe(true);
+});
+
+it('retains remembered unavailable model name and refresh across rejected replacement and reload', async () => {
+  mocks.remembered = {
+    modelId: 'missing',
+    modelCode: 'missing-code',
+    providerId: 'provider',
+    providerIncarnation: 'initial',
+    displayName: 'Retired transcription model',
+    source: 'explicit',
+    selectedAt: 1,
+  };
+  await mount();
+  const selector = host.querySelector<HTMLSelectElement>('select[aria-label="configured model"]')!;
+  expect(selector.value).toBe('');
+  const refreshLabel = translate('gallery.videoReview.speechReloadModels');
+  const startLabel = translate('gallery.videoReview.recognitionStart');
+
+  mocks.remember.mockRejectedValueOnce(new Error('replacement save failed'));
+  await act(async () => {
+    selector.value = 'model';
+    selector.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  const saveAlerts = host.querySelectorAll<HTMLElement>('[role="alert"]');
+  expect(saveAlerts).toHaveLength(1);
+  expect(saveAlerts[0]?.querySelector('bdi')?.textContent).toBe('Retired transcription model');
+  expect(saveAlerts[0]?.textContent).toContain(translate('aiModal.modelSelectionSaveFailed'));
+  expect(button(refreshLabel).disabled).toBe(false);
+  expect(button(startLabel).disabled).toBe(true);
+
+  mocks.catalogFailed = true;
+  await click(refreshLabel);
+  const reloadAlerts = host.querySelectorAll<HTMLElement>('[role="alert"]');
+  expect(reloadAlerts).toHaveLength(1);
+  expect(reloadAlerts[0]?.querySelector('bdi')?.textContent).toBe('Retired transcription model');
+  expect(reloadAlerts[0]?.textContent).toContain(translate('aiModal.modelCatalogFailed'));
+  expect(button(refreshLabel).disabled).toBe(false);
+  expect(button(startLabel).disabled).toBe(true);
+
+  mocks.catalogFailed = false;
+  await act(async () => {
+    selector.value = 'model';
+    selector.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(selector.value).toBe('model');
+  expect(button(startLabel).disabled).toBe(false);
 });

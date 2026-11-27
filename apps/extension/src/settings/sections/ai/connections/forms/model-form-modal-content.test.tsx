@@ -473,6 +473,25 @@ it('displays a known retirement date as read-only localized metadata', () => {
   expect(time?.closest('dd')).not.toBeNull();
 });
 
+it('renders the quiet disabled shared selector in empty catalog mode while keeping manual entry', () => {
+  const base = createProps();
+  const props = renderContent({ catalog: { ...base.catalog, mode: 'catalog', models: [] } });
+  const missing = container?.querySelector<HTMLButtonElement>(
+    '.sniptale-ai-model-selector-missing'
+  );
+  expect(missing?.disabled).toBe(true);
+  expect(missing?.dataset['state']).toBe('empty');
+  expect(missing?.textContent).toContain(translate('aiModal.modelsNotAvailable'));
+  expect(container?.textContent).not.toContain(translate('settings.aiProviders.modelCatalogEmpty'));
+  act(() => missing?.click());
+  expect(props.catalog.onSelect).not.toHaveBeenCalled();
+  const manual = Array.from(container?.querySelectorAll<HTMLButtonElement>('button') ?? []).find(
+    (button) => button.textContent === translate('settings.aiProviders.modelManualEntry')
+  );
+  act(() => manual?.click());
+  expect(props.catalog.onManual).toHaveBeenCalledTimes(1);
+});
+
 it.each(['catalog', 'manual'] as const)(
   'requires explicit retirement permission before enabling a %s draft',
   (mode) => {

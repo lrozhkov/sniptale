@@ -363,9 +363,33 @@ it('keeps the prompt after a catalog failure and recovers through Retry', async 
   requestAIScenarioModelSelectionMock.mockRejectedValueOnce(new Error('catalog refused'));
   await renderModal();
   expect(container?.querySelector<HTMLTextAreaElement>('#ai-prompt')?.value).toBe('Stored prompt');
-  expect(container?.querySelector('[role="alert"]')).not.toBeNull();
+  expect(container?.querySelectorAll('[role="alert"]')).toHaveLength(1);
   await clickElement(button('Повторить'));
   expect(getModelTrigger()?.textContent).toContain('GPT 4.1');
+  expect(rememberAIScenarioModelSelectionMock).not.toHaveBeenCalled();
+});
+
+it('shows a quiet loading selector without false configure alert until the catalog resolves', async () => {
+  const read = deferred<ReturnType<typeof createIntegrationBootstrapPayload>>();
+  requestAIScenarioModelSelectionMock.mockReturnValueOnce(read.promise);
+  await renderModal();
+  const pending = container?.querySelector<HTMLButtonElement>(
+    '.sniptale-ai-model-selector-missing'
+  );
+  expect(pending?.disabled).toBe(true);
+  expect(pending?.dataset['state']).toBe('loading');
+  expect(pending?.getAttribute('aria-busy')).toBe('true');
+  expect(pending?.classList.contains('sniptale-select-sm')).toBe(true);
+  expect(container?.querySelector('[role="status"]')?.classList.contains('sr-only')).toBe(true);
+  expect(container?.querySelector('[role="alert"]')).toBeNull();
+  expect(button('Отправить запрос')?.disabled).toBe(true);
+  expect(rememberAIScenarioModelSelectionMock).not.toHaveBeenCalled();
+  await act(async () => read.resolve(createIntegrationBootstrapPayload()));
+  await flushModalEffects();
+  expect(getModelTrigger()?.disabled).toBe(false);
+  expect(getModelTrigger()?.textContent).toContain('GPT 4.1');
+  expect(container?.querySelector('[role="status"]')).toBeNull();
+  expect(button('Отправить запрос')?.disabled).toBe(false);
   expect(rememberAIScenarioModelSelectionMock).not.toHaveBeenCalled();
 });
 

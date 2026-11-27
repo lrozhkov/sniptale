@@ -79,7 +79,19 @@ async function renderFooter(
       <AIModalFooter
         availableModels={models}
         modelSelection={{
-          configuration: null,
+          configuration: {
+            scenario: 'page-extract',
+            globalSystemPrompt: '',
+            models,
+            providers: [],
+            remembered: null,
+            resolution: {
+              status: models.length ? 'initial' : 'empty',
+              modelId: models.length ? 'model-1' : null,
+              previousSelection: null,
+              reason: null,
+            },
+          },
           modelId: null,
           configurationFailed: false,
           selectionPending: false,

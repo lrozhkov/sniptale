@@ -340,6 +340,7 @@ function TextVoiceParameters(props: {
       <fieldset disabled={fieldsetDisabled} className="sniptale-parameter-stack min-w-0">
         <SpeechSynthesisProfileFields
           catalog={settings.catalog}
+          loading={!settings.catalog && !settings.configurationFailed}
           profile={settings.profile}
           preferenceId="speech.profile.advanced"
           onSelectModel={settings.chooseModel}
@@ -349,15 +350,6 @@ function TextVoiceParameters(props: {
           }}
           onOpenModels={() => void settings.retryConfiguration()}
         />
-        {!settings.catalog && !settings.configurationFailed && (
-          <div className="review-text-form-status">
-            <LoaderCircle
-              className="animate-spin"
-              size={14}
-              aria-label={translate('common.states.loading')}
-            />
-          </div>
-        )}
         {settings.configurationFailed && (
           <p role="alert" className="review-text-form-alert">
             {translate('aiModal.modelCatalogFailed')}

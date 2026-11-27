@@ -4272,6 +4272,7 @@
     "modelNotSelected": "Модель не выбрана",
     "modelUnsetOption": "— Не выбрана —",
     "modelSearchPlaceholder": "Поиск модели...",
+    "modelsNotAvailable": "Нет доступных моделей",
     "modelsNotFound": "Модели не найдены",
     "modelsNotConfigured": "Сначала настройте хотя бы одну AI-модель",
     "modelRequired": "Выберите модель для отправки запроса",

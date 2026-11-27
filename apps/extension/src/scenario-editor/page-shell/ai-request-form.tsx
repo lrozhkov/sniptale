@@ -52,24 +52,18 @@ export function GuideAiRequestForm({
         disabled={pending}
         t={t}
       />
-      {configuration ? (
-        <InspectorParameterRow label={t('scenario.editor.aiEditorModel')}>
-          <AIModelSelector
-            models={configuration.models}
-            providers={configuration.providers}
-            selectedModelId={modelId}
-            onSelect={chooseModel}
-            disabled={pending}
-          />
-        </InspectorParameterRow>
-      ) : (
-        <p role="status">
-          {t(
-            configurationFailed
-              ? 'scenario.editor.guideAiConfigurationFailed'
-              : 'scenario.editor.loading'
-          )}
-        </p>
+      <InspectorParameterRow label={t('scenario.editor.aiEditorModel')}>
+        <AIModelSelector
+          loading={!configuration && !configurationFailed}
+          models={configuration?.models ?? []}
+          providers={configuration?.providers ?? []}
+          selectedModelId={modelId}
+          onSelect={chooseModel}
+          disabled={pending}
+        />
+      </InspectorParameterRow>
+      {!configuration && configurationFailed && (
+        <p role="status">{t('scenario.editor.guideAiConfigurationFailed')}</p>
       )}
       {selectionFailed && <p role="alert">{t('scenario.editor.guideAiSelectionFailed')}</p>}
       {selectionUnavailable && (

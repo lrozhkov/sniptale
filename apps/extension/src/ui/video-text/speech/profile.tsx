@@ -16,6 +16,7 @@ import { InspectorDisclosureView } from '../../compact-inspector-controls/disclo
 /** Both editors share synthesis settings; callers retain catalog and profile authority. */
 export function SpeechSynthesisProfileFields(props: {
   catalog: AIModelCatalogPayload | null;
+  loading?: boolean | undefined;
   profile: ReviewSpeechProfile | undefined;
   preferenceId: string;
   onChange(profile: ReviewSpeechProfile): void;
@@ -30,23 +31,21 @@ export function SpeechSynthesisProfileFields(props: {
   return (
     <div className="sniptale-parameter-stack" data-ui="video.speech.profile">
       <InspectorParameterRow stacked label={translate('gallery.videoReview.speechSynthesisModel')}>
-        {catalog ? (
-          <AIModelSelector
-            models={catalog.models}
-            providers={catalog.providers}
-            selectedModelId={profile?.modelId ?? null}
-            onOpen={props.onOpenModels}
-            onSelect={(id) => {
-              if (props.onSelectModel) {
-                props.onSelectModel(id);
-                return;
-              }
-              const model = catalog.models.find((entry) => entry.id === id);
-              if (model?.audio?.speech)
-                props.onChange({ modelId: model.id, ...model.audio.speech });
-            }}
-          />
-        ) : null}
+        <AIModelSelector
+          loading={props.loading ?? false}
+          models={catalog?.models ?? []}
+          providers={catalog?.providers ?? []}
+          selectedModelId={profile?.modelId ?? null}
+          onOpen={props.onOpenModels}
+          onSelect={(id) => {
+            if (props.onSelectModel) {
+              props.onSelectModel(id);
+              return;
+            }
+            const model = catalog?.models.find((entry) => entry.id === id);
+            if (model?.audio?.speech) props.onChange({ modelId: model.id, ...model.audio.speech });
+          }}
+        />
       </InspectorParameterRow>
       {profile ? (
         <>

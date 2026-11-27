@@ -4272,6 +4272,7 @@
     "modelNotSelected": "Model not selected",
     "modelUnsetOption": "— Not selected —",
     "modelSearchPlaceholder": "Search model...",
+    "modelsNotAvailable": "No available models",
     "modelsNotFound": "No models found",
     "modelsNotConfigured": "Configure at least one AI model first",
     "modelRequired": "Select a model to submit the request",

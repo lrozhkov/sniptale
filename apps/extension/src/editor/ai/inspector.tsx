@@ -82,6 +82,9 @@ export function ImageAIInspector({ session }: { session: ImageEditorSession }) {
     [uploading, setUploading] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    setPreparationError(null);
+  }, [editing, state.operationId]);
   const busy = state.status !== 'idle' || selection.selectionPending;
   const localEdit = state.draft.intention === 'region' || state.draft.intention === 'layers';
   const effectiveParameters =
@@ -178,10 +181,20 @@ export function ImageAIInspector({ session }: { session: ImageEditorSession }) {
       if (pending.current === attempt) pending.current = null;
     }
   };
-  const failure = preparationError ?? state.error;
+  const loadingModels = !selection.configuration && !selection.configurationFailed;
+  const preparationCoveredByModelFeedback =
+    !loadingModels &&
+    ((preparationError === 'catalog-unavailable' && selection.configurationFailed) ||
+      (preparationError === 'selection-write-failed' &&
+        !selection.configurationFailed &&
+        selection.selectionFailed) ||
+      (preparationError === 'model-unavailable' && selection.selectionUnavailable));
+  const requestFailure = preparationCoveredByModelFeedback
+    ? null
+    : (preparationError ?? state.error);
   const error = translate(
     (!preparationError && getAIProviderFailureKey(state.diagnostic?.reason)) ||
-      (failure && errorMessages[failure]) ||
+      (requestFailure && errorMessages[requestFailure]) ||
       'editor.ai.error'
   );
   return (
@@ -237,11 +250,13 @@ export function ImageAIInspector({ session }: { session: ImageEditorSession }) {
               <div className="min-w-0 flex-1">
                 <AIModelSelector
                   portalMenu
+                  loading={loadingModels}
                   models={selection.configuration?.models ?? []}
                   providers={selection.configuration?.providers ?? []}
                   selectedModelId={selection.modelId}
                   onSelect={(id) => {
                     setPickingRegion(false);
+                    setPreparationError(null);
                     selection.chooseModel(id);
                     const selected = selection.configuration?.models.find(
                       (entry) => entry.id === id
@@ -294,17 +309,18 @@ export function ImageAIInspector({ session }: { session: ImageEditorSession }) {
                 <History size={16} />
               </EditorIconButton>
             </div>
-            {selection.configurationFailed || selection.selectionUnavailable || !model ? (
-              <div className="flex items-center gap-2 text-xs text-[var(--sniptale-color-text-secondary)]">
-                <span>{translate('editor.ai.noModel')}</span>
-                <EditorIconButton
-                  title={translate('editor.ai.retryModels')}
-                  onClick={() => void selection.retryConfiguration()}
-                >
-                  <RefreshCw size={14} />
-                </EditorIconButton>
-              </div>
-            ) : null}
+            <ImageModelFeedback
+              loading={loadingModels}
+              configurationFailed={selection.configurationFailed}
+              selectionFailed={selection.selectionFailed}
+              selectionUnavailable={selection.selectionUnavailable}
+              unavailableModelName={selection.unavailableModelName}
+              hasModel={Boolean(model)}
+              onRetry={() => {
+                setPreparationError(null);
+                void selection.retryConfiguration();
+              }}
+            />
             <ImageSourceControls
               session={session}
               state={state}
@@ -480,7 +496,7 @@ export function ImageAIInspector({ session }: { session: ImageEditorSession }) {
               busy={busy}
               status={state.status}
               generationStartedAt={state.steps.at(-1)?.startedAt ?? null}
-              error={failure ? error : null}
+              error={requestFailure ? error : null}
               diagnostic={preparationError ? null : state.diagnostic}
               disabled={
                 pickingRegion ||
@@ -503,6 +519,56 @@ export function ImageAIInspector({ session }: { session: ImageEditorSession }) {
         )}
       </div>
     </ImagePreviewWorkspace>
+  );
+}
+
+function ImageModelFeedback(props: {
+  loading: boolean;
+  configurationFailed: boolean;
+  selectionFailed: boolean;
+  selectionUnavailable: boolean;
+  unavailableModelName: string | null;
+  hasModel: boolean;
+  onRetry(): void;
+}) {
+  if (props.loading) return null;
+  const failureKey: TranslationKey | null = props.configurationFailed
+    ? 'aiModal.modelCatalogFailed'
+    : props.selectionFailed
+      ? 'aiModal.modelSelectionSaveFailed'
+      : null;
+  const showEmpty = !failureKey && !props.selectionUnavailable && !props.hasModel;
+  const showRetry = props.configurationFailed || props.selectionUnavailable || !props.hasModel;
+  if (!failureKey && !props.selectionUnavailable && !showEmpty) return null;
+  return (
+    <div
+      className="flex items-center gap-2 text-xs text-[var(--sniptale-color-text-secondary)]"
+      data-ui="editor.ai.model-feedback"
+    >
+      <div className="min-w-0 flex-1 space-y-1">
+        {failureKey ? (
+          <p className="text-[var(--sniptale-color-danger)]" role="alert">
+            {translate(failureKey)}
+          </p>
+        ) : null}
+        {props.selectionUnavailable ? (
+          <p role="status">
+            {props.unavailableModelName ? (
+              <>
+                <bdi className="[overflow-wrap:anywhere]">{props.unavailableModelName}</bdi>{' '}
+              </>
+            ) : null}
+            {translate('aiModal.modelSelectionUnavailable')}
+          </p>
+        ) : null}
+        {showEmpty ? <p>{translate('editor.ai.noModel')}</p> : null}
+      </div>
+      {showRetry ? (
+        <EditorIconButton title={translate('editor.ai.retryModels')} onClick={props.onRetry}>
+          <RefreshCw size={14} />
+        </EditorIconButton>
+      ) : null}
+    </div>
   );
 }
 

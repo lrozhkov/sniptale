@@ -128,14 +128,205 @@ beforeEach(() => {
   );
 });
 
-it('renders an empty state when no models are available', async () => {
+it('renders a quiet disabled field when no models are available without opening or committing', async () => {
+  const onOpen = vi.fn();
+  const onSelect = vi.fn();
   await renderUi(
-    <AIModelSelector models={[]} onSelect={vi.fn()} providers={[]} selectedModelId={null} />
+    <AIModelSelector
+      models={[]}
+      onOpen={onOpen}
+      onSelect={onSelect}
+      providers={[]}
+      selectedModelId={null}
+    />
   );
 
-  expect(container?.textContent).toContain(translate('aiModal.modelNotSelected'));
-  expect(container?.querySelector('.sniptale-ai-model-selector-missing')).toBeTruthy();
+  const missing = container?.querySelector<HTMLButtonElement>(
+    '.sniptale-ai-model-selector-missing'
+  );
+  expect(missing).toBeInstanceOf(HTMLButtonElement);
+  expect(missing?.disabled).toBe(true);
+  expect(missing?.dataset['state']).toBe('empty');
+  expect(missing?.className).toContain('sniptale-select');
+  expect(missing?.className).toContain('sniptale-select-sm');
+  expect(missing?.className).toContain('sniptale-select-disabled');
+  expect(missing?.className).toContain('!opacity-100');
+  expect(missing?.querySelector('span')?.className).toContain(
+    'text-[var(--sniptale-color-text-secondary)]'
+  );
+  expect(missing?.className).not.toContain('rounded-[12px]');
+  expect(container?.querySelector('.sniptale-ai-model-selector-trigger')).toBeNull();
+  expect(missing?.textContent).toContain(translate('aiModal.modelsNotAvailable'));
+  expect(missing?.textContent).not.toContain(translate('aiModal.modelsNotFound'));
+
+  await act(async () => {
+    missing?.click();
+  });
+  expect(onOpen).not.toHaveBeenCalled();
+  expect(onSelect).not.toHaveBeenCalled();
   expect(container?.querySelector('[data-testid="dropdown-menu"]')).toBeNull();
+});
+
+it('transitions cleanly through loading, empty, and loaded states with one stable trigger element', async () => {
+  await renderUi(
+    <AIModelSelector loading models={[]} onSelect={vi.fn()} providers={[]} selectedModelId={null} />
+  );
+
+  const trigger = getButtons()[0]!;
+  expect(trigger.disabled).toBe(true);
+  expect(trigger.dataset['state']).toBe('loading');
+  expect(trigger.getAttribute('aria-busy')).toBe('true');
+  expect(trigger.classList.contains('sniptale-ai-model-selector-missing')).toBe(true);
+  expect(trigger.textContent).toContain(translate('common.states.loading'));
+
+  await renderUi(
+    <AIModelSelector
+      loading={false}
+      models={[]}
+      onSelect={vi.fn()}
+      providers={[]}
+      selectedModelId={null}
+    />
+  );
+  expect(getButtons()[0]).toBe(trigger);
+  expect(trigger.dataset['state']).toBe('empty');
+  expect(trigger.getAttribute('aria-busy')).toBeNull();
+  expect(container?.querySelector('[role="status"]')).toBeNull();
+  expect(trigger.textContent).toContain(translate('aiModal.modelsNotAvailable'));
+
+  await renderUi(
+    <AIModelSelector
+      loading={false}
+      models={MODELS}
+      onSelect={vi.fn()}
+      providers={PROVIDERS}
+      selectedModelId="model-1"
+    />
+  );
+  expect(getButtons()[0]).toBe(trigger);
+  expect(trigger.disabled).toBe(false);
+  expect(trigger.dataset['state']).toBe('selected');
+  expect(trigger.classList.contains('sniptale-ai-model-selector-trigger')).toBe(true);
+  expect(trigger.textContent).toContain('OpenAI / GPT 4.1');
+});
+
+it('announces initial loading via an sr-only status independent of the disabled trigger', async () => {
+  await renderUi(
+    <AIModelSelector loading models={[]} onSelect={vi.fn()} providers={[]} selectedModelId={null} />
+  );
+  const status = container?.querySelector('[role="status"]');
+  expect(status?.classList.contains('sr-only')).toBe(true);
+  expect(status?.textContent).toBe(translate('common.states.loading'));
+  expect(getButtons()[0]!.contains(status!)).toBe(false);
+  await renderUi(
+    <AIModelSelector
+      loading
+      models={MODELS}
+      onSelect={vi.fn()}
+      providers={PROVIDERS}
+      selectedModelId="model-1"
+    />
+  );
+  expect(container?.querySelector('[role="status"]')).toBeNull();
+});
+
+it('keeps selection, open search, and focus untouched when refreshing a nonempty catalog', async () => {
+  const onSelect = vi.fn();
+  await renderUi(
+    <AIModelSelector
+      loading={false}
+      models={MODELS}
+      providers={PROVIDERS}
+      selectedModelId="model-1"
+      onSelect={onSelect}
+    />
+  );
+  const trigger = getButtons()[0]!;
+  await act(async () => trigger.click());
+  const search = container!.querySelector<HTMLInputElement>('input')!;
+  await act(async () => setInputValue(search, 'Llama'));
+
+  await renderUi(
+    <AIModelSelector
+      loading
+      models={MODELS}
+      providers={PROVIDERS}
+      selectedModelId="model-1"
+      onSelect={onSelect}
+    />
+  );
+  expect(trigger.disabled).toBe(false);
+  expect(trigger.dataset['state']).toBe('selected');
+  expect(trigger.getAttribute('aria-busy')).toBeNull();
+  expect(container!.querySelector('input')).toBe(search);
+  expect(search.value).toBe('Llama');
+  expect(document.activeElement).toBe(search);
+  expect(onSelect).not.toHaveBeenCalled();
+});
+
+it('does not reopen an old search when an empty catalog is repopulated', async () => {
+  const onOpen = vi.fn();
+  const onSelect = vi.fn();
+  const render = (models: AIModel[]) =>
+    renderUi(
+      <AIModelSelector
+        models={models}
+        onOpen={onOpen}
+        onSelect={onSelect}
+        providers={PROVIDERS}
+        selectedModelId="model-1"
+      />
+    );
+  await render(MODELS);
+  const trigger = getButtons()[0]!;
+  await act(async () => trigger.click());
+  const search = container!.querySelector<HTMLInputElement>('input')!;
+  await act(async () => setInputValue(search, 'Llama'));
+
+  await render([]);
+  expect(trigger.disabled).toBe(true);
+  expect(container!.querySelector('input')).toBeNull();
+
+  await render(MODELS);
+  expect(trigger.disabled).toBe(false);
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(container!.querySelector('input')).toBeNull();
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  expect(onSelect).not.toHaveBeenCalled();
+
+  await act(async () => trigger.click());
+  expect(container!.querySelector<HTMLInputElement>('input')?.value).toBe('');
+});
+
+it('adds native overflow title only when the label is clipped', async () => {
+  let clipped = false;
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => 100);
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(() =>
+    clipped ? 240 : 80
+  );
+
+  await renderUi(
+    <AIModelSelector
+      models={MODELS}
+      providers={PROVIDERS}
+      selectedModelId="model-1"
+      onSelect={vi.fn()}
+    />
+  );
+  const trigger = getButtons()[0]!;
+  expect(trigger.getAttribute('title')).toBeNull();
+  expect(trigger.querySelector('span[title]')).toBeNull();
+
+  clipped = true;
+  await renderUi(
+    <AIModelSelector
+      models={MODELS}
+      providers={PROVIDERS}
+      selectedModelId="model-2"
+      onSelect={vi.fn()}
+    />
+  );
+  expect(trigger.querySelector('span[title]')?.getAttribute('title')).toBe('Ollama / Llama 3.2');
 });
 
 it('opens, focuses, filters, selects a model, and clears the search query on close', async () => {
@@ -247,6 +438,8 @@ it('keeps the dropdown closed when disabled', async () => {
   );
 
   const trigger = getButtons()[0];
+  expect(trigger?.className).toContain('sniptale-select-disabled');
+  expect(trigger?.className).not.toContain('!opacity-100');
   await act(async () => {
     trigger?.click();
   });
@@ -255,16 +448,22 @@ it('keeps the dropdown closed when disabled', async () => {
 });
 
 it('falls back to the unset trigger label when the selected model cannot be resolved', async () => {
+  const onSelect = vi.fn();
   await renderUi(
     <AIModelSelector
       models={MODELS}
-      onSelect={vi.fn()}
+      onSelect={onSelect}
       providers={PROVIDERS}
       selectedModelId="missing-model"
     />
   );
 
-  expect(getButtons()[0]?.textContent).toContain(translate('aiModal.modelUnsetOption'));
+  const trigger = getButtons()[0]!;
+  expect(trigger.disabled).toBe(false);
+  expect(trigger.dataset['state']).toBe('unresolved');
+  expect(trigger.dataset['invalid']).toBe('true');
+  expect(trigger.textContent).toContain(translate('aiModal.modelUnsetOption'));
+  expect(onSelect).not.toHaveBeenCalled();
 });
 
 it('renders the virtual chrome-ai selector label when the synthetic provider and model are present', async () => {
@@ -434,6 +633,7 @@ it('keeps search and selection active in a detached settings catalog and restore
   await act(async () => trigger.click());
   const menu = document.querySelector<HTMLElement>('[data-testid="dropdown-menu"]')!;
   expect(menu).not.toBeNull();
+  expect(trigger.getAttribute('aria-controls')).toBe(menu.id);
   expect(container?.contains(menu)).toBe(false);
   expect(menu.style.position).toBe('fixed');
   const search = menu.querySelector('input')!;
@@ -442,8 +642,8 @@ it('keeps search and selection active in a detached settings catalog and restore
     setInputValue(search, 'llama');
   });
   expect(document.querySelector('[data-testid="dropdown-menu"]')).toBe(menu);
-  const option = Array.from(menu.querySelectorAll('button')).find(
-    (button) => button.title === 'Llama 3.2'
+  const option = Array.from(menu.querySelectorAll('button')).find((button) =>
+    button.textContent?.includes('Llama 3.2')
   )!;
   await act(async () => option.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
   expect(onSelect).toHaveBeenCalledWith('model-2');

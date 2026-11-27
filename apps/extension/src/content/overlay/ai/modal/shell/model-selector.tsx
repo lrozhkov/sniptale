@@ -12,18 +12,22 @@ export function ModelSelector({
   selectedModelId,
   onSelect,
   disabled = false,
+  loading = false,
+  configurationFailed = false,
   onOpen,
 }: ModelSelectorProps) {
-  const missingModel = models.length === 0 || selectedModelId === null;
+  const missingModel = !loading && (models.length === 0 || selectedModelId === null);
+  const showMissingAlert = missingModel && !(models.length === 0 && configurationFailed);
   return (
     <div
       className="sniptale-ai-modal-model-field"
-      data-invalid={missingModel || undefined}
+      data-invalid={showMissingAlert || undefined}
       onMouseDownCapture={requireTrustedAIModalInteraction}
       onClickCapture={requireTrustedAIModalInteraction}
     >
       <AIModelSelector
         disabled={disabled}
+        loading={loading}
         isEventWithinElement={isContentEventWithinElement}
         models={models}
         onSelect={onSelect}
@@ -31,7 +35,7 @@ export function ModelSelector({
         providers={providers}
         selectedModelId={selectedModelId}
       />
-      {missingModel ? (
+      {showMissingAlert ? (
         <span className="sniptale-ai-modal-model-error" role="alert">
           {translate(models.length === 0 ? 'aiModal.modelsNotConfigured' : 'aiModal.modelRequired')}
         </span>

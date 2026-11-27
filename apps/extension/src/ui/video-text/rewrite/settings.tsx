@@ -1,4 +1,3 @@
-import { LoaderCircle } from 'lucide-react';
 import type { ReviewTextContext } from '../../../contracts/ai/review-text';
 import type { AIModelCatalogPayload } from '../../../contracts/messaging/ai-settings-runtime';
 import { InspectorParameterRow } from '../../compact-inspector-controls/layout';
@@ -41,23 +40,15 @@ export function TextRewriteSettings(props: {
       className="min-w-0 sniptale-parameter-stack"
     >
       <InspectorParameterRow stacked label={translate('gallery.videoReview.textRewriteModel')}>
-        {props.catalog ? (
-          <AIModelSelector
-            models={props.catalog.models}
-            providers={props.catalog.providers}
-            onOpen={props.onReloadModels}
-            selectedModelId={props.modelId || null}
-            onSelect={(id) => props.onModelChange(id ?? '')}
-            disabled={locked}
-          />
-        ) : (
-          !props.catalogError && (
-            <span role="status" className="flex items-center gap-1 text-xs">
-              <LoaderCircle size={14} className="animate-spin" />
-              {translate('common.states.loading')}
-            </span>
-          )
-        )}
+        <AIModelSelector
+          loading={!props.catalog && !props.catalogError}
+          models={props.catalog?.models ?? []}
+          providers={props.catalog?.providers ?? []}
+          onOpen={props.onReloadModels}
+          selectedModelId={props.modelId || null}
+          onSelect={(id) => props.onModelChange(id ?? '')}
+          disabled={locked}
+        />
       </InspectorParameterRow>
       {props.selectionPending && (
         <p role="status" className="sr-only">

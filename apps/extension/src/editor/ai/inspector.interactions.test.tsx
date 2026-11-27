@@ -84,6 +84,7 @@ vi.mock('../state/useEditorStore', () => ({
 }));
 vi.mock('../../features/ai/model-selector', () => ({
   AIModelSelector: (props: {
+    loading?: boolean;
     models: Array<{ id: string; displayName: string }>;
     selectedModelId: string | null;
     disabled: boolean;
@@ -91,6 +92,8 @@ vi.mock('../../features/ai/model-selector', () => ({
   }) => (
     <select
       aria-label="model"
+      aria-busy={props.loading || undefined}
+      data-loading={props.loading ? 'true' : undefined}
       value={props.selectedModelId ?? ''}
       disabled={props.disabled}
       onChange={(event) => props.onSelect(event.currentTarget.value)}
@@ -463,8 +466,16 @@ it('prepares the main image automatically and cancels AI area selection without 
 it('keeps generation unavailable when configuration fails and lets the user retry', async () => {
   io.read.mockRejectedValueOnce(new Error('unavailable'));
   await render();
+  const model = document.querySelector<HTMLSelectElement>('select[aria-label="model"]')!;
+  expect(model.getAttribute('aria-busy')).toBeNull();
+  expect(
+    host.querySelector('[data-ui="editor.ai.model-feedback"] [role="alert"]')?.textContent
+  ).toBe('aiModal.modelCatalogFailed');
+  expect(host.textContent).not.toContain('editor.ai.noModel');
   expect(button('editor.ai.generate').disabled).toBe(true);
   await click('editor.ai.retryModels');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+  expect(model.value).toBe('first');
   await enter('Retry with the visible model');
   await click('editor.ai.generate');
   expect(deps.run).toHaveBeenCalledOnce();
@@ -523,7 +534,23 @@ it('uses an explicitly selected refinement model and preserves the result after 
   await click('editor.ai.generate');
   expect(deps.run).toHaveBeenCalledOnce();
   expect(session.getSelectedVariant()).not.toBeNull();
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe('editor.ai.noModel');
+  expect([...host.querySelectorAll('[role="alert"]')].map((node) => node.textContent)).toEqual([
+    'aiModal.modelCatalogFailed',
+  ]);
+  expect(
+    host.querySelector('[data-ui="editor.ai.model-feedback"] [role="alert"]')?.textContent
+  ).toBe('aiModal.modelCatalogFailed');
+  expect(host.textContent).not.toContain('editor.ai.noModel');
+  expect(document.querySelector<HTMLSelectElement>('select[aria-label="model"]')?.value).toBe(
+    'second'
+  );
+  await click('editor.ai.retryModels');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(host.textContent).not.toContain('editor.ai.noModel');
+  expect(document.querySelector<HTMLSelectElement>('select[aria-label="model"]')?.value).toBe(
+    'second'
+  );
   await click('editor.ai.generate');
   expect(deps.run.mock.calls[1]?.[0].request.modelId).toBe('second');
   expect(deps.run.mock.calls[1]?.[0].request.context.images).toHaveLength(1);
@@ -678,9 +705,19 @@ it('retains a count chosen before the first model configuration arrives', async 
   let complete!: (result: Catalog) => void;
   io.read.mockReturnValueOnce(new Promise<Catalog>((resolve) => (complete = resolve)));
   await render();
+  const model = document.querySelector<HTMLSelectElement>('select[aria-label="model"]')!;
+  expect(model.getAttribute('aria-busy')).toBe('true');
+  expect(model.getAttribute('data-loading')).toBe('true');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+  expect(host.textContent).not.toContain('editor.ai.noModel');
+  expect(host.textContent).not.toContain('aiModal.modelCatalogFailed');
+  expect(host.querySelector('button[aria-label="editor.ai.retryModels"]')).toBeNull();
   await select('editor.ai.variants', '3');
   expect(session.getSnapshot().draft.parameters.variants).toBe(3);
   await act(async () => complete(catalog));
+  expect(model.getAttribute('aria-busy')).toBeNull();
+  expect(model.value).toBe('first');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
   expect(session.getSnapshot().draft.parameters).toMatchObject({
     variants: 3,
     resolution: '768',
@@ -767,4 +804,145 @@ it('shows the provider rejection and retains the prompt and safe diagnostic stag
   expect(host.querySelector('[role="alert"] details')?.textContent).toContain('requesting');
   expect(session.getSnapshot().draft.prompt).toBe('Keep my request');
   expect(deps.run).toHaveBeenCalledOnce();
+});
+
+it('shows empty model guidance with retry and clears it once a usable catalog loads', async () => {
+  let empty = true;
+  io.read.mockImplementation(async (scenario) =>
+    empty
+      ? {
+          ...catalog,
+          scenario,
+          models: [],
+          resolution: { status: 'empty', modelId: null, previousSelection: null, reason: null },
+        }
+      : { ...catalog, scenario }
+  );
+  await render();
+  const model = document.querySelector<HTMLSelectElement>('select[aria-label="model"]')!;
+  expect(model.getAttribute('aria-busy')).toBeNull();
+  expect(model.value).toBe('');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')?.textContent).toBe(
+    'editor.ai.noModel'
+  );
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"] [role="alert"]')).toBeNull();
+  expect(button('editor.ai.generate').disabled).toBe(true);
+  empty = false;
+  await click('editor.ai.retryModels');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+  expect(model.value).toBe('first');
+});
+
+it('reports a missing remembered model in bidi and allows explicit replacement', async () => {
+  const remembered: NonNullable<Catalog['remembered']> = {
+    providerIncarnation: 'inc-1',
+    modelId: 'removed',
+    modelCode: 'legacy/removed-image',
+    providerId: 'provider',
+    displayName: 'Removed Model (Legacy)',
+    selectedAt: 1,
+    source: 'explicit',
+  };
+  io.read.mockImplementation(async (scenario) => ({
+    ...catalog,
+    scenario,
+    remembered,
+    resolution: {
+      status: 'unavailable',
+      modelId: null,
+      previousSelection: remembered,
+      reason: 'model-unavailable',
+    },
+  }));
+  await render();
+  const model = document.querySelector<HTMLSelectElement>('select[aria-label="model"]')!;
+  expect(model.disabled).toBe(false);
+  expect(model.value).toBe('');
+  const status = host.querySelector('[data-ui="editor.ai.model-feedback"] [role="status"]');
+  expect(status?.textContent).toContain('aiModal.modelSelectionUnavailable');
+  expect(status?.querySelector('bdi')?.textContent).toBe('Removed Model (Legacy)');
+  expect(host.textContent).not.toContain('editor.ai.noModel');
+  expect(button('editor.ai.retryModels')).toBeDefined();
+
+  io.remember.mockRejectedValueOnce(new Error('replacement was not saved'));
+  await select('model', 'second');
+  const feedback = host.querySelector('[data-ui="editor.ai.model-feedback"]');
+  expect(feedback?.querySelector('[role="alert"]')?.textContent).toBe(
+    'aiModal.modelSelectionSaveFailed'
+  );
+  expect(feedback?.textContent).toContain('aiModal.modelSelectionUnavailable');
+  expect(feedback?.querySelector('bdi')?.textContent).toBe('Removed Model (Legacy)');
+  expect(button('editor.ai.retryModels')).toBeDefined();
+  expect(model.disabled).toBe(false);
+  expect(model.value).toBe('');
+  io.read.mockRejectedValueOnce(new Error('model list reload was rejected'));
+  await click('editor.ai.retryModels');
+  expect(feedback?.querySelector('[role="alert"]')?.textContent).toBe('aiModal.modelCatalogFailed');
+  expect(feedback?.querySelector('[role="status"] bdi')?.textContent).toBe(
+    'Removed Model (Legacy)'
+  );
+  expect(button('editor.ai.retryModels')).toBeDefined();
+
+  await select('model', 'second');
+  expect(io.remember).toHaveBeenCalledWith(
+    expect.objectContaining({ scenario: 'image-generation' }),
+    'image-generation',
+    'second',
+    'explicit'
+  );
+  expect(model.value).toBe('second');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+});
+
+it('reports explicit remember rejection while retaining the prior accepted model', async () => {
+  await render();
+  const model = document.querySelector<HTMLSelectElement>('select[aria-label="model"]')!;
+  expect(model.value).toBe('first');
+  io.remember.mockRejectedValueOnce(new Error('storage write failed'));
+  await select('model', 'second');
+  expect(io.remember).toHaveBeenCalledOnce();
+  expect(model.value).toBe('first');
+  expect(
+    host.querySelector('[data-ui="editor.ai.model-feedback"] [role="alert"]')?.textContent
+  ).toBe('aiModal.modelSelectionSaveFailed');
+  expect(host.querySelector('button[aria-label="editor.ai.retryModels"]')).toBeNull();
+  await select('model', 'second');
+  expect(model.value).toBe('second');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+});
+
+it('reports preparation model errors once and preserves request-time model errors', async () => {
+  await render();
+  await enter('Check preparation model errors');
+  io.remember.mockRejectedValueOnce(new Error('storage write failed'));
+  await click('editor.ai.generate');
+  expect(deps.run).not.toHaveBeenCalled();
+  expect([...host.querySelectorAll('[role="alert"]')].map((node) => node.textContent)).toEqual([
+    'aiModal.modelSelectionSaveFailed',
+  ]);
+  expect(host.textContent).not.toContain('editor.ai.selectionFailed');
+  await select('model', 'second');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(host.textContent).not.toContain('editor.ai.selectionFailed');
+  io.read.mockResolvedValueOnce({ ...catalog, models: [catalog.models[0]!] });
+  await click('editor.ai.generate');
+  expect(deps.run).not.toHaveBeenCalled();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(host.textContent).not.toContain('editor.ai.modelUnsupported');
+  const status = host.querySelector('[data-ui="editor.ai.model-feedback"] [role="status"]');
+  expect(status?.textContent).toContain('aiModal.modelSelectionUnavailable');
+  expect(status?.querySelector('bdi')?.textContent).toBe('second');
+  await select('model', 'first');
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(host.textContent).not.toContain('editor.ai.modelUnsupported');
+  deps.run.mockRejectedValueOnce(
+    new ImageJobError({ code: 'model-unavailable', phase: 'authorizing' })
+  );
+  await click('editor.ai.generate');
+  expect(deps.run).toHaveBeenCalledOnce();
+  expect(host.querySelector('[data-ui="editor.ai.model-feedback"]')).toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('editor.ai.modelUnsupported');
+  expect(host.querySelector('[role="alert"] details')?.textContent).toContain('authorizing');
 });

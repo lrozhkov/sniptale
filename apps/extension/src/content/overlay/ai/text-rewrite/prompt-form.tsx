@@ -249,6 +249,7 @@ function TextRewriteFooter({ session, voiceBusy }: { session: Session; voiceBusy
         onClickCapture={requireTrustedModelInteraction}
       >
         <AIModelSelector
+          loading={session.models.loading}
           models={session.models.models}
           providers={session.models.providers}
           selectedModelId={session.models.selectedModelId}

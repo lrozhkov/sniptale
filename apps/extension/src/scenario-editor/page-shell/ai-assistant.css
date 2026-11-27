@@ -304,7 +304,7 @@
 .sniptale-scenario-workspace .sniptale-ai-model-selector-missing {
   min-height: 32px;
   border-radius: 4px;
-  font: 500 13px / 18px var(--sniptale-font-interface);
+  font: 400 13px / 18px var(--sniptale-font-interface);
 }
 .sniptale-scenario-workspace .guide-ai-body .sniptale-dropdown-menu {
   border-radius: 4px;

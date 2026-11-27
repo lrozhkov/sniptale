@@ -64,12 +64,13 @@ vi.mock('../../workflows/ai-settings/query', () => ({
 }));
 vi.mock('../../ui/video-text/speech/profile', () => ({
   SpeechSynthesisProfileFields: ({
+    loading,
     profile,
     onChange,
     onSelectModel,
     onOpenModels,
   }: ComponentProps<typeof SpeechSynthesisProfileFields>) => (
-    <div>
+    <div data-model-loading={String(Boolean(loading))}>
       <button onClick={onOpenModels}>Refresh model catalog</button>
       {(['mp3', 'wav', 'pcm'] as const).map((responseFormat) => (
         <button
@@ -583,11 +584,15 @@ it('stops the loader on failed model discovery and resumes it only for an explic
   mocks.failCatalog = true;
   await render();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('aiModal.modelCatalogFailed');
-  expect(host.querySelectorAll('svg.animate-spin')).toHaveLength(0);
+  expect(host.querySelector('[data-model-loading]')?.getAttribute('data-model-loading')).toBe(
+    'false'
+  );
   mocks.catalog.mockImplementationOnce(() => new Promise(() => undefined));
   await click('gallery.videoReview.speechReloadModels');
   expect(mocks.catalog).toHaveBeenCalledTimes(2);
-  expect(host.querySelectorAll('svg.animate-spin')).toHaveLength(1);
+  expect(host.querySelector('[data-model-loading]')?.getAttribute('data-model-loading')).toBe(
+    'true'
+  );
   expect(mocks.generate).not.toHaveBeenCalled();
 });
 

@@ -293,6 +293,13 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
     recognition.multimodal ? 'audio-instructions' : 'audio',
   ]);
   const disabled = recognition.running || recognition.selectionPending || !!consenting;
+  const modelError = recognition.configurationFailed
+    ? 'aiModal.modelCatalogFailed'
+    : recognition.selectionFailed
+      ? 'aiModal.modelSelectionSaveFailed'
+      : recognition.modelUnavailable
+        ? 'aiModal.modelSelectionUnavailable'
+        : null;
   const scope = recognitionSourceDisclosure(recognition, access);
   const label = translate(
     recognition.snapshot.autosaveEnabled
@@ -306,6 +313,25 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
           speech={recognition}
           onOpenModels={recognition.reloadModels}
         />
+        {modelError && (
+          <p
+            role="alert"
+            className={
+              recognition.configurationFailed || recognition.selectionFailed
+                ? 'review-text-form-alert'
+                : 'review-text-form-note'
+            }
+          >
+            {recognition.modelUnavailable && recognition.rememberedModelName ? (
+              <>
+                <bdi className="[overflow-wrap:anywhere]">
+                  {recognition.rememberedModelName}
+                </bdi>{' '}
+              </>
+            ) : null}
+            {translate(modelError)}
+          </p>
+        )}
         {!recognition.multimodal && (
           <SelectField
             label={translate('gallery.videoReview.recognitionGrouping')}
@@ -419,23 +445,10 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
 }
 
 function RecognitionFeedback({ recognition }: { recognition: Recognition }) {
-  const modelError = recognition.configurationFailed
-    ? 'aiModal.modelCatalogFailed'
-    : recognition.selectionFailed
-      ? 'aiModal.modelSelectionSaveFailed'
-      : recognition.modelUnavailable
-        ? 'aiModal.modelSelectionUnavailable'
-        : null;
+  const hasModelError =
+    recognition.configurationFailed || recognition.selectionFailed || recognition.modelUnavailable;
   return (
     <>
-      {modelError && (
-        <p role="alert" className="text-xs">
-          {translate(modelError)}
-          {recognition.modelUnavailable && recognition.rememberedModelName
-            ? ` ${recognition.rememberedModelName}`
-            : ''}
-        </p>
-      )}
       {recognition.selectionPending && !recognition.running && (
         <p role="status" className="sr-only">
           {translate('common.states.saving')}
@@ -462,8 +475,8 @@ function RecognitionFeedback({ recognition }: { recognition: Recognition }) {
           )}
         </div>
       )}
-      {recognition.error && !modelError && (
-        <p role="alert" className="text-xs">
+      {recognition.error && !hasModelError && (
+        <p role="alert" className="review-text-form-alert">
           {translate(
             getAIProviderFailureKey(recognition.providerFailureReason) ??
               (recognition.error === 'too-large'

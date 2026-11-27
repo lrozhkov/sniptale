@@ -12,53 +12,67 @@ import {
   ProductDropdownSectionLabel,
 } from '@sniptale/ui/product-menus/dropdown';
 import type { getFilteredAIProviders } from './helpers';
+import { useModelSelectorOverflowTitle } from './hooks';
+import type { AIModelSelectorFieldState } from './view-state';
 
-export function EmptyState() {
+function ClippedLabel(props: { className: string; text: string }) {
+  const overflow = useModelSelectorOverflowTitle(props.text);
   return (
-    <div
-      className={[
-        'sniptale-ai-model-selector-missing flex items-center gap-2 rounded-[12px] border',
-        'border-[var(--sniptale-color-danger)] px-3 py-2 text-xs',
-        'text-[var(--sniptale-color-danger)]',
-      ].join(' ')}
-    >
-      {translate('aiModal.modelNotSelected')}
-    </div>
+    <span ref={overflow.ref} title={overflow.title} className={props.className}>
+      {props.text}
+    </span>
   );
 }
 
 export function Trigger(props: {
+  canOpen: boolean;
   disabled: boolean;
+  fieldState: AIModelSelectorFieldState;
   isOpen: boolean;
+  menuId: string;
   onToggle: () => void;
-  selectedLabel: string | null;
+  triggerLabel: string;
 }) {
   const compact = useContext(CommandPressScope);
+  const effectiveDisabled = props.disabled || !props.canOpen;
   const press = useCommandPress({
     enabled: compact,
-    disabled: props.disabled,
+    disabled: effectiveDisabled,
     onClick: props.onToggle,
   });
+  const informativeDisabled = !props.canOpen;
+  const labelToneClass = informativeDisabled
+    ? 'text-[var(--sniptale-color-text-secondary)]'
+    : props.fieldState !== 'selected'
+      ? 'text-[var(--sniptale-color-text-muted)]'
+      : '';
   const content = (
-    <span className="min-w-0 flex-1 truncate text-left">
-      {props.selectedLabel || translate('aiModal.modelUnsetOption')}
-    </span>
+    <ClippedLabel
+      text={props.triggerLabel}
+      className={['min-w-0 flex-1 truncate text-left', labelToneClass].filter(Boolean).join(' ')}
+    />
   );
   return (
     <button
       type="button"
-      data-invalid={!props.selectedLabel || undefined}
+      data-state={props.fieldState}
+      data-invalid={props.fieldState === 'unresolved' || undefined}
       {...press.props}
       data-command-press={compact ? '' : undefined}
       data-pressing={press.pressed ? 'true' : undefined}
-      title={props.selectedLabel || translate('aiModal.modelUnsetOption')}
       className={[
-        'sniptale-ai-model-selector-trigger sniptale-select sniptale-select-sm !font-normal',
+        props.canOpen ? 'sniptale-ai-model-selector-trigger' : 'sniptale-ai-model-selector-missing',
+        'sniptale-select sniptale-select-sm !font-normal',
         props.isOpen ? 'sniptale-select-open' : '',
-        props.disabled ? 'sniptale-select-disabled' : '',
-      ].join(' ')}
-      aria-expanded={props.isOpen}
-      disabled={props.disabled}
+        effectiveDisabled ? 'sniptale-select-disabled' : '',
+        informativeDisabled ? '!opacity-100' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      aria-busy={props.fieldState === 'loading' || undefined}
+      aria-controls={props.isOpen ? props.menuId : undefined}
+      aria-expanded={props.canOpen ? props.isOpen : undefined}
+      disabled={effectiveDisabled}
     >
       {compact ? (
         <span className="sniptale-command-content min-w-0 w-full">{content}</span>
@@ -70,13 +84,17 @@ export function Trigger(props: {
         className={[
           'sniptale-select-chevron sniptale-select-chevron-edge shrink-0',
           props.isOpen ? 'sniptale-select-chevron-open' : '',
-        ].join(' ')}
+          informativeDisabled ? 'opacity-60' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
       />
     </button>
   );
 }
 
 export function Dropdown(props: {
+  id: string;
   style: CSSProperties;
   filteredProviders: ReturnType<typeof getFilteredAIProviders>;
   onSelect: (modelId: string) => void;
@@ -88,6 +106,7 @@ export function Dropdown(props: {
   const compact = useContext(CommandPressScope);
   return (
     <ProductDropdownMenu
+      id={props.id}
       style={props.style}
       className={[
         compact ? 'sniptale-compact-workspace' : '',
@@ -218,7 +237,7 @@ function ModelOption(props: {
     handleDropdownModelSelect(event, props.id, props.onSelect);
   const content = (
     <>
-      <span className="flex-1 truncate">{props.label}</span>
+      <ClippedLabel text={props.label} className="flex-1 truncate text-left" />
       {props.selected ? <CheckIcon /> : null}
     </>
   );
@@ -231,7 +250,6 @@ function ModelOption(props: {
       onClick={(event) => {
         if (event.detail === 0) handleDropdownModelSelect(event, props.id, props.onSelect);
       }}
-      title={props.label}
       className="!h-8 !min-h-8 !w-full !justify-start !gap-2 !rounded-[4px] !px-2 !font-normal"
     >
       {content}
@@ -242,7 +260,6 @@ function ModelOption(props: {
       onClick={(event) => {
         if (event.detail === 0) handleDropdownModelSelect(event, props.id, props.onSelect);
       }}
-      title={props.label}
       selected={props.selected}
       className={[
         '!min-h-8 !rounded-[4px] !px-2 !py-1.5 !text-[13px] !leading-[18px]',

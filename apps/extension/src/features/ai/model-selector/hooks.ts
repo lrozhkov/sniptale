@@ -1,6 +1,8 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useRef,
   useState,
   type CSSProperties,
   type Dispatch,
@@ -9,6 +11,28 @@ import {
 } from 'react';
 import { bindFloatingInteractionPositionListeners } from '@sniptale/ui/floating-interactions/placement';
 import { readContentUiScaleCompensation } from '@sniptale/ui/floating-interactions/scale';
+
+export function useModelSelectorOverflowTitle(text: string) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const measure = useCallback(() => {
+    const element = ref.current;
+    if (!element) return;
+    setClipped(element.scrollWidth > element.clientWidth);
+  }, []);
+
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [measure, text]);
+
+  return { ref, title: clipped ? text : undefined };
+}
 
 type SetIsOpen = Dispatch<SetStateAction<boolean>>;
 type SetSearchQuery = Dispatch<SetStateAction<string>>;
