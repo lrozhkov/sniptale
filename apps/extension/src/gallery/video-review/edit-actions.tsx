@@ -85,6 +85,9 @@ export const REVIEW_EXPORT_REASON_LABEL: Record<
 };
 
 const plain = reviewIconButtonClassName;
+const exportActionButtonClassName =
+  `${reviewTextButtonClassName} !h-auto !min-h-8 !w-full min-w-0 justify-start py-1 ` +
+  '!whitespace-normal !text-left !leading-tight';
 
 export const REVIEW_CAMERA_REASON_LABEL: Record<
   QuickEditCameraConflict['reason'],
@@ -365,8 +368,7 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
       >
         <ReviewButton
           label={translate('gallery.videoReview.exportVideo')}
-          className={`${reviewTextButtonClassName}
-            !w-full min-w-0 justify-start !whitespace-normal !text-left !leading-tight`}
+          className={exportActionButtonClassName}
           disabled={!props.available || props.busy || running || props.audioUnavailable || blocked}
           onClick={props.onExport}
         >
@@ -375,7 +377,7 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
         </ReviewButton>
         <ReviewButton
           label={translate('gallery.videoReview.downloadVideo')}
-          className={`${reviewTextButtonClassName} !w-full justify-start`}
+          className={exportActionButtonClassName}
           disabled={
             running ||
             props.busy ||
@@ -390,7 +392,7 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
         {props.fragmentAction}
       </div>
       {props.failed ? (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
           {props.failureDetail ?? translate('gallery.videoReview.exportFailed')}
         </p>
       ) : null}
@@ -493,7 +495,7 @@ export function ReviewFragmentAction(props: {
       }
       title={rangeLabel + hint}
       disabled={!fragment || props.busy || audioUnavailable}
-      className={props.showLabel ? `${reviewTextButtonClassName} !w-full justify-start` : plain}
+      className={props.showLabel ? exportActionButtonClassName : plain}
       onClick={(event) => {
         if (selection.kind === 'range')
           props.onDownload(

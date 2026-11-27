@@ -173,7 +173,7 @@ export function ReviewComposer(props: {
         </p>
       ) : null}
       {voice.state.errorCode ? (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
           {translate('gallery.videoReview.voiceError')}
         </p>
       ) : null}

@@ -214,12 +214,48 @@ for (const variant of [
           await expect(basicMode).toBeEnabled();
           await page.keyboard.press('Escape');
           await expect(basicMode).toBeHidden();
-          if (outcome === 'error')
-            await expect(
-              dialog
-                .getByRole('alert')
-                .filter({ hasText: label('gallery.videoReview.exportFailed') })
-            ).toBeVisible();
+          if (outcome === 'error') {
+            const alert = dialog
+              .getByRole('alert')
+              .filter({ hasText: label('gallery.videoReview.exportFailed') });
+            await expect(alert).toBeVisible();
+            await alert.scrollIntoViewIfNeeded();
+            const colors = await alert.evaluate((node) => {
+              const probe = document.createElement('span');
+              probe.style.color = 'var(--sniptale-color-danger)';
+              node.append(probe);
+              const colors = [getComputedStyle(node).color, getComputedStyle(probe).color];
+              probe.remove();
+              return colors;
+            });
+            expect.soft(colors[0]).toBe(colors[1]);
+            const fragment = dialog
+              .locator('[data-ui="gallery.videoReview.exportActions"]')
+              .getByRole('button', { name: label('gallery.videoReview.exportSelection') });
+            const caption = fragment.getByText(label('gallery.videoReview.exportSelection'), {
+              exact: true,
+            });
+            await caption.evaluate((node: HTMLElement) => {
+              node.style.fontSize = `${parseFloat(getComputedStyle(node).fontSize) * 1.5}px`;
+            });
+            for (const target of [fragment, caption]) {
+              expect
+                .soft(await target.evaluate((node) => node.scrollWidth - node.clientWidth))
+                .toBeLessThanOrEqual(1);
+            }
+            const buttonBounds = (await fragment.boundingBox())!;
+            const labelBounds = (await caption.boundingBox())!;
+            expect.soft(labelBounds.y).toBeGreaterThanOrEqual(buttonBounds.y - 1);
+            expect
+              .soft(labelBounds.y + labelBounds.height)
+              .toBeLessThanOrEqual(buttonBounds.y + buttonBounds.height + 1);
+            await fragment.scrollIntoViewIfNeeded();
+            await page.screenshot({
+              path: info.outputPath('export-error-and-enlarged-command.png'),
+              fullPage: false,
+              animations: 'disabled',
+            });
+          }
         }
       } finally {
         await new Promise<void>((resolve, reject) =>
