@@ -644,6 +644,7 @@ export function ReviewInspectorToolbarNavigation(props: {
       <ReviewButton
         label={translate('gallery.videoReview.comments')}
         toolbarLabel={translate('gallery.videoReview.comments')}
+        toolbarPriority={3}
         className={reviewIconButtonClassName}
         aria-pressed={navigation.shown === 'comments'}
         disabled={props.busy}

@@ -310,6 +310,7 @@ export function ReviewTimelineBatchInspector({
                   </ReviewButton>
                 ) : null}
                 <ReviewButton
+                  selectionAction="reset"
                   label={translate('gallery.videoReview.timelineSelectionClear')}
                   disabled={disabled}
                   className={`${reviewTextButtonClassName} !w-full justify-start`}

@@ -410,7 +410,7 @@ export function ReviewToolbar(props: {
                 data-ui="gallery.videoReview.openExport"
                 label={translate('gallery.videoReview.exportSection')}
                 toolbarLabel={translate('gallery.videoReview.exportSection')}
-                toolbarPriority={3}
+                toolbarPriority={4}
                 aria-pressed={!!props.exportActive}
                 className={plain}
                 onClick={props.onOpenExport}

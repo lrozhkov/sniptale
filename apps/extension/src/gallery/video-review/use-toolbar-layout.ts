@@ -51,8 +51,8 @@ function getOccupiedBounds(region: HTMLElement): OccupiedBounds | null {
 
 function effectivePriority(button: HTMLElement): number {
   const raw = Number(button.dataset['toolbarPriority']);
-  // Destination toggles in utilities (Notes) compact right after Export (3) and before track tools (5-6).
-  if (button.closest('[data-toolbar-utilities]') && raw > 4) return 4;
+  // Secondary destination toggles in utilities compact alongside Notes (3), before Export (4) and track tools (5-6).
+  if (button.closest('[data-toolbar-utilities]') && raw > 4) return 3;
   return raw;
 }
 
@@ -197,7 +197,7 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
         delete toolbar.dataset['compactTools'];
         resetCaptions();
         updateAutosaveDivider();
-        // 1. Full captions, then compact destination captions (Export=3, Notes=4).
+        // 1. Full captions, then compact destination captions (Notes=3, Export=4).
         if (compactCaptions(-Infinity, 4)) return true;
         // 2. Tighten track tool chrome before hiding track tool captions.
         if (hasTrackTools) {

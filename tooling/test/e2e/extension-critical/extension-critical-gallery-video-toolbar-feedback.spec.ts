@@ -202,6 +202,11 @@ test('timeline toolbar A centers playback and fits editing commands', async ({ p
     await addReviewFocus(page, 'ru');
     const lastFocus = page.locator('[data-review-removal-key^="focus:"]').last();
     await focus.click();
+    const resetPosition = toolbar.getByRole('button', {
+      name: translate('gallery.videoReview.zoomResetPosition', 'ru'),
+      exact: true,
+    });
+    await expect(resetPosition).toBeEnabled();
     const beforeMultiSelect = await positions(play, exportButton, more);
     await lastFocus.click({ modifiers: ['Control'] });
     const selectionCount = toolbar.locator('.review-selection-count');
@@ -217,6 +222,9 @@ test('timeline toolbar A centers playback and fits editing commands', async ({ p
       .configure({ soft: true })
       .poll(async () => Number(await plane.getAttribute('aria-valuenow')), { timeout: 2500 })
       .toBeGreaterThan(beforeSeek + 0.25);
+    await expect(selectionCount).toHaveCount(0);
+    await focus.click();
+    await expect(resetPosition).toBeEnabled();
     await page.locator('[data-review-header-track="text"] [data-review-track-select]').click();
     await page
       .locator('[data-ui="gallery.videoReview.textDocument"] [data-text-add-trigger]')
@@ -329,7 +337,9 @@ test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page
     const clickVisibleCommand = async (command: Locator) => {
       await expect(command).toBeEnabled();
       const fullyVisible = await command.evaluate((node) => {
-        const container = node.closest('.review-selection-specific-actions')!;
+        const container =
+          node.closest('.review-selection-specific-actions') ??
+          node.closest('.review-timeline-selection-actions')!;
         const limit = container.getBoundingClientRect();
         const bounds = node.getBoundingClientRect();
         return (
@@ -365,28 +375,50 @@ test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page
       Reflect.get(window, 'readGallerySelectionMarkerScans')()
     );
     expect(ordinaryScans).toBe(0);
-    await selectAudio();
-    await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionMute'));
-    await expect(button(rail, 'gallery.videoReview.timelineSelectionUnmute')).toBeEnabled();
-
-    const bounds = (await rail.boundingBox())!;
-    await page.mouse.click(bounds.x + bounds.width - 3, bounds.y + bounds.height - 2);
-    await expect.poll(() => rail.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
-    await page.screenshot({
-      path: info.outputPath('batch-audio-toolbar-1280.png'),
-      fullPage: false,
-    });
-    await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionClear'));
-    await expect(toolbar.locator('.review-selection-count')).toHaveCount(0);
-    await expect(markers).toHaveCount(0);
-
-    await page.setViewportSize({ width: 1920, height: 900 });
-    await selectAudio();
-    await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionUnmute'));
-    await expect(button(rail, 'gallery.videoReview.timelineSelectionMute')).toBeEnabled();
-    await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionClear'));
-    await expect(toolbar.locator('.review-selection-count')).toHaveCount(0);
-    await expect(markers).toHaveCount(0);
+    const positions = () =>
+      toolbar
+        .locator(
+          '[data-toolbar-transport], [data-ui="gallery.videoReview.openExport"], [data-ui="gallery.videoReview.moreActions"]'
+        )
+        .evaluateAll((nodes) =>
+          nodes.map((node) => {
+            const { x, y, width, height } = node.getBoundingClientRect();
+            return [x, y, width, height].map(Math.round);
+          })
+        );
+    const phases = [
+      [1280, 560, 'gallery.videoReview.timelineSelectionMute'],
+      [1280, 720, 'gallery.videoReview.timelineSelectionUnmute'],
+      [1920, 900, 'gallery.videoReview.timelineSelectionMute'],
+    ] as const;
+    for (const [width, height, toggle] of phases) {
+      await page.setViewportSize({ width, height });
+      await voice.click();
+      await expect(toolbar).toHaveAttribute('data-layout', 'balanced');
+      const idle = await positions();
+      await selectAudio();
+      await expect(toolbar).toHaveAttribute('data-layout', 'balanced');
+      expect(await positions()).toEqual(idle);
+      expect(
+        await rail.evaluate((node) => node.scrollWidth - node.clientWidth)
+      ).toBeLessThanOrEqual(1);
+      await clickVisibleCommand(button(rail, toggle));
+      const next =
+        toggle === 'gallery.videoReview.timelineSelectionMute'
+          ? 'gallery.videoReview.timelineSelectionUnmute'
+          : 'gallery.videoReview.timelineSelectionMute';
+      await expect(button(rail, next)).toBeEnabled();
+      const clear = button(toolbar, 'gallery.videoReview.timelineSelectionClear');
+      await page.screenshot({
+        path: info.outputPath(`batch-audio-toolbar-${width}x${height}.png`),
+        fullPage: false,
+      });
+      if (height === 720) await clear.press('Enter');
+      else await clickVisibleCommand(clear);
+      await expect(toolbar.locator('.review-selection-count')).toHaveCount(0);
+      await expect(markers).toHaveCount(0);
+      expect(await positions()).toEqual(idle);
+    }
 
     const outerWidth = await toolbar.evaluate((node) => {
       const style = getComputedStyle(node);
@@ -398,9 +430,13 @@ test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page
       );
     });
     const wideRailBreakpoint = 1440 + Math.round(outerWidth);
+    await selectAudio();
     for (const width of [wideRailBreakpoint - 1, wideRailBreakpoint, wideRailBreakpoint + 1]) {
       await page.setViewportSize({ width, height: 720 });
       await expect(rail).toHaveCSS('width', width < wideRailBreakpoint ? '54px' : '104px');
+      expect(
+        await rail.evaluate((node) => node.scrollWidth - node.clientWidth)
+      ).toBeLessThanOrEqual(1);
       const { collisions, outside } = await readToolbarGeometry(toolbar);
       expect(collisions).toEqual([]);
       expect(outside).toEqual([]);
@@ -882,9 +918,20 @@ test('toolbar A stays in one row when selecting and clearing a playback range', 
       name: translate('gallery.videoReview.clearPlaybackRange', 'ru'),
       exact: true,
     });
+    const notes = toolbar.getByRole('button', {
+      name: translate('gallery.videoReview.comments', 'ru'),
+      exact: true,
+    });
+    const exportButton = toolbar.locator('[data-ui="gallery.videoReview.openExport"]');
+    const wideBreakpoint = await toolbar.evaluate(
+      (node) => 1440 + Math.round(innerWidth - node.getBoundingClientRect().width + 16)
+    );
     for (const [width, height] of [
       [1280, 560],
       [1280, 720],
+      [wideBreakpoint - 1, 720],
+      [wideBreakpoint, 720],
+      [wideBreakpoint + 1, 720],
       [1920, 900],
     ] as const) {
       await page.setViewportSize({ width, height });
@@ -905,6 +952,8 @@ test('toolbar A stays in one row when selecting and clearing a playback range', 
       expect(range.collisions).toEqual([]);
       expect(range.outside).toEqual([]);
       expect(Math.abs(range.insets[0]! - range.insets[1]!)).toBeLessThanOrEqual(1);
+      if ((await exportButton.getAttribute('data-caption-hidden')) !== null)
+        expect(await notes.getAttribute('data-caption-hidden')).not.toBeNull();
       await page.screenshot({
         path: info.outputPath(`toolbar-range-${width}x${height}.png`),
         fullPage: false,

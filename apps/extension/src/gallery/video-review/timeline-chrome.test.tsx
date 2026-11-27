@@ -108,6 +108,8 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
   const onPlay = vi.fn();
   const onNavigate = vi.fn();
   const onZoom = vi.fn();
+  const onOpenExport = vi.fn();
+  const onClearPlaybackRange = vi.fn();
   const props: Parameters<typeof ReviewToolbar>[0] = {
     duration: 10,
     time: 0,
@@ -168,6 +170,9 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
           time={3}
           resultDuration={8}
           playbackRange={{ start: 1, end: 2 }}
+          onClearPlaybackRange={onClearPlaybackRange}
+          onOpenExport={onOpenExport}
+          inspectorControls={<button type="button">Notes</button>}
         />
       )
     );
@@ -176,6 +181,35 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
     );
     expect(host.querySelector('[data-toolbar-transport]')?.textContent).not.toContain('0:03.00');
     expect(host.querySelector('[title="gallery.videoReview.resultDuration"]')).toBeNull();
+    const clear = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.clearPlaybackRange"]'
+    )!;
+    const exporter = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.openExport"]'
+    )!;
+    expect(exporter.dataset['toolbarPriority']).toBe('4');
+    expect(exporter.getAttribute('aria-pressed')).toBe('false');
+    expect(host.querySelector('[data-toolbar-utilities]')?.textContent).toContain('Notes');
+    act(() => clear.click());
+    act(() => exporter.click());
+    expect(onClearPlaybackRange).toHaveBeenCalledOnce();
+    expect(onOpenExport).toHaveBeenCalledOnce();
+    act(() =>
+      root.render(
+        <ReviewToolbar
+          {...props}
+          busy
+          exportActive
+          onOpenExport={onOpenExport}
+          playbackRange={{ start: 1, end: 2 }}
+          onClearPlaybackRange={onClearPlaybackRange}
+        />
+      )
+    );
+    expect(clear.disabled).toBe(true);
+    expect(exporter.getAttribute('aria-pressed')).toBe('true');
+    act(() => clear.click());
+    expect(onClearPlaybackRange).toHaveBeenCalledOnce();
     act(() =>
       root.render(<ReviewToolbar {...props} utilityControls={<button>Project utilities</button>} />)
     );
@@ -186,6 +220,65 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
   } finally {
     act(() => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps folded viewport controls available when destination captions are compacted', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.matches('.review-timeline-toolbar:not([data-viewport-folded])') ? 600 : 500;
+  });
+  const onZoom = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <ReviewToolbar
+          duration={10}
+          time={0}
+          playing={false}
+          navigation={{ start: 0, end: 10 }}
+          onNavigate={vi.fn()}
+          onPlay={vi.fn()}
+          zoom={2}
+          onZoom={onZoom}
+          onOpenExport={vi.fn()}
+        />
+      )
+    );
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+    )!;
+    expect(host.firstElementChild?.getAttribute('data-viewport-folded')).toBe('true');
+    act(() =>
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    );
+    const popover = document.querySelector('[data-ui="gallery.videoReview.viewportPopover"]')!;
+    expect(document.activeElement).toBe(popover.querySelector('input'));
+    act(() =>
+      popover.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.fit"]')!.click()
+    );
+    expect(onZoom).toHaveBeenCalledExactlyOnceWith(1);
+    act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(popover.isConnected).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

@@ -10,6 +10,7 @@ import {
   createQuickEditAdvancedState,
   createQuickEditAdvancedContent,
 } from '../../features/video/review/advanced/defaults';
+import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
 function ReviewTimelineBatchInspector(props: { state: FixtureState; duration: number }) {
@@ -205,25 +206,31 @@ it.each(['cut', 'freeze'] as const)(
         )
       );
     try {
+      const clear = () =>
+        host.querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionClear"]'
+        )!;
       render();
       if (kind === 'freeze')
         expect(
           host.querySelector('[aria-label="gallery.videoReview.timelineSelectionClone"]')
         ).toBeNull();
       expect(group.deleteAction.current).not.toBeNull();
+      state.busy = true;
+      render();
+      expect(clear().disabled).toBe(true);
+      await act(async () => clear().click());
+      expect(group.clear).not.toHaveBeenCalled();
+      state.busy = false;
+      render();
+      expect(clear().disabled).toBe(false);
       await act(async () => group.deleteAction.current!());
       expect(documentState.edits).toEqual([]);
       expect(group.clear).toHaveBeenCalledOnce();
       group.keys = ['edit:missing', 'edit:also-missing'];
       render();
       expect(group.deleteAction.current).toBeNull();
-      await act(async () =>
-        host
-          .querySelector<HTMLButtonElement>(
-            '[aria-label="gallery.videoReview.timelineSelectionClear"]'
-          )!
-          .click()
-      );
+      await act(async () => clear().click());
       expect(group.clear).toHaveBeenCalledTimes(2);
     } finally {
       act(() => root.unmount());
@@ -233,6 +240,75 @@ it.each(['cut', 'freeze'] as const)(
     }
   }
 );
+
+it('restores sound to selected clips without changing the rest of either audio lane', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const content = createQuickEditAdvancedContent();
+  const clip = (id: string, volume: number, muted: boolean) => ({
+    ...createQuickEditAudioClip({
+      id,
+      assetId: `asset:${id}`,
+      timelineStart: 0,
+      duration: 1,
+      endMax: 4,
+    }),
+    volume,
+    muted,
+  });
+  const otherVoice = clip('other-voice', 0.4, false);
+  const otherMusic = clip('other-music', 0.7, true);
+  content.audio.voiceover = [clip('voice', 0, false), otherVoice];
+  content.audio.music = [clip('music', 0.5, true), otherMusic];
+  advanced.audio = content.audio;
+  const documentState = { advancedContent: content, edits: [] };
+  const commit = vi.fn();
+  const clear = vi.fn();
+  const state = {
+    advanced,
+    snapshot: { document: documentState },
+    projected: { markers: [] },
+    cursorFocusKeys: [],
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: () => true,
+    flushAdvanced: vi.fn(),
+    run: async (action: () => Promise<void>) => action(),
+    session: { getSnapshot: () => ({ document: documentState }), commit },
+    setMessage: vi.fn(),
+  } as unknown as Parameters<typeof ReviewTimelineBatchInspector>[0]['state'];
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext
+          value={{
+            keys: ['audio:voice', 'audio:music'],
+            clear,
+            captureModified: () => false,
+            deleteAction: { current: null },
+          }}
+        >
+          <ReviewTimelineBatchInspector state={state} duration={4} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+    const unmute = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.timelineSelectionUnmute"]'
+    )!;
+    await act(async () => unmute.click());
+    expect(commit).toHaveBeenCalledOnce();
+    expect(commit.mock.lastCall?.[0].after.audio).toMatchObject({
+      voiceover: [{ id: 'voice', volume: 1, muted: false }, otherVoice],
+      music: [{ id: 'music', volume: 0.5, muted: false }, otherMusic],
+    });
+    expect(clear).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it('copies cursor groups and preserves the accepted document when space is unavailable', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
