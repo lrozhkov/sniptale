@@ -296,7 +296,7 @@ for (const { width, height, theme, motion } of variants) {
         false,
         undefined,
         undefined,
-        { modeChoice: width === 1280 ? 'basic' : 'advanced' }
+        { modeChoice: 'advanced' }
       );
       if (width === 1920) await seedReviewHistory(page, true, 35, 0.11);
       await page.reload();
