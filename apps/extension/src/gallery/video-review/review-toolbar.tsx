@@ -1,6 +1,6 @@
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { memo, useCallback, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
-import { Box, ChevronRight, CirclePlus, Palette, Shapes, Type } from 'lucide-react';
+import { Box, ChevronRight, Palette, Shapes, Type } from 'lucide-react';
 import { ReviewTrackHeightButton } from './track-row';
 import { reviewOriginalAudioPlacementIssue } from './range-placement';
 import type { ReviewFocusType } from './zoom-editor';
@@ -105,10 +105,6 @@ type ToolbarProps = {
     availableFor?(type: ReviewFocusType): boolean;
     onType?(type: ReviewFocusType): void;
     onToggle(type?: ReviewFocusType): void;
-    addKey?: {
-      available: boolean;
-      onAdd(): void;
-    };
   };
   originalAudioEditor?: ReturnType<typeof useReviewAudio>;
   originalInsertionRange?: Extract<ReviewAnchor, { kind: 'range' }> | null;
@@ -427,13 +423,10 @@ function ReviewFocusToolControl({
   busy: boolean;
 }) {
   const receiver = useRef(tool.onToggle);
-  const addKeyReceiver = useRef(tool.addKey?.onAdd);
   useLayoutEffect(() => {
     receiver.current = tool.onToggle;
-    addKeyReceiver.current = tool.addKey?.onAdd;
-  }, [tool.onToggle, tool.addKey?.onAdd]);
+  }, [tool.onToggle]);
   const onToggle = useCallback((type: ReviewFocusType) => receiver.current(type), []);
-  const onAddKey = useCallback(() => addKeyReceiver.current?.(), []);
   return (
     <ReviewFocusToolPresentation
       busy={busy}
@@ -444,8 +437,6 @@ function ReviewFocusToolControl({
       lensAvailable={tool.availableFor?.('lens') ?? tool.available}
       spatialAvailable={tool.availableFor?.('3d') ?? tool.available}
       borderAvailable={tool.availableFor?.('border') ?? tool.available}
-      addKeyAvailable={tool.addKey?.available}
-      onAddKey={tool.addKey ? onAddKey : undefined}
       onToggle={onToggle}
     />
   );
@@ -488,8 +479,6 @@ const ReviewFocusToolPresentation = memo(function ReviewFocusToolPresentation(pr
   lensAvailable: boolean;
   spatialAvailable: boolean;
   borderAvailable: boolean;
-  addKeyAvailable?: boolean | undefined;
-  onAddKey?: (() => void) | undefined;
   onToggle(type: ReviewFocusType): void;
 }) {
   useAppLocale();
@@ -510,20 +499,6 @@ const ReviewFocusToolPresentation = memo(function ReviewFocusToolPresentation(pr
           <Icon size={16} aria-hidden="true" />
         </ReviewButton>
       ))}
-      {props.onAddKey ? (
-        <ReviewButton
-          trackTool
-          data-ui="gallery.videoReview.focusAddKey"
-          label={translate('gallery.videoReview.focusAddKey')}
-          toolbarLabel={translate('gallery.videoReview.focusAddKey')}
-          title={translate('gallery.videoReview.focusAddKey')}
-          className={plain}
-          disabled={props.busy || !props.addKeyAvailable}
-          onClick={props.onAddKey}
-        >
-          <CirclePlus size={16} aria-hidden="true" />
-        </ReviewButton>
-      ) : null}
     </div>
   );
 });

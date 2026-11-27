@@ -2,6 +2,14 @@
   .review-playback-clock {
     position: relative;
     display: inline-block;
+    font-size: 12px;
+    line-height: 18px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--sniptale-color-text-primary);
+    white-space: nowrap;
+    user-select: none;
+    margin-inline-start: 2px;
   }
   .review-playback-clock-value {
     position: absolute;
@@ -14,27 +22,61 @@
   .review-result-duration {
     display: inline-flex;
     align-items: center;
+    gap: 3px;
     height: var(--review-toolbar-size);
-    font-size: 12px;
-    line-height: 18px;
+    font-size: 11px;
+    line-height: 16px;
     font-variant-numeric: tabular-nums;
     color: var(--sniptale-color-text-muted);
+    white-space: nowrap;
   }
 
   .review-timeline-toolbar {
     container: review-toolbar / inline-size;
     --review-toolbar-size: 32px;
-    --review-toolbar-icon: 14px;
+    --review-toolbar-icon: 16px;
     --review-toolbar-font: 12px;
+    --review-toolbar-surface-active: var(
+      --sniptale-color-surface-active,
+      rgba(255, 255, 255, 0.12)
+    );
+    position: relative;
+    z-index: 45;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     padding: 4px 8px;
     min-width: 0;
+    width: 100%;
+    background: var(--sniptale-color-surface-panel);
     border-bottom: 1px solid var(--sniptale-color-border-soft);
   }
+  [data-theme='light'] .review-timeline-toolbar,
+  .sniptale-theme-light .review-timeline-toolbar,
+  :host([data-theme='light']) .review-timeline-toolbar,
+  [data-theme='light'] .review-viewport-popover,
+  .sniptale-theme-light .review-viewport-popover,
+  :host([data-theme='light']) .review-viewport-popover {
+    --review-toolbar-surface-active: var(--sniptale-color-surface-active, rgba(39, 39, 42, 0.115));
+  }
+  .review-timeline-toolbar [data-toolbar-side='leading'] {
+    justify-content: center;
+    gap: 2px;
+  }
+  .review-timeline-toolbar [data-toolbar-side='trailing'] {
+    justify-content: flex-end;
+    gap: 2px;
+  }
+  .review-timeline-toolbar [data-ui='gallery.videoReview.editingTools'] {
+    flex: 0 0 auto;
+    justify-content: center;
+    gap: 2px;
+    padding-inline: 0;
+  }
   .review-timeline-toolbar .review-tool-group {
+    display: inline-flex;
+    align-items: center;
     flex-shrink: 0;
     gap: 2px;
     border-radius: var(--sniptale-radius-sm);
@@ -44,6 +86,7 @@
   }
   .review-timeline-toolbar .review-tool-group[data-active] {
     background: var(--sniptale-color-surface-hover);
+    padding-inline-end: 2px;
   }
   .review-timeline-toolbar .review-tool-group[data-active] > button::after {
     content: '';
@@ -59,32 +102,154 @@
     border-color: transparent !important;
     background: var(--sniptale-color-surface-hover) !important;
   }
-  .review-timeline-toolbar [data-review-toolbar-button] {
+  .review-timeline-toolbar .review-tool-group button.sniptale-inspector-select {
+    height: 26px !important;
+    min-height: 26px !important;
+    padding-inline: 6px !important;
+    border-radius: 4px !important;
+    border: 1px solid var(--sniptale-color-border-soft) !important;
+    background: var(--sniptale-color-surface-panel) !important;
+    color: var(--sniptale-color-text-primary) !important;
+  }
+
+  /* Variant A shared 32px command button geometry, 16px glyph, and 12px/16px typography. */
+  .review-timeline-toolbar button.review-command,
+  .review-timeline-toolbar [data-toolbar-side] button.sniptale-btn {
     position: relative;
     flex-shrink: 0;
     height: var(--review-toolbar-size) !important;
     min-height: var(--review-toolbar-size) !important;
-    width: auto !important;
     min-width: var(--review-toolbar-size);
-    padding-inline: 8px !important;
-    gap: 6px;
-    font-size: var(--review-toolbar-font);
+    border-radius: var(--sniptale-radius-sm) !important;
+    border: 1px solid transparent;
+    background: transparent;
+    font: var(--sniptale-control-font-weight) var(--review-toolbar-font) / 16px
+      var(--sniptale-font-sans) !important;
     white-space: nowrap;
     /* Size transitions feed intermediate widths back into the responsive layout observer. */
     transition-property: color, background-color, border-color, box-shadow, opacity;
   }
-  .review-timeline-toolbar [data-review-toolbar-button] > .review-command-content > svg {
+  .review-timeline-toolbar button.review-command {
+    color: var(--sniptale-color-text-secondary);
+  }
+  .review-timeline-toolbar button.review-command > .review-command-content > svg,
+  .review-timeline-toolbar [data-toolbar-side] button.sniptale-btn svg {
     flex-shrink: 0;
     width: var(--review-toolbar-icon) !important;
     height: var(--review-toolbar-icon) !important;
+    stroke-width: var(--sniptale-control-icon-stroke);
+  }
+  .review-timeline-toolbar button.review-command:enabled:hover,
+  .review-timeline-toolbar [data-toolbar-side] button.sniptale-btn:enabled:hover {
+    color: var(--sniptale-color-text-primary-strong) !important;
+    background: var(--sniptale-color-surface-hover) !important;
+  }
+  .review-timeline-toolbar button.review-command:enabled:hover > .review-command-content > svg,
+  .review-timeline-toolbar [data-toolbar-side] button.sniptale-btn:enabled:hover svg {
+    stroke-width: var(--sniptale-control-icon-stroke-hover);
+  }
+  .review-timeline-toolbar button.review-command:disabled,
+  .review-timeline-toolbar [data-toolbar-side] button.sniptale-btn:disabled {
+    color: var(--sniptale-color-text-muted) !important;
+    opacity: 0.4;
+  }
+  .review-timeline-toolbar button[aria-expanded='true'] {
+    background: var(--review-toolbar-surface-active) !important;
+    border-color: var(--sniptale-color-border-soft) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+  }
+  /* Chrome icon buttons (Undo/Redo): brighter on hover, no fill/border. */
+  .review-timeline-toolbar button.review-command[data-command-chrome='true']:enabled:hover {
+    background: transparent !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+  }
+  /* Ordinary view toggles (Magnet, Live seek): neutral pressed surface + border. */
+  .review-timeline-toolbar [data-toolbar-viewport] button.review-command[aria-pressed='true'] {
+    background: var(--review-toolbar-surface-active) !important;
+    border-color: var(--sniptale-color-border-strong) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+  }
+  .review-timeline-toolbar [data-toolbar-viewport] button.review-command[aria-pressed='true'] svg {
+    stroke-width: var(--sniptale-control-icon-stroke-active);
   }
   .review-timeline-toolbar
-    [data-toolbar-transport]
-    [data-review-toolbar-button]
+    [data-toolbar-viewport]
+    button.review-command[aria-pressed='true']:enabled:hover {
+    background: var(--sniptale-color-field-hover) !important;
+    border-color: var(--sniptale-color-field-focus) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+  }
+  /* Destination toggles (Notes / Export): neutral selected fill + border + weight 500. */
+  .review-timeline-toolbar [data-toolbar-utilities] button.review-command[aria-pressed='true'] {
+    background: var(--review-toolbar-surface-active) !important;
+    border-color: var(--sniptale-color-border-soft) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+    font-weight: var(--sniptale-control-font-weight-active) !important;
+  }
+  .review-timeline-toolbar [data-toolbar-utilities] button.review-command[aria-pressed='true'] svg {
+    stroke-width: var(--sniptale-control-icon-stroke-active);
+  }
+  .review-timeline-toolbar
+    [data-toolbar-utilities]
+    button.review-command[aria-pressed='true']:enabled:hover {
+    background: var(--sniptale-color-field-hover) !important;
+    border-color: var(--sniptale-color-border-strong) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+  }
+  /* Numbered editing tools (1-6): orange accent reserved for active editing tool. */
+  .review-timeline-toolbar button[data-review-track-tool][aria-pressed='true'] {
+    color: var(--sniptale-color-accent) !important;
+  }
+  .review-timeline-toolbar button[data-review-track-tool][aria-pressed='true'] svg {
+    stroke-width: var(--sniptale-control-icon-stroke-active);
+  }
+  .review-timeline-toolbar button[data-review-track-tool][aria-pressed='true']:enabled:hover {
+    color: var(--sniptale-color-accent-emphasis) !important;
+  }
+  /* Delete danger hover. */
+  .review-timeline-toolbar [data-selection-slot='delete'] button:enabled:hover,
+  .review-timeline-toolbar button.review-inspector-danger:enabled:hover {
+    color: var(--sniptale-color-danger) !important;
+  }
+  /* Suppressed advanced features hint (neutral surface + border + dot). */
+  .review-timeline-toolbar button[data-suppressed-advanced='true'] {
+    background: var(--sniptale-color-surface-hover) !important;
+    border-color: var(--sniptale-color-border-strong) !important;
+    color: var(--sniptale-color-text-primary) !important;
+    font-weight: var(--sniptale-control-font-weight-active) !important;
+  }
+  .review-timeline-toolbar
+    button[data-suppressed-advanced='true']
     > .review-command-content
-    > svg {
-    width: 16px !important;
-    height: 16px !important;
+    > span[aria-hidden='true']:not([data-review-toolbar-label]) {
+    background: var(--sniptale-color-text-secondary) !important;
+  }
+
+  .review-timeline-toolbar [data-review-toolbar-button] {
+    width: auto !important;
+    padding-inline: 8px !important;
+    gap: 6px;
+  }
+  .review-timeline-toolbar [data-review-toolbar-button] > .review-command-content {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+  /* Reserve active-weight advance width so hover/active font-weight changes never shift siblings. */
+  .review-timeline-toolbar [data-label-text] {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .review-timeline-toolbar [data-label-text]::after {
+    content: attr(data-label-text) / '';
+    height: 0;
+    overflow: hidden;
+    visibility: hidden;
+    pointer-events: none;
+    user-select: none;
+    font-weight: var(--sniptale-control-font-weight-active) !important;
   }
   .review-timeline-toolbar [data-caption-hidden] [data-review-toolbar-label] {
     display: none;
@@ -92,21 +257,49 @@
   .review-timeline-toolbar [data-review-toolbar-button][data-caption-hidden] {
     width: var(--review-toolbar-size) !important;
     padding-inline: 0 !important;
+    gap: 0;
+  }
+  .review-timeline-toolbar
+    [data-review-toolbar-button][data-caption-hidden]
+    > .review-command-content {
+    gap: 0;
+  }
+  .review-timeline-toolbar button[data-suppressed-advanced='true'][data-caption-hidden] {
+    width: auto !important;
+    min-width: 36px;
+    padding-inline: 6px !important;
+    gap: 4px;
+  }
+  .review-timeline-toolbar
+    button[data-suppressed-advanced='true'][data-caption-hidden]
+    > .review-command-content {
+    gap: 4px;
   }
   .review-timeline-toolbar
     button[data-review-track-tool][aria-keyshortcuts]:not([aria-keyshortcuts='']) {
     position: relative;
     padding-inline-end: 20px !important;
   }
+  .review-timeline-toolbar[data-compact-tools]
+    button[data-review-track-tool]:not([data-caption-hidden]) {
+    gap: 4px;
+    padding-inline-start: 6px !important;
+    padding-inline-end: 19px !important;
+  }
+  .review-timeline-toolbar[data-compact-tools]
+    button[data-review-track-tool]:not([data-caption-hidden])
+    > .review-command-content {
+    gap: 4px;
+  }
   .review-timeline-toolbar
     button[data-review-track-tool][aria-keyshortcuts]:not(
       [aria-keyshortcuts='']
     )[data-caption-hidden] {
     width: auto !important;
-    min-width: 38px;
+    min-width: 42px;
     justify-content: flex-start;
-    padding-inline-start: 5px !important;
-    padding-inline-end: 17px !important;
+    padding-inline-start: 6px !important;
+    padding-inline-end: 20px !important;
   }
   .review-timeline-toolbar
     button[data-review-track-tool][aria-keyshortcuts]:not([aria-keyshortcuts=''])::before {
@@ -114,32 +307,92 @@
     position: absolute;
     inset-block-start: 2px;
     inset-inline-end: 2px;
-    min-inline-size: 12px;
+    min-inline-size: 13px;
+    block-size: 13px;
     padding-inline: 2px;
     border-radius: 3px;
     background: var(--sniptale-color-surface-hover);
     color: var(--sniptale-color-text-primary);
-    font: 500 10px / 12px var(--sniptale-font-interface);
+    font: 500 10px / 13px var(--sniptale-font-interface);
     font-variant-numeric: tabular-nums;
     text-align: center;
     pointer-events: none;
   }
-  .review-timeline-toolbar:not([data-autosave-divider='shown']) [data-compact-only] {
+
+  /* Quiet neutral circular 32px Play/Pause treatment (Variant A). */
+  .review-timeline-toolbar button.review-play-toggle {
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    min-height: 32px !important;
+    padding: 0 !important;
+    border-radius: 9999px !important;
+    background: var(--sniptale-color-field) !important;
+    border: 1px solid var(--sniptale-color-border-soft) !important;
+    color: var(--sniptale-color-text-primary) !important;
+  }
+  .review-timeline-toolbar button.review-play-toggle:enabled:hover {
+    background: var(--sniptale-color-field-hover) !important;
+    border-color: var(--sniptale-color-border-strong) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+  }
+  .review-timeline-toolbar button.review-play-toggle[data-playing='true'] {
+    background: var(--review-toolbar-surface-active) !important;
+    border-color: var(--sniptale-color-border-strong) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+  }
+  .review-timeline-toolbar button.review-play-toggle[data-playing='false'] svg {
+    transform: translateX(0.75px);
+  }
+
+  /* Responsive viewport folding */
+  .review-timeline-toolbar[data-viewport-folded='true'] [data-toolbar-viewport] {
     display: none;
   }
-  .review-timeline-toolbar[data-layout='compact'] {
-    grid-template-columns: auto auto minmax(0, 1fr);
+  .review-timeline-toolbar:not([data-viewport-folded='true']) [data-toolbar-viewport-trigger] {
+    display: none;
   }
+
+  .review-timeline-toolbar:not([data-autosave-divider='shown']) [data-compact-only],
+  .review-timeline-toolbar[data-viewport-folded='true'] [data-compact-only] {
+    display: none;
+  }
+
+  /* Two-row layout: transport centered on row 1, leading + trailing anchored on row 2. */
+  [data-ui='gallery.videoReview.timeline']:has(> .review-timeline-toolbar[data-layout='two-row']) {
+    --review-stacked-timeline-floor: 200px;
+  }
+  .review-timeline-toolbar[data-layout='two-row'] {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 4px;
+  }
+  .review-timeline-toolbar[data-layout='two-row'] [data-toolbar-transport] {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    justify-self: center;
+  }
+  .review-timeline-toolbar[data-layout='two-row'] [data-toolbar-side='leading'] {
+    grid-column: 1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+  .review-timeline-toolbar[data-layout='two-row'] [data-toolbar-side='trailing'] {
+    grid-column: 2;
+    grid-row: 2;
+  }
+
   /* Automatic height must leave space for the ruler and a track below the stacked toolbar. */
   [data-ui='gallery.videoReview.timeline']:has(> .review-timeline-toolbar[data-layout='stacked']) {
     --review-stacked-timeline-floor: 232px;
   }
   .review-timeline-toolbar[data-layout='stacked'] {
     grid-template-columns: minmax(0, 1fr);
+    row-gap: 4px;
   }
   .review-timeline-toolbar[data-layout='stacked'] [data-toolbar-side='leading'] {
     grid-column: 1;
     grid-row: 1;
+    justify-content: flex-start;
     overflow-x: auto;
   }
   .review-timeline-toolbar[data-layout='stacked'] [data-toolbar-transport] {
@@ -152,7 +405,7 @@
     grid-column: 1;
     grid-row: 3;
     display: grid;
-    grid-template-columns: minmax(360px, 1fr) minmax(144px, 1fr);
+    grid-template-columns: minmax(168px, 1fr) minmax(144px, 1fr);
     justify-items: center;
     gap: 4px 8px;
   }
@@ -161,6 +414,11 @@
   }
   .review-timeline-toolbar[data-layout='stacked'] [data-toolbar-utilities] {
     grid-column: 2;
+  }
+  @container review-toolbar (min-width: 1440px) {
+    .review-timeline-toolbar .review-timeline-selection-actions {
+      --review-selection-extra-width: 104px;
+    }
   }
   @container review-toolbar (max-width: 540px) {
     .review-timeline-toolbar[data-layout='stacked'] [data-toolbar-side='trailing'] {
@@ -173,9 +431,73 @@
       overflow-x: auto;
     }
     .review-timeline-toolbar[data-layout='stacked'] .review-timeline-selection-actions {
-      --review-selection-width: min(360px, 100%);
+      --review-selection-width: min(calc(170px + var(--review-selection-extra-width, 54px)), 100%);
       --review-selection-min-width: 0;
     }
+  }
+
+  /* Folded viewport controls popover reusing ProductDropdownMenu tokens. */
+  .review-viewport-popover.sniptale-dropdown-menu {
+    --review-toolbar-surface-active: var(
+      --sniptale-color-surface-active,
+      rgba(255, 255, 255, 0.12)
+    );
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px;
+    border-radius: var(--sniptale-radius-md);
+  }
+  .review-viewport-popover-zoom {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 4px 8px;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--sniptale-color-text-secondary);
+  }
+  .review-viewport-popover-zoom-label {
+    flex: none;
+    white-space: nowrap;
+  }
+  .review-viewport-popover-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .review-viewport-popover-actions button.review-command {
+    width: 100% !important;
+    min-height: 32px !important;
+    height: auto !important;
+    justify-content: flex-start !important;
+    padding: 6px 8px !important;
+    gap: 8px !important;
+    border-radius: 5px !important;
+    border: 1px solid transparent !important;
+    font-size: 12px !important;
+    line-height: 16px !important;
+    text-align: start;
+  }
+  .review-viewport-popover-actions button.review-command:enabled:hover {
+    background: var(--sniptale-color-surface-hover) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+  }
+  .review-viewport-popover-actions button.review-command[aria-pressed='true'] {
+    background: var(--review-toolbar-surface-active) !important;
+    border-color: var(--sniptale-color-border-soft) !important;
+    color: var(--sniptale-color-text-primary-strong) !important;
+    font-weight: var(--sniptale-control-font-weight-active) !important;
+  }
+  .review-viewport-popover-actions button.review-command[aria-pressed='true'] svg {
+    stroke-width: var(--sniptale-control-icon-stroke-active);
+  }
+  .review-viewport-popover-actions button.review-command::after {
+    content: attr(aria-label) / '';
+    min-width: 0;
+    color: inherit;
+    font-weight: inherit;
   }
 }
 
@@ -184,11 +506,30 @@
     outline: 2px solid var(--sniptale-color-accent) !important;
     outline-offset: -2px;
   }
+  .sniptale-compact-workspace .review-timeline-toolbar button:focus-visible,
+  .review-timeline-toolbar button:focus-visible,
+  .sniptale-compact-workspace .review-viewport-popover button:focus-visible,
+  .review-viewport-popover button:focus-visible {
+    outline: 2px solid var(--sniptale-color-field-focus) !important;
+    outline-offset: -2px;
+    box-shadow: none !important;
+  }
+  .review-timeline-toolbar input[type='range']:focus-visible,
+  .review-viewport-popover input[type='range']:focus-visible {
+    outline: 2px solid var(--sniptale-color-field-focus) !important;
+    outline-offset: 2px;
+    border-radius: 4px;
+    box-shadow: none !important;
+  }
 }
 
 @layer utilities {
   .sniptale-compact-workspace .review-command {
     font: var(--sniptale-control-font-weight) 13px / 18px var(--sniptale-font-sans) !important;
+  }
+  .sniptale-compact-workspace .review-timeline-toolbar .review-command {
+    font: var(--sniptale-control-font-weight) var(--review-toolbar-font, 12px) / 16px
+      var(--sniptale-font-sans) !important;
   }
 }
 

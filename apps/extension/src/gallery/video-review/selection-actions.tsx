@@ -348,6 +348,7 @@ export function ReviewSelectionActionsToolbar() {
         }
       }}
     >
+      <fieldset ref={host.setHost} className="review-selection-specific-actions" />
       <span className="review-selection-action-slot" data-selection-slot="interval">
         <ReviewButton
           label={translate('gallery.videoReview.selectionInterval')}
@@ -368,7 +369,6 @@ export function ReviewSelectionActionsToolbar() {
       {(['duplicate', 'reset', 'delete'] as const).map((action) => (
         <ReviewSelectionActionSlot key={action} action={action} setSlot={host.setSlot} />
       ))}
-      <fieldset ref={host.setHost} className="review-selection-specific-actions" />
     </fieldset>
   );
 }

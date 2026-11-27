@@ -138,11 +138,25 @@ async function addFocusFamily(
   return createdId!;
 }
 
+async function addFocusKeyFromInspector(inspector: Locator, locale: 'en' | 'ru') {
+  await backToPointList(inspector);
+  const addKey = inspector.locator('[data-ui="gallery.videoReview.focusInspectorAddKey"]');
+  if (!(await addKey.isVisible())) {
+    const pointsTab = inspector.getByRole('tab', {
+      name: translate('gallery.videoReview.focusPoints', locale),
+      exact: true,
+    });
+    if (await pointsTab.isVisible()) await pointsTab.click();
+  }
+  await addKey.scrollIntoViewIfNeeded();
+  await expect(addKey).toBeEnabled();
+  await addKey.click();
+}
+
 async function addTwoFocusKeys(
   page: Page,
   dialog: Locator,
   plane: Locator,
-  toolbar: Locator,
   locale: 'en' | 'ru',
   regionId: string,
   firstTime: number,
@@ -155,14 +169,11 @@ async function addTwoFocusKeys(
     const box = (await pill.boundingBox())!;
     await page.mouse.click(box.x + box.width * 0.3, box.y + box.height / 2);
   }
-  const addKey = toolbar.getByRole('button', {
-    name: translate('gallery.videoReview.focusAddKey', locale),
-    exact: true,
-  });
+  const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
   await seek(page, plane, firstTime);
-  await addKey.click();
+  await addFocusKeyFromInspector(inspector, locale);
   await seek(page, plane, secondTime);
-  await addKey.click();
+  await addFocusKeyFromInspector(inspector, locale);
   await expect
     .poll(async () => (await persistedRegionById(page, regionId))?.keys?.length ?? 0)
     .toBe(4);
@@ -270,8 +281,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         theme
       );
       const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       await seek(page, plane, 0.65);
       await addReviewFocus(page, locale);
+      await expect(toolbar.locator('[data-ui="gallery.videoReview.focusAddKey"]')).toHaveCount(0);
 
       const focus = dialog.locator('[data-review-removal-key^="focus:"]');
       await expect(focus).toHaveCount(1);
@@ -285,7 +298,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const initialBody = await at(0.72);
       await page.mouse.click(initialBody.x, initialBody.y);
       await seek(page, plane, 1);
-      await button('gallery.videoReview.focusAddKey', toolbar).click();
+      await addFocusKeyFromInspector(inspector, locale);
       await expect(markers).toHaveCount(1);
       await expect(markers.first()).toHaveAttribute('aria-pressed', 'true');
       const body = await at(0.72);
@@ -499,7 +512,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         locale,
         theme
       );
-      const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       await seek(page, plane, 0.5);
       await addReviewFocus(page, locale);
 
@@ -511,9 +524,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
 
       // Author two keyframes on Zoom.
       await seek(page, plane, 0.9);
-      await button('gallery.videoReview.focusAddKey', toolbar).click();
+      await addFocusKeyFromInspector(inspector, locale);
       await seek(page, plane, 1.6);
-      await button('gallery.videoReview.focusAddKey', toolbar).click();
+      await addFocusKeyFromInspector(inspector, locale);
       await expect.poll(() => interiorKeyPositions(page)).toHaveLength(2);
       const beforeEdit = (await persistedReviewContent(page))!.zoom.regions[0]!.keys!;
       expect(beforeEdit).toHaveLength(4);
@@ -544,7 +557,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       expect(afterDrag.slice(2)).toEqual(beforeEdit.slice(2));
 
       // The drawer shows the easing for the segment leaving the selected key.
-      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       const drawer = pointDrawer(inspector);
       await expect(drawer).toBeVisible();
       await backToPointList(inspector);
@@ -691,7 +703,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const host = await startHostServer();
     try {
       const { dialog, plane } = await openGalleryRecording(page, host.origin, locale, theme);
-      const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
 
       for (const scenario of [
         { kind: 'spotlight', start: 0.5, end: 2.5, firstKey: 0.9, secondKey: 1.8 },
@@ -711,7 +722,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
           page,
           dialog,
           plane,
-          toolbar,
           locale,
           regionId,
           scenario.firstKey,
@@ -830,7 +840,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         page,
         dialog,
         plane,
-        toolbar,
         locale,
         spatialId,
         8.4,
@@ -928,7 +937,6 @@ test('fits the Focus point drawer at 523/524/525px, preserves manual keys under 
       page,
       dialog,
       plane,
-      toolbar,
       locale,
       regionId,
       1.2,
@@ -1103,7 +1111,6 @@ test('exports interpolated Focus keyframes over the same held source frame', asy
   const host = await startHostServer();
   try {
     const { dialog, plane, button } = await openGalleryRecording(page, host.origin, 'en', 'light');
-    const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
     await dialog.locator('[data-review-header-track="source"] [data-review-track-select]').click();
     await seek(page, plane, 1);
     await button('gallery.videoReview.freezeFrame').click();
@@ -1125,7 +1132,6 @@ test('exports interpolated Focus keyframes over the same held source frame', asy
       page,
       dialog,
       plane,
-      toolbar,
       'en',
       regionId,
       start + 0.46,
@@ -1201,21 +1207,11 @@ test('keeps Focus keyframe inspector scrollable without horizontal overflow at 1
   const host = await startHostServer();
   try {
     const { dialog, plane } = await openGalleryRecording(page, host.origin, locale, 'dark');
-    const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
     const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
     const scroll = dialog.locator('.review-inspector-scroll');
 
     const regionId = await addFocusFamily(page, dialog, plane, locale, 'zoom', 0.5, 2.5);
-    const { region } = await addTwoFocusKeys(
-      page,
-      dialog,
-      plane,
-      toolbar,
-      locale,
-      regionId,
-      0.9,
-      1.8
-    );
+    const { region } = await addTwoFocusKeys(page, dialog, plane, locale, regionId, 0.9, 1.8);
     await backToPointList(inspector);
 
     const firstRow = inspector.locator(`[data-focus-key-row="${region.keys![1]!.id}"]`);
@@ -1272,12 +1268,11 @@ test('saves the selected Zoom key scale from the field and mini preview', async 
   try {
     await page.setViewportSize({ width: 1920, height: 900 });
     const { dialog, plane, button } = await openGalleryRecording(page, host.origin, 'en', 'dark');
-    const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
     const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
     await seek(page, plane, 0.5);
     await addReviewFocus(page, 'en');
     await seek(page, plane, 0.9);
-    await button('gallery.videoReview.focusAddKey', toolbar).click();
+    await addFocusKeyFromInspector(inspector, 'en');
     await expect.poll(() => interiorKeyPositions(page)).toHaveLength(1);
     const region = (await persistedReviewContent(page))!.zoom.regions[0]!;
     const key = region.keys![1]!;
@@ -1373,7 +1368,6 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         locale,
         'dark'
       );
-      const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
       const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       const regionId = await addFocusFamily(page, dialog, plane, locale, 'zoom', 0.5, 2.5);
       const presentation = inspector.locator(
@@ -1398,10 +1392,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await presentation.click();
       await expect(inspector.locator('[data-presentation="tabs"]')).toBeVisible();
       const before = (await persistedRegionById(page, regionId))!;
-      const addKey = button('gallery.videoReview.focusAddKey', toolbar);
       const readKeys = async () => (await persistedRegionById(page, regionId))?.keys ?? [];
       await seek(page, plane, 1.4);
-      await addKey.click();
+      await addFocusKeyFromInspector(inspector, locale);
       await expect.poll(readKeys).toHaveLength(3);
       const firstAttempt = await readKeys();
       expect(firstAttempt[0]).toMatchObject({ at: 0, family: 'zoom', transform: before.transform });
@@ -1410,7 +1403,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect.poll(readKeys).toHaveLength(0);
 
       await seek(page, plane, 1.4);
-      await addKey.click();
+      await addFocusKeyFromInspector(inspector, locale);
       await expect.poll(readKeys).toHaveLength(3);
       const originalKeys = await readKeys();
       const pill = dialog.locator(`[data-review-removal-key="focus:${regionId}"]`);
@@ -1637,7 +1630,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(drawer).toBeHidden();
       await expect(inspector.locator('[data-focus-key-row]')).toHaveCount(0);
       await seek(page, plane, 1.4);
-      await addKey.click();
+      await addFocusKeyFromInspector(inspector, locale);
       await expect.poll(readKeys).toHaveLength(3);
       const recreated = await readKeys();
       expect(recreated[0]).toMatchObject({ at: 0, transform: before.transform });
@@ -1667,7 +1660,7 @@ test('keeps a near-edge Zoom key and its trim grip independently draggable', asy
   try {
     await page.setViewportSize({ width: 1280, height: 560 });
     const { dialog, plane, button } = await openGalleryRecording(page, host.origin, 'en', 'dark');
-    const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
+    const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
     await dialog.locator('[data-review-header-track="zoom"] [data-review-track-select]').click();
     const start = button('gallery.videoReview.timelineStart');
     if (await start.isEnabled()) await start.click();
@@ -1683,7 +1676,7 @@ test('keeps a near-edge Zoom key and its trim grip independently draggable', asy
     const regionId = original.id;
     expect(original.start).toBe(0);
     await seek(page, plane, original.start + 0.045);
-    await button('gallery.videoReview.focusAddKey', toolbar).click();
+    await addFocusKeyFromInspector(inspector, 'en');
     await expect.poll(() => interiorKeyPositions(page)).toHaveLength(1);
     const [key] = await interiorKeyPositions(page);
     expect(key!.at).toBeGreaterThan(0);
@@ -1771,18 +1764,18 @@ test('selects both Zoom endpoints when a short interval starts at the timeline o
   const host = await startHostServer();
   try {
     await page.setViewportSize({ width: 1280, height: 560 });
-    const { dialog, plane, button } = await openGalleryRecording(page, host.origin, 'en', 'dark');
+    const { dialog, plane } = await openGalleryRecording(page, host.origin, 'en', 'dark');
+    const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
     const regionId = await addFocusFamily(page, dialog, plane, 'en', 'zoom', 0, 0.055);
     const region = (await persistedRegionById(page, regionId))!;
     expect(region.start).toBeLessThan(0.01);
     await seek(page, plane, (region.start + region.end) / 2);
-    await button('gallery.videoReview.focusAddKey').click();
+    await addFocusKeyFromInspector(inspector, 'en');
     await expect
       .poll(async () => (await persistedRegionById(page, regionId))?.keys)
       .toHaveLength(3);
 
     const pill = dialog.locator(`[data-review-removal-key="focus:${regionId}"]`);
-    const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
     const drawer = pointDrawer(inspector);
     await pill.scrollIntoViewIfNeeded();
     expect((await pill.boundingBox())!.width).toBeLessThan(7);
@@ -1815,7 +1808,7 @@ test('selects both Zoom endpoints when a short interval starts at the timeline o
     const nextId = await addFocusFamily(page, dialog, plane, 'en', 'zoom', 1, 1.055);
     const nextRegion = (await persistedRegionById(page, nextId))!;
     await seek(page, plane, (nextRegion.start + nextRegion.end) / 2);
-    await button('gallery.videoReview.focusAddKey').click();
+    await addFocusKeyFromInspector(inspector, 'en');
     await expect.poll(async () => (await persistedRegionById(page, nextId))?.keys).toHaveLength(3);
     const nextPill = dialog.locator(`[data-review-removal-key="focus:${nextId}"]`);
     expect((await nextPill.boundingBox())!.width).toBeLessThan(7);
@@ -1844,14 +1837,12 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         locale,
         'dark'
       );
-      const toolbar = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
       const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       const regionId = await addFocusFamily(page, dialog, plane, locale, '3d', 0.5, 2.5);
       const { pill, region } = await addTwoFocusKeys(
         page,
         dialog,
         plane,
-        toolbar,
         locale,
         regionId,
         1.15,

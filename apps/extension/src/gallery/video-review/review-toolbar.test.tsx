@@ -731,7 +731,7 @@ it('assigns stable 1-based aria-keyshortcuts across disabled slots, track change
   advanced.ui.tracks.annotationEffects = true;
   const render = async (
     track: NonNullable<Parameters<typeof ReviewTimelineToolbar>[0]['selectedTrack']>,
-    options: { speedMode?: boolean; styleAvailable?: boolean; addKeyAvailable?: boolean } = {}
+    options: { speedMode?: boolean; styleAvailable?: boolean } = {}
   ) => {
     await act(async () =>
       root.render(
@@ -750,10 +750,6 @@ it('assigns stable 1-based aria-keyshortcuts across disabled slots, track change
             active: false,
             available: true,
             onToggle: vi.fn(),
-            addKey: {
-              available: options.addKeyAvailable ?? false,
-              onAdd: vi.fn(),
-            },
           }}
           annotationTool={{
             active: false,
@@ -812,16 +808,17 @@ it('assigns stable 1-based aria-keyshortcuts across disabled slots, track change
         ?.hasAttribute('aria-keyshortcuts')
     ).toBe(false);
 
-    // Zoom track: all 5 focus modes + 6th Add Keyframe (even when disabled).
-    await render('zoom', { addKeyAvailable: false });
+    // Zoom track: only the 5 focus modes are numbered; Add Keyframe lives in the inspector.
+    await render('zoom');
     expect(numbered()).toEqual([
       [translate('gallery.videoReview.zoomRegionLabel'), '1'],
       [translate('gallery.videoReview.focusSpotlight'), '2'],
       [translate('gallery.videoReview.focusLens'), '3'],
       [translate('gallery.videoReview.focus3d'), '4'],
       [translate('gallery.videoReview.focusBorder'), '5'],
-      [translate('gallery.videoReview.focusAddKey'), '6'],
     ]);
+    expect(host.querySelector('[data-ui="gallery.videoReview.focusAddKey"]')).toBeNull();
+    expect(host.querySelector('[aria-keyshortcuts="6"]')).toBeNull();
 
     // Annotation track: only Add Annotation + Add Text are numbered; Retry recovery is excluded.
     await render('annotationEffects');

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
 import {
@@ -9,6 +9,383 @@ import {
   installReviewModeChoice,
 } from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
+
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
+async function openToolbarReview(page: Page, origin: string) {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await applyHarnessBootstrap(page, {
+    preserveMediaLibrary: true,
+    storage: { 'sniptale-locale-preference': 'ru', 'sniptale-theme-preference': 'dark' },
+  });
+  await page.goto(`${origin}${GALLERY_HARNESS_PATH}?theme=dark`);
+  await page.locator('[data-ui="gallery.page.root"]').waitFor();
+  await seedReviewVideo(
+    page,
+    'review-vp8-opus.webm',
+    { width: 160, height: 90, duration: 12 },
+    false,
+    true
+  );
+  await page.reload();
+  await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+  await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function readToolbarGeometry(toolbar: Locator) {
+  return toolbar.evaluate((node) => {
+    const bounds = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    const transport = node.querySelector('[data-toolbar-transport]')!.getBoundingClientRect();
+    const leading = node.querySelector('[data-toolbar-side="leading"]');
+    const commands = Array.from(node.querySelectorAll('button,input,select'))
+      .filter((control) => !control.closest('[role="dialog"],[role="menu"]'))
+      .map((control) => ({
+        label: control.getAttribute('aria-label') ?? control.textContent?.trim() ?? '',
+        rect: control.getBoundingClientRect(),
+        leading: leading?.contains(control),
+      }))
+      .filter(({ rect }) => rect.width > 0 && rect.height > 0);
+    const collisions: string[] = [];
+    for (const [index, first] of commands.entries()) {
+      for (const second of commands.slice(index + 1)) {
+        const overlapX =
+          Math.min(first.rect.right, second.rect.right) -
+          Math.max(first.rect.left, second.rect.left);
+        const overlapY =
+          Math.min(first.rect.bottom, second.rect.bottom) -
+          Math.max(first.rect.top, second.rect.top);
+        if (overlapX > 1 && overlapY > 1) collisions.push(first.label + ' / ' + second.label);
+      }
+    }
+    const leadingCommands = commands.filter((command) => command.leading);
+    const leadingLeft = Math.min(...leadingCommands.map(({ rect }) => rect.left));
+    const leadingRight = Math.max(...leadingCommands.map(({ rect }) => rect.right));
+    const leftInset = bounds.left + parseFloat(style.paddingLeft);
+    return {
+      height: bounds.height,
+      layout: node.getAttribute('data-layout'),
+      center: Math.abs(transport.x + transport.width / 2 - bounds.x - bounds.width / 2),
+      leadingOffset: Math.abs(
+        (leadingLeft + leadingRight - leftInset - transport.left + parseFloat(style.columnGap)) / 2
+      ),
+      insets: [
+        Math.min(...commands.map(({ rect }) => rect.top)) -
+          bounds.top -
+          parseFloat(style.borderTopWidth),
+        bounds.bottom -
+          parseFloat(style.borderBottomWidth) -
+          Math.max(...commands.map(({ rect }) => rect.bottom)),
+      ],
+      collisions,
+      outside: commands
+        .filter(({ rect }) => rect.left < bounds.left - 1 || rect.right > bounds.right + 1)
+        .map(({ label }) => label),
+    };
+  });
+}
+
+test('timeline toolbar A centers playback and fits editing commands', async ({ page }, info) => {
+  const host = await startHostServer();
+  const button = (key: Parameters<typeof translate>[0]) =>
+    page.getByRole('button', { name: translate(key, 'ru'), exact: true });
+  try {
+    await openToolbarReview(page, host.origin);
+    const toolbar = page.locator('.review-timeline-toolbar');
+    const play = button('gallery.videoReview.play');
+    const pause = button('gallery.videoReview.pause');
+    const expectAligned = async () => {
+      await expect
+        .poll(() => readToolbarGeometry(toolbar).then(({ center }) => center))
+        .toBeLessThanOrEqual(1);
+      const { collisions, outside, insets, leadingOffset, height, layout } =
+        await readToolbarGeometry(toolbar);
+      expect(collisions).toEqual([]);
+      expect(outside).toEqual([]);
+      expect(Math.abs(insets[0]! - insets[1]!)).toBeLessThanOrEqual(1);
+      expect(leadingOffset).toBeLessThanOrEqual(1);
+      expect(layout).toBe('balanced');
+      expect(height).toBeLessThanOrEqual(42);
+    };
+    const positions = async (...controls: Locator[]) =>
+      Promise.all(
+        controls.map(async (control) => {
+          const box = await control.boundingBox();
+          expect(box).not.toBeNull();
+          return [box!.x, box!.y, box!.width, box!.height].map(Math.round);
+        })
+      );
+    await expectAligned();
+    const viewportMenu = toolbar.locator('[data-ui="gallery.videoReview.viewportMenuTrigger"]');
+    await viewportMenu.press('ArrowDown');
+    const viewportPopover = page.locator('[data-ui="gallery.videoReview.viewportPopover"]');
+    const zoom = viewportPopover.getByRole('slider', {
+      name: translate('videoEditor.timeline.zoom', 'ru'),
+      exact: true,
+    });
+    await expect(zoom).toBeFocused();
+    await zoom.press('End');
+    await expect(zoom).toHaveValue('100');
+    await viewportPopover
+      .getByRole('button', { name: translate('gallery.videoReview.fit', 'ru') })
+      .click();
+    await expect(zoom).toHaveValue('0');
+    await page.keyboard.press('Escape');
+    await expect(viewportPopover).toBeHidden();
+    await expect(viewportMenu).toBeFocused();
+    await button('gallery.videoReview.advancedEditing').click();
+    const cut = button('gallery.videoReview.cutMode');
+    const more = toolbar.locator('[data-ui="gallery.videoReview.moreActions"]');
+    const exportButton = toolbar.locator('[data-ui="gallery.videoReview.openExport"]');
+    for (const [width, height] of [
+      [1280, 720],
+      [1280, 560],
+      [1920, 900],
+      [2560, 1280],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expectAligned();
+      await expect(play).toHaveCSS('width', '32px');
+      await expect(play).toHaveCSS('height', '32px');
+      await expect(cut).toHaveCSS('font-size', '12px');
+      await expect(cut.locator('svg')).toHaveCSS('width', '16px');
+      const radius = await play.evaluate((node) => getComputedStyle(node).borderTopLeftRadius);
+      expect(parseFloat(radius)).toBeGreaterThanOrEqual(16);
+      const idle = await positions(play, cut, exportButton, more);
+      await cut.hover();
+      expect(await positions(play, cut, exportButton, more)).toEqual(idle);
+      await play.click();
+      await expect(pause).toBeVisible();
+      expect(await positions(pause, cut, exportButton, more)).toEqual(idle);
+      await pause.click();
+      const lane = (track: string) =>
+        page.locator(`[data-review-header-track="${track}"] [data-review-track-select]`);
+      await lane('zoom').click();
+      await expectAligned();
+      await expect(toolbar.locator('[data-ui="gallery.videoReview.focusAddKey"]')).toHaveCount(0);
+      expect(await positions(play, exportButton, more)).toEqual([idle[0], idle[2], idle[3]]);
+      await lane('source').click();
+      await expectAligned();
+      await page.screenshot({
+        path: info.outputPath(`toolbar-a-${width}x${height}.png`),
+        fullPage: false,
+      });
+    }
+    for (const width of [1279, 1280, 1281]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expectAligned();
+    }
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await addReviewFocus(page, 'ru');
+    const focus = page.locator('[data-review-removal-key^="focus:"]').first();
+    await expect(focus).toBeVisible();
+    await expectAligned();
+    const stable = await positions(play, exportButton, more);
+    await focus.click();
+    await expect(focus).toHaveAttribute('aria-pressed', 'true');
+    await expectAligned();
+    expect(await positions(play, exportButton, more)).toEqual(stable);
+    await focus.hover();
+    expect((await focus.getAttribute('title')) ?? '').toBe('');
+    await page.keyboard.press('Escape');
+    expect((await focus.getAttribute('title')) ?? '').toBe('');
+    await page.screenshot({
+      path: info.outputPath('toolbar-a-focus-selection.png'),
+      fullPage: false,
+    });
+    const plane = page.locator('[data-ui="gallery.videoReview.timePlane"]');
+    const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+    const rulerBounds = (await ruler.boundingBox())!;
+    const duration = Number(await plane.getAttribute('aria-valuemax'));
+    await page.mouse.click(rulerBounds.x + (rulerBounds.width * 5) / duration, rulerBounds.y + 12);
+    await addReviewFocus(page, 'ru');
+    const lastFocus = page.locator('[data-review-removal-key^="focus:"]').last();
+    await focus.click();
+    const beforeMultiSelect = await positions(play, exportButton, more);
+    await lastFocus.click({ modifiers: ['Control'] });
+    const selectionCount = toolbar.locator('.review-selection-count');
+    await expect(selectionCount).toBeVisible();
+    expect(await positions(play, exportButton, more)).toEqual(beforeMultiSelect);
+    const countBounds = (await selectionCount.boundingBox())!;
+    const activeRuler = (await ruler.boundingBox())!;
+    expect.soft(countBounds.y + countBounds.height).toBeLessThanOrEqual(activeRuler.y + 1);
+    const rulerX = countBounds.x + countBounds.width / 2;
+    const beforeSeek = Number(await plane.getAttribute('aria-valuenow'));
+    await page.mouse.click(rulerX, activeRuler.y + 12);
+    await expect
+      .configure({ soft: true })
+      .poll(async () => Number(await plane.getAttribute('aria-valuenow')), { timeout: 2500 })
+      .toBeGreaterThan(beforeSeek + 0.25);
+    await page.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+    await page
+      .locator('[data-ui="gallery.videoReview.textDocument"] [data-text-add-trigger]')
+      .click();
+    const phraseText = page
+      .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
+      .getByRole('textbox', {
+        name: translate('gallery.videoReview.speechText', 'ru'),
+        exact: true,
+      });
+    await phraseText.fill('Проверка подсказки');
+    await button('gallery.videoReview.textPhraseBack').click();
+    const phrase = page.locator('[data-review-track-content] [data-text-id]').first();
+    await phrase.hover();
+    await expect(page.locator('.review-timeline-hint')).toContainText('Проверка подсказки');
+
+    await page.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+    await page.setViewportSize({ width: 1920, height: 900 });
+    const inlineZoom = toolbar.getByRole('slider', {
+      name: translate('videoEditor.timeline.zoom', 'ru'),
+      exact: true,
+    });
+    await expect(inlineZoom).toBeVisible();
+    await inlineZoom.focus();
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect(viewportMenu).toBeVisible();
+    await expect.soft(viewportMenu).toBeFocused({ timeout: 2500 });
+    await viewportMenu.focus();
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await expect(inlineZoom).toBeVisible();
+    await expect.soft(inlineZoom).toBeFocused({ timeout: 2500 });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await viewportMenu.click();
+    await expect(viewportPopover).toBeVisible();
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await page.keyboard.press('Escape');
+    await expect(viewportPopover).toBeHidden();
+    await expect(inlineZoom).toBeVisible();
+    await expect.soft(inlineZoom).toBeFocused({ timeout: 2500 });
+
+    await button('gallery.videoReview.timelineStart').click();
+    await cut.click();
+    await expect(toolbar.locator('.review-result-duration')).toBeVisible();
+    const notes = button('gallery.videoReview.comments');
+    await notes.click();
+    await expect(notes).toHaveAttribute('aria-pressed', 'true');
+    await expect(notes).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const deleteSlot = toolbar.locator('[data-selection-slot="delete"]');
+    const undo = button('gallery.videoReview.undo');
+    const deleteBounds = (await deleteSlot.boundingBox())!;
+    const undoBounds = (await undo.boundingBox())!;
+    expect(undoBounds.x - deleteBounds.x - deleteBounds.width).toBeLessThanOrEqual(12);
+    for (const [width, height] of [
+      [1920, 900],
+      [1280, 720],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expectAligned();
+      if (width === 1920) {
+        await expect(exportButton.locator('[data-review-toolbar-label]')).toBeVisible();
+        await expect(notes.locator('[data-review-toolbar-label]')).toBeVisible();
+      }
+      await page.screenshot({
+        path: info.outputPath(`toolbar-a-reference-state-${width}.png`),
+        fullPage: false,
+      });
+    }
+  } finally {
+    host.server.closeAllConnections();
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
+
+test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page }, info) => {
+  const host = await startHostServer();
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, 'ru');
+  const button = (root: Page | Locator, key: Parameters<typeof translate>[0]) =>
+    root.getByRole('button', { name: label(key), exact: true });
+  try {
+    await openToolbarReview(page, host.origin);
+    await button(page, 'gallery.videoReview.advancedEditing').click();
+    const toolbar = page.locator('.review-timeline-toolbar');
+    for (const [track, command] of [
+      ['voiceover', 'gallery.videoReview.audioImport'],
+      ['music', 'gallery.videoReview.musicLibrary'],
+    ] as const) {
+      await page
+        .locator(`[data-review-header-track="${track}"] [data-review-track-select]`)
+        .click();
+      await button(toolbar, command).click();
+      const library = page.getByRole('dialog', {
+        name: label('gallery.videoReview.musicLibrary'),
+        exact: true,
+      });
+      await library
+        .locator('input[type="file"]')
+        .setInputFiles('tooling/test/e2e/fixtures/review-voice-speech.wav');
+      await expect(library).toBeHidden();
+    }
+    const voice = page.locator('[data-audio-lane="voiceover"] [data-audio-id]').first();
+    const music = page.locator('[data-audio-lane="music"] [data-audio-id]').first();
+    const selectAudio = async () => {
+      await voice.click();
+      await music.click({ modifiers: ['Control'] });
+      await expect(toolbar.locator('.review-selection-count')).toBeVisible();
+    };
+    const rail = toolbar.locator('.review-selection-specific-actions');
+    const clickVisibleCommand = async (command: Locator) => {
+      await expect(command).toBeEnabled();
+      const fullyVisible = await command.evaluate((node) => {
+        const container = node.closest('.review-selection-specific-actions')!;
+        const limit = container.getBoundingClientRect();
+        const bounds = node.getBoundingClientRect();
+        return (
+          bounds.width >= 32 &&
+          bounds.height >= 32 &&
+          bounds.left >= limit.left - 1 &&
+          bounds.right <= limit.left + container.clientWidth + 1 &&
+          bounds.top >= limit.top - 1 &&
+          bounds.bottom <= limit.top + container.clientHeight + 1
+        );
+      });
+      expect(fullyVisible).toBe(true);
+      const bounds = (await command.boundingBox())!;
+      await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    };
+    await selectAudio();
+    await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionMute'));
+    await expect(button(rail, 'gallery.videoReview.timelineSelectionUnmute')).toBeEnabled();
+
+    const bounds = (await rail.boundingBox())!;
+    await page.mouse.click(bounds.x + bounds.width - 3, bounds.y + bounds.height - 2);
+    await expect.poll(() => rail.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+    await page.screenshot({
+      path: info.outputPath('batch-audio-toolbar-1280.png'),
+      fullPage: false,
+    });
+    await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionClear'));
+    await expect(toolbar.locator('.review-selection-count')).toHaveCount(0);
+
+    await page.setViewportSize({ width: 1920, height: 900 });
+    await selectAudio();
+    await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionUnmute'));
+    await expect(button(rail, 'gallery.videoReview.timelineSelectionMute')).toBeEnabled();
+    await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionClear'));
+    await expect(toolbar.locator('.review-selection-count')).toHaveCount(0);
+
+    const outerWidth = await toolbar.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return (
+        innerWidth -
+        node.clientWidth +
+        parseFloat(style.paddingLeft) +
+        parseFloat(style.paddingRight)
+      );
+    });
+    const wideRailBreakpoint = 1440 + Math.round(outerWidth);
+    for (const width of [wideRailBreakpoint - 1, wideRailBreakpoint, wideRailBreakpoint + 1]) {
+      await page.setViewportSize({ width, height: 720 });
+      await expect(rail).toHaveCSS('width', width < wideRailBreakpoint ? '54px' : '104px');
+      const { collisions, outside } = await readToolbarGeometry(toolbar);
+      expect(collisions).toEqual([]);
+      expect(outside).toEqual([]);
+    }
+  } finally {
+    host.server.closeAllConnections();
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
 
 for (const width of [1280, 1920])
   for (const theme of ['light', 'dark'] as const)
@@ -81,8 +458,11 @@ for (const width of [1280, 1920])
         const settingsBox = (await button('gallery.videoReview.trackSettings').boundingBox())!;
         expect.soft(densityBox.x + densityBox.width).toBeLessThanOrEqual(settingsBox.x);
         await expect(
-          page.locator('[data-ui="gallery.videoReview.trackControls"] button').first()
-        ).toHaveAttribute('aria-label', label('gallery.videoReview.compactTrackHeight'));
+          page.locator('[data-ui="gallery.videoReview.trackControls"]').getByRole('button', {
+            name: label('gallery.videoReview.compactTrackHeight'),
+            exact: true,
+          })
+        ).toBeVisible();
         const trackSwitch = page.locator('[data-review-header-track="zoom"]').getByRole('switch');
         await expect.soft(trackSwitch).toHaveClass(/sniptale-glass-switch/);
         await lane('zoom').click();
@@ -126,7 +506,10 @@ for (const width of [1280, 1920])
         await expect.soft(cut).toHaveCSS('font-weight', '450');
         await page.screenshot({ path: info.outputPath('toolbar-hover.png'), fullPage: false });
         await cut.click();
-        await expect(cut).toHaveAttribute('aria-pressed', 'true');
+        const cutBlock = page.locator('[data-ui="gallery.videoReview.editBlock"]');
+        await expect(cutBlock).toHaveCount(1);
+        await button('gallery.videoReview.undo').click();
+        await expect(cutBlock).toHaveCount(0);
         await lane('zoom').focus();
         await lane('zoom').press('Enter');
         await expect(lane('zoom')).toHaveAttribute('aria-pressed', 'true');
@@ -145,7 +528,7 @@ for (const width of [1280, 1920])
         await expect(button('gallery.videoReview.play')).toBeVisible();
         await expect(lane('source')).toHaveAttribute('aria-pressed', 'true');
         await expect(cut).toHaveAttribute('aria-pressed', 'false');
-        await addReviewFocus(page);
+        await addReviewFocus(page, 'ru');
         await button('gallery.videoReview.undo').click();
         await expect(button('gallery.videoReview.redo')).toBeEnabled();
         await button('gallery.videoReview.redo').click();
@@ -157,30 +540,31 @@ for (const width of [1280, 1920])
         if (width === 1280 && theme === 'light') {
           await lane('annotationEffects').click();
           await expect(cut).toHaveCount(0);
-          await button('gallery.videoReview.annotationEffectsAdd').click();
-          const selector = button('gallery.videoReview.annotationEffectsChoose');
-          await expect(selector).not.toHaveAttribute('aria-describedby');
-          await expect(selector).not.toHaveText(
-            label('gallery.videoReview.annotationEffectsChoose')
-          );
-          await selector.click();
-          await page.getByRole('option', { name: 'Главная мысль', exact: true }).click();
-          await expect(selector).toHaveText('Главная мысль');
+          const addAnnotation = button('gallery.videoReview.annotationEffectsAdd');
+          await addAnnotation.click();
+          const catalog = page.getByRole('region', {
+            name: label('gallery.videoReview.annotationEffectsChoose'),
+            exact: true,
+          });
+          await catalog.getByRole('button', { name: 'Главная мысль', exact: true }).click();
+          await expect(
+            catalog.getByRole('button', { name: 'Применить', exact: true }).last()
+          ).toBeEnabled();
           await page.screenshot({
             path: info.outputPath('annotation-choice.png'),
             fullPage: false,
           });
-          await button('gallery.videoReview.pointerTool').click();
+          await catalog.getByRole('button', { name: 'Отмена', exact: true }).click();
+          await expect(addAnnotation).toHaveAttribute('aria-expanded', 'false');
           await page.setViewportSize({ width: 1100, height: 560 });
           const scroll = page.locator('[data-ui="gallery.videoReview.workspaceScroll"]');
           await expect(scroll).toHaveCSS('overflow-x', 'auto');
           expect(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
           ).toBe(true);
-          expect(await scroll.evaluate((node) => node.scrollWidth > node.clientWidth)).toBe(true);
-          await scroll.evaluate((node) => {
-            node.scrollLeft = node.scrollWidth;
-          });
+          const geometry = await readToolbarGeometry(toolbar);
+          expect(geometry.collisions).toEqual([]);
+          expect(geometry.outside).toEqual([]);
           await expect(more).toBeInViewport();
           await openHelp();
           await page.keyboard.press('Escape');

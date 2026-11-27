@@ -107,18 +107,18 @@ for (const size of viewports) {
         ).toBeVisible();
       }
 
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       await selectTrack('zoom');
       await expect(tool('gallery.videoReview.zoomRegionLabel')).toHaveAttribute(
         'aria-keyshortcuts',
         '1'
       );
-      const focusAddKey = tools.locator('button[aria-keyshortcuts="6"]');
-      await expect(focusAddKey).toBeDisabled();
-      expect(await toolNumbers()).toEqual(['1', '2', '3', '4', '5', '6']);
-      await expect.poll(paintedNumbers).toEqual(['1', '2', '3', '4', '5', '6']);
+      await expect(tools.locator('[data-ui="gallery.videoReview.focusAddKey"]')).toHaveCount(0);
+      await expect(tools.locator('button[aria-keyshortcuts="6"]')).toHaveCount(0);
+      expect(await toolNumbers()).toEqual(['1', '2', '3', '4', '5']);
+      await expect.poll(paintedNumbers).toEqual(['1', '2', '3', '4', '5']);
       await press('6');
       await expect(plane).toBeFocused();
-      await expect(focusAddKey).toBeDisabled();
 
       if (size.width === 1920) {
         await seek(6);
@@ -128,9 +128,22 @@ for (const size of viewports) {
           .toBe(1);
         const [region] = (await persistedReviewContent(page))!.zoom.regions;
         await seek((region!.start + region!.end) / 2);
-        await expect(focusAddKey).toBeEnabled();
         await press('6');
         const marker = dialog.locator('[data-focus-key]:not([data-focus-boundary-mark])');
+        await expect(marker).toHaveCount(0);
+        const focusInspectorAddKey = inspector.locator(
+          '[data-ui="gallery.videoReview.focusInspectorAddKey"]'
+        );
+        if (!(await focusInspectorAddKey.isVisible())) {
+          const pointsTab = inspector.getByRole('tab', {
+            name: label('gallery.videoReview.focusPoints'),
+            exact: true,
+          });
+          if (await pointsTab.isVisible()) await pointsTab.click();
+        }
+        await focusInspectorAddKey.scrollIntoViewIfNeeded();
+        await expect(focusInspectorAddKey).toBeEnabled();
+        await focusInspectorAddKey.click();
         await expect(marker).toHaveCount(1);
         await marker.click();
         await expect(marker).toHaveAttribute('aria-pressed', 'true');
@@ -156,17 +169,23 @@ for (const size of viewports) {
       const addKey = tool('gallery.videoReview.addKeyPress');
       await expect(addKey).toHaveAttribute('aria-keyshortcuts', keyShortcut);
       await expect.poll(paintedNumbers).toEqual(await toolNumbers());
-      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       const chord = inspector.locator('[data-ui="gallery.videoReview.keyboardChord"]');
       const key = chord.getByRole('combobox').first();
       const zoom = dialog.getByRole('slider', {
         name: label('videoEditor.timeline.zoom'),
         exact: true,
       });
+      const viewportMenu = dialog.locator('[data-ui="gallery.videoReview.viewportMenuTrigger"]');
+      const folded = await viewportMenu.isVisible();
+      if (folded) await viewportMenu.click();
       await zoom.focus();
       await page.keyboard.press(keyShortcut);
       await expect(zoom).toBeFocused();
       await expect(chord).toBeHidden();
+      if (folded) {
+        await page.keyboard.press('Escape');
+        await expect(viewportMenu).toBeFocused();
+      }
       await press('Control+1');
       await expect(chord).toBeHidden();
       await press('Shift+Digit1');

@@ -1,78 +1,272 @@
 import { useLayoutEffect, useRef } from 'react';
 
-/** Keeps captions in priority order, sharing spare side space before hiding the next group. */
-export function useReviewToolbarLayout() {
+type ReviewToolbarLayoutOptions = {
+  onViewportFoldedChange?: ((folded: boolean) => void) | undefined;
+};
+
+const OCCUPIED_ITEM_SELECTOR = [
+  'button',
+  'input',
+  'select',
+  'output',
+  '[role="status"]',
+  '[role="alert"]',
+  '[data-ui="gallery.videoReview.toolbar.separator"]',
+  '[data-ui="gallery.videoReview.trackToolHint"]',
+  '.review-timeline-selection-actions',
+  '.review-playback-clock',
+  '.review-result-duration',
+  '[data-ui="gallery.videoReview.loopSummary"]',
+].join(',');
+
+type OccupiedBounds = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+};
+
+function getOccupiedBounds(region: HTMLElement): OccupiedBounds | null {
+  const items = region.querySelectorAll<HTMLElement>(OCCUPIED_ITEM_SELECTOR);
+  let left = Infinity;
+  let right = -Infinity;
+  let top = Infinity;
+  let bottom = -Infinity;
+  let count = 0;
+
+  for (const item of items) {
+    // Extra selection commands have a bounded scroll area; hidden items are outside layout flow.
+    if (item.hidden || item.closest('[hidden], .review-selection-specific-actions')) continue;
+    const rect = item.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (rect.left < left) left = rect.left;
+    if (rect.right > right) right = rect.right;
+    if (rect.top < top) top = rect.top;
+    if (rect.bottom > bottom) bottom = rect.bottom;
+    count += 1;
+  }
+
+  return count > 0 ? { left, right, top, bottom } : null;
+}
+
+function effectivePriority(button: HTMLElement): number {
+  const raw = Number(button.dataset['toolbarPriority']);
+  // Destination toggles in utilities (Notes) compact right after Export (3) and before track tools (5-6).
+  if (button.closest('[data-toolbar-utilities]') && raw > 4) return 4;
+  return raw;
+}
+
+function getActiveElement(node: Node): Element | null {
+  const root = node.getRootNode();
+  return root instanceof Document || root instanceof ShadowRoot ? root.activeElement : null;
+}
+
+/** Keeps transport centered by compacting destinations, folding viewport controls, then using two rows. */
+export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
   const ref = useRef<HTMLDivElement>(null);
+  const onViewportFoldedChangeRef = useRef(options?.onViewportFoldedChange);
+  onViewportFoldedChangeRef.current = options?.onViewportFoldedChange;
+
   useLayoutEffect(() => {
     const toolbar = ref.current;
     if (!toolbar) return;
     let mounted = true;
-    const sides = Array.from(toolbar.querySelectorAll<HTMLElement>('[data-toolbar-side]'));
-    const fits = () =>
-      toolbar.scrollWidth <= toolbar.clientWidth + 1 &&
-      sides.every((side) => {
-        const bounds = side.getBoundingClientRect();
-        return (
-          side.scrollWidth <= side.clientWidth + 1 &&
-          Array.from(side.querySelectorAll('button, input')).every((child) => {
-            // Extra commands have a reserved scroll area; their contents must not choose the layout.
-            if (child.closest('.review-selection-specific-actions')) return true;
-            const rect = child.getBoundingClientRect();
-            return (
-              rect.width === 0 || (rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1)
-            );
-          })
-        );
-      });
+    let lastReportedFolded: boolean | undefined;
+
+    const getRegions = () =>
+      Array.from(
+        toolbar.querySelectorAll<HTMLElement>('[data-toolbar-side], [data-toolbar-transport]')
+      );
+
+    const syncLabelGhosts = () => {
+      for (const span of toolbar.querySelectorAll<HTMLElement>(
+        '[data-review-toolbar-label], button.review-command > .review-command-content > span:not([aria-hidden="true"])'
+      )) {
+        const text = span.textContent ?? '';
+        if (span.dataset['labelText'] !== text) span.dataset['labelText'] = text;
+      }
+    };
+
+    const fits = () => {
+      if (toolbar.scrollWidth > toolbar.clientWidth + 1) return false;
+      const regions = getRegions();
+      const toolbarRect = toolbar.getBoundingClientRect();
+      const hasLayoutGeometry = toolbarRect.width > 0;
+      const occupiedRegions: Array<OccupiedBounds & { isTransport: boolean }> = [];
+
+      for (const region of regions) {
+        if (region.scrollWidth > region.clientWidth + 1) return false;
+        if (!hasLayoutGeometry) continue;
+
+        const occupied = getOccupiedBounds(region);
+        if (!occupied) continue;
+
+        const box = region.getBoundingClientRect();
+        // Catch descendants spilling left (justify-content: center / flex-end) or right out of their cell.
+        if (occupied.left < box.left - 0.5 || occupied.right > box.right + 0.5) return false;
+        if (occupied.left < toolbarRect.left - 0.5 || occupied.right > toolbarRect.right + 0.5)
+          return false;
+
+        occupiedRegions.push({
+          isTransport: region.hasAttribute('data-toolbar-transport'),
+          ...occupied,
+        });
+      }
+
+      // Check same-row horizontal clearance between visible sides and transport.
+      for (let i = 0; i < occupiedRegions.length; i += 1) {
+        for (let j = i + 1; j < occupiedRegions.length; j += 1) {
+          const a = occupiedRegions[i]!;
+          const b = occupiedRegions[j]!;
+          const verticalOverlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+          if (verticalOverlap <= 4) continue;
+          const minGutter = a.isTransport || b.isTransport ? 4 : 3.5;
+          const horizontalGap = Math.max(b.left - a.right, a.left - b.right);
+          if (horizontalGap < minGutter - 0.5) return false;
+        }
+      }
+
+      return true;
+    };
+
     const updateAutosaveDivider = () => {
       // Measure without the divider so its own width cannot oscillate the spacing decision.
       delete toolbar.dataset['autosaveDivider'];
-      if (toolbar.dataset['layout'] === 'balanced') return;
       const autosave = toolbar.querySelector<HTMLElement>('[data-ui="autosave-control"]');
-      const zoom = toolbar.querySelector<HTMLInputElement>(
-        '[data-toolbar-side="trailing"] input[type="range"]'
-      );
-      if (
-        autosave &&
-        zoom &&
-        zoom.getBoundingClientRect().left - autosave.getBoundingClientRect().right < 24
-      )
+      if (!autosave) return;
+      const autosaveRect = autosave.getBoundingClientRect();
+      if (autosaveRect.width <= 0) return;
+      const folded = toolbar.dataset['viewportFolded'] === 'true';
+      if (folded) return;
+      const nextTarget =
+        toolbar.querySelector<HTMLElement>(
+          '[data-toolbar-viewport] button, [data-toolbar-viewport] input[type="range"]'
+        ) ??
+        toolbar.querySelector<HTMLElement>('[data-toolbar-side="trailing"] input[type="range"]');
+      if (!nextTarget) return;
+      const nextRect = nextTarget.getBoundingClientRect();
+      if (nextRect.left - autosaveRect.right < 24 && nextRect.left >= autosaveRect.right - 2) {
         toolbar.dataset['autosaveDivider'] = 'shown';
+      }
     };
+
+    const setViewportFolded = (folded: boolean) => {
+      if (folded) toolbar.dataset['viewportFolded'] = 'true';
+      else delete toolbar.dataset['viewportFolded'];
+    };
+
     const measure = () => {
       if (!mounted) return;
-      // This observer exclusively owns presentation attributes; no React state or size animation.
+      // Preserve representation while the viewport popover is open; re-evaluate after dismissal.
+      if (toolbar.dataset['viewportMenuOpen'] === 'true') return;
+
+      const previousFolded = toolbar.dataset['viewportFolded'] === 'true';
+      const inlineViewport = toolbar.querySelector<HTMLElement>('[data-toolbar-viewport]');
+      const viewportTrigger = toolbar.querySelector<HTMLElement>('[data-toolbar-viewport-trigger]');
+      const activeBefore = getActiveElement(toolbar);
+      const focusedInline = !!(activeBefore && inlineViewport?.contains(activeBefore));
+      const focusedTrigger = !!(activeBefore && viewportTrigger?.contains(activeBefore));
+
+      syncLabelGhosts();
+
       const buttons = Array.from(toolbar.querySelectorAll<HTMLElement>('[data-toolbar-priority]'));
-      buttons.forEach((button) => delete button.dataset['captionHidden']);
-      const priorities = [
-        ...new Set(buttons.map((button) => Number(button.dataset['toolbarPriority']))),
-      ].sort((a, b) => a - b);
-      const arrange = () => {
-        toolbar.dataset['layout'] = 'balanced';
-        updateAutosaveDivider();
-        if (fits()) return true;
-        toolbar.dataset['layout'] = 'compact';
-        updateAutosaveDivider();
-        return fits();
+      const priorities = [...new Set(buttons.map(effectivePriority))].sort((a, b) => a - b);
+      const canFoldViewport = !!toolbar.querySelector('[data-toolbar-viewport-trigger]');
+      const hasTrackTools = !!toolbar.querySelector('[data-review-track-tool]');
+
+      const resetCaptions = () => {
+        buttons.forEach((button) => delete button.dataset['captionHidden']);
       };
-      for (const priority of priorities) {
-        if (arrange()) break;
-        buttons
-          .filter((button) => Number(button.dataset['toolbarPriority']) === priority)
-          .forEach((button) => {
-            button.dataset['captionHidden'] = '';
-          });
+
+      const compactCaptions = (minPriority: number, maxPriority: number): boolean => {
+        if (fits()) return true;
+        const range = priorities.filter((p) => p >= minPriority && p <= maxPriority);
+        for (const priority of range) {
+          buttons
+            .filter((button) => effectivePriority(button) === priority)
+            .forEach((button) => {
+              button.dataset['captionHidden'] = '';
+            });
+          if (fits()) return true;
+        }
+        return false;
+      };
+
+      const fitWithFold = (folded: boolean, allowToolCaptionCollapse: boolean): boolean => {
+        setViewportFolded(folded);
+        delete toolbar.dataset['compactTools'];
+        resetCaptions();
+        updateAutosaveDivider();
+        // 1. Full captions, then compact destination captions (Export=3, Notes=4).
+        if (compactCaptions(-Infinity, 4)) return true;
+        // 2. Tighten track tool chrome before hiding track tool captions.
+        if (hasTrackTools) {
+          toolbar.dataset['compactTools'] = '';
+          if (fits()) return true;
+        }
+        // 3. Only strip remaining tool captions (5, 6+) when allowed for this pass.
+        return allowToolCaptionCollapse ? compactCaptions(5, Infinity) : false;
+      };
+
+      const fitLayout = (): boolean => {
+        if (!canFoldViewport) return fitWithFold(false, true);
+        // Fold viewport before stripping track tool captions whenever folding creates sufficient room.
+        if (fitWithFold(false, false)) return true;
+        if (fitWithFold(true, false)) return true;
+        if (fitWithFold(false, true)) return true;
+        return fitWithFold(true, true);
+      };
+
+      // Stage 1: balanced (centered transport).
+      toolbar.dataset['layout'] = 'balanced';
+      let fitted = fitLayout();
+
+      // Stage 2: two-row (centered transport on row 1, leading + trailing on row 2).
+      if (!fitted) {
+        toolbar.dataset['layout'] = 'two-row';
+        fitted = fitLayout();
       }
-      if (!arrange()) {
+
+      // Stage 3: stacked narrow fallback when two-row still overflows.
+      if (!fitted) {
         toolbar.dataset['layout'] = 'stacked';
+        setViewportFolded(false);
+        delete toolbar.dataset['compactTools'];
         updateAutosaveDivider();
       }
+
       const hidden = buttons.filter(
         (button) => button.dataset['captionHidden'] !== undefined
       ).length;
       toolbar.dataset['labels'] =
         hidden === 0 ? 'shown' : hidden === buttons.length ? 'hidden' : 'partial';
+
+      const finalFolded = toolbar.dataset['viewportFolded'] === 'true';
+      if (finalFolded !== previousFolded) {
+        if (finalFolded && focusedInline) {
+          viewportTrigger
+            ?.querySelector<HTMLElement>('button:not(:disabled)')
+            ?.focus({ preventScroll: true });
+        } else if (!finalFolded && focusedTrigger) {
+          const inlineTarget =
+            inlineViewport?.querySelector<HTMLElement>('input[type="range"]:not(:disabled)') ??
+            inlineViewport?.querySelector<HTMLElement>('button:not(:disabled)');
+          inlineTarget?.focus({ preventScroll: true });
+        }
+      } else if (
+        (focusedInline || focusedTrigger) &&
+        activeBefore instanceof HTMLElement &&
+        activeBefore.isConnected &&
+        getActiveElement(toolbar) !== activeBefore
+      ) {
+        activeBefore.focus({ preventScroll: true });
+      }
+      if (finalFolded !== lastReportedFolded) {
+        lastReportedFolded = finalFolded;
+        onViewportFoldedChangeRef.current?.(finalFolded);
+      }
     };
+
     let frame = 0;
     const schedule = () => {
       if (frame || !mounted) return;
@@ -81,7 +275,9 @@ export function useReviewToolbarLayout() {
         measure();
       });
     };
+
     measure();
+
     const observedWidths = new Map<Element, number>();
     const resize = new ResizeObserver((entries) => {
       let changed = false;
@@ -97,6 +293,7 @@ export function useReviewToolbarLayout() {
     resize.observe(toolbar);
     const transport = toolbar.querySelector('[data-toolbar-transport]');
     if (transport) resize.observe(transport);
+
     const content = new MutationObserver((changes) => {
       if (
         changes.some((change) => {
@@ -125,13 +322,21 @@ export function useReviewToolbarLayout() {
         schedule();
     });
     content.observe(toolbar, { subtree: true, childList: true, characterData: true });
+
+    const menuState = new MutationObserver(() => {
+      if (toolbar.dataset['viewportMenuOpen'] !== 'true') schedule();
+    });
+    menuState.observe(toolbar, { attributes: true, attributeFilter: ['data-viewport-menu-open'] });
+
     void document.fonts?.ready.then(schedule);
     return () => {
       mounted = false;
       cancelAnimationFrame(frame);
       resize.disconnect();
       content.disconnect();
+      menuState.disconnect();
     };
   }, []);
+
   return ref;
 }

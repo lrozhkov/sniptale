@@ -80,7 +80,7 @@ it('remeasures changed transport width but ignores clock text with unchanged geo
       emitResize();
       flushFrame();
     });
-    expect(host.firstElementChild?.getAttribute('data-layout')).toBe('compact');
+    expect(host.firstElementChild?.getAttribute('data-layout')).toBe('two-row');
     interval = false;
     await act(async () => root.render(<Toolbar />));
     act(() => {
@@ -163,6 +163,9 @@ it('collapses captions in priority order and restores them after resize or tool 
   try {
     await act(async () => root.render(<Toolbar />));
     expect(hidden()).toEqual([]);
+    expect(
+      host.querySelector<HTMLElement>('[data-review-toolbar-label]')?.dataset['labelText']
+    ).toBe('0');
     available = 450;
     act(() => measure());
     expect(hidden()).toEqual([0, 1]);
@@ -184,7 +187,220 @@ it('collapses captions in priority order and restores them after resize or tool 
   }
 });
 
-it('shows the autosave divider only when compact controls are physically close', async () => {
+it('folds viewport controls and tightens track tools to keep transport centered', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  let measure = () => {};
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        measure = () =>
+          callback(
+            [
+              {
+                target: host.firstElementChild!,
+                contentRect: new DOMRect(0, 0, available, 32),
+              } as ResizeObserverEntry,
+            ],
+            this
+          );
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let available = 1280;
+  const foldedCalls: boolean[] = [];
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => {
+    return available;
+  });
+  const content = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      const toolbar = this.closest<HTMLElement>('[data-test-toolbar]') ?? this;
+      const layout = toolbar.dataset['layout'];
+      const folded = toolbar.dataset['viewportFolded'] === 'true';
+      const compactTools = toolbar.dataset['compactTools'] !== undefined;
+      const hiddenCount = toolbar.querySelectorAll('[data-caption-hidden]').length;
+      if (layout === 'two-row') return folded ? 860 : 980;
+      const viewportCost = folded ? 36 : 210;
+      const toolCost = compactTools ? 640 : 700;
+      return 640 + viewportCost + toolCost - hiddenCount * 45;
+    });
+  function Toolbar() {
+    const ref = useReviewToolbarLayout({
+      onViewportFoldedChange: (folded) => foldedCalls.push(folded),
+    });
+    return (
+      <div ref={ref} data-test-toolbar="">
+        <div data-toolbar-side="leading">
+          <button data-review-track-tool="" data-toolbar-priority={6}>
+            <span data-review-toolbar-label>Cut</span>
+          </button>
+          <button data-review-track-tool="" data-toolbar-priority={6}>
+            <span data-review-toolbar-label>Speed</span>
+          </button>
+        </div>
+        <div data-toolbar-transport="">
+          <button>Play</button>
+        </div>
+        <div data-toolbar-side="trailing">
+          <div data-toolbar-viewport="">
+            <input type="range" />
+          </div>
+          <div data-toolbar-viewport-trigger="">
+            <button>Timeline zoom</button>
+          </div>
+          <div data-toolbar-utilities="">
+            <button data-toolbar-priority={6}>
+              <span data-review-toolbar-label>Notes</span>
+            </button>
+            <button data-toolbar-priority={3}>
+              <span data-review-toolbar-label>Export</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  try {
+    // At 1320: folding viewport must win over hiding Cut/Speed captions.
+    available = 1320;
+    await act(async () => root.render(<Toolbar />));
+    const toolbar = host.firstElementChild as HTMLElement;
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(toolbar.dataset['labels']).toBe('partial');
+    expect(
+      Array.from(toolbar.querySelectorAll<HTMLElement>('[data-review-track-tool]')).every(
+        (button) => button.dataset['captionHidden'] === undefined
+      )
+    ).toBe(true);
+    expect(foldedCalls).toEqual([true]);
+
+    // At 1280: folds viewport + compacts Export/Notes + tightens tools while keeping Cut/Speed captions visible.
+    available = 1280;
+    act(() => measure());
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(toolbar.dataset['compactTools']).toBe('');
+    expect(toolbar.dataset['labels']).toBe('partial');
+    expect(
+      Array.from(toolbar.querySelectorAll<HTMLElement>('[data-review-track-tool]')).every(
+        (button) => button.dataset['captionHidden'] === undefined
+      )
+    ).toBe(true);
+    expect(foldedCalls).toEqual([true]);
+
+    // At 1920: unfolds viewport back inline with all captions shown.
+    available = 1920;
+    act(() => measure());
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(toolbar.dataset['labels']).toBe('shown');
+    expect(foldedCalls).toEqual([true, false]);
+
+    // At 900: prefers two-row when balanced cannot fit even folded.
+    available = 900;
+    act(() => measure());
+    expect(toolbar.dataset['layout']).toBe('two-row');
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+
+    // At 700: falls back to stacked when even two-row overflows.
+    available = 700;
+    act(() => measure());
+    expect(toolbar.dataset['layout']).toBe('stacked');
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    width.mockRestore();
+    content.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('detects left-spilling trailing children even when scrollWidth matches clientWidth', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1280);
+  const content = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(1280);
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      const toolbar = this.closest<HTMLElement>('[data-test-toolbar]');
+      const folded = toolbar?.dataset['viewportFolded'] === 'true';
+      if (this.hasAttribute('data-test-toolbar')) return new DOMRect(0, 0, 1280, 40);
+      if (this.dataset['toolbarSide'] === 'trailing') return new DOMRect(740, 4, 532, 32);
+      if (this.hasAttribute('data-toolbar-transport')) return new DOMRect(540, 4, 190, 32);
+      if (this.dataset['testSpillingButton'] !== undefined) {
+        // When viewport is inline, flex-end pushes this button left of trailing's 740px edge.
+        return folded ? new DOMRect(780, 4, 32, 32) : new DOMRect(690, 4, 32, 32);
+      }
+      if (this.closest('[data-toolbar-viewport-trigger]') && this.tagName === 'BUTTON') {
+        return folded ? new DOMRect(1200, 4, 32, 32) : new DOMRect(0, 0, 0, 0);
+      }
+      if (this.closest('[data-toolbar-transport]') && this.tagName === 'BUTTON') {
+        return new DOMRect(550, 4, 32, 32);
+      }
+      return new DOMRect(0, 0, 0, 0);
+    });
+  function Toolbar() {
+    const ref = useReviewToolbarLayout();
+    return (
+      <div ref={ref} data-test-toolbar="">
+        <div data-toolbar-transport="">
+          <button>Play</button>
+        </div>
+        <div data-toolbar-side="trailing">
+          <button data-test-spilling-button="">Undo</button>
+          <div data-toolbar-viewport-trigger="">
+            <button>Timeline zoom</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  try {
+    await act(async () => root.render(<Toolbar />));
+    const toolbar = host.firstElementChild as HTMLElement;
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    width.mockRestore();
+    content.mockRestore();
+    bounds.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('shows the autosave divider only when controls are physically close', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     callback(0);
@@ -219,20 +435,17 @@ it('shows the autosave divider only when compact controls are physically close',
   const root = createRoot(host);
   let gap = 80;
   let available = 500;
-  let balanced = false;
   const width = vi
     .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
     .mockImplementation(() => available);
   const content = vi
     .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
-    .mockImplementation(function (this: HTMLElement) {
-      return this.dataset['layout'] === 'balanced' && !balanced ? 600 : 400;
-    });
+    .mockImplementation(() => 400);
   const bounds = vi
     .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
     .mockImplementation(function (this: HTMLElement) {
       if (this.getAttribute('data-ui') === 'autosave-control') return new DOMRect(100, 0, 32, 32);
-      if (this.tagName === 'INPUT') return new DOMRect(132 + gap, 0, 0, 32);
+      if (this.tagName === 'INPUT') return new DOMRect(132 + gap, 0, 80, 32);
       return new DOMRect(0, 0, 500, 32);
     });
   function Toolbar() {
@@ -242,7 +455,9 @@ it('shows the autosave divider only when compact controls are physically close',
         <div data-toolbar-side="trailing">
           <button data-ui="autosave-control">Autosave</button>
           <span data-compact-only />
-          <input type="range" />
+          <div data-toolbar-viewport="">
+            <input type="range" />
+          </div>
         </div>
       </div>
     );
@@ -250,7 +465,7 @@ it('shows the autosave divider only when compact controls are physically close',
   try {
     await act(async () => root.render(<Toolbar />));
     const toolbar = host.firstElementChild as HTMLElement;
-    expect(toolbar.dataset['layout']).toBe('compact');
+    expect(toolbar.dataset['layout']).toBe('balanced');
     expect(toolbar.dataset['autosaveDivider']).toBeUndefined();
     gap = 8;
     act(() => measure());
@@ -260,17 +475,255 @@ it('shows the autosave divider only when compact controls are physically close',
     gap = 80;
     act(() => measure());
     expect(toolbar.dataset['autosaveDivider']).toBeUndefined();
-    gap = 8;
-    balanced = true;
-    act(() => measure());
-    expect(toolbar.dataset['layout']).toBe('balanced');
-    expect(toolbar.dataset['autosaveDivider']).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
     host.remove();
     width.mockRestore();
     content.mockRestore();
     bounds.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('detects centered leading spill and keeps compaction independent of selection actions', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let scheduled = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    scheduled += 1;
+    callback(0);
+    return scheduled;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1280);
+  const content = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(1280);
+  const bounds = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function (this: HTMLElement) {
+      const toolbar = this.closest<HTMLElement>('[data-test-toolbar]');
+      const compact = toolbar?.dataset['compactTools'] !== undefined;
+      if (this.hasAttribute('data-test-toolbar')) return new DOMRect(0, 0, 1280, 40);
+      if (this.dataset['toolbarSide'] === 'leading') return new DOMRect(8, 4, 520, 32);
+      if (this.hasAttribute('data-toolbar-transport')) return new DOMRect(534, 4, 212, 32);
+      if (this.dataset['toolbarSide'] === 'trailing') return new DOMRect(752, 4, 520, 32);
+      if (this.dataset['testCenteredTool'] !== undefined) {
+        // When uncompacted, centered flex spills past both 8px left inset and 528px right edge.
+        return compact ? new DOMRect(18, 4, 500, 32) : new DOMRect(2, 4, 532, 32);
+      }
+      if (this.closest('.review-selection-specific-actions') && this.tagName === 'BUTTON') {
+        // Bounded inline scroll region must never count as toolbar overflow.
+        return new DOMRect(600, 4, 180, 32);
+      }
+      if (this.closest('[data-toolbar-transport]') && this.tagName === 'BUTTON') {
+        return new DOMRect(560, 4, 32, 32);
+      }
+      if (this.closest('[data-toolbar-side="trailing"]') && this.tagName === 'BUTTON') {
+        return new DOMRect(800, 4, 32, 32);
+      }
+      return new DOMRect(0, 0, 0, 0);
+    });
+  function Toolbar({ specificAction = false }: { specificAction?: boolean }) {
+    const ref = useReviewToolbarLayout();
+    return (
+      <div ref={ref} data-test-toolbar="">
+        <div data-toolbar-side="leading">
+          <button data-review-track-tool="" data-toolbar-priority={6} data-test-centered-tool="">
+            <span data-review-toolbar-label>Cut</span>
+          </button>
+        </div>
+        <div data-toolbar-transport="">
+          <button>Play</button>
+        </div>
+        <div data-toolbar-side="trailing">
+          <fieldset className="review-timeline-selection-actions">
+            <button>Interval</button>
+            <fieldset className="review-selection-specific-actions">
+              {specificAction ? <button>Split</button> : null}
+            </fieldset>
+          </fieldset>
+        </div>
+      </div>
+    );
+  }
+  try {
+    await act(async () => root.render(<Toolbar />));
+    const toolbar = host.firstElementChild as HTMLElement;
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['compactTools']).toBe('');
+    expect(toolbar.dataset['labels']).toBe('shown');
+
+    const beforeSelectionMutation = scheduled;
+    await act(async () => root.render(<Toolbar specificAction />));
+    expect(scheduled).toBe(beforeSelectionMutation);
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['compactTools']).toBe('');
+    expect(toolbar.dataset['labels']).toBe('shown');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    width.mockRestore();
+    content.mockRestore();
+    bounds.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('transfers viewport focus on fold changes in both document and shadow roots', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  let resizeCallback: ResizeObserverCallback | undefined;
+  let observedToolbar: Element | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe(target: Element) {
+        if (target.hasAttribute('data-test-toolbar')) observedToolbar = target;
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  let available = 1200;
+  const width = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(() => available);
+  const content = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      const toolbar = this.closest<HTMLElement>('[data-test-toolbar]') ?? this;
+      return toolbar.dataset['viewportFolded'] === 'true' ? 760 : 920;
+    });
+
+  function Toolbar() {
+    const ref = useReviewToolbarLayout();
+    return (
+      <div ref={ref} data-test-toolbar="">
+        <div data-toolbar-transport="">
+          <button type="button" data-test-play="">
+            Play
+          </button>
+        </div>
+        <div data-toolbar-side="trailing">
+          <div data-toolbar-viewport="">
+            <input type="range" aria-label="Zoom" />
+            <button type="button" data-test-fit="">
+              Fit
+            </button>
+          </div>
+          <div data-toolbar-viewport-trigger="">
+            <button type="button" data-test-trigger="">
+              Timeline zoom
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const resize = (nextWidth: number) => {
+    available = nextWidth;
+    act(() => {
+      if (resizeCallback && observedToolbar) {
+        resizeCallback(
+          [
+            {
+              target: observedToolbar,
+              contentRect: new DOMRect(0, 0, nextWidth, 40),
+            } as ResizeObserverEntry,
+          ],
+          { observe() {}, unobserve() {}, disconnect() {} }
+        );
+      }
+    });
+  };
+
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Toolbar />));
+    const toolbar = host.querySelector<HTMLElement>('[data-test-toolbar]')!;
+    const zoom = toolbar.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const fit = toolbar.querySelector<HTMLButtonElement>('[data-test-fit]')!;
+    const trigger = toolbar.querySelector<HTMLButtonElement>('[data-test-trigger]')!;
+    const play = toolbar.querySelector<HTMLButtonElement>('[data-test-play]')!;
+
+    // Inline zoom -> fold -> trigger -> unfold -> inline zoom.
+    zoom.focus();
+    expect(document.activeElement).toBe(zoom);
+    resize(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(trigger);
+    resize(1200);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(zoom);
+
+    // Inline Fit button -> unchanged unfolded resize keeps Fit focused; fold transfers to trigger.
+    fit.focus();
+    resize(1100);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(fit);
+    resize(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(trigger);
+
+    // Unrelated control focus is never stolen across fold/unfold.
+    play.focus();
+    resize(1200);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(play);
+    resize(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(play);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+
+  // ShadowRoot activeElement support.
+  available = 1200;
+  const shadowHost = document.createElement('div');
+  document.body.appendChild(shadowHost);
+  const shadow = shadowHost.attachShadow({ mode: 'open' });
+  const shadowContainer = document.createElement('div');
+  shadow.appendChild(shadowContainer);
+  const shadowRoot = createRoot(shadowContainer);
+  try {
+    await act(async () => shadowRoot.render(<Toolbar />));
+    const toolbar = shadowContainer.querySelector<HTMLElement>('[data-test-toolbar]')!;
+    const zoom = toolbar.querySelector<HTMLInputElement>('input[type="range"]')!;
+    const trigger = toolbar.querySelector<HTMLButtonElement>('[data-test-trigger]')!;
+
+    zoom.focus();
+    expect(shadow.activeElement).toBe(zoom);
+    resize(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(shadow.activeElement).toBe(trigger);
+    resize(1200);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(shadow.activeElement).toBe(zoom);
+  } finally {
+    await act(async () => shadowRoot.unmount());
+    shadowHost.remove();
+    width.mockRestore();
+    content.mockRestore();
     vi.unstubAllGlobals();
   }
 });

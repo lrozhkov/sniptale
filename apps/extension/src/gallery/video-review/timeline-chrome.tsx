@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { ReviewSelectionActionsToolbar } from './selection-actions';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
 import { documentAutosaveLabels } from '../../ui/document-autosave-labels';
@@ -5,6 +6,13 @@ import { ReviewTrackRow } from './track-row';
 import { ReviewKeyboardHelp } from './keyboard-help';
 import { reviewWheelZoom } from './timeline-geometry';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { ProductDropdownMenu } from '@sniptale/ui/product-menus/dropdown';
+import { useGlassSelectLayout } from '@sniptale/ui/glass-select/layout';
+import {
+  resolveThemeSafePortalTarget,
+  useResolvedPortalTheme,
+} from '@sniptale/ui/theme/safe-portal';
+import { isComposedEventWithinElement } from '@sniptale/ui/dom-events';
 import type { ReviewPlaybackRange } from './playback-range';
 import { ReviewPlaybackRangeOverlay } from './ruler-range';
 import { AutosaveControl } from '@sniptale/ui/autosave-control';
@@ -17,12 +25,14 @@ import {
   X,
   Repeat2,
   Play,
+  Pause,
   SkipBack,
   SkipForward,
   BetweenHorizontalStart,
   Undo2,
   Redo2,
   FileVideo,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   memo,
@@ -33,7 +43,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type CSSProperties,
   type HTMLAttributes,
 } from 'react';
 import { CompactRange } from '../../ui/compact-inspector-controls';
@@ -170,7 +179,7 @@ function ReviewPlaybackClock(props: { time: number; duration: number }) {
   useLayoutEffect(update);
   const sample = playbackTime(props.duration).replace(/\d/g, '8');
   return (
-    <span className="review-playback-clock whitespace-nowrap text-xs font-semibold tabular-nums">
+    <span className="review-playback-clock whitespace-nowrap text-xs font-medium tabular-nums">
       <span aria-hidden="true" className="invisible">
         {sample} / {playbackTime(props.duration)}
       </span>
@@ -286,37 +295,50 @@ export function ReviewToolbar(props: {
   zoom: number;
   onZoom(value: number): void;
 }) {
-  const toolbar = useReviewToolbarLayout();
+  const [viewportFolded, setViewportFolded] = useState(false);
+  const [viewportMenuOpen, setViewportMenuOpen] = useState(false);
+  const handleViewportFoldedChange = useCallback((folded: boolean) => {
+    setViewportFolded(folded);
+    if (!folded) setViewportMenuOpen(false);
+  }, []);
+  const toolbar = useReviewToolbarLayout({
+    onViewportFoldedChange: handleViewportFoldedChange,
+  });
+  const menuOpen = viewportFolded && viewportMenuOpen;
   return (
-    <div ref={toolbar} data-ui="gallery.videoReview.toolbar" className="review-timeline-toolbar">
+    <div
+      ref={toolbar}
+      data-ui="gallery.videoReview.toolbar"
+      data-viewport-menu-open={menuOpen ? 'true' : undefined}
+      className="review-timeline-toolbar"
+    >
       <div data-toolbar-side="leading" className="flex min-w-0 items-center">
         {props.modeControl}
         {props.tools}
       </div>
-      <div data-toolbar-transport className="flex shrink-0 items-center justify-center gap-2">
+      <div data-toolbar-transport className="flex shrink-0 items-center justify-center gap-1.5">
         <ReviewButton
           label={translate('gallery.videoReview.timelineStart')}
           className={plain}
           disabled={Math.abs(props.time - props.navigation.start) < 0.0001}
           onClick={() => props.onNavigate(props.navigation.start)}
         >
-          <SkipBack size={16} strokeWidth={2.2} aria-hidden="true" />
+          <SkipBack size={16} aria-hidden="true" />
         </ReviewButton>
         <ReviewButton
           label={translate(
             props.playing ? 'gallery.videoReview.pause' : 'gallery.videoReview.play'
           )}
+          data-play-toggle=""
+          data-playing={props.playing ? 'true' : 'false'}
           onClick={props.onPlay}
           disabled={props.busy}
-          className={plain}
+          className={`${plain} review-play-toggle`}
         >
           {props.playing ? (
-            <svg viewBox="0 0 16 16" className="!size-4" fill="currentColor" aria-hidden="true">
-              <rect x="4" y="3" width="2" height="10" />
-              <rect x="10" y="3" width="2" height="10" />
-            </svg>
+            <Pause size={16} aria-hidden="true" />
           ) : (
-            <Play size={16} strokeWidth={2.2} aria-hidden="true" />
+            <Play size={16} aria-hidden="true" />
           )}
         </ReviewButton>
         <ReviewButton
@@ -325,7 +347,7 @@ export function ReviewToolbar(props: {
           disabled={Math.abs(props.time - props.navigation.end) < 0.0001}
           onClick={() => props.onNavigate(props.navigation.end)}
         >
-          <SkipForward size={16} strokeWidth={2.2} aria-hidden="true" />
+          <SkipForward size={16} aria-hidden="true" />
         </ReviewButton>
         <div className="flex h-8 min-w-0 items-center justify-center text-center">
           {props.playbackRange ? (
@@ -353,21 +375,32 @@ export function ReviewToolbar(props: {
         <ReviewSelectionActionsToolbar />
         <div
           data-ui="gallery.videoReview.noteHistoryTools"
-          className="flex min-w-max flex-1 items-center justify-center"
+          className="flex shrink-0 items-center gap-0.5"
         >
           {props.historyControls}
         </div>
         <div data-toolbar-viewport className="flex shrink-0 items-center gap-0.5">
-          {props.navigationControls}
-          <ReviewZoomSlider value={props.zoom} onChange={props.onZoom} />
-          <ReviewButton
-            label={translate('gallery.videoReview.fit')}
-            className={plain}
-            onClick={() => props.onZoom(1)}
-          >
-            <BetweenHorizontalStart size={16} strokeWidth={2} />
-          </ReviewButton>
+          {!menuOpen ? (
+            <>
+              {props.navigationControls}
+              <ReviewZoomSlider value={props.zoom} onChange={props.onZoom} />
+              <ReviewButton
+                label={translate('gallery.videoReview.fit')}
+                className={plain}
+                onClick={() => props.onZoom(1)}
+              >
+                <BetweenHorizontalStart size={16} aria-hidden="true" />
+              </ReviewButton>
+            </>
+          ) : null}
         </div>
+        <ReviewViewportPopover
+          open={menuOpen}
+          onOpenChange={setViewportMenuOpen}
+          navigationControls={props.navigationControls}
+          zoom={props.zoom}
+          onZoom={props.onZoom}
+        />
         <div data-toolbar-utilities className="flex shrink-0 items-center gap-0.5">
           {props.onOpenExport ? (
             <>
@@ -393,9 +426,147 @@ export function ReviewToolbar(props: {
   );
 }
 
+/** Folded viewport controls reuse the shared portal menu layout, dismissal, and focus return. */
+function ReviewViewportPopover(props: {
+  open: boolean;
+  onOpenChange(open: boolean): void;
+  navigationControls?: ReactNode;
+  zoom: number;
+  onZoom(value: number): void;
+}) {
+  const { open, onOpenChange } = props;
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const { portalStyle } = useGlassSelectLayout({
+    portal: true,
+    isOpen: open,
+    containerRef: root,
+    menuRef: menu,
+    menuWidth: 248,
+  });
+  const theme = useResolvedPortalTheme(trigger.current);
+  const close = useCallback(
+    (restore = true) => {
+      onOpenChange(false);
+      if (restore && trigger.current?.isConnected) trigger.current.focus({ preventScroll: true });
+    },
+    [onOpenChange]
+  );
+  useEffect(() => {
+    if (!open) return;
+    const focusables = () => [
+      ...(menu.current?.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled)'
+      ) ?? []),
+    ];
+    focusables()[0]?.focus({ preventScroll: true });
+    const outside = (event: PointerEvent) => {
+      if (
+        !isComposedEventWithinElement(event, root.current) &&
+        !isComposedEventWithinElement(event, menu.current)
+      )
+        close(false);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        close(true);
+      } else if (event.key === 'Tab') {
+        const items = focusables();
+        if (items.length === 0) {
+          close(true);
+          return;
+        }
+        const rootNode = menu.current?.getRootNode();
+        const active =
+          rootNode instanceof Document || rootNode instanceof ShadowRoot
+            ? rootNode.activeElement
+            : document.activeElement;
+        const index = items.indexOf(active as HTMLElement);
+        if (
+          index === -1 ||
+          (event.shiftKey && index === 0) ||
+          (!event.shiftKey && index === items.length - 1)
+        ) {
+          close(true);
+        }
+      }
+    };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('keydown', key, true);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('keydown', key, true);
+    };
+  }, [open, close]);
+  const label = translate('gallery.videoReview.timelineZoom');
+  return (
+    <div ref={root} data-toolbar-viewport-trigger="" className="shrink-0">
+      <ContentToolbarButton
+        ref={trigger}
+        tone="utility"
+        size="compact"
+        title={label}
+        aria-label={label}
+        className={plain}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        dataUi="gallery.videoReview.viewportMenuTrigger"
+        data-local-space-activation="true"
+        onClick={() => onOpenChange(!open)}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          event.stopPropagation();
+          onOpenChange(true);
+        }}
+      >
+        <SlidersHorizontal size={16} aria-hidden="true" />
+      </ContentToolbarButton>
+      {open
+        ? createPortal(
+            <div ref={menu} style={portalStyle} data-theme={theme ?? undefined}>
+              <ProductDropdownMenu
+                className="review-viewport-popover"
+                role="dialog"
+                aria-label={label}
+                data-ui="gallery.videoReview.viewportPopover"
+                style={{ position: 'relative', top: 'auto', left: 'auto', width: '100%' }}
+              >
+                <div className="review-viewport-popover-zoom">
+                  <span className="review-viewport-popover-zoom-label">
+                    {translate('videoEditor.timeline.zoom')}
+                  </span>
+                  <ReviewZoomSlider value={props.zoom} onChange={props.onZoom} fluid />
+                </div>
+                <div className="review-viewport-popover-actions">
+                  <ReviewButton
+                    label={translate('gallery.videoReview.fit')}
+                    className={plain}
+                    onClick={() => props.onZoom(1)}
+                  >
+                    <BetweenHorizontalStart size={16} aria-hidden="true" />
+                  </ReviewButton>
+                  {props.navigationControls}
+                </div>
+              </ProductDropdownMenu>
+            </div>,
+            resolveThemeSafePortalTarget(trigger.current)
+          )
+        : null}
+    </div>
+  );
+}
+
 /** Native non-passive wheel handling keeps zoom gestures out of parent scroll containers. */
-function ReviewZoomSlider(props: { value: number; onChange(value: number): void }) {
-  const { value, onChange } = props;
+function ReviewZoomSlider(props: {
+  value: number;
+  onChange(value: number): void;
+  fluid?: boolean;
+}) {
+  const { value, onChange, fluid = false } = props;
   const ref = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const node = ref.current;
@@ -411,6 +582,19 @@ function ReviewZoomSlider(props: { value: number; onChange(value: number): void 
     node.addEventListener('wheel', wheel, { passive: false });
     return () => node.removeEventListener('wheel', wheel);
   }, [value, onChange]);
+  const rangeStyle = {
+    width: fluid ? '100%' : 78,
+    minWidth: fluid ? 0 : 78,
+    ...(fluid
+      ? { flex: '1 1 auto' }
+      : {
+          margin: '0 2px',
+          '--sniptale-range-shell-height': '24px',
+          '--sniptale-range-thumb-size': '12px',
+        }),
+    '--sniptale-range-track-height': '3px',
+    '--sniptale-color-accent': 'var(--sniptale-color-text-dim)',
+  };
   return (
     <CompactRange
       ref={ref}
@@ -421,14 +605,7 @@ function ReviewZoomSlider(props: { value: number; onChange(value: number): void 
       step={0.1}
       value={Math.log2(props.value) * 25}
       onChange={(event) => props.onChange(2 ** (event.currentTarget.valueAsNumber / 25))}
-      style={
-        {
-          width: 80,
-          minWidth: 80,
-          '--sniptale-range-track-height': '3px',
-          '--sniptale-color-accent': 'var(--sniptale-color-text-dim)',
-        } as CSSProperties
-      }
+      style={rangeStyle}
     />
   );
 }

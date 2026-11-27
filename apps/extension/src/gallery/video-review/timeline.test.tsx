@@ -1445,3 +1445,240 @@ it('releases hover intent once on lost capture, pointerup, or pointercancel only
   dispatchPointer('lostpointercapture', 12);
   expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
 });
+
+it('operates the folded ReviewToolbar viewport popover with zoom, fit, keyboard, and outside dismiss', () => {
+  const layout = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect());
+  const scrollWidth = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset['ui'] === 'gallery.videoReview.toolbar') {
+        return this.dataset['viewportFolded'] === 'true' ? 760 : 920;
+      }
+      return 0;
+    });
+  const outside = document.createElement('button');
+  outside.type = 'button';
+  document.body.appendChild(outside);
+  document.body.appendChild(environment.host!);
+  const { host } = renderTimeline();
+  try {
+    const toolbar = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.toolbar"]')!;
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+    )!;
+    const inlineViewport = host.querySelector<HTMLElement>('[data-toolbar-viewport]')!;
+    const getPopover = () =>
+      document.querySelector<HTMLElement>('[data-ui="gallery.videoReview.viewportPopover"]');
+
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(toolbar.dataset['viewportMenuOpen']).toBeUndefined();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(getPopover()).toBeNull();
+
+    // Open by click: mounts portal dialog, hides inline viewport controls, focuses zoom slider.
+    act(() => trigger.click());
+    const popover = getPopover()!;
+    expect(popover).not.toBeNull();
+    expect(popover.getAttribute('role')).toBe('dialog');
+    expect(toolbar.dataset['viewportMenuOpen']).toBe('true');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(inlineViewport.querySelector('input[type="range"]')).toBeNull();
+
+    const slider = popover.querySelector<HTMLInputElement>(
+      '[aria-label="videoEditor.timeline.zoom"]'
+    )!;
+    const fit = popover.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.fit"]')!;
+    expect(document.activeElement).toBe(slider);
+
+    // Native range zoom and Fit work inside the popover.
+    changeZoom(popover, '50');
+    expect(slider.valueAsNumber).toBeCloseTo(50);
+    act(() => fit.click());
+    expect(slider.valueAsNumber).toBe(0);
+
+    // Escape closes the popover and returns focus to the trigger.
+    act(() =>
+      slider.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
+    );
+    expect(getPopover()).toBeNull();
+    expect(toolbar.dataset['viewportMenuOpen']).toBeUndefined();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+
+    // ArrowDown reopens; Shift+Tab at first focusable closes and returns focus to trigger.
+    act(() =>
+      trigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+      )
+    );
+    const reopened = getPopover()!;
+    expect(reopened).not.toBeNull();
+    const reopenedSlider = reopened.querySelector<HTMLInputElement>(
+      '[aria-label="videoEditor.timeline.zoom"]'
+    )!;
+    expect(document.activeElement).toBe(reopenedSlider);
+    act(() =>
+      reopenedSlider.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    );
+    expect(getPopover()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Inside pointerdown keeps popover open; outside pointerdown dismisses without stealing focus.
+    act(() => trigger.click());
+    const thirdPopover = getPopover()!;
+    expect(thirdPopover).not.toBeNull();
+    act(() => thirdPopover.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    expect(getPopover()).not.toBeNull();
+    act(() => outside.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    expect(getPopover()).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).not.toBe(trigger);
+  } finally {
+    outside.remove();
+    host.remove();
+    scrollWidth.mockRestore();
+    layout.mockRestore();
+  }
+});
+
+it('transfers viewport focus on resize and Escape after widening', async () => {
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const observers: Array<{ callback: ResizeObserverCallback; targets: Set<Element> }> = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private entry: { callback: ResizeObserverCallback; targets: Set<Element> };
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: new Set() };
+        observers.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+      }
+    }
+  );
+  let available = 1200;
+  const clientWidth = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      return this.dataset['ui'] === 'gallery.videoReview.toolbar' ? available : 800;
+    });
+  const scrollWidth = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset['ui'] === 'gallery.videoReview.toolbar') {
+        return this.dataset['viewportFolded'] === 'true' ? 760 : 920;
+      }
+      return 0;
+    });
+  const layout = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect());
+  document.body.appendChild(environment.host!);
+  const { host } = renderTimeline();
+  const toolbar = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.toolbar"]')!;
+  const inlineViewport = host.querySelector<HTMLElement>('[data-toolbar-viewport]')!;
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+  )!;
+  const play = host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.play"]')!;
+  const getInlineZoom = () =>
+    inlineViewport.querySelector<HTMLInputElement>('[aria-label="videoEditor.timeline.zoom"]');
+  const getPopover = () =>
+    document.querySelector<HTMLElement>('[data-ui="gallery.videoReview.viewportPopover"]');
+  const resizeToolbar = (nextWidth: number) => {
+    available = nextWidth;
+    act(() => {
+      for (const observer of observers) {
+        if (!observer.targets.has(toolbar)) continue;
+        observer.callback(
+          [
+            {
+              target: toolbar,
+              contentRect: new DOMRect(0, 0, nextWidth, 40),
+            } as ResizeObserverEntry,
+          ],
+          { observe() {}, unobserve() {}, disconnect() {} }
+        );
+      }
+    });
+  };
+
+  try {
+    // Starts wide (unfolded): focusing inline zoom and narrowing transfers focus to the trigger.
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    const inlineZoom = getInlineZoom()!;
+    inlineZoom.focus();
+    expect(document.activeElement).toBe(inlineZoom);
+
+    resizeToolbar(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(trigger);
+
+    // Widening back transfers focus from the trigger to the inline zoom range.
+    resizeToolbar(1200);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(getInlineZoom());
+
+    // Unrelated toolbar controls never lose focus across fold transitions.
+    play.focus();
+    expect(document.activeElement).toBe(play);
+    resizeToolbar(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(play);
+    resizeToolbar(1200);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(play);
+
+    // Popup stays open across widening; Escape restores to trigger and subsequent fit transfers to inline zoom.
+    resizeToolbar(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    act(() => trigger.click());
+    const popover = getPopover()!;
+    expect(popover).not.toBeNull();
+    const popoverSlider = popover.querySelector<HTMLInputElement>(
+      '[aria-label="videoEditor.timeline.zoom"]'
+    )!;
+    expect(document.activeElement).toBe(popoverSlider);
+
+    resizeToolbar(1200);
+    expect(getPopover()).not.toBeNull();
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(popoverSlider);
+
+    await act(async () => {
+      popoverSlider.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(getPopover()).toBeNull();
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(getInlineZoom());
+  } finally {
+    host.remove();
+    clientWidth.mockRestore();
+    scrollWidth.mockRestore();
+    layout.mockRestore();
+  }
+});

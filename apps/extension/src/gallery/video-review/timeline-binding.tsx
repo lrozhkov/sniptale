@@ -195,10 +195,6 @@ function ReviewTimelineToolsBinding(
       availableFor?(type: ReviewFocusType): boolean;
       hint?: string | undefined;
       onToggle(type?: ReviewFocusType): void;
-      addKey?: {
-        available: boolean;
-        onAdd(): void;
-      };
     };
     selectedTrack: QuickEditTrack | null;
     trackHasActions: boolean;
@@ -615,15 +611,6 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
               }
               focusTool={{
                 ...focus.tool,
-                addKey: {
-                  available: props.zoom.canAddKeyAtResultTime(
-                    props.zoom.selection,
-                    props.outputTime
-                  ),
-                  onAdd: () => {
-                    props.zoom.addKeyAtPlayhead();
-                  },
-                },
                 onToggle: (type) => {
                   annotation.clear();
                   focus.tool.onToggle(type);

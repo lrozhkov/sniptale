@@ -4,6 +4,105 @@ import { reviewTimeLabel } from './controls';
 import { formatReviewAriaKeyshortcuts } from './keyboard-context';
 import './timeline-hints.css';
 
+const HINT_TARGET_SELECTOR =
+  '[data-review-hint],[data-review-native-hint],[title],button[aria-label],[role="button"][aria-label]';
+
+const NAMEABLE_TAGS = new Set([
+  'A',
+  'AREA',
+  'ARTICLE',
+  'ASIDE',
+  'BUTTON',
+  'DIALOG',
+  'FIELDSET',
+  'FIGURE',
+  'FORM',
+  'IMG',
+  'INPUT',
+  'LI',
+  'MAIN',
+  'METER',
+  'NAV',
+  'OUTPUT',
+  'PROGRESS',
+  'SECTION',
+  'SELECT',
+  'SUMMARY',
+  'TABLE',
+  'TEXTAREA',
+]);
+
+const NON_NAMEABLE_ROLES = new Set([
+  '',
+  'caption',
+  'code',
+  'deletion',
+  'emphasis',
+  'generic',
+  'insertion',
+  'mark',
+  'none',
+  'paragraph',
+  'presentation',
+  'strong',
+  'subscript',
+  'suggestion',
+  'superscript',
+]);
+
+function supportsAriaLabel(node: Element): boolean {
+  const role = node.getAttribute('role')?.trim().toLowerCase();
+  if (role !== undefined) {
+    const primaryRole = role.split(/\s+/)[0] ?? '';
+    return Boolean(primaryRole) && !NON_NAMEABLE_ROLES.has(primaryRole);
+  }
+  if (node.tagName === 'A' || node.tagName === 'AREA') return node.hasAttribute('href');
+  return NAMEABLE_TAGS.has(node.tagName);
+}
+
+function getSuppressedTrackContent(target: Element): Element | null {
+  const trackContent = target.closest('[data-review-track-content]');
+  return trackContent && !trackContent.closest('[data-review-track="text"]') ? trackContent : null;
+}
+
+function getRootActiveElement(target: Element): Element | null {
+  const root = target.getRootNode();
+  if (
+    root instanceof Document ||
+    (typeof ShadowRoot !== 'undefined' && root instanceof ShadowRoot)
+  ) {
+    return root.activeElement;
+  }
+  return null;
+}
+
+function isTargetHoveredOrFocused(target: HTMLElement | null): boolean {
+  if (!target?.isConnected) return false;
+  if (target.matches(':hover')) return true;
+  const activeElement = getRootActiveElement(target);
+  return activeElement !== null && target.contains(activeElement);
+}
+
+function findHintTarget(
+  start: Element,
+  surface: Element,
+  suppressedNodes: ReadonlyMap<Element, unknown>
+): HTMLElement | null {
+  for (
+    let node: Element | null = start;
+    node && surface.contains(node);
+    node = node.parentElement
+  ) {
+    if (
+      node instanceof HTMLElement &&
+      (node.matches(HINT_TARGET_SELECTOR) || suppressedNodes.has(node))
+    ) {
+      return node;
+    }
+  }
+  return null;
+}
+
 function formatReviewTimelineHintText(target: HTMLElement, raw: string): string {
   const shortcut = formatReviewAriaKeyshortcuts(target.getAttribute('aria-keyshortcuts'));
   if (!shortcut) return raw;
@@ -39,16 +138,18 @@ export function ReviewTimelineHints() {
     if (!surface) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: HTMLElement | null = null;
+    let activeSuppressed = false;
     let hadReviewHint = false;
     let nativeTitle: string | null = null;
     let gesturing = false;
     const ancestorTitles = new Map<Element, string>();
+    const suppressedTitles = new Map<Element, { title: string; addedAriaLabel: boolean }>();
     let describedBy: string | null = null;
     const hide = () => {
       clearTimeout(timer);
       clearTimeout(leaveTimer.current);
       watchHint.disconnect();
-      if (active) {
+      if (active && !activeSuppressed) {
         active.removeAttribute('data-review-native-hint');
         if (nativeTitle !== null && !active.hasAttribute('title'))
           active.setAttribute('title', nativeTitle);
@@ -57,37 +158,93 @@ export function ReviewTimelineHints() {
       }
       for (const [node, title] of ancestorTitles) node.setAttribute('title', title);
       ancestorTitles.clear();
+      for (const [node, saved] of suppressedTitles) {
+        if (!node.hasAttribute('title')) node.setAttribute('title', saved.title);
+        if (saved.addedAriaLabel && node.getAttribute('aria-label') === saved.title)
+          node.removeAttribute('aria-label');
+      }
+      suppressedTitles.clear();
       active = null;
+      activeSuppressed = false;
       hadReviewHint = false;
       nativeTitle = null;
       describedBy = null;
       setHint(null);
     };
+    const dismissTransient = () => {
+      if (activeSuppressed && isTargetHoveredOrFocused(active)) return;
+      hide();
+    };
     const watchHint = new MutationObserver(() => {
       const target = active;
-      const raw = hadReviewHint
-        ? target?.dataset['reviewHint']
-        : target?.dataset['reviewNativeHint'];
-      if (!target || !raw?.trim()) return hide();
+      if (!target) return;
+      if (activeSuppressed) {
+        if (!target.isConnected) return hide();
+        for (const [node, saved] of suppressedTitles) {
+          const updatedTitle = node.getAttribute('title');
+          if (updatedTitle === null) continue;
+          const ownsAriaLabel =
+            saved.addedAriaLabel && node.getAttribute('aria-label') === saved.title;
+          const canAddAriaLabel =
+            Boolean(updatedTitle.trim()) &&
+            supportsAriaLabel(node) &&
+            (ownsAriaLabel ||
+              (!node.hasAttribute('aria-label') && !node.hasAttribute('aria-labelledby')));
+          suppressedTitles.set(node, { title: updatedTitle, addedAriaLabel: canAddAriaLabel });
+          node.removeAttribute('title');
+          if (canAddAriaLabel) {
+            node.setAttribute('aria-label', updatedTitle);
+          } else if (ownsAriaLabel) {
+            node.removeAttribute('aria-label');
+          }
+        }
+        return;
+      }
+      const raw = hadReviewHint ? target.dataset['reviewHint'] : target.dataset['reviewNativeHint'];
+      if (!raw?.trim()) return hide();
       const text = formatReviewTimelineHintText(target, raw);
       setHint((current) =>
         current?.target === target && current.text !== text ? { ...current, text } : current
       );
     });
+    const suppressTarget = (target: HTMLElement, trackContent: Element) => {
+      active = target;
+      activeSuppressed = true;
+      for (
+        let node: Element | null = target;
+        node && trackContent.contains(node);
+        node = node.parentElement
+      ) {
+        const title = node.getAttribute('title');
+        if (title === null) continue;
+        const addedAriaLabel =
+          Boolean(title.trim()) &&
+          supportsAriaLabel(node) &&
+          !node.hasAttribute('aria-label') &&
+          !node.hasAttribute('aria-labelledby');
+        suppressedTitles.set(node, { title, addedAriaLabel });
+        node.removeAttribute('title');
+        if (addedAriaLabel) node.setAttribute('aria-label', title);
+        watchHint.observe(node, { attributeFilter: ['title'] });
+      }
+    };
     dismiss.current = hide;
     const show = (event: Event) => {
       clearTimeout(leaveTimer.current);
-      if (
-        gesturing ||
-        (event instanceof PointerEvent && (event.buttons || event.pointerType === 'touch'))
-      )
-        return;
+      const isTouch = event instanceof PointerEvent && event.pointerType === 'touch';
       const target =
         event.target instanceof Element
-          ? event.target.closest<HTMLElement>(
-              '[data-review-hint],[data-review-native-hint],[title],button[aria-label],[role="button"][aria-label]'
-            )
+          ? findHintTarget(event.target, surface, suppressedTitles)
           : null;
+      const suppressedTrackContent =
+        target && surface.contains(target) ? getSuppressedTrackContent(target) : null;
+      if (suppressedTrackContent && target && !isTouch) {
+        if (target === active && activeSuppressed) return;
+        hide();
+        suppressTarget(target, suppressedTrackContent);
+        return;
+      }
+      if (gesturing || (event instanceof PointerEvent && (event.buttons || isTouch))) return;
       if (target === active) return;
       hide();
       if (!target || !surface.contains(target)) return;
@@ -98,6 +255,7 @@ export function ReviewTimelineHints() {
         target.getAttribute('aria-label');
       if (!text?.trim()) return;
       active = target;
+      activeSuppressed = false;
       hadReviewHint = target.hasAttribute('data-review-hint');
       if (hadReviewHint || target.hasAttribute('aria-keyshortcuts'))
         watchHint.observe(target, { attributeFilter: ['data-review-hint', 'aria-keyshortcuts'] });
@@ -135,18 +293,35 @@ export function ReviewTimelineHints() {
         (active?.contains(related) || tooltip.current?.contains(related))
       )
         return;
+      if (event.type === 'focusout' && activeSuppressed && active?.matches(':hover')) return;
       if (tooltip.current) leaveTimer.current = setTimeout(hide, 150);
       else hide();
     };
     const key = (event: Event) => {
-      if (event instanceof KeyboardEvent && event.key === 'Escape') hide();
+      if (event instanceof KeyboardEvent && event.key === 'Escape') dismissTransient();
     };
-    const beginGesture = () => {
+    const beginGesture = (event: Event) => {
       gesturing = true;
+      const isTouch = event instanceof PointerEvent && event.pointerType === 'touch';
+      const target =
+        !isTouch && event.target instanceof Element
+          ? findHintTarget(event.target, surface, suppressedTitles)
+          : null;
+      const suppressedTrackContent =
+        target && surface.contains(target) ? getSuppressedTrackContent(target) : null;
+      if (suppressedTrackContent && target) {
+        if (target === active && activeSuppressed) return;
+        hide();
+        suppressTarget(target, suppressedTrackContent);
+        return;
+      }
       hide();
     };
-    const endGesture = () => {
+    const endGesture = (event: Event) => {
       gesturing = false;
+      if (activeSuppressed && event.type === 'pointercancel' && !isTargetHoveredOrFocused(active)) {
+        hide();
+      }
     };
     surface.addEventListener('pointerover', show);
     surface.addEventListener('pointerout', leave);
@@ -159,10 +334,10 @@ export function ReviewTimelineHints() {
     surface.addEventListener('keydown', key);
     const scroll = (event: Event) => {
       if (event.target instanceof Node && tooltip.current?.contains(event.target)) return;
-      hide();
+      dismissTransient();
     };
     document.addEventListener('scroll', scroll, true);
-    window.addEventListener('resize', hide);
+    window.addEventListener('resize', dismissTransient);
     return () => {
       hide();
       surface.removeEventListener('pointerover', show);
@@ -175,7 +350,7 @@ export function ReviewTimelineHints() {
       window.removeEventListener('blur', endGesture);
       surface.removeEventListener('keydown', key);
       document.removeEventListener('scroll', scroll, true);
-      window.removeEventListener('resize', hide);
+      window.removeEventListener('resize', dismissTransient);
     };
   }, [id]);
   useLayoutEffect(() => {
