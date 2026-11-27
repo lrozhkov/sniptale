@@ -1,5 +1,6 @@
 import { ReviewPresetDrawerHost } from './preset-drawer';
 import { ReviewInspectorActionMenu } from './inspector-action-menu';
+import { ReviewTrackWorkspaceVisibleContext } from './inspector-section-navigation';
 import { ReviewIntervalHintContext, type ReviewIntervalHintOwner } from './interval-timing';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
@@ -160,6 +161,8 @@ export function ReviewInspector(props: {
   }).current;
   const recordingShown = !!props.recording && props.navigation.recordingShown;
   const hasTrackWorkspace = !!props.trackWorkspace;
+  const trackWorkspaceVisible =
+    !recordingShown && ['track', 'history', 'speech', 'text', 'project'].includes(shown);
   const previousNav = useRef({
     shown,
     recordingShown,
@@ -380,33 +383,21 @@ export function ReviewInspector(props: {
             {props.trackWorkspace ? (
               <div
                 inert={!!props.recording}
-                hidden={
-                  recordingShown ||
-                  !['track', 'history', 'speech', 'text', 'project'].includes(shown)
-                }
-                style={{
-                  display:
-                    recordingShown ||
-                    !['track', 'history', 'speech', 'text', 'project'].includes(shown)
-                      ? 'none'
-                      : undefined,
-                }}
+                hidden={!trackWorkspaceVisible}
+                style={{ display: trackWorkspaceVisible ? undefined : 'none' }}
                 data-nav-transition={
                   navTransition === 'back' && isListSection(shown, true) ? 'back' : undefined
                 }
                 onAnimationEnd={clearBackTransition}
                 className="flex min-h-0 flex-1 flex-col"
               >
-                <ReviewInspectorActionTrayContext
-                  value={
-                    !recordingShown &&
-                    ['track', 'history', 'speech', 'text', 'project'].includes(shown)
-                      ? actionTrayHost
-                      : null
-                  }
-                >
-                  {props.trackWorkspace}
-                </ReviewInspectorActionTrayContext>
+                <ReviewTrackWorkspaceVisibleContext value={trackWorkspaceVisible}>
+                  <ReviewInspectorActionTrayContext
+                    value={trackWorkspaceVisible ? actionTrayHost : null}
+                  >
+                    {props.trackWorkspace}
+                  </ReviewInspectorActionTrayContext>
+                </ReviewTrackWorkspaceVisibleContext>
               </div>
             ) : null}
             {!props.trackWorkspace ? (

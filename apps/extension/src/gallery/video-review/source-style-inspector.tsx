@@ -13,7 +13,10 @@ import { translate } from '../../platform/i18n';
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { SourceImageFilterFields } from '../../ui/source-image-filter-fields';
 import { ReviewBackgroundInspector } from './background-inspector';
-import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
+import {
+  ReviewInspectorSectionNavigation,
+  ReviewInspectorSectionNavigationVariantContext,
+} from './inspector-section-navigation';
 import {
   ReviewInspectorColumns,
   ReviewInspectorSections,
@@ -295,7 +298,11 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
         {props.failed ? (
           <p role="alert">{translate('gallery.videoReview.backgroundImportFailed')}</p>
         ) : null}
-        <ReviewInspectorSections sections={[...sections, reviewInspectorActions(props.actions)]} />
+        <ReviewInspectorSectionNavigationVariantContext value="segmented">
+          <ReviewInspectorSections
+            sections={[...sections, reviewInspectorActions(props.actions)]}
+          />
+        </ReviewInspectorSectionNavigationVariantContext>
       </div>
     );
   }
@@ -323,6 +330,7 @@ export function ReviewSourceStyleInspector(props: ReviewSourceStyleInspectorProp
         items={sections}
         onChange={selectTab}
         label={translate('videoEditor.sidebar.inspectorGroupStyle')}
+        variant="segmented"
       />
       <div
         key={activeTab}

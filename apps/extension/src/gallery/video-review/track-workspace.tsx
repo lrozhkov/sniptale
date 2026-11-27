@@ -2,9 +2,11 @@ import {
   createContext,
   useCallback,
   useContext,
+  useState,
   useSyncExternalStore,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import type { ReviewInspectorTrackView } from './inspector-navigation';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import { ReviewInspectorActionTray, type ReviewInspectorSection } from './inspector-sections';
@@ -27,8 +29,19 @@ import { reviewTrackTitleKeys } from './track-items';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import { translate } from '../../platform/i18n';
 
+/** Portal host inside ReviewTrackWorkspaceHeading for the active localized track section. */
+export const ReviewTrackHeaderSectionSlotContext = createContext<HTMLElement | null>(null);
+
 /** Lane navigation occupies the inspector header; unavailable settings have no tab. */
-export function ReviewTrackWorkspaceHeading({ id, track }: { id: string; track: QuickEditTrack }) {
+export function ReviewTrackWorkspaceHeading({
+  id,
+  track,
+  onSectionSlot,
+}: {
+  id: string;
+  track: QuickEditTrack;
+  onSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
+}) {
   const title = translate(reviewTrackTitleKeys[track]);
   const Icon = {
     source: Film,
@@ -45,15 +58,26 @@ export function ReviewTrackWorkspaceHeading({ id, track }: { id: string; track: 
     actions: History,
   }[track];
   return (
-    <h2 id={`${id}-title`} className="flex min-w-0 items-center gap-2 text-sm font-semibold">
+    <h2
+      id={`${id}-title`}
+      data-ui="gallery.videoReview.trackHeading"
+      className="review-track-heading flex min-w-0 items-center gap-1.5 text-sm font-semibold"
+    >
       <Icon
         size={16}
         className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
         aria-hidden="true"
       />
-      <span className="truncate" title={title}>
+      <span className="review-track-heading-title truncate" title={title}>
         {title}
       </span>
+      {onSectionSlot ? (
+        <span
+          ref={onSectionSlot}
+          className="review-track-heading-slot"
+          data-ui="gallery.videoReview.trackHeadingSectionSlot"
+        />
+      ) : null}
     </h2>
   );
 }
@@ -79,6 +103,8 @@ export function ReviewTrackWorkspace({
   list: ReactNode;
   sections: readonly ReviewInspectorSection[];
 }) {
+  const headerSectionSlot = useContext(ReviewTrackHeaderSectionSlotContext);
+  const [activeLabelClipped, setActiveLabelClipped] = useState(false);
   const read = useCallback(() => view.read(track), [view, track]);
   const { tab, section: remembered } = useSyncExternalStore(view.subscribe, read);
   const parameters = sections.filter((section) => section.id !== 'actions');
@@ -89,19 +115,42 @@ export function ReviewTrackWorkspace({
     { id: 'list', label: translate('gallery.videoReview.trackTab'), icon: List },
     ...parameters,
   ];
+  const activeChoice =
+    choices.length > 1 ? choices.find((choice) => choice.id === selected) : undefined;
   const choose = (value: string) => {
     view.choose(track, value);
   };
+  const headerBreadcrumb =
+    headerSectionSlot && activeChoice && activeLabelClipped
+      ? createPortal(
+          <>
+            <span className="review-track-heading-sep" aria-hidden="true">
+              /
+            </span>
+            <span
+              className="review-track-heading-section truncate"
+              title={activeChoice.label}
+              data-ui="gallery.videoReview.trackHeadingSection"
+            >
+              {activeChoice.label}
+            </span>
+          </>,
+          headerSectionSlot
+        )
+      : null;
   return (
     <div
       className="flex min-h-0 min-w-0 flex-1 flex-col"
       data-ui="gallery.videoReview.trackWorkspace"
     >
+      {headerBreadcrumb}
       <ReviewInspectorSectionNavigation
         id={id}
         value={selected}
         items={choices}
         onChange={choose}
+        variant="track"
+        onActiveLabelClippedChange={setActiveLabelClipped}
       />
       <div
         id={`${id}-list`}

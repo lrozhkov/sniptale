@@ -50,6 +50,230 @@ async function resizeInspector(page: Page, inspector: Locator, change: number) {
   await page.mouse.up();
 }
 
+async function expectStableTabSelection(
+  row: Locator,
+  select: () => Promise<void>,
+  target: Locator
+) {
+  await row.evaluate((node) => {
+    const bounds = () =>
+      [...node.querySelectorAll('[role="tab"]')].flatMap((tab) => {
+        const { x, y, width, height } = tab.getBoundingClientRect();
+        return [x, y, width, height];
+      });
+    const before = bounds();
+    const listener = new AbortController();
+    const sampleFrames = () => {
+      listener.abort();
+      let frame = 0;
+      let movement = 0;
+      const sample = () => {
+        bounds().forEach((value, index) => {
+          movement = Math.max(movement, Math.abs(value - before[index]!));
+        });
+        if (++frame < 12) requestAnimationFrame(sample);
+        else node.setAttribute('data-proof-tab-movement', String(movement));
+      };
+      requestAnimationFrame(sample);
+    };
+    node.removeAttribute('data-proof-tab-movement');
+    node.addEventListener('click', sampleFrames, { signal: listener.signal, capture: true });
+    node.addEventListener('keydown', sampleFrames, { signal: listener.signal, capture: true });
+  });
+  await select();
+  await expect(target).toHaveAttribute('aria-selected', 'true');
+  await expect(target).toBeFocused();
+  await expect(row).toHaveAttribute('data-proof-tab-movement', /.+/);
+  expect(Number(await row.getAttribute('data-proof-tab-movement'))).toBeLessThanOrEqual(1);
+}
+
+async function expectTrackHeading(
+  heading: Locator,
+  track: string,
+  section: string,
+  visibleSection: boolean
+) {
+  const breadcrumb = heading.locator('[data-ui="gallery.videoReview.trackHeadingSection"]');
+  if (visibleSection) {
+    await expect(breadcrumb).toBeVisible();
+    await expect(breadcrumb).toHaveText(section);
+  } else {
+    await expect(breadcrumb).toBeHidden();
+    await expect(heading).toHaveAccessibleName(track);
+  }
+}
+
+async function expectConsistentTabFit(
+  page: Page,
+  inspector: Locator,
+  tabs: Locator,
+  narrow: number,
+  wide: number
+) {
+  const sizeTo = async (width: number) => {
+    const current = (await inspector.boundingBox())!.width;
+    if (current !== width) await resizeInspector(page, inspector, width - current);
+    await expect.poll(async () => (await inspector.boundingBox())!.width).toBe(width);
+    return tabs.evaluate(
+      (row) =>
+        new Promise<{ layout: string | undefined; widths: number[] }>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() =>
+              resolve({
+                layout: row.dataset['trackLayout'],
+                widths: [...row.querySelectorAll('[role="tab"]')].map(
+                  (tab) => tab.getBoundingClientRect().width
+                ),
+              })
+            )
+          )
+        )
+    );
+  };
+  let low = narrow;
+  let high = wide;
+  while (high - low > 1) {
+    const middle = Math.floor((low + high) / 2);
+    await sizeTo(narrow);
+    if ((await sizeTo(middle)).layout === 'icons') low = middle;
+    else high = middle;
+  }
+  for (const width of [high - 1, high, high + 1]) {
+    await sizeTo(narrow);
+    const fromNarrow = await sizeTo(width);
+    await sizeTo(wide);
+    const fromWide = await sizeTo(width);
+    expect(fromWide, `track tab fit at ${width}px`).toEqual(fromNarrow);
+  }
+  await sizeTo(wide);
+}
+
+for (const { width, height, theme, motion } of variants) {
+  test(`Track and Style tabs stay in place at ${width}×${height}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ reducedMotion: motion });
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(
+        page,
+        'review-vp8-opus.webm',
+        { width: 160, height: 90, duration: 12 },
+        false,
+        false,
+        undefined,
+        undefined,
+        { modeChoice: 'advanced' }
+      );
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+
+      const editor = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const inspector = editor.locator('[data-ui="gallery.videoReview.inspector"]');
+      const track = (name: string) =>
+        editor.locator(`[data-review-header-track="${name}"] [data-review-track-select]`);
+      const main = inspector
+        .locator('[data-ui="gallery.videoReview.trackWorkspace"]')
+        .getByRole('tablist')
+        .first();
+      const heading = inspector.getByRole('heading', { level: 2 }).first();
+      await track('source').click();
+      const initialWidth = (await inspector.boundingBox())!.width;
+      if (width === 1920) {
+        await resizeInspector(page, inspector, 565 - initialWidth);
+        await expect.poll(async () => (await inspector.boundingBox())!.width).toBe(565);
+      }
+      const list = main.getByRole('tab', { name: 'Track', exact: true });
+      const canvas = main.getByRole('tab', { name: 'Canvas', exact: true });
+      const style = main.getByRole('tab', { name: 'Style', exact: true });
+      await expect(main.getByRole('tab')).toHaveCount(6);
+      await expect(list).toHaveAttribute('aria-selected', 'true');
+      await expectStableTabSelection(main, () => canvas.click(), canvas);
+      await expectTrackHeading(heading, 'Original video', 'Canvas', width !== 1920);
+      await expectStableTabSelection(main, () => canvas.press('ArrowRight'), style);
+      await expectTrackHeading(heading, 'Original video', 'Style', width !== 1920);
+
+      const nested = inspector
+        .locator('[data-ui="gallery.videoReview.sourceStyleInspector"]')
+        .getByRole('tablist');
+      const background = nested.getByRole('tab', { name: 'Background', exact: true });
+      const header = nested.getByRole('tab', { name: 'Header', exact: true });
+      const filter = nested.getByRole('tab', { name: 'Filter', exact: true });
+      await expect(background).toHaveAttribute('aria-selected', 'true');
+      await expectStableTabSelection(nested, () => header.click(), header);
+      await expectStableTabSelection(nested, () => header.press('End'), filter);
+      await expectTrackHeading(heading, 'Original video', 'Style', width !== 1920);
+      if (width === 1920) {
+        const scroll = inspector.getByRole('tabpanel', { name: 'Style', exact: true });
+        const contentWidth = () =>
+          scroll.evaluate((node) => {
+            const style = getComputedStyle(node);
+            return (
+              node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+            );
+          });
+        for (const target of [523, 524, 525]) {
+          await resizeInspector(page, inspector, target - (await contentWidth()));
+          await expect.poll(contentWidth).toBe(target);
+          await expectStableTabSelection(nested, () => background.click(), background);
+          await expectStableTabSelection(nested, () => background.press('End'), filter);
+        }
+        const wideWidth = (await inspector.boundingBox())!.width;
+        await resizeInspector(page, inspector, initialWidth - wideWidth);
+        await expectTrackHeading(heading, 'Original video', 'Style', true);
+        await resizeInspector(page, inspector, wideWidth - initialWidth);
+        await expectTrackHeading(heading, 'Original video', 'Style', false);
+        const presentation = main.getByRole('tab', { name: 'Beginning and ending', exact: true });
+        await expectStableTabSelection(main, () => presentation.click(), presentation);
+        await expectTrackHeading(heading, 'Original video', 'Beginning and ending', true);
+        await expectStableTabSelection(main, () => presentation.press('ArrowLeft'), style);
+        await expectTrackHeading(heading, 'Original video', 'Style', false);
+        await expectConsistentTabFit(page, inspector, main, initialWidth, wideWidth);
+      }
+      await page.screenshot({
+        path: info.outputPath('source-style-navigation.png'),
+        fullPage: false,
+      });
+
+      await track('cursorMotion').click();
+      const appearance = main.getByRole('tab', { name: 'Appearance', exact: true });
+      const path = main.getByRole('tab', { name: 'Cursor focus path', exact: true });
+      await expect(main.getByRole('tab')).toHaveCount(3);
+      await expectStableTabSelection(main, () => appearance.click(), appearance);
+      await expectStableTabSelection(main, () => appearance.press('End'), path);
+      await expectTrackHeading(heading, 'Cursor', 'Cursor focus path', false);
+      await page.screenshot({ path: info.outputPath('cursor-navigation.png'), fullPage: false });
+
+      await track('music').click();
+      const volume = main.getByRole('tab', { name: 'Volume', exact: true });
+      await expect(main.getByRole('tab')).toHaveCount(2);
+      await expectStableTabSelection(main, () => volume.click(), volume);
+      await expectTrackHeading(heading, 'Music', 'Volume', false);
+      await page.screenshot({ path: info.outputPath('music-navigation.png'), fullPage: false });
+
+      await track('source').click();
+      await expect(style).toHaveAttribute('aria-selected', 'true');
+      await expectStableTabSelection(main, () => style.press('Home'), list);
+      await expectTrackHeading(heading, 'Original video', 'Track', width !== 1920);
+      await track('keyboard').click();
+      await expect(main).toHaveCount(0);
+      await expect(heading).toHaveText('Keyboard');
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBe(width);
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
 for (const { width, height, theme, motion } of variants) {
   test(`Track list opens and returns from item settings at ${width}×${height}`, async ({
     page,
@@ -86,9 +310,10 @@ for (const { width, height, theme, motion } of variants) {
       const ruler = editor.locator('[data-ui="gallery.videoReview.ruler"]');
       await track('source').click();
       if (width === 1920) {
-        const bounds = (await inspector.boundingBox())!;
-        await resizeInspector(page, inspector, 565 - bounds.width);
-        await expect.poll(async () => (await inspector.boundingBox())!.width).toBe(565);
+        await expect(inspector.locator('[role="tablist"][data-variant="track"]')).toHaveAttribute(
+          'data-track-layout',
+          'icons'
+        );
       }
       const rulerBox = (await ruler.boundingBox())!;
       await page.mouse.click(rulerBox.x + rulerBox.width / 4, rulerBox.y + 12);
@@ -173,12 +398,35 @@ for (const { width, height, theme, motion } of variants) {
           await expect.poll(contentWidth).toBe(target);
           await expect(back).toBeInViewport();
         }
+        const hiddenTabs = inspector.locator('[role="tablist"][data-variant="track"]');
+        await hiddenTabs.evaluate((row) => {
+          const workspace = row.closest('[hidden]')!;
+          const shell = row.closest('[data-ui="gallery.videoReview.inspector"]')!;
+          const observer = new MutationObserver(() => {
+            if (workspace.hasAttribute('hidden')) return;
+            observer.disconnect();
+            const section = shell.querySelector(
+              '[data-ui="gallery.videoReview.trackHeadingSection"]'
+            );
+            row.setAttribute(
+              'data-proof-first-restored-layout',
+              row.getAttribute('data-track-layout')!
+            );
+            row.setAttribute('data-proof-first-restored-section', section?.textContent ?? '');
+          });
+          observer.observe(workspace, { attributes: true, attributeFilter: ['hidden'] });
+        });
       }
       await back.press(motion === 'reduce' ? 'Escape' : 'Enter');
       await expect(search).toHaveValue('transition');
       await expect(checkbox).toBeChecked();
       await expect(item).toBeFocused();
       await expect(item).toBeInViewport();
+      if (width === 1920) {
+        const tabs = inspector.locator('[role="tablist"][data-variant="track"]');
+        await expect(tabs).toHaveAttribute('data-proof-first-restored-layout', 'labels');
+        await expect(tabs).toHaveAttribute('data-proof-first-restored-section', '');
+      }
       if (motion === 'reduce') {
         expect(await drawerMotion()).toBeNull();
       } else {

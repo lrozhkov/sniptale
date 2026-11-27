@@ -3,7 +3,11 @@ import type { resolveQuickEditEffectiveState } from '../../features/video/review
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { Info, Layers2 } from 'lucide-react';
 import type { ReviewInspectorSection } from './inspector-sections';
-import { ReviewTrackWorkspace, ReviewTrackWorkspaceHeading } from './track-workspace';
+import {
+  ReviewTrackHeaderSectionSlotContext,
+  ReviewTrackWorkspace,
+  ReviewTrackWorkspaceHeading,
+} from './track-workspace';
 import { ReviewWebcamInspector } from './webcam-inspector';
 import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
 
@@ -332,6 +336,9 @@ export function ReviewInspectorBinding({
   const workspaceId = useId();
   const [localTrackView] = useState(createReviewInspectorTrackView);
   const trackView = suppliedTrackView ?? localTrackView;
+  const [trackHeaderSectionHost, setTrackHeaderSectionHost] = useState<HTMLSpanElement | null>(
+    null
+  );
   const hasTrackSettings =
     inspectorTrack === 'source' ||
     (state.model.advanced.ui.mode === 'advanced' &&
@@ -507,32 +514,40 @@ export function ReviewInspectorBinding({
     <ReviewIntervalMap.Provider value={state.model.segments}>
       <ReviewInspector
         recording={recording}
-        trackHeader={<ReviewTrackWorkspaceHeading id={workspaceId} track={inspectorTrack} />}
+        trackHeader={
+          <ReviewTrackWorkspaceHeading
+            id={workspaceId}
+            track={inspectorTrack}
+            onSectionSlot={setTrackHeaderSectionHost}
+          />
+        }
         trackWorkspace={
-          !hasTrackSettings ? (
-            workspace([])
-          ) : inspectorTrack === 'originalAudio' ? (
-            renderSpeech(workspace)
-          ) : inspectorTrack === 'webcam' ? (
-            state.editors.webcam.camera ? (
-              <ReviewWebcamInspector editor={state.editors.webcam} renderSections={workspace} />
+          <ReviewTrackHeaderSectionSlotContext value={trackHeaderSectionHost}>
+            {!hasTrackSettings ? (
+              workspace([])
+            ) : inspectorTrack === 'originalAudio' ? (
+              renderSpeech(workspace)
+            ) : inspectorTrack === 'webcam' ? (
+              state.editors.webcam.camera ? (
+                <ReviewWebcamInspector editor={state.editors.webcam} renderSections={workspace} />
+              ) : (
+                workspace([])
+              )
+            ) : state.model.advanced.ui.mode === 'advanced' ? (
+              <ReviewScenePropertiesBinding
+                track={inspectorTrack}
+                file={resource.file}
+                telemetry={resource.telemetry}
+                state={state}
+                source={resource.source}
+                audio={audio}
+                onJoinPreview={onJoinPreview}
+                renderSections={workspace}
+              />
             ) : (
               workspace([])
-            )
-          ) : state.model.advanced.ui.mode === 'advanced' ? (
-            <ReviewScenePropertiesBinding
-              track={inspectorTrack}
-              file={resource.file}
-              telemetry={resource.telemetry}
-              state={state}
-              source={resource.source}
-              audio={audio}
-              onJoinPreview={onJoinPreview}
-              renderSections={workspace}
-            />
-          ) : (
-            workspace([])
-          )
+            )}
+          </ReviewTrackHeaderSectionSlotContext>
         }
         trackTitle={translate(reviewTrackTitleKeys[inspectorTrack])}
         historyTitle={
