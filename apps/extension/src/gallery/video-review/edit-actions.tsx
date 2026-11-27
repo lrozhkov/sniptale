@@ -294,8 +294,12 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
     <div className="space-y-2">
       {running || completion ? (
         <div
+          style={{
+            backgroundColor: 'var(--sniptale-color-surface-canvas)',
+            backgroundImage:
+              'linear-gradient(var(--sniptale-color-surface-panel), var(--sniptale-color-surface-panel))',
+          }}
           className={`sticky top-0 z-10 space-y-1 py-2
-            bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]
             ${props.settings ? 'border-b border-[var(--sniptale-color-border-soft)]' : ''}`}
           data-ui="gallery.videoReview.exportProgress"
         >

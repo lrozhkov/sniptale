@@ -261,6 +261,37 @@ for (const viewport of [
         path: info.outputPath('advanced-fragment-export-actions.png'),
         fullPage: false,
       });
+      const advancedDownload = page.waitForEvent('download');
+      await fragment.click();
+      expect((await advancedDownload).suggestedFilename()).toContain('fragment-');
+      const progress = dialog.locator('[data-ui="gallery.videoReview.exportProgress"]');
+      await expect(progress.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+      const scroll = progress.locator(
+        'xpath=ancestor::*[contains(@class,"review-inspector-scroll")][1]'
+      );
+      await scroll.evaluate((node) => {
+        node.scrollTop = 0;
+      });
+      const before = (await progress.boundingBox())!.y;
+      await scroll.hover();
+      await page.mouse.wheel(0, 600);
+      await expect.poll(() => scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+      expect((await progress.boundingBox())!.y).toBeCloseTo(before, 0);
+      const backgrounds = await progress.evaluate((node) => {
+        const surface = getComputedStyle(node);
+        const dialog = getComputedStyle(node.closest('dialog')!);
+        return [
+          surface.backgroundColor,
+          surface.backgroundImage,
+          dialog.backgroundColor,
+          dialog.backgroundImage,
+        ];
+      });
+      expect(backgrounds.slice(0, 2)).toEqual(backgrounds.slice(2));
+      await page.screenshot({
+        path: info.outputPath('export-progress-sticky.png'),
+        fullPage: false,
+      });
     } finally {
       await new Promise<void>((resolve, reject) =>
         host.server.close((error) => (error ? reject(error) : resolve()))

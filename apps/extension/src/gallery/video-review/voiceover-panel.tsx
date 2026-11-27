@@ -151,8 +151,12 @@ export function ReviewVoiceoverRecording(props: {
       >
         <div className="grid min-w-0 content-start gap-3">
           <header
-            className="review-voiceover-header sticky top-0 z-10 flex min-h-9 items-center gap-2
-            bg-[var(--sniptale-color-surface-panel)]"
+            style={{
+              backgroundColor: 'var(--sniptale-color-surface-canvas)',
+              backgroundImage:
+                'linear-gradient(var(--sniptale-color-surface-panel), var(--sniptale-color-surface-panel))',
+            }}
+            className="review-voiceover-header sticky top-0 z-10 flex min-h-9 items-center gap-2"
           >
             <span id={titleId} className="sr-only">
               {translate('gallery.videoReview.recordVoiceover')}

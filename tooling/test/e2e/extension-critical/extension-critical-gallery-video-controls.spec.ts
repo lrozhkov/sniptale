@@ -837,3 +837,62 @@ for (const size of [
       }
     });
   }
+
+for (const { width, height, theme } of [
+  { width: 1280, height: 560, theme: 'light' },
+  { width: 1280, height: 560, theme: 'dark' },
+  { width: 1920, height: 900, theme: 'dark' },
+] as const) {
+  test(`recording header shares the inspector surface at ${width}x${height} in ${theme}`, async ({}, info) => {
+    const launched = await launchExtensionBrowser({
+      viewport: { width, height },
+      fakeMediaDevices: true,
+    });
+    const page = await launched.context.newPage();
+    try {
+      const review = await openReview(page, launched.extensionId, theme);
+      await review
+        .locator('[data-review-header-track="voiceover"] [data-review-track-select]')
+        .click();
+      await review
+        .getByRole('button', { name: label('gallery.videoReview.recordVoiceover'), exact: true })
+        .click();
+      const panel = review.locator('[data-ui="gallery.videoReview.voiceoverInspector"]');
+      const header = panel.locator('.review-voiceover-header');
+      const button = (key: Parameters<typeof label>[0]) =>
+        panel.getByRole('button', { name: label(key), exact: true });
+      await button('videoEditor.app.recordAudioStart').click();
+      await expect(button('videoEditor.app.recordAudioPause')).toBeVisible();
+      await expect.poll(() => panel.getByRole('meter').getAttribute('aria-valuenow')).not.toBe('0');
+      await button('videoEditor.app.recordAudioStop').click();
+      const save = button('videoEditor.app.recordAudioSave');
+      await expect(save).toBeVisible();
+      if (width === 1280 && theme === 'light') {
+        await page.setViewportSize({ width, height: 400 });
+        const scroller = review.locator('[data-ui="gallery.videoReview.recordingTab"]');
+        const before = (await header.boundingBox())!.y;
+        await scroller.hover();
+        await page.mouse.wheel(0, 500);
+        await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+        expect((await header.boundingBox())!.y).toBeCloseTo(before, 0);
+      }
+      const backgrounds = await header.evaluate((node) => {
+        const surface = getComputedStyle(node);
+        const dialog = getComputedStyle(node.closest('dialog')!);
+        return [
+          surface.backgroundColor,
+          surface.backgroundImage,
+          dialog.backgroundColor,
+          dialog.backgroundImage,
+        ];
+      });
+      expect.soft(backgrounds.slice(0, 2)).toEqual(backgrounds.slice(2));
+      await page.screenshot({ path: info.outputPath('recording-header.png'), fullPage: false });
+      await save.click();
+      await expect(panel).toBeHidden();
+      await expect(review.locator('[data-audio-lane="voiceover"] [data-audio-id]')).toHaveCount(1);
+    } finally {
+      await closeExtensionBrowser(launched);
+    }
+  });
+}
