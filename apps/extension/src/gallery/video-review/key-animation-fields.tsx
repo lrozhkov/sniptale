@@ -1,5 +1,5 @@
 import { Keyboard, Palette, Clock3, Move, RotateCcw } from 'lucide-react';
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { translate } from '../../platform/i18n';
 import { KeyboardFeedbackFields } from '../../ui/keyboard-feedback/fields';
 import type {
@@ -14,10 +14,21 @@ import {
 } from './inspector-sections';
 
 /** Gallery composes local section metadata around the shared controlled caption fields. */
-export function ReviewKeyFields(props: Parameters<typeof reviewKeySections>[0]) {
+export function ReviewKeyFields(
+  props: Parameters<typeof reviewKeySections>[0] & {
+    rememberSection?: boolean | undefined;
+    sectionResetKey?: string | undefined;
+    containerRef?: Ref<HTMLDivElement> | undefined;
+  }
+) {
   return (
-    <div className="min-w-0" data-ui="gallery.videoReview.keyFields">
-      <ReviewInspectorSections sections={reviewKeySections(props)} />
+    <div ref={props.containerRef} className="min-w-0" data-ui="gallery.videoReview.keyFields">
+      <ReviewInspectorSections
+        key={props.sectionResetKey ?? 'default'}
+        rememberSection={props.rememberSection ?? true}
+        rememberDisclosures={props.sectionResetKey === undefined}
+        sections={reviewKeySections(props)}
+      />
     </div>
   );
 }
@@ -25,12 +36,18 @@ export function ReviewKeyFields(props: Parameters<typeof reviewKeySections>[0]) 
 export function reviewKeySections(props: {
   information?: ReactNode;
   content?: ReactNode;
+  disabled?: boolean | undefined;
   extraSections?: Parameters<typeof ReviewInspectorSections>[0]['sections'];
   values: readonly ReviewKeyStyle[];
   onChange(patch: ReviewKeyPatch | null): void;
 }) {
   const fields = (part: 'display' | 'appearance' | 'timing' | 'position') => (
-    <KeyboardFeedbackFields values={props.values} part={part} onChange={props.onChange} />
+    <KeyboardFeedbackFields
+      values={props.values}
+      part={part}
+      disabled={props.disabled}
+      onChange={props.onChange}
+    />
   );
   const sections: Parameters<typeof ReviewInspectorSections>[0]['sections'][number][] = [];
   sections.push({
@@ -44,7 +61,7 @@ export function reviewKeySections(props: {
       </>
     ),
   });
-  if (props.values.some((value) => value.enabled))
+  if (!props.disabled && props.values.some((value) => value.enabled))
     sections.push(
       {
         id: 'appearance',
@@ -73,6 +90,7 @@ export function reviewKeySections(props: {
         selectionAction="reset"
         className={`${reviewTextButtonClassName} !w-full justify-start`}
         label={translate('gallery.videoReview.keyReset')}
+        disabled={props.disabled}
         onClick={() => props.onChange(null)}
       >
         <RotateCcw size={15} aria-hidden="true" />

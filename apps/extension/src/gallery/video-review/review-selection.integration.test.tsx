@@ -964,10 +964,19 @@ it.each(['keyboard', 'mouse'] as const)(
           .click()
       );
       await fixture.click(family === 'keyboard' ? 'addKeyPress' : 'addMousePress');
-      if (family === 'keyboard')
+      if (family === 'keyboard') {
+        expect(plates()).toHaveLength(0);
+        const keyInput = inspector().querySelector<HTMLInputElement>(
+          '[aria-label="gallery.videoReview.chooseChordKey"]'
+        )!;
+        expect(keyInput).not.toBeNull();
+        expect(keyInput.value).toBe('');
+        expect(document.activeElement).toBe(keyInput);
+        await act(async () => keyInput.click());
         await act(async () =>
-          document.querySelector<HTMLButtonElement>('[role="option"]')!.click()
+          document.querySelector<HTMLButtonElement>('[role="option"] button')!.click()
         );
+      }
       expect(plates()).toHaveLength(1);
       expect(
         inspector().querySelector('[data-ui="gallery.videoReview.interactionProperties"]')
@@ -1001,6 +1010,245 @@ it.each(['keyboard', 'mouse'] as const)(
     }
   }
 );
+
+it('opens a focused key draft after a timeline group selection', async () => {
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const seeded = createQuickEditAdvancedContent();
+  seeded.interactionTimeline = {
+    presses: ['A', 'B'].map((key, index) => ({
+      timeDomain: 'result',
+      id: `authored-press:${key}`,
+      family: 'keyboard',
+      start: index + 0.5,
+      end: index + 0.7,
+      label: key,
+      keys: [key],
+      button: 0,
+      x: 0.5,
+      y: 0.5,
+    })),
+    overrides: [],
+  };
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seed-two-keys',
+        at: 0,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: seeded,
+      },
+    ],
+  });
+  const batch = '[data-ui="gallery.videoReview.timelineBatchInspector"]';
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    const markers = fixture.host.querySelectorAll<HTMLElement>(
+      '[data-review-track="keyboard"] [data-review-action-key]'
+    );
+    expect(markers).toHaveLength(2);
+    for (const marker of markers)
+      Object.assign(marker, { getClientRects: () => [new DOMRect(0, 0, 100, 30)] });
+    for (const marker of markers)
+      await act(async () =>
+        marker.dispatchEvent(
+          new MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })
+        )
+      );
+    expect(fixture.host.querySelector(batch)).not.toBeNull();
+
+    const add = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.toolbar"] button[aria-label="gallery.videoReview.addKeyPress"]'
+    );
+    expect(add).not.toBeNull();
+    await act(async () => add!.click());
+
+    expect(fixture.host.querySelector(batch)).toBeNull();
+    const keyInput = fixture.host.querySelector<HTMLInputElement>(
+      '[aria-label="gallery.videoReview.chooseChordKey"]'
+    );
+    expect(keyInput?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput);
+  } finally {
+    await fixture.cleanup();
+  }
+}, 30000);
+
+it('assigns keys from both lanes and keeps the old keys and empty draft history intact', async () => {
+  vi.useFakeTimers();
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const seeded = createQuickEditAdvancedContent();
+  seeded.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        id: 'authored-press:saved-1',
+        family: 'keyboard',
+        start: 1,
+        end: 1.2,
+        label: 'Ctrl+S',
+        keys: ['Ctrl', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seed-saved-key',
+        at: 0,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: seeded,
+      },
+    ],
+  });
+  const inspector = () => fixture.host.querySelector('[data-ui="gallery.videoReview.inspector"]')!;
+  const keyPlates = () => [
+    ...fixture.host.querySelectorAll<HTMLElement>(
+      '[data-review-track="keyboard"] [data-review-action-key]'
+    ),
+  ];
+  const selectTrack = async (track: 'keyboard' | 'cursorMotion') =>
+    act(async () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>(
+          `[data-review-header-track="${track}"] [data-review-track-select]`
+        )!
+        .click()
+    );
+  const addKeyButton = () =>
+    fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.toolbar"] button[aria-label="gallery.videoReview.addKeyPress"]'
+    );
+  const keyInput = () =>
+    inspector().querySelector<HTMLInputElement>(
+      '[aria-label="gallery.videoReview.chooseChordKey"]'
+    );
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    expect(keyPlates()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    const baselineHistory = fixture.snapshot.workspace.history.length;
+
+    // Existing saved authored key press stays selectable and editable.
+    await act(async () => keyPlates()[0]!.click());
+    expect(keyInput()?.value).toBe('Ctrl');
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.createCopy"]')!
+        .disabled
+    ).toBe(false);
+
+    // Entry 1: Keyboard lane button is a regular ReviewButton (no toolbar catalog select).
+    await selectTrack('keyboard');
+    expect(addKeyButton()).not.toBeNull();
+    expect(addKeyButton()?.hasAttribute('aria-haspopup')).toBe(false);
+    await act(async () => addKeyButton()!.click());
+    expect(keyPlates()).toHaveLength(1);
+    expect(fixture.snapshot.workspace.history).toHaveLength(baselineHistory);
+    expect(keyInput()?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput());
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.createCopy"]')!
+        .disabled
+    ).toBe(true);
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.keyReset"]')!
+        .disabled
+    ).toBe(true);
+    expect(
+      inspector().querySelector<HTMLFieldSetElement>(
+        '[data-ui="shared.ui.keyboard-feedback.display"]'
+      )!.disabled
+    ).toBe(true);
+    await fixture.section('action-audio');
+    expect(
+      inspector().querySelector<HTMLFieldSetElement>(
+        '[data-ui="gallery.videoReview.actionAudioFields"]'
+      )!.disabled
+    ).toBe(true);
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="common.actions.delete"]')!.disabled
+    ).toBe(false);
+
+    // Repeated add returns from a secondary panel to the empty field without writing history.
+    await act(async () => addKeyButton()!.click());
+    expect(keyPlates()).toHaveLength(1);
+    expect(fixture.snapshot.workspace.history).toHaveLength(baselineHistory);
+    expect(keyInput()?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput());
+
+    // Escape cancels the pending draft with no durable write.
+    await act(async () =>
+      keyInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    expect(keyInput()).toBeNull();
+    expect(keyPlates()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(fixture.snapshot.workspace.history).toHaveLength(baselineHistory);
+
+    // Entry 2: Cursor lane opens the same pending draft and commits press + animation in one Undo step.
+    await selectTrack('cursorMotion');
+    await fixture.selectRulerRange(2.4, 2.8);
+    expect(addKeyButton()).not.toBeNull();
+    await act(async () => addKeyButton()!.click());
+    expect(keyPlates()).toHaveLength(1);
+    expect(keyInput()?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput());
+    await act(async () => keyInput()!.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (item) => item.textContent?.trim() === 'K'
+    )!;
+    await act(async () => option.querySelector<HTMLButtonElement>('button')!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(keyPlates()).toHaveLength(2);
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.createCopy"]')!
+        .disabled
+    ).toBe(false);
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.keyReset"]')!
+        .disabled
+    ).toBe(false);
+    expect(
+      inspector().querySelector<HTMLFieldSetElement>(
+        '[data-ui="shared.ui.keyboard-feedback.display"]'
+      )!.disabled
+    ).toBe(false);
+    expect(fixture.snapshot.workspace.history).toHaveLength(baselineHistory + 1);
+    const committedContent = committedEditorFixtureProjection(fixture.snapshot).document
+      .advancedContent;
+    const addedPress = committedContent.interactionTimeline?.presses.find(
+      (press) => press.id !== 'authored-press:saved-1'
+    );
+    expect(addedPress).toMatchObject({ family: 'keyboard', label: 'K', keys: ['K'] });
+    expect(committedContent.keyAnimations).toContainEqual(
+      expect.objectContaining({ id: addedPress!.id, enabled: true })
+    );
+
+    // One Undo removes both the committed press and its key animation.
+    await fixture.click('undo');
+    expect(keyPlates()).toHaveLength(1);
+    const undoneContent = committedEditorFixtureProjection(fixture.snapshot).document
+      .advancedContent;
+    expect(undoneContent.interactionTimeline?.presses).toHaveLength(1);
+    expect(undoneContent.keyAnimations ?? []).toHaveLength(0);
+  } finally {
+    await fixture.cleanup();
+    vi.useRealTimers();
+  }
+});
 
 it('dismisses the effect draft and aborts audition when switching between two music clips', async () => {
   const { createQuickEditAdvancedContent } =

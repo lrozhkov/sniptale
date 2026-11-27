@@ -210,6 +210,24 @@ it.each(['presetDrawer', 'pointDrawer'])(
   }
 );
 
+it('keeps keyboard chord input and buttons local to avoid playback and editor shortcuts', () => {
+  const inspector = document.createElement('section');
+  const chord = document.createElement('div');
+  chord.dataset['ui'] = 'gallery.videoReview.keyboardChord';
+  const combobox = document.createElement('input');
+  combobox.setAttribute('role', 'combobox');
+  const remove = document.createElement('button');
+  const outside = document.createElement('button');
+  chord.append(combobox, remove);
+  inspector.append(chord, outside);
+  expect(reviewOwnsKeys(combobox)).toBe(true);
+  expect(reviewOwnsPlaybackKeys(combobox)).toBe(true);
+  expect(reviewOwnsKeys(remove)).toBe(true);
+  expect(reviewOwnsPlaybackKeys(remove)).toBe(true);
+  expect(reviewOwnsKeys(outside)).toBe(false);
+  expect(reviewOwnsPlaybackKeys(outside)).toBe(false);
+});
+
 it.each(['presetDrawer', 'pointDrawer'])(
   'returns to %s rather than an inert inspector field when cycling regions',
   (drawerType) => {

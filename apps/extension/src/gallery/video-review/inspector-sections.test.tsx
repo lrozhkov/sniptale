@@ -115,3 +115,36 @@ it('retains the parameter count when sibling sections contain only commands', as
     vi.unstubAllGlobals();
   }
 });
+
+it('remembers all-settings disclosures when tabs use local selection', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const textSection = { id: 'text', label: 'Text', icon: Info, content: <textarea /> };
+  const placement = { id: 'placement', label: 'Placement', icon: Info, content: <input /> };
+  const render = (itemId: string) =>
+    root.render(
+      <ReviewInspectorPresentation value="all" section="selected" selectionScope="text-proof">
+        <ReviewInspectorSections
+          key={itemId}
+          sections={[textSection, placement]}
+          rememberSection={false}
+        />
+      </ReviewInspectorPresentation>
+    );
+  try {
+    await act(async () => render('first'));
+    const details = host.querySelector<HTMLDetailsElement>('details')!;
+    expect(details.open).toBe(true);
+    await act(async () => {
+      details.open = false;
+      details.dispatchEvent(new Event('toggle'));
+    });
+    expect(details.open).toBe(false);
+    await act(async () => render('second'));
+    expect(host.querySelector<HTMLDetailsElement>('details')?.open).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

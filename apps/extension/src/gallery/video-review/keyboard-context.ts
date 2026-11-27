@@ -1,6 +1,7 @@
 import { getComposedEventTargetElement } from '@sniptale/ui/dom-events';
 
 const editorSelector = '[data-ui="gallery.videoReview.dialog"]';
+const keyboardChordSelector = '[data-ui="gallery.videoReview.keyboardChord"]';
 const presetDrawerSelector = '[data-ui="gallery.videoReview.presetDrawer"]';
 const pointDrawerSelector = '[data-ui="gallery.videoReview.pointDrawer"]';
 const layers = '[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"],dialog[open]';
@@ -33,6 +34,7 @@ export function reviewOwnsKeys(target: HTMLElement): boolean {
       '[role="slider"]:not([data-ui="gallery.videoReview.timePlane"])',
       '[role="listbox"],[role="option"],[role="tablist"],[role="menu"],[role="menuitem"]',
       '[role="radiogroup"],[role="tree"]',
+      keyboardChordSelector,
       presetDrawerSelector,
       pointDrawerSelector,
     ].join(',')

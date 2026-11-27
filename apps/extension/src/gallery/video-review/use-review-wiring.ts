@@ -83,6 +83,8 @@ export function useReviewEditorWiring(args: {
     next: SetStateAction<ReviewSelection>,
     context?: ReviewCommandContext
   ): void | boolean;
+  pendingKeyPressId?: string | null | undefined;
+  discardPendingKeyPress?: (() => void) | undefined;
   clearAnnotation: Dispatch<SetStateAction<ReviewAnnotation | null>>;
   time: number;
   resultTime?: number | undefined;
@@ -241,6 +243,8 @@ export function useReviewEditorWiring(args: {
       }));
       args.setActiveSelection({ kind: 'none' });
     },
+    pendingKeyPressId: args.pendingKeyPressId,
+    discardPendingKeyPress: args.discardPendingKeyPress,
     deleteAnnotationEffect: args.annotationEffects.remove,
     deleteSourceStyle: (id) =>
       args.advancedState.setSourceStyles((styles) => styles.filter((item) => item.id !== id), true),
@@ -277,7 +281,10 @@ export function useReviewEditorWiring(args: {
     cursorFocusPath,
     cursorFocusKeys,
     flushPendingContent: history.flush,
-    moveHistory: history.run,
+    moveHistory: (direction: Parameters<typeof history.run>[0]) => {
+      args.discardPendingKeyPress?.();
+      return history.run(direction);
+    },
     removeSelection,
     exporter: prepareReviewExporter(args.exporter, args.run, history.flush, () =>
       (args.pause ?? (() => args.video.current?.pause()))()
@@ -308,8 +315,14 @@ function useWiredReviewShortcuts(
     boundaries:
       args.cuts.cutting && args.exporter.index ? args.exporter.index.boundaries : undefined,
     run: args.run,
-    undo: () => history.move('undo'),
-    redo: () => history.move('redo'),
+    undo: () => {
+      args.discardPendingKeyPress?.();
+      return history.move('undo');
+    },
+    redo: () => {
+      args.discardPendingKeyPress?.();
+      return history.move('redo');
+    },
     cancelDrawing: () => {
       if (cancelAnnotationTool()) return;
       selectReviewPointer(args, audio);
@@ -366,6 +379,7 @@ async function resetReviewEditor(
   await canvasComments.flushTexts();
   await args.session.reset();
   args.advancedState.reset();
+  args.discardPendingKeyPress?.();
   cancelAnnotationTool();
   selectReviewPointer(args, audio);
   args.setActiveSelection({ kind: 'none' });

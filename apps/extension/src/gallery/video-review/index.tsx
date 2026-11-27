@@ -65,6 +65,7 @@ import { useLoadedReview, type LoadedReview } from './use-session';
 import { ReviewVoiceoverLayer } from './voiceover-panel';
 import { useReviewEditorState } from './use-editor-state';
 import { ReviewModeChoice } from './mode-choice';
+import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 
 /** Audio lane wiring: import and the recorder reuse the state-owned audio selection. */
 function ReviewHistoryControlBinding({
@@ -91,6 +92,7 @@ function ReviewHistoryControlBinding({
           state.runComposer(async () => {
             await state.composer.reload();
             state.annotationEffects.cancelGesture();
+            state.discardPendingKeyPress();
             state.resetAdvanced();
           }),
       }}
@@ -322,35 +324,47 @@ function ReviewEditor({
       <ReviewModeChoice filename={resource.filename} onSelect={state.setMode} onBack={onBack} />
     );
   }
+  const pendingKeyPressSelected =
+    !!state.pendingKeyPress &&
+    state.activeSelection.kind === 'telemetry' &&
+    state.activeSelection.ref.kind === 'action' &&
+    state.activeSelection.ref.id === state.pendingKeyPress.id;
   return (
     <ReviewSelectionActionsSurface
       selection={state.activeSelection}
-      onSelectInterval={(keys) =>
-        state.beforeAction(() => {
-          const range = reviewTimelineSelectionInterval(
-            keys,
-            state.activeSelection,
-            {
-              document: state.snapshot.document,
-              advanced: state.advanced,
-              duration: state.source.duration,
-              markers: state.projected.markers,
-              segments: state.timeline.timeMap.getSegments(),
-            },
-            state.cursorFocusKeys
-          );
-          if (!range) return;
-          applyInterval(range);
-        })
+      onSelectInterval={
+        pendingKeyPressSelected
+          ? undefined
+          : (keys) =>
+              state.beforeAction(() => {
+                const range = reviewTimelineSelectionInterval(
+                  keys,
+                  state.activeSelection,
+                  {
+                    document: state.snapshot.document,
+                    advanced: state.advanced,
+                    duration: state.source.duration,
+                    markers: state.projected.markers,
+                    segments: state.timeline.timeMap.getSegments(),
+                  },
+                  state.cursorFocusKeys
+                );
+                if (!range) return;
+                applyInterval(range);
+              })
       }
-      fragmentAction={(keys) => (
-        <ReviewTimelineFragment
-          state={state}
-          keys={keys}
-          onSelectInterval={applyInterval}
-          onOpenExport={() => requestExport((current) => current + 1)}
-        />
-      )}
+      fragmentAction={
+        pendingKeyPressSelected
+          ? undefined
+          : (keys) => (
+              <ReviewTimelineFragment
+                state={state}
+                keys={keys}
+                onSelectInterval={applyInterval}
+                onOpenExport={() => requestExport((current) => current + 1)}
+              />
+            )
+      }
       onSelectKey={(key) => {
         if (!key) {
           state.setActiveSelection({ kind: 'none' });
@@ -480,6 +494,7 @@ function ReviewEditor({
                   windowHeader: features.windowHeader,
                 },
                 activeSelection: state.activeSelection,
+                pendingKeyPress: state.pendingKeyPress,
                 selection: state.selection,
                 playbackRange: state.playbackRange,
                 selected: state.selected,
@@ -830,13 +845,28 @@ function useReviewEditorNavigation(
   recordingAvailable: boolean
 ) {
   const [exportRequest, requestExport] = useState(0);
+  const pendingMarker: ReviewTelemetryMarker | undefined =
+    state.pendingKeyPress &&
+    state.activeSelection.kind === 'telemetry' &&
+    state.activeSelection.ref.kind === 'action' &&
+    state.activeSelection.ref.id === state.pendingKeyPress.id
+      ? {
+          timeDomain: 'result',
+          ref: { kind: 'action', id: state.pendingKeyPress.id },
+          eventType: 'KEY',
+          start: state.pendingKeyPress.start,
+          end: state.pendingKeyPress.end,
+        }
+      : undefined;
   const navigation = useReviewInspectorNavigation({
     beforeAction: state.beforeAction,
     contextKey: reviewInspectorContext(state),
     contextSelection: state.activeSelection,
     selectionLabel: reviewSelectionLabel({
       selection: state.activeSelection,
-      markers: state.projected.markers,
+      markers: pendingMarker
+        ? [...state.projected.markers, pendingMarker]
+        : state.projected.markers,
       advanced: state.advanced,
       editing: state.editing,
     }),
@@ -845,6 +875,20 @@ function useReviewEditorNavigation(
     recordingAvailable,
     exportRequest,
   });
+  const pendingKeyPressId = state.pendingKeyPress?.id ?? null;
+  const { discardPendingKeyPress } = state;
+  const pendingShown = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pendingKeyPressId) {
+      pendingShown.current = null;
+      return;
+    }
+    if (navigation.shown === 'selected') {
+      pendingShown.current = pendingKeyPressId;
+      return;
+    }
+    if (pendingShown.current === pendingKeyPressId) discardPendingKeyPress();
+  }, [pendingKeyPressId, navigation.shown, discardPendingKeyPress]);
   const historyCommands = {
     onNavigateCursorFocus: (time: number, key?: (typeof state.cursorFocusKeys)[number]) => {
       state.selectCursorFocusKey(key?.id, time);

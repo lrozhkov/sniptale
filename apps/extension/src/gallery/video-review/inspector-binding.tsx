@@ -116,6 +116,7 @@ type ReviewInspectorModel = {
     'zoomRegions' | 'canvas' | 'background' | 'windowHeader'
   >;
   activeSelection: ReviewSelection;
+  pendingKeyPress?: import('./interaction-editor').ReviewPendingKeyPress | null | undefined;
   selection: ReviewAnchor;
   playbackRange: ReviewPlaybackRange | null;
   selected: ReviewAnnotation | null;
@@ -341,6 +342,22 @@ export function ReviewInspectorBinding({
 
   const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
   const batch = (multiSelection?.keys.length ?? 0) > 1;
+  const pendingMarker: ReviewTelemetryMarker | undefined =
+    model.pendingKeyPress &&
+    model.activeSelection.kind === 'telemetry' &&
+    model.activeSelection.ref.kind === 'action' &&
+    model.activeSelection.ref.id === model.pendingKeyPress.id
+      ? {
+          timeDomain: 'result',
+          ref: { kind: 'action', id: model.pendingKeyPress.id },
+          eventType: 'KEY',
+          start: model.pendingKeyPress.start,
+          end: model.pendingKeyPress.end,
+        }
+      : undefined;
+  const selectedMarkers = pendingMarker
+    ? [...model.projected.markers, pendingMarker]
+    : model.projected.markers;
   const [historySelection, setHistorySelection] = useState<typeof state.model.activeSelection>();
   const active = useRef(true);
   const live = useRef({ session: state.session, resource });
@@ -559,7 +576,7 @@ export function ReviewInspectorBinding({
               )
             : reviewSelectionLabel({
                 selection: state.model.activeSelection,
-                markers: state.model.projected.markers,
+                markers: selectedMarkers,
                 advanced: state.model.advanced,
                 editing: state.editors.editing,
               })
@@ -578,7 +595,7 @@ export function ReviewInspectorBinding({
             ? Layers2
             : reviewSelectionIcon({
                 selection: state.model.activeSelection,
-                markers: state.model.projected.markers,
+                markers: selectedMarkers,
                 advanced: state.model.advanced,
                 editing: state.editors.editing,
               })
@@ -647,6 +664,7 @@ export function ReviewInspectorBinding({
                     ? () => navigation.setSection('history')
                     : undefined
                 }
+                selectedMarkers={selectedMarkers}
                 state={state}
                 resource={resource}
                 audio={audio}
@@ -1027,11 +1045,13 @@ function ReviewScenePropertiesBinding({
 /** Wires selected-object controls to the existing state writers and preview clock. */
 function ReviewSelectionBinding({
   onBackToHistory,
+  selectedMarkers,
   state,
   resource,
   audio,
   canvasComments,
 }: {
+  selectedMarkers: readonly ReviewTelemetryMarker[];
   state: ReviewInspectorAccess;
   resource: LoadedReview;
   audio: ReviewInspectorAudio;
@@ -1173,7 +1193,7 @@ function ReviewSelectionBinding({
         changeRecordedClicks(recordedPresentation(state), ids, patch)
       }
       {...(onBackToHistory ? { onOpenHistory: onBackToHistory } : {})}
-      markers={state.model.projected.markers}
+      markers={selectedMarkers}
       onFocus={(region) => focusRecordedAction(state, region)}
       onPreviewFrame={(time) => {
         state.media.pause();

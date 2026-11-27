@@ -23,6 +23,7 @@ import {
 import { EllipsisVertical, Layers2, Info, type LucideIcon } from 'lucide-react';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import { ReviewDetails } from './controls';
+import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import { translate } from '../../platform/i18n';
 
 const PresentationContext = createContext<{
@@ -140,13 +141,31 @@ export function ReviewInspectorActionTray({ children }: { children: ReactNode })
   return host ? createPortal(tray, host) : tray;
 }
 
+function TransientReviewDetails(props: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <InspectorDisclosureView
+      level="section"
+      label={props.label}
+      open={open}
+      onOpenChange={setOpen}
+      dataUi="gallery.videoReview.disclosure"
+      bodyClassName="review-inspector-section-body"
+    >
+      {props.children}
+    </InspectorDisclosureView>
+  );
+}
+
 /** The same row navigates all item parameters; a single group needs no grouping chrome. */
 export function ReviewInspectorSections({
   sections: suppliedSections,
   rememberSection = true,
+  rememberDisclosures = true,
 }: {
   sections: readonly ReviewInspectorSection[];
   rememberSection?: boolean;
+  rememberDisclosures?: boolean;
 }) {
   const actionTarget = useContext(ReviewSelectionActionsContext);
   const selectionCount = useContext(ReviewTimelineMultiSelectionContext)?.keys.length ?? 0;
@@ -204,7 +223,7 @@ export function ReviewInspectorSections({
           sections.map((section) =>
             section.allContent !== undefined ? (
               <Fragment key={section.id}>{section.allContent}</Fragment>
-            ) : (
+            ) : rememberDisclosures ? (
               <ReviewDetails
                 key={section.id}
                 level="section"
@@ -214,6 +233,10 @@ export function ReviewInspectorSections({
               >
                 <div data-section={section.id}>{section.content}</div>
               </ReviewDetails>
+            ) : (
+              <TransientReviewDetails key={section.id} label={section.label}>
+                <div data-section={section.id}>{section.content}</div>
+              </TransientReviewDetails>
             )
           )
         ) : current ? (

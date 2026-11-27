@@ -5,12 +5,11 @@ import {
   type ReviewCommandPort,
 } from './command-context';
 import { createTrackProjection } from './track-projection';
-import { ProductSelect } from '@sniptale/ui/product-form-controls';
-import { REVIEW_KEY_CATALOG } from '../../features/video/review/interaction-keys';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
 import { evaluateCursorMotion } from '../../features/video/project/cursor-motion';
-import { Mouse, Copy, Trash2 } from 'lucide-react';
-import { useRef, type ReactNode } from 'react';
+import { Keyboard, Mouse, Copy, Trash2 } from 'lucide-react';
+import { useContext, useRef, type ReactNode } from 'react';
+import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import { ReviewKeyboardChord } from './keyboard-chord';
 import { translate } from '../../platform/i18n';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -36,6 +35,15 @@ import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-pre
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import type { ReviewAnchor } from '../../features/video/review/types';
 
+export type ReviewPendingKeyPress = {
+  id: string;
+  start: number;
+  end: number;
+  x: number;
+  y: number;
+  context: ReviewCommandContext;
+};
+
 type Input = Pick<
   ReturnType<typeof useReviewAdvancedContent>['commands'],
   'setInteractionTimeline' | 'setKeyAnimations' | 'setClickAnimations'
@@ -43,7 +51,11 @@ type Input = Pick<
   commands: ReviewCommandPort;
   advanced: QuickEditAdvancedState;
   setMode(mode: 'basic' | 'advanced'): void;
-  setActiveSelection(value: ReviewSelection, context?: ReviewCommandContext): void;
+  setActiveSelection(value: ReviewSelection, context?: ReviewCommandContext): void | boolean;
+  pendingKeyPress?: ReviewPendingKeyPress | null | undefined;
+  readPendingKeyPress?(): ReviewPendingKeyPress | null;
+  setPendingKeyPress?(value: ReviewPendingKeyPress | null): void;
+  discardPendingKeyPress?(): void;
   seek(time: number, snap?: boolean): void;
   seekResult?(time: number): void;
   sourceDuration?: number;
@@ -136,25 +148,21 @@ export function createReviewInteractionEditor(input: Input) {
       range: range ?? input.insertionRange,
       occupied: input.blockedRanges,
     });
-  const captureInsertion = (range?: { start: number; end: number }) => {
-    const context = input.commands.capture();
-    if (!context) return null;
-    const insertion = reviewCommandInsertion(context, 'result');
-    if (!insertion) return null;
-    const target = reviewInsertionRange({
-      ...insertion,
-      seconds: 0.2,
-      range: range ?? insertion.range,
-      occupied: input.blockedRanges,
-    });
-    return target ? { context, range: target } : null;
+  const currentPendingKeyPress = () =>
+    input.readPendingKeyPress ? input.readPendingKeyPress() : (input.pendingKeyPress ?? null);
+  const discardKeyboardDraft = (id?: string) => {
+    const pending = currentPendingKeyPress();
+    if (!pending || (id !== undefined && pending.id !== id)) return;
+    if (input.discardPendingKeyPress) {
+      input.discardPendingKeyPress();
+      return;
+    }
+    input.setPendingKeyPress?.(null);
+    input.setActiveSelection({ kind: 'none' });
   };
-  const add = (
-    family: ReviewInteractionFamily,
+  const startKeyboardDraft = (
     range?: Extract<ReviewAnchor, { kind: 'range' }>,
-    original?: ReviewTelemetryMarker,
     onAdded?: () => void,
-    key?: string,
     captured?: ReviewCommandContext
   ) => {
     if (!input.canStart()) return;
@@ -180,18 +188,162 @@ export function createReviewInteractionEditor(input: Input) {
       const { start, end } = target;
       const cursor =
         input.insertionPoint?.(start) ?? evaluateCursorMotion(advanced.cursorMotions, start);
+      const draft: ReviewPendingKeyPress = {
+        id: `authored-press:${crypto.randomUUID()}`,
+        start,
+        end,
+        x: cursor?.x ?? 0.5,
+        y: cursor?.y ?? 0.5,
+        context: accepted,
+      };
+      input.setPendingKeyPress?.(draft);
+      const selected = input.setActiveSelection(
+        { kind: 'telemetry', ref: { kind: 'action', id: draft.id } },
+        accepted
+      );
+      if (selected === false) {
+        input.setPendingKeyPress?.(null);
+        return;
+      }
+      onAdded?.();
+    });
+  };
+  const commitKeyboardDraft = (
+    id: string,
+    label: string,
+    keys: readonly string[],
+    onCommitted?: () => void
+  ) => {
+    const normalizedLabel = label.trim();
+    if (!normalizedLabel || !keys.length || keys.length > 8 || !input.canStart()) return;
+    const pending = currentPendingKeyPress();
+    if (!pending || pending.id !== id) return;
+    const context = input.commands.capture();
+    if (!context || !input.commands.isCurrent(pending.context, 'temporal')) {
+      discardKeyboardDraft(id);
+      return;
+    }
+    input.commands.admit(context, (accepted) => {
+      const live = currentPendingKeyPress();
+      if (!live || live.id !== id) return;
+      if (
+        !input.commands.isCurrent(live.context, 'temporal') ||
+        (accepted.selection.kind !== 'none' &&
+          (accepted.selection.kind !== 'telemetry' ||
+            accepted.selection.ref.kind !== 'action' ||
+            accepted.selection.ref.id !== id))
+      ) {
+        discardKeyboardDraft(id);
+        return;
+      }
+      if (!input.canStart()) return;
+      const insertion = reviewCommandInsertion(accepted, 'result');
+      const advanced = accepted.advanced;
+      if (
+        !insertion ||
+        insertion.duration < 0.05 ||
+        (advanced.interactionTimeline?.presses.length ?? 0) >= 10000 ||
+        !Number.isFinite(live.start) ||
+        !Number.isFinite(live.end) ||
+        live.start < 0 ||
+        live.end <= live.start ||
+        live.end > insertion.duration
+      ) {
+        discardKeyboardDraft(id);
+        return;
+      }
+      const press: ReviewAuthoredPress = {
+        timeDomain: 'result',
+        id: live.id,
+        family: 'keyboard',
+        start: live.start,
+        end: live.end,
+        label: normalizedLabel,
+        keys: [...keys],
+        button: 0,
+        x: live.x,
+        y: live.y,
+      };
+      // Press and key animation stage synchronously in one commandGroup for a single Undo step.
+      onCommitted?.();
+      input.setInteractionTimeline((current) => ({
+        ...current,
+        presses: [...current.presses, press],
+      }));
+      if (advanced.ui.mode !== 'advanced') input.setMode('advanced');
+      input.setKeyAnimations((current) => [
+        ...current.filter((item) => item.id !== press.id),
+        {
+          ...REVIEW_KEY_DEFAULT,
+          id: press.id,
+          enabled: true,
+        },
+      ]);
+      input.setPendingKeyPress?.(null);
+      select(
+        {
+          timeDomain: 'result',
+          ref: { kind: 'action', id: press.id },
+          eventType: 'KEY',
+          start: press.start,
+          end: press.end,
+          target: press.label,
+        },
+        accepted
+      );
+    });
+  };
+  const add = (
+    family: ReviewInteractionFamily,
+    range?: Extract<ReviewAnchor, { kind: 'range' }>,
+    original?: ReviewTelemetryMarker,
+    onAdded?: () => void,
+    key?: string,
+    captured?: ReviewCommandContext
+  ) => {
+    if (family === 'keyboard' && !original && !key) {
+      startKeyboardDraft(range, onAdded, captured);
+      return;
+    }
+    if (!input.canStart()) return;
+    const context = captured ?? input.commands.capture();
+    if (!context) return;
+    input.commands.admit(context, (accepted) => {
+      const insertion = reviewCommandInsertion(accepted, 'result');
+      if (!insertion) return;
+      const advanced = accepted.advanced;
+      if (
+        !input.canStart() ||
+        insertion.duration < 0.05 ||
+        (advanced.interactionTimeline?.presses.length ?? 0) >= 10000
+      )
+        return;
+      const target = reviewInsertionRange({
+        ...insertion,
+        seconds: 0.2,
+        range: range ?? insertion.range,
+        occupied: input.blockedRanges,
+      });
+      if (!target) return;
+      const { start, end } = target;
+      const cursor =
+        input.insertionPoint?.(start) ?? evaluateCursorMotion(advanced.cursorMotions, start);
+      const originalPress = original
+        ? advanced.interactionTimeline?.presses.find((item) => item.id === original.ref.id)
+        : undefined;
+      const label =
+        original?.target ??
+        (family === 'keyboard' ? key : translate('gallery.videoReview.eventClick'));
+      if (family === 'keyboard' && !label) return;
+      const keys = key ? [key] : originalPress?.keys;
       const p: ReviewAuthoredPress = {
         timeDomain: 'result',
         id: `authored-press:${crypto.randomUUID()}`,
         family,
         start,
         end,
-        label:
-          original?.target ??
-          (family === 'keyboard'
-            ? (key ?? translate('gallery.videoReview.chooseChordKey'))
-            : translate('gallery.videoReview.eventClick')),
-        ...(key ? { keys: [key] } : {}),
+        label: label ?? translate('gallery.videoReview.eventClick'),
+        ...(keys?.length ? { keys: [...keys] } : {}),
         button: original?.mouseButton ?? 0,
         x: original?.focusPoint?.x ?? cursor?.x ?? 0.5,
         y: original?.focusPoint?.y ?? cursor?.y ?? 0.5,
@@ -245,14 +397,21 @@ export function createReviewInteractionEditor(input: Input) {
   };
   return {
     add,
+    startKeyboardDraft,
+    commitKeyboardDraft,
+    discardKeyboardDraft,
+    pendingKeyPress: input.pendingKeyPress ?? null,
     insertionRange,
-    captureInsertion,
     select,
     update,
     changePress,
     presses: input.advanced.interactionTimeline?.presses ?? [],
     duration: input.duration,
     remove: (marker: ReviewTelemetryMarker) => {
+      if (input.pendingKeyPress?.id === marker.ref.id) {
+        discardKeyboardDraft(marker.ref.id);
+        return;
+      }
       if (!input.advanced.interactionTimeline?.presses.some((press) => press.id === marker.ref.id))
         return;
       update(marker, marker.start, marker.end, false);
@@ -285,6 +444,41 @@ export function createReviewInteractionEditor(input: Input) {
   };
 }
 export type ReviewInteractionEditor = ReturnType<typeof createReviewInteractionEditor>;
+function restoreFocusAfterKeyboardDraftCancel(origin: Element | null) {
+  const workspace = origin?.closest('[data-ui="gallery.videoReview.workspace"]');
+  if (!workspace) return;
+  const focusable = (button: HTMLButtonElement | null): button is HTMLButtonElement =>
+    !!button &&
+    button.isConnected &&
+    !button.disabled &&
+    !button.closest('[hidden],[inert],fieldset:disabled');
+  const addButton = workspace.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.toolbar"] button[data-ui="gallery.videoReview.addKeyPress"]'
+  );
+  if (focusable(addButton)) {
+    addButton.focus({ preventScroll: true });
+    return;
+  }
+  const toolbarButton = [
+    ...workspace.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.toolbar"] button'
+    ),
+  ].find(focusable);
+  if (toolbarButton) {
+    toolbarButton.focus({ preventScroll: true });
+    return;
+  }
+  const inspectorButton = [
+    ...workspace.querySelectorAll<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspector"] button'
+    ),
+  ].find(
+    (button) =>
+      focusable(button) && !button.closest('[data-ui="gallery.videoReview.actionProperties"]')
+  );
+  inspectorButton?.focus({ preventScroll: true });
+}
+
 export function ReviewInteractionAdd({
   editor,
   family,
@@ -296,33 +490,24 @@ export function ReviewInteractionAdd({
   range?: Extract<ReviewAnchor, { kind: 'range' }> | undefined;
   onAdded(): void;
 }) {
-  const intent = useRef<ReturnType<ReviewInteractionEditor['captureInsertion']>>(null);
+  const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
   if (family === 'keyboard')
     return (
-      <ProductSelect
-        aria-label={translate('gallery.videoReview.addKeyPress')}
-        placeholder={translate('gallery.videoReview.addKeyPress')}
-        menuClassName="sniptale-parameter-menu sniptale-inspector-select-menu"
-        value=""
-        controlSize="sm"
-        className={`${reviewTextButtonClassName} sniptale-inspector-select`}
-        containerClassName="!w-auto !min-w-0"
-        menuWidth={240}
-        options={REVIEW_KEY_CATALOG.map((item) => ({ value: item.value, label: item.label }))}
+      <ReviewButton
+        data-ui="gallery.videoReview.addKeyPress"
+        label={translate('gallery.videoReview.addKeyPress')}
+        className={reviewIconButtonClassName}
         disabled={!editor.insertionRange(range)}
-        onPointerDown={() => {
-          intent.current = editor.captureInsertion(range);
-        }}
-        onKeyDownCapture={(event) => {
-          if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(event.key))
-            intent.current = editor.captureInsertion(range);
-        }}
-        onChange={(key) => {
-          const target = intent.current ?? editor.captureInsertion(range);
-          if (target) editor.add(family, target.range, undefined, onAdded, key, target.context);
-          intent.current = null;
-        }}
-      />
+        toolbarLabel={translate('gallery.videoReview.addKeyPress')}
+        onClick={() =>
+          editor.startKeyboardDraft(range, () => {
+            multiSelection?.clear();
+            onAdded();
+          })
+        }
+      >
+        <Keyboard size={16} aria-hidden="true" />
+      </ReviewButton>
     );
   return (
     <ReviewButton
@@ -337,17 +522,40 @@ export function ReviewInteractionAdd({
   );
 }
 
+function draftOwnsFocus(root: HTMLElement | null): boolean {
+  if (!root) return false;
+  const active = root.ownerDocument.activeElement;
+  if (!(active instanceof Element)) return false;
+  if (root.contains(active)) return true;
+  const ownerId = active.closest<HTMLElement>('[data-floating-ui-owned-by]')?.dataset[
+    'floatingUiOwnedBy'
+  ];
+  return (
+    !!ownerId &&
+    [...root.querySelectorAll<HTMLElement>('[data-floating-ui-owner-id]')].some(
+      (node) => node.dataset['floatingUiOwnerId'] === ownerId
+    )
+  );
+}
+
 export function ReviewInteractionProperties({
   editor,
   marker,
   part = 'all',
+  onKeyboardDraftCommitted,
 }: {
   editor: ReviewInteractionEditor;
   marker: ReviewTelemetryMarker;
   part?: 'all' | 'fields' | 'actions';
+  onKeyboardDraftCommitted?: ((id: string, ownedFocus: boolean) => void) | undefined;
 }) {
+  const rootRef = useRef<HTMLDivElement>(null);
   const p = editor.presses.find((p) => p.id === marker.ref.id);
-  if (!p && part === 'fields') return null;
+  const draft =
+    !p && marker.ref.kind === 'action' && editor.pendingKeyPress?.id === marker.ref.id
+      ? editor.pendingKeyPress
+      : null;
+  if (!p && !draft && part === 'fields') return null;
   const row = (key: 'x' | 'y', label: string) =>
     p ? (
       <DraftNumericRow
@@ -360,10 +568,28 @@ export function ReviewInteractionProperties({
         onChange={(v) => editor.changePress(p.id, { [key]: v / 100 })}
       />
     ) : null;
-  const fields: ReactNode = p ? (
+  const fields: ReactNode = draft ? (
+    <ReviewKeyboardChord
+      key={draft.id}
+      label=""
+      keys={[]}
+      autoFocus
+      onCancel={() => {
+        const origin = document.activeElement;
+        editor.discardKeyboardDraft(draft.id);
+        restoreFocusAfterKeyboardDraftCancel(origin);
+      }}
+      onChange={(label, keys) =>
+        editor.commitKeyboardDraft(draft.id, label, keys, () =>
+          onKeyboardDraftCommitted?.(draft.id, draftOwnsFocus(rootRef.current))
+        )
+      }
+    />
+  ) : p ? (
     <>
       {p.family === 'keyboard' ? (
         <ReviewKeyboardChord
+          key={p.id}
           label={p.label}
           keys={p.keys}
           onChange={(label, keys) => editor.changePress(p.id, { label, keys })}
@@ -391,6 +617,7 @@ export function ReviewInteractionProperties({
   ) : null;
   return (
     <div
+      ref={rootRef}
       className={
         part === 'actions'
           ? 'contents'
@@ -402,7 +629,7 @@ export function ReviewInteractionProperties({
     >
       {part !== 'actions' ? fields : null}
       {part !== 'fields' ? <ReviewInterval start={marker.start} end={marker.end} /> : null}
-      {p && part !== 'fields' ? (
+      {(p || draft) && part !== 'fields' ? (
         <ReviewInspectorSections
           sections={[
             reviewInspectorActions(
@@ -411,7 +638,10 @@ export function ReviewInteractionProperties({
                   selectionAction="duplicate"
                   className={reviewTextButtonClassName}
                   label={translate('gallery.videoReview.createCopy')}
-                  onClick={() => editor.copy(marker)}
+                  disabled={!!draft}
+                  onClick={() => {
+                    if (!draft) editor.copy(marker);
+                  }}
                 >
                   <Copy size={14} />
                   {translate('gallery.videoReview.createCopy')}
@@ -420,7 +650,16 @@ export function ReviewInteractionProperties({
                   selectionAction="delete"
                   className={`${reviewTextButtonClassName} ${reviewDeleteButtonClassName}`}
                   label={translate('common.actions.delete')}
-                  onClick={() => editor.remove(marker)}
+                  onClick={(event) => {
+                    if (!draft) {
+                      editor.remove(marker);
+                      return;
+                    }
+                    const origin = event.currentTarget;
+                    const focused = origin.contains(origin.ownerDocument.activeElement);
+                    editor.discardKeyboardDraft(draft.id);
+                    if (focused) restoreFocusAfterKeyboardDraftCancel(origin);
+                  }}
                 >
                   <Trash2 size={14} />
                   {translate('common.actions.delete')}

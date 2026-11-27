@@ -524,11 +524,16 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
               selectedTrack={selectedTrack}
               trackHasActions={selectable[selectedTrack]}
               trackTools={
-                (selectedTrack === 'keyboard' || selectedTrack === 'mouse') &&
-                props.interactionEditor ? (
+                selectedTrack === 'keyboard' && props.interactionEditor ? (
                   <ReviewInteractionAdd
                     editor={props.interactionEditor}
-                    family={selectedTrack}
+                    family="keyboard"
+                    onAdded={() => props.onInteractionAdded?.()}
+                  />
+                ) : selectedTrack === 'mouse' && props.interactionEditor ? (
+                  <ReviewInteractionAdd
+                    editor={props.interactionEditor}
+                    family="mouse"
                     range={
                       reviewInsertionRange({
                         time: props.time,

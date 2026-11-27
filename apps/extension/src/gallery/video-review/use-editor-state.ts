@@ -12,7 +12,7 @@ import { createTrackProjection } from './track-projection';
 import { projectReviewCursorMotions } from '../../features/video/review/timeline-placement';
 import { evaluateCursorFocusSegment } from '../../features/video/project/cursor-focus-path/evaluator';
 import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
-import { createReviewInteractionEditor } from './interaction-editor';
+import { createReviewInteractionEditor, type ReviewPendingKeyPress } from './interaction-editor';
 import { useReviewCursorMotions } from './cursor-motion-editor';
 import { useReviewRecordingHistory } from './use-recording-history';
 import {
@@ -26,7 +26,7 @@ import { createReviewSpeechEditGuard } from './speech-edit-guard';
 import { scheduleReviewKeys } from '../../features/video/review/key-animation';
 import { scheduleReviewClicks } from '../../features/video/review/click-animation';
 import { useReviewNoteTransitions } from './note-transitions';
-import { useCallback, useMemo, useRef, useState, type SetStateAction } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react';
 import {
   attachReviewRecordingWindow,
   projectReviewTelemetry,
@@ -95,6 +95,8 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
     annotationEffects: core.annotationEffects,
     activeSelection,
     setActiveSelection,
+    pendingKeyPressId: core.pendingKeyPress?.id ?? null,
+    discardPendingKeyPress: core.discardPendingKeyPress,
     clearAnnotation: setSelected,
     time,
     resultTime: timeline.sceneOutputTime,
@@ -216,6 +218,10 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
   const interactionEditor = createReviewInteractionEditor({
     ...state,
     commands: core.commands,
+    pendingKeyPress: core.pendingKeyPress,
+    readPendingKeyPress: core.readPendingKeyPress,
+    setPendingKeyPress: core.setPendingKeyPress,
+    discardPendingKeyPress: core.discardPendingKeyPress,
     time: cursorInsertion.time,
     insertionRange: cursorInsertion.range,
     duration: cursorProjection.resultDuration,
@@ -532,9 +538,32 @@ function useReviewEditorBase(resource: LoadedReview) {
   const [selected, setSelected] = useState<ReviewAnnotation | null>(null);
   const [hovered, setHovered] = useState<ReviewAnnotation | null>(null);
   const [voiceoverSilent, setVoiceoverSilent] = useState(false);
+  const [pendingKeyPress, setPendingKeyPressState] = useState<ReviewPendingKeyPress | null>(null);
+  const pendingKeyPressRef = useRef<ReviewPendingKeyPress | null>(null);
+  const setPendingKeyPress = useCallback((next: ReviewPendingKeyPress | null) => {
+    pendingKeyPressRef.current = next;
+    setPendingKeyPressState(next);
+  }, []);
   const { selection: activeSelection, setSelection: selectActive } = useReviewSelection();
   const activeSelectionRef = useRef(activeSelection);
   activeSelectionRef.current = activeSelection;
+  const discardPendingKeyPress = useCallback(() => {
+    const current = pendingKeyPressRef.current;
+    if (!current) return;
+    setPendingKeyPress(null);
+    const selected = activeSelectionRef.current;
+    if (
+      selected.kind === 'telemetry' &&
+      selected.ref.kind === 'action' &&
+      selected.ref.id === current.id
+    ) {
+      activeSelectionRef.current = { kind: 'none' };
+      selectActive({ kind: 'none' });
+    }
+  }, [selectActive, setPendingKeyPress]);
+  useEffect(() => {
+    setPendingKeyPress(null);
+  }, [session, resource.url, setPendingKeyPress]);
   const {
     actionBusy,
     isBusy,
@@ -608,6 +637,13 @@ function useReviewEditorBase(resource: LoadedReview) {
     const selection = typeof next === 'function' ? next(activeSelectionRef.current) : next;
     const apply = (captured?: ReviewCommandContext) => {
       advancedState.endTyping();
+      if (
+        pendingKeyPressRef.current &&
+        (selection.kind !== 'telemetry' ||
+          selection.ref.kind !== 'action' ||
+          selection.ref.id !== pendingKeyPressRef.current.id)
+      )
+        setPendingKeyPress(null);
       if (typeof next !== 'function' && selection.kind !== 'none' && captured)
         selectionNavigation.current(selection, captured);
       activeSelectionRef.current = selection;
@@ -689,6 +725,10 @@ function useReviewEditorBase(resource: LoadedReview) {
     setVoiceoverSilent,
     activeSelection,
     setActiveSelection,
+    pendingKeyPress,
+    readPendingKeyPress: () => pendingKeyPressRef.current,
+    setPendingKeyPress,
+    discardPendingKeyPress,
     backgroundImport,
     actionBusy,
     busy,

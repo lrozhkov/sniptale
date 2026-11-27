@@ -322,7 +322,8 @@ export function reviewSelectionExists(
   advanced: QuickEditAdvancedState,
   markers: readonly ReviewTelemetryMarker[] = [],
   cursorFocusPath?: CursorFocusPath,
-  cursorFocusKeys: readonly { id: string }[] = []
+  cursorFocusKeys: readonly { id: string }[] = [],
+  pendingKeyPressId?: string | null
 ): boolean {
   if (selection.kind === 'none') return false;
   if (selection.kind === 'cursor-motion')
@@ -347,8 +348,13 @@ export function reviewSelectionExists(
       advanced.webcam.hiddenRanges.some((item) => item.id === selection.id)
     );
   if (selection.kind === 'telemetry')
-    return markers.some(
-      (marker) => marker.ref.kind === selection.ref.kind && marker.ref.id === selection.ref.id
+    return (
+      (!!pendingKeyPressId &&
+        selection.ref.kind === 'action' &&
+        selection.ref.id === pendingKeyPressId) ||
+      markers.some(
+        (marker) => marker.ref.kind === selection.ref.kind && marker.ref.id === selection.ref.id
+      )
     );
   if (selection.kind === 'edit') return document.edits.some((item) => item.id === selection.id);
   if (selection.kind === 'source-style')
@@ -413,6 +419,8 @@ export function useReviewSelectionLifecycle(args: {
   deleteAudio(lane: 'voiceover' | 'music', id: string): void;
   deleteOriginalAudio?(id: string): void;
   deleteTelemetry?(marker: ReviewTelemetryMarker): void;
+  pendingKeyPressId?: string | null | undefined;
+  discardPendingKeyPress?: (() => void) | undefined;
   deleteWebcam?(
     selection: Extract<ReviewSelection, { kind: 'webcam' | 'webcam-position' | 'webcam-hidden' }>
   ): void;
@@ -421,6 +429,14 @@ export function useReviewSelectionLifecycle(args: {
   const remove = () => {
     if (args.selection.kind === 'none') return;
     if (args.selection.kind === 'telemetry') {
+      if (
+        args.pendingKeyPressId &&
+        args.selection.ref.kind === 'action' &&
+        args.selection.ref.id === args.pendingKeyPressId
+      ) {
+        args.discardPendingKeyPress?.();
+        return;
+      }
       const ref = args.selection.ref;
       const marker = (args.markers ?? []).find(
         (m) => m.ref.kind === ref.kind && m.ref.id === ref.id
@@ -503,7 +519,8 @@ export function useReviewSelectionLifecycle(args: {
         args.advanced,
         args.markers,
         args.cursorFocusPath,
-        args.cursorFocusKeys
+        args.cursorFocusKeys,
+        args.pendingKeyPressId
       )
     )
       args.setSelection({ kind: 'none' });

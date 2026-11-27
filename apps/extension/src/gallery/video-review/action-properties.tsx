@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from 'react';
 import { ReviewInteractionProperties, type ReviewInteractionEditor } from './interaction-editor';
 import { reviewInspectorActions, ReviewInspectorSections } from './inspector-sections';
 import { ActionAudioFields } from '../../ui/action-audio/fields';
@@ -38,6 +39,57 @@ const reasonKeys = {
   'focus-overlap': 'gallery.videoReview.actionFocusOverlap',
 } as const;
 
+function directSummary(details: Element | null | undefined): HTMLElement | null {
+  if (!details) return null;
+  for (const child of details.children) {
+    if (child.tagName === 'SUMMARY' && child instanceof HTMLElement) return child;
+  }
+  return null;
+}
+
+function isFocusableElement(element: HTMLElement | null): element is HTMLElement {
+  if (!element || !element.isConnected) return false;
+  if (element.closest('[hidden],[inert],fieldset:disabled')) return false;
+  if ('disabled' in element && (element as HTMLButtonElement | HTMLInputElement).disabled)
+    return false;
+  const closedDetails = element.closest('details:not([open])');
+  if (
+    closedDetails &&
+    (element !== directSummary(closedDetails) ||
+      closedDetails.parentElement?.closest('details:not([open])'))
+  )
+    return false;
+  return true;
+}
+
+function focusCommittedKeyTarget(root: HTMLElement) {
+  const combobox = root.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
+  );
+  if (isFocusableElement(combobox)) {
+    combobox.focus({ preventScroll: true });
+    return;
+  }
+  const closedDisplaySummary = directSummary(
+    root.querySelector('[data-section="display"]')?.closest('details:not([open])')
+  );
+  if (isFocusableElement(closedDisplaySummary)) {
+    closedDisplaySummary.focus({ preventScroll: true });
+    return;
+  }
+  const activeTab = root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+  if (isFocusableElement(activeTab)) {
+    activeTab.focus({ preventScroll: true });
+    return;
+  }
+  const fallback = [
+    ...root.querySelectorAll<HTMLElement>(
+      'summary,button,input,select,textarea,[tabindex]:not([tabindex="-1"])'
+    ),
+  ].find(isFocusableElement);
+  fallback?.focus({ preventScroll: true });
+}
+
 /** Recorded facts stay immutable; shortcuts create separately selected authored elements. */
 export function ReviewActionProperties(props: {
   interactionEditor?: ReviewInteractionEditor | undefined;
@@ -61,6 +113,32 @@ export function ReviewActionProperties(props: {
   onFocus(): void;
 }) {
   const { marker, plan } = props;
+  const pendingKey =
+    !!marker &&
+    marker.ref.kind === 'action' &&
+    props.interactionEditor?.pendingKeyPress?.id === marker.ref.id;
+  const markerId = marker?.ref.kind === 'action' ? marker.ref.id : null;
+  const committedKeyId = marker && plan && !pendingKey && isReviewKey(marker) ? markerId : null;
+  const keyFieldsRef = useRef<HTMLDivElement>(null);
+  const pendingCommitFocusId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const handoffId = pendingCommitFocusId.current;
+    if (!handoffId) return;
+    if (pendingKey && markerId === handoffId) return;
+    pendingCommitFocusId.current = null;
+    if (committedKeyId !== handoffId) return;
+    const root = keyFieldsRef.current;
+    if (!root) return;
+    const active = root.ownerDocument.activeElement;
+    if (
+      active &&
+      active !== root.ownerDocument.body &&
+      active !== root.ownerDocument.documentElement &&
+      !root.contains(active)
+    )
+      return;
+    focusCommittedKeyTarget(root);
+  }, [pendingKey, markerId, committedKeyId]);
   if (!marker || !plan) return null;
   const gestureFeedback =
     !!marker.gesture &&
@@ -73,9 +151,9 @@ export function ReviewActionProperties(props: {
             <ActionAudioFields
               targets={[target]}
               settings={props.actionAudio ?? []}
-              busy={props.busy}
-              onChange={props.onActionAudio}
-              onAudition={plan.removed ? undefined : props.onAudition}
+              busy={props.busy || pendingKey}
+              onChange={pendingKey ? () => {} : props.onActionAudio}
+              onAudition={plan.removed || pendingKey ? undefined : props.onAudition}
               onStopAudition={props.onStopAudition}
             />
           ),
@@ -122,21 +200,33 @@ export function ReviewActionProperties(props: {
         />
       ) : isReviewKey(marker) ? (
         <ReviewKeyFields
+          containerRef={keyFieldsRef}
+          disabled={pendingKey}
+          rememberSection={!pendingKey}
+          sectionResetKey={pendingKey ? marker.ref.id : undefined}
           content={
             props.interactionEditor ? (
               <ReviewInteractionProperties
                 part="fields"
                 editor={props.interactionEditor}
                 marker={marker}
+                onKeyboardDraftCommitted={(id, ownedFocus) => {
+                  pendingCommitFocusId.current = ownedFocus ? id : null;
+                }}
               />
             ) : null
           }
           extraSections={audioSections}
           information={<RecordedInformation marker={marker} />}
           values={[
-            props.keyAnimations?.find((item) => item.id === marker.ref.id) ?? REVIEW_KEY_DEFAULT,
+            pendingKey
+              ? { ...REVIEW_KEY_DEFAULT, enabled: false }
+              : (props.keyAnimations?.find((item) => item.id === marker.ref.id) ??
+                REVIEW_KEY_DEFAULT),
           ]}
-          onChange={(patch) => props.onKeyAnimation?.([marker.ref.id], patch)}
+          onChange={(patch) => {
+            if (!pendingKey) props.onKeyAnimation?.([marker.ref.id], patch);
+          }}
         />
       ) : (
         <ReviewInspectorSections
