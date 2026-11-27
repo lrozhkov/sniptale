@@ -12,6 +12,7 @@ const viewports = [
 ];
 for (const size of viewports) {
   const locale = size.width === 1920 ? 'en' : 'ru';
+  const theme = size.width === 1920 ? 'light' : 'dark';
   const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
   test(`invokes tools of the focused Gallery timeline at ${size.width}×${size.height}`, async ({
     page,
@@ -21,9 +22,9 @@ for (const size of viewports) {
     try {
       await applyHarnessBootstrap(page, {
         preserveMediaLibrary: true,
-        storage: { 'sniptale-locale-preference': locale },
+        storage: { 'sniptale-locale-preference': locale, 'sniptale-theme-preference': theme },
       });
-      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
       await page.locator('[data-ui="gallery.page.root"]').waitFor();
       await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
       await page.reload();
@@ -62,6 +63,26 @@ for (const size of viewports) {
           .evaluateAll((buttons) =>
             buttons.map((entry) => entry.getAttribute('aria-keyshortcuts'))
           );
+      const paintedNumbers = () =>
+        tools.locator('button[data-review-track-tool]').evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const corner = getComputedStyle(button, '::before');
+            const digit = /^"([1-9])"/.exec(corner.content)?.[1];
+            if (!digit) return null;
+            const bounds = button.getBoundingClientRect();
+            const style = getComputedStyle(button);
+            const right =
+              bounds.right - parseFloat(style.borderRightWidth) - parseFloat(corner.right);
+            const left = right - parseFloat(corner.width);
+            const content = button.querySelectorAll('.review-command-content > *');
+            // Allow one pixel for subpixel layout and exclude children hidden by caption collapse.
+            const clear = [...content].every((child) => {
+              const rect = child.getBoundingClientRect();
+              return rect.width === 0 || rect.right <= left + 1;
+            });
+            return clear && left >= bounds.left && right <= bounds.right ? digit : 'overlap';
+          })
+        );
 
       await selectTrack('source');
       await seek(2);
@@ -69,6 +90,8 @@ for (const size of viewports) {
       await expect(styleAdd).toBeEnabled();
       await expect(styleAdd).toHaveAttribute('aria-keyshortcuts', '5');
       expect(await toolNumbers()).toEqual(['1', '2', '3', '4', '5']);
+      await expect.poll(paintedNumbers).toEqual(['1', '2', '3', '4', '5']);
+      await page.screenshot({ path: info.outputPath('lane-shortcut-badges.png'), fullPage: false });
       await styleAdd.hover();
       const hint = dialog.getByRole('tooltip');
       await expect(hint).toContainText(label('gallery.videoReview.overlayStyle'));
@@ -92,6 +115,7 @@ for (const size of viewports) {
       const focusAddKey = tools.locator('button[aria-keyshortcuts="6"]');
       await expect(focusAddKey).toBeDisabled();
       expect(await toolNumbers()).toEqual(['1', '2', '3', '4', '5', '6']);
+      await expect.poll(paintedNumbers).toEqual(['1', '2', '3', '4', '5', '6']);
       await press('6');
       await expect(plane).toBeFocused();
       await expect(focusAddKey).toBeDisabled();
@@ -131,6 +155,7 @@ for (const size of viewports) {
       const keyShortcut = size.width === 1920 ? '4' : '1';
       const addKey = tool('gallery.videoReview.addKeyPress');
       await expect(addKey).toHaveAttribute('aria-keyshortcuts', keyShortcut);
+      await expect.poll(paintedNumbers).toEqual(await toolNumbers());
       const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
       const chord = inspector.locator('[data-ui="gallery.videoReview.keyboardChord"]');
       const key = chord.getByRole('combobox').first();
@@ -175,6 +200,7 @@ for (const size of viewports) {
         await seek(8);
         const addAnnotation = tool('gallery.videoReview.annotationEffectsAdd');
         await expect(addAnnotation).toHaveAttribute('aria-keyshortcuts', '1');
+        await expect.poll(paintedNumbers).toEqual(await toolNumbers());
         await press('1');
         const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
         const search = drawer.getByRole('searchbox');

@@ -93,6 +93,37 @@
     width: var(--review-toolbar-size) !important;
     padding-inline: 0 !important;
   }
+  .review-timeline-toolbar
+    button[data-review-track-tool][aria-keyshortcuts]:not([aria-keyshortcuts='']) {
+    position: relative;
+    padding-inline-end: 20px !important;
+  }
+  .review-timeline-toolbar
+    button[data-review-track-tool][aria-keyshortcuts]:not(
+      [aria-keyshortcuts='']
+    )[data-caption-hidden] {
+    width: auto !important;
+    min-width: 38px;
+    justify-content: flex-start;
+    padding-inline-start: 5px !important;
+    padding-inline-end: 17px !important;
+  }
+  .review-timeline-toolbar
+    button[data-review-track-tool][aria-keyshortcuts]:not([aria-keyshortcuts=''])::before {
+    content: attr(aria-keyshortcuts) / '';
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-end: 2px;
+    min-inline-size: 12px;
+    padding-inline: 2px;
+    border-radius: 3px;
+    background: var(--sniptale-color-surface-hover);
+    color: var(--sniptale-color-text-primary);
+    font: 500 10px / 12px var(--sniptale-font-interface);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    pointer-events: none;
+  }
   .review-timeline-toolbar:not([data-autosave-divider='shown']) [data-compact-only] {
     display: none;
   }
