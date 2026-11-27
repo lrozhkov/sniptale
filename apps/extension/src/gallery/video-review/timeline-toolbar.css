@@ -352,6 +352,13 @@
   .review-timeline-toolbar:not([data-viewport-folded='true']) [data-toolbar-viewport-trigger] {
     display: none;
   }
+  .review-timeline-toolbar[data-viewport-folded='true'] [data-toolbar-transport] {
+    gap: 4px;
+  }
+  .review-timeline-toolbar[data-viewport-folded='true']
+    [data-ui='gallery.videoReview.toolbar.separator'] {
+    margin-inline: 2px;
+  }
 
   .review-timeline-toolbar:not([data-autosave-divider='shown']) [data-compact-only],
   .review-timeline-toolbar[data-viewport-folded='true'] [data-compact-only] {

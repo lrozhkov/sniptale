@@ -862,3 +862,61 @@ test('project, track context and direct focus commands preserve camera informati
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }
 });
+
+test('toolbar A stays in one row when selecting and clearing a playback range', async ({
+  page,
+}, info) => {
+  const host = await startHostServer();
+  try {
+    await openToolbarReview(page, host.origin);
+    await page
+      .getByRole('button', {
+        name: translate('gallery.videoReview.advancedEditing', 'ru'),
+        exact: true,
+      })
+      .click();
+    const toolbar = page.locator('.review-timeline-toolbar');
+    const ruler = page.locator('[data-ui="gallery.videoReview.ruler"]');
+    const loop = toolbar.locator('[data-ui="gallery.videoReview.loopSummary"]');
+    const clear = loop.getByRole('button', {
+      name: translate('gallery.videoReview.clearPlaybackRange', 'ru'),
+      exact: true,
+    });
+    for (const [width, height] of [
+      [1280, 560],
+      [1280, 720],
+      [1920, 900],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect(toolbar).toHaveAttribute('data-layout', 'balanced');
+      const idle = await readToolbarGeometry(toolbar);
+      const box = (await ruler.boundingBox())!;
+      await page.mouse.move(box.x + box.width * 0.2, box.y + 12);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * 0.7, box.y + 12, { steps: 8 });
+      await page.mouse.up();
+      await expect(loop).toBeVisible();
+      await expect(clear).toBeEnabled();
+      await expect(toolbar).toHaveAttribute('data-layout', 'balanced');
+      const range = await readToolbarGeometry(toolbar);
+      expect(range.height).toBe(idle.height);
+      expect(range.center).toBeLessThanOrEqual(1);
+      expect(range.leadingOffset).toBeLessThanOrEqual(1);
+      expect(range.collisions).toEqual([]);
+      expect(range.outside).toEqual([]);
+      expect(Math.abs(range.insets[0]! - range.insets[1]!)).toBeLessThanOrEqual(1);
+      await page.screenshot({
+        path: info.outputPath(`toolbar-range-${width}x${height}.png`),
+        fullPage: false,
+      });
+      if (height === 720) await clear.press('Enter');
+      else await clear.click();
+      await expect(loop).toHaveCount(0);
+      await expect(toolbar).toHaveAttribute('data-layout', 'balanced');
+      expect((await readToolbarGeometry(toolbar)).height).toBe(idle.height);
+    }
+  } finally {
+    host.server.closeAllConnections();
+    await new Promise<void>((resolve) => host.server.close(() => resolve()));
+  }
+});
