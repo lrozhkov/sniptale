@@ -318,10 +318,12 @@ test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page
     }
     const voice = page.locator('[data-audio-lane="voiceover"] [data-audio-id]').first();
     const music = page.locator('[data-audio-lane="music"] [data-audio-id]').first();
+    const markers = page.locator('[data-review-multi-selected]');
     const selectAudio = async () => {
       await voice.click();
       await music.click({ modifiers: ['Control'] });
       await expect(toolbar.locator('.review-selection-count')).toBeVisible();
+      await expect(markers).toHaveCount(2);
     };
     const rail = toolbar.locator('.review-selection-specific-actions');
     const clickVisibleCommand = async (command: Locator) => {
@@ -343,6 +345,26 @@ test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page
       const bounds = (await command.boundingBox())!;
       await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
     };
+    await page.evaluate(() => {
+      const originalQuery = document.querySelectorAll;
+      let scans = 0;
+      document.querySelectorAll = new Proxy(originalQuery, {
+        apply(target, receiver, args) {
+          if (args[0] === '[data-review-multi-selected]') scans++;
+          return Reflect.apply(target, receiver, args);
+        },
+      });
+      Reflect.set(window, 'readGallerySelectionMarkerScans', () => {
+        document.querySelectorAll = originalQuery;
+        return scans;
+      });
+    });
+    await voice.click();
+    await music.click();
+    const ordinaryScans = await page.evaluate(() =>
+      Reflect.get(window, 'readGallerySelectionMarkerScans')()
+    );
+    expect(ordinaryScans).toBe(0);
     await selectAudio();
     await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionMute'));
     await expect(button(rail, 'gallery.videoReview.timelineSelectionUnmute')).toBeEnabled();
@@ -356,6 +378,7 @@ test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page
     });
     await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionClear'));
     await expect(toolbar.locator('.review-selection-count')).toHaveCount(0);
+    await expect(markers).toHaveCount(0);
 
     await page.setViewportSize({ width: 1920, height: 900 });
     await selectAudio();
@@ -363,6 +386,7 @@ test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page
     await expect(button(rail, 'gallery.videoReview.timelineSelectionMute')).toBeEnabled();
     await clickVisibleCommand(button(rail, 'gallery.videoReview.timelineSelectionClear'));
     await expect(toolbar.locator('.review-selection-count')).toHaveCount(0);
+    await expect(markers).toHaveCount(0);
 
     const outerWidth = await toolbar.evaluate((node) => {
       const style = getComputedStyle(node);

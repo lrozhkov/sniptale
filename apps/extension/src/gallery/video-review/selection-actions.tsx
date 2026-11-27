@@ -113,9 +113,9 @@ export function useReviewSelectionActions(
   const deleteAction = useRef<(() => void) | null>(null);
   const multi = keys.length > 1;
   useLayoutEffect(() => {
+    if (!multi) return;
     const nodes = document.querySelectorAll<HTMLElement>('[data-review-multi-selected]');
     for (const node of nodes) delete node.dataset['reviewMultiSelected'];
-    if (!multi) return;
     for (const node of document.querySelectorAll<HTMLElement>(
       '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
     ))
