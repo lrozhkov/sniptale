@@ -6,6 +6,7 @@ import { Info } from 'lucide-react';
 import { ReviewButton } from './controls';
 import { ReviewInspector as Inspector } from './inspector';
 import { useReviewInspectorNavigation } from './inspector-navigation';
+import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
 import type { ReviewSelection } from '../../features/video/review/types';
 import { NumericValueField } from '../../ui/compact-inspector-controls/numeric';
@@ -942,6 +943,594 @@ it('keeps portaled item commands disabled while editor admission is busy', async
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('animates list/selected transitions, restores scroll and opener focus, and guards stale focus', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const outside = document.createElement('button');
+  outside.textContent = 'Timeline';
+  document.body.append(host, outside);
+  const root = createRoot(host);
+  let admit = true;
+  let navigation!: ReturnType<typeof useReviewInspectorNavigation>;
+  let selectItem!: (id: string | null) => void;
+  let switchTrack!: (track: string) => void;
+  let removeOpener!: () => void;
+  let toggleNestedDrawer!: (open: boolean) => void;
+
+  function Harness() {
+    const [track, setTrack] = useState('source');
+    const [item, setItem] = useState<string | null>(null);
+    const [rows, setRows] = useState(['item-1', 'item-2']);
+    const [nested, setNested] = useState(false);
+    selectItem = setItem;
+    switchTrack = setTrack;
+    removeOpener = () => setRows(['item-2']);
+    toggleNestedDrawer = setNested;
+    const beforeAction = (action: () => void) => {
+      if (admit) action();
+    };
+    navigation = useReviewInspectorNavigation({
+      beforeAction,
+      contextKey: item ? `edit:${item}` : 'settings:none:',
+      contextSelection: item ? { kind: 'edit', id: item } : { kind: 'none' },
+      selectionLabel: item ? `Item ${item}` : undefined,
+      settingsAvailable: true,
+      exportAvailable: true,
+    });
+    const back = () =>
+      beforeAction(() => {
+        setItem(null);
+        navigation.setSection('track');
+      });
+    return (
+      <Inspector
+        filename="clip.webm"
+        annotations={[]}
+        selectedId={null}
+        busy={false}
+        message={null}
+        settingsAvailable
+        navigation={navigation}
+        selectionLabel={item ? `Item ${item}` : undefined}
+        listScope={`video:${track}`}
+        selectionScopeKey={`video:${track}:${item ?? 'none'}`}
+        trackHeader={<h2>Track {track}</h2>}
+        onProject={back}
+        backLabel="Back to track"
+        trackWorkspace={
+          <div data-ui="gallery.videoReview.trackWorkspace">
+            <div role="tabpanel" className="list-scroll">
+              <div data-ui="gallery.videoReview.trackItems">
+                <input type="search" aria-label="Search track" />
+                {rows.map((id) => (
+                  <button
+                    key={id}
+                    type="button"
+                    data-row={id}
+                    onClick={(event) => {
+                      const trigger = event.currentTarget;
+                      beforeAction(() => {
+                        setItem(id);
+                        navigation.openFromList(trigger, { keyboard: event.detail === 0 });
+                      });
+                    }}
+                  >
+                    {id}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        }
+        onBack={vi.fn()}
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onHover={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        <div>
+          <input aria-label="Item field" />
+          {nested ? (
+            <ReviewInspectorDetailDrawer title="Nested point" onBack={() => setNested(false)}>
+              <p>Nested body</p>
+            </ReviewInspectorDetailDrawer>
+          ) : null}
+        </div>
+      </Inspector>
+    );
+  }
+
+  try {
+    await act(async () => root.render(<Harness />));
+    const scrollPanel = host.querySelector<HTMLDivElement>('.list-scroll')!;
+    const row1 = host.querySelector<HTMLButtonElement>('[data-row="item-1"]')!;
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+
+    // First display of the default source Track tab starts with shown === 'project'.
+    expect(navigation.shown).toBe('project');
+    scrollPanel.scrollTop = 180;
+    row1.focus();
+
+    // Declined admission does not navigate, animate, or move focus.
+    admit = false;
+    await act(async () => row1.click());
+    expect(navigation.shown).toBe('project');
+    expect(host.querySelector('[data-nav-transition]')).toBeNull();
+    expect(document.activeElement).toBe(row1);
+
+    // Accepted keyboard open from initial default source Track tab slides forward and focuses Back.
+    admit = true;
+    await act(async () => row1.click());
+    expect(navigation.shown).toBe('selected');
+    const selectedScroll = host.querySelector<HTMLDivElement>('.review-inspector-scroll')!;
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBe('forward');
+    const backBtn = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(document.activeElement).toBe(backBtn);
+
+    // Child or non-body animationcancel events are ignored; matching body animationcancel clears transition.
+    await act(async () => {
+      selectedScroll.firstElementChild?.dispatchEvent(
+        Object.assign(new Event('animationcancel', { bubbles: true }), {
+          animationName: 'review-inspector-nav-forward',
+        })
+      );
+      selectedScroll.dispatchEvent(
+        Object.assign(new Event('animationcancel', { bubbles: true }), {
+          animationName: 'review-inspector-header-forward',
+        })
+      );
+    });
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBe('forward');
+    await act(async () => {
+      selectedScroll.dispatchEvent(
+        Object.assign(new Event('animationcancel', { bubbles: true }), {
+          animationName: 'review-inspector-nav-forward',
+        })
+      );
+    });
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBeNull();
+
+    // Opening a nested detail drawer keeps Escape local to the nested drawer and does not trigger list transition.
+    await act(async () => toggleNestedDrawer(true));
+    const nestedBack = host.querySelector<HTMLButtonElement>('.review-detail-back')!;
+    expect(document.activeElement).toBe(nestedBack);
+    await act(async () => {
+      nestedBack.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('selected');
+    expect(host.querySelector('.review-detail-back')).toBeNull();
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBeNull();
+
+    // Escape inside an editable input is ignored; Escape on Back returns via beforeAction.
+    const itemField = host.querySelector<HTMLInputElement>('[aria-label="Item field"]')!;
+    itemField.focus();
+    await act(async () => {
+      itemField.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('selected');
+
+    backBtn.focus();
+    admit = false;
+    await act(async () => {
+      backBtn.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('selected');
+
+    // Simulate Chromium resetting scrollTop while hidden, then Escape back.
+    scrollPanel.scrollTop = 0;
+    admit = true;
+    await act(async () => {
+      backBtn.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('track');
+    expect(scrollPanel.scrollTop).toBe(180);
+    expect(document.activeElement).toBe(row1);
+    expect(host.querySelector('[data-nav-transition="back"]')).not.toBeNull();
+
+    // Repeated open on the same row still animates forward and animationend clears it.
+    await act(async () => row1.click());
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBe('forward');
+    await act(async () => {
+      selectedScroll.dispatchEvent(new Event('animationend', { bubbles: true }));
+      // React resolves the vendor-prefixed event in DOM test environments without AnimationEvent.
+      selectedScroll.dispatchEvent(new Event('webkitAnimationEnd', { bubbles: true }));
+    });
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBeNull();
+
+    // selected -> selected invalidates stale opener and restores normal keyboard/Back semantics.
+    await act(async () => selectItem('item-2'));
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBeNull();
+    const backAfterSwitch = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    backAfterSwitch.focus();
+    await act(async () => {
+      backAfterSwitch.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('selected');
+    await act(async () => backAfterSwitch.click());
+    expect(navigation.shown).toBe('track');
+    expect(host.querySelector('[data-nav-transition="back"]')).toBeNull();
+    expect(document.activeElement).not.toBe(row1);
+    expect(document.activeElement).not.toBe(search);
+
+    // Deleted opener within a still-valid row-origin scope slides back and falls back to search.
+    await act(async () => row1.click());
+    await act(async () => removeOpener());
+    const backAfterDelete = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    backAfterDelete.focus();
+    await act(async () => backAfterDelete.click());
+    expect(host.querySelector('[data-nav-transition="back"]')).not.toBeNull();
+    expect(document.activeElement).toBe(search);
+
+    // Focus moved outside inspector is never stolen on Back.
+    const row2 = host.querySelector<HTMLButtonElement>('[data-row="item-2"]')!;
+    await act(async () => row2.click());
+    outside.focus();
+    await act(async () => navigation.setSection('track'));
+    expect(document.activeElement).toBe(outside);
+
+    // Switching track does not trigger back animation.
+    await act(async () => row2.click());
+    await act(async () => {
+      switchTrack('zoom');
+      selectItem(null);
+      navigation.setSection('track');
+    });
+    expect(host.querySelector('[data-nav-transition="back"]')).toBeNull();
+
+    // Opening from timeline (without openFromList) does not animate, bind Escape, or slide/focus on Back.
+    await act(async () => {
+      selectItem('item-2');
+      navigation.setSection('selected');
+    });
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBeNull();
+    const backFromTimeline = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    backFromTimeline.focus();
+    await act(async () => {
+      backFromTimeline.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('selected');
+    await act(async () => backFromTimeline.click());
+    expect(navigation.shown).toBe('track');
+    expect(host.querySelector('[data-nav-transition="back"]')).toBeNull();
+    expect(document.activeElement).not.toBe(search);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    outside.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('disables list-drawer transition attribute when prefers-reduced-motion is active', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'matchMedia',
+    vi.fn().mockReturnValue({
+      matches: true,
+      media: '(prefers-reduced-motion: reduce)',
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    })
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let navigation!: ReturnType<typeof useReviewInspectorNavigation>;
+  function Harness() {
+    const [item, setItem] = useState<string | null>(null);
+    navigation = useReviewInspectorNavigation({
+      contextKey: item ? `edit:${item}` : 'settings:none:',
+      contextSelection: item ? { kind: 'edit', id: item } : { kind: 'none' },
+      selectionLabel: item ?? undefined,
+      settingsAvailable: true,
+      exportAvailable: true,
+    });
+    return (
+      <Inspector
+        filename="clip.webm"
+        annotations={[]}
+        selectedId={null}
+        busy={false}
+        message={null}
+        settingsAvailable
+        navigation={navigation}
+        selectionLabel={item ?? undefined}
+        onProject={() => {
+          setItem(null);
+          navigation.setSection('track');
+        }}
+        trackWorkspace={
+          <button
+            type="button"
+            data-open
+            onClick={(event) => {
+              const trigger = event.currentTarget;
+              setItem('one');
+              navigation.openFromList(trigger, { keyboard: true });
+            }}
+          >
+            Open
+          </button>
+        }
+        onBack={vi.fn()}
+        onAdd={vi.fn()}
+        onSelect={vi.fn()}
+        onHover={vi.fn()}
+        onEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onReport={vi.fn()}
+      >
+        <p>Selected</p>
+      </Inspector>
+    );
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => navigation.setSection('track'));
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-open]')!.click());
+    expect(navigation.shown).toBe('selected');
+    expect(host.querySelector('[data-nav-transition]')).toBeNull();
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.inspectorBack"]')!
+        .click()
+    );
+    expect(navigation.shown).toBe('track');
+    expect(host.querySelector('[data-nav-transition]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('focuses Back after pointer open and preserves valid origins across Preview', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const outside = document.createElement('button');
+  outside.textContent = 'External control';
+  document.body.append(host, outside);
+  const root = createRoot(host);
+  let navigation!: ReturnType<typeof useReviewInspectorNavigation>;
+  let selectItem!: (id: string | null) => void;
+  let switchTrack!: (track: string) => void;
+  let switchSource!: (source: string) => void;
+
+  function Harness() {
+    const [source, setSource] = useState('video-1');
+    const [track, setTrack] = useState('source');
+    const [selection, setSelection] = useState<ReviewSelection>({ kind: 'none' });
+    const item = selection.kind === 'edit' ? selection.id : null;
+    selectItem = (id) => setSelection(id ? { kind: 'edit', id } : { kind: 'none' });
+    switchTrack = setTrack;
+    switchSource = setSource;
+    navigation = useReviewInspectorNavigation({
+      contextKey: item ? `edit:${item}` : 'settings:none:',
+      contextSelection: selection,
+      selectionLabel: item ? `Item ${item}` : undefined,
+      settingsAvailable: true,
+      exportAvailable: true,
+    });
+    const back = () => {
+      setSelection({ kind: 'none' });
+      navigation.setSection('track');
+    };
+    return (
+      <>
+        <button
+          type="button"
+          data-preview-trigger
+          onClick={(event) => navigation.openPreview(event.currentTarget)}
+        >
+          Preview settings
+        </button>
+        <Inspector
+          filename="clip.webm"
+          annotations={[]}
+          selectedId={null}
+          busy={false}
+          message={null}
+          settingsAvailable
+          navigation={navigation}
+          selectionLabel={item ? `Item ${item}` : undefined}
+          listScope={`${source}:${track}`}
+          selectionScopeKey={`${source}:${track}:${item ?? 'none'}`}
+          trackHeader={<h2>Track {track}</h2>}
+          onProject={back}
+          backLabel="Back to track"
+          preview={<button type="button">Preview quality</button>}
+          trackWorkspace={
+            <div data-ui="gallery.videoReview.trackWorkspace">
+              <div role="tabpanel" className="list-scroll">
+                <div data-ui="gallery.videoReview.trackItems">
+                  {['item-1', 'item-2'].map((id) => (
+                    <button
+                      key={id}
+                      type="button"
+                      data-row={id}
+                      onClick={(event) => {
+                        const trigger = event.currentTarget;
+                        setSelection({ kind: 'edit', id });
+                        navigation.openFromList(trigger, { keyboard: event.detail === 0 });
+                      }}
+                    >
+                      {id}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          }
+          onBack={vi.fn()}
+          onAdd={vi.fn()}
+          onSelect={vi.fn()}
+          onHover={vi.fn()}
+          onEdit={vi.fn()}
+          onDelete={vi.fn()}
+          onReport={vi.fn()}
+        >
+          <div>
+            <input aria-label="Item field" />
+          </div>
+        </Inspector>
+      </>
+    );
+  }
+
+  const pointerClick = (target: HTMLElement) =>
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+
+  try {
+    await act(async () => root.render(<Harness />));
+    const scrollPanel = host.querySelector<HTMLDivElement>('.list-scroll')!;
+    const row1 = host.querySelector<HTMLButtonElement>('[data-row="item-1"]')!;
+    const previewTrigger = host.querySelector<HTMLButtonElement>('[data-preview-trigger]')!;
+    const selectedScroll = host.querySelector<HTMLDivElement>('.review-inspector-scroll')!;
+
+    // Pointer open when focus is on the initiating row moves focus to Back so Escape returns to list.
+    scrollPanel.scrollTop = 180;
+    row1.focus();
+    await act(async () => {
+      pointerClick(row1);
+    });
+    expect(navigation.shown).toBe('selected');
+    const backBtn = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(document.activeElement).toBe(backBtn);
+    scrollPanel.scrollTop = 0;
+    await act(async () => {
+      backBtn.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('track');
+    expect(scrollPanel.scrollTop).toBe(180);
+    expect(document.activeElement).toBe(row1);
+
+    // Pointer open when focus becomes neutral (body) also moves focus to Back.
+    row1.blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      pointerClick(row1);
+    });
+    expect(navigation.shown).toBe('selected');
+    const backAfterNeutral = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    expect(document.activeElement).toBe(backAfterNeutral);
+
+    // Preview detour preserves list origin without replaying forward open animation on preview close.
+    await act(async () => previewTrigger.click());
+    expect(navigation.shown).toBe('preview');
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBeNull();
+    const previewPanel = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.previewInspector"]'
+    )!;
+    await act(async () => {
+      previewPanel.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(navigation.shown).toBe('selected');
+    expect(document.activeElement).toBe(previewTrigger);
+    expect(selectedScroll.getAttribute('data-nav-transition')).toBeNull();
+
+    // Normal Back after returning from preview still restores scroll and opener focus.
+    scrollPanel.scrollTop = 0;
+    const backAfterPreview = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    backAfterPreview.focus();
+    await act(async () => backAfterPreview.click());
+    expect(navigation.shown).toBe('track');
+    expect(host.querySelector('[data-nav-transition="back"]')).not.toBeNull();
+    expect(scrollPanel.scrollTop).toBe(180);
+    expect(document.activeElement).toBe(row1);
+
+    // Changing selection during preview detour exits preview and invalidates the preserved list origin.
+    await act(async () => {
+      pointerClick(row1);
+    });
+    await act(async () => previewTrigger.click());
+    expect(navigation.shown).toBe('preview');
+    await act(async () => selectItem('item-2'));
+    expect(navigation.shown).toBe('selected');
+    const backAfterDetourSelectionChange = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    backAfterDetourSelectionChange.focus();
+    await act(async () => backAfterDetourSelectionChange.click());
+    expect(navigation.shown).toBe('track');
+    expect(host.querySelector('[data-nav-transition="back"]')).toBeNull();
+    expect(document.activeElement).not.toBe(row1);
+
+    // Changing track or source during preview detour also invalidates the preserved list origin.
+    await act(async () => {
+      pointerClick(row1);
+    });
+    await act(async () => previewTrigger.click());
+    expect(navigation.shown).toBe('preview');
+    await act(async () => {
+      switchTrack('zoom');
+      switchSource('video-2');
+    });
+    expect(navigation.shown).toBe('preview');
+    await act(async () => {
+      host
+        .querySelector<HTMLElement>('[data-ui="gallery.videoReview.previewInspector"]')!
+        .dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+        );
+    });
+    expect(navigation.shown).toBe('selected');
+    const backAfterDetourScopeChange = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorBack"]'
+    )!;
+    backAfterDetourScopeChange.focus();
+    await act(async () => backAfterDetourScopeChange.click());
+    expect(navigation.shown).toBe('track');
+    expect(host.querySelector('[data-nav-transition="back"]')).toBeNull();
+    expect(document.activeElement).not.toBe(row1);
+
+    // Pointer open never steals explicit external focus.
+    outside.focus();
+    expect(document.activeElement).toBe(outside);
+    await act(async () => {
+      pointerClick(row1);
+    });
+    expect(navigation.shown).toBe('selected');
+    expect(document.activeElement).toBe(outside);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    outside.remove();
     vi.unstubAllGlobals();
   }
 });

@@ -166,10 +166,15 @@ it('navigates source and authored rows, filters, pages and removes through the a
     expect(flush).toHaveBeenCalledTimes(2);
     render('source');
     expect(host.querySelectorAll('[data-track-item]')).toHaveLength(2);
-    await act(async () =>
-      host.querySelector<HTMLButtonElement>('.review-track-items-open')!.click()
-    );
-    expect(section).toHaveBeenLastCalledWith('track');
+    const staticSourceRow = host.querySelector<HTMLLIElement>('[data-track-item="source"]')!;
+    expect(staticSourceRow.getAttribute('data-static')).toBe('true');
+    expect(staticSourceRow.querySelector('button.review-track-items-open')).toBeNull();
+    expect(staticSourceRow.querySelector('.review-list-row-chevron')).toBeNull();
+    expect(staticSourceRow.textContent).toContain('capture.mp4');
+    const sourceOpen = host.querySelector<HTMLButtonElement>('.review-track-items-open')!;
+    expect(sourceOpen.querySelector('.review-list-row-chevron')).not.toBeNull();
+    await act(async () => sourceOpen.click());
+    expect(section).toHaveBeenLastCalledWith('selected');
     toggle(0);
     await click('trackItemsDeleteSelected');
     expect(documentState.edits).toEqual([]);
@@ -179,6 +184,88 @@ it('navigates source and authored rows, filters, pages and removes through the a
     act(() => root.unmount());
     host.remove();
     Element.prototype.scrollIntoView = originalScroll;
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('renders inside chevrons on actionable rows, omits static actions, and forwards accepted openers', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.webcam = {
+    assetId: 'cam-1',
+    visible: true,
+    placement: { x: 0.8, y: 0.8, width: 0.2, height: 0.2 },
+    hiddenRanges: [],
+    positions: [],
+  };
+  const documentState = {
+    advancedContent: advanced,
+    edits: [],
+    annotations: [],
+    canvasComments: [],
+  };
+  const openFromList = vi.fn();
+  const setSection = vi.fn();
+  const setActiveSelection = vi.fn();
+  let admit = true;
+  const baseProps = {
+    state: {
+      advanced,
+      activeSelection: { kind: 'none' },
+      snapshot: { document: documentState, snapshot: { workspace: {} } },
+      video: { current: { pause: vi.fn() } },
+      seek: vi.fn(),
+      setActiveSelection,
+      beforeAction: (action: () => void) => {
+        if (admit) action();
+      },
+      canStart: () => true,
+      editing: { exporter: { phase: 'idle' } },
+      annotationEffects: { pending: false, flush: vi.fn() },
+      flushAdvanced: vi.fn(),
+      run: async (action: () => Promise<void>) => action(),
+      session: { getSnapshot: () => ({ document: documentState }), commit: vi.fn() },
+    },
+    resource: {
+      source: { duration: 30, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+      filename: 'demo.mp4',
+    },
+    audio: { assets: new Map() },
+    navigation: { shown: 'track', setSection, openFromList },
+  } as unknown as Omit<Parameters<typeof ReviewTrackItemsInspector>[0], 'track'>;
+  const render = (track: QuickEditTrack) =>
+    act(() => root.render(<ReviewTrackItemsInspector {...baseProps} key={track} track={track} />));
+  try {
+    render('originalAudio');
+    const audioSource = host.querySelector<HTMLLIElement>('[data-track-item="source"]')!;
+    expect(audioSource.getAttribute('data-static')).toBe('true');
+    expect(audioSource.querySelector('.review-track-items-open')).toBeNull();
+    expect(audioSource.querySelector('.review-list-row-chevron')).toBeNull();
+
+    render('webcam');
+    const webcamSource = host.querySelector<HTMLLIElement>('[data-track-item="source"]')!;
+    expect(webcamSource.getAttribute('data-static')).toBeNull();
+    const webcamButton = webcamSource.querySelector<HTMLButtonElement>('.review-track-items-open')!;
+    expect(webcamButton).not.toBeNull();
+    expect(webcamButton.querySelector('svg.review-list-row-chevron')).not.toBeNull();
+
+    admit = false;
+    await act(async () => webcamButton.click());
+    expect(setActiveSelection).not.toHaveBeenCalled();
+    expect(openFromList).not.toHaveBeenCalled();
+
+    admit = true;
+    await act(async () => webcamButton.click());
+    expect(setActiveSelection).toHaveBeenCalledWith({ kind: 'webcam' });
+    expect(openFromList).toHaveBeenCalledWith(webcamButton, { keyboard: true });
+    expect(setSection).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }

@@ -433,6 +433,84 @@
   container-type: inline-size;
 }
 
+/* Directional list <-> selected transitions stay bounded to the inspector without remounting or clipping the resize handle. */
+[data-ui='gallery.videoReview.inspector'] > .contents > [data-nav-transition='forward'] {
+  animation: review-inspector-nav-forward var(--sniptale-duration-fast)
+    var(--sniptale-ease-standard);
+}
+[data-ui='gallery.videoReview.inspector'] > .contents > [data-nav-transition='back'] {
+  animation: review-inspector-nav-back var(--sniptale-duration-fast) var(--sniptale-ease-standard);
+}
+[data-ui='gallery.videoReview.inspector']
+  .review-inspector-header-lead[data-nav-transition='forward'] {
+  animation: review-inspector-header-forward var(--sniptale-duration-fast)
+    var(--sniptale-ease-standard);
+}
+[data-ui='gallery.videoReview.inspector']
+  .review-inspector-header-lead[data-nav-transition='back'] {
+  animation: review-inspector-header-back var(--sniptale-duration-fast)
+    var(--sniptale-ease-standard);
+}
+
+@keyframes review-inspector-nav-forward {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+    clip-path: inset(0 24px 0 0);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes review-inspector-nav-back {
+  from {
+    opacity: 0;
+    transform: translateX(-18px);
+    clip-path: inset(0 0 0 18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes review-inspector-header-forward {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+    clip-path: inset(0 10px 0 0);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes review-inspector-header-back {
+  from {
+    opacity: 0;
+    transform: translateX(-8px);
+    clip-path: inset(0 0 0 8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-ui='gallery.videoReview.inspector'] > .contents > [data-nav-transition],
+  [data-ui='gallery.videoReview.inspector'] .review-inspector-header-lead[data-nav-transition] {
+    animation: none;
+  }
+}
+
 /* Whole semantic groups flow in DOM order; nested groups fall back to one column. */
 .review-inspector-columns {
   display: grid;

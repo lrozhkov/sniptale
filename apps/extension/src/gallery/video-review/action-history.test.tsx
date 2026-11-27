@@ -792,6 +792,48 @@ it('keeps the inspected action distinct from batch selection on return', () => {
   }
 });
 
+it('renders a trailing chevron inside each recorded row action and forwards the opener element', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onSelect = vi.fn();
+  const onOpenItem = vi.fn();
+  const marker: ReviewTelemetryMarker = {
+    ref: { kind: 'action', id: 'click-1' },
+    eventType: 'CLICK',
+    start: 1.5,
+    end: 1.5,
+    target: 'Publish',
+    focusPoint: { x: 0.4, y: 0.5 },
+  };
+  try {
+    act(() =>
+      root.render(
+        <ReviewActionHistory
+          markers={[marker]}
+          animations={[]}
+          busy={false}
+          onSelect={onSelect}
+          onOpenItem={onOpenItem}
+          onChange={vi.fn()}
+        />
+      )
+    );
+    const row = host.querySelector<HTMLLIElement>('[data-history-item="action:click-1"]')!;
+    expect(row).not.toBeNull();
+    const button = row.querySelector<HTMLButtonElement>('button.review-history-open')!;
+    expect(button).not.toBeNull();
+    expect(button.querySelector('svg.review-list-row-chevron')).not.toBeNull();
+    expect(row.querySelector('input[type="checkbox"]')).not.toBeNull();
+    act(() => button.click());
+    expect(onOpenItem).toHaveBeenCalledWith(marker, button, true);
+    expect(onSelect).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps additional mouse buttons distinct in labels and exact history filters', async () => {
   const { reviewMouseButtonLabel } = await import('./controls');
   const { queryHistory } = await import('./action-history-filters');

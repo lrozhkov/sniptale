@@ -54,6 +54,9 @@ type ReviewActionHistoryProps = {
   activeRef?: ReviewTelemetryMarker['ref'] | undefined;
   busy: boolean;
   onSelect(marker: ReviewTelemetryMarker): void;
+  onOpenItem?:
+    | ((marker: ReviewTelemetryMarker, trigger: HTMLElement, keyboard: boolean) => void)
+    | undefined;
   onChange(ids: readonly string[], patch: Partial<ReviewClickStyle> | null): void;
 };
 export const ReviewActionHistory = memo(function ReviewActionHistory(
@@ -185,7 +188,10 @@ export const ReviewActionHistory = memo(function ReviewActionHistory(
                     props.activeRef?.kind === marker.ref.kind &&
                     props.activeRef.id === marker.ref.id
                   }
-                  onSelect={() => props.onSelect(marker)}
+                  onSelect={(trigger, keyboard) => {
+                    if (props.onOpenItem) props.onOpenItem(marker, trigger, keyboard);
+                    else props.onSelect(marker);
+                  }}
                   onCheck={(value) => {
                     const key = historySelectableKey(marker);
                     if (key === null) return;

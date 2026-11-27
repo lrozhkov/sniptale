@@ -420,6 +420,15 @@ export function ReviewInspectorBinding({
       navigation={navigation}
     />
   );
+  const openHistorySelection = (
+    selection: ReviewInspectorModel['activeSelection'],
+    trigger?: HTMLElement,
+    keyboard = false
+  ) => {
+    setHistorySelection(selection);
+    if (trigger && navigation.openFromList) navigation.openFromList(trigger, { keyboard });
+    else navigation.setSection('selected');
+  };
   const trackList =
     inspectorTrack === 'text' ? (
       reviewInspectorTextDocument(state, canvasComments)
@@ -429,10 +438,7 @@ export function ReviewInspectorBinding({
       <ReviewRecordedHistory
         state={state}
         family={inspectorTrack === 'actions' ? undefined : inspectorTrack}
-        onSelection={(selection) => {
-          setHistorySelection(selection);
-          navigation.setSection('selected');
-        }}
+        onSelection={openHistorySelection}
       />
     ) : (
       renderTrackItems(inspectorTrack)
@@ -568,10 +574,7 @@ export function ReviewInspectorBinding({
                 ? inspectorTrack
                 : undefined
             }
-            onSelection={(selection) => {
-              setHistorySelection(selection);
-              navigation.setSection('selected');
-            }}
+            onSelection={openHistorySelection}
           />
         }
         settingsAvailable={state.model.advanced.ui.mode === 'advanced'}
@@ -595,6 +598,13 @@ export function ReviewInspectorBinding({
               })
         }
         selectionPreferenceScope={state.model.activeSelection.kind}
+        listScope={JSON.stringify([resource.url, inspectorTrack])}
+        selectionScopeKey={JSON.stringify([
+          resource.url,
+          inspectorTrack,
+          batch,
+          normalizePresetDrawerSelection(state.model.activeSelection),
+        ])}
         presetDrawerScope={JSON.stringify([
           resource.url,
           state.model.advanced.ui.mode,
@@ -778,14 +788,24 @@ function ReviewRecordedHistory({
 }: {
   family?: 'keyboard' | 'mouse' | undefined;
   state: ReviewInspectorAccess;
-  onSelection(selection: ReviewInspectorModel['activeSelection']): void;
+  onSelection(
+    selection: ReviewInspectorModel['activeSelection'],
+    trigger?: HTMLElement,
+    keyboard?: boolean
+  ): void;
 }) {
   const latest = useRef({ state, onSelection });
   latest.current = { state, onSelection };
   const commands = useMemo<
     Pick<
       ComponentProps<typeof ReviewActionHistory>,
-      'onAudioChange' | 'onAudition' | 'onStopAudition' | 'onKeyChange' | 'onChange' | 'onSelect'
+      | 'onAudioChange'
+      | 'onAudition'
+      | 'onStopAudition'
+      | 'onKeyChange'
+      | 'onChange'
+      | 'onSelect'
+      | 'onOpenItem'
     >
   >(
     () => ({
@@ -807,6 +827,16 @@ function ReviewRecordedHistory({
           const selection = { kind: 'telemetry' as const, ref: marker.ref };
           state.commands.setActiveSelection(selection, captured);
           onSelection(selection);
+        });
+      },
+      onOpenItem: (marker, trigger, keyboard) => {
+        const { state, onSelection } = latest.current;
+        const context = state.commands.activation.capture();
+        if (!context) return;
+        state.commands.activation.admit(context, (captured) => {
+          const selection = { kind: 'telemetry' as const, ref: marker.ref };
+          state.commands.setActiveSelection(selection, captured);
+          onSelection(selection, trigger, keyboard);
         });
       },
     }),
