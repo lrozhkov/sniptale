@@ -9,6 +9,28 @@ const variants = [
   { width: 1024, height: 560, theme: 'dark', motion: 'reduce' },
 ] as const;
 
+async function expectImmediateHover(page: Page, row: Locator) {
+  await page.mouse.move(0, 0);
+  await row.evaluate((node) => {
+    const resting = getComputedStyle(node).backgroundColor;
+    node.addEventListener(
+      'pointerenter',
+      () => {
+        requestAnimationFrame(() => {
+          const changed = getComputedStyle(node).backgroundColor !== resting;
+          node.setAttribute(
+            'data-proof-hover',
+            String(changed && node.getAnimations().length === 0)
+          );
+        });
+      },
+      { once: true }
+    );
+  });
+  await row.hover();
+  await expect.soft(row).toHaveAttribute('data-proof-hover', 'true');
+}
+
 async function resizeInspector(page: Page, inspector: Locator, change: number) {
   const handle = (await inspector
     .locator('[data-ui="gallery.videoReview.resizeInspector"]')
@@ -80,11 +102,25 @@ for (const { width, height, theme, motion } of variants) {
         await track('source').click();
       }
       await inspector.evaluate((node) => {
+        const workspace = node.closest('[data-ui="gallery.videoReview.workspace"]')!;
+        const scrollHost = workspace.closest('[data-ui="gallery.videoReview.workspaceScroll"]')!;
         node.addEventListener('animationstart', (event) => {
           if (!event.animationName.startsWith('review-inspector-nav-')) return;
           node.dataset['proofMotion'] = [node.dataset['proofMotion'], event.animationName]
             .filter(Boolean)
             .join(' ');
+          const surface = event.target;
+          const sampleFrame = () => {
+            const overflow = Math.max(
+              Number(node.dataset['proofOverflow'] ?? '0'),
+              workspace.scrollWidth - workspace.clientWidth,
+              scrollHost.scrollWidth - scrollHost.clientWidth
+            );
+            node.dataset['proofOverflow'] = String(overflow);
+            if (surface instanceof HTMLElement && surface.hasAttribute('data-nav-transition'))
+              requestAnimationFrame(sampleFrame);
+          };
+          sampleFrame();
         });
       });
       const drawerMotion = () => inspector.getAttribute('data-proof-motion');
@@ -98,6 +134,7 @@ for (const { width, height, theme, motion } of variants) {
       const item = items.getByRole('button', { name: /Transition/ });
       const checkbox = items.getByRole('checkbox', { name: /Select item Transition/ });
       await expect(item.locator('svg.lucide-chevron-right')).toBeVisible();
+      if (width === 1280) await expectImmediateHover(page, items.locator('li[data-track-item]'));
       await checkbox.check();
       await expect(item).toBeVisible();
       await page.screenshot({ path: info.outputPath('track-list.png'), fullPage: false });
@@ -178,6 +215,7 @@ for (const { width, height, theme, motion } of variants) {
         await historySearch.fill('save recording');
         const historyRow = history.locator('.review-history-row button').nth(16);
         await historyRow.scrollIntoViewIfNeeded();
+        await expectImmediateHover(page, historyRow.locator('xpath=..'));
         const results = history.locator('.review-history-results');
         const scrollTop = await results.evaluate((node) => node.scrollTop);
         expect(scrollTop).toBeGreaterThan(0);
@@ -210,6 +248,9 @@ for (const { width, height, theme, motion } of variants) {
           path: info.outputPath('recorded-list-return.png'),
           fullPage: false,
         });
+      }
+      if (motion === 'no-preference') {
+        expect(Number(await inspector.getAttribute('data-proof-overflow'))).toBeLessThanOrEqual(1);
       }
     } finally {
       host.server.closeAllConnections();

@@ -336,7 +336,6 @@
   min-block-size: 52px;
   padding: 5px 4px 5px 8px;
   border-radius: var(--sniptale-radius-sm);
-  transition: background-color var(--sniptale-duration-fast) var(--sniptale-ease-standard);
 }
 
 .review-text-row:hover {
