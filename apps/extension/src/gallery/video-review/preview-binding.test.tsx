@@ -790,9 +790,11 @@ it('shows a retryable history failure while keeping the existing video transport
   expect(button).toBeDefined();
   await act(async () => button!.click());
   expect(retry).toHaveBeenCalledOnce();
-  const notices = host.querySelector('[data-ui="gallery.videoReview.previewNotices"]');
-  expect(notices?.classList.contains('absolute')).toBe(true);
-  expect(notices?.classList.contains('inset-x-0')).toBe(true);
+  const stack = host.querySelector('[data-ui="gallery.videoReview.previewNoticeStack"]');
+  const notices = stack?.querySelector('[data-ui="gallery.videoReview.previewNotices"]');
+  expect(stack?.classList.contains('absolute')).toBe(true);
+  expect(stack?.classList.contains('inset-x-0')).toBe(true);
+  expect(stack?.classList.contains('overflow-y-auto')).toBe(true);
   expect(notices?.contains(host.querySelector('[role="alert"]'))).toBe(true);
   expect(frame().disabled).toBe(false);
   state.history = { ...state.history, failed: false, pending: true, initialLoading: true };
