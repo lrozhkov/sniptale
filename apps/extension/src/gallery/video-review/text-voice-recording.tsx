@@ -406,6 +406,7 @@ function TextVoiceRecordingBody(
         </p>
       )}
       <RecordingDiscardConfirmation
+        portal
         dialogClassName="sniptale-compact-workspace"
         value={recording.confirmation}
       />

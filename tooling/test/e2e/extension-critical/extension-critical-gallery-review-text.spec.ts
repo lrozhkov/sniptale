@@ -918,13 +918,41 @@ for (const variant of [
       });
       await start.click();
       await expect(recording.getByRole('meter')).toBeVisible();
-      await button('gallery.videoReview.textVoiceBack').press('Escape');
+      const voiceBack = button('gallery.videoReview.textVoiceBack');
+      await voiceBack.press('Escape');
       const discard = page.getByRole('alertdialog', {
         name: label('videoEditor.app.recordAudioDiscardTitle'),
       });
       await expect(discard).toBeVisible();
-      await button('videoEditor.app.recordAudioKeep', discard).click();
+      const keep = button('videoEditor.app.recordAudioKeep', discard);
+      const discardTake = button('videoEditor.app.recordAudioDiscard', discard);
+      await expect(keep).toBeFocused();
+      for (const action of [keep, discardTake]) {
+        await expect
+          .poll(() =>
+            action.evaluate((node) => {
+              const { x, y, width, height } = node.getBoundingClientRect();
+              const hit = document.elementFromPoint(x + width / 2, y + height / 2);
+              return node.contains(hit);
+            })
+          )
+          .toBe(true);
+      }
+      const toolbar = dialog.locator('[data-ui="gallery.videoReview.toolbar"]');
+      expect(
+        await toolbar.evaluate((node) => {
+          const { x, y, width, height } = node.getBoundingClientRect();
+          return node.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+        })
+      ).toBe(false);
+      await page.screenshot({
+        path: info.outputPath('subtitle-microphone-confirmation.png'),
+        fullPage: false,
+        animations: 'disabled',
+      });
+      await keep.click();
       await expect(discard).toBeHidden();
+      await expect(voiceBack).toBeFocused();
       await expect(recording.getByRole('meter')).toBeVisible();
       const resume = button('videoEditor.app.recordAudioResume', dialog);
       if (await resume.isVisible()) await resume.click();
