@@ -1609,18 +1609,18 @@ it('transfers viewport focus on resize and Escape after widening', async () => {
     document.querySelector<HTMLElement>('[data-ui="gallery.videoReview.viewportPopover"]');
   const resizeToolbar = (nextWidth: number) => {
     available = nextWidth;
+    const boxSize: ResizeObserverSize = { inlineSize: nextWidth, blockSize: 40 };
+    const entry: ResizeObserverEntry = {
+      target: toolbar,
+      contentRect: new DOMRect(0, 0, nextWidth, 40),
+      borderBoxSize: [boxSize],
+      contentBoxSize: [boxSize],
+      devicePixelContentBoxSize: [boxSize],
+    };
     act(() => {
       for (const observer of observers) {
         if (!observer.targets.has(toolbar)) continue;
-        observer.callback(
-          [
-            {
-              target: toolbar,
-              contentRect: new DOMRect(0, 0, nextWidth, 40),
-            } as ResizeObserverEntry,
-          ],
-          { observe() {}, unobserve() {}, disconnect() {} }
-        );
+        observer.callback([entry], { observe() {}, unobserve() {}, disconnect() {} });
       }
     });
   };

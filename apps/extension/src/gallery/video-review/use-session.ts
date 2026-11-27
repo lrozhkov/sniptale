@@ -13,7 +13,8 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import {
   loadVideoReviewSource,
   refreshVideoReviewRecordingHistory,
-  VideoReviewLoadError,
+  toVideoReviewLoadError,
+  type VideoReviewLoadError,
 } from '../../workflows/video-review/source';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -134,10 +135,7 @@ export function useLoadedReview(aggregateId: string, sourceMediaId?: string) {
       .catch((error: unknown) => {
         void release().catch(() => logger.warn('video-review-resource-cleanup-deferred'));
         if (controller.signal.aborted) return;
-        const failure =
-          error instanceof VideoReviewLoadError
-            ? error
-            : new VideoReviewLoadError(loadedSource ? 'session' : 'source', 'unknown');
+        const failure = toVideoReviewLoadError(error, loadedSource ? 'session' : 'source');
         logger.error('video-review-open-failed', {
           stage: failure.stage,
           reason: failure.reason,

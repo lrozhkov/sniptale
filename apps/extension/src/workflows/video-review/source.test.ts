@@ -280,6 +280,34 @@ it('carries structured workspace validation details without raw errors', async (
   ).rejects.toMatchObject({ stage: 'workspace', reason: 'invalid', diagnostic });
 });
 
+it.each(['selected', 'migrated'] as const)(
+  'classifies an invalid %s workspace read before inspecting video bytes',
+  async (route) => {
+    const diagnostic = { check: 'workspace-envelope', reason: 'invalid' } as const;
+    if (route === 'migrated') mocks.read.mockResolvedValueOnce(null);
+    mocks.read.mockRejectedValueOnce(new VideoWorkspaceError('invalid', diagnostic));
+
+    await expect(
+      loadVideoReviewSource('recording:r', new AbortController().signal)
+    ).rejects.toMatchObject({ stage: 'workspace', reason: 'invalid', diagnostic });
+    expect(mocks.recording).not.toHaveBeenCalled();
+    expect(mocks.open).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['changed-source', 'missing-media'] as const)(
+  'keeps migrated Review resource failure %s on the Library path',
+  async (code) => {
+    mocks.read.mockResolvedValueOnce(null).mockRejectedValueOnce(new VideoWorkspaceError(code));
+
+    await expect(
+      loadVideoReviewSource('recording:r', new AbortController().signal)
+    ).rejects.toMatchObject({ stage: 'library', reason: code });
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(mocks.recording).not.toHaveBeenCalled();
+  }
+);
+
 it('leaves Library notifications to the first save when a read-only opening is cancelled', async () => {
   const abort = new AbortController();
   mocks.open.mockImplementationOnce(async () => {

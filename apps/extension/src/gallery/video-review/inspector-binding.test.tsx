@@ -405,7 +405,7 @@ it('reuses recorded action projections until the markers or track change', async
     vi.fn(),
     vi.fn()
   );
-  const markers: ComponentProps<typeof ReviewActionHistory>['markers'] = [
+  const markers: FixtureState['projected']['markers'] = [
     { ref: { kind: 'action', id: 'mouse' }, eventType: 'CLICK', start: 1, end: 1.2 },
     { ref: { kind: 'action', id: 'key' }, eventType: 'KEY', start: 2, end: 2.2 },
   ];

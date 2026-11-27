@@ -70,6 +70,19 @@ export class VideoReviewLoadError extends Error {
   }
 }
 
+/** Preserves typed workspace validation failures as workspace-stage load errors without losing fallbacks. */
+export function toVideoReviewLoadError(
+  error: unknown,
+  fallbackStage: ReviewLoadStage,
+  fallbackReason: ReviewLoadReason = 'unknown'
+): VideoReviewLoadError {
+  if (error instanceof VideoReviewLoadError) return error;
+  if (error instanceof VideoWorkspaceError && error.code === 'invalid' && error.diagnostic) {
+    return new VideoReviewLoadError('workspace', error.code, error.diagnostic);
+  }
+  return new VideoReviewLoadError(fallbackStage, fallbackReason);
+}
+
 function loadFailureReason(error: unknown): ReviewLoadReason {
   if (
     error &&
@@ -231,12 +244,6 @@ export async function loadVideoReviewSource(
     };
   } catch (error) {
     signal.throwIfAborted();
-    throw error instanceof VideoReviewLoadError
-      ? error
-      : new VideoReviewLoadError(
-          stage,
-          loadFailureReason(error),
-          error instanceof VideoWorkspaceError ? error.diagnostic : undefined
-        );
+    throw toVideoReviewLoadError(error, stage, loadFailureReason(error));
   }
 }
