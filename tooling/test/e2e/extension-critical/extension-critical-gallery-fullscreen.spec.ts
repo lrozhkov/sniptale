@@ -161,3 +161,118 @@ for (const variant of [
     }
   );
 }
+
+for (const { width, height, theme } of [
+  { width: 1280, height: 560, theme: 'light' },
+  { width: 1280, height: 720, theme: 'dark' },
+  { width: 1920, height: 900, theme: 'dark' },
+] as const) {
+  test(`preview controls are readable over video at ${width}x${height} in ${theme}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': theme },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', {
+        width: 160,
+        height: 90,
+        duration: 12,
+      });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const settings = page.locator('[data-ui="gallery.videoReview.previewSettings"]');
+      const fullscreen = page.locator('[data-ui="gallery.videoReview.fullscreen"]');
+      for (const button of [settings, fullscreen]) {
+        await expect(button).toBeEnabled();
+        await expect(button).toHaveCSS('width', '32px');
+        await expect(button).toHaveCSS('height', '32px');
+        const contrast = () =>
+          button.evaluate((node) => {
+            const style = getComputedStyle(node);
+            const canvas = document.createElement('canvas');
+            canvas.width = canvas.height = 1;
+            const context = canvas.getContext('2d', { willReadFrequently: true })!;
+            const rgba = (color: string) => {
+              context.clearRect(0, 0, 1, 1);
+              context.fillStyle = color;
+              context.fillRect(0, 0, 1, 1);
+              return Array.from(context.getImageData(0, 0, 1, 1).data, (value) => value / 255);
+            };
+            const opacity = Number(style.opacity);
+            const bg = rgba(style.backgroundColor);
+            const glyph = rgba(getComputedStyle(node.querySelector('svg')!).stroke);
+            const luminance = (rgb: readonly number[]) =>
+              rgb.reduce((total, channel, index) => {
+                const value =
+                  channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+                return total + value * [0.2126, 0.7152, 0.0722][index]!;
+              }, 0);
+            return Math.min(
+              ...[0, 1].map((video) => {
+                const backing = bg
+                  .slice(0, 3)
+                  .map((channel) => channel * bg[3]! + video * (1 - bg[3]!));
+                const fg = glyph
+                  .slice(0, 3)
+                  .map(
+                    (channel, index) =>
+                      (channel * glyph[3]! + backing[index]! * (1 - glyph[3]!)) * opacity +
+                      video * (1 - opacity)
+                  );
+                const visibleBacking = backing.map(
+                  (channel) => channel * opacity + video * (1 - opacity)
+                );
+                const a = luminance(fg);
+                const b = luminance(visibleBacking);
+                return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+              })
+            );
+          });
+        await page.mouse.move(0, 0);
+        await expect.poll(contrast).toBeGreaterThanOrEqual(4.5);
+        await button.hover();
+        await expect.poll(contrast).toBeGreaterThanOrEqual(4.5);
+        await page.mouse.move(0, 0);
+        if (button === settings) {
+          await fullscreen.focus();
+          await page.keyboard.press('Shift+Tab');
+        } else {
+          await settings.focus();
+          await page.keyboard.press('Tab');
+        }
+        await expect(button).toBeFocused();
+        await expect.poll(contrast).toBeGreaterThanOrEqual(4.5);
+      }
+      await page.screenshot({
+        path: info.outputPath('preview-control-contrast.png'),
+        fullPage: false,
+      });
+      await fullscreen.click();
+      await expect
+        .poll(() => page.evaluate(() => document.fullscreenElement?.getAttribute('data-ui')))
+        .toBe('gallery.videoReview.previewFrame');
+      await fullscreen.click();
+      await expect.poll(() => page.evaluate(() => document.fullscreenElement)).toBeNull();
+      await expect(fullscreen).toBeFocused();
+      const preview = page.locator('[data-ui="gallery.videoReview.previewInspector"]');
+      await settings.click();
+      await expect(preview).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(preview).toBeHidden();
+      await expect(settings).toBeFocused();
+    } finally {
+      await page.evaluate(async () => {
+        if (document.fullscreenElement) await document.exitFullscreen();
+      });
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
