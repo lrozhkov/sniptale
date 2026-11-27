@@ -263,7 +263,7 @@ for (const kind of ['text', 'image'] as const) {
       });
       await page.mouse.up();
       const fragmentDownloading = page.waitForEvent('download');
-      await button('gallery.videoReview.downloadSelection').click();
+      await clickReviewExport(button, 'gallery.videoReview.exportSelection');
       const fragmentDownload = await fragmentDownloading;
       const fragmentPath = info.outputPath(`watermark-${kind}-fragment.webm`);
       await fragmentDownload.saveAs(fragmentPath);

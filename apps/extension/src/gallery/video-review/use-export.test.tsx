@@ -800,3 +800,119 @@ it('reuses advisory export inputs during playback and refreshes changed inputs',
     await fixture.cleanup();
   }
 });
+
+it('renders a selection preview in single-flight isolation without touching Export state', async () => {
+  const fixture = setup();
+  let resolveRender!: (value: unknown) => void;
+  mocks.export.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        resolveRender = resolve;
+      })
+  );
+  const progress = vi.fn();
+  const estimate = vi.fn();
+  const selection = { kind: 'range' as const, start: 0, end: 2 };
+  const previewController = new AbortController();
+  const rendered = {
+    file: new File(['preview'], 'clip_fragment-0.000-2.000.webm', { type: 'video/webm' }),
+    receipt: { filename: 'clip_fragment-0.000-2.000.webm', mediaId: null },
+  };
+  try {
+    await act(async () => fixture.root.render(<fixture.Harness />));
+    let pending!: ReturnType<typeof fixture.hook.renderSelectionPreview>;
+    await act(async () => {
+      pending = fixture.hook.renderSelectionPreview(selection, {
+        signal: previewController.signal,
+        onProgress: progress,
+        onTimeEstimate: estimate,
+      });
+      await Promise.resolve();
+    });
+    expect(fixture.hook.previewActive).toBe(true);
+    expect(fixture.hook.phase).toBe('idle');
+    await act(async () => fixture.hook.start());
+    expect(mocks.export).toHaveBeenCalledOnce();
+    expect(mocks.export).toHaveBeenCalledWith(
+      expect.objectContaining({ destination: 'preview', selection })
+    );
+    act(() => {
+      mocks.export.mock.calls[0]![0].onProgress(0.45);
+      mocks.export.mock.calls[0]![0].onTimeEstimate({ remainingMs: 2500 });
+    });
+    expect(progress).toHaveBeenCalledWith(45);
+    expect(estimate).toHaveBeenCalledWith({ remainingMs: 2500 });
+    let output!: Awaited<typeof pending>;
+    await act(async () => {
+      resolveRender(rendered);
+      output = await pending;
+    });
+    expect(output).toEqual(rendered);
+    expect(fixture.hook.previewActive).toBe(false);
+    expect(fixture.hook.phase).toBe('idle');
+    expect(fixture.hook.completion).toBeNull();
+    expect(fixture.hook.result).toBeNull();
+    expect(fixture.hook.failed).toBe(false);
+    expect(mocks.download).not.toHaveBeenCalled();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('flushes before preview render and honors abort during flush without calling export', async () => {
+  const fixture = setup();
+  const order: string[] = [];
+  let releaseFlush!: () => void;
+  const flushing = new Promise<void>((resolve) => {
+    releaseFlush = resolve;
+  });
+  const selection = { kind: 'range' as const, start: 0, end: 2 };
+  const previewController = new AbortController();
+  try {
+    await act(async () => fixture.root.render(<fixture.Harness />));
+    const exporter = prepareReviewExporter(
+      fixture.hook,
+      async (action) => action(),
+      async () => {
+        order.push('flush');
+        await flushing;
+      },
+      () => {
+        order.push('pause');
+      }
+    );
+    let pending!: ReturnType<typeof exporter.renderSelectionPreview>;
+    await act(async () => {
+      pending = exporter.renderSelectionPreview(selection, { signal: previewController.signal });
+      await Promise.resolve();
+    });
+    expect(order).toEqual(['pause', 'flush']);
+    expect(mocks.export).not.toHaveBeenCalled();
+    previewController.abort(new DOMException('Cancelled during flush', 'AbortError'));
+    releaseFlush();
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mocks.export).not.toHaveBeenCalled();
+    expect(fixture.hook.failed).toBe(false);
+    expect(fixture.hook.blocked).toBeNull();
+  } finally {
+    releaseFlush();
+    await fixture.cleanup();
+  }
+});
+
+it('propagates preview blockers and failures without mutating Export panel state', async () => {
+  const fixture = setup();
+  const selection = { kind: 'range' as const, start: 0, end: 2 };
+  mocks.export.mockRejectedValueOnce(new QuickEditExportUnavailable(['asset-missing']));
+  try {
+    await act(async () => fixture.root.render(<fixture.Harness />));
+    await expect(
+      fixture.hook.renderSelectionPreview(selection, { signal: new AbortController().signal })
+    ).rejects.toMatchObject({ name: 'QuickEditExportUnavailable', reasons: ['asset-missing'] });
+    expect(fixture.hook.blocked).toBeNull();
+    expect(fixture.hook.failed).toBe(false);
+    expect(fixture.hook.previewActive).toBe(false);
+  } finally {
+    await fixture.cleanup();
+  }
+});

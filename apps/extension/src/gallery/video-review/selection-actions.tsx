@@ -12,7 +12,7 @@ import {
 import type { ReviewSelection } from '../../features/video/review/types';
 import { translate } from '../../platform/i18n';
 import './selection-actions.css';
-import { Copy, Download, RotateCcw, Trash2 } from 'lucide-react';
+import { Copy, MonitorPlay, RotateCcw, Trash2 } from 'lucide-react';
 import { Icon } from '@iconify/react';
 import containerIcon from '@iconify-icons/tabler/container';
 import { ReviewButton } from './controls';
@@ -360,8 +360,8 @@ export function ReviewSelectionActionsToolbar() {
       </span>
       <span className="review-selection-action-slot" data-selection-slot="fragment">
         {host.fragment ?? (
-          <ReviewButton label={translate('gallery.videoReview.downloadSelection')} disabled>
-            <Download size={16} />
+          <ReviewButton label={translate('gallery.videoReview.quickPreviewSelection')} disabled>
+            <MonitorPlay size={16} aria-hidden="true" />
           </ReviewButton>
         )}
       </span>

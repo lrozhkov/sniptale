@@ -114,14 +114,17 @@ for (const variant of [
             await page.mouse.down();
             await page.mouse.move(box.x + box.width * 0.7, box.y + 12, { steps: 8 });
             await page.mouse.up();
-          } else await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
+          }
+          const exportOpener = dialog.locator('[data-ui="gallery.videoReview.openExport"]');
+          if ((await exportOpener.getAttribute('aria-pressed')) !== 'true')
+            await exportOpener.click();
           await button('gallery.videoReview.play').click();
           await expect
             .poll(() => video.evaluate((node) => node instanceof HTMLVideoElement && !node.paused))
             .toBe(true);
           const start =
             outcome === 'cancel'
-              ? button('gallery.videoReview.downloadSelection')
+              ? button('gallery.videoReview.exportSelection')
               : button('gallery.videoReview.exportVideo');
           await expect(start).toBeEnabled();
           await start.click();

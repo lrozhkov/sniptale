@@ -32,6 +32,8 @@ import { useReviewProjectCommands } from './project-controls';
 import { ReviewKeyboardHelp } from './keyboard-help';
 import { usePresentationPreview } from './use-presentation-preview';
 import { ReviewEditorPresentationDialog } from './presentation-preview-dialog';
+import { useFragmentQuickPreview } from './use-fragment-quick-preview';
+import { ReviewFragmentQuickPreviewDialog } from './fragment-quick-preview-dialog';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
@@ -308,6 +310,11 @@ function ReviewEditor({
         exitOwner.current.session === state.session
     );
   };
+  const exporterBusy = editing.exporter.phase !== 'idle' || editing.exporter.previewActive;
+  const quickPreview = useFragmentQuickPreview({
+    sourceFile: resource.file,
+    render: editing.exporter.renderSelectionPreview,
+  });
   const joinPreview = useEditorPresentationPreview(resource, state, previewPreferences.preferences);
   const projectCommands = useReviewProjectCommands(
     state,
@@ -333,7 +340,7 @@ function ReviewEditor({
   };
   const { activeSelection, cursorFocusKeys, projected, source, timeline } = state;
   const selectionActionsVisible = navigation.shown === 'selected' && !voiceover.recording;
-  const selectionActionsDisabled = busy || editing.exporter.phase !== 'idle';
+  const selectionActionsDisabled = busy || exporterBusy;
   const pendingKeyPressSelected =
     !!state.pendingKeyPress &&
     activeSelection.kind === 'telemetry' &&
@@ -409,7 +416,7 @@ function ReviewEditor({
                 state={state}
                 keys={keys}
                 onSelectInterval={applyInterval}
-                onOpenExport={() => requestExport((current) => current + 1)}
+                onPreview={quickPreview.open}
               />
             )
       }
@@ -432,6 +439,7 @@ function ReviewEditor({
       <ReviewPlaybackPresentationClockContext.Provider value={state.playheadClock}>
         <ReviewPreviewRendererContext.Provider value={previewPreferences.preferences.renderer}>
           <ReviewEditorPresentationDialog preview={joinPreview} />
+          <ReviewFragmentQuickPreviewDialog preview={quickPreview} />
           <div
             ref={panels.container}
             data-ui="gallery.videoReview.workspace"

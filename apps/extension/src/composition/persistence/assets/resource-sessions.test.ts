@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   acquireAssetResourceSession,
   runWithAssetResourceRead,
+  subscribeToAssetResourceRelease,
   tryAssetResourceCleanup,
 } from './resource-sessions';
 
@@ -87,4 +88,81 @@ it('supports the non-extension adapter without browser coordination', async () =
   await session.release();
   expect(await tryAssetResourceCleanup(read)).toBe('available');
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('omits only the advisory release event when notifyOnRelease is false', async () => {
+  let readers = 0;
+  vi.stubGlobal('window', new EventTarget());
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: async (
+        _name: string,
+        options: { mode: string },
+        action: (lock: object | null) => Promise<unknown>
+      ) => {
+        if (options.mode === 'exclusive') return action(readers ? null : {});
+        readers++;
+        try {
+          return await action({});
+        } finally {
+          readers--;
+        }
+      },
+    },
+  });
+  const onRelease = vi.fn();
+  const unsubscribe = subscribeToAssetResourceRelease(onRelease);
+  const cleanup = vi.fn(async () => 'cleaned');
+  try {
+    const cancelError = new DOMException('Preview cancelled', 'AbortError');
+    await expect(
+      runWithAssetResourceRead(
+        async () => {
+          expect(await tryAssetResourceCleanup(cleanup)).toBeUndefined();
+          throw cancelError;
+        },
+        { notifyOnRelease: false }
+      )
+    ).rejects.toBe(cancelError);
+    expect(onRelease).not.toHaveBeenCalled();
+    expect(await tryAssetResourceCleanup(cleanup)).toBe('cleaned');
+
+    expect(
+      await runWithAssetResourceRead(
+        async () => {
+          expect(await tryAssetResourceCleanup(cleanup)).toBeUndefined();
+          return 'ready';
+        },
+        { notifyOnRelease: false }
+      )
+    ).toBe('ready');
+    expect(onRelease).not.toHaveBeenCalled();
+    expect(await tryAssetResourceCleanup(cleanup)).toBe('cleaned');
+
+    await expect(
+      runWithAssetResourceRead(
+        async () => {
+          expect(await tryAssetResourceCleanup(cleanup)).toBeUndefined();
+          throw new Error('Render failed');
+        },
+        { notifyOnRelease: false }
+      )
+    ).rejects.toThrow('Render failed');
+    expect(onRelease).not.toHaveBeenCalled();
+    expect(await tryAssetResourceCleanup(cleanup)).toBe('cleaned');
+
+    expect(await runWithAssetResourceRead(async () => 'default')).toBe('default');
+    expect(onRelease).toHaveBeenCalledTimes(1);
+    await expect(
+      runWithAssetResourceRead(async () => {
+        throw new Error('Default failed');
+      })
+    ).rejects.toThrow('Default failed');
+    expect(onRelease).toHaveBeenCalledTimes(2);
+    const owner = await acquireAssetResourceSession();
+    await owner.release();
+    expect(onRelease).toHaveBeenCalledTimes(3);
+  } finally {
+    unsubscribe();
+  }
 });

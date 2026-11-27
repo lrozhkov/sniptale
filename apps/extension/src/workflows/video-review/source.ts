@@ -34,6 +34,7 @@ export async function refreshVideoReviewRecordingHistory(
 ) {
   signal.throwIfAborted();
   const recording = await getRecording(identity.recordingId);
+  signal.throwIfAborted();
   if (!recording || recording.assetId !== identity.assetId)
     throw new VideoReviewLoadError('telemetry', 'changed-source');
   const raw = await getRecordingTelemetry(identity.recordingId);
@@ -111,8 +112,10 @@ export async function inspectReviewVideo(file: File, signal: AbortSignal) {
   signal.addEventListener('abort', dispose, { once: true });
   try {
     const track = await input.getPrimaryVideoTrack();
+    signal.throwIfAborted();
     if (!track) throw new VideoReviewLoadError('metadata', 'missing-track');
     const declaredDuration = await input.getDurationFromMetadata();
+    signal.throwIfAborted();
     const [duration, width, height, mimeType] = await Promise.all([
       declaredDuration !== null && Number.isFinite(declaredDuration) && declaredDuration > 0
         ? Promise.resolve(declaredDuration)
@@ -131,6 +134,7 @@ export async function inspectReviewVideo(file: File, signal: AbortSignal) {
     });
     if (!source) throw new VideoReviewLoadError('metadata', 'invalid-metadata');
     const metadata = await input.getMetadataTags();
+    signal.throwIfAborted();
     return { source, provenance: parseReviewProvenance(metadata.comment) };
   } finally {
     signal.removeEventListener('abort', dispose);
@@ -149,15 +153,18 @@ export async function loadVideoReviewSource(
     signal.throwIfAborted();
     let targetId = aggregateId;
     let existing = await readVideoWorkspace(targetId);
+    signal.throwIfAborted();
     const sourceMediaId = existing
       ? (existing.workspace.sourceMediaId ?? aggregateId)
       : (newProjectSource ?? aggregateId);
     const media = await getMediaLibraryEntry(sourceMediaId);
+    signal.throwIfAborted();
     if (!media?.mimeType.startsWith('video/'))
       throw new VideoReviewLoadError('library', 'unavailable');
     if (!existing && !newProjectSource) {
       const migratedId = legacyQuickEditProjectId({ id: sourceMediaId, source: media.source });
       const migrated = await readVideoWorkspace(migratedId);
+      signal.throwIfAborted();
       if (
         migrated?.workspace.aggregateId === migratedId &&
         migrated.workspace.sourceMediaId === sourceMediaId
@@ -165,18 +172,22 @@ export async function loadVideoReviewSource(
         existing = migrated;
         targetId = migratedId;
         await ensureNativeEditingRootAvailable({ rootKind: 'video-review', rootId: targetId });
+        signal.throwIfAborted();
       }
     }
     stage = 'source';
     const original = await readReviewMediaOriginal(media.source);
+    signal.throwIfAborted();
     if (!original) throw new VideoReviewLoadError('source', 'unavailable');
     stage = 'metadata';
     const { source, provenance } = await inspectReviewVideo(original.file, signal);
+    signal.throwIfAborted();
     stage = 'telemetry';
     const rawTelemetry =
       media.source.kind === 'recording' && !media.recordingMetadata
         ? await getRecordingTelemetry(media.source.recordingId)
         : undefined;
+    signal.throwIfAborted();
     const telemetry =
       rawTelemetry &&
       (!media.recordingMetadata || rawTelemetry.cursorTrajectory || rawTelemetry.recordingEvents)
@@ -185,7 +196,6 @@ export async function loadVideoReviewSource(
     const historyProject = telemetry
       ? createReviewRecordingHistoryProject(telemetry, source, media.filename)
       : null;
-    signal.throwIfAborted();
     stage = 'workspace';
     const sourceKind = media.source.kind === 'project-export' ? 'export' : media.source.kind;
     const id =

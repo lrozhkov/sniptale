@@ -82,7 +82,7 @@ for (const size of viewports) {
         await expect(keyField).toHaveValue('');
         await expect(duplicate).toBeDisabled();
         await expect(button('gallery.videoReview.selectionInterval')).toBeDisabled();
-        await expect(button('gallery.videoReview.downloadSelection')).toBeDisabled();
+        await expect(button('gallery.videoReview.quickPreviewSelection')).toBeDisabled();
         await expect(plate).toHaveCount(0);
         expect(await keys()).toEqual([]);
       };

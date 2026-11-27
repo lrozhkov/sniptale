@@ -53,15 +53,22 @@ export async function acquireAssetResourceSession(): Promise<AssetResourceSessio
   };
 }
 
-/** Export and backup hold a reader through their complete asynchronous write/abort. */
-export async function runWithAssetResourceRead<T>(operation: () => Promise<T>): Promise<T> {
+/**
+ * Export and backup hold a reader through their complete asynchronous write/abort.
+ * `notifyOnRelease: false` only omits the advisory cleanup event for disposable nested leases;
+ * the Web Lock lease always releases and the operation's original error or result is preserved.
+ */
+export async function runWithAssetResourceRead<T>(
+  operation: () => Promise<T>,
+  options?: { notifyOnRelease?: boolean }
+): Promise<T> {
   const locks = resourceLocks();
   try {
     return await (locks
       ? locks.request(RESOURCE_GATE, { mode: 'shared' }, operation)
       : operation());
   } finally {
-    notifyReaderReleased();
+    if (options?.notifyOnRelease !== false) notifyReaderReleased();
   }
 }
 

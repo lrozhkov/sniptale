@@ -272,10 +272,16 @@ export async function persistedFocus(page: Page) {
 /** Opens the export section before invoking its chosen destination. */
 export async function clickReviewExport(
   button: (key: Parameters<typeof translate>[0]) => Locator,
-  destination: 'gallery.videoReview.exportVideo' | 'gallery.videoReview.downloadVideo'
+  destination:
+    | 'gallery.videoReview.exportVideo'
+    | 'gallery.videoReview.downloadVideo'
+    | 'gallery.videoReview.exportSelection'
 ) {
-  const opener = button('gallery.videoReview.exportSection');
-  await opener.and(opener.page().locator('[data-ui="gallery.videoReview.openExport"]')).click();
+  const exportButton = button('gallery.videoReview.exportSection');
+  const opener = exportButton.and(
+    exportButton.page().locator('[data-ui="gallery.videoReview.openExport"]')
+  );
+  if ((await opener.getAttribute('aria-pressed')) !== 'true') await opener.click();
   await button(destination).click();
 }
 

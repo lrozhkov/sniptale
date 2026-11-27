@@ -1526,3 +1526,115 @@ it('dispatches active-lane tools and single or batch Ctrl commands from the time
     await fixture.cleanup();
   }
 });
+
+it('opens Quick Preview from the toolbar without downloading, isolates keys, and restores focus', async () => {
+  const fixture = createEditorFixture(integration);
+  const origShowModal = HTMLDialogElement.prototype.showModal;
+  const origClose = HTMLDialogElement.prototype.close;
+  const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:quick-preview-int');
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  const previewFile = new File(['rendered'], 'clip_fragment-1.000-2.000.webm', {
+    type: 'video/webm',
+  });
+  integration.export.mockResolvedValue({
+    file: previewFile,
+    receipt: {
+      videoPackets: 10,
+      audioPackets: 0,
+      resultDuration: 1,
+      audioRanges: [],
+      revision: 1,
+      mediaId: null,
+      filename: 'clip_fragment-1.000-2.000.webm',
+      createdAt: 1,
+    },
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.selectRulerRange(1, 2);
+
+    const trigger = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-selection-slot="fragment"] button'
+    )!;
+    expect(trigger.getAttribute('aria-label')).toBe('gallery.videoReview.quickPreviewSelection');
+    expect(trigger.disabled).toBe(false);
+
+    await act(async () => trigger.click());
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[data-ui="gallery.videoReview.quickPreviewVideo"]')
+      ).not.toBeNull()
+    );
+
+    expect(integration.export).toHaveBeenCalledOnce();
+    expect(integration.export).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destination: 'preview',
+        selection: expect.objectContaining({ kind: 'range', start: 1, end: 2 }),
+      })
+    );
+    expect(integration.download).not.toHaveBeenCalled();
+
+    const modal = document.querySelector<HTMLDialogElement>(
+      '[data-ui="gallery.videoReview.quickPreview"]'
+    )!;
+    expect(modal).not.toBeNull();
+    expect(
+      modal.querySelector('[data-ui="gallery.videoReview.quickPreviewVideo"]')?.getAttribute('src')
+    ).toBe('blob:quick-preview-int');
+
+    // Compare after the admitted content flush so the assertion isolates the keyboard action.
+    const historyBeforeShortcut = structuredClone(fixture.snapshot.workspace.history);
+    const cursorBeforeShortcut = fixture.snapshot.workspace.cursor;
+    await act(async () => {
+      modal.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    });
+    expect(fixture.snapshot.workspace.history).toEqual(historyBeforeShortcut);
+    expect(fixture.snapshot.workspace.cursor).toBe(cursorBeforeShortcut);
+
+    // Explicit Download uses the exact displayed rendered File.
+    const downloadBtn = modal.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.quickPreviewDownload"]'
+    )!;
+    await act(async () => downloadBtn.click());
+    expect(integration.download).toHaveBeenCalledExactlyOnceWith(
+      previewFile,
+      'clip_fragment-1.000-2.000.webm',
+      undefined,
+      undefined,
+      expect.any(Function)
+    );
+
+    // Escape closes Quick Preview only and restores focus to trigger.
+    await act(async () => {
+      modal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[data-ui="gallery.videoReview.quickPreview"]')).toBeNull();
+    expect(revokeUrl).toHaveBeenCalledExactlyOnceWith('blob:quick-preview-int');
+    expect(fixture.back).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+    HTMLDialogElement.prototype.showModal = origShowModal;
+    HTMLDialogElement.prototype.close = origClose;
+    await fixture.cleanup();
+  }
+});

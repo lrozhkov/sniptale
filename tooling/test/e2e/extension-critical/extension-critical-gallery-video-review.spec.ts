@@ -393,7 +393,7 @@ test('gallery scissors drag, resize and undo preserve original media and indepen
     await button('gallery.videoReview.pointerTool').click();
     await timelineGesture(page, 4.1, 8.1);
     const fragmentDownload = page.waitForEvent('download');
-    await button('gallery.videoReview.downloadSelection').click();
+    await clickReviewExport(button, 'gallery.videoReview.exportSelection');
     const fragment = await fragmentDownload;
     expect(fragment.suggestedFilename()).toMatch(
       /^Sniptale_video-review_.*_fragment-4\.000-8\.000\.webm$/
@@ -1011,7 +1011,7 @@ test('quick editor exports an exact portrait fragment and exposes compact speed 
     await page.screenshot({ path: testInfo.outputPath('export-settings.png') });
     await timelineGesture(page, 0.25, 2.25);
     const downloading = page.waitForEvent('download');
-    await button('gallery.videoReview.downloadSelection').click();
+    await clickReviewExport(button, 'gallery.videoReview.exportSelection');
     const download = await downloading;
     await download.saveAs(testInfo.outputPath('exact-portrait.webm'));
     const bytes = await readFile(await download.path());
@@ -1850,7 +1850,7 @@ for (const variant of [
       await expect(dialog.locator('[data-ui="gallery.videoReview.focusRangePreview"]')).toHaveCount(
         0
       );
-      await expect(button('gallery.videoReview.downloadSelection')).toHaveCount(0);
+      await expect(button('gallery.videoReview.quickPreviewSelection')).toHaveCount(0);
       await dialog
         .locator('[data-review-header-track="originalAudio"] [data-review-track-select]')
         .click();
@@ -3973,7 +3973,7 @@ test('cut transition VFR fragment excludes cut and outside-fragment rasters', as
     for (const pixel of fullPixels) expect(pixel[0], JSON.stringify(fullPixels)).toBeLessThan(15);
     await timelineGesture(page, 1.7, 4.3);
     const downloading = page.waitForEvent('download');
-    await button('gallery.videoReview.downloadSelection').click();
+    await clickReviewExport(button, 'gallery.videoReview.exportSelection');
     const download = await downloading;
     await download.saveAs(testInfo.outputPath('vfr-fragment.webm'));
     const encoded = (await readFile(await download.path())).toString('base64');
@@ -4001,8 +4001,7 @@ test('cut transition VFR fragment excludes cut and outside-fragment rasters', as
     await timelineGesture(page, 1.9, 4.3);
     const unexpectedDownloads: string[] = [];
     page.on('download', (file) => unexpectedDownloads.push(file.suggestedFilename()));
-    await button('gallery.videoReview.downloadSelection').click();
-    await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
+    await clickReviewExport(button, 'gallery.videoReview.exportSelection');
     await expect(
       dialog.getByText(translate('gallery.videoReview.cutTransitionFramesUnavailable', 'en'), {
         exact: false,
