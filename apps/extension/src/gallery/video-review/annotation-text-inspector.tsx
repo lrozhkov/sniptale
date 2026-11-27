@@ -139,6 +139,7 @@ export function ReviewAnnotationTextInspector({ editor, clip, busy }: Props) {
     reviewInspectorActions(
       <>
         <ReviewButton
+          selectionAction="duplicate"
           label={translate('gallery.videoReview.annotationDuplicate')}
           className={reviewTextButtonClassName}
           disabled={disabled}

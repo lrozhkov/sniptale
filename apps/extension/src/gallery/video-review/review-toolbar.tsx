@@ -32,6 +32,7 @@ import type {
   EffectBundleCatalogEntry,
 } from '../../features/video/project/effect-bundle/catalog';
 import { ReviewPresetField } from './preset-drawer';
+import { reviewTrackToolButtons } from './keyboard-context';
 import { ReviewTrackControlsMenu } from './track-controls-menu';
 import { ReviewTimelineTools } from './edit-actions';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
@@ -136,6 +137,21 @@ type ToolbarProps = {
   setTrackVisibility(track: 'actions' | 'zoom' | 'audio', visible: boolean): void;
 };
 
+function syncReviewTrackToolShortcuts(container: HTMLDivElement | null) {
+  if (!container) return;
+  const tools = reviewTrackToolButtons(container);
+  tools.forEach((button, index) => {
+    const shortcut = String(index + 1);
+    if (button.getAttribute('aria-keyshortcuts') !== shortcut)
+      button.setAttribute('aria-keyshortcuts', shortcut);
+  });
+  for (const button of container.querySelectorAll<HTMLButtonElement>(
+    'button[data-review-track-tool][aria-keyshortcuts]'
+  )) {
+    if (!tools.includes(button)) button.removeAttribute('aria-keyshortcuts');
+  }
+}
+
 /** Tools, comment entry, fragment export, and the advanced shell share one quiet toolbar. */
 export function ReviewTimelineToolbar(props: ToolbarProps) {
   const busy = props.busy || props.composerBusy || props.editing.exporter.phase !== 'idle';
@@ -143,9 +159,21 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
   const advanced = props.advanced;
   const track = props.selectedTrack === undefined ? 'source' : props.selectedTrack;
   const features = resolveQuickEditEffectiveFeatures(advanced);
+  const editingToolsRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    syncReviewTrackToolShortcuts(editingToolsRef.current);
+  });
+  useLayoutEffect(() => {
+    const container = editingToolsRef.current;
+    if (!container) return;
+    const observer = new MutationObserver(() => syncReviewTrackToolShortcuts(container));
+    observer.observe(container, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, []);
   return (
     <>
       <div
+        ref={editingToolsRef}
         className="flex min-w-max flex-1 flex-nowrap items-center justify-center gap-0.5 px-2"
         data-ui="gallery.videoReview.editingTools"
       >
@@ -193,6 +221,7 @@ export function ReviewTimelineToolbar(props: ToolbarProps) {
         {track === 'source' ? props.trackTools : null}
         {track === 'source' && advanced.ui.mode === 'advanced' && props.sourceStyleTool ? (
           <ReviewButton
+            trackTool
             data-ui="gallery.videoReview.sourceStyleAdd"
             label={translate('gallery.videoReview.overlayStyle')}
             toolbarLabel={translate('gallery.videoReview.overlayStyle')}
@@ -457,6 +486,7 @@ const ReviewFocusToolPresentation = memo(function ReviewFocusToolPresentation(pr
       {focusOptions.map(({ type, available, label, icon: Icon }) => (
         <ReviewButton
           key={type}
+          trackTool
           label={translate(label)}
           toolbarLabel={translate(label)}
           title={props.hint ?? translate(label)}
@@ -470,6 +500,7 @@ const ReviewFocusToolPresentation = memo(function ReviewFocusToolPresentation(pr
       ))}
       {props.onAddKey ? (
         <ReviewButton
+          trackTool
           data-ui="gallery.videoReview.focusAddKey"
           label={translate('gallery.videoReview.focusAddKey')}
           toolbarLabel={translate('gallery.videoReview.focusAddKey')}
@@ -509,6 +540,7 @@ function ReviewAnnotationToolControl(props: {
         renderTrigger={(trigger) => (
           <ReviewButton
             {...trigger}
+            trackTool
             disabled={trigger.disabled || tool.available === false}
             data-ui="gallery.videoReview.annotationType"
             label={label}
@@ -529,6 +561,7 @@ function ReviewAnnotationToolControl(props: {
       />
       {tool.addText && (
         <ReviewButton
+          trackTool
           label={translate('gallery.videoReview.annotationTextAdd')}
           className={reviewTextButtonClassName}
           disabled={busy || tool.pending || tool.textAvailable === false}
@@ -677,6 +710,7 @@ function ReviewOriginalAudioTool({
       label={translate('gallery.videoReview.volume')}
     >
       <ReviewButton
+        trackTool
         label={translate('gallery.videoReview.originalAudioRange')}
         toolbarLabel={translate('gallery.videoReview.volume')}
         title={volumeHint ?? translate('gallery.videoReview.originalAudioRange')}

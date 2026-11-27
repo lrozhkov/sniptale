@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
-import { act, Profiler, useLayoutEffect, useState } from 'react';
+import { act, Profiler, useContext, useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import {
   ReviewSelectionActionsSurface,
   ReviewSelectionActionsToolbar,
+  ReviewTimelineMultiSelectionContext,
   useReviewSelectionActions,
 } from './selection-actions';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
@@ -404,6 +405,268 @@ it('scopes dismissal to its selection and restores commands through reselect and
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('guards multi-selection deletion and labels the active shortcut slots', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const batchDelete = vi.fn();
+  const setDeleteAction = (slot: { current: (() => void) | null }, action: (() => void) | null) => {
+    slot.current = action;
+  };
+  let batchDeleteEnabled = true;
+  const visible = vi
+    .spyOn(HTMLElement.prototype, 'getClientRects')
+    .mockReturnValue({ length: 1 } as DOMRectList);
+  function MultiHarness({ enabled }: { enabled: boolean }) {
+    const group = useContext(ReviewTimelineMultiSelectionContext);
+    useLayoutEffect(() => {
+      if (!group) return;
+      const deleteAction = group.deleteAction;
+      setDeleteAction(deleteAction, enabled ? batchDelete : null);
+      return () => setDeleteAction(deleteAction, null);
+    }, [group, enabled]);
+    return (
+      <div data-ui="gallery.videoReview.timeline">
+        <div data-ui="gallery.videoReview.toolbar">
+          <ReviewSelectionActionsToolbar />
+        </div>
+        <div
+          data-review-track="source"
+          onPointerDownCapture={(event) => {
+            group?.captureModified(event);
+          }}
+        >
+          <button data-review-removal-key="edit:a">A</button>
+          <button data-review-removal-key="edit:b">B</button>
+        </div>
+        <textarea />
+      </div>
+    );
+  }
+  const renderHarness = () =>
+    act(async () =>
+      root.render(
+        <div data-ui="gallery.videoReview.dialog">
+          <ReviewSelectionActionsSurface
+            selection={{ kind: 'edit', id: 'a' }}
+            visible
+            disabled={false}
+            onSelectInterval={vi.fn()}
+          >
+            <MultiHarness enabled={batchDeleteEnabled} />
+            <ReviewInspectorSections
+              sections={[
+                reviewInspectorActions(
+                  <>
+                    <ReviewButton label="Copy" selectionAction="duplicate" onClick={vi.fn()} />
+                    <ReviewButton label="Remove" selectionAction="delete" onClick={vi.fn()} />
+                  </>
+                ),
+              ]}
+            />
+          </ReviewSelectionActionsSurface>
+        </div>
+      )
+    );
+  try {
+    await renderHarness();
+    const panel = host.querySelector('[data-ui="gallery.videoReview.selectionActions"]')!;
+    expect(
+      panel
+        .querySelector('[data-selection-slot="interval"] button')
+        ?.getAttribute('aria-keyshortcuts')
+    ).toMatch(/^(Control|Meta)\+I$/);
+    expect(
+      panel
+        .querySelector(
+          '[data-selection-slot="duplicate"] button[data-selection-action="duplicate"]'
+        )
+        ?.getAttribute('aria-keyshortcuts')
+    ).toMatch(/^(Control|Meta)\+D$/);
+    expect(
+      panel
+        .querySelector('[data-selection-slot="duplicate"] .review-selection-action-fallback')
+        ?.hasAttribute('aria-keyshortcuts')
+    ).toBe(false);
+    const deleteButton = panel.querySelector<HTMLButtonElement>(
+      '[data-selection-slot="delete"] button[data-selection-action="delete"]'
+    );
+    expect(deleteButton?.getAttribute('aria-label')).toBe('Remove');
+    expect(deleteButton?.getAttribute('aria-keyshortcuts')).toMatch(
+      /^Delete Backspace (Control|Meta)\+Backspace$/
+    );
+
+    const [first, second] = host.querySelectorAll<HTMLButtonElement>('[data-review-removal-key]');
+    await act(async () => {
+      first!.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })
+      );
+      second!.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })
+      );
+    });
+    const dispatch = (target: Element, key: string, options: KeyboardEventInit = {}) => {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        bubbles: true,
+        cancelable: true,
+        ...options,
+      });
+      target.dispatchEvent(event);
+      return event;
+    };
+    const textarea = host.querySelector('textarea')!;
+    expect(dispatch(textarea, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(dispatch(first!, 'Delete', { ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(
+      false
+    );
+    expect(dispatch(first!, 'Backspace', { altKey: true }).defaultPrevented).toBe(false);
+    expect(dispatch(first!, 'Backspace', { isComposing: true }).defaultPrevented).toBe(false);
+    expect(dispatch(first!, 'Process').defaultPrevented).toBe(false);
+    expect(batchDelete).not.toHaveBeenCalled();
+
+    expect(dispatch(first!, 'Backspace', { ctrlKey: true, repeat: true }).defaultPrevented).toBe(
+      true
+    );
+    expect(batchDelete).not.toHaveBeenCalled();
+    expect(dispatch(first!, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(batchDelete).toHaveBeenCalledTimes(1);
+
+    // Without a batch delete command, plain Delete still blocks single fallback while Ctrl+Backspace is unconsumed.
+    batchDeleteEnabled = false;
+    await renderHarness();
+    expect(dispatch(first!, 'Delete').defaultPrevented).toBe(true);
+    expect(dispatch(first!, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(batchDelete).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    visible.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('disables interval when bounds are unavailable and skips inactive checks', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  type Selection = import('../../features/video/review/types').ReviewSelection;
+  let selection: Selection = { kind: 'none' };
+  let visible = true;
+  let disabled = false;
+  let pending = false;
+  let tick = 0;
+  const selectInterval = vi.fn();
+  const remove = vi.fn();
+  const canSelectInterval = vi.fn((keys: readonly string[]) => keys.length > 1);
+  const visibleRects = vi
+    .spyOn(HTMLElement.prototype, 'getClientRects')
+    .mockReturnValue({ length: 1 } as DOMRectList);
+  function Harness() {
+    const group = useContext(ReviewTimelineMultiSelectionContext);
+    return (
+      <div data-ui="gallery.videoReview.timeline" data-tick={tick}>
+        <div data-ui="gallery.videoReview.toolbar">
+          <ReviewSelectionActionsToolbar />
+        </div>
+        <div
+          data-review-track="focus"
+          onPointerDownCapture={(event) => {
+            group?.captureModified(event);
+          }}
+        >
+          <button data-cursor-focus-key="a">A</button>
+          <button data-cursor-focus-key="b">B</button>
+        </div>
+      </div>
+    );
+  }
+  const render = () =>
+    act(async () =>
+      root.render(
+        <div data-ui="gallery.videoReview.dialog">
+          <ReviewSelectionActionsSurface
+            selection={selection}
+            visible={visible}
+            disabled={disabled}
+            canSelectInterval={canSelectInterval}
+            onSelectInterval={pending ? undefined : (keys) => selectInterval(keys)}
+          >
+            <Harness />
+            <ReviewInspectorSections
+              sections={[
+                reviewInspectorActions(
+                  <ReviewButton label="Remove" selectionAction="delete" onClick={remove} />
+                ),
+              ]}
+            />
+          </ReviewSelectionActionsSurface>
+        </div>
+      )
+    );
+  try {
+    // Inactive/none/disabled/pending states never compute interval bounds.
+    await render();
+    const intervalButton = () =>
+      host.querySelector<HTMLButtonElement>('[data-selection-slot="interval"] button')!;
+    expect(intervalButton().disabled).toBe(true);
+    expect(intervalButton().hasAttribute('aria-keyshortcuts')).toBe(false);
+    expect(canSelectInterval).not.toHaveBeenCalled();
+
+    selection = { kind: 'cursor-focus', id: 'a', time: 1 };
+    visible = false;
+    await render();
+    visible = true;
+    disabled = true;
+    await render();
+    disabled = false;
+    pending = true;
+    await render();
+    expect(canSelectInterval).not.toHaveBeenCalled();
+
+    // Point selection disables interval and omits shortcut metadata while keeping other commands active.
+    pending = false;
+    await render();
+    expect(canSelectInterval).toHaveBeenCalledTimes(1);
+    expect(canSelectInterval).toHaveBeenLastCalledWith([]);
+    expect(intervalButton().disabled).toBe(true);
+    expect(intervalButton().hasAttribute('aria-keyshortcuts')).toBe(false);
+    const label = intervalButton().getAttribute('aria-label');
+    expect(label).toBeTruthy();
+    const deleteButton = host.querySelector<HTMLButtonElement>(
+      '[data-selection-slot="delete"] button[data-selection-action="delete"]'
+    )!;
+    expect(deleteButton.disabled).toBe(false);
+    await act(async () => deleteButton.click());
+    expect(remove).toHaveBeenCalledTimes(1);
+
+    // Unrelated parent re-renders (e.g. playhead updates) do not recompute interval bounds.
+    tick += 1;
+    await render();
+    expect(canSelectInterval).toHaveBeenCalledTimes(1);
+
+    // Multi-selection that yields valid bounds enables interval and restores shortcut metadata.
+    const second = host.querySelector<HTMLButtonElement>('[data-cursor-focus-key="b"]')!;
+    await act(async () => {
+      second.dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })
+      );
+    });
+    expect(intervalButton().disabled).toBe(false);
+    expect(intervalButton().getAttribute('aria-keyshortcuts')).toMatch(/^(Control|Meta)\+I$/);
+    expect(intervalButton().getAttribute('aria-label')).toBe(label);
+    await act(async () => intervalButton().click());
+    expect(selectInterval).toHaveBeenCalledWith(['cursor-focus:a', 'cursor-focus:b']);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    visibleRects.mockRestore();
     vi.unstubAllGlobals();
   }
 });

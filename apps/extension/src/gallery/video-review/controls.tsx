@@ -18,6 +18,7 @@ import {
 } from './interval-timing';
 import { Clock3 } from 'lucide-react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
+import { reviewPrimaryModifierAriaKey } from './keyboard-context';
 
 import {
   getControlPrimaryButtonClassName,
@@ -234,6 +235,7 @@ export const reviewSelectFieldClassName = 'w-full min-w-0';
 /** Same control language as the gallery inspector, with a stable accessible label. */
 export function ReviewButton({
   selectionAction,
+  trackTool = false,
   label,
   primary = false,
   chrome = false,
@@ -245,6 +247,8 @@ export function ReviewButton({
 }: ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
   selectionAction?: ReviewSelectionCommand;
+  /** Marks an active-lane timeline tool slot for numbered 1–9 keyboard activation. */
+  trackTool?: boolean;
   primary?: boolean;
   chrome?: boolean;
   toolbarLabel?: string | undefined;
@@ -257,6 +261,13 @@ export function ReviewButton({
   const tone = primary
     ? getControlPrimaryButtonClassName()
     : getControlSecondaryButtonClassName({ density: 'compact' });
+  const shortcut =
+    props['aria-keyshortcuts'] ??
+    (selectionAction === 'duplicate'
+      ? reviewPrimaryModifierAriaKey('D')
+      : selectionAction === 'delete'
+        ? `Delete Backspace ${reviewPrimaryModifierAriaKey('Backspace')}`
+        : undefined);
   const button = (
     <button
       type="button"
@@ -265,8 +276,10 @@ export function ReviewButton({
       role={menuItem ? 'menuitem' : undefined}
       data-review-toolbar-button={toolbarLabel === undefined ? undefined : ''}
       data-toolbar-priority={toolbarLabel === undefined ? undefined : toolbarPriority}
+      data-review-track-tool={trackTool ? '' : undefined}
       {...props}
       {...press.props}
+      aria-keyshortcuts={shortcut}
       data-command-press=""
       data-pressing={press.pressed ? 'true' : undefined}
       data-command-chrome={chrome ? 'true' : undefined}

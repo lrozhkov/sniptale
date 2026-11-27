@@ -1,7 +1,16 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { reviewTimeLabel } from './controls';
+import { formatReviewAriaKeyshortcuts } from './keyboard-context';
 import './timeline-hints.css';
+
+function formatReviewTimelineHintText(target: HTMLElement, raw: string): string {
+  const shortcut = formatReviewAriaKeyshortcuts(target.getAttribute('aria-keyshortcuts'));
+  if (!shortcut) return raw;
+  const [first, ...rest] = raw.split('\n');
+  if (!first || first.includes(`(${shortcut})`)) return raw;
+  return [`${first} (${shortcut})`, ...rest].join('\n');
+}
 
 /** Lane owners supply content; one surface owns hint timing, placement and dismissal. */
 export function reviewTimelineHint(label: string, start: number, end?: number, detail?: string) {
@@ -30,6 +39,7 @@ export function ReviewTimelineHints() {
     if (!surface) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let active: HTMLElement | null = null;
+    let hadReviewHint = false;
     let nativeTitle: string | null = null;
     let gesturing = false;
     const ancestorTitles = new Map<Element, string>();
@@ -48,14 +58,18 @@ export function ReviewTimelineHints() {
       for (const [node, title] of ancestorTitles) node.setAttribute('title', title);
       ancestorTitles.clear();
       active = null;
+      hadReviewHint = false;
       nativeTitle = null;
       describedBy = null;
       setHint(null);
     };
     const watchHint = new MutationObserver(() => {
       const target = active;
-      const text = target?.dataset['reviewHint'];
-      if (!target || !text?.trim()) return hide();
+      const raw = hadReviewHint
+        ? target?.dataset['reviewHint']
+        : target?.dataset['reviewNativeHint'];
+      if (!target || !raw?.trim()) return hide();
+      const text = formatReviewTimelineHintText(target, raw);
       setHint((current) =>
         current?.target === target && current.text !== text ? { ...current, text } : current
       );
@@ -84,8 +98,9 @@ export function ReviewTimelineHints() {
         target.getAttribute('aria-label');
       if (!text?.trim()) return;
       active = target;
-      if (target.hasAttribute('data-review-hint'))
-        watchHint.observe(target, { attributeFilter: ['data-review-hint'] });
+      hadReviewHint = target.hasAttribute('data-review-hint');
+      if (hadReviewHint || target.hasAttribute('aria-keyshortcuts'))
+        watchHint.observe(target, { attributeFilter: ['data-review-hint', 'aria-keyshortcuts'] });
       nativeTitle = target.getAttribute('title');
       describedBy = target.getAttribute('aria-describedby');
       target.setAttribute('data-review-native-hint', text);
@@ -104,8 +119,9 @@ export function ReviewTimelineHints() {
       timer = setTimeout(() => {
         if (!target.isConnected) return hide();
         target.setAttribute('aria-describedby', [describedBy, id].filter(Boolean).join(' '));
+        const raw = target.dataset['reviewHint'] ?? text;
         setHint({
-          text: target.dataset['reviewHint'] ?? text,
+          text: formatReviewTimelineHintText(target, raw),
           target,
           host: surface.closest('dialog') ?? document.body,
         });

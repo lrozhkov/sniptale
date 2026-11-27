@@ -120,6 +120,7 @@ export function ReviewTimelineTools(props: {
       {props.sourceTools !== false ? (
         <>
           <ReviewButton
+            trackTool
             label={translate('gallery.videoReview.cutMode')}
             toolbarLabel={translate('gallery.videoReview.toolbarCut')}
             title={props.cutHint ?? translate('gallery.videoReview.cutGesture')}
@@ -131,6 +132,7 @@ export function ReviewTimelineTools(props: {
             <Scissors size={16} />
           </ReviewButton>
           <ReviewButton
+            trackTool
             label={translate('gallery.videoReview.transitionMode')}
             toolbarLabel={translate('gallery.videoReview.transitionMode')}
             title={props.transitionHint ?? translate('gallery.videoReview.transitionMode')}
@@ -145,6 +147,7 @@ export function ReviewTimelineTools(props: {
             label={translate('gallery.videoReview.speedMode')}
           >
             <ReviewButton
+              trackTool
               label={translate('gallery.videoReview.speedMode')}
               toolbarLabel={translate('gallery.videoReview.speedMode')}
               title={props.speedHint ?? translate('gallery.videoReview.speedMode')}

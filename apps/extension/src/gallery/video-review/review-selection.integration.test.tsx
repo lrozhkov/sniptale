@@ -1061,6 +1061,22 @@ it('opens a focused key draft after a timeline group selection', async () => {
       );
     expect(fixture.host.querySelector(batch)).not.toBeNull();
 
+    // Telemetry groups cannot be removed. Delete must not fall back to the active marker.
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    await act(async () => {
+      plane.focus();
+      plane.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    });
+    expect(fixture.host.querySelector(batch)).not.toBeNull();
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.interactionTimeline?.overrides
+    ).toEqual([]);
+    expect(
+      fixture.host.querySelectorAll('[data-review-track="keyboard"] [data-review-action-key]')
+    ).toHaveLength(2);
+
     const add = fixture.host.querySelector<HTMLButtonElement>(
       '[data-ui="gallery.videoReview.toolbar"] button[aria-label="gallery.videoReview.addKeyPress"]'
     );
@@ -1349,6 +1365,164 @@ it('dismisses the effect draft and aborts audition when switching between two mu
     expect(processing()).toEqual(before);
     expect(integration.history.mock.calls).toHaveLength(historyMoves);
   } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('dispatches active-lane tools and single or batch Ctrl commands from the timeline', async () => {
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const { createQuickEditAudioClip } = await import('../../features/video/review/advanced/audio');
+  const content = createQuickEditAdvancedContent();
+  content.audio.music = ['a', 'b'].map((id, index) =>
+    createQuickEditAudioClip({
+      id,
+      assetId: `asset:${id}`,
+      timelineStart: index * 1.1,
+      duration: 0.8,
+      endMax: 4,
+    })
+  );
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seed-music',
+        at: 0,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  const send = (target: Element, key: string, options: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...options,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const clipCount = () =>
+    fixture.liveSession.getSnapshot().document.advancedContent.audio.music.length;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const inspector = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.inspector"]'
+    )!;
+    const tools = Array.from(
+      fixture.host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.editingTools"] button[data-review-track-tool]'
+      )
+    );
+    expect(tools.map((button) => button.getAttribute('aria-keyshortcuts'))).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+    ]);
+
+    // Switch to keyboard lane: digit 1 activates Add Key only when focus is inside the timeline.
+    await act(async () => {
+      fixture.host
+        .querySelector<HTMLButtonElement>(
+          '[data-review-header-track="keyboard"] [data-review-track-select]'
+        )!
+        .click();
+    });
+    const keyboardTools = Array.from(
+      fixture.host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.editingTools"] button[data-review-track-tool]'
+      )
+    );
+    expect(keyboardTools[0]?.getAttribute('aria-label')).toBe('gallery.videoReview.addKeyPress');
+    expect(keyboardTools[0]?.getAttribute('aria-keyshortcuts')).toBe('1');
+    const keyInput = () =>
+      fixture.host.querySelector<HTMLInputElement>(
+        '[aria-label="gallery.videoReview.chooseChordKey"]'
+      );
+    await act(async () => {
+      inspector.tabIndex = -1;
+      inspector.focus();
+      expect(send(inspector, '1', { code: 'Digit1' }).defaultPrevented).toBe(false);
+    });
+    expect(keyInput()).toBeNull();
+    await act(async () => {
+      plane.focus();
+      expect(send(plane, '1', { code: 'Digit1' }).defaultPrevented).toBe(true);
+    });
+    expect(keyInput()?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput());
+
+    // Pending keyboard draft blocks new Ctrl/Cmd and digit shortcuts even if focus returns to timeline.
+    await act(async () => {
+      plane.focus();
+      expect(send(plane, '1', { code: 'Digit1' }).defaultPrevented).toBe(false);
+      expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(send(plane, 'i', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    });
+    // Escape cancels the pending draft cleanly.
+    await act(async () => {
+      keyInput()!.focus();
+      keyInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(keyInput()).toBeNull();
+
+    // Ctrl+D and Ctrl+Backspace are not consumed when no selection action is active.
+    await act(async () => {
+      plane.focus();
+      expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    });
+
+    // Single selection: Ctrl+D duplicates and Ctrl+I selects interval.
+    const clipA = () => fixture.host.querySelector<HTMLElement>('[data-audio-id="a"]')!;
+    await act(async () => {
+      clipA().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(clipCount()).toBe(2);
+    await act(async () => {
+      plane.focus();
+      expect(send(plane, 'i', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(true);
+    });
+    await act(async () => {
+      expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(true);
+    });
+    expect(clipCount()).toBe(3);
+
+    // Multi-selection: Ctrl+Backspace removes the selected group through the batch delete owner.
+    const clipB = () => fixture.host.querySelector<HTMLElement>('[data-audio-id="b"]')!;
+    const batch = '[data-ui="gallery.videoReview.timelineBatchInspector"]';
+    for (const clip of [clipA(), clipB()])
+      Object.assign(clip, { getClientRects: () => [new DOMRect(0, 0, 100, 30)] });
+    await act(async () => {
+      clipA().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await act(async () => {
+      clipB().dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })
+      );
+    });
+    expect(fixture.host.querySelector(batch)).not.toBeNull();
+    await act(async () => {
+      expect(send(clipB(), 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(true);
+    });
+    await act(async () => {});
+    expect(clipCount()).toBe(1);
+    expect(fixture.host.querySelector(batch)).toBeNull();
+  } finally {
+    Element.prototype.scrollIntoView = scrollIntoView;
     await fixture.cleanup();
   }
 });

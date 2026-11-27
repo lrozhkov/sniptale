@@ -7,9 +7,11 @@ import { useReviewEditorShortcuts } from './use-review-shortcuts';
 import { createReviewCommandFixture } from './editor-fixture.test-support';
 import {
   focusReviewRegion,
+  isReviewDeleteShortcut,
   reviewKeyboardTarget,
   reviewOwnsKeys,
   reviewOwnsPlaybackKeys,
+  reviewTrackToolDigit,
 } from './keyboard-context';
 
 it('keeps editor shortcuts inactive while the initial mode choice owns the dialog', () => {
@@ -259,3 +261,80 @@ it.each(['presetDrawer', 'pointDrawer'])(
     }
   }
 );
+
+it('yields to portaled overlays inside the modal scope without reacting to background layers', () => {
+  const outer = document.createElement('dialog');
+  outer.open = true;
+  const editor = document.createElement('div');
+  editor.dataset['ui'] = 'gallery.videoReview.dialog';
+  const trigger = document.createElement('button');
+  trigger.setAttribute('aria-haspopup', 'menu');
+  trigger.setAttribute('aria-expanded', 'false');
+  editor.append(trigger);
+  outer.append(editor);
+  document.body.append(outer);
+  const modalPortal = document.createElement('div');
+  modalPortal.setAttribute('role', 'menu');
+  const backgroundLayer = document.createElement('div');
+  backgroundLayer.setAttribute('role', 'menu');
+  try {
+    expect(reviewKeyboardTarget({ target: trigger })).toBe(trigger);
+    expect(reviewOwnsKeys(trigger)).toBe(false);
+    document.body.append(backgroundLayer);
+    expect(reviewKeyboardTarget({ target: trigger })).toBe(trigger);
+    outer.append(modalPortal);
+    expect(reviewKeyboardTarget({ target: trigger })).toBeNull();
+    modalPortal.remove();
+    expect(reviewKeyboardTarget({ target: trigger })).toBe(trigger);
+    trigger.setAttribute('aria-expanded', 'true');
+    expect(reviewOwnsKeys(trigger)).toBe(true);
+  } finally {
+    backgroundLayer.remove();
+    modalPortal.remove();
+    outer.remove();
+  }
+});
+
+it('matches layout digits and guarded delete chords without capturing punctuation or browser chords', () => {
+  expect(reviewTrackToolDigit({ key: '1', altKey: false, ctrlKey: false, metaKey: false })).toBe(1);
+  expect(reviewTrackToolDigit({ key: '6', altKey: false, ctrlKey: false, metaKey: false })).toBe(6);
+  expect(
+    reviewTrackToolDigit({ key: '0', altKey: false, ctrlKey: false, metaKey: false })
+  ).toBeNull();
+  expect(
+    reviewTrackToolDigit({ key: '!', altKey: false, ctrlKey: false, metaKey: false })
+  ).toBeNull();
+  expect(
+    reviewTrackToolDigit({ key: '1', altKey: false, ctrlKey: true, metaKey: false })
+  ).toBeNull();
+  expect(
+    reviewTrackToolDigit({ key: '1', altKey: true, ctrlKey: false, metaKey: false })
+  ).toBeNull();
+  expect(
+    reviewTrackToolDigit({ key: '1', altKey: false, ctrlKey: false, metaKey: true })
+  ).toBeNull();
+
+  const key = (init: Partial<KeyboardEvent>) => ({
+    defaultPrevented: false,
+    isComposing: false,
+    key: 'Delete',
+    altKey: false,
+    shiftKey: false,
+    ctrlKey: false,
+    metaKey: false,
+    ...init,
+  });
+  expect(isReviewDeleteShortcut(key({ key: 'Delete' }))).toBe(true);
+  expect(isReviewDeleteShortcut(key({ key: 'Backspace' }))).toBe(true);
+  expect(isReviewDeleteShortcut(key({ key: 'Backspace', ctrlKey: true }))).toBe(true);
+  expect(isReviewDeleteShortcut(key({ key: 'Backspace', metaKey: true }))).toBe(true);
+  expect(isReviewDeleteShortcut(key({ key: 'Delete', ctrlKey: true, shiftKey: true }))).toBe(false);
+  expect(isReviewDeleteShortcut(key({ key: 'Delete', ctrlKey: true }))).toBe(false);
+  expect(isReviewDeleteShortcut(key({ key: 'Backspace', altKey: true }))).toBe(false);
+  expect(isReviewDeleteShortcut(key({ key: 'Backspace', shiftKey: true }))).toBe(false);
+  expect(isReviewDeleteShortcut(key({ key: 'Backspace', ctrlKey: true, metaKey: true }))).toBe(
+    false
+  );
+  expect(isReviewDeleteShortcut(key({ key: 'Process' }))).toBe(false);
+  expect(isReviewDeleteShortcut(key({ key: 'Backspace', isComposing: true }))).toBe(false);
+});

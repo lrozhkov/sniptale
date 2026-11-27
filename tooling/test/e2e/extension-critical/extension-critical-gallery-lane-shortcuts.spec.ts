@@ -1,0 +1,228 @@
+import { expect, test } from '@playwright/test';
+import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
+import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
+import { translate } from '../support/catalog-fixture';
+import { startHostServer } from '../support/host-server';
+import { seedReviewVideo } from '../support/quick-editor-media-fixture';
+import { persistedReviewContent } from '../support/voiceover-speech-fixture';
+
+const viewports = [
+  ...PRIMARY_BROWSER_VIEWPORTS.map(({ size }) => size),
+  { width: 1024, height: 560 },
+];
+for (const size of viewports) {
+  const locale = size.width === 1920 ? 'en' : 'ru';
+  const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+  test(`invokes tools of the focused Gallery timeline at ${size.width}×${size.height}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize(size);
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': locale },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const button = (key: Parameters<typeof translate>[0]) =>
+        dialog.getByRole('button', { name: label(key), exact: true });
+      await button('gallery.videoReview.advancedEditing').click();
+
+      const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+      const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+      const seek = async (seconds: number) => {
+        const box = (await ruler.boundingBox())!;
+        const duration = Number(await plane.getAttribute('aria-valuemax'));
+        await page.mouse.click(box.x + (box.width * seconds) / duration, box.y + 12);
+      };
+      const selectTrack = async (name: string) => {
+        const select = dialog.locator(
+          `[data-review-header-track="${name}"] [data-review-track-select]`
+        );
+        await select.scrollIntoViewIfNeeded();
+        await select.click();
+      };
+      const tools = dialog.locator('[data-ui="gallery.videoReview.editingTools"]');
+      const tool = (key: Parameters<typeof translate>[0]) =>
+        tools.getByRole('button', { name: label(key), exact: true });
+      const press = async (key: string) => {
+        await plane.focus();
+        await expect(plane).toBeFocused();
+        await page.keyboard.press(key);
+      };
+      const toolNumbers = () =>
+        tools
+          .locator('button[aria-keyshortcuts]')
+          .evaluateAll((buttons) =>
+            buttons.map((entry) => entry.getAttribute('aria-keyshortcuts'))
+          );
+
+      await selectTrack('source');
+      await seek(2);
+      const styleAdd = dialog.locator('[data-ui="gallery.videoReview.sourceStyleAdd"]');
+      await expect(styleAdd).toBeEnabled();
+      await expect(styleAdd).toHaveAttribute('aria-keyshortcuts', '5');
+      expect(await toolNumbers()).toEqual(['1', '2', '3', '4', '5']);
+      await styleAdd.hover();
+      const hint = dialog.getByRole('tooltip');
+      await expect(hint).toContainText(label('gallery.videoReview.overlayStyle'));
+      await expect(hint).toContainText('5');
+      await page.screenshot({ path: info.outputPath('lane-shortcut-hint.png'), fullPage: false });
+      const styleBlocks = dialog.locator('[data-ui="gallery.videoReview.sourceStyleBlock"]');
+      await press('5');
+      await expect(styleBlocks).toHaveCount(1);
+      if (size.width === 1920) {
+        await press('Control+i');
+        await expect(
+          dialog.locator('[data-ui="gallery.videoReview.playbackRangeOverlay"]')
+        ).toBeVisible();
+      }
+
+      await selectTrack('zoom');
+      await expect(tool('gallery.videoReview.zoomRegionLabel')).toHaveAttribute(
+        'aria-keyshortcuts',
+        '1'
+      );
+      const focusAddKey = tools.locator('button[aria-keyshortcuts="6"]');
+      await expect(focusAddKey).toBeDisabled();
+      expect(await toolNumbers()).toEqual(['1', '2', '3', '4', '5', '6']);
+      await press('6');
+      await expect(plane).toBeFocused();
+      await expect(focusAddKey).toBeDisabled();
+
+      if (size.width === 1920) {
+        await seek(6);
+        await press('1');
+        await expect
+          .poll(async () => (await persistedReviewContent(page))?.zoom.regions.length)
+          .toBe(1);
+        const [region] = (await persistedReviewContent(page))!.zoom.regions;
+        await seek((region!.start + region!.end) / 2);
+        await expect(focusAddKey).toBeEnabled();
+        await press('6');
+        const marker = dialog.locator('[data-focus-key]:not([data-focus-boundary-mark])');
+        await expect(marker).toHaveCount(1);
+        await marker.click();
+        await expect(marker).toHaveAttribute('aria-pressed', 'true');
+        await expect(button('gallery.videoReview.selectionInterval')).toBeDisabled();
+        const consumed = await plane.evaluate((node) => {
+          node.focus();
+          const event = new KeyboardEvent('keydown', {
+            key: 'i',
+            code: 'KeyI',
+            ctrlKey: true,
+            bubbles: true,
+            cancelable: true,
+          });
+          node.dispatchEvent(event);
+          return event.defaultPrevented;
+        });
+        expect(consumed).toBe(false);
+      }
+
+      await selectTrack(size.width === 1920 ? 'cursorMotion' : 'keyboard');
+      await seek(5);
+      const keyShortcut = size.width === 1920 ? '4' : '1';
+      const addKey = tool('gallery.videoReview.addKeyPress');
+      await expect(addKey).toHaveAttribute('aria-keyshortcuts', keyShortcut);
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+      const chord = inspector.locator('[data-ui="gallery.videoReview.keyboardChord"]');
+      const key = chord.getByRole('combobox').first();
+      const zoom = dialog.getByRole('slider', {
+        name: label('videoEditor.timeline.zoom'),
+        exact: true,
+      });
+      await zoom.focus();
+      await page.keyboard.press(keyShortcut);
+      await expect(zoom).toBeFocused();
+      await expect(chord).toBeHidden();
+      await press('Control+1');
+      await expect(chord).toBeHidden();
+      await press('Shift+Digit1');
+      await expect(chord).toBeHidden();
+      await press(keyShortcut);
+      await expect(key).toBeFocused();
+      await expect(key).toHaveValue('');
+      await press(keyShortcut);
+      await expect(plane).toBeFocused();
+      await expect(key).toBeVisible();
+      await key.fill(keyShortcut);
+      await expect(key).toHaveValue(keyShortcut);
+      await expect(page.getByRole('listbox')).toBeVisible();
+      await key.press('Escape');
+      await key.fill('Q');
+      await page.getByRole('option', { name: 'Q', exact: true }).click();
+
+      const timeline = async () => (await persistedReviewContent(page))?.interactionTimeline;
+      await expect.poll(async () => (await timeline())?.presses.length).toBe(1);
+      await press('Control+d');
+      await expect
+        .poll(async () => (await timeline())?.presses.map((item) => item.keys))
+        .toEqual([['Q'], ['Q']]);
+      await press('Control+Backspace');
+      await expect
+        .poll(async () => (await timeline())?.overrides.filter((item) => !item.enabled).length)
+        .toBe(1);
+
+      if (size.width === 1920) {
+        await selectTrack('annotationEffects');
+        await seek(8);
+        const addAnnotation = tool('gallery.videoReview.annotationEffectsAdd');
+        await expect(addAnnotation).toHaveAttribute('aria-keyshortcuts', '1');
+        await press('1');
+        const drawer = dialog.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+        const search = drawer.getByRole('searchbox');
+        await expect(search).toBeVisible();
+        await search.press('1');
+        await expect(search).toHaveValue('1');
+        await drawer
+          .getByRole('button', { name: label('common.actions.cancel'), exact: true })
+          .click();
+        await expect(drawer).toBeHidden();
+        await expect(addAnnotation).toBeFocused();
+      }
+
+      const more = button('gallery.videoReview.moreActions');
+      await more.focus();
+      await page.keyboard.press('ArrowDown');
+      const menu = page.getByRole('menu', {
+        name: label('gallery.videoReview.moreActions'),
+        exact: true,
+      });
+      await menu
+        .getByRole('menuitem', { name: label('gallery.keyboard.title'), exact: true })
+        .click();
+      const help = dialog.locator('[data-ui="gallery.videoReview.keyboardHelp"]');
+      await expect(help).toBeVisible();
+      await expect(help).toContainText(/1[–-]9/);
+      await expect(help).toContainText(/Ctrl\s*\+\s*D/i);
+      if (size.height === 560) {
+        const bounds = await help.evaluate((node) => {
+          node.scrollTop = node.scrollHeight;
+          return {
+            client: node.clientHeight,
+            scroll: node.scrollHeight,
+            top: node.scrollTop,
+          };
+        });
+        expect(bounds.client).toBeLessThanOrEqual(size.height - 40);
+        if (bounds.scroll > bounds.client) expect(bounds.top).toBeGreaterThan(0);
+      }
+      await page.screenshot({ path: info.outputPath('lane-shortcut-help.png'), fullPage: false });
+      await help.getByRole('button', { name: label('common.actions.close'), exact: true }).click();
+      await expect(help).toBeHidden();
+      await expect(more).toBeFocused();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+        size.width
+      );
+    } finally {
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}

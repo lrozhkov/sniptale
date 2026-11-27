@@ -83,3 +83,50 @@ it('updates open hints, dismisses gestures and restores native descriptions', as
     vi.unstubAllGlobals();
   }
 });
+
+it('shows formatted shortcut hints on hover and keyboard focus without altering accessible labels', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <dialog open>
+          <section data-ui="gallery.videoReview.timeline">
+            <ReviewTimelineHints />
+            <button aria-label="Cut" title="Cut" aria-keyshortcuts="1">
+              Cut
+            </button>
+            <button aria-label="Duplicate" title="Duplicate" aria-keyshortcuts="Control+D">
+              Duplicate
+            </button>
+          </section>
+        </dialog>
+      )
+    );
+    const [cut, duplicate] = host.querySelectorAll('button');
+    act(() => cut!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Cut (1)');
+    expect(cut!.getAttribute('aria-label')).toBe('Cut');
+    await act(async () => {
+      cut!.setAttribute('aria-keyshortcuts', '2');
+    });
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Cut (2)');
+    act(() => cut!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(cut!.getAttribute('title')).toBe('Cut');
+
+    act(() => duplicate!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Ctrl+D)');
+    expect(duplicate!.getAttribute('aria-label')).toBe('Duplicate');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

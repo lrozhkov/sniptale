@@ -318,37 +318,72 @@ function ReviewEditor({
     }
     state.setSelection({ kind: 'range', start: range.start, end: range.end });
   };
+  const { activeSelection, cursorFocusKeys, projected, source, timeline } = state;
+  const selectionActionsVisible = navigation.shown === 'selected' && !voiceover.recording;
+  const selectionActionsDisabled = busy || editing.exporter.phase !== 'idle';
+  const pendingKeyPressSelected =
+    !!state.pendingKeyPress &&
+    activeSelection.kind === 'telemetry' &&
+    activeSelection.ref.kind === 'action' &&
+    activeSelection.ref.id === state.pendingKeyPress.id;
+  const resolveSelectionInterval = useCallback(
+    (keys: readonly string[]) => {
+      if (activeSelection.kind === 'none' && keys.length <= 1) return null;
+      return reviewTimelineSelectionInterval(
+        keys,
+        activeSelection,
+        {
+          document: snapshot.document,
+          advanced,
+          duration: source.duration,
+          markers: projected.markers,
+          segments: timeline.timeMap.getSegments(),
+        },
+        cursorFocusKeys
+      );
+    },
+    [
+      activeSelection,
+      snapshot.document,
+      advanced,
+      source.duration,
+      projected.markers,
+      timeline.timeMap,
+      cursorFocusKeys,
+    ]
+  );
+  const canSelectInterval = useMemo<((keys: readonly string[]) => boolean) | undefined>(() => {
+    if (
+      !editorReady ||
+      pendingKeyPressSelected ||
+      selectionActionsDisabled ||
+      !selectionActionsVisible
+    )
+      return undefined;
+    return (keys: readonly string[]) => resolveSelectionInterval(keys) !== null;
+  }, [
+    editorReady,
+    pendingKeyPressSelected,
+    selectionActionsDisabled,
+    selectionActionsVisible,
+    resolveSelectionInterval,
+  ]);
   const timelineRow = panels.timelineHeight === null ? 'auto' : `${panels.timelineHeight}px`;
   if (!editorReady) {
     return (
       <ReviewModeChoice filename={resource.filename} onSelect={state.setMode} onBack={onBack} />
     );
   }
-  const pendingKeyPressSelected =
-    !!state.pendingKeyPress &&
-    state.activeSelection.kind === 'telemetry' &&
-    state.activeSelection.ref.kind === 'action' &&
-    state.activeSelection.ref.id === state.pendingKeyPress.id;
   return (
     <ReviewSelectionActionsSurface
-      selection={state.activeSelection}
+      selection={activeSelection}
+      canSelectInterval={canSelectInterval}
       onSelectInterval={
         pendingKeyPressSelected
           ? undefined
           : (keys) =>
               state.beforeAction(() => {
-                const range = reviewTimelineSelectionInterval(
-                  keys,
-                  state.activeSelection,
-                  {
-                    document: state.snapshot.document,
-                    advanced: state.advanced,
-                    duration: state.source.duration,
-                    markers: state.projected.markers,
-                    segments: state.timeline.timeMap.getSegments(),
-                  },
-                  state.cursorFocusKeys
-                );
+                const range = resolveSelectionInterval(keys);
                 if (!range) return;
                 applyInterval(range);
               })
@@ -378,8 +413,8 @@ function ReviewEditor({
         } else state.setActiveSelection(selection);
         navigation.setSection('selected');
       }}
-      visible={navigation.shown === 'selected' && !voiceover.recording}
-      disabled={busy || editing.exporter.phase !== 'idle'}
+      visible={selectionActionsVisible}
+      disabled={selectionActionsDisabled}
     >
       <ReviewPlaybackPresentationClockContext.Provider value={state.playheadClock}>
         <ReviewPreviewRendererContext.Provider value={previewPreferences.preferences.renderer}>

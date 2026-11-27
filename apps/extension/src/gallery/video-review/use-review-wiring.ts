@@ -308,6 +308,7 @@ function useWiredReviewShortcuts(
     seek: args.seek,
     play: args.play,
     composerAnnotation: args.composer.before,
+    pendingKeyPress: !!args.pendingKeyPressId,
     beforeAction: args.beforeAction,
     busy: args.busy,
     exporterPhase: args.exporter.phase,

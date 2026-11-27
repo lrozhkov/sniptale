@@ -236,6 +236,7 @@ function ReviewTimelineToolsBinding(
         trackTools={
           props.selectedTrack === 'source' && props.advanced.ui.mode === 'advanced' ? (
             <ReviewButton
+              trackTool
               label={translate('gallery.videoReview.freezeFrame')}
               className={reviewTextButtonClassName}
               disabled={props.busy || props.editing.freezing}
@@ -567,6 +568,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 ) : selectedTrack === 'webcam' && props.webcam?.camera ? (
                   <>
                     <ReviewButton
+                      trackTool
                       label={translate('gallery.videoReview.webcamAddPosition')}
                       toolbarLabel={translate('gallery.videoReview.webcamAddPosition')}
                       className={reviewTextButtonClassName}
@@ -580,6 +582,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                       <Camera size={16} aria-hidden />
                     </ReviewButton>
                     <ReviewButton
+                      trackTool
                       label={translate('gallery.videoReview.webcamHideRange')}
                       toolbarLabel={translate('gallery.videoReview.webcamHideRange')}
                       className={reviewTextButtonClassName}

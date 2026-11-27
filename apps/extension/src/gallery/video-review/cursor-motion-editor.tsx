@@ -1496,6 +1496,7 @@ export function ReviewCursorMotionAdd({
 }) {
   return (
     <ReviewButton
+      trackTool
       label={translate('gallery.videoReview.cursorMotionAdd')}
       toolbarLabel={translate('gallery.videoReview.cursorMotionAdd')}
       disabled={busy || !editor.canAdd}
@@ -1516,6 +1517,7 @@ export function ReviewCursorMotionAddPoint({
 }) {
   return (
     <ReviewButton
+      trackTool
       data-ui="gallery.videoReview.cursorMotionAddPoint"
       label={translate('gallery.videoReview.cursorMotionAddPoint')}
       toolbarLabel={translate('gallery.videoReview.cursorMotionAddPoint')}

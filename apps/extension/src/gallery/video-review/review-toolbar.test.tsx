@@ -719,3 +719,124 @@ it('shows the Style tool only on the source track in advanced mode with busy and
     vi.unstubAllGlobals();
   }
 });
+
+it('assigns stable 1-based aria-keyshortcuts across disabled slots, track changes, and non-tool controls', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.zoom = true;
+  advanced.ui.tracks.annotationEffects = true;
+  const render = async (
+    track: NonNullable<Parameters<typeof ReviewTimelineToolbar>[0]['selectedTrack']>,
+    options: { speedMode?: boolean; styleAvailable?: boolean; addKeyAvailable?: boolean } = {}
+  ) => {
+    await act(async () =>
+      root.render(
+        <ReviewTimelineToolbar
+          selectedTrack={track}
+          advanced={advanced}
+          busy={false}
+          composerBusy={false}
+          selection={{ kind: 'point', time: 0 }}
+          edits={[]}
+          sourceStyleTool={{
+            available: options.styleAvailable ?? true,
+            onAdd: vi.fn(),
+          }}
+          focusTool={{
+            active: false,
+            available: true,
+            onToggle: vi.fn(),
+            addKey: {
+              available: options.addKeyAvailable ?? false,
+              onAdd: vi.fn(),
+            },
+          }}
+          annotationTool={{
+            active: false,
+            available: true,
+            value: 'title',
+            options: [{ value: 'title', label: 'Title' }],
+            phase: 'ready',
+            pending: false,
+            failure: 'Failed',
+            retryable: true,
+            onToggle: vi.fn(),
+            onChoose: vi.fn(),
+            addText: vi.fn(),
+            onReload: vi.fn(),
+            onRetry: vi.fn(),
+          }}
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          telemetryAvailable={false}
+          editing={{
+            mode: options.speedMode ? 'speed' : null,
+            rate: 2,
+            audio: 'speed',
+            exporter: { index: null, phase: 'idle' },
+            setCutting: vi.fn(),
+            toggle: vi.fn(),
+            canApply: vi.fn(() => true),
+            changeRate: vi.fn(),
+            changeAudio: vi.fn(),
+          }}
+        />
+      )
+    );
+  };
+  const numbered = () =>
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.editingTools"] button[data-review-track-tool]'
+      )
+    ).map((button) => [
+      button.getAttribute('aria-label'),
+      button.getAttribute('aria-keyshortcuts'),
+    ]);
+  try {
+    // Source track: Speed parameter selects do not shift numbering; disabled Style keeps its slot.
+    await render('source', { speedMode: true, styleAvailable: false });
+    expect(numbered()).toEqual([
+      [translate('gallery.videoReview.cutMode'), '1'],
+      [translate('gallery.videoReview.transitionMode'), '2'],
+      [translate('gallery.videoReview.speedMode'), '3'],
+      [translate('gallery.videoReview.overlayStyle'), '4'],
+    ]);
+    expect(
+      host
+        .querySelector(`[aria-label="${translate('gallery.videoReview.speedRate')}"]`)
+        ?.hasAttribute('aria-keyshortcuts')
+    ).toBe(false);
+
+    // Zoom track: all 5 focus modes + 6th Add Keyframe (even when disabled).
+    await render('zoom', { addKeyAvailable: false });
+    expect(numbered()).toEqual([
+      [translate('gallery.videoReview.zoomRegionLabel'), '1'],
+      [translate('gallery.videoReview.focusSpotlight'), '2'],
+      [translate('gallery.videoReview.focusLens'), '3'],
+      [translate('gallery.videoReview.focus3d'), '4'],
+      [translate('gallery.videoReview.focusBorder'), '5'],
+      [translate('gallery.videoReview.focusAddKey'), '6'],
+    ]);
+
+    // Annotation track: only Add Annotation + Add Text are numbered; Retry recovery is excluded.
+    await render('annotationEffects');
+    expect(numbered()).toEqual([
+      [translate('gallery.videoReview.annotationEffectsAdd'), '1'],
+      [translate('gallery.videoReview.annotationTextAdd'), '2'],
+    ]);
+    expect(
+      host
+        .querySelector(`[aria-label="${translate('gallery.videoReview.retry')}"]`)
+        ?.hasAttribute('aria-keyshortcuts')
+    ).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

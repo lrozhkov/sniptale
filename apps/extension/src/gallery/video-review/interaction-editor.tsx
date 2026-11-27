@@ -494,6 +494,7 @@ export function ReviewInteractionAdd({
   if (family === 'keyboard')
     return (
       <ReviewButton
+        trackTool
         data-ui="gallery.videoReview.addKeyPress"
         label={translate('gallery.videoReview.addKeyPress')}
         className={reviewIconButtonClassName}
@@ -511,6 +512,7 @@ export function ReviewInteractionAdd({
     );
   return (
     <ReviewButton
+      trackTool
       label={translate('gallery.videoReview.addMousePress')}
       className={reviewIconButtonClassName}
       disabled={!editor.insertionRange(range)}

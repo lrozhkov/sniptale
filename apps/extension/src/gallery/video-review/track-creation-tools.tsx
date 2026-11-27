@@ -50,6 +50,7 @@ function ReviewTrackCreationTools(
     return (
       <ReviewToolGroup active={false} label={translate('gallery.videoReview.textFragmentAdd')}>
         <ReviewButton
+          trackTool
           label={translate('gallery.videoReview.textFragmentAdd')}
           toolbarLabel={translate('gallery.videoReview.textFragmentAdd')}
           className={reviewIconButtonClassName}
@@ -84,6 +85,7 @@ function ReviewTrackCreationTools(
       />
       {lane === 'voiceover' && (
         <ReviewButton
+          trackTool
           label={translate('gallery.videoReview.recordVoiceover')}
           toolbarLabel={translate('gallery.videoReview.recordVoiceover')}
           className={reviewIconButtonClassName}
@@ -94,6 +96,7 @@ function ReviewTrackCreationTools(
         </ReviewButton>
       )}
       <ReviewButton
+        trackTool
         label={importLabel}
         toolbarLabel={importLabel}
         className={reviewIconButtonClassName}

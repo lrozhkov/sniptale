@@ -17,6 +17,13 @@ import { Icon } from '@iconify/react';
 import containerIcon from '@iconify-icons/tabler/container';
 import { ReviewButton } from './controls';
 import {
+  hasOpenReviewDrawer,
+  isReviewDeleteShortcut,
+  reviewKeyboardTarget,
+  reviewOwnsKeys,
+  reviewPrimaryModifierAriaKey,
+} from './keyboard-context';
+import {
   type ReviewSelectionCommand,
   type ReviewSelectionCommandSlots,
 } from './selection-command-slots';
@@ -324,6 +331,7 @@ export function ReviewSelectionActionsToolbar() {
   const target = useContext(ReviewSelectionActionsContext);
   const host = useContext(ReviewSelectionActionsHostContext);
   if (!host) return null;
+  const intervalDisabled = !host.selectInterval || (target?.disabled ?? true);
   return (
     <fieldset
       role="toolbar"
@@ -343,7 +351,8 @@ export function ReviewSelectionActionsToolbar() {
       <span className="review-selection-action-slot" data-selection-slot="interval">
         <ReviewButton
           label={translate('gallery.videoReview.selectionInterval')}
-          disabled={!host.selectInterval || (target?.disabled ?? true)}
+          aria-keyshortcuts={intervalDisabled ? undefined : reviewPrimaryModifierAriaKey('I')}
+          disabled={intervalDisabled}
           onClick={host.selectInterval}
         >
           <Icon icon={containerIcon} width={16} height={16} aria-hidden="true" />
@@ -370,6 +379,7 @@ export function ReviewSelectionActionsSurface(props: {
   visible: boolean;
   disabled: boolean;
   onSelectKey?: ((key: string | null) => void) | undefined;
+  canSelectInterval?: ((keys: readonly string[]) => boolean) | undefined;
   onSelectInterval?: ((keys: readonly string[]) => void) | undefined;
   fragmentAction?: ((keys: readonly string[]) => ReactNode) | undefined;
   children: ReactNode;
@@ -380,21 +390,34 @@ export function ReviewSelectionActionsSurface(props: {
     props.disabled,
     props.onSelectKey
   );
-  const { onSelectInterval, fragmentAction, disabled } = props;
+  const { canSelectInterval, onSelectInterval, fragmentAction, disabled } = props;
+  const hasIntervalAction = !!onSelectInterval;
+  const targetActive = !!actions.target && !actions.target.disabled;
+  const intervalAvailable = useMemo(
+    () =>
+      targetActive && hasIntervalAction
+        ? canSelectInterval
+          ? canSelectInterval(actions.multiSelection.keys)
+          : true
+        : false,
+    [targetActive, hasIntervalAction, canSelectInterval, actions.multiSelection.keys]
+  );
   const hosts = useMemo(
     () => ({
       setHost: actions.setHost,
       setSlot: actions.setSlot,
       fragment: fragmentAction?.(actions.multiSelection.keys),
       disabled,
-      selectInterval: onSelectInterval
-        ? () => onSelectInterval(actions.multiSelection.keys)
-        : undefined,
+      selectInterval:
+        intervalAvailable && onSelectInterval
+          ? () => onSelectInterval(actions.multiSelection.keys)
+          : undefined,
     }),
     [
       actions.setHost,
       actions.setSlot,
       actions.multiSelection.keys,
+      intervalAvailable,
       onSelectInterval,
       fragmentAction,
       disabled,
@@ -459,16 +482,32 @@ export function ReviewSelectionActionsSurface(props: {
                 delete event.currentTarget.dataset['reviewPointerSelection'];
               if (
                 actions.multiSelection.keys.length > 1 &&
-                (event.key === 'Delete' || event.key === 'Backspace') &&
-                event.target instanceof Element &&
-                !event.target.closest('input,textarea,[contenteditable="true"]')
+                isReviewDeleteShortcut(event.nativeEvent)
               ) {
-                event.preventDefault();
-                event.stopPropagation();
-                actions.multiSelection.deleteAction.current?.();
-                return;
+                const target = reviewKeyboardTarget(event.nativeEvent);
+                if (target && !reviewOwnsKeys(target)) {
+                  const modified = event.ctrlKey || event.metaKey;
+                  const editor = target.closest('[data-ui="gallery.videoReview.dialog"]');
+                  const canDelete =
+                    !props.disabled &&
+                    !!actions.multiSelection.deleteAction.current &&
+                    (!modified || !hasOpenReviewDrawer(editor));
+                  if (canDelete || !modified) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (canDelete && !event.repeat) actions.multiSelection.deleteAction.current?.();
+                    return;
+                  }
+                }
               }
-              if (event.key === 'Escape' && actions.multiSelection.keys.length > 1) {
+              if (
+                event.key === 'Escape' &&
+                !event.nativeEvent.isComposing &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                actions.multiSelection.keys.length > 1
+              ) {
                 event.preventDefault();
                 event.stopPropagation();
                 actions.multiSelection.clear();
