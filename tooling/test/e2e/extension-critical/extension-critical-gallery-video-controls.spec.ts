@@ -896,3 +896,101 @@ for (const { width, height, theme } of [
     }
   });
 }
+for (const [width, height, theme] of [
+  [1280, 560, 'dark'],
+  [1920, 900, 'light'],
+] as const) {
+  test(`recorder preserves focus without repeated checks on capture ticks ${width}`, async ({}, info) => {
+    const launched = await launchExtensionBrowser({
+      viewport: { width, height },
+      fakeMediaDevices: true,
+    });
+    const page = await launched.context.newPage();
+    try {
+      const review = await openReview(page, launched.extensionId, theme);
+      await review
+        .locator('[data-review-header-track="voiceover"] [data-review-track-select]')
+        .click();
+      await review
+        .getByRole('button', { name: label('gallery.videoReview.recordVoiceover'), exact: true })
+        .click();
+      const panel = review.locator('[data-ui="gallery.videoReview.voiceoverInspector"]');
+      const button = (key: Parameters<typeof label>[0]) =>
+        panel.getByRole('button', { name: label(key), exact: true });
+      await button('videoEditor.app.recordAudioStart').press('Enter');
+      await expect(button('videoEditor.app.recordAudioPause')).toBeVisible();
+      const close = button('common.actions.close');
+      await close.focus();
+      const timer = panel.locator('.review-voiceover-transport strong');
+      const disabledChecks = await close.evaluate(async (control) => {
+        const timer = control
+          .closest('section')
+          ?.querySelector('.review-voiceover-transport strong');
+        if (!timer) throw new Error('Missing recorder timer');
+        const original = control.matches;
+        let checks = 0;
+        control.matches = function (selector: string) {
+          if (selector === ':disabled') checks += 1;
+          return original.call(this, selector);
+        };
+        try {
+          await new Promise<void>((resolve, reject) => {
+            let changes = 0;
+            const observer = new MutationObserver(() => {
+              changes += 1;
+              if (changes < 2) return;
+              observer.disconnect();
+              clearTimeout(deadline);
+              resolve();
+            });
+            const deadline = setTimeout(() => {
+              observer.disconnect();
+              reject(new Error('Recorder timer did not advance twice'));
+            }, 8000);
+            observer.observe(timer, { childList: true, characterData: true, subtree: true });
+          });
+          return checks;
+        } finally {
+          Reflect.deleteProperty(control, 'matches');
+        }
+      });
+      await expect(timer).toBeVisible();
+      await expect(close).toBeFocused();
+      await expect.poll(() => panel.getByRole('meter').getAttribute('aria-valuenow')).not.toBe('0');
+      expect(disabledChecks).toBe(0);
+      const focusIsValid = () =>
+        panel.evaluate((node) => {
+          const active = document.activeElement;
+          return !!active && node.contains(active) && !active.matches(':disabled');
+        });
+      await button('videoEditor.app.recordAudioPause').press('Enter');
+      await expect(button('videoEditor.app.recordAudioResume')).toBeVisible();
+      expect(await focusIsValid()).toBe(true);
+      await button('videoEditor.app.recordAudioResume').press('Enter');
+      await expect(button('videoEditor.app.recordAudioPause')).toBeVisible();
+      expect(await focusIsValid()).toBe(true);
+      await button('videoEditor.app.recordAudioStop').press('Enter');
+      const save = button('videoEditor.app.recordAudioSave');
+      await expect(save).toBeVisible();
+      expect(await focusIsValid()).toBe(true);
+      await close.press('Escape');
+      const confirmation = review.getByRole('alertdialog');
+      await expect(confirmation).toBeVisible();
+      await confirmation
+        .getByRole('button', {
+          name: label('videoEditor.app.recordAudioKeep'),
+          exact: true,
+        })
+        .click();
+      await expect(confirmation).toBeHidden();
+      await expect(save).toBeVisible();
+      expect(await focusIsValid()).toBe(true);
+      await page.screenshot({
+        path: info.outputPath('recording-focus-probe.png'),
+        fullPage: false,
+      });
+    } finally {
+      await closeExtensionBrowser(launched);
+    }
+  });
+}

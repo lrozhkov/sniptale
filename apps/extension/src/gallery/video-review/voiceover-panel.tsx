@@ -111,6 +111,9 @@ export function ReviewVoiceoverRecording(props: {
         opener.focus({ preventScroll: true });
     };
   }, [props.isOpen, props.opener]);
+  const { controller, starting, isSaving, saveError } = session;
+  const { transport, trim } = controller;
+  const capturing = transport.status === 'recording' || transport.status === 'paused';
   useLayoutEffect(() => {
     const node = panel.current;
     if (!node || session.confirmation.open) return;
@@ -123,10 +126,17 @@ export function ReviewVoiceoverRecording(props: {
       (node.querySelector<HTMLElement>('button:not(:disabled)') ?? node).focus({
         preventScroll: true,
       });
-  });
-  const { controller, starting, isSaving, saveError } = session;
-  const { transport, trim } = controller;
-  const capturing = transport.status === 'recording' || transport.status === 'paused';
+  }, [
+    props.isOpen,
+    session.confirmation.open,
+    transport.status,
+    trim?.audioUrl,
+    starting,
+    isSaving,
+    session.isDownloading,
+    durationLimit.enabled,
+    durationLimit.invalid,
+  ]);
   if (!props.isOpen) return null;
   return (
     <>
