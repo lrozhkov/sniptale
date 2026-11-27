@@ -181,6 +181,24 @@ function measureHeaderWidth(header: HTMLElement, compactWidth: boolean) {
   );
 }
 
+function syncObservedTargets(
+  resize: ResizeObserver,
+  observed: Set<Element>,
+  targets: Iterable<Element>
+) {
+  const next = new Set(targets);
+  for (const node of observed) {
+    if (next.has(node)) continue;
+    resize.unobserve(node);
+    observed.delete(node);
+  }
+  for (const node of next) {
+    if (observed.has(node)) continue;
+    resize.observe(node);
+    observed.add(node);
+  }
+}
+
 /** Measures actual row boxes and scrollbar budgets within one mounted pane lifetime. */
 function observeReviewPaneLayout(
   {
@@ -276,14 +294,17 @@ function observeReviewPaneLayout(
     onClamp({ labels: left.scrollTop, time: right.scrollTop });
   };
   const resize = new ResizeObserver(measure);
+  const observed = new Set<Element>();
   const observe = () => {
-    resize.disconnect();
-    for (const node of [root, left, right, plane, ...[...rows].map((row) => row.body)])
-      resize.observe(node);
-    root
-      .querySelectorAll('[data-track-label], [data-track-controls]')
-      .forEach((node) => resize.observe(node));
     measure();
+    syncObservedTargets(resize, observed, [
+      root,
+      left,
+      right,
+      plane,
+      ...[...rows].map((row) => row.body),
+      ...root.querySelectorAll('[data-track-label], [data-track-controls]'),
+    ]);
   };
   const mutation = new MutationObserver((records) => {
     const geometryChanged = records.some((record) => {
@@ -308,6 +329,7 @@ function observeReviewPaneLayout(
   return {
     refresh: observe,
     disconnect() {
+      observed.clear();
       resize.disconnect();
       mutation.disconnect();
     },

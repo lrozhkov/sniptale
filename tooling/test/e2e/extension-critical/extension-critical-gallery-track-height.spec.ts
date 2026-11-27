@@ -549,3 +549,130 @@ async function verifySourceHeaderPaint(page: Page, dialog: Locator, info: TestIn
   await button('gallery.videoReview.compactTrackHeight').click();
   await aligned();
 }
+
+for (const [width, height, theme] of [
+  [1280, 560, 'light'],
+  [1280, 720, 'dark'],
+  [1920, 900, 'light'],
+] as const) {
+  test(`annotation visibility keeps timeline observation stable at ${width}x${height} ${theme}`, async ({
+    page,
+  }, info) => {
+    await page.addInitScript(() => {
+      const observe = ResizeObserver.prototype.observe;
+      const disconnect = ResizeObserver.prototype.disconnect;
+      const tracked = new WeakSet<ResizeObserver>();
+      let disconnects = 0;
+      let observingLayout = false;
+      ResizeObserver.prototype.observe = function (target, options) {
+        if (target.getAttribute('data-ui') === 'gallery.videoReview.timelinePanes') {
+          observingLayout = true;
+          tracked.add(this);
+        }
+        return observe.call(this, target, options);
+      };
+      ResizeObserver.prototype.disconnect = function () {
+        if (tracked.has(this)) disconnects++;
+        return disconnect.call(this);
+      };
+      Reflect.set(window, 'readPaneObservation', () => ({ disconnects, observingLayout }));
+    });
+    await page.setViewportSize({ width, height });
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: {
+          'sniptale-locale-preference': 'en',
+          'sniptale-theme-preference': theme,
+        },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .getByRole('button', {
+          name: translate('gallery.videoReview.advancedEditing', 'en'),
+          exact: true,
+        })
+        .click();
+      await dialog
+        .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+        .click();
+      const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+      await ruler.scrollIntoViewIfNeeded();
+      const bounds = (await ruler.boundingBox())!;
+      await page.mouse.move(bounds.x + bounds.width / 12, bounds.y + 15);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + (bounds.width * 11) / 12, bounds.y + 15, { steps: 8 });
+      await page.mouse.up();
+      await dialog
+        .getByRole('button', {
+          name: translate('gallery.videoReview.annotationEffectsAdd', 'en'),
+          exact: true,
+        })
+        .click();
+      await dialog
+        .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+        .getByRole('button', { name: 'Title', exact: true })
+        .dblclick();
+      await expect(dialog.locator('[data-annotation-effect-id]')).toHaveCount(1);
+      const toggle = dialog.locator(
+        '[data-review-header-track="annotationEffects"] [data-track-controls] button[aria-pressed]'
+      );
+      await expect(toggle).toBeEnabled();
+      await toggle.scrollIntoViewIfNeeded();
+      const settledCount = () =>
+        page.evaluate(async () => {
+          await new Promise((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(resolve))
+          );
+          return Reflect.get(window, 'readPaneObservation')() as {
+            disconnects: number;
+            observingLayout: boolean;
+          };
+        });
+      const row = dialog.locator('[data-review-track="annotationEffects"]');
+      const header = dialog.locator('[data-review-header-track="annotationEffects"]');
+      const aligned = async () => {
+        const bodyBox = (await row.boundingBox())!;
+        const headerBox = (await header.boundingBox())!;
+        expect(Math.abs(bodyBox.y - headerBox.y)).toBeLessThanOrEqual(1);
+        expect(Math.abs(bodyBox.height - headerBox.height)).toBeLessThanOrEqual(1);
+      };
+      const before = await settledCount();
+      expect(before.observingLayout).toBe(true);
+      const initial = await toggle.getAttribute('aria-pressed');
+      for (const next of [initial === 'true' ? 'false' : 'true', initial!]) {
+        await toggle.click();
+        await expect(toggle).toHaveAttribute('aria-pressed', next);
+        expect.soft((await settledCount()).disconnects).toBe(before.disconnects);
+        await aligned();
+      }
+      await dialog
+        .getByRole('button', {
+          name: translate('gallery.videoReview.trackSettings', 'en'),
+          exact: true,
+        })
+        .click();
+      const pin = header.locator('.review-track-pin');
+      await pin.click();
+      await expect(row).toHaveAttribute('data-review-track-pinned');
+      await aligned();
+      await pin.click();
+      await expect(row).not.toHaveAttribute('data-review-track-pinned');
+      await aligned();
+      await page.screenshot({
+        path: info.outputPath('annotation-visibility.png'),
+        fullPage: false,
+      });
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
