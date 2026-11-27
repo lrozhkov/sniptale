@@ -2,7 +2,12 @@ import { expect, test } from '@playwright/test';
 import { resolve } from 'node:path';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
-import { addReviewFocus, seedReviewVideo } from '../support/quick-editor-media-fixture';
+import {
+  addReviewFocus,
+  seedReviewVideo,
+  seedReviewWebcamBundle,
+  seedReviewHistory,
+} from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 for (const variant of [
@@ -504,4 +509,94 @@ for (const variant of [
       }
     }
   );
+}
+
+for (const [width, height] of [
+  [1280, 560],
+  [1920, 900],
+] as const) {
+  test(`webcam position groups use available inspector width at ${width}x${height}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': 'en', 'sniptale-theme-preference': 'light' },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=light`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewWebcamBundle(page);
+      await seedReviewHistory(page, true, 12, 0.1);
+      await page.reload();
+      await page
+        .getByRole('button', { name: /: Screen$/u })
+        .first()
+        .click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .getByRole('button', {
+          name: translate('gallery.videoReview.advancedEditing', 'en'),
+          exact: true,
+        })
+        .click();
+      await dialog
+        .locator('[data-review-header-track="webcam"] [data-review-track-select]')
+        .click();
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+      await inspector.getByRole('tab', { name: 'Position', exact: true }).click();
+      const groups = inspector
+        .getByRole('tabpanel')
+        .filter({ visible: true })
+        .locator('.review-inspector-columns > :visible');
+      await expect(groups).toHaveCount(2);
+      const grid = inspector.locator('.review-inspector-columns:visible');
+      const geometry = () =>
+        groups.evaluateAll(([first, second]) => {
+          const firstBox = first!.getBoundingClientRect();
+          const secondBox = second!.getBoundingClientRect();
+          const scroll = first!.closest('[role="tabpanel"]')!;
+          return {
+            sideBySide: Math.abs(firstBox.top - secondBox.top) <= 1,
+            separated: secondBox.left >= firstBox.right - 1,
+            horizontalOverflow: scroll.scrollWidth - scroll.clientWidth,
+          };
+        });
+      const resize = dialog.getByRole('separator', {
+        name: translate('videoEditor.sidebar.resizeInspector', 'en'),
+      });
+      await resize.press('Home');
+      await expect.poll(geometry).toMatchObject({ sideBySide: false, horizontalOverflow: 0 });
+      await page.screenshot({
+        path: info.outputPath('webcam-position-narrow.png'),
+        fullPage: false,
+      });
+      await resize.press('End');
+      await expect
+        .poll(geometry)
+        .toEqual({ sideBySide: true, separated: true, horizontalOverflow: 0 });
+      await page.screenshot({ path: info.outputPath('webcam-position-wide.png'), fullPage: false });
+      for (const targetWidth of [523, 524, 525]) {
+        const handle = (await resize.boundingBox())!;
+        const gridWidth = (await grid.boundingBox())!.width;
+        const x = handle.x + handle.width / 2;
+        const y = handle.y + 80;
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + gridWidth - targetWidth, y);
+        await page.mouse.up();
+        await expect
+          .poll(async () => (await grid.boundingBox())!.width)
+          .toBeCloseTo(targetWidth, 0);
+        await expect
+          .poll(geometry)
+          .toMatchObject({ sideBySide: targetWidth >= 524, horizontalOverflow: 0 });
+      }
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
 }

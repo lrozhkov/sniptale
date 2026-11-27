@@ -178,10 +178,19 @@
 
 [data-ui='gallery.videoReview.inspector']
   :is(
-    .review-inspector-section-body,
+    .review-inspector-section-body:not(
+      [role='tabpanel']:has(.review-inspector-columns > :not([hidden]) ~ :not([hidden]))
+    ),
+    [data-ui='gallery.videoReview.disclosure'] .review-inspector-section-body,
     .review-inspector-columns > *,
     .review-track-items-host,
-    [data-ui='gallery.videoReview.trackWorkspace'] > [role='tabpanel'] > .sniptale-parameter-stack,
+    [data-ui='gallery.videoReview.trackWorkspace']
+      > [role='tabpanel']
+      > .sniptale-parameter-stack:not(
+        :has(.review-inspector-columns > :not([hidden]) ~ :not([hidden]))
+      ),
+    .sniptale-parameter-stack:has(> .review-inspector-columns > :not([hidden]) ~ :not([hidden]))
+      > :not(.review-inspector-columns),
     .review-inspector-scroll
       > :not(
         [data-ui='gallery.videoReview.inspectorSections'],
