@@ -392,6 +392,57 @@ function inspectorFixture(
   } as unknown as ComponentProps<typeof ReviewInspectorBinding>;
 }
 
+it('reuses recorded action projections until the markers or track change', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const props = inspectorFixture(
+    createQuickEditAdvancedState(),
+    [],
+    vi.fn(),
+    vi.fn(),
+    vi.fn(),
+    vi.fn()
+  );
+  const markers: ComponentProps<typeof ReviewActionHistory>['markers'] = [
+    { ref: { kind: 'action', id: 'mouse' }, eventType: 'CLICK', start: 1, end: 1.2 },
+    { ref: { kind: 'action', id: 'key' }, eventType: 'KEY', start: 2, end: 2.2 },
+  ];
+  const filter = vi.spyOn(markers, 'filter');
+  const state = { ...props.state, projected: { ...props.state.projected, markers } };
+  const render = (track: 'mouse' | 'keyboard', time: number, source: typeof state = state) =>
+    act(async () =>
+      root.render(
+        <ReviewInspectorBinding {...props} inspectorTrack={track} state={{ ...source, time }} />
+      )
+    );
+  const receivedMarkers = () => historyProbe.receive.mock.lastCall?.[0].markers;
+  try {
+    await render('mouse', 1);
+    expect(receivedMarkers()).toEqual([markers[0]]);
+    const initialRenders = historyProbe.receive.mock.calls.length;
+    filter.mockClear();
+    await render('mouse', 2);
+    await render('mouse', 3);
+    expect(filter).not.toHaveBeenCalled();
+    expect(historyProbe.receive).toHaveBeenCalledTimes(initialRenders);
+
+    await render('keyboard', 3);
+    expect(receivedMarkers()).toEqual([markers[1]]);
+    await render('keyboard', 4, {
+      ...state,
+      projected: { ...state.projected, markers: [markers[0]!] },
+    });
+    expect(receivedMarkers()).toEqual([]);
+  } finally {
+    filter.mockRestore();
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('joins every editor buffer for either recognition source and guards related-text navigation', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');

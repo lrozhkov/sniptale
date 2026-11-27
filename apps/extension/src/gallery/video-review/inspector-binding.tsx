@@ -859,15 +859,19 @@ function ReviewRecordedHistory({
     }),
     []
   );
+  const projectedMarkers = state.model.projected.markers;
+  const markers = useMemo(
+    () =>
+      family
+        ? projectedMarkers.filter((m) => reviewInteractionFamily(m) === family)
+        : projectedMarkers,
+    [family, projectedMarkers]
+  );
   return (
     <ReviewActionHistory
       {...commands}
       captureCapabilities={state.model.projected.captureCapabilities}
-      markers={
-        family
-          ? state.model.projected.markers.filter((m) => reviewInteractionFamily(m) === family)
-          : state.model.projected.markers
-      }
+      markers={markers}
       activeRef={
         state.model.activeSelection.kind === 'telemetry'
           ? state.model.activeSelection.ref
