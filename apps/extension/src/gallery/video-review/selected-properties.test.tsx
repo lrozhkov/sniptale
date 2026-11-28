@@ -1543,7 +1543,7 @@ it('routes selected Style modes and transitions to the style commands', async ()
   });
 });
 
-it('evaluates Source Style cut overlap against authored source and live freeze spans rather than result bounds', () => {
+it('keeps Source Style inspector controls available over Cut without a cut overlap notice', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const speedEdit: ReviewEdit = {
     id: 'speed-1',
@@ -1591,12 +1591,13 @@ it('evaluates Source Style cut overlap against authored source and live freeze s
     host.remove();
   };
 
-  const renderNotice = (selected: typeof speedStyle, edits: ReviewEdit[]) => {
+  const renderStyle = (selected: typeof speedStyle, edits: ReviewEdit[]) => {
     const advanced = {
       ...createQuickEditAdvancedState(),
       ui: { ...createQuickEditAdvancedState().ui, mode: 'advanced' as const },
       sourceStyles: [selected],
     };
+    const remove = vi.fn(() => true);
     const editor: ReviewSourceStyleEditor = {
       items: [selected],
       selected,
@@ -1606,7 +1607,7 @@ it('evaluates Source Style cut overlap against authored source and live freeze s
       add: vi.fn(() => true),
       select: vi.fn(),
       moveOrResize: vi.fn(() => true),
-      remove: vi.fn(() => true),
+      remove,
       setFamilyInherited: vi.fn(() => true),
       updateTransition: vi.fn(() => true),
       updateBackground: vi.fn(),
@@ -1638,7 +1639,7 @@ it('evaluates Source Style cut overlap against authored source and live freeze s
       onFocus: vi.fn(),
     } as unknown as ComponentProps<typeof ReviewSelectedProperties>;
     act(() => root.render(<ReviewSelectedProperties {...props} />));
-    return host.querySelector('[role="status"]')?.textContent ?? null;
+    return { remove };
   };
 
   const cut = (id: string, start: number, end: number): ReviewEdit => ({
@@ -1650,19 +1651,132 @@ it('evaluates Source Style cut overlap against authored source and live freeze s
     requestedEnd: end,
   });
 
-  // Cut on source [6, 7) overlaps speedStyle's authored source [6, 8) -> notice shown.
-  expect(renderNotice(speedStyle, [speedEdit, cut('cut-hit', 6, 7)])).toBe(
-    'gallery.videoReview.cutOverlapHint'
+  // Cut on source [6, 7) overlaps speedStyle's authored source [6, 8) -> no notice, controls operable.
+  const speedOverlap = renderStyle(speedStyle, [speedEdit, cut('cut-hit', 6, 7)]);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.textContent).not.toContain('gallery.videoReview.cutOverlapHint');
+  const deleteSpeedStyle = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.deleteSelected"]'
+  )!;
+  expect(deleteSpeedStyle.disabled).toBe(false);
+  act(() => deleteSpeedStyle.click());
+  expect(speedOverlap.remove).toHaveBeenCalledWith(speedStyle.id);
+
+  // Live freeze inside cut [3, 5) -> no notice, controls operable.
+  const freezeOverlap = renderStyle(freezeStyle, [freezeEdit, cut('cut-freeze', 3, 5)]);
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.textContent).not.toContain('gallery.videoReview.cutOverlapHint');
+  const deleteFreezeStyle = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.deleteSelected"]'
+  )!;
+  expect(deleteFreezeStyle.disabled).toBe(false);
+  act(() => deleteFreezeStyle.click());
+  expect(freezeOverlap.remove).toHaveBeenCalledWith(freezeStyle.id);
+});
+
+it('keeps Speed and Original Audio inspector controls available over Cut without a cut overlap notice', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  cleanup = () => {
+    act(() => root.unmount());
+    host.remove();
+  };
+
+  const cutEdit: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 3,
+    end: 4,
+    requestedStart: 3,
+    requestedEnd: 4,
+  };
+  const speedEdit: Extract<ReviewEdit, { kind: 'speed' }> = {
+    id: 'speed-1',
+    kind: 'speed',
+    start: 2,
+    end: 6,
+    requestedStart: 2,
+    requestedEnd: 6,
+    rate: 2,
+    audio: 'mute',
+  };
+  const removeEdit = vi.fn();
+  const advanced = {
+    ...createQuickEditAdvancedState(),
+    ui: { ...createQuickEditAdvancedState().ui, mode: 'advanced' as const },
+  };
+  const baseProps = {
+    advanced,
+    resource: {
+      source: { duration: 10, width: 320, height: 180 },
+      file: null,
+      session: { getSnapshot: () => ({ document: { edits: [cutEdit, speedEdit] } }) },
+    },
+    busy: false,
+    markers: [],
+    zoom: {},
+    canvasComments: {},
+    toSourceTime: (time: number) => time,
+    onFocus: vi.fn(),
+  };
+
+  act(() =>
+    root.render(
+      <ReviewSelectedProperties
+        {...({
+          ...baseProps,
+          selection: { kind: 'edit', id: speedEdit.id },
+          editing: {
+            selected: speedEdit,
+            exporter: { phase: 'idle', index: null },
+            commands: { remove: removeEdit, changeRate: vi.fn(), changeAudio: vi.fn() },
+          },
+          audio: {},
+        } as unknown as ComponentProps<typeof ReviewSelectedProperties>)}
+      />
+    )
   );
-  // Cut on source [4, 5) matches only speedStyle's result [4, 6), not its authored source [6, 8) -> no notice.
-  expect(renderNotice(speedStyle, [speedEdit, cut('cut-miss', 4, 5)])).toBeNull();
-  // Live freeze inside cut [3, 5) -> notice shown; cut touching boundary [4, 5) does not hide freeze -> no notice.
-  expect(renderNotice(freezeStyle, [freezeEdit, cut('cut-freeze', 3, 5)])).toBe(
-    'gallery.videoReview.cutOverlapHint'
+  expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.textContent).not.toContain('gallery.videoReview.cutOverlapHint');
+  const deleteSpeed = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.deleteSelected"]'
+  )!;
+  expect(deleteSpeed.disabled).toBe(false);
+  act(() => deleteSpeed.click());
+  expect(removeEdit).toHaveBeenCalledWith(speedEdit.id);
+
+  const patchOriginal = vi.fn();
+  act(() =>
+    root.render(
+      <ReviewSelectedProperties
+        {...({
+          ...baseProps,
+          selection: { kind: 'original-audio', id: 'orig-1' },
+          editing: { selected: null, exporter: { phase: 'idle', index: null }, commands: {} },
+          audio: {
+            selected: null,
+            selectedOriginal: { id: 'orig-1', start: 2, end: 5, volume: 0.8 },
+            patchOriginal,
+            removeOriginal: vi.fn(),
+          },
+        } as unknown as ComponentProps<typeof ReviewSelectedProperties>)}
+      />
+    )
   );
-  expect(renderNotice(freezeStyle, [freezeEdit, cut('cut-boundary', 4, 5)])).toBeNull();
-  // Ordinary removed-freeze state is not reported as a Cut overlap even when a cut spans its former sourceTime.
-  expect(renderNotice(freezeStyle, [cut('cut-removed-freeze', 3, 5)])).toBeNull();
+  expect(host.textContent).not.toContain('gallery.videoReview.cutOverlapHint');
+  expect(host.textContent).toContain('gallery.videoReview.audioRangeSpeedHint');
+  const volume = host.querySelector<HTMLInputElement>(
+    'input[aria-label="gallery.videoReview.volume"]'
+  )!;
+  expect(volume).not.toBeNull();
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(volume, '120');
+    volume.dispatchEvent(new Event('input', { bubbles: true }));
+    volume.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+  });
+  expect(patchOriginal).toHaveBeenCalledWith('orig-1', { volume: 1.2 });
 });
 
 it('scopes Focus keyframe adapter writes to the selected key across all 5 families and preserves globals', () => {

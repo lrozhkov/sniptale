@@ -4,10 +4,11 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { ReviewPanelResizeHandle, useReviewPanelLayout } from './panel-layout';
 
-function setup(initialReady = true) {
+function setup(initialReady = true, withToolbar = false) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const frame = { width: 1254, height: 536 };
+  const frame = { width: 1254, height: 536, toolbar: 41, viewportHeight: 52, scrollbar: 0 };
   let measure!: () => void;
+  const observe = vi.fn();
   const disconnect = vi.fn();
   vi.stubGlobal(
     'ResizeObserver',
@@ -15,15 +16,33 @@ function setup(initialReady = true) {
       constructor(callback: () => void) {
         measure = callback;
       }
-      observe() {}
+      observe = observe;
       disconnect = disconnect;
     }
   );
   vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(() => frame.width);
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(() => frame.height);
-  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(
-    new DOMRect(0, 0, 500, 140)
-  );
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.dataset['ui'] === 'gallery.videoReview.timelineViewport'
+      ? Math.max(0, frame.viewportHeight - frame.scrollbar)
+      : frame.height;
+  });
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.dataset['ui'] === 'gallery.videoReview.timelineViewport' ? frame.viewportHeight : 0;
+  });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return new DOMRect(
+      0,
+      0,
+      500,
+      this.dataset['ui'] === 'gallery.videoReview.toolbar' ? frame.toolbar : 140
+    );
+  });
   const host = document.createElement('dialog');
   host.tabIndex = -1;
   host.open = true;
@@ -43,6 +62,12 @@ function setup(initialReady = true) {
       >
         {enabled ? <ReviewPanelResizeHandle resize={layout.inspector} /> : null}
         <div ref={layout.timeline}>
+          {withToolbar ? (
+            <>
+              <div data-ui="gallery.videoReview.toolbar" />
+              <div data-ui="gallery.videoReview.timelineViewport" />
+            </>
+          ) : null}
           {enabled ? <ReviewPanelResizeHandle resize={layout.timelineResize} /> : null}
         </div>
       </div>
@@ -80,6 +105,7 @@ function setup(initialReady = true) {
   return {
     host,
     frame,
+    observe,
     handle,
     key,
     pointer,
@@ -97,6 +123,163 @@ function setup(initialReady = true) {
     },
   };
 }
+
+it('raises the effective timeline minimum for wrapped chrome and preserves the requested minimum', () => {
+  const fixture = setup(true, true);
+  const timeline = () => fixture.handle('timeline');
+  const effectiveSize = () => Number(timeline().getAttribute('aria-valuenow'));
+  const minimum = () => Number(timeline().getAttribute('aria-valuemin'));
+  try {
+    expect(fixture.observe).toHaveBeenCalledWith(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.toolbar"]')
+    );
+    fixture.key('timeline', 'Home');
+    expect(minimum()).toBe(120);
+    expect(effectiveSize()).toBe(120);
+
+    fixture.frame.toolbar = 221;
+    fixture.measure();
+    expect(minimum()).toBeGreaterThanOrEqual(274);
+    expect(effectiveSize()).toBe(minimum());
+    expect(fixture.container.style.gridTemplateRows).toBe(`1fr ${minimum()}px`);
+    fixture.key('timeline', 'ArrowUp');
+    expect(effectiveSize()).toBe(minimum() + 24);
+    fixture.key('timeline', 'Home');
+    expect(effectiveSize()).toBe(minimum());
+
+    fixture.pointer('timeline', 'pointerdown', 300);
+    fixture.pointer('timeline', 'pointermove', 280);
+    expect(effectiveSize()).toBeGreaterThan(minimum());
+    fixture.key('timeline', 'Escape');
+    expect(effectiveSize()).toBe(minimum());
+
+    fixture.frame.height = 430;
+    fixture.measure();
+    expect(minimum()).toBe(210);
+    expect(effectiveSize()).toBe(210);
+    expect(timeline().getAttribute('aria-valuemax')).toBe('210');
+    fixture.frame.height = 536;
+    fixture.frame.toolbar = 41;
+    fixture.measure();
+    expect(minimum()).toBe(120);
+    expect(effectiveSize()).toBe(120);
+    fixture.key('timeline', 'Enter');
+    expect(fixture.container.style.gridTemplateRows).toBe('1fr auto');
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+it('preserves user preference across directional no-ops and drag returns to initial effective size', () => {
+  const fixture = setup(true, true);
+  const timeline = () => fixture.handle('timeline');
+  const inspector = () => fixture.handle('inspector');
+  const effectiveTimeline = () => Number(timeline().getAttribute('aria-valuenow'));
+  const minimumTimeline = () => Number(timeline().getAttribute('aria-valuemin'));
+  try {
+    fixture.key('timeline', 'Home');
+    expect(effectiveTimeline()).toBe(120);
+
+    fixture.frame.toolbar = 221;
+    fixture.measure();
+    expect(minimumTimeline()).toBe(274);
+    expect(effectiveTimeline()).toBe(274);
+
+    // Directional ArrowDown at effective minimum is a no-op and must keep 120.
+    fixture.key('timeline', 'ArrowDown');
+    expect(effectiveTimeline()).toBe(274);
+    fixture.frame.toolbar = 41;
+    fixture.measure();
+    expect(effectiveTimeline()).toBe(120);
+
+    // Direct downward drag at effective minimum must keep 120.
+    fixture.frame.toolbar = 221;
+    fixture.measure();
+    expect(effectiveTimeline()).toBe(274);
+    fixture.pointer('timeline', 'pointerdown', 300);
+    fixture.pointer('timeline', 'pointermove', 340);
+    fixture.pointer('timeline', 'pointerup', 340);
+    expect(effectiveTimeline()).toBe(274);
+    fixture.frame.toolbar = 41;
+    fixture.measure();
+    expect(effectiveTimeline()).toBe(120);
+
+    // Dragging up then returning to the initial effective size restores original preference 120.
+    fixture.frame.toolbar = 221;
+    fixture.measure();
+    expect(effectiveTimeline()).toBe(274);
+    fixture.pointer('timeline', 'pointerdown', 300);
+    fixture.pointer('timeline', 'pointermove', 270);
+    expect(effectiveTimeline()).toBe(304);
+    fixture.pointer('timeline', 'pointermove', 320);
+    expect(effectiveTimeline()).toBe(274);
+    fixture.pointer('timeline', 'pointerup', 320);
+    fixture.frame.toolbar = 41;
+    fixture.measure();
+    expect(effectiveTimeline()).toBe(120);
+
+    // Directional no-op at clamped inspector maximum preserves the wider preference.
+    fixture.frame.width = 1920;
+    fixture.measure();
+    fixture.key('inspector', 'End');
+    expect(inspector().getAttribute('aria-valuenow')).toBe('800');
+    fixture.frame.width = 1254;
+    fixture.measure();
+    expect(inspector().getAttribute('aria-valuenow')).toBe('742');
+    fixture.key('inspector', 'ArrowLeft');
+    expect(inspector().getAttribute('aria-valuenow')).toBe('742');
+    fixture.frame.width = 1920;
+    fixture.measure();
+    expect(inspector().getAttribute('aria-valuenow')).toBe('800');
+  } finally {
+    fixture.cleanup();
+  }
+});
+
+it('includes measured horizontal scrollbar height in timeline minimum without jitter and restores preference', () => {
+  const fixture = setup(true, true);
+  const timeline = () => fixture.handle('timeline');
+  const effectiveSize = () => Number(timeline().getAttribute('aria-valuenow'));
+  const minimum = () => Number(timeline().getAttribute('aria-valuemin'));
+  try {
+    expect(fixture.observe).toHaveBeenCalledWith(
+      fixture.host.querySelector('[data-ui="gallery.videoReview.timelineViewport"]')
+    );
+    fixture.key('timeline', 'Home');
+    fixture.frame.toolbar = 221;
+    fixture.measure();
+    expect(minimum()).toBe(274);
+    expect(effectiveSize()).toBe(274);
+
+    // Zoom > Fit introduces a 14px horizontal scrollbar.
+    fixture.frame.scrollbar = 14;
+    fixture.measure();
+    expect(minimum()).toBe(288);
+    expect(effectiveSize()).toBe(288);
+    expect(fixture.container.style.gridTemplateRows).toBe('1fr 288px');
+
+    // Subsequent layout settles with taller viewport and same scrollbar without jitter.
+    fixture.frame.viewportHeight = 66;
+    fixture.measure();
+    fixture.measure();
+    expect(minimum()).toBe(288);
+    expect(effectiveSize()).toBe(288);
+
+    // Returning to Fit removes horizontal scrollbar and returns to Fit minimum.
+    fixture.frame.scrollbar = 0;
+    fixture.measure();
+    expect(minimum()).toBe(274);
+    expect(effectiveSize()).toBe(274);
+
+    // Undocking restores the original 120px preference.
+    fixture.frame.toolbar = 41;
+    fixture.measure();
+    expect(minimum()).toBe(120);
+    expect(effectiveSize()).toBe(120);
+  } finally {
+    fixture.cleanup();
+  }
+});
 
 it.each([false, true])(
   'attaches measurement and blur recovery after choice with Advanced=%s',

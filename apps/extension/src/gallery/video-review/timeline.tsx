@@ -410,6 +410,11 @@ function ReviewTimelineSurface(props: TimelineProps) {
   );
 }
 
+const REVIEW_TIMELINE_ACTIONS_MAX_HEIGHT =
+  'max-h-[max(var(--timeline-min,0px),var(--review-stacked-timeline-floor,0px),160px,min(42dvh,calc(100dvh-420px)))]';
+const REVIEW_TIMELINE_MAX_HEIGHT =
+  'max-h-[max(var(--timeline-min,0px),var(--review-stacked-timeline-floor,0px),min(42dvh,calc(100dvh-420px)))]';
+
 /** The small viewport budget includes transport, sticky ruler, all history rows and scrollbar. */
 function reviewTimelineHeightClass(
   props: Pick<
@@ -424,8 +429,8 @@ function reviewTimelineHeightClass(
   if (props.fillHeight) return 'h-full';
   return props.actionsTrackVisible !== false &&
     (props.markers.length || props.onAddCursorFocusKey || props.cursorArchiveAvailable)
-    ? 'max-h-[max(var(--review-stacked-timeline-floor,0px),160px,min(42dvh,calc(100dvh-420px)))]'
-    : 'max-h-[max(var(--review-stacked-timeline-floor,0px),min(42dvh,calc(100dvh-420px)))]';
+    ? REVIEW_TIMELINE_ACTIONS_MAX_HEIGHT
+    : REVIEW_TIMELINE_MAX_HEIGHT;
 }
 
 /** Independent semantic rows retain the compact capture-event presentation. */

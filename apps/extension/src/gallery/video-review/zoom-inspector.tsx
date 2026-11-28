@@ -153,7 +153,6 @@ export function ReviewZoomInspector(props: {
   cursorAvailable?: boolean | undefined;
   cursorPending?: boolean | undefined;
   spatialPreview?: QuickEditZoomRegion;
-  cutSuppressed?: boolean;
   conflictSuppressed?: boolean;
   onPreview?(patch: QuickEditZoomRegionPatch | null): void;
   onChange(patch: QuickEditZoomRegionPatch): void;
@@ -464,14 +463,6 @@ export function ReviewZoomInspector(props: {
                 ? 'gallery.videoReview.focus3dConflict'
                 : 'gallery.videoReview.focusOverlapConflict'
             )}
-          </p>
-        ) : null}
-        {props.cutSuppressed ? (
-          <p role="status" className="review-inspector-notice">
-            {translate('gallery.videoReview.cutOverlapHint')}{' '}
-            {region.sourceAnchor
-              ? `${reviewTimeLabel(region.sourceAnchor.start)} – ${reviewTimeLabel(region.sourceAnchor.end)}`
-              : ''}
           </p>
         ) : null}
         {hasKeys ? (

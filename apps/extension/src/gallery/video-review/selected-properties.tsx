@@ -39,7 +39,6 @@ import {
   resolveQuickEditEffectiveState,
 } from '../../features/video/review/advanced/effective';
 import {
-  SOURCE_STYLE_EDGE_EPSILON,
   isQuickEditSourceStyleFamilyInherited,
   projectQuickEditSourceStyles,
   resolveQuickEditSourceAppearanceAtTime,
@@ -440,7 +439,7 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
             busy={busy || editing.exporter.phase !== 'idle'}
           />
         ) : selection.kind === 'edit' && editing.selected ? (
-          <SelectedEdit editing={editing} advanced={advanced} resource={resource} busy={busy} />
+          <SelectedEdit editing={editing} advanced={advanced} busy={busy} />
         ) : selection.kind === 'zoom' || selection.kind === 'zoom-link' ? (
           <ReviewAdvancedPanels
             advanced={advanced}
@@ -589,40 +588,13 @@ function SelectedOriginalAudio(
   const { audio, resource, advanced } = props;
   const selected = audio.selectedOriginal;
   return (
-    <>
-      <ReviewOriginalAudioInspector
-        audio={audio}
-        duration={resource.source.duration}
-        originalMuted={advanced.audio.original.muted}
-        speedMuted={!!selected && overlapsSelected(resource, selected, 'speed', true)}
-      />
-      {selected && overlapsSelected(resource, selected, 'cut') ? (
-        <p role="status" className="review-inspector-notice">
-          {translate('gallery.videoReview.cutOverlapHint')}
-        </p>
-      ) : null}
-    </>
+    <ReviewOriginalAudioInspector
+      audio={audio}
+      duration={resource.source.duration}
+      originalMuted={advanced.audio.original.muted}
+      speedMuted={!!selected && overlapsSelected(resource, selected, 'speed', true)}
+    />
   );
-}
-
-function sourceStyleOverlapsCut(
-  style: Pick<NonNullable<ReviewSourceStyleEditor['selected']>, 'visualAnchor'>,
-  edits: readonly ReviewEdit[]
-): boolean {
-  const cuts = edits.filter((edit) => edit.kind === 'cut');
-  if (!cuts.length) return false;
-  return style.visualAnchor.some((span) => {
-    if (span.freezeId !== undefined) {
-      const freeze = edits.find((edit) => edit.kind === 'freeze' && edit.id === span.freezeId);
-      if (freeze?.kind !== 'freeze' || span.start >= freeze.duration - SOURCE_STYLE_EDGE_EPSILON)
-        return false;
-      return cuts.some((cut) => cut.start < freeze.start && freeze.start < cut.end);
-    }
-    return cuts.some(
-      (cut) =>
-        Math.min(cut.end, span.end) - Math.max(cut.start, span.start) > SOURCE_STYLE_EDGE_EPSILON
-    );
-  });
 }
 
 function SelectedSourceStyle(props: {
@@ -649,11 +621,6 @@ function SelectedSourceStyle(props: {
   return (
     <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
       <ReviewInterval start={style.start} end={style.end} />
-      {sourceStyleOverlapsCut(style, resource.session.getSnapshot().document.edits) ? (
-        <p role="status" className="review-inspector-notice">
-          {translate('gallery.videoReview.cutOverlapHint')}
-        </p>
-      ) : null}
       <ReviewSourceStyleInspector
         background={background}
         windowHeader={windowHeader}
@@ -713,10 +680,8 @@ function SelectedSourceStyle(props: {
   );
 }
 
-function SelectedEdit(
-  props: Pick<SelectedPropertiesProps, 'editing' | 'advanced' | 'resource' | 'busy'>
-) {
-  const { editing, resource, busy } = props;
+function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced' | 'busy'>) {
+  const { editing, busy } = props;
   const advancedMode = props.advanced.ui.mode === 'advanced';
   const selected = editing.selected!;
   if (!advancedMode && (selected.kind === 'freeze' || selected.kind === 'transition')) return null;
@@ -787,11 +752,6 @@ function SelectedEdit(
   return (
     <div className="space-y-3">
       <ReviewInterval start={selected.start} end={selected.end} />
-      {selected.kind === 'speed' && overlapsSelected(resource, selected, 'cut') ? (
-        <p role="status" className="review-inspector-notice">
-          {translate('gallery.videoReview.cutOverlapHint')}
-        </p>
-      ) : null}
       <ReviewInspectorSections
         sections={[
           ...(primarySection ? [primarySection] : []),

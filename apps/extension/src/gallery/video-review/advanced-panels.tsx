@@ -108,15 +108,6 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
           cursorPending={args.cursorPending}
           spatialPreview={args.zoom.previewRegion(zoomRegion)}
           onPreview={(patch) => args.zoom.preview(zoomRegion.id, patch)}
-          cutSuppressed={
-            !!zoomRegion.sourceAnchor &&
-            !!args.advanced.audio.voiceoverSegments?.some(
-              (part) =>
-                part.kind === 'cut' &&
-                part.sourceStart < zoomRegion.sourceAnchor!.end &&
-                part.sourceEnd > zoomRegion.sourceAnchor!.start
-            )
-          }
           preview={args.zoomPreview?.(zoomRegion, zoom.previewing)}
           onChange={applyZoomRegionPatch.bind(null, args, zoomRegion.id)}
           onReset={resetZoomRegion.bind(null, args, zoomRegion.id)}

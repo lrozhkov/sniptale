@@ -63,7 +63,7 @@ import { ReviewDialog } from './review-dialog';
 import { ReviewHistoryControls } from './timeline-chrome';
 import { ReviewEditHistory } from './edit-history';
 import { reviewSelectionLabel, createReviewInspectorEditCommands } from './selected-properties';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { translate, useAppLocale, usePageLocaleMetadata } from '../../platform/i18n';
 import { useReviewWaveforms } from './audio-waveform';
 import { ReviewTimelineBinding } from './timeline-binding';
@@ -674,6 +674,11 @@ function ReviewEditor({
             <div
               inert={voiceover.recording}
               ref={panels.timeline}
+              style={
+                panelsEnabled && panels.timelineResize.min > 120
+                  ? ({ '--timeline-min': `${panels.timelineResize.min}px` } as CSSProperties)
+                  : undefined
+              }
               className={
                 `relative ${voiceover.recording ? 'opacity-50' : ''} ` +
                 (fullHeight || voiceover.recording

@@ -363,7 +363,7 @@ it('duplicates the selected overlay through the panel binding and selects its in
     '[aria-label="gallery.videoReview.focusDuplicate"]'
   )!;
   expect(copy.disabled).toBe(false);
-  expect(host.textContent).toContain('gallery.videoReview.cutOverlapHint');
+  expect(host.textContent).not.toContain('gallery.videoReview.cutOverlapHint');
   act(() => copy.click());
   expect(state.zoom.regions).toHaveLength(2);
   expect(selected).not.toBe('original');

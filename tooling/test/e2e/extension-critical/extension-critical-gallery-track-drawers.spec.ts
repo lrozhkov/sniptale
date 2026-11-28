@@ -55,11 +55,14 @@ async function expectStableTabSelection(
   select: () => Promise<void>,
   target: Locator
 ) {
+  await target.scrollIntoViewIfNeeded();
   await row.evaluate((node) => {
+    const scroll = node.closest('[data-ui="gallery.videoReview.workspaceScroll"]');
+    const normalizedLeft = () => scroll?.scrollLeft ?? 0;
     const bounds = () =>
       [...node.querySelectorAll('[role="tab"]')].flatMap((tab) => {
         const { x, y, width, height } = tab.getBoundingClientRect();
-        return [x, y, width, height];
+        return [x + normalizedLeft(), y, width, height];
       });
     const before = bounds();
     const listener = new AbortController();

@@ -191,10 +191,22 @@
       ),
     .sniptale-parameter-stack:has(> .review-inspector-columns > :not([hidden]) ~ :not([hidden]))
       > :not(.review-inspector-columns),
+    [data-ui='gallery.videoReview.exportSection']
+      > :not(:has(> [data-ui='gallery.videoReview.exportSettings'])),
+    [data-ui='gallery.videoReview.exportSection']
+      > :has(> [data-ui='gallery.videoReview.exportSettings'])
+      > :not([data-ui='gallery.videoReview.exportSettings']),
+    [data-ui='gallery.videoReview.exportSettings'] > :not(.review-inspector-columns),
     .review-inspector-scroll
       > :not(
         [data-ui='gallery.videoReview.inspectorSections'],
-        :has([data-ui='gallery.videoReview.inspectorSections'])
+        :has([data-ui='gallery.videoReview.inspectorSections']),
+        [data-ui='gallery.videoReview.exportSection']:has(
+          [data-ui='gallery.videoReview.exportSettings']
+            > .review-inspector-columns
+            > :not([hidden])
+            ~ :not([hidden])
+        )
       )
   ) {
   max-inline-size: var(--review-inspector-form-width);

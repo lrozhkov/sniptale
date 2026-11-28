@@ -33,7 +33,6 @@ export function ReviewAudioClipEditor(props: {
   clip: QuickEditAudioClip;
   busy: boolean;
   lane?: 'voiceover' | 'music';
-  cutSuppressed?: boolean;
   recognition?: ReviewInspectorSection;
   onPatch(patch: Partial<Omit<QuickEditAudioClip, 'id' | 'assetId'>>): void;
   onDelete(): void;
@@ -137,11 +136,6 @@ export function ReviewAudioClipEditor(props: {
         start={reviewVoiceoverRange(props.clip).start}
         end={reviewVoiceoverRange(props.clip).end}
       />
-      {props.cutSuppressed ? (
-        <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
-          {translate('gallery.videoReview.voiceoverCut')}
-        </p>
-      ) : null}
       <ReviewInspectorSections
         sections={[...sections, ...(props.recognition ? [props.recognition] : []), actions]}
       />
@@ -162,7 +156,6 @@ export function ReviewAudioInspectorSection(props: {
       {...(props.recognition ? { recognition: props.recognition } : {})}
       clip={selected.clip}
       lane={selected.lane}
-      cutSuppressed={selected.cutSuppressed}
       busy={props.busy}
       onPatch={(patch) => void props.audio.patchClip(selected.lane, selected.clip.id, patch)}
       onDelete={() => void props.audio.removeClip(selected.lane, selected.clip.id)}
