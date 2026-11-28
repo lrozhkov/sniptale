@@ -1041,3 +1041,260 @@ it('seeks exact presented frame for Focus keys and CursorMotion points and does 
   expect(clonedMotion.points.map((p) => p.at)).toEqual([0, 0.3, 0.7, 1]);
   expect(clonedMotion.points.map((p) => p.easing)).toEqual(['linear', 'hold', 'smooth', undefined]);
 });
+
+it('resolves anchored annotation text selection seek, source midpoint and clone across a Cut', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  const textAfter = {
+    ...createReviewAnnotationTextClip('text-after', 'After Cut', 6, 8, 0),
+    visualAnchor: anchorReviewVisualSource({ start: 6, end: 8 }),
+  };
+  const textCovered = {
+    ...createReviewAnnotationTextClip('text-covered', 'Covered', 2.5, 3.5, 1),
+    visualAnchor: anchorReviewVisualSource({ start: 2.5, end: 3.5 }),
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [textAfter, textCovered],
+  };
+  const doc: ReviewDocument = {
+    edits: [cut],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: advanced,
+  };
+  // Visible slice of textAfter is result [4, 6] (source [6, 8]).
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'text-after' },
+      { document: doc, advanced, duration: 10, markers: [], sourceTime: 6.5, resultTime: 4.5 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'text-after' },
+      { document: doc, advanced, duration: 10, markers: [], sourceTime: 1, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'result', time: 4 });
+  expect(
+    reviewSelectionSourceTime({ kind: 'annotation-effect', id: 'text-after' }, doc, advanced, 10)
+  ).toBe(7);
+
+  // Wholly covered clip keeps its source midpoint and seeks to its source start.
+  expect(
+    reviewSelectionSourceTime({ kind: 'annotation-effect', id: 'text-covered' }, doc, advanced, 10)
+  ).toBe(3);
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'text-covered' },
+      { document: doc, advanced, duration: 10, markers: [], sourceTime: 1, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'source', time: 2.5 });
+
+  // Cloning preserves visualAnchor and passes full advanced-content validation.
+  const cloned = cloneReviewTimelineSelection({
+    content: {
+      ...createQuickEditAdvancedContent(),
+      annotationEffects: advanced.annotationEffects,
+    },
+    edits: [cut],
+    selections: [{ kind: 'annotation-effect', id: 'text-after' }],
+    duration: 10,
+    id: () => 'text-after-copy',
+  });
+  expect(cloned).not.toBeNull();
+  const copy = cloned!.content.annotationEffects!.textClips!.find(
+    (c) => c.id === 'text-after-copy'
+  );
+  expect(copy?.visualAnchor).toEqual(textAfter.visualAnchor);
+  expect(loadQuickEditAdvancedContentState(cloned!.content)).not.toBeNull();
+});
+
+it('resolves unanchored legacy title selection seek and source midpoint across Cut and Speed', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const edits: ReviewDocument['edits'] = [
+    { id: 'cut', kind: 'cut', start: 1, end: 3, requestedStart: 1, requestedEnd: 3 },
+    {
+      id: 'speed-2x',
+      kind: 'speed',
+      start: 3,
+      end: 7,
+      requestedStart: 3,
+      requestedEnd: 7,
+      rate: 2,
+      audio: 'speed',
+    },
+  ];
+  // Result timeline: [0,1] keep, [1,3] from source [3,7] at 2x, [3,8] from source [7,12].
+  const legacyVisible = createReviewAnnotationTextClip('legacy-title', 'Legacy', 2, 6, 0);
+  const legacyPastEnd = createReviewAnnotationTextClip('legacy-past', 'Past End', 8, 10, 1);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [legacyVisible, legacyPastEnd],
+  };
+  const doc: ReviewDocument = { ...document, edits, advancedContent: advanced };
+
+  // Legacy title uses result-time [2, 6): sourceTime=5 is outside when resultTime=1.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'legacy-title' },
+      { document: doc, advanced, duration: 12, markers: [], sourceTime: 5, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'result', time: 2 });
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'legacy-title' },
+      { document: doc, advanced, duration: 12, markers: [], sourceTime: 9, resultTime: 4 }
+    )
+  ).toBeNull();
+  // Result midpoint 4 projects to source 8 after the 2s cut and 2x speed segment.
+  expect(
+    reviewSelectionSourceTime({ kind: 'annotation-effect', id: 'legacy-title' }, doc, advanced, 12)
+  ).toBe(8);
+  expect(
+    reviewSelectionSourceTime({ kind: 'annotation-effect', id: 'legacy-past' }, doc, advanced, 12)
+  ).toBeNull();
+});
+
+it('resolves missing, anchored, result-time and source-time graphic annotation selection across a Cut', () => {
+  const edits: ReviewDocument['edits'] = [
+    { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  ];
+  const baseInstance = {
+    snapshotId: 'effect:source',
+    enabled: true,
+    order: 0,
+    controls: {},
+    attachment: 'content' as const,
+    transform: { x: 0, y: 0, width: 1, height: 1, rotation: 0 },
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.annotationEffects = {
+    enabled: true,
+    instances: [
+      {
+        ...baseInstance,
+        id: 'graphic-anchored',
+        start: 6,
+        end: 8,
+        visualAnchor: anchorReviewVisualSource({ start: 6, end: 8 }),
+      },
+      {
+        ...baseInstance,
+        id: 'graphic-result',
+        order: 1,
+        start: 3,
+        end: 5,
+        timeDomain: 'result',
+      },
+      {
+        ...baseInstance,
+        id: 'graphic-source',
+        order: 2,
+        start: 6,
+        end: 8,
+      },
+    ],
+  };
+  // Cut [2, 5] shifts source [6, 8] to result [3, 5].
+  const doc: ReviewDocument = { ...document, edits, advancedContent: advanced };
+  const baseContext = { document: doc, advanced, duration: 12, markers: [] };
+
+  // Missing instance returns null for both seek and source-time lookup.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-missing' },
+      { ...baseContext, sourceTime: 1, resultTime: 1 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'annotation-effect', id: 'graphic-missing' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBeNull();
+
+  // Anchored graphic seeks projected result [3, 5) and reports source anchor midpoint 7.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-anchored' },
+      { ...baseContext, sourceTime: 6.5, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'result', time: 3 });
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-anchored' },
+      { ...baseContext, sourceTime: 1, resultTime: 4 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'annotation-effect', id: 'graphic-anchored' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBe(7);
+
+  // Explicit result-time graphic [3, 5) seeks in result time and projects endpoints to source 7.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-result' },
+      { ...baseContext, sourceTime: 4, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'result', time: 3 });
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-result' },
+      { ...baseContext, sourceTime: 7, resultTime: 4 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'annotation-effect', id: 'graphic-result' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBe(7);
+
+  // Source-time graphic [6, 8) seeks in source time and reports raw source midpoint 7.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-source' },
+      { ...baseContext, sourceTime: 4, resultTime: 7 }
+    )
+  ).toEqual({ domain: 'source', time: 6 });
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-source' },
+      { ...baseContext, sourceTime: 7, resultTime: 4 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'annotation-effect', id: 'graphic-source' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBe(7);
+});

@@ -811,7 +811,9 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
     (annotationEffects && !supportsAdvancedSchema(raw['schemaVersion'], 15)) ||
     (annotationEffects?.textClips?.length && !supportsAdvancedSchema(raw['schemaVersion'], 35)) ||
     (annotationEffects?.textClips?.some((clip) => clip.attachment !== undefined) &&
-      !supportsAdvancedSchema(raw['schemaVersion'], 36))
+      !supportsAdvancedSchema(raw['schemaVersion'], 36)) ||
+    (annotationEffects?.textClips?.some((clip) => clip.visualAnchor !== undefined) &&
+      !supportsAdvancedSchema(raw['schemaVersion'], 43))
   )
     return null;
   if (raw['webcam'] !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 3)) return null;
@@ -1005,12 +1007,12 @@ function parseStoredPresentation(raw: unknown) {
 }
 
 /** Historical admission is explicit: never accept an unknown/fractional schema. */
-function supportsAdvancedSchema(version: unknown, firstHistorical: number): boolean {
+export function supportsAdvancedSchema(version: unknown, firstHistorical: number): boolean {
   return (
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

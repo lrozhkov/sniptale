@@ -7010,3 +7010,69 @@ it('resolves distant endpoint recordedCursor through recordedCursorAt on Canvas 
     }
   }
 });
+
+it('passes annotation segments to scene overlays so anchored textClips project across Cut cleanly', async () => {
+  const { resources } = setup();
+  const segments = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+  ]);
+  const textA = {
+    ...createReviewAnnotationTextClip('text-a', 'Before', 1, 4, 0),
+    visualAnchor: anchorReviewVisualSource({ start: 1, end: 4 }),
+  };
+  const textB = {
+    ...createReviewAnnotationTextClip('text-b', 'Across', 2, 5, 1),
+    visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }),
+  };
+  const textC = {
+    ...createReviewAnnotationTextClip('text-c', 'After', 6, 8, 2),
+    visualAnchor: anchorReviewVisualSource({ start: 6, end: 8 }),
+  };
+  const testScene = {
+    ...scene(),
+    annotationEffects: {
+      lane: { enabled: true, instances: [], textClips: [textA, textB, textC] },
+      snapshots: [],
+      segments,
+    },
+  };
+  io.frame.mockImplementation(
+    (_ctx: unknown, args: { drawOverlays?: (raster: unknown) => void }) => {
+      args.drawOverlays?.(null);
+    }
+  );
+  const renderer = createReviewPreviewRenderer({ resources });
+  const signal = new AbortController().signal;
+  const prepared = await renderer.prepare(testScene, dimensions, signal);
+  try {
+    for (const [resultTime, sourceTime, expectedIds] of [
+      [1.5, 1.5, ['text-a']],
+      [2.5, 4.5, ['text-b']],
+      [4.5, 6.5, ['text-c']],
+      [6.5, 8.5, []],
+    ] as const) {
+      io.overlays.mockClear();
+      const out = await renderer.render(prepared, { ...frame(), resultTime, sourceTime }, signal);
+      const overlayArgs = io.overlays.mock.calls.at(-1)?.[0] as {
+        annotationText?: {
+          clips: readonly (typeof textA)[];
+          resultTime: number;
+          segments?: typeof segments;
+        };
+      };
+      expect(overlayArgs?.annotationText?.segments).toEqual(segments);
+      const active = reviewAnnotationLayers(
+        [],
+        overlayArgs!.annotationText!.clips,
+        overlayArgs!.annotationText!.resultTime,
+        'viewport',
+        overlayArgs!.annotationText!.segments
+      ).map((layer) => (layer.kind === 'text' ? layer.clip.id : ''));
+      expect(active).toEqual([...expectedIds]);
+      out.release();
+    }
+  } finally {
+    prepared.release();
+    renderer.dispose();
+  }
+});

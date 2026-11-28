@@ -650,6 +650,7 @@ export function createReviewGpuPreview(args: {
             }
           : undefined;
       const lane = scene.annotationEffects?.lane;
+      const annotationSegments = scene.annotationEffects?.segments;
       const deferStyleViewportAnnotations = styleTransition !== null;
       const splitScreen = reviewSplitRasterAt(
         scene.webcam,
@@ -661,7 +662,12 @@ export function createReviewGpuPreview(args: {
       const transformMain = input.transition?.blend.plan.type === 'gl' || splitScreen;
       const finalAnnotationText =
         !deferStyleViewportAnnotations && transformMain && lane?.enabled
-          ? reviewActiveAnnotationText(lane.textClips ?? [], geometry.resultTime, 'viewport')
+          ? reviewActiveAnnotationText(
+              lane.textClips ?? [],
+              geometry.resultTime,
+              'viewport',
+              annotationSegments
+            )
           : [];
       const styleViewportInstances =
         deferStyleViewportAnnotations && lane?.enabled
@@ -1268,7 +1274,8 @@ export function createReviewGpuPreview(args: {
           deferredStyleViewportEntries,
           lane.textClips ?? [],
           geometry.resultTime,
-          'viewport'
+          'viewport',
+          annotationSegments
         );
         const textRun: ReviewAnnotationTextClip[] = [];
         const flushText = () => {
@@ -1283,7 +1290,8 @@ export function createReviewGpuPreview(args: {
                   clip,
                   geometry.resultTime,
                   dimensions.canonical,
-                  dimensions.backing
+                  dimensions.backing,
+                  annotationSegments
                 );
             }
           );

@@ -201,7 +201,15 @@ function selectionIntervals(
     }
     case 'annotation-effect': {
       const clip = advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
-      if (clip) return ranges(clip, 'result');
+      if (clip) {
+        if (clip.visualAnchor) {
+          const slices = projectReviewVisualAnchor(clip.visualAnchor, segments);
+          return slices.length
+            ? slices.flatMap((part) => ranges(part, 'result'))
+            : ranges(reviewVisualAnchorSourceRange(clip.visualAnchor), 'source');
+        }
+        return ranges(clip, 'result');
+      }
       const item = advanced.annotationEffects?.instances.find((item) => item.id === selection.id);
       return item?.visualAnchor
         ? projectReviewVisualAnchor(item.visualAnchor, segments).flatMap((part) =>
@@ -667,13 +675,22 @@ export function reviewSelectionSourceTime(
     case 'annotation-effect': {
       const clip = advanced.annotationEffects?.textClips?.find((item) => item.id === selection.id);
       if (clip) {
+        if (clip.visualAnchor) return midpoint(reviewVisualAnchorSourceRange(clip.visualAnchor));
         const projection = createTrackProjection(duration, effectiveEdits);
         if (clip.start >= projection.resultDuration) return null;
         return projection.source((clip.start + Math.min(clip.end, projection.resultDuration)) / 2);
       }
-      return midpoint(
-        advanced.annotationEffects?.instances.find((item) => item.id === selection.id)
+      const instance = advanced.annotationEffects?.instances.find(
+        (item) => item.id === selection.id
       );
+      if (!instance) return null;
+      if (instance.visualAnchor)
+        return midpoint(reviewVisualAnchorSourceRange(instance.visualAnchor));
+      if (instance.timeDomain === 'result') {
+        const projection = createTrackProjection(duration, effectiveEdits);
+        return (projection.source(instance.start) + projection.source(instance.end, 'end')) / 2;
+      }
+      return midpoint(instance);
     }
     case 'text': {
       const fragment = advanced.text?.fragments.find((item) => item.id === selection.id);

@@ -139,6 +139,16 @@ export const LOCAL_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'review-selection-lifecycle',
+    productionFile: 'apps/extension/src/gallery/video-review/use-review-selection.ts',
+    reason:
+      'Direct unit and mounted selection integration tests cover selection state and lifecycle.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/use-review-selection.test.ts',
+      'apps/extension/src/gallery/video-review/review-selection.integration.test.tsx',
+    ],
+  },
+  {
     owner: 'review-result-clock-adapter',
     productionFile: 'apps/extension/src/gallery/video-review/use-review-time.ts',
     reason: 'Transport and mounted readouts test source/result clocks and pause or seek updates.',
@@ -576,6 +586,14 @@ purged-root refusal and recovery validation.`,
       'apps/extension/src/gallery/video-review/annotation-effects-editor.test.tsx',
       'apps/extension/src/composition/persistence/annotation-text-templates/storage.test.ts',
     ],
+  },
+  {
+    owner: 'gallery-annotation-text-overlay',
+    productionFile: 'apps/extension/src/gallery/video-review/annotation-text-overlay.tsx',
+    exclusive: true,
+    reason:
+      'Mounted title overlay tests cover selection handles, drag gestures, attachment projection and anchored timing.',
+    testFiles: ['apps/extension/src/gallery/video-review/annotation-text-interactions.test.tsx'],
   },
   {
     owner: 'gallery-annotation-text-layout',

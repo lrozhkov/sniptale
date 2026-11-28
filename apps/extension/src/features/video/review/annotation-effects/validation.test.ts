@@ -7,15 +7,19 @@ import { bytesToHex } from '@noble/hashes/utils.js';
 import { resolveEffectControlDefault } from '@sniptale/runtime-contracts/effect-controls';
 import { initializeReviewAnnotationEffectAnchors } from './layout';
 import {
+  MAX_TOTAL_TEXT_ANCHOR_SPANS,
   parseReviewAnnotationEffects,
   mergeReviewAnnotationEffectSnapshots,
   parseReviewAnnotationEffectSnapshots,
   readReviewAnnotationEffectDocument,
   reviewAnnotationEffectMatchesDocument,
+  reviewAnnotationTextWorkFitsSegments,
   verifyReviewAnnotationEffectSnapshot,
 } from './validation';
+import { buildReviewTimeMap } from '../timeline';
 import type { ReviewAnnotationEffect } from './types';
 import { createReviewAnnotationTextClip } from './text-animation';
+import { projectReviewAnnotationTextClip, resolveReviewAnnotationTextTime } from './timing';
 import { createQuickEditAdvancedContent } from '../advanced/defaults';
 import { loadQuickEditAdvancedContentState } from '../advanced/validation';
 
@@ -485,12 +489,18 @@ it('admits legacy native text in schema 35 and requires schema 36 for attachment
   const lane = { enabled: true, instances: [instance()], textClips: [text] };
   expect(
     loadQuickEditAdvancedContentState({ ...content, schemaVersion: 35, annotationEffects: lane })
-  ).toEqual({ ...content, schemaVersion: 36, annotationEffects: lane });
+  ).toEqual({ ...content, annotationEffects: lane });
   for (const attachment of ['content', 'viewport'] as const) {
     const attached = { ...lane, textClips: [{ ...text, attachment }] };
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...content,
+        schemaVersion: 36,
+        annotationEffects: attached,
+      })
+    ).toEqual({ ...content, annotationEffects: attached });
     expect(loadQuickEditAdvancedContentState({ ...content, annotationEffects: attached })).toEqual({
       ...content,
-      schemaVersion: 36,
       annotationEffects: attached,
     });
     expect(
@@ -539,4 +549,343 @@ it('admits long non-overlapping text and rejects excess simultaneous layout work
   expect(
     parseReviewAnnotationEffects({ ...lane, textClips: shortTitles.slice(0, 128) })
   ).not.toBeNull();
+});
+
+it('enforces projected result-frame text work across mixed anchors, cuts, speed, freeze and disjoint scalars', () => {
+  const full = 'Д'.repeat(4096);
+  const anchored = (
+    id: string,
+    start: number,
+    end: number,
+    order: number,
+    visualAnchor: NonNullable<ReturnType<typeof createReviewAnnotationTextClip>['visualAnchor']>,
+    text = full
+  ) => ({
+    ...createReviewAnnotationTextClip(id, text, start, end, order),
+    visualAnchor,
+  });
+
+  const cutMap = buildReviewTimeMap(12, [
+    { id: 'cut', kind: 'cut', start: 0, end: 4, requestedStart: 0, requestedEnd: 4 },
+  ]);
+  const aAnchored = anchored('a', 4, 8, 0, [{ start: 4, end: 8, offset: 0, rate: 1 }]);
+  const bResult = createReviewAnnotationTextClip('b', full, 0, 4, 1);
+  const cResult = createReviewAnnotationTextClip('c', full, 0, 4, 2);
+  const tinyTouch = createReviewAnnotationTextClip('touch', 'A', 4, 6, 3);
+  const tinyOver = createReviewAnnotationTextClip('over', 'A', 3.99, 6, 3);
+
+  // At limit (4096 + 4096 = 8192) and half-open touching boundary [0,4) + [4,6): admitted.
+  expect(reviewAnnotationTextWorkFitsSegments([aAnchored, bResult, tinyTouch], cutMap)).toBe(true);
+  expect(
+    parseReviewAnnotationEffects(
+      { enabled: true, instances: [], textClips: [aAnchored, bResult, tinyTouch] },
+      cutMap
+    )
+  ).not.toBeNull();
+
+  // Over limit on projected result [0,4) even though stored scalars [4,8] vs [0,4] are disjoint.
+  expect(reviewAnnotationTextWorkFitsSegments([aAnchored, bResult, tinyOver], cutMap)).toBe(false);
+  expect(reviewAnnotationTextWorkFitsSegments([aAnchored, bResult, cResult], cutMap)).toBe(false);
+  expect(
+    parseReviewAnnotationEffects(
+      { enabled: true, instances: [], textClips: [aAnchored, bResult, cResult] },
+      cutMap
+    )
+  ).toBeNull();
+
+  // Actually disjoint on result clock ([0,4) vs [4,8)) despite overlapping stored scalars [4,8]: admitted.
+  const bLater = createReviewAnnotationTextClip('b-later', full, 4, 8, 1);
+  const cLater = createReviewAnnotationTextClip('c-later', full, 4, 8, 2);
+  const disjointLane = {
+    enabled: true,
+    instances: [],
+    textClips: [aAnchored, bLater, cLater],
+  };
+  expect(parseReviewAnnotationEffects(disjointLane)).toEqual(disjointLane);
+  expect(parseReviewAnnotationEffects(disjointLane, cutMap)).toEqual(disjointLane);
+
+  // Wholly-cut anchored clip contributes zero work while cut, and counts when cut is removed.
+  const hiddenAnchored = anchored('hidden', 0, 4, 0, [{ start: 0, end: 4, offset: 0, rate: 1 }]);
+  const plainMap = buildReviewTimeMap(12, []);
+  expect(reviewAnnotationTextWorkFitsSegments([hiddenAnchored, bResult, cResult], cutMap)).toBe(
+    true
+  );
+  expect(reviewAnnotationTextWorkFitsSegments([hiddenAnchored, bResult, cResult], plainMap)).toBe(
+    false
+  );
+
+  // Speed 2x maps source [4,8] onto result [2,4], colliding with unanchored [0,4].
+  const speedMap = buildReviewTimeMap(12, [
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 0,
+      end: 8,
+      requestedStart: 0,
+      requestedEnd: 8,
+      rate: 2,
+      audio: 'mute',
+    },
+  ]);
+  expect(reviewAnnotationTextWorkFitsSegments([aAnchored, bResult, cResult], plainMap)).toBe(true);
+  expect(reviewAnnotationTextWorkFitsSegments([aAnchored, bResult, cResult], speedMap)).toBe(false);
+
+  // Freeze at t=0 shifts source [0,4] onto result [4,8] and projects freeze-anchored spans onto [0,4].
+  const freezeMap = buildReviewTimeMap(12, [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 0,
+      end: 0,
+      requestedStart: 0,
+      requestedEnd: 0,
+      duration: 4,
+      frameTime: 0,
+      frameDuration: 0.04,
+    },
+  ]);
+  const freezeAnchored = anchored('hold-clip', 0, 4, 0, [
+    { start: 0, end: 4, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 0 },
+  ]);
+  expect(reviewAnnotationTextWorkFitsSegments([hiddenAnchored, bLater, cLater], plainMap)).toBe(
+    true
+  );
+  expect(reviewAnnotationTextWorkFitsSegments([hiddenAnchored, bLater, cLater], freezeMap)).toBe(
+    false
+  );
+  expect(reviewAnnotationTextWorkFitsSegments([freezeAnchored, bResult, cResult], freezeMap)).toBe(
+    false
+  );
+  expect(
+    reviewAnnotationTextWorkFitsSegments(
+      [{ ...freezeAnchored, enabled: false }, bResult, cResult],
+      freezeMap
+    )
+  ).toBe(true);
+});
+
+it('rejects non-canonical text spans (including disabled/blank) and bounds aggregate spans and sweep', () => {
+  const repeatedSourceAnchor = [
+    { start: 0, end: 2, offset: 0, rate: 1 },
+    { start: 0, end: 2, offset: 2, rate: 1 },
+  ];
+  const reversedSourceAnchor = [
+    { start: 4, end: 6, offset: 0, rate: 1 },
+    { start: 0, end: 2, offset: 2, rate: 1 },
+  ];
+  const repeatedFreezeAnchor = [
+    { start: 0, end: 2, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 0 },
+    { start: 1, end: 2, offset: 2, rate: 1, freezeId: 'hold', sourceTime: 0 },
+  ];
+  const reversedFreezeAnchor = [
+    { start: 2, end: 3, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 0 },
+    { start: 0, end: 1, offset: 1, rate: 1, freezeId: 'hold', sourceTime: 0 },
+  ];
+  const validDisjointAnchor = [
+    { start: 0, end: 2, offset: 0, rate: 1 },
+    { start: 2, end: 4, offset: 2, rate: 1 },
+  ];
+  const plainMap = buildReviewTimeMap(10, []);
+
+  // Overlapping or disjoint-reversed physical spans are refused even when disabled or blank.
+  for (const variant of [
+    { enabled: true, text: 'Title', visualAnchor: repeatedSourceAnchor },
+    { enabled: false, text: 'Disabled', visualAnchor: repeatedSourceAnchor },
+    { enabled: true, text: '   ', visualAnchor: repeatedSourceAnchor },
+    { enabled: true, text: 'Reversed', visualAnchor: reversedSourceAnchor },
+    { enabled: false, text: '', visualAnchor: reversedSourceAnchor },
+    { enabled: true, text: 'Freeze', visualAnchor: repeatedFreezeAnchor },
+    { enabled: true, text: 'FreezeRev', visualAnchor: reversedFreezeAnchor },
+  ]) {
+    const clip = {
+      ...createReviewAnnotationTextClip('bad', variant.text, 0, 4, 0),
+      enabled: variant.enabled,
+      visualAnchor: variant.visualAnchor,
+    };
+    expect(
+      parseReviewAnnotationEffects({ enabled: true, instances: [], textClips: [clip] }, plainMap)
+    ).toBeNull();
+  }
+  expect(
+    reviewAnnotationTextWorkFitsSegments(
+      [
+        {
+          ...createReviewAnnotationTextClip('direct-bad', 'Title', 0, 4, 0),
+          visualAnchor: repeatedSourceAnchor,
+        },
+      ],
+      plainMap
+    )
+  ).toBe(false);
+  expect(
+    reviewAnnotationTextWorkFitsSegments(
+      [
+        {
+          ...createReviewAnnotationTextClip('direct-rev', 'Title', 0, 4, 0),
+          visualAnchor: reversedSourceAnchor,
+        },
+      ],
+      plainMap
+    )
+  ).toBe(false);
+
+  // Valid canonical spans and legacy non-text visualAnchor behavior remain admitted.
+  const validClip = {
+    ...createReviewAnnotationTextClip('ok', 'Title', 0, 4, 0),
+    visualAnchor: validDisjointAnchor,
+  };
+  expect(
+    parseReviewAnnotationEffects({ enabled: true, instances: [], textClips: [validClip] }, plainMap)
+  ).not.toBeNull();
+  expect(
+    parseReviewAnnotationEffects({
+      enabled: true,
+      instances: [{ ...instance(), start: 0, end: 4, visualAnchor: repeatedSourceAnchor }],
+    })
+  ).not.toBeNull();
+  expect(
+    parseReviewAnnotationEffects({
+      enabled: true,
+      instances: [{ ...instance(), start: 0, end: 4, visualAnchor: reversedSourceAnchor }],
+    })
+  ).not.toBeNull();
+
+  // Aggregate span budget rejects > MAX_TOTAL_TEXT_ANCHOR_SPANS across clips (including disabled/blank).
+  const makeSpans = (count: number) =>
+    Array.from({ length: count }, (_, i) => ({
+      start: i * 0.001,
+      end: (i + 1) * 0.001,
+      offset: i * 0.001,
+      rate: 1,
+    }));
+  const chunk = makeSpans(4096);
+  const fiveDisabledClips = Array.from({ length: 5 }, (_, idx) => ({
+    ...createReviewAnnotationTextClip(`d-${idx}`, '', 0, 5, idx),
+    enabled: false,
+    visualAnchor: chunk,
+  }));
+  expect(5 * 4096).toBeGreaterThan(MAX_TOTAL_TEXT_ANCHOR_SPANS);
+  expect(
+    parseReviewAnnotationEffects(
+      { enabled: true, instances: [], textClips: fiveDisabledClips },
+      plainMap
+    )
+  ).toBeNull();
+  expect(reviewAnnotationTextWorkFitsSegments(fiveDisabledClips, plainMap)).toBe(false);
+  expect(
+    parseReviewAnnotationEffects(
+      { enabled: true, instances: [], textClips: fiveDisabledClips.slice(0, 4) },
+      plainMap
+    )
+  ).not.toBeNull();
+
+  // Streaming sweep rejects excess on the first segment without traversing later segments.
+  const manyEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 2,
+    end: i * 2 + 1,
+    requestedStart: i * 2,
+    requestedEnd: i * 2 + 1,
+    rate: 2 as const,
+    audio: 'mute' as const,
+  }));
+  const rawSegments = buildReviewTimeMap(200, manyEdits);
+  let segmentsRead = 0;
+  const trackedSegments = new Proxy(rawSegments, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/u.test(prop)) segmentsRead += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const full = 'Д'.repeat(4096);
+  const threeAnchored = Array.from({ length: 3 }, (_, i) => ({
+    ...createReviewAnnotationTextClip(`a-${i}`, full, 0, 200, i),
+    visualAnchor: [{ start: 0, end: 200, offset: 0, rate: 1 }],
+  }));
+  expect(reviewAnnotationTextWorkFitsSegments(threeAnchored, trackedSegments)).toBe(false);
+  expect(segmentsRead).toBeLessThanOrEqual(2);
+  expect(reviewAnnotationTextWorkFitsSegments(threeAnchored.slice(0, 2), rawSegments)).toBe(true);
+});
+
+it('matches projected intervals across rounded Freeze/Speed segment boundaries', () => {
+  const segments = buildReviewTimeMap(4, [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 100,
+      frameTime: 2,
+      frameDuration: 0.04,
+    },
+    {
+      id: 'speed',
+      kind: 'speed',
+      start: 2,
+      end: 3,
+      requestedStart: 2,
+      requestedEnd: 3,
+      rate: 2 as const,
+      audio: 'mute',
+    },
+  ]);
+  const fullA = createReviewAnnotationTextClip('full-a', 'a'.repeat(4096), 102, 102.25, 1);
+  const fullB = createReviewAnnotationTextClip('full-b', 'b'.repeat(4096), 102, 102.25, 2);
+  const laterA = createReviewAnnotationTextClip('la', 'a'.repeat(4096), 102.5, 103, 3);
+  const laterB = createReviewAnnotationTextClip('lb', 'b'.repeat(4096), 102.5, 103, 4);
+  const roundedEnd = {
+    ...createReviewAnnotationTextClip('rounded', 'Title', 0, 2, 0),
+    visualAnchor: [{ start: 1, end: 2 + 2 ** -51, offset: 0, rate: 1 }],
+  };
+  expect(resolveReviewAnnotationTextTime(roundedEnd, 1.5, segments)).not.toBeNull();
+  expect(resolveReviewAnnotationTextTime(roundedEnd, 102, segments)).toBeNull();
+  expect(reviewAnnotationTextWorkFitsSegments([roundedEnd, fullA, fullB], segments)).toBe(true);
+  expect(
+    reviewAnnotationTextWorkFitsSegments(
+      [
+        { ...roundedEnd, visualAnchor: [{ start: 1, end: 2 + 2 ** -44, offset: 0, rate: 1 }] },
+        fullA,
+        fullB,
+      ],
+      segments
+    )
+  ).toBe(false);
+  const referenceFits = (clips: readonly (typeof fullA)[]) => {
+    const events = clips
+      .flatMap((clip) =>
+        projectReviewAnnotationTextClip(clip, segments)
+          .slices.filter((s) => s.end > s.start)
+          .flatMap((s) => [
+            { t: s.start, d: Math.max(64, clip.text.length) },
+            { t: s.end, d: -Math.max(64, clip.text.length) },
+          ])
+      )
+      .sort((a, b) => a.t - b.t || a.d - b.d);
+    for (let i = 0, cur = 0; i < events.length;) {
+      const t = events[i]!.t;
+      while (i < events.length && events[i]!.t === t) cur += events[i++]!.d;
+      if (cur > 8192) return false;
+    }
+    return true;
+  };
+  for (const [start, end] of [
+    [1, 2],
+    [1, 2 + 2 ** -51],
+    [1, 2 + 2 ** -44],
+    [2 + 2 ** -51, 2 + 2 ** -50],
+    [2 + 2 ** -51, 3.5],
+    [3 - 2 ** -51, 3.5],
+  ] as const) {
+    const clips = [
+      { ...roundedEnd, visualAnchor: [{ start, end, offset: 0, rate: 1 }] },
+      fullA,
+      fullB,
+      laterA,
+      laterB,
+    ];
+    expect(reviewAnnotationTextWorkFitsSegments(clips, segments)).toBe(referenceFits(clips));
+  }
 });

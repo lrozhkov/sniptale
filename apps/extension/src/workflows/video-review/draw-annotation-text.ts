@@ -12,7 +12,9 @@ import {
   sampleReviewAnnotationText,
   sampleReviewTextReveal,
 } from '../../features/video/review/annotation-effects/text-animation';
+import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 
 type Size = { width: number; height: number };
 
@@ -56,9 +58,10 @@ export function drawReviewAnnotationText(
   clip: ReviewAnnotationTextClip,
   time: number,
   plane: Size,
-  output: Size & { x?: number; y?: number }
+  output: Size & { x?: number; y?: number },
+  segments?: readonly ReviewTimeSegment[]
 ) {
-  const sample = sampleReviewAnnotationText(clip, time);
+  const sample = sampleReviewAnnotationText(clip, time, segments);
   if (!sample || !clip.text.trim()) return;
   const { motion, reveal } = sample;
   const { transform } = clip;
@@ -253,11 +256,12 @@ export function reviewAnnotationLayers<T extends { instance: { order: number } }
   packages: readonly T[],
   clips: readonly ReviewAnnotationTextClip[],
   time: number,
-  attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport'
+  attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport',
+  segments?: readonly ReviewTimeSegment[]
 ) {
   return [
     ...packages.map((frame) => ({ kind: 'package' as const, order: frame.instance.order, frame })),
-    ...reviewActiveAnnotationText(clips, time, attachment).map((clip) => ({
+    ...reviewActiveAnnotationText(clips, time, attachment, segments).map((clip) => ({
       kind: 'text' as const,
       order: clip.order,
       clip,
@@ -268,7 +272,8 @@ export function reviewAnnotationLayers<T extends { instance: { order: number } }
 export function reviewActiveAnnotationText(
   clips: readonly ReviewAnnotationTextClip[],
   time: number,
-  attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport'
+  attachment: NonNullable<ReviewAnnotationTextClip['attachment']> = 'viewport',
+  segments?: readonly ReviewTimeSegment[]
 ) {
   return clips
     .filter(
@@ -276,8 +281,7 @@ export function reviewActiveAnnotationText(
         (clip.attachment ?? 'viewport') === attachment &&
         clip.enabled &&
         !!clip.text.trim() &&
-        time >= clip.start &&
-        time < clip.end
+        resolveReviewAnnotationTextTime(clip, time, segments) !== null
     )
     .sort((a, b) => a.order - b.order);
 }

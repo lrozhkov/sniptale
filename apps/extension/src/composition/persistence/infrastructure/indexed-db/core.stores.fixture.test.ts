@@ -1190,3 +1190,34 @@ it('admits Gallery cursor appearance while retaining version 77 rows, stores and
     toDatabaseVersion: 78,
   });
 });
+
+it('admits Gallery annotation text anchors while retaining version 78 rows, stores and files', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 78
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 79
+  )!;
+  expect(target).toBeDefined();
+  expect(target.records).toEqual(source.records);
+  expect(target.opfsObjects).toEqual(source.opfsObjects);
+  expect(target.stores).toEqual(source.stores);
+  expect(target.indexes).toEqual(source.indexes);
+  expect(target.domainVersions).toEqual({ ...source.domainVersions, mediaLibrary: 53 });
+  expect(
+    parseStoredSchemaContracts(
+      Object.entries(source.domainVersions).map(([domainId, schemaVersion]) => ({
+        domainId,
+        schemaVersion,
+      }))
+    )
+  ).toBeNull();
+  expect(buildDatabaseMigrationPlan(79, 78)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 78)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 52, to: 53 }],
+    toDatabaseVersion: 79,
+  });
+});

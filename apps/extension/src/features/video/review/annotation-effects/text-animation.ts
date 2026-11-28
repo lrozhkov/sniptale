@@ -1,3 +1,5 @@
+import type { ReviewTimeSegment } from '../time-segment';
+import { resolveReviewAnnotationTextTime } from './timing';
 import type { ReviewAnnotationTextClip, ReviewTextLoop, ReviewTextTransition } from './types';
 
 const ease = (progress: number) => 1 - (1 - progress) ** 3;
@@ -152,9 +154,15 @@ function loopMotion(loop: ReviewTextLoop, elapsed: number): Readonly<TextMotion>
 }
 
 /** Samples authored phases against the complete result timeline, including truncated exports. */
-export function sampleReviewAnnotationText(clip: ReviewAnnotationTextClip, time: number) {
-  if (!clip.enabled || !(time >= clip.start && time < clip.end)) return null;
-  const duration = clip.end - clip.start;
+export function sampleReviewAnnotationText(
+  clip: ReviewAnnotationTextClip,
+  time: number,
+  segments?: readonly ReviewTimeSegment[]
+) {
+  if (!clip.enabled) return null;
+  const resolved = resolveReviewAnnotationTextTime(clip, time, segments);
+  if (!resolved) return null;
+  const { elapsed, duration } = resolved;
   const desiredEntrance = clip.entrance.preset === 'none' ? 0 : clip.entrance.duration;
   const desiredExit = clip.exit.preset === 'none' ? 0 : clip.exit.duration;
   const needsReadTime = desiredEntrance > 0 && reviewTextRevealUnit(clip.entrance) !== null;
@@ -164,7 +172,6 @@ export function sampleReviewAnnotationText(clip: ReviewAnnotationTextClip, time:
   const exitDuration = desiredExit * scale;
   const holdDuration = Math.max(minimumHold, duration - enterDuration - exitDuration);
   const exitStart = duration - exitDuration;
-  const elapsed = time - clip.start;
 
   if (elapsed < enterDuration) {
     const progress = clamp(elapsed / enterDuration);

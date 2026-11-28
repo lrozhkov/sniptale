@@ -207,3 +207,56 @@ it('lists and removes each supported authored lane while keeping immutable sourc
   expect(removeReviewTrackItems(content, 'text', new Set(), 10)).toBe(content);
   expect(content).toEqual(before);
 });
+
+it('reports source ranges for anchored textClips and instances under Cut without marking tail inactive', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const content = createQuickEditAdvancedContent();
+  content.annotationEffects = {
+    enabled: true,
+    instances: [
+      {
+        id: 'graphic-after',
+        snapshotId: 'missing',
+        enabled: true,
+        start: 4,
+        end: 6,
+        timeDomain: 'result',
+        visualAnchor: [{ start: 6, end: 8, offset: 0, rate: 1 }],
+        attachment: 'content',
+        transform: { x: 0, y: 0, width: 0.2, height: 0.2, rotation: 0 },
+        controls: {},
+        order: 0,
+      },
+    ],
+    textClips: [
+      {
+        ...createReviewAnnotationTextClip('text-after', 'After Cut', 6, 8, 1),
+        visualAnchor: [{ start: 6, end: 8, offset: 0, rate: 1 }],
+      },
+      {
+        ...createReviewAnnotationTextClip('text-tail', 'Tail', 8, 10, 2),
+        visualAnchor: [{ start: 8, end: 10, offset: 0, rate: 1 }],
+      },
+    ],
+  };
+  const rows = reviewTrackItems({
+    track: 'annotationEffects',
+    document: {
+      advancedContent: content,
+      annotations: [],
+      canvasComments: [],
+      edits: [{ id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 }],
+    },
+    source: { duration: 10, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+    filename: 'source.mp4',
+    assets: new Map(),
+    snapshots: [],
+    locale: 'en',
+  });
+  expect(rows).toEqual([
+    expect.objectContaining({ id: 'graphic-after', start: 6, end: 8, inactive: false }),
+    expect.objectContaining({ id: 'text-after', start: 6, end: 8, inactive: false }),
+    expect.objectContaining({ id: 'text-tail', start: 8, end: 10, inactive: false }),
+  ]);
+});

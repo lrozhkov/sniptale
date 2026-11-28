@@ -1039,3 +1039,45 @@ it.each(['error', 'abort'] as const)(
     expect(state.encoded).toEqual([]);
   }
 );
+
+it('routes anchored tail textClips into export rendering after Cut and excludes wholly cut textClips', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const { resolveQuickEditEffectiveState, resolveQuickEditExportPlan } =
+    await import('../../features/video/review/advanced/effective');
+  const { anchorReviewVisualSource } = await import('../../features/video/review/visual-anchor');
+  const cut = cutEdit(2, 4);
+  const segments = buildReviewTimeMap(10, [cut]);
+
+  const tailClip = {
+    ...createReviewAnnotationTextClip('tail', 'Tail Title', 8, 10, 0),
+    visualAnchor: anchorReviewVisualSource({ start: 8, end: 10 }),
+  };
+  const tailAdvanced = createQuickEditAdvancedState();
+  tailAdvanced.ui.mode = 'advanced';
+  tailAdvanced.audio.voiceoverSegments = segments;
+  tailAdvanced.annotationEffects = { enabled: true, instances: [], textClips: [tailClip] };
+  expect(resolveQuickEditEffectiveState(tailAdvanced).annotationEffects?.textClips).toEqual([
+    tailClip,
+  ]);
+  expect(
+    resolveQuickEditExportPlan({
+      document: { edits: [cut], canvasComments: [] },
+      advanced: tailAdvanced,
+    })
+  ).toMatchObject({
+    kind: 'ready',
+    video: 'render',
+    reasons: expect.arrayContaining(['annotation-effects']),
+  });
+
+  const coveredClip = {
+    ...createReviewAnnotationTextClip('covered', 'Hidden Title', 2.5, 3.5, 0),
+    visualAnchor: anchorReviewVisualSource({ start: 2.5, end: 3.5 }),
+  };
+  const coveredAdvanced = createQuickEditAdvancedState();
+  coveredAdvanced.ui.mode = 'advanced';
+  coveredAdvanced.audio.voiceoverSegments = segments;
+  coveredAdvanced.annotationEffects = { enabled: true, instances: [], textClips: [coveredClip] };
+  expect(resolveQuickEditEffectiveState(coveredAdvanced).annotationEffects).toBeUndefined();
+});

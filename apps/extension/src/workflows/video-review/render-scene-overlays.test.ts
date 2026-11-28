@@ -174,7 +174,8 @@ it('paints result-time content text inside the scene projection when viewport te
       content,
       3,
       source,
-      computeQuickEditSpatialRasterLayout(layout, background).videoTransform
+      computeQuickEditSpatialRasterLayout(layout, background).videoTransform,
+      undefined
     );
   } finally {
     paint.mockRestore();

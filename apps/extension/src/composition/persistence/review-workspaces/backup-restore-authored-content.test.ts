@@ -400,3 +400,363 @@ it('restores portable v41 workspace with mixed anchored and overlapping unanchor
     expect(replayed.cursorMotions).toEqual(cursor === 0 ? mixed : v41After.cursorMotions);
   }
 });
+
+it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects bad versions', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../../features/video/review/annotation-effects/text-animation');
+  const advanced = createQuickEditAdvancedState();
+  const baseContent = reviewAdvancedContentBaseline(advanced);
+  const unanchoredClip = createReviewAnnotationTextClip('t1', 'Title', 4, 7, 0);
+  const anchoredClip = {
+    ...unanchoredClip,
+    visualAnchor: [{ start: 4, end: 7, offset: 0, rate: 1 }],
+  };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const withAnchored = {
+    ...baseContent,
+    annotationEffects: { enabled: true, instances: [], textClips: [anchoredClip] },
+  };
+  const stored: VideoWorkspace = {
+    ...workspace,
+    advanced,
+    cursor: 1,
+    history: [
+      { id: 'op0', at: 1, target: 'advancedContent', before: baseContent, after: withAnchored },
+      {
+        id: 'op1',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: cut,
+        preserveFocusAnchors: true,
+        preserveUnderCuts: true,
+        preserveVisualAnchors: true,
+        preserveAnnotationTextAnchors: true,
+        preserveVoiceoverAnchors: true,
+        preserveTextAnchors: true,
+        preserveResultText: true,
+        normalizeVoiceoverTempo: true,
+      },
+    ],
+  };
+
+  const exported = await readVideoReviewForBackup({
+    db: snapshotDatabase(stored, undefined),
+    aggregateId: stored.aggregateId,
+    sourceAssetId: stored.sourceAssetId,
+  });
+  expect(exported?.workspace.advanced.schemaVersion).toBe(43);
+  const portable = encodePortableReviewAssetRefs(exported!);
+  const parsed = parsePortableVideoReview(JSON.parse(JSON.stringify(portable)), stored.aggregateId);
+  const restored = prepareVideoReviewRestore({
+    review: parsed,
+    sourceAggregateId: stored.aggregateId,
+    targetAggregateId: 'recording:cloned-text-anchor',
+    sourceAssetId: 'cloned-text-anchor-object',
+  });
+  expect(restored.workspace.advanced.schemaVersion).toBe(43);
+  expect(restored.workspace.cursor).toBe(1);
+  expect(collectReviewAssetReferences(restored.workspace)).toEqual(new Set());
+  for (const cursor of [0, 1, 2]) {
+    const replayed = replayReviewHistory(
+      restored.workspace.history,
+      cursor,
+      restored.workspace.source,
+      reviewAdvancedContentBaseline(restored.workspace.advanced)
+    );
+    const clip = replayed.advancedContent.annotationEffects?.textClips?.[0];
+    if (cursor === 0) expect(clip).toBeUndefined();
+    else if (cursor === 1) expect(clip).toEqual(anchoredClip);
+    else {
+      expect(replayed.edits).toEqual([cut]);
+      expect(clip).toMatchObject({ id: 't1', visualAnchor: anchoredClip.visualAnchor });
+    }
+  }
+
+  // Reject downgraded v42 payloads carrying visualAnchor or preserveAnnotationTextAnchors (even without textClips).
+  expect(() =>
+    parsePortableVideoReview(
+      {
+        ...parsed,
+        workspace: {
+          ...parsed.workspace,
+          advanced: { ...parsed.workspace.advanced, schemaVersion: 42 },
+        },
+      },
+      stored.aggregateId
+    )
+  ).toThrow('invalid');
+  const cutOnlyFlagWorkspace = {
+    ...parsed.workspace,
+    cursor: 1,
+    history: [
+      {
+        id: 'cut-only-flag',
+        at: 2,
+        target: 'edit' as const,
+        before: null,
+        after: cut,
+        preserveVisualAnchors: true as const,
+        preserveAnnotationTextAnchors: true as const,
+      },
+    ],
+  };
+  expect(
+    parsePortableVideoReview({ ...parsed, workspace: cutOnlyFlagWorkspace }, stored.aggregateId)
+      .workspace.history[0]
+  ).toMatchObject({
+    id: 'cut-only-flag',
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  });
+  expect(() =>
+    parsePortableVideoReview(
+      {
+        ...parsed,
+        workspace: {
+          ...cutOnlyFlagWorkspace,
+          advanced: { ...cutOnlyFlagWorkspace.advanced, schemaVersion: 42 },
+        },
+      },
+      stored.aggregateId
+    )
+  ).toThrow('invalid');
+  // Future schemaVersion 44 is rejected before staging/mutation (mirrors prior v42 receiver refusing v43).
+  expect(() =>
+    parsePortableVideoReview(
+      {
+        ...parsed,
+        workspace: {
+          ...parsed.workspace,
+          advanced: { ...parsed.workspace.advanced, schemaVersion: 44 },
+        },
+      },
+      stored.aggregateId
+    )
+  ).toThrow('invalid');
+
+  // Admit valid pre-flag portable v42 workspace with unanchored textClip and legacy Cut (including redo).
+  const {
+    sourceAssetId: _sourceAssetId,
+    typing: _typing,
+    sourceMediaId: _sourceMediaId,
+    generation: _generation,
+    ...portableWorkspace
+  } = workspace;
+  const v42Base = { ...baseContent, schemaVersion: 42 };
+  const v42WithClip = {
+    ...v42Base,
+    annotationEffects: { enabled: true, instances: [], textClips: [unanchoredClip] },
+  };
+  const parsedV42 = parsePortableVideoReview(
+    JSON.parse(
+      JSON.stringify({
+        workspace: {
+          ...portableWorkspace,
+          advanced: { ...advanced, schemaVersion: 42 },
+          cursor: 1,
+          history: [
+            {
+              id: 'v42-op0',
+              at: 1,
+              target: 'advancedContent',
+              before: v42Base,
+              after: v42WithClip,
+            },
+            { id: 'v42-op1', at: 2, target: 'edit', before: null, after: cut },
+          ],
+        },
+        draft: null,
+      })
+    ),
+    workspace.aggregateId
+  );
+  const restoredV42 = prepareVideoReviewRestore({
+    review: parsedV42,
+    sourceAggregateId: workspace.aggregateId,
+    targetAggregateId: 'recording:cloned-v42-text',
+    sourceAssetId: 'cloned-v42-text-object',
+  });
+  expect(restoredV42.workspace.advanced.schemaVersion).toBe(43);
+  const replayedV42 = replayReviewHistory(
+    restoredV42.workspace.history,
+    2,
+    restoredV42.workspace.source,
+    reviewAdvancedContentBaseline(restoredV42.workspace.advanced)
+  ).advancedContent.annotationEffects?.textClips?.[0];
+  expect(replayedV42).toEqual(unanchoredClip);
+  expect(replayedV42 && 'visualAnchor' in replayedV42).toBe(false);
+});
+
+it('rejects crafted v43 portable backups with non-canonical text anchors or excess spans', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../../features/video/review/annotation-effects/text-animation');
+  const advanced = createQuickEditAdvancedState();
+  const baseContent = reviewAdvancedContentBaseline(advanced);
+  const {
+    sourceAssetId: _sourceAssetId,
+    typing: _typing,
+    sourceMediaId: _sourceMediaId,
+    generation: _generation,
+    ...portableWorkspace
+  } = workspace;
+
+  const overlappingClip = {
+    ...createReviewAnnotationTextClip('dup', '', 0, 4, 0),
+    enabled: false,
+    visualAnchor: [
+      { start: 0, end: 2, offset: 0, rate: 1 },
+      { start: 0, end: 2, offset: 2, rate: 1 },
+    ],
+  };
+  expect(() =>
+    parsePortableVideoReview(
+      JSON.parse(
+        JSON.stringify({
+          workspace: {
+            ...portableWorkspace,
+            advanced: {
+              ...advanced,
+              annotationEffects: { enabled: true, instances: [], textClips: [overlappingClip] },
+            },
+            cursor: 0,
+            history: [],
+          },
+          draft: null,
+        })
+      ),
+      workspace.aggregateId
+    )
+  ).toThrow('invalid');
+
+  // Redo operation carrying excess aggregate text anchor spans (5 * 4096 > 16,384) is refused at import.
+  const chunk = Array.from({ length: 4096 }, (_, i) => ({
+    start: i * 0.001,
+    end: (i + 1) * 0.001,
+    offset: i * 0.001,
+    rate: 1,
+  }));
+  const fiveDisabled = Array.from({ length: 5 }, (_, i) => ({
+    ...createReviewAnnotationTextClip(`d-${i}`, '', 0, 5, i),
+    enabled: false,
+    visualAnchor: chunk,
+  }));
+  expect(() =>
+    parsePortableVideoReview(
+      JSON.parse(
+        JSON.stringify({
+          workspace: {
+            ...portableWorkspace,
+            advanced,
+            cursor: 0,
+            history: [
+              {
+                id: 'redo-over-spans',
+                at: 1,
+                target: 'advancedContent',
+                before: baseContent,
+                after: {
+                  ...baseContent,
+                  annotationEffects: { enabled: true, instances: [], textClips: fiveDisabled },
+                },
+              },
+            ],
+          },
+          draft: null,
+        })
+      ),
+      workspace.aggregateId
+    )
+  ).toThrow('invalid');
+});
+
+it('rejects portable v43 cut replay generating zero-width text anchors and admits valid common path', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../../features/video/review/annotation-effects/text-animation');
+  const {
+    sourceAssetId: _sourceAssetId,
+    typing: _typing,
+    sourceMediaId: _sourceMediaId,
+    generation: _generation,
+    ...portableWorkspace
+  } = workspace;
+  const project = {
+    name: 'Portable anchor guard',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const priorCut = {
+    id: 'cut-prior',
+    kind: 'cut' as const,
+    start: 0,
+    end: 9,
+    requestedStart: 0,
+    requestedEnd: 9,
+  };
+  const nextCut = {
+    id: 'cut-next',
+    kind: 'cut' as const,
+    start: 9,
+    end: 9.25,
+    requestedStart: 9,
+    requestedEnd: 9.25,
+  };
+  const makePortable = (start: number, end: number) => {
+    const clip = createReviewAnnotationTextClip('title', 'Title', start, end, 0);
+    const advanced = {
+      ...createQuickEditAdvancedState(),
+      annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+    };
+    return JSON.parse(
+      JSON.stringify({
+        workspace: {
+          ...portableWorkspace,
+          formatVersion: 4,
+          project,
+          source: { ...workspace.source, duration: 10 },
+          advanced,
+          baseline: {
+            annotations: [],
+            edits: [priorCut],
+            canvasComments: [],
+            advancedContent: reviewAdvancedContentBaseline(advanced),
+          },
+          cursor: 1,
+          history: [
+            {
+              id: 'op-cut-anchor',
+              at: 2,
+              target: 'edit',
+              before: null,
+              after: nextCut,
+              preserveVisualAnchors: true,
+              preserveAnnotationTextAnchors: true,
+            },
+          ],
+        },
+        draft: null,
+      })
+    );
+  };
+
+  expect(() =>
+    parsePortableVideoReview(makePortable(0.5, 0.5000000000000001), workspace.aggregateId)
+  ).toThrow('invalid');
+
+  const parsed = parsePortableVideoReview(makePortable(0.25, 0.75), workspace.aggregateId);
+  const replayed = replayReviewHistory(
+    parsed.workspace.history,
+    parsed.workspace.cursor,
+    parsed.workspace.source,
+    parsed.workspace.baseline
+  );
+  expect(replayed.advancedContent.annotationEffects?.textClips?.[0]?.visualAnchor).toEqual([
+    { start: 9.25, end: 9.75, offset: 0, rate: 1 },
+  ]);
+});

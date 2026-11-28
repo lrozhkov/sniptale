@@ -1,4 +1,7 @@
-import { projectReviewAnnotationEffect } from '../annotation-effects/timing';
+import {
+  projectReviewAnnotationEffect,
+  projectReviewAnnotationTextClip,
+} from '../annotation-effects/timing';
 import { hasSourceImageFilters } from '../../../image-filters/contract';
 import { withCursorMotionPath } from '../../project/cursor-motion';
 import { reviewTrackEnabled } from './track-controls';
@@ -172,7 +175,12 @@ export function resolveQuickEditEffectiveState(
           projectReviewAnnotationEffect(instance, segments).slices.length)
     ) ||
       state.annotationEffects?.textClips?.some(
-        (clip) => clip.enabled && clip.start < resultDuration && clip.text.trim()
+        (clip) =>
+          clip.enabled &&
+          clip.text.trim() &&
+          (clip.visualAnchor
+            ? !segments || projectReviewAnnotationTextClip(clip, segments).slices.length > 0
+            : clip.start < resultDuration)
       ))
       ? state.annotationEffects
       : undefined;
@@ -654,6 +662,11 @@ function hasRemovedAuthoredResultItems(
       before.annotationEffects?.instances.filter((item) => item.timeDomain === 'result'),
       after.annotationEffects?.instances,
       (item) => item.id
+    ) ||
+    hasRemovedKey(
+      before.annotationEffects?.textClips,
+      after.annotationEffects?.textClips,
+      (clip) => clip.id
     ) ||
     hasRemovedKey(
       before.cursorMotions?.filter((motion) => motion.timeDomain === 'result'),

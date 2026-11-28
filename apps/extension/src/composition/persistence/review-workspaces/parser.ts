@@ -6,6 +6,7 @@ import {
   parseReviewAnnotationEffectSnapshots,
   readReviewAnnotationEffectDocument,
   reviewAnnotationEffectMatchesDocument,
+  reviewAnnotationTextWorkFitsSegments,
 } from '../../../features/video/review/annotation-effects/validation';
 import type { ReviewAnnotationEffectSnapshot } from '../../../features/video/review/annotation-effects/types';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
@@ -23,7 +24,10 @@ import {
   parseReviewSource,
   parseReviewDocumentBaseline,
 } from '../../../features/video/review/validation';
-import { loadQuickEditAdvancedState } from '../../../features/video/review/advanced/validation';
+import {
+  loadQuickEditAdvancedState,
+  supportsAdvancedSchema,
+} from '../../../features/video/review/advanced/validation';
 import type {
   ReviewDocument,
   ReviewOperation,
@@ -233,6 +237,20 @@ function parseWorkspace(
   if (completeBaseline === null || (!complete && 'baseline' in value)) return null;
   const admitted = parseWorkspaceHistory(value['history'], source, report, operationLifetime);
   if (!admitted) return null;
+  if (
+    admitted.history.some(
+      (operation) => operation.target === 'edit' && operation.preserveAnnotationTextAnchors === true
+    ) &&
+    (!isRecord(value['advanced']) ||
+      !supportsAdvancedSchema(value['advanced']['schemaVersion'], 43) ||
+      (complete &&
+        (!isRecord(value['baseline']) ||
+          !isRecord(value['baseline']['advancedContent']) ||
+          !supportsAdvancedSchema(value['baseline']['advancedContent']['schemaVersion'], 43))))
+  ) {
+    report({ check: 'advanced-state', reason: 'invalid' });
+    return null;
+  }
   const parsed = parseWorkspaceDocument({
     ...admitted,
     cursor: value['cursor'],
@@ -363,11 +381,20 @@ export function prepareCanonicalVideoWorkspaceAppend(
     history.some((retained) => retained.id === operation.id)
   )
     return null;
+  let segments;
   try {
-    buildReviewTimeMap(previous.source.duration, document.edits);
+    segments = buildReviewTimeMap(previous.source.duration, document.edits);
   } catch {
     return null;
   }
+  if (
+    document.advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
+    !reviewAnnotationTextWorkFitsSegments(
+      document.advancedContent.annotationEffects.textClips,
+      segments
+    )
+  )
+    return null;
   const candidate = pruneReviewAnnotationEffectSnapshots(
     withoutVideoWorkspaceTyping({
       ...previous,

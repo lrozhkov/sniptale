@@ -1,6 +1,8 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { ReviewTimeSegment } from './time-segment';
 
+export const MAX_REVIEW_VISUAL_ANCHOR_SPANS = 4096;
+
 interface VisualSpan {
   start: number;
   end: number;
@@ -29,7 +31,8 @@ export function parseReviewVisualAnchor(
   duration: number
 ): VisualSpan[] | undefined | null {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length === 0 || value.length > 4096) return null;
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REVIEW_VISUAL_ANCHOR_SPANS)
+    return null;
   const result: VisualSpan[] = [];
   const bounded = (time: unknown): time is number =>
     typeof time === 'number' && Number.isFinite(time) && time >= 0 && time <= 172800;
@@ -79,41 +82,190 @@ export function reviewVisualAnchorDuration(
   return last.offset + (last.end - last.start) / last.rate;
 }
 
+/** True when spans are non-overlapping and physically monotonic within source time and each freeze. */
+export function isCanonicalReviewVisualAnchor(anchor: readonly VisualSpan[]): boolean {
+  let lastSourceEnd = -Infinity;
+  let lastFreezeEnd: Map<string, number> | undefined;
+  for (const span of anchor) {
+    if (span.freezeId === undefined) {
+      if (span.start < lastSourceEnd) return false;
+      lastSourceEnd = span.end;
+      continue;
+    }
+    if (!lastFreezeEnd) lastFreezeEnd = new Map();
+    const prevEnd = lastFreezeEnd.get(span.freezeId);
+    if (prevEnd !== undefined && span.start < prevEnd) return false;
+    lastFreezeEnd.set(span.freezeId, span.end);
+  }
+  return true;
+}
+
+/** Capture the authored phase before any visible duration is removed, stopping if span count exceeds maxSpans. */
+export function anchorReviewVisualBounded<T extends ReviewVisualPlacement>(
+  item: T,
+  segments: readonly ReviewTimeSegment[],
+  maxSpans: number
+): { item: T; spanCount: number } | null {
+  if (item.visualAnchor) {
+    return item.visualAnchor.length <= maxSpans
+      ? { item, spanCount: item.visualAnchor.length }
+      : null;
+  }
+  const visualAnchor: VisualSpan[] = [];
+  for (const segment of segments) {
+    if (segment.kind === 'cut') continue;
+    const start = Math.max(item.start, segment.resultStart);
+    const end = Math.min(item.end, segment.resultEnd);
+    if (end <= start) continue;
+    if (visualAnchor.length >= maxSpans) return null;
+    const rate = segment.kind === 'freeze' ? 1 : segment.rate;
+    const base = segment.kind === 'freeze' ? 0 : segment.sourceStart;
+    visualAnchor.push({
+      start: base + (start - segment.resultStart) * rate,
+      end:
+        end === segment.resultEnd && segment.kind !== 'freeze'
+          ? segment.sourceEnd
+          : base + (end - segment.resultStart) * rate,
+      offset: start - item.start,
+      rate,
+      ...(segment.freezeId ? { freezeId: segment.freezeId, sourceTime: segment.sourceStart } : {}),
+    });
+  }
+  return {
+    item: visualAnchor.length ? { ...item, visualAnchor } : item,
+    spanCount: visualAnchor.length,
+  };
+}
+
 /** Capture the authored phase before any visible duration is removed. */
 export function anchorReviewVisual<T extends ReviewVisualPlacement>(
   item: T,
   segments: readonly ReviewTimeSegment[]
 ): T {
-  if (item.visualAnchor) return item;
-  const visualAnchor = segments.flatMap((segment) => {
-    if (segment.kind === 'cut') return [];
-    const start = Math.max(item.start, segment.resultStart);
-    const end = Math.min(item.end, segment.resultEnd);
-    if (end <= start) return [];
-    const rate = segment.kind === 'freeze' ? 1 : segment.rate;
-    const base = segment.kind === 'freeze' ? 0 : segment.sourceStart;
-    return [
-      {
-        start: base + (start - segment.resultStart) * rate,
-        end:
-          end === segment.resultEnd && segment.kind !== 'freeze'
-            ? segment.sourceEnd
-            : base + (end - segment.resultStart) * rate,
-        offset: start - item.start,
-        rate,
-        ...(segment.freezeId
-          ? { freezeId: segment.freezeId, sourceTime: segment.sourceStart }
-          : {}),
-      },
-    ];
-  });
-  return visualAnchor.length ? { ...item, visualAnchor } : item;
+  return anchorReviewVisualBounded(item, segments, Number.POSITIVE_INFINITY)!.item;
 }
+
+interface ProjectedVisualSlice {
+  start: number;
+  end: number;
+  sourceStart: number;
+  sourceEnd: number;
+  offset: number;
+  rate: number;
+}
+
+interface IndexedVisualSpans {
+  spans: readonly VisualSpan[];
+  canonical: boolean;
+}
+
+interface VisualAnchorIndex {
+  source: IndexedVisualSpans;
+  freezes: Map<string, IndexedVisualSpans> | undefined;
+}
+
+const EMPTY_VISUAL_SPANS: readonly VisualSpan[] = [];
+
+const visualAnchorIndices = new WeakMap<
+  NonNullable<ReviewVisualPlacement['visualAnchor']>,
+  VisualAnchorIndex
+>();
 
 const projectedAnchors = new WeakMap<
   NonNullable<ReviewVisualPlacement['visualAnchor']>,
-  WeakMap<readonly ReviewTimeSegment[], ReturnType<typeof buildReviewVisualSlices>>
+  WeakMap<readonly ReviewTimeSegment[], ProjectedVisualSlice[]>
 >();
+
+function getVisualAnchorIndex(
+  anchor: NonNullable<ReviewVisualPlacement['visualAnchor']>
+): VisualAnchorIndex {
+  const cached = visualAnchorIndices.get(anchor);
+  if (cached) return cached;
+  let sourceCanonical = true;
+  let lastSourceEnd = -Infinity;
+  let sourceCount = 0;
+  let freezes: Map<string, { spans: VisualSpan[]; canonical: boolean }> | undefined;
+  for (const span of anchor) {
+    if (span.freezeId === undefined) {
+      if (span.start < lastSourceEnd) sourceCanonical = false;
+      lastSourceEnd = span.end;
+      sourceCount += 1;
+      continue;
+    }
+    if (!freezes) freezes = new Map();
+    let entry = freezes.get(span.freezeId);
+    if (!entry) {
+      entry = { spans: [span], canonical: true };
+      freezes.set(span.freezeId, entry);
+      continue;
+    }
+    if (span.start < entry.spans.at(-1)!.end) entry.canonical = false;
+    entry.spans.push(span);
+  }
+  const sourceSpans =
+    sourceCount === anchor.length
+      ? anchor
+      : sourceCount === 0
+        ? EMPTY_VISUAL_SPANS
+        : anchor.filter((span) => span.freezeId === undefined);
+  const index: VisualAnchorIndex = {
+    source: { spans: sourceSpans, canonical: sourceCanonical },
+    freezes,
+  };
+  visualAnchorIndices.set(anchor, index);
+  return index;
+}
+
+function segmentAxisOrigin(segment: ReviewTimeSegment): number {
+  return segment.kind === 'freeze' ? 0 : segment.sourceStart;
+}
+
+function segmentAxisLimit(segment: ReviewTimeSegment): number {
+  return segment.kind === 'freeze' ? segment.resultEnd - segment.resultStart : segment.sourceEnd;
+}
+
+function segmentAxisRate(segment: ReviewTimeSegment): number {
+  return segment.kind === 'freeze' ? 1 : segment.rate;
+}
+
+function projectSpanToSlice(
+  segment: ReviewTimeSegment,
+  span: VisualSpan,
+  origin: number,
+  limit: number,
+  rate: number
+): ProjectedVisualSlice | null {
+  const start = Math.max(origin, span.start);
+  const end = Math.min(limit, span.end);
+  if (end <= start) return null;
+  const freeze = segment.kind === 'freeze';
+  return {
+    start: segment.resultStart + (start - origin) / rate,
+    end: segment.resultStart + (end - origin) / rate,
+    sourceStart: freeze ? segment.sourceStart : start,
+    sourceEnd: freeze ? segment.sourceEnd : end,
+    offset: span.offset + (start - span.start) / span.rate,
+    rate: rate / span.rate,
+  };
+}
+
+function resolveSpanTimeInSegment(
+  segment: ReviewTimeSegment,
+  span: VisualSpan,
+  origin: number,
+  limit: number,
+  rate: number,
+  resultTime: number
+): number | null {
+  const start = Math.max(origin, span.start);
+  const end = Math.min(limit, span.end);
+  if (end <= start) return null;
+  const sliceStart = segment.resultStart + (start - origin) / rate;
+  const sliceEnd = segment.resultStart + (end - origin) / rate;
+  if (resultTime < sliceStart || resultTime >= sliceEnd) return null;
+  const offset = span.offset + (start - span.start) / span.rate;
+  return offset + (resultTime - sliceStart) * (rate / span.rate);
+}
 
 /** Each retained slice carries its phase on the complete authored interval. */
 export function projectReviewVisualAnchor(
@@ -135,31 +287,116 @@ export function projectReviewVisualAnchor(
 function buildReviewVisualSlices(
   anchor: NonNullable<ReviewVisualPlacement['visualAnchor']>,
   segments: readonly ReviewTimeSegment[]
-) {
-  return segments.flatMap((segment) => {
-    if (segment.kind === 'cut') return [];
-    const freeze = segment.kind === 'freeze';
-    const origin = freeze ? 0 : segment.sourceStart;
-    const limit = freeze ? segment.resultEnd - segment.resultStart : segment.sourceEnd;
-    const rate = freeze ? 1 : segment.rate;
-    return anchor.flatMap((span) => {
-      if (span.freezeId !== segment.freezeId) return [];
-      const start = Math.max(origin, span.start);
-      const end = Math.min(limit, span.end);
-      return end > start
-        ? [
-            {
-              start: segment.resultStart + (start - origin) / rate,
-              end: segment.resultStart + (end - origin) / rate,
-              sourceStart: freeze ? segment.sourceStart : start,
-              sourceEnd: freeze ? segment.sourceEnd : end,
-              offset: span.offset + (start - span.start) / span.rate,
-              rate: rate / span.rate,
-            },
-          ]
-        : [];
+): ProjectedVisualSlice[] {
+  // Fast O(S + A) traversal when source spans are sorted and non-overlapping; preserves exact legacy order otherwise.
+  const index = getVisualAnchorIndex(anchor);
+  if (!index.source.canonical) {
+    return segments.flatMap((segment) => {
+      if (segment.kind === 'cut') return [];
+      const origin = segmentAxisOrigin(segment);
+      const limit = segmentAxisLimit(segment);
+      const rate = segmentAxisRate(segment);
+      return anchor.flatMap((span) => {
+        if (span.freezeId !== segment.freezeId) return [];
+        const slice = projectSpanToSlice(segment, span, origin, limit, rate);
+        return slice ? [slice] : [];
+      });
     });
-  });
+  }
+  const sourceSpans = index.source.spans;
+  const slices: ProjectedVisualSlice[] = [];
+  let sourceIndex = 0;
+  let prevSegmentSourceEnd = -Infinity;
+  for (const segment of segments) {
+    if (segment.kind === 'cut') continue;
+    const origin = segmentAxisOrigin(segment);
+    const limit = segmentAxisLimit(segment);
+    const rate = segmentAxisRate(segment);
+    if (segment.kind === 'freeze') {
+      const spans = segment.freezeId ? index.freezes?.get(segment.freezeId)?.spans : undefined;
+      if (!spans) continue;
+      for (const span of spans) {
+        const slice = projectSpanToSlice(segment, span, origin, limit, rate);
+        if (slice) slices.push(slice);
+      }
+      continue;
+    }
+    if (sourceSpans.length === 0) continue;
+    if (origin < prevSegmentSourceEnd) sourceIndex = 0;
+    prevSegmentSourceEnd = limit;
+    while (sourceIndex < sourceSpans.length && sourceSpans[sourceIndex]!.end <= origin) {
+      sourceIndex += 1;
+    }
+    for (let i = sourceIndex; i < sourceSpans.length; i += 1) {
+      const span = sourceSpans[i]!;
+      if (span.start >= limit) break;
+      const slice = projectSpanToSlice(segment, span, origin, limit, rate);
+      if (slice) slices.push(slice);
+      if (span.end <= limit) sourceIndex = i + 1;
+    }
+  }
+  return slices;
+}
+
+function findReviewTimeSegmentAtResultTime(
+  segments: readonly ReviewTimeSegment[],
+  resultTime: number
+): ReviewTimeSegment | undefined {
+  let lo = 0;
+  let hi = segments.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (segments[mid]!.resultEnd <= resultTime) lo = mid + 1;
+    else hi = mid;
+  }
+  const segment = segments[lo];
+  return segment &&
+    segment.kind !== 'cut' &&
+    resultTime >= segment.resultStart &&
+    resultTime < segment.resultEnd
+    ? segment
+    : undefined;
+}
+
+/** Resolves the elapsed authored phase at one result timestamp without materializing projected slices. */
+export function resolveReviewVisualAnchorTime(
+  anchor: NonNullable<ReviewVisualPlacement['visualAnchor']>,
+  segments: readonly ReviewTimeSegment[],
+  resultTime: number
+): number | null {
+  if (!Number.isFinite(resultTime) || anchor.length === 0 || segments.length === 0) return null;
+  const segment = findReviewTimeSegmentAtResultTime(segments, resultTime);
+  if (!segment) return null;
+  const index = getVisualAnchorIndex(anchor);
+  const indexed =
+    segment.kind === 'freeze'
+      ? segment.freezeId
+        ? index.freezes?.get(segment.freezeId)
+        : undefined
+      : index.source;
+  if (!indexed || indexed.spans.length === 0) return null;
+  const origin = segmentAxisOrigin(segment);
+  const limit = segmentAxisLimit(segment);
+  const rate = segmentAxisRate(segment);
+  const { spans, canonical } = indexed;
+  if (!canonical) {
+    for (const span of spans) {
+      const resolved = resolveSpanTimeInSegment(segment, span, origin, limit, rate, resultTime);
+      if (resolved !== null) return resolved;
+    }
+    return null;
+  }
+  let lo = 0;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const span = spans[mid]!;
+    const sliceEnd = segment.resultStart + (Math.min(limit, span.end) - origin) / rate;
+    if (sliceEnd <= resultTime) lo = mid + 1;
+    else hi = mid;
+  }
+  const span = spans[lo];
+  return span ? resolveSpanTimeInSegment(segment, span, origin, limit, rate, resultTime) : null;
 }
 
 /** Bounds on the source axis, including parts currently hidden by a cut. */
@@ -205,9 +442,17 @@ export function anchorReviewVisualDisplay(
     const { segment } = part;
     const base = segment.kind === 'freeze' ? 0 : segment.sourceStart;
     const rate = segment.kind === 'freeze' ? 1 : segment.rate;
+    const spanEnd =
+      to === part.end && segment.kind !== 'freeze'
+        ? segment.sourceEnd
+        : segment.kind === 'freeze'
+          ? Math.min(part.end - part.start, base + (to - part.start))
+          : Math.min(segment.sourceEnd, base + (to - part.start));
+    const spanStart = base + (from - part.start);
+    if (spanEnd <= spanStart) return [];
     const span = {
-      start: base + (from - part.start),
-      end: base + (to - part.start),
+      start: spanStart,
+      end: spanEnd,
       offset,
       rate,
       ...(segment.freezeId ? { freezeId: segment.freezeId, sourceTime: segment.sourceStart } : {}),
@@ -217,4 +462,65 @@ export function anchorReviewVisualDisplay(
   });
   const start = display.displayToResult(range.start);
   return { start, end: start + offset, visualAnchor };
+}
+
+/** Moves a display-axis range while preserving its authored phase duration across segment rates. */
+export function moveReviewVisualDisplayRange(
+  display: Pick<ReviewVisualDisplay, 'parts'>,
+  authoredDuration: number,
+  target: number,
+  anchor: 'start' | 'end' = 'start'
+): { start: number; end: number } | null {
+  const { parts } = display;
+  const displayEnd = parts.at(-1)?.end ?? 0;
+  if (!(authoredDuration > 0)) {
+    const clamped = Math.max(0, Math.min(displayEnd, target));
+    return { start: clamped, end: clamped };
+  }
+  if (!parts.length) return null;
+  const partRate = (part: ReviewVisualDisplay['parts'][number]) =>
+    part.segment.kind === 'freeze' ? 1 : part.segment.rate;
+
+  const advanceFrom = (startDisplay: number, phase: number) => {
+    let remaining = phase;
+    for (const part of parts) {
+      if (part.end <= startDisplay) continue;
+      const from = Math.max(part.start, startDisplay);
+      const rate = partRate(part);
+      const available = (part.end - from) / rate;
+      if (remaining <= available) {
+        return { time: Math.min(part.end, from + remaining * rate), remaining: 0 };
+      }
+      remaining -= available;
+    }
+    return { time: displayEnd, remaining };
+  };
+
+  const retreatFrom = (endDisplay: number, phase: number) => {
+    let remaining = phase;
+    for (let index = parts.length - 1; index >= 0; index -= 1) {
+      const part = parts[index]!;
+      if (part.start >= endDisplay) continue;
+      const to = Math.min(part.end, endDisplay);
+      const rate = partRate(part);
+      const available = (to - part.start) / rate;
+      if (remaining <= available) {
+        return { time: Math.max(part.start, to - remaining * rate), remaining: 0 };
+      }
+      remaining -= available;
+    }
+    return { time: 0, remaining };
+  };
+
+  const clamped = Math.max(0, Math.min(displayEnd, target));
+  if (anchor === 'start') {
+    const forward = advanceFrom(clamped, authoredDuration);
+    if (forward.remaining <= 1e-9) return { start: clamped, end: forward.time };
+    const backward = retreatFrom(displayEnd, authoredDuration);
+    return backward.remaining <= 1e-9 ? { start: backward.time, end: displayEnd } : null;
+  }
+  const backward = retreatFrom(clamped, authoredDuration);
+  if (backward.remaining <= 1e-9) return { start: backward.time, end: clamped };
+  const forward = advanceFrom(0, authoredDuration);
+  return forward.remaining <= 1e-9 ? { start: 0, end: forward.time } : null;
 }

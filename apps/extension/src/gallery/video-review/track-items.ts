@@ -9,6 +9,7 @@ import type {
 } from '../../features/video/review/types';
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import {
   resolveQuickEditActiveFocusRegions,
   quickEditFocusType,
@@ -209,10 +210,15 @@ export function reviewTrackItems(args: {
       const definition = snapshot
         ? readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256)
         : null;
+      const range = item.visualAnchor
+        ? reviewVisualAnchorSourceRange(item.visualAnchor)
+        : item.timeDomain === 'result'
+          ? { start: axis.source(item.start), end: axis.source(item.end, 'end') }
+          : { start: item.start, end: item.end };
       return {
         id: item.id,
-        start: item.start,
-        end: item.end,
+        start: range.start,
+        end: range.end,
         label: definition?.label[args.locale] ?? definition?.label.en ?? title,
         detail: '',
         selection: { kind: 'annotation-effect' as const, id: item.id },
@@ -222,17 +228,22 @@ export function reviewTrackItems(args: {
       };
     });
     rows.push(
-      ...(content.annotationEffects?.textClips ?? []).map((clip) => ({
-        id: clip.id,
-        start: axis.source(clip.start),
-        end: axis.source(clip.end, 'end'),
-        label: clip.text.trim() || translate('gallery.videoReview.annotationText'),
-        detail: '',
-        selection: { kind: 'annotation-effect' as const, id: clip.id },
-        timelineKey: `annotation:${clip.id}`,
-        removable: true,
-        inactive: !clip.enabled || clip.start >= axis.resultDuration,
-      }))
+      ...(content.annotationEffects?.textClips ?? []).map((clip) => {
+        const range = clip.visualAnchor
+          ? reviewVisualAnchorSourceRange(clip.visualAnchor)
+          : { start: axis.source(clip.start), end: axis.source(clip.end, 'end') };
+        return {
+          id: clip.id,
+          start: range.start,
+          end: range.end,
+          label: clip.text.trim() || translate('gallery.videoReview.annotationText'),
+          detail: '',
+          selection: { kind: 'annotation-effect' as const, id: clip.id },
+          timelineKey: `annotation:${clip.id}`,
+          removable: true,
+          inactive: !clip.enabled || (!clip.visualAnchor && clip.start >= axis.resultDuration),
+        };
+      })
     );
   }
   if (track === 'voiceover' || track === 'music')

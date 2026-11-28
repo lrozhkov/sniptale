@@ -51,6 +51,7 @@ import { drawReviewKeys } from './render-key-animation';
 import { type createReviewAnnotationRenderer } from './annotation-renderer';
 import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { reviewGpuAnnotationLayer, reviewGpuAnnotationDensity } from './gpu-preview-annotations';
 import { reviewSplitScreenAt, reviewSplitCameraStyle } from './camera-split-screen';
 import type { createWatermarkRenderer } from '../../features/video/composition/canvas/watermark';
@@ -169,14 +170,16 @@ function gpuAnnotationStack<T extends { instance: { order: number } }>(
   backing: Size,
   textTarget: Size & { x?: number; y?: number },
   logicalTarget: Rect,
-  packageLayer: (frame: T) => GpuPreviewLayer
+  packageLayer: (frame: T) => GpuPreviewLayer,
+  segments?: readonly ReviewTimeSegment[]
 ) {
   const stack: GpuPreviewLayer[] = [];
   const textRun: ReviewAnnotationTextClip[] = [];
   const flushText = () => {
     if (!textRun.length) return;
     const raster = primitives.raster('preview-gpu-annotation-text', backing, (context) => {
-      for (const clip of textRun) drawReviewAnnotationText(context, clip, time, plane, textTarget);
+      for (const clip of textRun)
+        drawReviewAnnotationText(context, clip, time, plane, textTarget, segments);
     });
     stack.push(texture(raster, logicalTarget));
     textRun.length = 0;
@@ -394,13 +397,15 @@ export async function reviewGpuContentLayers(args: {
     }
     flushClicks();
     const lane = scene.annotationEffects?.lane;
+    const annotationSegments = scene.annotationEffects?.segments;
     const nativeText = lane?.enabled ? (lane.textClips ?? []) : [];
     const annotationTextTime = args.annotationTextTime ?? geometry.resultTime;
     const contentAnnotations = reviewAnnotationLayers(
       content,
       nativeText,
       annotationTextTime,
-      'content'
+      'content',
+      annotationSegments
     );
     if (contentAnnotations.length) {
       const mask = primitives.material(
@@ -436,7 +441,8 @@ export async function reviewGpuContentLayers(args: {
         dimensions.canonical,
         base.videoRect,
         full,
-        (frame) => reviewGpuAnnotationLayer(frame, base.videoRect, frame.source)
+        (frame) => reviewGpuAnnotationLayer(frame, base.videoRect, frame.source),
+        annotationSegments
       ).map((layer) => ({ ...layer, operationClip }));
       contentLayers.push({
         source: group(layers, { canonical: dimensions.canonical, backing: dimensions.canonical }),
@@ -479,7 +485,9 @@ export async function reviewGpuContentLayers(args: {
     const viewportAnnotations = reviewAnnotationLayers(
       viewport,
       args.includeAnnotationText !== false ? nativeText : [],
-      annotationTextTime
+      annotationTextTime,
+      'viewport',
+      annotationSegments
     );
     viewportLayers.push(
       ...gpuAnnotationStack(
@@ -490,7 +498,8 @@ export async function reviewGpuContentLayers(args: {
         dimensions.backing,
         dimensions.backing,
         full,
-        (frame) => reviewGpuAnnotationLayer(frame, full, frame.source)
+        (frame) => reviewGpuAnnotationLayer(frame, full, frame.source),
+        annotationSegments
       )
     );
     const sourceClip = args.sourceClip;
@@ -642,7 +651,14 @@ export function reviewGpuFinishLayers(args: {
       dimensions.backing,
       (context) => {
         for (const clip of finalText)
-          drawReviewAnnotationText(context, clip, args.resultTime, output, dimensions.backing);
+          drawReviewAnnotationText(
+            context,
+            clip,
+            args.resultTime,
+            output,
+            dimensions.backing,
+            scene.annotationEffects?.segments
+          );
       }
     );
     layers.push(texture(raster, full));

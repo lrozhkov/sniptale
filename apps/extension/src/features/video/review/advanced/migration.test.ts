@@ -1,4 +1,5 @@
 import { createQuickEditBorder } from '../../project/scene/focus-appearance';
+import { createReviewAnnotationTextClip } from '../annotation-effects/text-animation';
 
 import { reviewSpeechTextSignature } from '../speech-transcript';
 import { loadQuickEditAdvancedState, loadQuickEditAdvancedContentState } from './validation';
@@ -305,17 +306,23 @@ it('admits v41 without injecting cursorAppearance and gates v42 appearance and m
     ...baseMotion,
     inherit: { appearance: true, path: true },
   };
-  const currentV42: QuickEditAdvancedState = {
+  const rawV42 = {
     ...createQuickEditAdvancedState(),
     schemaVersion: 42,
     cursorAppearance: appearance,
     cursorMotionEnabled: true,
     cursorMotions: [inheritedMotion],
   };
-  const loadedV42 = loadQuickEditAdvancedState(currentV42);
+  const currentV42: QuickEditAdvancedState = {
+    ...rawV42,
+    schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+  };
+  const loadedV42 = loadQuickEditAdvancedState(rawV42);
   expect(loadedV42).toEqual(currentV42);
   const contentV42 = reviewAdvancedContentBaseline(currentV42);
-  expect(loadQuickEditAdvancedContentState(contentV42)).toEqual(contentV42);
+  expect(loadQuickEditAdvancedContentState({ ...contentV42, schemaVersion: 42 })).toEqual(
+    contentV42
+  );
 
   // Reject v42-only fields under v41 or future schema versions.
   for (const schemaVersion of [41, QUICK_EDIT_ADVANCED_SCHEMA_VERSION + 1]) {
@@ -426,4 +433,52 @@ it('admits v41 mixed anchored and overlapping unanchored motions while rejecting
       cursorMotions: [a, b, { ...c, inherit: { appearance: true } }],
     })?.cursorMotions
   ).toEqual([a, b, { ...c, inherit: { appearance: true } }]);
+});
+
+it('admits v42 unanchored annotation textClips and gates visualAnchor on schema v43', () => {
+  const unanchored = createReviewAnnotationTextClip('t1', 'Title', 4, 7, 0);
+  const anchored = {
+    ...unanchored,
+    visualAnchor: anchorReviewVisualSource({ start: 4, end: 7 }),
+  };
+  const legacyV42 = {
+    ...createQuickEditAdvancedState(),
+    schemaVersion: 42,
+    annotationEffects: { enabled: true, instances: [], textClips: [unanchored] },
+  };
+  const loadedLegacy = loadQuickEditAdvancedState(legacyV42);
+  expect(loadedLegacy).not.toBeNull();
+  expect(loadedLegacy?.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+  expect(loadedLegacy?.annotationEffects?.textClips).toEqual([unanchored]);
+  expect(loadedLegacy?.annotationEffects?.textClips?.[0]).not.toHaveProperty('visualAnchor');
+
+  const { ui: _legacyUi, ...legacyV42Content } = legacyV42;
+  const loadedLegacyContent = loadQuickEditAdvancedContentState(legacyV42Content);
+  expect(loadedLegacyContent).not.toBeNull();
+  expect(loadedLegacyContent?.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+  expect(loadedLegacyContent?.annotationEffects?.textClips).toEqual([unanchored]);
+
+  const currentV43: QuickEditAdvancedState = {
+    ...createQuickEditAdvancedState(),
+    schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+    annotationEffects: { enabled: true, instances: [], textClips: [anchored] },
+  };
+  expect(loadQuickEditAdvancedState(currentV43)).toEqual(currentV43);
+  const contentV43 = reviewAdvancedContentBaseline(currentV43);
+  expect(loadQuickEditAdvancedContentState(contentV43)).toEqual(contentV43);
+
+  for (const schemaVersion of [42, QUICK_EDIT_ADVANCED_SCHEMA_VERSION + 1]) {
+    expect(
+      loadQuickEditAdvancedState({
+        ...currentV43,
+        schemaVersion,
+      })
+    ).toBeNull();
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...contentV43,
+        schemaVersion,
+      })
+    ).toBeNull();
+  }
 });

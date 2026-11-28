@@ -10,6 +10,7 @@ import {
 import { translate } from '../../platform/i18n';
 import { projectQuickEditPoint } from '../../features/video/composition/motion/spatial-geometry';
 import { legacyReviewTextAppearance } from '../../features/video/review/annotation-effects/text-appearance';
+import { resolveReviewAnnotationTextTime } from '../../features/video/review/annotation-effects/timing';
 import type { ReviewAnnotationEffectTransform } from '../../features/video/review/annotation-effects/types';
 import {
   prepareReviewAnnotationTextFonts,
@@ -136,7 +137,8 @@ export function ReviewAnnotationTextOverlay({
     () => reviewAnnotationClipPolygons(geometry),
     [geometry]
   );
-  if (!clip?.enabled || binding.time < clip.start || binding.time >= clip.end) return null;
+  if (!clip?.enabled || !resolveReviewAnnotationTextTime(clip, binding.time, binding.segments))
+    return null;
   const attachment = reviewAnnotationTextAttachment(clip);
   const { viewport } = geometry;
   const textPlane = geometry[attachment];

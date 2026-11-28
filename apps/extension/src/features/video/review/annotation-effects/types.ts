@@ -75,8 +75,8 @@ export interface ReviewTextLoop {
   amount: number;
 }
 
-/** Native text on the result clock, in normalized coordinates of its attachment plane. */
-export interface ReviewAnnotationTextClip {
+/** Native text on the result clock, optionally anchored to source frames across edits. */
+export interface ReviewAnnotationTextClip extends ReviewVisualPlacement {
   id: string;
   enabled: boolean;
   text: string;

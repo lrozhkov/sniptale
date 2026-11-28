@@ -922,10 +922,16 @@ async function drawPreparedCanvasFrame(
     (!videoOnly && frame.transition?.blend.plan.type === 'gl') ||
     (splitScreen && (splitScreen.width < 1 || splitScreen.height < 1 || splitScreen.clip));
   const lane = scene.annotationEffects?.lane;
+  const annotationSegments = scene.annotationEffects?.segments;
   const nativeText = lane?.enabled ? lane.textClips : undefined;
   const finalAnnotationText =
     !deferStyleViewportAnnotations && transformMain
-      ? reviewActiveAnnotationText(nativeText ?? [], annotationTextTime, 'viewport')
+      ? reviewActiveAnnotationText(
+          nativeText ?? [],
+          annotationTextTime,
+          'viewport',
+          annotationSegments
+        )
       : [];
   let geometry: ReviewPresentedGeometry;
   await frame.source.prepare?.(signal);
@@ -1252,6 +1258,7 @@ async function drawPreparedCanvasFrame(
                       resultTime: annotationTextTime,
                       includeViewport:
                         !deferStyleViewportAnnotations && !streamViewport && !transformMain,
+                      ...(annotationSegments ? { segments: annotationSegments } : {}),
                     },
                   }
                 : {}),
@@ -1266,7 +1273,9 @@ async function drawPreparedCanvasFrame(
         const layers = reviewAnnotationLayers(
           viewportPlans,
           transformMain ? [] : (nativeText ?? []),
-          annotationTextTime
+          annotationTextTime,
+          'viewport',
+          annotationSegments
         );
         const target = { x: 0, y: 0, width: canvas.width, height: canvas.height };
         for (const layer of layers) {
@@ -1277,7 +1286,8 @@ async function drawPreparedCanvasFrame(
               layer.clip,
               annotationTextTime,
               dimensions.canonical,
-              canvas
+              canvas,
+              annotationSegments
             );
             continue;
           }
@@ -1446,7 +1456,13 @@ async function drawPreparedCanvasFrame(
       if (streamDeferredViewport && assets.annotations) {
         const annotationScope =
           styleContentAnnotationScope ?? assets.annotations.createFrameScope();
-        const layers = reviewAnnotationLayers(viewportPlans, nativeText ?? [], annotationTextTime);
+        const layers = reviewAnnotationLayers(
+          viewportPlans,
+          nativeText ?? [],
+          annotationTextTime,
+          'viewport',
+          annotationSegments
+        );
         for (const layer of layers) {
           signal.throwIfAborted();
           if (layer.kind === 'text') {
@@ -1455,7 +1471,8 @@ async function drawPreparedCanvasFrame(
               layer.clip,
               annotationTextTime,
               dimensions.canonical,
-              canvas
+              canvas,
+              annotationSegments
             );
             continue;
           }
@@ -1492,7 +1509,9 @@ async function drawPreparedCanvasFrame(
           const layers = reviewAnnotationLayers(
             bitmap.entries,
             nativeText ?? [],
-            annotationTextTime
+            annotationTextTime,
+            'viewport',
+            annotationSegments
           );
           for (const layer of layers) {
             if (layer.kind === 'package') drawReviewAnnotationFrame(context, layer.frame, target);
@@ -1502,7 +1521,8 @@ async function drawPreparedCanvasFrame(
                 layer.clip,
                 annotationTextTime,
                 dimensions.canonical,
-                canvas
+                canvas,
+                annotationSegments
               );
           }
         } finally {
@@ -1512,13 +1532,28 @@ async function drawPreparedCanvasFrame(
         for (const clip of reviewActiveAnnotationText(
           nativeText ?? [],
           annotationTextTime,
-          'viewport'
+          'viewport',
+          annotationSegments
         ))
-          drawReviewAnnotationText(context, clip, annotationTextTime, dimensions.canonical, canvas);
+          drawReviewAnnotationText(
+            context,
+            clip,
+            annotationTextTime,
+            dimensions.canonical,
+            canvas,
+            annotationSegments
+          );
       }
     } else {
       for (const clip of finalAnnotationText)
-        drawReviewAnnotationText(context, clip, annotationTextTime, dimensions.canonical, canvas);
+        drawReviewAnnotationText(
+          context,
+          clip,
+          annotationTextTime,
+          dimensions.canonical,
+          canvas,
+          annotationSegments
+        );
     }
     if (frame.camera && scene.webcam)
       drawReviewWebcam(

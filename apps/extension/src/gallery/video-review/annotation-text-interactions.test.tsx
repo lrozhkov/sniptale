@@ -9,6 +9,8 @@ import {
 import { installPersistenceLockManagerForTests } from '../../composition/persistence/infrastructure/mutation-barrier';
 import { reviewBuiltinTextTemplates } from '../../features/video/review/annotation-effects/text-templates';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { anchorReviewVisual } from '../../features/video/review/visual-anchor';
 import { prepareTranslations, translate, type AppLocale } from '../../platform/i18n';
 import { catalogFixtureMessages } from '../../platform/i18n/catalog-fixture.test-support';
 import {
@@ -829,6 +831,23 @@ it('moves with the keyboard after admission and hides the handle outside its hal
   expect(renderOverlay({ ...binding, time: 0.99 })).toBeNull();
   expect(renderOverlay({ ...binding, time: 4 })).toBeNull();
   expect(renderOverlay({ ...binding, selectedId: null })).toBeNull();
+});
+
+it('gates a selected anchored title by its projected result range after a cut', () => {
+  const { binding, editor } = fixture();
+  const anchored = anchorReviewVisual(title, buildReviewTimeMap(10, []));
+  const segments = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 0, end: 1, requestedStart: 0, requestedEnd: 1 },
+  ]);
+  const lane = { ...editor.lane, textClips: [anchored] };
+  const anchoredBinding: ReviewAnnotationEditing = {
+    ...binding,
+    editor: { ...editor, lane, previewLane: lane },
+    segments,
+  };
+  expect(renderOverlay({ ...anchoredBinding, time: 0.5 })).not.toBeNull();
+  expect(renderOverlay({ ...anchoredBinding, time: 3 })).toBeNull();
+  expect(renderOverlay({ ...anchoredBinding, time: 3.5 })).toBeNull();
 });
 
 it('publishes the final drag point after delayed admission even when the pointer was released', () => {

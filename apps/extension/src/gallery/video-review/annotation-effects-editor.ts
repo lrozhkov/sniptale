@@ -227,8 +227,16 @@ export function useReviewAnnotationEffects(
     mounted.current && latest.current.session === owner.session && !controller.signal.aborted;
   const currentLane = () => args.session.getSnapshot().document.advancedContent.annotationEffects;
   const valid = (lane: ReviewAnnotationEffects) => {
-    const parsed = parseReviewAnnotationEffects(lane);
-    const workspace = args.session.getSnapshot().snapshot.workspace;
+    const snapshot = args.session.getSnapshot();
+    const workspace = snapshot.snapshot.workspace;
+    const hasAnchoredText = lane.textClips?.some((clip) => clip.visualAnchor) ?? false;
+    const needsSegments =
+      hasAnchoredText ||
+      lane.instances.some((item) => !item.visualAnchor && item.timeDomain === 'result');
+    const segments = needsSegments
+      ? buildReviewTimeMap(workspace.source.duration, snapshot.document.edits)
+      : undefined;
+    const parsed = parseReviewAnnotationEffects(lane, hasAnchoredText ? segments : undefined);
     const needed = new Set(parsed?.instances.map((item) => item.snapshotId));
     const documents = new Map(
       (workspace.effectSnapshots ?? [])
@@ -238,19 +246,14 @@ export function useReviewAnnotationEffects(
           readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256),
         ])
     );
+    const resultEnd = segments?.at(-1)?.resultEnd;
     return (
       parsed &&
       parsed.instances.every((item) => {
         const document = documents.get(item.snapshotId);
         return (
           (item.visualAnchor ||
-            item.end <=
-              (item.timeDomain === 'result'
-                ? buildReviewTimeMap(
-                    workspace.source.duration,
-                    args.session.getSnapshot().document.edits
-                  ).at(-1)!.resultEnd
-                : workspace.source.duration)) &&
+            item.end <= (item.timeDomain === 'result' ? resultEnd! : workspace.source.duration)) &&
           document &&
           reviewAnnotationEffectMatchesDocument(item, document)
         );
@@ -509,7 +512,10 @@ export function useReviewAnnotationEffects(
   };
   const applyGesturePatch = (gesture: Gesture, patch: GesturePatch) => {
     const item = gesture.kind === 'placement' ? gesture.before : gesture.after;
-    if ('text' in item) return { ...item, ...structuredClone(patch) };
+    if ('text' in item) {
+      const { timeDomain: _timeDomain, ...textPatch } = structuredClone(patch);
+      return { ...item, ...textPatch };
+    }
     if (gesture.kind === 'placement') return applyPatch(item, patch);
     return applyPatch(
       item,

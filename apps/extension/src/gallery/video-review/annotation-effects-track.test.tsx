@@ -529,6 +529,85 @@ it('moves a title right after a cut shortened the visible result without trimmin
   expect(commit).toHaveBeenCalledOnce();
 });
 
+it('moves an anchored title across a cut boundary without trimming its authored duration', () => {
+  const projection = createTrackProjection(6, [
+    {
+      id: 'cut',
+      kind: 'cut',
+      start: 0,
+      end: 3,
+      requestedStart: 0,
+      requestedEnd: 3,
+    },
+  ]);
+  const title = {
+    ...createReviewAnnotationTextClip('title', 'Title', 1, 4, 0),
+    visualAnchor: [{ start: 1, end: 4, offset: 0, rate: 1 }],
+  };
+  const lane = render({
+    duration: 6,
+    projection,
+    textClips: [title],
+    instances: [],
+    time: 0,
+    snapTimes: [],
+  });
+  const plate = lane.querySelector<HTMLElement>('[data-annotation-effect-id="title"]')!;
+  pointer(plate, 'pointerdown', 200);
+  pointer(plate, 'pointermove', 200 + 250 / 6);
+  pointer(plate, 'pointerup', 200 + 250 / 6);
+  const moved = preview.mock.lastCall?.[0];
+  expect(moved?.visualAnchor).toEqual([
+    { start: 1.25, end: 3, offset: 0, rate: 1 },
+    { start: 3, end: 4.25, offset: 1.75, rate: 1 },
+  ]);
+  expect((moved?.end ?? 0) - (moved?.start ?? 0)).toBeCloseTo(3);
+  expect(commit).toHaveBeenCalledOnce();
+});
+
+it('keeps anchored overlapping, covered and post-cut text plates fixed across Cut apply, move and remove', () => {
+  const anchored = (id: string, start: number, end: number, order: number) => ({
+    ...createReviewAnnotationTextClip(id, id, start, end, order),
+    visualAnchor: [{ start, end, offset: 0, rate: 1 }],
+  });
+  const textClips = [
+    anchored('text-a', 1, 4, 0),
+    anchored('text-b', 2, 5, 1),
+    anchored('text-c', 6, 8, 2),
+    anchored('text-covered', 2.5, 3.5, 3),
+    anchored('text-tail', 8, 10, 4),
+  ];
+  const expected = {
+    'text-a': { left: '10%', width: '30%', start: '1', end: '4' },
+    'text-b': { left: '20%', width: '30%', start: '2', end: '5' },
+    'text-c': { left: '60%', width: '20%', start: '6', end: '8' },
+    'text-covered': { left: '25%', width: '10%', start: '2.5', end: '3.5' },
+    'text-tail': { left: '80%', width: '20%', start: '8', end: '10' },
+  };
+  const projections = [
+    createTrackProjection(10, []),
+    createTrackProjection(10, [
+      { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    ]),
+    createTrackProjection(10, [
+      { id: 'cut', kind: 'cut', start: 4, end: 6, requestedStart: 4, requestedEnd: 6 },
+    ]),
+  ];
+  for (const projection of projections) {
+    const lane = render({ duration: 10, projection, textClips, instances: [] });
+    for (const [id, bounds] of Object.entries(expected)) {
+      const plate = lane.querySelector<HTMLElement>(`[data-annotation-effect-id="${id}"]`)!;
+      expect(plate).not.toBeNull();
+      expect({
+        left: plate.style.left,
+        width: plate.style.width,
+        start: plate.getAttribute('data-review-snap-start'),
+        end: plate.getAttribute('data-review-snap-end'),
+      }).toEqual(bounds);
+    }
+  }
+});
+
 it('clears the local title plate preview on late admission and shows the authored plate after Undo', () => {
   let admission: (() => void) | undefined;
   const projection = createTrackProjection(10, []);
@@ -554,4 +633,179 @@ it('clears the local title plate preview on late admission and shows the authore
   expect(plate.style.left).toBe('20%');
   render(options);
   expect(plate.style.left).toBe('10%');
+});
+
+it('preserves authored duration when moving an anchored title across non-1x Speed while resize changes it', () => {
+  const projection = createTrackProjection(12, [
+    {
+      id: 'speed-2x',
+      kind: 'speed',
+      start: 0.15,
+      end: 6,
+      requestedStart: 0.15,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+    {
+      id: 'cut-tail',
+      kind: 'cut',
+      start: 10.7,
+      end: 11.2,
+      requestedStart: 10.7,
+      requestedEnd: 11.2,
+    },
+  ]);
+  const title = {
+    ...createReviewAnnotationTextClip('title', 'Title', 1.225, 4.225, 0),
+    visualAnchor: [
+      { start: 2.3, end: 6, offset: 0, rate: 2 },
+      { start: 6, end: 7.15, offset: 1.85, rate: 1 },
+    ],
+  };
+  const options = { duration: 12, projection, textClips: [title], instances: [], snapTimes: [] };
+  const lane = render(options);
+  const plate = lane.querySelector<HTMLElement>('[data-annotation-effect-id="title"]')!;
+
+  // Move from 2x Speed into 1x Keep near the end: duration stays 3s and preview matches committed plate.
+  pointer(plate, 'pointerdown', 400);
+  pointer(plate, 'pointermove', 400 + (7.2 / 12) * 1000, true);
+  const previewStyle = { left: plate.style.left, width: plate.style.width };
+  pointer(plate, 'pointerup', 400 + (7.2 / 12) * 1000, true);
+  const movedToEnd = preview.mock.lastCall?.[0];
+  expect(movedToEnd).toBeDefined();
+  expect((movedToEnd?.end ?? 0) - (movedToEnd?.start ?? 0)).toBeCloseTo(3, 6);
+  expect(commit).toHaveBeenCalledOnce();
+  const committedEnd = { ...title, ...movedToEnd };
+  const afterEnd = render({ ...options, textClips: [committedEnd] });
+  const endPlate = afterEnd.querySelector<HTMLElement>('[data-annotation-effect-id="title"]')!;
+  expect({ left: endPlate.style.left, width: endPlate.style.width }).toEqual(previewStyle);
+
+  // Move back from 1x into 2x Speed with an end-edge snap at 6s: duration still stays 3s.
+  commit.mockClear();
+  const snapLane = render({ ...options, textClips: [committedEnd], snapTimes: [6], time: 0 });
+  const snapPlate = snapLane.querySelector<HTMLElement>('[data-annotation-effect-id="title"]')!;
+  pointer(snapPlate, 'pointerdown', 900);
+  pointer(snapPlate, 'pointermove', 900 - (8.9 / 12) * 1000);
+  const snapPreview = { left: snapPlate.style.left, width: snapPlate.style.width };
+  pointer(snapPlate, 'pointerup', 900 - (8.9 / 12) * 1000);
+  const movedIntoSpeed = preview.mock.lastCall?.[0];
+  expect((movedIntoSpeed?.end ?? 0) - (movedIntoSpeed?.start ?? 0)).toBeCloseTo(3, 6);
+  expect(commit).toHaveBeenCalledOnce();
+  const afterSnap = render({
+    ...options,
+    textClips: [{ ...committedEnd, ...movedIntoSpeed }],
+    snapTimes: [6],
+    time: 0,
+  });
+  const snappedPlate = afterSnap.querySelector<HTMLElement>('[data-annotation-effect-id="title"]')!;
+  expect({ left: snappedPlate.style.left, width: snappedPlate.style.width }).toEqual(snapPreview);
+
+  // Resizing the end handle of an anchored title still changes its authored duration.
+  commit.mockClear();
+  const resizeLane = render({ ...options, textClips: [committedEnd] });
+  const resizePlate = resizeLane.querySelector<HTMLElement>('[data-annotation-effect-id="title"]')!;
+  const endHandle = resizePlate.querySelector<HTMLElement>('[data-annotation-effect-edge="end"]')!;
+  pointer(endHandle, 'pointerdown', 1000);
+  pointer(endHandle, 'pointermove', 1000 - (1 / 12) * 1000, true);
+  pointer(endHandle, 'pointerup', 1000 - (1 / 12) * 1000, true);
+  const resized = preview.mock.lastCall?.[0];
+  expect((resized?.end ?? 0) - (resized?.start ?? 0)).toBeCloseTo(2, 6);
+  expect(commit).toHaveBeenCalledOnce();
+});
+
+it('keeps no-fit anchored title moves inert without reversing direction while resize still commits', () => {
+  const fullFast = createTrackProjection(12, [
+    {
+      id: 'all',
+      kind: 'speed',
+      start: 0,
+      end: 12,
+      requestedStart: 0,
+      requestedEnd: 12,
+      rate: 8,
+      audio: 'mute',
+    },
+  ]);
+  const title = {
+    ...createReviewAnnotationTextClip('title', 'Title', 3, 6, 0),
+    visualAnchor: [{ start: 3, end: 6, offset: 0, rate: 1 }],
+  };
+  let admit: (() => void) | undefined;
+  const lane = render({
+    duration: 12,
+    projection: fullFast,
+    textClips: [title],
+    instances: [],
+    snapTimes: [],
+    beforeAction: (action) => {
+      admit = action;
+    },
+  });
+  const plate = lane.querySelector<HTMLElement>('[data-annotation-effect-id="title"]')!;
+  act(() =>
+    plate.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  );
+  act(() => admit?.());
+  expect(begin).not.toHaveBeenCalled();
+  pointer(plate, 'pointerdown', 300);
+  pointer(plate, 'pointermove', 600, true);
+  pointer(plate, 'pointerup', 600, true);
+  act(() => admit?.());
+  expect(preview).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledOnce();
+  const syncLane = render({
+    duration: 12,
+    projection: fullFast,
+    textClips: [title],
+    instances: [],
+    snapTimes: [],
+  });
+  const endHandle = syncLane.querySelector<HTMLElement>('[data-annotation-effect-edge="end"]')!;
+  pointer(endHandle, 'pointerdown', 500);
+  pointer(endHandle, 'pointermove', 450, true);
+  pointer(endHandle, 'pointerup', 450, true);
+  expect(commit).toHaveBeenCalledOnce();
+  vi.clearAllMocks();
+  begin.mockReturnValue(true);
+  const partialFast = createTrackProjection(12, [
+    {
+      id: 'tail',
+      kind: 'speed',
+      start: 8,
+      end: 12,
+      requestedStart: 8,
+      requestedEnd: 12,
+      rate: 2,
+      audio: 'mute',
+    },
+  ]);
+  const late = {
+    ...createReviewAnnotationTextClip('late', 'Title', 8, 11, 0),
+    visualAnchor: [{ start: 8, end: 11, offset: 0, rate: 1 }],
+  };
+  const pPlate = render({
+    duration: 12,
+    projection: partialFast,
+    textClips: [late],
+    instances: [],
+    snapTimes: [],
+  }).querySelector<HTMLElement>('[data-annotation-effect-id="late"]')!;
+  act(() =>
+    pPlate.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+  );
+  pointer(pPlate, 'pointerdown', 700);
+  pointer(pPlate, 'pointermove', 800, true);
+  pointer(pPlate, 'pointerup', 800, true);
+  expect(preview).not.toHaveBeenCalled();
+  expect(commit).not.toHaveBeenCalled();
+  act(() =>
+    pPlate.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+  );
+  expect(
+    (preview.mock.lastCall?.[0]?.end ?? 0) - (preview.mock.lastCall?.[0]?.start ?? 0)
+  ).toBeCloseTo(3, 6);
+  expect(preview.mock.lastCall?.[0]?.visualAnchor?.[0]?.start).toBeCloseTo(7, 6);
+  expect(commit).toHaveBeenCalledOnce();
 });

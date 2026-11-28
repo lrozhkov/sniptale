@@ -1407,15 +1407,24 @@ it('publishes text anchors atomically and retains them through conflict, retry, 
       workspace.source,
       reviewAdvancedContentBaseline(workspace.advanced)
     ).advancedContent;
+  const anchoredLane = {
+    ...lane,
+    textClips: [{ ...title, visualAnchor: [{ start: 5, end: 11, offset: 0, rate: 1 }] }],
+  };
   const text = (workspace: typeof saved.workspace) => content(workspace).text;
-  expect(content(committed.workspace).annotationEffects).toEqual(lane);
+  expect(content(committed.workspace).annotationEffects).toEqual(anchoredLane);
   expect(text(committed.workspace)?.fragments[0]).toMatchObject({
     start: 6,
     end: 8,
     sourceAnchor: { duration: 2, spans: [{ start: 8, end: 10, offset: 0, duration: 2 }] },
   });
-  expect(committed.workspace.history.at(-1)).toMatchObject({ preserveTextAnchors: true });
-  expect(text((await openVideoWorkspace(id, source)).workspace)).toEqual(text(committed.workspace));
+  expect(committed.workspace.history.at(-1)).toMatchObject({
+    preserveTextAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  });
+  const reopened = await openVideoWorkspace(id, source);
+  expect(text(reopened.workspace)).toEqual(text(committed.workspace));
+  expect(content(reopened.workspace).annotationEffects).toEqual(anchoredLane);
   const undone = await moveVideoWorkspaceHistory({
     ...args,
     expectedRevision: committed.workspace.revision,
@@ -1429,7 +1438,7 @@ it('publishes text anchors atomically and retains them through conflict, retry, 
     direction: 'redo',
   });
   expect(text(redone.workspace)).toEqual(text(committed.workspace));
-  expect(content(redone.workspace).annotationEffects).toEqual(lane);
+  expect(content(redone.workspace).annotationEffects).toEqual(anchoredLane);
 });
 
 it('publishes native text atomically through conflict, retry, history and reopen', async () => {
@@ -1672,6 +1681,481 @@ it('reopens v41 workspace and history with mixed anchored and overlapping unanch
     reviewAdvancedContentBaseline(redone.workspace.advanced)
   ).advancedContent;
   expect(replayed.cursorMotions).toEqual(after.cursorMotions);
+});
+
+it('reopens legacy Cut title history, anchors new Cuts, supports undo/redo, and rejects conflicts', async () => {
+  const { buildReviewTimeMap } = await import('../../../features/video/review/timeline');
+  const { replayReviewHistory } = await import('../../../features/video/review/document');
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const clip = createReviewAnnotationTextClip('t1', 'Old', 4, 7, 0);
+  const withClip = {
+    ...base,
+    annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+  };
+  const legacyCut = {
+    id: 'legacy-cut',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const afterLegacyCut = {
+    ...withClip,
+    audio: {
+      ...withClip.audio,
+      voiceoverSegments: buildReviewTimeMap(source.duration, [legacyCut]),
+    },
+  };
+  const edited = {
+    ...afterLegacyCut,
+    annotationEffects: {
+      ...afterLegacyCut.annotationEffects,
+      textClips: [{ ...clip, text: 'Edited' }],
+    },
+  };
+  replaceLegacyWorkspaceFixture(rows, id, {
+    ...opened.workspace,
+    cursor: 3,
+    history: [
+      { id: 'op0', at: 1, target: 'advancedContent', before: base, after: withClip },
+      {
+        id: 'op1',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: legacyCut,
+        preserveFocusAnchors: true,
+        preserveUnderCuts: true,
+        preserveVisualAnchors: true,
+        preserveVoiceoverAnchors: true,
+        preserveTextAnchors: true,
+        preserveResultText: true,
+        normalizeVoiceoverTempo: true,
+      },
+      { id: 'op2', at: 3, target: 'advancedContent', before: afterLegacyCut, after: edited },
+    ],
+  });
+
+  const clipAt = (workspace: typeof opened.workspace) =>
+    replayReviewHistory(
+      workspace.history,
+      workspace.cursor,
+      workspace.source,
+      reviewAdvancedContentBaseline(workspace.advanced)
+    ).advancedContent.annotationEffects?.textClips?.[0];
+
+  const reopened = await openVideoWorkspace(id, source);
+  expect(reopened.workspace.revision).toBe(opened.workspace.revision);
+  expect(reopened.workspace.history.map((op) => op.id)).toEqual(['op0', 'op1', 'op2']);
+  const reopenedOp1 = reopened.workspace.history[1];
+  expect(reopenedOp1?.target).toBe('edit');
+  if (reopenedOp1?.target === 'edit')
+    expect(reopenedOp1.preserveAnnotationTextAnchors).toBeUndefined();
+  const reopenedClip = clipAt(reopened.workspace);
+  expect(reopenedClip).toMatchObject({ id: 't1', text: 'Edited', start: 4, end: 7 });
+  expect(reopenedClip?.visualAnchor).toBeUndefined();
+  expect(reopenedClip && 'visualAnchor' in reopenedClip).toBe(false);
+
+  const newCut = {
+    id: 'new-cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+  };
+  const committed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: reopened.workspace.revision,
+    expectedSourceAssetId: reopened.workspace.sourceAssetId,
+    operation: { id: 'op3', at: 4, target: 'edit', before: null, after: newCut },
+  });
+  expect(committed.workspace.history.map((op) => op.id)).toEqual(['op0', 'op1', 'op2', 'op3']);
+  const op3 = committed.workspace.history[3];
+  expect(op3?.target).toBe('edit');
+  if (op3?.target === 'edit') expect(op3.preserveAnnotationTextAnchors).toBe(true);
+
+  const committedClip = clipAt(committed.workspace);
+  expect(committedClip).toMatchObject({ id: 't1', text: 'Edited', start: 4, end: 7 });
+  expect(committedClip?.visualAnchor).toEqual([{ start: 5, end: 8, offset: 0, rate: 1 }]);
+
+  // Stale base revision conflict must refuse without mutating persisted state.
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: reopened.workspace.revision,
+      expectedSourceAssetId: reopened.workspace.sourceAssetId,
+      operation: {
+        id: 'stale-cut',
+        at: 5,
+        target: 'edit',
+        before: null,
+        after: { id: 'stale', kind: 'cut', start: 9, end: 10, requestedStart: 9, requestedEnd: 10 },
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  const persistedAfterConflict = await readVideoWorkspace(id);
+  expect(persistedAfterConflict?.workspace.revision).toBe(committed.workspace.revision);
+  expect(persistedAfterConflict?.workspace.history.map((op) => op.id)).toEqual([
+    'op0',
+    'op1',
+    'op2',
+    'op3',
+  ]);
+  const storedHistoryRows = [...(rows.get('video_workspace_history')?.values() ?? [])].filter(
+    (row): row is { aggregateId: string; ordinal: number; operation?: { id: string } } =>
+      typeof row === 'object' && row !== null && 'aggregateId' in row && row.aggregateId === id
+  );
+  expect(
+    storedHistoryRows
+      .filter((row) => row.ordinal > 0)
+      .sort((a, b) => a.ordinal - b.ordinal)
+      .map((row) => row.operation?.id)
+  ).toEqual(['op0', 'op1', 'op2', 'op3']);
+
+  // Undo new Cut -> t1 returns to 'Edited' without visualAnchor; undo edit -> 'Old'; redo back to cursor 4.
+  const undoneCut = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: committed.workspace.revision,
+    expectedSourceAssetId: committed.workspace.sourceAssetId,
+    direction: 'undo',
+  });
+  expect(undoneCut.workspace.cursor).toBe(3);
+  const undoneCutClip = clipAt(undoneCut.workspace);
+  expect(undoneCutClip).toMatchObject({ id: 't1', text: 'Edited', start: 4, end: 7 });
+  expect(undoneCutClip?.visualAnchor).toBeUndefined();
+  expect(undoneCutClip && 'visualAnchor' in undoneCutClip).toBe(false);
+
+  const undoneEdit = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: undoneCut.workspace.revision,
+    expectedSourceAssetId: undoneCut.workspace.sourceAssetId,
+    direction: 'undo',
+  });
+  expect(undoneEdit.workspace.cursor).toBe(2);
+  expect((await readVideoWorkspace(id))?.workspace.cursor).toBe(2);
+  const undoneEditClip = clipAt(undoneEdit.workspace);
+  expect(undoneEditClip).toMatchObject({ id: 't1', text: 'Old', start: 4, end: 7 });
+  expect(undoneEditClip?.visualAnchor).toBeUndefined();
+  expect(undoneEditClip && 'visualAnchor' in undoneEditClip).toBe(false);
+
+  const redoneEdit = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: undoneEdit.workspace.revision,
+    expectedSourceAssetId: undoneEdit.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  expect(redoneEdit.workspace.cursor).toBe(3);
+  const redoneEditClip = clipAt(redoneEdit.workspace);
+  expect(redoneEditClip).toMatchObject({ id: 't1', text: 'Edited', start: 4, end: 7 });
+  expect(redoneEditClip?.visualAnchor).toBeUndefined();
+  expect(redoneEditClip && 'visualAnchor' in redoneEditClip).toBe(false);
+
+  const redoneCut = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: redoneEdit.workspace.revision,
+    expectedSourceAssetId: redoneEdit.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  expect(redoneCut.workspace.cursor).toBe(4);
+  expect(redoneCut.workspace.history.map((op) => op.id)).toEqual(['op0', 'op1', 'op2', 'op3']);
+  const redoneCutClip = clipAt(redoneCut.workspace);
+  expect(redoneCutClip).toMatchObject({ id: 't1', text: 'Edited', start: 4, end: 7 });
+  expect(redoneCutClip?.visualAnchor).toEqual([{ start: 5, end: 8, offset: 0, rate: 1 }]);
+});
+
+it('rejects over-cap projected text commits and baselines without durable mutation', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const full = 'Д'.repeat(4096);
+  const anchoredA = {
+    ...createReviewAnnotationTextClip('a', full, 4, 8, 0),
+    visualAnchor: [{ start: 4, end: 8, offset: 0, rate: 1 }],
+  };
+  const b = createReviewAnnotationTextClip('b', full, 0, 4, 1);
+  const c = createReviewAnnotationTextClip('c', full, 0, 4, 2);
+  const withClips = {
+    ...base,
+    annotationEffects: { enabled: true, instances: [], textClips: [anchoredA, b, c] },
+  };
+  const committed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    operation: { id: 'op0', at: 1, target: 'advancedContent', before: base, after: withClips },
+  });
+
+  // Speed 2x shifts anchored [4,8] onto unanchored [0,4) -> must refuse without mutating storage.
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: committed.workspace.revision,
+      expectedSourceAssetId: committed.workspace.sourceAssetId,
+      operation: {
+        id: 'op-speed-over',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-1',
+          kind: 'speed',
+          start: 0,
+          end: 8,
+          requestedStart: 0,
+          requestedEnd: 8,
+          rate: 2,
+          audio: 'mute',
+        },
+      },
+    })
+  ).rejects.toMatchObject({ reason: 'text-invalid' });
+
+  const afterRefusal = await readVideoWorkspace(id);
+  expect(afterRefusal?.workspace.revision).toBe(committed.workspace.revision);
+  expect(afterRefusal?.workspace.history.map((op) => op.id)).toEqual(['op0']);
+
+  // Portable snapshot with an over-budget raw complete baseline must also refuse without mutating.
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 0,
+    end: 4,
+    requestedStart: 0,
+    requestedEnd: 4,
+  };
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: committed.workspace.revision,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: committed.workspace.sourceAssetId,
+      draft: null,
+      workspace: {
+        ...committed.workspace,
+        formatVersion: 4,
+        advanced: { ...committed.workspace.advanced, ...withClips },
+        baseline: {
+          annotations: [],
+          edits: [cut],
+          canvasComments: [],
+          advancedContent: withClips,
+        },
+        history: [],
+        cursor: 0,
+      },
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+
+  const afterSnapshotRefusal = await readVideoWorkspace(id);
+  expect(afterSnapshotRefusal?.workspace.revision).toBe(committed.workspace.revision);
+  expect(afterSnapshotRefusal?.workspace.history.map((op) => op.id)).toEqual(['op0']);
+});
+
+it('upgrades raw v42 complete baseline to v43 on first durable Cut commit and refuses stale revision', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const clip = createReviewAnnotationTextClip('t1', 'Title', 4, 7, 0);
+  const withClip = {
+    ...base,
+    annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+  };
+  const seeded = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...opened.workspace,
+      formatVersion: 4,
+      advanced: { ...opened.workspace.advanced, ...withClip },
+      baseline: { annotations: [], edits: [], canvasComments: [], advancedContent: withClip },
+      history: [],
+      cursor: 0,
+    },
+  });
+  const ordinal0Key = JSON.stringify([id, 0]);
+  const readOrdinal0SchemaVersion = () =>
+    (
+      rows.get('video_workspace_history')!.get(ordinal0Key) as {
+        baseline: { advancedContent: { schemaVersion: number } };
+      }
+    ).baseline.advancedContent.schemaVersion;
+  const rawOrdinal0 = rows.get('video_workspace_history')!.get(ordinal0Key) as {
+    baseline: { advancedContent: { schemaVersion: number } };
+  };
+  rawOrdinal0.baseline.advancedContent.schemaVersion = 42;
+
+  const reopened = await openVideoWorkspace(id, source);
+  expect(reopened.workspace.revision).toBe(seeded.workspace.revision);
+  expect(readOrdinal0SchemaVersion()).toBe(42);
+
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const committed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: reopened.workspace.revision,
+    expectedSourceAssetId: reopened.workspace.sourceAssetId,
+    operation: { id: 'op-cut', at: 2, target: 'edit', before: null, after: cut },
+  });
+  expect(readOrdinal0SchemaVersion()).toBe(43);
+  expect(committed.workspace.history[0]).toMatchObject({
+    id: 'op-cut',
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  });
+  expect((await readVideoWorkspace(id))?.workspace.revision).toBe(committed.workspace.revision);
+  expect((await openVideoWorkspace(id, source)).workspace.revision).toBe(
+    committed.workspace.revision
+  );
+
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: reopened.workspace.revision,
+      expectedSourceAssetId: reopened.workspace.sourceAssetId,
+      operation: {
+        id: 'op-stale',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: { id: 'cut-2', kind: 'cut', start: 8, end: 9, requestedStart: 8, requestedEnd: 9 },
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.history.map((op) => op.id)).toEqual(['op-cut']);
+});
+
+it('publishes v43 baseline on first buffered snapshot update and refuses raw v42 or stale revision', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const clip = createReviewAnnotationTextClip('t1', 'Buffered', 4, 7, 0);
+  const withClip = {
+    ...base,
+    annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+  };
+  const seeded = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...opened.workspace,
+      formatVersion: 4,
+      advanced: { ...opened.workspace.advanced, ...withClip },
+      baseline: { annotations: [], edits: [], canvasComments: [], advancedContent: withClip },
+      history: [],
+      cursor: 0,
+    },
+  });
+  const ordinal0Key = JSON.stringify([id, 0]);
+  const readOrdinal0SchemaVersion = () =>
+    (
+      rows.get('video_workspace_history')!.get(ordinal0Key) as {
+        baseline: { advancedContent: { schemaVersion: number } };
+      }
+    ).baseline.advancedContent.schemaVersion;
+  const rawOrdinal0 = rows.get('video_workspace_history')!.get(ordinal0Key) as {
+    baseline: { advancedContent: { schemaVersion: number } };
+  };
+  rawOrdinal0.baseline.advancedContent.schemaVersion = 42;
+
+  const opening = await readVideoWorkspaceOpening({
+    aggregateId: id,
+    source,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+  });
+  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(43);
+  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(43);
+  expect(readOrdinal0SchemaVersion()).toBe(42);
+
+  const cutOp = {
+    id: 'buffered-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: {
+      id: 'cut-1',
+      kind: 'cut' as const,
+      start: 1,
+      end: 2,
+      requestedStart: 1,
+      requestedEnd: 2,
+    },
+    preserveVisualAnchors: true as const,
+    preserveAnnotationTextAnchors: true as const,
+  };
+
+  // Raw v42 buffered payload carrying preserveAnnotationTextAnchors is rejected before mutation.
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: opening.snapshot.workspace.revision,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      draft: null,
+      workspace: {
+        ...opening.snapshot.workspace,
+        advanced: { ...opening.snapshot.workspace.advanced, schemaVersion: 42 },
+        baseline: {
+          ...opening.snapshot.workspace.baseline!,
+          advancedContent: {
+            ...opening.snapshot.workspace.baseline!.advancedContent,
+            schemaVersion: 42,
+          },
+        },
+        history: [cutOp],
+        cursor: 1,
+      },
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect(readOrdinal0SchemaVersion()).toBe(42);
+
+  // Valid v43 buffered save upgrades raw ordinal 0 to 43 and survives reopen.
+  const saved = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: opening.snapshot.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...opening.snapshot.workspace,
+      history: [cutOp],
+      cursor: 1,
+    },
+  });
+  expect(readOrdinal0SchemaVersion()).toBe(43);
+  expect((await readVideoWorkspace(id))?.workspace.history[0]).toMatchObject({
+    id: 'buffered-cut',
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  });
+  expect((await openVideoWorkspace(id, source)).workspace.revision).toBe(saved.workspace.revision);
+
+  // Stale revision buffered save is refused without mutating persisted state.
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: opening.snapshot.workspace.revision,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      draft: null,
+      workspace: {
+        ...saved.workspace,
+        cursor: 0,
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.cursor).toBe(1);
 });
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.

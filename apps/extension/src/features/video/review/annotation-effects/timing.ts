@@ -1,6 +1,6 @@
-import { projectReviewVisualAnchor } from '../visual-anchor';
+import { projectReviewVisualAnchor, resolveReviewVisualAnchorTime } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
-import type { ReviewAnnotationEffect } from './types';
+import type { ReviewAnnotationEffect, ReviewAnnotationTextClip } from './types';
 
 /** A retained result interval carries its phase in the complete annotation, including fragment export. */
 interface ReviewAnnotationEffectSlice {
@@ -64,6 +64,42 @@ function activeReviewAnnotationSlice(
 ): ReviewAnnotationEffectSlice | undefined {
   if (projection.duration <= 0) return undefined;
   return projection.slices.find((slice) => resultTime >= slice.start && resultTime < slice.end);
+}
+
+/** Projects a text clip onto the result clock without restarting animation across cuts. */
+export function projectReviewAnnotationTextClip(
+  clip: Pick<ReviewAnnotationTextClip, 'start' | 'end' | 'visualAnchor'>,
+  segments?: readonly ReviewTimeSegment[]
+) {
+  if (clip.visualAnchor && segments)
+    return {
+      slices: projectReviewVisualAnchor(clip.visualAnchor, segments),
+      duration: clip.end - clip.start,
+    };
+  return {
+    slices: [{ sourceStart: 0, sourceEnd: 0, start: clip.start, end: clip.end, offset: 0 }],
+    duration: clip.end - clip.start,
+  };
+}
+
+/** Resolves the elapsed phase and authored duration for a text clip at one result timestamp. */
+export function resolveReviewAnnotationTextTime(
+  clip: Pick<ReviewAnnotationTextClip, 'start' | 'end' | 'visualAnchor'>,
+  resultTime: number,
+  segments?: readonly ReviewTimeSegment[]
+): { elapsed: number; duration: number } | null {
+  if (!Number.isFinite(resultTime)) return null;
+  const duration = clip.end - clip.start;
+  if (duration <= 0) return null;
+  if (clip.visualAnchor && segments) {
+    const elapsed = resolveReviewVisualAnchorTime(clip.visualAnchor, segments, resultTime);
+    return elapsed === null ? null : { elapsed, duration };
+  }
+  if (resultTime < clip.start || resultTime >= clip.end) return null;
+  return {
+    elapsed: resultTime - clip.start,
+    duration,
+  };
 }
 
 /** Samples the full main-video clock; callers shift/filter fragments only after this calculation. */

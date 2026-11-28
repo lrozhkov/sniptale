@@ -132,6 +132,8 @@ export type ReviewOperation = { id: string; at: number } & (
       preserveUnderCuts?: true;
       /** Retains the authored visual intervals when CUT changes. */
       preserveVisualAnchors?: true;
+      /** Retains authored annotation text intervals when CUT changes; absent on legacy history. */
+      preserveAnnotationTextAnchors?: true;
       /** Preserves whole voiceover records in source coordinates; playback alone is projected. */
       preserveVoiceoverAnchors?: true;
       /** Text follows native voiceover timing only for operations that record this policy. */

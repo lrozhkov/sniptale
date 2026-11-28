@@ -32,6 +32,7 @@ import {
 import { drawReviewAnnotationFrame } from './annotation-renderer';
 import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { drawReviewClicks } from './render-click-animation';
 import { reviewSpatialOverlayBounds } from './spatial-overlay-bounds';
 import { drawSceneBorders } from '../../features/video/composition/draw/border';
@@ -67,6 +68,7 @@ export function drawReviewSceneOverlays(args: {
     content: { width: number; height: number };
     resultTime: number;
     includeViewport: boolean;
+    segments?: readonly ReviewTimeSegment[];
   };
   exportSampling?: ReviewExportSamplingFrame;
   sharpPaint?: (
@@ -160,13 +162,16 @@ export function drawReviewSceneOverlays(args: {
     annotationFrames.filter((frame) => frame.instance.attachment === 'content'),
     text?.clips ?? [],
     text?.resultTime ?? args.globalResultTime,
-    'content'
+    'content',
+    text?.segments
   );
   const paintViewport = () => {
     const layers = reviewAnnotationLayers(
       annotationFrames.filter((frame) => frame.instance.attachment === 'viewport'),
       text?.includeViewport ? text.clips : [],
-      text?.resultTime ?? args.globalResultTime
+      text?.resultTime ?? args.globalResultTime,
+      'viewport',
+      text?.segments
     );
     for (const layer of layers) {
       if (layer.kind === 'package')
@@ -177,7 +182,14 @@ export function drawReviewSceneOverlays(args: {
           height: canvas.height,
         });
       else if (text)
-        drawReviewAnnotationText(context, layer.clip, text.resultTime, text.viewport, canvas);
+        drawReviewAnnotationText(
+          context,
+          layer.clip,
+          text.resultTime,
+          text.viewport,
+          canvas,
+          text.segments
+        );
     }
   };
   if (
@@ -305,7 +317,8 @@ export function drawReviewSceneOverlays(args: {
               layer.clip,
               text.resultTime,
               text.content,
-              overlayLayout.videoTransform
+              overlayLayout.videoTransform,
+              text.segments
             );
         }
       } finally {

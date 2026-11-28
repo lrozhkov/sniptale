@@ -1374,3 +1374,422 @@ it('preserves cursorAppearance and motion inherit with dormant data across basel
     end: 9,
   });
 });
+
+it('anchors annotation text clips across cut edits and undo while keeping legacy cut replay unchanged', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
+  const { projectReviewAnnotationTextClip } = await import('./annotation-effects/timing');
+
+  const textA = createReviewAnnotationTextClip('text-a', 'Before/Overlap', 1, 4, 0);
+  const textB = createReviewAnnotationTextClip('text-b', 'Overlap/After', 2, 5, 1);
+  const textC = createReviewAnnotationTextClip('text-c', 'After', 6, 8, 2);
+  const covered = createReviewAnnotationTextClip('text-covered', 'Covered', 2.5, 3.5, 3);
+  const baseline = createQuickEditAdvancedContent();
+  baseline.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [textA, textB, textC, covered],
+  };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  const moved = { ...cut, start: 4, end: 6, requestedStart: 4, requestedEnd: 6 };
+  const flags = { ...CANONICAL_REVIEW_EDIT_FLAGS };
+  expect(flags.preserveAnnotationTextAnchors).toBe(true);
+
+  const history: ReviewOperation[] = [
+    { id: 'add-cut', at: 1, target: 'edit', before: null, after: cut, ...flags },
+    { id: 'move-cut', at: 2, target: 'edit', before: cut, after: moved, ...flags },
+    { id: 'remove-cut', at: 3, target: 'edit', before: moved, after: null, ...flags },
+  ];
+  const admitted = history.map((op) => parseReviewOperation(op, source.duration)!);
+  expect(admitted).toEqual(history);
+
+  const afterCut = replayReviewHistory(admitted, 1, source, baseline);
+  const clipsAfterCut = afterCut.advancedContent.annotationEffects!.textClips!;
+  expect(clipsAfterCut.map((c) => c.visualAnchor)).toEqual([
+    [{ start: 1, end: 4, offset: 0, rate: 1 }],
+    [{ start: 2, end: 5, offset: 0, rate: 1 }],
+    [{ start: 6, end: 8, offset: 0, rate: 1 }],
+    [{ start: 2.5, end: 3.5, offset: 0, rate: 1 }],
+  ]);
+  const cutMap = afterCut.advancedContent.audio.voiceoverSegments!;
+  expect(projectReviewAnnotationTextClip(clipsAfterCut[0]!, cutMap).slices).toMatchObject([
+    { start: 1, end: 2, offset: 0 },
+  ]);
+  expect(projectReviewAnnotationTextClip(clipsAfterCut[1]!, cutMap).slices).toMatchObject([
+    { start: 2, end: 3, offset: 2 },
+  ]);
+  expect(projectReviewAnnotationTextClip(clipsAfterCut[2]!, cutMap).slices).toMatchObject([
+    { start: 4, end: 6, offset: 0 },
+  ]);
+  expect(projectReviewAnnotationTextClip(clipsAfterCut[3]!, cutMap).slices).toEqual([]);
+
+  const afterMove = replayReviewHistory(admitted, 2, source, baseline);
+  expect(afterMove.advancedContent.annotationEffects!.textClips).toEqual(clipsAfterCut);
+  const afterRemove = replayReviewHistory(admitted, 3, source, baseline);
+  expect(afterRemove.advancedContent.annotationEffects!.textClips).toEqual(clipsAfterCut);
+  const undone = replayReviewHistory(admitted, 0, source, baseline);
+  expect(undone.advancedContent.annotationEffects!.textClips).toEqual([
+    textA,
+    textB,
+    textC,
+    covered,
+  ]);
+
+  // Legacy Cut without preserveAnnotationTextAnchors must not mutate textClips, keeping subsequent edits replayable.
+  const legacyCut: ReviewOperation = {
+    id: 'legacy-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: cut,
+    preserveFocusAnchors: true,
+    preserveUnderCuts: true,
+    preserveVisualAnchors: true,
+    preserveVoiceoverAnchors: true,
+    preserveTextAnchors: true,
+    preserveResultText: true,
+    normalizeVoiceoverTempo: true,
+  };
+  const afterLegacyCut = applyReviewOperation(
+    { annotations: [], canvasComments: [], edits: [], advancedContent: baseline },
+    legacyCut,
+    source
+  ).advancedContent;
+  const editedAfterLegacy: QuickEditAdvancedContent = {
+    ...afterLegacyCut,
+    annotationEffects: {
+      ...baseline.annotationEffects,
+      textClips: [{ ...textA, text: 'Edited after legacy cut' }, textB, textC, covered],
+    },
+  };
+  const legacyReplayed = replayReviewHistory(
+    [
+      legacyCut,
+      {
+        id: 'legacy-edit',
+        at: 2,
+        target: 'advancedContent',
+        before: {
+          ...afterLegacyCut,
+          annotationEffects: baseline.annotationEffects,
+        },
+        after: editedAfterLegacy,
+      },
+    ],
+    2,
+    source,
+    baseline
+  );
+  expect(
+    legacyReplayed.advancedContent.annotationEffects!.textClips![0]!.visualAnchor
+  ).toBeUndefined();
+  expect(legacyReplayed.advancedContent.annotationEffects!.textClips![0]!.text).toBe(
+    'Edited after legacy cut'
+  );
+});
+
+it('enforces projected text work on advancedContent, Speed/Freeze/Cut edits, and complete baselines', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const full = 'Д'.repeat(4096);
+  const anchored = (id: string, start: number, end: number, order: number) => ({
+    ...createReviewAnnotationTextClip(id, full, start, end, order),
+    visualAnchor: [{ start, end, offset: 0, rate: 1 }],
+  });
+  const a = anchored('a', 4, 8, 0);
+  const b = createReviewAnnotationTextClip('b', full, 0, 4, 1);
+  const c = createReviewAnnotationTextClip('c', full, 0, 4, 2);
+  const bLater = createReviewAnnotationTextClip('b-later', full, 4, 8, 1);
+  const cLater = createReviewAnnotationTextClip('c-later', full, 4, 8, 2);
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 0,
+    end: 4,
+    requestedStart: 0,
+    requestedEnd: 4,
+  };
+  const base = createQuickEditAdvancedContent();
+
+  // 1. Disjoint projected layout ([0,4) vs [4,8)) with overlapping stored scalars [4,8] is admitted.
+  const withAAndCut = {
+    annotations: [],
+    canvasComments: [],
+    edits: [cut],
+    advancedContent: {
+      ...base,
+      annotationEffects: { enabled: true, instances: [], textClips: [a] },
+    },
+  };
+  const disjointAfter = {
+    ...withAAndCut.advancedContent,
+    annotationEffects: { enabled: true, instances: [], textClips: [a, bLater, cLater] },
+  };
+  expect(
+    applyReviewOperation(
+      withAAndCut,
+      {
+        id: 'add-disjoint',
+        at: 1,
+        target: 'advancedContent',
+        before: withAAndCut.advancedContent,
+        after: disjointAfter,
+      },
+      source
+    ).advancedContent.annotationEffects?.textClips
+  ).toEqual([a, bLater, cLater]);
+
+  // 2. advancedContent adding unanchored clips converging with anchored clip on [0,4) is refused.
+  const convergingAfter = {
+    ...withAAndCut.advancedContent,
+    annotationEffects: { enabled: true, instances: [], textClips: [a, b, c] },
+  };
+  expect(() =>
+    applyReviewOperation(
+      withAAndCut,
+      {
+        id: 'add-over-cap',
+        at: 2,
+        target: 'advancedContent',
+        before: withAAndCut.advancedContent,
+        after: convergingAfter,
+      },
+      source
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // 3. Speed edit shifting anchored source [4,8] onto unanchored [0,4) is refused.
+  const beforeSpeed = {
+    annotations: [],
+    canvasComments: [],
+    edits: [],
+    advancedContent: {
+      ...base,
+      annotationEffects: { enabled: true, instances: [], textClips: [a, b, c] },
+    },
+  };
+  expect(() =>
+    applyReviewOperation(
+      beforeSpeed,
+      {
+        id: 'add-speed',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-1',
+          kind: 'speed',
+          start: 0,
+          end: 8,
+          requestedStart: 0,
+          requestedEnd: 8,
+          rate: 2,
+          audio: 'mute',
+        },
+      },
+      source
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // 4. Freeze edit shifting anchored source [0,4] onto unanchored [4,8) is refused.
+  const beforeFreeze = {
+    annotations: [],
+    canvasComments: [],
+    edits: [],
+    advancedContent: {
+      ...base,
+      annotationEffects: {
+        enabled: true,
+        instances: [],
+        textClips: [anchored('a0', 0, 4, 0), bLater, cLater],
+      },
+    },
+  };
+  expect(() =>
+    applyReviewOperation(
+      beforeFreeze,
+      {
+        id: 'add-freeze',
+        at: 4,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'hold-1',
+          kind: 'freeze',
+          start: 0,
+          end: 0,
+          requestedStart: 0,
+          requestedEnd: 0,
+          duration: 4,
+          frameTime: 0,
+          frameDuration: 0.04,
+        },
+      },
+      source
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // 5. Removing a Cut that reveals 3 hidden anchored clips over budget is refused.
+  const hiddenClips = [anchored('h1', 0, 4, 0), anchored('h2', 0, 4, 1), anchored('h3', 0, 4, 2)];
+  const withHiddenUnderCut = {
+    annotations: [],
+    canvasComments: [],
+    edits: [cut],
+    advancedContent: {
+      ...base,
+      annotationEffects: { enabled: true, instances: [], textClips: hiddenClips },
+    },
+  };
+  expect(() =>
+    applyReviewOperation(
+      withHiddenUnderCut,
+      { id: 'remove-cut', at: 5, target: 'edit', before: cut, after: null },
+      source
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // 6. Raw complete baseline with over-budget projected text work is refused at cursor 0.
+  expect(() =>
+    replayReviewHistory([], 0, source, { ...withAAndCut, advancedContent: convergingAfter })
+  ).toThrow(ReviewHistoryError);
+});
+
+it('bounds generated annotation text anchors during preserveAnnotationTextAnchors cut edits', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
+  const { MAX_TOTAL_TEXT_ANCHOR_SPANS } = await import('./annotation-effects/validation');
+  const longSource: ReviewSource = { ...source, duration: 500 };
+
+  // 100 alternating speed edits produce 200 non-cut segments; 83 disabled clips would generate 16,600 > 16,384 spans.
+  const speedEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 4,
+    end: i * 4 + 2,
+    requestedStart: i * 4,
+    requestedEnd: i * 4 + 2,
+    rate: 2 as const,
+    audio: 'mute' as const,
+  }));
+  const disabledClips = Array.from({ length: 83 }, (_, i) => ({
+    ...createReviewAnnotationTextClip(`t-${i}`, '', 0, 400, i),
+    enabled: false,
+  }));
+  expect(83 * 200).toBeGreaterThan(MAX_TOTAL_TEXT_ANCHOR_SPANS);
+
+  const cut = {
+    id: 'cut-end',
+    kind: 'cut' as const,
+    start: 490,
+    end: 495,
+    requestedStart: 490,
+    requestedEnd: 495,
+  };
+  const cutOp: ReviewOperation = {
+    id: 'op-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: cut,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+
+  expect(() =>
+    applyReviewOperation(
+      {
+        annotations: [],
+        canvasComments: [],
+        edits: speedEdits,
+        advancedContent: {
+          ...createQuickEditAdvancedContent(),
+          annotationEffects: { enabled: true, instances: [], textClips: disabledClips },
+        },
+      },
+      cutOp,
+      longSource
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // Within the aggregate budget (80 * 200 = 16,000 <= 16,384), anchoring succeeds cleanly.
+  const admitted = applyReviewOperation(
+    {
+      annotations: [],
+      canvasComments: [],
+      edits: speedEdits,
+      advancedContent: {
+        ...createQuickEditAdvancedContent(),
+        annotationEffects: { enabled: true, instances: [], textClips: disabledClips.slice(0, 80) },
+      },
+    },
+    cutOp,
+    longSource
+  );
+  expect(admitted.advancedContent.annotationEffects?.textClips?.[0]?.visualAnchor).toHaveLength(
+    200
+  );
+});
+
+it('refuses zero-width generated text anchors while keeping unflagged v42 cut replay', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const priorCut = {
+    id: 'cut-prior',
+    kind: 'cut' as const,
+    start: 0,
+    end: 9,
+    requestedStart: 0,
+    requestedEnd: 9,
+  };
+  const nextCut = {
+    id: 'cut-next',
+    kind: 'cut' as const,
+    start: 9,
+    end: 9.25,
+    requestedStart: 9,
+    requestedEnd: 9.25,
+  };
+  const tinyClip = createReviewAnnotationTextClip('tiny', 'Title', 0.5, 0.5000000000000001, 0);
+  const baseDoc = {
+    annotations: [],
+    canvasComments: [],
+    edits: [priorCut],
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      annotationEffects: { enabled: true, instances: [], textClips: [tinyClip] },
+    },
+  };
+  const flaggedCut: ReviewOperation = {
+    id: 'op-v43-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: nextCut,
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  };
+  expect(() => applyReviewOperation(baseDoc, flaggedCut, source)).toThrow(ReviewHistoryError);
+  try {
+    replayReviewHistory([flaggedCut], 1, source, baseDoc);
+    expect.unreachable();
+  } catch (error) {
+    expect(error).toBeInstanceOf(ReviewHistoryError);
+    expect((error as ReviewHistoryError).reason).toBe('text-invalid');
+  }
+
+  // Legacy unflagged v42 cut replay does not generate text anchors and remains admitted.
+  const unflaggedCut: ReviewOperation = {
+    id: 'op-v42-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: nextCut,
+    preserveVisualAnchors: true,
+  };
+  const legacy = replayReviewHistory([unflaggedCut], 1, source, baseDoc);
+  expect(legacy.advancedContent.annotationEffects?.textClips?.[0]).toEqual(tinyClip);
+});

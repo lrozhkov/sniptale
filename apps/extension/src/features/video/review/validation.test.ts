@@ -597,3 +597,88 @@ it('preserves a source placement separate from the fitting range before a termin
   const conflict = { ...after, freezeStart: { freezeId: 'hold', offset: 0.25 } };
   expect(parseReviewOperation({ ...entry, after: conflict }, 10)).toBeNull();
 });
+
+it('round-trips preserveAnnotationTextAnchors with preserveVisualAnchors and rejects invalid visualAnchor', () => {
+  const operation = {
+    id: 'cut-text-anchor',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  };
+  expect(parseReviewOperation(operation, 12)).toEqual(operation);
+  for (const invalid of [false, 'true', 1, null]) {
+    expect(
+      parseReviewOperation({ ...operation, preserveAnnotationTextAnchors: invalid }, 12)
+    ).toBeNull();
+  }
+  expect(parseReviewOperation({ ...operation, preserveVisualAnchors: undefined }, 12)).toBeNull();
+
+  const before = createQuickEditAdvancedContent();
+  const baseClip = {
+    id: 'title-1',
+    enabled: true,
+    text: 'Anchored title',
+    start: 4,
+    end: 7,
+    order: 0,
+    transform: { x: 0.15, y: 0.38, width: 0.7, height: 0.24, rotation: 0 },
+    color: '#ffffff',
+    fontSize: 0.075,
+    entrance: {
+      preset: 'fade' as const,
+      duration: 0.35,
+      direction: 'up' as const,
+      distance: 0.15,
+      stagger: 0.6,
+    },
+    loop: { preset: 'none' as const, period: 1.6, amount: 0.35 },
+    exit: {
+      preset: 'none' as const,
+      duration: 0.35,
+      direction: 'up' as const,
+      distance: 0.15,
+      stagger: 0.6,
+    },
+  };
+  const anchored = {
+    ...before,
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      textClips: [{ ...baseClip, visualAnchor: [{ start: 4, end: 7, offset: 0, rate: 1 }] }],
+    },
+  };
+  const validOp = { id: 'add-text', at: 2, target: 'advancedContent', before, after: anchored };
+  expect(parseReviewOperation(validOp, 12)).toEqual(validOp);
+
+  for (const visualAnchor of [
+    [],
+    null,
+    [{ start: 7, end: 4, offset: 0, rate: 1 }],
+    [{ start: 4, end: 9, offset: 0, rate: 1 }],
+    [
+      { start: 4, end: 5, offset: 1, rate: 1 },
+      { start: 5, end: 6, offset: 0.5, rate: 1 },
+    ],
+  ]) {
+    expect(
+      parseReviewOperation(
+        {
+          ...validOp,
+          after: {
+            ...before,
+            annotationEffects: {
+              enabled: true,
+              instances: [],
+              textClips: [{ ...baseClip, visualAnchor }],
+            },
+          },
+        },
+        12
+      )
+    ).toBeNull();
+  }
+});

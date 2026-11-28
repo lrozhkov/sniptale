@@ -4812,3 +4812,59 @@ it('keeps ordered viewport packages and text fixed outside WebGPU Style fade, di
     f.owner.dispose();
   }
 });
+
+it('renders anchored annotation textClips on GPU preview at their projected visible frames across a Cut', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+  ]);
+  const textA = {
+    ...createReviewAnnotationTextClip('text-a', 'Before', 1, 4, 0),
+    visualAnchor: anchorReviewVisualSource({ start: 1, end: 4 }),
+  };
+  const textB = {
+    ...createReviewAnnotationTextClip('text-b', 'Across', 2, 5, 1),
+    visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }),
+  };
+  const textC = {
+    ...createReviewAnnotationTextClip('text-c', 'After', 6, 8, 2),
+    visualAnchor: anchorReviewVisualSource({ start: 6, end: 8 }),
+  };
+  const cutScene: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      lane: { enabled: true, instances: [], textClips: [textA, textB, textC] },
+      snapshots: [],
+      segments,
+    },
+  };
+  const painted: { id: string; time: number; hasSegments: boolean }[] = [];
+  const spy = vi
+    .spyOn(annotationText, 'drawReviewAnnotationText')
+    .mockImplementation((_ctx, clip, time, _plane, _output, segs) => {
+      painted.push({ id: clip.id, time, hasSegments: segs === segments });
+    });
+  try {
+    for (const [resultTime, sourceTime, expectedIds] of [
+      [1.5, 1.5, ['text-a']],
+      [2.5, 4.5, ['text-b']],
+      [4.5, 6.5, ['text-c']],
+      [6.5, 8.5, []],
+    ] as const) {
+      painted.length = 0;
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: cutScene,
+          geometry: reviewPresentedGeometry(cutScene, dimensions, resultTime),
+          sourceTime,
+        })
+      ).toBe(true);
+      expect(painted.map((entry) => entry.id)).toEqual([...expectedIds]);
+      expect(painted.every((entry) => entry.hasSegments)).toBe(true);
+    }
+  } finally {
+    spy.mockRestore();
+    f.owner.dispose();
+  }
+});

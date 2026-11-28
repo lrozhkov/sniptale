@@ -2,12 +2,23 @@ import {
   reviewTransitionPlacementOccupied,
   sameReviewTransitionPlacement,
 } from './transition-edit';
-import { anchorReviewVisual, anchorReviewVisualSource } from './visual-anchor';
+import {
+  anchorReviewVisual,
+  anchorReviewVisualBounded,
+  anchorReviewVisualSource,
+  isCanonicalReviewVisualAnchor,
+  MAX_REVIEW_VISUAL_ANCHOR_SPANS,
+  parseReviewVisualAnchor,
+} from './visual-anchor';
 import {
   projectReviewVisualRange,
   retimeReviewResultRange,
   retimeReviewResultPoint,
 } from './timeline-placement';
+import {
+  MAX_TOTAL_TEXT_ANCHOR_SPANS,
+  reviewAnnotationTextWorkFitsSegments,
+} from './annotation-effects/validation';
 import { retimeReviewTextDocument } from './text-timing';
 import { sameHistoryArray, sameHistoryRecord } from '@sniptale/foundation/history/equal';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
@@ -216,6 +227,7 @@ export const CANONICAL_REVIEW_EDIT_FLAGS = {
   preserveFocusAnchors: true,
   preserveUnderCuts: true,
   preserveVisualAnchors: true,
+  preserveAnnotationTextAnchors: true,
   preserveVoiceoverAnchors: true,
   preserveTextAnchors: true,
   normalizeVoiceoverTempo: true,
@@ -261,13 +273,23 @@ export function applyReviewOperation(
     };
   }
   if (operation.target === 'advancedContent') {
+    const advancedContent = replaceAdvancedContent(
+      document.advancedContent,
+      operation.before,
+      operation.after
+    );
+    if (
+      advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
+      !reviewAnnotationTextWorkFitsSegments(
+        advancedContent.annotationEffects.textClips,
+        buildReviewTimeMap(source.duration, document.edits)
+      )
+    ) {
+      throw new ReviewHistoryError('text-invalid');
+    }
     return {
       ...document,
-      advancedContent: replaceAdvancedContent(
-        document.advancedContent,
-        operation.before,
-        operation.after
-      ),
+      advancedContent,
     };
   }
   const edits = replaceItem(document.edits, operation.before, operation.after);
@@ -330,6 +352,38 @@ export function applyReviewOperation(
   if (advancedContent.annotationEffects) {
     const previous = buildReviewTimeMap(source.duration, document.edits);
     const next = buildReviewTimeMap(source.duration, edits);
+    let textClips = advancedContent.annotationEffects.textClips;
+    if (operation.preserveAnnotationTextAnchors && visualMap && textClips) {
+      let remainingSpans = MAX_TOTAL_TEXT_ANCHOR_SPANS;
+      const anchoredClips: typeof textClips = [];
+      for (const clip of textClips) {
+        const anchored = anchorReviewVisualBounded(
+          clip,
+          visualMap,
+          Math.min(MAX_REVIEW_VISUAL_ANCHOR_SPANS, remainingSpans)
+        );
+        if (!anchored) throw new ReviewHistoryError('text-invalid');
+        const generated = anchored.item.visualAnchor;
+        if (
+          !clip.visualAnchor &&
+          generated &&
+          (!parseReviewVisualAnchor(generated, clip.end - clip.start) ||
+            !isCanonicalReviewVisualAnchor(generated) ||
+            generated.some((span) => span.freezeId === undefined && span.end > source.duration))
+        ) {
+          throw new ReviewHistoryError('text-invalid');
+        }
+        remainingSpans -= anchored.spanCount;
+        anchoredClips.push(anchored.item);
+      }
+      textClips = anchoredClips;
+    }
+    if (
+      textClips?.some((clip) => clip.visualAnchor) &&
+      !reviewAnnotationTextWorkFitsSegments(textClips, next)
+    ) {
+      throw new ReviewHistoryError('text-invalid');
+    }
     advancedContent = {
       ...advancedContent,
       annotationEffects: {
@@ -353,6 +407,7 @@ export function applyReviewOperation(
           const range = retimeReviewResultRange(item, previous, next);
           return range.end > range.start ? [{ ...item, ...range }] : [];
         }),
+        ...(textClips ? { textClips } : {}),
       },
     };
   }
@@ -543,6 +598,15 @@ export function replayReviewHistory(
           canvasComments: [],
           advancedContent: advancedBaseline ?? createQuickEditAdvancedContent(),
         };
+  if (
+    document.advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
+    !reviewAnnotationTextWorkFitsSegments(
+      document.advancedContent.annotationEffects.textClips,
+      buildReviewTimeMap(source.duration, document.edits)
+    )
+  ) {
+    throw new ReviewHistoryError('text-invalid');
+  }
   for (const [index, operation] of history.slice(0, cursor).entries()) {
     try {
       document = applyReviewOperation(document, operation, source);
