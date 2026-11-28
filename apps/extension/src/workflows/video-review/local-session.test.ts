@@ -573,3 +573,71 @@ it('roundtrips per-cut transition edits through workspace history without shifti
   snapshot = applyLocalReviewChange(snapshot, { kind: 'history', direction: 'redo' });
   expect(document(snapshot).edits).toEqual([edited]);
 });
+
+it('attaches preserveAudioAnchors on buffered Cut add/move/delete/undo/redo and survives reopen', () => {
+  let snapshot = initial();
+  const base = document(snapshot).advancedContent;
+  const clip = (id: string, timelineStart: number, duration: number) => ({
+    id,
+    assetId: `asset:${id}`,
+    timelineStart,
+    sourceOffset: 0,
+    duration,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  });
+  snapshot = commit(snapshot, {
+    id: 'add-audio',
+    at: 1,
+    target: 'advancedContent',
+    before: base,
+    after: {
+      ...base,
+      audio: {
+        ...base.audio,
+        music: [clip('m-in', 2.5, 1.2), clip('m-across', 4.2, 2)],
+        voiceover: [clip('v-in', 2.5, 1.2), clip('v-across', 4.2, 2)],
+      },
+    },
+  });
+  const cut: ReviewEdit = {
+    id: 'cut',
+    kind: 'cut',
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const moved: ReviewEdit = {
+    ...cut,
+    start: 3.5,
+    end: 6.5,
+    requestedStart: 3.5,
+    requestedEnd: 6.5,
+  };
+  snapshot = commit(snapshot, { id: 'add-cut', at: 2, target: 'edit', before: null, after: cut });
+  expect(snapshot.workspace.history[1]).toMatchObject({ preserveAudioAnchors: true });
+  expect(document(snapshot).advancedContent.audio.music.map((c) => c.id)).toEqual([
+    'm-in',
+    'm-across',
+  ]);
+  expect(document(snapshot).advancedContent.audio.voiceover.map((c) => c.id)).toEqual([
+    'v-in',
+    'v-across',
+  ]);
+  snapshot = commit(snapshot, { id: 'move-cut', at: 3, target: 'edit', before: cut, after: moved });
+  snapshot = commit(snapshot, { id: 'del-cut', at: 4, target: 'edit', before: moved, after: null });
+  const reopened = parseVideoWorkspace(JSON.parse(JSON.stringify(snapshot.workspace)));
+  expect(reopened).toEqual(snapshot.workspace);
+  snapshot = applyLocalReviewChange(snapshot, { kind: 'history', direction: 'undo' });
+  expect(document(snapshot).edits).toEqual([moved]);
+  snapshot = applyLocalReviewChange(snapshot, { kind: 'history', direction: 'redo' });
+  expect(document(snapshot).edits).toEqual([]);
+  expect(document(snapshot).advancedContent.audio.music.map((c) => c.id)).toEqual([
+    'm-in',
+    'm-across',
+  ]);
+});

@@ -452,7 +452,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     aggregateId: stored.aggregateId,
     sourceAssetId: stored.sourceAssetId,
   });
-  expect(exported?.workspace.advanced.schemaVersion).toBe(43);
+  expect(exported?.workspace.advanced.schemaVersion).toBe(44);
   const portable = encodePortableReviewAssetRefs(exported!);
   const parsed = parsePortableVideoReview(JSON.parse(JSON.stringify(portable)), stored.aggregateId);
   const restored = prepareVideoReviewRestore({
@@ -461,7 +461,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     targetAggregateId: 'recording:cloned-text-anchor',
     sourceAssetId: 'cloned-text-anchor-object',
   });
-  expect(restored.workspace.advanced.schemaVersion).toBe(43);
+  expect(restored.workspace.advanced.schemaVersion).toBe(44);
   expect(restored.workspace.cursor).toBe(1);
   expect(collectReviewAssetReferences(restored.workspace)).toEqual(new Set());
   for (const cursor of [0, 1, 2]) {
@@ -528,14 +528,14 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
       stored.aggregateId
     )
   ).toThrow('invalid');
-  // Future schemaVersion 44 is rejected before staging/mutation (mirrors prior v42 receiver refusing v43).
+  // Future schemaVersion 45 is rejected before staging/mutation (mirrors prior v43 receiver refusing v44).
   expect(() =>
     parsePortableVideoReview(
       {
         ...parsed,
         workspace: {
           ...parsed.workspace,
-          advanced: { ...parsed.workspace.advanced, schemaVersion: 44 },
+          advanced: { ...parsed.workspace.advanced, schemaVersion: 45 },
         },
       },
       stored.aggregateId
@@ -584,7 +584,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     targetAggregateId: 'recording:cloned-v42-text',
     sourceAssetId: 'cloned-v42-text-object',
   });
-  expect(restoredV42.workspace.advanced.schemaVersion).toBe(43);
+  expect(restoredV42.workspace.advanced.schemaVersion).toBe(44);
   const replayedV42 = replayReviewHistory(
     restoredV42.workspace.history,
     2,
@@ -759,4 +759,249 @@ it('rejects portable v43 cut replay generating zero-width text anchors and admit
   expect(replayed.advancedContent.annotationEffects?.textClips?.[0]?.visualAnchor).toEqual([
     { start: 9.25, end: 9.75, offset: 0, rate: 1 },
   ]);
+});
+
+it('round-trips portable v44 preserveAudioAnchors history and refuses raw v43 flagged input', () => {
+  const {
+    sourceAssetId: _sourceAssetId,
+    typing: _typing,
+    sourceMediaId: _sourceMediaId,
+    generation: _generation,
+    ...portableWorkspace
+  } = workspace;
+  const project = {
+    name: 'Portable audio anchor guard',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const clip = {
+    id: 'music-in',
+    assetId: 'project-asset:music-in',
+    timelineStart: 2.5,
+    sourceOffset: 0,
+    duration: 1.2,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.audio.music = [clip];
+  const cutOp = {
+    id: 'op-v44-audio-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: {
+      id: 'cut-1',
+      kind: 'cut' as const,
+      start: 2,
+      end: 5,
+      requestedStart: 2,
+      requestedEnd: 5,
+    },
+    preserveVoiceoverAnchors: true as const,
+    preserveAudioAnchors: true as const,
+  };
+  const payload = (schemaVersion: 43 | 44) =>
+    JSON.parse(
+      JSON.stringify(
+        encodePortableReviewAssetRefs({
+          workspace: {
+            ...portableWorkspace,
+            formatVersion: 4,
+            project,
+            source: { ...workspace.source, duration: 10 },
+            advanced: { ...advanced, schemaVersion },
+            baseline: {
+              annotations: [],
+              edits: [],
+              canvasComments: [],
+              advancedContent: { ...reviewAdvancedContentBaseline(advanced), schemaVersion },
+            },
+            cursor: 1,
+            history: [cutOp],
+          },
+          draft: null,
+        })
+      )
+    );
+
+  const parsed = parsePortableVideoReview(payload(44), workspace.aggregateId);
+  const restored = prepareVideoReviewRestore({
+    review: parsed,
+    sourceAggregateId: workspace.aggregateId,
+    targetAggregateId: 'recording:cloned-v44-audio',
+    sourceAssetId: 'cloned-v44-audio-object',
+    assetIdMap: new Map([['music-in', 'new-music-in']]),
+  });
+  expect(restored.workspace.advanced.schemaVersion).toBe(44);
+  expect(collectReviewAssetReferences(restored.workspace)).toEqual(
+    new Set(['project-asset:new-music-in'])
+  );
+  const replayed = replayReviewHistory(
+    restored.workspace.history,
+    1,
+    restored.workspace.source,
+    restored.workspace.baseline
+  );
+  expect(replayed.advancedContent.audio.music).toEqual([
+    expect.objectContaining({
+      id: 'music-in',
+      assetId: 'project-asset:new-music-in',
+      timelineStart: 2.5,
+      duration: 1.2,
+      sourceAnchor: [{ start: 2.5, end: 3.7, offset: 0, duration: 1.2 }],
+    }),
+  ]);
+
+  // Old v43 portable payload carrying preserveAudioAnchors is refused before mutation.
+  expect(() => parsePortableVideoReview(payload(43), workspace.aggregateId)).toThrow('invalid');
+});
+
+it('rejects portable redo Cut over audio anchor budget and gates portable sourceAnchor rate on v44', async () => {
+  const { buildReviewTimeMap } = await import('../../../features/video/review/timeline');
+  const {
+    sourceAssetId: _sourceAssetId,
+    typing: _typing,
+    sourceMediaId: _sourceMediaId,
+    generation: _generation,
+    ...portableWorkspace
+  } = workspace;
+  const project = {
+    name: 'Portable audio budget & rate gate',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  // 1. Over-budget redo Cut in portable payload is refused before restore.
+  const speeds = Array.from({ length: 85 }, (_, index) => ({
+    id: `spd-${index}`,
+    kind: 'speed' as const,
+    start: index * 2 + 1,
+    end: index * 2 + 2,
+    requestedStart: index * 2 + 1,
+    requestedEnd: index * 2 + 2,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const manyClips = Array.from({ length: 100 }, (_, index) => ({
+    id: `m-${index}`,
+    assetId: `project-asset:m-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 150,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  }));
+  const overAdvanced = createQuickEditAdvancedState();
+  overAdvanced.audio.music = manyClips;
+  const overPayload = JSON.parse(
+    JSON.stringify(
+      encodePortableReviewAssetRefs({
+        workspace: {
+          ...portableWorkspace,
+          formatVersion: 4,
+          project,
+          source: { ...workspace.source, duration: 200 },
+          advanced: overAdvanced,
+          baseline: {
+            annotations: [],
+            edits: speeds,
+            canvasComments: [],
+            advancedContent: reviewAdvancedContentBaseline(overAdvanced),
+          },
+          cursor: 0,
+          history: [
+            {
+              id: 'redo-over-budget',
+              at: 2,
+              target: 'edit' as const,
+              before: null,
+              after: {
+                id: 'cut-tail',
+                kind: 'cut' as const,
+                start: 198,
+                end: 199,
+                requestedStart: 198,
+                requestedEnd: 199,
+              },
+              preserveVoiceoverAnchors: true as const,
+              preserveAudioAnchors: true as const,
+            },
+          ],
+        },
+        draft: null,
+      })
+    )
+  );
+  expect(() => parsePortableVideoReview(overPayload, workspace.aggregateId)).toThrow('invalid');
+
+  // 2. sourceAnchor[].rate is rejected under raw v43 portable payload and round-trips under v44.
+  const segments = buildReviewTimeMap(10, [
+    {
+      id: 'spd-2x',
+      kind: 'speed',
+      start: 2,
+      end: 6,
+      requestedStart: 2,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+    { id: 'cut-1', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+  ]);
+  const ratedClip = {
+    id: 'm-rated',
+    assetId: 'project-asset:m-rated',
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 2,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    sourceAnchor: [
+      { start: 2, end: 3, offset: 0, duration: 0.5, rate: 2 },
+      { start: 3, end: 6, offset: 0.5, duration: 1.5 },
+    ],
+  };
+  const ratedAdvanced = {
+    ...createQuickEditAdvancedState(),
+    audio: {
+      original: { muted: false, volume: 1 },
+      voiceover: [],
+      music: [ratedClip],
+      voiceoverSegments: segments,
+    },
+  };
+  const ratedPayload = (schemaVersion: 43 | 44) =>
+    JSON.parse(
+      JSON.stringify(
+        encodePortableReviewAssetRefs({
+          workspace: {
+            ...portableWorkspace,
+            formatVersion: 4,
+            project,
+            source: { ...workspace.source, duration: 10 },
+            advanced: { ...ratedAdvanced, schemaVersion },
+            baseline: {
+              annotations: [],
+              edits: [],
+              canvasComments: [],
+              advancedContent: { ...reviewAdvancedContentBaseline(ratedAdvanced), schemaVersion },
+            },
+            cursor: 0,
+            history: [],
+          },
+          draft: null,
+        })
+      )
+    );
+  expect(() => parsePortableVideoReview(ratedPayload(43), workspace.aggregateId)).toThrow(
+    'invalid'
+  );
+  const parsedV44 = parsePortableVideoReview(ratedPayload(44), workspace.aggregateId);
+  expect(parsedV44.workspace.advanced.audio.music[0]?.sourceAnchor?.[0]?.rate).toBe(2);
 });

@@ -1,22 +1,40 @@
 // @vitest-environment jsdom
 import { ReviewTimelineResizeGuide } from './timeline-resize-guide';
-import { act, Suspense, startTransition } from 'react';
+import { act, Suspense, startTransition, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewAudioTrack } from './audio-track';
+import { useReviewAudio } from './use-review-audio';
 import { reviewAudioSnapTimes } from './timeline-binding';
-import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { inspectVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import {
+  createQuickEditAdvancedContent,
+  createQuickEditAdvancedState,
+} from '../../features/video/review/advanced/defaults';
+import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
+import { parseReviewAudioClip } from '../../features/video/review/audio-clip-validation';
+import {
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  replayReviewHistory,
+} from '../../features/video/review/document';
 import { createTrackProjection } from './track-projection';
 import * as trackProjection from './track-projection';
 import * as timelineHints from './timeline-hints';
 import * as voiceoverTiming from '../../features/video/review/voiceover-timing';
-import { anchorReviewVoiceover } from '../../features/video/review/voiceover-edits';
+import {
+  anchorReviewVoiceover,
+  projectReviewVoiceover,
+} from '../../features/video/review/voiceover-edits';
+import { parseVoiceoverAnchors } from '../../features/video/review/voiceover-validation';
+import { trimQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import type {
   QuickEditAudioClip,
+  QuickEditAudioState,
   QuickEditOriginalAudio,
 } from '../../features/video/review/advanced/types';
+import type { ReviewEdit, ReviewOperation, ReviewSource } from '../../features/video/review/types';
 
 vi.mock('../../platform/i18n', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../platform/i18n')>()),
@@ -990,4 +1008,804 @@ it('reads fresh magnets and move commands when a retained audio gesture starts',
     act(() => block.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX })));
   expect(latest).toHaveBeenCalledWith('voiceover', 'stable', 3.05);
   expect(first).not.toHaveBeenCalled();
+});
+
+it('renders anchored music under a Cut as one source-axis block with cut-suppression state', () => {
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const projection = createTrackProjection(10, [cut]);
+  const segments = buildReviewTimeMap(10, [cut]);
+  const inside = anchorReviewVoiceover(clip('m-inside', 2.5, 1.2), buildReviewTimeMap(10, []));
+  const across = anchorReviewVoiceover(clip('m-across', 4.2, 2.0), buildReviewTimeMap(10, []));
+  const after = anchorReviewVoiceover(clip('m-after', 8.0, 1.5), buildReviewTimeMap(10, []));
+  const lanes = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [],
+      music: [inside, across, after],
+      voiceoverSegments: segments,
+    },
+    false,
+    [],
+    true,
+    undefined,
+    projection
+  );
+  const musicLane = lanes[2]!;
+  for (const [id, leftPct, widthPct, snapStart, snapEnd, suppressed] of [
+    ['m-inside', 25, 12, '2.5', '3.7', 'true'],
+    ['m-across', 42, 20, '4.2', '6.2', 'true'],
+    ['m-after', 80, 15, '8', '9.5', 'false'],
+  ] as const) {
+    const block = musicLane.querySelector<HTMLDivElement>(`[data-audio-id="${id}"]`)!;
+    expect(block).not.toBeNull();
+    expect(block.getAttribute('data-cut-suppressed')).toBe(suppressed);
+    expect(Number.parseFloat(block.style.left)).toBeCloseTo(leftPct, 4);
+    expect(Number.parseFloat(block.style.width)).toBeCloseTo(widthPct, 4);
+    // Anchored music renders as one unsplit block without data-music-offset slices.
+    expect(block.querySelectorAll('[data-music-offset]')).toHaveLength(0);
+    const snap = block.querySelector<HTMLDivElement>('[data-review-snap-start]')!;
+    expect(snap.getAttribute('data-review-snap-start')).toBe(snapStart);
+    expect(snap.getAttribute('data-review-snap-end')).toBe(snapEnd);
+  }
+});
+
+it('matches continue span for anchored voiceover across Freeze while keeping fill for anchored music', () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  const baseMap = buildReviewTimeMap(12, []);
+  const voice = anchorReviewVoiceover(
+    createQuickEditAudioClip({
+      id: 'v1',
+      assetId: 'asset:v',
+      timelineStart: 3,
+      duration: 4,
+      endMax: 12,
+    }),
+    baseMap
+  );
+  const music = anchorReviewVoiceover(
+    createQuickEditAudioClip({
+      id: 'm1',
+      assetId: 'asset:m',
+      timelineStart: 3,
+      duration: 4,
+      endMax: 12,
+    }),
+    baseMap
+  );
+  const lanes = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [voice],
+      music: [music],
+      voiceoverSegments: buildReviewTimeMap(12, [freeze]),
+    },
+    false,
+    [],
+    true,
+    undefined,
+    createTrackProjection(12, [freeze])
+  );
+  const vBlock = lanes[1]!.querySelector<HTMLDivElement>('[data-audio-id="v1"]')!;
+  expect(Number.parseFloat(vBlock.style.left)).toBeCloseTo((3 / 14) * 100, 3);
+  expect(Number.parseFloat(vBlock.style.width)).toBeCloseTo((4 / 14) * 100, 3);
+
+  const mBlock = lanes[2]!.querySelector<HTMLDivElement>('[data-audio-id="m1"]')!;
+  expect(Number.parseFloat(mBlock.style.left)).toBeCloseTo((3 / 14) * 100, 3);
+  expect(Number.parseFloat(mBlock.style.width)).toBeCloseTo((6 / 14) * 100, 3);
+
+  // With a Cut and crossing Freeze, anchored voiceover keeps source-visible Cut placement without Freeze stretch.
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 3.5,
+    requestedStart: 2,
+    requestedEnd: 3.5,
+  };
+  const freezeAt5 = {
+    ...freeze,
+    start: 5,
+    end: 5,
+    requestedStart: 5,
+    requestedEnd: 5,
+    frameTime: 5,
+  };
+  const cutLanes = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [voice],
+      music: [],
+      voiceoverSegments: buildReviewTimeMap(12, [cut, freezeAt5]),
+    },
+    false,
+    [],
+    true,
+    undefined,
+    createTrackProjection(12, [cut, freezeAt5])
+  );
+  const cutVoice = cutLanes[1]!.querySelector<HTMLDivElement>('[data-audio-id="v1"]')!;
+  expect(cutVoice.getAttribute('data-cut-suppressed')).toBe('true');
+  expect(Number.parseFloat(cutVoice.style.left)).toBeCloseTo((3 / 14) * 100, 3);
+  expect(Number.parseFloat(cutVoice.style.width)).toBeCloseTo((4 / 14) * 100, 3);
+});
+
+it('keeps per-clip projection, cut-splitting, stacking, snapping and file drop in a mixed-clock lane', async () => {
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  const projection = createTrackProjection(10, [cut]);
+  const segments = buildReviewTimeMap(10, [cut]);
+  const anchored = anchorReviewVoiceover(clip('m-anchored', 0, 1.5), buildReviewTimeMap(10, []));
+  const legacy = clip('m-legacy', 1, 4);
+  const resultClip: QuickEditAudioClip = { ...clip('m-result', 5, 1), timeDomain: 'result' };
+  const lanes = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [],
+      music: [anchored, legacy, resultClip],
+      voiceoverSegments: segments,
+    },
+    false,
+    [5.05],
+    true,
+    undefined,
+    projection
+  );
+  const musicLane = lanes[2]!;
+  // Legacy unanchored clip still splits across the Cut even with an anchored clip in the same lane.
+  const legacyBlock = musicLane.querySelector<HTMLDivElement>('[data-audio-id="m-legacy"]')!;
+  expect(legacyBlock.querySelectorAll('[data-music-offset]')).toHaveLength(2);
+  // Result clip at result [5, 6] projects to source [7, 8] -> does not visually overlap legacy [1..2, 4..7] -> row 0.
+  const resultBlock = musicLane.querySelector<HTMLDivElement>('[data-audio-id="m-result"]')!;
+  expect(Number.parseFloat(resultBlock.style.left)).toBeCloseTo(70, 3);
+  expect(resultBlock.style.top).toBe('2px');
+
+  // Dragging the result clip snaps in result clock to the result magnet 5.05.
+  vi.spyOn(musicLane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1000, 72));
+  Object.assign(resultBlock, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  await act(async () =>
+    resultBlock.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 700, button: 0 })
+    )
+  );
+  await act(async () =>
+    resultBlock.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 704, button: 0 })
+    )
+  );
+  await act(async () =>
+    resultBlock.dispatchEvent(
+      new MouseEvent('pointerup', { bubbles: true, clientX: 704, button: 0 })
+    )
+  );
+  expect(onMoveClip).toHaveBeenLastCalledWith('music', 'm-result', 5.05);
+
+  // Dropping a file on the mixed-clock music lane at source 6 (600px) maps to result time 4, not source 6.
+  const file = new File([new Uint8Array(2)], 'drop.mp3', { type: 'audio/mpeg' });
+  await act(async () => dispatchDrag(musicLane, 'drop', [file], 600));
+  expect(onImportFile).toHaveBeenCalledOnce();
+  expect(onImportFile.mock.calls[0]![1]).toBe('music');
+  expect(onImportFile.mock.calls[0]![2]).toBeCloseTo(4, 5);
+});
+
+it('resizes anchored voiceover end across Freeze with matching paint, guide, and audible end', async () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  const segments = buildReviewTimeMap(12, [freeze]);
+  const projection = createTrackProjection(12, [freeze]);
+  const voice = anchorReviewVoiceover(
+    createQuickEditAudioClip({
+      id: 'v1',
+      assetId: 'asset:v',
+      timelineStart: 3,
+      duration: 4,
+      endMax: 12,
+    }),
+    buildReviewTimeMap(12, [])
+  );
+  const lanes = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [voice],
+      music: [],
+      voiceoverSegments: segments,
+    },
+    false,
+    [],
+    true,
+    new Map([['asset:v', { filename: 'v.wav', duration: 8 }]]),
+    projection
+  );
+  const lane = lanes[1]!;
+  vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 32));
+  const block = lane.querySelector<HTMLDivElement>('[data-audio-id="v1"]')!;
+  const endHandle = block.querySelector<HTMLSpanElement>('[data-audio-edge="end"]')!;
+  Object.assign(block, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+
+  // Alt-drag right handle from display t=7 (700px) into Freeze interior t=4.75 (475px).
+  await act(async () =>
+    endHandle.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 700, button: 0 })
+    )
+  );
+  await act(async () =>
+    endHandle.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 475, altKey: true, button: 0 })
+    )
+  );
+  expect(Number.parseFloat(block.style.left)).toBeCloseTo((3 / 14) * 100, 3);
+  expect(Number.parseFloat(block.style.width)).toBeCloseTo((1.75 / 14) * 100, 3);
+  // Resize guide aligns with the painted right edge (4.75 / 14 * 1000px).
+  const guide = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.hoverGuide"]');
+  if (guide) {
+    expect(Number.parseFloat(guide.style.left)).toBeCloseTo((4.75 / 14) * 1000, 1);
+  }
+  await act(async () =>
+    endHandle.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 475, button: 0 }))
+  );
+  expect(onTrimClip).toHaveBeenCalledOnce();
+  expect(onTrimClip.mock.calls[0]![0]).toBe('voiceover');
+  expect(onTrimClip.mock.calls[0]![1]).toBe('v1');
+  expect(onTrimClip.mock.calls[0]![2]).toBe('end');
+  const committedEnd = onTrimClip.mock.calls[0]![3] as number;
+  expect(committedEnd).toBeCloseTo(4.75, 5);
+  const trimmed = trimQuickEditAudioClip(voice, 'end', committedEnd, 12, 8, segments);
+  const audible = projectReviewVoiceover([trimmed], segments, 'continue');
+  expect(audible).toHaveLength(1);
+  expect(audible[0]!.timelineStart).toBeCloseTo(3, 5);
+  expect(audible[0]!.duration).toBeCloseTo(1.75, 5);
+  expect(audible[0]!.timelineStart + audible[0]!.duration).toBeCloseTo(4.75, 5);
+});
+
+it('snaps same-anchor voiceover siblings and music move-end to Freeze painted edges', async () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  const baseMap = buildReviewTimeMap(12, []);
+  const segments = buildReviewTimeMap(12, [freeze]);
+  const projection = createTrackProjection(12, [freeze]);
+  const v1 = anchorReviewVoiceover(
+    createQuickEditAudioClip({
+      id: 'v1',
+      assetId: 'asset:v',
+      timelineStart: 3,
+      duration: 4,
+      endMax: 12,
+    }),
+    baseMap
+  );
+  const v2 = anchorReviewVoiceover(
+    createQuickEditAudioClip({
+      id: 'v2',
+      assetId: 'asset:v',
+      timelineStart: 8,
+      duration: 2,
+      endMax: 12,
+    }),
+    baseMap
+  );
+  const m1 = anchorReviewVoiceover(
+    createQuickEditAudioClip({
+      id: 'm1',
+      assetId: 'asset:m',
+      timelineStart: 3,
+      duration: 4,
+      endMax: 12,
+    }),
+    baseMap
+  );
+  // Magnet at result 9.5 (source 7.5, display 9.5) for Music fill move-end snap.
+  const lanes = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [v1, v2],
+      music: [m1],
+      voiceoverSegments: segments,
+    },
+    false,
+    [9.5],
+    true,
+    undefined,
+    projection
+  );
+
+  // 1. Drag v2 left so its start edge approaches v1's painted continue end (display 7 / source 5, not raw source 7).
+  const vLane = lanes[1]!;
+  vi.spyOn(vLane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 32));
+  const v2Block = vLane.querySelector<HTMLDivElement>('[data-audio-id="v2"]')!;
+  Object.assign(v2Block, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  await act(async () =>
+    v2Block.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 1000, button: 0 })
+    )
+  );
+  await act(async () =>
+    v2Block.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 704, button: 0 }))
+  );
+  const snapGuide = vLane.querySelector<HTMLDivElement>(
+    '[data-ui="gallery.videoReview.audioSnapGuide"]'
+  );
+  expect(snapGuide).not.toBeNull();
+  expect(Number.parseFloat(snapGuide!.style.left)).toBeCloseTo((7 / 14) * 100, 2);
+  await act(async () =>
+    v2Block.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 704, button: 0 }))
+  );
+  expect(onMoveClip).toHaveBeenLastCalledWith('voiceover', 'v2', 5);
+
+  // 2. Drag anchored Music m1 right by +0.45s so its fill right edge (9 -> 9.45) snaps to magnet 9.5 -> start 3.5.
+  onMoveClip.mockClear();
+  const mLane = lanes[2]!;
+  vi.spyOn(mLane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 32));
+  const m1Block = mLane.querySelector<HTMLDivElement>('[data-audio-id="m1"]')!;
+  Object.assign(m1Block, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+  await act(async () =>
+    m1Block.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 300, button: 0 }))
+  );
+  await act(async () =>
+    m1Block.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 345, button: 0 }))
+  );
+  await act(async () =>
+    m1Block.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 345, button: 0 }))
+  );
+  expect(onMoveClip).toHaveBeenCalledOnce();
+  expect(onMoveClip.mock.calls[0]![0]).toBe('music');
+  expect(onMoveClip.mock.calls[0]![1]).toBe('m1');
+  expect(onMoveClip.mock.calls[0]![2]).toBeCloseTo(3.5, 5);
+});
+
+it('trims anchored Voiceover end across authored gap, non-crossing Freeze, and crossing Freeze', async () => {
+  const freezeGap = {
+    id: 'hold-gap',
+    kind: 'freeze' as const,
+    start: 3,
+    end: 3,
+    requestedStart: 3,
+    requestedEnd: 3,
+    duration: 2,
+    frameTime: 3,
+    frameDuration: 0.04,
+  };
+  const freezeCross = {
+    id: 'hold-cross',
+    kind: 'freeze' as const,
+    start: 5,
+    end: 5,
+    requestedStart: 5,
+    requestedEnd: 5,
+    duration: 2,
+    frameTime: 5,
+    frameDuration: 0.04,
+  };
+  const gappedVoice: QuickEditAudioClip = {
+    ...createQuickEditAudioClip({
+      id: 'v1',
+      assetId: 'asset:v',
+      timelineStart: 1,
+      duration: 5,
+      endMax: 12,
+    }),
+    sourceAnchor: [
+      { start: 1, end: 2, offset: 0, duration: 1 },
+      { start: 4, end: 8, offset: 1, duration: 4 },
+    ],
+  };
+
+  // Case A: Both non-crossing Freeze (source 3) and crossing Freeze (source 5). Display duration = 16.
+  const bothEdits = [freezeGap, freezeCross];
+  const bothSegments = buildReviewTimeMap(12, bothEdits);
+  const bothProjection = createTrackProjection(12, bothEdits);
+  const lanesA = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [gappedVoice],
+      music: [],
+      voiceoverSegments: bothSegments,
+    },
+    false,
+    [],
+    true,
+    new Map([['asset:v', { filename: 'v.wav', duration: 8 }]]),
+    bothProjection
+  );
+  const laneA = lanesA[1]!;
+  vi.spyOn(laneA, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1600, 32));
+  const blockA = laneA.querySelector<HTMLDivElement>('[data-audio-id="v1"]')!;
+  const endHandleA = blockA.querySelector<HTMLSpanElement>('[data-audio-edge="end"]')!;
+  Object.assign(blockA, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+
+  // Painted right edge starts at display 10 (1000px); Alt-drag to display 8.5 (850px).
+  await act(async () =>
+    endHandleA.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 1000, button: 0 })
+    )
+  );
+  await act(async () =>
+    endHandleA.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 850, altKey: true, button: 0 })
+    )
+  );
+  expect(Number.parseFloat(blockA.style.left)).toBeCloseTo((1 / 16) * 100, 3);
+  expect(Number.parseFloat(blockA.style.width)).toBeCloseTo((7.5 / 16) * 100, 3);
+  await act(async () =>
+    endHandleA.dispatchEvent(
+      new MouseEvent('pointerup', { bubbles: true, clientX: 850, button: 0 })
+    )
+  );
+  expect(onTrimClip).toHaveBeenCalledOnce();
+  expect(onTrimClip.mock.calls[0]!.slice(0, 3)).toEqual(['voiceover', 'v1', 'end']);
+  const committedA = onTrimClip.mock.calls[0]![3] as number;
+  expect(committedA).toBeCloseTo(6.5, 5);
+  const trimmedA = trimQuickEditAudioClip(gappedVoice, 'end', committedA, 12, 8, bothSegments);
+  expect(trimmedA.duration).toBeCloseTo(3.5, 5);
+  const audibleA = projectReviewVoiceover([trimmedA], bothSegments, 'continue');
+  const endA = audibleA.at(-1)!;
+  expect(endA.timelineStart + endA.duration).toBeCloseTo(8.5, 5);
+
+  // Case B: Non-crossing Freeze (source 3) alone. Display duration = 14.
+  onTrimClip.mockClear();
+  const oneEdit = [freezeGap];
+  const oneSegments = buildReviewTimeMap(12, oneEdit);
+  const oneProjection = createTrackProjection(12, oneEdit);
+  const lanesB = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [gappedVoice],
+      music: [],
+      voiceoverSegments: oneSegments,
+    },
+    false,
+    [],
+    true,
+    new Map([['asset:v', { filename: 'v.wav', duration: 8 }]]),
+    oneProjection
+  );
+  const laneB = lanesB[1]!;
+  vi.spyOn(laneB, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 32));
+  const blockB = laneB.querySelector<HTMLDivElement>('[data-audio-id="v1"]')!;
+  const endHandleB = blockB.querySelector<HTMLSpanElement>('[data-audio-edge="end"]')!;
+  Object.assign(blockB, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+
+  // Alt-drag right edge from display 10 (1000px) to display 9 (900px).
+  await act(async () =>
+    endHandleB.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 1000, button: 0 })
+    )
+  );
+  await act(async () =>
+    endHandleB.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 900, altKey: true, button: 0 })
+    )
+  );
+  expect(Number.parseFloat(blockB.style.width)).toBeCloseTo((8 / 14) * 100, 3);
+  await act(async () =>
+    endHandleB.dispatchEvent(
+      new MouseEvent('pointerup', { bubbles: true, clientX: 900, button: 0 })
+    )
+  );
+  const committedB = onTrimClip.mock.calls[0]![3] as number;
+  expect(committedB).toBeCloseTo(7, 5);
+  const trimmedB = trimQuickEditAudioClip(gappedVoice, 'end', committedB, 12, 8, oneSegments);
+  expect(trimmedB.duration).toBeCloseTo(4, 5);
+  const audibleB = projectReviewVoiceover([trimmedB], oneSegments, 'continue');
+  const endB = audibleB.at(-1)!;
+  expect(endB.timelineStart + endB.duration).toBeCloseTo(9, 5);
+
+  // Case C: Cut-suppressed gapped clip with non-crossing Freeze (source 3) outside the cuts.
+  onTrimClip.mockClear();
+  const suppressedEdits = [
+    freezeGap,
+    { id: 'cut-1', kind: 'cut' as const, start: 1, end: 2, requestedStart: 1, requestedEnd: 2 },
+    { id: 'cut-2', kind: 'cut' as const, start: 4, end: 8, requestedStart: 4, requestedEnd: 8 },
+  ];
+  const suppressedSegments = buildReviewTimeMap(12, suppressedEdits);
+  const suppressedProjection = createTrackProjection(12, suppressedEdits);
+  const lanesC = renderTrack(
+    {
+      original: { muted: false, volume: 1 },
+      voiceover: [gappedVoice],
+      music: [],
+      voiceoverSegments: suppressedSegments,
+    },
+    false,
+    [],
+    true,
+    new Map([['asset:v', { filename: 'v.wav', duration: 8 }]]),
+    suppressedProjection
+  );
+  const laneC = lanesC[1]!;
+  vi.spyOn(laneC, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 32));
+  const blockC = laneC.querySelector<HTMLDivElement>('[data-audio-id="v1"]')!;
+  const endHandleC = blockC.querySelector<HTMLSpanElement>('[data-audio-edge="end"]')!;
+  Object.assign(blockC, { setPointerCapture: vi.fn(), hasPointerCapture: () => false });
+
+  // Painted right edge is at display 10 (1000px); Alt-drag to display 9 (900px) -> source 7.
+  await act(async () =>
+    endHandleC.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 1000, button: 0 })
+    )
+  );
+  await act(async () =>
+    endHandleC.dispatchEvent(
+      new MouseEvent('pointermove', { bubbles: true, clientX: 900, altKey: true, button: 0 })
+    )
+  );
+  await act(async () =>
+    endHandleC.dispatchEvent(
+      new MouseEvent('pointerup', { bubbles: true, clientX: 900, button: 0 })
+    )
+  );
+  expect(onTrimClip.mock.calls[0]![3] as number).toBeCloseTo(7, 5);
+});
+
+it('commits pointer drags across Freeze after Cut adoption with raw admission and hold policies', async () => {
+  const source: ReviewSource = {
+    duration: 12,
+    width: 640,
+    height: 360,
+    mimeType: 'video/mp4',
+    size: 1000,
+  };
+  const cut: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 8,
+    end: 10,
+    requestedStart: 8,
+    requestedEnd: 10,
+  };
+  const freeze: ReviewEdit = {
+    id: 'freeze-1',
+    kind: 'freeze',
+    start: 5,
+    end: 5,
+    requestedStart: 5,
+    requestedEnd: 5,
+    duration: 2,
+    frameTime: 5,
+    frameDuration: 0.04,
+  };
+  const baseline = createQuickEditAdvancedContent();
+  const importedVoiceover: QuickEditAudioClip = {
+    id: 'voiceover-1',
+    assetId: 'project-asset:voiceover',
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 4,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result',
+  };
+  const importedMusic: QuickEditAudioClip = {
+    id: 'music-1',
+    assetId: 'project-asset:music',
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 4,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result',
+  };
+  const preMoveHistory: ReviewOperation[] = [
+    {
+      id: 'op-import',
+      at: 1,
+      target: 'advancedContent',
+      before: baseline,
+      after: {
+        ...baseline,
+        audio: {
+          ...baseline.audio,
+          voiceover: [importedVoiceover],
+          music: [importedMusic],
+        },
+      },
+    },
+    {
+      id: 'op-add-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-remove-cut',
+      at: 3,
+      target: 'edit',
+      before: cut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-add-freeze',
+      at: 4,
+      target: 'edit',
+      before: null,
+      after: freeze,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const preMoveDoc = replayReviewHistory(preMoveHistory, preMoveHistory.length, source, baseline);
+  const projection = createTrackProjection(12, [freeze]);
+  let latestAudio: QuickEditAudioState = preMoveDoc.advancedContent.audio;
+
+  function MountedFreezeMoveHarness() {
+    const [audio, setAudioState] = useState<QuickEditAudioState>(preMoveDoc.advancedContent.audio);
+    const reviewAudio = useReviewAudio({
+      audio,
+      setAudio: (update) => {
+        setAudioState((current) => {
+          const next = update(current);
+          latestAudio = next;
+          return next;
+        });
+      },
+      timelineDuration: projection.duration,
+      sourceDuration: 12,
+      edits: [freeze],
+    });
+    return (
+      <ReviewTimelineResizeGuide
+        hover={null}
+        viewport={{ current: null }}
+        gutter={0}
+        width={1400}
+        duration={projection.duration}
+      >
+        <ReviewAudioTrack
+          projection={projection}
+          hasOriginalAudio={true}
+          audio={audio}
+          snapTimes={[]}
+          duration={projection.duration}
+          selectedId={reviewAudio.selectedId}
+          busy={false}
+          onSelect={(id) => reviewAudio.setSelectedId(id)}
+          onMoveClip={reviewAudio.moveClip}
+          onTrimClip={reviewAudio.trimClip}
+          onOriginal={reviewAudio.setOriginal}
+          onImportFile={onImportFile}
+        />
+      </ReviewTimelineResizeGuide>
+    );
+  }
+
+  await act(async () => {
+    root.render(<MountedFreezeMoveHarness />);
+  });
+
+  const dragClipTo4s = async (laneIndex: number, clipId: string) => {
+    const lane = host.querySelectorAll<HTMLDivElement>('[data-ui="gallery.videoReview.audioLane"]')[
+      laneIndex
+    ]!;
+    vi.spyOn(lane, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 1400, 32));
+    const block = lane.querySelector<HTMLDivElement>(`[data-audio-id="${clipId}"]`)!;
+    Object.assign(block, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => false,
+      releasePointerCapture: vi.fn(),
+    });
+    await act(async () =>
+      block.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 100, button: 0 }))
+    );
+    await act(async () =>
+      block.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 500, button: 0 }))
+    );
+    await act(async () =>
+      block.dispatchEvent(new MouseEvent('pointerup', { bubbles: true, clientX: 500, button: 0 }))
+    );
+  };
+
+  await dragClipTo4s(1, 'voiceover-1');
+  await dragClipTo4s(2, 'music-1');
+
+  const committedContent = {
+    ...preMoveDoc.advancedContent,
+    audio: latestAudio,
+  };
+  expect(loadQuickEditAdvancedContentState(committedContent)).not.toBeNull();
+
+  const moveOp: ReviewOperation = {
+    id: 'op-move',
+    at: 5,
+    target: 'advancedContent',
+    before: preMoveDoc.advancedContent,
+    after: committedContent,
+  };
+  const fullHistory = [...preMoveHistory, moveOp];
+  const inspected = inspectVideoWorkspace({
+    aggregateId: 'ws-mounted-move-freeze',
+    sourceAssetId: 'asset-video',
+    formatVersion: 1,
+    source,
+    revision: fullHistory.length + 1,
+    createdAt: 1,
+    updatedAt: fullHistory.length + 1,
+    cursor: fullHistory.length,
+    history: fullHistory,
+    advanced: createQuickEditAdvancedState(),
+  });
+  expect(inspected.failure).toBeNull();
+
+  const reopened = replayReviewHistory(fullHistory, fullHistory.length, source, baseline);
+  const segments = reopened.advancedContent.audio.voiceoverSegments!;
+  for (const [lane, id, assetId, holdPolicy, expectedDuration] of [
+    ['voiceover', 'voiceover-1', 'project-asset:voiceover', 'continue', 4],
+    ['music', 'music-1', 'project-asset:music', 'fill', 6],
+  ] as const) {
+    const committed = reopened.advancedContent.audio[lane][0]!;
+    expect(committed.id).toBe(id);
+    expect(committed.assetId).toBe(assetId);
+    expect(committed.sourceOffset).toBe(0);
+    expect(committed.duration).toBe(4);
+    expect(committed.timelineStart).toBeCloseTo(4, 6);
+    expect(committed.sourceAnchor).toEqual([
+      { start: 4, end: 5, offset: 0, duration: 1 },
+      { start: 5, end: 8, offset: 1, duration: 3 },
+    ]);
+    expect(
+      parseVoiceoverAnchors(committed.sourceAnchor, committed.timelineStart, committed.duration)
+    ).not.toBeNull();
+    expect(parseReviewAudioClip(committed)).not.toBeNull();
+    expect(projectReviewVoiceover([committed], segments, holdPolicy)).toMatchObject([
+      { timelineStart: 4, sourceOffset: 0, duration: expectedDuration, playbackRate: 1 },
+    ]);
+  }
+
+  const lanesAfter = host.querySelectorAll<HTMLDivElement>(
+    '[data-ui="gallery.videoReview.audioLane"]'
+  );
+  const voiceBlockAfter = lanesAfter[1]!.querySelector<HTMLDivElement>(
+    '[data-audio-id="voiceover-1"]'
+  )!;
+  const musicBlockAfter = lanesAfter[2]!.querySelector<HTMLDivElement>(
+    '[data-audio-id="music-1"]'
+  )!;
+  expect(Number.parseFloat(voiceBlockAfter.style.left)).toBeCloseTo((4 / 14) * 100, 2);
+  expect(Number.parseFloat(voiceBlockAfter.style.width)).toBeCloseTo((4 / 14) * 100, 2);
+  expect(Number.parseFloat(musicBlockAfter.style.left)).toBeCloseTo((4 / 14) * 100, 2);
+  expect(Number.parseFloat(musicBlockAfter.style.width)).toBeCloseTo((6 / 14) * 100, 2);
 });

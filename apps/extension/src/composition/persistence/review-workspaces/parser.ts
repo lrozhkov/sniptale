@@ -251,6 +251,20 @@ function parseWorkspace(
     report({ check: 'advanced-state', reason: 'invalid' });
     return null;
   }
+  if (
+    admitted.history.some(
+      (operation) => operation.target === 'edit' && operation.preserveAudioAnchors === true
+    ) &&
+    (!isRecord(value['advanced']) ||
+      !supportsAdvancedSchema(value['advanced']['schemaVersion'], 44) ||
+      (complete &&
+        (!isRecord(value['baseline']) ||
+          !isRecord(value['baseline']['advancedContent']) ||
+          !supportsAdvancedSchema(value['baseline']['advancedContent']['schemaVersion'], 44))))
+  ) {
+    report({ check: 'advanced-state', reason: 'invalid' });
+    return null;
+  }
   const parsed = parseWorkspaceDocument({
     ...admitted,
     cursor: value['cursor'],

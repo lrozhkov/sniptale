@@ -172,7 +172,13 @@ it('preserves voiceover records and temporarily suppresses recordings intersecte
   const content = derive(committed.workspace);
   expect(content.audio.voiceover).toHaveLength(2);
   expect(content.audio.voiceover[0]).toMatchObject(clip);
-  expect(content.audio.music).toEqual(advanced.audio.music);
+  expect(content.audio.music).toEqual([
+    {
+      ...advanced.audio.music[0]!,
+      sourceAnchor: [{ start: 1, end: 9, offset: 0, duration: 8 }],
+    },
+  ]);
+  expect(committed.workspace.history[0]).toMatchObject({ preserveAudioAnchors: true });
   const applied = resolveQuickEditEffectiveState({ ...content, ui: advanced.ui });
   expect(
     applied.voiceover.map(({ timelineStart, sourceOffset, duration }) => ({

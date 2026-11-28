@@ -1330,7 +1330,7 @@ it('refuses Simple edits whose canonical replay drops authored result-time items
     requestedEnd: 1,
   };
 
-  // Covering cut in Simple mode is refused before writes.
+  // Non-hold covering cut in Simple mode is allowed because canonical replay anchors audio safely.
   expect(
     resolveQuickEditSimpleEditConflict({
       mode: 'basic',
@@ -1340,9 +1340,9 @@ it('refuses Simple edits whose canonical replay drops authored result-time items
       document,
       source,
     })
-  ).toBe('hidden-advanced-item');
+  ).toBeNull();
 
-  // Compatible cut in Simple mode is allowed and retimes the music clip via canonical replay.
+  // Compatible cut in Simple mode is allowed and anchors the non-hold music clip via canonical replay.
   expect(
     resolveQuickEditSimpleEditConflict({
       mode: 'basic',
@@ -1353,7 +1353,7 @@ it('refuses Simple edits whose canonical replay drops authored result-time items
       source,
     })
   ).toBeNull();
-  const retimed = applyReviewOperation(
+  const anchored = applyReviewOperation(
     document,
     {
       id: 'op-compatible',
@@ -1365,41 +1365,70 @@ it('refuses Simple edits whose canonical replay drops authored result-time items
     },
     source
   );
-  expect(retimed.advancedContent.audio.music).toEqual([
-    expect.objectContaining({ id: 'music-1', timelineStart: 1, duration: 1 }),
+  expect(anchored.advancedContent.audio.music).toEqual([
+    expect.objectContaining({
+      id: 'music-1',
+      timelineStart: 2,
+      duration: 1,
+      sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
+    }),
   ]);
+
+  // Removing a Freeze that holds a result-time music clip drops that clip and is refused in Simple mode.
+  const hold = {
+    id: 'hold-1',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  const heldDocument = {
+    ...document,
+    edits: [hold],
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      audio: {
+        ...createQuickEditAdvancedContent().audio,
+        music: [{ ...musicClip, timelineStart: 4.5, duration: 1 }],
+      },
+    },
+  };
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: heldDocument.edits,
+      before: hold,
+      after: null,
+      document: heldDocument,
+      source,
+    })
+  ).toBe('hidden-advanced-item');
 
   // Advanced mode retains prior behavior without conflict refusal.
   expect(
     resolveQuickEditSimpleEditConflict({
       mode: 'advanced',
-      edits: document.edits,
-      before: null,
-      after: coveringCut,
-      document,
+      edits: heldDocument.edits,
+      before: hold,
+      after: null,
+      document: heldDocument,
       source,
     })
   ).toBeNull();
 
-  // Multi-cut plan refuses entire plan when a later step drops an authored result-time clip.
+  // Multi-step plan refuses entire plan when a later step drops an authored held result-time clip.
   expect(
     resolveQuickEditSimpleEditPlanConflict({
       mode: 'basic',
-      document,
+      document: heldDocument,
       source,
       operations: [
         { before: null, after: compatibleCut },
-        {
-          before: null,
-          after: {
-            id: 'cut-second',
-            kind: 'cut',
-            start: 1.5,
-            end: 4,
-            requestedStart: 1.5,
-            requestedEnd: 4,
-          },
-        },
+        { before: hold, after: null },
       ],
     })
   ).toBe('hidden-advanced-item');
@@ -1440,8 +1469,8 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     requestedEnd: 6,
   };
 
-  // Canonical replay of trailing cut 5-6s keeps same ID but clips duration 2->1.
-  const clipped = applyReviewOperation(
+  // Canonical replay of trailing cut 5-6s anchors non-hold result music without clipping duration.
+  const anchored = applyReviewOperation(
     baseDoc,
     {
       id: 'op-tail-cut',
@@ -1453,11 +1482,14 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     },
     source
   );
-  expect(clipped.advancedContent.audio.music).toEqual([
-    expect.objectContaining({ id: 'music-tail', timelineStart: 4, duration: 1 }),
+  expect(anchored.advancedContent.audio.music).toEqual([
+    expect.objectContaining({
+      id: 'music-tail',
+      timelineStart: 4,
+      duration: 2,
+      sourceAnchor: [{ start: 4, end: 6, offset: 0, duration: 2 }],
+    }),
   ]);
-
-  // Simple mode refuses the trailing cut; Advanced mode still allows it.
   expect(
     resolveQuickEditSimpleEditConflict({
       mode: 'basic',
@@ -1467,26 +1499,68 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
       document: baseDoc,
       source,
     })
-  ).toBe('hidden-advanced-item');
-  expect(
-    resolveQuickEditSimpleEditConflict({
-      mode: 'advanced',
-      edits: baseDoc.edits,
-      before: null,
-      after: tailCut,
-      document: baseDoc,
-      source,
-    })
   ).toBeNull();
 
-  // Result-domain voiceover duration loss is equally refused in Simple mode.
-  const voiceoverDoc = {
+  // Hold-overlapping result audio stays in result time; a cut that clips it is refused in Simple mode.
+  const hold = {
+    id: 'hold-mid',
+    kind: 'freeze' as const,
+    start: 2,
+    end: 2,
+    requestedStart: 2,
+    requestedEnd: 2,
+    duration: 2,
+    frameTime: 2,
+    frameDuration: 0.04,
+  };
+  const holdDoc = {
     ...baseDoc,
+    edits: [hold],
     advancedContent: {
       ...createQuickEditAdvancedContent(),
       audio: {
         ...createQuickEditAdvancedContent().audio,
-        voiceover: [{ ...resultMusic, id: 'vo-tail', assetId: 'asset-vo-tail' }],
+        music: [{ ...resultMusic, timelineStart: 3, duration: 5 }],
+      },
+    },
+  };
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: holdDoc.edits,
+      before: null,
+      after: tailCut,
+      document: holdDoc,
+      source,
+    })
+  ).toBe('hidden-advanced-item');
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'advanced',
+      edits: holdDoc.edits,
+      before: null,
+      after: tailCut,
+      document: holdDoc,
+      source,
+    })
+  ).toBeNull();
+
+  // Result-domain voiceover duration loss on a hold-overlapping clip is equally refused in Simple mode.
+  const voiceoverDoc = {
+    ...holdDoc,
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      audio: {
+        ...createQuickEditAdvancedContent().audio,
+        voiceover: [
+          {
+            ...resultMusic,
+            id: 'vo-tail',
+            assetId: 'asset-vo-tail',
+            timelineStart: 3,
+            duration: 5,
+          },
+        ],
       },
     },
   };
@@ -1501,7 +1575,7 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     })
   ).toBe('hidden-advanced-item');
 
-  // Compatible retime (cut 0-1s shifts 4->3 with duration 2 intact) remains allowed in Simple mode.
+  // Non-hold shift cut 0-1s anchors cleanly and remains allowed in Simple mode.
   const shiftCut = {
     id: 'cut-shift',
     kind: 'cut' as const,
@@ -1533,7 +1607,12 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     source
   );
   expect(shifted.advancedContent.audio.music).toEqual([
-    expect.objectContaining({ id: 'music-tail', timelineStart: 3, duration: 2 }),
+    expect.objectContaining({
+      id: 'music-tail',
+      timelineStart: 4,
+      duration: 2,
+      sourceAnchor: [{ start: 4, end: 6, offset: 0, duration: 2 }],
+    }),
   ]);
 
   // Deleting a 0.5x speed edit on source 4-6s with result music at 6-8s retimes to 5 and clips 2->1.

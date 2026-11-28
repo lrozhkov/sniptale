@@ -479,3 +479,50 @@ it('copies canonical processing values with independent instance identities and 
   copy.take.audioProcessing!.effects[0]!.wet = 0.2;
   expect(document).toEqual(before);
 });
+
+it('keeps unknown sourceAnchor rate ignored in Montage admission and admits materialized reference', () => {
+  const { project, document } = fixture();
+  for (const rate of [2, 'unknown']) {
+    const rawTake = {
+      ...document.take,
+      sourceAnchor: document.take.sourceAnchor!.map((span) => ({ ...span, rate })),
+    };
+    expect(parseReviewAudioClip(rawTake)).toEqual(document.take);
+    expect(parseVideoProjectSourceVoiceoverDocuments([{ ...document, take: rawTake }])).toEqual([
+      document,
+    ]);
+  }
+  expect(
+    parseReviewAudioClip(
+      {
+        ...document.take,
+        sourceAnchor: document.take.sourceAnchor!.map((span) => ({ ...span, rate: 2 })),
+      },
+      { allowRate: true }
+    )?.sourceAnchor?.[0]?.rate
+  ).toBe(2);
+  expect(
+    parseReviewAudioClip(
+      {
+        ...document.take,
+        sourceAnchor: document.take.sourceAnchor!.map((span) => ({ ...span, rate: 'unknown' })),
+      },
+      { allowRate: true }
+    )
+  ).toBeNull();
+
+  const materialized: VideoProjectSourceVoiceoverDocument = {
+    ...document,
+    reference: [
+      { kind: 'keep', rate: 1, sourceStart: 0, sourceEnd: 2, resultStart: 0, resultEnd: 2 },
+      { kind: 'speed', rate: 2, sourceStart: 2, sourceEnd: 3, resultStart: 2, resultEnd: 2.5 },
+      { kind: 'keep', rate: 1, sourceStart: 3, sourceEnd: 8, resultStart: 2.5, resultEnd: 7.5 },
+    ],
+  };
+  const changed = applyVideoProjectMutationPatch(project, {
+    sourceVoiceoverDocuments: [materialized],
+  });
+  expect(changed.version).toBe(31);
+  expect(isExportReadyVideoProject(changed)).toBe(true);
+  expect(parseHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).toEqual(changed);
+});

@@ -2006,11 +2006,12 @@ it('upgrades raw v42 complete baseline to v43 on first durable Cut commit and re
     expectedSourceAssetId: reopened.workspace.sourceAssetId,
     operation: { id: 'op-cut', at: 2, target: 'edit', before: null, after: cut },
   });
-  expect(readOrdinal0SchemaVersion()).toBe(43);
+  expect(readOrdinal0SchemaVersion()).toBe(44);
   expect(committed.workspace.history[0]).toMatchObject({
     id: 'op-cut',
     preserveVisualAnchors: true,
     preserveAnnotationTextAnchors: true,
+    preserveAudioAnchors: true,
   });
   expect((await readVideoWorkspace(id))?.workspace.revision).toBe(committed.workspace.revision);
   expect((await openVideoWorkspace(id, source)).workspace.revision).toBe(
@@ -2074,8 +2075,8 @@ it('publishes v43 baseline on first buffered snapshot update and refuses raw v42
     source,
     expectedSourceAssetId: seeded.workspace.sourceAssetId,
   });
-  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(43);
-  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(43);
+  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(44);
+  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(44);
   expect(readOrdinal0SchemaVersion()).toBe(42);
 
   const cutOp = {
@@ -2120,7 +2121,7 @@ it('publishes v43 baseline on first buffered snapshot update and refuses raw v42
   ).rejects.toMatchObject({ code: 'invalid' });
   expect(readOrdinal0SchemaVersion()).toBe(42);
 
-  // Valid v43 buffered save upgrades raw ordinal 0 to 43 and survives reopen.
+  // Valid v44 buffered save upgrades raw ordinal 0 to 44 and survives reopen.
   const saved = await saveVideoWorkspaceSnapshot({
     aggregateId: id,
     expectedRevision: opening.snapshot.workspace.revision,
@@ -2133,7 +2134,7 @@ it('publishes v43 baseline on first buffered snapshot update and refuses raw v42
       cursor: 1,
     },
   });
-  expect(readOrdinal0SchemaVersion()).toBe(43);
+  expect(readOrdinal0SchemaVersion()).toBe(44);
   expect((await readVideoWorkspace(id))?.workspace.history[0]).toMatchObject({
     id: 'buffered-cut',
     preserveVisualAnchors: true,
@@ -2156,6 +2157,417 @@ it('publishes v43 baseline on first buffered snapshot update and refuses raw v42
     })
   ).rejects.toMatchObject({ code: 'conflict' });
   expect((await readVideoWorkspace(id))?.workspace.cursor).toBe(1);
+});
+
+it('upgrades raw v43 baseline to v44 on durable and buffered audio Cut and refuses stale or raw v43', async () => {
+  const { replayReviewHistory } = await import('../../../features/video/review/document');
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const makeClip = (clipId: string, timelineStart: number, duration: number) => ({
+    id: clipId,
+    assetId: `asset:${clipId}`,
+    timelineStart,
+    sourceOffset: 0,
+    duration,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  });
+  const withAudio = {
+    ...base,
+    audio: {
+      ...base.audio,
+      music: [
+        makeClip('m-in', 2.5, 1.2),
+        makeClip('m-across', 4.2, 2),
+        makeClip('m-after', 8, 1.5),
+      ],
+      voiceover: [
+        makeClip('v-in', 2.5, 1.2),
+        makeClip('v-across', 4.2, 2),
+        makeClip('v-after', 8, 1.5),
+      ],
+    },
+  };
+  const seeded = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...opened.workspace,
+      formatVersion: 4,
+      advanced: { ...opened.workspace.advanced, ...withAudio },
+      baseline: { annotations: [], edits: [], canvasComments: [], advancedContent: withAudio },
+      history: [],
+      cursor: 0,
+    },
+  });
+  const ordinal0Key = JSON.stringify([id, 0]);
+  const rawOrdinal0 = () =>
+    rows.get('video_workspace_history')!.get(ordinal0Key) as {
+      baseline: { advancedContent: { schemaVersion: number } };
+    };
+  rawOrdinal0().baseline.advancedContent.schemaVersion = 43;
+
+  const opening = await readVideoWorkspaceOpening({
+    aggregateId: id,
+    source,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+  });
+  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(44);
+  expect(rawOrdinal0().baseline.advancedContent.schemaVersion).toBe(43);
+
+  const cut = {
+    id: 'cut-audio',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const bufferedCutOp = {
+    id: 'buf-audio-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+    preserveVoiceoverAnchors: true as const,
+    preserveAudioAnchors: true as const,
+  };
+  // Raw v43 buffered envelope carrying preserveAudioAnchors is refused before mutation.
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: opening.snapshot.workspace.revision,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      draft: null,
+      workspace: {
+        ...opening.snapshot.workspace,
+        advanced: { ...opening.snapshot.workspace.advanced, schemaVersion: 43 },
+        baseline: {
+          ...opening.snapshot.workspace.baseline!,
+          advancedContent: {
+            ...opening.snapshot.workspace.baseline!.advancedContent,
+            schemaVersion: 43,
+          },
+        },
+        history: [bufferedCutOp],
+        cursor: 1,
+      },
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect(rawOrdinal0().baseline.advancedContent.schemaVersion).toBe(43);
+
+  // First durable Cut upgrades raw ordinal 0 to 44 and preserves all inside/across/after clips.
+  const committed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opening.snapshot.workspace.revision,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+    operation: { id: 'durable-audio-cut', at: 3, target: 'edit', before: null, after: cut },
+  });
+  expect(rawOrdinal0().baseline.advancedContent.schemaVersion).toBe(44);
+  expect(committed.workspace.history[0]).toMatchObject({
+    id: 'durable-audio-cut',
+    preserveVoiceoverAnchors: true,
+    preserveAudioAnchors: true,
+  });
+  const doc = replayReviewHistory(
+    committed.workspace.history,
+    committed.workspace.cursor,
+    committed.workspace.source,
+    committed.workspace.baseline
+  );
+  expect(doc.advancedContent.audio.music.map((c) => c.id)).toEqual(['m-in', 'm-across', 'm-after']);
+  expect(doc.advancedContent.audio.voiceover.map((c) => c.id)).toEqual([
+    'v-in',
+    'v-across',
+    'v-after',
+  ]);
+  expect((await openVideoWorkspace(id, source)).workspace.revision).toBe(
+    committed.workspace.revision
+  );
+
+  // Stale revision conflict is refused without mutating persisted state.
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: opening.snapshot.workspace.revision,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      operation: {
+        id: 'stale-audio-cut',
+        at: 4,
+        target: 'edit',
+        before: null,
+        after: { id: 'cut-2', kind: 'cut', start: 6, end: 7, requestedStart: 6, requestedEnd: 7 },
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.history.map((op) => op.id)).toEqual([
+    'durable-audio-cut',
+  ]);
+});
+
+it('publishes v44 audio Cut on first buffered snapshot update from raw v43 and refuses wrong metadata or stale retry', async () => {
+  const { replayReviewHistory } = await import('../../../features/video/review/document');
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const makeClip = (
+    clipId: string,
+    timelineStart: number,
+    duration: number,
+    sourceOffset: number
+  ) => ({
+    id: clipId,
+    assetId: `asset:${clipId}`,
+    timelineStart,
+    sourceOffset,
+    duration,
+    volume: 0.9,
+    muted: false,
+    fadeIn: 0.1,
+    fadeOut: 0.2,
+    timeDomain: 'result' as const,
+  });
+  const withAudio = {
+    ...base,
+    audio: {
+      ...base.audio,
+      music: [
+        makeClip('m-in', 2.5, 1.2, 0.25),
+        makeClip('m-across', 4.2, 2, 0.5),
+        makeClip('m-after', 8, 1.5, 0.75),
+      ],
+      voiceover: [
+        makeClip('v-in', 2.5, 1.2, 0.15),
+        makeClip('v-across', 4.2, 2, 0.35),
+        makeClip('v-after', 8, 1.5, 0.55),
+      ],
+    },
+  };
+  const seeded = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...opened.workspace,
+      formatVersion: 4,
+      advanced: { ...opened.workspace.advanced, ...withAudio },
+      baseline: { annotations: [], edits: [], canvasComments: [], advancedContent: withAudio },
+      history: [],
+      cursor: 0,
+    },
+  });
+  const ordinal0Key = JSON.stringify([id, 0]);
+  const readRawOrdinal0 = () =>
+    rows.get('video_workspace_history')!.get(ordinal0Key) as {
+      baseline: { advancedContent: { schemaVersion: number } };
+    };
+  const readRawWorkspace = () =>
+    rows.get('video_workspaces')!.get(id) as {
+      revision: number;
+    };
+  readRawOrdinal0().baseline.advancedContent.schemaVersion = 43;
+  const rawOrdinal0Before = JSON.stringify(readRawOrdinal0());
+  const rawWorkspaceBefore = JSON.stringify(readRawWorkspace());
+
+  const opening = await readVideoWorkspaceOpening({
+    aggregateId: id,
+    source,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+  });
+  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(44);
+  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(44);
+  expect(readRawOrdinal0().baseline.advancedContent.schemaVersion).toBe(43);
+
+  const bufferedCutOp = {
+    id: 'buf-audio-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: {
+      id: 'cut-audio',
+      kind: 'cut' as const,
+      start: 2,
+      end: 5,
+      requestedStart: 2,
+      requestedEnd: 5,
+    },
+    preserveVoiceoverAnchors: true as const,
+    preserveAudioAnchors: true as const,
+  };
+
+  // Wrong metadata (raw v43 advanced and/or baseline) is refused and leaves raw IndexedDB rows unmutated.
+  for (const wrongWorkspace of [
+    {
+      ...opening.snapshot.workspace,
+      advanced: { ...opening.snapshot.workspace.advanced, schemaVersion: 43 },
+      baseline: {
+        ...opening.snapshot.workspace.baseline!,
+        advancedContent: {
+          ...opening.snapshot.workspace.baseline!.advancedContent,
+          schemaVersion: 43,
+        },
+      },
+    },
+    {
+      ...opening.snapshot.workspace,
+      advanced: { ...opening.snapshot.workspace.advanced, schemaVersion: 43 },
+    },
+    {
+      ...opening.snapshot.workspace,
+      baseline: {
+        ...opening.snapshot.workspace.baseline!,
+        advancedContent: {
+          ...opening.snapshot.workspace.baseline!.advancedContent,
+          schemaVersion: 43,
+        },
+      },
+    },
+  ]) {
+    await expect(
+      saveVideoWorkspaceSnapshot({
+        aggregateId: id,
+        expectedRevision: opening.snapshot.workspace.revision,
+        expectedDraftRevision: null,
+        expectedSourceAssetId: seeded.workspace.sourceAssetId,
+        draft: null,
+        workspace: {
+          ...wrongWorkspace,
+          history: [bufferedCutOp],
+          cursor: 1,
+        },
+      })
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(JSON.stringify(readRawOrdinal0())).toBe(rawOrdinal0Before);
+    expect(JSON.stringify(readRawWorkspace())).toBe(rawWorkspaceBefore);
+  }
+
+  // Positive first buffered publication with valid v44 metadata upgrades raw IndexedDB rows to 44.
+  const saved = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: opening.snapshot.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...opening.snapshot.workspace,
+      history: [bufferedCutOp],
+      cursor: 1,
+    },
+  });
+  expect(saved.workspace.revision).toBe(opening.snapshot.workspace.revision + 1);
+  expect(readRawOrdinal0().baseline.advancedContent.schemaVersion).toBe(44);
+  expect(readRawWorkspace().revision).toBe(saved.workspace.revision);
+
+  // Reopen confirms exact revision, once-only operation, and preserved clip identities/assets/sample metadata.
+  const persisted = await readVideoWorkspace(id);
+  expect(persisted?.workspace.revision).toBe(saved.workspace.revision);
+  expect(persisted?.workspace.cursor).toBe(1);
+  expect(persisted?.workspace.history).toHaveLength(1);
+  expect(persisted?.workspace.history[0]).toMatchObject({
+    id: 'buf-audio-cut',
+    preserveVoiceoverAnchors: true,
+    preserveAudioAnchors: true,
+  });
+  const reopened = await openVideoWorkspace(id, source);
+  expect(reopened.workspace.revision).toBe(saved.workspace.revision);
+  expect(reopened.workspace.history).toHaveLength(1);
+  const replayed = replayReviewHistory(
+    reopened.workspace.history,
+    reopened.workspace.cursor,
+    reopened.workspace.source,
+    reopened.workspace.baseline
+  );
+  expect(replayed.advancedContent.audio.music).toEqual([
+    expect.objectContaining({
+      id: 'm-in',
+      assetId: 'asset:m-in',
+      timelineStart: 2.5,
+      sourceOffset: 0.25,
+      duration: 1.2,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      sourceAnchor: [{ start: 2.5, end: 3.7, offset: 0, duration: 1.2 }],
+    }),
+    expect.objectContaining({
+      id: 'm-across',
+      assetId: 'asset:m-across',
+      timelineStart: 4.2,
+      sourceOffset: 0.5,
+      duration: 2,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      sourceAnchor: [{ start: 4.2, end: 6.2, offset: 0, duration: 2 }],
+    }),
+    expect.objectContaining({
+      id: 'm-after',
+      assetId: 'asset:m-after',
+      timelineStart: 8,
+      sourceOffset: 0.75,
+      duration: 1.5,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      sourceAnchor: [{ start: 8, end: 9.5, offset: 0, duration: 1.5 }],
+    }),
+  ]);
+  expect(replayed.advancedContent.audio.voiceover).toEqual([
+    expect.objectContaining({
+      id: 'v-in',
+      assetId: 'asset:v-in',
+      timelineStart: 2.5,
+      sourceOffset: 0.15,
+      duration: 1.2,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      sourceAnchor: [{ start: 2.5, end: 3.7, offset: 0, duration: 1.2 }],
+    }),
+    expect.objectContaining({
+      id: 'v-across',
+      assetId: 'asset:v-across',
+      timelineStart: 4.2,
+      sourceOffset: 0.35,
+      duration: 2,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      sourceAnchor: [{ start: 4.2, end: 6.2, offset: 0, duration: 2 }],
+    }),
+    expect.objectContaining({
+      id: 'v-after',
+      assetId: 'asset:v-after',
+      timelineStart: 8,
+      sourceOffset: 0.55,
+      duration: 1.5,
+      fadeIn: 0.1,
+      fadeOut: 0.2,
+      sourceAnchor: [{ start: 8, end: 9.5, offset: 0, duration: 1.5 }],
+    }),
+  ]);
+
+  // Stale retry against opening revision is refused with conflict without mutating persisted state.
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: opening.snapshot.workspace.revision,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      draft: null,
+      workspace: {
+        ...saved.workspace,
+        cursor: 0,
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  const afterStale = await readVideoWorkspace(id);
+  expect(afterStale?.workspace.revision).toBe(saved.workspace.revision);
+  expect(afterStale?.workspace.cursor).toBe(1);
+  expect(afterStale?.workspace.history.map((op) => op.id)).toEqual(['buf-audio-cut']);
 });
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.

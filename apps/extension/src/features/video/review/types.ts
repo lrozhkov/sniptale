@@ -136,6 +136,8 @@ export type ReviewOperation = { id: string; at: number } & (
       preserveAnnotationTextAnchors?: true;
       /** Preserves whole voiceover records in source coordinates; playback alone is projected. */
       preserveVoiceoverAnchors?: true;
+      /** Anchors non-hold music and imported voiceover clips across CUT changes; absent on legacy history. */
+      preserveAudioAnchors?: true;
       /** Text follows native voiceover timing only for operations that record this policy. */
       preserveTextAnchors?: true;
       /** Result-time text keeps offsets inside inserted holds; absent on legacy history. */

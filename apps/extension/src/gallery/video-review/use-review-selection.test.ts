@@ -1298,3 +1298,106 @@ it('resolves missing, anchored, result-time and source-time graphic annotation s
     )
   ).toBe(7);
 });
+
+it('resolves anchored music source midpoint and projected seek target across a Cut', () => {
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  advanced.audio.voiceoverSegments = buildReviewTimeMap(12, [cut]);
+  advanced.audio.music = [
+    {
+      id: 'music-across',
+      assetId: 'asset-across',
+      timelineStart: 4.2,
+      sourceOffset: 0,
+      duration: 2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceAnchor: [{ start: 4.2, end: 6.2, offset: 0, duration: 2 }],
+    },
+    {
+      id: 'music-inside',
+      assetId: 'asset-inside',
+      timelineStart: 2.5,
+      sourceOffset: 0,
+      duration: 1.2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceAnchor: [{ start: 2.5, end: 3.7, offset: 0, duration: 1.2 }],
+    },
+  ];
+  const doc: ReviewDocument = { ...document, edits: [cut], advancedContent: advanced };
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'audio', lane: 'music', id: 'music-across' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBeCloseTo(5.2, 5);
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'audio', lane: 'music', id: 'music-inside' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBeCloseTo(3.1, 5);
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'audio', lane: 'music', id: 'music-across' },
+      { document: doc, advanced, duration: 12, markers: [], sourceTime: 0, resultTime: 0 }
+    )
+  ).toEqual({ domain: 'result', time: 2 });
+});
+
+it('projects a result-clock voiceover clip through the timeline map even when voiceoverSegments exists', () => {
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  advanced.audio.voiceoverSegments = buildReviewTimeMap(12, [cut]);
+  advanced.audio.voiceover = [
+    {
+      id: 'voice-result',
+      assetId: 'asset-r',
+      timelineStart: 3,
+      sourceOffset: 0,
+      duration: 2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      timeDomain: 'result',
+    },
+  ];
+  const doc: ReviewDocument = { ...document, edits: [cut], advancedContent: advanced };
+  // Result [3, 5] after Cut [2, 5] maps to source [6, 8], midpoint 7 (not raw result midpoint 4).
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'audio', lane: 'voiceover', id: 'voice-result' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBeCloseTo(7, 5);
+});

@@ -19,6 +19,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import {
   applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
   createReviewAdvancedContentOperation,
   replayReviewHistory,
   ReviewHistoryError,
@@ -1793,3 +1794,807 @@ it('refuses zero-width generated text anchors while keeping unflagged v42 cut re
   const legacy = replayReviewHistory([unflaggedCut], 1, source, baseDoc);
   expect(legacy.advancedContent.annotationEffects?.textClips?.[0]).toEqual(tinyClip);
 });
+
+it('anchors non-hold music and voiceover across Cut apply/move/delete/undo while preserving legacy Cut', async () => {
+  const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
+  expect(CANONICAL_REVIEW_EDIT_FLAGS.preserveAudioAnchors).toBe(true);
+  const makeClip = (id: string, timelineStart: number, duration: number) => ({
+    id,
+    assetId: `project-asset:${id}`,
+    timelineStart,
+    sourceOffset: 0.25,
+    duration,
+    volume: 0.8,
+    muted: false,
+    fadeIn: 0.2,
+    fadeOut: 0.3,
+    timeDomain: 'result' as const,
+  });
+  const baseline = createQuickEditAdvancedContent();
+  baseline.audio.music = [
+    makeClip('m-inside', 2.5, 1.2),
+    makeClip('m-across', 4.2, 2.0),
+    makeClip('m-after', 8.0, 1.5),
+  ];
+  baseline.audio.voiceover = [
+    makeClip('v-inside', 2.5, 1.2),
+    makeClip('v-across', 4.2, 2.0),
+    makeClip('v-after', 8.0, 1.5),
+  ];
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const movedCut = { ...cut, start: 3.5, end: 6.5, requestedStart: 3.5, requestedEnd: 6.5 };
+  const history: ReviewOperation[] = [
+    {
+      id: 'op-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-move',
+      at: 2,
+      target: 'edit',
+      before: cut,
+      after: movedCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-del',
+      at: 3,
+      target: 'edit',
+      before: movedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+
+  const afterCut = replayReviewHistory(history, 1, source, baseline);
+  const cutMap = afterCut.advancedContent.audio.voiceoverSegments!;
+  for (const lane of ['music', 'voiceover'] as const) {
+    const clips = afterCut.advancedContent.audio[lane];
+    expect(clips.map((c) => c.id)).toEqual(baseline.audio[lane].map((c) => c.id));
+    expect(clips.every((c) => c.timeDomain === undefined && Boolean(c.sourceAnchor?.length))).toBe(
+      true
+    );
+    expect(clips[0]).toMatchObject({ timelineStart: 2.5, duration: 1.2, sourceOffset: 0.25 });
+    expect(clips[1]).toMatchObject({ timelineStart: 4.2, duration: 2.0, sourceOffset: 0.25 });
+    expect(clips[2]).toMatchObject({ timelineStart: 8.0, duration: 1.5, sourceOffset: 0.25 });
+    const projected = projectReviewVoiceover(clips, cutMap, lane === 'music' ? 'fill' : 'continue');
+    // inside [2.5, 3.7] under Cut [2, 5] yields 0 active slices; across yields [2, 3.2] at offset 0.25+0.8.
+    expect(projected).toHaveLength(2);
+    expect(projected[0]).toMatchObject({
+      id: baseline.audio[lane][1]!.id,
+      timelineStart: 2,
+      playbackRate: 1,
+    });
+    expect(projected[0]!.duration).toBeCloseTo(1.2, 9);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(1.05, 9);
+    expect(projected[0]!.fadePhase?.offset).toBeCloseTo(0.8, 9);
+    expect(projected[0]!.fadePhase?.duration).toBeCloseTo(2.0, 9);
+    expect(projected[1]).toMatchObject({
+      id: baseline.audio[lane][2]!.id,
+      timelineStart: 5,
+      duration: 1.5,
+      sourceOffset: 0.25,
+      playbackRate: 1,
+    });
+  }
+
+  const afterMove = replayReviewHistory(history, 2, source, baseline);
+  expect(afterMove.advancedContent.audio.music.map((c) => c.id)).toEqual([
+    'm-inside',
+    'm-across',
+    'm-after',
+  ]);
+  const afterDelete = replayReviewHistory(history, 3, source, baseline);
+  for (const lane of ['music', 'voiceover'] as const) {
+    const restored = projectReviewVoiceover(
+      afterDelete.advancedContent.audio[lane],
+      afterDelete.advancedContent.audio.voiceoverSegments,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(restored.map((c) => c.id)).toEqual(baseline.audio[lane].map((c) => c.id));
+    for (const [index, [start, duration, offset]] of [
+      [2.5, 1.2, 0.25],
+      [4.2, 2.0, 0.25],
+      [8.0, 1.5, 0.25],
+    ].entries()) {
+      expect(restored[index]!.timelineStart).toBeCloseTo(start!, 9);
+      expect(restored[index]!.duration).toBeCloseTo(duration!, 9);
+      expect(restored[index]!.sourceOffset).toBeCloseTo(offset!, 9);
+    }
+  }
+  const undone = replayReviewHistory(history, 0, source, baseline);
+  expect(undone.advancedContent.audio.music).toEqual(baseline.audio.music);
+  expect(undone.advancedContent.audio.voiceover).toEqual(baseline.audio.voiceover);
+
+  // Legacy v43 Cut without preserveAudioAnchors keeps destructive retimeReviewResultRange replay.
+  const legacyCut: ReviewOperation = {
+    id: 'legacy-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: cut,
+    preserveVoiceoverAnchors: true,
+  };
+  const legacyResult = replayReviewHistory([legacyCut], 1, source, baseline);
+  expect(legacyResult.advancedContent.audio.music.map((c) => c.id)).toEqual([
+    'm-across',
+    'm-after',
+  ]);
+  expect(legacyResult.advancedContent.audio.music[0]).toMatchObject({
+    timelineStart: 2,
+    duration: 2,
+    timeDomain: 'result',
+  });
+});
+
+it('preserves sample phase when a flagged Cut overlaps prior or later Speed without retaining stale rate', () => {
+  const speed = {
+    id: 'spd-2x',
+    kind: 'speed' as const,
+    start: 2,
+    end: 6,
+    requestedStart: 2,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+  };
+  const movedCut = { ...cut, start: 3, end: 4, requestedStart: 3, requestedEnd: 4 };
+  const makeClip = (id: string) => ({
+    id,
+    assetId: `project-asset:${id}`,
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 2,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  });
+  const baseWithAudio = createQuickEditAdvancedContent();
+  baseWithAudio.audio.music = [makeClip('m1')];
+  baseWithAudio.audio.voiceover = [makeClip('v1')];
+  const seedDoc = {
+    annotations: [],
+    edits: [speed],
+    canvasComments: [],
+    advancedContent: baseWithAudio,
+  };
+  const history: ReviewOperation[] = [
+    {
+      id: 'op-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-move',
+      at: 2,
+      target: 'edit',
+      before: cut,
+      after: movedCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-del',
+      at: 3,
+      target: 'edit',
+      before: movedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+
+  // 1. Cut [2, 3] over prior Speed [2, 6] 2x retains sample offset 0.5s and duration 1.5s.
+  const afterCut = replayReviewHistory(history, 1, source, seedDoc);
+  const cutMap = afterCut.advancedContent.audio.voiceoverSegments!;
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterCut.advancedContent.audio[lane],
+      cutMap,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(1);
+    expect(projected[0]!.timelineStart).toBeCloseTo(2, 7);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0.5, 7);
+    expect(projected[0]!.duration).toBeCloseTo(1.5, 7);
+    expect(projected[0]!.playbackRate).toBe(1);
+    expect(projected[0]!.fadePhase?.offset).toBeCloseTo(0.5, 7);
+    expect(projected[0]!.fadePhase?.duration).toBeCloseTo(2, 7);
+  }
+
+  // 2. Moving Cut to [3, 4] splits surviving audio at [2, 2.5] (offset 0) and [2.5, 3.5] (offset 1.0).
+  const afterMove = replayReviewHistory(history, 2, source, seedDoc);
+  const moveMap = afterMove.advancedContent.audio.voiceoverSegments!;
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterMove.advancedContent.audio[lane],
+      moveMap,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(2);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0, 7);
+    expect(projected[0]!.duration).toBeCloseTo(0.5, 7);
+    expect(projected[1]!.sourceOffset).toBeCloseTo(1, 7);
+    expect(projected[1]!.duration).toBeCloseTo(1, 7);
+  }
+
+  // 3. Deleting Cut restores full [2, 4] (offset 0, duration 2) and clears cut rate.
+  const afterDelete = replayReviewHistory(history, 3, source, seedDoc);
+  for (const lane of ['music', 'voiceover'] as const) {
+    expect(
+      afterDelete.advancedContent.audio[lane][0]!.sourceAnchor?.some(
+        (span) => span.rate !== undefined
+      )
+    ).toBe(false);
+    const projected = projectReviewVoiceover(
+      afterDelete.advancedContent.audio[lane],
+      afterDelete.advancedContent.audio.voiceoverSegments,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(1);
+    expect(projected[0]!.timelineStart).toBeCloseTo(2, 7);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0, 7);
+    expect(projected[0]!.duration).toBeCloseTo(2, 7);
+  }
+
+  // 4. Undo to cursor 0 restores original unanchored clips.
+  expect(replayReviewHistory(history, 0, source, seedDoc).advancedContent.audio).toEqual(
+    baseWithAudio.audio
+  );
+
+  // 5. Clip already anchored by Cut elsewhere [8, 9], then Speed [2, 6] 2x added, then Cut [2, 3] added.
+  const farCut = {
+    id: 'cut-far',
+    kind: 'cut' as const,
+    start: 8,
+    end: 9,
+    requestedStart: 8,
+    requestedEnd: 9,
+  };
+  const laterSpeedHistory: ReviewOperation[] = [
+    {
+      id: 'c-far',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: farCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'add-spd',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: speed,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'c-on-spd',
+      at: 3,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const afterLaterSpeed = replayReviewHistory(laterSpeedHistory, 3, source, baseWithAudio);
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterLaterSpeed.advancedContent.audio[lane],
+      afterLaterSpeed.advancedContent.audio.voiceoverSegments,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(1);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0.5, 7);
+    expect(projected[0]!.duration).toBeCloseTo(1.5, 7);
+  }
+
+  // 6. Clip anchored during Cut [8, 9] while Speed [2, 6] 2x existed, then Speed deleted (now 1x), then Cut [2, 3].
+  const removedSpeedHistory: ReviewOperation[] = [
+    {
+      id: 'c-far',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: farCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'del-spd',
+      at: 2,
+      target: 'edit',
+      before: speed,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'c-at-1x',
+      at: 3,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const afterRemovedSpeed = replayReviewHistory(removedSpeedHistory, 3, source, seedDoc);
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterRemovedSpeed.advancedContent.audio[lane],
+      afterRemovedSpeed.advancedContent.audio.voiceoverSegments,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(1);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(1, 7);
+    expect(projected[0]!.duration).toBeCloseTo(1, 7);
+  }
+
+  // 7. Own tempo 2x on voiceover with Cut over Speed retains exact phase.
+  const fasterVo = { ...afterCut.advancedContent.audio.voiceover[0]!, tempo: 2 };
+  const fasterProjected = projectReviewVoiceover([fasterVo], cutMap, 'continue');
+  expect(fasterProjected).toHaveLength(1);
+  expect(fasterProjected[0]!.sourceOffset).toBeCloseTo(1, 7);
+  expect(fasterProjected[0]!.duration).toBeCloseTo(0.5, 7);
+  expect(fasterProjected[0]!.playbackRate).toBe(2);
+
+  // 8. Cut [1.5, 3] spanning keep [1, 2] and 2x Speed [2, 6] on clip [1, 4] (duration 3) retains
+  //    exact sample phase across both the mixed cut and a subsequent single unsplit Cut segment.
+  const mixedClip = (id: string) => ({
+    ...makeClip(id),
+    timelineStart: 1,
+    duration: 3,
+  });
+  const mixedBase = createQuickEditAdvancedContent();
+  mixedBase.audio.music = [mixedClip('m-mixed')];
+  mixedBase.audio.voiceover = [mixedClip('v-mixed')];
+  const mixedSeed = {
+    annotations: [],
+    edits: [speed],
+    canvasComments: [],
+    advancedContent: mixedBase,
+  };
+  const spanningCut = {
+    id: 'cut-span',
+    kind: 'cut' as const,
+    start: 1.5,
+    end: 3,
+    requestedStart: 1.5,
+    requestedEnd: 3,
+  };
+  const expandedCut = {
+    ...spanningCut,
+    start: 1.25,
+    end: 3.5,
+    requestedStart: 1.25,
+    requestedEnd: 3.5,
+  };
+  const mixedHistory: ReviewOperation[] = [
+    {
+      id: 'op-span-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: spanningCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-drop-speed',
+      at: 2,
+      target: 'edit',
+      before: speed,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-expand-cut',
+      at: 3,
+      target: 'edit',
+      before: spanningCut,
+      after: expandedCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const afterSpanCut = replayReviewHistory(mixedHistory, 1, source, mixedSeed);
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterSpanCut.advancedContent.audio[lane],
+      afterSpanCut.advancedContent.audio.voiceoverSegments!,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(2);
+    expect(projected[0]!.timelineStart).toBeCloseTo(1, 7);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0, 7);
+    expect(projected[0]!.duration).toBeCloseTo(0.5, 7);
+    expect(projected[1]!.timelineStart).toBeCloseTo(1.5, 7);
+    expect(projected[1]!.sourceOffset).toBeCloseTo(1.5, 7);
+    expect(projected[1]!.duration).toBeCloseTo(1.5, 7);
+  }
+  // Deleting Speed leaves a single unsplit Cut [1.5, 3] on music; its unrated [1.5, 2] must not skip rated [2, 3].
+  const afterDropSpeed = replayReviewHistory(mixedHistory, 2, source, mixedSeed);
+  const musicAfterDrop = projectReviewVoiceover(
+    afterDropSpeed.advancedContent.audio.music,
+    afterDropSpeed.advancedContent.audio.voiceoverSegments!,
+    'fill'
+  );
+  expect(musicAfterDrop).toHaveLength(2);
+  expect(musicAfterDrop[0]!.sourceOffset).toBeCloseTo(0, 7);
+  expect(musicAfterDrop[0]!.duration).toBeCloseTo(0.5, 7);
+  expect(musicAfterDrop[1]!.sourceOffset).toBeCloseTo(1.5, 7);
+  expect(musicAfterDrop[1]!.duration).toBeCloseTo(1.5, 7);
+  // Expanding that unsplit Cut to [1.25, 3.5] preserves the inner rated [2, 3] (0.5s)
+  // between 1x [1.25, 2] (0.75s) and [3, 3.5] (0.5s).
+  const afterExpandCut = replayReviewHistory(mixedHistory, 3, source, mixedSeed);
+  const musicAfterExpand = projectReviewVoiceover(
+    afterExpandCut.advancedContent.audio.music,
+    afterExpandCut.advancedContent.audio.voiceoverSegments!,
+    'fill'
+  );
+  expect(musicAfterExpand).toHaveLength(2);
+  expect(musicAfterExpand[0]!.sourceOffset).toBeCloseTo(0, 7);
+  expect(musicAfterExpand[0]!.duration).toBeCloseTo(0.25, 7);
+  expect(musicAfterExpand[1]!.sourceOffset).toBeCloseTo(2, 7);
+  expect(musicAfterExpand[1]!.duration).toBeCloseTo(1, 7);
+});
+
+it('rejects flagged Cut with voiceover-invalid over anchor budget and preserves unflagged replay', () => {
+  // 85 disjoint 2x Speed edits produce 171 segments; 100 clips spanning all segments need 17,100 > 16,384 spans.
+  const longSource = { ...source, duration: 500 };
+  const speeds = Array.from({ length: 85 }, (_, index) => ({
+    id: `spd-${index}`,
+    kind: 'speed' as const,
+    start: index * 2 + 1,
+    end: index * 2 + 2,
+    requestedStart: index * 2 + 1,
+    requestedEnd: index * 2 + 2,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const clips = Array.from({ length: 100 }, (_, index) => ({
+    id: `m-${index}`,
+    assetId: `project-asset:m-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 150,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  }));
+  const baseline = createQuickEditAdvancedContent();
+  baseline.audio.music = clips;
+  const doc = { annotations: [], edits: speeds, canvasComments: [], advancedContent: baseline };
+  const cutOp: ReviewOperation = {
+    id: 'op-over-budget',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: {
+      id: 'cut-tail',
+      kind: 'cut',
+      start: 198,
+      end: 199,
+      requestedStart: 198,
+      requestedEnd: 199,
+    },
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  let caught: unknown;
+  try {
+    applyReviewOperation(doc, cutOp, longSource);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(ReviewHistoryError);
+  expect((caught as ReviewHistoryError).reason).toBe('voiceover-invalid');
+  expect(doc.advancedContent.audio.music[0]).not.toHaveProperty('sourceAnchor');
+
+  // Already-anchored clips exceeding budget during captureReviewAudioCutPhase on Cut-over-Speed also fail atomically.
+  const anchoredClips = Array.from({ length: 100 }, (_, index) => ({
+    id: `a-${index}`,
+    assetId: `project-asset:a-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 150,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    sourceAnchor: [{ start: 0, end: 150, offset: 0, duration: 150 }],
+  }));
+  const anchoredBaseline = createQuickEditAdvancedContent();
+  anchoredBaseline.audio.music = anchoredClips;
+  const anchoredDoc = {
+    annotations: [],
+    edits: speeds,
+    canvasComments: [],
+    advancedContent: anchoredBaseline,
+  };
+  const cutOverSpeedOp: ReviewOperation = {
+    id: 'op-cut-over-speed-budget',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut-on-spd', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 },
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  let phaseCaught: unknown;
+  try {
+    applyReviewOperation(anchoredDoc, cutOverSpeedOp, longSource);
+  } catch (error) {
+    phaseCaught = error;
+  }
+  expect(phaseCaught).toBeInstanceOf(ReviewHistoryError);
+  expect((phaseCaught as ReviewHistoryError).reason).toBe('voiceover-invalid');
+  expect(anchoredDoc.advancedContent.audio.music[0]!.sourceAnchor).toHaveLength(1);
+
+  // Historical unflagged preserveVoiceoverAnchors (without preserveAudioAnchors) still replays >16,384 spans.
+  const legacySpeeds = Array.from({ length: 100 }, (_, index) => ({
+    id: `legacy-spd-${index}`,
+    kind: 'speed' as const,
+    start: index * 4,
+    end: index * 4 + 2,
+    requestedStart: index * 4,
+    requestedEnd: index * 4 + 2,
+    rate: 2 as const,
+    audio: 'mute' as const,
+  }));
+  const legacyContent = createQuickEditAdvancedContent();
+  legacyContent.audio.voiceover = Array.from({ length: 83 }, (_, index) => ({
+    id: `legacy-${index}`,
+    assetId: `project-asset:legacy-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 300,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  }));
+  const legacyBaseline = {
+    ...replayReviewHistory([], 0, longSource, legacyContent),
+    edits: legacySpeeds,
+  };
+  const legacyCut: ReviewOperation = {
+    id: 'historical-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: {
+      id: 'historical',
+      kind: 'cut',
+      start: 499,
+      end: 500,
+      requestedStart: 499,
+      requestedEnd: 500,
+    },
+    preserveVoiceoverAnchors: true,
+    preserveVisualAnchors: true,
+  };
+  const retained = replayReviewHistory([legacyCut], 1, longSource, legacyBaseline).advancedContent
+    .audio.voiceover;
+  expect(retained).toHaveLength(83);
+  expect(retained.reduce((total, clip) => total + clip.sourceAnchor!.length, 0)).toBe(16_600);
+});
+
+it.each(['voiceover', 'music'] as const)(
+  'preserves captured cut phase on hidden Speed removal, later visible Speed, and partial-cut Speed delete in %s',
+  (lane) => {
+    const holdPolicy = lane === 'music' ? 'fill' : 'continue';
+    const project = (doc: ReturnType<typeof replayReviewHistory>) =>
+      projectReviewVoiceover(
+        doc.advancedContent.audio[lane],
+        doc.advancedContent.audio.voiceoverSegments!,
+        holdPolicy
+      ).map(({ timelineStart, sourceOffset, duration }) => [
+        Number(timelineStart.toFixed(6)),
+        Number(sourceOffset.toFixed(6)),
+        Number(duration.toFixed(6)),
+      ]);
+
+    // 1. Delete wholly hidden Speed [2, 3] under Cut [2, 3] + Undo/Redo.
+    const base1 = createQuickEditAdvancedContent();
+    const speed23 = {
+      id: 'spd-2-3',
+      kind: 'speed' as const,
+      start: 2,
+      end: 3,
+      requestedStart: 2,
+      requestedEnd: 3,
+      rate: 2 as const,
+      audio: 'mute' as const,
+    };
+    const cut23 = {
+      id: 'cut-2-3',
+      kind: 'cut' as const,
+      start: 2,
+      end: 3,
+      requestedStart: 2,
+      requestedEnd: 3,
+    };
+    const addSpd23: ReviewOperation = {
+      id: 'op-1',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: speed23,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    };
+    const afterSpd23 = replayReviewHistory([addSpd23], 1, source, base1);
+    const clip3s = {
+      id: 'c-3s',
+      assetId: 'project-asset:test',
+      timelineStart: 2,
+      sourceOffset: 0,
+      duration: 3,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      timeDomain: 'result' as const,
+    };
+    const hist1: ReviewOperation[] = [
+      addSpd23,
+      {
+        id: 'op-2',
+        at: 2,
+        target: 'advancedContent',
+        before: afterSpd23.advancedContent,
+        after: {
+          ...afterSpd23.advancedContent,
+          audio: { ...afterSpd23.advancedContent.audio, [lane]: [clip3s] },
+        },
+      },
+      {
+        id: 'op-3',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: cut23,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      {
+        id: 'op-4',
+        at: 4,
+        target: 'edit',
+        before: speed23,
+        after: null,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+    ];
+    expect(project(replayReviewHistory(hist1, 3, source, base1))).toEqual([[2, 0.5, 2.5]]);
+    expect(project(replayReviewHistory(hist1, 4, source, base1))).toEqual([[2, 0.5, 2.5]]);
+    // Undo & Redo
+    expect(project(replayReviewHistory(hist1, 3, source, base1))).toEqual([[2, 0.5, 2.5]]);
+    expect(project(replayReviewHistory(hist1, 4, source, base1))).toEqual([[2, 0.5, 2.5]]);
+
+    // 2. Add disjoint later visible Speed [5, 6] on a 5s take + Undo/Redo.
+    const clip5s = { ...clip3s, id: 'c-5s', duration: 5 };
+    const laterSpd = {
+      id: 'spd-5-6',
+      kind: 'speed' as const,
+      start: 5,
+      end: 6,
+      requestedStart: 5,
+      requestedEnd: 6,
+      rate: 2 as const,
+      audio: 'mute' as const,
+    };
+    const hist2: ReviewOperation[] = [
+      addSpd23,
+      {
+        id: 'op-2b',
+        at: 2,
+        target: 'advancedContent',
+        before: afterSpd23.advancedContent,
+        after: {
+          ...afterSpd23.advancedContent,
+          audio: { ...afterSpd23.advancedContent.audio, [lane]: [clip5s] },
+        },
+      },
+      {
+        id: 'op-3b',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: cut23,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      {
+        id: 'op-4b',
+        at: 4,
+        target: 'edit',
+        before: null,
+        after: laterSpd,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+    ];
+    expect(project(replayReviewHistory(hist2, 3, source, base1))).toEqual([[2, 0.5, 4.5]]);
+    // Captured Cut [2,3] stays at 0.5s offset while Speed [5,6] applies locally to the visible span.
+    expect(project(replayReviewHistory(hist2, 4, source, base1))).toEqual([[2, 0.5, 4.5]]);
+    const retimedAfterLater = replayReviewHistory(hist2, 4, source, base1).advancedContent.audio[
+      lane
+    ][0]!;
+    expect(
+      retimedAfterLater.sourceAnchor!.some(
+        (span) => span.start === 2 && span.end === 3 && span.rate === 2
+      )
+    ).toBe(true);
+    expect(project(replayReviewHistory(hist2, 3, source, base1))).toEqual([[2, 0.5, 4.5]]);
+
+    // 3. Combination: Speed 2x [2, 4] partially covered by Cut [2, 3], then delete Speed [2, 4].
+    const speed24 = { ...speed23, id: 'spd-2-4', end: 4, requestedEnd: 4 };
+    const addSpd24: ReviewOperation = {
+      id: 'op-1c',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: speed24,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    };
+    const afterSpd24 = replayReviewHistory([addSpd24], 1, source, base1);
+    const clip4s = { ...clip3s, id: 'c-4s', duration: 4 };
+    const hist3: ReviewOperation[] = [
+      addSpd24,
+      {
+        id: 'op-2c',
+        at: 2,
+        target: 'advancedContent',
+        before: afterSpd24.advancedContent,
+        after: {
+          ...afterSpd24.advancedContent,
+          audio: { ...afterSpd24.advancedContent.audio, [lane]: [clip4s] },
+        },
+      },
+      {
+        id: 'op-3c',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: cut23,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      {
+        id: 'op-4c',
+        at: 4,
+        target: 'edit',
+        before: speed24,
+        after: null,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+    ];
+    expect(project(replayReviewHistory(hist3, 3, source, base1))).toEqual([[2, 0.5, 3.5]]);
+    expect(project(replayReviewHistory(hist3, 4, source, base1))).toEqual([[2, 0.5, 3.5]]);
+    const afterDelete = replayReviewHistory(hist3, 4, source, base1).advancedContent.audio[
+      lane
+    ][0]!;
+    expect(afterDelete.sourceAnchor![0]).toMatchObject({
+      start: 2,
+      end: 3,
+      rate: 2,
+      duration: 0.5,
+    });
+    expect(project(replayReviewHistory(hist3, 3, source, base1))).toEqual([[2, 0.5, 3.5]]);
+  }
+);

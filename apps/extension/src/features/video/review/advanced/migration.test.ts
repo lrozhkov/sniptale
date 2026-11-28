@@ -482,3 +482,109 @@ it('admits v42 unanchored annotation textClips and gates visualAnchor on schema 
     ).toBeNull();
   }
 });
+
+it('admits released v43 without injecting anchors and rejects future v45 schema versions', () => {
+  const legacyV43 = {
+    ...createQuickEditAdvancedState(),
+    schemaVersion: 43,
+    audio: {
+      original: { muted: false, volume: 1 },
+      voiceover: [
+        {
+          id: 'vo-legacy',
+          assetId: 'project-asset:vo',
+          timelineStart: 2.5,
+          sourceOffset: 0,
+          duration: 1.2,
+          volume: 1,
+          muted: false,
+          fadeIn: 0,
+          fadeOut: 0,
+          timeDomain: 'result' as const,
+        },
+      ],
+      music: [
+        {
+          id: 'music-legacy',
+          assetId: 'project-asset:music',
+          timelineStart: 4.2,
+          sourceOffset: 0,
+          duration: 2,
+          volume: 1,
+          muted: false,
+          fadeIn: 0,
+          fadeOut: 0,
+          timeDomain: 'result' as const,
+        },
+      ],
+    },
+  };
+  const loaded = loadQuickEditAdvancedState(legacyV43);
+  expect(loaded).not.toBeNull();
+  expect(loaded?.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+  expect(loaded?.audio.music[0]).not.toHaveProperty('sourceAnchor');
+  expect(loaded?.audio.voiceover[0]).not.toHaveProperty('sourceAnchor');
+  const { ui: _ui, ...legacyContent } = legacyV43;
+  expect(loadQuickEditAdvancedContentState(legacyContent)?.schemaVersion).toBe(
+    QUICK_EDIT_ADVANCED_SCHEMA_VERSION
+  );
+  expect(
+    loadQuickEditAdvancedState({
+      ...legacyV43,
+      schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION + 1,
+    })
+  ).toBeNull();
+});
+
+it('gates sourceAnchor rate on raw schema v44 across advanced state and advanced content', () => {
+  const segments = buildReviewTimeMap(10, [
+    {
+      id: 'spd-2x',
+      kind: 'speed',
+      start: 2,
+      end: 6,
+      requestedStart: 2,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+    { id: 'cut-1', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+  ]);
+  const anchoredWithRate = (id: string) => ({
+    id,
+    assetId: `project-asset:${id}`,
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 2,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    sourceAnchor: [
+      { start: 2, end: 3, offset: 0, duration: 0.5, rate: 2 },
+      { start: 3, end: 6, offset: 0.5, duration: 1.5 },
+    ],
+  });
+  for (const lane of ['music', 'voiceover'] as const) {
+    const v44State = {
+      ...createQuickEditAdvancedState(),
+      schemaVersion: 44 as const,
+      audio: {
+        original: { muted: false, volume: 1 },
+        voiceover: lane === 'voiceover' ? [anchoredWithRate('v1')] : [],
+        music: lane === 'music' ? [anchoredWithRate('m1')] : [],
+        voiceoverSegments: segments,
+      },
+    };
+    const loadedState = loadQuickEditAdvancedState(v44State);
+    expect(loadedState?.audio[lane][0]?.sourceAnchor?.[0]?.rate).toBe(2);
+    const v44Content = reviewAdvancedContentBaseline(v44State);
+    expect(
+      loadQuickEditAdvancedContentState(v44Content)?.audio[lane][0]?.sourceAnchor?.[0]?.rate
+    ).toBe(2);
+
+    // Raw v43 envelope carrying sourceAnchor[].rate is rejected before canonical normalization.
+    expect(loadQuickEditAdvancedState({ ...v44State, schemaVersion: 43 })).toBeNull();
+    expect(loadQuickEditAdvancedContentState({ ...v44Content, schemaVersion: 43 })).toBeNull();
+  }
+});

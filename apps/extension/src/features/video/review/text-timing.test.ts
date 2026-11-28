@@ -435,3 +435,47 @@ it('saves a moved Speed after manually extending result text across its fraction
   expect(replayReviewHistory([change], 1, videoSource, document)).toEqual(moved);
   expect(replayReviewHistory([change], 0, videoSource, document)).toEqual(document);
 });
+
+it.each([2, 'unknown'])(
+  'ignores audio-only rate %j on a legacy raw caption anchor and matches omitted rate',
+  (rate) => {
+    const base = createQuickEditAdvancedContent();
+    const caption = {
+      id: 'caption',
+      start: 2,
+      end: 2.5,
+      text: 'Example',
+      originalText: 'Example',
+      revision: 0,
+      timingRevision: 0,
+      timeDomain: 'result' as const,
+      showInVideo: true,
+      alignment: 'range' as const,
+    };
+    const span = { start: 2, end: 3, offset: 0, duration: 0.5 };
+    const withoutRate = {
+      ...base,
+      schemaVersion: 43,
+      text: {
+        version: 1,
+        fragments: [{ ...caption, sourceAnchor: { duration: 0.5, spans: [span] } }],
+      },
+    };
+    const withRate = {
+      ...base,
+      schemaVersion: 43,
+      text: {
+        version: 1,
+        fragments: [{ ...caption, sourceAnchor: { duration: 0.5, spans: [{ ...span, rate }] } }],
+      },
+    };
+    const expected = loadQuickEditAdvancedContentState(withoutRate);
+    const parsed = loadQuickEditAdvancedContentState(withRate);
+    expect(expected).not.toBeNull();
+    expect(parsed).toEqual(expected);
+    expect(parsed?.text?.fragments[0]?.sourceAnchor?.spans).toEqual([span]);
+    expect(parseReviewTextDocument(withRate.text)).toEqual(
+      parseReviewTextDocument(withoutRate.text)
+    );
+  }
+);

@@ -13,7 +13,10 @@ const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
 
 /** Admits a whole audio take; derived playback slices never become saved content. */
-export function parseReviewAudioClip(value: unknown): QuickEditAudioClip | null {
+export function parseReviewAudioClip(
+  value: unknown,
+  options?: { allowRate?: boolean }
+): QuickEditAudioClip | null {
   if (
     !isRecord(value) ||
     (value['timeDomain'] !== undefined && value['timeDomain'] !== 'result') ||
@@ -37,7 +40,12 @@ export function parseReviewAudioClip(value: unknown): QuickEditAudioClip | null 
   const sourceAnchor =
     value['sourceAnchor'] === undefined
       ? undefined
-      : parseVoiceoverAnchors(value['sourceAnchor'], value['timelineStart'], value['duration']);
+      : parseVoiceoverAnchors(
+          value['sourceAnchor'],
+          value['timelineStart'],
+          value['duration'],
+          options?.allowRate ? { allowRate: true } : undefined
+        );
   const transcript =
     value['transcript'] === undefined
       ? undefined

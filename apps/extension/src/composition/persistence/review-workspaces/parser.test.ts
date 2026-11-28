@@ -13,6 +13,7 @@ import {
   replayReviewHistory,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
+import { buildReviewTimeMap } from '../../../features/video/review/timeline';
 
 function workspace() {
   return {
@@ -663,8 +664,8 @@ it('gates preserveAnnotationTextAnchors and textClip visualAnchor on raw schema 
   const validV42Copy = structuredClone(validV42);
   const admittedV42 = inspectVideoWorkspace(validV42);
   expect(admittedV42.failure).toBeNull();
-  expect(admittedV42.workspace?.advanced.schemaVersion).toBe(43);
-  expect(admittedV42.workspace?.baseline?.advancedContent.schemaVersion).toBe(43);
+  expect(admittedV42.workspace?.advanced.schemaVersion).toBe(44);
+  expect(admittedV42.workspace?.baseline?.advancedContent.schemaVersion).toBe(44);
   expect(validV42).toEqual(validV42Copy);
 
   // 2. Reject preserveAnnotationTextAnchors under raw v42 envelope even with no textClips (active or redo).
@@ -1021,5 +1022,361 @@ it('rejects v43 cut replay that generates a zero-width text anchor and admits no
   expect(reopened.failure).toBeNull();
   expect(reopened.document?.advancedContent.annotationEffects?.textClips?.[0]?.text).toBe(
     'Updated'
+  );
+});
+
+it('fences preserveAudioAnchors on schema v44 while replaying legacy v43 audio Cuts', () => {
+  const project = {
+    name: 'Audio anchor fence',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const clip = (id: string, timelineStart: number, duration: number) => ({
+    id,
+    assetId: `project-asset:${id}`,
+    timelineStart,
+    sourceOffset: 0,
+    duration,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  });
+  const baseV43 = { ...createQuickEditAdvancedState(), schemaVersion: 43 };
+  const baseContentV43 = {
+    ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+    schemaVersion: 43,
+  };
+  const withAudioV43 = {
+    ...baseContentV43,
+    audio: {
+      ...baseContentV43.audio,
+      music: [clip('m-in', 2.5, 1.2), clip('m-across', 4.2, 2), clip('m-after', 8, 1.5)],
+      voiceover: [clip('v-in', 2.5, 1.2), clip('v-across', 4.2, 2), clip('v-after', 8, 1.5)],
+    },
+  };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const legacyCutOp = {
+    id: 'op-legacy-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+    preserveVoiceoverAnchors: true as const,
+  };
+  const afterLegacyCut = {
+    ...withAudioV43,
+    audio: {
+      ...withAudioV43.audio,
+      voiceoverSegments: buildReviewTimeMap(10, [cut]),
+      music: [{ ...clip('m-across', 2, 2) }, { ...clip('m-after', 5, 1.5) }],
+      voiceover: [{ ...clip('v-across', 2, 2) }, { ...clip('v-after', 5, 1.5) }],
+    },
+  };
+  const editedAfterLegacy = {
+    ...afterLegacyCut,
+    audio: {
+      ...afterLegacyCut.audio,
+      music: afterLegacyCut.audio.music.map((item) => ({ ...item, volume: 0.7 })),
+    },
+  };
+  // 1. Legacy v43 Cut + redo tail replays without before-mismatch or synthetic sourceAnchor.
+  for (const cursor of [0, 1, 2, 3]) {
+    const legacy = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseV43,
+      history: [
+        {
+          id: 'op0',
+          at: 1,
+          target: 'advancedContent',
+          before: baseContentV43,
+          after: withAudioV43,
+        },
+        legacyCutOp,
+        {
+          id: 'op2',
+          at: 3,
+          target: 'advancedContent',
+          before: afterLegacyCut,
+          after: editedAfterLegacy,
+        },
+      ],
+      cursor,
+    });
+    expect(legacy.failure).toBeNull();
+    expect(legacy.workspace?.advanced.schemaVersion).toBe(44);
+    if (cursor >= 2) {
+      expect(legacy.document?.advancedContent.audio.music.map((item) => item.id)).toEqual([
+        'm-across',
+        'm-after',
+      ]);
+      expect(legacy.document?.advancedContent.audio.music[0]?.sourceAnchor).toBeUndefined();
+    }
+  }
+
+  // 2. Reject preserveAudioAnchors under raw v43 envelope (advanced or complete baseline).
+  const flaggedCutOp = { ...legacyCutOp, id: 'op-v44-cut', preserveAudioAnchors: true as const };
+  for (const cursor of [0, 1]) {
+    const oldAdvanced = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseV43,
+      history: [flaggedCutOp],
+      cursor,
+    });
+    expect(oldAdvanced.workspace).toBeNull();
+    expect(oldAdvanced.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+
+    const oldBaseline = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 4,
+      project,
+      advanced: createQuickEditAdvancedState(),
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: baseContentV43,
+      },
+      history: [flaggedCutOp],
+      cursor,
+    });
+    expect(oldBaseline.workspace).toBeNull();
+    expect(oldBaseline.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+  }
+
+  // 3. Admit v44 Cut with preserveAudioAnchors preserving inside/across/after clips.
+  const v44Advanced = {
+    ...createQuickEditAdvancedState(),
+    audio: withAudioV43.audio,
+  };
+  const admittedV44 = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: v44Advanced,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(v44Advanced),
+    },
+    history: [flaggedCutOp],
+    cursor: 1,
+  });
+  expect(admittedV44.failure).toBeNull();
+  expect(admittedV44.document?.advancedContent.audio.music.map((item) => item.id)).toEqual([
+    'm-in',
+    'm-across',
+    'm-after',
+  ]);
+  expect(admittedV44.document?.advancedContent.audio.voiceover.map((item) => item.id)).toEqual([
+    'v-in',
+    'v-across',
+    'v-after',
+  ]);
+  expect(admittedV44.document?.advancedContent.audio.music[0]?.sourceAnchor).toEqual([
+    { start: 2.5, end: 3.7, offset: 0, duration: 1.2 },
+  ]);
+});
+
+it('rejects raw v44 redo Cut exceeding generated audio anchor budget and gates sourceAnchor rate on v44', () => {
+  const project = {
+    name: 'Audio anchor budget & rate gate',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  // 1. Compact raw v44 workspace with over-budget flagged Cut in unapplied redo suffix (cursor 0).
+  const speeds = Array.from({ length: 85 }, (_, index) => ({
+    id: `spd-${index}`,
+    kind: 'speed' as const,
+    start: index * 2 + 1,
+    end: index * 2 + 2,
+    requestedStart: index * 2 + 1,
+    requestedEnd: index * 2 + 2,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const manyClips = Array.from({ length: 100 }, (_, index) => ({
+    id: `m-${index}`,
+    assetId: `project-asset:m-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 150,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  }));
+  const overBudgetAdvanced = {
+    ...createQuickEditAdvancedState(),
+    audio: {
+      original: { muted: false, volume: 1 },
+      voiceover: [],
+      music: manyClips,
+    },
+  };
+  const redoOverBudget = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    source: { ...workspace().source, duration: 200 },
+    advanced: overBudgetAdvanced,
+    baseline: {
+      annotations: [],
+      edits: speeds,
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(overBudgetAdvanced),
+    },
+    history: [
+      {
+        id: 'redo-cut-over-budget',
+        at: 2,
+        target: 'edit' as const,
+        before: null,
+        after: {
+          id: 'cut-tail',
+          kind: 'cut' as const,
+          start: 198,
+          end: 199,
+          requestedStart: 198,
+          requestedEnd: 199,
+        },
+        preserveVoiceoverAnchors: true as const,
+        preserveAudioAnchors: true as const,
+      },
+    ],
+    cursor: 0,
+  });
+  expect(redoOverBudget.workspace).toBeNull();
+  expect(redoOverBudget.failure).toMatchObject({
+    check: 'history-replay',
+    reason: 'voiceover-invalid',
+    operationIndex: 0,
+    target: 'edit',
+  });
+
+  // 2. sourceAnchor[].rate is rejected under raw v43 in advanced, baseline, and advancedContent ops, admitted on v44.
+  const segments = buildReviewTimeMap(10, [
+    {
+      id: 'spd-2x',
+      kind: 'speed',
+      start: 2,
+      end: 6,
+      requestedStart: 2,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+    { id: 'cut-1', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+  ]);
+  const ratedClip = {
+    id: 'v-rated',
+    assetId: 'project-asset:v-rated',
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 2,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    sourceAnchor: [
+      { start: 2, end: 3, offset: 0, duration: 0.5, rate: 2 },
+      { start: 3, end: 6, offset: 0.5, duration: 1.5 },
+    ],
+  };
+  const ratedAudio = {
+    original: { muted: false, volume: 1 },
+    voiceover: [ratedClip],
+    music: [],
+    voiceoverSegments: segments,
+  };
+  const ratedAdvanced = { ...createQuickEditAdvancedState(), audio: ratedAudio };
+  const ratedContent = reviewAdvancedContentBaseline(ratedAdvanced);
+  const baseV43 = { ...createQuickEditAdvancedState(), schemaVersion: 43 };
+  const baseContentV43 = {
+    ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+    schemaVersion: 43,
+  };
+
+  // Raw v43 advanced state carrying sourceAnchor[].rate is rejected.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: { ...ratedAdvanced, schemaVersion: 43 },
+      history: [],
+      cursor: 0,
+    }).workspace
+  ).toBeNull();
+
+  // Raw v43 baseline.advancedContent carrying sourceAnchor[].rate is rejected.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 4,
+      project,
+      advanced: createQuickEditAdvancedState(),
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: { ...ratedContent, schemaVersion: 43 },
+      },
+      history: [],
+      cursor: 0,
+    }).workspace
+  ).toBeNull();
+
+  // Raw v43 advancedContent history op carrying sourceAnchor[].rate is rejected.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseV43,
+      history: [
+        {
+          id: 'op-rated-v43',
+          at: 1,
+          target: 'advancedContent',
+          before: baseContentV43,
+          after: { ...ratedContent, schemaVersion: 43 },
+        },
+      ],
+      cursor: 1,
+    }).workspace
+  ).toBeNull();
+
+  // Raw v44 workspace carrying sourceAnchor[].rate is admitted cleanly.
+  const admittedRated = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: ratedAdvanced,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: ratedContent,
+    },
+    history: [],
+    cursor: 0,
+  });
+  expect(admittedRated.failure).toBeNull();
+  expect(admittedRated.document?.advancedContent.audio.voiceover[0]?.sourceAnchor?.[0]?.rate).toBe(
+    2
   );
 });

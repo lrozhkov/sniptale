@@ -17,4 +17,6 @@ export interface QuickEditVoiceoverAnchor {
   end: number;
   offset: number;
   duration: number;
+  /** Effective video Speed rate captured under a Cut; omitted on 1x spans. */
+  rate?: number;
 }

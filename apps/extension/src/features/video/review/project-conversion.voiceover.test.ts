@@ -569,3 +569,125 @@ it('transfers crossing voiceover and later music through a freeze without playin
     )
   ).toBe(true);
 });
+
+it('transfers v44 cut-over-speed takes losslessly to Montage and preserves phase across edits', async () => {
+  const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
+  const { applyProjectSourceVoiceoverEdit } = await import('../project/source-voiceover');
+  const { editSourceVoiceoverTiming } = await import('../project/source-voiceover-timing');
+  const input = externalAudioFixture();
+  input.document.edits = [];
+  input.document.advancedContent.audio.voiceover = [];
+  input.document.advancedContent.audio.music = [];
+  const speedEdit = {
+    id: 'spd-2-3',
+    kind: 'speed' as const,
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+    rate: 2 as const,
+    audio: 'mute' as const,
+  };
+  input.document = applyReviewOperation(
+    input.document,
+    {
+      id: 'op-spd',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: speedEdit,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    input.source
+  );
+  input.document.advancedContent.audio.voiceover = [
+    {
+      id: 'voice',
+      assetId: 'project-asset:gallery',
+      timelineStart: 2,
+      sourceOffset: 0,
+      duration: 3,
+      tempo: 1,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      timeDomain: 'result',
+    },
+  ];
+  input.document.advancedContent.audio.music = [
+    {
+      id: 'music',
+      assetId: 'project-asset:gallery',
+      timelineStart: 2,
+      sourceOffset: 0,
+      duration: 3,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      timeDomain: 'result',
+    },
+  ];
+  input.document.advancedContent.audio.original.mutes = [
+    { id: 'mute-v', kind: 'take', clipId: 'voice' },
+  ];
+  input.document = applyReviewOperation(
+    input.document,
+    {
+      id: 'op-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: { id: 'cut-2-3', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    input.source
+  );
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  expect(result.status).toBe('prepared');
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  const reopened = parseHydratableVideoProject(JSON.parse(JSON.stringify(result.project)))!;
+  expect(reopened).toEqual(result.project);
+  expect(reopened.version).toBe(37);
+  expect(isExportReadyVideoProject(reopened)).toBe(true);
+  for (const doc of reopened.sourceVoiceoverDocuments!) {
+    expect(doc.reference.at(-1)!.sourceEnd).toBe(8);
+    expect(
+      doc.reference.some(
+        (part) => part.kind === 'speed' && part.sourceStart === 2 && part.sourceEnd === 3
+      )
+    ).toBe(true);
+    expect(doc.take.sourceAnchor!.every((span) => !('rate' in span))).toBe(true);
+  }
+  const playback = planProjectSourceVoiceoverPlayback(reopened);
+  for (const trackId of ['voice-track', 'music-track']) {
+    const entries = playback.filter((item) => item.trackId === trackId).map((item) => item.entry);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]).toMatchObject({ timelineStart: 2, sourceOffset: 0.5, duration: 2.5 });
+  }
+  const origAudio = reopened.clips.find(
+    (clip) =>
+      clip.type === 'AUDIO' && clip.assetId === input.seed.assets[0]!.id && clip.startTime === 2
+  )!;
+  expect(getProjectOriginalAudioRanges(reopened, origAudio)).toEqual([
+    { start: 2, end: 4.5, volume: 0 },
+  ]);
+
+  // Ordinary subsequent Montage timing edit retains exact cut-speed phase.
+  const voiceDoc = reopened.sourceVoiceoverDocuments!.find((doc) => doc.trackId === 'voice-track')!;
+  const trimmed = editSourceVoiceoverTiming(voiceDoc, { kind: 'end', time: 2 }, 4)!;
+  const mutated = applyProjectSourceVoiceoverEdit(reopened, voiceDoc, { take: trimmed });
+  expect(mutated.ok).toBe(true);
+  if (!mutated.ok) throw new Error('Expected edit to succeed');
+  const editedPlayback = planProjectSourceVoiceoverPlayback(mutated.project).filter(
+    (item) => item.trackId === 'voice-track'
+  );
+  expect(editedPlayback[0]!.entry).toMatchObject({
+    timelineStart: 2,
+    sourceOffset: 0.5,
+    duration: 1.5,
+  });
+  expect(input).toEqual(before);
+});

@@ -669,3 +669,77 @@ it('retains original mute playback data across clock-only owner rerenders and re
     vi.unstubAllGlobals();
   }
 });
+
+it('preserves lazy result-clock music imports while flagging cut-suppressed anchored music', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let audio: QuickEditAudioState = {
+    original: { muted: false, volume: 1 },
+    voiceover: [],
+    music: [],
+  };
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const root = createRoot(document.createElement('div'));
+  let hook!: ReturnType<typeof useReviewAudio>;
+  function Harness() {
+    hook = useReviewAudio({
+      audio,
+      timelineDuration: 7,
+      sourceDuration: 10,
+      edits: [cut],
+      selectedId: 'm-inside',
+      setAudio: (update) => {
+        audio = update(audio);
+      },
+    });
+    return null;
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const resultImport = {
+      ...createQuickEditAudioClip({
+        id: 'm-result',
+        assetId: 'asset-r',
+        timelineStart: 1,
+        duration: 2,
+        endMax: 7,
+      }),
+      timeDomain: 'result' as const,
+    };
+    act(() => hook.addImported(resultImport, 'music'));
+    expect(audio.music[0]).toMatchObject({ id: 'm-result', timeDomain: 'result' });
+    expect(audio.music[0]?.sourceAnchor).toBeUndefined();
+    expect(audio.voiceoverSegments).toBeUndefined();
+
+    const anchored = {
+      ...createQuickEditAudioClip({
+        id: 'm-inside',
+        assetId: 'asset-m',
+        timelineStart: 2.5,
+        duration: 1.2,
+        endMax: 10,
+      }),
+      sourceAnchor: [{ start: 2.5, end: 3.7, offset: 0, duration: 1.2 }],
+    };
+    act(() => hook.addImported(anchored, 'music'));
+    expect(audio.voiceoverSegments).toEqual(buildReviewTimeMap(10, [cut]));
+    expect(audio.music[1]?.sourceAnchor).toEqual([
+      { start: 2.5, end: 3.7, offset: 0, duration: 1.2 },
+    ]);
+    act(() => root.render(<Harness />));
+    expect(hook.selected?.lane).toBe('music');
+    expect(hook.selected?.cutSuppressed).toBe(true);
+    // Moving the unanchored clip in a mixed-clock lane clamps to result timelineDuration (7), not sourceEnd (10).
+    act(() => hook.moveClip('music', 'm-result', 9));
+    expect(audio.music[0]?.timelineStart).toBe(5);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

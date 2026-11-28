@@ -3,9 +3,67 @@ import {
   reviewVoiceoverSampleDelta,
   reviewVoiceoverSourceAtOffset,
 } from './voiceover-timing';
+import { MAX_AUDIO_ANCHOR_SPANS_PER_CLIP } from './voiceover-validation';
 import type { QuickEditAudioClip, QuickEditVoiceoverAnchor } from './advanced/types';
 import type { ReviewTimeSegment } from './timeline';
 import type { ReviewEdit } from './types';
+
+/** Shared work and allocation budget for generated audio anchors during Cut/redo replay. */
+export interface AudioAnchorConversionBudget {
+  remainingSpans: number;
+  remainingSteps: number;
+}
+
+/** First segment with resultEnd > start; valid because buildReviewTimeMap result times are monotonic. */
+function firstSegmentEndingAfterResult(map: readonly ReviewTimeSegment[], start: number): number {
+  let low = 0;
+  let high = map.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (map[mid]!.resultEnd <= start) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** First segment with sourceEnd >= source (lands at or just before any freeze at source). */
+function firstSegmentAtOrAfterSource(map: readonly ReviewTimeSegment[], source: number): number {
+  let low = 0;
+  let high = map.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (map[mid]!.sourceEnd < source) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** First segment with sourceEnd > source (skips zero-width freezes at source). */
+function firstSegmentEndingAfterSource(map: readonly ReviewTimeSegment[], source: number): number {
+  let low = 0;
+  let high = map.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (map[mid]!.sourceEnd <= source) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** First anchor whose end is strictly greater than source. */
+function firstAnchorEndingAfterSource(
+  anchors: readonly QuickEditVoiceoverAnchor[],
+  source: number
+): number {
+  let low = 0;
+  let high = anchors.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (anchors[mid]!.end <= source) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
 
 /**
  * Replaces creation-time compensation with native sample timing when a new Speed
@@ -30,17 +88,21 @@ export function normalizeReviewVoiceoverTempo(
   )
     return clip;
   const anchors = clip.sourceAnchor;
-  if (
-    !anchors.some((span) => Math.abs(span.end - span.start - span.duration) > 1e-7) ||
-    !anchors.some((span) =>
+  const hasUnratedCompensation = anchors.some(
+    (span) => span.rate === undefined && Math.abs(span.end - span.start - span.duration) > 1e-7
+  );
+  const overlapsUnrated = anchors.some(
+    (span) =>
+      span.rate === undefined &&
       [previous, next].some((edit) => edit && span.start < edit.end && span.end > edit.start)
-    )
-  )
-    return clip;
+  );
+  if (!hasUnratedCompensation || !overlapsUnrated) return clip;
   let start = anchors[0]!.start;
   const normalized = anchors.map((span, index) => {
-    const end = start + span.duration;
-    const result = { ...span, start, end };
+    const keepRated = span.rate !== undefined && Math.abs(start - span.start) < 1e-7;
+    const end = start + (keepRated ? span.end - span.start : span.duration);
+    const { rate: _rate, ...rest } = span;
+    const result = keepRated ? { ...span, start, end } : { ...rest, start, end };
     const following = anchors[index + 1];
     start = end + (following ? following.start - span.end : 0);
     return result;
@@ -48,19 +110,31 @@ export function normalizeReviewVoiceoverTempo(
   return { ...clip, sourceAnchor: normalized };
 }
 
-/** Captures the original video placement without trimming the audio asset or dropping a record. */
-export function anchorReviewVoiceover(
+/** Bounded version of anchorReviewVoiceover; returns null before exceeding budget. */
+export function anchorReviewVoiceoverBounded(
   clip: QuickEditAudioClip,
-  map: readonly ReviewTimeSegment[]
-): QuickEditAudioClip {
+  map: readonly ReviewTimeSegment[],
+  budget: AudioAnchorConversionBudget
+): QuickEditAudioClip | null {
   if (clip.timeDomain === 'result' || clip.sourceAnchor || clip.dormant) return clip;
   const tempo = clip.tempo ?? 1;
+  const clipStart = clip.timelineStart;
+  const clipEnd = clipStart + clip.duration / tempo;
   const anchors: QuickEditVoiceoverAnchor[] = [];
-  for (const segment of map) {
+  const startIndex = firstSegmentEndingAfterResult(map, clipStart);
+  for (let i = startIndex; i < map.length; i += 1) {
+    const segment = map[i]!;
+    if (segment.resultStart >= clipEnd) break;
+    budget.remainingSteps -= 1;
+    if (budget.remainingSteps < 0) return null;
     if (segment.kind === 'cut' || segment.kind === 'freeze') continue;
-    const start = Math.max(clip.timelineStart, segment.resultStart);
-    const end = Math.min(clip.timelineStart + clip.duration / tempo, segment.resultEnd);
+    const start = Math.max(clipStart, segment.resultStart);
+    const end = Math.min(clipEnd, segment.resultEnd);
     if (end <= start) continue;
+    if (Number.isFinite(budget.remainingSpans) && anchors.length >= MAX_AUDIO_ANCHOR_SPANS_PER_CLIP)
+      return null;
+    budget.remainingSpans -= 1;
+    if (budget.remainingSpans < 0) return null;
     anchors.push({
       start:
         start === segment.resultStart
@@ -70,7 +144,7 @@ export function anchorReviewVoiceover(
         end === segment.resultEnd
           ? segment.sourceEnd
           : segment.sourceStart + (end - segment.resultStart) * segment.rate,
-      offset: (start - clip.timelineStart) * tempo,
+      offset: (start - clipStart) * tempo,
       duration: (end - start) * tempo,
     });
   }
@@ -79,7 +153,11 @@ export function anchorReviewVoiceover(
   // Preserve an authored tail beyond the current video end instead of silently trimming it.
   const offset = covered ? covered.offset + covered.duration : 0;
   if (last && clip.duration - offset > 1e-7) {
-    const start = covered?.end ?? last.sourceEnd + Math.max(0, clip.timelineStart - last.resultEnd);
+    if (Number.isFinite(budget.remainingSpans) && anchors.length >= MAX_AUDIO_ANCHOR_SPANS_PER_CLIP)
+      return null;
+    budget.remainingSpans -= 1;
+    if (budget.remainingSpans < 0) return null;
+    const start = covered?.end ?? last.sourceEnd + Math.max(0, clipStart - last.resultEnd);
     anchors.push({
       start,
       end: start + (clip.duration - offset) / tempo,
@@ -93,6 +171,244 @@ export function anchorReviewVoiceover(
   return anchors.length
     ? { ...clip, timelineStart: anchors[0]!.start, sourceAnchor: anchors }
     : clip;
+}
+
+/** Captures the original video placement without trimming the audio asset or dropping a record. */
+export function anchorReviewVoiceover(
+  clip: QuickEditAudioClip,
+  map: readonly ReviewTimeSegment[]
+): QuickEditAudioClip {
+  return anchorReviewVoiceoverBounded(clip, map, {
+    remainingSpans: Number.POSITIVE_INFINITY,
+    remainingSteps: Number.POSITIVE_INFINITY,
+  })!;
+}
+
+/** True when a result-time interval overlaps any inserted freeze hold. */
+export function resultRangeOverlapsFreeze(
+  start: number,
+  end: number,
+  map: readonly ReviewTimeSegment[]
+): boolean {
+  if (end <= start) return false;
+  for (let i = firstSegmentEndingAfterResult(map, start); i < map.length; i += 1) {
+    const segment = map[i]!;
+    if (segment.resultStart >= end) break;
+    if (segment.kind === 'freeze' && start < segment.resultEnd && end > segment.resultStart)
+      return true;
+  }
+  return false;
+}
+
+/**
+ * Bounded conversion of a result-clock audio clip onto the source clock when it does not
+ * overlap any inserted freeze hold. Returns null before allocating over budget.
+ */
+export function anchorReviewAudioClipBounded(
+  clip: QuickEditAudioClip,
+  map: readonly ReviewTimeSegment[],
+  budget: AudioAnchorConversionBudget
+): QuickEditAudioClip | null {
+  if (clip.sourceAnchor || clip.dormant) return clip;
+  if (clip.timeDomain !== 'result') return anchorReviewVoiceoverBounded(clip, map, budget);
+  const tempo = clip.tempo ?? 1;
+  const clipStart = clip.timelineStart;
+  const clipEnd = clipStart + clip.duration / tempo;
+  for (let i = firstSegmentEndingAfterResult(map, clipStart); i < map.length; i += 1) {
+    const segment = map[i]!;
+    if (segment.resultStart >= clipEnd) break;
+    budget.remainingSteps -= 1;
+    if (budget.remainingSteps < 0) return null;
+    if (segment.kind === 'freeze' && clipStart < segment.resultEnd && clipEnd > segment.resultStart)
+      return clip;
+  }
+  const { timeDomain: _timeDomain, ...sourceClip } = clip;
+  const anchored = anchorReviewVoiceoverBounded(sourceClip, map, budget);
+  if (!anchored) return null;
+  return anchored.sourceAnchor ? anchored : clip;
+}
+
+/**
+ * Anchors a result-clock audio clip on the source clock when it does not overlap
+ * any inserted freeze hold; clips overlapping or inside a hold remain in result time.
+ */
+export function anchorReviewAudioClip(
+  clip: QuickEditAudioClip,
+  map: readonly ReviewTimeSegment[]
+): QuickEditAudioClip {
+  return anchorReviewAudioClipBounded(clip, map, {
+    remainingSpans: Number.POSITIVE_INFINITY,
+    remainingSteps: Number.POSITIVE_INFINITY,
+  })!;
+}
+
+/**
+ * Captures the effective pre-Cut Speed rate on any newly or still cut source interval of an
+ * anchored clip during a flagged v44 Cut operation, and clears obsolete rates on uncut spans.
+ * Walks clip.sourceAnchor in a single bounded pass without allocating an unbounded pre-Cut array.
+ * Returns null if the generated spans or segment visits exceed budget.
+ */
+export function captureReviewAudioCutPhase(
+  clip: QuickEditAudioClip,
+  previous: readonly ReviewTimeSegment[],
+  next: readonly ReviewTimeSegment[],
+  budget: AudioAnchorConversionBudget
+): QuickEditAudioClip | null {
+  const original = clip.sourceAnchor;
+  if (!original?.length || clip.dormant || !previous.length || !next.length) return clip;
+  const hasStoredRate = original.some((span) => span.rate !== undefined);
+  if (!hasStoredRate) {
+    const overlapsSpeed = cutOverlapsPreviousSpeed(previous, next, original[0]!.start, budget);
+    if (overlapsSpeed === null) return null;
+    if (!overlapsSpeed) return clip;
+  }
+
+  const tempo = clip.tempo ?? 1;
+  const groups: QuickEditVoiceoverAnchor[] = [];
+  for (const anchor of original) {
+    budget.remainingSteps -= 1;
+    if (budget.remainingSteps < 0) return null;
+    const prev = groups.at(-1);
+    if (prev && Math.abs(prev.end - anchor.start) < 1e-7) {
+      prev.end = anchor.end;
+      prev.duration += anchor.duration;
+    } else groups.push({ ...anchor });
+  }
+  const anchors: QuickEditVoiceoverAnchor[] = [];
+  let previousEnd: number | undefined;
+  let nextIndex = 0;
+  let prevIndex = 0;
+  let ratedIndex = 0;
+  let anyRated = false;
+  for (const [index, group] of groups.entries()) {
+    let source =
+      previousEnd === undefined ? group.start : previousEnd + group.start - groups[index - 1]!.end;
+    let offset = group.offset;
+    let remaining = group.duration;
+    if (index === 0 || (nextIndex < next.length && next[nextIndex]!.sourceStart > source)) {
+      nextIndex = firstSegmentEndingAfterSource(next, source);
+    }
+    if (index === 0 || (prevIndex < previous.length && previous[prevIndex]!.sourceStart > source)) {
+      prevIndex = firstSegmentEndingAfterSource(previous, source);
+    }
+    if (
+      hasStoredRate &&
+      ratedIndex > 0 &&
+      ratedIndex < original.length &&
+      original[ratedIndex]!.start > source
+    ) {
+      ratedIndex = firstAnchorEndingAfterSource(original, source);
+    }
+    do {
+      budget.remainingSteps -= 1;
+      if (budget.remainingSteps < 0) return null;
+      while (nextIndex < next.length && next[nextIndex]!.sourceEnd <= source) {
+        nextIndex += 1;
+        budget.remainingSteps -= 1;
+        if (budget.remainingSteps < 0) return null;
+      }
+      const nextCand = next[nextIndex];
+      const nextPart =
+        nextCand && source >= nextCand.sourceStart && source < nextCand.sourceEnd
+          ? nextCand
+          : undefined;
+      let rate = nextPart?.kind === 'speed' ? nextPart.rate : 1;
+      let boundary = nextPart ? nextPart.sourceEnd : Number.POSITIVE_INFINITY;
+      let preserveRate = false;
+      if (nextPart?.kind === 'cut') {
+        while (prevIndex < previous.length && previous[prevIndex]!.sourceEnd <= source) {
+          prevIndex += 1;
+          budget.remainingSteps -= 1;
+          if (budget.remainingSteps < 0) return null;
+        }
+        const prevCand = previous[prevIndex];
+        const prevPart =
+          prevCand && source >= prevCand.sourceStart && source < prevCand.sourceEnd
+            ? prevCand
+            : undefined;
+        if (prevPart?.kind === 'speed') {
+          rate = prevPart.rate;
+          boundary = Math.min(nextPart.sourceEnd, prevPart.sourceEnd);
+          preserveRate = true;
+        } else if (prevPart?.kind === 'cut') {
+          const cutBoundary = Math.min(nextPart.sourceEnd, prevPart.sourceEnd);
+          if (hasStoredRate) {
+            while (
+              ratedIndex < original.length &&
+              (original[ratedIndex]!.rate === undefined || original[ratedIndex]!.end <= source)
+            ) {
+              ratedIndex += 1;
+              budget.remainingSteps -= 1;
+              if (budget.remainingSteps < 0) return null;
+            }
+            const rated = original[ratedIndex];
+            if (rated && rated.start <= source && source < rated.end) {
+              rate = rated.rate!;
+              boundary = Math.min(cutBoundary, rated.end);
+              preserveRate = true;
+            } else if (rated && rated.start > source && rated.start < cutBoundary) {
+              boundary = rated.start;
+            } else {
+              boundary = cutBoundary;
+            }
+          } else {
+            boundary = cutBoundary;
+          }
+        } else if (prevPart) {
+          boundary = Math.min(nextPart.sourceEnd, prevPart.sourceEnd);
+        }
+      }
+      if (preserveRate) anyRated = true;
+      if (anchors.length >= MAX_AUDIO_ANCHOR_SPANS_PER_CLIP) return null;
+      budget.remainingSpans -= 1;
+      if (budget.remainingSpans < 0) return null;
+      const capacity = nextPart ? ((boundary - source) * tempo) / rate : remaining;
+      const duration = Math.min(remaining, capacity);
+      const end = nextPart && remaining >= capacity ? boundary : source + (duration * rate) / tempo;
+      anchors.push({
+        start: source,
+        end,
+        offset,
+        duration,
+        ...(preserveRate ? { rate } : {}),
+      });
+      source = end;
+      offset += duration;
+      remaining -= duration;
+    } while (remaining > 1e-7);
+    previousEnd = source;
+  }
+  if (!hasStoredRate && !anyRated) return clip;
+  return { ...clip, timelineStart: anchors[0]!.start, sourceAnchor: anchors };
+}
+
+/** True when any cut in next at or after fromSource overlaps a non-unit Speed in previous. */
+function cutOverlapsPreviousSpeed(
+  previous: readonly ReviewTimeSegment[],
+  next: readonly ReviewTimeSegment[],
+  fromSource: number,
+  budget: AudioAnchorConversionBudget
+): boolean | null {
+  let prevIndex = firstSegmentEndingAfterSource(previous, fromSource);
+  for (let i = firstSegmentEndingAfterSource(next, fromSource); i < next.length; i += 1) {
+    const part = next[i]!;
+    budget.remainingSteps -= 1;
+    if (budget.remainingSteps < 0) return null;
+    if (part.kind !== 'cut') continue;
+    while (prevIndex < previous.length && previous[prevIndex]!.sourceEnd <= part.sourceStart) {
+      prevIndex += 1;
+      budget.remainingSteps -= 1;
+      if (budget.remainingSteps < 0) return null;
+    }
+    for (let j = prevIndex; j < previous.length; j += 1) {
+      const prevPart = previous[j]!;
+      if (prevPart.sourceStart >= part.sourceEnd) break;
+      budget.remainingSteps -= 1;
+      if (budget.remainingSteps < 0) return null;
+      if (prevPart.kind === 'speed') return true;
+    }
+  }
+  return false;
 }
 
 /** Places new source-authored audio through Cut (1x) and Speed, retaining every sample. */
@@ -132,12 +448,19 @@ export function isReviewVoiceoverCut(
   clip: QuickEditAudioClip,
   map?: readonly ReviewTimeSegment[]
 ): boolean {
-  return !!clip.sourceAnchor?.some((anchor) =>
-    map?.some(
-      (part) =>
-        part.kind === 'cut' && anchor.start < part.sourceEnd && anchor.end > part.sourceStart
-    )
-  );
+  const anchors = clip.sourceAnchor;
+  if (!anchors?.length || !map?.length) return false;
+  let segIndex = firstSegmentEndingAfterSource(map, anchors[0]!.start);
+  for (const anchor of anchors) {
+    while (segIndex < map.length && map[segIndex]!.sourceEnd <= anchor.start) segIndex += 1;
+    for (let i = segIndex; i < map.length; i += 1) {
+      const part = map[i]!;
+      if (part.sourceStart >= anchor.end) break;
+      if (part.kind === 'cut' && anchor.start < part.sourceEnd && anchor.end > part.sourceStart)
+        return true;
+    }
+  }
+  return false;
 }
 
 /** Visible recording slices retain sample offsets and fade phase; stored recordings remain whole. */
@@ -170,17 +493,35 @@ function crossesContinuousAudio(
   anchors: readonly QuickEditVoiceoverAnchor[],
   time: number
 ): boolean {
-  if (anchors.some((span) => span.start < time && time < span.end)) return true;
-  return anchors.some(
-    (left) =>
-      left.start < time &&
-      Math.abs(left.end - time) < 1e-7 &&
-      anchors.some(
-        (right) =>
-          Math.abs(right.start - time) < 1e-7 &&
-          right.end > time &&
-          Math.abs(left.offset + left.duration - right.offset) < 1e-7
-      )
+  let low = 0;
+  let high = anchors.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (anchors[mid]!.end <= time - 1e-7) low = mid + 1;
+    else high = mid;
+  }
+  const span = anchors[low];
+  if (!span) return false;
+  if (span.start < time && time < span.end) return true;
+  if (span.start < time && Math.abs(span.end - time) < 1e-7) {
+    const right = anchors[low + 1];
+    return Boolean(
+      right &&
+      Math.abs(right.start - time) < 1e-7 &&
+      right.end > time &&
+      Math.abs(span.offset + span.duration - right.offset) < 1e-7
+    );
+  }
+  return false;
+}
+
+/** Freeze holds whose insertion point crosses one continuous anchored audio span. */
+export function reviewVoiceoverCrossingFreezes(
+  anchors: readonly QuickEditVoiceoverAnchor[],
+  map: readonly ReviewTimeSegment[]
+): ReviewTimeSegment[] {
+  return map.filter(
+    (part) => part.kind === 'freeze' && crossesContinuousAudio(anchors, part.sourceStart)
   );
 }
 
@@ -192,46 +533,61 @@ export function projectReviewVoiceoverAnchors(
   holdPolicy: 'continue' | 'source' | 'fill' = 'continue'
 ): QuickEditAudioClip[] {
   const { sourceAnchor: _anchor, ...recording } = clip;
-  const crossingHolds = map.filter(
-    (part) => part.kind === 'freeze' && crossesContinuousAudio(anchors, part.sourceStart)
-  );
+  const crossingHolds = reviewVoiceoverCrossingFreezes(anchors, map);
+  const crossingHoldSet = new Set(crossingHolds);
   const tempo = clip.tempo ?? 1;
   const filledSamples =
     holdPolicy === 'fill'
       ? crossingHolds.reduce((sum, part) => sum + (part.resultEnd - part.resultStart) * tempo, 0)
       : 0;
-  const slices = anchors.flatMap((anchor, anchorIndex) =>
-    map.flatMap((part) => {
-      if (part.kind === 'cut') return [];
-      const filling = part.kind === 'freeze';
-      if (
-        filling &&
-        (holdPolicy !== 'fill' ||
-          !crossingHolds.includes(part) ||
-          anchor.start > part.sourceStart ||
-          anchor.end <= part.sourceStart)
+  const slices: QuickEditAudioClip[] = [];
+  if (anchors.length && map.length) {
+    let segIndex = firstSegmentAtOrAfterSource(map, anchors[0]!.start);
+    let holdIndex = 0;
+    let runningDelay = 0;
+    for (let anchorIndex = 0; anchorIndex < anchors.length; anchorIndex += 1) {
+      const anchor = anchors[anchorIndex]!;
+      while (
+        segIndex < map.length &&
+        map[segIndex]!.sourceEnd <= anchor.start &&
+        !(map[segIndex]!.kind === 'freeze' && map[segIndex]!.sourceStart === anchor.start)
       )
-        return [];
-      const start = Math.max(anchor.start, part.sourceStart);
-      const end = Math.min(anchor.end, part.sourceEnd);
-      if (!filling && end <= start) return [];
-      const assetPerSource = anchor.duration / (anchor.end - anchor.start);
-      const assetOffset = anchor.offset + (start - anchor.start) * assetPerSource;
-      const duration = filling ? part.resultEnd - part.resultStart : (end - start) / part.rate;
-      const placedStart = filling
-        ? part.resultStart
-        : part.resultStart + (start - part.sourceStart) / part.rate;
-      const insertedDelay =
-        holdPolicy !== 'source'
-          ? crossingHolds.reduce(
-              (delay, hold) =>
-                delay +
-                (hold.resultEnd <= placedStart + 1e-7 ? hold.resultEnd - hold.resultStart : 0),
-              0
-            )
-          : 0;
-      return [
-        {
+        segIndex += 1;
+      for (let i = segIndex; i < map.length; i += 1) {
+        const part = map[i]!;
+        if (part.sourceStart >= anchor.end) break;
+        if (part.kind === 'cut') continue;
+        const filling = part.kind === 'freeze';
+        if (
+          filling &&
+          (holdPolicy !== 'fill' ||
+            !crossingHoldSet.has(part) ||
+            anchor.start > part.sourceStart ||
+            anchor.end <= part.sourceStart)
+        )
+          continue;
+        const start = Math.max(anchor.start, part.sourceStart);
+        const end = Math.min(anchor.end, part.sourceEnd);
+        if (!filling && end <= start) continue;
+        const assetPerSource = anchor.duration / (anchor.end - anchor.start);
+        const assetOffset = anchor.offset + (start - anchor.start) * assetPerSource;
+        const duration = filling ? part.resultEnd - part.resultStart : (end - start) / part.rate;
+        const placedStart = filling
+          ? part.resultStart
+          : part.resultStart + (start - part.sourceStart) / part.rate;
+        let insertedDelay = 0;
+        if (holdPolicy !== 'source') {
+          while (
+            holdIndex < crossingHolds.length &&
+            crossingHolds[holdIndex]!.resultEnd <= placedStart + 1e-7
+          ) {
+            runningDelay +=
+              crossingHolds[holdIndex]!.resultEnd - crossingHolds[holdIndex]!.resultStart;
+            holdIndex += 1;
+          }
+          insertedDelay = runningDelay;
+        }
+        slices.push({
           ...recording,
           id: `${clip.id}:slice:${anchorIndex}:${part.sourceStart}`,
           timelineStart: placedStart - (holdPolicy === 'continue' ? insertedDelay : 0),
@@ -243,10 +599,10 @@ export function projectReviewVoiceoverAnchors(
             offset: assetOffset + (holdPolicy === 'fill' ? insertedDelay * tempo : 0),
             duration: clip.duration + filledSamples,
           },
-        },
-      ];
-    })
-  );
+        });
+      }
+    }
+  }
   const continuous: QuickEditAudioClip[] = [];
   for (const slice of slices) {
     const previous = continuous.at(-1);
@@ -300,9 +656,10 @@ export function reviewVoiceoverNativeTime(
 /** Actual audible duration; raw sample seconds are independent of applied Speed. */
 export function reviewVoiceoverPlaybackDuration(
   clip: QuickEditAudioClip,
-  map?: readonly ReviewTimeSegment[]
+  map?: readonly ReviewTimeSegment[],
+  holdPolicy: 'continue' | 'source' | 'fill' = 'continue'
 ) {
-  return projectReviewVoiceover([clip], map).reduce(
+  return projectReviewVoiceover([clip], map, holdPolicy).reduce(
     (duration, slice) => duration + slice.duration,
     0
   );
@@ -323,6 +680,7 @@ export function moveReviewVoiceover(
     map.some(
       (part) =>
         part.kind !== 'cut' &&
+        part.kind !== 'freeze' &&
         requestedStart >= part.sourceStart &&
         (requestedStart < part.sourceEnd ||
           (requestedStart === sourceDuration && part.sourceEnd === sourceDuration))
@@ -343,6 +701,23 @@ export function moveReviewVoiceover(
   };
 }
 
+/** Excludes zero-width Freeze holds from the move placement clock while keeping Freeze-free maps exact. */
+function compactFreezeFromPlacementMap(
+  map: readonly ReviewTimeSegment[]
+): readonly ReviewTimeSegment[] {
+  if (!map.some((part) => part.kind === 'freeze')) return map;
+  let resultEnd = 0;
+  const compacted: ReviewTimeSegment[] = [];
+  for (const part of map) {
+    if (part.kind === 'freeze') continue;
+    const nextResultEnd =
+      resultEnd + (part.kind === 'cut' ? 0 : (part.sourceEnd - part.sourceStart) / part.rate);
+    compacted.push({ ...part, resultStart: resultEnd, resultEnd: nextResultEnd });
+    resultEnd = nextResultEnd;
+  }
+  return compacted;
+}
+
 function placeAudibleVoiceover(
   clip: QuickEditAudioClip,
   requestedStart: number,
@@ -351,9 +726,11 @@ function placeAudibleVoiceover(
 ): QuickEditAudioClip {
   const duration = clip.duration / (clip.tempo ?? 1);
   const requested = Math.max(0, Math.min(requestedStart, sourceDuration));
-  const segment = map.find(
+  const placementMap = compactFreezeFromPlacementMap(map);
+  const segment = placementMap.find(
     (part) =>
       part.kind !== 'cut' &&
+      part.kind !== 'freeze' &&
       requested >= part.sourceStart &&
       (requested < part.sourceEnd ||
         (requested === sourceDuration && part.sourceEnd === sourceDuration))
@@ -363,7 +740,7 @@ function placeAudibleVoiceover(
     segment.resultStart +
     (Math.min(requested, segment.sourceEnd) - segment.sourceStart) / segment.rate;
   const { sourceAnchor: _anchor, ...recording } = clip;
-  const placed = anchorReviewVoiceover({ ...recording, timelineStart: outputStart }, map);
+  const placed = anchorReviewVoiceover({ ...recording, timelineStart: outputStart }, placementMap);
   return placed;
 }
 
@@ -385,6 +762,80 @@ export function reviewVoiceoverOffset(
   const span = spans.find((part) => time < part.end) ?? spans.at(-1)!;
   if (span !== spans[0] && time < span.start) return span.offset;
   return span.offset + ((time - span.start) * span.duration) / (span.end - span.start);
+}
+
+/**
+ * Inverts a target result-time end back to the source-axis trim position using the clip's
+ * actual projected audible slices, preserving authored gaps, non-crossing Freezes, and Cuts.
+ */
+export function reviewVoiceoverSourceAtResultEnd(
+  clip: QuickEditAudioClip,
+  targetResult: number,
+  map: readonly ReviewTimeSegment[],
+  holdPolicy: 'continue' | 'source' | 'fill' = 'continue'
+): number | null {
+  if (!clip.sourceAnchor?.length || !map.length) return null;
+  const slices = projectReviewVoiceover([clip], map, holdPolicy);
+  if (!slices.length) return null;
+  const last = slices.at(-1)!;
+  const lastEnd = last.timelineStart + last.duration;
+  if (targetResult > lastEnd) {
+    let source = clip.sourceAnchor.at(-1)!.end;
+    let remaining = targetResult - lastEnd;
+    for (
+      let i = firstSegmentEndingAfterSource(map, source);
+      i < map.length && remaining > 0;
+      i += 1
+    ) {
+      const part = map[i]!;
+      const segStart = Math.max(source, part.sourceStart);
+      if (part.kind === 'cut' || part.kind === 'freeze') {
+        source = Math.max(source, part.sourceEnd);
+        continue;
+      }
+      const available = (part.sourceEnd - segStart) / part.rate;
+      if (remaining <= available) return segStart + remaining * part.rate;
+      remaining -= available;
+      source = part.sourceEnd;
+    }
+    return source + remaining;
+  }
+  const tempo = clip.tempo ?? 1;
+  let nativeOffset: number;
+  if (targetResult <= slices[0]!.timelineStart) {
+    nativeOffset = 0.001;
+  } else {
+    const inside = slices.find(
+      (slice) =>
+        targetResult >= slice.timelineStart && targetResult <= slice.timelineStart + slice.duration
+    );
+    if (inside) {
+      nativeOffset = Math.max(
+        0.001,
+        inside.sourceOffset -
+          clip.sourceOffset +
+          (targetResult - inside.timelineStart) * (inside.playbackRate ?? tempo)
+      );
+    } else {
+      let previous = slices[0]!;
+      for (const slice of slices) {
+        if (slice.timelineStart + slice.duration < targetResult) previous = slice;
+        else break;
+      }
+      nativeOffset = Math.max(
+        0.001,
+        previous.sourceOffset -
+          clip.sourceOffset +
+          previous.duration * (previous.playbackRate ?? tempo)
+      );
+    }
+  }
+  const span =
+    clip.sourceAnchor.find((part) => nativeOffset <= part.offset + part.duration + 1e-7) ??
+    clip.sourceAnchor.at(-1)!;
+  return (
+    span.start + (Math.max(0, nativeOffset - span.offset) * (span.end - span.start)) / span.duration
+  );
 }
 
 /** Explicit edge trimming changes the asset range; timeline cuts never call this function. */
@@ -455,6 +906,7 @@ export function trimReviewVoiceoverNative(
               end: span.start + (end - span.offset) * rate,
               offset: start - from,
               duration: end - start,
+              ...(span.rate !== undefined ? { rate: span.rate } : {}),
             },
           ]
         : [];

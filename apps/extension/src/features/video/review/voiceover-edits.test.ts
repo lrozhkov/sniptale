@@ -1,9 +1,13 @@
 import { expect, it } from 'vitest';
 import {
   areReviewVoiceoverSlicesContinuous,
+  anchorReviewAudioClip,
+  anchorReviewAudioClipBounded,
   anchorReviewVoiceover,
   anchorReviewVoiceoverAtSource,
+  captureReviewAudioCutPhase,
   normalizeReviewVoiceoverTempo,
+  resultRangeOverlapsFreeze,
   reviewVoiceoverPlaybackDuration,
   projectReviewVoiceover,
   projectReviewVoiceoverAnchors,
@@ -14,7 +18,9 @@ import {
   reviewVoiceoverRange,
   reviewVoiceoverNativeIntervals,
   reviewVoiceoverNativeTime,
+  reviewVoiceoverSourceAtResultEnd,
 } from './voiceover-edits';
+import { parseReviewAudioClip } from './audio-clip-validation';
 import { parseVoiceoverAnchors, parseVoiceoverSegments } from './voiceover-validation';
 import { buildReviewTimeMap } from './timeline';
 import type { ReviewEdit } from './types';
@@ -599,4 +605,558 @@ it('fills music holds with subsequent asset samples while retaining timeline pla
   const resultClip = { ...clip, timeDomain: 'result' as const };
   expect(projectReviewVoiceover([resultClip], map, 'fill')).toEqual([resultClip]);
   expect(recording.duration).toBe(4);
+});
+
+it('anchors non-hold result audio clips on the source clock and keeps hold-overlapping clips in result time', () => {
+  const hold: ReviewEdit = {
+    id: 'hold',
+    kind: 'freeze',
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  const mapWithFreeze = buildReviewTimeMap(12, [hold]);
+  expect(resultRangeOverlapsFreeze(1, 3, mapWithFreeze)).toBe(false);
+  expect(resultRangeOverlapsFreeze(3, 4, mapWithFreeze)).toBe(false);
+  expect(resultRangeOverlapsFreeze(6, 8, mapWithFreeze)).toBe(false);
+  expect(resultRangeOverlapsFreeze(4.5, 5.5, mapWithFreeze)).toBe(true);
+  expect(resultRangeOverlapsFreeze(3, 5, mapWithFreeze)).toBe(true);
+
+  const beforeHold = anchorReviewAudioClip(
+    { ...clip, id: 'before', timelineStart: 1, duration: 2, timeDomain: 'result' },
+    mapWithFreeze
+  );
+  expect(beforeHold.timeDomain).toBeUndefined();
+  expect(beforeHold.sourceAnchor).toEqual([{ start: 1, end: 3, offset: 0, duration: 2 }]);
+
+  const afterHold = anchorReviewAudioClip(
+    { ...clip, id: 'after', timelineStart: 7, duration: 2, timeDomain: 'result' },
+    mapWithFreeze
+  );
+  expect(afterHold.timeDomain).toBeUndefined();
+  expect(afterHold.sourceAnchor).toEqual([{ start: 5, end: 7, offset: 0, duration: 2 }]);
+  expect(projectReviewVoiceover([afterHold], mapWithFreeze, 'fill')).toMatchObject([
+    { id: 'after', timelineStart: 7, duration: 2, sourceOffset: 2 },
+  ]);
+
+  const insideHold: QuickEditAudioClip = {
+    ...clip,
+    id: 'inside-hold',
+    timelineStart: 4.5,
+    duration: 1,
+    timeDomain: 'result',
+  };
+  expect(anchorReviewAudioClip(insideHold, mapWithFreeze)).toEqual(insideHold);
+  const crossingHold: QuickEditAudioClip = {
+    ...clip,
+    id: 'crossing-hold',
+    timelineStart: 3,
+    duration: 4,
+    timeDomain: 'result',
+  };
+  expect(anchorReviewAudioClip(crossingHold, mapWithFreeze)).toEqual(crossingHold);
+});
+
+it('honors explicit fill vs continue hold policy in reviewVoiceoverPlaybackDuration', () => {
+  const freeze: ReviewEdit = {
+    id: 'hold',
+    kind: 'freeze',
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  const anchored = anchorReviewVoiceover({ ...clip, timelineStart: 3, duration: 4 }, original);
+  const mapWithFreeze = buildReviewTimeMap(12, [freeze]);
+  expect(reviewVoiceoverPlaybackDuration(anchored, mapWithFreeze, 'continue')).toBeCloseTo(4, 9);
+  expect(reviewVoiceoverPlaybackDuration(anchored, mapWithFreeze, 'fill')).toBeCloseTo(6, 9);
+});
+
+it('enforces bounded span and step budgets before allocating anchors in anchorReviewAudioClipBounded', () => {
+  const speeds: ReviewEdit[] = [0, 2, 4].map((start, index) => ({
+    id: `spd-${index}`,
+    kind: 'speed',
+    start,
+    end: start + 1,
+    requestedStart: start,
+    requestedEnd: start + 1,
+    rate: 2,
+    audio: 'speed',
+  }));
+  const map = buildReviewTimeMap(10, speeds);
+  // Segments in [0, 5]: speed(0,1), keep(1,2), speed(2,3), keep(3,4), speed(4,5) -> 5 spans.
+  const resultClip: QuickEditAudioClip = {
+    ...clip,
+    timelineStart: 0,
+    duration: 3.5,
+    timeDomain: 'result',
+  };
+  const exactBudget = { remainingSpans: 5, remainingSteps: 20 };
+  const admitted = anchorReviewAudioClipBounded(resultClip, map, exactBudget);
+  expect(admitted?.sourceAnchor).toHaveLength(5);
+  expect(exactBudget.remainingSpans).toBe(0);
+
+  // One fewer span rejects before allocating the over-limit list.
+  expect(
+    anchorReviewAudioClipBounded(resultClip, map, { remainingSpans: 4, remainingSteps: 20 })
+  ).toBeNull();
+  // Exhausted step budget also rejects before allocation.
+  expect(
+    anchorReviewAudioClipBounded(resultClip, map, { remainingSpans: 10, remainingSteps: 3 })
+  ).toBeNull();
+});
+
+it('captures pre-Cut Speed phase for v44 anchors, preserves 1x cut footprint, and validates rate', () => {
+  const speed: ReviewEdit = {
+    id: 'speed-2x',
+    kind: 'speed',
+    start: 2,
+    end: 6,
+    requestedStart: 2,
+    requestedEnd: 6,
+    rate: 2,
+    audio: 'speed',
+  };
+  const prevMap = buildReviewTimeMap(10, [speed]);
+  const nextMap = buildReviewTimeMap(10, [speed, cut(2, 3)]);
+  const imported: QuickEditAudioClip = {
+    ...clip,
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 2,
+    timeDomain: 'result',
+  };
+  const budget = { remainingSpans: 64, remainingSteps: 256 };
+  const anchored = anchorReviewAudioClipBounded(imported, prevMap, budget)!;
+  const phased = captureReviewAudioCutPhase(anchored, prevMap, nextMap, budget)!;
+  expect(phased.sourceAnchor).toEqual([
+    { start: 2, end: 3, offset: 0, duration: 0.5, rate: 2 },
+    { start: 3, end: 6, offset: 0.5, duration: 1.5 },
+  ]);
+  expect(
+    parseVoiceoverAnchors(phased.sourceAnchor, phased.timelineStart, phased.duration, {
+      allowRate: true,
+    })
+  ).toEqual(phased.sourceAnchor);
+  const projected = projectReviewVoiceover([phased], nextMap, 'continue');
+  expect(projected).toHaveLength(1);
+  expect(projected[0]!.timelineStart).toBeCloseTo(2, 7);
+  expect(projected[0]!.sourceOffset).toBeCloseTo(0.5, 7);
+  expect(projected[0]!.duration).toBeCloseTo(1.5, 7);
+  expect(projected[0]!.playbackRate).toBe(1);
+  expect(projected[0]!.fadePhase?.offset).toBeCloseTo(0.5, 7);
+  expect(projected[0]!.fadePhase?.duration).toBeCloseTo(2, 7);
+
+  // Legacy native anchor without rate preserves intentional 1x cut footprint.
+  const legacyNative: QuickEditAudioClip = {
+    ...clip,
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 2,
+    sourceAnchor: [{ start: 2, end: 6, offset: 0, duration: 2 }],
+  };
+  const legacyProjected = projectReviewVoiceover([legacyNative], nextMap, 'continue');
+  expect(legacyProjected).toHaveLength(1);
+  expect(legacyProjected[0]!.sourceOffset).toBeCloseTo(1, 7);
+  expect(legacyProjected[0]!.duration).toBeCloseTo(1, 7);
+
+  // Invalid sourceAnchor[].rate values are rejected when audio rate reception is enabled.
+  for (const badRate of [0, -1, 1, Number.NaN, Number.POSITIVE_INFINITY, '2', 3]) {
+    expect(
+      parseVoiceoverAnchors(
+        [{ start: 2, end: 3, offset: 0, duration: 0.5, rate: badRate }],
+        2,
+        0.5,
+        { allowRate: true }
+      )
+    ).toBeNull();
+  }
+
+  // Single unsplit Cut [1.5, 3] covering unrated [1.5, 2] followed by rated [2, 3, rate: 2] preserves
+  // both subspans in retimeReviewVoiceover and captureReviewAudioCutPhase, while legacy all-unspecified
+  // anchors keep exact 1x footprint and slice IDs.
+  const singleCutMap = buildReviewTimeMap(10, [cut(1.5, 3)]);
+  const mixedClip: QuickEditAudioClip = {
+    ...clip,
+    timelineStart: 1,
+    sourceOffset: 0,
+    duration: 3,
+    sourceAnchor: [
+      { start: 1, end: 1.5, offset: 0, duration: 0.5 },
+      { start: 1.5, end: 2, offset: 0.5, duration: 0.5 },
+      { start: 2, end: 3, offset: 1, duration: 0.5, rate: 2 },
+      { start: 3, end: 6, offset: 1.5, duration: 1.5 },
+    ],
+  };
+  const retimedMixed = projectReviewVoiceover([mixedClip], singleCutMap, 'continue');
+  expect(retimedMixed).toHaveLength(2);
+  expect(retimedMixed[0]!.sourceOffset).toBeCloseTo(0, 7);
+  expect(retimedMixed[0]!.duration).toBeCloseTo(0.5, 7);
+  expect(retimedMixed[1]!.sourceOffset).toBeCloseTo(1.5, 7);
+  expect(retimedMixed[1]!.duration).toBeCloseTo(1.5, 7);
+
+  const expandedCutMap = buildReviewTimeMap(10, [cut(1.25, 3.5)]);
+  const expanded = captureReviewAudioCutPhase(mixedClip, singleCutMap, expandedCutMap, {
+    remainingSpans: 64,
+    remainingSteps: 256,
+  })!;
+  expect(expanded.sourceAnchor).toEqual([
+    { start: 1, end: 1.25, offset: 0, duration: 0.25 },
+    { start: 1.25, end: 1.5, offset: 0.25, duration: 0.25 },
+    { start: 1.5, end: 2, offset: 0.5, duration: 0.5 },
+    { start: 2, end: 3, offset: 1, duration: 0.5, rate: 2 },
+    { start: 3, end: 3.5, offset: 1.5, duration: 0.5 },
+    { start: 3.5, end: 4.5, offset: 2, duration: 1 },
+  ]);
+
+  const legacyUnsplit: QuickEditAudioClip = {
+    ...clip,
+    timelineStart: 1,
+    sourceOffset: 0,
+    duration: 3,
+    sourceAnchor: [
+      { start: 1, end: 2, offset: 0, duration: 1 },
+      { start: 2, end: 4, offset: 1, duration: 2 },
+    ],
+  };
+  const legacySlices = projectReviewVoiceover([legacyUnsplit], singleCutMap, 'continue');
+  expect(legacySlices.map((part) => part.id)).toEqual([
+    `${clip.id}:slice:0:0`,
+    `${clip.id}:slice:2:3`,
+  ]);
+  expect(legacySlices[1]!.sourceOffset).toBeCloseTo(2, 7);
+  expect(legacySlices[1]!.duration).toBeCloseTo(1, 7);
+
+  // captureReviewAudioCutPhase bounds work and emitted spans before allocating on already-anchored clips.
+  const manySpeeds: ReviewEdit[] = Array.from({ length: 10 }, (_, index) => ({
+    id: `phase-spd-${index}`,
+    kind: 'speed',
+    start: index * 2 + 1,
+    end: index * 2 + 2,
+    requestedStart: index * 2 + 1,
+    requestedEnd: index * 2 + 2,
+    rate: 2,
+    audio: 'speed',
+  }));
+  const largePrev = buildReviewTimeMap(30, manySpeeds);
+  const largeNext = buildReviewTimeMap(30, [...manySpeeds, cut(1, 2)]);
+  const alreadyAnchored: QuickEditAudioClip = {
+    ...clip,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 20,
+    sourceAnchor: [{ start: 0, end: 20, offset: 0, duration: 20 }],
+  };
+  expect(
+    captureReviewAudioCutPhase(alreadyAnchored, largePrev, largeNext, {
+      remainingSpans: 5,
+      remainingSteps: 256,
+    })
+  ).toBeNull();
+  expect(
+    captureReviewAudioCutPhase(alreadyAnchored, largePrev, largeNext, {
+      remainingSpans: 64,
+      remainingSteps: 5,
+    })
+  ).toBeNull();
+});
+
+it('keeps sourceAnchor[].rate reception opt-in in parseVoiceoverAnchors', () => {
+  const baseSpan = { start: 2, end: 3, offset: 0, duration: 0.5 };
+  for (const rate of [2, 'unknown']) {
+    expect(parseVoiceoverAnchors([{ ...baseSpan, rate }], 2, 0.5)).toEqual([baseSpan]);
+  }
+  expect(parseVoiceoverAnchors([{ ...baseSpan, rate: 2 }], 2, 0.5, { allowRate: true })).toEqual([
+    { ...baseSpan, rate: 2 },
+  ]);
+  expect(
+    parseVoiceoverAnchors([{ ...baseSpan, rate: 'unknown' }], 2, 0.5, { allowRate: true })
+  ).toBeNull();
+});
+
+it('inverts target result end across authored gaps, non-crossing/crossing Freezes, Cuts, and Speeds', () => {
+  const freezeAt = (id: string, at: number, duration = 2): ReviewEdit => ({
+    id,
+    kind: 'freeze',
+    start: at,
+    end: at,
+    requestedStart: at,
+    requestedEnd: at,
+    duration,
+    frameTime: at,
+    frameDuration: 0.04,
+  });
+  const gapped: QuickEditAudioClip = {
+    id: 'gapped',
+    assetId: 'asset:v',
+    timelineStart: 1,
+    sourceOffset: 0,
+    duration: 5,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    sourceAnchor: [
+      { start: 1, end: 2, offset: 0, duration: 1 },
+      { start: 4, end: 8, offset: 1, duration: 4 },
+    ],
+  };
+
+  // Red 2A: non-crossing Freeze at 3 + crossing Freeze at 5 -> result 8.5 maps to source 6.5.
+  const bothMap = buildReviewTimeMap(14, [freezeAt('f1', 3), freezeAt('f2', 5)]);
+  expect(reviewVoiceoverSourceAtResultEnd(gapped, 8.5, bothMap)).toBeCloseTo(6.5, 6);
+  // Drag into authored gap [2, 6] maps to end of prior audible slice (source 2).
+  expect(reviewVoiceoverSourceAtResultEnd(gapped, 4, bothMap)).toBeCloseTo(2, 6);
+  // Drag before start clamps to min native offset (1.001).
+  expect(reviewVoiceoverSourceAtResultEnd(gapped, 0.5, bothMap)).toBeCloseTo(1.001, 6);
+
+  // Red 2B: non-crossing Freeze at 3 alone -> result 9 maps to source 7.
+  const oneMap = buildReviewTimeMap(14, [freezeAt('f1', 3)]);
+  expect(reviewVoiceoverSourceAtResultEnd(gapped, 9, oneMap)).toBeCloseTo(7, 6);
+
+  // No audible slice exists when fully cut -> returns null.
+  expect(
+    reviewVoiceoverSourceAtResultEnd(gapped, 5, buildReviewTimeMap(14, [cut(1, 8)]))
+  ).toBeNull();
+
+  // Extending past last audible end across a Freeze, Cut, and Speed.
+  const extMap = buildReviewTimeMap(14, [
+    freezeAt('f-edge', 8, 2),
+    cut(9, 10),
+    {
+      id: 'spd-tail',
+      kind: 'speed',
+      start: 10,
+      end: 12,
+      requestedStart: 10,
+      requestedEnd: 12,
+      rate: 2,
+      audio: 'mute',
+    },
+  ]);
+  const simple: QuickEditAudioClip = {
+    ...gapped,
+    duration: 4,
+    sourceAnchor: [{ start: 4, end: 8, offset: 0, duration: 4 }],
+  };
+  // lastEnd = 8; +1.5s result consumes [8,9] (1s), skips Cut [9,10], consumes 0.5s in 2x Speed [10,12] -> 11.
+  expect(reviewVoiceoverSourceAtResultEnd(simple, 9.5, extMap)).toBeCloseTo(11, 6);
+});
+
+it('preserves rated cut spans during normalizeReviewVoiceoverTempo while keeping legacy normalization exact', () => {
+  const speed23: ReviewEdit = {
+    id: 's1',
+    kind: 'speed',
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+    rate: 2,
+    audio: 'mute',
+  };
+  const laterSpeed: ReviewEdit = {
+    id: 's2',
+    kind: 'speed',
+    start: 5,
+    end: 6,
+    requestedStart: 5,
+    requestedEnd: 6,
+    rate: 2,
+    audio: 'mute',
+  };
+  const baseClip: QuickEditAudioClip = {
+    id: 'vo',
+    assetId: 'asset:v',
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 3,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    sourceAnchor: [
+      { start: 2, end: 3, offset: 0, duration: 0.5, rate: 2 },
+      { start: 3, end: 5.5, offset: 0.5, duration: 2.5 },
+    ],
+  };
+
+  // Hidden Speed removal and disjoint later Speed addition leave rated cut clip untouched.
+  expect(normalizeReviewVoiceoverTempo(baseClip, speed23, null)).toBe(baseClip);
+  expect(normalizeReviewVoiceoverTempo(baseClip, null, laterSpeed)).toBe(baseClip);
+
+  // Partial-cut + visible creation-Speed delete normalizes only the unrated visible span.
+  const mixedClip: QuickEditAudioClip = {
+    ...baseClip,
+    duration: 4,
+    sourceAnchor: [
+      { start: 2, end: 3, offset: 0, duration: 0.5, rate: 2 },
+      { start: 3, end: 4, offset: 0.5, duration: 0.5 },
+      { start: 4, end: 7, offset: 1, duration: 3 },
+    ],
+  };
+  const speed24: ReviewEdit = { ...speed23, end: 4, requestedEnd: 4 };
+  const normalizedMixed = normalizeReviewVoiceoverTempo(mixedClip, speed24, null);
+  expect(normalizedMixed.sourceAnchor).toEqual([
+    { start: 2, end: 3, offset: 0, duration: 0.5, rate: 2 },
+    { start: 3, end: 3.5, offset: 0.5, duration: 0.5 },
+    { start: 3.5, end: 6.5, offset: 1, duration: 3 },
+  ]);
+
+  // Earlier unrated creation-Speed shift drops rate on a shifted later rated span.
+  const shiftedClip: QuickEditAudioClip = {
+    ...baseClip,
+    timelineStart: 1,
+    duration: 1,
+    sourceAnchor: [
+      { start: 1, end: 2, offset: 0, duration: 0.5 },
+      { start: 3, end: 4, offset: 0.5, duration: 0.5, rate: 2 },
+    ],
+  };
+  const speed12: ReviewEdit = { ...speed23, start: 1, end: 2, requestedStart: 1, requestedEnd: 2 };
+  const normalizedShifted = normalizeReviewVoiceoverTempo(shiftedClip, speed12, null);
+  expect(normalizedShifted.sourceAnchor).toEqual([
+    { start: 1, end: 1.5, offset: 0, duration: 0.5 },
+    { start: 2.5, end: 3, offset: 0.5, duration: 0.5 },
+  ]);
+
+  // Legacy no-rate v43 clip normalizes identically to v43.
+  const legacyClip: QuickEditAudioClip = {
+    ...baseClip,
+    sourceAnchor: [
+      { start: 2, end: 4, offset: 0, duration: 1 },
+      { start: 4, end: 6, offset: 1, duration: 2 },
+    ],
+  };
+  expect(normalizeReviewVoiceoverTempo(legacyClip, speed24, null).sourceAnchor).toEqual([
+    { start: 2, end: 3, offset: 0, duration: 1 },
+    { start: 3, end: 5, offset: 1, duration: 2 },
+  ]);
+});
+
+it('moves anchored clips across Freeze, Speed/Cut, and terminal Freeze; keeps anchorReviewVoiceover exact', () => {
+  const freezeAt = (at: number, duration = 2, id = 'freeze-1'): ReviewEdit => ({
+    id,
+    kind: 'freeze',
+    start: at,
+    end: at,
+    requestedStart: at,
+    requestedEnd: at,
+    duration,
+    frameTime: Math.min(at, 11.96),
+    frameDuration: 0.04,
+  });
+  const speedAt = (start: number, end: number, rate: 2): ReviewEdit => ({
+    id: 'speed-1',
+    kind: 'speed',
+    start,
+    end,
+    requestedStart: start,
+    requestedEnd: end,
+    rate,
+    audio: 'speed',
+  });
+  const baseAnchored = anchorReviewVoiceover({ ...clip, timelineStart: 0, duration: 4 }, original);
+
+  // 1. Move across inserted 2s Freeze at source 5: contiguous offsets 0 then 1, raw duration & sourceOffset preserved.
+  const freezeMap = buildReviewTimeMap(12, [freezeAt(5, 2)]);
+  const movedFreeze = moveReviewVoiceover(baseAnchored, 4, 12, freezeMap);
+  expect(movedFreeze.timelineStart).toBe(4);
+  expect(movedFreeze.sourceOffset).toBe(2);
+  expect(movedFreeze.duration).toBe(4);
+  expect(movedFreeze.sourceAnchor).toEqual([
+    { start: 4, end: 5, offset: 0, duration: 1 },
+    { start: 5, end: 8, offset: 1, duration: 3 },
+  ]);
+  expect(
+    parseVoiceoverAnchors(movedFreeze.sourceAnchor, movedFreeze.timelineStart, movedFreeze.duration)
+  ).not.toBeNull();
+  expect(parseReviewAudioClip(movedFreeze)).not.toBeNull();
+  expect(projectReviewVoiceover([movedFreeze], freezeMap, 'continue')).toMatchObject([
+    { timelineStart: 4, sourceOffset: 2, duration: 4, playbackRate: 1 },
+  ]);
+  expect(projectReviewVoiceover([movedFreeze], freezeMap, 'fill')).toMatchObject([
+    { timelineStart: 4, sourceOffset: 2, duration: 6, playbackRate: 1 },
+  ]);
+
+  // 2. Move across Freeze + Speed: preserves native tempo and contiguous offsets across the hold.
+  const freezeSpeedMap = buildReviewTimeMap(12, [freezeAt(5, 2), speedAt(5, 9, 2)]);
+  const movedSpeed = moveReviewVoiceover(baseAnchored, 4, 12, freezeSpeedMap);
+  expect(movedSpeed.sourceAnchor).toEqual([
+    { start: 4, end: 5, offset: 0, duration: 1 },
+    { start: 5, end: 9, offset: 1, duration: 2 },
+    { start: 9, end: 10, offset: 3, duration: 1 },
+  ]);
+  expect(parseReviewAudioClip(movedSpeed)).not.toBeNull();
+  expect(projectReviewVoiceover([movedSpeed], freezeSpeedMap, 'continue')).toMatchObject([
+    { timelineStart: 4, sourceOffset: 2, duration: 4, playbackRate: 1 },
+  ]);
+  expect(projectReviewVoiceover([movedSpeed], freezeSpeedMap, 'fill')).toMatchObject([
+    { timelineStart: 4, sourceOffset: 2, duration: 6, playbackRate: 1 },
+  ]);
+
+  // 3. Move across Freeze + Cut: bridges the Cut with contiguous native offsets and intact hold policy.
+  const freezeCutMap = buildReviewTimeMap(12, [freezeAt(5, 2), cut(6, 8)]);
+  const movedCut = moveReviewVoiceover(baseAnchored, 4, 12, freezeCutMap);
+  expect(movedCut.sourceAnchor).toEqual([
+    { start: 4, end: 5, offset: 0, duration: 1 },
+    { start: 5, end: 6, offset: 1, duration: 1 },
+    { start: 8, end: 10, offset: 2, duration: 2 },
+  ]);
+  expect(parseReviewAudioClip(movedCut)).not.toBeNull();
+  expect(projectReviewVoiceover([movedCut], freezeCutMap, 'continue')).toMatchObject([
+    { timelineStart: 4, sourceOffset: 2, duration: 4, playbackRate: 1 },
+  ]);
+  expect(projectReviewVoiceover([movedCut], freezeCutMap, 'fill')).toMatchObject([
+    { timelineStart: 4, sourceOffset: 2, duration: 6, playbackRate: 1 },
+  ]);
+
+  // 4. Terminal Freeze at sourceDuration (including after full Cut) never divides by zero-rate Freeze.
+  const keepTerminal = moveReviewVoiceover(
+    baseAnchored,
+    12,
+    12,
+    buildReviewTimeMap(12, [freezeAt(12, 2)])
+  );
+  expect(Number.isFinite(keepTerminal.timelineStart)).toBe(true);
+  expect(parseReviewAudioClip(keepTerminal)).not.toBeNull();
+  const cutTerminal = moveReviewVoiceover(
+    baseAnchored,
+    12,
+    12,
+    buildReviewTimeMap(12, [cut(0, 12), freezeAt(12, 2)])
+  );
+  expect(Number.isFinite(cutTerminal.timelineStart)).toBe(true);
+  expect(cutTerminal.timelineStart).toBe(12);
+  expect(parseReviewAudioClip(cutTerminal)).not.toBeNull();
+
+  // 5. Unaffected legacy controls: no-Freeze Cut/Speed moves and historical anchorReviewVoiceover stay byte-exact.
+  expect(
+    moveReviewVoiceover(baseAnchored, 4, 12, buildReviewTimeMap(12, [cut(5, 7)])).sourceAnchor
+  ).toEqual([
+    { start: 4, end: 5, offset: 0, duration: 1 },
+    { start: 7, end: 10, offset: 1, duration: 3 },
+  ]);
+  expect(
+    moveReviewVoiceover(baseAnchored, 4, 12, buildReviewTimeMap(12, [speedAt(5, 9, 2)]))
+      .sourceAnchor
+  ).toEqual([
+    { start: 4, end: 5, offset: 0, duration: 1 },
+    { start: 5, end: 9, offset: 1, duration: 2 },
+    { start: 9, end: 10, offset: 3, duration: 1 },
+  ]);
+  const legacyAnchored = anchorReviewVoiceover(
+    { ...clip, timelineStart: 4, duration: 4 },
+    freezeMap
+  );
+  expect(legacyAnchored.sourceAnchor).toEqual([
+    { start: 4, end: 5, offset: 0, duration: 1 },
+    { start: 5, end: 6, offset: 3, duration: 1 },
+  ]);
 });

@@ -682,3 +682,22 @@ it('round-trips preserveAnnotationTextAnchors with preserveVisualAnchors and rej
     ).toBeNull();
   }
 });
+
+it('round-trips preserveAudioAnchors with preserveVoiceoverAnchors and rejects invalid values', () => {
+  const operation = {
+    id: 'cut-audio-anchor',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    preserveVoiceoverAnchors: true,
+    preserveAudioAnchors: true,
+  };
+  expect(parseReviewOperation(operation, 12)).toEqual(operation);
+  for (const invalid of [false, 'true', 1, null]) {
+    expect(parseReviewOperation({ ...operation, preserveAudioAnchors: invalid }, 12)).toBeNull();
+  }
+  expect(
+    parseReviewOperation({ ...operation, preserveVoiceoverAnchors: undefined }, 12)
+  ).toBeNull();
+});

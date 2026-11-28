@@ -260,3 +260,51 @@ it('reports source ranges for anchored textClips and instances under Cut without
     expect.objectContaining({ id: 'text-tail', start: 8, end: 10, inactive: false }),
   ]);
 });
+
+it('reports source-axis intervals for anchored music clips under a Cut', () => {
+  const advancedContent = createQuickEditAdvancedContent();
+  advancedContent.audio.music = [
+    {
+      id: 'music-inside',
+      assetId: 'asset-in',
+      timelineStart: 2.5,
+      sourceOffset: 0,
+      duration: 1.2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceAnchor: [{ start: 2.5, end: 3.7, offset: 0, duration: 1.2 }],
+    },
+    {
+      id: 'music-across',
+      assetId: 'asset-across',
+      timelineStart: 4.2,
+      sourceOffset: 0,
+      duration: 2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceAnchor: [{ start: 4.2, end: 6.2, offset: 0, duration: 2 }],
+    },
+  ];
+  const rows = reviewTrackItems({
+    track: 'music',
+    document: {
+      advancedContent,
+      annotations: [],
+      canvasComments: [],
+      edits: [{ id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 }],
+    },
+    source: { duration: 10, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+    filename: 'source.mp4',
+    assets: new Map(),
+    snapshots: [],
+    locale: 'en',
+  });
+  expect(rows).toEqual([
+    expect.objectContaining({ id: 'music-inside', start: 2.5, end: 3.7 }),
+    expect.objectContaining({ id: 'music-across', start: 4.2, end: 6.2 }),
+  ]);
+});

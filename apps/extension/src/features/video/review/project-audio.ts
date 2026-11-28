@@ -15,9 +15,16 @@ import { isVideoProjectClip } from '../project/validation/clips';
 import { isVideoProjectTrack } from '../project/validation/tracks';
 import { MAX_VIDEO_PROJECT_DURATION_SECONDS } from '../project/validation/primitives';
 import { createQuickEditAdvancedContent } from './advanced/defaults';
-import type { QuickEditAudioClip, QuickEditAudioState } from './advanced/types';
+import type {
+  QuickEditAudioClip,
+  QuickEditAudioState,
+  QuickEditVoiceoverAnchor,
+} from './advanced/types';
 import type { ReviewSpeechReplacement } from './speech-transcript';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
+import { MAX_AUDIO_ANCHOR_SPANS_PER_CLIP } from './voiceover-validation';
+
+const MAX_VOICEOVER_SEGMENT_TIME = 172_800;
 
 type Lane = 'voiceover' | 'music';
 
@@ -374,12 +381,23 @@ function convertSourceTake(args: {
       },
     };
   const originalInstance = target?.kind === 'source' ? target.sourceInstanceId : undefined;
+  const baseReference = args.audio.voiceoverSegments ?? source.reference;
+  const hasRatedSpan = take.sourceAnchor?.some((span) => span.rate !== undefined) ?? false;
+  let reference: ReviewTimeSegment[];
+  if (hasRatedSpan) {
+    const materialized = materializeRatedCutReference(baseReference, take.sourceAnchor!);
+    if (!materialized) return { issue: { kind: 'audio-input', lane, clipId: clip.id } };
+    reference = materialized;
+    take.sourceAnchor = take.sourceAnchor!.map(({ rate: _rate, ...span }) => span);
+  } else {
+    reference = structuredClone(baseReference) as ReviewTimeSegment[];
+  }
   const admitted = parseVideoProjectSourceVoiceoverDocuments([
     {
       id: `${args.input.operationId}:source-voiceover:${identity}`,
       binding: structuredClone(binding),
       trackId: track.id,
-      reference: structuredClone(args.audio.voiceoverSegments ?? source.reference),
+      reference,
       enabled: true,
       take,
       ...(suppress ? { originalAudioMuteVolume: 0 } : {}),
@@ -390,6 +408,122 @@ function convertSourceTake(args: {
   ]);
   if (!admitted) return { issue: { kind: 'audio-input', lane, clipId: clip.id } };
   return { document: admitted[0]! };
+}
+
+/**
+ * Materializes Gallery-only cut-captured anchor rates into backward-compatible Montage
+ * reference speed segments in a single bounded monotone walk over both sorted arrays.
+ */
+function materializeRatedCutReference(
+  baseReference: readonly ReviewTimeSegment[],
+  anchors: readonly QuickEditVoiceoverAnchor[]
+): ReviewTimeSegment[] | null {
+  const result: ReviewTimeSegment[] = [];
+  let resultEnd = 0;
+  let anchorIndex = 0;
+
+  const pushSegment = (segment: ReviewTimeSegment): boolean => {
+    if (segment.kind === 'freeze') {
+      const nextEnd = resultEnd + (segment.resultEnd - segment.resultStart);
+      if (nextEnd > MAX_VOICEOVER_SEGMENT_TIME || result.length >= MAX_AUDIO_ANCHOR_SPANS_PER_CLIP)
+        return false;
+      result.push({ ...segment, resultStart: resultEnd, resultEnd: nextEnd });
+      resultEnd = nextEnd;
+      return true;
+    }
+    const prev = result.at(-1);
+    if (
+      prev &&
+      prev.kind === segment.kind &&
+      prev.rate === segment.rate &&
+      prev.sourceEnd === segment.sourceStart
+    ) {
+      const nextEnd =
+        prev.resultStart +
+        (prev.kind === 'cut' ? 0 : (segment.sourceEnd - prev.sourceStart) / prev.rate);
+      if (nextEnd > MAX_VOICEOVER_SEGMENT_TIME) return false;
+      prev.sourceEnd = segment.sourceEnd;
+      prev.resultEnd = nextEnd;
+      resultEnd = nextEnd;
+      return true;
+    }
+    const nextEnd =
+      resultEnd +
+      (segment.kind === 'cut' ? 0 : (segment.sourceEnd - segment.sourceStart) / segment.rate);
+    if (nextEnd > MAX_VOICEOVER_SEGMENT_TIME || result.length >= MAX_AUDIO_ANCHOR_SPANS_PER_CLIP)
+      return false;
+    result.push({
+      kind: segment.kind,
+      rate: segment.rate,
+      sourceStart: segment.sourceStart,
+      sourceEnd: segment.sourceEnd,
+      resultStart: resultEnd,
+      resultEnd: nextEnd,
+    });
+    resultEnd = nextEnd;
+    return true;
+  };
+
+  for (const part of baseReference) {
+    if (part.kind !== 'cut') {
+      if (!pushSegment(part)) return null;
+      continue;
+    }
+    while (anchorIndex < anchors.length && anchors[anchorIndex]!.end <= part.sourceStart) {
+      anchorIndex += 1;
+    }
+    let cursor = part.sourceStart;
+    while (anchorIndex < anchors.length && anchors[anchorIndex]!.start < part.sourceEnd) {
+      const span = anchors[anchorIndex]!;
+      if (span.rate !== undefined && span.rate !== 1) {
+        const ratedStart = Math.max(cursor, span.start);
+        const ratedEnd = Math.min(part.sourceEnd, span.end);
+        if (ratedStart > cursor) {
+          if (
+            !pushSegment({
+              kind: 'cut',
+              rate: 1,
+              sourceStart: cursor,
+              sourceEnd: ratedStart,
+              resultStart: resultEnd,
+              resultEnd,
+            })
+          )
+            return null;
+        }
+        if (ratedEnd > ratedStart) {
+          if (
+            !pushSegment({
+              kind: 'speed',
+              rate: span.rate,
+              sourceStart: ratedStart,
+              sourceEnd: ratedEnd,
+              resultStart: resultEnd,
+              resultEnd,
+            })
+          )
+            return null;
+          cursor = ratedEnd;
+        }
+      }
+      if (span.end <= part.sourceEnd) anchorIndex += 1;
+      else break;
+    }
+    if (cursor < part.sourceEnd) {
+      if (
+        !pushSegment({
+          kind: 'cut',
+          rate: 1,
+          sourceStart: cursor,
+          sourceEnd: part.sourceEnd,
+          resultStart: resultEnd,
+          resultEnd,
+        })
+      )
+        return null;
+    }
+  }
+  return result;
 }
 
 function convertResultClip(args: {

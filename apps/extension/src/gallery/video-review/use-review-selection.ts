@@ -737,7 +737,7 @@ export function reviewSelectionSourceTime(
         (item) => item.id === selection.id && !item.dormant
       );
       if (!clip) return null;
-      if (selection.lane === 'voiceover' && advanced.audio.voiceoverSegments)
+      if (clip.sourceAnchor && advanced.audio.voiceoverSegments)
         return midpoint(
           reviewVoiceoverRange(retimeReviewVoiceover(clip, advanced.audio.voiceoverSegments))
         );

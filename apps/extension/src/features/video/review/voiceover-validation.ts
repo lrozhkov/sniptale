@@ -1,18 +1,33 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { isReviewSpeedRate } from './speed';
 import type { QuickEditVoiceoverAnchor } from './advanced/types';
 import type { ReviewTimeSegment } from './timeline';
+
+/** Per-clip anchor span limit, matching persisted time-map segment bounds. */
+export const MAX_AUDIO_ANCHOR_SPANS_PER_CLIP = 20_001;
+/** Aggregate generated anchor span budget across one flagged Cut replay operation. */
+export const MAX_TOTAL_AUDIO_ANCHOR_SPANS = 16_384;
+/** Aggregate segment-visit step budget across one flagged Cut replay operation. */
+export const MAX_AUDIO_ANCHOR_CONVERSION_STEPS = 65_536;
 
 const number = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 172800;
 const equal = (left: number, right: number) => Math.abs(left - right) < 1e-7;
 
-/** Validates complete, ordered audio coverage; hidden spans are never discarded on load. */
+interface ParseVoiceoverAnchorsOptions {
+  allowRate?: boolean;
+}
+
+/** Validates complete, ordered anchor coverage; optional audio rate reception is opt-in. */
 export function parseVoiceoverAnchors(
   value: unknown,
   start: number,
-  duration: number
+  duration: number,
+  options?: ParseVoiceoverAnchorsOptions
 ): QuickEditVoiceoverAnchor[] | null {
-  if (!Array.isArray(value) || !value.length || value.length > 20001) return null;
+  if (!Array.isArray(value) || !value.length || value.length > MAX_AUDIO_ANCHOR_SPANS_PER_CLIP)
+    return null;
+  const allowRate = options?.allowRate === true;
   const result: QuickEditVoiceoverAnchor[] = [];
   let offset = 0;
   let previousEnd = start;
@@ -25,6 +40,8 @@ export function parseVoiceoverAnchors(
       !number(raw['duration'])
     )
       return null;
+    const rate = allowRate ? raw['rate'] : undefined;
+    if (rate !== undefined && !isReviewSpeedRate(rate)) return null;
     if (
       raw['start'] < previousEnd ||
       raw['end'] <= raw['start'] ||
@@ -37,6 +54,7 @@ export function parseVoiceoverAnchors(
       end: raw['end'],
       offset: raw['offset'],
       duration: raw['duration'],
+      ...(rate !== undefined ? { rate } : {}),
     });
     previousEnd = raw['end'];
     offset += raw['duration'];

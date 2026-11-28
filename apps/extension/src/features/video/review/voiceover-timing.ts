@@ -46,10 +46,37 @@ export function reviewVoiceoverSourceAtOffset(
   return source;
 }
 
+/** First segment whose sourceEnd is strictly greater than source (skips zero-width freezes at source). */
+function firstSegmentEndingAfterSource(map: readonly ReviewTimeSegment[], source: number): number {
+  let low = 0;
+  let high = map.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (map[mid]!.sourceEnd <= source) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+/** First anchor whose end is strictly greater than source. */
+function firstAnchorEndingAfterSource(
+  anchors: readonly QuickEditVoiceoverAnchor[],
+  source: number
+): number {
+  let low = 0;
+  let high = anchors.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (anchors[mid]!.end <= source) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
 /**
  * Projects native audio samples onto the current source-video axis at the clip's
  * own tempo. Obsolete creation-Speed boundaries merge; authored source gaps stay.
- * Cuts retain a native-time footprint so hidden samples remain recoverable.
+ * Cuts retain their captured Speed rate when present, or a 1x footprint on legacy anchors.
  */
 export function retimeReviewVoiceover(
   clip: QuickEditAudioClip,
@@ -57,8 +84,10 @@ export function retimeReviewVoiceover(
 ): QuickEditAudioClip {
   if (!clip.sourceAnchor || !map?.length || clip.dormant) return clip;
   const tempo = clip.tempo ?? 1;
+  const original = clip.sourceAnchor;
+  const hasRatedSpan = original.some((span) => span.rate !== undefined);
   const groups: QuickEditVoiceoverAnchor[] = [];
-  for (const anchor of clip.sourceAnchor) {
+  for (const anchor of original) {
     const previous = groups.at(-1);
     if (previous && Math.abs(previous.end - anchor.start) < 1e-7) {
       previous.end = anchor.end;
@@ -67,22 +96,61 @@ export function retimeReviewVoiceover(
   }
   const anchors: QuickEditVoiceoverAnchor[] = [];
   let previousEnd: number | undefined;
+  let segIndex = 0;
+  let ratedIndex = 0;
   for (const [index, group] of groups.entries()) {
     let source =
       previousEnd === undefined ? group.start : previousEnd + group.start - groups[index - 1]!.end;
     let offset = group.offset;
     let remaining = group.duration;
+    if (index === 0 || (segIndex < map.length && map[segIndex]!.sourceStart > source)) {
+      segIndex = firstSegmentEndingAfterSource(map, source);
+    }
+    if (
+      hasRatedSpan &&
+      ratedIndex > 0 &&
+      ratedIndex < original.length &&
+      original[ratedIndex]!.start > source
+    ) {
+      ratedIndex = firstAnchorEndingAfterSource(original, source);
+    }
     // Every positive native interval needs a first span, even below the residual tolerance.
     do {
-      const part = map.find(
-        (segment) => source >= segment.sourceStart && source < segment.sourceEnd
-      );
-      const rate = part?.kind === 'speed' ? part.rate : 1;
-      const capacity = part ? ((part.sourceEnd - source) * tempo) / rate : remaining;
+      while (segIndex < map.length && map[segIndex]!.sourceEnd <= source) segIndex += 1;
+      const candidate = map[segIndex];
+      const part =
+        candidate && source >= candidate.sourceStart && source < candidate.sourceEnd
+          ? candidate
+          : undefined;
+      let rate = part?.kind === 'speed' ? part.rate : 1;
+      let boundary = part ? part.sourceEnd : Number.POSITIVE_INFINITY;
+      let preserveRate = false;
+      if (hasRatedSpan && part?.kind === 'cut') {
+        while (
+          ratedIndex < original.length &&
+          (original[ratedIndex]!.rate === undefined || original[ratedIndex]!.end <= source)
+        ) {
+          ratedIndex += 1;
+        }
+        const rated = original[ratedIndex];
+        if (rated && rated.start <= source && source < rated.end) {
+          rate = rated.rate!;
+          boundary = Math.min(part.sourceEnd, rated.end);
+          preserveRate = true;
+        } else if (rated && rated.start > source && rated.start < boundary) {
+          boundary = rated.start;
+        }
+      }
+      const capacity = part ? ((boundary - source) * tempo) / rate : remaining;
       const duration = Math.min(remaining, capacity);
-      const end =
-        part && remaining >= capacity ? part.sourceEnd : source + (duration * rate) / tempo;
-      anchors.push({ start: source, end, offset, duration });
+      const end = part && remaining >= capacity ? boundary : source + (duration * rate) / tempo;
+      anchors.push({
+        start: source,
+        end,
+        offset,
+        duration,
+        ...(preserveRate ? { rate } : {}),
+      });
       source = end;
       offset += duration;
       remaining -= duration;

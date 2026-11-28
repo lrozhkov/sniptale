@@ -92,12 +92,11 @@ export function useReviewAudio(args: ReviewAudioArgs) {
     selected: selected
       ? {
           ...selected,
-          clip:
-            selected.lane === 'voiceover'
-              ? retimeReviewVoiceover(selected.clip, args.audio.voiceoverSegments)
-              : selected.clip,
+          clip: selected.clip.sourceAnchor
+            ? retimeReviewVoiceover(selected.clip, args.audio.voiceoverSegments)
+            : selected.clip,
           cutSuppressed:
-            selected.lane === 'voiceover' &&
+            Boolean(selected.clip.sourceAnchor) &&
             isReviewVoiceoverCut(
               retimeReviewVoiceover(selected.clip, args.audio.voiceoverSegments),
               args.audio.voiceoverSegments
@@ -150,12 +149,10 @@ function createReviewAudioClipActions(
     patch: (clips: QuickEditAudioClip[]) => QuickEditAudioClip[],
     discrete = false
   ) => args.setAudio((audio) => ({ ...audio, [lane]: patch(audio[lane]) }), discrete);
-  const laneDuration = (lane: ReviewAudioLane, clip?: QuickEditAudioClip) =>
-    clip?.timeDomain === 'result'
-      ? args.timelineDuration
-      : args.audio[lane].some((clip) => clip.sourceAnchor) && args.audio.voiceoverSegments
-        ? args.audio.voiceoverSegments.at(-1)!.sourceEnd
-        : args.timelineDuration;
+  const clipDuration = (clip: QuickEditAudioClip) =>
+    clip.sourceAnchor && args.audio.voiceoverSegments
+      ? args.audio.voiceoverSegments.at(-1)!.sourceEnd
+      : args.timelineDuration;
   const updateClip = (
     lane: ReviewAudioLane,
     id: string,
@@ -168,14 +165,24 @@ function createReviewAudioClipActions(
         clips.map((clip) => {
           if (clip.id !== id) return clip;
           const next = patch(clip);
-          return next.id === id ? clampQuickEditAudioClip(next, laneDuration(lane, next)) : next;
+          return next.id === id ? clampQuickEditAudioClip(next, clipDuration(next)) : next;
         }),
       discrete
     );
   return {
     addClip: (clip: QuickEditAudioClip, lane: ReviewAudioLane) =>
       args.setAudio((audio) => {
-        if (lane !== 'voiceover') return { ...audio, [lane]: [...audio[lane], clip] };
+        if (lane !== 'voiceover') {
+          const voiceoverSegments =
+            clip.sourceAnchor && !audio.voiceoverSegments
+              ? buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? [])
+              : audio.voiceoverSegments;
+          return {
+            ...audio,
+            ...(voiceoverSegments ? { voiceoverSegments } : {}),
+            [lane]: [...audio[lane], clip],
+          };
+        }
         const voiceoverSegments =
           audio.voiceoverSegments ??
           buildReviewTimeMap(args.sourceDuration ?? args.timelineDuration, args.edits ?? []);
@@ -192,7 +199,7 @@ function createReviewAudioClipActions(
         moveQuickEditAudioClip(
           clip,
           timelineStart,
-          laneDuration(lane, clip),
+          clipDuration(clip),
           args.audio.voiceoverSegments
         )
       ),
@@ -208,7 +215,7 @@ function createReviewAudioClipActions(
           clip,
           edge,
           timelineTime,
-          laneDuration(lane, clip),
+          clipDuration(clip),
           assetDuration ?? args.assets.get(clip.assetId)?.duration,
           args.audio.voiceoverSegments
         )
