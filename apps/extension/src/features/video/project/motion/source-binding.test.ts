@@ -425,7 +425,8 @@ it('preserves Gallery phase policy on resize, persistence and raw phase editing'
   expect(isHydratableVideoProject({ ...saved, version: 52 })).toBe(true);
   expect(isHydratableVideoProject({ ...saved, version: 53 })).toBe(true);
   expect(isHydratableVideoProject({ ...saved, version: 55 })).toBe(true);
-  expect(isHydratableVideoProject({ ...saved, version: 57 })).toBe(false);
+  expect(isHydratableVideoProject({ ...saved, version: 57 })).toBe(true);
+  expect(isHydratableVideoProject({ ...saved, version: 58 })).toBe(false);
   expect(parseMotionSourceBinding({ ...bound.sourceBinding, phaseProjection: 'other' })).toBeNull();
   expect(parseMotionSourceBinding({ ...bound.sourceBinding, phaseProjection: null })).toBeNull();
   expect(parseMotionSourceBinding(bound.sourceBinding)).toEqual(bound.sourceBinding);

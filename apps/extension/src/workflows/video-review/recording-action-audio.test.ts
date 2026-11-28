@@ -378,3 +378,131 @@ it('projects relocated archived cadence, authored sounds and independent lane ga
     muted.dispose();
   }
 });
+
+it('matches inline audition for cut mouse press and freeze-gap typing, and refuses over-budget input', async () => {
+  const data = fixture([1_100_000, 1_500_000, 4_200_000]);
+  const baseInput = {
+    project: {
+      ...data.project,
+      actionFeedback: data.project.actionFeedback!.map((group) => ({ ...group, settings: [] })),
+    },
+    source: {
+      width: 640,
+      height: 360,
+      duration: 61,
+      mimeType: 'video/webm',
+      size: 100,
+    },
+    edits: [
+      { id: 'c1', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+      {
+        id: 'f1',
+        kind: 'freeze' as const,
+        start: 6,
+        end: 6,
+        requestedStart: 6,
+        requestedEnd: 6,
+        duration: 2,
+        frameTime: 5.98,
+        frameDuration: 0.04,
+      },
+    ],
+    applied: true,
+    settings: [
+      {
+        ref: { kind: 'action' as const, id: 'cut-mouse' },
+        enabled: true,
+        presetId: 'mouse-classic-v1' as const,
+        includeRepeats: false,
+        volume: 0.5,
+        offset: 0,
+      },
+      {
+        ref: { kind: 'signal' as const, id: 'typing' },
+        enabled: true,
+        presetId: 'typing-recorded-v2' as const,
+        includeRepeats: false,
+        volume: 0.5,
+        offset: 0,
+      },
+    ],
+    interactionTimeline: {
+      presses: [
+        {
+          id: 'cut-mouse',
+          family: 'mouse' as const,
+          timeDomain: 'result' as const,
+          start: 4.7,
+          end: 5.6,
+          visualAnchor: [{ start: 4.7, end: 5.6, offset: 0, rate: 1 }],
+          label: 'Click',
+          button: 0,
+          x: 0.5,
+          y: 0.5,
+        },
+      ],
+      overrides: [
+        {
+          ref: { kind: 'signal' as const, id: 'typing' },
+          timeDomain: 'result' as const,
+          start: 5.2,
+          end: 8.3,
+          enabled: true,
+          sourceRange: { start: 1.1, end: 4.2 },
+          visualAnchor: [{ start: 5.2, end: 8.3, offset: 0, rate: 1 }],
+        },
+      ],
+    },
+    interactionEnabled: { keyboard: true, mouse: true },
+  };
+  const source = createReviewRecordingActionAudioSource(baseInput, {
+    createRenderer: data.createRenderer,
+  })!;
+  try {
+    const windowCues = cues(await source.readWindow({ start: 0, end: 12 }), { start: 0, end: 12 });
+    // Cut [2, 5] removed cut-mouse [4.7, 5.6] onset (offset 0.3 > 0.181s): must not restart at 2.0.
+    expect(windowCues.filter((cue) => cue.ref.id === 'cut-mouse')).toEqual([]);
+    // Relocated typing [5.2, 8.3]: onsets 1.1->result 2.2 and 1.5->result 2.6; silent Freeze gap [3, 5].
+    // No cue may land inside the silent Freeze gap [3, 5].
+    const typingStarts = windowCues
+      .filter((cue) => cue.ref.id === 'typing')
+      .map((cue) => Number(cue.start.toFixed(3)));
+    expect(typingStarts).toEqual([2.2, 2.6]);
+  } finally {
+    source.dispose();
+  }
+
+  // Over-budget anchored timeline is refused before slice allocation.
+  const speedEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 0.5,
+    end: i * 0.5 + 0.25,
+    requestedStart: i * 0.5,
+    requestedEnd: i * 0.5 + 0.25,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const heavyPresses = Array.from({ length: 400 }, (_, i) => ({
+    id: `heavy-${i}`,
+    family: 'mouse' as const,
+    timeDomain: 'result' as const,
+    start: 0,
+    end: 50,
+    visualAnchor: [{ start: 0, end: 50, offset: 0, rate: 1 }],
+    label: 'Click',
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+  }));
+  expect(() =>
+    createReviewRecordingActionAudioSource(
+      {
+        ...baseInput,
+        edits: speedEdits,
+        interactionTimeline: { presses: heavyPresses, overrides: [] },
+      },
+      { createRenderer: data.createRenderer }
+    )
+  ).toThrow();
+});

@@ -434,6 +434,12 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       (value['preserveAnnotationTextAnchors'] === true && value['preserveVisualAnchors'] !== true)
     )
       return null;
+    if (
+      (value['preserveInteractionAnchors'] !== undefined &&
+        value['preserveInteractionAnchors'] !== true) ||
+      (value['preserveInteractionAnchors'] === true && value['preserveVisualAnchors'] !== true)
+    )
+      return null;
     if (value['preserveUnderCuts'] !== undefined && value['preserveUnderCuts'] !== true)
       return null;
     if (value['preserveUnderCuts'] === true && value['preserveFocusAnchors'] !== true) return null;
@@ -469,6 +475,9 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       ...(value['preserveVisualAnchors'] === true ? { preserveVisualAnchors: true as const } : {}),
       ...(value['preserveAnnotationTextAnchors'] === true
         ? { preserveAnnotationTextAnchors: true as const }
+        : {}),
+      ...(value['preserveInteractionAnchors'] === true
+        ? { preserveInteractionAnchors: true as const }
         : {}),
       ...(value['preserveUnderCuts'] === true ? { preserveUnderCuts: true as const } : {}),
       ...(value['preserveVoiceoverAnchors'] === true

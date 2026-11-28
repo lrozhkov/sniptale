@@ -44,7 +44,8 @@ it('requires Native 56 and bounded layout origins before admitting retained came
   const camera = cameras(project).find((clip) => clip.startTime === 4)!;
   expect(project.version).toBe(56);
   expect(parseHydratableVideoProject({ ...project, version: 55 })).toBeNull();
-  expect(parseHydratableVideoProject({ ...project, version: 57 })).toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 57 })).not.toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 58 })).toBeNull();
   for (const patch of [
     { time: Number.NaN },
     { time: -86401 },

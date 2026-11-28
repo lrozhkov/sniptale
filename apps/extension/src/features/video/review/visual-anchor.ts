@@ -1,7 +1,21 @@
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { REVIEW_SPEED_RATES } from './speed';
 import type { ReviewTimeSegment } from './time-segment';
 
 export const MAX_REVIEW_VISUAL_ANCHOR_SPANS = 4096;
+const MIN_SUPPORTED_PLAYBACK_RATE = Math.min(...REVIEW_SPEED_RATES);
+const MAX_SUPPORTED_PLAYBACK_RATE = Math.max(...REVIEW_SPEED_RATES);
+/** Exact ratio extremes when an authored anchor at one supported speed is retimed to another. */
+export const MIN_COMPOSED_VISUAL_ANCHOR_RATE =
+  MIN_SUPPORTED_PLAYBACK_RATE / MAX_SUPPORTED_PLAYBACK_RATE;
+export const MAX_COMPOSED_VISUAL_ANCHOR_RATE =
+  MAX_SUPPORTED_PLAYBACK_RATE / MIN_SUPPORTED_PLAYBACK_RATE;
+
+export interface ParseReviewVisualAnchorOptions {
+  minRate?: number;
+  maxRate?: number;
+  allowFreezeRefs?: boolean;
+}
 
 interface VisualSpan {
   start: number;
@@ -28,17 +42,23 @@ interface ReviewVisualDisplay {
 
 export function parseReviewVisualAnchor(
   value: unknown,
-  duration: number
+  duration: number,
+  options?: ParseReviewVisualAnchorOptions
 ): VisualSpan[] | undefined | null {
   if (value === undefined) return undefined;
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_REVIEW_VISUAL_ANCHOR_SPANS)
     return null;
+  const minRate = options?.minRate ?? 0.01;
+  const maxRate = options?.maxRate ?? 100;
+  const allowFreezeRefs = options?.allowFreezeRefs !== false;
   const result: VisualSpan[] = [];
   const bounded = (time: unknown): time is number =>
     typeof time === 'number' && Number.isFinite(time) && time >= 0 && time <= 172800;
   let previousEnd = 0;
   for (const span of value) {
     if (!isRecord(span)) return null;
+    if (!allowFreezeRefs && (Object.hasOwn(span, 'freezeId') || Object.hasOwn(span, 'sourceTime')))
+      return null;
     const { start, end, offset, rate, freezeId, sourceTime } = span;
     if (
       !bounded(start) ||
@@ -47,8 +67,8 @@ export function parseReviewVisualAnchor(
       !bounded(offset) ||
       offset < previousEnd - 1e-7 ||
       !bounded(rate) ||
-      rate < 0.01 ||
-      rate > 100 ||
+      rate < minRate ||
+      rate > maxRate ||
       (freezeId !== undefined &&
         (typeof freezeId !== 'string' ||
           !freezeId ||
@@ -112,7 +132,16 @@ export function anchorReviewVisualBounded<T extends ReviewVisualPlacement>(
       : null;
   }
   const visualAnchor: VisualSpan[] = [];
-  for (const segment of segments) {
+  let lo = 0;
+  let hi = segments.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (segments[mid]!.resultEnd <= item.start) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < segments.length; i += 1) {
+    const segment = segments[i]!;
+    if (segment.resultStart >= item.end) break;
     if (segment.kind === 'cut') continue;
     const start = Math.max(item.start, segment.resultStart);
     const end = Math.min(item.end, segment.resultEnd);
@@ -284,11 +313,23 @@ export function projectReviewVisualAnchor(
   return projected;
 }
 
+function findFirstSpanEndingAfter(spans: readonly VisualSpan[], origin: number, from = 0): number {
+  let lo = from;
+  let hi = spans.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (spans[mid]!.end <= origin) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
 function buildReviewVisualSlices(
   anchor: NonNullable<ReviewVisualPlacement['visualAnchor']>,
   segments: readonly ReviewTimeSegment[]
 ): ProjectedVisualSlice[] {
-  // Fast O(S + A) traversal when source spans are sorted and non-overlapping; preserves exact legacy order otherwise.
+  // Fast O(S + A) traversal when source spans are sorted and non-overlapping;
+  // uses binary-search indexing on non-monotonic jumps.
   const index = getVisualAnchorIndex(anchor);
   if (!index.source.canonical) {
     return segments.flatMap((segment) => {
@@ -322,11 +363,12 @@ function buildReviewVisualSlices(
       continue;
     }
     if (sourceSpans.length === 0) continue;
-    if (origin < prevSegmentSourceEnd) sourceIndex = 0;
-    prevSegmentSourceEnd = limit;
-    while (sourceIndex < sourceSpans.length && sourceSpans[sourceIndex]!.end <= origin) {
-      sourceIndex += 1;
+    if (origin < prevSegmentSourceEnd) {
+      sourceIndex = findFirstSpanEndingAfter(sourceSpans, origin);
+    } else if (sourceIndex < sourceSpans.length && sourceSpans[sourceIndex]!.end <= origin) {
+      sourceIndex = findFirstSpanEndingAfter(sourceSpans, origin, sourceIndex);
     }
+    prevSegmentSourceEnd = limit;
     for (let i = sourceIndex; i < sourceSpans.length; i += 1) {
       const span = sourceSpans[i]!;
       if (span.start >= limit) break;

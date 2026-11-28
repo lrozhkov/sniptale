@@ -1,6 +1,9 @@
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry-types';
 import { readReviewInteractionArchiveMarkers } from './recording-review';
-import { resolveReviewInteractions } from '../../features/video/review/interaction-timeline';
+import {
+  resolveReviewInteractions,
+  reviewInteractionWorkFitsSegments,
+} from '../../features/video/review/interaction-timeline';
 import type { ReviewInteractionTimeline } from '../../features/video/review/interaction-types';
 import { buildReviewTimeMap, type ReviewTimeSegment } from '../../features/video/review/timeline';
 import { planReviewProjectConversion } from '../../features/video/review/project-conversion';
@@ -12,11 +15,16 @@ import type { ReviewSource, ReviewEdit } from '../../features/video/review/types
 import type { ReviewActionAudioSetting } from '../../features/video/review/advanced/action-audio';
 import { ACTION_SOUND_CATALOG } from '../../features/video/review/action-audio-catalog';
 import {
+  buildReviewActionAudioPlan,
   createReviewActionAudioAdmission,
   iterateReviewActionAudioCues,
   type ReviewActionAudioPlan,
 } from '../../features/video/review/action-audio';
-import { buildProjectActionAudioPlan } from '../../features/video/review/project-action-audio';
+import {
+  buildProjectActionAudioPlan,
+  projectActionFeedbackMarkers,
+} from '../../features/video/review/project-action-audio';
+import { getVideoProjectActionPresentation } from '../../features/video/project/action-presentation';
 import { recordingEventProjectSources } from '../../features/video/project/recording-events/project-facts';
 import type { VideoProject } from '../../features/video/project/types';
 import { createRecordingEventsRenderer } from './recording-events';
@@ -42,6 +50,14 @@ export function createRecordingProjectActionAudioSource(
 ) {
   project = structuredClone(project);
   reviewProjection = reviewProjection ? structuredClone(reviewProjection) : undefined;
+  if (
+    reviewProjection &&
+    !reviewInteractionWorkFitsSegments(
+      reviewProjection.interactionTimeline,
+      reviewProjection.segments
+    )
+  )
+    throw new Error('Recording action audio interaction projection exceeds budget.');
   const lifetime = new AbortController();
   const renderer = dependencies.createRenderer();
   const generations = new Map<string, string>();
@@ -98,21 +114,33 @@ export function createRecordingProjectActionAudioSource(
       generations.set(key, source.writerGeneration);
     }
     const projection = reviewProjection;
-    return buildProjectActionAudioPlan(
-      prepared,
-      projection
-        ? (facts) => {
-            const markers = new Map(
-              [...facts, ...relocated.markers].map((marker) => [JSON.stringify(marker.ref), marker])
-            );
-            return resolveReviewInteractions(
-              [...markers.values()],
-              projection.interactionTimeline,
-              projection.interactionEnabled
-            );
-          }
-        : undefined
-    );
+    if (!projection) return buildProjectActionAudioPlan(prepared);
+    if (!getVideoProjectActionPresentation(prepared).enabled)
+      return { duration: prepared.duration, descriptors: [] };
+    const descriptors: ReviewActionAudioPlan['descriptors'][number][] = [];
+    for (const group of prepared.actionFeedback ?? []) {
+      const facts = projectActionFeedbackMarkers(prepared, group, false);
+      const markers = new Map(
+        [...facts, ...relocated.markers].map((marker) => [JSON.stringify(marker.ref), marker])
+      );
+      const resolved = resolveReviewInteractions(
+        [...markers.values()],
+        projection.interactionTimeline,
+        projection.interactionEnabled
+      );
+      const groupPlan = buildReviewActionAudioPlan({
+        markers: resolved,
+        settings: group.settings,
+        segments: projection.segments,
+        applied: true,
+      });
+      for (const descriptor of groupPlan.descriptors)
+        descriptors.push({
+          ...descriptor,
+          id: JSON.stringify([group.recordingId, group.sourceInstanceId, descriptor.id]),
+        });
+    }
+    return { duration: prepared.duration, descriptors };
   };
   return {
     duration: project.duration,
@@ -200,6 +228,9 @@ export function createReviewRecordingActionAudioSource(
     !args.project.actionFeedback?.some((group) => group.events && group.events.totalBlocks > 0)
   )
     return null;
+  const segments = buildReviewTimeMap(args.source.duration, args.edits);
+  if (!reviewInteractionWorkFitsSegments(args.interactionTimeline, segments))
+    throw new Error('Recording action audio interaction projection exceeds budget.');
   const result = planReviewProjectConversion({
     seed: args.project,
     source: args.source,
@@ -227,7 +258,7 @@ export function createReviewRecordingActionAudioSource(
     throw new Error('Recording action audio conversion failed.', { cause: result.issues });
   return createRecordingProjectActionAudioSource(result.project, dependencies, {
     sourceProject: args.project,
-    segments: buildReviewTimeMap(args.source.duration, args.edits),
+    segments,
     interactionTimeline: args.interactionTimeline,
     interactionEnabled: args.interactionEnabled,
   });

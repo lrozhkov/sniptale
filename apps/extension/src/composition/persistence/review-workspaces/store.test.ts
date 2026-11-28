@@ -2006,7 +2006,7 @@ it('upgrades raw v42 complete baseline to v43 on first durable Cut commit and re
     expectedSourceAssetId: reopened.workspace.sourceAssetId,
     operation: { id: 'op-cut', at: 2, target: 'edit', before: null, after: cut },
   });
-  expect(readOrdinal0SchemaVersion()).toBe(44);
+  expect(readOrdinal0SchemaVersion()).toBe(45);
   expect(committed.workspace.history[0]).toMatchObject({
     id: 'op-cut',
     preserveVisualAnchors: true,
@@ -2075,8 +2075,8 @@ it('publishes v43 baseline on first buffered snapshot update and refuses raw v42
     source,
     expectedSourceAssetId: seeded.workspace.sourceAssetId,
   });
-  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(44);
-  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(44);
+  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(45);
+  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(45);
   expect(readOrdinal0SchemaVersion()).toBe(42);
 
   const cutOp = {
@@ -2134,7 +2134,7 @@ it('publishes v43 baseline on first buffered snapshot update and refuses raw v42
       cursor: 1,
     },
   });
-  expect(readOrdinal0SchemaVersion()).toBe(44);
+  expect(readOrdinal0SchemaVersion()).toBe(45);
   expect((await readVideoWorkspace(id))?.workspace.history[0]).toMatchObject({
     id: 'buffered-cut',
     preserveVisualAnchors: true,
@@ -2218,7 +2218,7 @@ it('upgrades raw v43 baseline to v44 on durable and buffered audio Cut and refus
     source,
     expectedSourceAssetId: seeded.workspace.sourceAssetId,
   });
-  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(44);
+  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(45);
   expect(rawOrdinal0().baseline.advancedContent.schemaVersion).toBe(43);
 
   const cut = {
@@ -2270,7 +2270,7 @@ it('upgrades raw v43 baseline to v44 on durable and buffered audio Cut and refus
     expectedSourceAssetId: seeded.workspace.sourceAssetId,
     operation: { id: 'durable-audio-cut', at: 3, target: 'edit', before: null, after: cut },
   });
-  expect(rawOrdinal0().baseline.advancedContent.schemaVersion).toBe(44);
+  expect(rawOrdinal0().baseline.advancedContent.schemaVersion).toBe(45);
   expect(committed.workspace.history[0]).toMatchObject({
     id: 'durable-audio-cut',
     preserveVoiceoverAnchors: true,
@@ -2382,8 +2382,8 @@ it('publishes v44 audio Cut on first buffered snapshot update from raw v43 and r
     source,
     expectedSourceAssetId: seeded.workspace.sourceAssetId,
   });
-  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(44);
-  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(44);
+  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(45);
+  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(45);
   expect(readRawOrdinal0().baseline.advancedContent.schemaVersion).toBe(43);
 
   const bufferedCutOp = {
@@ -2463,7 +2463,7 @@ it('publishes v44 audio Cut on first buffered snapshot update from raw v43 and r
     },
   });
   expect(saved.workspace.revision).toBe(opening.snapshot.workspace.revision + 1);
-  expect(readRawOrdinal0().baseline.advancedContent.schemaVersion).toBe(44);
+  expect(readRawOrdinal0().baseline.advancedContent.schemaVersion).toBe(45);
   expect(readRawWorkspace().revision).toBe(saved.workspace.revision);
 
   // Reopen confirms exact revision, once-only operation, and preserved clip identities/assets/sample metadata.
@@ -2568,6 +2568,339 @@ it('publishes v44 audio Cut on first buffered snapshot update from raw v43 and r
   expect(afterStale?.workspace.revision).toBe(saved.workspace.revision);
   expect(afterStale?.workspace.cursor).toBe(1);
   expect(afterStale?.workspace.history.map((op) => op.id)).toEqual(['buf-audio-cut']);
+});
+
+it('publishes first v45 interaction Cut from raw v44 via durable commit and rejects stale retry', async () => {
+  const seeded = await openVideoWorkspace(id, source);
+  const baseV45 = {
+    ...seeded.workspace.advanced,
+    interactionTimeline: {
+      presses: [
+        {
+          timeDomain: 'result' as const,
+          id: 'k-in',
+          family: 'keyboard' as const,
+          start: 2.4,
+          end: 2.6,
+          label: 'K',
+          keys: ['K'],
+          button: 0,
+          x: 0.5,
+          y: 0.5,
+        },
+      ],
+      overrides: [],
+    },
+  };
+  const opened = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: seeded.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...seeded.workspace,
+      formatVersion: 4,
+      advanced: baseV45,
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(baseV45),
+      },
+      history: [],
+      cursor: 0,
+    },
+  });
+  const ordinal0Key = JSON.stringify([id, 0]);
+  const readRawOrdinal0 = () =>
+    rows.get('video_workspace_history')!.get(ordinal0Key) as {
+      baseline: { advancedContent: { schemaVersion: number } };
+    };
+  readRawOrdinal0().baseline.advancedContent.schemaVersion = 44;
+  const cut = {
+    id: 'cut-v45',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const committed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+    operation: {
+      id: 'op-v45-cut',
+      at: Date.now(),
+      target: 'edit',
+      before: null,
+      after: cut,
+    },
+  });
+  expect(committed.workspace.advanced.schemaVersion).toBe(45);
+  expect(readRawOrdinal0().baseline.advancedContent.schemaVersion).toBe(45);
+  expect(committed.workspace.history[0]).toMatchObject({
+    id: 'op-v45-cut',
+    preserveInteractionAnchors: true,
+  });
+  const reopened = await readVideoWorkspace(id);
+  expect(reopened?.workspace.revision).toBe(committed.workspace.revision);
+  expect(reopened?.workspace.cursor).toBe(1);
+  // Stale retry against opening revision fails with conflict and leaves head unchanged.
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      operation: {
+        id: 'op-stale-cut',
+        at: Date.now(),
+        target: 'edit',
+        before: null,
+        after: { ...cut, id: 'cut-stale' },
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  const afterStale = await readVideoWorkspace(id);
+  expect(afterStale?.workspace.revision).toBe(committed.workspace.revision);
+  expect(afterStale?.workspace.history.map((op) => op.id)).toEqual(['op-v45-cut']);
+});
+
+it('publishes v45 input Cut on first buffered save from raw v44 and refuses bad meta or stale retry', async () => {
+  const { replayReviewHistory } = await import('../../../features/video/review/document');
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const withInput = {
+    ...base,
+    interactionTimeline: {
+      presses: [
+        {
+          timeDomain: 'result' as const,
+          id: 'k-in',
+          family: 'keyboard' as const,
+          start: 2.4,
+          end: 2.6,
+          label: 'K',
+          keys: ['K'],
+          button: 0,
+          x: 0.5,
+          y: 0.5,
+        },
+        {
+          timeDomain: 'result' as const,
+          id: 'm-after',
+          family: 'mouse' as const,
+          start: 6.5,
+          end: 6.8,
+          label: 'Left Click',
+          button: 0,
+          x: 0.25,
+          y: 0.75,
+        },
+      ],
+      overrides: [
+        {
+          timeDomain: 'result' as const,
+          ref: { kind: 'action' as const, id: 'rec-click-1' },
+          start: 7.2,
+          end: 7.6,
+          enabled: true,
+        },
+      ],
+    },
+  };
+  const seeded = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...opened.workspace,
+      formatVersion: 4,
+      advanced: { ...opened.workspace.advanced, ...withInput },
+      baseline: { annotations: [], edits: [], canvasComments: [], advancedContent: withInput },
+      history: [],
+      cursor: 0,
+    },
+  });
+  const ordinal0Key = JSON.stringify([id, 0]);
+  const readRawOrdinal0 = () =>
+    rows.get('video_workspace_history')!.get(ordinal0Key) as {
+      baseline: { advancedContent: { schemaVersion: number } };
+    };
+  const readRawWorkspace = () =>
+    rows.get('video_workspaces')!.get(id) as {
+      revision: number;
+    };
+  readRawOrdinal0().baseline.advancedContent.schemaVersion = 44;
+  const rawOrdinal0Before = JSON.stringify(readRawOrdinal0());
+  const rawWorkspaceBefore = JSON.stringify(readRawWorkspace());
+
+  const opening = await readVideoWorkspaceOpening({
+    aggregateId: id,
+    source,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+  });
+  expect(opening.snapshot.workspace.advanced.schemaVersion).toBe(45);
+  expect(opening.snapshot.workspace.baseline?.advancedContent.schemaVersion).toBe(45);
+  expect(readRawOrdinal0().baseline.advancedContent.schemaVersion).toBe(44);
+
+  const bufferedCutOp = {
+    id: 'buf-input-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: {
+      id: 'cut-input',
+      kind: 'cut' as const,
+      start: 2,
+      end: 5,
+      requestedStart: 2,
+      requestedEnd: 5,
+    },
+    preserveVisualAnchors: true as const,
+    preserveInteractionAnchors: true as const,
+  };
+
+  // Wrong raw v44 metadata (advanced and/or baseline) is refused without mutating raw IndexedDB rows.
+  for (const wrongWorkspace of [
+    {
+      ...opening.snapshot.workspace,
+      advanced: { ...opening.snapshot.workspace.advanced, schemaVersion: 44 },
+      baseline: {
+        ...opening.snapshot.workspace.baseline!,
+        advancedContent: {
+          ...opening.snapshot.workspace.baseline!.advancedContent,
+          schemaVersion: 44,
+        },
+      },
+    },
+    {
+      ...opening.snapshot.workspace,
+      advanced: { ...opening.snapshot.workspace.advanced, schemaVersion: 44 },
+    },
+    {
+      ...opening.snapshot.workspace,
+      baseline: {
+        ...opening.snapshot.workspace.baseline!,
+        advancedContent: {
+          ...opening.snapshot.workspace.baseline!.advancedContent,
+          schemaVersion: 44,
+        },
+      },
+    },
+  ]) {
+    await expect(
+      saveVideoWorkspaceSnapshot({
+        aggregateId: id,
+        expectedRevision: opening.snapshot.workspace.revision,
+        expectedDraftRevision: null,
+        expectedSourceAssetId: seeded.workspace.sourceAssetId,
+        draft: null,
+        workspace: {
+          ...wrongWorkspace,
+          history: [bufferedCutOp],
+          cursor: 1,
+        },
+      })
+    ).rejects.toMatchObject({ code: 'invalid' });
+    expect(JSON.stringify(readRawOrdinal0())).toBe(rawOrdinal0Before);
+    expect(JSON.stringify(readRawWorkspace())).toBe(rawWorkspaceBefore);
+  }
+
+  // Positive first buffered publication with valid v45 metadata upgrades raw IndexedDB rows to 45.
+  const saved = await saveVideoWorkspaceSnapshot({
+    aggregateId: id,
+    expectedRevision: opening.snapshot.workspace.revision,
+    expectedDraftRevision: null,
+    expectedSourceAssetId: seeded.workspace.sourceAssetId,
+    draft: null,
+    workspace: {
+      ...opening.snapshot.workspace,
+      history: [bufferedCutOp],
+      cursor: 1,
+    },
+  });
+  expect(saved.workspace.revision).toBe(opening.snapshot.workspace.revision + 1);
+  expect(readRawOrdinal0().baseline.advancedContent.schemaVersion).toBe(45);
+  expect(readRawWorkspace().revision).toBe(saved.workspace.revision);
+
+  // Close, read, and reopen confirm one Cut once-only and anchored Keyboard/Mouse/override identities.
+  const persisted = await readVideoWorkspace(id);
+  expect(persisted?.workspace.revision).toBe(saved.workspace.revision);
+  expect(persisted?.workspace.cursor).toBe(1);
+  expect(persisted?.workspace.history).toHaveLength(1);
+  expect(persisted?.workspace.history[0]).toMatchObject({
+    id: 'buf-input-cut',
+    preserveVisualAnchors: true,
+    preserveInteractionAnchors: true,
+  });
+  const reopened = await openVideoWorkspace(id, source);
+  expect(reopened.workspace.revision).toBe(saved.workspace.revision);
+  expect(reopened.workspace.history).toHaveLength(1);
+  const replayed = replayReviewHistory(
+    reopened.workspace.history,
+    reopened.workspace.cursor,
+    reopened.workspace.source,
+    reopened.workspace.baseline
+  );
+  expect(replayed.edits.map((edit) => edit.id)).toEqual(['cut-input']);
+  expect(replayed.advancedContent.interactionTimeline?.presses).toEqual([
+    expect.objectContaining({
+      id: 'k-in',
+      family: 'keyboard',
+      start: 2.4,
+      end: 2.6,
+      label: 'K',
+      keys: ['K'],
+      visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+    }),
+    expect.objectContaining({
+      id: 'm-after',
+      family: 'mouse',
+      start: 6.5,
+      end: 6.8,
+      label: 'Left Click',
+      button: 0,
+      x: 0.25,
+      y: 0.75,
+      visualAnchor: [{ start: 6.5, end: 6.8, offset: 0, rate: 1 }],
+    }),
+  ]);
+  expect(replayed.advancedContent.interactionTimeline?.overrides).toEqual([
+    expect.objectContaining({
+      ref: { kind: 'action', id: 'rec-click-1' },
+      start: 7.2,
+      end: 7.6,
+      enabled: true,
+      visualAnchor: [{ start: 7.2, end: 7.6, offset: 0, rate: 1 }],
+    }),
+  ]);
+
+  // Stale retry against opening revision is refused with conflict without mutating persisted state.
+  const rawOrdinal0Accepted = JSON.stringify(readRawOrdinal0());
+  const rawWorkspaceAccepted = JSON.stringify(readRawWorkspace());
+  await expect(
+    saveVideoWorkspaceSnapshot({
+      aggregateId: id,
+      expectedRevision: opening.snapshot.workspace.revision,
+      expectedDraftRevision: null,
+      expectedSourceAssetId: seeded.workspace.sourceAssetId,
+      draft: null,
+      workspace: {
+        ...saved.workspace,
+        cursor: 0,
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(JSON.stringify(readRawOrdinal0())).toBe(rawOrdinal0Accepted);
+  expect(JSON.stringify(readRawWorkspace())).toBe(rawWorkspaceAccepted);
+  const afterStale = await readVideoWorkspace(id);
+  expect(afterStale?.workspace.revision).toBe(saved.workspace.revision);
+  expect(afterStale?.workspace.cursor).toBe(1);
+  expect(afterStale?.workspace.history.map((op) => op.id)).toEqual(['buf-input-cut']);
 });
 
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.

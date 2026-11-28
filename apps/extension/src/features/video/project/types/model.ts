@@ -444,7 +444,8 @@ export interface VideoProject {
     | 53
     | 54
     | 55
-    | 56;
+    | 56
+    | 57;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

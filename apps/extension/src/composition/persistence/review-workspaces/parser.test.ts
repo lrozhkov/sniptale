@@ -664,8 +664,8 @@ it('gates preserveAnnotationTextAnchors and textClip visualAnchor on raw schema 
   const validV42Copy = structuredClone(validV42);
   const admittedV42 = inspectVideoWorkspace(validV42);
   expect(admittedV42.failure).toBeNull();
-  expect(admittedV42.workspace?.advanced.schemaVersion).toBe(44);
-  expect(admittedV42.workspace?.baseline?.advancedContent.schemaVersion).toBe(44);
+  expect(admittedV42.workspace?.advanced.schemaVersion).toBe(45);
+  expect(admittedV42.workspace?.baseline?.advancedContent.schemaVersion).toBe(45);
   expect(validV42).toEqual(validV42Copy);
 
   // 2. Reject preserveAnnotationTextAnchors under raw v42 envelope even with no textClips (active or redo).
@@ -1114,7 +1114,7 @@ it('fences preserveAudioAnchors on schema v44 while replaying legacy v43 audio C
       cursor,
     });
     expect(legacy.failure).toBeNull();
-    expect(legacy.workspace?.advanced.schemaVersion).toBe(44);
+    expect(legacy.workspace?.advanced.schemaVersion).toBe(45);
     if (cursor >= 2) {
       expect(legacy.document?.advancedContent.audio.music.map((item) => item.id)).toEqual([
         'm-across',
@@ -1379,4 +1379,218 @@ it('rejects raw v44 redo Cut exceeding generated audio anchor budget and gates s
   expect(admittedRated.document?.advancedContent.audio.voiceover[0]?.sourceAnchor?.[0]?.rate).toBe(
     2
   );
+});
+
+it('gates v45 interaction anchors on active history, redo suffix, and complete baseline', () => {
+  const project = {
+    name: 'V45 Gate',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const baseV44 = { ...createQuickEditAdvancedState(), schemaVersion: 44 as const };
+  const baseV45 = { ...createQuickEditAdvancedState(), schemaVersion: 45 as const };
+  const press = {
+    timeDomain: 'result' as const,
+    id: 'k-1',
+    family: 'keyboard' as const,
+    start: 2.4,
+    end: 2.6,
+    label: 'K',
+    keys: ['K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+  };
+  const anchoredPress = {
+    ...press,
+    visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+  };
+  const cutOp = {
+    id: 'op-cut-v45',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: { id: 'c1', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    preserveVisualAnchors: true as const,
+    preserveInteractionAnchors: true as const,
+  };
+  // Reject v44 workspace carrying preserveInteractionAnchors in active history or unapplied redo suffix.
+  for (const cursor of [0, 1]) {
+    expect(
+      inspectVideoWorkspace({
+        ...workspace(),
+        formatVersion: 3,
+        project,
+        advanced: baseV44,
+        history: [cutOp],
+        cursor,
+      }).workspace
+    ).toBeNull();
+  }
+  // Reject v44 complete baseline with v45 advanced carrying preserveInteractionAnchors.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 4,
+      project,
+      advanced: baseV45,
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: { ...reviewAdvancedContentBaseline(baseV45), schemaVersion: 44 },
+      },
+      history: [cutOp],
+      cursor: 1,
+    }).workspace
+  ).toBeNull();
+  // Reject v44 advancedContent carrying interactionTimeline.presses[].visualAnchor.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: {
+        ...baseV44,
+        interactionTimeline: { presses: [anchoredPress], overrides: [] },
+      },
+      history: [],
+      cursor: 0,
+    }).workspace
+  ).toBeNull();
+  // Admit v45 workspace with preserveInteractionAnchors and anchored interactionTimeline.
+  const admitted = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: {
+      ...baseV45,
+      interactionTimeline: { presses: [press], overrides: [] },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: {
+        ...reviewAdvancedContentBaseline(baseV45),
+        interactionTimeline: { presses: [press], overrides: [] },
+      },
+    },
+    history: [cutOp],
+    cursor: 1,
+  });
+  expect(admitted.failure).toBeNull();
+  expect(admitted.document?.advancedContent.interactionTimeline?.presses[0]?.visualAnchor).toEqual([
+    { start: 2.4, end: 2.6, offset: 0, rate: 1 },
+  ]);
+  // Preserve unflagged legacy v44 replay including unapplied redo suffix.
+  const legacyCut = {
+    id: 'op-cut-legacy',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: { id: 'c1', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  };
+  const legacy = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 3,
+    project,
+    advanced: {
+      ...baseV44,
+      interactionTimeline: { presses: [press], overrides: [] },
+    },
+    history: [legacyCut],
+    cursor: 0,
+  });
+  expect(legacy.failure).toBeNull();
+  expect(legacy.workspace?.history).toHaveLength(1);
+});
+
+it('rejects over-budget v45 interaction projection in raw baseline and unapplied redo suffix', () => {
+  const project = {
+    name: 'Interaction projection budget',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const longSource = { ...workspace().source, duration: 200 };
+  const speedEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 2,
+    end: i * 2 + 1,
+    requestedStart: i * 2,
+    requestedEnd: i * 2 + 1,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const anchoredPresses = Array.from({ length: 170 }, (_, i) => ({
+    id: `p-${i}`,
+    family: 'keyboard' as const,
+    timeDomain: 'result' as const,
+    start: 0,
+    end: 200,
+    label: 'K',
+    keys: ['K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+    visualAnchor: [{ start: 0, end: 200, offset: 0, rate: 1 }],
+  }));
+  const baseV45 = createQuickEditAdvancedState();
+  const emptyContent = reviewAdvancedContentBaseline(baseV45);
+  const heavyContent = {
+    ...emptyContent,
+    interactionTimeline: { presses: anchoredPresses, overrides: [] },
+  };
+  // 1. Over-budget raw complete baseline rejected with interaction-invalid.
+  const baselineRejected = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    source: longSource,
+    project,
+    advanced: { ...baseV45, interactionTimeline: heavyContent.interactionTimeline },
+    baseline: {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: heavyContent,
+    },
+    history: [],
+    cursor: 0,
+  });
+  expect(baselineRejected.workspace).toBeNull();
+  expect(baselineRejected.failure).toMatchObject({
+    check: 'history-replay',
+    reason: 'interaction-invalid',
+  });
+
+  // 2. Over-budget unapplied redo suffix (cursor 0) rejected with interaction-invalid.
+  const redoRejected = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    source: longSource,
+    project,
+    advanced: baseV45,
+    baseline: {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: emptyContent,
+    },
+    history: [
+      {
+        id: 'op-redo-heavy',
+        at: 2,
+        target: 'advancedContent',
+        before: emptyContent,
+        after: heavyContent,
+      },
+    ],
+    cursor: 0,
+  });
+  expect(redoRejected.workspace).toBeNull();
+  expect(redoRejected.failure).toMatchObject({
+    check: 'history-replay',
+    reason: 'interaction-invalid',
+    operationIndex: 0,
+    target: 'advancedContent',
+  });
 });

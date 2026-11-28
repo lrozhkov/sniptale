@@ -1,5 +1,7 @@
+import { projectReviewInteractionTimeline } from './interaction-timeline';
 import { reviewTrackEnabled } from './advanced/track-controls';
 import {
+  hasAnchoredSourceInteractionContent,
   hasResultSourceInteractionContent,
   type VideoProjectSourceInteractionDocument,
 } from '../project/source-interaction-documents';
@@ -311,6 +313,12 @@ export function planReviewProjectConversion(args: {
   });
   if (!annotations) return blocked({ kind: 'unmapped-content', field: 'annotationEffects' });
   const authored = document.advancedContent;
+  const segments = buildReviewTimeMap(args.source.duration, document.edits);
+  const projectedInteractionTimeline = authored.interactionTimeline
+    ? projectReviewInteractionTimeline(authored.interactionTimeline, segments)
+    : { presses: [], overrides: [] };
+  if (projectedInteractionTimeline === null)
+    return blocked({ kind: 'unmapped-content', field: 'interactionTimeline' });
   const sourceInteractionDocuments: VideoProjectSourceInteractionDocument[] =
     authored.cursorMotions !== undefined ||
     authored.cursorMotionEnabled !== undefined ||
@@ -336,19 +344,14 @@ export function planReviewProjectConversion(args: {
             cursorMotions: structuredClone(
               (document.edits.some((edit) => edit.kind === 'freeze') ||
               authored.cursorMotions?.some((motion) => motion.visualAnchor)
-                ? projectReviewCursorMotions(
-                    authored.cursorMotions,
-                    buildReviewTimeMap(args.source.duration, document.edits)
-                  )
+                ? projectReviewCursorMotions(authored.cursorMotions, segments)
                 : authored.cursorMotions) ?? []
             ),
             cursorEnabled:
               args.ui.mode === 'advanced' &&
               authored.cursorMotionEnabled !== false &&
               args.ui.tracks.cursorMotion !== false,
-            timeline: structuredClone(
-              authored.interactionTimeline ?? { presses: [], overrides: [] }
-            ),
+            timeline: structuredClone(projectedInteractionTimeline),
             keyboardEnabled: args.ui.mode === 'advanced' && reviewTrackEnabled(args.ui, 'keyboard'),
             mouseEnabled: args.ui.mode === 'advanced' && reviewTrackEnabled(args.ui, 'mouse'),
           },
@@ -387,8 +390,13 @@ export function planReviewProjectConversion(args: {
     externalAudio.sourceVoiceoverDocuments.some(
       (document) => document.take.audioProcessing !== undefined
     );
-  const contentVersion =
-    hasResultInteractions || camera.clips.some((clip) => clip.cameraTiming?.timeDomain === 'result')
+  const hasAnchoredInteractions = sourceInteractionDocuments.some(
+    hasAnchoredSourceInteractionContent
+  );
+  const contentVersion = hasAnchoredInteractions
+    ? 57
+    : hasResultInteractions ||
+        camera.clips.some((clip) => clip.cameraTiming?.timeDomain === 'result')
       ? 56
       : sourceInteractionDocuments.length
         ? 54

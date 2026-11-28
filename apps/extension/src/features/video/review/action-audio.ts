@@ -12,6 +12,8 @@ import {
   type ReviewActionAudioSetting,
   type ReviewActionAudioTarget,
 } from './advanced/action-audio';
+import { reviewMarkerVisualAnchor } from './interaction-timeline';
+import { projectReviewVisualAnchor } from './visual-anchor';
 import type { ReviewTelemetryMarker } from './telemetry';
 import type { ReviewTimeSegment } from './timeline';
 
@@ -159,6 +161,84 @@ function samplePhases(setting: ReviewActionAudioSetting, marker: ReviewTelemetry
   return [{ sampleId, at: 0, gain: 1 }];
 }
 
+function areKeptRunsMonotonic(runs: readonly KeptRun[]): boolean {
+  for (let i = 1; i < runs.length; i += 1) {
+    const prev = runs[i - 1]!;
+    const curr = runs[i]!;
+    if (curr.start < prev.start || curr.end < prev.end) return false;
+  }
+  return true;
+}
+
+function findKeptRunIndexForSlice(
+  runs: readonly KeptRun[],
+  monotonic: boolean,
+  sliceStart: number,
+  sliceEnd: number,
+  cursor: number
+): number {
+  if (!monotonic) {
+    for (let i = 0; i < runs.length; i += 1) {
+      const part = runs[i]!;
+      if (sliceStart >= part.start - 1e-7 && sliceEnd <= part.end + 1e-7) return i;
+    }
+    return -1;
+  }
+  const matches = (index: number) => {
+    const part = runs[index];
+    return !!part && sliceStart >= part.start - 1e-7 && sliceEnd <= part.end + 1e-7;
+  };
+  if (matches(cursor) && (cursor === 0 || runs[cursor - 1]!.end < sliceEnd - 1e-7)) return cursor;
+  if (matches(cursor + 1) && (cursor < 0 || runs[cursor]!.end < sliceEnd - 1e-7)) return cursor + 1;
+  let lo = 0;
+  let hi = runs.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (runs[mid]!.end < sliceEnd - 1e-7) lo = mid + 1;
+    else hi = mid;
+  }
+  return matches(lo) ? lo : -1;
+}
+
+function areSlicePhasesMonotonic(slices: ReturnType<typeof projectReviewVisualAnchor>): boolean {
+  for (let i = 1; i < slices.length; i += 1) {
+    const prev = slices[i - 1]!;
+    const curr = slices[i]!;
+    const prevEnd = prev.offset + (prev.end - prev.start) * prev.rate;
+    const currEnd = curr.offset + (curr.end - curr.start) * curr.rate;
+    if (curr.offset < prev.offset || currEnd < prevEnd) return false;
+  }
+  return true;
+}
+
+function findSliceForPhaseOffset(
+  slices: ReturnType<typeof projectReviewVisualAnchor>,
+  monotonic: boolean,
+  targetOffset: number
+): ReturnType<typeof projectReviewVisualAnchor>[number] | null {
+  if (!monotonic) {
+    for (let i = 0; i < slices.length; i += 1) {
+      const part = slices[i]!;
+      const end = part.offset + (part.end - part.start) * part.rate;
+      if (targetOffset >= part.offset - 1e-7 && targetOffset <= end + 1e-7) return part;
+    }
+    return null;
+  }
+  let lo = 0;
+  let hi = slices.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const part = slices[mid]!;
+    const end = part.offset + (part.end - part.start) * part.rate;
+    if (end < targetOffset - 1e-7) lo = mid + 1;
+    else hi = mid;
+  }
+  const candidate = slices[lo];
+  if (!candidate) return null;
+  const end = candidate.offset + (candidate.end - candidate.start) * candidate.rate;
+  return targetOffset >= candidate.offset - 1e-7 && targetOffset <= end + 1e-7 ? candidate : null;
+}
+
 /** Uses the complete retained source map before any fragment/query offset is applied. */
 export function buildReviewActionAudioPlan(args: {
   markers: readonly ReviewTelemetryMarker[];
@@ -166,35 +246,82 @@ export function buildReviewActionAudioPlan(args: {
   segments: readonly ReviewTimeSegment[];
   applied: boolean;
 }): ReviewActionAudioPlan {
-  const duration = args.segments.at(-1)?.resultEnd ?? 0;
   const descriptors: Descriptor[] = [];
-  if (!args.applied) return { duration, descriptors };
-  const settings = new Map(
-    args.settings.map((setting) => [reviewActionAudioRefKey(setting.ref), setting])
-  );
-  const sourceRuns = keptRuns(args.segments);
-  const resultRuns = keptRuns([
-    {
-      kind: 'keep',
-      sourceStart: 0,
-      sourceEnd: duration,
-      resultStart: 0,
-      resultEnd: duration,
-      rate: 1,
-    },
-  ]);
+  if (!args.applied || !args.markers.length || !args.settings.length)
+    return { duration: 0, descriptors };
+  const settings = new Map<string, ReviewActionAudioSetting>();
+  for (const setting of args.settings) {
+    if (setting.enabled && setting.presetId && setting.volume > 0) {
+      settings.set(reviewActionAudioRefKey(setting.ref), setting);
+    }
+  }
+  if (!settings.size) return { duration: 0, descriptors };
+  let duration: number | undefined;
+  let sourceRuns: KeptRun[] | undefined;
+  let resultRuns: KeptRun[] | undefined;
+  const getDuration = () => (duration ??= args.segments.at(-1)?.resultEnd ?? 0);
+  const getSourceRuns = () => (sourceRuns ??= keptRuns(args.segments));
+  const getResultRuns = () => {
+    if (resultRuns) return resultRuns;
+    const total = getDuration();
+    resultRuns = keptRuns([
+      {
+        kind: 'keep',
+        sourceStart: 0,
+        sourceEnd: total,
+        resultStart: 0,
+        resultEnd: total,
+        rate: 1,
+      },
+    ]);
+    return resultRuns;
+  };
   for (const marker of args.markers) {
-    const runs = marker.timeDomain === 'result' ? resultRuns : sourceRuns;
     const target = reviewActionAudioTarget(marker);
     if (!target) continue;
     const setting = settings.get(reviewActionAudioRefKey(target.ref));
-    if (
-      !setting?.enabled ||
-      !setting.presetId ||
-      setting.volume <= 0 ||
-      reviewActionAudioPresetFamily(setting.presetId) !== target.family
-    )
+    if (!setting?.presetId || reviewActionAudioPresetFamily(setting.presetId) !== target.family)
       continue;
+    getDuration();
+    const visualAnchor = reviewMarkerVisualAnchor(marker);
+    if (visualAnchor) {
+      const slices = projectReviewVisualAnchor(visualAnchor, args.segments);
+      if (!slices.length) continue;
+      const runs = getSourceRuns();
+      if (setting.presetId === 'typing-recorded-v2') {
+        for (const descriptor of anchoredRecordedDescriptors(
+          marker,
+          setting,
+          target.ref,
+          slices,
+          runs
+        ))
+          descriptors.push(descriptor);
+      } else if (target.family === 'typing') {
+        for (const descriptor of anchoredTypingDescriptors(setting, target.ref, slices, runs))
+          descriptors.push(descriptor);
+      } else {
+        for (const descriptor of anchoredSampleDescriptors(
+          marker,
+          setting,
+          target.ref,
+          slices,
+          runs
+        ))
+          descriptors.push(descriptor);
+        if (setting.presetId === 'keyboard-recorded-v2' && setting.includeRepeats)
+          for (const descriptor of anchoredRecordedDescriptors(
+            marker,
+            setting,
+            target.ref,
+            slices,
+            runs
+          ))
+            descriptors.push(descriptor);
+      }
+      continue;
+    }
+    const runs = marker.timeDomain === 'result' ? getResultRuns() : getSourceRuns();
     if (setting.presetId === 'typing-recorded-v2') {
       for (const descriptor of recordedDescriptors(marker, setting, target.ref, runs))
         descriptors.push(descriptor);
@@ -209,7 +336,230 @@ export function buildReviewActionAudioPlan(args: {
           descriptors.push(descriptor);
     }
   }
-  return { duration, descriptors };
+  return { duration: duration ?? 0, descriptors };
+}
+
+function* anchoredRecordedDescriptors(
+  marker: ReviewTelemetryMarker,
+  setting: ReviewActionAudioSetting,
+  ref: ReviewActionAudioRef,
+  slices: ReturnType<typeof projectReviewVisualAnchor>,
+  runs: readonly KeptRun[]
+): Generator<RecordedDescriptor> {
+  const blocks = [
+    ...(marker.keyboardRhythm ?? []),
+    ...(marker.ref.kind === 'signal' ? (marker.recordingCadence?.onsets ?? []) : []),
+    ...(setting.includeRepeats
+      ? [...(marker.keyboardRepeats ?? []), ...(marker.recordingCadence?.repeats ?? [])]
+      : []),
+  ];
+  if (!blocks.length) return;
+  const monotonicRuns = areKeptRunsMonotonic(runs);
+  let runCursor = 0;
+  const resolvedSlices: {
+    slice: ReturnType<typeof projectReviewVisualAnchor>[number];
+    run: KeptRun;
+    authoredStart: number;
+    authoredEnd: number;
+  }[] = [];
+  for (const slice of slices) {
+    const runIndex = findKeptRunIndexForSlice(
+      runs,
+      monotonicRuns,
+      slice.start,
+      slice.end,
+      runCursor
+    );
+    if (runIndex < 0) continue;
+    runCursor = runIndex;
+    const authoredStart = marker.start + slice.offset;
+    const authoredEnd = authoredStart + (slice.end - slice.start) * slice.rate;
+    resolvedSlices.push({ slice, run: runs[runIndex]!, authoredStart, authoredEnd });
+  }
+  if (!resolvedSlices.length) return;
+  let monotonicAuthored = true;
+  for (let i = 1; i < resolvedSlices.length; i += 1) {
+    const prev = resolvedSlices[i - 1]!;
+    const curr = resolvedSlices[i]!;
+    if (curr.authoredStart < prev.authoredStart || curr.authoredEnd < prev.authoredEnd) {
+      monotonicAuthored = false;
+      break;
+    }
+  }
+  const maxSampleDuration = Math.max(
+    ...KEY_SAMPLES.map((id) => ACTION_SOUND_CATALOG[id].durationFrames / 44100)
+  );
+  for (const block of blocks) {
+    const exact = 'quantumUs' in block ? decodeRecordingEventCadence(block) : null;
+    if ('quantumUs' in block && !exact) throw new Error('Recorded microsecond cadence is invalid.');
+    const startTime = 'startTimeUs' in block ? block.startTimeUs / 1_000_000 : block.startTime;
+    const elapsed = exact
+      ? 0
+      : block.encoding === 'delta'
+        ? block.ticks.reduce((sum, tick) => sum + tick, 0)
+        : block.ticks.reduce(
+            (sum, tick, index) => (index % 2 === 0 ? sum + tick * block.ticks[index + 1]! : sum),
+            0
+          );
+    const blockEnd = exact ? exact.at(-1)! / 1_000_000 : startTime + elapsed / 1000;
+    let startIdx = 0;
+    if (monotonicAuthored) {
+      let lo = 0;
+      let hi = resolvedSlices.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (resolvedSlices[mid]!.authoredEnd <= startTime) lo = mid + 1;
+        else hi = mid;
+      }
+      startIdx = lo;
+    }
+    for (let i = startIdx; i < resolvedSlices.length; i += 1) {
+      const { slice, run, authoredStart, authoredEnd } = resolvedSlices[i]!;
+      if (monotonicAuthored && authoredStart > blockEnd) break;
+      if (startTime >= authoredEnd || blockEnd < authoredStart) continue;
+      const sliceRun: KeptRun = {
+        parts: [
+          {
+            kind: 'keep',
+            sourceStart: authoredStart,
+            sourceEnd: authoredEnd,
+            resultStart: slice.start,
+            resultEnd: slice.end,
+            rate: slice.rate,
+          },
+        ],
+        sourceStart: authoredStart,
+        sourceEnd: authoredEnd,
+        start: slice.start,
+        end: slice.end,
+      };
+      const first =
+        resultTime(sliceRun, Math.max(sliceRun.sourceStart, startTime)) + setting.offset;
+      const last = resultTime(sliceRun, Math.min(sliceRun.sourceEnd, blockEnd)) + setting.offset;
+      yield {
+        kind: 'recorded',
+        block,
+        run: sliceRun,
+        queryBounds: { start: first, end: last + maxSampleDuration },
+        offset: setting.offset,
+        ref: { ...ref },
+        id: JSON.stringify([ref.kind, ref.id, setting.presetId, block.id]),
+        phaseStart: 0,
+        bounds: { start: run.start, end: run.end },
+        volume: setting.volume,
+      };
+    }
+  }
+}
+
+function* anchoredTypingDescriptors(
+  setting: ReviewActionAudioSetting,
+  ref: ReviewActionAudioRef,
+  slices: ReturnType<typeof projectReviewVisualAnchor>,
+  runs: readonly KeptRun[]
+): Generator<TypingDescriptor> {
+  const monotonicRuns = areKeptRunsMonotonic(runs);
+  let runCursor = 0;
+  for (const slice of slices) {
+    const runIndex = findKeptRunIndexForSlice(
+      runs,
+      monotonicRuns,
+      slice.start,
+      slice.end,
+      runCursor
+    );
+    if (runIndex < 0) continue;
+    runCursor = runIndex;
+    const run = runs[runIndex]!;
+    const span = JSON.stringify([slice.sourceStart, slice.sourceEnd]);
+    const phaseStart = slice.start - slice.offset / slice.rate + setting.offset;
+    const start = Math.max(run.start, slice.start + setting.offset);
+    const end = Math.min(run.end, slice.end + setting.offset);
+    if (end <= start) continue;
+    yield {
+      kind: 'typing',
+      ref: { ...ref },
+      id: JSON.stringify([ref.kind, ref.id, setting.presetId, span]),
+      phaseStart,
+      bounds: { start, end },
+      volume: setting.volume,
+      seed: actionAudioSeed(ref, 'typing-natural-v1', span),
+    };
+  }
+}
+
+function* anchoredSampleDescriptors(
+  marker: ReviewTelemetryMarker,
+  setting: ReviewActionAudioSetting,
+  ref: ReviewActionAudioRef,
+  slices: ReturnType<typeof projectReviewVisualAnchor>,
+  runs: readonly KeptRun[]
+): Generator<SampleDescriptor> {
+  const monotonicSlices = areSlicePhasesMonotonic(slices);
+  const monotonicRuns = areKeptRunsMonotonic(runs);
+  let runCursor = 0;
+  if (
+    setting.presetId === 'mouse-classic-paired-v2' ||
+    setting.presetId === 'mouse-soft-paired-v2' ||
+    setting.presetId === 'keyboard-recorded-v2'
+  ) {
+    for (const phase of pairedAudioPhases(marker, setting, ref)) {
+      if (phase.gain <= 0) continue;
+      const offset = phase.time - marker.start;
+      const slice = findSliceForPhaseOffset(slices, monotonicSlices, offset);
+      if (!slice) continue;
+      const runIndex = findKeptRunIndexForSlice(
+        runs,
+        monotonicRuns,
+        slice.start,
+        slice.end,
+        runCursor
+      );
+      if (runIndex < 0) continue;
+      runCursor = runIndex;
+      const run = runs[runIndex]!;
+      yield {
+        kind: 'sample',
+        ref: { ...ref },
+        id: JSON.stringify([ref.kind, ref.id, setting.presetId, phase.id]),
+        phaseStart: slice.start + (offset - slice.offset) / slice.rate + setting.offset,
+        bounds: { start: run.start, end: run.end },
+        sampleId: phase.sampleId,
+        volume: setting.volume * phase.gain,
+      };
+    }
+    return;
+  }
+  for (const [index, phase] of samplePhases(setting, marker).entries()) {
+    const slice = findSliceForPhaseOffset(slices, monotonicSlices, phase.at);
+    if (!slice) continue;
+    const runIndex = findKeptRunIndexForSlice(
+      runs,
+      monotonicRuns,
+      slice.start,
+      slice.end,
+      runCursor
+    );
+    if (runIndex < 0) continue;
+    runCursor = runIndex;
+    const run = runs[runIndex]!;
+    const phaseStart = slice.start + (phase.at - slice.offset) / slice.rate + setting.offset;
+    const sample = ACTION_SOUND_CATALOG[phase.sampleId];
+    if (
+      phaseStart >= run.end ||
+      phaseStart + sample.durationFrames / sample.sampleRate <= run.start
+    )
+      continue;
+    yield {
+      kind: 'sample',
+      ref: { ...ref },
+      id: JSON.stringify([ref.kind, ref.id, setting.presetId, index, runIndex]),
+      phaseStart,
+      bounds: { start: run.start, end: run.end },
+      sampleId: phase.sampleId,
+      volume: setting.volume * phase.gain,
+    };
+  }
 }
 
 function* typingDescriptors(

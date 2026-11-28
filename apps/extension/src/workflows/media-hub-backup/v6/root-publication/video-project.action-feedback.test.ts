@@ -151,3 +151,245 @@ it('keeps authored source path and audible feedback attached to duplicated recor
     'unresolved'
   );
 });
+
+it('round-trips Montage v57 anchored source-interaction projects through portable backup/restore', async () => {
+  const { createVideoProjectFromRecording } =
+    await import('../../../../features/video/project/factories/creation');
+  const { applyVideoProjectMutationPatch } =
+    await import('../../../../features/video/project/mutation');
+  const { buildProjectActionAudioPlan } =
+    await import('../../../../features/video/review/project-action-audio');
+  const { parseHydratableVideoProject } =
+    await import('../../../../features/video/project/validation/root');
+  const { transformPortableVideoProjectReferences } = await import('./video-project-references');
+  const base = createVideoProjectFromRecording({
+    recordingId: 'old-v57',
+    filename: 'old.webm',
+    width: 1280,
+    height: 720,
+    duration: 6,
+    mimeType: 'video/webm',
+    size: 1024,
+    recordingSignals: [],
+    sourceNormalizedActionEvents: [],
+  });
+  const clip = base.clips.find((item) => item.type === 'VIDEO')!;
+  if (clip.type !== 'VIDEO' || !clip.sourceInstanceId) throw new Error('Missing video clip');
+  const v57 = applyVideoProjectMutationPatch(base, {
+    clips: [{ ...clip, sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 } }],
+    sourceInteractionDocuments: [
+      {
+        id: 'source-input-v57',
+        binding: { assetId: clip.assetId, sourceInstanceId: clip.sourceInstanceId },
+        cursorMotions: [],
+        cursorEnabled: true,
+        keyboardEnabled: true,
+        mouseEnabled: true,
+        timeline: {
+          presses: [
+            {
+              id: 'head-cut-click',
+              family: 'mouse',
+              timeDomain: 'result',
+              start: 1.5,
+              end: 2.3,
+              visualAnchor: [{ start: 1.5, end: 2.1, offset: 0.2, rate: 1 }],
+              label: 'Click',
+              button: 0,
+              x: 0.5,
+              y: 0.5,
+            },
+          ],
+          overrides: [],
+        },
+      },
+    ],
+  });
+  expect(v57.version).toBe(57);
+  const restored = transformPortableVideoProjectReferences(
+    JSON.parse(JSON.stringify(v57)),
+    new Map(),
+    { 'media:library-item:recording:old-v57': 'recording:new-v57' },
+    {}
+  );
+  const admitted = parseHydratableVideoProject(restored);
+  expect(admitted).not.toBeNull();
+  expect(admitted!.version).toBe(57);
+  expect(admitted!.sourceInteractionDocuments![0]!.timeline.presses[0]!.visualAnchor).toEqual([
+    { start: 1.5, end: 2.1, offset: 0.2, rate: 1 },
+  ]);
+  expect(buildProjectActionAudioPlan(admitted!).descriptors).toEqual([]);
+  expect(parseHydratableVideoProject({ ...restored, version: 56 })).toBeNull();
+
+  // Portable admission (parseVideoProjectEntry) rejects standalone sourceTime and freezeId,
+  // and admits valid composed rate extremes [1/256, 256] in v57.
+  const { parseVideoProjectEntry } =
+    await import('../../../../composition/persistence/projects/read-guards');
+  const wrapEntry = (project: unknown) => ({
+    id: v57.id,
+    name: v57.name,
+    createdAt: v57.createdAt,
+    updatedAt: v57.updatedAt,
+    project,
+  });
+  expect(parseVideoProjectEntry(wrapEntry(restored))).not.toBeNull();
+  const withStandaloneSourceTime = JSON.parse(JSON.stringify(restored));
+  withStandaloneSourceTime.sourceInteractionDocuments[0].timeline.presses[0].visualAnchor[0].sourceTime = 2.0;
+  expect(parseVideoProjectEntry(wrapEntry(withStandaloneSourceTime))).toBeNull();
+  const withFreezeId = JSON.parse(JSON.stringify(restored));
+  withFreezeId.sourceInteractionDocuments[0].timeline.presses[0].visualAnchor[0].freezeId = 'f1';
+  withFreezeId.sourceInteractionDocuments[0].timeline.presses[0].visualAnchor[0].sourceTime = 2.0;
+  expect(parseVideoProjectEntry(wrapEntry(withFreezeId))).toBeNull();
+
+  for (const rate of [0.0625 / 16, 16 / 0.0625]) {
+    const withComposedRate = JSON.parse(JSON.stringify(restored));
+    withComposedRate.sourceInteractionDocuments[0].timeline.presses[0].start = 0;
+    withComposedRate.sourceInteractionDocuments[0].timeline.presses[0].end = 300;
+    withComposedRate.sourceInteractionDocuments[0].timeline.presses[0].visualAnchor = [
+      { start: 0, end: 1, offset: 0, rate },
+    ];
+    expect(parseVideoProjectEntry(wrapEntry(withComposedRate))).not.toBeNull();
+  }
+
+  // Portable admission accepts distinct valid own instances and ordinary valid dormant anchored docs,
+  // and defensively refuses inconsistent single-asset or missing retained-clock records.
+  const dormant = JSON.parse(JSON.stringify(restored));
+  dormant.clips = [];
+  expect(parseVideoProjectEntry(wrapEntry(dormant))).not.toBeNull();
+
+  const distinctOwn = JSON.parse(JSON.stringify(restored));
+  distinctOwn.clips.push({
+    ...distinctOwn.clips[0],
+    id: 'clip-own-2',
+    sourceInstanceId: 'own-inst-2',
+    startTime: 6,
+  });
+  distinctOwn.sourceInteractionDocuments.push({
+    ...distinctOwn.sourceInteractionDocuments[0],
+    id: 'doc-own-2',
+    binding: { assetId: clip.assetId, sourceInstanceId: 'own-inst-2' },
+  });
+  expect(parseVideoProjectEntry(wrapEntry(distinctOwn))).not.toBeNull();
+
+  const mismatchedAsset = JSON.parse(JSON.stringify(restored));
+  mismatchedAsset.assets.push({ ...mismatchedAsset.assets[0], id: 'asset-other' });
+  mismatchedAsset.clips[0].assetId = 'asset-other';
+  expect(parseVideoProjectEntry(wrapEntry(mismatchedAsset))).toBeNull();
+
+  const missingClock = JSON.parse(JSON.stringify(restored));
+  delete missingClock.clips[0].sourceInteractionTiming;
+  expect(parseVideoProjectEntry(wrapEntry(missingClock))).toBeNull();
+});
+
+it(
+  'keeps a disabled v57 override inert across portable admission and native receiving ' +
+    'lookups regardless of ref key order',
+  async () => {
+    const { createVideoProjectFromRecording } =
+      await import('../../../../features/video/project/factories/creation');
+    const { parseVideoProjectEntry } =
+      await import('../../../../composition/persistence/projects/read-guards');
+    const { parseHydratableVideoProject } =
+      await import('../../../../features/video/project/validation/root');
+    const { createSourceInteractionActionLookup, projectSourceInteractionActions } =
+      await import('../../../../features/video/project/source-interaction-documents');
+    const { resolveVideoCompositionActions } =
+      await import('../../../../features/video/composition/timeline/frame/actions');
+    const { buildProjectActionAudioPlan } =
+      await import('../../../../features/video/review/project-action-audio');
+
+    const base = createVideoProjectFromRecording({
+      recordingId: 'rec-disabled-v57',
+      filename: 'disabled.webm',
+      width: 1280,
+      height: 720,
+      duration: 6,
+      mimeType: 'video/webm',
+      size: 1024,
+      recordingSignals: [],
+      sourceNormalizedActionEvents: [],
+    });
+    const clip = base.clips.find((item) => item.type === 'VIDEO')!;
+    if (clip.type !== 'VIDEO' || !clip.sourceInstanceId) throw new Error('Missing video clip');
+
+    const reversedRef = JSON.parse('{"id":"disabled-press","kind":"action"}') as {
+      kind: 'action';
+      id: string;
+    };
+    const project = {
+      ...base,
+      version: 57 as const,
+      clips: [{ ...clip, sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 } }],
+      sourceInteractionDocuments: [
+        {
+          id: 'doc-disabled-v57',
+          binding: { assetId: clip.assetId, sourceInstanceId: clip.sourceInstanceId },
+          cursorMotions: [],
+          cursorEnabled: true,
+          keyboardEnabled: true,
+          mouseEnabled: true,
+          timeline: {
+            presses: [
+              {
+                id: 'disabled-press',
+                family: 'mouse' as const,
+                timeDomain: 'result' as const,
+                start: 1.5,
+                end: 2.1,
+                visualAnchor: [{ start: 1.5, end: 2.1, offset: 0, rate: 1 }],
+                label: 'Click',
+                button: 0 as const,
+                x: 0.5,
+                y: 0.5,
+              },
+            ],
+            overrides: [
+              {
+                ref: reversedRef,
+                timeDomain: 'result' as const,
+                start: 1.5,
+                end: 2.1,
+                enabled: false,
+                visualAnchor: [{ start: 1.5, end: 2.1, offset: 0, rate: 1 }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const entry = parseVideoProjectEntry({
+      id: project.id,
+      name: project.name,
+      createdAt: project.createdAt,
+      updatedAt: project.updatedAt,
+      project,
+    });
+    expect(entry).not.toBeNull();
+    const admitted = parseHydratableVideoProject(project);
+    expect(admitted).not.toBeNull();
+    expect(admitted!.version).toBe(57);
+
+    // Receiving lookups treat the explicitly disabled override as inert even before normalization.
+    const event = {
+      id: JSON.stringify(['authored-source-input', 'doc-disabled-v57', 'disabled-press']),
+      kind: 'CLICK' as const,
+      label: 'Click',
+      point: { x: 0.5, y: 0.5 },
+      data: {},
+      anchor: {
+        kind: 'recording-source' as const,
+        recordingId: 'rec-disabled-v57',
+        sourceInstanceId: clip.sourceInstanceId,
+        sourceEventId: 'disabled-press',
+        sourceTime: 1.5,
+      },
+    };
+    expect(createSourceInteractionActionLookup(project).visualAnchor(event)).toBeUndefined();
+    expect(createSourceInteractionActionLookup(admitted!).visualAnchor(event)).toBeUndefined();
+    expect(projectSourceInteractionActions(project, [])).toEqual([]);
+    expect(projectSourceInteractionActions(admitted!, [])).toEqual([]);
+    expect(resolveVideoCompositionActions(admitted!, 1.6)).toEqual([]);
+    expect(buildProjectActionAudioPlan(admitted!).descriptors).toEqual([]);
+  }
+);

@@ -4,7 +4,10 @@ import {
   reviewVisualAnchorSourceRange,
 } from '../../features/video/review/visual-anchor';
 import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
-import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
+import {
+  reviewInteractionFamily,
+  reviewMarkerVisualAnchor,
+} from '../../features/video/review/interaction-timeline';
 import { resolveReviewTimelineSelection } from './timeline-batch-selection';
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
@@ -225,6 +228,13 @@ function selectionIntervals(
       const item = markers.find(
         (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
       );
+      const visualAnchor = item ? reviewMarkerVisualAnchor(item) : undefined;
+      if (visualAnchor) {
+        const slices = projectReviewVisualAnchor(visualAnchor, segments);
+        return slices.length
+          ? slices.flatMap((part) => ranges(part, 'result'))
+          : ranges(reviewVisualAnchorSourceRange(visualAnchor), 'source');
+      }
       return ranges(item, item?.timeDomain ?? 'source');
     }
     case 'cursor-motion': {
@@ -699,12 +709,19 @@ export function reviewSelectionSourceTime(
       const projection = createTrackProjection(duration, effectiveEdits);
       return (projection.source(fragment.start) + projection.source(fragment.end, 'end')) / 2;
     }
-    case 'telemetry':
-      return midpoint(
-        markers.find(
-          (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
-        )
+    case 'telemetry': {
+      const item = markers.find(
+        (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
       );
+      if (!item) return null;
+      const visualAnchor = reviewMarkerVisualAnchor(item);
+      if (visualAnchor) return midpoint(reviewVisualAnchorSourceRange(visualAnchor));
+      if (item.timeDomain === 'result') {
+        const projection = createTrackProjection(duration, effectiveEdits);
+        return (projection.source(item.start) + projection.source(item.end, 'end')) / 2;
+      }
+      return midpoint(item);
+    }
     case 'zoom': {
       const region = advanced.zoom.regions.find(
         (item) => item.id === selection.id && !item.dormant

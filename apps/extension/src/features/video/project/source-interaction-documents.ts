@@ -6,9 +6,16 @@ import { recordingIdForProjectAsset } from './source-interactions';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseCursorMotions, withCursorMotionPath } from './cursor-motion';
 import {
+  hasReviewInteractionVisualAnchors,
+  MAX_TOTAL_INTERACTION_ANCHOR_SPANS,
   parseReviewInteractionTimeline,
   resolveReviewInteractions,
 } from '../review/interaction-timeline';
+import {
+  MAX_COMPOSED_VISUAL_ANCHOR_RATE,
+  MIN_COMPOSED_VISUAL_ANCHOR_RATE,
+  type ReviewVisualPlacement,
+} from '../review/visual-anchor';
 import type {
   VideoProject,
   VideoProjectVideoClip,
@@ -34,8 +41,10 @@ const fields = new Set([
 
 /** Admit retained authoring once at the canonical project boundary with aggregate input budgets. */
 export function parseVideoProjectSourceInteractionDocuments(
-  raw: unknown
+  raw: unknown,
+  options?: { allowVisualAnchors?: boolean }
 ): VideoProjectSourceInteractionDocument[] | null {
+  const allowVisualAnchors = options?.allowVisualAnchors === true;
   if (raw === undefined) return [];
   if (!Array.isArray(raw) || raw.length > 128) return null;
   const ids = new Set<string>(),
@@ -44,6 +53,7 @@ export function parseVideoProjectSourceInteractionDocuments(
   let motions = 0,
     presses = 0,
     overrides = 0,
+    anchorSpans = 0,
     settingsCount = 0,
     stylesCount = 0,
     keysCount = 0;
@@ -131,8 +141,25 @@ export function parseVideoProjectSourceInteractionDocuments(
     const key = JSON.stringify([entry['binding']['assetId'], entry['binding']['sourceInstanceId']]);
     if (bindings.has(key)) return null;
     const cursorMotions = parseCursorMotions(entry['cursorMotions']);
-    const timeline = parseReviewInteractionTimeline(entry['timeline']);
+    const timeline = parseReviewInteractionTimeline(
+      entry['timeline'],
+      allowVisualAnchors
+        ? {
+            allowVisualAnchors: true,
+            minAnchorRate: MIN_COMPOSED_VISUAL_ANCHOR_RATE,
+            maxAnchorRate: MAX_COMPOSED_VISUAL_ANCHOR_RATE,
+            allowFreezeRefs: false,
+          }
+        : { allowVisualAnchors: false }
+    );
     if (!cursorMotions || !timeline) return null;
+    if (allowVisualAnchors) {
+      for (const item of [...timeline.presses, ...timeline.overrides]) {
+        if (!item.visualAnchor) continue;
+        anchorSpans += item.visualAnchor.length;
+        if (anchorSpans > MAX_TOTAL_INTERACTION_ANCHOR_SPANS) return null;
+      }
+    }
     motions += cursorMotions.length;
     presses += timeline.presses.length;
     overrides += timeline.overrides.length;
@@ -192,7 +219,9 @@ export function duplicateProjectSourceInteractionDocuments(
       },
     ];
   });
-  const parsed = parseVideoProjectSourceInteractionDocuments([...documents, ...copies]);
+  const parsed = parseVideoProjectSourceInteractionDocuments([...documents, ...copies], {
+    allowVisualAnchors: documents.some(hasAnchoredSourceInteractionContent),
+  });
   return parsed ? { documents: parsed, cursorIds } : null;
 }
 
@@ -217,6 +246,13 @@ export function hasValidVideoProjectSourceInteractionReferences(project: VideoPr
   });
 }
 
+/** True when a source-interaction document uses Montage v57 result-clock visual anchors. */
+export function hasAnchoredSourceInteractionContent(
+  document: VideoProjectSourceInteractionDocument
+): boolean {
+  return hasReviewInteractionVisualAnchors(document.timeline);
+}
+
 /** Result authoring requires an admitted per-placement origin; source facts retain their clock. */
 export function hasResultSourceInteractionContent(
   document: VideoProjectSourceInteractionDocument
@@ -230,13 +266,126 @@ export function hasResultSourceInteractionContent(
   );
 }
 
-/** The retained document owns the time domain of its derived action facts. */
-export function isResultSourceInteractionAction(
+interface IndexedSourceInteractionDocument {
+  document: VideoProjectSourceInteractionDocument;
+  overridesByActionId?: Map<
+    string,
+    VideoProjectSourceInteractionDocument['timeline']['overrides'][number]
+  >;
+  pressesById?: Map<string, VideoProjectSourceInteractionDocument['timeline']['presses'][number]>;
+}
+
+/** Call-scoped index for source-interaction clock and visual-anchor lookups. */
+export interface SourceInteractionActionLookup {
+  isResultAction(event: import('./types').VideoProjectActionEvent): boolean;
+  visualAnchor(
+    event: import('./types').VideoProjectActionEvent
+  ): NonNullable<ReviewVisualPlacement['visualAnchor']> | undefined;
+}
+
+const EMPTY_SOURCE_INTERACTION_ACTION_LOOKUP: SourceInteractionActionLookup = {
+  isResultAction: () => false,
+  visualAnchor: () => undefined,
+};
+
+/** Indexes source-interaction documents by binding and event identity for a single resolution pass. */
+export function createSourceInteractionActionLookup(
+  project: VideoProject
+): SourceInteractionActionLookup {
+  const documents = project.sourceInteractionDocuments;
+  if (!documents?.length) return EMPTY_SOURCE_INTERACTION_ACTION_LOOKUP;
+  let documentsByBinding: Map<string, IndexedSourceInteractionDocument> | undefined;
+  const getDocumentsByBinding = () => {
+    if (documentsByBinding) return documentsByBinding;
+    documentsByBinding = new Map<string, IndexedSourceInteractionDocument>();
+    const assetsById = new Map(project.assets.map((asset) => [asset.id, asset]));
+    for (const document of documents) {
+      const indexed: IndexedSourceInteractionDocument = { document };
+      const sourceKey = JSON.stringify([
+        'source',
+        document.binding.assetId,
+        document.binding.sourceInstanceId,
+      ]);
+      if (!documentsByBinding.has(sourceKey)) {
+        documentsByBinding.set(sourceKey, indexed);
+      }
+      const recordingId = recordingIdForProjectAsset(assetsById.get(document.binding.assetId));
+      if (recordingId) {
+        const recordingKey = JSON.stringify([
+          'recording-source',
+          recordingId,
+          document.binding.sourceInstanceId,
+        ]);
+        if (!documentsByBinding.has(recordingKey)) {
+          documentsByBinding.set(recordingKey, indexed);
+        }
+      }
+    }
+    return documentsByBinding;
+  };
+  const lookupEntry = (event: import('./types').VideoProjectActionEvent) => {
+    const anchor = event.anchor;
+    if (anchor.kind === 'project') return null;
+    const key =
+      anchor.kind === 'source'
+        ? JSON.stringify(['source', anchor.assetId, anchor.sourceInstanceId])
+        : JSON.stringify(['recording-source', anchor.recordingId, anchor.sourceInstanceId]);
+    const indexed = getDocumentsByBinding().get(key);
+    if (!indexed) return null;
+    if (!indexed.overridesByActionId) {
+      const overridesByActionId = new Map<
+        string,
+        VideoProjectSourceInteractionDocument['timeline']['overrides'][number]
+      >();
+      for (const item of indexed.document.timeline.overrides) {
+        if (item.ref.kind === 'action' && !overridesByActionId.has(item.ref.id)) {
+          overridesByActionId.set(item.ref.id, item);
+        }
+      }
+      indexed.overridesByActionId = overridesByActionId;
+    }
+    if (!indexed.pressesById) {
+      const pressesById = new Map<
+        string,
+        VideoProjectSourceInteractionDocument['timeline']['presses'][number]
+      >();
+      for (const item of indexed.document.timeline.presses) {
+        if (!pressesById.has(item.id)) {
+          pressesById.set(item.id, item);
+        }
+      }
+      indexed.pressesById = pressesById;
+    }
+    const override = indexed.overridesByActionId.get(anchor.sourceEventId);
+    const press =
+      indexed.pressesById.get(anchor.sourceEventId) ??
+      (event.id ===
+      JSON.stringify(['authored-source-input', indexed.document.id, anchor.sourceEventId])
+        ? override?.source
+        : undefined);
+    return { document: indexed.document, override, press };
+  };
+  return {
+    isResultAction(event) {
+      const entry = lookupEntry(event);
+      if (!entry) return false;
+      return (entry.override?.timeDomain ?? entry.press?.timeDomain) === 'result';
+    },
+    visualAnchor(event) {
+      const entry = lookupEntry(event);
+      if (!entry) return undefined;
+      if (entry.override) return entry.override.enabled ? entry.override.visualAnchor : undefined;
+      return entry.press?.visualAnchor;
+    },
+  };
+}
+
+function findSourceInteractionEntry(
   project: VideoProject,
   event: import('./types').VideoProjectActionEvent
-): boolean {
+) {
   const anchor = event.anchor;
-  if (anchor.kind === 'project') return false;
+  if (anchor.kind === 'project') return null;
   const document = project.sourceInteractionDocuments?.find(
     (doc) =>
       doc.binding.sourceInstanceId === anchor.sourceInstanceId &&
@@ -246,7 +395,7 @@ export function isResultSourceInteractionAction(
             project.assets.find((asset) => asset.id === doc.binding.assetId)
           ) === anchor.recordingId)
   );
-  if (!document) return false;
+  if (!document) return null;
   const override = document.timeline.overrides.find(
     (item) => item.ref.kind === 'action' && item.ref.id === anchor.sourceEventId
   );
@@ -255,7 +404,28 @@ export function isResultSourceInteractionAction(
     (event.id === JSON.stringify(['authored-source-input', document.id, anchor.sourceEventId])
       ? override?.source
       : undefined);
-  return (override?.timeDomain ?? press?.timeDomain) === 'result';
+  return { document, override, press };
+}
+
+/** The retained document owns the time domain of its derived action facts. */
+export function isResultSourceInteractionAction(
+  project: VideoProject,
+  event: import('./types').VideoProjectActionEvent
+): boolean {
+  const entry = findSourceInteractionEntry(project, event);
+  if (!entry) return false;
+  return (entry.override?.timeDomain ?? entry.press?.timeDomain) === 'result';
+}
+
+/** Returns the Montage v57 result-clock visualAnchor attached to an action event, if any. */
+export function sourceInteractionActionVisualAnchor(
+  project: VideoProject,
+  event: import('./types').VideoProjectActionEvent
+): NonNullable<ReviewVisualPlacement['visualAnchor']> | undefined {
+  const entry = findSourceInteractionEntry(project, event);
+  if (!entry) return undefined;
+  if (entry.override) return entry.override.enabled ? entry.override.visualAnchor : undefined;
+  return entry.press?.visualAnchor;
 }
 
 /** Focus edits retain the authored segment identity and its declared document clock. */
@@ -359,11 +529,10 @@ export function projectSourceInteractionActions(
   actions: readonly import('./types').VideoProjectActionEvent[]
 ) {
   if (!project.sourceInteractionDocuments?.length) return actions;
+  const assetsById = new Map(project.assets.map((asset) => [asset.id, asset]));
   let result = [...actions];
   for (const document of project.sourceInteractionDocuments ?? []) {
-    const recordingId = recordingIdForProjectAsset(
-      project.assets.find((asset) => asset.id === document.binding.assetId)
-    );
+    const recordingId = recordingIdForProjectAsset(assetsById.get(document.binding.assetId));
     const belongs = (event: import('./types').VideoProjectActionEvent) =>
       event.anchor.kind !== 'project' &&
       event.anchor.sourceInstanceId === document.binding.sourceInstanceId &&
@@ -457,15 +626,15 @@ export function projectSourceInteractionActions(
         },
       ];
     });
+    const actionOverridesById = document.actionOverrides?.length
+      ? new Map(document.actionOverrides.map((item) => [item.id, item.presentation]))
+      : undefined;
     result = [
       ...result.filter((event) => !belongs(event)),
       ...projected.map((event) => {
         const anchor = event.anchor;
         const presentation =
-          anchor.kind !== 'project'
-            ? document.actionOverrides?.find((item) => item.id === anchor.sourceEventId)
-                ?.presentation
-            : undefined;
+          anchor.kind !== 'project' ? actionOverridesById?.get(anchor.sourceEventId) : undefined;
         return presentation ? { ...event, presentation } : event;
       }),
     ];

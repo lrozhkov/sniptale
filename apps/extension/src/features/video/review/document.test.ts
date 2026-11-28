@@ -2598,3 +2598,320 @@ it.each(['voiceover', 'music'] as const)(
     expect(project(replayReviewHistory(hist3, 3, source, base1))).toEqual([[2, 0.5, 3.5]]);
   }
 );
+
+it('preserves interaction anchors across Cut, Freeze, Speed and Undo/Redo while keeping legacy replay', () => {
+  const source = { duration: 12, width: 1280, height: 720, mimeType: 'video/webm', size: 1024 };
+  const baseline = createQuickEditAdvancedContent();
+  baseline.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        id: 'k-across',
+        family: 'keyboard',
+        start: 4.7,
+        end: 5.6,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        id: 'm-after',
+        family: 'mouse',
+        start: 8.2,
+        end: 9.0,
+        label: 'Click',
+        button: 2,
+        x: 0.7,
+        y: 0.6,
+      },
+    ],
+    overrides: [
+      {
+        timeDomain: 'result',
+        ref: { kind: 'action', id: 'click-1' },
+        start: 3.4,
+        end: 3.6,
+        enabled: true,
+        sourceRange: { start: 1, end: 1.2 },
+      },
+    ],
+  };
+  const cut1 = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const cutMoved = {
+    ...cut1,
+    start: 3.5,
+    end: 6.5,
+    requestedStart: 3.5,
+    requestedEnd: 6.5,
+  };
+  const history: ReviewOperation[] = [
+    {
+      id: 'op-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: cut1,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-move',
+      at: 2,
+      target: 'edit',
+      before: cut1,
+      after: cutMoved,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-delete',
+      at: 3,
+      target: 'edit',
+      before: cutMoved,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const afterCut = replayReviewHistory(history, 1, source, baseline);
+  const afterMove = replayReviewHistory(history, 2, source, baseline);
+  const afterDelete = replayReviewHistory(history, 3, source, baseline);
+
+  for (const doc of [afterCut, afterMove, afterDelete]) {
+    expect(
+      doc.advancedContent.interactionTimeline?.presses.map((p) => [p.id, p.start, p.end])
+    ).toEqual([
+      ['k-inside', 2.4, 2.6],
+      ['k-across', 4.7, 5.6],
+      ['m-after', 8.2, 9.0],
+    ]);
+    expect(doc.advancedContent.interactionTimeline?.overrides[0]).toMatchObject({
+      ref: { kind: 'action', id: 'click-1' },
+      start: 3.4,
+      end: 3.6,
+      visualAnchor: [{ start: 3.4, end: 3.6, offset: 0, rate: 1 }],
+    });
+  }
+
+  // Legacy unflagged Cut retains prior retiming behavior.
+  const legacyCut = replayReviewHistory(
+    [{ id: 'legacy', at: 1, target: 'edit', before: null, after: cut1 }],
+    1,
+    source,
+    baseline
+  );
+  expect(
+    legacyCut.advancedContent.interactionTimeline?.presses.map((p) => Number(p.start.toFixed(3)))
+  ).toEqual([2, 2, 5.2]);
+
+  // Freeze-authored press survives unrelated Cut and subsequent Speed edit.
+  const freeze = {
+    id: 'freeze-1',
+    kind: 'freeze' as const,
+    start: 6,
+    end: 6,
+    requestedStart: 6,
+    requestedEnd: 6,
+    duration: 2,
+    frameTime: 6,
+    frameDuration: 1 / 30,
+  };
+  const freezeBase = createQuickEditAdvancedContent();
+  freezeBase.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        id: 'k-freeze',
+        family: 'keyboard',
+        start: 6.5,
+        end: 7.0,
+        label: 'F',
+        keys: ['F'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const speed = {
+    id: 'spd-1',
+    kind: 'speed' as const,
+    start: 0,
+    end: 2,
+    requestedStart: 0,
+    requestedEnd: 2,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const freezeDoc = replayReviewHistory(
+    [
+      {
+        id: 'op-cut-unrelated',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: { id: 'c0', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      {
+        id: 'op-speed',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: speed,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+    ],
+    2,
+    source,
+    { annotations: [], edits: [freeze], canvasComments: [], advancedContent: freezeBase }
+  );
+  expect(freezeDoc.advancedContent.interactionTimeline?.presses[0]).toMatchObject({
+    id: 'k-freeze',
+    start: 6.5,
+    end: 7.0,
+    visualAnchor: [
+      { start: 0.5, end: 1.0, offset: 0, rate: 1, freezeId: 'freeze-1', sourceTime: 6 },
+    ],
+  });
+});
+
+it('rejects over-budget interaction projection in baseline, advancedContent, and edits before allocation', () => {
+  const longSource = { ...source, duration: 200 };
+  const speedEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 2,
+    end: i * 2 + 1,
+    requestedStart: i * 2,
+    requestedEnd: i * 2 + 1,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const anchoredPresses = Array.from({ length: 170 }, (_, i) => ({
+    id: `p-${i}`,
+    family: 'keyboard' as const,
+    timeDomain: 'result' as const,
+    start: 0,
+    end: 200,
+    label: 'K',
+    keys: ['K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+    visualAnchor: [{ start: 0, end: 200, offset: 0, rate: 1 }],
+  }));
+  const heavyContent = {
+    ...createQuickEditAdvancedContent(),
+    interactionTimeline: { presses: anchoredPresses, overrides: [] },
+  };
+  // 1. Raw complete baseline exceeding projected slice budget fails atomically.
+  expect(() =>
+    replayReviewHistory([], 0, longSource, {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: heavyContent,
+    })
+  ).toThrowError(ReviewHistoryError);
+  try {
+    replayReviewHistory([], 0, longSource, {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: heavyContent,
+    });
+  } catch (error) {
+    expect(error).toBeInstanceOf(ReviewHistoryError);
+    expect((error as ReviewHistoryError).reason).toBe('interaction-invalid');
+  }
+
+  // 2. Active advancedContent mutation exceeding budget fails atomically.
+  const emptyDoc = {
+    annotations: [],
+    edits: speedEdits,
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  expect(() =>
+    applyReviewOperation(
+      emptyDoc,
+      {
+        id: 'op-heavy-adv',
+        at: 1,
+        target: 'advancedContent',
+        before: emptyDoc.advancedContent,
+        after: heavyContent,
+      },
+      longSource
+    )
+  ).toThrowError('Interaction placement is invalid.');
+
+  // 3. Zero-emitted-slice walk budget: 350 cut-covered presses x 200 segments > 65_536 walk steps.
+  const cutCoverEdits = [
+    { id: 'c0', kind: 'cut' as const, start: 0, end: 0.5, requestedStart: 0, requestedEnd: 0.5 },
+    ...speedEdits.slice(1),
+  ];
+  const cutCoveredPresses = Array.from({ length: 350 }, (_, i) => ({
+    id: `c-${i}`,
+    family: 'mouse' as const,
+    timeDomain: 'result' as const,
+    start: 0.1,
+    end: 0.2,
+    label: 'Click',
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+    visualAnchor: [{ start: 0.1, end: 0.2, offset: 0, rate: 1 }],
+  }));
+  expect(() =>
+    replayReviewHistory([], 0, longSource, {
+      annotations: [],
+      edits: cutCoverEdits,
+      canvasComments: [],
+      advancedContent: {
+        ...createQuickEditAdvancedContent(),
+        interactionTimeline: { presses: cutCoveredPresses, overrides: [] },
+      },
+    })
+  ).toThrowError('Interaction placement is invalid.');
+
+  // 4. Disabled overrides exclude superseded presses from active work budget.
+  const disabledOverrides = anchoredPresses.map((press) => ({
+    ref: { kind: 'action' as const, id: press.id },
+    start: 0,
+    end: 1,
+    enabled: false,
+  }));
+  expect(() =>
+    replayReviewHistory([], 0, longSource, {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: {
+        ...createQuickEditAdvancedContent(),
+        interactionTimeline: { presses: anchoredPresses, overrides: disabledOverrides },
+      },
+    })
+  ).not.toThrow();
+});

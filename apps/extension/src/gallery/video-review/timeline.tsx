@@ -3,7 +3,16 @@ import { ReviewPlaybackPresentationClockContext } from './playback-presentation-
 import { reviewTransitionDisplayRange } from '../../features/video/review/transition-edit';
 import { createReviewDisplayMap } from '../../features/video/review/timeline';
 import { Keyboard, Mouse } from 'lucide-react';
-import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
+import {
+  attachReviewMarkerVisualAnchor,
+  reviewInteractionFamily,
+  reviewMarkerVisualAnchor,
+} from '../../features/video/review/interaction-timeline';
+import {
+  anchorReviewVisualDisplay,
+  displayReviewVisualAnchor,
+  reviewVisualAnchorDuration,
+} from '../../features/video/review/visual-anchor';
 
 import { ReviewTrackVisibilityButton } from './track-row';
 import { ReviewTimelinePanes } from './timeline-panes';
@@ -587,22 +596,83 @@ export function ReviewTimeline(props: TimelineProps) {
     () => createReviewDisplayMap(props.duration, props.edits ?? []),
     [props.duration, props.edits]
   );
-  // Inserted time changes event geometry only when the edit map or recorded events change.
+  const hasFreeze = display.parts.some((part) => part.segment.kind === 'freeze');
+  const hasCutOrSpeed = display.parts.some(
+    (part) => part.segment.kind === 'cut' || part.segment.rate !== 1
+  );
+  // Inserted time and cut/speed maps change event geometry only when the edit map or recorded events change.
   const mappedMarkers = useMemo(
     () =>
-      props.markers.map((marker) => ({
-        ...marker,
-        start:
-          marker.timeDomain === 'result'
-            ? display.resultToDisplay(marker.start)
-            : display.sourceToDisplay(marker.start),
-        end:
-          marker.timeDomain === 'result'
-            ? display.resultToDisplay(marker.end, 'end')
-            : display.sourceToDisplay(marker.end, 'end'),
-      })),
+      props.markers.map((marker) => {
+        const visualAnchor = reviewMarkerVisualAnchor(marker);
+        if (visualAnchor) {
+          const duration = reviewVisualAnchorDuration(visualAnchor);
+          const placement = { start: marker.start, end: marker.end, visualAnchor };
+          return attachReviewMarkerVisualAnchor(
+            {
+              ...marker,
+              start: displayReviewVisualAnchor(placement, display, 0),
+              end: displayReviewVisualAnchor(placement, display, duration),
+            },
+            visualAnchor
+          );
+        }
+        return {
+          ...marker,
+          start:
+            marker.timeDomain === 'result'
+              ? display.resultToDisplay(marker.start)
+              : display.sourceToDisplay(marker.start),
+          end:
+            marker.timeDomain === 'result'
+              ? display.resultToDisplay(marker.end, 'end')
+              : display.sourceToDisplay(marker.end, 'end'),
+        };
+      }),
     [props.markers, display]
   );
+  const mappedInteractionEditor = useMemo(() => {
+    const editor = props.interactionEditor;
+    if (!editor) return undefined;
+    return {
+      ...editor,
+      update: (marker: ReviewTelemetryMarker, start: number, end: number, enabled?: boolean) => {
+        const rawMarker =
+          props.markers.find(
+            (item) => item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
+          ) ?? marker;
+        const rawAnchor = reviewMarkerVisualAnchor(rawMarker);
+        const useResultAnchor =
+          hasFreeze || rawMarker.timeDomain === 'result' || rawAnchor !== undefined;
+        if (useResultAnchor) {
+          if (enabled !== false && end > start) {
+            const placed = anchorReviewVisualDisplay({ start, end }, display);
+            editor.update(
+              { ...rawMarker, timeDomain: 'result' },
+              placed.start,
+              placed.end,
+              enabled,
+              placed.visualAnchor
+            );
+            return;
+          }
+          editor.update(
+            { ...rawMarker, timeDomain: 'result' },
+            display.displayToResult(start),
+            display.displayToResult(end),
+            enabled
+          );
+          return;
+        }
+        editor.update(
+          rawMarker,
+          display.displayToSource(start),
+          display.displayToSource(end),
+          enabled
+        );
+      },
+    };
+  }, [props.interactionEditor, props.markers, display, hasFreeze]);
   const clock = useContext(ReviewPlaybackPresentationClockContext);
   const mappedClock = useMemo(
     () =>
@@ -677,10 +747,36 @@ export function ReviewTimeline(props: TimelineProps) {
     () => props.annotations.map((note) => ({ ...note, anchor: range(note.anchor) })),
     [props.annotations, range]
   );
-  if (!display.parts.some((part) => part.segment.kind === 'freeze'))
+  const hasAnchoredMarkers = useMemo(
+    () => props.markers.some((marker) => reviewMarkerVisualAnchor(marker) !== undefined),
+    [props.markers]
+  );
+  const needsMappedMarkers = hasCutOrSpeed || hasAnchoredMarkers;
+  if (!hasFreeze)
     return (
       <ReviewPlaybackPresentationClockContext.Provider value={clock}>
-        <ReviewTimelineSurface {...props} sourceDisplay={display} />
+        <ReviewTimelineSurface
+          {...props}
+          sourceDisplay={display}
+          {...(needsMappedMarkers
+            ? {
+                markers: mappedMarkers,
+                interactionEditor: mappedInteractionEditor,
+                ...(props.onMarker
+                  ? {
+                      onMarker: (marker: ReviewTelemetryMarker) => {
+                        const raw =
+                          props.markers.find(
+                            (item) =>
+                              item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
+                          ) ?? marker;
+                        props.onMarker!(raw);
+                      },
+                    }
+                  : {}),
+              }
+            : {})}
+        />
       </ReviewPlaybackPresentationClockContext.Provider>
     );
   const seek = (time: number, snap?: boolean) => {
@@ -746,25 +842,7 @@ export function ReviewTimeline(props: TimelineProps) {
       <ReviewTimelineSurface
         {...props}
         sourceDisplay={display}
-        interactionEditor={
-          props.interactionEditor
-            ? {
-                ...props.interactionEditor,
-                update: (marker, start, end, enabled) =>
-                  props.interactionEditor!.update(
-                    {
-                      ...(props.markers.find(
-                        (item) => item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
-                      ) ?? marker),
-                      timeDomain: 'result',
-                    },
-                    display.displayToResult(start),
-                    display.displayToResult(end),
-                    enabled
-                  ),
-              }
-            : undefined
-        }
+        interactionEditor={mappedInteractionEditor}
         duration={display.duration}
         snapClock={{ output: display.sourceToDisplay, fromDisplay: (time) => time }}
         time={current}

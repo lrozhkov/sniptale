@@ -17,7 +17,15 @@ import type { useReviewAdvancedContent } from './use-advanced-content';
 import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewBeforeAction } from './note-transitions';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
-import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
+import {
+  reviewInteractionFamily,
+  reviewMarkerVisualAnchor,
+} from '../../features/video/review/interaction-timeline';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import {
+  projectReviewVisualAnchor,
+  type ReviewVisualPlacement,
+} from '../../features/video/review/visual-anchor';
 import type {
   ReviewInteractionFamily,
   ReviewAuthoredPress,
@@ -80,18 +88,27 @@ export function createReviewInteractionEditor(input: Input) {
     }
     input.setActiveSelection({ kind: 'telemetry', ref: marker.ref }, context);
   };
-  const update = (marker: ReviewTelemetryMarker, start: number, end: number, enabled = true) =>
+  const update = (
+    marker: ReviewTelemetryMarker,
+    start: number,
+    end: number,
+    enabled = true,
+    visualAnchor?: ReviewVisualPlacement['visualAnchor']
+  ) =>
     input.beforeAction(() => {
+      const maxEnd =
+        !enabled || visualAnchor?.length
+          ? 86400
+          : marker.timeDomain === 'result'
+            ? input.duration
+            : (input.sourceDuration ?? input.duration);
       if (
         !input.canStart() ||
         !Number.isFinite(start) ||
         !Number.isFinite(end) ||
         start < 0 ||
         end < start ||
-        end >
-          (marker.timeDomain === 'result'
-            ? input.duration
-            : (input.sourceDuration ?? input.duration))
+        end > maxEnd
       )
         return;
       input.setInteractionTimeline((current) => ({
@@ -103,6 +120,7 @@ export function createReviewInteractionEditor(input: Input) {
           {
             ref: marker.ref,
             ...(marker.timeDomain ? { timeDomain: marker.timeDomain } : {}),
+            ...(marker.timeDomain === 'result' && visualAnchor?.length ? { visualAnchor } : {}),
             start,
             end,
             enabled,
@@ -412,34 +430,65 @@ export function createReviewInteractionEditor(input: Input) {
         discardKeyboardDraft(marker.ref.id);
         return;
       }
-      if (!input.advanced.interactionTimeline?.presses.some((press) => press.id === marker.ref.id))
-        return;
-      update(marker, marker.start, marker.end, false);
+      const press = input.advanced.interactionTimeline?.presses.find(
+        (item) => item.id === marker.ref.id
+      );
+      if (!press) return;
+      update(marker, press.start, press.end, false);
       input.setActiveSelection({ kind: 'none' });
     },
     copy: (marker: ReviewTelemetryMarker) => {
       const context = input.commands.capture();
       if (!context) return;
+      const family = reviewInteractionFamily(marker);
+      if (!family) return;
       const projection = createTrackProjection(
         context.scope.sourceDuration,
         context.document.edits
       );
-      const family = reviewInteractionFamily(marker);
-      const start = marker.timeDomain === 'result' ? marker.start : projection.output(marker.start);
-      const end = marker.timeDomain === 'result' ? marker.end : projection.output(marker.end);
-      if (family)
-        add(
-          family,
-          {
-            kind: 'range',
-            start: Math.min(end, input.duration - 0.05),
-            end: Math.min(input.duration, end + Math.max(0.05, end - start)),
-          },
-          marker,
-          undefined,
-          undefined,
-          context
+      let end: number;
+      let spanDuration: number;
+      if (marker.timeDomain === 'result') {
+        const timeline = context.advanced.interactionTimeline;
+        const override = timeline?.overrides.find(
+          (item) => item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
         );
+        if (override && !override.enabled) return;
+        const press =
+          marker.ref.kind === 'action'
+            ? timeline?.presses.find((item) => item.id === marker.ref.id)
+            : undefined;
+        const visualAnchor = override
+          ? override.visualAnchor
+          : (press?.visualAnchor ?? reviewMarkerVisualAnchor(marker));
+        if (visualAnchor?.length) {
+          const segments = buildReviewTimeMap(context.scope.sourceDuration, context.document.edits);
+          const slices = projectReviewVisualAnchor(visualAnchor, segments);
+          if (!slices.length) return;
+          end = slices.at(-1)!.end;
+          spanDuration = slices.reduce((sum, slice) => sum + (slice.end - slice.start), 0);
+        } else {
+          end = marker.end;
+          spanDuration = marker.end - marker.start;
+        }
+      } else {
+        const start = projection.output(marker.start);
+        end = projection.output(marker.end);
+        spanDuration = end - start;
+      }
+      const limit = projection.resultDuration;
+      add(
+        family,
+        {
+          kind: 'range',
+          start: Math.max(0, Math.min(end, limit - 0.05)),
+          end: Math.min(limit, end + Math.max(0.05, spanDuration)),
+        },
+        marker,
+        undefined,
+        undefined,
+        context
+      );
     },
   };
 }

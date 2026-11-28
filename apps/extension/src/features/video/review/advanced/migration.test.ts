@@ -578,7 +578,10 @@ it('gates sourceAnchor rate on raw schema v44 across advanced state and advanced
     };
     const loadedState = loadQuickEditAdvancedState(v44State);
     expect(loadedState?.audio[lane][0]?.sourceAnchor?.[0]?.rate).toBe(2);
-    const v44Content = reviewAdvancedContentBaseline(v44State);
+    const v44Content = {
+      ...reviewAdvancedContentBaseline(loadedState!),
+      schemaVersion: 44 as const,
+    };
     expect(
       loadQuickEditAdvancedContentState(v44Content)?.audio[lane][0]?.sourceAnchor?.[0]?.rate
     ).toBe(2);
@@ -586,5 +589,48 @@ it('gates sourceAnchor rate on raw schema v44 across advanced state and advanced
     // Raw v43 envelope carrying sourceAnchor[].rate is rejected before canonical normalization.
     expect(loadQuickEditAdvancedState({ ...v44State, schemaVersion: 43 })).toBeNull();
     expect(loadQuickEditAdvancedContentState({ ...v44Content, schemaVersion: 43 })).toBeNull();
+  }
+});
+
+it('admits v45 interactionTimeline visualAnchor and rejects it on raw v44 payloads', () => {
+  const pressWithAnchor = {
+    timeDomain: 'result' as const,
+    visualAnchor: [{ start: 4, end: 5, offset: 0, rate: 1 }],
+    id: 'k1',
+    family: 'keyboard' as const,
+    start: 4,
+    end: 5,
+    label: 'Cmd+K',
+    keys: ['Meta', 'K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+  };
+  const overrideWithAnchor = {
+    timeDomain: 'result' as const,
+    visualAnchor: [{ start: 3, end: 3.5, offset: 0, rate: 1 }],
+    ref: { kind: 'action' as const, id: 'click-1' },
+    start: 3,
+    end: 3.5,
+    enabled: true,
+    sourceRange: { start: 1, end: 1.5 },
+  };
+  for (const interactionTimeline of [
+    { presses: [pressWithAnchor], overrides: [] },
+    { presses: [], overrides: [overrideWithAnchor] },
+  ]) {
+    const v45State = {
+      ...createQuickEditAdvancedState(),
+      schemaVersion: 45 as const,
+      interactionTimeline,
+    };
+    const loadedState = loadQuickEditAdvancedState(v45State);
+    expect(loadedState?.interactionTimeline).toEqual(interactionTimeline);
+    const v45Content = reviewAdvancedContentBaseline(v45State);
+    expect(loadQuickEditAdvancedContentState(v45Content)?.interactionTimeline).toEqual(
+      interactionTimeline
+    );
+    expect(loadQuickEditAdvancedState({ ...v45State, schemaVersion: 44 })).toBeNull();
+    expect(loadQuickEditAdvancedContentState({ ...v45Content, schemaVersion: 44 })).toBeNull();
   }
 });

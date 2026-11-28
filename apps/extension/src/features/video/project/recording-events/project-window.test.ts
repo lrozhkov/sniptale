@@ -358,3 +358,163 @@ it('queries a retained source range through the result clock after a converted c
     [2000000000, 2001000000],
   ]);
 });
+
+it('includes post-gap anchored override sourceRange when render window hits a later visualAnchor span', async () => {
+  const seed = fixture();
+  const clip = seed.clips.find((clip) => clip.type === 'VIDEO')!;
+  const project = applyVideoProjectMutationPatch(seed, {
+    clips: seed.clips.map((item) =>
+      item.id === clip.id
+        ? { ...clip, sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 } }
+        : item
+    ),
+    sourceInteractionDocuments: [
+      {
+        id: 'authored-anchored',
+        binding: { assetId: clip.assetId, sourceInstanceId: clip.sourceInstanceId! },
+        cursorMotions: [],
+        cursorEnabled: false,
+        keyboardEnabled: true,
+        mouseEnabled: true,
+        timeline: {
+          presses: [],
+          overrides: [
+            {
+              ref: { kind: 'signal', id: 'typing-gap' },
+              start: 1.8,
+              end: 2.2,
+              timeDomain: 'result',
+              visualAnchor: [
+                { start: 1.8, end: 2.0, offset: 0, rate: 1 },
+                { start: 150, end: 150.2, offset: 0.2, rate: 1 },
+              ],
+              enabled: true,
+              sourceRange: { start: 2000, end: 2001 },
+            },
+          ],
+        },
+      },
+    ],
+  });
+  expect(project.version).toBe(57);
+  const read = readEmpty();
+  // Window [149, 151] is far past override.end (2.2) but hits the post-gap visualAnchor span [150, 150.2].
+  await prepareRecordingEventsProject(project, { start: 149, end: 151 }, read);
+  expect(read.mock.calls.map(([range]) => [range.fromTimeUs, range.toTimeUs])).toEqual([
+    [142_000_000, 158_000_000],
+    [2_000_000_000, 2_001_000_000],
+  ]);
+});
+
+it('checks override eligibility before span scans and indexes canonical spans', async () => {
+  const seed = fixture();
+  const baseClip = seed.clips.find((clip) => clip.type === 'VIDEO')!;
+  if (baseClip.type !== 'VIDEO') throw new Error('Missing video clip');
+  const clips = Array.from({ length: 16 }, (_, i) => ({
+    ...baseClip,
+    id: `win-clip-${i}`,
+    startTime: i,
+    duration: 1,
+    sourceStart: i,
+    sourceDuration: 1,
+    sourceInteractionTiming: { time: i, sourceTime: i, rate: 1 },
+  }));
+
+  let inertReads = 0;
+  const inertSpans = Array.from(
+    { length: 64 },
+    (_, i) =>
+      new Proxy(
+        { start: 100 + i * 2, end: 100 + i * 2 + 1, offset: i, rate: 1 },
+        {
+          get(target, prop, receiver) {
+            if (prop === 'start' || prop === 'end') inertReads += 1;
+            return Reflect.get(target, prop, receiver);
+          },
+        }
+      )
+  );
+  let canonicalReads = 0;
+  const canonicalSpans = Array.from(
+    { length: 64 },
+    (_, i) =>
+      new Proxy(
+        { start: 100 + i * 2, end: 100 + i * 2 + 0.5, offset: i, rate: 1 },
+        {
+          get(target, prop, receiver) {
+            if (prop === 'start' || prop === 'end') canonicalReads += 1;
+            return Reflect.get(target, prop, receiver);
+          },
+        }
+      )
+  );
+
+  const project = {
+    ...seed,
+    duration: 16,
+    clips,
+    sourceInteractionDocuments: [
+      {
+        id: 'doc-elig',
+        binding: { assetId: baseClip.assetId, sourceInstanceId: baseClip.sourceInstanceId! },
+        cursorMotions: [],
+        cursorEnabled: false,
+        keyboardEnabled: true,
+        mouseEnabled: true,
+        timeline: {
+          presses: [],
+          overrides: [
+            {
+              ref: { kind: 'action' as const, id: 'disabled-ov' },
+              timeDomain: 'result' as const,
+              start: 100,
+              end: 228,
+              enabled: false,
+              sourceRange: { start: 180, end: 185 },
+              visualAnchor: inertSpans,
+            },
+            {
+              ref: { kind: 'action' as const, id: 'missing-range-ov' },
+              timeDomain: 'result' as const,
+              start: 100,
+              end: 228,
+              enabled: true,
+              visualAnchor: inertSpans,
+            },
+            {
+              ref: { kind: 'action' as const, id: 'canonical-nonmatch' },
+              timeDomain: 'result' as const,
+              start: 100,
+              end: 228,
+              enabled: true,
+              sourceRange: { start: 190, end: 195 },
+              visualAnchor: canonicalSpans,
+            },
+            {
+              ref: { kind: 'action' as const, id: 'non-monotonic-match' },
+              timeDomain: 'result' as const,
+              start: 15,
+              end: 15.5,
+              enabled: true,
+              sourceRange: { start: 300, end: 302 },
+              visualAnchor: [
+                { start: 50, end: 51, offset: 0, rate: 1 },
+                { start: 15.2, end: 15.4, offset: 1, rate: 1 },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+
+  const queriedRanges: [number, number][] = [];
+  const read = vi.fn<ReadRecordingEventRange>(async (range) => {
+    queriedRanges.push([range.fromTimeUs, range.toTimeUs]);
+    return { writerGeneration: 'gen-1', records: [] };
+  });
+  await prepareRecordingEventsProject(project, { start: 0, end: 16 }, read);
+  expect(inertReads).toBe(0);
+  expect(canonicalReads).toBeLessThan(400);
+  expect(queriedRanges.some(([from, to]) => from <= 300_000_000 && to >= 302_000_000)).toBe(true);
+});

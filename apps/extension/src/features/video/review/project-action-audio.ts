@@ -1,4 +1,8 @@
-import { resolveReviewInteractions } from './interaction-timeline';
+import {
+  attachReviewMarkerVisualAnchor,
+  resolveReviewInteractions,
+  reviewMarkerVisualAnchor,
+} from './interaction-timeline';
 import { recordingIdForProjectAsset } from '../project/source-interactions';
 import { preparedCursorTrajectorySourceWindow } from '../project/cursor-trajectory/project-window';
 import {
@@ -204,26 +208,48 @@ export function buildProjectActionAudioPlan(
   ];
   for (const input of inputs) {
     for (const timeDomain of [undefined, 'result'] as const) {
-      const markers = input.markers
+      const domainMarkers = input.markers
         .filter((marker) => marker.timeDomain === timeDomain)
-        .map(({ timeDomain: _domain, ...marker }) => marker);
-      if (!markers.length) continue;
-      for (const { clips, segments } of getVideoProjectFeedbackRuns(
-        project,
-        input.binding,
-        timeDomain
-      )) {
-        const plan = buildReviewActionAudioPlan({
-          markers,
-          settings: input.settings,
-          segments,
-          applied: true,
+        .map((item) => {
+          const { timeDomain: _domain, ...marker } = item;
+          return attachReviewMarkerVisualAnchor(marker, reviewMarkerVisualAnchor(item));
         });
-        for (const descriptor of plan.descriptors)
-          descriptors.push({
-            ...descriptor,
-            id: JSON.stringify([...input.identity, clips[0]!.id, descriptor.id]),
+      if (!domainMarkers.length) continue;
+      const groups =
+        timeDomain === 'result'
+          ? [
+              {
+                markers: domainMarkers.filter((marker) => !reviewMarkerVisualAnchor(marker)),
+                respectCutBoundaries: false,
+              },
+              {
+                markers: domainMarkers.filter((marker) =>
+                  Boolean(reviewMarkerVisualAnchor(marker))
+                ),
+                respectCutBoundaries: true,
+              },
+            ]
+          : [{ markers: domainMarkers, respectCutBoundaries: false }];
+      for (const { markers, respectCutBoundaries } of groups) {
+        if (!markers.length) continue;
+        for (const { clips, segments } of getVideoProjectFeedbackRuns(
+          project,
+          input.binding,
+          timeDomain,
+          { respectCutBoundaries }
+        )) {
+          const plan = buildReviewActionAudioPlan({
+            markers,
+            settings: input.settings,
+            segments,
+            applied: true,
           });
+          for (const descriptor of plan.descriptors)
+            descriptors.push({
+              ...descriptor,
+              id: JSON.stringify([...input.identity, clips[0]!.id, descriptor.id]),
+            });
+        }
       }
     }
   }
@@ -286,6 +312,24 @@ export function getProjectGestureFeedbackDefaults(project: VideoProject): Review
   };
 }
 
+function findClipAtTime<T extends { startTime: number; duration: number }>(
+  clips: readonly T[],
+  time: number
+): T | undefined {
+  let lo = 0;
+  let hi = clips.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const clip = clips[mid]!;
+    if (clip.startTime + clip.duration <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  const candidate = clips[lo];
+  return candidate && time >= candidate.startTime && time < candidate.startTime + candidate.duration
+    ? candidate
+    : undefined;
+}
+
 const gesturePlans = new WeakMap<VideoProject, ReturnType<typeof prepareProjectGestureFeedback>>();
 
 /** Both surfaces query one source/run plan per immutable project revision. */
@@ -297,9 +341,7 @@ export function evaluateProjectGestureFeedback(project: VideoProject, time: numb
     gesturePlans.set(project, plan);
   }
   return plan.flatMap(({ clips, cues, resultClock }) => {
-    const clip = clips.find(
-      (item) => time >= item.startTime && time < item.startTime + item.duration
-    );
+    const clip = findClipAtTime(clips, time);
     if (!clip) return [];
     return cues.flatMap((cue) =>
       evaluateReviewClicks(
@@ -343,39 +385,83 @@ function prepareProjectGestureFeedback(project: VideoProject) {
         },
       ];
     });
+    if (!styles.some((style) => style.effect !== 'off')) return [];
     return [undefined, 'result' as const].flatMap((timeDomain) => {
-      const markers = facts
+      const domainMarkers = facts
         .filter((marker) => marker.timeDomain === timeDomain)
-        .map(({ timeDomain: _domain, ...marker }) => marker);
-      return getVideoProjectFeedbackRuns(project, group, timeDomain).map(
-        ({ clips, visualSegments }) => ({
-          clips,
-          resultClock: timeDomain === 'result',
-          cues: scheduleReviewClicks(markers, styles, visualSegments),
-        })
+        .map((item) => {
+          const { timeDomain: _domain, ...marker } = item;
+          return attachReviewMarkerVisualAnchor(marker, reviewMarkerVisualAnchor(item));
+        });
+      if (!domainMarkers.length) return [];
+      const groups =
+        timeDomain === 'result'
+          ? [
+              {
+                markers: domainMarkers.filter((marker) => !reviewMarkerVisualAnchor(marker)),
+                respectCutBoundaries: false,
+              },
+              {
+                markers: domainMarkers.filter((marker) =>
+                  Boolean(reviewMarkerVisualAnchor(marker))
+                ),
+                respectCutBoundaries: true,
+              },
+            ]
+          : [{ markers: domainMarkers, respectCutBoundaries: false }];
+      return groups.flatMap(({ markers, respectCutBoundaries }) =>
+        markers.length
+          ? getVideoProjectFeedbackRuns(project, group, timeDomain, { respectCutBoundaries }).map(
+              ({ clips, visualSegments }) => ({
+                clips,
+                resultClock: timeDomain === 'result',
+                cues: scheduleReviewClicks(markers, styles, visualSegments),
+              })
+            )
+          : []
       );
     });
   });
   const authored = (project.sourceInteractionDocuments ?? []).flatMap((document) => {
-    if (!document.feedback) return [];
+    const styles = document.feedback?.gestureStyles ?? [];
+    if (!document.feedback || !styles.some((style) => style.effect !== 'off')) return [];
     const facts = resolveReviewInteractions([], document.timeline, {
       keyboard: document.keyboardEnabled,
       mouse: document.mouseEnabled,
     });
     return [undefined, 'result' as const].flatMap((timeDomain) => {
-      const markers = facts
+      const domainMarkers = facts
         .filter((marker) => marker.timeDomain === timeDomain)
-        .map(({ timeDomain: _domain, ...marker }) => marker);
-      return getVideoProjectFeedbackRuns(project, document.binding, timeDomain).map(
-        ({ clips, visualSegments }) => ({
-          clips,
-          resultClock: timeDomain === 'result',
-          cues: scheduleReviewClicks(
-            markers,
-            document.feedback?.gestureStyles ?? [],
-            visualSegments
-          ),
-        })
+        .map((item) => {
+          const { timeDomain: _domain, ...marker } = item;
+          return attachReviewMarkerVisualAnchor(marker, reviewMarkerVisualAnchor(item));
+        });
+      if (!domainMarkers.length) return [];
+      const groups =
+        timeDomain === 'result'
+          ? [
+              {
+                markers: domainMarkers.filter((marker) => !reviewMarkerVisualAnchor(marker)),
+                respectCutBoundaries: false,
+              },
+              {
+                markers: domainMarkers.filter((marker) =>
+                  Boolean(reviewMarkerVisualAnchor(marker))
+                ),
+                respectCutBoundaries: true,
+              },
+            ]
+          : [{ markers: domainMarkers, respectCutBoundaries: false }];
+      return groups.flatMap(({ markers, respectCutBoundaries }) =>
+        markers.length
+          ? getVideoProjectFeedbackRuns(project, document.binding, timeDomain, {
+              respectCutBoundaries,
+            }).map(({ clips, visualSegments }) => ({
+              clips,
+              resultClock: timeDomain === 'result',
+              cues: scheduleReviewClicks(markers, styles, visualSegments),
+            }))
+          : []
       );
     });
   });

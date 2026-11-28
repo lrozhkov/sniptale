@@ -13,6 +13,8 @@ import { createVideoClipFromAsset } from '../../../project/factories/clip';
 import type { VideoProjectActionEvent } from '../../../project/types';
 import { patchReviewClicks } from '../../../review/advanced/click-animation';
 import { normalizeVideoProjectCursorSkin } from '../../../project/cursor';
+import { REVIEW_KEY_DEFAULT } from '../../../project/action-feedback/key-animation';
+import { resolveVideoProjectActionOccurrences } from '../../../project/action-occurrences';
 
 function manualEvent(): VideoProjectActionEvent {
   return {
@@ -327,4 +329,158 @@ it('shares normal rounded source admission with action editing and leaves camera
     'windowCornerRadius'
   );
   expect(clip.windowCornerRadius).toBe(50);
+});
+
+it('short-circuits disabled actionPresentation with zero clip reads and keeps explicit keys', () => {
+  const project = createVideoProjectFromRecording({
+    recordingId: 'rec-inert',
+    filename: 'inert.webm',
+    width: 1280,
+    height: 720,
+    duration: 10,
+    mimeType: 'video/webm',
+    size: 1024,
+    hasAudio: false,
+    recordingSignals: [],
+    sourceNormalizedActionEvents: [],
+  });
+  project.actionPresentation = {
+    enabled: false,
+    clickPreset: 'CLICK_RIPPLE',
+    duration: 0.7,
+    offset: 0,
+    clickSuppressionInterval: 1,
+    showKeystrokes: false,
+  };
+  let clipStartReads = 0;
+  project.clips = project.clips.map(
+    (clip) =>
+      new Proxy(clip, {
+        get(target, prop, receiver) {
+          if (prop === 'startTime') clipStartReads += 1;
+          return Reflect.get(target, prop, receiver);
+        },
+      })
+  );
+  expect(resolveVideoCompositionActions(project, 0.5)).toEqual([]);
+  expect(clipStartReads).toBe(0);
+
+  // When enabled with showKeystrokes=false, an explicitly enabled project keystroke still renders.
+  project.actionPresentation = {
+    ...project.actionPresentation,
+    enabled: true,
+    showKeystrokes: false,
+  };
+  project.actionEvents = [
+    {
+      id: 'explicit-key',
+      anchor: { kind: 'project', time: 1 },
+      kind: 'KEY',
+      label: 'Cmd+S',
+      point: null,
+      data: {},
+      presentation: { enabled: true },
+    },
+  ];
+  const rendered = resolveVideoCompositionActions(project, 1.2);
+  expect(rendered).toHaveLength(1);
+  expect(rendered[0]!.renderKind).toBe('keystroke');
+  expect(rendered[0]!.event.id).toBe('explicit-key');
+});
+
+it('keeps effective press lookup and presentation run visits bounded through frame entry', () => {
+  const count = 16;
+  const project = createVideoProjectFromRecording({
+    recordingId: 'rec-frame-indexed',
+    filename: 'indexed.webm',
+    width: 1280,
+    height: 720,
+    duration: 60,
+    mimeType: 'video/webm',
+    size: 1024,
+    hasAudio: false,
+    recordingSignals: [],
+    sourceNormalizedActionEvents: [],
+  });
+  project.version = 57;
+  const baseClip = project.clips[0]!;
+  if (baseClip.type !== 'VIDEO' || !baseClip.sourceInstanceId) throw new Error('Missing clip');
+  const rawClips = Array.from({ length: count }, (_, i) => ({
+    ...baseClip,
+    id: `idx-clip-${i}`,
+    startTime: i * 2,
+    duration: 1,
+    sourceStart: i * 2,
+    sourceDuration: 1,
+    sourceInteractionTiming: { time: i * 2, sourceTime: i * 2, rate: 1 },
+  }));
+  project.duration = count * 2;
+  const rawPresses = Array.from({ length: count }, (_, i) => ({
+    id: `idx-key-${i}`,
+    family: 'keyboard' as const,
+    timeDomain: 'result' as const,
+    start: i * 2 + 0.1,
+    end: i * 2 + 0.6,
+    visualAnchor: [{ start: i * 2 + 0.1, end: i * 2 + 0.6, offset: 0, rate: 1 }],
+    label: `Key-${i}`,
+    keys: ['K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+  }));
+  let pressIndexReads = 0;
+  const proxiedPresses = new Proxy(rawPresses, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/u.test(prop)) pressIndexReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  let clipIdReads = 0;
+  project.clips = rawClips.map(
+    (clip) =>
+      new Proxy(clip, {
+        get(target, prop, receiver) {
+          if (prop === 'id') clipIdReads += 1;
+          return Reflect.get(target, prop, receiver);
+        },
+      })
+  );
+  project.sourceInteractionDocuments = [
+    {
+      id: 'doc-frame-indexed',
+      binding: { assetId: baseClip.assetId, sourceInstanceId: baseClip.sourceInstanceId },
+      cursorMotions: [],
+      timeline: { presses: proxiedPresses, overrides: [] },
+      cursorEnabled: false,
+      keyboardEnabled: true,
+      mouseEnabled: true,
+    },
+  ];
+  project.actionFeedback = [
+    {
+      recordingId: 'rec-frame-indexed',
+      sourceInstanceId: baseClip.sourceInstanceId,
+      settings: [],
+      signals: [],
+      keyStyles: rawPresses.map((p) => ({
+        ...REVIEW_KEY_DEFAULT,
+        id: p.id,
+        enabled: true,
+        before: 0,
+        after: 0.5,
+        offset: 0,
+      })),
+    },
+  ];
+
+  resolveVideoProjectActionOccurrences(project);
+  const occClipIdReads = clipIdReads;
+  pressIndexReads = 0;
+  clipIdReads = 0;
+
+  const states = resolveVideoCompositionActions(project, 0.25);
+  expect(states).toHaveLength(1);
+  expect(states[0]!.event.label).toBe('Key-0');
+  expect(pressIndexReads).toBeLessThan(120);
+  expect(clipIdReads - occClipIdReads).toBeLessThan(120);
 });

@@ -19,6 +19,10 @@ import {
   MAX_TOTAL_TEXT_ANCHOR_SPANS,
   reviewAnnotationTextWorkFitsSegments,
 } from './annotation-effects/validation';
+import {
+  anchorReviewInteractionTimelineBounded,
+  reviewInteractionWorkFitsSegments,
+} from './interaction-timeline';
 import { retimeReviewTextDocument } from './text-timing';
 import { sameHistoryArray, sameHistoryRecord } from '@sniptale/foundation/history/equal';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
@@ -49,6 +53,7 @@ const historyMessages = {
   'entire-video-cut': 'Review cuts remove the entire video.',
   'voiceover-invalid': 'Voiceover placement is invalid.',
   'text-invalid': 'Text placement is invalid.',
+  'interaction-invalid': 'Interaction placement is invalid.',
   'cursor-invalid': 'Review history cursor is invalid.',
   'unexpected-replay-failure': 'Review history could not be replayed.',
 } as const;
@@ -239,6 +244,7 @@ export const CANONICAL_REVIEW_EDIT_FLAGS = {
   preserveUnderCuts: true,
   preserveVisualAnchors: true,
   preserveAnnotationTextAnchors: true,
+  preserveInteractionAnchors: true,
   preserveVoiceoverAnchors: true,
   preserveAudioAnchors: true,
   preserveTextAnchors: true,
@@ -298,6 +304,15 @@ export function applyReviewOperation(
       )
     ) {
       throw new ReviewHistoryError('text-invalid');
+    }
+    if (
+      advancedContent.interactionTimeline &&
+      !reviewInteractionWorkFitsSegments(
+        advancedContent.interactionTimeline,
+        buildReviewTimeMap(source.duration, document.edits)
+      )
+    ) {
+      throw new ReviewHistoryError('interaction-invalid');
     }
     return {
       ...document,
@@ -492,30 +507,60 @@ export function applyReviewOperation(
     };
   }
   if (advancedContent.interactionTimeline) {
-    const previous = buildReviewTimeMap(source.duration, document.edits);
-    const next = buildReviewTimeMap(source.duration, edits);
-    const limit = next.at(-1)?.resultEnd ?? 0;
-    const retime = <T extends { start: number; end: number; timeDomain?: 'result' }>(items: T[]) =>
-      items.flatMap((item) => {
-        if (item.timeDomain !== 'result') return [item];
-        const time = retimeReviewResultPoint(item.start, previous, next);
-        return time !== null && time < limit
-          ? [
-              {
-                ...item,
-                start: time,
-                end: Math.min(limit, time + item.end - item.start),
-              },
-            ]
-          : [];
-      });
-    advancedContent = {
-      ...advancedContent,
-      interactionTimeline: {
-        presses: retime(advancedContent.interactionTimeline.presses),
-        overrides: retime(advancedContent.interactionTimeline.overrides),
-      },
-    };
+    if (operation.preserveInteractionAnchors && visualMap) {
+      const anchored = anchorReviewInteractionTimelineBounded(
+        advancedContent.interactionTimeline,
+        visualMap,
+        source.duration
+      );
+      if (!anchored) throw new ReviewHistoryError('interaction-invalid');
+      advancedContent = {
+        ...advancedContent,
+        interactionTimeline: anchored,
+      };
+    } else {
+      const previous = buildReviewTimeMap(source.duration, document.edits);
+      const next = buildReviewTimeMap(source.duration, edits);
+      const limit = next.at(-1)?.resultEnd ?? 0;
+      const retime = <
+        T extends {
+          start: number;
+          end: number;
+          timeDomain?: 'result';
+          visualAnchor?: unknown;
+        },
+      >(
+        items: T[]
+      ) =>
+        items.flatMap((item) => {
+          if (item.visualAnchor || item.timeDomain !== 'result') return [item];
+          const time = retimeReviewResultPoint(item.start, previous, next);
+          return time !== null && time < limit
+            ? [
+                {
+                  ...item,
+                  start: time,
+                  end: Math.min(limit, time + item.end - item.start),
+                },
+              ]
+            : [];
+        });
+      advancedContent = {
+        ...advancedContent,
+        interactionTimeline: {
+          presses: retime(advancedContent.interactionTimeline.presses),
+          overrides: retime(advancedContent.interactionTimeline.overrides),
+        },
+      };
+    }
+    if (
+      !reviewInteractionWorkFitsSegments(
+        advancedContent.interactionTimeline,
+        buildReviewTimeMap(source.duration, edits)
+      )
+    ) {
+      throw new ReviewHistoryError('interaction-invalid');
+    }
   }
   if (operation.preserveTextAnchors && advancedContent.text) {
     advancedContent = {
@@ -655,6 +700,15 @@ export function replayReviewHistory(
     )
   ) {
     throw new ReviewHistoryError('text-invalid');
+  }
+  if (
+    document.advancedContent.interactionTimeline &&
+    !reviewInteractionWorkFitsSegments(
+      document.advancedContent.interactionTimeline,
+      buildReviewTimeMap(source.duration, document.edits)
+    )
+  ) {
+    throw new ReviewHistoryError('interaction-invalid');
   }
   for (const [index, operation] of history.slice(0, cursor).entries()) {
     try {

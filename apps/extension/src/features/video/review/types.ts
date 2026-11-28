@@ -134,6 +134,8 @@ export type ReviewOperation = { id: string; at: number } & (
       preserveVisualAnchors?: true;
       /** Retains authored annotation text intervals when CUT changes; absent on legacy history. */
       preserveAnnotationTextAnchors?: true;
+      /** Retains authored keyboard/mouse intervals when CUT changes; absent on legacy history. */
+      preserveInteractionAnchors?: true;
       /** Preserves whole voiceover records in source coordinates; playback alone is projected. */
       preserveVoiceoverAnchors?: true;
       /** Anchors non-hold music and imported voiceover clips across CUT changes; absent on legacy history. */

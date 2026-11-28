@@ -1,4 +1,5 @@
-import { reviewCueWindow } from './cue-window';
+import { buildReviewKeptRuns, reviewAnchoredCueWindows, reviewCueWindow } from './cue-window';
+import { reviewMarkerVisualAnchor } from './interaction-timeline';
 import type { ReviewTelemetryMarker } from './telemetry';
 import type { ReviewTimeSegment } from './timeline';
 import type { ReviewKeyAnimation, ReviewKeyStyle } from '../project/action-feedback/key-animation';
@@ -21,9 +22,22 @@ export function scheduleReviewKeys(
   segments: readonly ReviewTimeSegment[]
 ): ReviewKeyCue[] {
   const styles = new Map(settings.map((item) => [item.id, item]));
+  let keptRuns: ReturnType<typeof buildReviewKeptRuns> | undefined;
   return markers.flatMap((marker) => {
     const style = isReviewKey(marker) ? styles.get(marker.ref.id) : undefined;
     if (!style?.enabled || !marker.target) return [];
+    const visualAnchor = reviewMarkerVisualAnchor(marker);
+    if (visualAnchor) {
+      keptRuns ??= buildReviewKeptRuns(segments);
+      return reviewAnchoredCueWindows(
+        segments,
+        visualAnchor,
+        style.offset,
+        style.before,
+        style.after,
+        keptRuns
+      ).map(({ start, end }) => ({ label: marker.target!, settings: style, start, end }));
+    }
     const window = reviewCueWindow(
       segments,
       marker.start,

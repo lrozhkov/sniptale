@@ -452,7 +452,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     aggregateId: stored.aggregateId,
     sourceAssetId: stored.sourceAssetId,
   });
-  expect(exported?.workspace.advanced.schemaVersion).toBe(44);
+  expect(exported?.workspace.advanced.schemaVersion).toBe(45);
   const portable = encodePortableReviewAssetRefs(exported!);
   const parsed = parsePortableVideoReview(JSON.parse(JSON.stringify(portable)), stored.aggregateId);
   const restored = prepareVideoReviewRestore({
@@ -461,7 +461,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     targetAggregateId: 'recording:cloned-text-anchor',
     sourceAssetId: 'cloned-text-anchor-object',
   });
-  expect(restored.workspace.advanced.schemaVersion).toBe(44);
+  expect(restored.workspace.advanced.schemaVersion).toBe(45);
   expect(restored.workspace.cursor).toBe(1);
   expect(collectReviewAssetReferences(restored.workspace)).toEqual(new Set());
   for (const cursor of [0, 1, 2]) {
@@ -528,14 +528,14 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
       stored.aggregateId
     )
   ).toThrow('invalid');
-  // Future schemaVersion 45 is rejected before staging/mutation (mirrors prior v43 receiver refusing v44).
+  // Future schemaVersion 46 is rejected before staging/mutation (mirrors prior v44 receiver refusing v45).
   expect(() =>
     parsePortableVideoReview(
       {
         ...parsed,
         workspace: {
           ...parsed.workspace,
-          advanced: { ...parsed.workspace.advanced, schemaVersion: 45 },
+          advanced: { ...parsed.workspace.advanced, schemaVersion: 46 },
         },
       },
       stored.aggregateId
@@ -584,7 +584,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     targetAggregateId: 'recording:cloned-v42-text',
     sourceAssetId: 'cloned-v42-text-object',
   });
-  expect(restoredV42.workspace.advanced.schemaVersion).toBe(44);
+  expect(restoredV42.workspace.advanced.schemaVersion).toBe(45);
   const replayedV42 = replayReviewHistory(
     restoredV42.workspace.history,
     2,
@@ -835,7 +835,7 @@ it('round-trips portable v44 preserveAudioAnchors history and refuses raw v43 fl
     sourceAssetId: 'cloned-v44-audio-object',
     assetIdMap: new Map([['music-in', 'new-music-in']]),
   });
-  expect(restored.workspace.advanced.schemaVersion).toBe(44);
+  expect(restored.workspace.advanced.schemaVersion).toBe(45);
   expect(collectReviewAssetReferences(restored.workspace)).toEqual(
     new Set(['project-asset:new-music-in'])
   );
@@ -1004,4 +1004,114 @@ it('rejects portable redo Cut over audio anchor budget and gates portable source
   );
   const parsedV44 = parsePortableVideoReview(ratedPayload(44), workspace.aggregateId);
   expect(parsedV44.workspace.advanced.audio.music[0]?.sourceAnchor?.[0]?.rate).toBe(2);
+});
+
+it('round-trips v45 interaction anchors through portable backup/restore and refuses downgraded v44 payloads', () => {
+  const {
+    sourceAssetId: _sourceAssetId,
+    typing: _typing,
+    sourceMediaId: _sourceMediaId,
+    generation: _generation,
+    ...baseWorkspace
+  } = workspace;
+  const project = {
+    name: 'Portable V45',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const anchoredPress = {
+    timeDomain: 'result' as const,
+    visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+    id: 'k-in',
+    family: 'keyboard' as const,
+    start: 2.4,
+    end: 2.6,
+    label: 'K',
+    keys: ['K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+  };
+  const advancedV45 = {
+    ...createQuickEditAdvancedState(),
+    interactionTimeline: { presses: [anchoredPress], overrides: [] },
+  };
+  const payload = (schemaVersion: 44 | 45) =>
+    JSON.parse(
+      JSON.stringify(
+        encodePortableReviewAssetRefs({
+          workspace: {
+            ...baseWorkspace,
+            formatVersion: 4,
+            project,
+            source: { ...baseWorkspace.source, duration: 12 },
+            advanced: { ...advancedV45, schemaVersion },
+            baseline: {
+              annotations: [],
+              edits: [],
+              canvasComments: [],
+              advancedContent: {
+                ...reviewAdvancedContentBaseline(advancedV45),
+                schemaVersion,
+              },
+            },
+            cursor: 0,
+            history: [],
+          },
+          draft: null,
+        })
+      )
+    );
+  expect(() => parsePortableVideoReview(payload(44), baseWorkspace.aggregateId)).toThrow('invalid');
+  const parsedV45 = parsePortableVideoReview(payload(45), baseWorkspace.aggregateId);
+  expect(parsedV45.workspace.advanced.interactionTimeline?.presses[0]?.visualAnchor).toEqual([
+    { start: 2.4, end: 2.6, offset: 0, rate: 1 },
+  ]);
+
+  // Over-budget v45 interaction projection in portable baseline is refused atomically.
+  const speedEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 2,
+    end: i * 2 + 1,
+    requestedStart: i * 2,
+    requestedEnd: i * 2 + 1,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const heavyPresses = Array.from({ length: 170 }, (_, i) => ({
+    ...anchoredPress,
+    id: `p-${i}`,
+    start: 0,
+    end: 200,
+    visualAnchor: [{ start: 0, end: 200, offset: 0, rate: 1 }],
+  }));
+  const heavyAdvanced = {
+    ...createQuickEditAdvancedState(),
+    interactionTimeline: { presses: heavyPresses, overrides: [] },
+  };
+  const heavyPortable = JSON.parse(
+    JSON.stringify(
+      encodePortableReviewAssetRefs({
+        workspace: {
+          ...baseWorkspace,
+          formatVersion: 4,
+          project,
+          source: { ...baseWorkspace.source, duration: 200 },
+          advanced: heavyAdvanced,
+          baseline: {
+            annotations: [],
+            edits: speedEdits,
+            canvasComments: [],
+            advancedContent: reviewAdvancedContentBaseline(heavyAdvanced),
+          },
+          cursor: 0,
+          history: [],
+        },
+        draft: null,
+      })
+    )
+  );
+  expect(() => parsePortableVideoReview(heavyPortable, baseWorkspace.aggregateId)).toThrow(
+    'invalid'
+  );
 });

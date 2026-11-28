@@ -143,6 +143,36 @@ export function reviewTrackItems(args: {
         };
       }),
     ];
+  if (track === 'keyboard' || track === 'mouse') {
+    const overrides = new Map(
+      (content.interactionTimeline?.overrides ?? [])
+        .filter((item) => item.ref.kind === 'action')
+        .map((item) => [item.ref.id, item])
+    );
+    rows = (content.interactionTimeline?.presses ?? []).flatMap((press) => {
+      if (press.family !== track) return [];
+      const override = overrides.get(press.id);
+      if (override && !override.enabled) return [];
+      const active = override ?? press;
+      const range = active.visualAnchor
+        ? reviewVisualAnchorSourceRange(active.visualAnchor)
+        : active.timeDomain === 'result'
+          ? { start: axis.source(active.start), end: axis.source(active.end, 'end') }
+          : { start: active.start, end: active.end };
+      return [
+        {
+          id: press.id,
+          start: range.start,
+          end: range.end,
+          label: press.label,
+          detail: '',
+          selection: { kind: 'telemetry' as const, ref: { kind: 'action' as const, id: press.id } },
+          timelineKey: `telemetry:action:${press.id}`,
+          removable: true,
+        },
+      ];
+    });
+  }
   if (track === 'cursorMotion')
     rows = (content.cursorMotions ?? []).map((m) => {
       const appearanceInherited = isQuickEditCursorMotionAppearanceInherited(m);
@@ -318,6 +348,29 @@ export function removeReviewTrackItems(
   ids: ReadonlySet<string>,
   duration: number
 ): QuickEditAdvancedContent {
+  if ((track === 'keyboard' || track === 'mouse') && content.interactionTimeline) {
+    const presses = content.interactionTimeline.presses;
+    const removed = presses.filter((press) => press.family === track && ids.has(press.id));
+    if (!removed.length) return content;
+    const removedIds = new Set(removed.map((press) => press.id));
+    return {
+      ...content,
+      interactionTimeline: {
+        ...content.interactionTimeline,
+        overrides: [
+          ...content.interactionTimeline.overrides.filter(
+            (override) => override.ref.kind !== 'action' || !removedIds.has(override.ref.id)
+          ),
+          ...removed.map((press) => ({
+            ref: { kind: 'action' as const, id: press.id },
+            start: press.start,
+            end: press.end,
+            enabled: false,
+          })),
+        ],
+      },
+    };
+  }
   if (track === 'cursorMotion')
     return {
       ...content,

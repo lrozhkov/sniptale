@@ -778,6 +778,7 @@ function prepareCommittedOperation(
           preserveUnderCuts: true as const,
           preserveVisualAnchors: true as const,
           preserveAnnotationTextAnchors: true as const,
+          preserveInteractionAnchors: true as const,
           preserveVoiceoverAnchors: true as const,
           preserveAudioAnchors: true as const,
           preserveTextAnchors: true as const,

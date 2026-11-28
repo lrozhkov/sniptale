@@ -10,6 +10,8 @@ import {
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
   isCanonicalReviewVisualAnchor,
+  MAX_COMPOSED_VISUAL_ANCHOR_RATE,
+  MIN_COMPOSED_VISUAL_ANCHOR_RATE,
   moveReviewVisualDisplayRange,
   parseReviewVisualAnchor,
   projectReviewVisualAnchor,
@@ -408,4 +410,99 @@ it('preserves authored phase duration when moving across Speed, Cut, Freeze, and
   expect(moveReviewVisualDisplayRange(fullFast, 3, 6, 'start')).toBeNull();
   expect(moveReviewVisualDisplayRange(fullFast, 3, 6, 'end')).toBeNull();
   expect(moveReviewVisualDisplayRange({ parts: [] }, 3, 0, 'start')).toBeNull();
+});
+
+it('supports composed rate bounds and pre-normalization freeze refusal without relaxing Gallery defaults', () => {
+  expect(MIN_COMPOSED_VISUAL_ANCHOR_RATE).toBe(0.0625 / 16);
+  expect(MAX_COMPOSED_VISUAL_ANCHOR_RATE).toBe(16 / 0.0625);
+  // Default Gallery bounds stay [0.01, 100].
+  expect(parseReviewVisualAnchor([{ start: 0, end: 1, offset: 0, rate: 101 }], 1)).toBeNull();
+  expect(parseReviewVisualAnchor([{ start: 0, end: 1, offset: 0, rate: 0.005 }], 300)).toBeNull();
+  expect(
+    parseReviewVisualAnchor(
+      [{ start: 0, end: 0.6, offset: 0.2, rate: 1, freezeId: 'f1', sourceTime: 2.0 }],
+      0.8
+    )
+  ).not.toBeNull();
+  // Composed bounds admit [1/256, 256] and refuse beyond.
+  const composed = {
+    minRate: MIN_COMPOSED_VISUAL_ANCHOR_RATE,
+    maxRate: MAX_COMPOSED_VISUAL_ANCHOR_RATE,
+    allowFreezeRefs: false,
+  };
+  expect(
+    parseReviewVisualAnchor([{ start: 0, end: 1, offset: 0, rate: 256 }], 1, composed)
+  ).not.toBeNull();
+  expect(
+    parseReviewVisualAnchor([{ start: 0, end: 1, offset: 0, rate: 0.0625 / 16 }], 300, composed)
+  ).not.toBeNull();
+  expect(
+    parseReviewVisualAnchor([{ start: 0, end: 1, offset: 0, rate: 256.01 }], 1, composed)
+  ).toBeNull();
+  expect(
+    parseReviewVisualAnchor([{ start: 0, end: 1, offset: 0, rate: 0.003 }], 500, composed)
+  ).toBeNull();
+  // allowFreezeRefs: false rejects raw standalone sourceTime as well as freezeId before normalization.
+  expect(
+    parseReviewVisualAnchor(
+      [{ start: 0, end: 1, offset: 0, rate: 1, sourceTime: 2.0 }],
+      1,
+      composed
+    )
+  ).toBeNull();
+  expect(
+    parseReviewVisualAnchor(
+      [{ start: 0, end: 1, offset: 0, rate: 1, freezeId: 'f1', sourceTime: 2.0 }],
+      1,
+      composed
+    )
+  ).toBeNull();
+});
+
+it('uses binary-search indexing for non-monotonic segment projection and bounded anchoring', () => {
+  const rawAnchor = Array.from({ length: 128 }, (_, i) => ({
+    start: i * 2,
+    end: i * 2 + 1,
+    offset: i,
+    rate: 1,
+  }));
+  let spanReads = 0;
+  const countedAnchor = new Proxy(rawAnchor, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/u.test(prop)) spanReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const nonMonotonicSegments = Array.from({ length: 10 }, (_, i) => ({
+    sourceStart: i % 2 === 0 ? 240 : 236,
+    sourceEnd: i % 2 === 0 ? 241 : 237,
+    resultStart: i,
+    resultEnd: i + 1,
+    kind: 'keep' as const,
+    rate: 1,
+  }));
+  const slices = projectReviewVisualAnchor(countedAnchor, nonMonotonicSegments);
+  expect(slices).toHaveLength(10);
+  // First call indexes the 128 spans once; each of the 10 non-monotonic jumps does O(log2(128)) reads,
+  // far below the old O(10 * 128) = 1280 linear scan.
+  expect(spanReads).toBeLessThan(300);
+
+  const manySegments = Array.from({ length: 200 }, (_, i) => ({
+    sourceStart: i,
+    sourceEnd: i + 1,
+    resultStart: i,
+    resultEnd: i + 1,
+    kind: 'keep' as const,
+    rate: 1,
+  }));
+  let segReads = 0;
+  const countedSegments = new Proxy(manySegments, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/u.test(prop)) segReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const anchored = anchorReviewVisualBounded({ start: 150.2, end: 151.5 }, countedSegments, 10);
+  expect(anchored?.spanCount).toBe(2);
+  expect(segReads).toBeLessThan(20);
 });

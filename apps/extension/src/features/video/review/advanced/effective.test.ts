@@ -1682,3 +1682,44 @@ it('refuses Simple edits that clip result-domain audio duration while allowing t
     })
   ).toBeNull();
 });
+
+it('does not block Simple-mode Cut when authored keyboard/mouse presses are preserved via visualAnchor', () => {
+  const source = { duration: 12, width: 1280, height: 720, mimeType: 'video/webm', size: 1024 };
+  const advancedContent = createQuickEditAdvancedContent();
+  advancedContent.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const doc = { annotations: [], edits: [], canvasComments: [], advancedContent };
+  const cut = {
+    id: 'c1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  expect(
+    resolveQuickEditSimpleEditConflict({
+      mode: 'basic',
+      edits: [],
+      before: null,
+      after: cut,
+      document: doc,
+      source,
+    })
+  ).toBeNull();
+});

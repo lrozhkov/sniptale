@@ -5,7 +5,10 @@ import {
   parseQuickEditCursorMotionInherit,
 } from './cursor-appearance';
 import { parseCameraSpatialMotion } from '../../project/motion/spatial';
-import { parseReviewInteractionTimeline } from '../interaction-timeline';
+import {
+  hasReviewInteractionVisualAnchors,
+  parseReviewInteractionTimeline,
+} from '../interaction-timeline';
 
 import { parseAudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import { parseSourceImageFilterStack } from '../../../image-filters/contract';
@@ -883,10 +886,14 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
       [...audio.voiceover, ...audio.music].some((clip) => clip.audioProcessing !== undefined))
   )
     return null;
-  const interactionTimeline = parseReviewInteractionTimeline(raw['interactionTimeline']);
+  const interactionTimeline = parseReviewInteractionTimeline(raw['interactionTimeline'], {
+    allowVisualAnchors: supportsAdvancedSchema(raw['schemaVersion'], 45),
+  });
   if (
     interactionTimeline === null ||
-    (interactionTimeline && !supportsAdvancedSchema(raw['schemaVersion'], 32))
+    (interactionTimeline && !supportsAdvancedSchema(raw['schemaVersion'], 32)) ||
+    (hasReviewInteractionVisualAnchors(interactionTimeline) &&
+      !supportsAdvancedSchema(raw['schemaVersion'], 45))
   )
     return null;
   const actionsEnabled = raw['actionsEnabled'];
@@ -1022,7 +1029,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

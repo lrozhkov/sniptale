@@ -1,4 +1,6 @@
-import { reviewCueWindow } from './cue-window';
+import { buildReviewKeptRuns, reviewAnchoredCueWindows, reviewCueWindow } from './cue-window';
+import { reviewMarkerVisualAnchor } from './interaction-timeline';
+import { projectReviewVisualAnchor } from './visual-anchor';
 import type { ReviewTelemetryMarker } from './telemetry';
 import type { ReviewTimeSegment } from './timeline';
 import type { ReviewClickAnimation, ReviewClickStyle } from './advanced/click-animation';
@@ -40,6 +42,83 @@ export interface ReviewClickFrame {
   };
 }
 
+function isMonotonicPath(path: readonly { time: number }[]): boolean {
+  for (let i = 1; i < path.length; i += 1) {
+    if (path[i]!.time < path[i - 1]!.time) return false;
+  }
+  return true;
+}
+
+function firstPointAtOrAfter(path: readonly { time: number }[], time: number): number {
+  let lo = 0;
+  let hi = path.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (path[mid]!.time < time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function firstPointAfter(path: readonly { time: number }[], time: number): number {
+  let lo = 0;
+  let hi = path.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (path[mid]!.time <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function isMonotonicGaps(gaps: readonly { start: number; end: number }[]): boolean {
+  for (let i = 1; i < gaps.length; i += 1) {
+    const prev = gaps[i - 1]!;
+    const curr = gaps[i]!;
+    if (curr.start < prev.start || curr.end < prev.end) return false;
+  }
+  return true;
+}
+
+function selectOverlappingGaps(
+  gaps: readonly { start: number; end: number }[],
+  monotonic: boolean,
+  from: number,
+  to: number,
+  mapping: (time: number) => number
+): { start: number; end: number }[] {
+  const result: { start: number; end: number }[] = [];
+  if (!monotonic) {
+    for (const gap of gaps) {
+      if (gap.end > from && gap.start < to) {
+        result.push({
+          start: mapping(Math.max(from, gap.start)),
+          end: mapping(Math.min(to, gap.end)),
+        });
+      }
+    }
+    return result;
+  }
+  let lo = 0;
+  let hi = gaps.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (gaps[mid]!.end <= from) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < gaps.length; i += 1) {
+    const gap = gaps[i]!;
+    if (gap.start >= to) break;
+    if (gap.end > from) {
+      result.push({
+        start: mapping(Math.max(from, gap.start)),
+        end: mapping(Math.min(to, gap.end)),
+      });
+    }
+  }
+  return result;
+}
+
 /** Resolve once per edit revision, in global result time; only cuts bound the lifetime. */
 export function scheduleReviewClicks(
   markers: readonly ReviewTelemetryMarker[],
@@ -47,6 +126,7 @@ export function scheduleReviewClicks(
   segments: readonly ReviewTimeSegment[]
 ): ReviewClickCue[] {
   const styles = new Map(settings.map((item) => [item.id, item]));
+  let keptRuns: ReturnType<typeof buildReviewKeptRuns> | undefined;
   return markers.flatMap((marker) => {
     const style = isReviewClick(marker) ? styles.get(marker.ref.id) : undefined;
     if (!style || style.effect === 'off') return [];
@@ -57,6 +137,127 @@ export function scheduleReviewClicks(
       const gesture = marker.gesture;
       const end = gesture.upTime ?? marker.end;
       const path = gesture.path ?? [];
+      const visualAnchor = reviewMarkerVisualAnchor(marker);
+      if (visualAnchor) {
+        const slices = projectReviewVisualAnchor(visualAnchor, segments);
+        if (!slices.length) return [];
+        const monotonicPath = isMonotonicPath(path);
+        const monotonicGaps = gesture.gaps ? isMonotonicGaps(gesture.gaps) : false;
+        return slices.flatMap<ReviewClickCue>((slice, index) => {
+          const sliceAuthoredStart = marker.start + slice.offset;
+          const sliceAuthoredEnd = sliceAuthoredStart + (slice.end - slice.start) * slice.rate;
+          const from = Math.max(gesture.downTime, sliceAuthoredStart);
+          const to = Math.min(end, sliceAuthoredEnd);
+          if (to <= from) return [];
+          const mapping = (time: number) => slice.start + (time - sliceAuthoredStart) / slice.rate;
+          const prevSlice = slices[index - 1];
+          const nextSlice = slices[index + 1];
+          const prevAuthoredEnd = prevSlice
+            ? marker.start + prevSlice.offset + (prevSlice.end - prevSlice.start) * prevSlice.rate
+            : undefined;
+          const nextAuthoredStart = nextSlice ? marker.start + nextSlice.offset : undefined;
+          const wantsBefore = Boolean(
+            prevSlice &&
+            Math.abs(prevSlice.end - slice.start) <= 1e-7 &&
+            Math.abs(prevAuthoredEnd! - sliceAuthoredStart) <= 1e-7
+          );
+          const wantsAfter = Boolean(
+            nextSlice &&
+            Math.abs(nextSlice.start - slice.end) <= 1e-7 &&
+            Math.abs(nextAuthoredStart! - sliceAuthoredEnd) <= 1e-7
+          );
+          let before: (typeof path)[number] | undefined;
+          let inRange: typeof path;
+          let after: (typeof path)[number] | undefined;
+          if (monotonicPath) {
+            if (wantsBefore) {
+              const beforeIdx = firstPointAtOrAfter(path, sliceAuthoredStart) - 1;
+              if (beforeIdx >= 0) before = path[beforeIdx];
+            }
+            const rangeStart = firstPointAtOrAfter(path, sliceAuthoredStart - 1e-7);
+            const rangeEnd = firstPointAfter(path, sliceAuthoredEnd + 1e-7);
+            inRange = path.slice(rangeStart, rangeEnd);
+            if (wantsAfter) {
+              const afterIdx = firstPointAfter(path, sliceAuthoredEnd);
+              if (afterIdx < path.length) after = path[afterIdx];
+            }
+          } else {
+            if (wantsBefore) {
+              for (let i = path.length - 1; i >= 0; i -= 1) {
+                if (path[i]!.time < sliceAuthoredStart) {
+                  before = path[i];
+                  break;
+                }
+              }
+            }
+            inRange = path.filter(
+              (point) =>
+                point.time >= sliceAuthoredStart - 1e-7 && point.time <= sliceAuthoredEnd + 1e-7
+            );
+            if (wantsAfter) {
+              for (let i = 0; i < path.length; i += 1) {
+                if (path[i]!.time > sliceAuthoredEnd) {
+                  after = path[i];
+                  break;
+                }
+              }
+            }
+          }
+          const points = [...(before ? [before] : []), ...inRange, ...(after ? [after] : [])].map(
+            (point) => ({ ...point, time: mapping(point.time) })
+          );
+          if (!points.length) return [];
+          return [
+            {
+              id: marker.ref.id,
+              settings: style,
+              point: { x: points[0]!.x, y: points[0]!.y },
+              anchor: mapping(gesture.downTime),
+              start: mapping(from),
+              end: mapping(to),
+              gesture: {
+                path: points,
+                ...(gesture.gaps
+                  ? {
+                      gaps: selectOverlappingGaps(gesture.gaps, monotonicGaps, from, to, mapping),
+                    }
+                  : {}),
+              },
+            },
+          ];
+        });
+      }
+      if (marker.timeDomain === 'result') {
+        const resultEnd = segments.at(-1)?.resultEnd ?? 0;
+        const from = Math.max(0, gesture.downTime);
+        const to = Math.min(resultEnd, end);
+        if (to <= from) return [];
+        const points = path.filter((point) => point.time >= 0 && point.time <= resultEnd);
+        if (!points.length) return [];
+        return [
+          {
+            id: marker.ref.id,
+            settings: style,
+            point: { x: points[0]!.x, y: points[0]!.y },
+            anchor: gesture.downTime,
+            start: from,
+            end: to,
+            gesture: {
+              path: points,
+              ...(gesture.gaps
+                ? {
+                    gaps: gesture.gaps
+                      .filter((gap) => gap.end > from && gap.start < to)
+                      .map((gap) => ({
+                        start: Math.max(from, gap.start),
+                        end: Math.min(to, gap.end),
+                      })),
+                  }
+                : {}),
+            },
+          },
+        ];
+      }
       return segments.flatMap<ReviewClickCue>((part, index) => {
         if (part.kind === 'cut') return [];
         const from = Math.max(gesture.downTime, part.sourceStart),
@@ -105,6 +306,26 @@ export function scheduleReviewClicks(
       });
     }
     if (!marker.focusPoint) return [];
+    const visualAnchor = reviewMarkerVisualAnchor(marker);
+    if (visualAnchor) {
+      keptRuns ??= buildReviewKeptRuns(segments);
+      const point = { x: marker.focusPoint.x + style.x, y: marker.focusPoint.y + style.y };
+      return reviewAnchoredCueWindows(
+        segments,
+        visualAnchor,
+        style.offset,
+        style.before,
+        style.after,
+        keptRuns
+      ).map(({ anchor, start, end }) => ({
+        id: marker.ref.id,
+        settings: style,
+        point,
+        anchor,
+        start,
+        end,
+      }));
+    }
     const window = reviewCueWindow(
       segments,
       marker.start,

@@ -20,7 +20,7 @@ function fixture() {
   const input: Input = {
     commands: createReviewCommandFixture(
       () => ({
-        duration: input.duration,
+        duration: input.sourceDuration ?? input.duration,
         time: input.time,
         resultTime: input.time,
         document,
@@ -312,3 +312,243 @@ it('does not commit an assigned key after its draft is canceled during admission
   expect(input.setInteractionTimeline).not.toHaveBeenCalled();
   expect(input.setKeyAnimations).not.toHaveBeenCalled();
 });
+
+it('removes a cut-covered or tail anchored press even when its authored end exceeds shortened result duration', () => {
+  const { input, advanced } = fixture();
+  input.duration = 7;
+  input.sourceDuration = 12;
+  advanced.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.2, end: 9.0, offset: 0, rate: 1 }],
+        id: 'm-tail',
+        family: 'mouse',
+        start: 8.2,
+        end: 9.0,
+        label: 'Click',
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const rendered = createReviewInteractionEditor(input);
+  rendered.remove({
+    timeDomain: 'result',
+    ref: { kind: 'action', id: 'm-tail' },
+    eventType: 'CLICK',
+    start: 8.2,
+    end: 9.0,
+    target: 'Click',
+  });
+  expect(advanced.interactionTimeline.overrides).toContainEqual(
+    expect.objectContaining({
+      ref: { kind: 'action', id: 'm-tail' },
+      enabled: false,
+    })
+  );
+  rendered.remove({
+    timeDomain: 'result',
+    ref: { kind: 'action', id: 'k-inside' },
+    eventType: 'KEY',
+    start: 2.4,
+    end: 2.6,
+    target: 'K',
+  });
+  expect(advanced.interactionTimeline.overrides).toContainEqual(
+    expect.objectContaining({
+      ref: { kind: 'action', id: 'k-inside' },
+      enabled: false,
+    })
+  );
+});
+
+it(
+  'copies an anchored result-domain press at its post-Cut effective placement, handles split ' +
+    'windows, clamps tail, and skips cut-covered presses',
+  () => {
+    const { input, advanced, setEdits } = fixture();
+    input.sourceDuration = 15;
+    input.duration = 12;
+    input.time = 0;
+    setEdits([
+      {
+        id: 'cut-1',
+        kind: 'cut',
+        start: 1,
+        end: 4,
+        requestedStart: 1,
+        requestedEnd: 4,
+      },
+    ]);
+    advanced.interactionTimeline = {
+      presses: [
+        {
+          timeDomain: 'result',
+          visualAnchor: [{ start: 7, end: 7.2, offset: 0, rate: 1 }],
+          id: 'p-after',
+          family: 'keyboard',
+          start: 7,
+          end: 7.2,
+          label: 'Cmd+S',
+          keys: ['Cmd', 'S'],
+          button: 0,
+          x: 0.5,
+          y: 0.5,
+        },
+        {
+          timeDomain: 'result',
+          visualAnchor: [{ start: 0.5, end: 5, offset: 0, rate: 1 }],
+          id: 'p-split',
+          family: 'mouse',
+          start: 0.5,
+          end: 5,
+          label: 'Click',
+          button: 0,
+          x: 0.4,
+          y: 0.6,
+        },
+        {
+          timeDomain: 'result',
+          visualAnchor: [{ start: 14.9, end: 15, offset: 0, rate: 1 }],
+          id: 'p-tail',
+          family: 'mouse',
+          start: 14.9,
+          end: 15,
+          label: 'Click',
+          button: 0,
+          x: 0.5,
+          y: 0.5,
+        },
+        {
+          timeDomain: 'result',
+          visualAnchor: [{ start: 2, end: 2.2, offset: 0, rate: 1 }],
+          id: 'p-inside',
+          family: 'keyboard',
+          start: 2,
+          end: 2.2,
+          label: 'K',
+          keys: ['K'],
+          button: 0,
+          x: 0.5,
+          y: 0.5,
+        },
+      ],
+      overrides: [],
+    };
+
+    const rendered = createReviewInteractionEditor(input);
+    rendered.copy({
+      timeDomain: 'result',
+      ref: { kind: 'action', id: 'p-after' },
+      eventType: 'KEY',
+      start: 7,
+      end: 7.2,
+      target: 'Cmd+S',
+    });
+    expect(advanced.interactionTimeline.presses).toHaveLength(5);
+    const afterCopy = advanced.interactionTimeline.presses[4]!;
+    expect(afterCopy.timeDomain).toBe('result');
+    expect(afterCopy.visualAnchor).toBeUndefined();
+    expect(afterCopy.start).toBeCloseTo(4.2, 6);
+    expect(afterCopy.end).toBeCloseTo(4.4, 6);
+    expect(afterCopy.keys).toEqual(['Cmd', 'S']);
+
+    // Split window across Cut [1, 4]: retained slices [0.5, 1] + [1, 2] -> end 2.0, duration 1.5.
+    rendered.copy({
+      timeDomain: 'result',
+      ref: { kind: 'action', id: 'p-split' },
+      eventType: 'CLICK',
+      start: 0.5,
+      end: 5,
+      target: 'Click',
+    });
+    expect(advanced.interactionTimeline.presses).toHaveLength(6);
+    const splitCopy = advanced.interactionTimeline.presses[5]!;
+    expect(splitCopy.start).toBeCloseTo(2, 6);
+    expect(splitCopy.end).toBeCloseTo(3.5, 6);
+
+    // Tail press [14.9, 15] renders at [11.9, 12]; copy clamps cleanly to [11.95, 12].
+    rendered.copy({
+      timeDomain: 'result',
+      ref: { kind: 'action', id: 'p-tail' },
+      eventType: 'CLICK',
+      start: 14.9,
+      end: 15,
+      target: 'Click',
+    });
+    expect(advanced.interactionTimeline.presses).toHaveLength(7);
+    const tailCopy = advanced.interactionTimeline.presses[6]!;
+    expect(tailCopy.start).toBeCloseTo(11.95, 6);
+    expect(tailCopy.end).toBeCloseTo(12, 6);
+
+    // Fully cut-covered press [2, 2.2] has no retained placement -> copy does not stage.
+    rendered.copy({
+      timeDomain: 'result',
+      ref: { kind: 'action', id: 'p-inside' },
+      eventType: 'KEY',
+      start: 2,
+      end: 2.2,
+      target: 'K',
+    });
+    expect(advanced.interactionTimeline.presses).toHaveLength(7);
+
+    // Disabled override does not stage a copy; enabled override with anchor projects its own anchor.
+    advanced.interactionTimeline.overrides = [
+      {
+        ref: { kind: 'action', id: 'p-after' },
+        timeDomain: 'result',
+        start: 7,
+        end: 7.2,
+        enabled: false,
+        visualAnchor: [{ start: 7, end: 7.2, offset: 0, rate: 1 }],
+      },
+    ];
+    rendered.copy({
+      timeDomain: 'result',
+      ref: { kind: 'action', id: 'p-after' },
+      eventType: 'KEY',
+      start: 7,
+      end: 7.2,
+      target: 'Cmd+S',
+    });
+    expect(advanced.interactionTimeline.presses).toHaveLength(7);
+
+    advanced.interactionTimeline.overrides = [
+      {
+        ref: { kind: 'action', id: 'p-after' },
+        timeDomain: 'result',
+        start: 8,
+        end: 8.2,
+        enabled: true,
+        visualAnchor: [{ start: 8, end: 8.2, offset: 0, rate: 1 }],
+      },
+    ];
+    rendered.copy({
+      timeDomain: 'result',
+      ref: { kind: 'action', id: 'p-after' },
+      eventType: 'KEY',
+      start: 8,
+      end: 8.2,
+      target: 'Cmd+S',
+    });
+    expect(advanced.interactionTimeline.presses).toHaveLength(8);
+    expect(advanced.interactionTimeline.presses[7]!.start).toBeCloseTo(5.2, 6);
+    expect(advanced.interactionTimeline.presses[7]!.end).toBeCloseTo(5.4, 6);
+  }
+);

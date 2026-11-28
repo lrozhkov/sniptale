@@ -701,3 +701,22 @@ it('round-trips preserveAudioAnchors with preserveVoiceoverAnchors and rejects i
     parseReviewOperation({ ...operation, preserveVoiceoverAnchors: undefined }, 12)
   ).toBeNull();
 });
+
+it('round-trips preserveInteractionAnchors with preserveVisualAnchors and rejects invalid values', () => {
+  const operation = {
+    id: 'cut-interaction-anchor',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    preserveVisualAnchors: true,
+    preserveInteractionAnchors: true,
+  };
+  expect(parseReviewOperation(operation, 12)).toEqual(operation);
+  for (const invalid of [false, 'true', 1, null]) {
+    expect(
+      parseReviewOperation({ ...operation, preserveInteractionAnchors: invalid }, 12)
+    ).toBeNull();
+  }
+  expect(parseReviewOperation({ ...operation, preserveVisualAnchors: undefined }, 12)).toBeNull();
+});

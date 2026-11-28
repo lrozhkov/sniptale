@@ -308,3 +308,69 @@ it('reports source-axis intervals for anchored music clips under a Cut', () => {
     expect.objectContaining({ id: 'music-across', start: 4.2, end: 6.2 }),
   ]);
 });
+
+it('lists and removes anchored keyboard and mouse presses on the source axis under Cut', () => {
+  const advancedContent = createQuickEditAdvancedContent();
+  advancedContent.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.2, end: 9.0, offset: 0, rate: 1 }],
+        id: 'm-after',
+        family: 'mouse',
+        start: 8.2,
+        end: 9.0,
+        label: 'Click',
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const doc = {
+    advancedContent,
+    annotations: [],
+    canvasComments: [],
+    edits: [
+      { id: 'cut', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    ],
+  };
+  const keyboardRows = reviewTrackItems({
+    track: 'keyboard',
+    document: doc,
+    source: { duration: 12, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+    filename: 'source.mp4',
+    assets: new Map(),
+    snapshots: [],
+    locale: 'en',
+  });
+  expect(keyboardRows).toEqual([
+    expect.objectContaining({ id: 'k-inside', start: 2.4, end: 2.6, removable: true }),
+  ]);
+  const removed = removeReviewTrackItems(advancedContent, 'keyboard', new Set(['k-inside']), 12);
+  expect(
+    reviewTrackItems({
+      track: 'keyboard',
+      document: { ...doc, advancedContent: removed },
+      source: { duration: 12, width: 1280, height: 720, mimeType: 'video/mp4', size: 1 },
+      filename: 'source.mp4',
+      assets: new Map(),
+      snapshots: [],
+      locale: 'en',
+    })
+  ).toEqual([]);
+});

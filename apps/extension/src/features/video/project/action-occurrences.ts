@@ -1,12 +1,16 @@
 import {
-  isResultSourceInteractionAction,
+  createSourceInteractionActionLookup,
   projectSourceInteractionActions,
 } from './source-interaction-documents';
+import { projectReviewVisualAnchor } from '../review/visual-anchor';
+import type { ReviewTimeSegment } from '../review/time-segment';
 import { recordingEventProjectActions } from './recording-events/project-facts';
 import {
   areVideoClipInteractionClocksContinuous,
-  getVideoClipInteractionTimelineTime,
   areVideoClipSourceClocksContinuous,
+  getVideoClipInteractionRate,
+  getVideoClipInteractionTime,
+  getVideoClipInteractionTimelineTime,
 } from './timeline/rate';
 import { recordingIdForProjectAsset } from './source-interactions';
 import type { VideoProject, VideoProjectActionEvent, VideoProjectVideoClip } from './types';
@@ -25,6 +29,27 @@ export interface VideoProjectActionOccurrence {
 
 const CONTINUITY_EPSILON = 0.000_001;
 
+type ClipPlaybackRun = NonNullable<VideoProjectActionOccurrence['playbackRun']>;
+
+const clipInteractionSegments = new WeakMap<VideoProjectVideoClip, readonly ReviewTimeSegment[]>();
+
+function getClipInteractionSegments(clip: VideoProjectVideoClip): readonly ReviewTimeSegment[] {
+  const cached = clipInteractionSegments.get(clip);
+  if (cached) return cached;
+  const segments: readonly ReviewTimeSegment[] = [
+    {
+      sourceStart: getVideoClipInteractionTime(clip, clip.startTime),
+      sourceEnd: getVideoClipInteractionTime(clip, clip.startTime + clip.duration),
+      resultStart: clip.startTime,
+      resultEnd: clip.startTime + clip.duration,
+      kind: 'keep',
+      rate: getVideoClipInteractionRate(clip),
+    },
+  ];
+  clipInteractionSegments.set(clip, segments);
+  return segments;
+}
+
 function touches(
   left: VideoProjectVideoClip,
   right: VideoProjectVideoClip,
@@ -42,7 +67,7 @@ function touches(
 }
 
 function resolveRuns(clips: readonly VideoProjectVideoClip[], resultClock = false) {
-  const runs = new Map<string, NonNullable<VideoProjectActionOccurrence['playbackRun']>>();
+  const runs = new Map<string, ClipPlaybackRun>();
   const successors = new Map(
     clips.map((left) => [left.id, clips.filter((right) => touches(left, right, resultClock))])
   );
@@ -86,25 +111,6 @@ export function resolveVideoProjectActionOccurrences(
   project: VideoProject,
   selectedSourceActions: readonly VideoProjectActionEvent[] = []
 ): VideoProjectActionOccurrence[] {
-  const instances = new Map<string, VideoProjectVideoClip[]>();
-  for (const clip of project.clips) {
-    if (clip.type !== 'VIDEO' || !clip.sourceInstanceId) continue;
-    const asset = project.assets.find((item) => item.id === clip.assetId);
-    const recordingId = recordingIdForProjectAsset(asset);
-    const keys = [
-      JSON.stringify(['source', clip.assetId, clip.sourceInstanceId]),
-      ...(recordingId
-        ? [JSON.stringify(['recording-source', recordingId, clip.sourceInstanceId])]
-        : []),
-    ];
-    for (const key of keys) {
-      const group = instances.get(key) ?? [];
-      group.push(clip);
-      instances.set(key, group);
-    }
-  }
-  const runs = new Map([...instances].map(([key, clips]) => [key, resolveRuns(clips)]));
-  const resultRuns = new Map([...instances].map(([key, clips]) => [key, resolveRuns(clips, true)]));
   const preparedActions = recordingEventProjectActions(project);
   const sourceActions = projectSourceInteractionActions(project, [
     ...preparedActions.filter(
@@ -122,6 +128,62 @@ export function resolveVideoProjectActionOccurrences(
     ),
     ...selectedSourceActions,
   ]);
+  if (!sourceActions.length) return [];
+
+  const interactionLookup = createSourceInteractionActionLookup(project);
+  let instances: Map<string, VideoProjectVideoClip[]> | undefined;
+  const getInstances = () => {
+    if (instances) return instances;
+    instances = new Map<string, VideoProjectVideoClip[]>();
+    const assetsById = new Map(project.assets.map((asset) => [asset.id, asset]));
+    for (const clip of project.clips) {
+      if (clip.type !== 'VIDEO' || !clip.sourceInstanceId) continue;
+      const recordingId = recordingIdForProjectAsset(assetsById.get(clip.assetId));
+      const keys = [
+        JSON.stringify(['source', clip.assetId, clip.sourceInstanceId]),
+        ...(recordingId
+          ? [JSON.stringify(['recording-source', recordingId, clip.sourceInstanceId])]
+          : []),
+      ];
+      for (const key of keys) {
+        const group = instances.get(key) ?? [];
+        group.push(clip);
+        instances.set(key, group);
+      }
+    }
+    return instances;
+  };
+  const runsCache = new Map<string, Map<string, ClipPlaybackRun>>();
+  const resultRunsCache = new Map<string, Map<string, ClipPlaybackRun>>();
+  const orderedInstancesCache = new Map<string, readonly VideoProjectVideoClip[]>();
+  const getRuns = (key: string) => {
+    let cached = runsCache.get(key);
+    if (!cached) {
+      cached = resolveRuns(getInstances().get(key) ?? []);
+      runsCache.set(key, cached);
+    }
+    return cached;
+  };
+  const getResultRuns = (key: string) => {
+    let cached = resultRunsCache.get(key);
+    if (!cached) {
+      cached = resolveRuns(getInstances().get(key) ?? [], true);
+      resultRunsCache.set(key, cached);
+    }
+    return cached;
+  };
+  const getOrderedClips = (key: string) => {
+    let cached = orderedInstancesCache.get(key);
+    if (!cached) {
+      const clips = getInstances().get(key) ?? [];
+      cached = clips
+        .map((clip) => ({ clip, startTime: clip.startTime }))
+        .sort((a, b) => a.startTime - b.startTime || a.clip.id.localeCompare(b.clip.id))
+        .map((entry) => entry.clip);
+      orderedInstancesCache.set(key, cached);
+    }
+    return cached;
+  };
   const occurrences = sourceActions.flatMap<VideoProjectActionOccurrence>((event) => {
     const anchor = event.anchor;
     if (anchor.kind === 'project') {
@@ -141,9 +203,35 @@ export function resolveVideoProjectActionOccurrences(
       anchor.kind === 'source' ? anchor.assetId : anchor.recordingId,
       anchor.sourceInstanceId,
     ]);
-    const clips = instances.get(key) ?? [];
-    if (isResultSourceInteractionAction(project, event)) {
-      const clipRuns = resultRuns.get(key);
+    const clips = getInstances().get(key) ?? [];
+    if (!clips.length) return [];
+    if (interactionLookup.isResultAction(event)) {
+      const clipRuns = getResultRuns(key);
+      const visualAnchor = interactionLookup.visualAnchor(event);
+      if (visualAnchor) {
+        const seenRuns = new Set<string>();
+        const ordered = getOrderedClips(key);
+        return ordered.flatMap((clip) => {
+          const run = clipRuns.get(clip.id);
+          const runId = run?.id ?? clip.id;
+          if (seenRuns.has(runId)) return [];
+          const slices = projectReviewVisualAnchor(visualAnchor, getClipInteractionSegments(clip));
+          if (!slices.length) return [];
+          seenRuns.add(runId);
+          const first = slices[0]!;
+          return [
+            {
+              event,
+              eventId: event.id,
+              timeDomain: 'result' as const,
+              clipId: clip.id,
+              time: first.start - first.offset / first.rate,
+              sourceInstanceId: anchor.sourceInstanceId,
+              playbackRun: run ?? null,
+            },
+          ];
+        });
+      }
       return clips.flatMap((clip) => {
         const time = getVideoClipInteractionTimelineTime(clip, anchor.sourceTime);
         const end = getVideoClipInteractionTimelineTime(
@@ -153,15 +241,18 @@ export function resolveVideoProjectActionOccurrences(
         const downInside =
           time >= clip.startTime - CONTINUITY_EPSILON &&
           time < clip.startTime + clip.duration - CONTINUITY_EPSILON;
-        const run = clipRuns?.get(clip.id);
-        const earlier = clips.some(
-          (other) =>
-            other.id !== clip.id &&
-            run?.clipIds.includes(other.id) &&
-            time >= other.startTime - CONTINUITY_EPSILON &&
-            time < other.startTime + other.duration - CONTINUITY_EPSILON
-        );
-        if (!downInside && (earlier || time >= clip.startTime || end <= clip.startTime)) return [];
+        const run = clipRuns.get(clip.id);
+        if (!downInside) {
+          if (time >= clip.startTime || end <= clip.startTime) return [];
+          const earlier = clips.some(
+            (other) =>
+              other.id !== clip.id &&
+              run?.clipIds.includes(other.id) &&
+              time >= other.startTime - CONTINUITY_EPSILON &&
+              time < other.startTime + other.duration - CONTINUITY_EPSILON
+          );
+          if (earlier) return [];
+        }
         return [
           {
             event,
@@ -192,7 +283,7 @@ export function resolveVideoProjectActionOccurrences(
         (beforeHold(clip) &&
           pointTime(clip) >= clip.startTime - CONTINUITY_EPSILON &&
           pointTime(clip) < clip.startTime + clip.duration - CONTINUITY_EPSILON));
-    const clipRuns = runs.get(key);
+    const clipRuns = getRuns(key);
     const gesture = event.data['gestureType'];
     const down = event.data['downTime'];
     const ends = [
@@ -211,12 +302,12 @@ export function resolveVideoProjectActionOccurrences(
         ? Math.max(...ends)
         : anchor.sourceTime;
     const anchoredRuns = new Set(
-      clips.filter(containsDown).map((clip) => clipRuns?.get(clip.id)?.id ?? clip.id)
+      clips.filter(containsDown).map((clip) => clipRuns.get(clip.id)?.id ?? clip.id)
     );
     const continuations = new Map<string, VideoProjectVideoClip>();
     if (observedEnd > anchor.sourceTime || clips.some((clip) => clip.playbackWindow))
       for (const clip of clips) {
-        const runId = clipRuns?.get(clip.id)?.id ?? clip.id;
+        const runId = clipRuns.get(clip.id)?.id ?? clip.id;
         if (
           anchoredRuns.has(runId) ||
           anchor.sourceTime >= clip.sourceStart + clip.sourceDuration ||
@@ -234,7 +325,7 @@ export function resolveVideoProjectActionOccurrences(
           continuations.set(runId, clip);
       }
     return clips.flatMap((clip) => {
-      const runId = clipRuns?.get(clip.id)?.id ?? clip.id;
+      const runId = clipRuns.get(clip.id)?.id ?? clip.id;
       if (!containsDown(clip) && continuations.get(runId)?.id !== clip.id) return [];
       return [
         {
@@ -243,7 +334,7 @@ export function resolveVideoProjectActionOccurrences(
           clipId: clip.id,
           time: pointTime(clip),
           sourceInstanceId: anchor.sourceInstanceId,
-          playbackRun: runs.get(key)?.get(clip.id) ?? null,
+          playbackRun: clipRuns.get(clip.id) ?? null,
         },
       ];
     });

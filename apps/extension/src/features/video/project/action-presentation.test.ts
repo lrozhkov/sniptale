@@ -1,6 +1,7 @@
 import { createVideoProjectFromRecording, createVideoProjectTrack } from './factories/creation';
 import { evaluateProjectGestureFeedback } from '../review/project-action-audio';
 import { REVIEW_CLICK_DEFAULT } from './action-feedback/validation';
+import { REVIEW_KEY_DEFAULT } from './action-feedback/key-animation';
 import { getActionClickStyle, getActionKeyStyle } from './action-style';
 import { expect, it } from 'vitest';
 import { createEmptyVideoProject } from './factories/creation';
@@ -377,3 +378,163 @@ it('does not report a source click as visible when its capture has no point', ()
     renderKind: null,
   });
 });
+
+it('preserves independently enabled keystrokes under skipDisabled and excludes source clicks when requested', () => {
+  const project = createEmptyVideoProject('Options');
+  project.duration = 10;
+  project.actionPresentation = {
+    ...getVideoProjectActionPresentation(project),
+    enabled: true,
+    showKeystrokes: false,
+  };
+  project.actionEvents = [
+    {
+      id: 'disabled-key',
+      anchor: { kind: 'project', time: 1 },
+      kind: 'KEY',
+      label: 'A',
+      data: {},
+      point: null,
+    },
+    {
+      id: 'explicitly-enabled-key',
+      anchor: { kind: 'project', time: 2 },
+      kind: 'KEY',
+      label: 'Cmd+K',
+      data: {},
+      point: null,
+      presentation: { enabled: true },
+    },
+  ];
+  const full = resolveVideoProjectActionPresentations(project);
+  expect(full.map((row) => [row.event.id, row.enabled])).toEqual([
+    ['disabled-key', false],
+    ['explicitly-enabled-key', true],
+  ]);
+  const filtered = resolveVideoProjectActionPresentations(project, [], {
+    includeSourceClicks: false,
+    skipDisabled: true,
+  });
+  expect(filtered.map((row) => row.event.id)).toEqual(['explicitly-enabled-key']);
+  expect(filtered[0]!.renderKind).toBe('keystroke');
+
+  const sourceProject = sourceClickProject();
+  sourceProject.actionFeedback![0]!.gestureStyles = [
+    { ...REVIEW_CLICK_DEFAULT, id: 'captured-click', effect: 'ripple' },
+  ];
+  expect(resolveVideoProjectActionPresentations(sourceProject)).toHaveLength(1);
+  expect(
+    resolveVideoProjectActionPresentations(sourceProject, [], {
+      includeSourceClicks: false,
+      skipDisabled: true,
+    })
+  ).toEqual([]);
+});
+
+it(
+  'indexes physical runs once per call in stable order without duplicating multi-clip runs ' +
+    'and exposes anchored key cueWindows',
+  () => {
+    const project = createVideoProjectFromRecording({
+      recordingId: 'rec-indexed-runs',
+      filename: 'runs.webm',
+      width: 1280,
+      height: 720,
+      duration: 10,
+      mimeType: 'video/webm',
+      size: 1024,
+      hasAudio: false,
+      recordingSignals: [],
+      sourceNormalizedActionEvents: [],
+    });
+    project.version = 57;
+    const base = project.clips.find((clip) => clip.type === 'VIDEO')!;
+    if (base.type !== 'VIDEO' || !base.sourceInstanceId) throw new Error('Missing video clip');
+    // Two physical runs separated by a cut: run 1 has [c0, c1] (contiguous), run 2 has [c2] (after cut).
+    project.clips = [
+      {
+        ...base,
+        id: 'c0',
+        startTime: 0,
+        duration: 1,
+        sourceStart: 0,
+        sourceDuration: 1,
+        sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 },
+      },
+      {
+        ...base,
+        id: 'c1',
+        startTime: 1,
+        duration: 1,
+        sourceStart: 1,
+        sourceDuration: 1,
+        sourceInteractionTiming: { time: 1, sourceTime: 1, rate: 1 },
+      },
+      {
+        ...base,
+        id: 'c2',
+        startTime: 2,
+        duration: 2,
+        sourceStart: 3,
+        sourceDuration: 2,
+        sourceInteractionTiming: { time: 2, sourceTime: 3, rate: 1 },
+      },
+    ];
+    project.duration = 4;
+    project.sourceInteractionDocuments = [
+      {
+        id: 'doc-runs',
+        binding: { assetId: base.assetId, sourceInstanceId: base.sourceInstanceId },
+        cursorMotions: [],
+        cursorEnabled: false,
+        keyboardEnabled: true,
+        mouseEnabled: true,
+        timeline: {
+          presses: [
+            {
+              id: 'k-span',
+              family: 'keyboard',
+              timeDomain: 'result',
+              start: 0.5,
+              end: 3.5,
+              visualAnchor: [
+                { start: 0.5, end: 2.0, offset: 0, rate: 1 },
+                { start: 2.0, end: 3.5, offset: 1.5, rate: 1 },
+              ],
+              label: 'Cmd+R',
+              keys: ['Meta', 'R'],
+              button: 0,
+              x: 0.5,
+              y: 0.5,
+            },
+          ],
+          overrides: [],
+        },
+      },
+    ];
+    project.actionFeedback = [
+      {
+        recordingId: 'rec-indexed-runs',
+        sourceInstanceId: base.sourceInstanceId,
+        settings: [],
+        signals: [],
+        keyStyles: [{ ...REVIEW_KEY_DEFAULT, id: 'k-span', enabled: true, before: 0, after: 3 }],
+      },
+    ];
+
+    const rows = resolveVideoProjectActionPresentations(project);
+    expect(rows).toHaveLength(1);
+    const row = rows[0]!;
+    // Run 1 ([c0, c1]) is matched only once despite both c0 and c1 being in occurrence.playbackRun.clipIds.
+    expect(row.occurrence.playbackRun?.clipIds).toEqual(['c0', 'c1', 'c2']);
+    expect(row.cueWindows).toEqual([
+      { start: 0.5, end: 2 },
+      { start: 2, end: 3.5 },
+    ]);
+    expect(row.renderIntervals).toEqual([
+      { clipId: 'c0', start: 0.5, end: 1 },
+      { clipId: 'c1', start: 1, end: 2 },
+      { clipId: 'c2', start: 2, end: 3.5 },
+    ]);
+  }
+);

@@ -1401,3 +1401,137 @@ it('projects a result-clock voiceover clip through the timeline map even when vo
     )
   ).toBeCloseTo(7, 5);
 });
+
+it('resolves anchored telemetry selection intervals and source times for retained and cut presses', async () => {
+  const { resolveReviewInteractions } =
+    await import('../../features/video/review/interaction-timeline');
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.actions = true;
+  advanced.ui.tracks.keyboard = true;
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  advanced.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.2, end: 9.0, offset: 0, rate: 1 }],
+        id: 'k-after',
+        family: 'keyboard',
+        start: 8.2,
+        end: 9.0,
+        label: 'Cmd+P',
+        keys: ['Meta', 'P'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const markers = resolveReviewInteractions([], advanced.interactionTimeline);
+  const doc: ReviewDocument = { ...document, edits: [cut], advancedContent: advanced };
+  const segments = buildReviewTimeMap(12, [cut]);
+  // Cut-covered item resolves to its source position.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-inside' } },
+      { document: doc, advanced, duration: 12, markers, sourceTime: 0, resultTime: 0, segments }
+    )
+  ).toEqual({ domain: 'source', time: 2.4 });
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-inside' } },
+      doc,
+      advanced,
+      12,
+      markers
+    )
+  ).toBeCloseTo(2.5, 5);
+  // Retained item after Cut resolves to projected result time 5.2 and source midpoint 8.6.
+  const afterSeek = reviewSelectionSeekTarget(
+    { kind: 'telemetry', ref: { kind: 'action', id: 'k-after' } },
+    { document: doc, advanced, duration: 12, markers, sourceTime: 0, resultTime: 0, segments }
+  );
+  expect(afterSeek?.domain).toBe('result');
+  expect(afterSeek?.time).toBeCloseTo(5.2, 5);
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-after' } },
+      doc,
+      advanced,
+      12,
+      markers
+    )
+  ).toBeCloseTo(8.6, 5);
+
+  // Removing the last Speed/Freeze edit (edits = []) still resolves source coordinates from visualAnchor.
+  const speedRemovedTimeline = {
+    presses: [
+      {
+        timeDomain: 'result' as const,
+        visualAnchor: [{ start: 8, end: 8.4, offset: 0, rate: 2 }],
+        id: 'k-speed-removed',
+        family: 'keyboard' as const,
+        start: 4,
+        end: 4.2,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const speedRemovedAdvanced = { ...advanced, interactionTimeline: speedRemovedTimeline };
+  const speedRemovedMarkers = resolveReviewInteractions([], speedRemovedTimeline);
+  const identityDoc: ReviewDocument = {
+    ...document,
+    edits: [],
+    advancedContent: speedRemovedAdvanced,
+  };
+  const identitySegments = buildReviewTimeMap(12, []);
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-speed-removed' } },
+      identityDoc,
+      speedRemovedAdvanced,
+      12,
+      speedRemovedMarkers
+    )
+  ).toBeCloseTo(8.2, 5);
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-speed-removed' } },
+      {
+        document: identityDoc,
+        advanced: speedRemovedAdvanced,
+        duration: 12,
+        markers: speedRemovedMarkers,
+        sourceTime: 0,
+        resultTime: 0,
+        segments: identitySegments,
+      }
+    )
+  ).toEqual({ domain: 'result', time: 8 });
+});

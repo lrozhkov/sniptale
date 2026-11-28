@@ -1,4 +1,7 @@
-import { hasResultSourceInteractionContent } from './source-interaction-documents';
+import {
+  hasAnchoredSourceInteractionContent,
+  hasResultSourceInteractionContent,
+} from './source-interaction-documents';
 import { requiresExtendedBorderSchema } from './scene/focus-appearance';
 import type { VideoProject } from './types/index';
 
@@ -170,6 +173,9 @@ function projectSchemaRequirement(
   project: VideoProject,
   patch: MutationPatch
 ): VideoProject['version'] {
+  const sourceInteractions = patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments;
+  if (sourceInteractions?.some(hasAnchoredSourceInteractionContent)) return 57;
+  if (sourceInteractions?.some(hasResultSourceInteractionContent)) return 56;
   if (
     (patch.actionEvents ?? project.actionEvents).some((event) => event.anchor.kind === 'source') ||
     (patch.cursorFocusPath ?? project.cursorFocusPath)?.segments.some(
@@ -177,14 +183,7 @@ function projectSchemaRequirement(
     )
   )
     return 54;
-  if (
-    (patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments)?.some(
-      hasResultSourceInteractionContent
-    )
-  )
-    return 56;
-  if ((patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments) !== undefined)
-    return 54;
+  if (sourceInteractions !== undefined) return 54;
   if (
     (patch.sourceVoiceoverDocuments ?? project.sourceVoiceoverDocuments)?.some(
       (document) => document.take.audioProcessing !== undefined

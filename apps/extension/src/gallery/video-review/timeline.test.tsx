@@ -1682,3 +1682,118 @@ it('transfers viewport focus on resize and Escape after widening', async () => {
     layout.mockRestore();
   }
 });
+
+it('maps anchored keyboard/mouse markers onto source axis in Cut-only mode without shifting', async () => {
+  const { resolveReviewInteractions } =
+    await import('../../features/video/review/interaction-timeline');
+  const markers = resolveReviewInteractions([], {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 4.7, end: 5.6, offset: 0, rate: 1 }],
+        id: 'k-across',
+        family: 'keyboard',
+        start: 4.7,
+        end: 5.6,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.2, end: 9.0, offset: 0, rate: 1 }],
+        id: 'k-after',
+        family: 'keyboard',
+        start: 8.2,
+        end: 9.0,
+        label: 'Cmd+P',
+        keys: ['Meta', 'P'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  });
+  const { host } = renderTimeline({
+    duration: 12,
+    time: 0,
+    edits: [{ id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 }],
+    markers,
+  });
+  expect(
+    host.querySelectorAll(
+      '[data-review-track="keyboard"] [data-ui="gallery.videoReview.historyCluster"]'
+    )
+  ).toHaveLength(0);
+  const afterEl = host.querySelector(
+    '[data-review-track="keyboard"] [data-review-action-key="telemetry:action:k-after"]'
+  );
+  const insideEl = host.querySelector(
+    '[data-review-track="keyboard"] [data-review-action-key="telemetry:action:k-inside"]'
+  );
+  const acrossEl = host.querySelector(
+    '[data-review-track="keyboard"] [data-review-action-key="telemetry:action:k-across"]'
+  );
+  expect(Number(insideEl?.getAttribute('data-review-snap-start'))).toBeCloseTo(2.4, 5);
+  expect(Number(acrossEl?.getAttribute('data-review-snap-start'))).toBeCloseTo(4.7, 5);
+  expect(Number(afterEl?.getAttribute('data-review-snap-start'))).toBeCloseTo(8.2, 5);
+  expect(Number(afterEl?.getAttribute('data-review-snap-end'))).toBeCloseTo(9, 5);
+});
+
+it('maps anchored markers onto source coordinates even after the last Speed or Freeze edit is removed', async () => {
+  const { resolveReviewInteractions } =
+    await import('../../features/video/review/interaction-timeline');
+  // Authored at result [4, 4.2] under 2x Speed -> source [8, 8.4], then all edits removed (edits = []).
+  const markers = resolveReviewInteractions([], {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8, end: 8.4, offset: 0, rate: 2 }],
+        id: 'k-speed-removed',
+        family: 'keyboard',
+        start: 4,
+        end: 4.2,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  });
+  const onMarker = vi.fn();
+  const { host } = renderTimeline({
+    duration: 12,
+    time: 0,
+    edits: [],
+    markers,
+    onMarker,
+  });
+  const el = host.querySelector<HTMLButtonElement>(
+    '[data-review-track="keyboard"] [data-review-action-key="telemetry:action:k-speed-removed"]'
+  );
+  expect(el).not.toBeNull();
+  expect(Number(el?.getAttribute('data-review-snap-start'))).toBeCloseTo(8, 5);
+  expect(Number(el?.getAttribute('data-review-snap-end'))).toBeCloseTo(8.4, 5);
+  act(() => {
+    el!.click();
+  });
+  expect(onMarker).toHaveBeenCalledWith(markers[0]);
+});
