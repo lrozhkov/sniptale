@@ -1,3 +1,4 @@
+import '../infrastructure/indexed-db/fake-indexed-db.test-support';
 vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/aggregate-mutations')>()),
   recoverScenarioAssetPublications: vi.fn().mockResolvedValue(0),
@@ -103,6 +104,7 @@ it('retains legacy current and history recording links in one cleanup repair pas
             if (name === 'video_projects') videoReads();
             return [...(values.get(name)?.values() ?? [])];
           }),
+          getAllKeys: vi.fn(async () => [...(values.get(name)?.keys() ?? [])].sort()),
           put: vi.fn(async (entry: { id: string }) => values.get(name)?.set(entry.id, entry)),
         })),
       })),

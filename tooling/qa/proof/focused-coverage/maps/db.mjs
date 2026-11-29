@@ -297,6 +297,23 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'shared-db-review-workspace-storage',
+    productionFile: 'apps/extension/src/composition/persistence/review-workspaces/storage.ts',
+    reason:
+      'Physical review storage serves editor deltas, retained snapshots, exact deletion reads, ' +
+      'and paged Library maintenance. These suites check those shared consumers.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/review-workspaces/storage.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store-advanced.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store-performance.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store-history-retention.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store-annotation-retention.test.ts',
+      'apps/extension/src/composition/persistence/media-library/deletion-index.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/project-retention.test.ts',
+    ],
+  },
+  {
     owner: 'shared-db-draft-candidate-selection',
     productionFile: 'apps/extension/src/composition/persistence/library-lifecycle/cleanup.ts',
     reason:

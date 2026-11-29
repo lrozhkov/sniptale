@@ -275,6 +275,27 @@ export async function readAllWorkspaceStorage(
     tx.objectStore(VIDEO_WORKSPACES_STORE).getAll(),
     tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).getAll(),
   ]);
+  return materializeWorkspaceRows(heads, rows);
+}
+
+/** Materialize selected heads with history from the same native transaction. */
+export async function materializeReviewPage(
+  tx: {
+    objectStore(name: string): {
+      index(name: string): { getAll(range: IDBKeyRange): Promise<unknown[]> };
+    };
+  },
+  heads: unknown[],
+  range: IDBKeyRange
+): Promise<unknown[]> {
+  const rows = await tx
+    .objectStore(VIDEO_WORKSPACE_HISTORY_STORE)
+    .index('aggregateId')
+    .getAll(range);
+  return materializeWorkspaceRows(heads, rows);
+}
+
+function materializeWorkspaceRows(heads: unknown[], rows: unknown[]): unknown[] {
   const grouped = new Map<string, unknown[]>();
   const invalidRows: unknown[] = [];
   for (const row of rows) {

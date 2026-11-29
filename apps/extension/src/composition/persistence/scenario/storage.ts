@@ -59,6 +59,27 @@ export async function readAllScenarioStorage(tx: {
     tx.objectStore(SCENARIO_PROJECT_HISTORY_STORE).getAll(),
     tx.objectStore(SCENARIO_PROJECT_UNITS_STORE).getAll(),
   ]);
+  return materializeScenarioRows(heads, rows, units);
+}
+
+/** Materialize selected heads with history from the same native transaction. */
+export async function materializeScenarioPage(
+  tx: {
+    objectStore(name: string): {
+      index(name: string): { getAll(range: IDBKeyRange): Promise<unknown[]> };
+    };
+  },
+  heads: unknown[],
+  range: IDBKeyRange
+): Promise<unknown[]> {
+  const [rows, units] = await Promise.all([
+    tx.objectStore(SCENARIO_PROJECT_HISTORY_STORE).index('projectId').getAll(range),
+    tx.objectStore(SCENARIO_PROJECT_UNITS_STORE).index('projectId').getAll(range),
+  ]);
+  return materializeScenarioRows(heads, rows, units);
+}
+
+function materializeScenarioRows(heads: unknown[], rows: unknown[], units: unknown[]): unknown[] {
   const grouped = new Map<string, unknown[]>();
   const groupedUnits = new Map<string, unknown[]>();
   const invalid: unknown[] = [];

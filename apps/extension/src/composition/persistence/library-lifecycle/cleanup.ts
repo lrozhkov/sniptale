@@ -102,7 +102,7 @@ export async function cleanupDrafts(args: {
   await recoverScenarioAssetPublications();
   if (args.signal?.aborted) return empty;
   const now = args.now ?? Date.now();
-  await repairTemporaryProjectLifecycles(now);
+  await repairTemporaryProjectLifecycles(args.now, args.signal);
   if (args.signal?.aborted || (!args.includeUnexpired && !args.policy.cleanupEnabled)) return empty;
   const ordinaryRetention = getDraftRetentionMs(args.policy, 'ordinary');
   const videoRetention = getDraftRetentionMs(args.policy, 'video');
