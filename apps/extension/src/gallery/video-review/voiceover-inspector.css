@@ -191,8 +191,9 @@
 .review-text-form-status {
   color: var(--sniptale-color-text-secondary);
 }
-.review-text-form-alert {
-  color: var(--sniptale-color-danger-text);
+.review-text-form-alert,
+[data-ui='gallery.videoReview.textRewrite'] p[role='alert'] {
+  color: var(--sniptale-color-danger);
 }
 .review-text-form-status {
   display: flex;

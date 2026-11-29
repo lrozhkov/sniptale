@@ -76,3 +76,72 @@ it('retains the accepted speed after Escape and commits one numeric edit on Ente
     host.remove();
   }
 });
+
+it('admits Escape from idle Gallery fields and cancels a speed draft before leaving', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const change = vi.fn();
+  const leave = vi.fn();
+  const speedLabel = translate('gallery.videoReview.speechSpeed');
+  try {
+    await act(async () =>
+      root.render(
+        <InspectorLayout>
+          <SpeechSynthesisProfileFields
+            catalog={null}
+            profile={{ modelId: 'speech', voiceId: 'voice', responseFormat: 'wav', speed: 1 }}
+            preferenceId="test.speech"
+            speedControl="exact"
+            onIdleEscape={leave}
+            onChange={change}
+          />
+        </InspectorLayout>
+      )
+    );
+    const speed = host.querySelector<HTMLInputElement>(`[aria-label="${speedLabel}"]`)!;
+    const voice = host.querySelector<HTMLInputElement>(
+      `[aria-label="${translate('gallery.videoReview.speechVoice')}"]`
+    )!;
+    const key = (input: HTMLInputElement, pressed: string, options?: KeyboardEventInit) =>
+      act(async () => {
+        input.focus();
+        input.dispatchEvent(
+          new KeyboardEvent('keydown', {
+            key: pressed,
+            bubbles: true,
+            cancelable: true,
+            ...options,
+          })
+        );
+      });
+    const fill = (value: string) =>
+      act(async () => {
+        speed.focus();
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+          speed,
+          value
+        );
+        speed.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+    await fill('1.75');
+    await key(speed, 'Escape');
+    expect(Number.parseFloat(speed.value)).toBe(1);
+    expect(document.activeElement).toBe(speed);
+    expect(change).not.toHaveBeenCalled();
+    expect(leave).not.toHaveBeenCalled();
+    await key(speed, 'Escape', { repeat: true });
+    await key(speed, 'Escape', { shiftKey: true });
+    expect(leave).not.toHaveBeenCalled();
+    await key(speed, 'Escape');
+    await key(voice, 'Escape');
+    expect(leave).toHaveBeenCalledTimes(2);
+    await fill('1.5');
+    await key(speed, 'Enter');
+    expect(change).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ speed: 1.5 }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});

@@ -408,6 +408,65 @@ it('explains a provider quota failure and retains authored text for explicit ret
   expect(jobs.generate).toHaveBeenCalledTimes(2);
 });
 
+it('returns from standalone Rewrite only on a fresh Escape while idle', async () => {
+  const onClose = vi.fn();
+  await act(async () =>
+    root.render(
+      <InspectorLayout>
+        <ReviewTextRewriteForm
+          access={access()}
+          ids={['text']}
+          wholeDocument={false}
+          onClose={onClose}
+        />
+      </InspectorLayout>
+    )
+  );
+  const prompt = host.querySelector('textarea')!;
+  const escape = (target: HTMLElement, options?: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', {
+      key: 'Escape',
+      bubbles: true,
+      cancelable: true,
+      ...options,
+    });
+    act(() => target.dispatchEvent(event));
+    return event;
+  };
+  for (const modifier of [
+    { altKey: true },
+    { ctrlKey: true },
+    { metaKey: true },
+    { shiftKey: true },
+    { isComposing: true },
+    { repeat: true },
+  ]) {
+    escape(prompt, modifier);
+  }
+  expect(onClose).not.toHaveBeenCalled();
+
+  let finish!: () => void;
+  jobs.generate.mockImplementationOnce(
+    (_session, preview: ReviewTextRewritePreview) =>
+      new Promise<ReviewTextRewritePreview>((resolve) => {
+        finish = () => resolve(preview);
+      })
+  );
+  await fill(prompt, 'Shorten');
+  await click('textRewriteStart');
+  const cancel = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="common.actions.cancel"]'
+  )!;
+  expect(escape(cancel).defaultPrevented).toBe(true);
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => {
+    cancel.click();
+    finish();
+  });
+  expect(escape(prompt).defaultPrevented).toBe(true);
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
 it('blocks drawer Back and Escape during rewrite while preserving Cancel and Apply retry', async () => {
   const onClose = vi.fn();
   await act(async () =>

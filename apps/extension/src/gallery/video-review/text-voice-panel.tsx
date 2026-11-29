@@ -42,6 +42,7 @@ export function ReviewTextVoiceForm(props: Props) {
   const [source, setSource] = useState<VoiceSource>('ai');
   const navigate = (action: () => void) =>
     props.access.context ? props.access.context.beforeAction(action) : action();
+  const close = () => navigate(props.onClose);
   const sourceAudioAvailable = !!props.access.sourceAudioAvailable?.();
   const hasGalleryTake = operation.previews.some(
     (preview) => preview.textSnapshot.kind === 'gallery'
@@ -50,7 +51,7 @@ export function ReviewTextVoiceForm(props: Props) {
     <ReviewTextInspectorForm
       dataUi="gallery.videoReview.textVoice"
       title={translate('gallery.videoReview.speechSynthesis')}
-      onBack={() => navigate(props.onClose)}
+      onBack={close}
       embeddedHeader={props.embeddedHeader}
     >
       <ReviewDetailDrawerChrome>
@@ -119,6 +120,7 @@ export function ReviewTextVoiceForm(props: Props) {
               operation={operation}
               disabled={props.disabled || source !== 'ai' || operation.pendingApplyIds.length > 0}
               autosaveEnabled={props.access.session.getSnapshot().autosaveEnabled}
+              onIdleEscape={close}
             />
           </div>
           {source === 'microphone' && (
@@ -247,6 +249,7 @@ function TextVoiceSettings(props: {
   operation: VoiceOperation;
   disabled?: boolean | undefined;
   autosaveEnabled: boolean;
+  onIdleEscape(): void;
 }) {
   const settings = useTextVoiceProfile(props.operation);
   const [consent, setConsent] = useState<{
@@ -317,6 +320,7 @@ function TextVoiceParameters(props: {
   disabled?: boolean | undefined;
   autosaveEnabled: boolean;
   consenting: boolean;
+  onIdleEscape(): void;
   start(): void;
 }) {
   const { operation, settings } = props;
@@ -343,6 +347,10 @@ function TextVoiceParameters(props: {
           loading={!settings.catalog && !settings.configurationFailed}
           profile={settings.profile}
           preferenceId="speech.profile.advanced"
+          speedControl="exact"
+          onIdleEscape={() => {
+            if (!fieldsetDisabled) props.onIdleEscape();
+          }}
           onSelectModel={settings.chooseModel}
           onChange={(profile) => {
             operation.changeProfile(profile);

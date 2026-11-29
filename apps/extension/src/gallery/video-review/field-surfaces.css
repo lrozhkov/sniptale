@@ -124,6 +124,7 @@
     [data-ui='gallery.videoReview.inspector']
     :is(
       [data-ui='gallery.videoReview.textVoice'],
+      [data-ui='gallery.videoReview.textRewrite'],
       [data-ui='gallery.videoReview.textSubtitles'],
       [data-ui='gallery.videoReview.captionScene'],
       [data-ui='gallery.videoReview.textPhrase']
@@ -150,6 +151,7 @@
 [data-ui='gallery.videoReview.inspector']
   :is(
     [data-ui='gallery.videoReview.textVoice'],
+    [data-ui='gallery.videoReview.textRewrite'],
     [data-ui='gallery.videoReview.textSubtitles'],
     [data-ui='gallery.videoReview.captionScene'],
     [data-ui='gallery.videoReview.textPhrase']

@@ -267,10 +267,22 @@ async function checkTextRewrite(
   const before = await persistedReviewContent(page);
   const audio = structuredClone(before!.audio);
   const originalText = before!.text!.fragments[0]!.text;
-  await dialog
-    .getByRole('button', { name: label('gallery.videoReview.textRewriteTitle'), exact: true })
-    .click();
+  const rewrite = dialog.getByRole('button', {
+    name: label('gallery.videoReview.textRewriteTitle'),
+    exact: true,
+  });
+  await rewrite.click();
   const form = dialog.locator('[data-ui="gallery.videoReview.textRewrite"]');
+  const prompt = form.getByRole('textbox', {
+    name: label('gallery.videoReview.textRewritePrompt'),
+    exact: true,
+  });
+  await prompt.press('Escape');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveJSProperty('open', true);
+  await expect(form).toHaveCount(0);
+  await expect(rewrite).toBeFocused();
+  await rewrite.click();
   await expect(form).toBeVisible();
   await expect(form).not.toContainText(
     label('gallery.videoReview.textRewriteSelectedScope').replace('{count}', '1')
@@ -290,18 +302,21 @@ async function checkTextRewrite(
       exact: true,
     })
   ).toHaveCount(0);
-  await form
-    .getByRole('textbox', { name: label('gallery.videoReview.textRewritePrompt'), exact: true })
-    .fill('Сократи текст');
+  await prompt.fill('Сократи текст');
   const start = form.getByRole('button', {
     name: label('gallery.videoReview.textRewriteStart'),
     exact: true,
   });
   await expect(start).toBeEnabled();
   await capture('text-rewrite-form.png');
+  await installTextPortFixture(page, true);
   await start.click();
-  await expect(form.locator('svg.animate-spin')).toBeVisible();
-  await form.getByRole('button', { name: label('common.actions.cancel'), exact: true }).click();
+  const cancel = form.getByRole('button', { name: label('common.actions.cancel'), exact: true });
+  await cancel.press('Escape');
+  await expect(cancel).toBeVisible();
+  await expect(dialog).toHaveJSProperty('open', true);
+  await cancel.click();
+  await releaseTextRewrite(page);
   await expect(form.locator('svg.animate-spin')).toHaveCount(0);
   await expect(start).toBeEnabled();
   await start.click();
@@ -428,12 +443,15 @@ async function checkLocalTakes(
   await expect(takes).toHaveCount(2);
   await button('gallery.videoReview.textVoiceAudioFile').click();
   await button('gallery.videoReview.textVoiceChooseAudio').click();
-  const drawer = page.getByRole('dialog', {
-    name: label('gallery.videoReview.textVoiceAudioGallery'),
-    exact: true,
-  });
+  const drawer = dialog.locator('[data-ui="music.library.drawer"]');
   await expect(drawer).toBeVisible();
-  await drawer.locator('input[type="file"]').setInputFiles({
+  const chooser = page.waitForEvent('filechooser');
+  await drawer
+    .getByRole('button', { name: label('gallery.videoReview.musicUpload'), exact: true })
+    .click();
+  await (
+    await chooser
+  ).setFiles({
     name: 'text-gallery.wav',
     mimeType: 'audio/wav',
     buffer: syntheticSpeechWav(1),
@@ -447,7 +465,8 @@ async function checkLocalTakes(
   await button('gallery.videoReview.textVoiceReplaceAudio').click();
   await expect(drawer).toBeVisible();
   await drawer.getByRole('searchbox').fill('text-gallery');
-  await expect(drawer.locator('li')).toHaveCount(1);
+  const row = drawer.getByRole('listitem').filter({ hasText: 'text-gallery.wav' });
+  await expect(row).toHaveCount(1);
   const play = drawer.getByRole('button', {
     name: `${label('gallery.videoReview.musicPlay')}: text-gallery.wav`,
     exact: true,
@@ -460,12 +479,8 @@ async function checkLocalTakes(
     })
   ).toBeVisible();
   await capture('text-voice-gallery.png');
-  await drawer
-    .getByRole('button', {
-      name: `${label('gallery.videoReview.musicAdd')}: text-gallery.wav`,
-      exact: true,
-    })
-    .click();
+  await row.locator('.review-preset-card').click();
+  await drawer.locator('.review-preset-footer-apply').click();
   await expect(drawer).toHaveCount(0);
   await expect(takes).toHaveCount(3);
   await voice
@@ -1355,16 +1370,38 @@ for (const variant of [
       const switchBox = (await visibility.boundingBox())!;
       expect(switchBox.y + switchBox.height).toBeLessThanOrEqual(variant.height);
       await page.screenshot({ path: info.outputPath('text-document.png'), fullPage: false });
-      await detail
-        .getByRole('button', {
-          name: label('gallery.videoReview.speechGenerate'),
-          exact: true,
-        })
-        .press('Enter');
+      const openVoice = detail.getByRole('button', {
+        name: label('gallery.videoReview.speechGenerate'),
+        exact: true,
+      });
+      await openVoice.press('Enter');
       const voice = dialog.locator('[data-ui="gallery.videoReview.textVoice"]');
       await expect(voice).toBeVisible();
       await expect(button('gallery.videoReview.textVoiceBack')).toBeFocused();
       await expect(voice.locator('svg.animate-spin')).toHaveCount(0);
+      const voiceName = voice.getByRole('textbox', {
+        name: label('gallery.videoReview.speechVoice'),
+        exact: true,
+      });
+      const speed = voice.getByRole('textbox', {
+        name: label('gallery.videoReview.speechSpeed'),
+        exact: true,
+      });
+      await voiceName.press('Escape');
+      await expect(voice).toHaveCount(0);
+      await expect(openVoice).toBeFocused();
+      await openVoice.press('Enter');
+      await speed.focus();
+      const initialSpeed = await speed.inputValue();
+      await speed.fill('1.75');
+      await speed.press('Escape');
+      await expect(voice).toBeVisible();
+      await expect(speed).toHaveValue(initialSpeed);
+      await expect(speed).toBeFocused();
+      await speed.press('Escape');
+      await expect(voice).toHaveCount(0);
+      await expect(openVoice).toBeFocused();
+      await openVoice.press('Enter');
       await chooseInspectorValue(page, voice, label('gallery.videoReview.speechFormat'), 'MP3');
       const format = voice.getByRole('button', {
         name: label('gallery.videoReview.speechFormat'),
@@ -1478,6 +1515,10 @@ for (const variant of [
       await button('gallery.videoReview.speechGenerate').press('Enter');
       await expect(voice).toBeVisible();
       await expect(button('gallery.videoReview.textVoiceBack')).toBeFocused();
+      await voiceName.press('Escape');
+      await expect(voice).toHaveCount(0);
+      await expect(button('gallery.videoReview.speechGenerate')).toBeFocused();
+      await button('gallery.videoReview.speechGenerate').press('Enter');
       await checkLocalTakes(page, voice, takes, label, (name) =>
         page.screenshot({ path: info.outputPath(name), fullPage: false })
       );

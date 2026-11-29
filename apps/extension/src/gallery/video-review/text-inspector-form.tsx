@@ -13,6 +13,7 @@ export function ReviewTextInspectorForm(props: {
   onBack(): void;
   embeddedHeader?: boolean | undefined;
   backDisabled?: boolean | undefined;
+  backOnEscape?: boolean;
   children: ReactNode;
 }) {
   useReviewDetailDrawerBackDisabled(Boolean(props.embeddedHeader && props.backDisabled));
@@ -22,7 +23,26 @@ export function ReviewTextInspectorForm(props: {
       data-ui={props.dataUi}
       className="review-text-form sniptale-parameter-stack min-w-0"
       onKeyDown={(event) => {
-        if (!props.embeddedHeader || event.key !== 'Escape') event.stopPropagation();
+        if (props.embeddedHeader) {
+          // The enclosing detail drawer owns Escape, Back guards and focus restoration.
+          if (event.key !== 'Escape') event.stopPropagation();
+          return;
+        }
+        event.stopPropagation();
+        if (
+          !props.backOnEscape ||
+          event.key !== 'Escape' ||
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.altKey ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.shiftKey
+        )
+          return;
+        // An unprevented Escape would reach the native modal dialog and bypass the editor close.
+        event.preventDefault();
+        if (!event.repeat && !props.backDisabled) props.onBack();
       }}
     >
       {!props.embeddedHeader && (

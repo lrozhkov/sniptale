@@ -534,7 +534,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
         </p>
       )}
       {editor.error && (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="review-text-form-alert">
           {translate('gallery.videoReview.textFragmentInvalid')}
         </p>
       )}

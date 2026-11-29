@@ -40,6 +40,7 @@ export function ReviewTextRewriteForm(props: {
       onBack={props.onClose}
       embeddedHeader={props.embeddedHeader}
       backDisabled={operation.running}
+      backOnEscape
     >
       <div className="review-text-form-grid">
         <div className="review-text-form-primary sniptale-parameter-stack min-w-0">
