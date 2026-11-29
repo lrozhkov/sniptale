@@ -29,6 +29,9 @@ const integration = vi.hoisted(() => ({
   inspectorRender: vi.fn(),
   laneRender: vi.fn(),
   useSilentMediaFixture: false,
+  registerSpeechFlush: undefined as
+    | ((owner: { hasPending(): boolean; flush(): Promise<void | false> }) => () => void)
+    | undefined,
 }));
 vi.mock('./use-review-audio-runtime', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./use-review-audio-runtime')>();
@@ -50,7 +53,9 @@ vi.mock('./use-editor-state', async (importOriginal) => {
     ...actual,
     useReviewEditorState: (...args: Parameters<typeof actual.useReviewEditorState>) => {
       integration.editorRender();
-      return actual.useReviewEditorState(...args);
+      const state = actual.useReviewEditorState(...args);
+      integration.registerSpeechFlush = state.registerSpeechFlush;
+      return state;
     },
   };
 });
@@ -235,7 +240,7 @@ it('advances the real Gallery playhead without rendering the editor, inspector o
   }
 });
 
-it('preserves an inside playhead when opening properties and seeks to the start only from outside', async () => {
+it('seeks to midpoint from inspector list and preserves inside playhead on timeline click', async () => {
   const scrollIntoView = Element.prototype.scrollIntoView;
   Element.prototype.scrollIntoView = vi.fn();
   const fixture = createEditorFixture(integration, {
@@ -282,10 +287,11 @@ it('preserves an inside playhead when opening properties and seeks to the start 
       }
       expect(video.currentTime).toBe(time);
     };
+    // Inspector list selection always seeks to the midpoint (2), whether inside (1.4) or outside (0.5, 3).
     for (const [time, expected] of [
-      [2, 2],
-      [0.5, 1],
-      [3, 1],
+      [1.4, 2],
+      [0.5, 2],
+      [3, 2],
     ]) {
       await seek(time!);
       await act(async () =>
@@ -1795,6 +1801,609 @@ it('refuses Simple keyboard and Source track removal when deleting speed clips r
     ).toBe(2);
     expect(speedRow.getAttribute('data-selected')).toBe('true');
   } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('captures one-shot timeline pointer intent without leaking across cancel, drag, or keyboard', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'speed-op',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-1',
+          kind: 'speed',
+          start: 1,
+          end: 3,
+          requestedStart: 1,
+          requestedEnd: 3,
+          rate: 2,
+          audio: 'speed',
+        },
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 120)
+    );
+    Object.assign(plane, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const speedBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="edit:speed-1"]'
+    )!;
+    const speedButton = speedBlock.querySelector<HTMLButtonElement>('button')!;
+    Object.assign(speedBlock, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const seekRuler = async (time: number) => {
+      const ruler = fixture.host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.ruler"]'
+      )!;
+      vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 28));
+      Object.assign(ruler, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      const clientX = (time / Number(ruler.getAttribute('aria-valuemax'))) * 400;
+      for (const type of ['pointerdown', 'pointerup']) {
+        await act(async () =>
+          ruler.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }))
+        );
+      }
+      expect(video.currentTime).toBeCloseTo(time, 2);
+    };
+    const pointerEvent = (type: string, clientX: number, pointerId = 1) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      return event;
+    };
+    const revisionBefore = fixture.snapshot.workspace.revision;
+
+    // 1. Timeline click outside speed [1, 3] at clientX=250 (t=2.5 on 4s) seeks to 2.5 without durable edits.
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', 250));
+      speedButton.dispatchEvent(pointerEvent('pointerup', 250));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+    expect(fixture.snapshot.workspace.revision).toBe(revisionBefore);
+    expect(fixture.snapshot.draft).toBeNull();
+
+    // 2. Timeline click while already inside [1, 3] preserves playhead at 2.5.
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', 150));
+      speedButton.dispatchEvent(pointerEvent('pointerup', 150));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+
+    // 3. Drag (> 3px) avoids editor rerenders and clears pointer intent before keyboard activation.
+    await seekRuler(0);
+    integration.editorRender.mockClear();
+    await act(async () => {
+      plane.dispatchEvent(pointerEvent('pointerdown', 280, 2));
+      plane.dispatchEvent(pointerEvent('pointermove', 290, 2));
+      plane.dispatchEvent(pointerEvent('pointercancel', 290, 2));
+    });
+    expect(integration.editorRender).not.toHaveBeenCalled();
+
+    // Keyboard Enter/click after cancelled drag must NOT see stale x=280 (2.8s); falls back to default start (1.0s).
+    await act(async () => {
+      speedButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+    expect(fixture.snapshot.workspace.revision).toBe(revisionBefore);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('routes empty webcam lane clicks through shared timeline plane seek without mutating state', async () => {
+  const { createQuickEditWebcam } = await import('../../features/video/review/advanced/webcam');
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const content = createQuickEditAdvancedContent();
+  content.webcam = createQuickEditWebcam(
+    'camera-asset',
+    { width: 640, height: 480 },
+    { width: 1280, height: 720 }
+  );
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'webcam-op',
+        at: 1,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const webcamTrack = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.webcamTrack"]'
+    )!;
+    expect(webcamTrack).not.toBeNull();
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 120)
+    );
+    Object.assign(plane, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const revisionBefore = fixture.snapshot.workspace.revision;
+    const pointerEvent = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: 7 });
+      return event;
+    };
+    await act(async () => {
+      webcamTrack.dispatchEvent(pointerEvent('pointerdown', 300));
+      plane.dispatchEvent(pointerEvent('pointerup', 300));
+    });
+    expect(video.currentTime).toBeCloseTo(3, 2);
+    expect(fixture.snapshot.workspace.revision).toBe(revisionBefore);
+    expect(fixture.snapshot.draft).toBeNull();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('retains timeline pointer across async speech guard for Speed and Freeze without leaking on decline', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'speed-speech-op',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-speech',
+          kind: 'speed',
+          start: 1,
+          end: 3,
+          requestedStart: 1,
+          requestedEnd: 3,
+          rate: 2,
+          audio: 'speed',
+        },
+      },
+      {
+        id: 'freeze-speech-op',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'freeze-speech',
+          kind: 'freeze',
+          start: 3.5,
+          end: 3.5,
+          duration: 2,
+          frameTime: 3.5,
+          frameDuration: 0.04,
+          requestedStart: 3.5,
+          requestedEnd: 3.5,
+        },
+      },
+    ],
+  });
+  let unregisterSpeech: (() => void) | undefined;
+  let resolveSpeech: ((admitted: void | false) => void) | undefined;
+  let speechPending = false;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    expect(integration.registerSpeechFlush).toBeTypeOf('function');
+    unregisterSpeech = integration.registerSpeechFlush!({
+      hasPending: () => speechPending,
+      flush: () =>
+        new Promise<void | false>((resolve) => {
+          resolveSpeech = resolve;
+        }),
+    });
+
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const ruler = fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.ruler"]')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 120)
+    );
+    const speedBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="edit:speed-speech"]'
+    )!;
+    const speedButton = speedBlock.querySelector<HTMLButtonElement>('button')!;
+    const freezeBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="edit:freeze-speech"]'
+    )!;
+    const freezeButton = freezeBlock.querySelector<HTMLButtonElement>('button')!;
+    for (const target of [plane, speedBlock, freezeBlock]) {
+      Object.assign(target, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+    }
+    const totalDuration = Number(ruler.getAttribute('aria-valuemax'));
+    const pointerEvent = (type: string, clientX: number, pointerId = 1) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      return event;
+    };
+    const seekRuler = async (time: number) => {
+      vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 28));
+      Object.assign(ruler, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      const clientX = (time / totalDuration) * 400;
+      for (const type of ['pointerdown', 'pointerup']) {
+        await act(async () =>
+          ruler.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }))
+        );
+      }
+      expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(time, 2);
+    };
+
+    // 1. Confirmed speech guard continuation on Speed bar (display [1, 3] -> source [1, 3]) at 2.5s.
+    const speedX = (2.5 / totalDuration) * 400;
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 1));
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 1));
+      speedButton.click();
+      plane.dispatchEvent(pointerEvent('pointermove', speedX + 12, 1));
+    });
+    expect(video.currentTime).toBeCloseTo(0, 2);
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+
+    // 2. Declined speech guard continuation on Speed bar does not seek and never leaks to later keyboard selection.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 2));
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 2));
+      speedButton.click();
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(false);
+    });
+    expect(video.currentTime).toBeCloseTo(0, 2);
+    await act(async () => {
+      speedButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+
+    // 3. Confirmed speech guard continuation on Freeze bar (display [3.5, 5.5]) at 4.7s seeks to 4.7s.
+    await seekRuler(0);
+    const freezeX = (4.7 / totalDuration) * 400;
+    speechPending = true;
+    await act(async () => {
+      freezeButton.dispatchEvent(pointerEvent('pointerdown', freezeX, 3));
+      freezeButton.dispatchEvent(pointerEvent('pointerup', freezeX, 3));
+      freezeButton.click();
+      plane.dispatchEvent(pointerEvent('pointermove', freezeX + 12, 3));
+    });
+    expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(0, 2);
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(4.7, 2);
+
+    // 4. Declined speech guard continuation on Freeze bar does not seek and never leaks to later keyboard selection.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      freezeButton.dispatchEvent(pointerEvent('pointerdown', freezeX, 4));
+      freezeButton.dispatchEvent(pointerEvent('pointerup', freezeX, 4));
+      freezeButton.click();
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(false);
+    });
+    expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(0, 2);
+    await act(async () => {
+      freezeButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      freezeButton.click();
+    });
+    expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(3.5, 2);
+
+    // 5. Held pointer while speech guard settles: no selection while held, release at 2.5s seeks to 2.5s (not 1s).
+    await seekRuler(0);
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
+    ).toBeNull();
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 5));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    expect(video.currentTime).toBeCloseTo(0, 2);
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
+    ).toBeNull();
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 5));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
+    ).not.toBeNull();
+
+    // 6. Drag/cancel after guard settles while held drops intent; later keyboard activation seeks to 1s.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 6));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    await act(async () => {
+      plane.dispatchEvent(pointerEvent('pointermove', speedX + 12, 6));
+      speedButton.dispatchEvent(pointerEvent('pointercancel', speedX + 12, 6));
+    });
+    await act(async () => {
+      speedButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+
+    // 7. Newer press under waiting gate supersedes the earlier held gesture without leaking stale 2.5s.
+    await seekRuler(0);
+    const newerX = (1.5 / totalDuration) * 400;
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 7));
+      plane.dispatchEvent(pointerEvent('pointerdown', newerX, 8));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    await act(async () => {
+      plane.dispatchEvent(pointerEvent('pointerup', newerX, 8));
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 7));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+  } finally {
+    resolveSpeech?.(false);
+    unregisterSpeech?.();
+    integration.registerSpeechFlush = undefined;
+    await fixture.cleanup();
+  }
+});
+
+it('ends abandoned uncaptured timeline pointer on outside release without stale leak', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'note-range-a-op',
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: {
+          id: 'note-range-a',
+          anchor: { kind: 'range', start: 2.4, end: 3.8 },
+          text: 'Range note A',
+        },
+      },
+      {
+        id: 'note-range-b-op',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: {
+          id: 'note-range-b',
+          anchor: { kind: 'range', start: 0.5, end: 1.5 },
+          text: 'Range note B',
+        },
+      },
+      {
+        id: 'speed-outside-op',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-outside',
+          kind: 'speed',
+          start: 1,
+          end: 3,
+          requestedStart: 1,
+          requestedEnd: 3,
+          rate: 2,
+          audio: 'speed',
+        },
+      },
+    ],
+  });
+  let unregisterSpeech: (() => void) | undefined;
+  let resolveSpeech: ((admitted: void | false) => void) | undefined;
+  let speechPending = false;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    expect(integration.registerSpeechFlush).toBeTypeOf('function');
+    unregisterSpeech = integration.registerSpeechFlush!({
+      hasPending: () => speechPending,
+      flush: () =>
+        new Promise<void | false>((resolve) => {
+          resolveSpeech = resolve;
+        }),
+    });
+
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const ruler = fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.ruler"]')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 120)
+    );
+    const noteAButton = fixture.host.querySelector<HTMLButtonElement>(
+      'button[aria-label*="Range note A"]'
+    )!;
+    const noteBButton = fixture.host.querySelector<HTMLButtonElement>(
+      'button[aria-label*="Range note B"]'
+    )!;
+    const speedBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="edit:speed-outside"]'
+    )!;
+    const speedButton = speedBlock.querySelector<HTMLButtonElement>('button')!;
+    expect(noteAButton).not.toBeNull();
+    expect(noteBButton).not.toBeNull();
+    Object.assign(speedBlock, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const totalDuration = Number(ruler.getAttribute('aria-valuemax'));
+    const pointerEvent = (type: string, clientX: number, pointerId: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      return event;
+    };
+    const seekRuler = async (time: number) => {
+      vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 28));
+      Object.assign(ruler, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      const clientX = (time / totalDuration) * 400;
+      for (const type of ['pointerdown', 'pointerup']) {
+        await act(async () =>
+          ruler.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }))
+        );
+      }
+      expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(time, 2);
+    };
+
+    const noteAX = (3.4 / totalDuration) * 400;
+    const speedX = (2.5 / totalDuration) * 400;
+
+    // 1. Press off-center on range note A, leave vertically to preview, release outside plane;
+    //    activating range note B without keydown must seek to default start (0.5s), not clamped 1.5s.
+    await seekRuler(0);
+    await act(async () => {
+      noteAButton.dispatchEvent(pointerEvent('pointerdown', noteAX, 11));
+      video.dispatchEvent(pointerEvent('pointermove', noteAX, 11));
+      video.dispatchEvent(pointerEvent('pointerup', noteAX, 11));
+    });
+    await act(async () => {
+      noteBButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(0.5, 2);
+
+    // 2. Unrelated pointer releasing outside plane does not cancel an active timeline pointer.
+    await seekRuler(0);
+    await act(async () => {
+      noteAButton.dispatchEvent(pointerEvent('pointerdown', noteAX, 12));
+      video.dispatchEvent(pointerEvent('pointerup', noteAX, 99));
+      noteAButton.dispatchEvent(pointerEvent('pointerup', noteAX, 12));
+      noteAButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(3.4, 2);
+
+    // 3. Outside pointercancel clears matching abandoned intent so non-pointer activation uses default start.
+    await seekRuler(0);
+    await act(async () => {
+      noteAButton.dispatchEvent(pointerEvent('pointerdown', noteAX, 13));
+      video.dispatchEvent(pointerEvent('pointercancel', noteAX, 13));
+    });
+    await act(async () => {
+      noteBButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(0.5, 2);
+
+    // 4. Accepted command-bound intent survives an outside pointerup while awaiting speech guard.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 14));
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 14));
+      speedButton.click();
+      video.dispatchEvent(pointerEvent('pointerup', speedX, 14));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+
+    // 5. Held-pointer settlement followed by outside release clears reinserted unclaimed intent.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 15));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    await act(async () => {
+      video.dispatchEvent(pointerEvent('pointerup', speedX, 15));
+    });
+    await act(async () => {
+      noteBButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(0.5, 2);
+  } finally {
+    resolveSpeech?.(false);
+    unregisterSpeech?.();
+    integration.registerSpeechFlush = undefined;
     await fixture.cleanup();
   }
 });

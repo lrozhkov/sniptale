@@ -61,6 +61,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           await expect(field).toBeFocused();
           const created = await noteFormStyle(form);
           expect(created.border).not.toBe(created.accent);
+          expect(created.outerBorderWidth).toBe('0px');
           expect(created.focusBoundary).toBe('1px');
           await checkNoteComposition(
             form,
@@ -79,6 +80,8 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
           expect(markerBox.width).toBeGreaterThan(16);
           const row = dialog.locator('.review-inspector-list > li');
           await expect(row).toHaveCount(1);
+          await expect(row).toHaveAttribute('data-selected', 'true');
+          await expect(row.locator('[data-note-row]')).toHaveAttribute('aria-pressed', 'true');
           await row.locator('[data-note-row]').click();
           await row.hover();
           const edit = row.getByRole('button', {
@@ -162,7 +165,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
               await button('gallery.videoReview.advancedEditing').click();
               await button('gallery.videoReview.comments').click();
             }
-            const add = dialog.locator('[data-ui="gallery.videoReview.headerAddComment"]');
+            const add = dialog.locator('[data-ui="gallery.videoReview.feedAddComment"]');
+            await expect(
+              dialog.locator('[data-ui="gallery.videoReview.headerAddComment"]')
+            ).toHaveCount(0);
             const original = row.filter({ hasText: 'An edited note' }).locator('[data-note-row]');
             await expect(add).toBeVisible();
             await original.dblclick();
@@ -177,7 +183,10 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS)
             await expect(field).toHaveValue('');
             await field.fill('A second note');
             await field.press('Control+Enter');
-            const second = row.filter({ hasText: 'A second note' }).locator('[data-note-row]');
+            const secondItem = row.filter({ hasText: 'A second note' });
+            const second = secondItem.locator('[data-note-row]');
+            await expect(secondItem).toHaveAttribute('data-selected', 'true');
+            await expect(second).toHaveAttribute('aria-pressed', 'true');
             await expect(second).toBeFocused();
             await second.dblclick();
             await field.fill('Discarded at the keyboard');
@@ -249,6 +258,7 @@ async function noteFormStyle(form: Locator) {
     return {
       width: node.getBoundingClientRect().width,
       padding: style.padding,
+      outerBorderWidth: style.borderTopWidth,
       border: style.borderColor,
       height: node.getBoundingClientRect().height,
       fieldWidth: field.getBoundingClientRect().width,

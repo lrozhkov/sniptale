@@ -10,7 +10,10 @@ import { ReviewButton, reviewIconButtonClassName } from './controls';
 import { resolveReviewTimelineSelection } from './timeline-batch-selection';
 import { ReviewInspectorToolbarNavigation } from './review-toolbar';
 import { ReviewSelectionActionsSurface } from './selection-actions';
-import { reviewTimelineSelectionInterval } from './use-review-selection';
+import {
+  reviewTimelineSelectionInterval,
+  ReviewTimelinePointerCaptureContext,
+} from './use-review-selection';
 import { ReviewTimelineFragment } from './selection-fragment';
 import type { ReviewPlaybackRange } from './playback-range';
 import { setGalleryQuickEditUrl, clearGalleryQuickEditUrl } from '../platform/browser-driver';
@@ -94,13 +97,14 @@ function ReviewHistoryControlBinding({
         saving: snapshot.pending > 0 || snapshot.saving === true,
         busy,
         onChange: (enabled) => state.beforeAction(() => state.session.setAutosaveEnabled(enabled)),
-        onReload: () =>
-          state.runComposer(async () => {
+        onReload: async () => {
+          await state.runComposer(async () => {
             await state.composer.reload();
             state.annotationEffects.cancelGesture();
             state.discardPendingKeyPress();
             state.resetAdvanced();
-          }),
+          });
+        },
       }}
     />
   );
@@ -451,6 +455,14 @@ function ReviewEditor({
             ref={panels.container}
             data-ui="gallery.videoReview.workspace"
             onPointerDownCapture={(event) => {
+              if (
+                !(
+                  event.target instanceof Element &&
+                  event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                )
+              ) {
+                state.timelinePointer.clear();
+              }
               const field =
                 event.target instanceof Element
                   ? event.target.closest(
@@ -465,6 +477,29 @@ function ReviewEditor({
                 field !== null && field === event.currentTarget.ownerDocument.activeElement;
               if (event.button === 0 && !continuingFieldEdit) state.advancedState.endTyping();
               interruptParameterPlayback(event.target);
+            }}
+            onPointerUpCapture={(event) => {
+              if (
+                !(
+                  event.target instanceof Element &&
+                  event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                )
+              ) {
+                state.abandonTimelinePointer(event.pointerId);
+              }
+            }}
+            onPointerCancelCapture={(event) => {
+              if (
+                !(
+                  event.target instanceof Element &&
+                  event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                )
+              ) {
+                state.timelinePointer.clear(event.pointerId);
+              }
+            }}
+            onKeyDownCapture={() => {
+              state.timelinePointer.clear();
             }}
             onFocusCapture={(event) => interruptParameterPlayback(event.target)}
             style={{
@@ -687,158 +722,161 @@ function ReviewEditor({
               }
             >
               {panelsEnabled ? <ReviewPanelResizeHandle resize={panels.timelineResize} /> : null}
-              <ReviewTimelineBinding
-                commands={state.commands}
-                onHoverTime={liveSeek.hover}
-                onHoverIntent={(starting) => {
-                  if (starting) liveSeek.hold();
-                  else
-                    liveSeek.finishIntent(
-                      () => state.transport.getStatusSnapshot().position.resultTime ?? undefined
-                    );
-                }}
-                interactionEditor={state.interactionEditor}
-                onInteractionAdded={() => navigation.setSection('selected')}
-                cursorMotion={state.cursorMotion}
-                sourceStyles={state.sourceStyles}
-                onOpenProject={trackNavigation.openProject}
-                onOpenTrack={trackNavigation.openTrack}
-                onTrackChange={trackNavigation.setTrack}
-                onHistoryRange={state.setHistoryRange}
-                cursorArchiveAvailable={state.cursorArchiveAvailable}
-                annotationEffects={state.annotationEffects}
-                annotationToolCancellation={state.annotationToolCancellation}
-                effectSnapshots={state.snapshot.snapshot.workspace.effectSnapshots ?? []}
-                annotationSourceId={state.snapshot.snapshot.workspace.sourceAssetId}
-                {...reviewTimelineTextCommands(state)}
-                {...reviewTimelineInspectorCommands({
-                  video: state.video,
-                  pause: state.pause,
-                  select: state.setActiveSelection,
-                  navigation,
-                  selectedTextId: state.text.selectedId,
-                  selection: state.activeSelection,
-                  requestExport,
-                })}
-                webcam={state.webcam}
-                fillHeight={panels.timelineHeight !== null}
-                playbackRange={state.playbackRange}
-                onPlaybackRange={state.setPlaybackRange}
-                zoomAnchor={state.zoomAnchor}
-                beforeAction={state.beforeAction}
-                historyControls={<ReviewHistoryControlBinding state={state} />}
-                inspectorControls={
-                  <ReviewInspectorToolbarNavigation
-                    navigation={navigation}
-                    advanced={features.mode === 'advanced'}
-                    busy={busy || editing.exporter.phase !== 'idle'}
-                  />
-                }
-                navigationControls={
-                  <>
-                    {features.mode === 'advanced' && (
+              <ReviewTimelinePointerCaptureContext.Provider value={state.timelinePointer}>
+                <ReviewTimelineBinding
+                  commands={state.commands}
+                  onHoverTime={liveSeek.hover}
+                  onHoverIntent={(starting) => {
+                    if (starting) liveSeek.hold();
+                    else
+                      liveSeek.finishIntent(
+                        () => state.transport.getStatusSnapshot().position.resultTime ?? undefined
+                      );
+                  }}
+                  interactionEditor={state.interactionEditor}
+                  onInteractionAdded={() => navigation.setSection('selected')}
+                  cursorMotion={state.cursorMotion}
+                  sourceStyles={state.sourceStyles}
+                  onOpenProject={trackNavigation.openProject}
+                  onOpenTrack={trackNavigation.openTrack}
+                  onTrackChange={trackNavigation.setTrack}
+                  onHistoryRange={state.setHistoryRange}
+                  cursorArchiveAvailable={state.cursorArchiveAvailable}
+                  annotationEffects={state.annotationEffects}
+                  annotationToolCancellation={state.annotationToolCancellation}
+                  effectSnapshots={state.snapshot.snapshot.workspace.effectSnapshots ?? []}
+                  annotationSourceId={state.snapshot.snapshot.workspace.sourceAssetId}
+                  {...reviewTimelineTextCommands(state)}
+                  {...reviewTimelineInspectorCommands({
+                    video: state.video,
+                    pause: state.pause,
+                    select: state.setActiveSelection,
+                    navigation,
+                    selectedTextId: state.text.selectedId,
+                    selection: state.activeSelection,
+                    requestExport,
+                  })}
+                  webcam={state.webcam}
+                  fillHeight={panels.timelineHeight !== null}
+                  playbackRange={state.playbackRange}
+                  onPlaybackRange={state.setPlaybackRange}
+                  zoomAnchor={state.zoomAnchor}
+                  beforeAction={state.beforeAction}
+                  historyControls={<ReviewHistoryControlBinding state={state} />}
+                  inspectorControls={
+                    <ReviewInspectorToolbarNavigation
+                      navigation={navigation}
+                      advanced={features.mode === 'advanced'}
+                      busy={busy || editing.exporter.phase !== 'idle'}
+                    />
+                  }
+                  navigationControls={
+                    <>
+                      {features.mode === 'advanced' && (
+                        <ReviewButton
+                          label={translate('gallery.videoReview.annotationMagnet')}
+                          title={translate('gallery.videoReview.annotationMagnetHint')}
+                          className={reviewIconButtonClassName}
+                          aria-pressed={annotationMagnetEnabled}
+                          data-ui="gallery.videoReview.annotationMagnetToggle"
+                          onClick={() =>
+                            state.setTimelinePreferences({
+                              annotationMagnetEnabled: !annotationMagnetEnabled,
+                            })
+                          }
+                        >
+                          <Magnet size={16} aria-hidden="true" />
+                        </ReviewButton>
+                      )}
                       <ReviewButton
-                        label={translate('gallery.videoReview.annotationMagnet')}
-                        title={translate('gallery.videoReview.annotationMagnetHint')}
+                        label={translate('gallery.videoReview.liveSeek')}
                         className={reviewIconButtonClassName}
-                        aria-pressed={annotationMagnetEnabled}
-                        data-ui="gallery.videoReview.annotationMagnetToggle"
-                        onClick={() =>
-                          state.setTimelinePreferences({
-                            annotationMagnetEnabled: !annotationMagnetEnabled,
-                          })
-                        }
+                        aria-pressed={liveSeek.enabled}
+                        disabled={!liveSeek.available || busy || editing.exporter.phase !== 'idle'}
+                        data-ui="gallery.videoReview.liveSeekToggle"
+                        onClick={() => liveSeek.setEnabled(!liveSeek.enabled)}
                       >
-                        <Magnet size={16} aria-hidden="true" />
+                        <ReviewLiveSeekIcon />
                       </ReviewButton>
-                    )}
-                    <ReviewButton
-                      label={translate('gallery.videoReview.liveSeek')}
-                      className={reviewIconButtonClassName}
-                      aria-pressed={liveSeek.enabled}
-                      disabled={!liveSeek.available || busy || editing.exporter.phase !== 'idle'}
-                      data-ui="gallery.videoReview.liveSeekToggle"
-                      onClick={() => liveSeek.setEnabled(!liveSeek.enabled)}
-                    >
-                      <ReviewLiveSeekIcon />
-                    </ReviewButton>
-                  </>
-                }
-                utilityControls={
-                  <ReviewKeyboardHelp
-                    onOpenEditHistory={() => navigation.setSection('editHistory')}
-                    onBasicMode={
-                      features.mode === 'advanced' ? () => state.setMode('basic') : undefined
-                    }
-                    busy={busy || editing.exporter.phase !== 'idle'}
-                    onClose={panelsEnabled ? leaveEditor : undefined}
-                    onNewProject={projectCommands.newProject}
-                    onBackup={
-                      resource.original &&
-                      snapshot.snapshot.workspace.revision === resource.snapshot.workspace.revision
-                        ? undefined
-                        : () => void state.run(() => backupReview(state, canvasComments))
-                    }
-                  />
-                }
-                editing={editing}
-                edits={snapshot.document.edits}
-                annotations={snapshot.document.annotations}
-                source={state.source}
-                busy={busy}
-                composerBusy={!!composer.before}
-                selection={state.selection}
-                setSelection={state.setSelection}
-                advanced={advanced}
-                resultDuration={state.timeline.resultDuration}
-                outputTime={state.timeline.outputTime}
-                toOutputTime={state.timeline.toOutputTime}
-                onCutPlacement={() =>
-                  state.setMessage(translate('gallery.videoReview.placementOnCut'))
-                }
-                onToggleActions={
-                  advanced.ui.mode === 'advanced'
-                    ? () =>
-                        state.beforeAction(() =>
-                          state.setActionsEnabled(advanced.actionsEnabled === false)
-                        )
-                    : undefined
-                }
-                setTrackVisibility={state.setTrackVisibility}
-                setMode={state.setMode}
-                telemetryAvailable={state.projected.markers.length > 0}
-                time={state.time}
-                onPause={state.pause}
-                insertionPoint={state.insertionPoint}
-                playing={state.playing}
-                navigationRevision={state.navigationRevision}
-                markers={state.projected.markers}
-                captureCapabilities={state.projected.captureCapabilities}
-                zoom={zoom}
-                audio={audio}
-                audioState={advanced.audio}
-                waveforms={waveforms}
-                onImportAudioFile={onImportAudioFile}
-                onPrepareImportAudioFile={onPrepareImportAudioFile}
-                onRecordVoiceover={() => state.beforeAction(voiceover.open)}
-                onOpenMusic={music.open}
-                onClearSelection={() => state.setActiveSelection({ kind: 'none' })}
-                selectedObject={state.activeSelection.kind !== 'none'}
-                cursorFocusKeys={state.cursorFocusKeys}
-                {...historyCommands}
-                onComment={state.selectComment}
-                onSeekResult={(time) => {
-                  state.seekResult(time);
-                  const accepted = state.transport.getStatusSnapshot().position.resultTime;
-                  if (accepted !== null) liveSeek.commit(accepted);
-                }}
-                onSeek={(time, snap) => {
-                  state.seek(time, snap);
-                  const accepted = state.transport.getStatusSnapshot().position.resultTime;
-                  if (accepted !== null) liveSeek.commit(accepted);
-                }}
-                onPlay={() => state.beforeAction(state.play)}
-              />
+                    </>
+                  }
+                  utilityControls={
+                    <ReviewKeyboardHelp
+                      onOpenEditHistory={() => navigation.setSection('editHistory')}
+                      onBasicMode={
+                        features.mode === 'advanced' ? () => state.setMode('basic') : undefined
+                      }
+                      busy={busy || editing.exporter.phase !== 'idle'}
+                      onClose={panelsEnabled ? leaveEditor : undefined}
+                      onNewProject={projectCommands.newProject}
+                      onBackup={
+                        resource.original &&
+                        snapshot.snapshot.workspace.revision ===
+                          resource.snapshot.workspace.revision
+                          ? undefined
+                          : () => void state.run(() => backupReview(state, canvasComments))
+                      }
+                    />
+                  }
+                  editing={editing}
+                  edits={snapshot.document.edits}
+                  annotations={snapshot.document.annotations}
+                  source={state.source}
+                  busy={busy}
+                  composerBusy={!!composer.before}
+                  selection={state.selection}
+                  setSelection={state.setSelection}
+                  advanced={advanced}
+                  resultDuration={state.timeline.resultDuration}
+                  outputTime={state.timeline.outputTime}
+                  toOutputTime={state.timeline.toOutputTime}
+                  onCutPlacement={() =>
+                    state.setMessage(translate('gallery.videoReview.placementOnCut'))
+                  }
+                  onToggleActions={
+                    advanced.ui.mode === 'advanced'
+                      ? () =>
+                          state.beforeAction(() =>
+                            state.setActionsEnabled(advanced.actionsEnabled === false)
+                          )
+                      : undefined
+                  }
+                  setTrackVisibility={state.setTrackVisibility}
+                  setMode={state.setMode}
+                  telemetryAvailable={state.projected.markers.length > 0}
+                  time={state.time}
+                  onPause={state.pause}
+                  insertionPoint={state.insertionPoint}
+                  playing={state.playing}
+                  navigationRevision={state.navigationRevision}
+                  markers={state.projected.markers}
+                  captureCapabilities={state.projected.captureCapabilities}
+                  zoom={zoom}
+                  audio={audio}
+                  audioState={advanced.audio}
+                  waveforms={waveforms}
+                  onImportAudioFile={onImportAudioFile}
+                  onPrepareImportAudioFile={onPrepareImportAudioFile}
+                  onRecordVoiceover={() => state.beforeAction(voiceover.open)}
+                  onOpenMusic={music.open}
+                  onClearSelection={() => state.setActiveSelection({ kind: 'none' })}
+                  selectedObject={state.activeSelection.kind !== 'none'}
+                  cursorFocusKeys={state.cursorFocusKeys}
+                  {...historyCommands}
+                  onComment={state.selectComment}
+                  onSeekResult={(time) => {
+                    state.seekResult(time);
+                    const accepted = state.transport.getStatusSnapshot().position.resultTime;
+                    if (accepted !== null) liveSeek.commit(accepted);
+                  }}
+                  onSeek={(time, snap) => {
+                    state.seek(time, snap);
+                    const accepted = state.transport.getStatusSnapshot().position.resultTime;
+                    if (accepted !== null) liveSeek.commit(accepted);
+                  }}
+                  onPlay={() => state.beforeAction(state.play)}
+                />
+              </ReviewTimelinePointerCaptureContext.Provider>
             </div>
           </div>
           {music.drawer && <AudioLibraryPicker {...music.drawer} />}

@@ -88,8 +88,7 @@ export function ReviewComposer(props: {
         props.onLeave?.();
       }}
       data-ui="gallery.videoReview.commentComposer"
-      className="sniptale-parameter-stack rounded-[var(--sniptale-radius-sm)] border
-        border-[var(--sniptale-color-border-soft)] p-3"
+      className="sniptale-parameter-stack"
     >
       <ReviewInterval
         start={anchor.kind === 'point' ? anchor.time : anchor.start}

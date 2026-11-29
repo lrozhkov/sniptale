@@ -34,7 +34,7 @@ import {
   projectReviewWebcam,
 } from '../../features/video/review/timeline-placement';
 import { retimeReviewVoiceover } from '../../features/video/review/voiceover-timing';
-import { useEffect, useRef, useState } from 'react';
+import { createContext, useEffect, useRef, useState } from 'react';
 import type {
   ReviewDocument,
   ReviewEdit,
@@ -118,17 +118,95 @@ export function reviewSelectionInterval(
   };
 }
 
-/** Selection preserves an active playhead; only an outside position needs an unsnapped seek. */
+export type ReviewSelectionSeekIntent =
+  | { kind: 'default' }
+  | { kind: 'inspector-list' }
+  | { kind: 'timeline-pointer'; displayTime: number };
+
+export type ReviewTimelinePointerCapture = {
+  capture(pointerId: number, startX: number, displayTime: number): void;
+  move(pointerId: number, clientX: number): void;
+  release(pointerId: number): void;
+  clear(pointerId?: number): void;
+};
+
+/** One-shot pointer capture from the timeline plane; consumed once by selection commands. */
+export const ReviewTimelinePointerCaptureContext =
+  createContext<ReviewTimelinePointerCapture | null>(null);
+
+/** Selection seeks according to origin: inspector midpoint, timeline pointer hit, or preserved playhead. */
 export function reviewSelectionSeekTarget(
   selection: ReviewSelection,
-  context: SelectionNavigation
+  context: SelectionNavigation,
+  intent: ReviewSelectionSeekIntent = { kind: 'default' }
 ) {
   const intervals = selectionIntervals(selection, context).filter(
     (range) =>
       Number.isFinite(range.start) && Number.isFinite(range.end) && range.end >= range.start
   );
+  if (!intervals.length) return null;
+  const sorted = intervals.toSorted((a, b) => a.start - b.start);
+  const first = sorted[0]!;
+  const isPoint = sorted.length === 1 && first.start === first.end;
+  if (intent.kind === 'inspector-list') {
+    if (selection.kind === 'webcam-position' || isPoint) {
+      return { domain: first.domain, time: first.start };
+    }
+    const minStart = first.start;
+    const maxEnd = Math.max(...sorted.map((range) => range.end));
+    const mid = (minStart + maxEnd) / 2;
+    if (sorted.some((range) => mid >= range.start && mid < range.end)) {
+      return { domain: first.domain, time: mid };
+    }
+    let longest = first;
+    for (const range of sorted) {
+      if (range.end - range.start > longest.end - longest.start) longest = range;
+    }
+    return { domain: longest.domain, time: (longest.start + longest.end) / 2 };
+  }
+  if (intent.kind === 'timeline-pointer') {
+    if (selection.kind === 'webcam-position') {
+      const time = first.domain === 'source' ? context.sourceTime : context.resultTime;
+      return Math.abs(time - first.start) <= 0.001
+        ? null
+        : { domain: first.domain, time: first.start };
+    }
+    if (
+      sorted.some((range) => {
+        const time = range.domain === 'source' ? context.sourceTime : context.resultTime;
+        return range.end === range.start
+          ? Math.abs(time - range.start) <= 0.001
+          : time >= range.start && time < range.end;
+      })
+    )
+      return null;
+    if (isPoint) return { domain: first.domain, time: first.start };
+    if (Number.isFinite(intent.displayTime)) {
+      const effectiveEdits = resolveQuickEditEffectiveEdits(
+        context.document.edits,
+        context.advanced.ui.mode
+      );
+      const display = createReviewDisplayMap(context.duration, effectiveEdits);
+      const clampedDisplay = Math.max(0, Math.min(display.duration, intent.displayTime));
+      let best: { domain: SelectionInterval['domain']; time: number; distance: number } | null =
+        null;
+      for (const range of sorted) {
+        const hitTime =
+          range.domain === 'result'
+            ? display.displayToResult(clampedDisplay)
+            : display.displayToSource(clampedDisplay);
+        const clamped = Math.max(range.start, Math.min(range.end, hitTime));
+        const distance = Math.abs(clamped - hitTime);
+        if (!best || distance < best.distance - 1e-9) {
+          best = { domain: range.domain, time: clamped, distance };
+        }
+      }
+      if (best) return { domain: best.domain, time: best.time };
+    }
+    return { domain: first.domain, time: first.start };
+  }
   if (
-    intervals.some((range) => {
+    sorted.some((range) => {
       const time = range.domain === 'source' ? context.sourceTime : context.resultTime;
       return range.end === range.start
         ? Math.abs(time - range.start) <= 0.001
@@ -136,8 +214,7 @@ export function reviewSelectionSeekTarget(
     })
   )
     return null;
-  const first = intervals.toSorted((a, b) => a.start - b.start)[0];
-  return first ? { domain: first.domain, time: first.start } : null;
+  return { domain: first.domain, time: first.start };
 }
 
 function selectionIntervals(
@@ -214,11 +291,13 @@ function selectionIntervals(
         return ranges(clip, 'result');
       }
       const item = advanced.annotationEffects?.instances.find((item) => item.id === selection.id);
-      return item?.visualAnchor
-        ? projectReviewVisualAnchor(item.visualAnchor, segments).flatMap((part) =>
-            ranges(part, 'result')
-          )
-        : ranges(item, item?.timeDomain ?? 'source');
+      if (item?.visualAnchor) {
+        const slices = projectReviewVisualAnchor(item.visualAnchor, segments);
+        return slices.length
+          ? slices.flatMap((part) => ranges(part, 'result'))
+          : ranges(reviewVisualAnchorSourceRange(item.visualAnchor), 'source');
+      }
+      return ranges(item, item?.timeDomain ?? 'source');
     }
     case 'text': {
       const item = advanced.text?.fragments.find((item) => item.id === selection.id);
@@ -247,9 +326,11 @@ function selectionIntervals(
           return presented !== null ? point(presented, 'result') : [];
         }
       }
-      return (projectReviewCursorMotions([item], segments) ?? []).flatMap((item) =>
-        ranges(item, 'result')
-      );
+      const slices = projectReviewCursorMotions([item], segments) ?? [];
+      if (slices.length) return slices.flatMap((part) => ranges(part, 'result'));
+      return item.visualAnchor
+        ? ranges(reviewVisualAnchorSourceRange(item.visualAnchor), 'source')
+        : [];
     }
     case 'zoom': {
       const item = advanced.zoom.regions.find((item) => item.id === selection.id);
@@ -266,7 +347,8 @@ function selectionIntervals(
         }
       }
       const projected = projectReviewFocus([{ ...item, dormant: false }], segments);
-      return projected.flatMap((item) => ranges(item, 'result'));
+      if (projected.length) return projected.flatMap((part) => ranges(part, 'result'));
+      return item.sourceAnchor ? ranges(item.sourceAnchor, 'source') : [];
     }
     case 'zoom-link': {
       const link = resolveQuickEditZoomLink(advanced.zoom.regions, selection.id);

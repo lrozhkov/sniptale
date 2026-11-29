@@ -96,7 +96,6 @@ export function ReviewWebcamPositionMarker(props: {
             admit,
             () => {
               commands.select({ kind: 'webcam-position', id: position.id });
-              commands.navigate(position.id);
             },
             'click'
           ),

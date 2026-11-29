@@ -144,14 +144,6 @@ const WebcamTrackBody = memo(function WebcamTrackBody(props: {
         data-review-snap-domain="display"
         className="relative rounded bg-[var(--sniptale-color-surface-hover)]"
         style={{ height: metrics.step, touchAction: 'none' }}
-        onPointerDown={(event) => {
-          event.stopPropagation();
-          if (
-            event.button === 0 &&
-            !(event.target instanceof Element && event.target.closest('button'))
-          )
-            admit(() => editor.select({ kind: 'webcam' }));
-        }}
       >
         <ReviewTrackCuts projection={projection} />
         <ReviewWebcamTrackMarkers

@@ -1,4 +1,5 @@
 import type { ReviewCommandPort, ReviewCommandContext } from './command-context';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import type { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { Info, Layers2 } from 'lucide-react';
@@ -195,13 +196,20 @@ type ReviewInspectorCommands = Pick<
   runComposer(action: () => Promise<unknown>): Promise<unknown>;
   canStart(): boolean;
   performAction(action: () => Promise<boolean>): Promise<boolean | undefined>;
-  setActiveSelection(selection: ReviewSelection, context?: ReviewCommandContext): void;
+  setActiveSelection(
+    selection: ReviewSelection,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ): void;
   selectCursorFocusKey(id: string | undefined, time: number): void;
   setMode(mode: 'basic' | 'advanced'): void;
   setHovered(annotation: ReviewAnnotation | null): void;
   setBusy(value: boolean): void;
   setMessage(value: string | null): void;
-  selectComment(annotation: ReviewAnnotation, options?: { edit?: boolean; seek?: boolean }): void;
+  selectComment(
+    annotation: ReviewAnnotation,
+    options?: { edit?: boolean; seek?: boolean; intent?: ReviewSelectionSeekIntent }
+  ): void;
   add(marker?: ReviewTelemetryMarker): void;
   leaveNewNote(): void;
   retryAdvanced(): Promise<void>;
@@ -413,7 +421,7 @@ export function ReviewInspectorBinding({
           const context = state.commands.activation.capture();
           if (!context) return;
           state.commands.activation.admit(context, (captured) => {
-            state.commands.setActiveSelection(selection, captured);
+            state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
             done();
           });
         },
@@ -662,7 +670,9 @@ export function ReviewInspectorBinding({
         onClose={() => leave(onClose)}
         rangeSelected={!!state.model.playbackRange}
         onAdd={state.commands.add}
-        onSelect={(annotation) => state.commands.selectComment(annotation)}
+        onSelect={(annotation) =>
+          state.commands.selectComment(annotation, { intent: { kind: 'inspector-list' } })
+        }
         onSeek={(annotation) => state.commands.selectComment(annotation, { seek: true })}
         onHover={state.commands.setHovered}
         onOpenVideoEditor={() => {
@@ -842,7 +852,7 @@ function ReviewRecordedHistory({
         if (!context) return;
         state.commands.activation.admit(context, (captured) => {
           const selection = { kind: 'telemetry' as const, ref: marker.ref };
-          state.commands.setActiveSelection(selection, captured);
+          state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
           onSelection(selection);
         });
       },
@@ -852,7 +862,7 @@ function ReviewRecordedHistory({
         if (!context) return;
         state.commands.activation.admit(context, (captured) => {
           const selection = { kind: 'telemetry' as const, ref: marker.ref };
-          state.commands.setActiveSelection(selection, captured);
+          state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
           onSelection(selection, trigger, keyboard);
         });
       },
@@ -968,9 +978,9 @@ function ReviewCommentComposer({
       onLeave={state.commands.leaveNewNote}
       onChange={composer.change}
       onSave={() =>
-        void run(async () => {
-          await composer.save();
-          state.commands.selectComment(annotation);
+        void run(composer.save).then((saved) => {
+          if (saved === true)
+            state.commands.selectComment(annotation, { intent: { kind: 'default' } });
         })
       }
       onDiscard={() => void run(composer.discard)}
@@ -1241,7 +1251,9 @@ function ReviewSelectionBinding({
         const context = state.commands.activation.capture();
         if (!fragment || !context) return;
         state.commands.activation.admit(context, (captured) => {
-          state.commands.setActiveSelection({ kind: 'text', id }, captured);
+          state.commands.setActiveSelection({ kind: 'text', id }, captured, {
+            kind: 'inspector-list',
+          });
         });
       }}
       webcam={state.editors.webcam}

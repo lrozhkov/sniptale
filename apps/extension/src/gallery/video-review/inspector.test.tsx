@@ -1740,6 +1740,7 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
     rangeSelected?: boolean;
     editingId?: string;
     composer?: ReactNode;
+    contextKey?: string;
     annotations?: (typeof noteA | typeof noteB)[];
   }) =>
     root.render(
@@ -1753,6 +1754,7 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
         rangeSelected={props.rangeSelected ?? false}
         editingId={props.editingId}
         composer={props.composer}
+        {...(props.contextKey ? { contextKey: props.contextKey } : {})}
         scene={<p>Scene</p>}
         onBack={vi.fn()}
         onAdd={onAdd}
@@ -1768,37 +1770,37 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
     );
   try {
     await act(async () => render({ settingsAvailable: false }));
-    const headerAdd = host.querySelector<HTMLButtonElement>(
-      '[data-ui="gallery.videoReview.headerAddComment"]'
+    expect(host.querySelector('[data-ui="gallery.videoReview.headerAddComment"]')).toBeNull();
+    const notesFooter = host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.notesFooter"]'
     );
+    const scrollContainer = host.querySelector<HTMLElement>('.review-inspector-scroll');
     const feedAdd = host.querySelector<HTMLButtonElement>(
       '[data-ui="gallery.videoReview.feedAddComment"]'
     );
-    expect(headerAdd).not.toBeNull();
+    expect(notesFooter).not.toBeNull();
     expect(feedAdd).not.toBeNull();
-    expect(headerAdd!.getAttribute('aria-label')).toBe('gallery.videoReview.newComment');
-    expect(headerAdd!.getAttribute('title')).toBe('gallery.videoReview.newComment');
+    expect(notesFooter!.contains(feedAdd)).toBe(true);
+    expect(scrollContainer!.contains(feedAdd)).toBe(false);
+    expect(scrollContainer!.querySelector('h3')).toBeNull();
     expect(feedAdd!.getAttribute('aria-label')).toBe('gallery.videoReview.addComment');
-    act(() => headerAdd!.click());
+    act(() => feedAdd!.click());
     expect(onAdd).toHaveBeenCalledTimes(1);
 
     await act(async () => render({ settingsAvailable: false, rangeSelected: true }));
-    expect(
-      host
-        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.headerAddComment"]')!
-        .getAttribute('aria-label')
-    ).toBe('gallery.videoReview.newCommentRange');
-    expect(
-      host
-        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.headerAddComment"]')!
-        .getAttribute('title')
-    ).toBe('gallery.videoReview.newCommentRange');
     expect(
       host
         .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.feedAddComment"]')!
         .getAttribute('aria-label')
     ).toBe('gallery.videoReview.commentRange');
     await act(async () => render({ settingsAvailable: false, rangeSelected: false }));
+
+    // Staying in comments preserves scrollTop when switching note contextKey
+    scrollContainer!.scrollTop = 240;
+    await act(async () => render({ settingsAvailable: false, contextKey: 'comments:a' }));
+    expect(scrollContainer!.scrollTop).toBe(240);
+    await act(async () => render({ settingsAvailable: false, contextKey: 'comments:b' }));
+    expect(scrollContainer!.scrollTop).toBe(240);
 
     // Explicit timestamp seek vs row select vs double-click edit
     const timestamps = host.querySelectorAll<HTMLButtonElement>(
@@ -1814,7 +1816,7 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
     act(() => rows[1]!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
     expect(onEdit).toHaveBeenCalledWith(noteB);
 
-    // Header Add stays visible while composer is active in Advanced mode too
+    // Pinned bottom Add stays visible while composer is active in Advanced mode too
     await act(async () =>
       render({
         settingsAvailable: true,
@@ -1826,8 +1828,8 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
         ),
       })
     );
-    expect(host.querySelector('[data-ui="gallery.videoReview.headerAddComment"]')).not.toBeNull();
-    expect(host.querySelector('[data-ui="gallery.videoReview.feedAddComment"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.headerAddComment"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.feedAddComment"]')).not.toBeNull();
 
     // Closing an existing note composer restores focus to its row
     const fieldA = host.querySelector<HTMLTextAreaElement>('textarea')!;
@@ -1864,7 +1866,7 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
     act(() => fieldB.focus());
     expect(document.activeElement).toBe(fieldB);
 
-    // Discarding a new note restores focus to the Add button
+    // Discarding a new note restores focus to the pinned Add button
     await act(async () =>
       render({
         settingsAvailable: false,
@@ -1882,10 +1884,10 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
       host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.feedAddComment"]')
     );
 
-    // Header Add does not render outside comments section
+    // Pinned Notes Add does not render outside comments section
     await act(async () => render({ settingsAvailable: true }));
     await act(async () => currentNavigation.setSection('scene'));
-    expect(host.querySelector('[data-ui="gallery.videoReview.headerAddComment"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.feedAddComment"]')).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

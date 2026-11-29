@@ -352,7 +352,8 @@ it('keeps camera markers on the source axis and does not create hide intervals t
   expect(field(label('webcamSettings'))).toBeNull();
   pointer(track, 'pointerdown', 100);
   pointer(track, 'pointerup', 100);
-  expect(editor.select).toHaveBeenCalledWith({ kind: 'webcam' }, undefined);
+  expect(editor.select).not.toHaveBeenCalled();
+  expect(editor.hide).not.toHaveBeenCalled();
   const markers = [
     track.querySelector<HTMLButtonElement>('[title="gallery.videoReview.webcamHidden"]')!,
     track.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.webcamPosition"]')!,
@@ -362,6 +363,13 @@ it('keeps camera markers on the source axis and does not create hide intervals t
     { kind: 'webcam-hidden', id: 'hidden' },
     undefined
   );
+  pointer(markers[1]!, 'pointerdown', 600);
+  pointer(markers[1]!, 'pointerup', 600);
+  expect(editor.select).toHaveBeenLastCalledWith(
+    { kind: 'webcam-position', id: 'position' },
+    undefined
+  );
+  expect(editor.navigate).not.toHaveBeenCalled();
   act(() => markers[1]!.click());
   expect(editor.navigate).toHaveBeenCalledWith('position');
   pointer(markers[1]!, 'pointerdown', 600);

@@ -55,6 +55,8 @@ import {
   reviewSelectionSeekTarget,
   reviewSelectionSourceTime,
   useReviewSelection,
+  type ReviewSelectionSeekIntent,
+  type ReviewTimelinePointerCapture,
 } from './use-review-selection';
 import { useReviewEditorWiring } from './use-review-wiring';
 import { useReviewEditingTools } from './use-review-editing';
@@ -128,21 +130,25 @@ export function useReviewEditorState(resource: LoadedReview, mappedOriginal = fa
       core.setMessage(translate(simpleEditConflictMessageKey(conflict))),
     cuts,
   });
-  core.selectionNavigation.current = (selection, context) => {
+  core.selectionNavigation.current = (selection, context, intent) => {
     const currentDocument = core.session.getSnapshot().document;
     const currentAdvanced = core.advancedState.readCurrent();
-    const target = reviewSelectionSeekTarget(selection, {
-      document: currentDocument,
-      advanced: currentAdvanced,
-      duration: context.scope.sourceDuration,
-      markers: wiring.projected.markers,
-      sourceTime: reviewCommandSourceTime(context) ?? NaN,
-      resultTime: context.position.resultTime ?? NaN,
-      segments: buildReviewTimeMap(
-        context.scope.sourceDuration,
-        resolveQuickEditEffectiveEdits(currentDocument.edits, currentAdvanced.ui.mode)
-      ),
-    });
+    const target = reviewSelectionSeekTarget(
+      selection,
+      {
+        document: currentDocument,
+        advanced: currentAdvanced,
+        duration: context.scope.sourceDuration,
+        markers: wiring.projected.markers,
+        sourceTime: reviewCommandSourceTime(context) ?? NaN,
+        resultTime: context.position.resultTime ?? NaN,
+        segments: buildReviewTimeMap(
+          context.scope.sourceDuration,
+          resolveQuickEditEffectiveEdits(currentDocument.edits, currentAdvanced.ui.mode)
+        ),
+      },
+      intent
+    );
     if (target?.domain === 'result') core.seekResult(target.time);
     else if (target) core.seek(target.time, false);
   };
@@ -477,16 +483,18 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
   });
   const beforeAction = (action: () => void) => {
     if (!annotationEffects.hasPending()) return base.beforeAction(action);
+    const wrapped = base.wrapTimelinePointer(action);
     void annotationEffects
       .flush()
-      .then(() => base.beforeAction(action))
+      .then(() => base.admitAction(wrapped))
       .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed')));
   };
   const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) => {
     if (!annotationEffects.hasPending()) return base.beforeNoteSwitch(action, options);
+    const wrapped = base.wrapTimelinePointer(action);
     void annotationEffects
       .flush()
-      .then(() => base.beforeNoteSwitch(action, options))
+      .then(() => base.admitNoteSwitch(wrapped, options))
       .catch(() => base.setMessage(translate('gallery.videoReview.saveFailed')));
   };
   base.commandAdmission.current = beforeAction;
@@ -527,7 +535,7 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
       action: () => Promise<unknown>,
       success?: string,
       options?: { durableNote: true }
-    ) => {
+    ): Promise<unknown> => {
       try {
         await annotationEffects.flush();
         return await base.run(action, success, options);
@@ -567,8 +575,107 @@ function useReviewEditorBase(resource: LoadedReview) {
     readUIIntent(): { position: ReviewCommandContext['position']; playing: boolean };
   } | null>(null);
   const selectionNavigation = useRef<
-    (selection: ReviewSelection, context: ReviewCommandContext) => void
+    (
+      selection: ReviewSelection,
+      context: ReviewCommandContext,
+      intent?: ReviewSelectionSeekIntent
+    ) => void
   >(() => {});
+  type PendingTimelinePointer = {
+    pointerId: number;
+    startX: number;
+    displayTime: number;
+    cancelled: boolean;
+  };
+  const pendingTimelinePointer = useRef<PendingTimelinePointer | null>(null);
+  const activeTimelinePointer = useRef<PendingTimelinePointer | null>(null);
+  const scopedTimelinePointer = useRef<PendingTimelinePointer | null>(null);
+  const timelinePointer = useMemo<ReviewTimelinePointerCapture>(
+    () => ({
+      capture: (pointerId, startX, displayTime) => {
+        if (pendingTimelinePointer.current) pendingTimelinePointer.current.cancelled = true;
+        if (activeTimelinePointer.current) activeTimelinePointer.current.cancelled = true;
+        const entry: PendingTimelinePointer = {
+          pointerId,
+          startX,
+          displayTime,
+          cancelled: false,
+        };
+        pendingTimelinePointer.current = entry;
+        activeTimelinePointer.current = entry;
+      },
+      move: (pointerId, clientX) => {
+        const active = activeTimelinePointer.current;
+        if (active && active.pointerId === pointerId && Math.abs(clientX - active.startX) > 3) {
+          active.cancelled = true;
+          activeTimelinePointer.current = null;
+          if (pendingTimelinePointer.current === active) pendingTimelinePointer.current = null;
+        }
+      },
+      release: (pointerId) => {
+        const active = activeTimelinePointer.current;
+        if (active && active.pointerId === pointerId) activeTimelinePointer.current = null;
+      },
+      clear: (pointerId) => {
+        const current = pendingTimelinePointer.current;
+        if (current && (pointerId === undefined || current.pointerId === pointerId)) {
+          current.cancelled = true;
+          pendingTimelinePointer.current = null;
+        }
+        const active = activeTimelinePointer.current;
+        if (active && (pointerId === undefined || active.pointerId === pointerId)) {
+          active.cancelled = true;
+          activeTimelinePointer.current = null;
+        }
+      },
+    }),
+    []
+  );
+  const abandonTimelinePointer = useCallback((pointerId: number) => {
+    const pending = pendingTimelinePointer.current;
+    if (pending && pending.pointerId === pointerId) {
+      pending.cancelled = true;
+      pendingTimelinePointer.current = null;
+    }
+    const active = activeTimelinePointer.current;
+    if (active && active.pointerId === pointerId) activeTimelinePointer.current = null;
+  }, []);
+  const takeTimelinePointerEntry = () => {
+    if (scopedTimelinePointer.current) {
+      const entry = scopedTimelinePointer.current;
+      scopedTimelinePointer.current = null;
+      return !entry.cancelled ? entry : null;
+    }
+    const entry = pendingTimelinePointer.current;
+    pendingTimelinePointer.current = null;
+    return entry && !entry.cancelled ? entry : null;
+  };
+  const consumeTimelinePointer = (): ReviewSelectionSeekIntent | undefined => {
+    const entry = takeTimelinePointerEntry();
+    return entry ? { kind: 'timeline-pointer', displayTime: entry.displayTime } : undefined;
+  };
+  const wrapTimelinePointer = (action: () => void) => {
+    const captured = takeTimelinePointerEntry();
+    if (!captured) return action;
+    return () => {
+      scopedTimelinePointer.current = captured.cancelled ? null : captured;
+      let consumed = false;
+      try {
+        action();
+      } finally {
+        consumed = scopedTimelinePointer.current !== captured;
+        scopedTimelinePointer.current = null;
+      }
+      if (
+        !consumed &&
+        !captured.cancelled &&
+        activeTimelinePointer.current === captured &&
+        !pendingTimelinePointer.current
+      ) {
+        pendingTimelinePointer.current = captured;
+      }
+    };
+  };
   const beforeEdit = useCallback(() => stopForEdit.current(), []);
   const advancedState = useReviewAdvanced(session, beforeEdit);
   const advanced = advancedState.advanced;
@@ -640,12 +747,14 @@ function useReviewEditorBase(resource: LoadedReview) {
   const speechGuard = speechGuardRef.current;
   const performAction = async (action: () => Promise<boolean>): Promise<boolean | undefined> =>
     await speechGuard.perform(async () => await transitions.perform(action));
-  const beforeAction: typeof transitions.beforeAction = (action) => {
+  const admitAction = (action: () => void) =>
     void speechGuard.perform(() => transitions.beforeAction(action));
-  };
-  const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) => {
+  const admitNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) =>
     void speechGuard.perform(() => transitions.performNoteSwitch(action, options));
-  };
+  const beforeAction: typeof transitions.beforeAction = (action) =>
+    admitAction(wrapTimelinePointer(action));
+  const beforeNoteSwitch = (action: () => void, options?: ReviewNoteSwitchOptions) =>
+    admitNoteSwitch(wrapTimelinePointer(action), options);
   const commandAdmission = useRef(beforeAction);
   commandAdmission.current = beforeAction;
   const commandRead = useRef<() => Omit<ReviewCommandContext, 'position'> | null>(() => null);
@@ -688,8 +797,11 @@ function useReviewEditorBase(resource: LoadedReview) {
   commandPort.current = commands;
   const setActiveSelection = (
     next: SetStateAction<ReviewSelection>,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
   ) => {
+    const consumedPointer = consumeTimelinePointer();
+    const resolvedIntent = intent ?? consumedPointer;
     const selection = typeof next === 'function' ? next(activeSelectionRef.current) : next;
     const apply = (captured?: ReviewCommandContext) => {
       advancedState.endTyping();
@@ -701,7 +813,7 @@ function useReviewEditorBase(resource: LoadedReview) {
       )
         setPendingKeyPress(null);
       if (typeof next !== 'function' && selection.kind !== 'none' && captured)
-        selectionNavigation.current(selection, captured);
+        selectionNavigation.current(selection, captured, resolvedIntent);
       activeSelectionRef.current = selection;
       selectActive(selection);
     };
@@ -712,11 +824,11 @@ function useReviewEditorBase(resource: LoadedReview) {
     const commands = commandPort.current;
     if (!commands) return;
     if (context) {
-      const intent = commandRuntime.current?.readUIIntent();
+      const intentState = commandRuntime.current?.readUIIntent();
       if (
         !commands.isCurrent(context, 'source') ||
-        !intent ||
-        !reviewCommandCanPublishSelection(context, intent.position, intent.playing)
+        !intentState ||
+        !reviewCommandCanPublishSelection(context, intentState.position, intentState.playing)
       )
         return false;
       apply(context);
@@ -765,6 +877,12 @@ function useReviewEditorBase(resource: LoadedReview) {
     readSelection: () => selectionRef.current,
     readActiveSelection: () => activeSelectionRef.current,
     selectionNavigation,
+    timelinePointer,
+    abandonTimelinePointer,
+    consumeTimelinePointer,
+    wrapTimelinePointer,
+    admitAction,
+    admitNoteSwitch,
     source,
     snapshot,
     composer,
@@ -1049,7 +1167,12 @@ function assembleReviewEditorState(
             core.setSelection({ kind: 'point', time });
         });
     },
-    selectComment: (annotation: ReviewAnnotation, options?: { edit?: boolean; seek?: boolean }) => {
+    selectComment: (
+      annotation: ReviewAnnotation,
+      options?: { edit?: boolean; seek?: boolean; intent?: ReviewSelectionSeekIntent }
+    ) => {
+      const consumedPointer = core.consumeTimelinePointer();
+      const resolvedIntent = options?.intent ?? consumedPointer;
       const current = composer.getCurrent().annotation;
       if (current && current.id === annotation.id) {
         if (options?.seek) {
@@ -1075,7 +1198,7 @@ function assembleReviewEditorState(
       core.beforeNoteSwitch(() => {
         core.commands.admit(context, (accepted) => {
           comments.select(annotation, accepted);
-          setActiveSelection({ kind: 'annotation', id: annotation.id }, accepted);
+          setActiveSelection({ kind: 'annotation', id: annotation.id }, accepted, resolvedIntent);
           if (options?.seek) {
             const target =
               annotation.anchor.kind === 'point' ? annotation.anchor.time : annotation.anchor.start;
@@ -1167,7 +1290,7 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
   };
   const [message, setMessage] = useState<string | null>(null);
   const raw = async (action: () => Promise<unknown>, success?: string, deferBusy?: true) => {
-    if (busyRef.current) return;
+    if (busyRef.current) return false;
     busyRef.current = true;
     // Keep action admission synchronous. Show the lock only if the write outlasts the gesture.
     const busyTimer = deferBusy ? setTimeout(() => updateBusy(true), 180) : undefined;
@@ -1176,8 +1299,10 @@ function useReviewActionStatus(composer: ReturnType<typeof useReviewComposer>) {
     try {
       await action();
       if (success) setMessage(success);
+      return true;
     } catch {
       setMessage(translate('gallery.videoReview.saveFailed'));
+      return false;
     } finally {
       clearTimeout(busyTimer);
       setBusy(false);

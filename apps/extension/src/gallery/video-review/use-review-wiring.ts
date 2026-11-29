@@ -39,7 +39,10 @@ import { useReviewAudio } from './use-review-audio';
 import type { useReviewEdits } from './use-edits';
 import { useReviewEditorShortcuts } from './use-review-shortcuts';
 import { reviewTimelineNavigationBounds } from './track-projection';
-import { useReviewSelectionLifecycle } from './use-review-selection';
+import {
+  useReviewSelectionLifecycle,
+  type ReviewSelectionSeekIntent,
+} from './use-review-selection';
 import type { useReviewZoomEditor } from './zoom-editor';
 import { removeReviewWebcamItem } from './webcam-editor';
 import { deleteReviewCursorMotionPoint } from './cursor-motion-editor';
@@ -84,7 +87,8 @@ export function useReviewEditorWiring(args: {
   activeSelection: ReviewSelection;
   setActiveSelection(
     next: SetStateAction<ReviewSelection>,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
   ): void | boolean;
   pendingKeyPressId?: string | null | undefined;
   discardPendingKeyPress?: (() => void) | undefined;

@@ -14,7 +14,7 @@ for (const variant of [
   }) => {
     const host = await startHostServer();
     const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
-    const dialog = page.locator('dialog');
+    const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
     const button = (key: Parameters<typeof translate>[0]) =>
       dialog.getByRole('button', { name: label(key), exact: true });
     const field = dialog.getByRole('textbox', {
@@ -22,6 +22,32 @@ for (const variant of [
       exact: true,
     });
     const rows = dialog.locator('.review-inspector-list > li');
+    const addComment = dialog.locator('[data-ui="gallery.videoReview.feedAddComment"]');
+    const openNewNote = async () => {
+      if (!(await addComment.isVisible())) {
+        await button('gallery.videoReview.comments').click();
+      }
+      await addComment.click();
+    };
+    const closeReview = async () => {
+      const close = button('common.actions.close');
+      if (await close.isVisible()) {
+        await close.click();
+      } else {
+        await button('gallery.videoReview.moreActions').click();
+        await page
+          .getByRole('menuitem', { name: label('common.actions.close'), exact: true })
+          .click();
+      }
+      await expect(dialog).toHaveCount(0);
+    };
+    const reopenReview = async () => {
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await page
+        .getByRole('dialog', { name: 'beta-v1.webm', exact: true })
+        .getByRole('button', { name: /^beta-v1\.webm / })
+        .click();
+    };
     try {
       await page.setViewportSize({ width: 1280, height: 720 });
       await applyHarnessBootstrap(page, {
@@ -37,41 +63,49 @@ for (const variant of [
       await page.reload();
       await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-      await button('gallery.videoReview.addComment').first().click();
+      await openNewNote();
       await field.fill('Existing note');
       await button('gallery.videoReview.save').click();
-      await button('gallery.videoReview.addComment').first().click();
+      await openNewNote();
       await field.fill('Automatic note');
       await page.keyboard.press('Tab');
       await expect(field).toBeVisible();
-      await rows.first().hover();
-      await rows
-        .first()
+      const existingRow = rows.filter({ hasText: 'Existing note' });
+      await existingRow.hover();
+      await existingRow
         .getByRole('button', { name: label('gallery.videoReview.editComment'), exact: true })
         .click();
       await expect(rows).toHaveCount(2);
       await expect(field).toHaveValue('Existing note');
       await button('gallery.videoReview.discard').click();
       await button('gallery.videoReview.advancedEditing').click();
-      await button('gallery.videoReview.addComment').first().click();
+      await openNewNote();
       await field.fill('Before Scene');
-      await button('gallery.videoReview.scene').click();
+      await dialog
+        .locator('[data-review-header-track="source"] [data-review-track-select]')
+        .click();
       await expect(field).toHaveCount(0);
-      await expect(button('gallery.videoReview.scene')).toHaveAttribute('aria-pressed', 'true');
-      await button('gallery.videoReview.addComment').first().click();
+      const canvasTab = dialog.getByRole('tab', {
+        name: label('gallery.videoReview.canvas'),
+        exact: true,
+      });
+      await canvasTab.click();
+      await expect(canvasTab).toHaveAttribute('aria-selected', 'true');
+      await expect(dialog.locator('[data-ui="gallery.videoReview.canvasSettings"]')).toBeVisible();
+      await openNewNote();
       await field.fill('Before Export');
       await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
       await expect(dialog.locator('[data-ui="gallery.videoReview.exportSection"]')).toBeVisible();
       await expect(field).toHaveCount(0);
-      await button('gallery.videoReview.addComment').first().click();
+      await openNewNote();
       await field.fill('Before keyboard seek');
       await dialog.locator('[data-ui="gallery.videoReview.timePlane"]').focus();
       await page.keyboard.press('End');
       await expect(field).toHaveCount(0);
-      await button('gallery.videoReview.addComment').first().click();
+      await openNewNote();
       await field.fill('Before Back');
-      await button('common.actions.close').click();
-      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await closeReview();
+      await reopenReview();
       await button('gallery.videoReview.comments').click();
       await expect(rows).toHaveCount(6);
       for (const text of [
@@ -84,13 +118,13 @@ for (const variant of [
       ]) {
         await expect(rows.filter({ hasText: text })).toHaveCount(1);
       }
-      await button('gallery.videoReview.addComment').first().click();
+      await openNewNote();
       await field.fill('   ');
-      await button('common.actions.close').click();
-      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await closeReview();
+      await reopenReview();
       await button('gallery.videoReview.comments').click();
       await expect(rows).toHaveCount(6);
-      await button('common.actions.close').click();
+      await closeReview();
     } finally {
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }
@@ -885,11 +919,14 @@ test('drags a standalone transition over a cut and across a freeze without chang
     });
     await expect.poll(brightness).toBeGreaterThan(40);
     await page.screenshot({ path: info.outputPath('transition-over-freeze.png'), fullPage: false });
+    const rulerBox = (await ruler.boundingBox())!;
+    const duration = Number(await plane.getAttribute('aria-valuemax'));
     const plate = (await transition.boundingBox())!;
+    const clickedTime = ((plate.x + plate.width / 4 - rulerBox.x) / rulerBox.width) * duration;
     await transition.click({ position: { x: plate.width / 4, y: plate.height / 2 } });
     await expect
       .poll(async () => Number(await plane.getAttribute('aria-valuenow')))
-      .toBeCloseTo(savedStart, 1);
+      .toBeCloseTo(clickedTime, 1);
     const settings = dialog.locator('[data-ui="gallery.videoReview.cutTransition"]');
     const preset = settings.getByRole('button', { name: 'Transition', exact: true });
     if (!(await preset.isVisible()))

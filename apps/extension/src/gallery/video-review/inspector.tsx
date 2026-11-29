@@ -48,6 +48,7 @@ import {
   useState,
   type AnimationEvent as ReactAnimationEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from 'react';
@@ -136,7 +137,6 @@ export function ReviewInspector(props: {
   const previewHost = useRef<HTMLDivElement>(null);
   const inspectorRef = useRef<HTMLElement>(null);
   const backButtonRef = useRef<HTMLButtonElement>(null);
-  const headerAddButtonRef = useRef<HTMLButtonElement>(null);
   const [actionTrayHost, setActionTrayHost] = useState<HTMLDivElement | null>(null);
   const [selectedHeaderSectionHost, setSelectedHeaderSectionHost] =
     useState<HTMLSpanElement | null>(null);
@@ -335,10 +335,6 @@ export function ReviewInspector(props: {
     );
     if (isControlFocusable(feedAdd)) {
       feedAdd.focus({ preventScroll: true });
-      return;
-    }
-    if (isControlFocusable(headerAddButtonRef.current)) {
-      headerAddButtonRef.current.focus({ preventScroll: true });
     }
   }, [props.editingId, props.busy, props.annotations, shown]);
   return (
@@ -404,7 +400,6 @@ export function ReviewInspector(props: {
                 {...props}
                 onBack={props.onBack}
                 backButtonRef={backButtonRef}
-                headerAddButtonRef={headerAddButtonRef}
                 navTransition={navTransition}
                 actionMenu={
                   <ReviewInspectorActionMenu
@@ -549,6 +544,36 @@ export function ReviewInspector(props: {
                 )}
               </ReviewInspectorActionTrayContext>
             </div>
+            {!recordingShown && shown === 'comments' ? (
+              <div
+                data-ui="gallery.videoReview.notesFooter"
+                className="shrink-0 border-t border-[var(--sniptale-color-border-soft)] pt-2"
+              >
+                <ReviewButton
+                  label={translate(
+                    props.rangeSelected
+                      ? 'gallery.videoReview.commentRange'
+                      : 'gallery.videoReview.addComment'
+                  )}
+                  disabled={props.busy || !!props.recording}
+                  className={`${reviewTextButtonClassName} !w-full justify-center`}
+                  data-ui="gallery.videoReview.feedAddComment"
+                  onPointerDown={(event) => {
+                    if (event.button === 0) event.preventDefault();
+                  }}
+                  onClick={() => props.onAdd()}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>
+                    {translate(
+                      props.rangeSelected
+                        ? 'gallery.videoReview.commentRange'
+                        : 'gallery.videoReview.addComment'
+                    )}
+                  </span>
+                </ReviewButton>
+              </div>
+            ) : null}
             {props.recording ? (
               <div
                 hidden={!recordingShown}
@@ -736,6 +761,9 @@ function ReviewAnnotationList(props: {
   onDelete(value: ReviewAnnotation): void;
 }) {
   const list = useRef<HTMLOListElement>(null);
+  const keepComposerFocusOnPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button === 0 && props.composer) event.preventDefault();
+  };
   return (
     <ol ref={list} tabIndex={-1} className="review-inspector-list space-y-2">
       {props.annotations.map((annotation) => (
@@ -764,6 +792,7 @@ function ReviewAnnotationList(props: {
                   title={translate('gallery.videoReview.seekComment')}
                   disabled={props.busy}
                   className="review-note-timestamp text-xs tabular-nums"
+                  onPointerDown={keepComposerFocusOnPointerDown}
                   onClick={(event) => {
                     event.stopPropagation();
                     (props.onSeek ?? props.onSelect)(annotation);
@@ -778,6 +807,7 @@ function ReviewAnnotationList(props: {
                   data-note-row={annotation.id}
                   className="review-note-body mt-1 block w-full text-left"
                   aria-pressed={props.selectedId === annotation.id}
+                  onPointerDown={keepComposerFocusOnPointerDown}
                   onClick={() => props.onSelect(annotation)}
                   onDoubleClick={() => props.onEdit(annotation)}
                 >
@@ -791,6 +821,7 @@ function ReviewAnnotationList(props: {
                   label={translate('gallery.videoReview.editComment')}
                   disabled={props.busy}
                   className={reviewIconButtonClassName}
+                  onPointerDown={keepComposerFocusOnPointerDown}
                   onClick={() => props.onEdit(annotation)}
                 >
                   <Pencil size={16} />
@@ -801,6 +832,7 @@ function ReviewAnnotationList(props: {
                     disabled={props.busy}
                     className={reviewIconButtonClassName}
                     data-note-delete
+                    onPointerDown={keepComposerFocusOnPointerDown}
                     onClick={(event) => {
                       // Busy disables this action before its row disappears.
                       if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
@@ -875,38 +907,10 @@ function ReviewInspectorFooter(
   );
 }
 
-/** The note feed owns note creation, empty state and row actions. */
+/** The note feed owns empty state, row actions, and bottom new-note composition. */
 function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
   return (
     <>
-      {!props.annotations.some((note) => note.id === props.editingId) ? props.composer : null}
-      {!props.composer ? (
-        <div className="space-y-2">
-          {!props.settingsAvailable && !props.selectionLabel ? (
-            <h3 className="text-sm font-semibold">{translate('gallery.videoReview.comments')}</h3>
-          ) : null}
-          <ReviewButton
-            label={translate(
-              props.rangeSelected
-                ? 'gallery.videoReview.commentRange'
-                : 'gallery.videoReview.addComment'
-            )}
-            disabled={props.busy || !!props.composer}
-            className={`${reviewTextButtonClassName} !w-full justify-center`}
-            data-ui="gallery.videoReview.feedAddComment"
-            onClick={() => props.onAdd()}
-          >
-            <Plus size={16} aria-hidden="true" />
-            <span>
-              {translate(
-                props.rangeSelected
-                  ? 'gallery.videoReview.commentRange'
-                  : 'gallery.videoReview.addComment'
-              )}
-            </span>
-          </ReviewButton>
-        </div>
-      ) : null}
       {!props.annotations.length && !props.composer ? (
         <p className="text-sm text-[var(--sniptale-color-text-muted)]">
           {translate('gallery.videoReview.commentsEmpty')}
@@ -924,6 +928,7 @@ function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
         onEdit={props.onEdit}
         onDelete={props.onDelete}
       />
+      {!props.annotations.some((note) => note.id === props.editingId) ? props.composer : null}
     </>
   );
 }
@@ -954,7 +959,6 @@ function ReviewInspectorHeader(
     presentation: 'all' | 'sections';
     onPresentationChange(): void;
     backButtonRef: RefObject<HTMLButtonElement | null>;
-    headerAddButtonRef: RefObject<HTMLButtonElement | null>;
     navTransition: 'forward' | 'back' | null;
   }
 ) {
@@ -1045,32 +1049,6 @@ function ReviewInspectorHeader(
         )}
       </div>
 
-      {props.section === 'comments' ? (
-        <ContentToolbarButton
-          ref={props.headerAddButtonRef}
-          type="button"
-          tone="utility"
-          size="compact"
-          dataUi="gallery.videoReview.headerAddComment"
-          title={translate(
-            props.rangeSelected
-              ? 'gallery.videoReview.newCommentRange'
-              : 'gallery.videoReview.newComment'
-          )}
-          aria-label={translate(
-            props.rangeSelected
-              ? 'gallery.videoReview.newCommentRange'
-              : 'gallery.videoReview.newComment'
-          )}
-          disabled={props.busy || !!props.recording}
-          onPointerDown={(event) => {
-            if (event.button === 0) event.preventDefault();
-          }}
-          onClick={() => props.onAdd()}
-        >
-          <Plus size={16} aria-hidden="true" />
-        </ContentToolbarButton>
-      ) : null}
       {props.section === 'selected' && props.hasMultipleSections ? (
         <ContentToolbarButton
           type="button"

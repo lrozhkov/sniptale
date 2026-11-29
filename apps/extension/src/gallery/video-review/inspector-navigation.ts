@@ -162,8 +162,13 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     return current;
   };
   const scroll = useRef<HTMLDivElement>(null);
+  const previousScrollSection = useRef<Section>(section);
   useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = 0;
+    const sectionChanged = previousScrollSection.current !== section;
+    previousScrollSection.current = section;
+    if (scroll.current && (sectionChanged || section !== 'comments')) {
+      scroll.current.scrollTop = 0;
+    }
   }, [contextKey, section]);
   const previousSettings = useRef(props.settingsAvailable);
   const previousContextKey = useRef(contextKey);

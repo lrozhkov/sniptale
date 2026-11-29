@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReviewAnchor } from '../../features/video/review/types';
 import { ReviewTimelineHoverGuide } from './timeline-hover';
 import { ReviewTimeline } from './timeline';
+import { ReviewTimelinePointerCaptureContext } from './use-review-selection';
 import * as i18n from '../../platform/i18n';
 import { useReviewTimelineNavigation, useReviewTimelineGeometry } from './timeline-geometry';
 vi.mock('../../platform/i18n', async (importOriginal) => ({
@@ -1206,6 +1207,120 @@ it('resizes an interval inside freeze time, pauses before drafting and commits o
     result: { start: 1.5, end: 3 },
   });
   expect(geometry).toHaveBeenCalledOnce();
+});
+
+it('keeps live pointer capture to one geometry read on selection targets and zero on resize handles', () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 1,
+    end: 1,
+    requestedStart: 1,
+    requestedEnd: 1,
+    duration: 2,
+    frameTime: 0.98,
+    frameDuration: 0.04,
+  };
+  const timelinePointer = {
+    capture: vi.fn(),
+    move: vi.fn(),
+    release: vi.fn(),
+    clear: vi.fn(),
+  };
+  const props: Parameters<typeof ReviewTimeline>[0] = {
+    duration: 4,
+    time: 1,
+    resultTime: 2,
+    playing: false,
+    selection: { kind: 'point', time: 1 },
+    annotations: [],
+    edits: [freeze],
+    markers: [],
+    playbackRange: { start: 1, end: 1, result: { start: 1, end: 3 } },
+    onPlaybackRange: vi.fn(),
+    onSeek: vi.fn(),
+    onSelect: vi.fn(),
+    onPlay: vi.fn(),
+    onMarker: vi.fn(),
+    onComment: vi.fn(),
+  };
+  act(() =>
+    environment.root!.render(
+      <ReviewTimelinePointerCaptureContext.Provider value={timelinePointer}>
+        <ReviewTimeline {...props} />
+      </ReviewTimelinePointerCaptureContext.Provider>
+    )
+  );
+  const host = environment.host!;
+  const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const gutter = parseFloat(plane.style.getPropertyValue('--review-track-gutter'));
+  const geometry = vi.fn(() => new DOMRect(100, 0, 600 + gutter, 400));
+  Object.assign(plane, { getBoundingClientRect: geometry });
+
+  const rangeHandle = host.querySelector<HTMLElement>('[data-playback-range-edge="start"]')!;
+  Object.assign(rangeHandle, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  act(() =>
+    rangeHandle.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 300, button: 0 })
+    )
+  );
+  expect(geometry).toHaveBeenCalledOnce();
+  expect(timelinePointer.capture).not.toHaveBeenCalled();
+  expect(timelinePointer.clear).toHaveBeenCalled();
+
+  geometry.mockClear();
+  timelinePointer.capture.mockClear();
+  timelinePointer.clear.mockClear();
+
+  const freezeBody = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.freezeBlock"] button:not([data-edge])'
+  )!;
+  const freezePointerDown = new MouseEvent('pointerdown', {
+    bubbles: true,
+    clientX: 100 + gutter + 300,
+    button: 0,
+  });
+  Object.defineProperty(freezePointerDown, 'pointerId', { value: 7 });
+  act(() => freezeBody.dispatchEvent(freezePointerDown));
+  expect(geometry).toHaveBeenCalledOnce();
+  expect(timelinePointer.capture).toHaveBeenCalledExactlyOnceWith(7, 100 + gutter + 300, 3);
+  const stopBubble = (event: Event) => event.stopPropagation();
+  freezeBody.addEventListener('pointerup', stopBubble);
+  const freezePointerUp = new MouseEvent('pointerup', {
+    bubbles: true,
+    clientX: 100 + gutter + 300,
+    button: 0,
+  });
+  Object.defineProperty(freezePointerUp, 'pointerId', { value: 7 });
+  act(() => freezeBody.dispatchEvent(freezePointerUp));
+  freezeBody.removeEventListener('pointerup', stopBubble);
+  expect(timelinePointer.release).toHaveBeenCalledExactlyOnceWith(7);
+
+  geometry.mockClear();
+  timelinePointer.capture.mockClear();
+  timelinePointer.clear.mockClear();
+
+  const freezeBlock = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.freezeBlock"]'
+  )!;
+  Object.assign(freezeBlock, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const freezeEdge = freezeBlock.querySelector<HTMLElement>('[data-edge="end"]')!;
+  act(() =>
+    freezeEdge.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 100 + gutter + 300, button: 0 })
+    )
+  );
+  expect(geometry).not.toHaveBeenCalled();
+  expect(timelinePointer.capture).not.toHaveBeenCalled();
+  expect(timelinePointer.clear).toHaveBeenCalledOnce();
 });
 
 it('keeps event lane presentation asleep for seek-only parent updates and publishes the latest marker action', () => {

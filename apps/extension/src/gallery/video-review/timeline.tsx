@@ -43,7 +43,7 @@ import { ReviewTrackRow, ReviewTrackCuts, reviewTrackMetrics } from './track-row
 import { createTrackProjection } from './track-projection';
 import { ReviewPlayhead, ReviewRulerRow, ReviewToolbar } from './timeline-chrome';
 import { ReviewSourceLane } from './timeline-selection';
-import type { ReactNode, CSSProperties } from 'react';
+import type { ReactNode, CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
   ReviewAnchor,
@@ -53,7 +53,11 @@ import type {
 } from '../../features/video/review/types';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import { ReviewTelemetryStrip, type ReviewCursorTimelineInteractions } from './timeline-telemetry';
-import { useReviewTimelinePlaneDrag } from './timeline-drag';
+import { planeTimeFromBounds, useReviewTimelinePlaneDrag } from './timeline-drag';
+import {
+  ReviewTimelinePointerCaptureContext,
+  type ReviewTimelinePointerCapture,
+} from './use-review-selection';
 import { useReviewTimelineHover, type ReviewPlacementHints } from './timeline-hover';
 import {
   useReviewTimelineGeometry,
@@ -164,6 +168,57 @@ type TimelineProps = ReviewCursorTimelineInteractions & {
   onComment(annotation: ReviewAnnotation): void;
 };
 
+const TIMELINE_POINTER_EXCLUDED = [
+  '[data-ui="gallery.videoReview.ruler"]',
+  '[data-ui="gallery.videoReview.trackHeader"]',
+  '[data-playback-range-edge]',
+  '[data-edge]',
+  '[data-audio-edge]',
+  '[data-zoom-edge]',
+  '[data-motion-edge]',
+  '[data-press-edge]',
+  '[data-annotation-effect-edge]',
+  '[data-dragging="true"]',
+].join(',');
+
+const TIMELINE_POINTER_TARGETS = [
+  'button',
+  '[role="button"]',
+  '[data-ui="gallery.videoReview.editBlock"]',
+  '[data-ui="gallery.videoReview.freezeBlock"]',
+  '[data-ui="gallery.videoReview.sourceStyleBlock"]',
+  '[data-audio-id]',
+  '[data-text-id]',
+].join(',');
+
+function captureTimelinePointer(
+  timelinePointer: ReviewTimelinePointerCapture | null,
+  event: ReactPointerEvent<HTMLDivElement>,
+  duration: number,
+  gutter: number
+) {
+  if (!timelinePointer) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (
+    !target ||
+    target.closest(TIMELINE_POINTER_EXCLUDED) !== null ||
+    target.closest(TIMELINE_POINTER_TARGETS) === null
+  ) {
+    timelinePointer.clear();
+    return;
+  }
+  const bounds = event.currentTarget.getBoundingClientRect();
+  if (event.clientX < bounds.left + gutter) {
+    timelinePointer.clear();
+    return;
+  }
+  timelinePointer.capture(
+    event.pointerId,
+    event.clientX,
+    planeTimeFromBounds(bounds, event.clientX, duration, gutter)
+  );
+}
+
 /** One source lane, with an independent ruler/playhead rather than browser slider chrome. */
 function ReviewTimelineSurface(props: TimelineProps) {
   const { viewport, gutter, width } = useReviewTimelineGeometry();
@@ -212,6 +267,7 @@ function ReviewTimelineSurface(props: TimelineProps) {
     annotation: !!props.annotationTool,
   });
   const plane = useReviewTimelinePlaneDrag({ ...props, gutter });
+  const timelinePointer = useContext(ReviewTimelinePointerCaptureContext);
   const hover = useReviewTimelineHover({
     onPreview: props.onHoverTime,
     placementHints: props.placementHints,
@@ -325,12 +381,18 @@ function ReviewTimelineSurface(props: TimelineProps) {
             }
             onPointerDownCapture={(event) => {
               if (event.target instanceof Node && event.currentTarget.contains(event.target)) {
-                if (event.button === 0) startHoverIntent(event.pointerId);
+                if (event.button === 0) {
+                  startHoverIntent(event.pointerId);
+                  captureTimelinePointer(timelinePointer, event, props.duration, gutter);
+                } else {
+                  timelinePointer?.clear();
+                }
                 hover.clear();
               }
             }}
             onPointerDown={plane.onPointerDown}
             onPointerMoveCapture={(event) => {
+              timelinePointer?.move(event.pointerId, event.clientX);
               if (
                 event.target instanceof Element &&
                 event.target.closest('[data-playback-range-edge]')
@@ -343,6 +405,12 @@ function ReviewTimelineSurface(props: TimelineProps) {
               else hover.clear();
             }}
             onPointerMove={plane.onPointerMove}
+            onKeyDownCapture={() => {
+              timelinePointer?.clear();
+            }}
+            onClick={() => {
+              timelinePointer?.clear();
+            }}
             onBlurCapture={(event) => {
               // A pending commit makes its row inert after pointer release.
               if (
@@ -352,10 +420,16 @@ function ReviewTimelineSurface(props: TimelineProps) {
               )
                 event.currentTarget.focus({ preventScroll: true });
             }}
+            onPointerUpCapture={(event) => {
+              timelinePointer?.release(event.pointerId);
+            }}
             onPointerUp={(event) => {
               plane.onPointerUp(event);
               releaseHoverIntent(event.pointerId);
               hover.clear();
+            }}
+            onPointerCancelCapture={(event) => {
+              timelinePointer?.clear(event.pointerId);
             }}
             onPointerCancel={(event) => {
               plane.onPointerCancel();

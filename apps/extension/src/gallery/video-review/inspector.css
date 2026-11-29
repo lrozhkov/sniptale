@@ -96,11 +96,6 @@
 .review-inspector-list > li[data-editing='true']:is(:hover, :focus-within, [data-selected='true']) {
   background: transparent;
 }
-[data-ui='gallery.videoReview.inspector']
-  [data-ui='gallery.videoReview.commentComposer']
-  textarea:focus-visible {
-  outline-color: var(--sniptale-color-text-secondary);
-}
 .review-inspector-list > li:hover,
 .review-inspector-list > li:focus-within {
   background: var(--sniptale-color-surface-hover);
