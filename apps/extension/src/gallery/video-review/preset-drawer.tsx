@@ -9,6 +9,7 @@ import {
   useState,
   type ComponentPropsWithRef,
   type ComponentType,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -25,8 +26,11 @@ import './preset-drawer.css';
 type Slot = {
   target: HTMLDivElement | null;
   active: symbol | null;
+  nested: symbol | null;
   open(owner: symbol): void;
   close(owner: symbol, restoreFocus?: () => HTMLElement | null): void;
+  openNested(owner: symbol): void;
+  closeNested(owner: symbol, restoreFocus?: () => HTMLElement | null): void;
   setScope(scope: string): void;
   setTarget(target: HTMLDivElement | null): void;
 };
@@ -36,6 +40,7 @@ type DetailDrawerSlots = {
 };
 const DrawerSlot = createContext<Slot | null>(null);
 const DetailParentTitleContext = createContext<string | undefined>(undefined);
+const DetailDrawerParentContext = createContext(false);
 const DetailDrawerSlotsContext = createContext<DetailDrawerSlots | null>(null);
 const DetailDrawerBackDisabledContext = createContext<((disabled: boolean) => void) | null>(null);
 
@@ -93,40 +98,80 @@ function focusIfAvailable(element: HTMLElement | null): boolean {
 export function ReviewPresetDrawerProvider({ children }: { children: ReactNode }) {
   const [target, setNode] = useState<HTMLDivElement | null>(null);
   const [active, setActive] = useState<symbol | null>(null);
+  const [nested, setNested] = useState<symbol | null>(null);
   const activeRef = useRef<symbol | null>(null);
   activeRef.current = active;
+  const nestedRef = useRef<symbol | null>(null);
+  nestedRef.current = nested;
   const scope = useRef<string | undefined>(undefined);
   const pendingFocus = useRef<(() => HTMLElement | null) | null>(null);
+  const pendingNestedFocus = useRef<(() => HTMLElement | null) | null>(null);
   const open = useCallback((owner: symbol) => {
     pendingFocus.current = null;
+    pendingNestedFocus.current = null;
+    activeRef.current = owner;
+    nestedRef.current = null;
+    setNested(null);
     setActive(owner);
   }, []);
   const close = useCallback((owner: symbol, restoreFocus?: () => HTMLElement | null) => {
-    if (restoreFocus && activeRef.current === owner) pendingFocus.current = restoreFocus;
+    if (activeRef.current !== owner) return;
+    if (restoreFocus) pendingFocus.current = restoreFocus;
+    pendingNestedFocus.current = null;
+    activeRef.current = null;
+    nestedRef.current = null;
+    setNested(null);
     setActive((current) => (current === owner ? null : current));
+  }, []);
+  const openNested = useCallback((owner: symbol) => {
+    pendingNestedFocus.current = null;
+    nestedRef.current = owner;
+    setNested(owner);
+  }, []);
+  const closeNested = useCallback((owner: symbol, restoreFocus?: () => HTMLElement | null) => {
+    if (nestedRef.current !== owner) return;
+    if (restoreFocus) pendingNestedFocus.current = restoreFocus;
+    nestedRef.current = null;
+    setNested((current) => (current === owner ? null : current));
   }, []);
   const setScope = useCallback((next: string) => {
     if (next === scope.current) return;
     scope.current = next;
-    pendingFocus.current = null;
-    setActive(null);
+    if (activeRef.current !== null || nestedRef.current !== null) {
+      pendingFocus.current = null;
+      pendingNestedFocus.current = null;
+      activeRef.current = null;
+      nestedRef.current = null;
+      setNested(null);
+      setActive(null);
+    }
   }, []);
   const setTarget = useCallback((node: HTMLDivElement | null) => {
     setNode(node);
     if (!node) {
       pendingFocus.current = null;
+      pendingNestedFocus.current = null;
+      activeRef.current = null;
+      nestedRef.current = null;
+      setNested(null);
       setActive(null);
     }
   }, []);
   useLayoutEffect(() => {
+    const resolveNested = pendingNestedFocus.current;
+    if (resolveNested) {
+      pendingNestedFocus.current = null;
+      if (nested === null && active !== null) focusIfAvailable(resolveNested());
+    }
     const resolve = pendingFocus.current;
-    if (!resolve) return;
-    pendingFocus.current = null;
-    if (active === null) focusIfAvailable(resolve());
-  }, [active]);
+    if (resolve) {
+      pendingFocus.current = null;
+      if (active === null) focusIfAvailable(resolve());
+    }
+  }, [active, nested]);
   const slot = useMemo<Slot>(
-    () => ({ target, active, open, close, setScope, setTarget }),
-    [active, close, open, setScope, setTarget, target]
+    () => ({ target, active, nested, open, close, openNested, closeNested, setScope, setTarget }),
+    [active, close, closeNested, nested, open, openNested, setScope, setTarget, target]
   );
   return <DrawerSlot value={slot}>{children}</DrawerSlot>;
 }
@@ -215,6 +260,8 @@ export function ReviewInspectorDetailDrawer(props: {
   onRelease.current = props.onRelease;
   const restoreFocusRef = useRef(props.restoreFocus);
   restoreFocusRef.current = props.restoreFocus;
+  const hasNestedRef = useRef(false);
+  hasNestedRef.current = Boolean(slot?.nested);
   const open = slot ? slot.active === owner.current : true;
   const hasPrevious = Boolean(props.previous);
   const hasNext = Boolean(props.next);
@@ -246,7 +293,10 @@ export function ReviewInspectorDetailDrawer(props: {
   useLayoutEffect(() => {
     if (open) {
       const active = activeElementFor(drawerNode.current);
-      if (wasOpen.current || !active || !drawerNode.current?.contains(active)) {
+      if (
+        !hasNestedRef.current &&
+        (wasOpen.current || !active || !drawerNode.current?.contains(active))
+      ) {
         back.current?.focus({ preventScroll: true });
       }
     } else {
@@ -314,6 +364,7 @@ export function ReviewInspectorDetailDrawer(props: {
       aria-labelledby={titleId}
       data-ui={props.dataUi ?? 'gallery.videoReview.pointDrawer'}
       data-local-space-activation="true"
+      inert={Boolean(slot && slot.nested !== null)}
       onKeyDown={onKeyDown}
       onBlur={(event) => {
         if (
@@ -405,13 +456,15 @@ export function ReviewInspectorDetailDrawer(props: {
         {props.chrome}
       </div>
       <div className="review-preset-scroll review-detail-scroll">
-        <DetailDrawerSlotsContext value={slots}>
-          <DetailDrawerBackDisabledContext value={setContentBackDisabled}>
-            <PreviewNumericIdleEscapeContext value={true}>
-              {props.children}
-            </PreviewNumericIdleEscapeContext>
-          </DetailDrawerBackDisabledContext>
-        </DetailDrawerSlotsContext>
+        <DetailDrawerParentContext value={true}>
+          <DetailDrawerSlotsContext value={slots}>
+            <DetailDrawerBackDisabledContext value={setContentBackDisabled}>
+              <PreviewNumericIdleEscapeContext value={true}>
+                {props.children}
+              </PreviewNumericIdleEscapeContext>
+            </DetailDrawerBackDisabledContext>
+          </DetailDrawerSlotsContext>
+        </DetailDrawerParentContext>
       </div>
       <footer className="review-preset-footer" ref={setFooterNode}>
         {props.footer}
@@ -420,6 +473,90 @@ export function ReviewInspectorDetailDrawer(props: {
   );
 
   return slot?.target ? createPortal(drawer, slot.target) : drawer;
+}
+
+/** Controlled inspector overlay sharing the drawer host, lease, and optional child layering over a detail drawer. */
+export function ReviewPresetDrawerOverlay(props: {
+  nested?: boolean | undefined;
+  restoreOnRemoval?: boolean | undefined;
+  onRelease?: (() => void) | undefined;
+  restoreFocus?: (() => HTMLElement | null) | undefined;
+  children(controls: {
+    containerRef: (node: HTMLElement | null) => void;
+    markRestoreFocus: () => void;
+    onBlur: (event: FocusEvent<HTMLElement>) => void;
+  }): ReactNode;
+}) {
+  const slot = useContext(DrawerSlot);
+  const insideDetailDrawer = useContext(DetailDrawerParentContext);
+  const isNested = Boolean((props.nested ?? insideDetailDrawer) && insideDetailDrawer);
+  const owner = useRef(Symbol());
+  const containerNode = useRef<HTMLElement | null>(null);
+  const restoreOnUnmount = useRef(false);
+  const restoreOnRemoval = useRef(props.restoreOnRemoval);
+  restoreOnRemoval.current = props.restoreOnRemoval;
+  const wasOpen = useRef(false);
+  const onRelease = useRef(props.onRelease);
+  onRelease.current = props.onRelease;
+  const restoreFocusRef = useRef(props.restoreFocus);
+  restoreFocusRef.current = props.restoreFocus;
+
+  const openSlot = isNested ? slot?.openNested : slot?.open;
+  const closeSlot = isNested ? slot?.closeNested : slot?.close;
+  const open = slot
+    ? isNested
+      ? slot.active !== null && slot.nested === owner.current
+      : slot.active === owner.current
+    : true;
+
+  const containerRef = useCallback((node: HTMLElement | null) => {
+    containerNode.current = node;
+  }, []);
+  const markRestoreFocus = useCallback(() => {
+    restoreOnUnmount.current = true;
+  }, []);
+  const onBlur = useCallback((event: FocusEvent<HTMLElement>) => {
+    if (
+      !(event.relatedTarget instanceof Node) ||
+      !event.currentTarget.contains(event.relatedTarget)
+    ) {
+      restoreOnUnmount.current = false;
+    }
+  }, []);
+
+  useLayoutEffect(() => {
+    const id = owner.current;
+    openSlot?.(id);
+    return () => {
+      const container = containerNode.current;
+      const active = activeElementFor(container);
+      const shouldRestore =
+        (restoreOnUnmount.current || restoreOnRemoval.current) &&
+        container !== null &&
+        active !== null &&
+        container.contains(active);
+      restoreOnUnmount.current = false;
+      if (closeSlot) {
+        if (shouldRestore) closeSlot(id, () => restoreFocusRef.current?.() ?? null);
+        else closeSlot(id);
+      } else if (shouldRestore) {
+        focusIfAvailable(restoreFocusRef.current?.() ?? null);
+      }
+    };
+  }, [openSlot, closeSlot]);
+
+  useLayoutEffect(() => {
+    if (!open) {
+      restoreOnUnmount.current = false;
+      if (wasOpen.current) onRelease.current?.();
+    }
+    wasOpen.current = open;
+  }, [open]);
+
+  if (!open) return null;
+
+  const content = props.children({ containerRef, markRestoreFocus, onBlur });
+  return slot?.target ? createPortal(content, slot.target) : content;
 }
 
 type TriggerProps = Pick<

@@ -46,7 +46,7 @@ import {
   useReviewPreviewPreferences,
 } from './use-preview-preferences';
 import { useReviewMusicImport } from './music-import';
-import { AudioLibraryPicker } from '../../composition/audio-library/picker';
+import { ReviewAudioLibraryDrawer } from './audio-library-drawer';
 import { ReviewPanelResizeHandle, useReviewPanelLayout } from './panel-layout';
 import { ReviewPreviewBinding, type ReviewPreviewInputs } from './preview-binding';
 import type { ReviewStageBinding } from './stage-binding';
@@ -879,7 +879,30 @@ function ReviewEditor({
               </ReviewTimelinePointerCaptureContext.Provider>
             </div>
           </div>
-          {music.drawer && <AudioLibraryPicker {...music.drawer} />}
+          {music.drawer && (
+            <ReviewAudioLibraryDrawer
+              {...music.drawer}
+              restoreOnRemoval
+              restoreFocus={() => {
+                if (music.drawer?.anchor?.isConnected) return music.drawer.anchor;
+                const openerLabel = translate(
+                  music.drawer?.lane === 'voiceover'
+                    ? 'gallery.videoReview.audioImport'
+                    : 'gallery.videoReview.musicLibrary'
+                );
+                return (
+                  Array.from(
+                    panels.timeline.current?.querySelectorAll<HTMLButtonElement>('button') ?? []
+                  ).find((button) => button.getAttribute('aria-label') === openerLabel) ?? null
+                );
+              }}
+              label={translate(
+                music.drawer.lane === 'voiceover'
+                  ? 'gallery.videoReview.audioImport'
+                  : 'gallery.videoReview.musicLibrary'
+              )}
+            />
+          )}
         </ReviewPreviewRendererContext.Provider>
       </ReviewPlaybackPresentationClockContext.Provider>
     </ReviewSelectionActionsSurface>

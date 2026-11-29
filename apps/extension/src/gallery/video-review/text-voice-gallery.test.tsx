@@ -1,9 +1,14 @@
 // @vitest-environment jsdom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReviewTextVoiceGallery } from './text-voice-gallery';
 import { useReviewTextVoiceOperation } from './use-text-voice';
+import {
+  ReviewInspectorDetailDrawer,
+  ReviewPresetDrawerHost,
+  ReviewPresetDrawerProvider,
+} from './preset-drawer';
 import { UnsupportedAudioFileError } from '../../workflows/video-review/audio-import';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
@@ -92,14 +97,6 @@ beforeEach(() => {
       unobserve() {}
     }
   );
-  Object.defineProperty(HTMLDialogElement.prototype, 'showModal', {
-    configurable: true,
-    value: vi.fn(),
-  });
-  Object.defineProperty(HTMLDialogElement.prototype, 'close', {
-    configurable: true,
-    value: vi.fn(),
-  });
   pause = vi.fn();
   createUrl = vi.fn<(value: Blob | MediaSource) => string>(() => 'blob:audition');
   revokeUrl = vi.fn<(value: string) => void>();
@@ -133,54 +130,14 @@ beforeEach(() => {
   root = createRoot(host);
 });
 
-it('keeps the auditioned source after playback ends and the Library row is replaced', async () => {
-  const auditioned = { file: new File(['A'], 'A.wav', { type: 'audio/wav' }) };
-  io.read.mockResolvedValueOnce(auditioned);
-  await render();
-  await click('gallery.videoReview.musicPlay: Speech.wav');
-  await act(async () => auditionAudio?.onended?.());
-  io.read.mockResolvedValue({ file: new File(['B'], 'B.wav', { type: 'audio/wav' }) });
-  await click('gallery.videoReview.musicAdd: Speech.wav');
-  expect(io.prepare).toHaveBeenCalledWith(
-    expect.objectContaining({
-      selection: { kind: 'library', id: 'audio', auditionedSource: auditioned },
-    })
-  );
-});
-
-it('keeps each auditioned row when another row is played', async () => {
-  const first = { mediaId: 'audio', file: new File(['A'], 'A.wav') };
-  const second = { mediaId: 'second', file: new File(['B'], 'B.wav') };
-  io.list.mockResolvedValue([item, { ...item, id: 'second', filename: 'Other.wav' }]);
-  io.read.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
-  await render();
-  await click('gallery.videoReview.musicPlay: Speech.wav');
-  await click('gallery.videoReview.musicPlay: Other.wav');
-  await click('gallery.videoReview.musicAdd: Speech.wav');
-  expect(io.prepare).toHaveBeenCalledWith(
-    expect.objectContaining({
-      selection: { kind: 'library', id: 'audio', auditionedSource: first },
-    })
-  );
-});
-
-it('releases audition identity on close before an unauditioned new choice', async () => {
-  await render();
-  await click('gallery.videoReview.musicPlay: Speech.wav');
-  await click('common.actions.close');
-  await click('gallery.videoReview.textVoiceChooseAudio');
-  await click('gallery.videoReview.musicAdd: Speech.wav');
-  expect(io.prepare).toHaveBeenCalledWith(
-    expect.objectContaining({ selection: { kind: 'library', id: 'audio' } })
-  );
-});
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
-async function render() {
+
+async function render(options?: { scope?: string; withDetailDrawer?: boolean }) {
   const session = createVideoReviewSession({
     workspace: {
       aggregateId: 'video',
@@ -198,12 +155,15 @@ async function render() {
   });
   session.setAutosaveEnabled(false);
   const beforeRequest = vi.fn(async () => undefined);
-  function Harness() {
+  const onParentBack = vi.fn();
+  const onParentRelease = vi.fn();
+  function Harness({ scope }: { scope: string }) {
+    const [detailOpen, setDetailOpen] = useState(true);
     const operation = useReviewTextVoiceOperation({
       access: { session, beforeRequest },
       ids: ['text'],
     });
-    return (
+    const body = (
       <>
         <ReviewTextVoiceGallery operation={operation} hasTake={operation.previews.length > 0} />
         <button
@@ -221,11 +181,55 @@ async function render() {
         <span data-ui="test.previewCount">{operation.previews.length}</span>
       </>
     );
+    if (!options?.withDetailDrawer) {
+      return (
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope={scope}>{body}</ReviewPresetDrawerHost>
+        </ReviewPresetDrawerProvider>
+      );
+    }
+    return (
+      <ReviewPresetDrawerProvider>
+        <ReviewPresetDrawerHost scope={scope}>
+          <div data-test-inspector-base>Base</div>
+          {detailOpen ? (
+            <ReviewInspectorDetailDrawer
+              dataUi="gallery.videoReview.textOperationDrawer"
+              title="Voiceover"
+              onBack={() => {
+                onParentBack();
+                setDetailOpen(false);
+              }}
+              onRelease={() => {
+                onParentRelease();
+                setDetailOpen(false);
+              }}
+            >
+              {body}
+            </ReviewInspectorDetailDrawer>
+          ) : null}
+        </ReviewPresetDrawerHost>
+      </ReviewPresetDrawerProvider>
+    );
   }
-  await act(async () => root.render(<Harness />));
+  const initialScope = options?.scope ?? 'text-1';
+  await act(async () => root.render(<Harness scope={initialScope} />));
   await click('gallery.videoReview.textVoiceChooseAudio');
-  return { session, beforeRequest };
+  return {
+    session,
+    beforeRequest,
+    onParentBack,
+    onParentRelease,
+    setScope: async (nextScope: string) => {
+      await act(async () => root.render(<Harness scope={nextScope} />));
+    },
+  };
 }
+
+function activeDrawer() {
+  return document.querySelector<HTMLElement>('[data-ui="music.library.drawer"]');
+}
+
 async function click(label: string) {
   const button = [...document.querySelectorAll('button')].find(
     (node) => node.getAttribute('aria-label') === label
@@ -234,19 +238,78 @@ async function click(label: string) {
   await act(async () => button.click());
 }
 
-it('opens the existing audio drawer, auditions separately, and selects only a disposable proposal', async () => {
-  const { session, beforeRequest } = await render();
-  expect(document.querySelector('dialog')?.getAttribute('aria-label')).toBe(
-    'gallery.videoReview.textVoiceAudioGallery'
+async function selectAndAdd(id: string) {
+  const card = document.querySelector<HTMLButtonElement>(`[data-preset-value="${id}"]`);
+  if (!card) throw new Error(`Missing card ${id}`);
+  await act(async () => card.click());
+  const add = document.querySelector<HTMLButtonElement>('.review-preset-footer-apply');
+  if (!add) throw new Error('Missing footer add button');
+  await act(async () => add.click());
+}
+
+async function cancelDrawer() {
+  const cancel = [
+    ...document.querySelectorAll<HTMLButtonElement>('.review-preset-footer button'),
+  ].find((node) => node.textContent === 'common.actions.cancel');
+  if (!cancel) throw new Error('Missing cancel button');
+  await act(async () => cancel.click());
+}
+
+it('keeps the auditioned source after playback ends and the Library row is replaced', async () => {
+  const auditioned = { file: new File(['A'], 'A.wav', { type: 'audio/wav' }) };
+  io.read.mockResolvedValueOnce(auditioned);
+  await render();
+  await click('gallery.videoReview.musicPlay: Speech.wav');
+  await act(async () => auditionAudio?.onended?.());
+  io.read.mockResolvedValue({ file: new File(['B'], 'B.wav', { type: 'audio/wav' }) });
+  await selectAndAdd('audio');
+  expect(io.prepare).toHaveBeenCalledWith(
+    expect.objectContaining({
+      selection: { kind: 'library', id: 'audio', auditionedSource: auditioned },
+    })
   );
-  expect(document.querySelector('.sniptale-modal-title')?.textContent).toBe(
+});
+
+it('keeps each auditioned row when another row is played', async () => {
+  const first = { mediaId: 'audio', file: new File(['A'], 'A.wav') };
+  const second = { mediaId: 'second', file: new File(['B'], 'B.wav') };
+  io.list.mockResolvedValue([item, { ...item, id: 'second', filename: 'Other.wav' }]);
+  io.read.mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+  await render();
+  await click('gallery.videoReview.musicPlay: Speech.wav');
+  await click('gallery.videoReview.musicPlay: Other.wav');
+  await selectAndAdd('audio');
+  expect(io.prepare).toHaveBeenCalledWith(
+    expect.objectContaining({
+      selection: { kind: 'library', id: 'audio', auditionedSource: first },
+    })
+  );
+});
+
+it('releases audition identity on close before an unauditioned new choice', async () => {
+  await render();
+  await click('gallery.videoReview.musicPlay: Speech.wav');
+  await cancelDrawer();
+  await click('gallery.videoReview.textVoiceChooseAudio');
+  await selectAndAdd('audio');
+  expect(io.prepare).toHaveBeenCalledWith(
+    expect.objectContaining({ selection: { kind: 'library', id: 'audio' } })
+  );
+});
+
+it('opens the in-inspector audio drawer, auditions separately, and selects only a disposable proposal', async () => {
+  const { session, beforeRequest } = await render({ withDetailDrawer: true });
+  expect(document.querySelector('dialog')).toBeNull();
+  const drawer = activeDrawer();
+  expect(drawer).not.toBeNull();
+  expect(drawer?.querySelector('h2')?.textContent).toBe(
     'gallery.videoReview.textVoiceAudioGallery'
   );
   expect(beforeRequest).not.toHaveBeenCalled();
   await click('gallery.videoReview.musicPlay: Speech.wav');
   expect(io.prepare).not.toHaveBeenCalled();
   expect(createUrl).toHaveBeenCalledOnce();
-  await click('gallery.videoReview.musicAdd: Speech.wav');
+  await selectAndAdd('audio');
   expect(io.prepare).toHaveBeenCalledWith(
     expect.objectContaining({
       fragmentId: 'text',
@@ -260,7 +323,7 @@ it('opens the existing audio drawer, auditions separately, and selects only a di
   );
   expect(io.apply).not.toHaveBeenCalled();
   expect(session.getSnapshot()).toMatchObject({ dirty: false, autosaveEnabled: false });
-  expect(document.querySelector('dialog')).toBeNull();
+  expect(activeDrawer()).toBeNull();
   expect(pause).toHaveBeenCalledOnce();
   expect(revokeUrl).toHaveBeenCalledWith('blob:audition');
   await act(async () => root.render(null));
@@ -268,24 +331,24 @@ it('opens the existing audio drawer, auditions separately, and selects only a di
 });
 
 it('uploads through the same drawer and keeps it open for an explicit failed preparation retry', async () => {
-  await render();
+  await render({ withDetailDrawer: true });
   io.prepare.mockRejectedValueOnce(new Error('duration'));
   const file = new File(['audio'], 'upload.wav', { type: 'audio/wav' });
   const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
   Object.defineProperty(input, 'files', { configurable: true, value: [file] });
   await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
-  expect(document.querySelector('dialog')).not.toBeNull();
+  expect(activeDrawer()).not.toBeNull();
   expect(io.apply).not.toHaveBeenCalled();
   await act(async () => input.dispatchEvent(new Event('change', { bubbles: true })));
   expect(io.prepare).toHaveBeenLastCalledWith(
     expect.objectContaining({ selection: { kind: 'file', file } })
   );
-  expect(document.querySelector('dialog')).toBeNull();
+  expect(activeDrawer()).toBeNull();
 });
 
 it('retains a local Gallery preview when AI parameters change', async () => {
-  await render();
-  await click('gallery.videoReview.musicAdd: Speech.wav');
+  await render({ withDetailDrawer: true });
+  await selectAndAdd('audio');
   await click('change-profile');
   expect(host.querySelector('[data-ui="test.previewCount"]')?.textContent).toBe('1');
   expect(io.cleanup).not.toHaveBeenCalled();
@@ -301,9 +364,9 @@ it('fences delayed audition after close and cancels a pending choice without acc
         read = resolve;
       })
   );
-  await render();
+  await render({ withDetailDrawer: true });
   await click('gallery.videoReview.musicPlay: Speech.wav');
-  await click('common.actions.close');
+  await cancelDrawer();
   await act(async () => read({ file: new File(['audio'], 'Speech.wav') }));
   expect(createUrl).not.toHaveBeenCalled();
   await click('gallery.videoReview.textVoiceChooseAudio');
@@ -314,18 +377,22 @@ it('fences delayed audition after close and cancels a pending choice without acc
         ready = resolve;
       })
   );
-  await click('gallery.videoReview.musicAdd: Speech.wav');
+  await selectAndAdd('audio');
   const signal: AbortSignal = io.prepare.mock.calls[0]![0].signal;
-  await click('common.actions.close');
+  await cancelDrawer();
   expect(signal.aborted).toBe(true);
   await act(async () => ready(preview));
   expect(io.cleanup).toHaveBeenCalledOnce();
   expect(io.apply).not.toHaveBeenCalled();
-  expect(host.textContent).toContain('0');
+  expect(host.querySelector('[data-ui="test.previewCount"]')?.textContent).toBe('0');
+  // Focus returns to the opener once pending preparation settles.
+  expect(document.activeElement).toBe(
+    document.querySelector('button[aria-label="gallery.videoReview.textVoiceChooseAudio"]')
+  );
 });
 
 it('presents known selection refusals, generic fallback, retry, and replace label after take', async () => {
-  await render();
+  await render({ withDetailDrawer: true });
   const cases = [
     { error: new UnsupportedAudioFileError('size'), expected: 'gallery.videoReview.musicTooLarge' },
     {
@@ -337,16 +404,123 @@ it('presents known selection refusals, generic fallback, retry, and replace labe
   ];
   for (const entry of cases) {
     io.prepare.mockRejectedValueOnce(entry.error);
-    await click('gallery.videoReview.musicAdd: Speech.wav');
-    expect(document.querySelector('dialog')).not.toBeNull();
-    expect(document.querySelector('dialog [role="alert"]')?.textContent).toContain(entry.expected);
+    await selectAndAdd('audio');
+    expect(activeDrawer()).not.toBeNull();
+    expect(activeDrawer()?.querySelector('[role="alert"]')?.textContent).toContain(entry.expected);
   }
-  await click('gallery.videoReview.musicAdd: Speech.wav');
-  expect(document.querySelector('dialog')).toBeNull();
+  await selectAndAdd('audio');
+  expect(activeDrawer()).toBeNull();
   const replaceButton = host.querySelector<HTMLButtonElement>(
     'button[aria-label="gallery.videoReview.textVoiceReplaceAudio"]'
   );
   expect(replaceButton).not.toBeNull();
+  expect(document.activeElement).toBe(replaceButton);
   await click('gallery.videoReview.textVoiceReplaceAudio');
-  expect(document.querySelector('dialog')).not.toBeNull();
+  expect(activeDrawer()).not.toBeNull();
+});
+
+it('returns cleanly to the parent detail drawer on Escape and closes both if inspector scope changes', async () => {
+  const { onParentBack, onParentRelease, setScope } = await render({ withDetailDrawer: true });
+  const parentDrawer = document.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.textOperationDrawer"]'
+  )!;
+  expect(parentDrawer.hasAttribute('inert')).toBe(true);
+  const search = document.querySelector<HTMLInputElement>('input[type="search"]')!;
+  expect(document.activeElement).toBe(search);
+
+  await act(async () => {
+    search.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+  });
+  expect(activeDrawer()).toBeNull();
+  expect(onParentBack).not.toHaveBeenCalled();
+  expect(onParentRelease).not.toHaveBeenCalled();
+  expect(parentDrawer.hasAttribute('inert')).toBe(false);
+  const opener = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.textVoiceChooseAudio"]'
+  )!;
+  expect(document.activeElement).toBe(opener);
+
+  // Reopen and change target scope while picker is open.
+  await click('gallery.videoReview.textVoiceChooseAudio');
+  expect(activeDrawer()).not.toBeNull();
+  await setScope('text-2');
+  expect(activeDrawer()).toBeNull();
+  expect(document.querySelector('[data-ui="gallery.videoReview.textOperationDrawer"]')).toBeNull();
+  expect(onParentRelease).toHaveBeenCalledOnce();
+});
+
+it('restores focus to Replace audio file after pending Add and upload without disabling the trigger', async () => {
+  const { onParentRelease } = await render({ withDetailDrawer: true });
+  const parentDrawer = document.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.textOperationDrawer"]'
+  )!;
+
+  let resolveAdd!: (value: ReviewLocalTextVoicePreview) => void;
+  io.prepare.mockImplementationOnce(
+    () =>
+      new Promise<ReviewLocalTextVoicePreview>((resolve) => {
+        resolveAdd = resolve;
+      })
+  );
+
+  const card = document.querySelector<HTMLButtonElement>('[data-preset-value="audio"]')!;
+  await act(async () => card.click());
+  const addFooter = document.querySelector<HTMLButtonElement>('.review-preset-footer-apply')!;
+  await act(async () => {
+    addFooter.focus();
+    addFooter.click();
+  });
+  expect(io.prepare).toHaveBeenCalledTimes(1);
+  expect(addFooter.disabled).toBe(false);
+  expect(addFooter.getAttribute('aria-disabled')).toBe('true');
+  expect(addFooter.getAttribute('aria-busy')).toBe('true');
+  expect(document.activeElement).toBe(addFooter);
+  expect(parentDrawer.hasAttribute('inert')).toBe(true);
+  await act(async () => addFooter.click());
+  expect(io.prepare).toHaveBeenCalledTimes(1);
+
+  await act(async () => resolveAdd(preview));
+  expect(activeDrawer()).toBeNull();
+  expect(onParentRelease).not.toHaveBeenCalled();
+  expect(parentDrawer.hasAttribute('inert')).toBe(false);
+  const replaceButton = host.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.textVoiceReplaceAudio"]'
+  )!;
+  expect(replaceButton).not.toBeNull();
+  expect(document.activeElement).toBe(replaceButton);
+
+  // Pending file upload keeps focus on Upload trigger and restores focus to Replace audio file.
+  await act(async () => replaceButton.click());
+  expect(activeDrawer()).not.toBeNull();
+  expect(parentDrawer.hasAttribute('inert')).toBe(true);
+  let resolveUpload!: (value: ReviewLocalTextVoicePreview) => void;
+  io.prepare.mockImplementationOnce(
+    () =>
+      new Promise<ReviewLocalTextVoicePreview>((resolve) => {
+        resolveUpload = resolve;
+      })
+  );
+  const uploadBtn = document.querySelector<HTMLButtonElement>(
+    'button[aria-label="gallery.videoReview.musicUpload"]'
+  )!;
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const file = new File(['audio'], 'nested-upload.wav', { type: 'audio/wav' });
+  Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+  await act(async () => {
+    uploadBtn.focus();
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(uploadBtn.disabled).toBe(false);
+  expect(uploadBtn.getAttribute('aria-disabled')).toBe('true');
+  expect(uploadBtn.getAttribute('aria-busy')).toBe('true');
+  expect(document.activeElement).toBe(uploadBtn);
+
+  await act(async () => resolveUpload({ ...preview, clipId: 'take-2', filename: file.name }));
+  expect(activeDrawer()).toBeNull();
+  expect(onParentRelease).not.toHaveBeenCalled();
+  expect(parentDrawer.hasAttribute('inert')).toBe(false);
+  expect(document.activeElement).toBe(replaceButton);
 });

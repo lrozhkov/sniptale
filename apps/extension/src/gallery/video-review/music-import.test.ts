@@ -202,6 +202,7 @@ it('captures insertion intent and commits one bounded normal music clip durably'
   };
   persisted = content;
   await open();
+  expect(api.drawer!.lane).toBe('music');
   state.time = 8;
   await act(async () => api.drawer!.onSelect('song'));
   expect(commit).toHaveBeenCalledTimes(1);
@@ -371,6 +372,7 @@ it('captures voiceover lane and source clock independently of music result place
   })) as typeof state.session.getSnapshot;
   await render();
   act(() => api.open(host, 'voiceover'));
+  expect(api.drawer!.lane).toBe('voiceover');
   state.time = 9;
   await act(async () => api.drawer!.onSelect('voice'));
   expect(content.audio.music).toHaveLength(0);

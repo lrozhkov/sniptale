@@ -9,6 +9,7 @@ import {
   ReviewDetailDrawerFooter,
   ReviewInspectorDetailDrawer,
   ReviewPresetDrawerHost,
+  ReviewPresetDrawerOverlay,
   ReviewPresetDrawerProvider,
   ReviewPresetField,
   useReviewDetailDrawerBackDisabled,
@@ -385,5 +386,253 @@ describe('Gallery preset drawer', () => {
     expect(byLabel('gallery.videoReview.historyBack').disabled).toBe(false);
     press(drawer, 'Escape');
     expect(onBack).toHaveBeenCalledOnce();
+  });
+
+  it('layers overlay over detail drawer without parent onRelease and restores focus', async () => {
+    const parentBack = vi.fn();
+    const parentRelease = vi.fn();
+    const childRelease = vi.fn();
+
+    function NestedHarness({ scope }: { scope: string }) {
+      const [detailOpen, setDetailOpen] = useState(true);
+      const [childOpen, setChildOpen] = useState(false);
+      const [draftNote, setDraftNote] = useState('retained');
+      const childOpener = useRef<HTMLButtonElement>(null);
+      return (
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope={scope}>
+            <button data-test-base>Base inspector</button>
+            {detailOpen ? (
+              <ReviewInspectorDetailDrawer
+                title="Voiceover"
+                onBack={() => {
+                  parentBack();
+                  setDetailOpen(false);
+                }}
+                onRelease={() => {
+                  parentRelease();
+                  setDetailOpen(false);
+                }}
+              >
+                <span data-test-retained>{draftNote}</span>
+                <button
+                  ref={childOpener}
+                  type="button"
+                  data-test-child-opener
+                  onClick={() => {
+                    setDraftNote('still-retained');
+                    setChildOpen(true);
+                  }}
+                >
+                  Choose audio
+                </button>
+                {childOpen ? (
+                  <ReviewPresetDrawerOverlay
+                    nested
+                    restoreOnRemoval
+                    onRelease={() => {
+                      childRelease();
+                      setChildOpen(false);
+                    }}
+                    restoreFocus={() => childOpener.current}
+                  >
+                    {({ containerRef, markRestoreFocus, onBlur }) => (
+                      <section
+                        ref={containerRef}
+                        className="review-preset-drawer"
+                        data-ui="gallery.videoReview.presetDrawer"
+                        onBlur={onBlur}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') {
+                            event.preventDefault();
+                            event.stopPropagation();
+                            markRestoreFocus();
+                            setChildOpen(false);
+                          }
+                        }}
+                      >
+                        <input type="search" data-test-child-search />
+                        <button
+                          type="button"
+                          data-test-child-close
+                          onClick={() => {
+                            markRestoreFocus();
+                            setChildOpen(false);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </section>
+                    )}
+                  </ReviewPresetDrawerOverlay>
+                ) : null}
+              </ReviewInspectorDetailDrawer>
+            ) : null}
+          </ReviewPresetDrawerHost>
+        </ReviewPresetDrawerProvider>
+      );
+    }
+
+    await act(async () => root.render(<NestedHarness scope="text-1" />));
+    const parentDrawer = select<HTMLElement>('[data-ui="gallery.videoReview.pointDrawer"]');
+    const opener = select<HTMLButtonElement>('[data-test-child-opener]');
+
+    await act(async () => opener.click());
+    const childDrawer = select<HTMLElement>(
+      '.review-preset-host > [data-ui="gallery.videoReview.presetDrawer"]'
+    );
+    expect(childDrawer).not.toBeNull();
+    expect(parentRelease).not.toHaveBeenCalled();
+    expect(parentBack).not.toHaveBeenCalled();
+    expect(parentDrawer.hasAttribute('inert')).toBe(true);
+    expect(select('[data-test-retained]').textContent).toBe('still-retained');
+
+    const childSearch = select<HTMLInputElement>('[data-test-child-search]');
+    act(() => childSearch.focus());
+    press(childSearch, 'Escape');
+    expect(host.querySelector('[data-ui="gallery.videoReview.presetDrawer"]')).toBeNull();
+    expect(parentBack).not.toHaveBeenCalled();
+    expect(parentRelease).not.toHaveBeenCalled();
+    expect(parentDrawer.hasAttribute('inert')).toBe(false);
+    expect(document.activeElement).toBe(opener);
+
+    // Reopen child and verify scope change releases both cleanly without focus theft.
+    await act(async () => opener.click());
+    expect(host.querySelector('[data-ui="gallery.videoReview.presetDrawer"]')).not.toBeNull();
+    await act(async () => root.render(<NestedHarness scope="text-2" />));
+    expect(host.querySelector('[data-ui="gallery.videoReview.presetDrawer"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]')).toBeNull();
+    expect(parentRelease).toHaveBeenCalledOnce();
+    expect(document.activeElement).not.toBe(opener);
+  });
+
+  it('restores focus on self-close across same-commit scope change without focus theft', async () => {
+    const releaseA = vi.fn();
+
+    function ScopeCloseHarness() {
+      const [scope, setScope] = useState('track:music');
+      const [activeDrawer, setActiveDrawer] = useState<'a' | 'b' | null>(null);
+      const openerA = useRef<HTMLButtonElement>(null);
+      return (
+        <ReviewPresetDrawerProvider>
+          <button
+            ref={openerA}
+            type="button"
+            data-test-opener-a
+            onClick={() => setActiveDrawer('a')}
+          >
+            Open A
+          </button>
+          <button type="button" data-test-outside>
+            Outside
+          </button>
+          <button
+            type="button"
+            data-test-unrelated-scope
+            onClick={() => setScope('track:voiceover')}
+          >
+            Change scope
+          </button>
+          <ReviewPresetDrawerHost scope={scope}>
+            <div data-test-inspector>Inspector</div>
+          </ReviewPresetDrawerHost>
+          {activeDrawer === 'a' ? (
+            <ReviewPresetDrawerOverlay
+              restoreOnRemoval
+              onRelease={() => {
+                releaseA();
+                setActiveDrawer((current) => (current === 'a' ? null : current));
+              }}
+              restoreFocus={() => openerA.current}
+            >
+              {({ containerRef, onBlur }) => (
+                <section ref={containerRef} data-test-drawer-a onBlur={onBlur}>
+                  <button
+                    type="button"
+                    data-test-accept-a
+                    onClick={() => {
+                      setScope('selected:audio-1');
+                      setActiveDrawer(null);
+                    }}
+                  >
+                    Accept A
+                  </button>
+                  <button
+                    type="button"
+                    data-test-switch-b
+                    onClick={() => {
+                      setActiveDrawer('b');
+                    }}
+                  >
+                    Switch to B
+                  </button>
+                </section>
+              )}
+            </ReviewPresetDrawerOverlay>
+          ) : null}
+          {activeDrawer === 'b' ? (
+            <ReviewPresetDrawerOverlay
+              restoreOnRemoval
+              onRelease={() => setActiveDrawer((current) => (current === 'b' ? null : current))}
+            >
+              {({ containerRef, onBlur }) => (
+                <section ref={containerRef} data-test-drawer-b onBlur={onBlur}>
+                  <button type="button" data-test-b-control>
+                    B control
+                  </button>
+                </section>
+              )}
+            </ReviewPresetDrawerOverlay>
+          ) : null}
+        </ReviewPresetDrawerProvider>
+      );
+    }
+
+    await act(async () => root.render(<ScopeCloseHarness />));
+    const openerA = select<HTMLButtonElement>('[data-test-opener-a]');
+    const outside = select<HTMLButtonElement>('[data-test-outside]');
+
+    // 1. Self-close with restoreOnRemoval + same-commit scope change restores focus to opener.
+    await act(async () => openerA.click());
+    const acceptA = select<HTMLButtonElement>('[data-test-accept-a]');
+    await act(async () => {
+      acceptA.focus();
+      acceptA.click();
+    });
+    expect(host.querySelector('[data-test-drawer-a]')).toBeNull();
+    expect(select('[data-test-inspector]').closest('[inert]')).toBeNull();
+    expect(document.activeElement).toBe(openerA);
+
+    // 2. Same-commit scope change does not steal focus when user moved focus outside first.
+    await act(async () => openerA.click());
+    const acceptAgain = select<HTMLButtonElement>('[data-test-accept-a]');
+    await act(async () => {
+      outside.focus();
+      acceptAgain.click();
+    });
+    expect(host.querySelector('[data-test-drawer-a]')).toBeNull();
+    expect(document.activeElement).toBe(outside);
+
+    // 3. Unrelated scope change while drawer is open releases it without stealing focus to opener.
+    await act(async () => openerA.click());
+    const changeScope = select<HTMLButtonElement>('[data-test-unrelated-scope]');
+    await act(async () => {
+      changeScope.focus();
+      changeScope.click();
+    });
+    expect(host.querySelector('[data-test-drawer-a]')).toBeNull();
+    expect(releaseA).toHaveBeenCalledOnce();
+    expect(document.activeElement).toBe(changeScope);
+
+    // 4. Rapid switch to another drawer transfers the lease without restoring focus to opener A.
+    await act(async () => openerA.click());
+    const switchToB = select<HTMLButtonElement>('[data-test-switch-b]');
+    await act(async () => {
+      switchToB.focus();
+      switchToB.click();
+    });
+    expect(host.querySelector('[data-test-drawer-a]')).toBeNull();
+    expect(host.querySelector('[data-test-drawer-b]')).not.toBeNull();
+    expect(document.activeElement).not.toBe(openerA);
   });
 });

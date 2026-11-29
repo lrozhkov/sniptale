@@ -249,6 +249,7 @@ export function useReviewMusicImport(state: MusicImportState) {
     drawer: anchor
       ? {
           anchor,
+          lane: intent.current?.lane ?? ('music' as ReviewAudioLane),
           onClose: close,
           onSelect: (id: string) => submit({ kind: 'library', id }),
           onUpload: (file: File) => submit({ kind: 'file', file }),
