@@ -8,7 +8,7 @@ import { ROW_REFERENCE_INDEX } from './row-index-contract';
 // This is the first stable beta persistence generation. Alpha databases use a different name and
 // are intentionally excluded from the supported migration graph.
 export const DB_NAME = 'sniptale-db';
-export const DB_VERSION = 81;
+export const DB_VERSION = 82;
 export const LEGACY_ALPHA_DB_NAMES = ['sniptale-video-db'] as const;
 export const ALPHA_RESET_JOURNAL_KEY = 'sniptale.persistence.alpha-reset.v1';
 export const DATABASE_RESET_JOURNAL_KEY = 'sniptale.persistence.database-reset.v1';
@@ -37,6 +37,12 @@ export const PROJECT_EXPORTS_STORE = 'project_exports';
 export const SCENARIO_EXPORTS_STORE = 'scenario_exports';
 export const SCENARIO_STEP_EDITOR_DOCUMENTS_STORE = 'scenario_step_editor_documents';
 export const MEDIA_LIBRARY_STORE = 'media_library';
+export const MEDIA_RECORDING_SOURCE_INDEX = 'recordingSource';
+export const MEDIA_PROJECT_ASSET_SOURCE_INDEX = 'projectAssetSource';
+export const MEDIA_SOURCE_INDEX_KEY_PATHS = {
+  [MEDIA_RECORDING_SOURCE_INDEX]: ['source.kind', 'source.recordingId'],
+  [MEDIA_PROJECT_ASSET_SOURCE_INDEX]: ['source.kind', 'source.projectAssetId'],
+} as const;
 export const THUMBNAILS_STORE = 'thumbnails';
 export const IMAGE_WORKSPACES_STORE = 'image_workspaces';
 export const IMAGE_WORKSPACE_IDENTITIES_STORE = 'image_workspace_identities';
@@ -149,7 +155,13 @@ export const EXPECTED_INDEXES = {
   [PROJECT_EXPORTS_STORE]: ['projectId', 'createdAt', ROW_REFERENCE_INDEX],
   [SCENARIO_EXPORTS_STORE]: ['projectId', 'createdAt', ROW_REFERENCE_INDEX],
   [SCENARIO_STEP_EDITOR_DOCUMENTS_STORE]: ['projectId', 'updatedAt', ROW_REFERENCE_INDEX],
-  [MEDIA_LIBRARY_STORE]: ['createdAt', 'kind', ROW_REFERENCE_INDEX],
+  [MEDIA_LIBRARY_STORE]: [
+    'createdAt',
+    'kind',
+    ROW_REFERENCE_INDEX,
+    MEDIA_RECORDING_SOURCE_INDEX,
+    MEDIA_PROJECT_ASSET_SOURCE_INDEX,
+  ],
   [THUMBNAILS_STORE]: [],
   [IMAGE_WORKSPACES_STORE]: ['updatedAt', ROW_REFERENCE_INDEX],
   [IMAGE_WORKSPACE_IDENTITIES_STORE]: [],

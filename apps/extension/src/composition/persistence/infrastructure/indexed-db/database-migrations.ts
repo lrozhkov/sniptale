@@ -41,6 +41,7 @@ import {
   VIDEO_WORKSPACE_HISTORY_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
   MEDIA_LIBRARY_STORE,
+  MEDIA_SOURCE_INDEX_KEY_PATHS,
   PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
   SCENARIO_PROJECT_REVISIONS_STORE,
@@ -1333,6 +1334,39 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
     ],
     diagnostic: 'Gallery interaction anchor workspace stores are unavailable.',
   }),
+  {
+    backupCoverage: 'none',
+    domainVersions: [{ domainId: 'mediaLibrary', from: 55, to: 56 }],
+    fromDatabaseVersion: 81,
+    toDatabaseVersion: 82,
+    risk: 'additive',
+    stores: [MEDIA_LIBRARY_STORE],
+    async estimateAdditionalBytes(source) {
+      const store = source?.transaction(MEDIA_LIBRARY_STORE, 'readonly').store;
+      if (!store?.count) throw new Error('Media source migration requires a row count.');
+      const count = await store.count();
+      // Reserve space for index keys and primary keys without loading stored media bodies.
+      const bytes = 64 * 1024 + count * 2 * 1024;
+      if (!Number.isSafeInteger(count) || count < 0 || !Number.isSafeInteger(bytes))
+        throw new Error('Media source index size estimate is invalid.');
+      return bytes;
+    },
+    migrate(_db, transaction) {
+      const store = transaction.objectStore(MEDIA_LIBRARY_STORE);
+      if (!store.createIndex) throw new Error('Media source index creation is unavailable.');
+      for (const [name, keyPath] of Object.entries(MEDIA_SOURCE_INDEX_KEY_PATHS)) {
+        if (!store.indexNames?.contains(name)) store.createIndex(name, [...keyPath]);
+      }
+      return undefined;
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        [MEDIA_LIBRARY_STORE],
+        'Media source index store is missing.'
+      );
+    },
+  },
 ];
 
 function projectPrototypeAnimationPreferences(value: unknown) {

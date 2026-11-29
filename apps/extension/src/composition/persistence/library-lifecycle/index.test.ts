@@ -534,7 +534,7 @@ describe('library lifecycle promotion', () => {
                         updatedAt: 10,
                       })),
                     }
-                  : { getAll: vi.fn(async () => [media]), put: mediaPut }
+                  : { index: () => ({ getAll: vi.fn(async () => [media]) }), put: mediaPut }
           ),
         })),
       });

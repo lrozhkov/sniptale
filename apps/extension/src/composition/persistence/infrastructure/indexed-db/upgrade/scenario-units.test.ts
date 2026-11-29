@@ -120,6 +120,8 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['kind', 'kind'],
     ['definitionId', 'definitionId'],
     [ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true }],
+    ['recordingSource', ['source.kind', 'source.recordingId']],
+    ['projectAssetSource', ['source.kind', 'source.projectAssetId']],
   ]);
   await vi.waitFor(() =>
     expect(openCursor).toHaveBeenCalledTimes(REFERENCE_INDEX_STORES.length + 4)
@@ -136,6 +138,7 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['recording_events'],
     [VIDEO_ANIMATION_PACKAGES_STORE],
     [VIDEO_VISUAL_PREFERENCES_STORE],
+    ['media_library'],
     ['schema_contracts'],
     ...REFERENCE_INDEX_STORES.slice(1).map((name) => [name]),
     ['video_workspaces'],

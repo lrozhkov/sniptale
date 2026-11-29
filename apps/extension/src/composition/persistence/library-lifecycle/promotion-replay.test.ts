@@ -141,7 +141,7 @@ describe('aggregate lifecycle promotion replay', () => {
     expect(put).not.toHaveBeenCalled();
   });
 
-  it('promotes a video graph while preserving independently saved child lifecycles', async () => {
+  it('promotes every source alias without reading unrelated media rows', async () => {
     const base = createVideoProjectEntryWithMediaClip();
     const project = {
       ...base,
@@ -176,17 +176,35 @@ describe('aggregate lifecycle promotion replay', () => {
         source: { kind: 'project-asset', projectAssetId: 'project-asset-1' },
       }),
     ];
+    const alias = createMediaLibraryEntry({
+      id: 'legacy-recording-alias',
+      lifecycle: createLibraryLifecycle('temporary', 10),
+      source: { kind: 'recording', recordingId: 'recording-1' },
+    });
+    const unrelated = Array.from({ length: 1_000 }, (_, index) =>
+      createMediaLibraryEntry({
+        id: `unrelated-${index}`,
+        lifecycle: createLibraryLifecycle('temporary', 10),
+        source: { kind: 'recording', recordingId: `other-${index}` },
+      })
+    );
+    const listMediaRows = vi.fn(async () => [...mediaRows, alias, ...unrelated]);
+    const byRecording = vi.fn(async () => [mediaRows[0], alias]);
+    const byProjectAsset = vi.fn(async () => [mediaRows[1]]);
+    const mediaIndex = vi.fn((name: string) => ({
+      getAll: name === 'recordingSource' ? byRecording : byProjectAsset,
+    }));
     const projectPut = vi.fn();
     const recordingPut = vi.fn();
     const mediaPut = vi.fn();
     vi.spyOn(Date, 'now').mockReturnValue(999);
-    installTransaction({
+    const stores = {
       aggregate_presentations: {
         get: vi.fn(async () =>
           presentation({ id: project.id, kind: 'video-project', revision: 2 })
         ),
       },
-      media_library: { getAll: vi.fn(async () => mediaRows), put: mediaPut },
+      media_library: { getAll: listMediaRows, index: mediaIndex, put: mediaPut },
       project_assets: {
         get: vi.fn(async () => ({
           assetId: 'asset-project-1',
@@ -198,21 +216,27 @@ describe('aggregate lifecycle promotion replay', () => {
       },
       recordings: { get: vi.fn(async () => recording), put: recordingPut },
       video_projects: { get: vi.fn(async () => project), put: projectPut },
-    });
-
+    };
+    installTransaction(stores);
     await promoteStoredItem({ id: project.id, kind: 'video-project' });
 
+    expect(listMediaRows).not.toHaveBeenCalled();
+    expect(byRecording).toHaveBeenCalledExactlyOnceWith(['recording', 'recording-1']);
+    expect(byProjectAsset).toHaveBeenCalledExactlyOnceWith(['project-asset', 'project-asset-1']);
+    expect(mediaPut).toHaveBeenCalledTimes(3);
+    expect(mediaPut).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: alias.id,
+        lifecycle: expect.objectContaining({ storageClass: 'library' }),
+      })
+    );
     expect(recordingPut).toHaveBeenCalledWith(
       expect.objectContaining({ lifecycle: recordingLifecycle })
     );
-    expect(mediaPut).toHaveBeenNthCalledWith(
-      1,
+    expect(mediaPut).toHaveBeenCalledWith(
       expect.objectContaining({ lifecycle: recordingLifecycle })
     );
-    expect(mediaPut).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({ lifecycle: assetLifecycle })
-    );
+    expect(mediaPut).toHaveBeenCalledWith(expect.objectContaining({ lifecycle: assetLifecycle }));
     expect(projectPut).toHaveBeenCalledWith(
       expect.objectContaining({
         lifecycle: { savedAt: 999, storageClass: 'library', updatedAt: 999 },
