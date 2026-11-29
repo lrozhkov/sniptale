@@ -12,7 +12,7 @@ import {
 } from '../../ui/camera-composition-controls';
 import { DEFAULT_CURSOR_COMPOSITION } from '../../features/video/project/motion/spatial';
 import type { MotionBlurSetting } from '../../features/video/project/motion/blur';
-import { useCallback, useContext, useRef, useState } from 'react';
+import { useCallback, useContext, useId, useRef, useState } from 'react';
 import { ReviewSpatialToolContext } from './spatial-controls';
 import type { SpatialTool } from './spatial-gesture';
 import { ReviewIntervalMap } from './interval-timing';
@@ -171,6 +171,10 @@ export function ReviewZoomInspector(props: {
   const onTool = props.onSpatialToolChange ?? setLocalTool;
   const pointsListRef = useRef<HTMLDivElement>(null);
   const lastSelectedKeyIdRef = useRef<string | null>(null);
+  const overviewHeadingId = useId();
+  const settingsHeadingId = `${overviewHeadingId}-properties`;
+  const trajectoryHeadingId = `${overviewHeadingId}-trajectory`;
+  const animationHeadingId = `${overviewHeadingId}-animation`;
   const map = useContext(ReviewIntervalMap);
   const target = resolveEditableFocusTarget(region, props.selectedKeyId, map ?? undefined);
   if (target.selectedKey) lastSelectedKeyIdRef.current = target.selectedKey.id;
@@ -390,7 +394,7 @@ export function ReviewZoomInspector(props: {
       region={fittedRegion}
       previewRegion={fittedPreviewRegion}
       phases={overviewBorderPhases}
-      standalone
+      grouped
       onChange={onChange}
     />
   ) : overviewZoomPhases.length > 0 ? (
@@ -398,7 +402,7 @@ export function ReviewZoomInspector(props: {
       region={region}
       previewRegion={props.spatialPreview}
       phases={overviewZoomPhases}
-      standalone
+      grouped
       onPreview={props.onPreview}
       onChange={onChange}
     />
@@ -475,28 +479,51 @@ export function ReviewZoomInspector(props: {
                   icon: Waypoints,
                   content: (
                     <div className="sniptale-parameter-stack">
-                      {settingsContent}
-                      <div ref={pointsListRef}>
-                        <ReviewFocusPointsSection
-                          region={region}
-                          selectedKeyId={props.selectedKeyId}
-                          segments={map ?? undefined}
-                          canAddKey={props.canAddKey ?? false}
-                          showSelectedActions={false}
-                          onSelectKey={(keyId) => props.onSelectKey?.(keyId)}
-                          onAddKey={() => props.onAddKey?.()}
-                          onAddKeyAtPhase={props.onAddKeyAtPhase}
-                          onDeleteKey={(keyId) => props.onDeleteKey?.(keyId)}
-                          onRecoverKey={(keyId) => props.onRecoverKey?.(keyId)}
-                        />
-                      </div>
-                      {keyedOverviewAnimation ? (
-                        <div
-                          data-ui="gallery.videoReview.focusOverviewAnimation"
-                          className="sniptale-parameter-stack"
+                      {settingsContent ? (
+                        <section
+                          className="review-focus-overview-group sniptale-parameter-stack"
+                          aria-labelledby={settingsHeadingId}
                         >
-                          {keyedOverviewAnimation}
+                          <h3 id={settingsHeadingId} className="review-focus-overview-heading">
+                            {translate('gallery.videoReview.properties')}
+                          </h3>
+                          {settingsContent}
+                        </section>
+                      ) : null}
+                      <section
+                        className="review-focus-overview-group sniptale-parameter-stack"
+                        aria-labelledby={trajectoryHeadingId}
+                      >
+                        <h3 id={trajectoryHeadingId} className="review-focus-overview-heading">
+                          {translate('gallery.videoReview.focusTrajectory')}
+                        </h3>
+                        <div ref={pointsListRef}>
+                          <ReviewFocusPointsSection
+                            region={region}
+                            selectedKeyId={props.selectedKeyId}
+                            segments={map ?? undefined}
+                            canAddKey={props.canAddKey ?? false}
+                            showSelectedActions={false}
+                            listLabelledBy={trajectoryHeadingId}
+                            onSelectKey={(keyId) => props.onSelectKey?.(keyId)}
+                            onAddKey={() => props.onAddKey?.()}
+                            onAddKeyAtPhase={props.onAddKeyAtPhase}
+                            onDeleteKey={(keyId) => props.onDeleteKey?.(keyId)}
+                            onRecoverKey={(keyId) => props.onRecoverKey?.(keyId)}
+                          />
                         </div>
+                      </section>
+                      {keyedOverviewAnimation ? (
+                        <section
+                          data-ui="gallery.videoReview.focusOverviewAnimation"
+                          className="review-focus-overview-group sniptale-parameter-stack"
+                          aria-labelledby={animationHeadingId}
+                        >
+                          <h3 id={animationHeadingId} className="review-focus-overview-heading">
+                            {animationLabel}
+                          </h3>
+                          {keyedOverviewAnimation}
+                        </section>
                       ) : null}
                     </div>
                   ),
@@ -1057,23 +1084,25 @@ function ReviewZoomAnimation(props: {
   previewRegion?: QuickEditZoomRegion | undefined;
   phases?: readonly ('enter' | 'exit')[] | undefined;
   standalone?: boolean | undefined;
+  grouped?: boolean | undefined;
   onPreview?: ((patch: QuickEditZoomRegionPatch | null) => void) | undefined;
   onChange(patch: QuickEditZoomRegionPatch): void;
 }) {
   const phases = props.phases ?? (['enter', 'exit'] as const);
   if (phases.length === 0) return null;
+  const standalone = Boolean(props.standalone && !props.grouped);
   const sections = phases.map((phase) => (
     <ReviewZoomPhaseSection
       key={phase}
       phase={phase}
       region={props.region}
       previewRegion={props.previewRegion}
-      standalone={props.standalone}
+      standalone={standalone}
       onPreview={props.onPreview}
       onChange={props.onChange}
     />
   ));
-  return !props.standalone && phases.length > 1 ? (
+  return !standalone && !props.grouped && phases.length > 1 ? (
     <ReviewInspectorColumns>{sections}</ReviewInspectorColumns>
   ) : (
     <>{sections}</>

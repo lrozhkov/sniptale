@@ -1069,3 +1069,245 @@ it('offers cursor rotation only on 3D and has no focus-type chooser', async () =
   expect(field('gallery.videoReview.zoomScale')).toBeNull();
   expect(host.querySelector('[data-ui="focus.spatialMotion"]')).toBeNull();
 });
+
+it('groups keyed Focus overview sections across all five families and omits empty groups', async () => {
+  const spotlight = createQuickEditSpotlight();
+  const lens = { ...createQuickEditSpotlight(), effect: 'magnify' as const, magnification: 2 };
+  const border = createQuickEditBorder();
+  const perspective = { enabled: true, rotateX: 10, rotateY: 15, rotateZ: 5, strength: 0.5 };
+  const cases: readonly {
+    name: string;
+    region: QuickEditZoomRegion;
+    headings: readonly string[];
+    hasAnimation: boolean;
+    phaseLabels?: readonly string[];
+  }[] = [
+    {
+      name: 'zoom',
+      region: {
+        ...region,
+        keys: [
+          { id: 'start', at: 0, family: 'zoom', transform: region.transform },
+          { id: 'end', at: 1, family: 'zoom', transform: region.transform },
+        ],
+      },
+      headings: ['gallery.videoReview.properties', 'gallery.videoReview.focusTrajectory'],
+      hasAnimation: false,
+    },
+    {
+      name: 'lens',
+      region: {
+        ...region,
+        spotlight: lens,
+        keys: [0, 1].map((at) => ({
+          id: at === 0 ? 'start' : 'end',
+          at,
+          family: 'lens' as const,
+          spotlight: { area: lens.area, magnification: 2, roundness: lens.roundness },
+        })),
+      },
+      headings: ['gallery.videoReview.properties', 'gallery.videoReview.focusTrajectory'],
+      hasAnimation: false,
+    },
+    {
+      name: '3d',
+      region: {
+        ...region,
+        effect: '3d',
+        keys: [
+          { id: 'start', at: 0, family: '3d', perspective },
+          { id: 'end', at: 1, family: '3d', perspective },
+        ],
+      },
+      headings: ['gallery.videoReview.properties', 'gallery.videoReview.focusTrajectory'],
+      hasAnimation: false,
+    },
+    {
+      name: 'spotlight',
+      region: {
+        ...region,
+        spotlight,
+        keys: [0, 1].map((at) => ({
+          id: at === 0 ? 'start' : 'end',
+          at,
+          family: 'spotlight' as const,
+          spotlight: {
+            area: spotlight.area,
+            effect: 'dim' as const,
+            strength: spotlight.strength,
+            blur: spotlight.blur,
+            roundness: spotlight.roundness,
+          },
+        })),
+      },
+      headings: ['gallery.videoReview.focusTrajectory'],
+      hasAnimation: false,
+    },
+    {
+      name: 'border',
+      region: {
+        ...region,
+        border,
+        keys: [0, 1].map((at) => ({
+          id: at === 0 ? 'start' : 'end',
+          at,
+          family: 'border' as const,
+          border: {
+            area: border.area,
+            color: border.color,
+            width: border.width,
+            roundness: border.roundness,
+            style: border.style,
+          },
+        })),
+      },
+      headings: [
+        'gallery.videoReview.focusTrajectory',
+        'videoEditor.sidebar.inspectorGroupAnimation',
+      ],
+      hasAnimation: true,
+      phaseLabels: ['gallery.videoReview.borderHold'],
+    },
+    {
+      name: 'legacy-held-zoom',
+      region: {
+        ...region,
+        keys: [{ id: 'mid', at: 0.5, family: 'zoom', transform: region.transform }],
+      },
+      headings: [
+        'gallery.videoReview.properties',
+        'gallery.videoReview.focusTrajectory',
+        'videoEditor.sidebar.inspectorGroupAnimation',
+      ],
+      hasAnimation: true,
+      phaseLabels: [
+        'gallery.videoReview.zoomTransitionIn',
+        'gallery.videoReview.zoomTransitionOut',
+      ],
+    },
+  ];
+
+  for (const item of cases) {
+    await act(async () =>
+      root.render(
+        <ReviewZoomInspector
+          region={item.region}
+          onChange={vi.fn()}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+          cursorAvailable
+        />
+      )
+    );
+    const groups = [...host.querySelectorAll<HTMLElement>('section.review-focus-overview-group')];
+    expect(groups.length, item.name).toBe(item.headings.length);
+    const headings = groups.map((group) => {
+      const heading = group.querySelector<HTMLHeadingElement>(
+        ':scope > h3.review-focus-overview-heading'
+      );
+      expect(heading, `${item.name} heading`).not.toBeNull();
+      expect(group.getAttribute('aria-labelledby'), `${item.name} aria-labelledby`).toBe(
+        heading!.id
+      );
+      return heading!.textContent;
+    });
+    expect(headings, item.name).toEqual(item.headings);
+    const trajectoryHeading = groups
+      .find(
+        (group) =>
+          group.querySelector(':scope > h3')?.textContent === 'gallery.videoReview.focusTrajectory'
+      )
+      ?.querySelector('h3');
+    const pointsGroup = host.querySelector(
+      '[data-ui="gallery.videoReview.focusPointsSection"] [role="group"]'
+    );
+    expect(pointsGroup?.getAttribute('aria-labelledby'), item.name).toBe(trajectoryHeading?.id);
+    expect(host.querySelector('[data-focus-boundary="start"]'), item.name).not.toBeNull();
+    expect(host.querySelector('[data-focus-boundary="end"]'), item.name).not.toBeNull();
+
+    const animationSection = host.querySelector<HTMLElement>(
+      'section[data-ui="gallery.videoReview.focusOverviewAnimation"]'
+    );
+    expect(Boolean(animationSection), item.name).toBe(item.hasAnimation);
+    if (animationSection && item.phaseLabels) {
+      expect(animationSection.querySelector('.review-inspector-columns'), item.name).toBeNull();
+      const disclosures = [
+        ...animationSection.querySelectorAll<HTMLDetailsElement>(
+          ':scope > details[data-ui="gallery.videoReview.disclosure"]'
+        ),
+      ];
+      expect(disclosures.length, item.name).toBe(item.phaseLabels.length);
+      expect(
+        disclosures.map((details) => ({
+          level: details.dataset['level'],
+          title: details.querySelector('summary > h4')?.textContent,
+          nestedInDetails: details.parentElement?.closest('details') !== null,
+        })),
+        item.name
+      ).toEqual(
+        item.phaseLabels.map((title) => ({
+          level: 'group',
+          title,
+          nestedInDetails: false,
+        }))
+      );
+      if (disclosures.length === 2) {
+        const [first, second] = disclosures;
+        expect(first!.open).toBe(true);
+        expect(second!.open).toBe(true);
+        await act(async () => first!.querySelector('summary')!.click());
+        expect(first!.open).toBe(false);
+        expect(second!.open).toBe(true);
+      }
+    }
+  }
+});
+
+it('returns keyboard focus to the last selected key row on Back and Escape from the point drawer', async () => {
+  const keyed: QuickEditZoomRegion = {
+    ...region,
+    keys: [
+      { id: 'start', at: 0, family: 'zoom', transform: region.transform },
+      { id: 'middle', at: 0.5, family: 'zoom', transform: region.transform },
+      { id: 'end', at: 1, family: 'zoom', transform: region.transform },
+    ],
+  };
+  function Inspector() {
+    const [keyId, setKeyId] = useState<string | null>(null);
+    return (
+      <ReviewPresetDrawerHost scope="zoom" detailParentTitle="Zoom">
+        <ReviewZoomInspector
+          region={keyed}
+          selectedKeyId={keyId}
+          onSelectKey={setKeyId}
+          onClearKey={() => setKeyId(null)}
+          onChange={vi.fn()}
+          onReset={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </ReviewPresetDrawerHost>
+    );
+  }
+  const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]');
+  const row = (id: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-focus-key-row="${id}"]`)!;
+  const navButton = (label: string) =>
+    drawer()!.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+
+  await act(async () => root.render(<Inspector />));
+  await act(async () => row('start').click());
+  expect(drawer()).not.toBeNull();
+  await act(async () => navButton('gallery.videoReview.focusKeyNext').click());
+  await act(async () => {
+    drawer()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(drawer()).toBeNull();
+  expect(document.activeElement).toBe(row('middle'));
+
+  await act(async () => row('end').click());
+  expect(drawer()).not.toBeNull();
+  await act(async () => navButton('gallery.videoReview.focusKeyPrev').click());
+  await act(async () => drawer()!.querySelector<HTMLButtonElement>('header button')!.click());
+  expect(drawer()).toBeNull();
+  expect(document.activeElement).toBe(row('middle'));
+});

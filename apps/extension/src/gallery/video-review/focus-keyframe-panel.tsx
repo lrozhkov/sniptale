@@ -313,6 +313,7 @@ export function ReviewFocusPointsSection(props: {
   segments?: readonly ReviewTimeSegment[] | undefined;
   canAddKey: boolean;
   showSelectedActions?: boolean | undefined;
+  listLabelledBy?: string | undefined;
   onSelectKey(keyId: string): void;
   onAddKey(): void;
   onAddKeyAtPhase?: ((phase: number) => void) | undefined;
@@ -425,7 +426,9 @@ export function ReviewFocusPointsSection(props: {
         <div
           className="sniptale-parameter-stack"
           role="group"
-          aria-label={translate('gallery.videoReview.focusPoints')}
+          {...(props.listLabelledBy
+            ? { 'aria-labelledby': props.listLabelledBy }
+            : { 'aria-label': translate('gallery.videoReview.focusPoints') })}
         >
           {renderBoundaryRow('start')}
           {keys.map((key, index) =>

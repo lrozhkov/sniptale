@@ -586,6 +586,29 @@
   min-inline-size: 0;
 }
 
+/* Keyed Focus overview sections share one vertical form width and 8px content edge. */
+.review-focus-overview-group {
+  min-inline-size: 0;
+}
+
+.review-focus-overview-group + .review-focus-overview-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sniptale-color-border-soft);
+}
+
+.review-focus-overview-heading,
+[data-ui='gallery.videoReview.inspector'] .review-focus-overview-heading {
+  margin: 0;
+  padding-inline: 8px;
+  min-height: 28px;
+  display: flex;
+  align-items: center;
+  font: 500 13px / 18px var(--sniptale-font-sans);
+  color: var(--sniptale-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
 /* Keyed Focus point drawer shares one canonical Gallery column across framing, phases, notices, and actions. */
 .review-focus-point-form {
   inline-size: min(100%, var(--review-inspector-form-width));

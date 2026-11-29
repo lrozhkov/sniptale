@@ -35,6 +35,54 @@
   padding-inline: 8px;
 }
 
+.review-action-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+
+.review-action-info-row {
+  display: grid;
+  grid-template-columns:
+    minmax(
+      0,
+      min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%))
+    )
+    minmax(
+      0,
+      min(
+        var(--sniptale-parameter-value-width),
+        calc(
+          100% -
+            min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%)) -
+            8px
+        )
+      )
+    );
+  column-gap: 8px;
+  align-items: baseline;
+  min-height: 28px;
+  padding: 5px 8px;
+  min-width: 0;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
+}
+
+.review-action-info-row > dt {
+  min-width: 0;
+  color: var(--sniptale-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.review-action-info-row > dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--sniptale-color-text-primary);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 @layer utilities {
   .sniptale-compact-workspace
     [data-ui='gallery.videoReview.inspector']

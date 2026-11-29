@@ -8238,6 +8238,7 @@
       "focusBoundaryHoldHint": "Unset Start or End holds the nearest keyframe. Select one to customize it.",
       "focusKeyHidden": "Hidden by cut",
       "focusPoints": "Keyframes",
+      "focusTrajectory": "Trajectory",
       "focusDeleteKey": "Delete keyframe",
       "focusKeyTransition": "Transition",
       "focusKeyTransitionTo": "To {target}",

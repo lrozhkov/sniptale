@@ -12,6 +12,7 @@ type BorderAnimationProps = {
   previewRegion?: QuickEditZoomRegion | undefined;
   phases?: readonly BorderAnimationPhase[] | undefined;
   standalone?: boolean | undefined;
+  grouped?: boolean | undefined;
   onPreview?: ((patch: QuickEditZoomRegionPatch | null) => void) | undefined;
   onChange(patch: QuickEditZoomRegionPatch): void;
 };
@@ -26,7 +27,8 @@ export function ReviewBorderAnimation(props: BorderAnimationProps) {
   const border = props.region.border!;
   const phases = props.phases ?? (['enter', 'hold', 'exit'] as const);
   if (phases.length === 0) return null;
-  const animationLabel = props.standalone
+  const standalone = Boolean(props.standalone && !props.grouped);
+  const animationLabel = standalone
     ? translate('videoEditor.sidebar.inspectorGroupAnimation')
     : null;
   const sections = phases.map((phase) => {
@@ -35,7 +37,7 @@ export function ReviewBorderAnimation(props: BorderAnimationProps) {
     return (
       <ReviewDetails
         key={phase}
-        level={props.standalone ? 'section' : 'group'}
+        level={standalone ? 'section' : 'group'}
         preferenceId={`gallery.videoReview.border.${phase}`}
         label={disclosureLabel}
         initiallyOpen
@@ -73,7 +75,7 @@ export function ReviewBorderAnimation(props: BorderAnimationProps) {
       </ReviewDetails>
     );
   });
-  return !props.standalone && phases.length > 1 ? (
+  return !standalone && !props.grouped && phases.length > 1 ? (
     <div className="review-inspector-columns">{sections}</div>
   ) : (
     <>{sections}</>

@@ -160,7 +160,7 @@ export function ReviewActionProperties(props: {
         ]
       : [];
   return (
-    <div className="space-y-3 text-xs" data-ui="gallery.videoReview.actionProperties">
+    <div className="space-y-3" data-ui="gallery.videoReview.actionProperties">
       {props.onOpenHistory ? (
         <ReviewButton
           className={reviewTextButtonClassName}
@@ -245,7 +245,9 @@ export function ReviewActionProperties(props: {
                     </p>
                   ) : null}
                   {isReviewClick(marker) ? (
-                    <p role="status">{translate('gallery.videoReview.clickNoPoint')}</p>
+                    <p role="status" className="review-inspector-notice">
+                      {translate('gallery.videoReview.clickNoPoint')}
+                    </p>
                   ) : null}
                 </>
               ),
@@ -309,13 +311,11 @@ function RecordedInformation({ marker }: { marker: ReviewTelemetryMarker }) {
     },
   ];
   return (
-    <dl className="min-w-0 space-y-3 text-xs">
+    <dl className="review-action-info">
       {facts.map(({ label, value }) => (
-        <div key={label} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-3">
-          <dt className="text-[var(--sniptale-color-text-muted)]">{label}</dt>
-          <dd className="min-w-0 break-words text-right tabular-nums" title={value}>
-            {value}
-          </dd>
+        <div key={label} className="review-action-info-row">
+          <dt>{label}</dt>
+          <dd title={value}>{value}</dd>
         </div>
       ))}
     </dl>
@@ -333,7 +333,7 @@ function ReviewActionShortcuts(props: {
   return (
     <div className="space-y-2">
       {plan.contextual ? (
-        <p className="text-[var(--sniptale-color-text-muted)]">
+        <p className="text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
           {translate('gallery.videoReview.actionContextInterval')}
         </p>
       ) : null}
@@ -377,7 +377,7 @@ function ReviewActionShortcuts(props: {
             <span>{translate(label)}</span>
           </ReviewButton>
           {!ready ? (
-            <p className="px-2 text-[var(--sniptale-color-text-muted)]">
+            <p className="px-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
               {translate(reasonKeys[reason])}
             </p>
           ) : null}

@@ -8238,6 +8238,7 @@
       "focusBoundaryHoldHint": "У границ держится ближайший ключ. Выберите границу для настройки.",
       "focusKeyHidden": "Скрыт вырезанием",
       "focusPoints": "Ключи",
+      "focusTrajectory": "Траектория",
       "focusDeleteKey": "Удалить ключ",
       "focusKeyTransition": "Переход",
       "focusKeyTransitionTo": "Переход → {target}",

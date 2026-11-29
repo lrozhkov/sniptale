@@ -631,17 +631,21 @@ for (const [locale, theme] of [
         hasText: label('gallery.videoReview.preciseArea'),
       });
       await disclosure.scrollIntoViewIfNeeded();
-      const strokeRow = stroke.locator('xpath=ancestor::*[@data-layout="inline"][1]');
+      const strokeRow = stroke.locator(
+        'xpath=ancestor::*[contains(@class,"sniptale-parameter-row")][1]'
+      );
       const strokeLabel = strokeRow.locator('.sniptale-parameter-name');
+      const disclosureHeading = disclosure.locator('h4');
       const disclosureIsAligned = async () => {
-        const [summary, field, name] = await Promise.all([
+        const [summary, heading, field, name] = await Promise.all([
           disclosure.boundingBox(),
+          disclosureHeading.boundingBox(),
           stroke.boundingBox(),
           strokeLabel.boundingBox(),
         ]);
-        if (!summary || !field || !name) return false;
+        if (!summary || !heading || !field || !name) return false;
         return (
-          Math.abs(summary.x - name.x) <= 1 &&
+          Math.abs(heading.x - name.x) <= 1 &&
           Math.abs(summary.x + summary.width - field.x - field.width) <= 1
         );
       };
@@ -705,6 +709,65 @@ for (const [locale, theme] of [
           });
         }
       }
+      await seek(page, 1.5);
+      const addKey = inspector.locator('[data-ui="gallery.videoReview.focusInspectorAddKey"]');
+      if (!(await addKey.isVisible())) {
+        const pointsTab = inspector.getByRole('tab', {
+          name: label('gallery.videoReview.focusPoints'),
+          exact: true,
+        });
+        if (await pointsTab.isVisible()) await pointsTab.click();
+      }
+      await addKey.scrollIntoViewIfNeeded();
+      await expect(addKey).toBeEnabled();
+      await addKey.click();
+      const pointDrawer = dialog.locator('[data-ui="gallery.videoReview.pointDrawer"]');
+      await expect(pointDrawer).toBeVisible();
+      await pointDrawer.locator('header button').first().click();
+      await expect(pointDrawer).toBeHidden();
+      const overviewGroups = inspector.locator('section.review-focus-overview-group');
+      await expect(overviewGroups).toHaveCount(2);
+      await expect(overviewGroups.nth(0).locator(':scope > h3')).toHaveText(
+        label('gallery.videoReview.focusTrajectory')
+      );
+      await expect(overviewGroups.nth(1).locator(':scope > h3')).toHaveText(
+        label('videoEditor.sidebar.inspectorGroupAnimation')
+      );
+      const holdSummary = overviewGroups
+        .nth(1)
+        .locator('details[data-ui="gallery.videoReview.disclosure"][data-level="group"] > summary');
+      await expect(holdSummary).toHaveCount(1);
+      await expect(holdSummary.locator('h4')).toHaveText(label('gallery.videoReview.borderHold'));
+      const scroll = dialog.locator('.review-inspector-scroll');
+      expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      const keyedGeometry = await overviewGroups.nth(0).evaluate((group) => {
+        const heading = group.querySelector<HTMLElement>(':scope > h3')!;
+        const row = group.querySelector<HTMLElement>('[data-focus-key-row]')!;
+        const headingStyle = getComputedStyle(heading);
+        const rowStyle = getComputedStyle(row);
+        return {
+          headingEdge:
+            heading.getBoundingClientRect().left + Number.parseFloat(headingStyle.paddingLeft),
+          rowEdge: row.getBoundingClientRect().left + Number.parseFloat(rowStyle.paddingLeft),
+        };
+      });
+      expect(Math.abs(keyedGeometry.headingEdge - keyedGeometry.rowEdge)).toBeLessThanOrEqual(1);
+      const startRow = inspector.locator('[data-focus-boundary="start"][data-focus-key-row]');
+      await startRow.click();
+      await expect(pointDrawer).toBeVisible();
+      expect(
+        await pointDrawer
+          .locator('.review-detail-scroll')
+          .evaluate((node) => node.scrollWidth <= node.clientWidth)
+      ).toBe(true);
+      await page.keyboard.press('Escape');
+      await expect(pointDrawer).toHaveCount(0);
+      await expect(startRow).toBeFocused();
+      await startRow.click();
+      await expect(pointDrawer).toBeVisible();
+      await pointDrawer.locator('header button').first().click();
+      await expect(pointDrawer).toHaveCount(0);
+      await expect(startRow).toBeFocused();
     } finally {
       await new Promise<void>((resolve, reject) =>
         host.server.close((error) => (error ? reject(error) : resolve()))

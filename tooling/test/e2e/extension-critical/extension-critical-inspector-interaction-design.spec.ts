@@ -32,7 +32,7 @@ async function capture(page: Page, info: TestInfo, name: string) {
   await page.screenshot({ path: info.outputPath(`${name}.png`), fullPage: false });
 }
 
-async function open(page: Page, extensionId: string, c: Composition) {
+async function openReviewEditor(page: Page, extensionId: string, c: Composition) {
   await installReviewModeChoice(page);
   await page.setViewportSize(sizes[0]!);
   await page.goto(`chrome-extension://${extensionId}/apps/extension/src/gallery/index.html`);
@@ -68,6 +68,11 @@ async function open(page: Page, extensionId: string, c: Composition) {
   await named(page, c, 'gallery.videoReview.advancedEditing').click();
   const inspector = ui(page, 'gallery.videoReview.inspector');
   await expect(inspector).toHaveCSS('width', '330px');
+  return inspector;
+}
+
+async function open(page: Page, extensionId: string, c: Composition) {
+  const inspector = await openReviewEditor(page, extensionId, c);
   await named(inspector, c, 'gallery.videoReview.scene').click();
   await page.mouse.move(0, 0);
   const disclosure = inspector
@@ -603,6 +608,159 @@ async function remainingSceneControls(
   await capture(page, info, 'background-image-repaired');
 }
 
+async function resizeInspectorWidth(page: Page, inspector: Locator, targetWidth: number) {
+  const resize = ui(page, 'gallery.videoReview.resizeInspector');
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const before = await inspector.boundingBox();
+    const handle = await resize.boundingBox();
+    if (!before || !handle) throw new Error('Inspector resize owner unavailable');
+    if (Math.abs(before.width - targetWidth) <= 1) return;
+    await page.mouse.move(handle.x + handle.width / 2, handle.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(
+      handle.x + handle.width / 2 + (before.width - targetWidth),
+      handle.y + 12
+    );
+    await page.mouse.up();
+  }
+}
+
+async function actionInformationAlignment(
+  page: Page,
+  inspector: Locator,
+  c: Composition,
+  info: TestInfo
+) {
+  const toolbar = ui(page, 'gallery.videoReview.toolbar');
+  const scroll = inspector.locator('.review-inspector-scroll');
+  const properties = ui(page, 'gallery.videoReview.actionProperties');
+  const measureParameterEdges = () =>
+    properties
+      .locator('.sniptale-parameter-row')
+      .first()
+      .evaluate((row) => {
+        const name = row.querySelector('.sniptale-parameter-name');
+        const value = row.querySelector('.sniptale-parameter-value');
+        if (!name || !value) throw new Error('Missing adjacent parameter row name or value');
+        const rowBox = row.getBoundingClientRect();
+        return {
+          rowLeft: rowBox.left,
+          rowWidth: rowBox.width,
+          left: name.getBoundingClientRect().left,
+          right: value.getBoundingClientRect().right,
+        };
+      });
+  const checkActionInfo = async (
+    track: 'mouse' | 'keyboard',
+    addKey: 'gallery.videoReview.addMousePress' | 'gallery.videoReview.addKeyPress',
+    captureName: string
+  ) => {
+    const header = page.locator(`[data-review-header-track="${track}"] [data-review-track-select]`);
+    await header.scrollIntoViewIfNeeded();
+    await header.click();
+    await named(toolbar, c, addKey).click();
+    await expect(properties).toBeVisible();
+    if (track === 'keyboard') {
+      const chordInput = properties.locator(
+        `[aria-label="${tr(c, 'gallery.videoReview.chooseChordKey')}"]`
+      );
+      if (await chordInput.isVisible()) {
+        await chordInput.focus();
+        await page.keyboard.press('Control+Shift+K');
+      }
+    }
+    const firstParamTab = properties
+      .locator('[role="tab"]:not([aria-controls$="-information"])')
+      .first();
+    if (
+      (await properties.locator('.sniptale-parameter-row').count()) === 0 &&
+      (await firstParamTab.isVisible())
+    ) {
+      await firstParamTab.click();
+    }
+    await expect(properties.locator('.sniptale-parameter-row').first()).toBeVisible();
+    const paramEdges = await measureParameterEdges();
+    const infoTab = properties.locator('[role="tab"][aria-controls$="-information"]');
+    if (await infoTab.isVisible()) await infoTab.click();
+    const infoList = properties.locator('dl.review-action-info');
+    await expect(infoList).toBeVisible();
+    const firstRow = infoList.locator('.review-action-info-row').first();
+    const dt = firstRow.locator('dt');
+    const dd = firstRow.locator('dd');
+    await expect(dt).toHaveCSS('font-size', '13px');
+    await expect(dt).toHaveCSS('line-height', '18px');
+    await expect(dd).toHaveCSS('font-size', '13px');
+    await expect(dd).toHaveCSS('line-height', '18px');
+    const infoEdges = await firstRow.evaluate((row) => {
+      const term = row.querySelector('dt')!;
+      const value = row.querySelector('dd')!;
+      const rowBox = row.getBoundingClientRect();
+      return {
+        rowLeft: rowBox.left,
+        rowWidth: rowBox.width,
+        left: term.getBoundingClientRect().left,
+        right: value.getBoundingClientRect().right,
+        tabular: getComputedStyle(value).fontVariantNumeric,
+        minHeight: Number.parseFloat(getComputedStyle(row).minHeight),
+      };
+    });
+    expect(Math.abs(infoEdges.rowWidth - paramEdges.rowWidth)).toBeLessThanOrEqual(1);
+    expect(Math.abs(infoEdges.left - paramEdges.left)).toBeLessThanOrEqual(1);
+    expect(Math.abs(infoEdges.right - paramEdges.right)).toBeLessThanOrEqual(1);
+    expect(infoEdges.tabular).toContain('tabular-nums');
+    expect(infoEdges.minHeight).toBeGreaterThanOrEqual(28);
+    expect(await scroll.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await capture(page, info, `${captureName}-1280`);
+  };
+
+  await checkActionInfo('mouse', 'gallery.videoReview.addMousePress', 'mouse-action-info');
+  await checkActionInfo('keyboard', 'gallery.videoReview.addKeyPress', 'keyboard-action-info');
+
+  await page.setViewportSize(sizes[1]!);
+  await resizeInspectorWidth(page, inspector, 800);
+  const showAll = named(inspector, c, 'scenario.editor.inspectorShowAll');
+  if (await showAll.isVisible()) await showAll.click();
+  await expect(
+    properties.locator('[data-section="information"] dl.review-action-info')
+  ).toBeVisible();
+  const wideGeometry = await properties.evaluate((root) => {
+    const infoRow = root.querySelector('[data-section="information"] dl > div');
+    const dt = infoRow?.querySelector('dt');
+    const dd = infoRow?.querySelector('dd');
+    const paramRow = root.querySelector('.sniptale-parameter-row');
+    const paramName = paramRow?.querySelector('.sniptale-parameter-name');
+    const paramValue = paramRow?.querySelector('.sniptale-parameter-value');
+    if (!infoRow || !dt || !dd || !paramRow || !paramName || !paramValue) {
+      throw new Error('Missing action info or adjacent parameter row in wide mode');
+    }
+    const infoBox = infoRow.getBoundingClientRect();
+    const dtBox = dt.getBoundingClientRect();
+    const ddBox = dd.getBoundingClientRect();
+    const paramBox = paramRow.getBoundingClientRect();
+    const paramNameBox = paramName.getBoundingClientRect();
+    const paramValueBox = paramValue.getBoundingClientRect();
+    const scroller = root.closest('.review-inspector-scroll');
+    const sameColumn = Math.abs(infoBox.left - paramBox.left) <= 1;
+    return {
+      dtLeftDelta: sameColumn ? Math.abs(dtBox.left - paramNameBox.left) : 0,
+      dtLeftInsetDelta: Math.abs(dtBox.left - infoBox.left - (paramNameBox.left - paramBox.left)),
+      ddRightDelta: sameColumn ? Math.abs(ddBox.right - paramValueBox.right) : 0,
+      ddRightInsetDelta: Math.abs(
+        ddBox.right - infoBox.left - (paramValueBox.right - paramBox.left)
+      ),
+      rowWidthDelta: Math.abs(infoBox.width - paramBox.width),
+      horizontalOverflow: scroller ? scroller.scrollWidth - scroller.clientWidth : 0,
+    };
+  });
+  expect(wideGeometry.dtLeftDelta).toBeLessThanOrEqual(1);
+  expect(wideGeometry.dtLeftInsetDelta).toBeLessThanOrEqual(1);
+  expect(wideGeometry.ddRightDelta).toBeLessThanOrEqual(1);
+  expect(wideGeometry.ddRightInsetDelta).toBeLessThanOrEqual(1);
+  expect(wideGeometry.rowWidthDelta).toBeLessThanOrEqual(1);
+  expect(wideGeometry.horizontalOverflow).toBeLessThanOrEqual(1);
+  await capture(page, info, 'keyboard-action-info-1920');
+}
+
 async function clearControl(
   page: Page,
   inspector: Locator,
@@ -802,3 +960,25 @@ for (const locale of ['ru', 'en'] as const)
       }
     });
   }
+
+for (const [locale, theme] of [
+  ['en', 'light'],
+  ['ru', 'dark'],
+] as const) {
+  const c: Composition = { locale, theme };
+  test(`actual action information alignment ${locale} ${theme}`, async ({}, info) => {
+    const launched = await launchExtensionBrowser({ viewport: sizes[0]! });
+    let page: Page | undefined;
+    try {
+      page = await launched.context.newPage();
+      const inspector = await openReviewEditor(page, launched.extensionId, c);
+      await actionInformationAlignment(page, inspector, c, info);
+    } catch (error) {
+      if (page && !page.isClosed())
+        await page.screenshot({ path: info.outputPath('failure-ui.png'), fullPage: false });
+      throw error;
+    } finally {
+      await closeExtensionBrowser(launched, { removeUserDataDir: true });
+    }
+  });
+}
