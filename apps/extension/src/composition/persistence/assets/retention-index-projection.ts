@@ -24,11 +24,12 @@ import { parseRecordingEntry } from '../recordings/index.guards';
 import { parseScenarioAssetEntry, parseScenarioExportEntry } from '../scenario/read-guards';
 import { parseImageWorkspaceEntry } from '../image-workspaces/parser';
 import { parseScenarioStepEditorDocumentEntry } from '../scenario/editor-documents/index.guards';
-import { parseStoredWebSnapshotRecord } from '../web-snapshots/guards';
+import { hasWebSnapshotAssetBindings } from '../web-snapshots/guards';
 import { parseVideoDependencyEnvelope, videoSourceReferences } from '../media-library/dependencies';
 import {
   stripRowReferenceMetadata,
   rowReferenceKey,
+  QUARANTINED_WEB_SNAPSHOT_REFERENCES,
   UNKNOWN_ASSET_REFERENCES,
   UNKNOWN_HISTORY_REFERENCES,
   UNKNOWN_MEDIA_REFERENCES,
@@ -82,19 +83,18 @@ function documentOwners(store: string, raw: unknown): AssetOwner[] | null {
       : null;
   }
   if (store === 'web_snapshots') {
-    const entry = parseStoredWebSnapshotRecord(raw);
-    return entry
+    return hasWebSnapshotAssetBindings(raw)
       ? [
           {
             ownerKind: 'web-snapshot',
-            ownerId: entry.id,
-            assetId: entry.packageAssetId,
+            ownerId: raw.id,
+            assetId: raw.packageAssetId,
             role: 'package',
           },
           {
             ownerKind: 'web-snapshot',
-            ownerId: entry.id,
-            assetId: entry.screenshotAssetId,
+            ownerId: raw.id,
+            assetId: raw.screenshotAssetId,
             role: 'screenshot',
           },
         ]
@@ -293,7 +293,10 @@ export function projectRowReferenceKeys(store: string, raw: unknown): string[] {
   raw = stripRowReferenceMetadata(raw);
   const projection = projectRetentionRow(store, raw);
   const keys = new Set<string>();
-  if (!projection.valid) keys.add(UNKNOWN_ASSET_REFERENCES);
+  if (!projection.valid) {
+    keys.add(UNKNOWN_ASSET_REFERENCES);
+    if (store === 'web_snapshots') keys.add(QUARANTINED_WEB_SNAPSHOT_REFERENCES);
+  }
   for (const id of [...projection.rollbackAssetIds, ...projection.syncAssetIds])
     keys.add(rowReferenceKey('asset', id));
   for (const owner of projection.owners) {

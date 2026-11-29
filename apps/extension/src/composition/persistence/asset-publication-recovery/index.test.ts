@@ -1424,3 +1424,33 @@ it('stops Gallery deletion portions after the first global refusal and resumes a
     now.mockRestore();
   }
 });
+
+it('defers physical probes while Web Snapshot quarantine persists and still recovers publications', async () => {
+  const operation: PhysicalDeleteAssetOperation = {
+    assetIds: ['unowned'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'waiting-delete',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const harness = createDbHarness([operation]);
+  const readQueue = vi.spyOn(harness.db, 'getAllKeysFromIndex');
+  mocks.runMutation.mockImplementation(async (run) => run(harness.db));
+  mocks.repairSnapshotReferences.mockResolvedValueOnce(true);
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+
+  expect(readQueue).not.toHaveBeenCalled();
+  expect(mocks.selectedObjects).not.toHaveBeenCalled();
+  expect(mocks.collectWriting).not.toHaveBeenCalled();
+  expect(mocks.recoverStandalone).toHaveBeenCalledOnce();
+  expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+
+  expect(readQueue).toHaveBeenCalledOnce();
+  expect(mocks.selectedObjects).toHaveBeenCalledWith(['unowned']);
+  expect(mocks.deleteObject).toHaveBeenCalledWith('unowned');
+  expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
+});

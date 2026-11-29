@@ -10,6 +10,11 @@ import type {
 } from '../assets/contracts';
 import { projectRowReferenceKeys } from '../assets/retention-index-projection';
 
+vi.mock('../web-snapshots/retention-repair', async (original) => ({
+  ...(await original<typeof import('../web-snapshots/retention-repair')>()),
+  repairWebSnapshotAssetReferences: mocks.repairSnapshotReferences,
+}));
+
 export function createDbHarness(
   operations: Array<AssetOperation | ArchiveRestoreSession | PhysicalDeleteAssetOperation>,
   refusePartitionUpdate: (value: Record<string, unknown>) => boolean = () => false
@@ -159,6 +164,7 @@ const mocks = vi.hoisted(() => ({
   writing: vi.fn(),
   recoverStandalone: vi.fn(),
   recoverNative: vi.fn(),
+  repairSnapshotReferences: vi.fn(),
   runMutation: vi.fn(),
 }));
 
@@ -246,6 +252,7 @@ beforeEach(() => {
   mocks.writing.mockResolvedValue([]);
   mocks.recoverStandalone.mockResolvedValue(0);
   mocks.recoverNative.mockResolvedValue(0);
+  mocks.repairSnapshotReferences.mockResolvedValue(false);
 });
 
 export function getAssetPublicationRecoveryMocks() {

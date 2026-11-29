@@ -86,6 +86,7 @@ import { editorVectorPublicationAdapter } from '../vector-elements';
 import { imageWorkspacePublicationAdapter } from '../image-aggregates/mutations';
 import { videoProjectWorkspacePublicationAdapter } from '../projects/workspace-commit';
 import { webSnapshotPublicationAdapter } from '../web-snapshots/publication';
+import { repairWebSnapshotAssetReferences } from '../web-snapshots/retention-repair';
 export { auditDurableAssets, collectOrphanAssetObjects } from './audit';
 import { collectOrphanAssetObjects } from './audit';
 
@@ -610,7 +611,7 @@ async function recoverBackupRestoreOperations(
   lifecyclePermit: DurableAssetLifecyclePermit,
   lockRequestedAt: number,
   automatic: boolean,
-  galleryHandledDeletes: boolean
+  deferDeleteReplay: boolean
 ): Promise<void> {
   const diagnostics = createPhysicalDeleteReplayDiagnostics(lockRequestedAt);
   let operations: unknown[];
@@ -621,7 +622,7 @@ async function recoverBackupRestoreOperations(
         runWithIndexedDbMutation(async (db) => db.getAll(ASSET_OPERATIONS_STORE))
       )
     );
-    if (!galleryHandledDeletes && (!automatic || physicalDeleteRetryIsDue())) {
+    if (!deferDeleteReplay && (!automatic || physicalDeleteRetryIsDue())) {
       const physicalDeletes = operations.flatMap((raw) => {
         const operation = parsePhysicalDeleteAssetOperation(raw);
         return operation ? [operation] : [];
@@ -785,7 +786,11 @@ async function recoverPublications(
   // Cold database admission reserves the exclusive transition gate; it must settle before
   // the durable operation and lifecycle locks are held or nested IndexedDB mutations would
   // queue it behind this context's own holds.
-  await initDB();
+  const db = await initDB();
+  // A failed repair leaves the legacy marker as evidence for the existing fail-closed deletion.
+  const snapshotsQuarantined = await repairWebSnapshotAssetReferences(db, gallerySignal).catch(
+    () => false
+  );
   return runStorageStartupPhase('asset-recovery', () =>
     runWithDurableAssetOperationRecovery(permit, async () => {
       if (gallerySignal?.aborted) return 0;
@@ -793,6 +798,7 @@ async function recoverPublications(
         runWithDurableAssetLifecycleLock(async (lifecyclePermit) => {
           if (gallerySignal?.aborted) return;
           await prepareAssetReadyClaimIndex(lifecyclePermit);
+          if (snapshotsQuarantined) return;
           return collectQuiescentWritingObjects(
             {},
             async (assetId) => {
@@ -808,7 +814,7 @@ async function recoverPublications(
           );
         })
       );
-      if (gallerySignal) await replayGalleryPhysicalDeletes(gallerySignal);
+      if (gallerySignal && !snapshotsQuarantined) await replayGalleryPhysicalDeletes(gallerySignal);
       if (gallerySignal?.aborted) return 0;
       await runStorageStartupPhase('asset-backup-recovery', () => {
         const lockRequestedAt = performance.now();
@@ -818,7 +824,7 @@ async function recoverPublications(
             permit,
             lockRequestedAt,
             !collectOrphans,
-            !!gallerySignal
+            !!gallerySignal || snapshotsQuarantined
           );
         });
       });
@@ -847,7 +853,7 @@ async function recoverPublications(
         transitionPermit,
         gallerySignal
       );
-      if (collectOrphans) await collectOrphanAssetObjects();
+      if (collectOrphans && !snapshotsQuarantined) await collectOrphanAssetObjects();
       return recovered + nativeRecovered;
     })
   );

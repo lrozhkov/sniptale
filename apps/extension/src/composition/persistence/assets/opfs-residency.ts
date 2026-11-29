@@ -1,7 +1,7 @@
 import { sha256 } from '@noble/hashes/sha2.js';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { AssetRef } from './contracts';
-import { parseAssetRef } from './guards';
+import { isAssetObjectName, parseAssetRef } from './guards';
 import {
   ASSET_ROOT_DIRECTORY_NAME,
   runWithAssetObjectLockIfAvailable,
@@ -88,10 +88,7 @@ export async function restoreMissingAssetObject(
   const expectedSha256 = input.sha256;
   if (
     !ref ||
-    /[/\\]/u.test(ref.assetId) ||
-    ref.assetId.includes(String.fromCharCode(0)) ||
-    ref.assetId === '.' ||
-    ref.assetId === '..' ||
+    !isAssetObjectName(ref.assetId) ||
     !/^[a-f0-9]{64}$/u.test(expectedSha256) ||
     operationId.trim().length === 0 ||
     (ref.sha256 !== null && ref.sha256 !== expectedSha256)

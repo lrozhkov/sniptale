@@ -26,6 +26,7 @@ const storage = vi.hoisted(() => ({
   journals: [] as AssetReadyJournal[],
   deleteObject: vi.fn(),
   beforeObjectList: vi.fn(),
+  quarantineProbe: vi.fn(),
 }));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
@@ -47,6 +48,7 @@ vi.mock('../infrastructure/indexed-db/core', async (original) => ({
     return {
       ...database,
       transaction: target.transaction,
+      getKeyFromIndex: storage.quarantineProbe,
       getAllKeys: async (store: string) =>
         (storage.rows.get(store) ?? []).map((row) =>
           typeof row === 'object' && row !== null && 'assetId' in row ? row.assetId : ''
@@ -143,6 +145,18 @@ function recording(assetId: string) {
     size: 3,
   };
 }
+it('skips orphan discovery before listing files with a durably quarantined Web Snapshot', async () => {
+  storage.quarantineProbe.mockResolvedValueOnce('unresolved-snapshot');
+  storage.objects.add('orphan');
+
+  await collectOrphanAssetObjectsDuringIdle(new AbortController().signal);
+
+  expect(storage.quarantineProbe).toHaveBeenCalledOnce();
+  expect(storage.beforeObjectList).not.toHaveBeenCalled();
+  expect(storage.deleteObject).not.toHaveBeenCalled();
+  expect([...storage.objects]).toEqual(['orphan']);
+});
+
 it('retains shared, projected, ready, writing and rollback bytes through the real projection', async () => {
   for (const id of ['shared', 'projected', 'ready', 'writing', 'rollback', 'orphan'])
     storage.objects.add(id);

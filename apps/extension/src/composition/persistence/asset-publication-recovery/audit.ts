@@ -17,6 +17,7 @@ import {
   tryRunWithDurableAssetLifecycleLock,
 } from '../infrastructure/mutation-barrier';
 import { collectDurableAssetSnapshot } from '../assets/retention-authority';
+import { hasQuarantinedWebSnapshotReferences } from '../web-snapshots/retention-repair';
 
 const maintenanceLog = createMaintenanceLog();
 
@@ -131,6 +132,7 @@ function ownerKey(owner: AssetOwner): string {
 export async function collectOrphanAssetObjectsDuringIdle(signal: AbortSignal): Promise<void> {
   if (signal.aborted) return;
   const db = await initDB();
+  if ((await hasQuarantinedWebSnapshotReferences(db)) || signal.aborted) return;
   const [refs, objects, writing, journals] = await Promise.all([
     db.getAllKeys(ASSET_REFS_STORE),
     listAssetObjectIds(),

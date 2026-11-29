@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { createVideoProjectEntry } from '../projects/index.test-support';
 import { projectRetentionRow, projectRowReferenceKeys } from './retention-index-projection';
+import { parseStoredWebSnapshotRecord } from '../web-snapshots/guards';
 import {
   ROW_REFERENCE_FIELD,
+  QUARANTINED_WEB_SNAPSHOT_REFERENCES,
   UNKNOWN_ASSET_REFERENCES,
   UNKNOWN_MEDIA_REFERENCES,
   rowReferenceKey,
@@ -68,6 +70,66 @@ it('projects immutable Montage history owners and historical source dependencies
 });
 
 describe('native deletion reference projection', () => {
+  it('protects both exact Web Snapshot assets when the snapshot body cannot be read', () => {
+    const snapshot = {
+      id: 'web-snapshot',
+      packageAssetId: 'package',
+      screenshotAssetId: 'screenshot',
+      manifest: { version: 999 },
+      screenshotMimeType: 'broken',
+    };
+    expect(parseStoredWebSnapshotRecord(snapshot)).toBeNull();
+    expect(projectRowReferenceKeys('web_snapshots', snapshot)).toEqual([
+      'asset:package',
+      'asset:screenshot',
+    ]);
+    expect(projectRetentionRow('web_snapshots', snapshot)).toMatchObject({
+      valid: true,
+      owners: [
+        { ownerKind: 'web-snapshot', ownerId: 'web-snapshot', role: 'package', assetId: 'package' },
+        {
+          ownerKind: 'web-snapshot',
+          ownerId: 'web-snapshot',
+          role: 'screenshot',
+          assetId: 'screenshot',
+        },
+      ],
+    });
+  });
+
+  it.each([
+    { id: '' },
+    { packageAssetId: null },
+    { screenshotAssetId: '' },
+    { screenshotAssetId: 'package' },
+    { screenshotAssetId: 'nested/screenshot' },
+    { packageAssetId: 'nested\\package' },
+    { packageAssetId: '.' },
+    { packageAssetId: '..' },
+    { packageAssetId: 'bad\u0000name' },
+    { packageAssetId: 'bad\uD800name' },
+    { screenshotAssetId: 'bad\uDC00name' },
+  ])('keeps unresolved Web Snapshot asset bindings fail-closed (%j)', (override) => {
+    expect(
+      projectRowReferenceKeys('web_snapshots', {
+        id: 'web-snapshot',
+        packageAssetId: 'package',
+        screenshotAssetId: 'screenshot',
+        ...override,
+      })
+    ).toEqual([UNKNOWN_ASSET_REFERENCES, QUARANTINED_WEB_SNAPSHOT_REFERENCES]);
+  });
+
+  it('uses the exact keys for well-formed Unicode OPFS names', () => {
+    expect(
+      projectRowReferenceKeys('web_snapshots', {
+        id: 'snapshot',
+        packageAssetId: 'package-π',
+        screenshotAssetId: 'screenshot-🎞️',
+      })
+    ).toEqual(['asset:package-π', 'asset:screenshot-🎞️']);
+  });
+
   it('retains private acquisition bytes and origin membership before an editor save', () => {
     const raw = { ...projectAsset, originMediaId: 'media:origin' };
     expect(projectRetentionRow('project_assets', raw)).toMatchObject({
