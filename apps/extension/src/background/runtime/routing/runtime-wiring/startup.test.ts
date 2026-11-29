@@ -9,30 +9,9 @@ const migrateHighlighterSystemPresetCatalog = vi.hoisted(() => vi.fn(async () =>
 const migrateCalloutSystemPresetCatalog = vi.hoisted(() => vi.fn(async () => true));
 const migrateStepBadgeSystemPresetCatalog = vi.hoisted(() => vi.fn(async () => true));
 const ensureActivePageAccessRuntime = vi.hoisted(() => vi.fn(async () => undefined));
-const cleanupDrafts = vi.hoisted(() => vi.fn(async () => undefined));
 const recoverPendingVideoRecordingCameraPeerCleanup = vi.hoisted(() => vi.fn(async () => true));
-const loadSettings = vi.hoisted(() =>
-  vi.fn(async () => ({
-    localStoragePolicy: {
-      cleanupEnabled: true,
-      defaultDestination: 'temporary' as const,
-      draftRetentionDays: 30,
-      videoDraftRetentionDays: 7,
-    },
-  }))
-);
-
-vi.mock('../../../../composition/persistence/library-lifecycle', async (importOriginal) => ({
-  ...(await importOriginal<
-    typeof import('../../../../composition/persistence/library-lifecycle')
-  >()),
-  cleanupDrafts,
-}));
-
-vi.mock('../../../../composition/persistence/settings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../composition/persistence/settings')>()),
-  loadSettings,
-}));
+const startDraftMaintenance = vi.hoisted(() => vi.fn(async () => undefined));
+vi.mock('./draft-maintenance', () => ({ startDraftMaintenance }));
 
 vi.mock('../../../../composition/persistence/highlighter', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../composition/persistence/highlighter')>()),
@@ -87,7 +66,7 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
   initializeBackgroundRuntimeWiringMocks.ensurePersistentStorage.mockRejectedValue(
     new Error('persist failed')
   );
-  cleanupDrafts.mockRejectedValue(new Error('cleanup failed'));
+  startDraftMaintenance.mockRejectedValueOnce(new Error('alarm setup failed'));
   cleanupExpiredProjectExportInputs.mockRejectedValue(new Error('export input cleanup failed'));
   recoverInterruptedSessions.mockRejectedValue(new Error('recovery failed'));
   recoverVideoCaptureSurfaceOnStartup.mockRejectedValue(new Error('surface recovery failed'));
@@ -99,14 +78,7 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
   await flushMicrotasks();
   await flushMicrotasks();
 
-  expect(cleanupDrafts).toHaveBeenCalledWith({
-    policy: {
-      cleanupEnabled: true,
-      defaultDestination: 'temporary',
-      draftRetentionDays: 30,
-      videoDraftRetentionDays: 7,
-    },
-  });
+  expect(startDraftMaintenance).toHaveBeenCalledWith(logger);
   expect(cleanupExpiredProjectExportInputs).toHaveBeenCalledOnce();
   expect(recoverInterruptedSessions).toHaveBeenCalledOnce();
   expect(reconcileCaptureJobsOnStartup).toHaveBeenCalledWith({
@@ -125,7 +97,7 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
     expect.any(Error)
   );
   expect(logger.warn).toHaveBeenCalledWith(
-    'Project retention or draft cleanup failed',
+    'Draft maintenance scheduling failed',
     expect.any(Error)
   );
   expect(logger.warn).toHaveBeenCalledWith(
@@ -151,39 +123,6 @@ it('runs startup maintenance and warns when maintenance promises reject', async 
   expect(logger.warn).toHaveBeenCalledWith(
     'Capture surface recovery failed; new preset mutations remain blocked',
     expect.any(Error)
-  );
-});
-
-it('runs retention maintenance with expiry disabled when automatic cleanup is disabled', async () => {
-  loadSettings.mockResolvedValueOnce({
-    localStoragePolicy: {
-      cleanupEnabled: false,
-      defaultDestination: 'temporary',
-      draftRetentionDays: 30,
-      videoDraftRetentionDays: 7,
-    },
-  });
-
-  runStartupMaintenance(createModeState(), logger);
-  await flushMicrotasks();
-  await flushMicrotasks();
-
-  expect(cleanupDrafts).toHaveBeenCalledWith({
-    policy: expect.objectContaining({ cleanupEnabled: false }),
-  });
-});
-
-it('reports a failure from the shared retention maintenance sequence', async () => {
-  cleanupDrafts.mockRejectedValueOnce(new Error('repair unavailable'));
-  cleanupDrafts.mockClear();
-  runStartupMaintenance(createModeState(), logger);
-  await flushMicrotasks();
-  await flushMicrotasks();
-
-  expect(cleanupDrafts).toHaveBeenCalled();
-  expect(logger.warn).toHaveBeenCalledWith(
-    'Project retention or draft cleanup failed',
-    expect.objectContaining({ message: 'repair unavailable' })
   );
 });
 

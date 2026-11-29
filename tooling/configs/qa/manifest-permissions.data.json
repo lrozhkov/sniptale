@@ -14,13 +14,13 @@
     },
     {
       "name": "alarms",
-      "owner": "apps/extension/src/background/page-recovery/ports.ts",
-      "feature": "Expiry of private page recovery data",
-      "runtimeRoute": "background recovery expiry alarm",
-      "capabilityPolicy": "One fixed alarm name schedules private ledger cleanup only; no caller-selected effect.",
-      "failureBehavior": "Restore refuses expired records even if native cleanup is delayed; startup retries cleanup.",
-      "justification": "Runs expiry cleanup after MV3 service worker suspension.",
-      "reviewNote": "No page payload, URL, nonce or lease is included in the alarm.",
+      "owner": "apps/extension/src/background/index.ts",
+      "feature": "Scheduled page recovery expiry, Library draft cleanup and sync maintenance",
+      "runtimeRoute": "Background page recovery ports, draft-maintenance wiring, sync queue retry and sync queue history catch-up",
+      "capabilityPolicy": "Only fixed alarm names select a background handler. Library draft cleanup applies the current policy and uses the library lifecycle transaction. Sync alarms use the existing admission checks.",
+      "failureBehavior": "Restore refuses expired records even if cleanup is delayed. Startup repairs missing draft schedules. Busy or failed draft cleanup can retry on the next alarm. Sync retains pending work on refusal.",
+      "justification": "Runs expiry, draft cleanup and sync maintenance after MV3 service worker suspension.",
+      "reviewNote": "Alarms contain scheduling metadata only. No caller selects a handler or supplies data through an alarm.",
       "userFacingDisclosure": "settings.permissions.requiredAlarmsDescription"
     },
     {

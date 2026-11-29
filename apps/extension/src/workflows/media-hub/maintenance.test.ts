@@ -110,15 +110,15 @@ it('does not queue a second Gallery pass behind the active executor', async () =
   const held = new Promise<void>((resolve) => {
     release = resolve;
   });
-  let busy = false;
+  const busy = new Set<string>();
   const request = vi.fn(
-    async (_name: string, _options: unknown, action: (lock: object | null) => Promise<void>) => {
-      if (busy) return action(null);
-      busy = true;
+    async (name: string, _options: unknown, action: (lock: object | null) => Promise<void>) => {
+      if (busy.has(name)) return action(null);
+      busy.add(name);
       try {
         return await action({});
       } finally {
-        busy = false;
+        busy.delete(name);
       }
     }
   );
@@ -139,6 +139,23 @@ it('does not queue a second Gallery pass behind the active executor', async () =
     { mode: 'exclusive', ifAvailable: true },
     expect.any(Function)
   );
+});
+
+it('defers only draft cleanup when the background worker owns the draft lock', async () => {
+  const request = vi.fn(
+    async (name: string, _options: unknown, action: (lock: object | null) => Promise<void>) =>
+      action(name === 'sniptale:library-drafts' ? null : {})
+  );
+  vi.stubGlobal('navigator', { locks: { request } });
+
+  await maintainLibraryAssets(new AbortController().signal);
+
+  expect(usageIndex).toHaveBeenCalledOnce();
+  expect(drafts).not.toHaveBeenCalled();
+  expect(trash).toHaveBeenCalledOnce();
+  expect(recover).toHaveBeenCalledOnce();
+  expect(collect).toHaveBeenCalledOnce();
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({ operation: 'drafts', code: 'busy' }));
 });
 it('yields before maintenance and cancels on unmount or superseding refresh', async () => {
   vi.useFakeTimers();

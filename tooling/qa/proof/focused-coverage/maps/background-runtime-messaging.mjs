@@ -10,6 +10,19 @@ export const BG_RUNTIME_MESSAGING_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'background-draft-maintenance',
+    productionFile:
+      'apps/extension/src/background/runtime/routing/runtime-wiring/draft-maintenance.ts',
+    allowCrossOwner: true,
+    reason:
+      'Scheduled expiry must preserve committed references, restored rows and recreated identities.',
+    testFiles: [
+      'apps/extension/src/background/runtime/routing/runtime-wiring/draft-maintenance.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-batching.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-races.test.ts',
+    ],
+  },
+  {
     owner: 'background-page-launch-runtime-routing',
     productionFile:
       'apps/extension/src/background/runtime/routing/action-kernel/owned-route-handlers.ts',

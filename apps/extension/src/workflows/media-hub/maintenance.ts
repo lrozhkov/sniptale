@@ -4,6 +4,7 @@ import { publishMediaHubLibraryChanged } from '../../features/media-hub/events';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { runStorageStartupPhase } from '../../composition/persistence/infrastructure/startup-diagnostics';
 import { tryAssetResourceCleanup } from '../../composition/persistence/assets/resource-sessions';
+import { tryRunLibraryMaintenance } from './maintenance-admission';
 
 const maintenanceLog = createMaintenanceLog();
 const logger = createLogger({ namespace: 'LibraryAssetMaintenance' });
@@ -12,17 +13,8 @@ export async function maintainLibraryAssets(
   signal: AbortSignal,
   onTrashCleanupFailure?: () => void
 ): Promise<void> {
-  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  if (!locks) {
-    if (typeof chrome === 'undefined') await runLibraryMaintenance(signal, onTrashCleanupFailure);
-    return;
-  }
-  await locks.request(
-    'sniptale:library-maintenance',
-    { mode: 'exclusive', ifAvailable: true },
-    async (lock) => {
-      if (lock) await runLibraryMaintenance(signal, onTrashCleanupFailure);
-    }
+  await tryRunLibraryMaintenance('gallery', () =>
+    runLibraryMaintenance(signal, onTrashCleanupFailure)
   );
 }
 
@@ -150,10 +142,12 @@ async function runLibraryMaintenance(
     const started = performance.now();
     void maintenanceLog.append({ operation, code: 'started' });
     try {
-      await step();
+      let ran = true;
+      if (operation === 'drafts') ran = await tryRunLibraryMaintenance('drafts', step);
+      else await step();
       void maintenanceLog.append({
         operation,
-        code: signal.aborted ? 'cancelled' : 'completed',
+        code: signal.aborted ? 'cancelled' : ran ? 'completed' : 'busy',
         durationMs: Math.round(performance.now() - started),
       });
     } catch {
