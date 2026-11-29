@@ -283,6 +283,113 @@ it('keeps folded viewport controls available when destination captions are compa
   }
 });
 
+it('exposes responsive zoom slider tokens and presentation in inline and folded menu modes', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onZoom = vi.fn();
+  const expectSliderTokens = (slider: HTMLInputElement, presentation: 'inline' | 'menu') => {
+    expect(slider.classList.contains('review-zoom-slider')).toBe(true);
+    expect(slider.dataset['zoomPresentation']).toBe(presentation);
+    expect(slider.style.width).toBe('');
+    expect(slider.style.minWidth).toBe('');
+    expect(slider.style.flex).toBe('');
+    expect(slider.style.getPropertyValue('--sniptale-range-shell-height')).toBe(
+      'var(--review-zoom-shell-height, 32px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-range-track-height')).toBe(
+      'var(--review-zoom-track-height, 3px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-range-thumb-size')).toBe(
+      'var(--review-zoom-thumb-size, 14px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-range-thumb-inner-inset')).toBe(
+      'var(--review-zoom-thumb-inner-inset, 3px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-range-thumb-hover-inset')).toBe(
+      'var(--review-zoom-thumb-hover-inset, 2px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-color-accent')).toBe(
+      'var(--sniptale-color-text-dim)'
+    );
+  };
+  try {
+    act(() =>
+      root.render(
+        <ReviewToolbar
+          duration={10}
+          time={0}
+          playing={false}
+          navigation={{ start: 0, end: 10 }}
+          onNavigate={vi.fn()}
+          onPlay={vi.fn()}
+          zoom={2}
+          onZoom={onZoom}
+        />
+      )
+    );
+    const viewport = host.querySelector<HTMLElement>('[data-toolbar-viewport]')!;
+    expect(viewport.classList.contains('min-w-0')).toBe(true);
+    expect(viewport.classList.contains('shrink-0')).toBe(false);
+    const inlineSlider = viewport.querySelector<HTMLInputElement>('input[type="range"]')!;
+    expectSliderTokens(inlineSlider, 'inline');
+
+    const wheel = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
+    act(() => inlineSlider.dispatchEvent(wheel));
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(onZoom).toHaveBeenCalledTimes(1);
+
+    // Folded popover presentation: remount under narrow viewport mocks so layout folds on mount.
+    act(() => root.unmount());
+    const foldedRoot = createRoot(host);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.matches('.review-timeline-toolbar:not([data-viewport-folded])') ? 600 : 500;
+    });
+    try {
+      act(() =>
+        foldedRoot.render(
+          <ReviewToolbar
+            duration={10}
+            time={0}
+            playing={false}
+            navigation={{ start: 0, end: 10 }}
+            onNavigate={vi.fn()}
+            onPlay={vi.fn()}
+            zoom={2}
+            onZoom={onZoom}
+            onOpenExport={vi.fn()}
+          />
+        )
+      );
+      const trigger = host.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+      )!;
+      act(() => trigger.click());
+      const popover = document.querySelector('[data-ui="gallery.videoReview.viewportPopover"]')!;
+      const menuSlider = popover.querySelector<HTMLInputElement>('input[type="range"]')!;
+      expectSliderTokens(menuSlider, 'menu');
+    } finally {
+      act(() => foldedRoot.unmount());
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps ruler and lane markers aligned across source-time bounds without capturing input', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');

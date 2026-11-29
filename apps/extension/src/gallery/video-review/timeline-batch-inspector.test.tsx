@@ -540,19 +540,33 @@ it('protects hidden cut transitions during batch delete and clone', async () => 
   }
 });
 
-it('refuses Simple single and batch clone plans that would remove authored result-domain music', async () => {
+it('refuses Simple clone plans that shorten held result-domain music and allows non-hold music', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = 'basic';
+  // Freeze hold 0.5 (duration 1s), cut 1..2, and 2x speed 4..5 produce a 5.5s result timeline:
+  // 0..0.5 src, 0.5..1.5 hold, 1.5..2 src(0.5..1), 2..4 src(2..4), 4..4.5 speed(4..5), 4.5..5.5 src(5..6).
+  // Cloning cut 1..2 places a cut at 2..3 (not covering hold 0.5), shrinking the result to 4.5s.
+  const holdEdit: ReviewEdit = {
+    id: 'hold-1',
+    kind: 'freeze',
+    start: 0.5,
+    end: 0.5,
+    requestedStart: 0.5,
+    requestedEnd: 0.5,
+    duration: 1,
+    frameTime: 0.46,
+    frameDuration: 0.04,
+  };
   const cutEdit: ReviewEdit = {
     id: 'cut-1',
     kind: 'cut',
-    start: 0,
+    start: 1,
     end: 2,
-    requestedStart: 0,
+    requestedStart: 1,
     requestedEnd: 2,
   };
   const speedEdit: ReviewEdit = {
@@ -565,11 +579,24 @@ it('refuses Simple single and batch clone plans that would remove authored resul
     rate: 2,
     audio: 'speed',
   };
-  // With cut 0..2 active on a 6s source, result 0.5..1.5 maps to source 2.5..3.5.
-  // Cloning cut 0..2 places a cut at 2..4, which completely covers the result-domain music clip.
-  const musicClip = {
-    id: 'music-1',
+  // Overlaps hold 0.5..1.5 and runs to 5.5s, so it stays opaque result-domain audio and would be
+  // shortened from 4.5s to 3.5s when cut 1..2 is cloned to 2..3.
+  const heldMusicClip = {
+    id: 'music-held',
     assetId: 'asset-music',
+    timelineStart: 1,
+    sourceOffset: 0,
+    duration: 4.5,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  };
+  // Non-hold result-domain music is safely anchored onto the source clock by canonical Cut replay.
+  const nonHoldMusicClip = {
+    id: 'music-free',
+    assetId: 'asset-music-free',
     timelineStart: 0.5,
     sourceOffset: 0,
     duration: 1,
@@ -586,10 +613,10 @@ it('refuses Simple single and batch clone plans that would remove authored resul
       ...createQuickEditAdvancedContent(),
       audio: {
         ...createQuickEditAdvancedContent().audio,
-        music: [musicClip],
+        music: [heldMusicClip],
       },
     },
-    edits: [cutEdit, speedEdit] as ReviewEdit[],
+    edits: [holdEdit, cutEdit, speedEdit] as ReviewEdit[],
   };
   const commit = vi.fn(async (operation) => {
     if (operation.target === 'edit' && operation.after)
@@ -630,7 +657,7 @@ it('refuses Simple single and batch clone plans that would remove authored resul
     );
     await act(async () => host.querySelector<HTMLButtonElement>('button')!.click());
     expect(commit).not.toHaveBeenCalled();
-    expect(documentState.edits).toHaveLength(2);
+    expect(documentState.edits).toHaveLength(3);
     expect(message).toHaveBeenCalledExactlyOnceWith(
       'gallery.videoReview.simpleConflictHiddenAdvancedItem'
     );
@@ -652,14 +679,56 @@ it('refuses Simple single and batch clone plans that would remove authored resul
         .click()
     );
     expect(commit).not.toHaveBeenCalled();
-    expect(documentState.edits).toHaveLength(2);
+    expect(documentState.edits).toHaveLength(3);
     expect(message).toHaveBeenCalledExactlyOnceWith(
       'gallery.videoReview.simpleConflictHiddenAdvancedItem'
     );
 
-    // 3. Advanced mode retains existing clone behavior.
+    // 3. Simple batch clone succeeds when only non-hold result-domain music is present.
+    message.mockClear();
+    documentState.edits = [cutEdit, speedEdit];
+    documentState.advancedContent = {
+      ...documentState.advancedContent,
+      audio: {
+        ...documentState.advancedContent.audio,
+        music: [nonHoldMusicClip],
+      },
+    };
+    act(() =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext value={group}>
+          <ReviewTimelineBatchInspector state={state} duration={6} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionClone"]'
+        )!
+        .click()
+    );
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(message).not.toHaveBeenCalled();
+    expect(documentState.edits).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'cut', start: 2, end: 3 }),
+        expect.objectContaining({ kind: 'speed', start: 5, end: 6 }),
+      ])
+    );
+
+    // 4. Advanced mode retains existing clone behavior even with hold-overlapping result music.
+    commit.mockClear();
     message.mockClear();
     advanced.ui.mode = 'advanced';
+    documentState.edits = [holdEdit, cutEdit, speedEdit];
+    documentState.advancedContent = {
+      ...documentState.advancedContent,
+      audio: {
+        ...documentState.advancedContent.audio,
+        music: [heldMusicClip],
+      },
+    };
     act(() =>
       root.render(
         <ReviewTimelineMultiSelectionContext value={group}>

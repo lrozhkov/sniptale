@@ -1,6 +1,16 @@
 import type { ReviewInspectorNavigation } from './inspector-navigation';
-import { memo, useCallback, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
 import { Box, ChevronRight, Palette, Shapes, Type } from 'lucide-react';
+import { isComposedEventWithinElement } from '@sniptale/ui/dom-events';
 import { ReviewTrackHeightButton } from './track-row';
 import { reviewOriginalAudioPlacementIssue } from './range-placement';
 import type { ReviewFocusType } from './zoom-editor';
@@ -33,7 +43,11 @@ import type {
 } from '../../features/video/project/effect-bundle/catalog';
 import { ReviewPresetField } from './preset-drawer';
 import { reviewTrackToolButtons } from './keyboard-context';
-import { ReviewTrackControlsMenu } from './track-controls-menu';
+import {
+  ReviewTrackControlsAddMenu,
+  ReviewTrackControlsMenu,
+  type TrackMenuCommand,
+} from './track-controls-menu';
 import { ReviewTimelineTools } from './edit-actions';
 import type { ReviewMediaIndex } from '../../workflows/video-review/media-index';
 import {
@@ -299,6 +313,7 @@ export function ReviewTrackControls(props: {
   density?: { compact: boolean; onToggle(): void };
   settings?: { active: boolean; toggle(): void };
   disclosure?: { collapsed: boolean; toggle(): void };
+  excludedTracks?: readonly TrackMenuCommand[];
   webcam?: { available: boolean; enabled: boolean; toggle(): void } | undefined;
   advanced: QuickEditAdvancedState;
   telemetryAvailable: boolean;
@@ -309,8 +324,37 @@ export function ReviewTrackControls(props: {
   const advanced = resolveQuickEditEffectiveFeatures(props.advanced).mode === 'advanced';
   const compactWidth = advanced && !!props.width?.compact;
   const collapsed = props.disclosure?.collapsed ?? false;
+  const excludedCount = props.excludedTracks?.length ?? 0;
+  const hasExcludedTracks = excludedCount > 0;
   const controlsRef = useRef<HTMLFieldSetElement>(null);
+  const mountedRef = useRef(true);
   const pendingSettingsFocus = useRef(false);
+  const pendingAddTrigger = useRef<HTMLButtonElement | null>(null);
+  const pendingAddUnbound = useRef(false);
+  const pendingAddInFlight = useRef(0);
+  const pendingAddSettled = useRef(false);
+  const pendingAddEpoch = useRef(0);
+  const [addSettlementTick, setAddSettlementTick] = useState(0);
+  const prevBusy = useRef(props.busy);
+  const prevExcludedCount = useRef(excludedCount);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    if (!advanced || compactWidth || collapsed) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const trigger = pendingAddTrigger.current;
+      if (!trigger) return;
+      if (trigger.getAttribute('aria-expanded') === 'true') return;
+      if (isComposedEventWithinElement(event, trigger)) return;
+      pendingAddTrigger.current = null;
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [advanced, compactWidth, collapsed]);
   useLayoutEffect(() => {
     if (!advanced || compactWidth || !pendingSettingsFocus.current) return;
     pendingSettingsFocus.current = false;
@@ -318,6 +362,61 @@ export function ReviewTrackControls(props: {
       ?.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')
       ?.focus({ preventScroll: true });
   }, [advanced, compactWidth]);
+  useLayoutEffect(() => {
+    const wasBusy = prevBusy.current;
+    const previousExcludedCount = prevExcludedCount.current;
+    prevBusy.current = props.busy;
+    prevExcludedCount.current = excludedCount;
+    if (!advanced || compactWidth || collapsed) {
+      pendingAddEpoch.current += 1;
+      pendingAddInFlight.current = 0;
+      pendingAddUnbound.current = false;
+      pendingAddSettled.current = false;
+      pendingAddTrigger.current = null;
+      return;
+    }
+    const hasPendingAdd =
+      pendingAddUnbound.current || pendingAddInFlight.current > 0 || pendingAddSettled.current;
+    if (!hasPendingAdd || props.busy) return;
+    const settledBusy = wasBusy && !props.busy;
+    const excludedRemoved = excludedCount < previousExcludedCount;
+    const settledPromises = pendingAddInFlight.current === 0 && pendingAddSettled.current;
+    const settledUnbound =
+      pendingAddInFlight.current === 0 &&
+      pendingAddUnbound.current &&
+      (settledBusy || !hasExcludedTracks || excludedRemoved);
+    if (!settledPromises && !settledUnbound && !settledBusy) return;
+    const trigger = pendingAddTrigger.current;
+    if (pendingAddInFlight.current === 0) {
+      pendingAddUnbound.current = false;
+      pendingAddSettled.current = false;
+      pendingAddTrigger.current = null;
+    }
+    const addButton = controlsRef.current?.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.trackControlsAdd"]'
+    );
+    if (addButton?.getAttribute('aria-expanded') === 'true') return;
+    const rootNode = controlsRef.current?.getRootNode();
+    const active = rootNode instanceof ShadowRoot ? rootNode.activeElement : document.activeElement;
+    const focusLost =
+      active === null || active === document.body || active === document.documentElement;
+    const triggerOwnsFocus = trigger !== null && active === trigger;
+    if (trigger !== null && (focusLost || triggerOwnsFocus)) {
+      const target = hasExcludedTracks
+        ? '[data-ui="gallery.videoReview.trackControlsAdd"]'
+        : '[data-ui="gallery.videoReview.trackSettings"]';
+      const next = controlsRef.current?.querySelector<HTMLButtonElement>(target);
+      if (next && next !== active) next.focus({ preventScroll: true });
+    }
+  }, [
+    advanced,
+    compactWidth,
+    collapsed,
+    props.busy,
+    hasExcludedTracks,
+    excludedCount,
+    addSettlementTick,
+  ]);
   if (!advanced) return null;
   const disclosureLabel = translate(
     collapsed ? 'gallery.videoReview.expandTracks' : 'gallery.videoReview.collapseTracks'
@@ -408,6 +507,48 @@ export function ReviewTrackControls(props: {
           >
             <Settings2 size={14} aria-hidden />
           </ReviewButton>
+          {hasExcludedTracks ? (
+            <ReviewTrackControlsAddMenu
+              busy={props.busy}
+              disabled={collapsed}
+              items={props.excludedTracks!}
+              onItemActivate={(trigger) => {
+                const epoch = pendingAddEpoch.current;
+                pendingAddTrigger.current = trigger;
+                pendingAddUnbound.current = true;
+                pendingAddSettled.current = false;
+                return (settlement) => {
+                  if (epoch !== pendingAddEpoch.current) return;
+                  pendingAddUnbound.current = false;
+                  pendingAddInFlight.current += 1;
+                  const onSettled = () => {
+                    if (epoch !== pendingAddEpoch.current) return;
+                    pendingAddInFlight.current = Math.max(0, pendingAddInFlight.current - 1);
+                    if (pendingAddInFlight.current === 0) {
+                      pendingAddSettled.current = true;
+                      if (mountedRef.current) setAddSettlementTick((tick) => tick + 1);
+                    }
+                  };
+                  void Promise.resolve(settlement).then(onSettled, onSettled);
+                };
+              }}
+              onFocusOwner={(trigger) => {
+                if (pendingAddInFlight.current > 0 && trigger) {
+                  pendingAddTrigger.current = trigger;
+                }
+              }}
+              onDismiss={(reason) => {
+                pendingAddUnbound.current = false;
+                if (reason === 'outside-pointer' || reason === 'tab') {
+                  pendingAddTrigger.current = null;
+                }
+                if (pendingAddInFlight.current === 0) {
+                  pendingAddSettled.current = false;
+                  pendingAddTrigger.current = null;
+                }
+              }}
+            />
+          ) : null}
         </>
       )}
     </fieldset>

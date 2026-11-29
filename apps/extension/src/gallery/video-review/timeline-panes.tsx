@@ -232,6 +232,7 @@ function observeReviewPaneLayout(
     const stickyTop = Math.min(rulerHeight, right.clientHeight - reserve - stack.height);
     const positions = new Map<HTMLElement, number>();
     let natural = compact ? 72 : 120;
+    let hasAddControl = false;
     const placements = ordered.map((row) => {
       const offset = stack.offsets.get(row);
       const parent = row.ruler ? fixed : offset ? pinned : list;
@@ -245,15 +246,23 @@ function observeReviewPaneLayout(
       const top = offset
         ? offset.top + rect.top - row.body.getBoundingClientRect().top
         : rect.top - planeRect.top - rulerHeight - stack.height;
+      if (!compact && row.header.querySelector('[data-ui="gallery.videoReview.trackControlsAdd"]'))
+        hasAddControl = true;
       natural = Math.max(natural, measureHeaderWidth(row.header, compact));
       return { row, parent, position, top: row.ruler ? 0 : top, height: rect.height, offset };
     });
     const scrollbarHeight = Math.max(0, right.offsetHeight - right.clientHeight);
     const scrollbar = Math.max(0, left.offsetWidth - left.clientWidth);
     const maxPaneWidth = root.clientWidth * 0.4 || 260;
+    const labelWidth = Math.min(
+      maxPaneWidth,
+      Math.max(normalLabelWidth, Math.ceil(natural + scrollbar))
+    );
+    const controlsFloor =
+      !compact && hasAddControl ? Math.min(maxPaneWidth, Math.ceil(157 + scrollbar)) : 0;
     const width = compact
       ? Math.min(maxPaneWidth, Math.ceil(natural + scrollbar + 1))
-      : Math.min(maxPaneWidth, Math.max(normalLabelWidth, Math.ceil(natural + scrollbar)));
+      : Math.max(labelWidth, controlsFloor);
     // Read all row geometry before changing any row or pane layout.
     fixed.style.height = `${rulerHeight}px`;
     pinned.style.height = `${stack.height}px`;
@@ -280,7 +289,7 @@ function observeReviewPaneLayout(
       left.contains(focused)
     )
       focused.focus({ preventScroll: true });
-    if (!compact) normalLabelWidth = width;
+    if (!compact) normalLabelWidth = labelWidth;
     root.style.setProperty('--review-label-width', `${width}px`);
     const top = Math.max(
       0,

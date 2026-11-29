@@ -42,6 +42,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type CSSProperties,
   type ReactNode,
   type HTMLAttributes,
 } from 'react';
@@ -379,7 +380,7 @@ export function ReviewToolbar(props: {
         >
           {props.historyControls}
         </div>
-        <div data-toolbar-viewport className="flex shrink-0 items-center gap-0.5">
+        <div data-toolbar-viewport className="flex min-w-0 items-center gap-0.5">
           {!menuOpen ? (
             <>
               {props.navigationControls}
@@ -583,21 +584,18 @@ function ReviewZoomSlider(props: {
     return () => node.removeEventListener('wheel', wheel);
   }, [value, onChange]);
   const rangeStyle = {
-    width: fluid ? '100%' : 78,
-    minWidth: fluid ? 0 : 78,
-    ...(fluid
-      ? { flex: '1 1 auto' }
-      : {
-          margin: '0 2px',
-          '--sniptale-range-shell-height': '24px',
-          '--sniptale-range-thumb-size': '12px',
-        }),
-    '--sniptale-range-track-height': '3px',
+    '--sniptale-range-shell-height': 'var(--review-zoom-shell-height, 32px)',
+    '--sniptale-range-track-height': 'var(--review-zoom-track-height, 3px)',
+    '--sniptale-range-thumb-size': 'var(--review-zoom-thumb-size, 14px)',
+    '--sniptale-range-thumb-inner-inset': 'var(--review-zoom-thumb-inner-inset, 3px)',
+    '--sniptale-range-thumb-hover-inset': 'var(--review-zoom-thumb-hover-inset, 2px)',
     '--sniptale-color-accent': 'var(--sniptale-color-text-dim)',
-  };
+  } as CSSProperties;
   return (
     <CompactRange
       ref={ref}
+      className="review-zoom-slider"
+      data-zoom-presentation={fluid ? 'menu' : 'inline'}
       aria-label={translate('videoEditor.timeline.zoom')}
       title={translate('videoEditor.timeline.zoom')}
       min={0}

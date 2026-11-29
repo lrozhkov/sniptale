@@ -644,6 +644,171 @@ for (const variant of [
       await inspectCompactTrackWidth(page, dialog, variant.locale, (name) => info.outputPath(name));
     });
   });
+
+  test(`Gallery track re-enable + menu ${variant.width} ${variant.theme}`, async ({
+    page,
+  }, info) => {
+    await withTrackTimeline(page, variant, async (dialog, command) => {
+      const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
+      const settings = command('gallery.videoReview.trackSettings');
+      const plus = dialog.locator('[data-ui="gallery.videoReview.trackControlsAdd"]');
+      const addMenu = page.locator('[data-ui="gallery.videoReview.trackControlsAddMenu"]');
+      const widthToggle = dialog.locator('[data-ui="gallery.videoReview.trackListWidth"]');
+      const panes = dialog.locator('[data-ui="gallery.videoReview.timelinePanes"]');
+      const readPaneRowAlignment = () =>
+        panes.evaluate((node) =>
+          Array.from(node.querySelectorAll<HTMLElement>('[data-review-header-track]')).map(
+            (header) => {
+              const track = header.dataset.reviewHeaderTrack ?? '';
+              const body = node.querySelector<HTMLElement>(`[data-review-track="${track}"]`);
+              if (!body) {
+                return { track, missing: true, top: Infinity, bottom: Infinity, gap: Infinity };
+              }
+              const a = header.getBoundingClientRect();
+              const b = body.getBoundingClientRect();
+              return {
+                track,
+                missing: false,
+                top: a.top - b.top,
+                bottom: a.bottom - b.bottom,
+                gap: b.left - a.right,
+              };
+            }
+          )
+        );
+
+      // withTrackTimeline opens Track settings and checks text; close settings first.
+      await settings.click();
+      await expect(plus).toHaveCount(0);
+      const readGutterWidth = () =>
+        panes.evaluate((node) =>
+          Number.parseFloat(getComputedStyle(node).getPropertyValue('--review-label-width'))
+        );
+      const gutterBefore = await readGutterWidth();
+
+      const baselineByTrack = new Map<string, { top: number; bottom: number; gap: number }>();
+      await expect
+        .poll(async () => {
+          const rows = await readPaneRowAlignment();
+          if (rows.length === 0 || rows.some((row) => row.missing || Math.abs(row.gap) > 1)) {
+            return false;
+          }
+          baselineByTrack.clear();
+          for (const row of rows) {
+            baselineByTrack.set(row.track, { top: row.top, bottom: row.bottom, gap: row.gap });
+          }
+          return true;
+        })
+        .toBe(true);
+
+      const expectPaneAlignment = async (expectedCount: number) => {
+        await expect
+          .poll(async () => {
+            const rows = await readPaneRowAlignment();
+            if (rows.length !== expectedCount) return Infinity;
+            return Math.max(
+              0,
+              ...rows.map((row) => {
+                const base = baselineByTrack.get(row.track);
+                if (row.missing || !base) return Infinity;
+                return Math.max(
+                  Math.abs(row.top - base.top),
+                  Math.abs(row.bottom - base.bottom),
+                  Math.abs(row.gap),
+                  Math.abs(row.gap - base.gap)
+                );
+              })
+            );
+          })
+          .toBeLessThanOrEqual(1);
+      };
+
+      // Exclude annotationEffects and text via Track settings, then close Track settings.
+      await settings.click();
+      await dialog
+        .locator('[data-review-header-track="annotationEffects"] [role="switch"]')
+        .uncheck();
+      await dialog.locator('[data-review-header-track="text"] [role="switch"]').uncheck();
+      await settings.click();
+
+      await expect(dialog.locator('[data-review-track="annotationEffects"]')).toHaveCount(0);
+      await expect(dialog.locator('[data-review-track="text"]')).toHaveCount(0);
+      await expect(plus).toBeVisible();
+
+      // + renders immediately right of Track settings with zero gutter clipping.
+      const settingsBox = (await settings.boundingBox())!;
+      const plusBox = (await plus.boundingBox())!;
+      const controlsBox = (await dialog
+        .locator('[data-ui="gallery.videoReview.trackControls"]')
+        .boundingBox())!;
+      expect(plusBox.x).toBeGreaterThanOrEqual(settingsBox.x + settingsBox.width - 1);
+      expect(plusBox.x + plusBox.width).toBeLessThanOrEqual(controlsBox.x + controlsBox.width + 1);
+      expect(await readGutterWidth()).toBeGreaterThanOrEqual(Math.max(157, gutterBefore));
+      await plus.hover();
+      expect(await plus.boundingBox()).toEqual(plusBox);
+      await expectPaneAlignment(baselineByTrack.size - 2);
+
+      // Hidden in compactWidth and restored in full width.
+      await widthToggle.click();
+      await expect(plus).toHaveCount(0);
+      await widthToggle.click();
+      await expect(plus).toBeVisible();
+
+      // Keyboard open, theme-safe portal, screenshot, Escape focus return.
+      await plus.focus();
+      await page.keyboard.press('ArrowDown');
+      await expect(addMenu).toBeVisible();
+      await expect(
+        addMenu.locator('xpath=ancestor::*[@data-floating-ui-root="true"]')
+      ).toHaveAttribute('data-theme', variant.theme);
+      await page.screenshot({
+        path: info.outputPath('track-reenable-menu.png'),
+        fullPage: false,
+      });
+      await page.keyboard.press('Escape');
+      await expect(addMenu).toHaveCount(0);
+      await expect(plus).toBeFocused();
+
+      // Keyboard Shift+Tab from open + menu closes menu and moves focus to adjacent Track settings; Tab returns to +.
+      await page.keyboard.press('ArrowDown');
+      await expect(addMenu).toBeVisible();
+      await page.keyboard.press('Shift+Tab');
+      await expect(addMenu).toHaveCount(0);
+      await expect(settings).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(plus).toBeFocused();
+      await page.keyboard.press('ArrowDown');
+      await expect(addMenu).toBeVisible();
+      await page.keyboard.press('Tab');
+      await expect(addMenu).toHaveCount(0);
+      await expect(plus).not.toBeFocused();
+      await expect(settings).not.toBeFocused();
+      await plus.focus();
+
+      // Re-enable annotationEffects via keyboard Enter.
+      await page.keyboard.press('ArrowDown');
+      const annotationItem = addMenu.getByRole('menuitem', {
+        name: label('gallery.videoReview.annotationEffects'),
+        exact: true,
+      });
+      await expect(annotationItem).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(addMenu).toHaveCount(0);
+      await expect(dialog.locator('[data-review-track="annotationEffects"]')).toHaveCount(1);
+      await expect(plus).toBeVisible();
+
+      // Re-enable last excluded track (text): + unmounts and focus falls back to trackSettings.
+      await plus.click();
+      await addMenu
+        .getByRole('menuitem', { name: label('gallery.videoReview.textTrack'), exact: true })
+        .click();
+      await expect(dialog.locator('[data-review-track="text"]')).toHaveCount(1);
+      await expect(plus).toHaveCount(0);
+      await expect(settings).toBeFocused();
+      await expect.poll(readGutterWidth).toBe(gutterBefore);
+      await expectPaneAlignment(baselineByTrack.size);
+    });
+  });
 }
 
 async function inspectNotes(page: Page, dialog: Locator, locale: 'ru' | 'en', basic: boolean) {

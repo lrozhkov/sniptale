@@ -727,3 +727,159 @@ it('transfers viewport focus on fold changes in both document and shadow roots',
     vi.unstubAllGlobals();
   }
 });
+
+it('preserves caption compaction order and fold handoff with flex min-w-0 viewport zoom slider', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  let resizeCallback: ResizeObserverCallback | undefined;
+  let observedToolbar: Element | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe(target: Element) {
+        if (target.hasAttribute('data-test-toolbar')) observedToolbar = target;
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  let available = 1600;
+  const width = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(() => available);
+  const content = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      const toolbar = this.closest<HTMLElement>('[data-test-toolbar]') ?? this;
+      const layout = toolbar.dataset['layout'];
+      const folded = toolbar.dataset['viewportFolded'] === 'true';
+      const compactTools = toolbar.dataset['compactTools'] !== undefined;
+      const hidden = new Set(
+        Array.from(toolbar.querySelectorAll<HTMLElement>('[data-caption-hidden]')).map((node) =>
+          Number(node.dataset['toolbarPriority'])
+        )
+      );
+      if (layout === 'two-row') return folded ? 860 : 980;
+      const notesCost = hidden.has(3) ? 0 : 60;
+      const exportCost = hidden.has(4) ? 0 : 60;
+      const toolsCaptionCost = hidden.has(6) ? 0 : 120;
+      const compactCost = compactTools ? 0 : 40;
+      const viewportCost = folded ? 36 : 150;
+      return 920 + notesCost + exportCost + toolsCaptionCost + compactCost + viewportCost;
+    });
+  function Toolbar() {
+    const ref = useReviewToolbarLayout();
+    return (
+      <div ref={ref} data-test-toolbar="">
+        <div data-toolbar-side="leading">
+          <button data-review-track-tool="" data-toolbar-priority={6}>
+            <span data-review-toolbar-label>Cut</span>
+          </button>
+        </div>
+        <div data-toolbar-transport="">
+          <button>Play</button>
+        </div>
+        <div data-toolbar-side="trailing">
+          <div data-toolbar-viewport="" className="flex min-w-0 items-center gap-0.5">
+            <input
+              type="range"
+              className="review-zoom-slider"
+              data-zoom-presentation="inline"
+              aria-label="Zoom"
+            />
+          </div>
+          <div data-toolbar-viewport-trigger="">
+            <button data-test-trigger="">Timeline zoom</button>
+          </div>
+          <div data-toolbar-utilities="">
+            <button data-toolbar-priority={3}>
+              <span data-review-toolbar-label>Notes</span>
+            </button>
+            <button data-toolbar-priority={4}>
+              <span data-review-toolbar-label>Export</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  const resize = (next: number) => {
+    available = next;
+    act(() => {
+      if (resizeCallback && observedToolbar) {
+        resizeCallback(
+          [
+            {
+              target: observedToolbar,
+              contentRect: new DOMRect(0, 0, next, 40),
+            } as ResizeObserverEntry,
+          ],
+          { observe() {}, unobserve() {}, disconnect() {} }
+        );
+      }
+    });
+  };
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Toolbar />));
+    const toolbar = host.querySelector<HTMLElement>('[data-test-toolbar]')!;
+    const slider = toolbar.querySelector<HTMLInputElement>('.review-zoom-slider')!;
+    const trigger = toolbar.querySelector<HTMLButtonElement>('[data-test-trigger]')!;
+    const hiddenPriorities = () =>
+      Array.from(toolbar.querySelectorAll<HTMLElement>('[data-caption-hidden]')).map((node) =>
+        Number(node.dataset['toolbarPriority'])
+      );
+
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(hiddenPriorities()).toEqual([]);
+
+    // Step 1: Notes (priority 3) hides first while viewport stays inline.
+    resize(1300);
+    expect(hiddenPriorities()).toEqual([3]);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+
+    // Step 2: Export (priority 4) hides next while viewport stays inline.
+    resize(1240);
+    expect(hiddenPriorities()).toEqual([3, 4]);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+
+    // Step 3: compactTools activates before viewport folds.
+    resize(1200);
+    expect(toolbar.dataset['compactTools']).toBe('');
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+
+    // Step 4: viewport folds before track tool captions (priority 6) hide, transferring focus.
+    slider.focus();
+    resize(1100);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(hiddenPriorities()).toEqual([3, 4]);
+    expect(document.activeElement).toBe(trigger);
+
+    // Unfold restores focus to inline zoom slider.
+    resize(1600);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(slider);
+
+    // Narrower widths fall back to two-row, then stacked.
+    resize(900);
+    expect(toolbar.dataset['layout']).toBe('two-row');
+    resize(700);
+    expect(toolbar.dataset['layout']).toBe('stacked');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    width.mockRestore();
+    content.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

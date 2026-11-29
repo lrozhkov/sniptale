@@ -1805,6 +1805,40 @@ it('refuses Simple keyboard and Source track removal when deleting speed clips r
   }
 });
 
+async function settleAdvancedModeAndCaptureBaseline(
+  fixture: ReturnType<typeof createEditorFixture>
+) {
+  await fixture.click('advancedEditing');
+  await fixture.flush();
+  expect(fixture.snapshot.workspace.advanced.ui.mode).toBe('advanced');
+  expect(fixture.snapshot.workspace.advanced.ui.advancedTracksInitialized).toBe(true);
+  expect(fixture.liveSession.getSnapshot().document.advancedContent.zoom.enabled).toBe(true);
+  expect(fixture.liveSession.getSnapshot().dirty).toBe(false);
+  expect(fixture.liveSession.getSnapshot().pending).toBe(0);
+  const revision = fixture.snapshot.workspace.revision;
+  expect(fixture.persistedSnapshot.workspace.revision).toBe(revision);
+  const commitCalls = integration.commit.mock.calls.length;
+  const advancedCalls = integration.advanced.mock.calls.length;
+  const draftCalls = integration.draft.mock.calls.length;
+  const publicationCalls = fixture.publication.mock.calls.length;
+  return {
+    revision,
+    async expectNoDurableWrites() {
+      await fixture.flush();
+      expect(fixture.snapshot.workspace.revision).toBe(revision);
+      expect(fixture.persistedSnapshot.workspace.revision).toBe(revision);
+      expect(fixture.snapshot.draft).toBeNull();
+      expect(fixture.persistedSnapshot.draft).toBeNull();
+      expect(fixture.liveSession.getSnapshot().dirty).toBe(false);
+      expect(fixture.liveSession.getSnapshot().pending).toBe(0);
+      expect(integration.commit).toHaveBeenCalledTimes(commitCalls);
+      expect(integration.advanced).toHaveBeenCalledTimes(advancedCalls);
+      expect(integration.draft).toHaveBeenCalledTimes(draftCalls);
+      expect(fixture.publication).toHaveBeenCalledTimes(publicationCalls);
+    },
+  };
+}
+
 it('captures one-shot timeline pointer intent without leaking across cancel, drag, or keyboard', async () => {
   const fixture = createEditorFixture(integration, {
     history: [
@@ -1830,7 +1864,7 @@ it('captures one-shot timeline pointer intent without leaking across cancel, dra
     await act(async () =>
       fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
     );
-    await fixture.click('advancedEditing');
+    const baseline = await settleAdvancedModeAndCaptureBaseline(fixture);
     const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
     const plane = fixture.host.querySelector<HTMLElement>(
       '[data-ui="gallery.videoReview.timePlane"]'
@@ -1876,7 +1910,6 @@ it('captures one-shot timeline pointer intent without leaking across cancel, dra
       Object.defineProperty(event, 'pointerId', { value: pointerId });
       return event;
     };
-    const revisionBefore = fixture.snapshot.workspace.revision;
 
     // 1. Timeline click outside speed [1, 3] at clientX=250 (t=2.5 on 4s) seeks to 2.5 without durable edits.
     await act(async () => {
@@ -1885,7 +1918,7 @@ it('captures one-shot timeline pointer intent without leaking across cancel, dra
       speedButton.click();
     });
     expect(video.currentTime).toBeCloseTo(2.5, 2);
-    expect(fixture.snapshot.workspace.revision).toBe(revisionBefore);
+    expect(fixture.snapshot.workspace.revision).toBe(baseline.revision);
     expect(fixture.snapshot.draft).toBeNull();
 
     // 2. Timeline click while already inside [1, 3] preserves playhead at 2.5.
@@ -1912,7 +1945,7 @@ it('captures one-shot timeline pointer intent without leaking across cancel, dra
       speedButton.click();
     });
     expect(video.currentTime).toBeCloseTo(1, 2);
-    expect(fixture.snapshot.workspace.revision).toBe(revisionBefore);
+    await baseline.expectNoDurableWrites();
   } finally {
     await fixture.cleanup();
   }
@@ -1924,7 +1957,7 @@ it('routes empty webcam lane clicks through shared timeline plane seek without m
     await import('../../features/video/review/advanced/defaults');
   const content = createQuickEditAdvancedContent();
   content.webcam = createQuickEditWebcam(
-    'camera-asset',
+    'project-asset:camera-asset',
     { width: 640, height: 480 },
     { width: 1280, height: 720 }
   );
@@ -1943,7 +1976,7 @@ it('routes empty webcam lane clicks through shared timeline plane seek without m
     await act(async () =>
       fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
     );
-    await fixture.click('advancedEditing');
+    const baseline = await settleAdvancedModeAndCaptureBaseline(fixture);
     const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
     const plane = fixture.host.querySelector<HTMLElement>(
       '[data-ui="gallery.videoReview.timePlane"]'
@@ -1961,7 +1994,6 @@ it('routes empty webcam lane clicks through shared timeline plane seek without m
       hasPointerCapture: () => true,
       releasePointerCapture: vi.fn(),
     });
-    const revisionBefore = fixture.snapshot.workspace.revision;
     const pointerEvent = (type: string, clientX: number) => {
       const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
       Object.defineProperty(event, 'pointerId', { value: 7 });
@@ -1972,8 +2004,7 @@ it('routes empty webcam lane clicks through shared timeline plane seek without m
       plane.dispatchEvent(pointerEvent('pointerup', 300));
     });
     expect(video.currentTime).toBeCloseTo(3, 2);
-    expect(fixture.snapshot.workspace.revision).toBe(revisionBefore);
-    expect(fixture.snapshot.draft).toBeNull();
+    await baseline.expectNoDurableWrites();
   } finally {
     await fixture.cleanup();
   }

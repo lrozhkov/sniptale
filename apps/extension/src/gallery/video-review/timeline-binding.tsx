@@ -47,7 +47,22 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Camera, EyeOff, Snowflake } from 'lucide-react';
+import {
+  AudioLines,
+  Camera,
+  Captions,
+  EyeOff,
+  Focus,
+  Keyboard,
+  Mouse,
+  MousePointer2,
+  Music,
+  Snowflake,
+  Sticker,
+  Volume2,
+  type LucideIcon,
+} from 'lucide-react';
+import type { TrackMenuCommand } from './track-controls-menu';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { createTrackProjection, type ReviewTrackProjection } from './track-projection';
 import { ReviewTimeline } from './timeline';
@@ -137,7 +152,10 @@ type TimelineBindingProps = {
   setSelection(value: ReviewAnchor): void;
   advanced: QuickEditAdvancedState;
   onToggleActions?: (() => void) | undefined;
-  setTrackVisibility(track: Exclude<QuickEditTrack, 'source'> | 'audio', visible: boolean): void;
+  setTrackVisibility(
+    track: Exclude<QuickEditTrack, 'source'> | 'audio',
+    visible: boolean
+  ): void | Promise<void>;
   setMode(mode: 'basic' | 'advanced'): void;
   telemetryAvailable: boolean;
   time: number;
@@ -649,6 +667,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 },
               }}
               props={props}
+              trackOrder={trackOrder.order}
               webcamVisible={features.webcamTrackVisible}
               density={{ compact, onToggle: () => setCompact((value) => !value) }}
             />
@@ -1058,9 +1077,50 @@ function reviewCursorPlacementHints(props: TimelineBindingProps, focus: string |
   };
 }
 
+const EXCLUDED_TRACK_PRESENTATION: Record<
+  Exclude<QuickEditTrack, 'source' | 'actions'>,
+  { label: Parameters<typeof translate>[0]; icon: LucideIcon }
+> = {
+  keyboard: { label: 'gallery.videoReview.historyKeyboard', icon: Keyboard },
+  mouse: { label: 'gallery.videoReview.historyMouse', icon: Mouse },
+  webcam: { label: 'gallery.videoReview.webcam', icon: Camera },
+  zoom: { label: 'gallery.videoReview.zoomTrack', icon: Focus },
+  cursorMotion: { label: 'gallery.videoReview.cursorMotionTrack', icon: MousePointer2 },
+  originalAudio: { label: 'gallery.videoReview.audioOriginal', icon: Volume2 },
+  annotationEffects: { label: 'gallery.videoReview.annotationEffects', icon: Sticker },
+  text: { label: 'gallery.videoReview.textTrack', icon: Captions },
+  voiceover: { label: 'gallery.videoReview.audioVoiceover', icon: AudioLines },
+  music: { label: 'gallery.videoReview.audioMusic', icon: Music },
+};
+
+function isExcludedTrackAvailable(
+  props: TimelineBindingProps,
+  track: Exclude<QuickEditTrack, 'source' | 'actions'>
+): boolean {
+  switch (track) {
+    case 'webcam':
+      return !!props.webcam?.available && !!props.advanced.webcam;
+    case 'cursorMotion':
+      return !!props.cursorMotion;
+    case 'originalAudio':
+      return props.editing.exporter.index === null || !!props.editing.exporter.index.audioCodec;
+    case 'annotationEffects':
+      return !!props.annotationEffects;
+    case 'text':
+      return !!props.text && !!props.onOpenText && !!props.onSelectText;
+    case 'keyboard':
+    case 'mouse':
+    case 'zoom':
+    case 'voiceover':
+    case 'music':
+      return true;
+  }
+}
+
 /** Applies the shared action admission policy to every track visibility control. */
 function ReviewTimelineTrackControls({
   props,
+  trackOrder,
   webcamVisible,
   width,
   settings,
@@ -1068,18 +1128,40 @@ function ReviewTimelineTrackControls({
   disclosure,
 }: {
   props: TimelineBindingProps;
+  trackOrder: readonly QuickEditTrack[];
   webcamVisible: boolean;
   width: { compact: boolean; onToggle(): void };
   settings: { active: boolean; toggle(): void };
   density: { compact: boolean; onToggle(): void };
   disclosure: { collapsed: boolean; toggle(): void };
 }) {
+  useAppLocale();
+  const excludedTracks: TrackMenuCommand[] = [];
+  for (const track of trackOrder) {
+    if (track === 'source' || track === 'actions') continue;
+    if (reviewTrackEnabled(props.advanced.ui, track)) continue;
+    if (!isExcludedTrackAvailable(props, track)) continue;
+    const presentation = EXCLUDED_TRACK_PRESENTATION[track];
+    excludedTracks.push({
+      label: translate(presentation.label),
+      icon: presentation.icon,
+      run: (onSettlement) => {
+        cancelReviewTimelineGestures();
+        const execute = () => {
+          const settled = props.setTrackVisibility(track, true);
+          if (settled && typeof settled.then === 'function') onSettlement?.(settled);
+        };
+        (props.beforeAction ?? ((action) => action()))(execute);
+      },
+    });
+  }
   return (
     <ReviewTrackControls
       width={width}
       settings={settings}
       density={density}
       disclosure={disclosure}
+      excludedTracks={excludedTracks}
       webcam={
         props.webcam
           ? {

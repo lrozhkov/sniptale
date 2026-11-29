@@ -691,11 +691,31 @@ it('protects saved music in Simple and preserves Advanced cut behavior', async (
     readVideoWorkspace: vi.fn(async () => structuredClone(saved)),
     acquireSyncCheckpointEdit: vi.fn(async () => ({ release: vi.fn(async () => undefined) })),
   });
-  // Admit a valid Advanced-authored result-domain music clip at 2..3s through the real session.
+  // Admit a Freeze hold at 1s (duration 2s -> 8s result: 0..1 src, 1..3 hold, 3..8 src 1..6),
+  // a hold-overlapping result-domain music clip (2..7s, opaque in result time), and a non-hold
+  // result-domain music clip (4..5s -> source 2..3s, canonically anchored onto source time on Cut).
+  const holdEdit: ReviewEdit = {
+    id: 'hold-1',
+    kind: 'freeze',
+    start: 1,
+    end: 1,
+    requestedStart: 1,
+    requestedEnd: 1,
+    duration: 2,
+    frameTime: 0.96,
+    frameDuration: 0.04,
+  };
+  await session.commit({
+    id: 'admit-hold',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: holdEdit,
+  });
   const beforeContent = session.getSnapshot().document.advancedContent;
   await session.commit({
     id: 'admit-music',
-    at: 1,
+    at: 2,
     target: 'advancedContent',
     before: beforeContent,
     after: {
@@ -704,9 +724,21 @@ it('protects saved music in Simple and preserves Advanced cut behavior', async (
         ...beforeContent.audio,
         music: [
           {
-            id: 'music-1',
-            assetId: 'project-asset:music-1',
+            id: 'music-held',
+            assetId: 'project-asset:music-held',
             timelineStart: 2,
+            sourceOffset: 0,
+            duration: 5,
+            volume: 1,
+            muted: false,
+            fadeIn: 0,
+            fadeOut: 0,
+            timeDomain: 'result',
+          },
+          {
+            id: 'music-free',
+            assetId: 'project-asset:music-free',
+            timelineStart: 4,
             sourceOffset: 0,
             duration: 1,
             volume: 1,
@@ -778,64 +810,154 @@ it('protects saved music in Simple and preserves Advanced cut behavior', async (
     act(() => root.render(<Harness />));
     expect(advancedState.advanced.ui.mode).toBe('basic');
 
-    // 1. Simple cut 1..4s covering 2..3s result-domain music is refused with zero session mutation.
+    // 1. Simple cut 3..5s (after hold) would shorten held result-domain music (5s -> 4s) and is
+    // refused with zero session or history mutation.
     const historyBefore = session.getSnapshot().snapshot.workspace.history.length;
     const refusedAdd = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 1, end: 4 }, null, 'cut')
+      tools.cuts.commitRange({ kind: 'range', start: 3, end: 5 }, null, 'cut')
     );
     expect(refusedAdd).toBe(false);
     expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
     expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBefore);
-    expect(session.getSnapshot().document.edits).toHaveLength(0);
+    expect(session.getSnapshot().document.edits).toEqual([holdEdit]);
     expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
-      expect.objectContaining({ id: 'music-1', timelineStart: 2, duration: 1 }),
+      expect.objectContaining({
+        id: 'music-held',
+        timelineStart: 2,
+        duration: 5,
+        timeDomain: 'result',
+      }),
+      expect.objectContaining({
+        id: 'music-free',
+        timelineStart: 4,
+        duration: 1,
+        timeDomain: 'result',
+      }),
     ]);
 
-    // 2. Compatible Simple cut 0..1s commits, retimes music to 1..2s, and keeps the clip.
+    // 2. Compatible Simple cut 0..1s (before hold) commits: held music retimes to 1..6s in result
+    // time without duration loss, while non-hold music is canonically anchored onto source 2..3s.
     onConflict.mockClear();
     const compatibleAdd = await act(() =>
       tools.cuts.commitRange({ kind: 'range', start: 0, end: 1 }, null, 'cut')
     );
     expect(compatibleAdd).toBe(true);
     expect(onConflict).not.toHaveBeenCalled();
-    expect(session.getSnapshot().document.edits).toHaveLength(1);
-    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
-      expect.objectContaining({ id: 'music-1', timelineStart: 1, duration: 1 }),
+    expect(session.getSnapshot().document.edits).toHaveLength(2);
+    const anchoredMusicAfterLeadCut = session.getSnapshot().document.advancedContent.audio.music;
+    expect(anchoredMusicAfterLeadCut).toEqual([
+      expect.objectContaining({
+        id: 'music-held',
+        timelineStart: 1,
+        duration: 5,
+        timeDomain: 'result',
+      }),
+      expect.objectContaining({
+        id: 'music-free',
+        timelineStart: 2,
+        duration: 1,
+        sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
+      }),
     ]);
+    expect(anchoredMusicAfterLeadCut[1]?.timeDomain).toBeUndefined();
 
-    // 3. Resizing cut 0..1s to 0..4s in Simple mode is refused and leaves cut + music intact.
-    const existingCut = session.getSnapshot().document.edits[0]!;
+    // 3. Compatible Simple tail cut 5..6s (after hold) fits after held music (1..6s on 6s result).
+    const compatibleTailAdd = await act(() =>
+      tools.cuts.commitRange({ kind: 'range', start: 5, end: 6 }, null, 'cut')
+    );
+    expect(compatibleTailAdd).toBe(true);
+    expect(onConflict).not.toHaveBeenCalled();
+    expect(session.getSnapshot().document.edits).toHaveLength(3);
+    const leadCut = session
+      .getSnapshot()
+      .document.edits.find((edit) => edit.kind === 'cut' && edit.start === 0 && edit.end === 1)!;
+    const tailCut = session
+      .getSnapshot()
+      .document.edits.find((edit) => edit.kind === 'cut' && edit.start === 5 && edit.end === 6)!;
+
+    // 4. Resizing tail cut 5..6s to 4..6s in Simple mode shortens held music (5s -> 4s) without
+    // covering the freeze hold, so it is refused and leaves history, cuts, and music intact.
+    const historyBeforeResize = session.getSnapshot().snapshot.workspace.history.length;
     const refusedResize = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 0, end: 4 }, existingCut)
+      tools.cuts.commitRange({ kind: 'range', start: 4, end: 6 }, tailCut)
     );
     expect(refusedResize).toBe(false);
     expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
-    expect(session.getSnapshot().document.edits[0]).toMatchObject({ start: 0, end: 1 });
-    expect(session.getSnapshot().document.advancedContent.audio.music).toHaveLength(1);
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBeforeResize);
+    expect(
+      session.getSnapshot().document.edits.find((edit) => edit.id === tailCut.id)
+    ).toMatchObject({ start: 5, end: 6 });
+    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
+      expect.objectContaining({
+        id: 'music-held',
+        timelineStart: 1,
+        duration: 5,
+        timeDomain: 'result',
+      }),
+      expect.objectContaining({
+        id: 'music-free',
+        timelineStart: 2,
+        duration: 1,
+        sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
+      }),
+    ]);
 
-    // 4. Moving cut 0..1s to 2..3s in Simple mode is refused and leaves cut + music intact.
+    // 5. Moving lead cut 0..1s to 3..4s (after hold) in Simple mode shifts held music start back
+    // to 2s on a 6s result (shortening 5s -> 4s), so it is refused with zero mutation.
     onConflict.mockClear();
     const refusedMove = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 2, end: 3 }, existingCut)
+      tools.cuts.commitRange({ kind: 'range', start: 3, end: 4 }, leadCut)
     );
     expect(refusedMove).toBe(false);
     expect(onConflict).toHaveBeenCalledExactlyOnceWith('hidden-advanced-item');
-    expect(session.getSnapshot().document.edits[0]).toMatchObject({ start: 0, end: 1 });
-    expect(session.getSnapshot().document.advancedContent.audio.music).toHaveLength(1);
+    expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(historyBeforeResize);
+    expect(
+      session.getSnapshot().document.edits.find((edit) => edit.id === leadCut.id)
+    ).toMatchObject({ start: 0, end: 1 });
+    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
+      expect.objectContaining({
+        id: 'music-held',
+        timelineStart: 1,
+        duration: 5,
+        timeDomain: 'result',
+      }),
+      expect.objectContaining({
+        id: 'music-free',
+        timelineStart: 2,
+        duration: 1,
+        sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
+      }),
+    ]);
 
-    // 5. Switching to Advanced mode retains prior behavior: cut 0..4s commits and drops collapsed clip.
+    // 6. Switching to Advanced mode permits the shortening resize: held music clips to 4s in
+    // result time while the source-anchored non-hold clip remains preserved.
     onConflict.mockClear();
     await act(async () => {
       advancedState.setMode('advanced');
       await advancedState.flush();
     });
     const advancedResize = await act(() =>
-      tools.cuts.commitRange({ kind: 'range', start: 0, end: 4 }, existingCut)
+      tools.cuts.commitRange({ kind: 'range', start: 4, end: 6 }, tailCut)
     );
     expect(advancedResize).toBe(true);
     expect(onConflict).not.toHaveBeenCalled();
-    expect(session.getSnapshot().document.edits[0]).toMatchObject({ start: 0, end: 4 });
-    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([]);
+    expect(
+      session.getSnapshot().document.edits.find((edit) => edit.id === tailCut.id)
+    ).toMatchObject({ start: 4, end: 6 });
+    expect(session.getSnapshot().document.advancedContent.audio.music).toEqual([
+      expect.objectContaining({
+        id: 'music-held',
+        timelineStart: 1,
+        duration: 4,
+        timeDomain: 'result',
+      }),
+      expect.objectContaining({
+        id: 'music-free',
+        timelineStart: 2,
+        duration: 1,
+        sourceAnchor: [{ start: 2, end: 3, offset: 0, duration: 1 }],
+      }),
+    ]);
   } finally {
     await session.dispose();
     act(() => root.unmount());

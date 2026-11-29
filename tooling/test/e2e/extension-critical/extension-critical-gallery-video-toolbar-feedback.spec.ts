@@ -969,3 +969,265 @@ test('toolbar A stays in one row when selecting and clearing a playback range', 
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }
 });
+
+for (const theme of ['dark', 'light'] as const)
+  test(`timeline toolbar A responsive zoom slider fits inline and folded (${theme})`, async ({
+    page,
+  }, info) => {
+    const host = await startHostServer();
+    const button = (key: Parameters<typeof translate>[0]) =>
+      page.getByRole('button', { name: translate(key, 'ru'), exact: true });
+    const toolbar = page.locator('.review-timeline-toolbar');
+    const waitForToolbarLayout = async () => {
+      await toolbar.evaluate(async (node) => {
+        const transport = node.querySelector('[data-toolbar-transport]');
+        const snapshot = () => {
+          const rect = node.getBoundingClientRect();
+          const transportWidth = transport ? transport.getBoundingClientRect().width : 0;
+          return [
+            Math.round(rect.width),
+            Math.round(transportWidth),
+            node.getAttribute('data-layout') ?? '',
+            node.getAttribute('data-viewport-folded') ?? '',
+            node.getAttribute('data-labels') ?? '',
+            node.getAttribute('data-compact-tools') ?? '',
+          ].join(':');
+        };
+        await new Promise<void>((resolve) => {
+          let observed = false;
+          let dirty = true;
+          let stableFrames = 0;
+          let last = '';
+          const observer = new ResizeObserver(() => {
+            observed = true;
+            dirty = true;
+            stableFrames = 0;
+          });
+          observer.observe(node);
+          if (transport) observer.observe(transport);
+          const step = () => {
+            const current = snapshot();
+            if (observed && !dirty && current === last) {
+              stableFrames += 1;
+              if (stableFrames >= 2) {
+                observer.disconnect();
+                resolve();
+                return;
+              }
+            } else {
+              last = current;
+              dirty = false;
+              stableFrames = 0;
+            }
+            requestAnimationFrame(step);
+          };
+          requestAnimationFrame(step);
+        });
+      });
+    };
+    const setViewportAndSettleToolbar = async (width: number, height: number) => {
+      await page.setViewportSize({ width, height });
+      await waitForToolbarLayout();
+    };
+    const expectAligned = async () => {
+      await expect
+        .poll(() => readToolbarGeometry(toolbar).then(({ center }) => center))
+        .toBeLessThanOrEqual(1);
+      const { collisions, outside, insets, leadingOffset, height, layout } =
+        await readToolbarGeometry(toolbar);
+      expect(collisions).toEqual([]);
+      expect(outside).toEqual([]);
+      expect(Math.abs(insets[0]! - insets[1]!)).toBeLessThanOrEqual(1);
+      expect(leadingOffset).toBeLessThanOrEqual(1);
+      expect(layout).toBe('balanced');
+      expect(height).toBeLessThanOrEqual(42);
+    };
+    try {
+      await page.setViewportSize({ width: 1920, height: 900 });
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': 'ru', 'sniptale-theme-preference': theme },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(
+        page,
+        'review-vp8-opus.webm',
+        { width: 160, height: 90, duration: 12 },
+        false,
+        true
+      );
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await page.evaluate(() => document.fonts.ready);
+      const advanced = button('gallery.videoReview.advancedEditing');
+      if ((await advanced.getAttribute('aria-pressed')) !== 'true') await advanced.click();
+      await waitForToolbarLayout();
+      await expectAligned();
+
+      // Inline zoom slider at 1920x900: 32px hit height, 78 < width <= 140, wheel/keyboard/Fit, no pointer shift.
+      const inlineSlider = toolbar.locator('input[data-zoom-presentation="inline"]');
+      await expect(inlineSlider).toBeVisible();
+      const inlineBox = (await inlineSlider.boundingBox())!;
+      expect(Math.round(inlineBox.height)).toBe(32);
+      expect(inlineBox.width).toBeGreaterThan(78);
+      expect(inlineBox.width).toBeLessThanOrEqual(140);
+
+      const play = button('gallery.videoReview.play');
+      const exportButton = toolbar.locator('[data-ui="gallery.videoReview.openExport"]');
+      const fitButton = toolbar.getByRole('button', {
+        name: translate('gallery.videoReview.fit', 'ru'),
+        exact: true,
+      });
+      const beforeHover = await Promise.all([play.boundingBox(), exportButton.boundingBox()]);
+      await inlineSlider.hover();
+      await fitButton.focus();
+      await page.keyboard.press('Shift+Tab');
+      await expect(inlineSlider).toBeFocused();
+      const afterFocus = await Promise.all([play.boundingBox(), exportButton.boundingBox()]);
+      expect(afterFocus).toEqual(beforeHover);
+      await expect
+        .poll(() => inlineSlider.evaluate((node) => node.matches(':focus-visible')))
+        .toBe(true);
+      await expect(inlineSlider).toHaveCSS('outline-offset', '-2px');
+
+      await inlineSlider.press('End');
+      await expect(inlineSlider).toHaveValue('100');
+      await fitButton.click();
+      await expect(inlineSlider).toHaveValue('0');
+      await inlineSlider.dispatchEvent('wheel', { deltaY: -120 });
+      await expect.poll(async () => Number(await inlineSlider.inputValue())).toBeGreaterThan(0);
+      await fitButton.click();
+      await expect(inlineSlider).toHaveValue('0');
+      await page.screenshot({
+        path: info.outputPath(`zoom-slider-inline-${theme}-1920x900.png`),
+        fullPage: false,
+      });
+
+      // Folded popover slider at 1280x560 and 1280x720: 32px height, width >= 120, theme-safe portal.
+      for (const height of [560, 720] as const) {
+        await setViewportAndSettleToolbar(1280, height);
+        await expectAligned();
+        const trigger = toolbar.locator('[data-ui="gallery.videoReview.viewportMenuTrigger"]');
+        await expect(trigger).toBeVisible();
+        await trigger.press('ArrowDown');
+        const popover = page.locator('[data-ui="gallery.videoReview.viewportPopover"]');
+        await expect(popover).toBeVisible();
+        await expect(popover.locator('xpath=parent::*')).toHaveAttribute('data-theme', theme);
+        const menuSlider = popover.locator('input[data-zoom-presentation="menu"]');
+        await expect(menuSlider).toBeFocused();
+        const menuBox = (await menuSlider.boundingBox())!;
+        expect(Math.round(menuBox.height)).toBe(32);
+        expect(menuBox.width).toBeGreaterThanOrEqual(120);
+        if (height === 560) {
+          await page.screenshot({
+            path: info.outputPath(`zoom-slider-popover-${theme}-1280x560.png`),
+            fullPage: false,
+          });
+        }
+        await menuSlider.press('End');
+        await expect(menuSlider).toHaveValue('100');
+        await popover
+          .getByRole('button', { name: translate('gallery.videoReview.fit', 'ru'), exact: true })
+          .click();
+        await expect(menuSlider).toHaveValue('0');
+        await page.keyboard.press('Escape');
+        await expect(popover).toBeHidden();
+        await expect(trigger).toBeFocused();
+      }
+
+      if (theme === 'dark') {
+        // B_min (1279/1280/1281) and B_sel (1465/1466/1467).
+        for (const width of [1279, 1280, 1281, 1465, 1466, 1467]) {
+          await setViewportAndSettleToolbar(width, 720);
+          await expectAligned();
+        }
+        // Sample the balanced interval [1280, 1920] without assuming global monotonicity
+        // (caption fallback and the 1440px container rule can introduce multiple transitions).
+        const readFoldState = async (width: number) => {
+          await setViewportAndSettleToolbar(width, 720);
+          return toolbar.evaluate((node) => ({
+            folded: node.getAttribute('data-viewport-folded') === 'true',
+            labels: node.getAttribute('data-labels') ?? '',
+          }));
+        };
+        const sampleWidths = new Set<number>([1280, 1465, 1466, 1467, 1920]);
+        for (let width = 1280; width <= 1920; width += 20) sampleWidths.add(width);
+        const sortedSamples = [...sampleWidths].sort((a, b) => a - b);
+        const sampled = new Map<number, { folded: boolean; labels: string }>();
+        const getSample = async (width: number) => {
+          const cached = sampled.get(width);
+          if (cached) return cached;
+          const state = await readFoldState(width);
+          sampled.set(width, state);
+          return state;
+        };
+        for (const width of sortedSamples) await getSample(width);
+
+        // Subdivide intervals where label-collapse state changes to catch narrow non-monotone fold islands.
+        for (let i = 0; i < sortedSamples.length - 1; i += 1) {
+          const left = sortedSamples[i]!;
+          const right = sortedSamples[i + 1]!;
+          const leftState = sampled.get(left)!;
+          const rightState = sampled.get(right)!;
+          if (leftState.folded === rightState.folded && leftState.labels !== rightState.labels) {
+            for (let width = left + 4; width < right; width += 4) await getSample(width);
+          }
+        }
+
+        // Refine every observed fold transition interval [left, right] to exact 1px boundaries.
+        const refinedWidths = [...sampled.keys()].sort((a, b) => a - b);
+        const transitions: Array<{ width: number; beforeFolded: boolean; afterFolded: boolean }> =
+          [];
+        for (let i = 0; i < refinedWidths.length - 1; i += 1) {
+          let low = refinedWidths[i]!;
+          let high = refinedWidths[i + 1]!;
+          const lowFolded = sampled.get(low)!.folded;
+          const highFolded = sampled.get(high)!.folded;
+          if (lowFolded === highFolded) continue;
+          while (low + 1 < high) {
+            const mid = Math.floor((low + high) / 2);
+            const { folded } = await getSample(mid);
+            if (folded === lowFolded) low = mid;
+            else high = mid;
+          }
+          transitions.push({ width: high, beforeFolded: lowFolded, afterFolded: highFolded });
+        }
+
+        expect(transitions.length).toBeGreaterThanOrEqual(1);
+        expect(sampled.get(1280)!.folded).toBe(true);
+        expect(sampled.get(1920)!.folded).toBe(false);
+
+        const trigger = toolbar.locator('[data-ui="gallery.videoReview.viewportMenuTrigger"]');
+        const transitionWidths = new Set(transitions.map((t) => t.width));
+        const verifyFoldAt = async (width: number, expectedFolded: boolean) => {
+          await setViewportAndSettleToolbar(width, 720);
+          await expectAligned();
+          if (expectedFolded) {
+            await expect(toolbar).toHaveAttribute('data-viewport-folded', 'true');
+            await expect(trigger).toBeVisible();
+          } else {
+            await expect(toolbar).not.toHaveAttribute('data-viewport-folded', 'true');
+            const box = (await toolbar
+              .locator('input[data-zoom-presentation="inline"]')
+              .boundingBox())!;
+            expect(Math.round(box.height)).toBe(32);
+            expect(box.width).toBeGreaterThanOrEqual(78);
+            expect(box.width).toBeLessThanOrEqual(140);
+          }
+        };
+
+        for (const { width: bFold, beforeFolded, afterFolded } of transitions) {
+          await verifyFoldAt(bFold - 1, beforeFolded);
+          await verifyFoldAt(bFold, afterFolded);
+          if (bFold + 1 <= 1920 && !transitionWidths.has(bFold + 1)) {
+            await verifyFoldAt(bFold + 1, afterFolded);
+          }
+        }
+      }
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
