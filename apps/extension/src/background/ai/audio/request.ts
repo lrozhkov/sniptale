@@ -23,7 +23,12 @@ import {
   transformBothubChatRequest,
   parseChatTranscription,
 } from './chat-transcription';
-import { isSupportedPcmContentType, PCM_WAV_HEADER_BYTES, wrapPcmWav } from './pcm-wav';
+import {
+  extractPcmSamples,
+  isSupportedPcmContentType,
+  PCM_WAV_HEADER_BYTES,
+  wrapPcmWav,
+} from './pcm-wav';
 
 interface AudioRequest {
   request: AudioJobStart;
@@ -116,13 +121,14 @@ async function decodeResponse(response: Response, args: AudioRequest) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error('invalid-response');
     }
-    const pcm = await readBounded(
+    const payload = await readBounded(
       response,
       AUDIO_OUTPUT_MAX_BYTES - PCM_WAV_HEADER_BYTES,
       args.signal
     );
     args.signal.throwIfAborted();
-    const blob = wrapPcmWav(pcm);
+    // Some admitted providers label a complete RIFF/WAVE file as audio/pcm; stage its samples once.
+    const blob = wrapPcmWav(extractPcmSamples(payload));
     args.signal.throwIfAborted();
     return { kind: 'audio' as const, blob };
   }
