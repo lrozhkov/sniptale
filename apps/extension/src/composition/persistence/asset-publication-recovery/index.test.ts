@@ -800,7 +800,7 @@ it('preserves intent when object enumeration fails instead of assuming absence',
   );
 });
 
-it('skips the OPFS claim lookup on global IndexedDB refusal and retries after repair', async () => {
+it('backs off only physical replay after global refusal and lets explicit recovery clear it', async () => {
   const operation: PhysicalDeleteAssetOperation = {
     assetIds: ['orphan'],
     createdAt: 1,
@@ -811,17 +811,74 @@ it('skips the OPFS claim lookup on global IndexedDB refusal and retries after re
   };
   const harness = createDbHarness([operation]);
   harness.put('image_workspaces', 'unrelated-invalid', { invalid: true });
+  let present = true;
+  mocks.objects.mockImplementation(async () => (present ? operation.assetIds : []));
+  mocks.deleteObject.mockImplementation(async () => {
+    present = false;
+  });
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+
+  let time = 100;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => time);
+  try {
+    await recoverPendingAssetPublications();
+    let permittedPasses = 1;
+    for (const delay of [30_000, 60_000, 120_000, 240_000, 300_000, 300_000]) {
+      time += delay - 1;
+      await recoverPendingAssetPublications();
+      expect(mocks.objects).toHaveBeenCalledTimes(permittedPasses);
+      time++;
+      await recoverPendingAssetPublications();
+      expect(mocks.objects).toHaveBeenCalledTimes(++permittedPasses);
+    }
+    expect(mocks.recoverStandalone).toHaveBeenCalledTimes(13);
+    expect(mocks.recoverNative).toHaveBeenCalledTimes(13);
+    expect(mocks.readyClaims).not.toHaveBeenCalled();
+    expect(mocks.deleteObject).not.toHaveBeenCalled();
+    expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
+
+    await harness.db.delete('image_workspaces', 'unrelated-invalid');
+    await recoverPendingAssetPublications();
+    expect(mocks.objects).toHaveBeenCalledTimes(permittedPasses);
+    mocks.objects.mockRejectedValueOnce(new Error('OPFS unavailable'));
+    await expect(recoverAssetPublications()).rejects.toThrow('OPFS unavailable');
+    await recoverPendingAssetPublications();
+    expect(mocks.objects).toHaveBeenCalledTimes(permittedPasses + 1);
+    await recoverAssetPublications();
+    expect(mocks.readyClaims).toHaveBeenCalledOnce();
+    expect(mocks.deleteObject).toHaveBeenCalledExactlyOnceWith('orphan');
+    expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
+
+    await harness.db.put('asset_operations', { ...operation });
+    present = true;
+    const attempts = mocks.objects.mock.calls.length;
+    await recoverPendingAssetPublications();
+    expect(mocks.objects).toHaveBeenCalledTimes(attempts + 1);
+    expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it('retries local retention refusal without waiting for the global retry deadline', async () => {
+  const operation: PhysicalDeleteAssetOperation = {
+    assetIds: ['orphan'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'local-refused-delete',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const harness = createDbHarness([operation]);
+  harness.put('recording_events', 'invalid-head', { snapshotAssetId: 'orphan' });
   mocks.objects.mockResolvedValue(operation.assetIds);
   mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
 
   await recoverPendingAssetPublications();
-  expect(mocks.readyClaims).not.toHaveBeenCalled();
-  expect(mocks.deleteObject).not.toHaveBeenCalled();
   expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
-
-  await harness.db.delete('image_workspaces', 'unrelated-invalid');
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  await harness.db.delete('recording_events', 'invalid-head');
   await recoverPendingAssetPublications();
-  expect(mocks.readyClaims).toHaveBeenCalledOnce();
   expect(mocks.deleteObject).toHaveBeenCalledExactlyOnceWith('orphan');
   expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
 });
@@ -848,7 +905,7 @@ it.each([
     const harness = createDbHarness([operation]);
     harness.put('image_workspaces', 'unrelated-invalid', { invalid: true });
     mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
-    await recoverPendingAssetPublications();
+    await recoverAssetPublications();
     expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
     expect(mocks.deleteObject).not.toHaveBeenCalled();
   }

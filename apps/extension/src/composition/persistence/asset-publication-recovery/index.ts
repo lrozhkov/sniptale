@@ -9,6 +9,7 @@ import { createMaintenanceLog } from '../library-lifecycle/maintenance-log';
 import {
   completePhysicalDeleteOperations,
   readPhysicalDeleteAuthority,
+  type PhysicalDeleteReplayResult,
 } from '../assets/operations';
 import {
   createPhysicalDeleteReplayDiagnostics,
@@ -88,6 +89,10 @@ export { auditDurableAssets, collectOrphanAssetObjects } from './audit';
 import { collectOrphanAssetObjects } from './audit';
 
 const maintenanceLog = createMaintenanceLog();
+const INITIAL_PHYSICAL_DELETE_RETRY_MS = 30_000;
+const MAX_PHYSICAL_DELETE_RETRY_MS = 300_000;
+// Advisory scheduling only. A new runtime can always recheck the durable queue.
+let physicalDeleteRetry: { delayMs: number; at: number } | undefined;
 
 async function restorePreviousRecord(
   store: { put(value: unknown): Promise<unknown> },
@@ -379,12 +384,12 @@ async function replayPendingPhysicalDeletes(
   operations: unknown[],
   lifecyclePermit: DurableAssetLifecyclePermit,
   diagnostics: PhysicalDeleteReplayDiagnostics
-): Promise<void> {
+): Promise<PhysicalDeleteReplayResult> {
   const physicalDeletes = operations.flatMap((raw) => {
     const operation = parsePhysicalDeleteAssetOperation(raw);
     return operation ? [operation] : [];
   });
-  if (!physicalDeletes.length) return;
+  if (!physicalDeletes.length) return 'checked';
   diagnostics.inventory(physicalDeletes);
   // Enumeration failure propagates. Only confirmed absence can settle the physical target.
   const objects = new Set(await diagnostics.measure('opfsMs', () => listAssetObjectIds()));
@@ -407,15 +412,16 @@ async function replayPendingPhysicalDeletes(
     }
   }
   // No snapshot escapes this batch or crosses compensation/publication graph mutations.
-  if (pending.length)
-    await runStorageStartupPhase('asset-physical-delete-replay', () =>
-      completePhysicalDeleteOperations(pending, lifecyclePermit, diagnostics)
-    );
+  if (!pending.length) return 'checked';
+  return runStorageStartupPhase('asset-physical-delete-replay', () =>
+    completePhysicalDeleteOperations(pending, lifecyclePermit, diagnostics)
+  );
 }
 
 async function recoverBackupRestoreOperations(
   lifecyclePermit: DurableAssetLifecyclePermit,
-  lockRequestedAt: number
+  lockRequestedAt: number,
+  automatic: boolean
 ): Promise<void> {
   const diagnostics = createPhysicalDeleteReplayDiagnostics(lockRequestedAt);
   let operations: unknown[];
@@ -426,7 +432,16 @@ async function recoverBackupRestoreOperations(
         runWithIndexedDbMutation(async (db) => db.getAll(ASSET_OPERATIONS_STORE))
       )
     );
-    await replayPendingPhysicalDeletes(operations, lifecyclePermit, diagnostics);
+    if (!automatic || !physicalDeleteRetry || performance.now() >= physicalDeleteRetry.at) {
+      const result = await replayPendingPhysicalDeletes(operations, lifecyclePermit, diagnostics);
+      if (result === 'checked') physicalDeleteRetry = undefined;
+      if (automatic && result === 'global-refusal') {
+        const delayMs = physicalDeleteRetry
+          ? Math.min(physicalDeleteRetry.delayMs * 2, MAX_PHYSICAL_DELETE_RETRY_MS)
+          : INITIAL_PHYSICAL_DELETE_RETRY_MS;
+        physicalDeleteRetry = { delayMs, at: performance.now() + delayMs };
+      }
+    }
     failed = false;
   } finally {
     const summary = diagnostics.summary(failed);
@@ -439,7 +454,6 @@ async function recoverBackupRestoreOperations(
   const archiveSessions = new Map<string, ArchiveRestoreSession>();
   const archiveSessionsWithAmbiguousJournals = new Set<string>();
   for (const raw of operations) {
-    if (parsePhysicalDeleteAssetOperation(raw)) continue;
     const archiveSession = parseArchiveRestoreSession(raw);
     if (archiveSession) {
       archiveSessions.set(archiveSession.operationId, archiveSession);
@@ -592,7 +606,7 @@ async function recoverPublications(
                 undefined,
                 lifecyclePermit
               );
-              const state = authority(assetId);
+              const state = authority?.(assetId) ?? 'invalid';
               return state === 'invalid' || state === 'mismatch' ? null : state !== 'unowned';
             },
             lifecyclePermit
@@ -602,7 +616,7 @@ async function recoverPublications(
       await runStorageStartupPhase('asset-backup-recovery', () => {
         const lockRequestedAt = performance.now();
         return runWithDurableAssetLifecycleLock((permit) =>
-          recoverBackupRestoreOperations(permit, lockRequestedAt)
+          recoverBackupRestoreOperations(permit, lockRequestedAt, !collectOrphans)
         );
       });
       const recovered = await runStorageStartupPhase('asset-publication-replay', () =>

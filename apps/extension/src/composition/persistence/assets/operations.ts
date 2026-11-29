@@ -113,19 +113,21 @@ export async function completePhysicalDeleteOperation(
   operation: PhysicalDeleteAssetOperation,
   lifecyclePermit?: DurableAssetLifecyclePermit
 ): Promise<void> {
-  return completePhysicalDeleteOperations([operation], lifecyclePermit);
+  await completePhysicalDeleteOperations([operation], lifecyclePermit);
 }
+
+export type PhysicalDeleteReplayResult = 'checked' | 'busy' | 'global-refusal';
 
 /** Reuse validation only while the lifecycle lock prevents ownership changes between intents. */
 export async function completePhysicalDeleteOperations(
   operations: readonly PhysicalDeleteAssetOperation[],
   lifecyclePermit?: DurableAssetLifecyclePermit,
   diagnostics?: PhysicalDeleteReplayDiagnostics
-): Promise<void> {
-  if (!operations.length) return;
-  if (!(await tryAssetResourceCleanup(async () => true))) return;
+): Promise<PhysicalDeleteReplayResult> {
+  if (!operations.length) return 'checked';
+  if (!(await tryAssetResourceCleanup(async () => true))) return 'busy';
   await initDB();
-  await runWithDurableAssetLifecycleLock(async (activePermit) => {
+  return runWithDurableAssetLifecycleLock<PhysicalDeleteReplayResult>(async (activePermit) => {
     const candidates = new Set(
       operations.flatMap((operation) => [
         ...operation.assetIds,
@@ -134,54 +136,61 @@ export async function completePhysicalDeleteOperations(
       ])
     );
     let authority: Awaited<ReturnType<typeof readPhysicalDeleteAuthority>> | undefined;
+    let globalRefusal = false;
+    let busy = false;
     for (const operation of operations) {
       // Probe only: never hold the reader gate across nested retirement or metadata mutation.
-      if (!(await tryAssetResourceCleanup(async () => true))) return;
+      if (!(await tryAssetResourceCleanup(async () => true)))
+        return globalRefusal ? 'global-refusal' : 'busy';
       let admitted = operation;
       if (operation.privateSources?.length) {
-        admitted =
-          (await tryAssetResourceCleanup(async () => {
-            const ids = (operation.privateSources ?? []).map((source) => source.expectedAssetId);
-            const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
-              runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
-            );
-            diagnostics?.issue(snapshot.authorityIssue);
-            if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return operation;
-            const ready = await observeReadyClaims(
-              () => readAssetReadyClaims(ids, activePermit),
-              diagnostics
-            );
-            if (!ready.valid) return operation;
-            return measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
-              releaseExpiredPrivateSources(operation, snapshot, ready.journals, ready.assetIds)
-            );
-          })) ?? operation;
+        const checked = await tryAssetResourceCleanup(async () => {
+          const ids = (operation.privateSources ?? []).map((source) => source.expectedAssetId);
+          const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+            runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
+          );
+          diagnostics?.issue(snapshot.authorityIssue);
+          if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return null;
+          const ready = await observeReadyClaims(
+            () => readAssetReadyClaims(ids, activePermit),
+            diagnostics
+          );
+          if (!ready.valid) return operation;
+          return measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+            releaseExpiredPrivateSources(operation, snapshot, ready.journals, ready.assetIds)
+          );
+        });
+        globalRefusal ||= checked === null;
+        busy ||= checked === undefined;
+        admitted = checked ?? operation;
         // Logical mutation invalidates a previous projection; a busy reader needs no graph scan.
         authority = undefined;
       }
       if (admitted.vectorDefinitions?.length) {
-        admitted =
-          (await tryAssetResourceCleanup(async () => {
-            const ids = (admitted.vectorDefinitions ?? []).map((entry) => entry.expectedAssetId);
-            const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
-              runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
-            );
-            diagnostics?.issue(snapshot.authorityIssue);
-            if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return admitted;
-            const ready = await observeReadyClaims(
-              () => readAssetReadyClaims(ids, activePermit),
-              diagnostics
-            );
-            if (!ready.valid) return admitted;
-            return measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
-              releaseRetiredEditorVectorDefinitions(
-                admitted,
-                snapshot,
-                ready.journals,
-                ready.assetIds
-              )
-            );
-          })) ?? admitted;
+        const checked = await tryAssetResourceCleanup(async () => {
+          const ids = (admitted.vectorDefinitions ?? []).map((entry) => entry.expectedAssetId);
+          const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+            runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
+          );
+          diagnostics?.issue(snapshot.authorityIssue);
+          if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return null;
+          const ready = await observeReadyClaims(
+            () => readAssetReadyClaims(ids, activePermit),
+            diagnostics
+          );
+          if (!ready.valid) return admitted;
+          return measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+            releaseRetiredEditorVectorDefinitions(
+              admitted,
+              snapshot,
+              ready.journals,
+              ready.assetIds
+            )
+          );
+        });
+        globalRefusal ||= checked === null;
+        busy ||= checked === undefined;
+        admitted = checked ?? admitted;
         authority = undefined;
       }
       if (!admitted.assetIds.length) {
@@ -194,12 +203,18 @@ export async function completePhysicalDeleteOperations(
           candidates.add(id);
           authority = undefined;
         }
-      authority ??= await readPhysicalDeleteAuthority(
-        [...candidates],
-        undefined,
-        activePermit,
-        diagnostics
-      );
+      if (authority === undefined)
+        authority = await readPhysicalDeleteAuthority(
+          [...candidates],
+          undefined,
+          activePermit,
+          diagnostics
+        );
+      if (authority === null) {
+        globalRefusal = true;
+        reportRetainedAssets(admitted.assetIds, null, diagnostics);
+        continue;
+      }
       const currentAuthority = authority;
       const unowned = admitted.assetIds.filter((id) => currentAuthority(id) === 'unowned');
       const retained = admitted.assetIds.filter(
@@ -212,6 +227,8 @@ export async function completePhysicalDeleteOperations(
       reportRetainedAssets(admitted.assetIds, currentAuthority, diagnostics);
       await finishPhysicalDelete(admitted, unowned, deferred, diagnostics);
     }
+    if (globalRefusal) return 'global-refusal';
+    return busy ? 'busy' : 'checked';
   }, lifecyclePermit);
 }
 
@@ -225,7 +242,7 @@ export async function deleteOrphanAssetObjectBatch(
   await runWithDurableAssetLifecycleLock(async (activePermit) => {
     const authority = await readPhysicalDeleteAuthority(candidates, signal, activePermit);
     reportRetainedAssets(candidates, authority);
-    const unowned = candidates.filter((id) => authority(id) === 'unowned');
+    const unowned = candidates.filter((id) => authority?.(id) === 'unowned');
     if (signal.aborted || !unowned.length) return;
     const writing = new Set(await readWritingAssetIds(unowned));
     if (signal.aborted) return;
@@ -241,7 +258,7 @@ export async function deleteOrphanAssetObjectBatch(
   }, lifecyclePermit);
 }
 
-/** Read the current native retention authority before a caller removes physical bytes. */
+/** Read native retention authority. A null result refuses every candidate in the snapshot. */
 export async function readPhysicalDeleteAuthority(
   assetIds: readonly string[],
   signal?: AbortSignal,
@@ -257,8 +274,7 @@ export async function readPhysicalDeleteAuthority(
     )
   );
   diagnostics?.issue(snapshot.authorityIssue);
-  if (snapshot.authorityIssue?.reason === 'idb-unknown-references')
-    return (_id: string) => 'invalid' as const;
+  if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return null;
   const ready = await observeReadyClaims(
     () =>
       runStorageStartupPhase('asset-ready-journal-list', () =>
@@ -290,7 +306,7 @@ function reportRetainedAssets(
 ): void {
   const reasons = new Map<MaintenanceLogCode, number>();
   for (const id of ids) {
-    const reason = authority(id);
+    const reason = authority?.(id) ?? 'invalid';
     if (reason !== 'unowned') {
       reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
       diagnostics?.outcome(id, 'retained');
