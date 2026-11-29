@@ -92,12 +92,15 @@ async function recoverStream(
 
 /** Reads one operational parent at a time and reuses the live publication authority. */
 export async function recoverNativeRecordingHistories(
-  transitionPermit?: PersistenceMutationTransitionPermit
+  transitionPermit?: PersistenceMutationTransitionPermit,
+  signal?: AbortSignal
 ): Promise<number> {
   const db = await initDB();
   return runWithPersistenceMutationTransitionRecovery(transitionPermit, async (permit) => {
+    if (signal?.aborted) return 0;
     let recovered = 0;
     for await (const raw of nativeRecordingHistoryParents(db)) {
+      if (signal?.aborted) break;
       if (
         !isNativeRecordingHistoryIntent(raw.metadata.history) ||
         raw.metadata.history.phase !== 'pending'
@@ -105,6 +108,7 @@ export async function recoverNativeRecordingHistories(
         continue;
       const recordingId = raw.id;
       for (const kind of ['cursor', 'events'] as const) {
+        if (signal?.aborted) return recovered;
         try {
           const intent = await createNativeRecordingHistoryStore().read(recordingId);
           if (intent?.phase === 'pending' && (await recoverStream(intent, kind, permit)))

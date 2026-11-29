@@ -16,6 +16,7 @@ import {
   listWritingAssetIds,
   MissingAssetObjectError,
   readAssetFile,
+  probeAssetObjectIds,
   releaseAssetReadyProtection,
   writeBlobToAsset,
   writeReadyJournal,
@@ -441,6 +442,31 @@ it('fails closed when OPFS directory enumeration is unavailable', async () => {
 
   await expect(listAssetObjectIds(harness.options)).rejects.toThrow('enumeration');
   await expect(listWritingAssetIds(harness.options)).rejects.toThrow('enumeration');
+});
+
+it('checks only selected asset handles and distinguishes absent and unavailable objects', async () => {
+  const harness = createHarness();
+  const assetRoot = new MemoryDirectoryHandle();
+  const objects = new MemoryDirectoryHandle();
+  harness.root.entriesByName.set(ASSET_ROOT_DIRECTORY_NAME, assetRoot);
+  assetRoot.entriesByName.set('objects', objects);
+  await objects.getFileHandle('wanted', { create: true });
+  await objects.getFileHandle('unrelated', { create: true });
+  const enumerate = vi.spyOn(objects, 'entries');
+  const lookup = vi.spyOn(objects, 'getFileHandle');
+
+  await expect(
+    probeAssetObjectIds(['missing', 'wanted', 'wanted'], harness.options)
+  ).resolves.toEqual({ present: ['wanted'], unavailable: [] });
+  expect(lookup.mock.calls).toEqual([['missing'], ['wanted']]);
+  expect(enumerate).not.toHaveBeenCalled();
+
+  lookup
+    .mockRejectedValueOnce(new DOMException('refused', 'NotAllowedError'))
+    .mockRejectedValueOnce(new DOMException('not a file', 'TypeMismatchError'));
+  await expect(
+    probeAssetObjectIds(['denied', 'directory', 'wanted'], harness.options)
+  ).resolves.toEqual({ present: ['wanted'], unavailable: ['denied', 'directory'] });
 });
 
 it('streams a Blob into an object and can discard the finalized unpublished object', async () => {

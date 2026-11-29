@@ -125,7 +125,7 @@ async function runLibraryMaintenance(
       async () => {
         const { recoverPendingAssetPublications } =
           await import('../../composition/persistence/asset-publication-recovery');
-        if (!signal.aborted && (await recoverPendingAssetPublications()) > 0)
+        if (!signal.aborted && (await recoverPendingAssetPublications(signal)) > 0)
           publishMediaHubLibraryChanged('sync', []);
       },
     ],

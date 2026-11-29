@@ -456,3 +456,39 @@ it('lets a queued cold-start admission settle once standalone recovery releases 
   await admissionPromise;
   expect(admission).toHaveBeenCalledOnce();
 });
+
+it('does not read ready journals when Gallery cancels before the queued lifecycle grant', async () => {
+  const { barrier, core, recovery } = await importFreshModules();
+  barrier.installPersistenceLockManagerForTests(recorder.manager);
+  await core.initDB();
+  const acquired = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  const holder = barrier.runWithDurableAssetLifecycleLock(async () => {
+    acquired.resolve();
+    await released.promise;
+  });
+  await acquired.promise;
+
+  const controller = new AbortController();
+  const publish = vi.fn(async () => undefined);
+  const queued = recovery.recoverStandaloneAssetPublications(
+    [{ domain: 'image-workspace', publish }],
+    undefined,
+    controller.signal
+  );
+  try {
+    await vi.waitFor(() =>
+      expect(recorder.requests.filter(({ name }) => name.endsWith(':durable-assets'))).toHaveLength(
+        2
+      )
+    );
+    controller.abort();
+  } finally {
+    released.resolve();
+  }
+
+  await holder;
+  await expect(queued).resolves.toBe(0);
+  expect(mocks.listReadyJournals).not.toHaveBeenCalled();
+  expect(publish).not.toHaveBeenCalled();
+});

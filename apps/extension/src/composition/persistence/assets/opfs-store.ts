@@ -563,23 +563,49 @@ export function readAssetReadyPublicationClaims(
   }, lifecyclePermit);
 }
 
+async function readExistingFileIds(
+  directory: FileSystemDirectoryHandle | null,
+  assetIds: Iterable<string>,
+  markUnavailable?: (assetId: string) => void
+): Promise<string[]> {
+  if (!directory) return [];
+  const present: string[] = [];
+  for (const assetId of new Set(assetIds)) {
+    try {
+      await directory.getFileHandle(assetId);
+      present.push(assetId);
+    } catch (error) {
+      if (readErrorName(error) === 'NotFoundError') continue;
+      if (!markUnavailable) throw error;
+      markUnavailable(assetId);
+    }
+  }
+  return present;
+}
+
 /** Current writing protection is a point lookup for each selected immutable object. */
 export async function readWritingAssetIds(
   assetIds: Iterable<string>,
   options: AssetOpfsOptions = {}
 ): Promise<string[]> {
-  const directory = await getAssetDirectory(options, WRITING_DIRECTORY_NAME, false);
-  if (!directory) return [];
-  const retained: string[] = [];
-  for (const assetId of new Set(assetIds)) {
-    try {
-      await directory.getFileHandle(assetId);
-      retained.push(assetId);
-    } catch (error) {
-      if (readErrorName(error) !== 'NotFoundError') throw error;
-    }
-  }
-  return retained;
+  return readExistingFileIds(
+    await getAssetDirectory(options, WRITING_DIRECTORY_NAME, false),
+    assetIds
+  );
+}
+
+/** Confirm selected immutable objects without enumerating the rest of the store. */
+export async function probeAssetObjectIds(
+  assetIds: Iterable<string>,
+  options: AssetOpfsOptions = {}
+): Promise<{ present: string[]; unavailable: string[] }> {
+  const unavailable: string[] = [];
+  const present = await readExistingFileIds(
+    await getAssetDirectory(options, OBJECTS_DIRECTORY_NAME, false),
+    assetIds,
+    (assetId) => unavailable.push(assetId)
+  );
+  return { present, unavailable };
 }
 
 export async function listReadyJournals(

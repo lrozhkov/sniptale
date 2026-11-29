@@ -122,18 +122,21 @@ export type PhysicalDeleteReplayResult = 'checked' | 'busy' | 'global-refusal';
 export async function completePhysicalDeleteOperations(
   operations: readonly PhysicalDeleteAssetOperation[],
   lifecyclePermit?: DurableAssetLifecyclePermit,
-  diagnostics?: PhysicalDeleteReplayDiagnostics
+  diagnostics?: PhysicalDeleteReplayDiagnostics,
+  unavailableAssetIds?: ReadonlySet<string>
 ): Promise<PhysicalDeleteReplayResult> {
   if (!operations.length) return 'checked';
   if (!(await tryAssetResourceCleanup(async () => true))) return 'busy';
   await initDB();
   return runWithDurableAssetLifecycleLock<PhysicalDeleteReplayResult>(async (activePermit) => {
     const candidates = new Set(
-      operations.flatMap((operation) => [
-        ...operation.assetIds,
-        ...(operation.privateSources ?? []).map((source) => source.expectedAssetId),
-        ...(operation.vectorDefinitions ?? []).map((source) => source.expectedAssetId),
-      ])
+      operations
+        .flatMap((operation) => [
+          ...operation.assetIds,
+          ...(operation.privateSources ?? []).map((source) => source.expectedAssetId),
+          ...(operation.vectorDefinitions ?? []).map((source) => source.expectedAssetId),
+        ])
+        .filter((id) => !unavailableAssetIds?.has(id))
     );
     let authority: Awaited<ReturnType<typeof readPhysicalDeleteAuthority>> | undefined;
     let globalRefusal = false;
@@ -193,12 +196,20 @@ export async function completePhysicalDeleteOperations(
         admitted = checked ?? admitted;
         authority = undefined;
       }
-      if (!admitted.assetIds.length) {
-        if (!admitted.privateSources?.length && !admitted.vectorDefinitions?.length)
+      const assetIds = unavailableAssetIds
+        ? admitted.assetIds.filter((id) => !unavailableAssetIds.has(id))
+        : admitted.assetIds;
+      const hasUnavailable = admitted.assetIds.length !== assetIds.length;
+      if (!assetIds.length) {
+        if (
+          !hasUnavailable &&
+          !admitted.privateSources?.length &&
+          !admitted.vectorDefinitions?.length
+        )
           await finishPhysicalDelete(admitted, [], false, diagnostics);
         continue;
       }
-      for (const id of admitted.assetIds)
+      for (const id of assetIds)
         if (!candidates.has(id)) {
           candidates.add(id);
           authority = undefined;
@@ -212,19 +223,20 @@ export async function completePhysicalDeleteOperations(
         );
       if (authority === null) {
         globalRefusal = true;
-        reportRetainedAssets(admitted.assetIds, null, diagnostics);
+        reportRetainedAssets(assetIds, null, diagnostics);
         continue;
       }
       const currentAuthority = authority;
-      const unowned = admitted.assetIds.filter((id) => currentAuthority(id) === 'unowned');
-      const retained = admitted.assetIds.filter(
+      const unowned = assetIds.filter((id) => currentAuthority(id) === 'unowned');
+      const retained = assetIds.filter(
         (id) => !['unowned', 'adopted'].includes(currentAuthority(id))
       );
       const deferred =
+        hasUnavailable ||
         retained.length > 0 ||
         Boolean(admitted.privateSources?.length) ||
         Boolean(admitted.vectorDefinitions?.length);
-      reportRetainedAssets(admitted.assetIds, currentAuthority, diagnostics);
+      reportRetainedAssets(assetIds, currentAuthority, diagnostics);
       await finishPhysicalDelete(admitted, unowned, deferred, diagnostics);
     }
     if (globalRefusal) return 'global-refusal';

@@ -11,15 +11,16 @@ import type {
 import { projectRowReferenceKeys } from '../assets/retention-index-projection';
 
 export function createDbHarness(
-  operations: Array<AssetOperation | ArchiveRestoreSession | PhysicalDeleteAssetOperation>
+  operations: Array<AssetOperation | ArchiveRestoreSession | PhysicalDeleteAssetOperation>,
+  refusePartitionUpdate: (value: Record<string, unknown>) => boolean = () => false
 ) {
   const stores = new Map<string, Map<string, unknown>>();
   const key = (value: unknown) => JSON.stringify(value);
-  const put = (storeName: string, entryKey: unknown, value: unknown) => {
-    let store = stores.get(storeName);
+  const put = (storeName: string, entryKey: unknown, value: unknown, target = stores) => {
+    let store = target.get(storeName);
     if (!store) {
       store = new Map();
-      stores.set(storeName, store);
+      target.set(storeName, store);
     }
     store.set(key(entryKey), value);
   };
@@ -33,23 +34,31 @@ export function createDbHarness(
     if (storeName === 'recording_telemetry') return value['recordingId'];
     return value['id'];
   };
-  const objectStore = (storeName: string) => ({
-    getAll: async () => [...(stores.get(storeName)?.values() ?? [])],
+  const objectStore = (storeName: string, target = stores) => ({
+    add: async (value: Record<string, unknown>) => {
+      const entryKey = deriveKey(storeName, value);
+      if (target.get(storeName)?.has(key(entryKey))) throw new Error('Duplicate operation key');
+      put(storeName, entryKey, value, target);
+    },
+    getAll: async () => [...(target.get(storeName)?.values() ?? [])],
     index: () => ({
       getAll: async (query: string, count?: number) =>
-        [...(stores.get(storeName)?.values() ?? [])]
+        [...(target.get(storeName)?.values() ?? [])]
           .filter((row) => projectRowReferenceKeys(storeName, row).includes(query))
           .slice(0, count),
     }),
-    delete: async (entryKey: unknown) => stores.get(storeName)?.delete(key(entryKey)),
-    get: async (entryKey: unknown) => stores.get(storeName)?.get(key(entryKey)),
-    put: async (value: Record<string, unknown>) =>
-      put(storeName, deriveKey(storeName, value), value),
+    delete: async (entryKey: unknown) => target.get(storeName)?.delete(key(entryKey)),
+    get: async (entryKey: unknown) => target.get(storeName)?.get(key(entryKey)),
+    put: async (value: Record<string, unknown>) => {
+      if (target !== stores && refusePartitionUpdate(value))
+        throw new Error('Partition update failed');
+      put(storeName, deriveKey(storeName, value), value, target);
+    },
   });
   type HarnessTransaction =
     | ReturnType<ReturnType<typeof createRetentionDatabaseFixture>['transaction']>
     | ReturnType<ReturnType<typeof createTargetAssetDatabaseFixture>['transaction']>
-    | { done: Promise<void>; objectStore: typeof objectStore };
+    | { done: Promise<void>; abort?: () => void; objectStore: typeof objectStore };
   const readRows = async (storeName: string) => [...(stores.get(storeName)?.values() ?? [])];
   const db: {
     put(storeName: string, value: Record<string, unknown>): Promise<void>;
@@ -57,7 +66,8 @@ export function createDbHarness(
     get(storeName: string, entryKey: unknown): Promise<unknown>;
     getAll(storeName: string): Promise<unknown[]>;
     getAllFromIndex(storeName: string, index: string, query: IDBValidKey): Promise<unknown[]>;
-    transaction: Mock<(names: string[], mode: string) => HarnessTransaction>;
+    getAllKeysFromIndex(storeName: string, index: string, query: IDBValidKey): Promise<unknown[]>;
+    transaction: Mock<(names: string | string[], mode: string) => HarnessTransaction>;
   } = {
     put: async (storeName: string, value: Record<string, unknown>) =>
       put(storeName, deriveKey(storeName, value), value),
@@ -69,12 +79,34 @@ export function createDbHarness(
       (await readRows(storeName)).filter(
         (row) => typeof row === 'object' && row !== null && Reflect.get(row, index) === query
       ),
-    transaction: vi.fn<(names: string[], mode: string) => HarnessTransaction>((names, mode) => {
-      if (mode !== 'readonly') return { done: Promise.resolve(), objectStore };
-      if (names.length > 1)
-        return createTargetAssetDatabaseFixture(db.getAll).transaction(names, 'readonly');
-      return createRetentionDatabaseFixture(db.getAll).transaction(names);
-    }),
+    getAllKeysFromIndex: async (storeName, index, query) =>
+      (await db.getAllFromIndex(storeName, index, query)).flatMap((row) =>
+        row && typeof row === 'object' && 'operationId' in row ? [row.operationId] : []
+      ),
+    transaction: vi.fn<(names: string | string[], mode: string) => HarnessTransaction>(
+      (names, mode) => {
+        if (mode === 'readwrite' && names === 'asset_operations') {
+          const pending = new Map(stores.get(names));
+          const snapshot = new Map([[names, pending]]);
+          let aborted = false;
+          return {
+            get done() {
+              if (!aborted) stores.set(names, pending);
+              return Promise.resolve();
+            },
+            abort: () => {
+              aborted = true;
+            },
+            objectStore: (name: string) => objectStore(name, snapshot),
+          };
+        }
+        if (mode !== 'readonly') return { done: Promise.resolve(), objectStore };
+        const scope = typeof names === 'string' ? [names] : names;
+        if (scope.length > 1)
+          return createTargetAssetDatabaseFixture(db.getAll).transaction(scope, 'readonly');
+        return createRetentionDatabaseFixture(db.getAll).transaction(scope);
+      }
+    ),
   };
   return {
     db,
@@ -123,6 +155,7 @@ const mocks = vi.hoisted(() => ({
   deleteJournal: vi.fn(),
   journals: vi.fn(),
   objects: vi.fn(),
+  selectedObjects: vi.fn(),
   writing: vi.fn(),
   recoverStandalone: vi.fn(),
   recoverNative: vi.fn(),
@@ -151,6 +184,7 @@ vi.mock('../assets/opfs-store', async (importOriginal) => ({
   deleteAssetObject: mocks.deleteObject,
   listReadyJournals: mocks.journals,
   prepareAssetReadyClaimIndex: mocks.prepareReadyIndex,
+  probeAssetObjectIds: mocks.selectedObjects,
   readAssetReadyClaims: mocks.readyClaims,
   readWritingAssetIds: mocks.writing,
 }));
@@ -205,6 +239,10 @@ beforeEach(() => {
   mocks.deleteJournal.mockResolvedValue(undefined);
   mocks.journals.mockResolvedValue([]);
   mocks.objects.mockResolvedValue([]);
+  mocks.selectedObjects.mockImplementation(async (ids: Iterable<string>) => ({
+    present: [...ids],
+    unavailable: [],
+  }));
   mocks.writing.mockResolvedValue([]);
   mocks.recoverStandalone.mockResolvedValue(0);
   mocks.recoverNative.mockResolvedValue(0);

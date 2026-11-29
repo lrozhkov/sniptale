@@ -1,3 +1,4 @@
+import { runWithDurableAssetLifecycleLock } from '../infrastructure/mutation-barrier';
 import {
   createDbHarness,
   createRef,
@@ -8,6 +9,7 @@ import { createRetentionDatabaseFixture } from '../assets/retention-authority.te
 import { createMediaLibraryEntry } from '../projects/index.test-support';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { completePhysicalDeleteOperations } from '../assets/operations';
 import { recoverAssetPublications, recoverPendingAssetPublications } from './index';
 import type {
   ArchiveRestoreSession,
@@ -1055,3 +1057,370 @@ it.each(['invalid', 'mismatch'] as const)(
     await recoverPendingAssetPublications();
   }
 );
+
+it('bounds one Gallery hold even when a stored intent has more than one portion of objects', async () => {
+  const original: PhysicalDeleteAssetOperation = {
+    assetIds: Array.from({ length: 69 }, (_, index) => `part-${index}`),
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'legacy-large-operation',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const backup: AssetOperation = {
+    compensations: [],
+    createdAt: 1,
+    kind: 'backup-restore',
+    obsoleteAssetIds: ['backup-obsolete'],
+    operationId: 'backup-after-gallery-cancel',
+    status: 'committed',
+    updatedAt: 1,
+  };
+  let lifecycleHeld = false;
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: async (
+        name: string,
+        _options: unknown,
+        action: (lock: object) => Promise<unknown>
+      ) => {
+        if (!name.endsWith(':durable-assets')) return action({});
+        lifecycleHeld = true;
+        try {
+          return await action({});
+        } finally {
+          lifecycleHeld = false;
+        }
+      },
+    },
+  });
+  const fullIds = original.assetIds;
+  const protectedRow = {
+    ...original,
+    assetIds: new Proxy(fullIds, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/u.test(key)) expect(lifecycleHeld).toBe(false);
+        return Reflect.get(target, key, receiver);
+      },
+    }),
+  };
+  const harness = createDbHarness([protectedRow, backup], (value) => {
+    if (value['operationId'] === original.operationId) expect(lifecycleHeld).toBe(false);
+    return false;
+  });
+  mocks.objects.mockResolvedValue(original.assetIds);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  const controller = new AbortController();
+  mocks.deleteObject.mockImplementation(async () => controller.abort());
+
+  await recoverPendingAssetPublications(controller.signal);
+
+  expect(mocks.objects).not.toHaveBeenCalled();
+  expect(mocks.selectedObjects).toHaveBeenCalledOnce();
+  expect(mocks.deleteObject).toHaveBeenCalledTimes(32);
+  expect(harness.get('asset_operations', original.operationId)).toMatchObject({
+    assetIds: original.assetIds.slice(64),
+  });
+
+  expect(harness.get('asset_operations', backup.operationId)).toEqual(backup);
+  expect(mocks.completePhysicalDelete).not.toHaveBeenCalled();
+  expect(mocks.recoverStandalone).not.toHaveBeenCalled();
+  expect(mocks.recoverNative).not.toHaveBeenCalled();
+  const persisted = await harness.db.getAll('asset_operations');
+  expect(persisted).toContainEqual(
+    expect.objectContaining({ kind: 'physical-delete', assetIds: original.assetIds.slice(32, 64) })
+  );
+
+  mocks.deleteObject.mockResolvedValue(undefined);
+  await recoverPendingAssetPublications(new AbortController().signal);
+  expect(mocks.deleteObject).toHaveBeenCalledTimes(69);
+  expect(await harness.db.getAll('asset_operations')).toEqual([
+    expect.objectContaining({ kind: 'physical-delete', assetIds: backup.obsoleteAssetIds }),
+  ]);
+  expect(harness.get('asset_operations', backup.operationId)).toBeUndefined();
+});
+
+it('lets a foreground writer adopt an object before the next Gallery deletion portion', async () => {
+  const operations: PhysicalDeleteAssetOperation[] = Array.from({ length: 18 }, (_, index) => ({
+    assetIds: [`target-${index}`],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: `delete-${index}`,
+    status: 'pending',
+    updatedAt: 1,
+  }));
+  const harness = createDbHarness(operations);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  let lifecycleQueue: Promise<unknown> = Promise.resolve();
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: (name: string, _options: unknown, action: (lock: object) => Promise<unknown>) => {
+        if (!name.endsWith(':durable-assets')) return action({});
+        const work = lifecycleQueue.then(() => action({}));
+        lifecycleQueue = work.catch(() => undefined);
+        return work;
+      },
+    },
+  });
+  const adopted = 'target-16';
+  const removed = operations[17]!;
+  let foreground: Promise<void> | undefined;
+  mocks.selectedObjects.mockImplementation(async (assetIds: string[]) => {
+    foreground ??= runWithDurableAssetLifecycleLock(async () => {
+      harness.put('asset_refs', adopted, createRef(adopted));
+      harness.put('asset_owners', ['image-workspace', 'foreground', 'source'], {
+        assetId: adopted,
+        ownerKind: 'image-workspace',
+        ownerId: 'foreground',
+        role: 'source',
+      });
+      await harness.db.delete('asset_operations', removed.operationId);
+    });
+    return { present: assetIds, unavailable: [] };
+  });
+  await recoverPendingAssetPublications(new AbortController().signal);
+  await foreground;
+
+  expect(mocks.selectedObjects.mock.calls[0]?.[0]).toHaveLength(16);
+  expect(mocks.deleteObject).toHaveBeenCalledTimes(16);
+  expect(mocks.selectedObjects.mock.calls[1]?.[0]).toEqual([adopted]);
+  expect(mocks.deleteObject).not.toHaveBeenCalledWith(adopted);
+  expect(mocks.deleteObject).not.toHaveBeenCalledWith('target-17');
+  expect(harness.get('asset_refs', adopted)).toEqual(createRef(adopted));
+});
+
+it('retains the original Gallery deletion intent when its durable partition fails', async () => {
+  const original: PhysicalDeleteAssetOperation = {
+    assetIds: Array.from({ length: 33 }, (_, index) => `partition-${index}`),
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'partition-with-retry',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const refuse = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+  const harness = createDbHarness([original], refuse);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+
+  await expect(recoverPendingAssetPublications(new AbortController().signal)).rejects.toThrow(
+    'Partition update failed'
+  );
+  expect(await harness.db.getAll('asset_operations')).toEqual([original]);
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+  expect(mocks.deleteObject).toHaveBeenCalledTimes(original.assetIds.length);
+  expect(await harness.db.getAll('asset_operations')).toEqual([]);
+});
+
+it('re-reads an oversized Gallery intent after the foreground settles its original key', async () => {
+  const operation: PhysicalDeleteAssetOperation = {
+    assetIds: Array.from({ length: 33 }, (_, index) => `foreground-object-${index}`),
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'foreground-completes-large',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const harness = createDbHarness([operation]);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  let foregroundQueued = false;
+  const get = harness.db.get;
+  vi.spyOn(harness.db, 'get').mockImplementation(async (store, key) => {
+    if (store === 'asset_operations' && key === operation.operationId) foregroundQueued = true;
+    return get(store, key);
+  });
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: async (
+        name: string,
+        _options: unknown,
+        action: (lock: object) => Promise<unknown>
+      ) => {
+        const outcome = await action({});
+        if (name.endsWith(':durable-assets') && foregroundQueued) {
+          foregroundQueued = false;
+          await completePhysicalDeleteOperations([operation]);
+        }
+        return outcome;
+      },
+    },
+  });
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+
+  expect(mocks.deleteObject).toHaveBeenCalledTimes(33);
+  expect(mocks.selectedObjects).not.toHaveBeenCalled();
+  expect(await harness.db.getAll('asset_operations')).toEqual([]);
+});
+
+it('checks the remaining Gallery budget before parsing the next candidate array', async () => {
+  const createOperation = (id: string, size: number): PhysicalDeleteAssetOperation => ({
+    assetIds: Array.from({ length: size }, (_, index) => `${id}-${index}`),
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: id,
+    status: 'pending',
+    updatedAt: 1,
+  });
+  const first = createOperation('first', 31);
+  const second = createOperation('second', 32);
+  const harness = createDbHarness([first, second]);
+  const get = harness.db.get;
+  vi.spyOn(harness.db, 'get').mockImplementation(async (store, key) => {
+    const row = await get(store, key);
+    if (row !== second) return row;
+    return {
+      ...second,
+      assetIds: new Proxy(second.assetIds, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/u.test(key))
+            expect(mocks.deleteObject).toHaveBeenCalledTimes(31);
+          return Reflect.get(target, key, receiver);
+        },
+      }),
+    };
+  });
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+
+  expect(mocks.selectedObjects.mock.calls.map(([assets]) => assets.length)).toEqual([31, 32]);
+  expect(mocks.deleteObject).toHaveBeenCalledTimes(63);
+});
+
+it('leaves an oversized malformed intent intact instead of authorizing its valid prefix', async () => {
+  const malformed = {
+    assetIds: [...Array.from({ length: 32 }, (_, index) => `untrusted-${index}`), null],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'malformed-large-intent',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const harness = createDbHarness([]);
+  harness.put('asset_operations', malformed.operationId, malformed);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+
+  expect(mocks.selectedObjects).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(await harness.db.getAll('asset_operations')).toEqual([malformed]);
+});
+
+it('replays healthy Gallery objects when one selected object cannot be inspected', async () => {
+  const mixed: PhysicalDeleteAssetOperation = {
+    assetIds: ['healthy-first', 'unavailable', 'healthy-third'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'mixed-object-probes',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const sibling = { ...mixed, assetIds: ['healthy-sibling'], operationId: 'other-intent' };
+  const harness = createDbHarness([mixed, sibling]);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  const present = new Set([...mixed.assetIds, ...sibling.assetIds]);
+  let denied = true;
+  mocks.selectedObjects.mockImplementation(async (assetIds: string[]) => ({
+    present: assetIds.filter((id) => present.has(id) && (!denied || id !== 'unavailable')),
+    unavailable: denied && assetIds.includes('unavailable') ? ['unavailable'] : [],
+  }));
+  mocks.deleteObject.mockImplementation(async (id: string) => {
+    present.delete(id);
+  });
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+
+  expect(mocks.deleteObject.mock.calls.flat()).toEqual([
+    'healthy-first',
+    'healthy-third',
+    'healthy-sibling',
+  ]);
+  expect([...present]).toEqual(['unavailable']);
+  expect(harness.get('asset_operations', mixed.operationId)).toEqual(mixed);
+  expect(harness.get('asset_operations', sibling.operationId)).toBeUndefined();
+  expect(mocks.recoverStandalone).toHaveBeenCalledOnce();
+
+  denied = false;
+  await recoverPendingAssetPublications(new AbortController().signal);
+  expect(mocks.deleteObject).toHaveBeenLastCalledWith('unavailable');
+  expect(await harness.db.getAll('asset_operations')).toEqual([]);
+});
+
+it('retains an unavailable object that is discovered through a private source receipt', async () => {
+  const causal: PhysicalDeleteAssetOperation = {
+    assetIds: [],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'causal-unavailable',
+    privateSources: [{ projectAssetId: 'already-retired', expectedAssetId: 'unavailable' }],
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const sibling = {
+    ...causal,
+    assetIds: ['available'],
+    operationId: 'causal-sibling',
+    privateSources: [],
+  };
+  const harness = createDbHarness([causal, sibling]);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  mocks.selectedObjects.mockImplementationOnce(async (assetIds: string[]) => ({
+    present: assetIds.filter((id) => id !== 'unavailable'),
+    unavailable: assetIds.filter((id) => id === 'unavailable'),
+  }));
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+
+  expect(mocks.deleteObject).toHaveBeenCalledExactlyOnceWith('available');
+  expect(harness.get('asset_operations', causal.operationId)).toMatchObject({
+    assetIds: ['unavailable'],
+    privateSources: [],
+  });
+  expect(harness.get('asset_operations', sibling.operationId)).toBeUndefined();
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+  expect(mocks.deleteObject).toHaveBeenLastCalledWith('unavailable');
+  expect(await harness.db.getAll('asset_operations')).toEqual([]);
+});
+
+it('stops Gallery deletion portions after the first global refusal and resumes after repair', async () => {
+  const operations: PhysicalDeleteAssetOperation[] = Array.from({ length: 17 }, (_, index) => ({
+    assetIds: [`refused-${index}`],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: `gallery-refused-${index}`,
+    status: 'pending',
+    updatedAt: 1,
+  }));
+  const harness = createDbHarness(operations);
+  harness.put('image_workspaces', 'unrelated-invalid', { invalid: true });
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  const now = vi.spyOn(performance, 'now').mockReturnValue(100);
+  try {
+    await recoverPendingAssetPublications(new AbortController().signal);
+    await recoverPendingAssetPublications(new AbortController().signal);
+    expect(mocks.selectedObjects).toHaveBeenCalledOnce();
+    expect(mocks.selectedObjects.mock.calls[0]?.[0]).toHaveLength(16);
+    expect(mocks.deleteObject).not.toHaveBeenCalled();
+    expect(await harness.db.getAll('asset_operations')).toEqual(operations);
+
+    await harness.db.delete('image_workspaces', 'unrelated-invalid');
+    now.mockReturnValue(30_101);
+    mocks.selectedObjects.mockRejectedValueOnce(new Error('OPFS unavailable'));
+    await expect(recoverPendingAssetPublications(new AbortController().signal)).rejects.toThrow(
+      'OPFS unavailable'
+    );
+    expect(await harness.db.getAll('asset_operations')).toEqual(operations);
+    expect(mocks.deleteObject).not.toHaveBeenCalled();
+
+    await recoverPendingAssetPublications(new AbortController().signal);
+    expect(mocks.selectedObjects).toHaveBeenCalledTimes(4);
+    expect(mocks.deleteObject).toHaveBeenCalledTimes(17);
+    expect(await harness.db.getAll('asset_operations')).toEqual([]);
+  } finally {
+    now.mockRestore();
+  }
+});
