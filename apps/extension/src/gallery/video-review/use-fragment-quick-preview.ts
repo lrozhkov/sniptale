@@ -19,6 +19,8 @@ import {
 type QuickPreviewRange = { start: number; end: number };
 type QuickPreviewDownloadState = 'idle' | 'started' | 'complete' | 'failed';
 type ActiveQuickPreviewSurface = { pause(): void; closeDialog(): void };
+/** Admitted output size used only as the initial layout hint for the ready preview. */
+export type QuickPreviewDimensions = { width: number; height: number };
 
 export type FragmentQuickPreviewState =
   | { status: 'closed' }
@@ -39,6 +41,7 @@ export type FragmentQuickPreviewState =
       receipt: ReviewExportReceipt;
       url: string;
       downloadState: QuickPreviewDownloadState;
+      outputDimensions?: QuickPreviewDimensions;
     }
   | {
       status: 'cancelled';
@@ -201,7 +204,7 @@ export function useFragmentQuickPreview(args: {
       }
 
       const tracked: Promise<void> = renderPromise.then(
-        ({ file, receipt }) => {
+        ({ file, receipt, outputDimensions }) => {
           if (inFlightRef.current === tracked) inFlightRef.current = null;
           if (controllerRef.current === controller) controllerRef.current = null;
           if (
@@ -223,6 +226,7 @@ export function useFragmentQuickPreview(args: {
               receipt,
               url,
               downloadState: 'idle',
+              ...(outputDimensions ? { outputDimensions } : {}),
             });
           } catch {
             setState({

@@ -1,5 +1,5 @@
 import '../../ui/compact-inspector-controls/inspector-surface.css';
-import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Maximize, Minimize } from 'lucide-react';
 import { getControlSecondaryButtonClassName } from '@sniptale/ui/control-language';
@@ -18,11 +18,158 @@ import { REVIEW_CAMERA_REASON_LABEL, REVIEW_EXPORT_REASON_LABEL } from './edit-a
 import { enhancementFailureDetail } from './use-export';
 import type {
   FragmentQuickPreviewState,
+  QuickPreviewDimensions,
   useFragmentQuickPreview,
 } from './use-fragment-quick-preview';
 
 type OpenQuickPreviewState = Exclude<FragmentQuickPreviewState, { status: 'closed' }>;
 type ActiveQuickPreviewSurface = { pause(): void; closeDialog(): void };
+type QuickPreviewChrome = { x: number; y: number };
+type IntrinsicVideoSize = QuickPreviewDimensions & { url: string };
+
+/** Viewport inset on each axis: 12px on every side, matching the modal max bounds. */
+const MODAL_VIEWPORT_INSET = 24;
+const COMPACT_MODAL_WIDTH = 480;
+const COMPACT_MODAL_WIDTH_CSS = `min(${COMPACT_MODAL_WIDTH}px, calc(100vw - ${MODAL_VIEWPORT_INSET}px))`;
+/** First-frame estimate only; measured in a layout effect before paint. */
+const CHROME_ESTIMATE: QuickPreviewChrome = { x: 34, y: 124 };
+/** Bounds re-measurement when footer wrapping changes with the modal width. */
+const MAX_CHROME_PASSES = 4;
+
+function positiveDimensions(
+  value: Partial<QuickPreviewDimensions> | null | undefined
+): QuickPreviewDimensions | null {
+  const width = value?.width;
+  const height = value?.height;
+  if (typeof width !== 'number' || typeof height !== 'number') return null;
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+  return { width, height };
+}
+
+/** Geometric contain inside the available CSS box, never scaled above 100%. */
+export function resolveQuickPreviewVideoSize(
+  source: QuickPreviewDimensions,
+  available: QuickPreviewDimensions
+) {
+  const scale = Math.max(
+    0,
+    Math.min(1, available.width / source.width, available.height / source.height)
+  );
+  // Epsilon keeps exact fits (e.g. 1000 / 1280 * 1280) from flooring one pixel short.
+  const fit = (length: number) => Math.max(1, Math.floor(length * scale + 1e-6));
+  return { width: fit(source.width), height: fit(source.height), scale };
+}
+
+/** Sizes the ready modal around the contained video inside the inset viewport. */
+export function resolveQuickPreviewModalLayout(args: {
+  source: QuickPreviewDimensions;
+  viewport: QuickPreviewDimensions;
+  chrome: QuickPreviewChrome;
+}) {
+  const maxWidth = Math.max(0, args.viewport.width - MODAL_VIEWPORT_INSET);
+  const maxHeight = Math.max(0, args.viewport.height - MODAL_VIEWPORT_INSET);
+  const video = resolveQuickPreviewVideoSize(args.source, {
+    width: maxWidth - args.chrome.x,
+    height: maxHeight - args.chrome.y,
+  });
+  const modalWidth = Math.min(
+    maxWidth,
+    Math.max(Math.min(COMPACT_MODAL_WIDTH, maxWidth), video.width + args.chrome.x)
+  );
+  return { source: args.source, video, modalWidth };
+}
+
+function readViewport(): QuickPreviewDimensions {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+/**
+ * Presentation-only geometry for the ready preview. Decoded intrinsic size wins over the
+ * admitted output hint; chrome is measured from the rendered modal instead of CSS constants.
+ */
+function useQuickPreviewLayout(args: {
+  url: string | null;
+  hint: QuickPreviewDimensions | undefined;
+  fullscreen: boolean;
+  /** Changes when body or footer content can change the measured chrome. */
+  contentKey: string;
+  body: RefObject<HTMLDivElement | null>;
+  stage: RefObject<HTMLDivElement | null>;
+}) {
+  const { url, fullscreen, contentKey, body, stage } = args;
+  const [viewport, setViewport] = useState(readViewport);
+  const [chrome, setChrome] = useState<QuickPreviewChrome | null>(null);
+  const [intrinsic, setIntrinsic] = useState<IntrinsicVideoSize | null>(null);
+  const decoded = intrinsic && intrinsic.url === url ? intrinsic : null;
+  const source = url ? (positiveDimensions(decoded) ?? positiveDimensions(args.hint)) : null;
+  const layout = source
+    ? resolveQuickPreviewModalLayout({ source, viewport, chrome: chrome ?? CHROME_ESTIMATE })
+    : null;
+  const passes = useRef(0);
+
+  useEffect(() => {
+    // Fullscreen resizes are ignored so the windowed modal keeps its geometry for restore.
+    const onResize = () => {
+      if (!document.fullscreenElement) setViewport(readViewport());
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useLayoutEffect(() => {
+    passes.current = 0;
+  }, [url, contentKey, viewport.width, viewport.height, source?.width, source?.height]);
+
+  useLayoutEffect(() => {
+    if (!url || fullscreen) return;
+    const current = readViewport();
+    if (current.width !== viewport.width || current.height !== viewport.height) {
+      setViewport(current);
+      return;
+    }
+    const bodyNode = body.current;
+    const stageNode = stage.current;
+    const modal = bodyNode?.parentElement;
+    if (!bodyNode || !stageNode || !modal) return;
+    const style = getComputedStyle(bodyNode);
+    const paddingX = (parseFloat(style.paddingLeft) || 0) + (parseFloat(style.paddingRight) || 0);
+    const modalBox = modal.getBoundingClientRect();
+    const stageBox = stageNode.getBoundingClientRect();
+    const next = {
+      x: Math.max(0, Math.ceil(modalBox.width - bodyNode.clientWidth + paddingX)),
+      y: Math.max(
+        0,
+        Math.ceil(modalBox.height - bodyNode.clientHeight + bodyNode.scrollHeight - stageBox.height)
+      ),
+    };
+    if (chrome && chrome.x === next.x && chrome.y === next.y) return;
+    if (passes.current >= MAX_CHROME_PASSES) return;
+    passes.current += 1;
+    setChrome(next);
+  }, [
+    url,
+    fullscreen,
+    contentKey,
+    viewport.width,
+    viewport.height,
+    source?.width,
+    source?.height,
+    chrome,
+    body,
+    stage,
+  ]);
+
+  const onIntrinsicSize = useCallback((videoUrl: string, width: number, height: number) => {
+    if (!positiveDimensions({ width, height })) return;
+    setIntrinsic((value) =>
+      value?.url === videoUrl && value.width === width && value.height === height
+        ? value
+        : { url: videoUrl, width, height }
+    );
+  }, []);
+
+  return { layout, onIntrinsicSize };
+}
 
 type DialogProps = {
   state: OpenQuickPreviewState;
@@ -58,7 +205,7 @@ export function ReviewFragmentQuickPreviewDialog({
 
 /** Playable top-layer dialog for a rendered fragment; owns native fullscreen and keyboard isolation. */
 export function FragmentQuickPreviewModal(props: DialogProps) {
-  useAppLocale();
+  const locale = useAppLocale();
   const {
     state,
     onCancel,
@@ -71,12 +218,23 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
   } = props;
   const dialog = useRef<HTMLDialogElement>(null);
   const video = useRef<HTMLVideoElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const [playbackFailureUrl, setPlaybackFailureUrl] = useState<string | null>(null);
   const [fullscreenFailed, setFullscreenFailed] = useState(false);
   const fullscreen = useLibraryFullscreen(setFullscreenFailed);
   const theme = useResolvedPortalTheme(state.anchor);
   const activeUrl = state.status === 'ready' ? state.url : null;
   const playbackFailed = activeUrl !== null && playbackFailureUrl === activeUrl;
+  const { layout, onIntrinsicSize } = useQuickPreviewLayout({
+    url: activeUrl,
+    hint: state.status === 'ready' ? state.outputDimensions : undefined,
+    fullscreen: fullscreen.fullscreen,
+    contentKey: `${locale}:${playbackFailed}:${fullscreenFailed}:${
+      state.status === 'ready' ? state.downloadState : state.status
+    }`,
+    body,
+    stage: fullscreen.frame,
+  });
 
   const failPlayback = () => {
     if (activeUrl) setPlaybackFailureUrl(activeUrl);
@@ -105,6 +263,9 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
       (reason) => reason !== 'action-audio-resource' && reason !== 'asset-missing'
     );
   const showRetry = state.status === 'cancelled' || state.status === 'failed' || canRetryBlocked;
+  const sourceSize = layout?.source ?? null;
+  const scalePercent =
+    layout && layout.video.scale < 1 ? Math.floor(layout.video.scale * 100) : null;
 
   const handleRetry = () => {
     setPlaybackFailureUrl(null);
@@ -136,9 +297,11 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
     >
       <ProductModal
         onClose={onClose}
-        width="min(960px, calc(100vw - 24px))"
-        maxWidth="calc(100vw - 24px)"
-        maxHeight="calc(100dvh - 24px)"
+        width={
+          state.status === 'ready' && layout ? `${layout.modalWidth}px` : COMPACT_MODAL_WIDTH_CSS
+        }
+        maxWidth={`calc(100vw - ${MODAL_VIEWPORT_INSET}px)`}
+        maxHeight={`calc(100dvh - ${MODAL_VIEWPORT_INSET}px)`}
         dialogClassName="flex min-h-0 flex-col overflow-hidden"
         role="presentation"
       >
@@ -149,17 +312,20 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
           compact
         />
         <div
+          ref={body}
           data-ui="gallery.videoReview.quickPreviewBody"
-          className="min-h-0 flex-1 overflow-auto px-4 py-3"
+          className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-3"
           aria-busy={state.status === 'pending'}
         >
           <QuickPreviewBody
             state={state}
             video={video}
             fullscreen={fullscreen}
+            videoSize={layout?.video ?? null}
             playbackFailed={playbackFailed}
             fullscreenFailed={fullscreenFailed}
             onPlaybackError={failPlayback}
+            onIntrinsicSize={onIntrinsicSize}
             onRetry={handleRetry}
             onExitFullscreen={() => {
               setFullscreenFailed(false);
@@ -172,18 +338,25 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
             data-ui="gallery.videoReview.quickPreviewFooter"
             className="flex w-full flex-wrap items-center justify-between gap-2"
           >
-            <div className="min-w-0 text-xs">
+            <div
+              data-ui="gallery.videoReview.quickPreviewMeta"
+              className="min-w-0 truncate text-xs"
+            >
               {state.status === 'ready' &&
               (state.downloadState === 'started' || state.downloadState === 'complete') ? (
                 <span role="status">{translate('gallery.preview.downloadStarted')}</span>
-              ) : null}
-              {state.status === 'ready' && state.downloadState === 'failed' ? (
+              ) : state.status === 'ready' && state.downloadState === 'failed' ? (
                 <span role="alert">
                   {translate('gallery.videoReview.quickPreviewDownloadFailed')}
                 </span>
+              ) : state.status === 'ready' && sourceSize ? (
+                <span className="tabular-nums">
+                  {`${sourceSize.width}×${sourceSize.height}`}
+                  {scalePercent !== null ? ` · ${scalePercent}%` : ''}
+                </span>
               ) : null}
             </div>
-            <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+            <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
               {state.status === 'pending' ? (
                 <ProductActionButton compact tone="secondary" onClick={onCancel}>
                   {translate('gallery.videoReview.quickPreviewCancel')}
@@ -212,22 +385,18 @@ export function FragmentQuickPreviewModal(props: DialogProps) {
                     <Download size={14} aria-hidden="true" />
                     <span>{translate('gallery.videoReview.quickPreviewDownload')}</span>
                   </ProductActionButton>
-                  <ProductActionButton compact tone="secondary" onClick={onClose}>
-                    {translate('common.actions.close')}
-                  </ProductActionButton>
                 </>
               ) : null}
               {state.status !== 'pending' && state.status !== 'ready' ? (
-                <>
-                  {showRetry ? (
-                    <ProductActionButton compact tone="primary" onClick={handleRetry}>
-                      {translate('gallery.videoReview.retry')}
-                    </ProductActionButton>
-                  ) : null}
+                showRetry ? (
+                  <ProductActionButton compact tone="primary" onClick={handleRetry}>
+                    {translate('gallery.videoReview.retry')}
+                  </ProductActionButton>
+                ) : (
                   <ProductActionButton compact tone="secondary" onClick={onClose}>
                     {translate('common.actions.close')}
                   </ProductActionButton>
-                </>
+                )
               ) : null}
             </div>
           </div>
@@ -242,18 +411,22 @@ function QuickPreviewBody({
   state,
   video,
   fullscreen,
+  videoSize,
   playbackFailed,
   fullscreenFailed,
   onPlaybackError,
+  onIntrinsicSize,
   onRetry,
   onExitFullscreen,
 }: {
   state: OpenQuickPreviewState;
   video: RefObject<HTMLVideoElement | null>;
   fullscreen: ReturnType<typeof useLibraryFullscreen>;
+  videoSize: QuickPreviewDimensions | null;
   playbackFailed: boolean;
   fullscreenFailed: boolean;
   onPlaybackError(): void;
+  onIntrinsicSize(url: string, width: number, height: number): void;
   onRetry(): void;
   onExitFullscreen(): void;
 }) {
@@ -338,7 +511,9 @@ function QuickPreviewBody({
         className={
           fullscreen.fullscreen
             ? 'relative flex h-full w-full flex-col bg-black'
-            : 'relative flex flex-col overflow-hidden rounded bg-black'
+            : videoSize
+              ? 'relative mx-auto flex w-fit max-w-full flex-col overflow-hidden rounded bg-black'
+              : 'relative flex flex-col overflow-hidden rounded bg-black'
         }
       >
         <QuickPreviewVideo
@@ -346,7 +521,9 @@ function QuickPreviewBody({
           video={video}
           url={state.url}
           fullscreen={fullscreen.fullscreen}
+          size={videoSize}
           onError={onPlaybackError}
+          onIntrinsicSize={onIntrinsicSize}
         />
         {fullscreen.fullscreen ? (
           <button
@@ -388,12 +565,16 @@ function QuickPreviewVideo({
   video,
   url,
   fullscreen,
+  size,
   onError,
+  onIntrinsicSize,
 }: {
   video: RefObject<HTMLVideoElement | null>;
   url: string;
   fullscreen: boolean;
+  size: QuickPreviewDimensions | null;
   onError(): void;
+  onIntrinsicSize(url: string, width: number, height: number): void;
 }) {
   useLayoutEffect(() => {
     const clip = video.current;
@@ -409,12 +590,23 @@ function QuickPreviewVideo({
       playsInline
       preload="metadata"
       onError={onError}
+      onLoadedMetadata={(event) =>
+        onIntrinsicSize(url, event.currentTarget.videoWidth, event.currentTarget.videoHeight)
+      }
       className={
         fullscreen
           ? 'block h-full min-h-0 w-full flex-1 bg-black object-contain'
-          : 'block w-full bg-black object-contain'
+          : size
+            ? 'block max-w-none bg-black object-contain'
+            : 'block w-full bg-black object-contain'
       }
-      style={fullscreen ? undefined : { maxHeight: 'min(56dvh, 520px)' }}
+      style={
+        fullscreen
+          ? undefined
+          : size
+            ? { width: `${size.width}px`, height: `${size.height}px` }
+            : { maxHeight: `calc(100dvh - ${MODAL_VIEWPORT_INSET + CHROME_ESTIMATE.y}px)` }
+      }
     />
   );
 }

@@ -48,6 +48,8 @@ type ExportResult = Awaited<ReturnType<typeof exportReviewedVideo>>;
 export type ReviewSelectionPreviewResult = {
   file: File;
   receipt: ReviewExportReceipt;
+  /** Admitted output size for initial modal layout; decoded intrinsic size takes precedence. */
+  outputDimensions?: { width: number; height: number };
 };
 
 export type ReviewSelectionPreviewOptions = {
@@ -471,7 +473,13 @@ export function useReviewExport(resource: LoadedReview) {
         await value.release?.();
         throw controller.signal.reason ?? new DOMException('Preview aborted.', 'AbortError');
       }
-      return { file: value.file, receipt: value.receipt };
+      return {
+        file: value.file,
+        receipt: value.receipt,
+        ...('outputDimensions' in value && value.outputDimensions
+          ? { outputDimensions: value.outputDimensions }
+          : {}),
+      };
     } catch (error) {
       diagnostics.reportFailure(error);
       throw error;

@@ -155,6 +155,56 @@ it('renders ready bytes, downloads the same file without re-rendering, and revok
   }
 });
 
+it('carries the admitted output size into ready state only for the current attempt', async () => {
+  const f = mountHook();
+  const stale = deferred<ReviewSelectionPreviewResult>();
+  const fresh = deferred<ReviewSelectionPreviewResult>();
+  f.render
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise)
+    .mockResolvedValueOnce(makeResult('legacy.webm'));
+  const selection = { kind: 'range' as const, start: 1, end: 3 };
+  try {
+    await f.mount();
+    act(() => f.api.open(selection));
+    expect(f.api.state).not.toHaveProperty('outputDimensions');
+    act(() => f.api.cancel());
+    act(() => f.api.retry());
+    await act(async () => {
+      stale.resolve({
+        ...makeResult('stale.webm'),
+        outputDimensions: { width: 1920, height: 1080 },
+      });
+      await stale.promise;
+    });
+    expect(f.api.state.status).toBe('pending');
+    await act(async () => {
+      fresh.resolve({
+        ...makeResult('portrait.webm'),
+        outputDimensions: { width: 720, height: 1280 },
+      });
+      await fresh.promise;
+    });
+    expect(f.api.state).toMatchObject({
+      status: 'ready',
+      url: 'blob:preview-1',
+      outputDimensions: { width: 720, height: 1280 },
+    });
+
+    // Results without a hint stay valid; decoded metadata alone sizes the modal.
+    await act(async () => {
+      f.api.retry();
+      await Promise.resolve();
+    });
+    expect(revokeUrlSpy).toHaveBeenCalledExactlyOnceWith('blob:preview-1');
+    expect(f.api.state).toMatchObject({ status: 'ready', url: 'blob:preview-2' });
+    expect(f.api.state).not.toHaveProperty('outputDimensions');
+    expect(createUrlSpy).toHaveBeenCalledTimes(2);
+  } finally {
+    await f.unmount();
+  }
+});
+
 it('cancels in-flight preview, ignores stale resolution, and recovers on retry', async () => {
   const f = mountHook();
   const first = deferred<ReviewSelectionPreviewResult>();

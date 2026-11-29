@@ -683,7 +683,9 @@ async function writePreparedReviewExport(
           filename,
           createdAt,
         };
-        return { file: previewFile, receipt };
+        // Advisory display hint from the already admitted profile; decoded media remains authoritative.
+        const outputDimensions = { width: outputProfile.width, height: outputProfile.height };
+        return { file: previewFile, receipt, outputDimensions };
       }
       if (args.destination === 'download') {
         const receipt: ReviewExportReceipt = {
