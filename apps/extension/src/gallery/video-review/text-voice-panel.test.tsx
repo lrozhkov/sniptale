@@ -52,11 +52,7 @@ vi.mock('../../workflows/video-review/text-take-batch', async (original) => ({
 vi.mock('../../platform/i18n', async (original) => ({
   ...(await original<typeof import('../../platform/i18n')>()),
   translate: (key: string) =>
-    key === 'gallery.videoReview.textVoiceWaiting'
-      ? 'elapsed {seconds}'
-      : key === 'gallery.videoReview.speechRequestText'
-        ? 'Send phrase text and voice parameters to {destination}'
-        : key,
+    key === 'gallery.videoReview.textVoiceWaiting' ? 'elapsed {seconds}' : key,
 }));
 vi.mock('../../workflows/ai-settings/query', () => ({
   requestAIScenarioModelSelection: mocks.catalog,
@@ -245,18 +241,16 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('discloses the current destination before an explicit request and allows leaving without egress', async () => {
+it('shows the direct speech action without a disclosure block and allows leaving without egress', async () => {
   const { beforeRequest, session } = await render();
   expect(host.textContent).toContain('gallery.videoReview.textVoiceSaveDisclosure');
   expect(mocks.generate).not.toHaveBeenCalled();
   const button = host.querySelector<HTMLButtonElement>(
     '[aria-label="gallery.videoReview.textVoiceSaveStart"]'
   )!;
-  const disclosure = document.getElementById(button.getAttribute('aria-describedby')!);
-  expect(disclosure?.textContent).toContain(
-    'Send phrase text and voice parameters to Provider One'
-  );
-  expect(disclosure?.textContent).toContain('gallery.videoReview.textVoiceNoPrompt');
+  expect(button.getAttribute('aria-describedby')).toBeNull();
+  expect(host.textContent).not.toContain('gallery.videoReview.textVoiceNoPrompt');
+  expect(host.textContent).not.toContain('gallery.videoReview.textVoiceHistoryDisclosure');
   await click('gallery.videoReview.textVoiceBack');
   expect(beforeRequest).not.toHaveBeenCalled();
   expect(mocks.generate).not.toHaveBeenCalled();

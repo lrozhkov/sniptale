@@ -30,6 +30,9 @@ function resolveAiProvidersSubmitLabel(isEditing: boolean, isSaving: boolean) {
 }
 
 export function AiProvidersFormModalLayout(props: AiProvidersFormModalLayoutProps) {
+  const close = () => {
+    if (props.mode !== 'provider' || !props.isSaving) props.onClose();
+  };
   return (
     <ProductModal
       width="440px"
@@ -37,8 +40,8 @@ export function AiProvidersFormModalLayout(props: AiProvidersFormModalLayoutProp
       maxHeight="80vh"
       scrollable
       dialogClassName={settingsModalClassName}
-      onClose={props.onClose}
-      onKeyDown={handleAiProvidersModalKeyDown(props.onClose)}
+      onClose={close}
+      onKeyDown={handleAiProvidersModalKeyDown(close)}
     >
       <ProductModalHeader
         compact

@@ -16,7 +16,7 @@ import {
   getModelCatalogEntries,
   updateDraftCapabilities,
 } from './model-draft';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { AIModel, AIProvider } from '../../../../../contracts/settings';
 import {
   type ModelFormData,
@@ -28,33 +28,7 @@ import {
   saveProviderForm,
   type ModelFormSaveParams,
   type ModelFormSaveSession,
-  type ProviderFormSaveParams,
 } from './save';
-
-function buildProviderSaveParams(args: ProviderFormSaveParams) {
-  return args.provider === undefined
-    ? {
-        formData: args.formData,
-        ...(args.ensureUnlockedBeforeSecretSave === undefined
-          ? {}
-          : { ensureUnlockedBeforeSecretSave: args.ensureUnlockedBeforeSecretSave }),
-        isEditing: args.isEditing,
-        onSave: args.onSave,
-        setErrors: args.setErrors,
-        setIsSaving: args.setIsSaving,
-      }
-    : {
-        formData: args.formData,
-        ...(args.ensureUnlockedBeforeSecretSave === undefined
-          ? {}
-          : { ensureUnlockedBeforeSecretSave: args.ensureUnlockedBeforeSecretSave }),
-        isEditing: args.isEditing,
-        onSave: args.onSave,
-        provider: args.provider,
-        setErrors: args.setErrors,
-        setIsSaving: args.setIsSaving,
-      };
-}
 
 function createInitialProviderFormData(provider?: AIProvider | null): ProviderFormData {
   return {
@@ -64,52 +38,6 @@ function createInitialProviderFormData(provider?: AIProvider | null): ProviderFo
     enabled: provider?.enabled ?? true,
     baseUrl: provider?.baseUrl || '',
   };
-}
-
-async function submitProviderForm(
-  params: ProviderFormSaveParams & {
-    apiKeyInputRef: React.RefObject<HTMLInputElement | null>;
-    ensureUnlockedBeforeSecretSave?: (() => Promise<void>) | undefined;
-    event: React.FormEvent;
-  }
-) {
-  params.event.preventDefault();
-
-  await saveProviderForm(
-    buildProviderSaveParams({
-      formData: {
-        ...params.formData,
-        apiKey: params.apiKeyInputRef.current?.value ?? '',
-      },
-      ...(params.ensureUnlockedBeforeSecretSave === undefined
-        ? {}
-        : { ensureUnlockedBeforeSecretSave: params.ensureUnlockedBeforeSecretSave }),
-      isEditing: params.isEditing,
-      onSave: params.onSave,
-      setErrors: params.setErrors,
-      setIsSaving: params.setIsSaving,
-      ...(params.provider === undefined ? {} : { provider: params.provider }),
-    })
-  );
-}
-
-function buildProviderSubmitParams(args: {
-  apiKeyInputRef: React.RefObject<HTMLInputElement | null>;
-  ensureUnlockedBeforeSecretSave?: (() => Promise<void>) | undefined;
-  event: React.FormEvent;
-  formData: ProviderFormData;
-  isEditing: boolean;
-  onSave: () => void | Promise<void>;
-  provider?: AIProvider | null;
-  setErrors: ProviderFormSaveParams['setErrors'];
-  setIsSaving: ProviderFormSaveParams['setIsSaving'];
-}) {
-  return args.provider === undefined
-    ? args
-    : {
-        ...args,
-        provider: args.provider,
-      };
 }
 
 export function useProviderFormState(
@@ -122,7 +50,14 @@ export function useProviderFormState(
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
   const apiKeyInputRef = useRef<HTMLInputElement>(null);
+  const lifetime = useRef<AbortSignal | null>(null);
   const isEditing = Boolean(provider);
+
+  useLayoutEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller.signal;
+    return () => controller.abort();
+  }, []);
 
   const handleChange =
     (field: Exclude<keyof ProviderFormData, 'apiKey'>) =>
@@ -153,19 +88,19 @@ export function useProviderFormState(
   };
 
   const handleSubmit = async (event: React.FormEvent, onSave: () => void | Promise<void>) => {
-    await submitProviderForm(
-      buildProviderSubmitParams({
-        apiKeyInputRef,
-        ensureUnlockedBeforeSecretSave,
-        event,
-        formData,
-        isEditing,
-        onSave,
-        ...(provider === undefined ? {} : { provider }),
-        setErrors,
-        setIsSaving,
-      })
-    );
+    event.preventDefault();
+    const signal = lifetime.current;
+    if (!signal || signal.aborted) return;
+    await saveProviderForm({
+      formData: { ...formData, apiKey: apiKeyInputRef.current?.value ?? '' },
+      isEditing,
+      onSave,
+      ...(provider === undefined ? {} : { provider }),
+      ensureUnlockedBeforeSecretSave,
+      setErrors,
+      setIsSaving,
+      signal,
+    });
   };
 
   return {

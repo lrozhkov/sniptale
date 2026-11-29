@@ -51,6 +51,7 @@ export function useSecretProtectionController(client: SecretProtectionClient) {
   const [isBusy, setBusy] = useState(false);
   const [dialog, setDialog] = useState<SecretProtectionDialogState | null>(null);
   const currentStatus = useRef(status);
+  const pendingStatus = useRef<Promise<SecretProtectionStatus | null> | null>(null);
   const currentDialog = useRef(dialog);
   const alive = useRef(true);
   const readGeneration = useRef(0);
@@ -105,14 +106,18 @@ export function useSecretProtectionController(client: SecretProtectionClient) {
       return;
     }
     refreshPending.current = false;
+    const loading = readStatus();
+    pendingStatus.current = loading;
     try {
-      const result = await readStatus();
+      const result = await loading;
       if (alive.current && result) setLoading(false);
     } catch (cause) {
       if (alive.current) {
         setError(actionError(cause));
         setLoading(false);
       }
+    } finally {
+      if (pendingStatus.current === loading) pendingStatus.current = null;
     }
   }, [readStatus, close]);
   useEffect(() => {
@@ -121,6 +126,7 @@ export function useSecretProtectionController(client: SecretProtectionClient) {
     return () => {
       alive.current = false;
       readGeneration.current += 1;
+      pendingStatus.current = null;
       dialogGeneration.current += 1;
       currentDialog.current = null;
       acknowledgedDialog.current = null;
@@ -156,15 +162,20 @@ export function useSecretProtectionController(client: SecretProtectionClient) {
     [rejectWaiters]
   );
   const ensureUnlocked = useCallback(
-    (participant: SecretProtectionParticipant): Promise<void> => {
-      if (!alive.current) return Promise.reject(cancelled());
+    async (participant: SecretProtectionParticipant): Promise<void> => {
+      if (!alive.current) throw cancelled();
+      const loading = pendingStatus.current;
+      if (loading) {
+        const generation = readGeneration.current;
+        await loading.catch(() => null);
+        if (!alive.current || generation !== readGeneration.current) throw cancelled();
+      }
       const known = currentStatus.current;
       const enrolled = getParticipantEnrollment(known, participant);
-      if (enrolled === null) return Promise.reject(new Error(actionError()));
-      if (!enrolled) return Promise.resolve();
-      if (!busy.current && known?.isUnlocked) return Promise.resolve();
-      if (busy.current && currentDialog.current?.mode !== 'unlock')
-        return Promise.reject(new Error(actionError()));
+      if (enrolled === null) throw new Error(actionError());
+      if (!enrolled) return;
+      if (!busy.current && known?.isUnlocked) return;
+      if (busy.current && currentDialog.current?.mode !== 'unlock') throw new Error(actionError());
       if (currentDialog.current?.mode !== 'unlock') open('unlock');
       return new Promise<void>((resolve, reject) =>
         waiters.current.push({ participant, resolve, reject })

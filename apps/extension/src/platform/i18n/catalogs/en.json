@@ -7757,7 +7757,6 @@
       "speechConsentAudio": "Selected audio will be sent to {provider} for transcription. The request may incur a charge.",
       "speechConsentAudioInstructions": "Audio and recognition instructions from settings and this request will be sent to {provider}. The request may incur a charge.",
       "speechConsentText": "Selected phrase text and voice settings will be sent to {provider} for speech generation. The request may incur a charge.",
-      "speechRequestText": "Speech generation sends the selected phrase text and voice settings to {destination}.",
       "speechDisclosure": "Transcription sends the recording to the selected provider. Speech generation sends text and voice settings.",
       "speechRecognize": "Transcribe recording",
       "speechReloadModels": "Refresh models",

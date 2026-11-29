@@ -106,6 +106,7 @@ export type ProviderFormSaveParams = {
   ensureUnlockedBeforeSecretSave?: (() => Promise<void>) | undefined;
   setErrors: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   setIsSaving: React.Dispatch<React.SetStateAction<boolean>>;
+  signal?: AbortSignal;
 };
 
 export async function saveProviderForm(args: ProviderFormSaveParams): Promise<void> {
@@ -133,9 +134,11 @@ export async function saveProviderForm(args: ProviderFormSaveParams): Promise<vo
         .request({ origins: [`${new URL(args.formData.baseUrl).origin}/*`] })
         .catch(() => false);
     }
+    if (args.signal?.aborted) return;
     if (args.formData.apiKey) {
       await args.ensureUnlockedBeforeSecretSave?.();
     }
+    if (args.signal?.aborted) return;
     await persistProviderForm(
       args.provider === undefined
         ? {
@@ -150,13 +153,14 @@ export async function saveProviderForm(args: ProviderFormSaveParams): Promise<vo
             provider: args.provider,
           }
     );
-    await args.onSave();
+    if (!args.signal?.aborted) await args.onSave();
   } catch (error) {
+    if (args.signal?.aborted) return;
     logger.error('Failed to save provider form', error);
     const message = buildMutationFailureMessage(error, buildProviderSaveErrorMessage());
     args.setErrors({ submit: message });
   } finally {
-    if (didStartSave) {
+    if (didStartSave && !args.signal?.aborted) {
       args.setIsSaving(false);
     }
   }

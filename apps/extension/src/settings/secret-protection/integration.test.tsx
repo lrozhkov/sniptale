@@ -70,9 +70,23 @@ function createState(): AiProvidersSectionState {
   };
 }
 
-const mocks = vi.hoisted(() => ({ send: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  send: vi.fn(),
+  permissionAvailable: vi.fn(),
+  requestPermission: vi.fn(),
+}));
 vi.mock('../runtime/messaging', () => ({
   settingsRuntimeMessagingTransport: { sendRuntimeMessage: mocks.send },
+}));
+vi.mock('../../platform/runtime-messaging', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../platform/runtime-messaging')>()),
+  sendRuntimeMessage: mocks.send,
+}));
+vi.mock('@sniptale/platform/browser/permissions', () => ({
+  browserPermissions: {
+    isAvailable: mocks.permissionAvailable,
+    request: mocks.requestPermission,
+  },
 }));
 let unlock: (() => Promise<void>) | null = null;
 let refresh: (() => Promise<void>) | null = null;
@@ -99,6 +113,8 @@ async function renderUi() {
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  mocks.permissionAvailable.mockReset().mockReturnValue(false);
+  mocks.requestPermission.mockReset().mockResolvedValue(false);
   mocks.send.mockReset();
   mocks.send.mockResolvedValue({
     success: true,
@@ -141,6 +157,97 @@ function enter(input: HTMLInputElement | null, value: string) {
     input?.dispatchEvent(new Event('input', { bubbles: true }));
   });
 }
+it.each([false, true])(
+  'completes the first provider save after the initial status arrives (protected=%s)',
+  async (protectedDomain) => {
+    const read = Promise.withResolvers<unknown>();
+    mocks.send.mockReturnValueOnce(read.promise);
+    await renderUi();
+
+    const form = container?.querySelector('form');
+    const apiKey =
+      form?.querySelector<HTMLInputElement>(
+        `input[aria-label="${translate('settings.aiProviders.providerApiKeyLabel')}"]`
+      ) ?? null;
+    expect(apiKey).not.toBeNull();
+    enter(apiKey, 'synthetic-provider-credential');
+    await act(async () => {
+      form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    const mutation = expect.objectContaining({ operation: 'update-provider' });
+    expect(mocks.send).not.toHaveBeenCalledWith(mutation);
+
+    const status = {
+      isEnabled: protectedDomain,
+      isUnlocked: !protectedDomain,
+      mode: protectedDomain ? 'passphrase' : 'transparent',
+      participants: { ai: protectedDomain, webdav: false },
+    };
+    await act(async () => read.resolve({ success: true, secretProtectionStatus: status }));
+    if (protectedDomain) {
+      expect(mocks.send).not.toHaveBeenCalledWith(mutation);
+      const dialog = Array.from(container?.querySelectorAll('[role="dialog"]') ?? []).at(-1);
+      expect(dialog?.textContent).toContain(translate('settings.secretProtection.unlockTitle'));
+      enter(dialog?.querySelector('input') ?? null, 'synthetic-passphrase');
+      mocks.send.mockResolvedValue({
+        success: true,
+        secretProtectionStatus: { ...status, isUnlocked: true },
+      });
+      await act(async () => {
+        dialog
+          ?.querySelector('form')
+          ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+    }
+    expect(mocks.send).toHaveBeenCalledWith(mutation);
+    expect(
+      mocks.send.mock.calls.filter(([message]) => message.operation === 'update-provider')
+    ).toHaveLength(1);
+  }
+);
+
+it('retires a provider save before it can use a new route’s protection status', async () => {
+  const permission = Promise.withResolvers<boolean>();
+  const status = Promise.withResolvers<unknown>();
+  mocks.permissionAvailable.mockReturnValue(true);
+  mocks.requestPermission.mockReturnValueOnce(permission.promise);
+  await renderUi();
+  const form = container?.querySelector('form');
+  enter(form?.querySelector('input[type="password"]') ?? null, 'synthetic-provider-credential');
+  await act(async () => {
+    form?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  });
+  expect(mocks.requestPermission).toHaveBeenCalledOnce();
+
+  mocks.send.mockReturnValueOnce(status.promise);
+  await act(async () => {
+    root?.render(
+      <SettingsSecretProtectionProvider
+        route={{ section: 'access-data', view: 'secret-protection' }}
+        onOpenConfiguration={vi.fn()}
+      >
+        <p>Different Settings page</p>
+      </SettingsSecretProtectionProvider>
+    );
+  });
+  expect(container?.querySelector('form')).toBeNull();
+  await act(async () => permission.resolve(true));
+  await act(async () =>
+    status.resolve({
+      success: true,
+      secretProtectionStatus: {
+        isEnabled: false,
+        isUnlocked: true,
+        mode: 'transparent',
+        participants: { ai: false, webdav: false },
+      },
+    })
+  );
+  expect(mocks.send).not.toHaveBeenCalledWith(
+    expect.objectContaining({ operation: 'update-provider' })
+  );
+});
+
 it('preserves the unsubmitted provider draft through shared unlock and cancellation', async () => {
   await renderUi();
   const name =

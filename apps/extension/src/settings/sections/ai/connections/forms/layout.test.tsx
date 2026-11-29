@@ -148,6 +148,24 @@ function runAiProvidersFormModalLayoutSuite() {
 
 describe('AiProvidersFormModalLayout', runAiProvidersFormModalLayoutSuite);
 
+it('keeps the provider form open during a pending save', () => {
+  const onClose = vi.fn();
+  renderLayout({ isSaving: true, onClose });
+  const modal = container?.querySelector('[data-testid="modal"]');
+
+  act(() => {
+    modal?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+    modalPropsSpy.mock.lastCall?.[0].onClose();
+  });
+  expect(onClose).not.toHaveBeenCalled();
+
+  renderLayout({ isSaving: false, onClose });
+  act(() => {
+    modal?.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }));
+  });
+  expect(onClose).toHaveBeenCalledOnce();
+});
+
 it('keeps the form open when an inner choice has already handled Escape', () => {
   const props = renderLayout({
     children: <button onKeyDown={(event) => event.preventDefault()}>Inner choice</button>,

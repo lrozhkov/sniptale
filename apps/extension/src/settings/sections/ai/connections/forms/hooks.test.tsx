@@ -255,7 +255,6 @@ it('persists model hook updates through saveModelForm with current form values',
 
 it('omits optional provider and model params from save calls in create mode', async () => {
   await renderProviderHarness();
-  await renderModelHarness();
 
   const onProviderSave = vi.fn();
   const onModelSave = vi.fn();
@@ -265,6 +264,9 @@ it('omits optional provider and model params from save calls in create mode', as
       { preventDefault: vi.fn() } as unknown as React.FormEvent,
       onProviderSave
     );
+  });
+  await renderModelHarness();
+  await act(async () => {
     await latestModelState?.handleSubmit(
       { preventDefault: vi.fn() } as unknown as React.FormEvent,
       onModelSave

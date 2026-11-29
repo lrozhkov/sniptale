@@ -1431,16 +1431,15 @@ for (const variant of [
           name: label('gallery.videoReview.speechGenerate'),
           exact: true,
         });
-      const disclosure = voice.getByText(
-        label('gallery.videoReview.speechRequestText').replace(
-          '{destination}',
-          'Local speech fixture · Fixture speech'
-        ),
-        { exact: false }
+      await expect(voice.locator('.sniptale-ai-model-selector-trigger')).toContainText(
+        'Local speech fixture / Fixture speech'
       );
-      await disclosure.scrollIntoViewIfNeeded();
-      await expect(disclosure).toBeInViewport({ ratio: 1 });
-      await expect(generate).toHaveAccessibleDescription(/Local speech fixture · Fixture speech/);
+      await expect(
+        voice.getByText(label('gallery.videoReview.textVoiceHistoryDisclosure'), { exact: false })
+      ).toHaveCount(0);
+      await expect(generate).not.toHaveAttribute('aria-describedby', /.+/);
+      await generate.scrollIntoViewIfNeeded();
+      await expect(generate).toBeInViewport({ ratio: 1 });
       const requestCount = () =>
         page.evaluate(() => {
           const requests = Reflect.get(window, 'speechFixtureRequests');
@@ -1448,7 +1447,7 @@ for (const variant of [
         });
       expect(await requestCount()).toBe(0);
       await page.screenshot({
-        path: info.outputPath('text-voice-disclosure.png'),
+        path: info.outputPath('text-voice-generate.png'),
         fullPage: false,
       });
       await generate.click();

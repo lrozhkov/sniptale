@@ -65,6 +65,22 @@ export const AI_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'settings-ai-form-save',
+    exclusive: true,
+    productionFile: 'apps/extension/src/settings/sections/ai/connections/forms/save.ts',
+    allowCrossOwner: true,
+    reason:
+      'The provider and model save suites cover permission, unlock, mutation, and reload retry.',
+    testFiles: [
+      'apps/extension/src/settings/sections/ai/connections/forms/save.test.ts',
+      'apps/extension/src/settings/sections/ai/connections/forms/save.create.test.ts',
+      'apps/extension/src/settings/sections/ai/connections/forms/save.provider-error.test.ts',
+      'apps/extension/src/settings/sections/ai/connections/forms/save.model.test.ts',
+      'apps/extension/src/settings/sections/ai/connections/forms/save.retry.test.tsx',
+      'apps/extension/src/settings/secret-protection/integration.test.tsx',
+    ],
+  },
+  {
     owner: 'settings-connection-modal-composition',
     exclusive: true,
     productionFile: 'apps/extension/src/settings/sections/ai/connections/surface/modals.tsx',

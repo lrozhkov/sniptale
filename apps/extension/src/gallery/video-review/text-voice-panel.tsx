@@ -1,6 +1,6 @@
 import { getAIProviderFailureKey } from '../../features/ai/provider-failure-copy';
 import type { VoiceProviderSelection } from '@sniptale/runtime-contracts/voice-input';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import { ReviewDetailDrawerChrome, ReviewDetailDrawerFooter } from './preset-drawer';
@@ -254,7 +254,6 @@ function TextVoiceSettings(props: {
   const { operation } = props;
   const settings = useTextVoiceProfile(operation);
   const { profile, provider, model } = settings;
-  const disclosureId = useId();
   const selection: VoiceProviderSelection | null =
     profile && provider?.destinationBinding && model && profile.modelId === settings.modelId
       ? {
@@ -278,13 +277,6 @@ function TextVoiceSettings(props: {
     if (startDisabled || !selection || !profile || !props.active) return;
     operation.generate(structuredClone(profile), selection, settings.prepareSelection);
   };
-  const disclosure =
-    selection && provider && model && profile
-      ? {
-          destination: `${provider.name} · ${model.displayName}`,
-          instructions: profile.instructions,
-        }
-      : null;
   return (
     <>
       <fieldset disabled={fieldsetDisabled} className="sniptale-parameter-stack min-w-0">
@@ -339,20 +331,6 @@ function TextVoiceSettings(props: {
           </div>
         )}
       </fieldset>
-      {disclosure && (
-        <p id={disclosureId} className="review-text-form-note">
-          {translate('gallery.videoReview.speechRequestText').replace(
-            '{destination}',
-            () => disclosure.destination
-          )}{' '}
-          {translate(
-            disclosure.instructions
-              ? 'gallery.videoReview.textVoicePromptSent'
-              : 'gallery.videoReview.textVoiceNoPrompt'
-          )}{' '}
-          {translate('gallery.videoReview.textVoiceHistoryDisclosure')}
-        </p>
-      )}
       {props.active && (
         <ReviewDetailDrawerFooter>
           <ReviewButton
@@ -360,7 +338,6 @@ function TextVoiceSettings(props: {
             label={startLabel}
             className="!h-auto min-h-8! whitespace-normal text-left"
             disabled={startDisabled}
-            aria-describedby={disclosure ? disclosureId : undefined}
             onClick={start}
           >
             {startLabel}
