@@ -1425,34 +1425,40 @@ for (const variant of [
       await expect(muteSource).toHaveAttribute('aria-checked', 'true');
       await button('gallery.videoReview.textVoiceBack').scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('text-voice-form.png'), fullPage: false });
-      await dialog
+      const generate = dialog
         .locator('[data-ui="gallery.videoReview.textOperationDrawer"]')
         .getByRole('button', {
           name: label('gallery.videoReview.speechGenerate'),
           exact: true,
-        })
-        .click();
-      await expect(voice).toContainText('Local speech fixture');
+        });
+      const disclosure = voice.getByText(
+        label('gallery.videoReview.speechRequestText').replace(
+          '{destination}',
+          'Local speech fixture · Fixture speech'
+        ),
+        { exact: false }
+      );
+      await disclosure.scrollIntoViewIfNeeded();
+      await expect(disclosure).toBeInViewport({ ratio: 1 });
+      await expect(generate).toHaveAccessibleDescription(/Local speech fixture · Fixture speech/);
       const requestCount = () =>
         page.evaluate(() => {
           const requests = Reflect.get(window, 'speechFixtureRequests');
           return Array.isArray(requests) ? requests.length : -1;
         });
       expect(await requestCount()).toBe(0);
-      await voice
-        .getByRole('button', {
-          name: label('gallery.videoReview.speechConsentContinue'),
-          exact: true,
-        })
-        .scrollIntoViewIfNeeded();
-      await page.screenshot({ path: info.outputPath('text-voice-consent.png'), fullPage: false });
-      await voice
-        .getByRole('button', {
-          name: label('gallery.videoReview.speechConsentContinue'),
-          exact: true,
-        })
-        .click();
+      await page.screenshot({
+        path: info.outputPath('text-voice-disclosure.png'),
+        fullPage: false,
+      });
+      await generate.click();
       await expect(voice.locator('audio')).toHaveCount(1);
+      await expect(
+        voice.getByRole('button', {
+          name: label('gallery.videoReview.speechConsentContinue'),
+          exact: true,
+        })
+      ).toHaveCount(0);
       expect(await requestCount()).toBe(1);
       for (const width of [420, 523, 524, 525, 640, initialInspectorWidth]) {
         await resizeInspectorContent(page, dialog, width);

@@ -262,29 +262,6 @@
   align-items: start;
   min-inline-size: 0;
 }
-.review-text-voice-consent {
-  display: grid;
-  gap: 6px;
-  margin-inline: 8px;
-  padding: 10px;
-  border: 1px solid var(--sniptale-color-border-soft);
-  border-radius: var(--sniptale-radius-sm);
-  background: var(--sniptale-color-surface-input);
-  color: var(--sniptale-color-text-secondary);
-  font-size: 12px;
-  line-height: 18px;
-}
-.review-text-voice-consent > p {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.review-text-voice-consent-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-  padding-block-start: 4px;
-}
 .review-text-voice-gallery {
   min-inline-size: 0;
   padding-inline: 8px;

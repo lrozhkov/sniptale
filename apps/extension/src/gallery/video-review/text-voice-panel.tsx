@@ -1,6 +1,6 @@
 import { getAIProviderFailureKey } from '../../features/ai/provider-failure-copy';
 import type { VoiceProviderSelection } from '@sniptale/runtime-contracts/voice-input';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Check, LoaderCircle } from 'lucide-react';
 import { SegmentedRow, ToggleField } from '../../ui/compact-inspector-controls';
 import { ReviewDetailDrawerChrome, ReviewDetailDrawerFooter } from './preset-drawer';
@@ -242,7 +242,7 @@ function useTextVoiceProfile(operation: VoiceOperation) {
 
 type VoiceOperation = ReturnType<typeof useReviewTextVoiceOperation>;
 
-/** Consent owns admission to the selected provider; it never saves on model selection. */
+/** The Generate action binds the provider displayed in the form to the request. */
 function TextVoiceSettings(props: {
   active: boolean;
   count: number;
@@ -251,79 +251,19 @@ function TextVoiceSettings(props: {
   autosaveEnabled: boolean;
   onIdleEscape(): void;
 }) {
-  const settings = useTextVoiceProfile(props.operation);
-  const [consent, setConsent] = useState<{
-    selection: VoiceProviderSelection;
-    profile: ReviewSpeechProfile;
-    providerName: string;
-    modelName: string;
-  } | null>(null);
-  const approved = useRef(new Set<string>());
+  const { operation } = props;
+  const settings = useTextVoiceProfile(operation);
   const { profile, provider, model } = settings;
-  const start = () => {
-    if (
-      !profile?.voiceId.trim() ||
-      !provider?.destinationBinding ||
-      !model ||
-      props.disabled ||
-      settings.selectionPending ||
-      profile.modelId !== settings.modelId
-    )
-      return;
-    const next = {
-      selection: {
-        modelId: model.id,
-        approvedProviderId: provider.id,
-        approvedModelCode: model.modelCode,
-        approvedDestination: provider.destinationBinding,
-      },
-      profile: structuredClone(profile),
-      providerName: provider.name,
-      modelName: model.displayName,
-    };
-    if (approved.current.has(JSON.stringify(next.selection)))
-      props.operation.generate(next.profile, next.selection, settings.prepareSelection);
-    else setConsent(next);
-  };
-  return (
-    <>
-      <TextVoiceParameters
-        {...props}
-        settings={settings}
-        consenting={consent !== null}
-        start={start}
-      />
-      {consent && (
-        <TextVoiceConsent
-          providerName={consent.providerName}
-          modelName={consent.modelName}
-          instructions={!!consent.profile.instructions}
-          disabled={props.disabled}
-          onCancel={() => setConsent(null)}
-          onContinue={() => {
-            approved.current.add(JSON.stringify(consent.selection));
-            setConsent(null);
-            props.operation.generate(consent.profile, consent.selection, settings.prepareSelection);
-          }}
-        />
-      )}
-    </>
-  );
-}
-
-/** Existing voice selectors expose only capabilities of the chosen model. */
-function TextVoiceParameters(props: {
-  active: boolean;
-  count: number;
-  operation: VoiceOperation;
-  settings: ReturnType<typeof useTextVoiceProfile>;
-  disabled?: boolean | undefined;
-  autosaveEnabled: boolean;
-  consenting: boolean;
-  onIdleEscape(): void;
-  start(): void;
-}) {
-  const { operation, settings } = props;
+  const disclosureId = useId();
+  const selection: VoiceProviderSelection | null =
+    profile && provider?.destinationBinding && model && profile.modelId === settings.modelId
+      ? {
+          modelId: model.id,
+          approvedProviderId: provider.id,
+          approvedModelCode: model.modelCode,
+          approvedDestination: provider.destinationBinding,
+        }
+      : null;
   const startLabel = translate(
     props.autosaveEnabled
       ? props.count === 1
@@ -331,14 +271,20 @@ function TextVoiceParameters(props: {
         : 'gallery.videoReview.speechGenerateSelected'
       : 'gallery.videoReview.textVoiceSaveStart'
   );
-  const fieldsetDisabled =
-    props.disabled || operation.running || props.consenting || settings.selectionPending;
+  const fieldsetDisabled = props.disabled || operation.running || settings.selectionPending;
   const startDisabled =
-    fieldsetDisabled ||
-    !settings.profile?.voiceId.trim() ||
-    settings.profile.modelId !== settings.modelId ||
-    !settings.provider ||
-    operation.remaining === 0;
+    fieldsetDisabled || !selection || !profile?.voiceId.trim() || operation.remaining === 0;
+  const start = () => {
+    if (startDisabled || !selection || !profile || !props.active) return;
+    operation.generate(structuredClone(profile), selection, settings.prepareSelection);
+  };
+  const disclosure =
+    selection && provider && model && profile
+      ? {
+          destination: `${provider.name} · ${model.displayName}`,
+          instructions: profile.instructions,
+        }
+      : null;
   return (
     <>
       <fieldset disabled={fieldsetDisabled} className="sniptale-parameter-stack min-w-0">
@@ -393,6 +339,20 @@ function TextVoiceParameters(props: {
           </div>
         )}
       </fieldset>
+      {disclosure && (
+        <p id={disclosureId} className="review-text-form-note">
+          {translate('gallery.videoReview.speechRequestText').replace(
+            '{destination}',
+            () => disclosure.destination
+          )}{' '}
+          {translate(
+            disclosure.instructions
+              ? 'gallery.videoReview.textVoicePromptSent'
+              : 'gallery.videoReview.textVoiceNoPrompt'
+          )}{' '}
+          {translate('gallery.videoReview.textVoiceHistoryDisclosure')}
+        </p>
+      )}
       {props.active && (
         <ReviewDetailDrawerFooter>
           <ReviewButton
@@ -400,61 +360,14 @@ function TextVoiceParameters(props: {
             label={startLabel}
             className="!h-auto min-h-8! whitespace-normal text-left"
             disabled={startDisabled}
-            onClick={props.start}
+            aria-describedby={disclosure ? disclosureId : undefined}
+            onClick={start}
           >
             {startLabel}
           </ReviewButton>
         </ReviewDetailDrawerFooter>
       )}
     </>
-  );
-}
-
-/** Provider disclosure changes independently of take playback and uses the current selected parameters. */
-function TextVoiceConsent(props: {
-  providerName: string;
-  modelName: string | undefined;
-  instructions: boolean;
-  disabled?: boolean | undefined;
-  onCancel(): void;
-  onContinue(): void;
-}) {
-  return (
-    <div className="review-text-voice-consent">
-      <p>
-        {translate('gallery.videoReview.speechConsentText').replace(
-          '{provider}',
-          props.providerName
-        )}
-      </p>
-      <p>{props.modelName}</p>
-      <p>
-        {translate(
-          props.instructions
-            ? 'gallery.videoReview.textVoicePromptSent'
-            : 'gallery.videoReview.textVoiceNoPrompt'
-        )}
-      </p>
-      <p>{translate('gallery.videoReview.textVoiceHistoryDisclosure')}</p>
-      <div className="review-text-voice-consent-actions">
-        <ReviewButton
-          label={translate('common.actions.cancel')}
-          className={buttonClass}
-          onClick={props.onCancel}
-        >
-          {translate('common.actions.cancel')}
-        </ReviewButton>
-        <ReviewButton
-          primary
-          label={translate('gallery.videoReview.speechConsentContinue')}
-          className="!h-auto min-h-8! whitespace-normal text-left"
-          disabled={props.disabled}
-          onClick={props.onContinue}
-        >
-          {translate('gallery.videoReview.speechConsentContinue')}
-        </ReviewButton>
-      </div>
-    </div>
   );
 }
 

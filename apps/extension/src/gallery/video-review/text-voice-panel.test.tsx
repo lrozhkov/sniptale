@@ -54,8 +54,8 @@ vi.mock('../../platform/i18n', async (original) => ({
   translate: (key: string) =>
     key === 'gallery.videoReview.textVoiceWaiting'
       ? 'elapsed {seconds}'
-      : key === 'gallery.videoReview.speechConsentText'
-        ? 'Send phrase text and voice parameters to {provider}'
+      : key === 'gallery.videoReview.speechRequestText'
+        ? 'Send phrase text and voice parameters to {destination}'
         : key,
 }));
 vi.mock('../../workflows/ai-settings/query', () => ({
@@ -200,7 +200,6 @@ const approvedSelection = {
   approvedDestination: `sha256:${'a'.repeat(64)}`,
 };
 const start = () => click('gallery.videoReview.textVoiceSaveStart');
-const approve = () => click('gallery.videoReview.speechConsentContinue');
 beforeEach(() => {
   vi.resetAllMocks();
   mocks.failCatalog = false;
@@ -246,23 +245,27 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('opens without Save or provider request, discloses the whole buffer, and declines without egress', async () => {
+it('discloses the current destination before an explicit request and allows leaving without egress', async () => {
   const { beforeRequest, session } = await render();
   expect(host.textContent).toContain('gallery.videoReview.textVoiceSaveDisclosure');
   expect(mocks.generate).not.toHaveBeenCalled();
-  await start();
-  expect(host.textContent).toContain('Provider One');
-  expect(host.textContent).toContain('gallery.videoReview.textVoiceNoPrompt');
-  await click('common.actions.cancel');
+  const button = host.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.textVoiceSaveStart"]'
+  )!;
+  const disclosure = document.getElementById(button.getAttribute('aria-describedby')!);
+  expect(disclosure?.textContent).toContain(
+    'Send phrase text and voice parameters to Provider One'
+  );
+  expect(disclosure?.textContent).toContain('gallery.videoReview.textVoiceNoPrompt');
+  await click('gallery.videoReview.textVoiceBack');
   expect(beforeRequest).not.toHaveBeenCalled();
   expect(mocks.generate).not.toHaveBeenCalled();
   expect(session.getSnapshot().autosaveEnabled).toBe(false);
 });
 
-it('generates after consent and preparation, keeps a preview, and only applies on acceptance', async () => {
+it('generates after one explicit click and preparation, then applies only on acceptance', async () => {
   const { beforeRequest } = await render();
   await start();
-  await approve();
   expect(beforeRequest).toHaveBeenCalledOnce();
   expect(mocks.generate).toHaveBeenCalledWith(
     expect.anything(),
@@ -293,7 +296,6 @@ it.each([
     await render();
     await click(from);
     await start();
-    await approve();
     await click(from);
     expect(host.querySelectorAll('audio')).toHaveLength(1);
     expect(mocks.cleanup).not.toHaveBeenCalled();
@@ -316,7 +318,6 @@ it('preserves an accepted PCM neighbor while discarding only a pending batch tak
   await render(['first', 'second']);
   await click('pcm');
   await start();
-  await approve();
   await click('gallery.videoReview.speechApply');
   await click('wav');
   expect(host.querySelectorAll('audio')).toHaveLength(1);
@@ -347,7 +348,6 @@ it('keeps source attenuation off and unavailable for silent/unknown media, and c
   expect(beforeRequest).not.toHaveBeenCalled();
   expect(mocks.apply).not.toHaveBeenCalled();
   await start();
-  await approve();
   expect(mocks.apply).not.toHaveBeenCalled();
   await click('gallery.videoReview.speechApply');
   expect(mocks.apply.mock.calls[0]?.[3]).toMatchObject({ muteSource: true });
@@ -399,7 +399,6 @@ it('aborts a two-phrase command after a failed real buffer Save and requests onl
     }
   );
   await start();
-  await approve();
   expect(save).toHaveBeenCalledOnce();
   expect(mocks.job).not.toHaveBeenCalled();
   expect(session.getSnapshot()).toMatchObject({
@@ -417,17 +416,15 @@ it('aborts a two-phrase command after a failed real buffer Save and requests onl
   });
 });
 
-it('requires a new provider consent and preserves parameters after a failed attempt', async () => {
+it('discloses the newly chosen provider and binds the next click after a failed attempt', async () => {
   mocks.generate.mockRejectedValueOnce(new Error('provider-failed'));
   await render();
   await start();
-  await approve();
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   await click('Provider Two');
-  await start();
   expect(host.textContent).toContain('Provider Two');
   expect(mocks.generate).toHaveBeenCalledOnce();
-  await approve();
+  await start();
   expect(mocks.generate).toHaveBeenLastCalledWith(
     expect.anything(),
     'first',
@@ -442,7 +439,6 @@ it('preparation failure has zero remote calls and retains the form for explicit 
   const { beforeRequest } = await render();
   beforeRequest.mockRejectedValueOnce(new Error('storage'));
   await start();
-  await approve();
   expect(mocks.generate).not.toHaveBeenCalled();
   expect(host.querySelector('[role="alert"]')).not.toBeNull();
   await start();
@@ -456,7 +452,6 @@ it('keeps successful batch results and retries only failed phrases through an ex
   });
   await render(['first', 'second']);
   await start();
-  await approve();
   expect(host.querySelectorAll('audio')).toHaveLength(1);
   expect(mocks.generate).toHaveBeenCalledTimes(2);
   mocks.generate.mockImplementation(async (_session, id: string) => preview(id));
@@ -483,7 +478,6 @@ it('shows real elapsed time and cancels without accepting a late response', asyn
   );
   await render();
   await start();
-  await approve();
   now = 4200;
   await act(async () => vi.advanceTimersByTime(250));
   expect(host.textContent).toContain('elapsed 4');
@@ -510,7 +504,6 @@ it('retains a refused batch and retries its complete Apply without generation or
   mocks.batch.mockRejectedValueOnce(new Error('stale'));
   await render(['first', 'second']);
   await start();
-  await approve();
   await click('gallery.videoReview.speechApplySelected');
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(
     'gallery.videoReview.speechChanged'
@@ -537,7 +530,6 @@ it('unlocks settings after proven stale refusal and regenerates only on an expli
   mocks.batch.mockRejectedValueOnce(new Error('stale'));
   await render(['first', 'second']);
   await start();
-  await approve();
   await click('gallery.videoReview.speechApplySelected');
   expect(host.querySelector('fieldset')?.disabled).toBe(false);
   expect(host.querySelectorAll('audio')).toHaveLength(0);
@@ -550,7 +542,6 @@ it('reports a project overrun without a preview and permits explicit corrected g
   mocks.generate.mockRejectedValueOnce(new Error('duration'));
   await render();
   await start();
-  await approve();
   expect(host.querySelector('[role="alert"]')?.textContent).toBe(
     'gallery.videoReview.textVoiceProjectLimit'
   );
@@ -570,7 +561,6 @@ it('aborts on leaving the form and releases a late output without applying it', 
   );
   await render();
   await start();
-  await approve();
   const signal: AbortSignal = mocks.generate.mock.calls[0]![3];
   await act(async () => root.render(null));
   expect(signal.aborted).toBe(true);
@@ -604,7 +594,6 @@ it('preserves the AI profile across Gallery selection and requires no model for 
   expect(beforeRequest).not.toHaveBeenCalled();
   await click('gallery.videoReview.textVoiceAI');
   await start();
-  await approve();
   expect(mocks.generate.mock.calls[0]?.[2]).toMatchObject({ modelId: 'model2' });
   mocks.failCatalog = true;
   await click('gallery.videoReview.textVoiceAudioFile');
@@ -677,7 +666,6 @@ it('continues selected phrases after an individual failure and counts processed 
   });
   const { beforeRequest } = await render(['first', 'second', 'third']);
   await start();
-  await approve();
   expect(mocks.generate.mock.calls.map((call) => call[1])).toEqual(['first', 'second', 'third']);
   expect(host.querySelector('[role="status"]')?.textContent).toContain('2 / 3');
   expect(host.querySelectorAll('audio')).toHaveLength(1);
@@ -700,7 +688,6 @@ it('cancels the active batch without removing its ready take or starting remaini
   });
   await render(['first', 'second', 'third']);
   await start();
-  await approve();
   expect(host.querySelectorAll('audio')).toHaveLength(1);
   const requestSignal: AbortSignal = mocks.generate.mock.calls[1]![3];
   await click('common.actions.cancel');
@@ -721,7 +708,6 @@ it('refuses preference persistence before source Save and preserves the profile 
   expect(mocks.remember).not.toHaveBeenCalled();
   mocks.remember.mockRejectedValueOnce(new Error('refused'));
   await start();
-  await approve();
   expect(beforeRequest).not.toHaveBeenCalled();
   expect(mocks.generate).not.toHaveBeenCalled();
   expect(host.textContent).toContain('aiModal.modelSelectionSaveFailed');
@@ -742,7 +728,6 @@ it.each(['cancel', 'close'] as const)(
         })
     );
     await start();
-    await approve();
     expect(mocks.remember).toHaveBeenCalledOnce();
     if (end === 'cancel') await click('common.actions.cancel');
     else await act(async () => root.render(null));
@@ -803,7 +788,6 @@ it('admits capability-only catalog speech after explicit voice entry', async () 
     voice.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await start();
-  await approve();
   expect(mocks.generate.mock.calls[0]?.[2]).toMatchObject({
     modelId: 'model1',
     voiceId: 'catalog voice',
@@ -811,12 +795,11 @@ it('admits capability-only catalog speech after explicit voice entry', async () 
 });
 
 it.each(['destination', 'model-code'] as const)(
-  'requires new remembered consent after same-ID %s replacement',
+  'binds a new explicit click to the displayed same-ID %s replacement',
   async (change) => {
     mocks.generate.mockRejectedValueOnce(new Error('provider-failed'));
     await render();
     await start();
-    await approve();
     expect(mocks.generate).toHaveBeenCalledOnce();
     const next = await mocks.catalog();
     if (change === 'destination') next.providers[0].destinationBinding = `sha256:${'c'.repeat(64)}`;
@@ -824,12 +807,8 @@ it.each(['destination', 'model-code'] as const)(
     mocks.catalog.mockResolvedValue(next);
     await click('Refresh model catalog');
     await click('Provider One');
-    await start();
     expect(mocks.generate).toHaveBeenCalledOnce();
-    expect(
-      host.querySelector('[aria-label="gallery.videoReview.speechConsentContinue"]')
-    ).not.toBeNull();
-    await approve();
+    await start();
     expect(mocks.generate).toHaveBeenCalledTimes(2);
     expect(mocks.generate.mock.calls[1]?.[4]).toMatchObject({
       approvedModelCode: next.models[0].modelCode,
@@ -838,15 +817,14 @@ it.each(['destination', 'model-code'] as const)(
   }
 );
 it.each(['destination', 'model-code'] as const)(
-  'refuses changed %s after disclosure before editor flush or Save',
+  'refuses a changed %s that has not been displayed before editor flush or Save',
   async (change) => {
     const { beforeRequest } = await render();
-    await start();
     const next = await mocks.catalog();
     if (change === 'destination') next.providers[0].destinationBinding = `sha256:${'c'.repeat(64)}`;
     else next.models[0].modelCode = 'replacement-code';
     mocks.catalog.mockResolvedValue(next);
-    await approve();
+    await start();
     expect(beforeRequest).not.toHaveBeenCalled();
     expect(mocks.generate).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
@@ -860,7 +838,6 @@ it('retains one approved snapshot across a deferred editor flush and queued phra
   });
   beforeRequest.mockImplementationOnce(() => hold);
   await start();
-  await approve();
   expect(beforeRequest).toHaveBeenCalledOnce();
   expect(mocks.generate).not.toHaveBeenCalled();
   const next = await mocks.catalog();
