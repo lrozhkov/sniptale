@@ -1,3 +1,4 @@
+import { projectRowReferenceKeys } from '../assets/retention-index-projection';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
@@ -15,7 +16,6 @@ import { createGuideProject } from '../../../features/scenario/project/factories
 const persistenceMocks = vi.hoisted(() => ({
   readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
-  listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
   recoverProjectMediaPublications: vi.fn(),
   recoverImageWorkspacePublications: vi.fn(),
@@ -62,10 +62,6 @@ vi.mock('./draft-candidates', async (importOriginal) => ({
     yield await persistenceMocks.readMediaCandidates();
   },
 }));
-vi.mock('../projects', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../projects')>()),
-  listVideoProjectEntries: persistenceMocks.listVideoProjectEntries,
-}));
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
   listScenarioProjectEntries: persistenceMocks.listScenarioProjectEntries,
@@ -77,7 +73,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   persistenceMocks.readMediaCandidates.mockResolvedValue([]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
   persistenceMocks.recoverProjectMediaPublications.mockResolvedValue(0);
   persistenceMocks.recoverImageWorkspacePublications.mockResolvedValue(0);
   persistenceMocks.recoverRecordingAssetPublications.mockResolvedValue(0);
@@ -295,7 +290,6 @@ it('retains legacy project graphs and linked media when clearing drafts', async 
     projectId: scenario.id,
     stepId: 'scenario-step-malformed',
   };
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([project]);
   persistenceMocks.readMediaCandidates.mockResolvedValue([
     projectAssetMedia,
     sharedProjectAssetMedia,
@@ -393,7 +387,10 @@ it('retains legacy project graphs and linked media when clearing drafts', async 
           getAll: vi.fn(async () => [...(valuesByStore.get(name)?.values() ?? [])]),
           index: vi.fn(() => ({
             count: vi.fn(async () => 0),
-            getAll: async () => [],
+            getAll: async (key: string) =>
+              name === 'video_projects' && projectRowReferenceKeys(name, project).includes(key)
+                ? [project]
+                : [],
             getAllKeys: async () => [],
           })),
           put: vi.fn(async (value: { operationId?: string }) => {
@@ -423,9 +420,6 @@ it('retains legacy project graphs and linked media when clearing drafts', async 
 it('preserves trashed roots even when explicitly clearing every draft', async () => {
   const lifecycle = { ...createLibraryLifecycle('temporary', 1), trashedAt: 2 };
   persistenceMocks.readMediaCandidates.mockResolvedValue([{ id: 'image-1', lifecycle }]);
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([
-    { ...createVideoProjectEntryWithMediaClip(), lifecycle },
-  ]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([{ id: 'scenario-1', lifecycle }]);
   await expect(
     cleanupDrafts({
@@ -443,7 +437,6 @@ it('rechecks a draft project trashed after the candidate snapshot before deletin
     ...createVideoProjectEntryWithMediaClip(),
     lifecycle: createLibraryLifecycle('temporary', 1),
   };
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([entry]);
   const remove = vi.fn();
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (operation) =>
     operation({

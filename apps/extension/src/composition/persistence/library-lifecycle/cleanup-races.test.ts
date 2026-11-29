@@ -1,3 +1,4 @@
+import { projectRowReferenceKeys } from '../assets/retention-index-projection';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { restoreStoredItemsFromTrash } from './trash';
 vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
@@ -18,7 +19,6 @@ import {
 const persistenceMocks = vi.hoisted(() => ({
   readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
-  listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
 }));
 
@@ -56,10 +56,6 @@ vi.mock('./draft-candidates', async (importOriginal) => ({
     yield await persistenceMocks.readMediaCandidates();
   },
 }));
-vi.mock('../projects', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../projects')>()),
-  listVideoProjectEntries: persistenceMocks.listVideoProjectEntries,
-}));
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
   listScenarioProjectEntries: persistenceMocks.listScenarioProjectEntries,
@@ -74,7 +70,6 @@ beforeEach(() => {
   persistenceMocks.runWithIndexedDbMutation.mockReset();
   persistenceMocks.readMediaCandidates.mockResolvedValue([]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
 });
 
 it('moves an expired image root to Trash and preserves its sidecars', async () => {
@@ -224,7 +219,6 @@ async function runExpiredVideoProjectCleanup(args: {
     updatedAt: args.mediaUpdatedAt,
     width: 1920,
   };
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([project]);
   persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   const valuesByStore = new Map<string, Map<string, unknown>>([
@@ -310,7 +304,6 @@ it('retains recording telemetry and project thumbnail with a legacy project grap
     updatedAt: 1,
     width: null,
   };
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([project]);
   persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   const valuesByStore = new Map<string, Map<string, unknown>>([
@@ -329,7 +322,12 @@ it('retains recording telemetry and project thumbnail with a legacy project grap
           }),
           get: vi.fn(async (id: string) => valuesByStore.get(name)?.get(id)),
           getAll: vi.fn(async () => [...(valuesByStore.get(name)?.values() ?? [])]),
-          index: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+          index: vi.fn(() => ({
+            getAll: async (key: string) =>
+              [...(valuesByStore.get(name)?.values() ?? [])].filter((row) =>
+                projectRowReferenceKeys(name, row).includes(key)
+              ),
+          })),
           put: vi.fn(),
         })),
       })),

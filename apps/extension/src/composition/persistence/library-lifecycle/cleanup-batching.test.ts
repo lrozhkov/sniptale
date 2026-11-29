@@ -7,6 +7,8 @@ import {
 } from '../projects/index.test-support';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { videoEntryIsUnrelated } from '../media-library/dependencies';
+import { MediaAssetDeletionBlockedError } from '../media-library/deletion-errors';
+import { rowReferenceKey } from '../infrastructure/indexed-db/row-index-contract';
 import type { MediaLibraryEntry } from '../media-library/contracts';
 import type { VideoProjectAssetSource } from '../../../features/video/project/types';
 import { createLibraryLifecycle } from './contracts';
@@ -18,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   projects: vi.fn(),
   mutate: vi.fn(),
   pages: vi.fn(),
+  recoverSnapshot: vi.fn(),
 }));
 vi.mock('./draft-candidates', async (original) => ({
   ...(await original<typeof import('./draft-candidates')>()),
@@ -43,11 +46,15 @@ vi.mock('../scenario/aggregate-mutations', () => ({
   recoverScenarioAssetPublications: async () => {},
 }));
 vi.mock('./project-retention', () => ({ repairTemporaryProjectLifecycles: async () => {} }));
+vi.mock('../media-library/delete-cascade.recovery', () => ({
+  recoverMediaSourcePublications: mocks.recoverSnapshot,
+}));
 vi.mock('./maintenance-log', () => ({ createMaintenanceLog: () => ({ append: async () => {} }) }));
 
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.mutate.mockReset();
+  mocks.recoverSnapshot.mockReset().mockResolvedValue(undefined);
   mocks.projects.mockResolvedValue([]);
   mocks.pages.mockImplementation(async function* () {
     yield await mocks.media();
@@ -243,6 +250,7 @@ it('admits bounded groups of expired roots without global dependency reads', asy
     retainedCount: 0,
   });
   expect(f.transactions).toHaveBeenCalledTimes(3);
+  expect(mocks.projects).not.toHaveBeenCalled();
   for (const store of [
     'image_workspaces',
     'project_assets',
@@ -336,7 +344,7 @@ it('does not reuse a discovery deadline after recreation in the other retention 
   expect(f.rows.get('media_library')!.get(replacement.id)).toEqual(replacement);
 });
 
-it('skips the video project summary when candidate selection is empty', async () => {
+it('does not start a mutation when candidate selection is empty', async () => {
   fixture(0);
   await expect(cleanupDrafts(args)).resolves.toEqual({
     movedCount: 0,
@@ -612,4 +620,57 @@ it('admits expired candidates without reading every dependency document', async 
       store
     ).toHaveLength(0);
   }
+});
+
+it('checks a legacy project-asset mirror key against retained history inside the transaction', async () => {
+  const f = fixture(2);
+  const [protectedMedia, unrelated] = f.media;
+  for (const [row, asset] of [
+    [protectedMedia!, 'retained'],
+    [unrelated!, 'independent'],
+  ] as const) {
+    f.rows.get('media_library')!.delete(row.id);
+    row.id = 'project-asset:' + asset;
+    f.rows.get('media_library')!.set(row.id, row);
+  }
+  const video = {
+    ...createVideoProjectEntryWithMediaClip({ version: 57 }),
+    history: {
+      version: 1,
+      epoch: 'epoch',
+      past: [{ assetId: 'change' }],
+      future: [],
+      sources: [{ kind: 'project-asset', id: 'retained' }],
+    },
+  };
+  f.rows.get('video_projects')!.set(video.id, video);
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 1,
+    movedIds: [unrelated!.id],
+    retainedCount: 1,
+  });
+  expect(f.rows.get('media_library')!.get(protectedMedia!.id)).toEqual(protectedMedia);
+  expect(
+    f.indexReads.mock.calls.some(
+      ([store, , key]) =>
+        store === 'video_projects' && key === rowReferenceKey('project-asset', 'retained')
+    )
+  ).toBe(true);
+});
+
+it('retains a draft with a pending snapshot publication and moves the rest of the batch', async () => {
+  const f = fixture(3);
+  const [first, snapshot, last] = f.media;
+  snapshot!.source = { kind: 'web-snapshot', snapshotId: 'unavailable' };
+  mocks.recoverSnapshot.mockRejectedValueOnce(
+    new MediaAssetDeletionBlockedError('pending-publication')
+  );
+
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 2,
+    movedIds: [first!.id, last!.id],
+    retainedCount: 1,
+  });
+  expect(mocks.recoverSnapshot).toHaveBeenCalledExactlyOnceWith(snapshot);
+  expect(f.rows.get('media_library')!.get(snapshot!.id)).toEqual(snapshot);
 });

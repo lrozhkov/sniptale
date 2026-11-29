@@ -13,6 +13,8 @@ import {
 import {
   installDeletionReferenceIndexes,
   estimateDeletionReferenceIndexBytes,
+  rebuildVideoDeletionReferences,
+  VIDEO_REFERENCE_BACKFILL_STORES,
 } from './deletion-index-migration';
 import { REFERENCE_INDEX_STORES } from './row-index-contract';
 import type { DatabaseMigrationSource, UpgradeDatabase, UpgradeTransaction } from './upgrade/types';
@@ -1395,6 +1397,26 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
     validationStores: [MEDIA_LIBRARY_STORE, IMAGE_WORKSPACES_STORE],
     diagnostic: 'Provenance URL storage is unavailable.',
   }),
+  {
+    backupCoverage: 'none',
+    domainVersions: [{ domainId: 'videoProjects', from: 16, to: 17 }],
+    estimateAdditionalBytes: (source) =>
+      estimateDeletionReferenceIndexBytes(source, VIDEO_REFERENCE_BACKFILL_STORES),
+    fromDatabaseVersion: 84,
+    toDatabaseVersion: 85,
+    risk: 'additive',
+    stores: VIDEO_REFERENCE_BACKFILL_STORES,
+    migrate(_db, transaction) {
+      return rebuildVideoDeletionReferences(transaction);
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        VIDEO_REFERENCE_BACKFILL_STORES,
+        'Video reference stores are unavailable.'
+      );
+    },
+  },
 ];
 
 function projectPrototypeAnimationPreferences(value: unknown) {

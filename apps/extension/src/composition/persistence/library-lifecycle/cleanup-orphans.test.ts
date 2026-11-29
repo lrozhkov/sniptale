@@ -16,7 +16,6 @@ vi.mock('./project-retention', () => ({
 const persistenceMocks = vi.hoisted(() => ({
   readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
-  listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
 }));
 
@@ -42,10 +41,6 @@ vi.mock('./draft-candidates', async (importOriginal) => ({
     yield await persistenceMocks.readMediaCandidates();
   },
 }));
-vi.mock('../projects', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../projects')>()),
-  listVideoProjectEntries: persistenceMocks.listVideoProjectEntries,
-}));
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
   listScenarioProjectEntries: persistenceMocks.listScenarioProjectEntries,
@@ -56,7 +51,6 @@ import { cleanupDrafts, createLibraryLifecycle, DEFAULT_LOCAL_STORAGE_POLICY } f
 beforeEach(() => {
   vi.clearAllMocks();
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
 });
 
 it('retains expired project-asset bytes in Trash and never schedules a library asset', async () => {

@@ -1,3 +1,7 @@
+import './fake-indexed-db.test-support';
+import { openDB } from 'idb';
+import { createVideoProjectEntry } from '../../projects/index.test-support';
+import { handleDatabaseUpgrade } from './upgrade/core';
 import { expect, it, vi } from 'vitest';
 import { workspace } from '../../review-workspaces/backup-restore.test-support';
 import { workspaceStorageHead, workspaceStorageRows } from '../../review-workspaces/storage-format';
@@ -13,6 +17,8 @@ import {
   ROW_REFERENCE_INDEX,
   UNKNOWN_ASSET_REFERENCES,
   UNKNOWN_HISTORY_REFERENCES,
+  UNKNOWN_MEDIA_REFERENCES,
+  rowReferenceKey,
   stripRowReferenceMetadata,
 } from './row-index-contract';
 
@@ -261,4 +267,85 @@ it('propagates quota source failures instead of admitting an uninspected migrati
       }),
     })
   ).rejects.toThrow('Quota source unavailable');
+});
+
+it('publishes the rebuilt video references atomically and retries after a late write refusal', async () => {
+  const name = 'video-reference-versionchange';
+  const project = createVideoProjectEntry({ id: 'modern', version: 57 });
+  const input = {
+    jobId: 'detached',
+    project: { ...project.project, baseRecordingId: 'retained-recording' },
+  };
+  const oldKeys = [UNKNOWN_MEDIA_REFERENCES];
+  const seeded = await openDB(name, 84, {
+    upgrade(db) {
+      const videos = db.createObjectStore('video_projects', { keyPath: 'id' });
+      const inputs = db.createObjectStore('project_export_inputs', { keyPath: 'jobId' });
+      db.createObjectStore('schema_contracts', { keyPath: 'domainId' });
+      for (const store of [videos, inputs])
+        store.createIndex(ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true });
+      void videos.put({ ...project, [ROW_REFERENCE_FIELD]: oldKeys });
+      void inputs.put({ ...input, [ROW_REFERENCE_FIELD]: oldKeys });
+    },
+  });
+  seeded.close();
+
+  const put = IDBObjectStore.prototype.put;
+  const writes = vi.fn();
+  const refusal = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    ...args
+  ) {
+    writes(this.name);
+    if (this.name === 'project_export_inputs') throw new DOMException('Full', 'QuotaExceededError');
+    return put.apply(this, args);
+  });
+  const options = { upgrade: handleDatabaseUpgrade };
+  try {
+    await expect(openDB(name, 85, options)).rejects.toThrow();
+    expect(
+      writes.mock.calls
+        .map(([store]) => store)
+        .filter((store) => store === 'video_projects' || store === 'project_export_inputs')
+    ).toEqual(['video_projects', 'project_export_inputs']);
+  } finally {
+    refusal.mockRestore();
+  }
+
+  const afterAbort = await openDB(name);
+  try {
+    expect(afterAbort.version).toBe(84);
+    expect(await afterAbort.get('video_projects', project.id)).toEqual({
+      ...project,
+      [ROW_REFERENCE_FIELD]: oldKeys,
+    });
+    expect(await afterAbort.get('project_export_inputs', input.jobId)).toEqual({
+      ...input,
+      [ROW_REFERENCE_FIELD]: oldKeys,
+    });
+  } finally {
+    afterAbort.close();
+  }
+
+  const upgraded = await openDB(name, 85, options);
+  try {
+    expect(upgraded.version).toBe(85);
+    const stored: unknown = await upgraded.get('video_projects', project.id);
+    expect(stripRowReferenceMetadata(stored)).toEqual(project);
+    expect(
+      await upgraded.getAllFromIndex(
+        'video_projects',
+        ROW_REFERENCE_INDEX,
+        UNKNOWN_MEDIA_REFERENCES
+      )
+    ).toEqual([]);
+    const retained: unknown = await upgraded.getFromIndex(
+      'project_export_inputs',
+      ROW_REFERENCE_INDEX,
+      rowReferenceKey('recording', 'retained-recording')
+    );
+    expect(stripRowReferenceMetadata(retained)).toEqual(input);
+  } finally {
+    upgraded.close();
+  }
 });

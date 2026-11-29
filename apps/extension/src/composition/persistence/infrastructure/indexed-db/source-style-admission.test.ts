@@ -292,7 +292,7 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
   await expect(blockedAdmission.inspectDatabaseAdmission()).resolves.toMatchObject({
     availableBytes: 0,
     databaseVersion: config.sourceVersion,
-    requiredBytes: config.requiredBytesToCurrent + 64 * 1024,
+    requiredBytes: config.requiredBytesToCurrent + 128 * 1024,
     status: 'insufficient-space',
     targetDatabaseVersion: DB_VERSION,
   });
@@ -846,7 +846,7 @@ describe('Gallery interaction anchor DB 80 to 81 admission fence', () => {
   });
 });
 
-it('admits version 83 storage without scanning rows and refuses the previous writer', async () => {
+it('admits version 83 storage across the video reference rebuild and refuses the previous writer', async () => {
   await runAdmissionFenceLifecycle({
     sourceVersion: 83,
     sourceDomainVersions: betaV83Fixture.domainVersions,

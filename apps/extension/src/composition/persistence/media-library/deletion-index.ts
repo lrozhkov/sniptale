@@ -141,7 +141,7 @@ export function createDeletionDependencyReader(tx: DependencyReadTransaction) {
       ? readOnce(sharedReviews, id, () => materializeWorkspaceHead(tx, head))
       : materializeWorkspaceHead(tx, head);
 
-  return async (root: MediaDependencyTarget) => {
+  return async (root: MediaDependencyTarget, videoProjectAssetId?: string) => {
     const keysForRoot = [rowReferenceKey('media', root.id), UNKNOWN_MEDIA_REFERENCES];
     const [projectAssets, children] = await Promise.all([
       matchingRows(readIndex, 'project_assets', keysForRoot),
@@ -156,8 +156,10 @@ export function createDeletionDependencyReader(tx: DependencyReadTransaction) {
       )
       .map((child) => child.id);
     const keys = targetKeys(target, childIds);
+    const videoKeys = [...keys, UNKNOWN_MEDIA_REFERENCES];
+    if (videoProjectAssetId) videoKeys.push(rowReferenceKey('project-asset', videoProjectAssetId));
     const [videos, reviews] = await Promise.all([
-      matchingRows(readIndex, 'video_projects', [...keys, UNKNOWN_MEDIA_REFERENCES]),
+      matchingRows(readIndex, 'video_projects', videoKeys),
       matchingReviews(keys, readIndex, readHead, materialize),
     ]);
     return { target, projectAssets, children, videos, reviews };

@@ -243,6 +243,8 @@ function appendProjectDependencyKeys(store: string, raw: unknown, keys: Set<stri
         keys.add(rowReferenceKey('recording', envelope.baseRecordingId));
       if (envelope.source.kind === 'recording')
         keys.add(rowReferenceKey('recording', envelope.source.recordingId));
+      for (const recordingId of envelope.recordingIds)
+        keys.add(rowReferenceKey('recording', recordingId));
       if (envelope.source.kind === 'scenario')
         keys.add(rowReferenceKey('scenario-project', envelope.source.scenarioProjectId));
       for (const source of envelope.sources)

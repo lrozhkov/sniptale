@@ -7,6 +7,7 @@ import { runWithLibraryTrashMutation } from './trash';
 import { runWithDurableAssetLifecycleLock } from '../infrastructure/mutation-barrier';
 import { recoverScenarioAssetPublications } from '../scenario/aggregate-mutations';
 import { recoverMediaSourcePublications } from '../media-library/delete-cascade.recovery';
+import { MediaAssetDeletionBlockedError } from '../media-library/deletion-errors';
 import { createMaintenanceLog } from './maintenance-log';
 import {
   VIDEO_WORKSPACES_STORE,
@@ -29,12 +30,10 @@ import {
   type DraftCandidate,
 } from './draft-candidates';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
-import { listVideoProjectEntries } from '../projects';
 import { parseRecordingEntry } from '../recordings/index.guards';
 import type { LocalStoragePolicy } from '../../../contracts/settings';
 import { createProjectAssetMediaId } from '../../../features/media-hub/media-id';
 import { getDraftRetentionMs } from './policy';
-import { collectVideoProjectReferences } from './references';
 import {
   scenarioChildIsUnrelated,
   videoEntryIsUnrelated,
@@ -75,16 +74,15 @@ function isExpired(updatedAt: number, retentionMs: number | null, now: number): 
   return retentionMs !== null && updatedAt <= now - retentionMs;
 }
 
-async function listRetainedVideoSources() {
-  const mediaIds = new Set<string>();
-  const recordingIds = new Set<string>();
-  for (const project of await listVideoProjectEntries()) {
-    const refs = collectVideoProjectReferences(project);
-    for (const id of refs.recordingIds) recordingIds.add(id);
-    for (const id of refs.projectAssetIds) mediaIds.add(createProjectAssetMediaId(id));
-    for (const id of refs.libraryMediaIds) mediaIds.add(id);
+async function recoverDraftSnapshot(entry: DraftCandidate): Promise<boolean> {
+  try {
+    await recoverMediaSourcePublications(entry);
+    return true;
+  } catch (error) {
+    if (error instanceof MediaAssetDeletionBlockedError && error.reason === 'pending-publication')
+      return false;
+    throw error;
   }
-  return { mediaIds, recordingIds };
 }
 
 export async function cleanupDrafts(args: {
@@ -133,7 +131,6 @@ export async function cleanupDrafts(args: {
     movedIds.push(...committed.movedIds);
     retainedCount += committed.retainedCount;
   };
-  let references: Awaited<ReturnType<typeof listRetainedVideoSources>> | undefined;
   try {
     for await (const page of readDraftCandidatePages({
       includeUnexpired,
@@ -154,17 +151,10 @@ export async function cleanupDrafts(args: {
         const recording = entry.source.kind === 'recording';
         const retention = recording ? videoRetention : ordinaryRetention;
         if (!includeUnexpired && !isExpired(lifecycle.updatedAt, retention, now)) continue;
-        references ??= await listRetainedVideoSources();
-        if (args.signal?.aborted) return result();
-        if (
-          references.mediaIds.has(entry.id) ||
-          (entry.source.kind === 'recording' &&
-            references.recordingIds.has(entry.source.recordingId))
-        ) {
+        if (entry.source.kind === 'web-snapshot' && !(await recoverDraftSnapshot(entry))) {
           retainedCount++;
           continue;
         }
-        if (entry.source.kind === 'web-snapshot') await recoverMediaSourcePublications(entry);
         if (args.signal?.aborted) return result();
         candidates.push({ observed: entry, retention });
         if (candidates.length === DRAFT_EXPIRY_PAGE_SIZE) await flushCandidates();
@@ -201,15 +191,23 @@ function createExpiryRetentionReader(tx: IndexedDbWriteTransaction) {
   const readDependencies = createDeletionDependencyReader(tx);
   const readImageClaims = createImageSourceClaimReader(tx);
   const parsedReviews = new WeakMap<object, ReturnType<typeof parseVideoWorkspace>>();
+  const projectAssetPrefix = createProjectAssetMediaId('');
   return async (current: MediaLibraryEntry): Promise<boolean> => {
     if ((await tx.objectStore(IMAGE_WORKSPACES_STORE).get(current.id)) !== undefined) return true;
     const image = await readImageClaims(current.id);
     const canBeImageSource = current.kind === 'image' || current.kind === 'screenshot';
     if (image.linked || (image.unknown && canBeImageSource)) return true;
-    const matches = await readDependencies(current);
+    // Older Library mirrors can carry the project asset ID only in their Library key.
+    const projectAssetId = current.id.startsWith(projectAssetPrefix)
+      ? current.id.slice(projectAssetPrefix.length)
+      : undefined;
+    const matches = await readDependencies(current, projectAssetId);
     if (matches.target.privateProjectAssetIds?.size) return true;
     if (matches.children.some((raw) => !scenarioChildIsUnrelated(raw, matches.target))) return true;
-    if (matches.videos.some((raw) => !videoEntryIsUnrelated(raw, matches.target, new Set())))
+    const videoTarget = projectAssetId
+      ? { ...matches.target, privateProjectAssetIds: new Set([projectAssetId]) }
+      : matches.target;
+    if (matches.videos.some((raw) => !videoEntryIsUnrelated(raw, videoTarget, new Set())))
       return true;
     return matches.reviews.some((raw) => {
       if (!raw || typeof raw !== 'object') return true;

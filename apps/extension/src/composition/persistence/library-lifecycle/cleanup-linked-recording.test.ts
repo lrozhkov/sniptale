@@ -10,7 +10,6 @@ import { createLibraryLifecycle } from './contracts';
 const mocks = vi.hoisted(() => ({
   readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
-  listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
 }));
 
@@ -34,10 +33,6 @@ vi.mock('./draft-candidates', async (importOriginal) => ({
   async *readDraftCandidatePages() {
     yield await mocks.readMediaCandidates();
   },
-}));
-vi.mock('../projects', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../projects')>()),
-  listVideoProjectEntries: mocks.listVideoProjectEntries,
 }));
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
@@ -95,9 +90,6 @@ it('retains legacy current and history recording links in one cleanup repair pas
   const videoReads = vi.fn();
   mocks.readMediaCandidates.mockImplementation(async () => [
     ...values.get('media_library')!.values(),
-  ]);
-  mocks.listVideoProjectEntries.mockImplementation(async () => [
-    ...values.get('video_projects')!.values(),
   ]);
   mocks.listScenarioProjectEntries.mockResolvedValue([]);
   mocks.runWithIndexedDbMutation.mockImplementation(async (effect) =>

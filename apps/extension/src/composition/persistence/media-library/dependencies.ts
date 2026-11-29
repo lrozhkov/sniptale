@@ -11,7 +11,11 @@ import type {
 import type { VideoWorkspace } from '../review-workspaces/contracts';
 import { collectReviewAssetReferences } from '../review-workspaces/asset-refs';
 import { parsePersistedVideoProjectHistory } from '../projects/history-contracts';
-import type { VideoProjectHistorySourceReference } from '../../../features/video/project/history-capture';
+import {
+  collectVideoProjectHistorySources,
+  type VideoProjectHistorySourceReference,
+} from '../../../features/video/project/history-capture';
+import { isHydratableVideoProjectMetadata } from '../../../features/video/project/validation';
 
 /** Root identity used by every project projection, independent of presentation metadata. */
 export type MediaDependencyTarget = Pick<MediaLibraryEntry, 'id' | 'source'> & {
@@ -263,6 +267,7 @@ interface VideoDependencyEnvelope {
   baseRecordingId: string | null;
   sources: VideoProjectAssetSource[];
   historySources: readonly VideoProjectHistorySourceReference[];
+  recordingIds: ReadonlySet<string>;
 }
 
 /** Admit every reference-bearing field independently of render metadata. */
@@ -284,15 +289,25 @@ export function parseVideoDependencyEnvelope(value: unknown): VideoDependencyEnv
   if (history === null) return null;
   const project = value['project'];
   if (
-    (project['version'] !== 2 &&
-      project['version'] !== 3 &&
-      project['version'] !== 4 &&
-      project['version'] !== 5) ||
     Object.hasOwn(project, 'templateInstances') ||
     !Array.isArray(project['assets']) ||
     !(project['baseRecordingId'] === null || typeof project['baseRecordingId'] === 'string')
   )
     return null;
+
+  const recordingIds = new Set<string>();
+  if (isHydratableVideoProjectMetadata(project)) {
+    for (const reference of collectVideoProjectHistorySources(project))
+      if (reference.kind === 'recording') recordingIds.add(reference.id);
+  } else if (
+    project['version'] !== 2 &&
+    project['version'] !== 3 &&
+    project['version'] !== 4 &&
+    project['version'] !== 5
+  ) {
+    return null;
+  }
+
   const source = parseVideoDependencyOrigin(project['source']);
   if (!source) return null;
   const sources: VideoProjectAssetSource[] = [];
@@ -307,6 +322,7 @@ export function parseVideoDependencyEnvelope(value: unknown): VideoDependencyEnv
     baseRecordingId: project['baseRecordingId'],
     sources,
     historySources: history?.sources ?? [],
+    recordingIds,
   };
 }
 
@@ -320,6 +336,7 @@ export function videoEntryIsUnrelated(
   return (
     envelope !== null &&
     !isVideoPrimaryMediaSource(envelope, media) &&
+    !(media.source.kind === 'recording' && envelope.recordingIds.has(media.source.recordingId)) &&
     !videoHistoryUsesMedia(envelope.historySources, media, scenarioChildIds) &&
     !envelope.sources.some((source) => videoSourceUsesMedia(source, media, scenarioChildIds))
   );
