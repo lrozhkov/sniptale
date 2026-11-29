@@ -7,7 +7,16 @@ import {
   type FocusEvent,
   type KeyboardEvent,
 } from 'react';
-import { Check, Filter, FolderOpen, LoaderCircle, Music, Play, Square } from 'lucide-react';
+import {
+  ArrowLeft,
+  Check,
+  Filter,
+  FolderOpen,
+  LoaderCircle,
+  Music,
+  Play,
+  Square,
+} from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { SearchField } from '../../ui/compact-inspector-controls';
@@ -269,7 +278,7 @@ function ReviewAudioLibraryDrawerContent(
               void run(selectedItem.id, () => props.onSelect(selectedItem.id));
             }}
           >
-            <Check size={16} aria-hidden="true" />
+            <ArrowLeft size={16} aria-hidden="true" />
           </ContentToolbarButton>
           <div className="min-w-0 flex-1">
             <h2 id={titleId} className="truncate text-sm font-semibold" data-popup-hint={title}>

@@ -635,4 +635,64 @@ describe('Gallery preset drawer', () => {
     expect(host.querySelector('[data-test-drawer-b]')).not.toBeNull();
     expect(document.activeElement).not.toBe(openerA);
   });
+
+  it('uses a header arrow with the existing preset selection and Apply and Cancel actions', () => {
+    act(() =>
+      root.render(
+        <ReviewPresetDrawerHost scope="header-arrow">
+          <ReviewPresetField
+            label="Add annotation"
+            value={null}
+            options={options}
+            onChange={apply}
+            renderPreview={preview}
+          />
+        </ReviewPresetDrawerHost>
+      )
+    );
+
+    click(byLabel('Add annotation'));
+    const headerApply = select<HTMLButtonElement>('.review-preset-header .review-preset-apply');
+    const footerApply = select<HTMLButtonElement>('.review-preset-footer-apply');
+    const cancel = [
+      ...host.querySelectorAll<HTMLButtonElement>('.review-preset-footer button'),
+    ].find((button) => button.textContent === 'common.actions.cancel')!;
+
+    expect(headerApply.getAttribute('aria-label')).toBe('gallery.videoReview.presetDrawerApply');
+    expect(headerApply.getAttribute('title')).toBe('gallery.videoReview.presetDrawerApply');
+    expect(headerApply.querySelector('svg.lucide-arrow-left')).not.toBeNull();
+    expect(headerApply.querySelector('svg.lucide-check')).toBeNull();
+    expect(headerApply.disabled).toBe(true);
+    expect(footerApply.disabled).toBe(true);
+
+    click(card('3'));
+    expect(card('3').getAttribute('aria-pressed')).toBe('true');
+    expect(card('3').querySelector('.review-preset-check svg.lucide-check')).not.toBeNull();
+    expect(headerApply.disabled).toBe(false);
+    expect(footerApply.disabled).toBe(false);
+
+    click(cancel);
+    expect(host.querySelector('.review-preset-drawer')).toBeNull();
+    expect(apply).not.toHaveBeenCalled();
+
+    click(byLabel('Add annotation'));
+    click(card('3'));
+    click(select<HTMLButtonElement>('.review-preset-header .review-preset-apply'));
+    expect(host.querySelector('.review-preset-drawer')).toBeNull();
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(apply).toHaveBeenLastCalledWith(options[2]);
+
+    click(byLabel('Add annotation'));
+    click(card('5'));
+    click(select<HTMLButtonElement>('.review-preset-footer-apply'));
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenLastCalledWith(options[4]);
+
+    click(byLabel('Add annotation'));
+    act(() => {
+      card('7').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    });
+    expect(apply).toHaveBeenCalledTimes(3);
+    expect(apply).toHaveBeenLastCalledWith(options[6]);
+  });
 });

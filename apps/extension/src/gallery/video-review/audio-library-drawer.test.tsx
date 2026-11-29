@@ -1033,4 +1033,63 @@ describe('ReviewAudioLibraryDrawer', () => {
     await act(async () => settleList('resolve'));
     expect(document.activeElement).toBe(outside);
   });
+
+  it('uses a header arrow with the existing audio selection and busy guard', async () => {
+    let resolveSelect!: () => void;
+    const onSelect = vi.fn<(id: string) => Promise<void>>(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveSelect = resolve;
+        })
+    );
+    const onStopPreview = vi.fn();
+
+    await act(async () =>
+      root.render(
+        <ReviewPresetDrawerProvider>
+          <ReviewPresetDrawerHost scope="music">
+            <div>Inspector</div>
+          </ReviewPresetDrawerHost>
+          <ReviewAudioLibraryDrawer
+            anchor={null}
+            onClose={vi.fn()}
+            onSelect={onSelect}
+            onUpload={vi.fn(async () => undefined)}
+            onPreview={vi.fn(async () => undefined)}
+            onStopPreview={onStopPreview}
+            playingId="audio-0"
+            loadingId={null}
+            unavailable={() => null}
+          />
+        </ReviewPresetDrawerProvider>
+      )
+    );
+
+    const headerAction = select<HTMLButtonElement>('.review-preset-header .review-preset-apply');
+    expect(headerAction.getAttribute('aria-label')).toBe('gallery.videoReview.musicAdd');
+    expect(headerAction.getAttribute('title')).toBe('gallery.videoReview.musicAdd');
+    expect(headerAction.querySelector('svg.lucide-arrow-left')).not.toBeNull();
+    expect(headerAction.querySelector('svg.lucide-check')).toBeNull();
+    expect(headerAction.disabled).toBe(true);
+
+    const card = select<HTMLButtonElement>('[data-preset-value="audio-0"]');
+    await act(async () => card.click());
+    expect(card.getAttribute('aria-pressed')).toBe('true');
+    expect(card.querySelector('.review-preset-check svg.lucide-check')).not.toBeNull();
+    expect(headerAction.disabled).toBe(false);
+
+    await act(async () => headerAction.click());
+    expect(onStopPreview).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith('audio-0');
+    expect(headerAction.getAttribute('aria-disabled')).toBe('true');
+    expect(headerAction.getAttribute('aria-busy')).toBe('true');
+
+    await act(async () => headerAction.click());
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    await act(async () => resolveSelect());
+    expect(headerAction.getAttribute('aria-disabled')).toBeNull();
+    expect(headerAction.getAttribute('aria-busy')).toBe('false');
+  });
 });

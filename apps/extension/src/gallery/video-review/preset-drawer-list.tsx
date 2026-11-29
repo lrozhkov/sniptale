@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react';
-import { Check, Filter, Star } from 'lucide-react';
+import { ArrowLeft, Check, Filter, Star } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { SearchField } from '../../ui/compact-inspector-controls';
@@ -270,7 +270,7 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
           disabled={!props.canApply}
           onClick={() => props.onApply(props.draft)}
         >
-          <Check size={16} aria-hidden="true" />
+          <ArrowLeft size={16} aria-hidden="true" />
         </ContentToolbarButton>
         <div className="min-w-0 flex-1">
           <h2 id={titleId} className="truncate text-sm font-semibold" data-popup-hint={props.title}>
