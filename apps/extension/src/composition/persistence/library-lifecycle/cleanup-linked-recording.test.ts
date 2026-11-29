@@ -11,7 +11,7 @@ import { createMediaLibraryEntry, createVideoProjectEntry } from '../projects/in
 import { createLibraryLifecycle } from './contracts';
 
 const mocks = vi.hoisted(() => ({
-  listMediaLibrary: vi.fn(),
+  readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
@@ -32,9 +32,11 @@ vi.mock('../image-aggregates/mutations', async (importOriginal) => ({
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: mocks.runWithIndexedDbMutation,
 }));
-vi.mock('../media-library', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../media-library')>()),
-  listMediaLibrary: mocks.listMediaLibrary,
+vi.mock('./draft-candidates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./draft-candidates')>()),
+  async *readDraftCandidatePages() {
+    yield await mocks.readMediaCandidates();
+  },
 }));
 vi.mock('../projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../projects')>()),
@@ -72,7 +74,9 @@ it('retains a legacy draft project and its linked recording and media', async ()
     ['recordings', new Map([[recording.id, recording]])],
     ['media_library', new Map([[media.id, media]])],
   ]);
-  mocks.listMediaLibrary.mockImplementation(async () => [...values.get('media_library')!.values()]);
+  mocks.readMediaCandidates.mockImplementation(async () => [
+    ...values.get('media_library')!.values(),
+  ]);
   mocks.listVideoProjectEntries.mockImplementation(async () => [
     ...values.get('video_projects')!.values(),
   ]);

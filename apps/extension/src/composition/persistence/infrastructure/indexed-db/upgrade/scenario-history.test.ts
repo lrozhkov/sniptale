@@ -30,9 +30,7 @@ it('adds empty scenario history and DB48 reference indexes before publishing cur
   const names = new Set<string>(betaV18Fixture.stores);
   const createIndex = vi.fn();
   const put = vi.fn();
-  const getAll = vi.fn(() => {
-    throw new Error('Upgrade must use native cursor backfill');
-  });
+  const getAll = vi.fn().mockResolvedValue([]);
   const openCursor = vi.fn().mockResolvedValue(null);
   const tx = {
     abort: vi.fn(),
@@ -125,10 +123,9 @@ it('adds empty scenario history and DB48 reference indexes before publishing cur
     [ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true }],
     ['recordingSource', ['source.kind', 'source.recordingId']],
     ['projectAssetSource', ['source.kind', 'source.projectAssetId']],
+    ['draftExpiry', ['__sniptaleDraftExpiryGroup', 'lifecycle.updatedAt', 'id']],
   ]);
-  await vi.waitFor(() =>
-    expect(openCursor).toHaveBeenCalledTimes(REFERENCE_INDEX_STORES.length + 4)
-  );
+  await vi.waitFor(() => expect(getAll).toHaveBeenCalledExactlyOnceWith(undefined, 128));
   expect(tx.objectStore.mock.calls).toEqual([
     [SYNC_OUTBOX_STORE],
     ...REFERENCE_INDEX_STORES.map((name) => [name]),
@@ -142,19 +139,20 @@ it('adds empty scenario history and DB48 reference indexes before publishing cur
     [VIDEO_ANIMATION_PACKAGES_STORE],
     [VIDEO_VISUAL_PREFERENCES_STORE],
     ['media_library'],
+    ['media_library'],
     ['schema_contracts'],
     ...REFERENCE_INDEX_STORES.slice(1).map((name) => [name]),
     ['video_workspaces'],
     ['video_workspace_history'],
     ['image_workspaces'],
     ['video_workspaces'],
+    ['media_library'],
   ]);
   expect(openCursor.mock.calls).toEqual(
     REFERENCE_INDEX_STORES.map(() => []).concat([[], [], [], []])
   );
   expect(put).toHaveBeenCalledWith({ domainId: 'scenarioProjects', schemaVersion: 15 });
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
-  expect(getAll).not.toHaveBeenCalled();
   expect(tx.abort).not.toHaveBeenCalled();
 });
 

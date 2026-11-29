@@ -16,7 +16,7 @@ import {
 } from '../projects/index.test-support';
 
 const persistenceMocks = vi.hoisted(() => ({
-  listMediaLibrary: vi.fn(),
+  readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
@@ -54,9 +54,11 @@ vi.mock('../assets', async (importOriginal) => ({
   }),
   completePhysicalDeleteOperation: vi.fn(),
 }));
-vi.mock('../media-library', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../media-library')>()),
-  listMediaLibrary: persistenceMocks.listMediaLibrary,
+vi.mock('./draft-candidates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./draft-candidates')>()),
+  async *readDraftCandidatePages() {
+    yield await persistenceMocks.readMediaCandidates();
+  },
 }));
 vi.mock('../projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../projects')>()),
@@ -74,7 +76,7 @@ const day = 24 * 60 * 60 * 1000;
 beforeEach(() => {
   vi.clearAllMocks();
   persistenceMocks.runWithIndexedDbMutation.mockReset();
-  persistenceMocks.listMediaLibrary.mockResolvedValue([]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
   persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
 });
@@ -100,7 +102,7 @@ it('moves an expired image root to Trash and preserves its sidecars', async () =
     updatedAt: 1,
     width: 1,
   };
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   const put = vi.fn();
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
@@ -169,7 +171,7 @@ it.each([
     updatedAt: 1,
     width: null,
   };
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
     effect({
@@ -227,7 +229,7 @@ async function runExpiredVideoProjectCleanup(args: {
     width: 1920,
   };
   persistenceMocks.listVideoProjectEntries.mockResolvedValue([project]);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   const valuesByStore = new Map<string, Map<string, unknown>>([
     ['video_projects', new Map([[project.id, project]])],
@@ -313,7 +315,7 @@ it('retains recording telemetry and project thumbnail with a legacy project grap
     width: null,
   };
   persistenceMocks.listVideoProjectEntries.mockResolvedValue([project]);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   const valuesByStore = new Map<string, Map<string, unknown>>([
     ['video_projects', new Map([[project.id, project]])],
@@ -387,13 +389,13 @@ it.each(['recording', 'project', 'image'] as const)(
     await expect(
       cleanupDrafts({ policy: DEFAULT_LOCAL_STORAGE_POLICY, signal: abort.signal })
     ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
-    expect(persistenceMocks.listMediaLibrary).not.toHaveBeenCalled();
+    expect(persistenceMocks.readMediaCandidates).not.toHaveBeenCalled();
   }
 );
 
 it('cancels candidate deletion when discovery completes after cancellation', async () => {
   const abort = new AbortController();
-  persistenceMocks.listMediaLibrary.mockImplementationOnce(async () => {
+  persistenceMocks.readMediaCandidates.mockImplementationOnce(async () => {
     abort.abort();
     return [
       {
@@ -440,7 +442,7 @@ it('moves a seven-day unused recording to Trash without source deletion or physi
       ]),
     ],
   ]);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
     effect({
       transaction: () => ({
@@ -499,7 +501,7 @@ it('uses actual Trash admission, preserves duplicate admission and renews expiry
   persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) =>
     operation(fixture.database)
   );
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const expire = (now: number, enabled = true) =>
     cleanupDrafts({
       now,
@@ -547,7 +549,7 @@ it.each(['image', 'review', 'unknown-review', 'write-failure'] as const)(
       fixture.rows.get('video_workspaces')!.set(media.id, { aggregateId: media.id });
     if (state === 'unknown-review')
       fixture.rows.get('video_workspaces')!.set('unknown', { unreadable: true });
-    persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+    persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
     persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) =>
       operation(fixture.database)
     );
@@ -571,7 +573,7 @@ it('starts the full Trash window when delayed admission resumes', async () => {
   };
   fixture.rows.get('media_library')!.set(media.id, media);
   fixture.rows.get('recordings')!.set(recording.id, recording);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(1 + 7 * day);
   persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) => {
     clock.mockReturnValue(1 + 47 * day);
@@ -620,7 +622,7 @@ it('reports committed Trash moves after a later failure and retries without coun
     });
     return media;
   });
-  persistenceMocks.listMediaLibrary.mockResolvedValue(entries);
+  persistenceMocks.readMediaCandidates.mockResolvedValue(entries);
   persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) =>
     operation(fixture.database)
   );

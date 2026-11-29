@@ -111,7 +111,7 @@ it('keeps every released migration aligned with its immutable source and target 
         index: () => ({ getAll: async () => [] }),
         clear: mutateRows,
         delete: mutateRows,
-        getAll: vi.fn(),
+        getAll: vi.fn(() => []),
         put: mutateRows,
       }),
     };

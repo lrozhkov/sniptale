@@ -23,7 +23,11 @@ import {
 import type { IndexedDbWriteTransaction } from '../infrastructure/indexed-db/core';
 import type { MediaLibraryEntry } from '../media-library/contracts';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
-import { listMediaLibrary } from '../media-library';
+import {
+  DRAFT_EXPIRY_PAGE_SIZE,
+  readDraftCandidatePages,
+  type DraftCandidate,
+} from './draft-candidates';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { listVideoProjectEntries } from '../projects';
 import { parseRecordingEntry } from '../recordings/index.guards';
@@ -36,6 +40,7 @@ import {
   videoEntryIsUnrelated,
   reviewReferencesForMedia,
   reviewWorkspaceUsesMedia,
+  sameMediaSource,
 } from '../media-library/dependencies';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { repairLinkedRecordingLifecycles } from './project-recordings';
@@ -45,10 +50,8 @@ import { recoverProjectMediaPublications } from '../projects/asset-publication';
 import { recoverImageWorkspacePublications } from '../image-aggregates/mutations';
 
 const maintenanceLog = createMaintenanceLog();
-const EXPIRY_BATCH_SIZE = 64;
-
 interface ExpiryCandidate {
-  id: string;
+  observed: DraftCandidate;
   retention: number | null;
 }
 
@@ -71,6 +74,18 @@ export class DraftCleanupError extends Error {
 
 function isExpired(updatedAt: number, retentionMs: number | null, now: number): boolean {
   return retentionMs !== null && updatedAt <= now - retentionMs;
+}
+
+async function listRetainedVideoSources() {
+  const mediaIds = new Set<string>();
+  const recordingIds = new Set<string>();
+  for (const project of await listVideoProjectEntries()) {
+    const refs = collectVideoProjectReferences(project);
+    for (const id of refs.recordingIds) recordingIds.add(id);
+    for (const id of refs.projectAssetIds) mediaIds.add(createProjectAssetMediaId(id));
+    for (const id of refs.libraryMediaIds) mediaIds.add(id);
+  }
+  return { mediaIds, recordingIds };
 }
 
 export async function cleanupDrafts(args: {
@@ -96,10 +111,6 @@ export async function cleanupDrafts(args: {
   if (args.signal?.aborted || (!args.includeUnexpired && !args.policy.cleanupEnabled)) return empty;
   const ordinaryRetention = getDraftRetentionMs(args.policy, 'ordinary');
   const videoRetention = getDraftRetentionMs(args.policy, 'video');
-  const [media, videoProjects] = await Promise.all([
-    listMediaLibrary({ includeProjectRetained: true }),
-    listVideoProjectEntries(),
-  ]);
   const movedIds: string[] = [];
   let retainedCount = 0;
   const result = (): DraftCleanupResult => ({
@@ -107,15 +118,6 @@ export async function cleanupDrafts(args: {
     movedIds: [...movedIds],
     retainedCount,
   });
-  const referencedMediaIds = new Set<string>();
-  const referencedRecordingIds = new Set<string>();
-  for (const project of videoProjects) {
-    const refs = collectVideoProjectReferences(project);
-    for (const id of refs.recordingIds) referencedRecordingIds.add(id);
-    for (const id of refs.projectAssetIds) referencedMediaIds.add(createProjectAssetMediaId(id));
-    for (const id of refs.libraryMediaIds) referencedMediaIds.add(id);
-  }
-
   const includeUnexpired = Boolean(args.includeUnexpired);
   const candidates: ExpiryCandidate[] = [];
   const flushCandidates = async () => {
@@ -134,33 +136,43 @@ export async function cleanupDrafts(args: {
     movedIds.push(...committed.movedIds);
     retainedCount += committed.retainedCount;
   };
-  for (const [index, entry] of media.entries()) {
-    if (args.signal && index % 32 === 0)
-      await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    if (args.signal?.aborted) break;
-    const lifecycle = entry.lifecycle;
-    if (!lifecycle || lifecycle.trashedAt !== undefined || lifecycle.storageClass !== 'temporary')
-      continue;
-    const retention = entry.source.kind === 'recording' ? videoRetention : ordinaryRetention;
-    if (!includeUnexpired && !isExpired(lifecycle.updatedAt, retention, now)) continue;
-    if (
-      referencedMediaIds.has(entry.id) ||
-      (entry.source.kind === 'recording' && referencedRecordingIds.has(entry.source.recordingId))
-    ) {
-      retainedCount++;
-      continue;
-    }
-    try {
-      if (entry.source.kind === 'web-snapshot') await recoverMediaSourcePublications(entry);
-      if (args.signal?.aborted) break;
-      candidates.push({ id: entry.id, retention });
-      if (candidates.length === EXPIRY_BATCH_SIZE) await flushCandidates();
-    } catch (cause) {
-      throw new DraftCleanupError(result(), cause);
-    }
-  }
-
+  let references: Awaited<ReturnType<typeof listRetainedVideoSources>> | undefined;
   try {
+    for await (const page of readDraftCandidatePages({
+      includeUnexpired,
+      now,
+      ordinaryRetention,
+      videoRetention,
+      signal: args.signal,
+    })) {
+      for (const entry of page) {
+        if (args.signal?.aborted) return result();
+        const lifecycle = entry.lifecycle;
+        if (
+          !lifecycle ||
+          lifecycle.trashedAt !== undefined ||
+          lifecycle.storageClass !== 'temporary'
+        )
+          continue;
+        const recording = entry.source.kind === 'recording';
+        const retention = recording ? videoRetention : ordinaryRetention;
+        if (!includeUnexpired && !isExpired(lifecycle.updatedAt, retention, now)) continue;
+        references ??= await listRetainedVideoSources();
+        if (args.signal?.aborted) return result();
+        if (
+          references.mediaIds.has(entry.id) ||
+          (entry.source.kind === 'recording' &&
+            references.recordingIds.has(entry.source.recordingId))
+        ) {
+          retainedCount++;
+          continue;
+        }
+        if (entry.source.kind === 'web-snapshot') await recoverMediaSourcePublications(entry);
+        if (args.signal?.aborted) return result();
+        candidates.push({ observed: entry, retention });
+        if (candidates.length === DRAFT_EXPIRY_PAGE_SIZE) await flushCandidates();
+      }
+    }
     await flushCandidates();
   } catch (cause) {
     throw new DraftCleanupError(result(), cause);
@@ -257,7 +269,7 @@ async function moveExpiredMediaBatchToTrash(
           hasRetainedProject,
           signal
         );
-        if (outcome === 'moved') committed.movedIds.push(candidate.id);
+        if (outcome === 'moved') committed.movedIds.push(candidate.observed.id);
         else if (outcome === 'retained') committed.retainedCount++;
       }
       await tx.done;
@@ -289,12 +301,22 @@ async function moveExpiredMediaToTrash(
   signal?: AbortSignal
 ): Promise<'moved' | 'retained' | 'skipped'> {
   const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
-  const current = parseMediaLibraryEntry(await mediaStore.get(candidate.id));
+  const { observed } = candidate;
+  const current = parseMediaLibraryEntry(await mediaStore.get(observed.id));
   if (
     !current ||
     current.lifecycle?.storageClass !== 'temporary' ||
     current.lifecycle.trashedAt !== undefined ||
+    (current.source.kind === 'recording') !== (observed.source.kind === 'recording') ||
     (!includeUnexpired && !isExpired(current.lifecycle.updatedAt, candidate.retention, clock()))
+  )
+    return 'skipped';
+  if (
+    includeUnexpired &&
+    (current.lifecycle.updatedAt !== observed.lifecycle?.updatedAt ||
+      current.createdAt !== observed.createdAt ||
+      current.originalSaveId !== observed.originalSaveId ||
+      !sameMediaSource(current.source, observed.source))
   )
     return 'skipped';
   if (await hasRetainedProject(current)) return 'retained';
@@ -310,6 +332,7 @@ async function moveExpiredMediaToTrash(
   )
     return 'retained';
   if (signal?.aborted) return 'skipped';
-  await mediaStore.put({ ...current, lifecycle: { ...current.lifecycle, trashedAt: clock() } });
+  const trashedAt = Math.max(clock(), current.lifecycle.updatedAt + 1);
+  await mediaStore.put({ ...current, lifecycle: { ...current.lifecycle, trashedAt } });
   return 'moved';
 }

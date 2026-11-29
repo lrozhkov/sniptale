@@ -18,6 +18,7 @@ import { REFERENCE_INDEX_STORES } from './row-index-contract';
 import type { DatabaseMigrationSource, UpgradeDatabase, UpgradeTransaction } from './upgrade/types';
 import { ROW_REFERENCE_INDEX } from './row-index-contract';
 import { estimateUsageIndexBytes } from './usage-index-migration';
+import { estimateDraftExpiryIndexBytes, installDraftExpiryIndex } from './draft-expiry-index';
 import type { DatabaseMigrationDescriptor } from './schema-contract-types';
 import {
   VIDEO_ANIMATION_PACKAGES_STORE,
@@ -1364,6 +1365,25 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
         db,
         [MEDIA_LIBRARY_STORE],
         'Media source index store is missing.'
+      );
+    },
+  },
+  {
+    backupCoverage: 'none',
+    domainVersions: [{ domainId: 'mediaLibrary', from: 56, to: 57 }],
+    estimateAdditionalBytes: estimateDraftExpiryIndexBytes,
+    fromDatabaseVersion: 82,
+    toDatabaseVersion: 83,
+    risk: 'additive',
+    stores: [MEDIA_LIBRARY_STORE],
+    migrate(_db, transaction) {
+      return installDraftExpiryIndex(transaction);
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        [MEDIA_LIBRARY_STORE],
+        'Draft expiry index store is missing.'
       );
     },
   },

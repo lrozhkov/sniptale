@@ -3,12 +3,12 @@ import {
   SYNC_PENDING_SCOPE_DUE_INDEX,
   SYNC_QUEUE_SCOPE_STATUS_INDEX,
 } from './sync-queue-index-migration';
-import { ROW_REFERENCE_INDEX } from './row-index-contract';
+import { DRAFT_EXPIRY_INDEX, ROW_REFERENCE_INDEX } from './row-index-contract';
 
 // This is the first stable beta persistence generation. Alpha databases use a different name and
 // are intentionally excluded from the supported migration graph.
 export const DB_NAME = 'sniptale-db';
-export const DB_VERSION = 82;
+export const DB_VERSION = 83;
 export const LEGACY_ALPHA_DB_NAMES = ['sniptale-video-db'] as const;
 export const ALPHA_RESET_JOURNAL_KEY = 'sniptale.persistence.alpha-reset.v1';
 export const DATABASE_RESET_JOURNAL_KEY = 'sniptale.persistence.database-reset.v1';
@@ -161,6 +161,7 @@ export const EXPECTED_INDEXES = {
     ROW_REFERENCE_INDEX,
     MEDIA_RECORDING_SOURCE_INDEX,
     MEDIA_PROJECT_ASSET_SOURCE_INDEX,
+    DRAFT_EXPIRY_INDEX,
   ],
   [THUMBNAILS_STORE]: [],
   [IMAGE_WORKSPACES_STORE]: ['updatedAt', ROW_REFERENCE_INDEX],

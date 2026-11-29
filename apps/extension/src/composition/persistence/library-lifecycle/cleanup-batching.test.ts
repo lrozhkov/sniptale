@@ -13,10 +13,15 @@ import { createLibraryLifecycle } from './contracts';
 import { DEFAULT_LOCAL_STORAGE_POLICY } from './policy';
 import { cleanupDrafts } from './cleanup';
 
-const mocks = vi.hoisted(() => ({ media: vi.fn(), projects: vi.fn(), mutate: vi.fn() }));
-vi.mock('../media-library', async (original) => ({
-  ...(await original<typeof import('../media-library')>()),
-  listMediaLibrary: mocks.media,
+const mocks = vi.hoisted(() => ({
+  media: vi.fn(),
+  projects: vi.fn(),
+  mutate: vi.fn(),
+  pages: vi.fn(),
+}));
+vi.mock('./draft-candidates', async (original) => ({
+  ...(await original<typeof import('./draft-candidates')>()),
+  readDraftCandidatePages: mocks.pages,
 }));
 vi.mock('../projects', async (original) => ({
   ...(await original<typeof import('../projects')>()),
@@ -45,6 +50,9 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.mutate.mockReset();
   mocks.projects.mockResolvedValue([]);
+  mocks.pages.mockImplementation(async function* () {
+    yield await mocks.media();
+  });
 });
 
 const now = 40 * 24 * 60 * 60 * 1000;
@@ -306,6 +314,82 @@ it('does not scan references or overwrite a permanent recreation of the candidat
   });
   expect(f.reads).not.toHaveBeenCalled();
   expect(f.rows.get('media_library')!.get(replacement.id)).toEqual(replacement);
+});
+
+it('does not reuse a discovery deadline after recreation in the other retention group', async () => {
+  const f = fixture(1);
+  f.media[0]!.source = { kind: 'recording', recordingId: 'previous-recording' };
+  const replacement = {
+    ...f.media[0]!,
+    source: { kind: 'screenshot' },
+    lifecycle: createLibraryLifecycle('temporary', now - 8 * 24 * 60 * 60 * 1000),
+  };
+  mocks.mutate.mockImplementation(async (operation) => {
+    f.rows.get('media_library')!.set(replacement.id, replacement);
+    return operation(f.database);
+  });
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 0,
+    movedIds: [],
+    retainedCount: 0,
+  });
+  expect(f.indexReads).not.toHaveBeenCalled();
+  expect(f.rows.get('media_library')!.get(replacement.id)).toEqual(replacement);
+});
+
+it('skips the video project summary when candidate selection is empty', async () => {
+  fixture(0);
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 0,
+    movedIds: [],
+    retainedCount: 0,
+  });
+  expect(mocks.projects).not.toHaveBeenCalled();
+});
+
+it('preserves a selected draft restored before the manual batch writes it', async () => {
+  const f = fixture(2);
+  const restored = {
+    ...f.media[0]!,
+    lifecycle: createLibraryLifecycle('temporary', now),
+  };
+  mocks.mutate.mockImplementation(async (operation) => {
+    f.rows.get('media_library')!.set(restored.id, restored);
+    return operation(f.database);
+  });
+  await expect(cleanupDrafts({ ...args, includeUnexpired: true })).resolves.toEqual({
+    movedCount: 1,
+    movedIds: [f.media[1]!.id],
+    retainedCount: 0,
+  });
+  expect(f.rows.get('media_library')!.get(restored.id)).toEqual(restored);
+});
+
+it('preserves the first committed batch when the next candidate page fails and retries the rest', async () => {
+  const f = fixture(65);
+  const first = f.media.slice(0, 64);
+  const remaining = f.media.slice(64);
+  const failure = new Error('Candidate index unavailable');
+  mocks.pages.mockImplementationOnce(async function* () {
+    yield first;
+    throw failure;
+  });
+  await expect(cleanupDrafts(args)).rejects.toMatchObject({
+    result: { movedCount: 64, movedIds: first.map(({ id }) => id), retainedCount: 0 },
+    cause: failure,
+  });
+  expect(mocks.mutate).toHaveBeenCalledOnce();
+  expect(f.rows.get('media_library')!.get(first[0]!.id)).toMatchObject({
+    lifecycle: { trashedAt: now },
+  });
+  expect(f.rows.get('media_library')!.get(remaining[0]!.id)).toEqual(remaining[0]);
+
+  mocks.media.mockResolvedValue(remaining);
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 1,
+    movedIds: [remaining[0]!.id],
+    retainedCount: 0,
+  });
 });
 
 it('rolls back every staged move in the failed batch before an explicit retry', async () => {

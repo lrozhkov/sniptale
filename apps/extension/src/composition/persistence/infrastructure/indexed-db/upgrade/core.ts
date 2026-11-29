@@ -1,5 +1,7 @@
 import { installSyncQueueSummaryStoreIndexes } from '../sync-queue-index-migration';
 import {
+  DRAFT_EXPIRY_INDEX,
+  DRAFT_EXPIRY_KEY_PATH,
   REFERENCE_INDEX_STORES,
   ROW_REFERENCE_INDEX,
   ROW_REFERENCE_FIELD,
@@ -183,6 +185,7 @@ function createBetaBaseline(db: UpgradeDatabase): void {
   const mediaLibrary = createStore(db, MEDIA_LIBRARY_STORE, 'id', ['createdAt', 'kind']);
   for (const [name, keyPath] of Object.entries(MEDIA_SOURCE_INDEX_KEY_PATHS))
     mediaLibrary.createIndex(name, [...keyPath]);
+  mediaLibrary.createIndex(DRAFT_EXPIRY_INDEX, DRAFT_EXPIRY_KEY_PATH);
   createStore(db, THUMBNAILS_STORE, 'assetId');
   createStore(db, IMAGE_WORKSPACES_STORE, 'aggregateId', ['updatedAt']);
   createStore(db, IMAGE_WORKSPACE_IDENTITIES_STORE, 'aggregateId');

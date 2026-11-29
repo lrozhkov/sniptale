@@ -297,6 +297,20 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'shared-db-draft-candidate-selection',
+    productionFile: 'apps/extension/src/composition/persistence/library-lifecycle/cleanup.ts',
+    reason:
+      'Draft selection and the transactional recheck retain current references and restored or recreated roots.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/library-lifecycle/draft-candidates.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-batching.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-linked-recording.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-orphans.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-races.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-transaction.test.ts',
+    ],
+  },
+  {
     owner: 'shared-db-core-init-maintenance',
     productionFile: 'apps/extension/src/composition/persistence/infrastructure/indexed-db/core.ts',
     reason:

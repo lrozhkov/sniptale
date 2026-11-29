@@ -14,7 +14,7 @@ vi.mock('./project-retention', () => ({
 }));
 
 const persistenceMocks = vi.hoisted(() => ({
-  listMediaLibrary: vi.fn(),
+  readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
@@ -40,9 +40,11 @@ vi.mock('./project-recordings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./project-recordings')>()),
   repairLinkedRecordingLifecycles: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('../media-library', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../media-library')>()),
-  listMediaLibrary: persistenceMocks.listMediaLibrary,
+vi.mock('./draft-candidates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./draft-candidates')>()),
+  async *readDraftCandidatePages() {
+    yield await persistenceMocks.readMediaCandidates();
+  },
 }));
 vi.mock('../projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../projects')>()),
@@ -82,7 +84,7 @@ it('retains expired project-asset bytes in Trash and never schedules a library a
     width: 1,
   };
   const deletes = vi.fn();
-  persistenceMocks.listMediaLibrary.mockResolvedValue([temporary]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([temporary]);
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
     effect({
       transaction: vi.fn(() => ({
@@ -123,7 +125,7 @@ it('retains expired project-asset bytes in Trash and never schedules a library a
   });
   expect(deletes).not.toHaveBeenCalled();
 
-  persistenceMocks.listMediaLibrary.mockResolvedValue([
+  persistenceMocks.readMediaCandidates.mockResolvedValue([
     { ...temporary, lifecycle: createLibraryLifecycle('library', 1) },
   ]);
   await expect(
@@ -133,7 +135,7 @@ it('retains expired project-asset bytes in Trash and never schedules a library a
 });
 
 it('does not schedule one timer per permanent material during draft discovery', async () => {
-  persistenceMocks.listMediaLibrary.mockResolvedValue(
+  persistenceMocks.readMediaCandidates.mockResolvedValue(
     Array.from({ length: 1000 }, (_, index) => ({
       id: `saved-${index}`,
       lifecycle: createLibraryLifecycle('library', 1),

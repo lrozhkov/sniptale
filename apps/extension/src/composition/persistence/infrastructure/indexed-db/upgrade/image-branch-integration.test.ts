@@ -142,10 +142,9 @@ it.each([69, 70] as const)(
       for (const [name, rows] of Object.entries(fixture.records)) {
         if (name !== 'schema_contracts') expect(await updated.getAll(name), name).toEqual(rows);
       }
-      expect(await updated.get('schema_contracts', 'mediaLibrary')).toMatchObject({
-        domainId: 'mediaLibrary',
-        schemaVersion: 46,
-      });
+      expect(await updated.get('schema_contracts', 'mediaLibrary')).toEqual(
+        CURRENT_SCHEMA_CONTRACTS.find(({ domainId }) => domainId === 'mediaLibrary')
+      );
       expect(await updated.getAll('video_review_identities')).toEqual([]);
     } finally {
       updated.close();
