@@ -1,10 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { setImmediate } from 'node:timers/promises';
 import { db, getStore } from './aggregate-mutations.test-support';
 import { createGuideProject, createGuideStep } from '../../../features/scenario/project/public';
 import { createScenarioProjectEntry } from './projects/entry';
 import { parseScenarioProjectEntry } from './read-guards';
 import { scenarioStorageHead, scenarioStorageRows } from './storage-format';
-import { createScenarioProjectStore, readAllScenarioStorage, readScenarioStorage } from './storage';
+import {
+  createScenarioProjectStore,
+  getAllScenarioStoredProjects,
+  readAllScenarioStorage,
+  readScenarioStorage,
+} from './storage';
 
 const names = [
   'scenario_projects',
@@ -13,6 +19,44 @@ const names = [
   'scenario_project_revisions',
 ];
 afterEach(() => vi.restoreAllMocks());
+
+it('waits for the catalog transaction to abort after a scenario request fails', async () => {
+  const transaction = Promise.withResolvers<void>();
+  const history = Promise.withResolvers<unknown[]>();
+  const terminal = new EventTarget();
+  const error = new Error('Scenario head read failed');
+  const getAll = vi
+    .fn<() => Promise<unknown[]>>()
+    .mockResolvedValue([])
+    .mockRejectedValueOnce(error)
+    .mockReturnValueOnce(history.promise);
+  const database = {
+    transaction: () => ({
+      objectStore: () => ({ getAll }),
+      done: transaction.promise,
+      addEventListener: terminal.addEventListener.bind(terminal),
+      removeEventListener: terminal.removeEventListener.bind(terminal),
+    }),
+  };
+
+  const failed = vi.fn();
+  const result = getAllScenarioStoredProjects(database).catch(failed);
+  await setImmediate();
+  transaction.reject(error);
+  try {
+    await setImmediate();
+    expect(getAll).toHaveBeenCalledTimes(3);
+    expect(failed).not.toHaveBeenCalled();
+    history.reject(new Error('Outstanding history request aborted'));
+    await setImmediate();
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    history.resolve([]);
+    terminal.dispatchEvent(new Event('abort'));
+    await result;
+  }
+  expect(failed).toHaveBeenCalledExactlyOnceWith(error);
+});
 
 function seed(id = 'guide') {
   const first = createScenarioProjectEntry({
@@ -30,6 +74,33 @@ function seed(id = 'guide') {
     getStore(names[1]!).set(JSON.stringify([id, row.revision]), row);
   return entry;
 }
+
+it('returns the complete scenario catalog after the native transaction finishes', async () => {
+  const entry = seed();
+  const past = { ...entry.project, items: [createGuideStep('Previous step', 'step')] };
+  const editingHistory = { version: 1 as const, past: [past], future: [] };
+  await createScenarioProjectStore(db.transaction(names)).put({ ...entry, editingHistory });
+  const orphan = { projectId: 'orphan' };
+  getStore(names[2]!).set('orphan', orphan);
+
+  const tx = db.transaction(names);
+  const transaction = Promise.withResolvers<void>();
+  const database = {
+    transaction: () => ({ objectStore: tx.objectStore.bind(tx), done: transaction.promise }),
+  };
+  const completed = vi.fn();
+  const result = getAllScenarioStoredProjects(database).then(completed);
+  await setImmediate();
+  try {
+    expect(completed).not.toHaveBeenCalled();
+  } finally {
+    transaction.resolve();
+    await result;
+  }
+  const [logical] = completed.mock.calls[0]!;
+  expect(parseScenarioProjectEntry(logical[0])?.editingHistory).toEqual(editingHistory);
+  expect(logical[1]).toMatchObject({ id: 'orphan', unitEvidence: [orphan] });
+});
 
 it('reads one coherent complete graph and preserves unchanged historical rows on lifecycle writes', async () => {
   const entry = seed();

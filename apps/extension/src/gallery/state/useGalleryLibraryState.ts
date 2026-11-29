@@ -291,57 +291,24 @@ function areGalleryItemsUiEquivalent(left: GalleryItem, right: GalleryItem | und
 function useGalleryLibrarySubscriptions({
   onBanner,
   refresh,
-  refreshEpochRef,
 }: {
   onBanner: (message: string) => void;
   refresh: () => Promise<void>;
-  refreshEpochRef: React.MutableRefObject<number>;
 }) {
   useEffect(() => {
-    let disposed = false;
-    let pending = false;
-    let running = false;
-    const drain = async () => {
-      if (disposed || running) return;
-      running = true;
-      try {
-        while (pending && !disposed) {
-          pending = false;
-          await refresh();
-        }
-      } finally {
-        running = false;
-      }
-    };
-    const scheduleRefresh = () => {
-      if (disposed) return Promise.resolve();
-      pending = true;
-      // A queued change already invalidates the snapshot currently being read.
-      refreshEpochRef.current += 1;
-      return Promise.resolve().then(drain);
-    };
-    void scheduleRefresh();
+    void refresh();
     const reconcile = () => {
-      if (document.visibilityState === 'visible') void scheduleRefresh();
+      if (document.visibilityState === 'visible') void refresh();
     };
     window.addEventListener('focus', reconcile);
     document.addEventListener('visibilitychange', reconcile);
-    const unsubscribe = subscribeToMediaHubEvents(
-      createMediaHubEventHandler(onBanner, scheduleRefresh)
-    );
+    const unsubscribe = subscribeToMediaHubEvents(createMediaHubEventHandler(onBanner, refresh));
     return () => {
-      disposed = true;
       unsubscribe();
       window.removeEventListener('focus', reconcile);
       document.removeEventListener('visibilitychange', reconcile);
     };
-  }, [onBanner, refresh, refreshEpochRef]);
-}
-
-function beginGalleryRefreshEpoch(args: Pick<GalleryRefreshActionArgs, 'refreshEpochRef'>) {
-  const refreshEpoch = args.refreshEpochRef.current + 1;
-  args.refreshEpochRef.current = refreshEpoch;
-  return refreshEpoch;
+  }, [onBanner, refresh]);
 }
 
 function isCurrentGalleryRefreshEpoch(args: {
@@ -381,17 +348,18 @@ function loadGalleryTrashUsage(
   }
 }
 
-async function runGalleryRefresh(args: GalleryRefreshActionArgs) {
+async function runGalleryRefresh(args: GalleryRefreshActionArgs, refreshEpoch: number) {
   args.usageControllerRef.current?.abort();
   const usageController = new AbortController();
   args.usageControllerRef.current = usageController;
-  const refreshEpoch = beginGalleryRefreshEpoch(args);
   args.setTrashUsage({ status: 'loading' });
   if (args.itemsRef.current.length === 0) {
     args.setIsLoading(true);
   }
   try {
-    const { estimate, nextItems, remoteUnavailable } = await loadGalleryLibrarySnapshot();
+    const { estimate, nextItems, remoteUnavailable } = await loadGalleryLibrarySnapshot({
+      signal: usageController.signal,
+    });
     if (!isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef })) {
       return;
     }
@@ -449,39 +417,73 @@ function useGalleryRefreshAction(args: GalleryRefreshActionArgs) {
     storageInfoRef,
   } = args;
 
-  return useCallback(
-    () =>
-      runGalleryRefresh({
-        onBanner,
-        itemsRef,
-        onPreviewItemRefresh,
-        onRefresh,
-        onSelectionRefresh,
-        refreshEpochRef,
-        usageControllerRef,
-        setHasLoadedLibrarySnapshot,
-        setIsLoading,
-        setItems,
-        setTrashUsage,
-        setStorageInfo,
-        storageInfoRef,
-      }),
-    [
-      onBanner,
-      itemsRef,
-      onPreviewItemRefresh,
-      onRefresh,
-      onSelectionRefresh,
-      refreshEpochRef,
-      usageControllerRef,
-      setHasLoadedLibrarySnapshot,
-      setIsLoading,
-      setItems,
-      setTrashUsage,
-      setStorageInfo,
-      storageInfoRef,
-    ]
-  );
+  const queueRef = useRef<{
+    mounted: boolean;
+    pending?: () => Promise<void>;
+    running?: Promise<void>;
+  }>({ mounted: false });
+
+  useEffect(() => {
+    const queue = queueRef.current;
+    queue.mounted = true;
+    return () => {
+      queue.mounted = false;
+      delete queue.pending;
+      refreshEpochRef.current += 1;
+    };
+  }, [refreshEpochRef]);
+
+  return useCallback(() => {
+    const queue = queueRef.current;
+    if (!queue.mounted) return Promise.resolve();
+    const refreshEpoch = ++refreshEpochRef.current;
+    queue.pending = () =>
+      runGalleryRefresh(
+        {
+          onBanner,
+          itemsRef,
+          onPreviewItemRefresh,
+          onRefresh,
+          onSelectionRefresh,
+          refreshEpochRef,
+          usageControllerRef,
+          setHasLoadedLibrarySnapshot,
+          setIsLoading,
+          setItems,
+          setTrashUsage,
+          setStorageInfo,
+          storageInfoRef,
+        },
+        refreshEpoch
+      );
+    // Turn-local requests share the first read. In-flight requests share a trailing read.
+    queue.running ??= Promise.resolve().then(async () => {
+      try {
+        while (queue.pending) {
+          const read = queue.pending;
+          delete queue.pending;
+          await read();
+        }
+      } finally {
+        delete queue.running;
+      }
+    });
+    return queue.running;
+  }, [
+    onBanner,
+    itemsRef,
+    onPreviewItemRefresh,
+    onRefresh,
+    onSelectionRefresh,
+    refreshEpochRef,
+    usageControllerRef,
+    setHasLoadedLibrarySnapshot,
+    setIsLoading,
+    setItems,
+    setTrashUsage,
+    setStorageInfo,
+    storageInfoRef,
+  ]);
 }
 
 export function useGalleryLibraryState({
@@ -553,7 +555,7 @@ export function useGalleryLibraryState({
     };
   }, [hasLoadedLibrarySnapshot, onBanner]);
 
-  useGalleryLibrarySubscriptions({ onBanner, refresh, refreshEpochRef });
+  useGalleryLibrarySubscriptions({ onBanner, refresh });
 
   return {
     hasLoadedLibrarySnapshot,

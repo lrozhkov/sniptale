@@ -205,7 +205,10 @@ it('opens the committed native identity after selected preparation and snapshot 
   expect(container?.querySelector('[data-ui="preview.actions"]')).toBeNull();
   await act(async () => remoteButton('remoteDownloadOpen').click());
   expect(prepareReplicaMock).toHaveBeenCalledWith(item.remote.selection);
-  expect(loadNativeSnapshotMock).toHaveBeenCalledWith({ includeRemote: false });
+  expect(loadNativeSnapshotMock).toHaveBeenCalledWith({
+    includeRemote: false,
+    signal: expect.any(AbortSignal),
+  });
   expect(openNativeEditorMock).toHaveBeenCalledWith(native);
   expect(openNativeEditorMock).not.toHaveBeenCalledWith(item);
 });
@@ -301,7 +304,10 @@ it('observes completion when cancellation rejects after delayed preparation admi
       completion: { kind: 'replica', selection: item.remote.selection },
     })
   );
-  expect(loadNativeSnapshotMock).toHaveBeenCalledWith({ includeRemote: false });
+  expect(loadNativeSnapshotMock).toHaveBeenCalledWith({
+    includeRemote: false,
+    signal: expect.any(AbortSignal),
+  });
   expect(openNativeEditorMock).toHaveBeenCalledWith(native);
 });
 
@@ -371,6 +377,30 @@ it('refuses a terminal replica completion for a different selected version', asy
   expect(loadNativeSnapshotMock).not.toHaveBeenCalled();
   expect(openNativeEditorMock).not.toHaveBeenCalled();
   expect(container?.querySelector('[role="alert"]')?.textContent).toBe('gallery.app.remoteFailed');
+});
+
+it('cancels a queued local verification when the remote preview closes', async () => {
+  const item = remoteItem();
+  const admission = Promise.withResolvers<void>();
+  const readLocalCatalog = vi.fn(() => ({ nextItems: [createMediaItem()] }));
+  prepareReplicaMock.mockResolvedValueOnce({ kind: 'accepted', requestId: 'closed-verification' });
+  waitReplicaMock.mockResolvedValueOnce({
+    kind: 'operation',
+    job: { state: 'ready' },
+    completion: { kind: 'replica', selection: item.remote.selection },
+  });
+  loadNativeSnapshotMock.mockImplementationOnce(async (options: { signal?: AbortSignal }) => {
+    await admission.promise;
+    options.signal?.throwIfAborted();
+    return readLocalCatalog();
+  });
+  render(createProps({ item }));
+  await act(async () => remoteButton('remoteDownloadOpen').click());
+  render(createProps({ item: createMediaItem() }));
+  expect(cancelReplicaMock).toHaveBeenCalledWith('closed-verification');
+  await act(async () => admission.resolve());
+  expect(readLocalCatalog).not.toHaveBeenCalled();
+  expect(openNativeEditorMock).not.toHaveBeenCalled();
 });
 
 it.each(['refused', 'already-completed', 'rejected'] as const)(

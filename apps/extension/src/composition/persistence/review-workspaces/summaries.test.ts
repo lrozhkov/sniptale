@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { setImmediate } from 'node:timers/promises';
 import { createReviewWorkspaceStoreFixture } from './store.test-support';
 import { listVideoProjectsForEditing, listVideoWorkspaceSummaries } from './summaries';
 import { usageReferenceKey } from '../media-library/usage-index-keys';
@@ -50,6 +51,27 @@ it('lists one saved project from metadata without reading history or mutating st
     }),
   ]);
   expect(fixture.rows).toEqual(before);
+});
+
+it('waits for a failed catalog transaction to abort and preserves the request error', async () => {
+  const transaction = Promise.withResolvers<void>();
+  const error = new Error('Workspace read failed');
+  const getAll = vi.fn().mockRejectedValue(error);
+  mocks.initDB.mockResolvedValueOnce({
+    transaction: () => ({ objectStore: () => ({ getAll }), done: transaction.promise }),
+  });
+
+  const failed = vi.fn();
+  const result = listVideoWorkspaceSummaries().catch(failed);
+  await setImmediate();
+  try {
+    expect(getAll).toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+  } finally {
+    transaction.reject(new Error('Transaction aborted'));
+    await result;
+  }
+  expect(failed).toHaveBeenCalledExactlyOnceWith(error);
 });
 it('projects legacy metadata without writing it and does not invent a preview project', async () => {
   const { project: _project, ...legacy } = head;

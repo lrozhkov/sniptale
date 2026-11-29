@@ -216,9 +216,14 @@ it('accepts readiness only from the winning successful refresh epoch', async () 
   expect(values.at(-1)?.hasLoadedLibrarySnapshot).toBe(false);
 
   loadGalleryLibrarySnapshotMock.mockRejectedValueOnce(new Error('winning refresh failed'));
-  await act(async () => values.at(-1)?.refresh());
-  expect(values.at(-1)?.hasLoadedLibrarySnapshot).toBe(false);
-  await act(async () => initialRefresh.resolve());
+  let queued: Promise<void> | undefined;
+  act(() => {
+    queued = values.at(-1)?.refresh();
+  });
+  await act(async () => {
+    initialRefresh.resolve();
+    await queued;
+  });
   expect(values.at(-1)?.hasLoadedLibrarySnapshot).toBe(false);
   expect(values.at(-1)?.items).toEqual([]);
 
@@ -230,7 +235,7 @@ it('accepts readiness only from the winning successful refresh epoch', async () 
   expect(values.at(-1)?.hasLoadedLibrarySnapshot).toBe(true);
 });
 
-it('ignores stale refresh results that complete after a newer library snapshot', async () => {
+it('ignores an in-flight snapshot when a newer direct refresh was requested', async () => {
   const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
   const firstRefresh = createSnapshotDeferred([createMediaItem({ id: 'stale-asset' })]);
   const secondRefresh = createSnapshotDeferred([createMediaItem({ id: 'fresh-asset' })]);
@@ -249,13 +254,14 @@ it('ignores stale refresh results that complete after a newer library snapshot',
 
   act(() => {
     void values.at(-1)?.refresh();
+  });
+  await flushLibraryState();
+  act(() => {
     void values.at(-1)?.refresh();
   });
-
-  await act(async () => secondRefresh.resolve());
-  expect(values.at(-1)?.items).toEqual([expect.objectContaining({ id: 'fresh-asset' })]);
-
   await act(async () => firstRefresh.resolve());
+  expect(values.at(-1)?.items[0]?.id).toBe('asset-1');
+  await act(async () => secondRefresh.resolve());
   expect(values.at(-1)?.items).toEqual([expect.objectContaining({ id: 'fresh-asset' })]);
   expect(values.at(-1)?.hasLoadedLibrarySnapshot).toBe(true);
 });
@@ -577,6 +583,73 @@ it('coalesces focus and visibility notifications and reloads once after changes 
   await act(async () => latest.resolve());
   await flushLibraryState();
   expect(values.at(-1)?.items[0]?.id).toBe('after-change');
+});
+
+it('shares a trailing catalog read between a command and a media-hub event', async () => {
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  const onPreviewItemRefresh = vi.fn();
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh,
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+  const initial = loadGalleryLibrarySnapshotMock.mock.calls.length;
+  const stale = createSnapshotDeferred([createMediaItem({ id: 'stale' })]);
+  const fresh = createSnapshotDeferred([createMediaItem({ id: 'fresh' })]);
+  loadGalleryLibrarySnapshotMock
+    .mockReturnValueOnce(stale.promise)
+    .mockReturnValueOnce(fresh.promise);
+  act(() => window.dispatchEvent(new Event('focus')));
+  await flushLibraryState();
+
+  const finished = vi.fn();
+  const handler = subscribeToMediaHubEventsMock.mock.calls.at(-1)?.[0];
+  act(() => {
+    void values.at(-1)?.refresh().then(finished);
+    handler?.({ type: 'library-changed' });
+  });
+  await flushLibraryState();
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(initial + 1);
+
+  await act(async () => stale.resolve());
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(initial + 2);
+  expect(values.at(-1)?.items[0]?.id).toBe('asset-1');
+  expect(finished).not.toHaveBeenCalled();
+
+  await act(async () => fresh.resolve());
+  expect(values.at(-1)?.items[0]?.id).toBe('fresh');
+  expect(finished).toHaveBeenCalledOnce();
+  expect(onPreviewItemRefresh.mock.calls.map(([items]) => items[0]?.id)).toEqual([
+    'asset-1',
+    'fresh',
+  ]);
+});
+
+it('discards trailing catalog reads and admitted results after unmount', async () => {
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  const onPreviewItemRefresh = vi.fn();
+  const snapshot = createSnapshotDeferred([createMediaItem({ id: 'detached' })]);
+  loadGalleryLibrarySnapshotMock.mockReturnValueOnce(snapshot.promise);
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh,
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+
+  const refresh = values.at(-1)!.refresh;
+  const next = refresh();
+  const [readOptions] = loadGalleryLibrarySnapshotMock.mock.calls[0]!;
+  expect(readOptions.signal.aborted).toBe(false);
+  act(() => root?.unmount());
+  root = null;
+  expect(readOptions.signal.aborted).toBe(true);
+  snapshot.resolve();
+  await next;
+  await refresh();
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
+  expect(onPreviewItemRefresh).not.toHaveBeenCalled();
 });
 
 it('renders the snapshot before storage estimation and ignores its superseded result', async () => {

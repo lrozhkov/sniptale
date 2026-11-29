@@ -6,6 +6,10 @@ import {
   SCENARIO_PROJECT_UNITS_STORE,
 } from '../infrastructure/indexed-db/core.stores';
 import type { ScenarioProjectEntry } from './contracts';
+import {
+  readUntilIndexedDbTransactionEnds,
+  type IndexedDbReadCompletion,
+} from '../infrastructure/indexed-db/transaction';
 import { parseScenarioProjectEntry } from './read-guards';
 import {
   encodeScenarioUnitStorage,
@@ -192,16 +196,13 @@ export async function getAllScenarioStoredProjects(db: {
   transaction(
     stores: string[],
     mode: 'readonly'
-  ): {
+  ): IndexedDbReadCompletion & {
     objectStore(name: string): { getAll(): Promise<unknown[]> };
-    done: Promise<void>;
   };
 }): Promise<unknown[]> {
   const tx = db.transaction(
     [SCENARIO_PROJECTS_STORE, SCENARIO_PROJECT_HISTORY_STORE, SCENARIO_PROJECT_UNITS_STORE],
     'readonly'
   );
-  const logical = await readAllScenarioStorage(tx);
-  await tx.done;
-  return logical;
+  return readUntilIndexedDbTransactionEnds(tx, () => readAllScenarioStorage(tx));
 }

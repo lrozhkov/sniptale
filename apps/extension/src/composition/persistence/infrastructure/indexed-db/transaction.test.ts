@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
-import { abortIndexedDbMutation } from './transaction';
+import './fake-indexed-db.test-support';
+import { openDB } from 'idb';
+import { abortIndexedDbMutation, readUntilIndexedDbTransactionEnds } from './transaction';
 
 it.each([false, true])(
   'preserves the operation failure while draining a failed transaction (closed=%s)',
@@ -29,4 +31,33 @@ it('waits for transaction completion before propagating the original error', asy
   complete();
   await result;
   expect(propagated).toBe(true);
+});
+
+it('propagates a request error only after sibling requests and the IndexedDB abort event', async () => {
+  const db = await openDB('transaction-completion-proof', 1, {
+    upgrade: (database) => database.createObjectStore('items'),
+  });
+  try {
+    await db.add('items', 'existing', 'key');
+    const tx = db.transaction('items', 'readwrite');
+    const order: string[] = [];
+    tx.addEventListener('abort', () => order.push('abort'));
+    void tx.done.catch(() => order.push('done rejected'));
+    const read = readUntilIndexedDbTransactionEnds(tx, async () => {
+      const duplicate = tx.store.add('duplicate', 'key');
+      const sibling = tx.store.get('key').catch((error: unknown) => {
+        order.push('sibling rejected');
+        throw error;
+      });
+      return Promise.all([duplicate, sibling]);
+    }).catch((error: unknown) => {
+      order.push('read rejected');
+      throw error;
+    });
+
+    await expect(read).rejects.toMatchObject({ name: 'ConstraintError' });
+    expect(order).toEqual(['done rejected', 'sibling rejected', 'abort', 'read rejected']);
+  } finally {
+    db.close();
+  }
 });

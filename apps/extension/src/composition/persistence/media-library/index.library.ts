@@ -85,21 +85,30 @@ export class MediaLibraryDeleteError extends Error {
 export async function listMediaLibrary(
   options: { includeProjectRetained?: boolean } = {}
 ): Promise<MediaLibraryItem[]> {
-  const db = await initDB();
-  const [rawEntries, thumbnails] = await Promise.all([
-    db.getAll(MEDIA_LIBRARY_STORE),
-    listMediaThumbnailIds(),
-  ]);
-  const entries = parseDbEntries(rawEntries, parseMediaLibraryEntry);
-  const thumbnailIds = new Set(thumbnails);
+  return (await readMediaLibraryCatalog(options)).mediaItems;
+}
 
-  return entries
+/** Read media cards and all thumbnail keys, including keys owned by scenario exports. */
+export async function readMediaLibraryCatalog(
+  options: { includeProjectRetained?: boolean } = {}
+): Promise<{ mediaItems: MediaLibraryItem[]; thumbnailIds: Set<string> }> {
+  const db = await initDB();
+  const reads = [db.getAll(MEDIA_LIBRARY_STORE), db.getAllKeys(THUMBNAILS_STORE)] as const;
+  const [rawEntries, thumbnails] = await Promise.all(reads).catch(async (error: unknown) => {
+    await Promise.allSettled(reads);
+    throw error;
+  });
+  const entries = parseDbEntries(rawEntries, parseMediaLibraryEntry);
+  const thumbnailIds = new Set(thumbnails.map(String));
+
+  const mediaItems = entries
     .filter((entry) => options.includeProjectRetained || entry.savedIndependently !== false)
     .map(({ blob: _blob, ...entry }) => ({
       ...entry,
       hasThumbnail: thumbnailIds.has(entry.id),
     }))
     .sort((a, b) => b.createdAt - a.createdAt);
+  return { mediaItems, thumbnailIds };
 }
 
 /** Discover recovery candidates without loading thumbnails or project documents. */
@@ -125,12 +134,6 @@ export async function listCollectableProjectOriginalIds(signal: AbortSignal): Pr
     range = IDBKeyRange.lowerBound(lastKey, true);
   }
   return ids;
-}
-
-export async function listMediaThumbnailIds(): Promise<string[]> {
-  const db = await initDB();
-  const thumbnails = (await db.getAllKeys(THUMBNAILS_STORE)) as IDBValidKey[];
-  return thumbnails.map((key) => String(key));
 }
 
 export async function getMediaLibraryEntry(id: string): Promise<MediaLibraryEntry | undefined> {

@@ -223,7 +223,10 @@ class RemoteProjectController {
   ): Promise<void> {
     if (!sameSelection(completion.selection, this.item.remote.selection))
       throw new Error('Replica version mismatch.');
-    const snapshot = await this.ports.loadSnapshot({ includeRemote: false });
+    const snapshot = await this.ports.loadSnapshot({
+      includeRemote: false,
+      signal: waiter.signal,
+    });
     if (!this.canReceive(request, generation, waiter)) return;
     const native = snapshot.nextItems.find((candidate) => {
       if (candidate.entityId !== completion.selection.rootId) return false;
