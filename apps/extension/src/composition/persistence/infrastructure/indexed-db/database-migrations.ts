@@ -1387,6 +1387,14 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
       );
     },
   },
+  contractOnlyMigration({
+    domainVersions: [{ domainId: 'mediaLibrary', from: 57, to: 58 }],
+    fromDatabaseVersion: 83,
+    toDatabaseVersion: 84,
+    stores: [MEDIA_LIBRARY_STORE, IMAGE_WORKSPACES_STORE],
+    validationStores: [MEDIA_LIBRARY_STORE, IMAGE_WORKSPACES_STORE],
+    diagnostic: 'Provenance URL storage is unavailable.',
+  }),
 ];
 
 function projectPrototypeAnimationPreferences(value: unknown) {

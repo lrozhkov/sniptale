@@ -12,6 +12,7 @@ import {
   withRowReferenceMetadata,
 } from './row-index-contract';
 import { MEDIA_LIBRARY_STORE } from './core.stores';
+import { sanitizeStoredProvenance } from './maintenance/provenance-fields';
 
 interface Transaction extends WorkspaceIndexTransaction {
   readonly done: Promise<void>;
@@ -39,7 +40,8 @@ function cleanMany(value: unknown): unknown {
 }
 
 function projectIndexedRow(name: string, value: unknown): unknown {
-  const row = withRowReferenceMetadata(value, projectRowReferenceKeys(name, value));
+  const sanitized = sanitizeStoredProvenance(name, value);
+  const row = withRowReferenceMetadata(sanitized, projectRowReferenceKeys(name, sanitized));
   return name === MEDIA_LIBRARY_STORE ? withDraftExpiryMetadata(row) : row;
 }
 

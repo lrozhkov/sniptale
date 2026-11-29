@@ -106,7 +106,9 @@ Internal document-buffer dirty state continues to select existing persistence pa
 
 Run readiness under the exclusive persistent-data transition barrier before admitting ordinary mutations. Readiness checks the database version, stores, indexes, and domain contracts. Return a typed recovery result when admission fails. Gallery owns interactive recovery. Cold admission does not scan existing media or workspace provenance.
 
-Parsers sanitize legacy provenance on read, and Gallery schedules cancellable rewriting after rendering. Discovery holds no mutation permit. Each current-row rewrite acquires its own permit and preserves newer data.
+Parsers sanitize provenance URLs on read. The database applies the same filter when it writes media and image workspace records.
+
+Gallery starts a cancellable repair of older records after rendering. Each batch reads and repairs current rows under one mutation permit. One transaction commits the row changes and any update to the progress record. Gallery uses the last recorded position after an interruption. Only opaque record identifiers can mark a saved position. After completion, Gallery reads only the progress records for this repair.
 
 Retain a browser fixture and a contiguous migration descriptor for every released beta source version. Each descriptor identifies source and target versions, changed domains and stores, risk, backup coverage, and required free-space estimation. Refuse missing paths, future versions, malformed contracts, unknown required space, or insufficient quota before opening the target version.
 
