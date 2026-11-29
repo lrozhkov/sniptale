@@ -45,6 +45,9 @@ import {
   VIDEO_WORKSPACE_DRAFTS_STORE,
   MEDIA_LIBRARY_STORE,
   MEDIA_SOURCE_INDEX_KEY_PATHS,
+  RETENTION_CLASS_INDEX,
+  RETENTION_CLASS_KEY_PATH,
+  RETENTION_CLASS_STORES,
   PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
   SCENARIO_PROJECT_REVISIONS_STORE,
@@ -1414,6 +1417,48 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
         db,
         VIDEO_REFERENCE_BACKFILL_STORES,
         'Video reference stores are unavailable.'
+      );
+    },
+  },
+  {
+    backupCoverage: 'none',
+    domainVersions: [
+      { domainId: 'recordings', from: 6, to: 7 },
+      { domainId: 'mediaLibrary', from: 58, to: 59 },
+      { domainId: 'videoProjects', from: 17, to: 18 },
+    ],
+    async estimateAdditionalBytes(source) {
+      if (!source) throw new Error('Retention index migration requires row counts.');
+      let bytes = 64 * 1024;
+      for (const name of RETENTION_CLASS_STORES) {
+        const store = source.transaction(name, 'readonly').store;
+        if (!store.count) throw new Error('Retention index store count is unavailable.');
+        const count = await store.count();
+        if (!Number.isSafeInteger(count) || count < 0)
+          throw new Error('Retention index store count is invalid.');
+        bytes += count * 2048;
+      }
+      if (!Number.isSafeInteger(bytes)) throw new Error('Retention index size is invalid.');
+      return bytes;
+    },
+    fromDatabaseVersion: 85,
+    toDatabaseVersion: 86,
+    risk: 'additive',
+    stores: RETENTION_CLASS_STORES,
+    migrate(_db, transaction) {
+      for (const name of RETENTION_CLASS_STORES) {
+        const store = transaction.objectStore(name);
+        if (!store.createIndex) throw new Error('Retention index creation is unavailable.');
+        if (!store.indexNames?.contains(RETENTION_CLASS_INDEX))
+          store.createIndex(RETENTION_CLASS_INDEX, RETENTION_CLASS_KEY_PATH);
+      }
+      return undefined;
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        RETENTION_CLASS_STORES,
+        'Retention stores are unavailable.'
       );
     },
   },

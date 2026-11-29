@@ -26,6 +26,9 @@ import {
   VIDEO_WORKSPACE_DRAFTS_STORE,
   MEDIA_LIBRARY_STORE,
   MEDIA_SOURCE_INDEX_KEY_PATHS,
+  RETENTION_CLASS_INDEX,
+  RETENTION_CLASS_KEY_PATH,
+  RETENTION_CLASS_STORES,
   NATIVE_TRANSFER_CHUNKS_STORE,
   NATIVE_TRANSFER_SESSIONS_STORE,
   PROJECT_ASSETS_STORE,
@@ -78,6 +81,8 @@ function createStore(
 ) {
   const store = db.createObjectStore(name, { keyPath });
   installSyncQueueSummaryStoreIndexes(name, store);
+  if (RETENTION_CLASS_STORES.some((indexed) => indexed === name))
+    store.createIndex(RETENTION_CLASS_INDEX, RETENTION_CLASS_KEY_PATH);
   if (REFERENCE_INDEX_STORES.some((indexed) => indexed === name))
     store.createIndex(ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true });
   for (const index of indexes) {

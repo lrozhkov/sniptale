@@ -7,6 +7,8 @@ import { expect, it, vi } from 'vitest';
 
 import { createMediaLibraryEntry, createVideoProjectEntry } from '../projects/index.test-support';
 import { createLibraryLifecycle } from './contracts';
+import { isRecord } from '../infrastructure/indexed-db/read-primitives';
+import { RETENTION_CLASS_INDEX } from '../infrastructure/indexed-db/core.stores';
 
 const mocks = vi.hoisted(() => ({
   readMediaCandidates: vi.fn(),
@@ -105,6 +107,26 @@ it('retains legacy current and history recording links in one cleanup repair pas
             return [...(values.get(name)?.values() ?? [])];
           }),
           getAllKeys: vi.fn(async () => [...(values.get(name)?.keys() ?? [])].sort()),
+          index: (field: string) => {
+            const selected = () =>
+              [...(values.get(name)?.entries() ?? [])].filter(
+                ([, row]) =>
+                  isRecord(row) &&
+                  isRecord(row['lifecycle']) &&
+                  row['lifecycle']['storageClass'] === 'temporary'
+              );
+            return {
+              getAll: async () => {
+                if (field !== RETENTION_CLASS_INDEX) return [];
+                if (name === 'video_projects') videoReads();
+                return selected().map(([, row]) => row);
+              },
+              getAllKeys: async () => {
+                if (field !== RETENTION_CLASS_INDEX) return [];
+                return selected().map(([key]) => key);
+              },
+            };
+          },
           put: vi.fn(async (entry: { id: string }) => values.get(name)?.set(entry.id, entry)),
         })),
       })),

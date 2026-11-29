@@ -15,6 +15,12 @@ import {
 } from '../scenario/storage-units';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { expect, it, vi } from 'vitest';
+import { projectRowReferenceKeys } from '../assets/retention-index-projection';
+import {
+  RETENTION_CLASS_INDEX,
+  MEDIA_RECORDING_SOURCE_INDEX,
+} from '../infrastructure/indexed-db/core.stores';
+import { ROW_REFERENCE_INDEX } from '../infrastructure/indexed-db/row-index-contract';
 import {
   createVideoProjectEntry,
   createVideoProjectEntryWithMediaClip,
@@ -32,6 +38,33 @@ const runWithIndexedDbMutation = vi.hoisted(() => vi.fn());
 vi.mock('../infrastructure/indexed-db/mutation', () => ({ runWithIndexedDbMutation }));
 
 import { repairTemporaryProjectLifecycles } from './project-retention';
+
+interface FixtureCursor {
+  value: unknown;
+  primaryKey: IDBValidKey;
+  continue(): Promise<FixtureCursor | null>;
+  continuePrimaryKey(key: IDBValidKey, primaryKey: IDBValidKey): Promise<FixtureCursor | null>;
+}
+
+function fixtureIndexKeys(
+  name: string,
+  field: string,
+  row: Record<string, unknown>
+): IDBValidKey[] {
+  if (field === RETENTION_CLASS_INDEX) {
+    const kind = isRecord(row['lifecycle']) ? row['lifecycle']['storageClass'] : undefined;
+    return typeof kind === 'string' && typeof row['id'] === 'string' ? [[kind, row['id']]] : [];
+  }
+  if (field === ROW_REFERENCE_INDEX) return projectRowReferenceKeys(name, row);
+  if (field === MEDIA_RECORDING_SOURCE_INDEX && isRecord(row['source'])) {
+    const source = row['source'];
+    return source['kind'] === 'recording' && typeof source['recordingId'] === 'string'
+      ? [['recording', source['recordingId']]]
+      : [];
+  }
+  const key = row[field];
+  return typeof key === 'string' ? [key] : [];
+}
 
 function createProjectStores(
   options: {
@@ -75,6 +108,7 @@ function createProjectStores(
   const abort = vi.fn();
   const reads = vi.fn();
   const indexReads = vi.fn();
+  const montageVisits = vi.fn();
   runWithIndexedDbMutation.mockImplementation(async (effect) => {
     let videoReads = 0;
     return effect({
@@ -109,24 +143,59 @@ function createProjectStores(
             },
             getAllKeys: async (query?: IDBKeyRange, count?: number) =>
               select(name, query, count).map(([key]) => key),
-            index: (field: string) => ({
-              getAll: async (id: string | IDBKeyRange) => {
-                indexReads(name, field, id);
-                return [...(pending.get(name)?.values() ?? [])].filter(isRecord).filter((row) => {
-                  const key = row[field];
-                  return (
-                    typeof key === 'string' &&
-                    (typeof id === 'string' ? key === id : id.includes(key))
-                  );
-                });
-              },
-              getAllKeys: async (id: string) =>
-                [...(pending.get(name)?.values() ?? [])].flatMap((row) =>
-                  isRecord(row) && row['aggregateId'] === id && typeof row['ordinal'] === 'number'
-                    ? [[id, row['ordinal']]]
-                    : []
-                ),
-            }),
+            index: (field: string) => {
+              const matching = (query: IDBValidKey | IDBKeyRange, count?: number) =>
+                select(name)
+                  .filter(
+                    ([, value]) =>
+                      isRecord(value) &&
+                      fixtureIndexKeys(name, field, value).some((key) =>
+                        query instanceof IDBKeyRange
+                          ? query.includes(key)
+                          : indexedDB.cmp(key, query) === 0
+                      )
+                  )
+                  .slice(0, count);
+              return {
+                openCursor: async (query: IDBValidKey) => {
+                  indexReads(name, field, query);
+                  const selected = matching(query);
+                  const at = (offset: number): FixtureCursor | null => {
+                    const row = selected[offset];
+                    if (!row) return null;
+                    return {
+                      get value() {
+                        if (name === 'video_projects') montageVisits(row[0]);
+                        return row[1];
+                      },
+                      primaryKey: row[0],
+                      continue: async () => at(offset + 1),
+                      continuePrimaryKey: async (_key, primaryKey) =>
+                        at(selected.findIndex(([id]) => indexedDB.cmp(id, primaryKey) >= 0)),
+                    };
+                  };
+                  return at(0);
+                },
+                getAll: async (query: IDBValidKey | IDBKeyRange, count?: number) => {
+                  indexReads(name, field, query);
+                  if (field === RETENTION_CLASS_INDEX) {
+                    reads(name, count);
+                    if (name === 'video_projects' && ++videoReads === options.failVideoReadAt)
+                      throw new DOMException('Page read failed', 'UnknownError');
+                  }
+                  return matching(query, count).map(([, value]) => value);
+                },
+                getAllKeys: async (query: IDBValidKey | IDBKeyRange, count?: number) =>
+                  matching(query, count).map(([key, row]): IDBValidKey =>
+                    name === 'video_workspace_history' &&
+                    isRecord(row) &&
+                    typeof row['aggregateId'] === 'string' &&
+                    typeof row['ordinal'] === 'number'
+                      ? [row['aggregateId'], row['ordinal']]
+                      : key
+                  ),
+              };
+            },
             delete: async (key: IDBValidKey) => pending.get(name)?.delete(JSON.stringify(key)),
             put: async (entry: {
               id?: string;
@@ -165,7 +234,7 @@ function createProjectStores(
       },
     });
   });
-  return { abort, persisted, scenario, video, reads, indexReads };
+  return { abort, persisted, scenario, video, reads, indexReads, montageVisits };
 }
 
 it('reads bounded root pages and avoids unrestricted Scenario and Quick Edit history queries', async () => {
@@ -173,10 +242,59 @@ it('reads bounded root pages and avoids unrestricted Scenario and Quick Edit his
   await repairTemporaryProjectLifecycles(100);
   expect(reads.mock.calls).toEqual([
     ['video_projects', 128],
+    ['recordings', 128],
+    ['media_library', 128],
     ['scenario_projects', 128],
     ['image_workspaces', 128],
     ['video_workspaces', 128],
   ]);
+});
+
+it('does not enumerate permanent Montage roots during an unrelated draft pass', async () => {
+  const f = createProjectStores();
+  const rows = f.persisted.get('video_projects')!;
+  rows.clear();
+  for (let index = 0; index < 1000; index++) {
+    const id = `library-montage-${index}`;
+    rows.set(
+      id,
+      createVideoProjectEntry({ id }, { lifecycle: createLibraryLifecycle('library', 1) })
+    );
+  }
+  f.persisted.get('media_library')!.set(
+    'unrelated',
+    createMediaLibraryEntry({
+      id: 'unrelated',
+      lifecycle: createLibraryLifecycle('temporary', 1),
+    })
+  );
+  await repairTemporaryProjectLifecycles(100);
+  expect(f.indexReads.mock.calls.filter(([store]) => store === 'video_projects')).toEqual([
+    [
+      'video_projects',
+      RETENTION_CLASS_INDEX,
+      IDBKeyRange.bound(['temporary'], ['temporary', []], true),
+    ],
+    ['video_projects', ROW_REFERENCE_INDEX, 'unknown:media'],
+    ['video_projects', ROW_REFERENCE_INDEX, 'media:unrelated'],
+    ['video_projects', ROW_REFERENCE_INDEX, 'project-asset:asset-1'],
+  ]);
+  expect(rows.size).toBe(1000);
+});
+
+it('does not promote or rewrite an opaque Montage encountered with a temporary source', async () => {
+  const f = createProjectStores();
+  const opaque = { id: 'opaque', project: { version: 0 } };
+  f.persisted.get('video_projects')!.set(opaque.id, opaque);
+  const media = createMediaLibraryEntry({
+    id: 'unrelated',
+    lifecycle: createLibraryLifecycle('temporary', 1),
+  });
+  f.persisted.get('media_library')!.set(media.id, media);
+  await repairTemporaryProjectLifecycles(100);
+  expect(f.montageVisits).toHaveBeenCalledExactlyOnceWith(opaque.id);
+  expect(f.persisted.get('video_projects')!.get(opaque.id)).toEqual(opaque);
+  expect(f.persisted.get('media_library')!.get(media.id)).toEqual(media);
 });
 
 it('promotes both legacy project roots once without changing documents, revisions, or trash', async () => {
@@ -246,6 +364,261 @@ it('promotes private origins referenced only by retained Montage history', async
     lifecycle: { storageClass: 'library', savedAt: 100 },
   });
   expect(persisted.get('video_projects')!.get(video.id)).toEqual(video);
+});
+
+it('repairs a late private origin through retained Montage history on the next pass', async () => {
+  const f = createProjectStores();
+  const parent = createVideoProjectEntry(
+    {},
+    {
+      lifecycle: createLibraryLifecycle('library', 1),
+      history: {
+        version: 1,
+        epoch: 'late',
+        past: [{ assetId: 'inverse' }],
+        future: [],
+        sources: [{ kind: 'project-asset', id: 'late-private' }],
+      },
+    }
+  );
+  f.persisted.get('video_projects')!.set(parent.id, parent);
+  await repairTemporaryProjectLifecycles(100);
+  const media = createMediaLibraryEntry({
+    id: 'late-origin',
+    lifecycle: { ...createLibraryLifecycle('temporary', 120), trashedAt: 140 },
+  });
+  f.persisted.get('media_library')!.set(media.id, media);
+  f.persisted.get('project_assets')!.set(
+    'late-private',
+    createProjectAssetEntry({
+      id: 'late-private',
+      originMediaId: media.id,
+    })
+  );
+  await repairTemporaryProjectLifecycles(200);
+  expect(f.persisted.get('media_library')!.get(media.id)).toMatchObject({
+    lifecycle: { storageClass: 'library', savedAt: 200, trashedAt: 140 },
+  });
+  expect(f.persisted.get('video_projects')!.get(parent.id)).toEqual(parent);
+});
+
+it('promotes a temporary recording linked through a permanent noncanonical Library alias', async () => {
+  const f = createProjectStores();
+  const id = 'legacy-recording';
+  const recording = {
+    id,
+    assetId: 'object',
+    filename: 'recording.webm',
+    mimeType: 'video/webm',
+    size: 20,
+    createdAt: 1,
+    lifecycle: createLibraryLifecycle('temporary', 1),
+  };
+  const alias = createMediaLibraryEntry({
+    id: 'different-id',
+    kind: 'recording',
+    source: { kind: 'recording', recordingId: id },
+    lifecycle: createLibraryLifecycle('library', 1),
+  });
+  const parent = createVideoProjectEntryWithMediaClip();
+  parent.project.assets[0]!.source = { kind: 'library-asset', mediaId: alias.id };
+  f.persisted.get('recordings')!.set(id, recording);
+  f.persisted.get('media_library')!.set(alias.id, alias);
+  f.persisted.get('video_projects')!.set(parent.id, parent);
+  await repairTemporaryProjectLifecycles(100);
+  expect(f.persisted.get('recordings')!.get(id)).toMatchObject({
+    lifecycle: { storageClass: 'library', savedAt: 100 },
+  });
+  expect(f.persisted.get('media_library')!.get(alias.id)).toEqual(alias);
+});
+
+it('stops visiting shared Montage consumers when the first one retains the source', async () => {
+  const f = createProjectStores();
+  const media = createMediaLibraryEntry({
+    id: 'shared-origin',
+    lifecycle: createLibraryLifecycle('temporary', 1),
+  });
+  f.persisted.get('media_library')!.set(media.id, media);
+  for (let i = 0; i < 12; i++) {
+    const parent = createVideoProjectEntryWithMediaClip({ id: `consumer-${i}` });
+    parent.project.assets[0]!.source = { kind: 'library-asset', mediaId: media.id };
+    f.persisted.get('video_projects')!.set(parent.id, parent);
+  }
+  await repairTemporaryProjectLifecycles(100);
+  expect(f.montageVisits).toHaveBeenCalledExactlyOnceWith('consumer-0');
+  expect(f.persisted.get('media_library')!.get(media.id)).toMatchObject({
+    lifecycle: { storageClass: 'library', savedAt: 100 },
+  });
+});
+
+it.each(['private origins', 'recording aliases'] as const)(
+  'bounds lookup work before reaching the only Montage linked through %s',
+  async (kind) => {
+    const options: Parameters<typeof createProjectStores>[0] = {};
+    const f = createProjectStores(options);
+    const source = createMediaLibraryEntry({
+      id: 'shared-origin',
+      lifecycle: createLibraryLifecycle('temporary', 1),
+    });
+    const recording = {
+      id: 'shared-recording',
+      assetId: 'bytes',
+      filename: 'recording.webm',
+      mimeType: 'video/webm',
+      size: 1,
+      createdAt: 1,
+      lifecycle: createLibraryLifecycle('temporary', 1),
+    };
+    const root = kind === 'private origins' ? 'media_library' : 'recordings';
+    const target = kind === 'private origins' ? source : recording;
+    f.persisted.get(root)!.set(target.id, target);
+    const parent = createVideoProjectEntryWithMediaClip({ id: 'linked-last' });
+    for (let index = 0; index < 260; index++) {
+      const id = `child-${String(index).padStart(3, '0')}`;
+      if (kind === 'private origins') {
+        f.persisted
+          .get('project_assets')!
+          .set(id, createProjectAssetEntry({ id, originMediaId: source.id }));
+        parent.project.assets[0]!.source = { kind: 'project-asset', projectAssetId: id };
+      } else {
+        f.persisted.get('media_library')!.set(
+          id,
+          createMediaLibraryEntry({
+            id,
+            kind: 'recording',
+            source: { kind: 'recording', recordingId: recording.id },
+            lifecycle: createLibraryLifecycle('library', 1),
+          })
+        );
+        parent.project.assets[0]!.source = { kind: 'library-asset', mediaId: id };
+      }
+    }
+    f.persisted.get('video_projects')!.set(parent.id, parent);
+    const probes: number[] = [];
+    let previous = 0;
+    options.afterCommit = (owner) => {
+      if (owner !== root) return;
+      const total = f.indexReads.mock.calls.filter(
+        ([store, field]) => store === 'video_projects' && field === ROW_REFERENCE_INDEX
+      ).length;
+      probes.push(total - previous);
+      previous = total;
+    };
+    await repairTemporaryProjectLifecycles(100);
+    expect(probes.length).toBeGreaterThan(2);
+    expect(Math.max(...probes)).toBeLessThanOrEqual(130);
+    expect(f.montageVisits).toHaveBeenCalledExactlyOnceWith(parent.id);
+    expect(f.persisted.get(root)!.get(target.id)).toMatchObject({
+      lifecycle: { storageClass: 'library', savedAt: 100 },
+    });
+  }
+);
+
+it('repairs one shared Montage once when its first visit retains several sources', async () => {
+  const f = createProjectStores();
+  const mediaIds = Array.from({ length: 12 }, (_, index) => `shared-${index}`);
+  for (const id of mediaIds)
+    f.persisted.get('media_library')!.set(
+      id,
+      createMediaLibraryEntry({
+        id,
+        lifecycle: createLibraryLifecycle('temporary', 1),
+      })
+    );
+  const parent = createVideoProjectEntry(
+    { id: 'retained-many' },
+    {
+      history: {
+        version: 1,
+        epoch: 'shared',
+        past: [{ assetId: 'old' }],
+        future: [],
+        sources: mediaIds.map((id) => ({ kind: 'library-asset', id })),
+      },
+    }
+  );
+  f.persisted.get('video_projects')!.set(parent.id, parent);
+  await repairTemporaryProjectLifecycles(100);
+  expect(f.montageVisits).toHaveBeenCalledExactlyOnceWith(parent.id);
+  for (const id of mediaIds)
+    expect(f.persisted.get('media_library')!.get(id)).toMatchObject({
+      lifecycle: { storageClass: 'library', savedAt: 100 },
+    });
+});
+
+it.each(['opaque', 'missing-recording', 'cancelled'] as const)(
+  'limits visits to one reference page at a time for %s',
+  async (kind) => {
+    const controller = new AbortController();
+    const options: Parameters<typeof createProjectStores>[0] = {};
+    const f = createProjectStores(options);
+    for (let i = 0; i < 260; i++) {
+      const id = `consumer-${String(i).padStart(3, '0')}`;
+      f.persisted
+        .get('video_projects')!
+        .set(
+          id,
+          kind === 'missing-recording'
+            ? createVideoProjectEntry({ id, baseRecordingId: 'missing' })
+            : { id, project: { version: 0 } }
+        );
+    }
+    const media = createMediaLibraryEntry({
+      id: 'recording:missing',
+      kind: 'recording',
+      source: { kind: 'recording', recordingId: 'missing' },
+      lifecycle: createLibraryLifecycle('temporary', 1),
+    });
+    f.persisted.get('media_library')!.set(media.id, media);
+    const commits: number[] = [];
+    options.afterCommit = (root) => {
+      if (root !== 'media_library') return;
+      commits.push(f.montageVisits.mock.calls.length);
+      if (kind === 'cancelled') controller.abort();
+    };
+    await repairTemporaryProjectLifecycles(100, controller.signal);
+    const expected = {
+      opaque: [128, 256, 260],
+      'missing-recording': [127, 255, 260],
+      cancelled: [128],
+    };
+    expect(commits).toEqual(expected[kind]);
+    expect(f.persisted.get('media_library')!.get(media.id)).toEqual(media);
+  }
+);
+
+it('selects a Montage by a Scenario child borrowed origin without repairing an unrelated gallery card', async () => {
+  const f = createProjectStores();
+  const parent = createVideoProjectEntryWithMediaClip();
+  parent.project.assets[0]!.source = { kind: 'scenario-asset', scenarioAssetId: 'child' };
+  f.persisted.get('video_projects')!.set(parent.id, parent);
+  f.persisted.get('scenario_assets')!.set('child', {
+    id: 'child',
+    projectId: f.scenario.id,
+    assetId: 'bytes',
+    borrowedMediaId: 'borrowed',
+    galleryAssetId: 'borrowed',
+    width: 10,
+    height: 10,
+    createdAt: 1,
+    size: 1,
+    mimeType: 'image/png',
+  });
+  for (const id of ['borrowed', 'gallery'])
+    f.persisted.get('media_library')!.set(
+      id,
+      createMediaLibraryEntry({
+        id,
+        lifecycle: createLibraryLifecycle('temporary', 1),
+      })
+    );
+  await repairTemporaryProjectLifecycles(100);
+  expect(f.persisted.get('media_library')!.get('borrowed')).toMatchObject({
+    lifecycle: { storageClass: 'library', savedAt: 100 },
+  });
+  expect(f.persisted.get('media_library')!.get('gallery')).toMatchObject({
+    lifecycle: { storageClass: 'temporary' },
+  });
 });
 
 it('repairs used logical sources even when their parent is already permanent', async () => {
@@ -541,7 +914,7 @@ it('preserves the first page after a later read failure and retries the remainin
     lifecycle: { storageClass: 'library', savedAt: 200 },
   });
   expect(f.reads.mock.calls.filter(([name]) => name === 'video_projects')).toEqual(
-    Array.from({ length: 5 }, () => ['video_projects', 128])
+    Array.from({ length: 4 }, () => ['video_projects', 128])
   );
 });
 

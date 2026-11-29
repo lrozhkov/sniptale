@@ -20,6 +20,7 @@ import {
   PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
   STORE_NAME,
+  RETENTION_CLASS_INDEX,
   type IndexedDbWriteTransaction,
 } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
@@ -28,6 +29,10 @@ import { abortIndexedDbMutation } from '../infrastructure/indexed-db/transaction
 import { parseVideoProjectEntry } from '../projects/read-guards';
 import { parseScenarioProjectEntry } from '../scenario/read-guards';
 import { promoteLibraryLifecycle } from './contracts';
+import {
+  repairMontageSourcePage,
+  type MontageSourceProgress,
+} from './montage-retention-candidates';
 
 const REPAIR_PAGE_SIZE = 128;
 
@@ -39,6 +44,8 @@ interface RepairPage {
 interface RepairOwner {
   root: string;
   stores: readonly string[];
+  temporary?: true;
+  montageSource?: typeof MEDIA_LIBRARY_STORE | typeof STORE_NAME;
   repair(tx: IndexedDbWriteTransaction, page: RepairPage, now: number): Promise<number>;
 }
 
@@ -157,6 +164,21 @@ const owners: readonly RepairOwner[] = [
   {
     root: VIDEO_PROJECTS_STORE,
     stores: [PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
+    temporary: true,
+    repair: repairMontages,
+  },
+  {
+    root: STORE_NAME,
+    stores: [VIDEO_PROJECTS_STORE, PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
+    temporary: true,
+    montageSource: STORE_NAME,
+    repair: repairMontages,
+  },
+  {
+    root: MEDIA_LIBRARY_STORE,
+    stores: [VIDEO_PROJECTS_STORE, PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
+    temporary: true,
+    montageSource: MEDIA_LIBRARY_STORE,
     repair: repairMontages,
   },
   {
@@ -180,37 +202,71 @@ export async function repairTemporaryProjectLifecycles(
   if (signal?.aborted) return 0;
   return runWithIndexedDbMutation(async (db) => {
     let repaired = 0;
+    let includeOpaque = true;
+    let opaqueAfter: IDBValidKey | undefined;
     for (const owner of owners) {
       let after: IDBValidKey | undefined;
+      let progress: MontageSourceProgress | undefined;
       do {
         if (signal?.aborted) return repaired;
         const tx = db.transaction(
-          [owner.root, ...owner.stores, MEDIA_LIBRARY_STORE, STORE_NAME],
+          [...new Set([owner.root, ...owner.stores, MEDIA_LIBRARY_STORE, STORE_NAME])],
           'readwrite'
         );
         try {
           const store = tx.objectStore(owner.root);
-          const query = after === undefined ? undefined : IDBKeyRange.lowerBound(after, true);
+          const reader = owner.temporary ? store.index(RETENTION_CLASS_INDEX) : store;
+          const query = owner.temporary
+            ? IDBKeyRange.bound(
+                after === undefined ? ['temporary'] : ['temporary', after],
+                ['temporary', []],
+                true
+              )
+            : after === undefined
+              ? undefined
+              : IDBKeyRange.lowerBound(after, true);
           const [rows, keys]: [unknown[], IDBValidKey[]] = await Promise.all([
-            store.getAll(query, REPAIR_PAGE_SIZE),
-            store.getAllKeys(query, REPAIR_PAGE_SIZE),
+            reader.getAll(query, REPAIR_PAGE_SIZE),
+            reader.getAllKeys(query, REPAIR_PAGE_SIZE),
           ]);
           const first = keys[0];
           const last = keys.at(-1);
           if (rows.length !== keys.length) throw new Error('Retention page lost its keys.');
           if (first !== undefined && last !== undefined && !signal?.aborted) {
-            repaired += await owner.repair(
-              tx,
-              { rows, range: IDBKeyRange.bound(first, last) },
-              now ?? Date.now()
-            );
-          }
+            const range = IDBKeyRange.bound(first, last);
+            const repairTime = now ?? Date.now();
+            if (owner.montageSource) {
+              const result = await repairMontageSourcePage(
+                tx,
+                {
+                  source: owner.montageSource,
+                  rows,
+                  after,
+                  progress,
+                  includeOpaque,
+                  opaqueAfter,
+                  limit: REPAIR_PAGE_SIZE,
+                },
+                (project) => repairMontages(tx, { rows: [project], range }, repairTime)
+              );
+              repaired += result.repaired;
+              progress = result.progress;
+              includeOpaque = !result.opaqueComplete;
+              opaqueAfter = result.progress?.opaqueAfter;
+            } else {
+              repaired += await owner.repair(tx, { rows, range }, repairTime);
+            }
+          } else progress = undefined;
           await tx.done;
-          after = rows.length === REPAIR_PAGE_SIZE ? last : undefined;
+          after = progress
+            ? progress.sourceAfter
+            : rows.length === REPAIR_PAGE_SIZE
+              ? last
+              : undefined;
         } catch (error) {
           return abortIndexedDbMutation(tx, error);
         }
-      } while (after !== undefined);
+      } while (after !== undefined || progress !== undefined);
     }
     return repaired;
   });
