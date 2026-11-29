@@ -1,16 +1,11 @@
 import { unionQuickEditRects } from '../../features/video/composition/motion/spatial-geometry';
 import { REVIEW_KEY_VIEWPORT_WIDTH } from '../../features/video/project/action-feedback/key-animation';
 import { measureKeystroke } from '../../features/video/composition/draw/effects/keystrokes';
-import { resolveVideoMediaShadowParams } from '../../features/video/composition/canvas/media-shadow';
 import { canvasCommentBubble } from '../../features/video/review/comments';
 import {
   computeQuickEditSceneLayout,
   evaluateQuickEditCameraAtTime,
 } from '../../features/video/review/advanced/scene';
-import {
-  quickEditWebcamBounds,
-  quickEditWebcamFrameAt,
-} from '../../features/video/review/advanced/webcam';
 import { resolveQuickEditWatermarkTile } from '../../features/video/project/scene/watermark';
 import type { ReviewCaptionReservation } from '../../features/video/review/caption-plan';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
@@ -98,90 +93,6 @@ function reserveCaptionKeys(args: ReservationInput, add: AddReservation) {
         end,
         measured.travel > 0
       );
-  }
-}
-
-function reserveCaptionWebcam(
-  args: ReservationInput,
-  segments: readonly ReviewTimeSegment[],
-  add: AddReservation
-) {
-  const { scene, output } = args;
-  const sourceDuration = segments.at(-1)?.sourceEnd ?? 0;
-  const webcam = scene.webcam;
-  if (webcam?.enabled && scene.webcamDuration !== undefined) {
-    const boundaries = [
-      ...new Set([
-        0,
-        sourceDuration,
-        webcam.offsetSeconds,
-        webcam.offsetSeconds + scene.webcamDuration,
-        ...webcam.hiddenRanges.flatMap((range) => [range.start, range.end]),
-        ...webcam.positions.flatMap((position, index) => [
-          position.time,
-          position.time +
-            Math.min(
-              position.transition.duration,
-              (webcam.positions[index + 1]?.time ?? Infinity) - position.time
-            ),
-        ]),
-      ]),
-    ]
-      .filter((time) => time >= 0 && time <= sourceDuration)
-      .sort((a, b) => a - b);
-    for (let index = 0; index + 1 < boundaries.length; index++) {
-      const start = boundaries[index]!,
-        end = boundaries[index + 1]!;
-      const frame = quickEditWebcamFrameAt(webcam, (start + end) / 2, scene.webcamDuration);
-      if (!frame) continue;
-      const positionIndex = webcam.positions.findLastIndex((position) => position.time <= start);
-      const position = webcam.positions[positionIndex];
-      const transitioning =
-        !!position &&
-        position.transition.type !== 'none' &&
-        start < position.time + position.transition.duration;
-      const placements = transitioning
-        ? [webcam.positions[positionIndex - 1]?.placement ?? webcam.placement, position.placement]
-        : [frame.placement];
-      // Full placement endpoints bound both ease and the inward shrink transition.
-      const boxes = placements.map((placement) => ({
-        x: placement.x * output.width,
-        y: placement.y * output.height,
-        width: placement.width * output.width,
-        height: placement.height * output.height,
-      }));
-      if (!transitioning) {
-        const bounds = quickEditWebcamBounds(frame.placement, output, webcam.appearance.shape);
-        boxes[0] = {
-          x: bounds.x * output.width,
-          y: bounds.y * output.height,
-          width: bounds.width * output.width,
-          height: bounds.height * output.height,
-        };
-      }
-      const shadow = resolveVideoMediaShadowParams(
-        webcam.shadow?.intensity,
-        Math.min(output.width, output.height) / 720,
-        undefined,
-        true
-      );
-      const bleed = shadow
-        ? Math.ceil(shadow.blur + Math.max(Math.abs(shadow.offsetX), Math.abs(shadow.offsetY)) + 2)
-        : 0;
-      const box = unionQuickEditRects(boxes);
-      for (const range of projectSourceInterval(start, end, segments))
-        add(
-          {
-            x: box.x - bleed,
-            y: box.y - bleed,
-            width: box.width + 2 * bleed,
-            height: box.height + 2 * bleed,
-          },
-          range.start,
-          range.end,
-          transitioning || bleed > 0
-        );
-    }
   }
 }
 
@@ -333,7 +244,6 @@ export function reviewCaptionReservations(args: ReservationInput): ReviewCaption
   };
   reserveCaptionWatermark(args, duration, add);
   reserveCaptionKeys(args, add);
-  reserveCaptionWebcam(args, segments, add);
   reserveCaptionComments(args, segments, add);
   return reservations;
 }

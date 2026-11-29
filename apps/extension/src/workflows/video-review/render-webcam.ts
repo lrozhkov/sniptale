@@ -1,6 +1,6 @@
 import { resolveCameraShadowVector } from '../../features/video/project/camera/shadow-direction';
 import { bindReviewMediaInput } from './media-input-lifetime';
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink } from 'mediabunny';
+import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type VideoSample } from 'mediabunny';
 import { cameraContentFrame } from '../../features/video/project/camera/appearance';
 import {
   drawMediaFrameShadow,
@@ -117,6 +117,8 @@ interface ReviewWebcamSourceFrame {
   placement: QuickEditWebcamPlacement;
   crop?: Pick<QuickEditWebcam['appearance'], 'zoom' | 'panX' | 'panY'>;
   drawable: WebcamDrawable;
+  toVideoFrame?(): VideoFrame;
+  orientation?: { rotation: VideoSample['rotation']; flip: VideoSample['flip'] };
   release(): void;
 }
 
@@ -211,6 +213,8 @@ export async function createReviewWebcamRenderer(
             placement: frame.placement,
             ...(frame.crop ? { crop: frame.crop } : {}),
             drawable: sample,
+            toVideoFrame: () => sample.toVideoFrame(),
+            orientation: { rotation: sample.rotation, flip: sample.flip },
             release() {
               if (closed) return;
               closed = true;

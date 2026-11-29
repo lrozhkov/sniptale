@@ -280,12 +280,9 @@ class PresentationMain {
         throw new Error('Fragment captions require the full document time map.');
       const prepared = await this.renderer.prepare(this.scene, this.args.dimensions, signal);
       try {
+        // Caption layout conflicts are advisory in Gallery export/preview;
+        // font and asset errors still throw from prepare().
         this.assets = prepared.allocationAssets;
-        const end = this.args.fragmentOffset + this.segments.at(-1)!.resultEnd;
-        const conflicts = prepared.captionConflicts.filter(
-          (entry) => entry.start < end && this.args.fragmentOffset < entry.end
-        );
-        if (conflicts.length) throw new QuickEditExportUnavailable(['caption-layout'], conflicts);
       } finally {
         prepared.release();
       }
@@ -406,6 +403,7 @@ class PresentationMain {
     const cameraFrames = this.camera?.sourceFrames([this.sourceTime], [this.resultTime]);
     let source: Awaited<ReturnType<SampleSink['getSample']>> = null;
     let raw: VideoFrame | undefined;
+    let cameraRaw: VideoFrame | undefined;
     let prepared: Awaited<ReturnType<Renderer['prepare']>> | undefined;
     try {
       signal.throwIfAborted();
@@ -443,8 +441,10 @@ class PresentationMain {
       this.transitionBytes = endpoints
         ? [endpoints.left.allocationSize!(), endpoints.right.allocationSize!()]
         : null;
-      if (this.args.renderer === 'gpu' && typeof VideoFrame !== 'undefined')
+      if (this.args.renderer === 'gpu' && typeof VideoFrame !== 'undefined') {
         raw = source.toVideoFrame();
+        if (camera?.toVideoFrame) cameraRaw = camera.toVideoFrame();
+      }
       const frame: Frame = {
         ...(this.args.exportEnhancer ? { exportEnhancer: this.args.exportEnhancer } : {}),
         ...(this.args.recordingHistory ? { recordingHistory: this.args.recordingHistory } : {}),
@@ -471,7 +471,13 @@ class PresentationMain {
                 source: camera.source,
                 placement: camera.placement,
                 ...(camera.crop ? { crop: camera.crop } : {}),
-                drawable: camera.drawable,
+                drawable: cameraRaw
+                  ? {
+                      draw: camera.drawable.draw.bind(camera.drawable),
+                      videoFrame: () => cameraRaw!,
+                      ...(camera.orientation ? { orientation: camera.orientation } : {}),
+                    }
+                  : camera.drawable,
               },
             }
           : {}),
@@ -504,6 +510,7 @@ class PresentationMain {
       this.releaseTransition();
       throw error;
     } finally {
+      cameraRaw?.close();
       raw?.close();
       source?.close();
       if (this.args.transitionFrameRetention !== 'transition') this.releaseTransition();

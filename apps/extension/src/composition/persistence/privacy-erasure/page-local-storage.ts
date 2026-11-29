@@ -13,6 +13,7 @@ const preservedPreferenceKeys = new Set([
   'sniptale-locale-preference',
   'sniptale.gallery.filters',
   'sniptale.gallery.facet-disclosures',
+  'sniptale.gallery.caption-conflict-dismissed',
 ]);
 
 function shouldRemoveKey(key: string, options: ExtensionPageLocalStorageErasureOptions): boolean {

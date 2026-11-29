@@ -4,7 +4,6 @@ import { writeReviewFrames } from './render-export';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import type { ReviewTextFragment } from '../../features/video/review/text-types';
-import { QuickEditExportUnavailable } from './export-unavailable';
 
 const phrase = (id: string, start: number, end: number, text = 'Caption'): ReviewTextFragment => ({
   id,
@@ -61,15 +60,25 @@ it.each(['off', 'hidden'] as const)(
     expect(font).not.toHaveBeenCalled();
   }
 );
-it('rejects unsafe captions before encoder setup or output writes and reports the exact fragment', async () => {
+const fullExportOverflowTitle =
+  'continues full Gallery export when captions overflow safe bounds without masking font or codec errors';
+it(fullExportOverflowTitle, async () => {
   const args = captionArgs([phrase('too-long', 0, 2, 'word '.repeat(200))]);
-  await expect(writeReviewFrames(args)).rejects.toMatchObject({
-    reasons: ['caption-layout'],
-    captionConflicts: [expect.objectContaining({ fragmentId: 'too-long', reason: 'space' })],
-  });
-  expect(state.configurations).toEqual([]);
+  await expect(writeReviewFrames(args)).resolves.toMatchObject({ videoReencoded: true });
+  expect(state.encoded.length).toBeGreaterThan(0);
+
+  state.encoded.length = 0;
+  font.mockResolvedValueOnce([{ status: 'error' }]);
+  await expect(
+    writeReviewFrames(captionArgs([phrase('too-long', 0, 2, 'word '.repeat(200))]))
+  ).rejects.toThrow('Caption font is unavailable.');
   expect(state.encoded).toEqual([]);
-  expect(args.writer.writeAt).not.toHaveBeenCalled();
+
+  const mismatch = captionArgs([phrase('too-long', 0, 2, 'word '.repeat(200))]);
+  await expect(
+    writeReviewFrames({ ...mismatch, index: { ...mismatch.index, videoCodec: 'avc' } })
+  ).rejects.toThrow('Source tracks changed.');
+  expect(state.encoded).toEqual([]);
 });
 it('preserves full-export caption coordinates in a fragment with a global time offset', async () => {
   const args = captionArgs([phrase('a', 0, 1.5, 'A'), phrase('b', 0.5, 2, 'B')]);
@@ -88,7 +97,9 @@ it('preserves full-export caption coordinates in a fragment with a global time o
   expect(fragment.length).toBeGreaterThan(0);
   expect(fragment.every((paint) => paint.x === baseline.x && paint.y === baseline.y)).toBe(true);
 });
-it('requires the full fragment map and ignores conflicts outside the export', async () => {
+const fragmentOverflowTitle =
+  'requires the full fragment map and continues selected-range or quick-preview render on caption overflow';
+it(fragmentOverflowTitle, async () => {
   const args = captionArgs([
     phrase('excluded-conflict', 0, 0.5, 'word '.repeat(200)),
     phrase('caption', 1, 2),
@@ -103,7 +114,23 @@ it('requires the full fragment map and ignores conflicts outside the export', as
     writeReviewFrames({ ...args, fragmentOffset: 1, captionTimeMap: buildReviewTimeMap(2, []) })
   ).resolves.toMatchObject({ videoReencoded: true });
   expect(paints.some((paint) => paint.text === 'Caption')).toBe(true);
+
+  const probed: unknown[] = [];
+  const quickPreview = captionArgs([phrase('included-conflict', 0, 2, 'word '.repeat(200))]);
+  quickPreview.edits = [
+    { id: 'fragment', kind: 'cut', start: 0, end: 1, requestedStart: 0, requestedEnd: 1 },
+  ];
   await expect(
-    writeReviewFrames(captionArgs([phrase('included-conflict', 0, 2, 'word '.repeat(200))]))
-  ).rejects.toBeInstanceOf(QuickEditExportUnavailable);
+    writeReviewFrames({
+      ...quickPreview,
+      fragmentOffset: 1,
+      captionTimeMap: buildReviewTimeMap(2, []),
+      frameProbe: {
+        add: vi.fn(async (sample) => {
+          probed.push(sample);
+        }),
+      },
+    })
+  ).resolves.toMatchObject({ videoReencoded: true });
+  expect(probed.length).toBeGreaterThan(0);
 });

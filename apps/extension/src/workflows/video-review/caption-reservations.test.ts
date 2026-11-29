@@ -1,13 +1,10 @@
 import { expect, it, vi } from 'vitest';
 import { reviewCaptionReservations } from './caption-reservations';
 import type { PreviewScene } from './preview-scene';
+import { planReviewCaptions } from '../../features/video/review/caption-plan';
 import { createReviewCaptionSettings } from '../../features/video/review/text-document';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import {
-  createQuickEditWebcam,
-  quickEditWebcamFrameAt,
-  quickEditWebcamBounds,
-} from '../../features/video/review/advanced/webcam';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
 import { createCanvasComment } from '../../features/video/review/comments';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
@@ -92,68 +89,51 @@ it('uses the key painter scale and latest-key lifetime, including equal-start re
   for (const [index, key] of (['x', 'y', 'width', 'height'] as const).entries())
     expect(area[key]).toBeCloseTo(painted[index] as number);
 });
-it('projects only actual camera coverage through Cut/Speed, excluding hidden intervals and track EOF', () => {
-  const args = fixture();
-  args.scene.webcam = createQuickEditWebcam('camera', output, output);
-  args.scene.webcam.offsetSeconds = 2;
-  args.scene.webcam.hiddenRanges = [{ id: 'hide', start: 4, end: 5 }];
-  args.scene.webcamDuration = 4;
-  args.scene.captions!.segments = buildReviewTimeMap(10, [
-    { id: 'cut', kind: 'cut', start: 3, end: 4, requestedStart: 3, requestedEnd: 4 },
-    {
-      id: 'speed',
-      kind: 'speed',
-      start: 5,
-      end: 7,
-      requestedStart: 5,
-      requestedEnd: 7,
-      rate: 2,
-      audio: 'speed',
-    },
-  ]);
-  expect(reviewCaptionReservations(args).map((area) => [area.start, area.end])).toEqual([
-    [2, 3],
-    [4, 4.5],
-  ]);
-});
-it.each(['ease-in-out', 'shrink'] as const)(
-  'bounds every sampled camera silhouette during %s without allocating pixels',
-  (type) => {
-    const args = fixture();
+it.each(['floating', 'bottom', 'right'] as const)(
+  'does not reserve %s camera areas so fitting text over camera matches camera-off parity',
+  (layout) => {
+    const off = fixture();
+    const on = fixture();
+    const document = {
+      version: 1 as const,
+      fragments: [
+        {
+          id: 'fit',
+          start: 0,
+          end: 5,
+          text: 'Hello',
+          originalText: 'Hello',
+          timeDomain: 'result' as const,
+          revision: 0,
+          timingRevision: 0,
+          alignment: 'manual' as const,
+          showInVideo: true,
+        },
+      ],
+    };
+    const settings = { ...createReviewCaptionSettings(), enabled: true };
+    off.scene.captions = { document, settings, segments: off.scene.captions!.segments };
+    on.scene.captions = { document, settings, segments: on.scene.captions!.segments };
     const webcam = createQuickEditWebcam('camera', output, output);
-    webcam.placement = { x: 0.1, y: 0.1, width: 0.2, height: 0.3 };
-    webcam.positions = [
-      {
-        id: 'move',
-        time: 2,
-        placement: { x: 0.6, y: 0.5, width: 0.3, height: 0.2 },
-        transition: { type, duration: 2 },
-      },
-    ];
-    args.scene.webcam = webcam;
-    args.scene.webcamDuration = 10;
-    const areas = reviewCaptionReservations(args);
-    for (let time = 2; time < 4; time += 0.1) {
-      const placement = quickEditWebcamBounds(
-        quickEditWebcamFrameAt(webcam, time, 10)!.placement,
+    if (layout === 'floating') webcam.placement = { x: 0.35, y: 0.72, width: 0.3, height: 0.25 };
+    else webcam.split = layout;
+    on.scene.webcam = webcam;
+    on.scene.webcamDuration = 10;
+    const offReservations = reviewCaptionReservations(off);
+    const onReservations = reviewCaptionReservations(on);
+    expect(offReservations).toEqual([]);
+    expect(onReservations).toEqual([]);
+    const plan = (reservations: ReturnType<typeof reviewCaptionReservations>) =>
+      planReviewCaptions({
+        document,
+        settings,
+        segments: off.scene.captions!.segments,
         output,
-        webcam.appearance.shape
-      );
-      expect(
-        areas.some(
-          (area) =>
-            area.start <= time &&
-            time < area.end &&
-            contains(area, {
-              x: placement.x * output.width,
-              y: placement.y * output.height,
-              width: placement.width * output.width,
-              height: placement.height * output.height,
-            })
-        )
-      ).toBe(true);
-    }
-    expect(areas.find((area) => area.start === 2)?.conservative).toBe(true);
+        measure: (text) => text.length * 6,
+        reservations,
+      });
+    expect(plan(offReservations).conflicts).toEqual([]);
+    expect(plan(onReservations).conflicts).toEqual([]);
   }
 );
 it('uses the existing comment geometry and ignores comments excluded from burn-in', () => {

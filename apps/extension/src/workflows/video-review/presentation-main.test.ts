@@ -601,18 +601,17 @@ it('prepares caption layout before publishing main frames and forwards the autho
   frame.release();
 });
 
-it('refuses main caption conflicts and admits conflicts outside the export', async () => {
+it('treats caption layout conflicts as advisory in Gallery while still preparing captions', async () => {
   const args = fixture();
   args.effective.captions = { ...createReviewCaptionSettings(), enabled: true };
   args.effective.text = { version: 1, fragments: [] };
   args.captionTimeMap = buildReviewTimeMap(10, []);
   io.captionConflicts = [{ fragmentId: 'caption', reason: 'space', start: 8, end: 9 }];
-  await expect(open(args)).rejects.toMatchObject({
-    reasons: ['caption-layout'],
-    captionConflicts: io.captionConflicts,
-  });
-  expect(io.render).not.toHaveBeenCalled();
-  expect(io.inputs.every((input) => input.dispose.mock.calls.length > 0)).toBe(true);
+  const owner = await open(args);
+  const frame = await owner.render(candidate(1));
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(io.render).toHaveBeenCalledOnce();
+  frame.release();
   io.captionConflicts = [{ fragmentId: 'outside', reason: 'space', start: 0, end: 2 }];
   await expect(open(args)).resolves.toBeDefined();
 });
@@ -972,6 +971,99 @@ it('keeps the common outer fade plan in a sparse hover composition', async () =>
   expect(io.prepare.mock.calls.at(-1)![0]).toMatchObject({ outerFadePlan: planned.plan });
   frame.release();
 });
+
+it.each(['success', 'reject', 'abort', 'camera-frame-throw'] as const)(
+  'borrows GPU camera VideoFrame and orientation and closes all frames on %s',
+  async (outcome) => {
+    vi.stubGlobal('VideoFrame', class {});
+    const mainRaw = { close: vi.fn() };
+    const cameraRaw = { close: vi.fn() };
+    const mainSample = {
+      timestamp: 1,
+      format: 'RGBA',
+      draw: vi.fn(),
+      close: vi.fn(),
+      allocationSize: () => 4096,
+      toVideoFrame: vi.fn(() => mainRaw),
+      rotation: 0,
+      flip: false,
+    };
+    const cameraSample = {
+      timestamp: 0.5,
+      format: 'RGBA',
+      draw: vi.fn(),
+      close: vi.fn(),
+      allocationSize: () => 2048,
+      toVideoFrame: vi.fn(() => {
+        if (outcome === 'camera-frame-throw') throw new Error('camera-video-frame-failed');
+        return cameraRaw;
+      }),
+      rotation: 270,
+      flip: true,
+    };
+    io.sample.mockResolvedValueOnce(mainSample).mockResolvedValueOnce(cameraSample);
+    const args = {
+      ...fixture(),
+      renderer: 'gpu' as const,
+    };
+    args.effective.webcam = createQuickEditWebcam(
+      'project-asset:camera',
+      { width: 64, height: 36 },
+      { width: 64, height: 36 }
+    );
+    args.effective.webcam.offsetSeconds = 0.5;
+    let complete!: () => void;
+    if (outcome === 'reject') {
+      io.render.mockRejectedValueOnce(new Error('gpu-render-failed'));
+    } else if (outcome === 'abort') {
+      io.render.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            complete = resolve;
+          })
+      );
+    }
+    const owner = await open(args);
+    if (outcome === 'success') {
+      const frame = await owner.render(candidate(1));
+      const rendered = io.render.mock.calls[0]![0];
+      expect(rendered.source.videoFrame()).toBe(mainRaw);
+      expect(rendered.camera.drawable.videoFrame()).toBe(cameraRaw);
+      expect(rendered.camera.drawable.orientation).toEqual({ rotation: 270, flip: true });
+      expect(mainRaw.close).toHaveBeenCalledOnce();
+      expect(cameraRaw.close).toHaveBeenCalledOnce();
+      expect(mainSample.close).toHaveBeenCalledOnce();
+      expect(cameraSample.close).toHaveBeenCalledOnce();
+      frame.release();
+      return;
+    }
+    if (outcome === 'abort') {
+      const pending = owner.render(candidate(1));
+      await vi.waitFor(() => expect(io.render).toHaveBeenCalledOnce());
+      const rendered = io.render.mock.calls[0]![0];
+      expect(rendered.camera.drawable.videoFrame()).toBe(cameraRaw);
+      expect(rendered.camera.drawable.orientation).toEqual({ rotation: 270, flip: true });
+      owner.dispose();
+      expect(cameraRaw.close).not.toHaveBeenCalled();
+      expect(mainRaw.close).not.toHaveBeenCalled();
+      complete();
+      await expect(pending).rejects.toThrow();
+      expect(cameraRaw.close).toHaveBeenCalledOnce();
+      expect(mainRaw.close).toHaveBeenCalledOnce();
+      expect(mainSample.close).toHaveBeenCalledOnce();
+      expect(cameraSample.close).toHaveBeenCalledOnce();
+      return;
+    }
+    await expect(owner.render(candidate(1))).rejects.toThrow(
+      outcome === 'reject' ? 'gpu-render-failed' : 'camera-video-frame-failed'
+    );
+    expect(mainRaw.close).toHaveBeenCalledOnce();
+    if (outcome === 'reject') expect(cameraRaw.close).toHaveBeenCalledOnce();
+    else expect(cameraRaw.close).not.toHaveBeenCalled();
+    expect(mainSample.close).toHaveBeenCalledOnce();
+    expect(cameraSample.close).toHaveBeenCalledOnce();
+  }
+);
 
 it('decodes the persisted original frame throughout inserted time, including an EOF hold', async () => {
   const args = fixture();
