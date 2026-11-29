@@ -387,7 +387,8 @@ async function resizeInspector(
   page: Page,
   dialog: Locator,
   width: number,
-  content = dialog.locator('.review-inspector-scroll')
+  content = dialog.locator('.review-inspector-scroll'),
+  tolerance = 0
 ) {
   const current = await content.evaluate((node) => Number.parseFloat(getComputedStyle(node).width));
   const handle = await dialog
@@ -400,6 +401,17 @@ async function resizeInspector(
     steps: 12,
   });
   await page.mouse.up();
+  if (tolerance > 0) {
+    await expect
+      .poll(async () =>
+        Math.abs(
+          (await content.evaluate((node) => Number.parseFloat(getComputedStyle(node).width))) -
+            width
+        )
+      )
+      .toBeLessThanOrEqual(tolerance);
+    return;
+  }
   await expect
     .poll(() => content.evaluate((node) => Number.parseFloat(getComputedStyle(node).width)))
     .toBe(width);
@@ -907,6 +919,23 @@ for (const locale of ['en', 'ru'] as const) {
       await dialog.locator('.review-inspector-scroll').evaluate((panel) => {
         panel.scrollTop = 0;
       });
+      const personalDisclosure = inspector
+        .locator('[data-ui="gallery.videoReview.disclosure"]')
+        .filter({
+          has: page.locator('summary', {
+            hasText: label('gallery.videoReview.annotationTextTemplatesPersonal'),
+          }),
+        });
+      const openPersonalTemplates = async () => {
+        if ((await personalDisclosure.getAttribute('open')) === null) {
+          await personalDisclosure.locator('summary').click();
+        }
+      };
+      await expect(
+        dialog.locator('[data-ui="gallery.videoReview.inspector"] header h2')
+      ).toHaveText(label('gallery.videoReview.annotationText'));
+      await expect(personalDisclosure).not.toHaveAttribute('open', '');
+      await openPersonalTemplates();
       const personal = inspector.getByRole('group', {
         name: label('gallery.videoReview.annotationTextTemplatesPersonal'),
         exact: true,
@@ -937,6 +966,13 @@ for (const locale of ['en', 'ru'] as const) {
       });
       await selectCatalogOption(alignment, label('gallery.videoReview.annotationTextAlignLeft'));
       await expect.poll(async () => (await clip())?.appearance?.align).toBe('left');
+      await inspector
+        .getByRole('tab', { name: label('gallery.videoReview.annotationText') })
+        .click();
+      await expect(templatesTrigger.locator('.review-preset-trigger-value')).toHaveText(
+        label('gallery.videoReview.annotationTextTemplate_clean')
+      );
+      await appearanceTab.click();
       const leftAligned = (await move.boundingBox())!;
       expect(Math.abs(leftAligned.x - body.x)).toBeLessThanOrEqual(1);
       expect(Math.abs(leftAligned.width - body.width)).toBeLessThanOrEqual(1);
@@ -1020,6 +1056,21 @@ for (const locale of ['en', 'ru'] as const) {
         '2.25'
       );
       await changeNumber(duration('Exit'), '0.48');
+      await expect(inspector.locator('fieldset.review-text-motion-phase')).toHaveCount(3);
+      await expect(inspector.locator('.review-annotation-dependent')).toHaveCount(3);
+      if (size.width === 1920) {
+        const scrollOwner = dialog.locator('.review-inspector-scroll');
+        const initialWidth = await scrollOwner.evaluate((node) =>
+          Number.parseFloat(getComputedStyle(node).width)
+        );
+        for (const width of [320, 523, 524, 525, 800]) {
+          await resizeInspector(page, dialog, width, scrollOwner, width === 800 ? 1 : 0);
+          await expect
+            .poll(() => scrollOwner.evaluate((node) => node.scrollWidth <= node.clientWidth))
+            .toBe(true);
+        }
+        await resizeInspector(page, dialog, initialWidth);
+      }
       await expect.poll(clip).toMatchObject({
         entrance: { preset: 'cascade', duration: 0.62 },
         loop: { preset: 'shine', period: 2.25 },
@@ -1131,6 +1182,7 @@ for (const locale of ['en', 'ru'] as const) {
       await inspector
         .getByRole('tab', { name: label('gallery.videoReview.annotationText') })
         .click();
+      await openPersonalTemplates();
       await saveAs.click();
       const name = personal.getByRole('textbox', {
         name: label('gallery.videoReview.annotationTextTemplateName'),
@@ -1187,6 +1239,7 @@ for (const locale of ['en', 'ru'] as const) {
         exit: custom.exit,
       });
       const reused = await clip();
+      await openPersonalTemplates();
       const update = personal.getByRole('button', {
         name: label('gallery.videoReview.annotationTextTemplateUpdate'),
         exact: true,
@@ -1419,6 +1472,9 @@ test('previews localized text motion and keeps the visual preset after editing a
     await expect(placed).toHaveCount(1);
     const inspector = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
     await expect(inspector).toBeVisible();
+    await expect(dialog.locator('[data-ui="gallery.videoReview.inspector"] header h2')).toHaveText(
+      fixtureTitle
+    );
     const appearance = inspector.getByRole('tab', {
       name: label('videoEditor.effectsLibrary.objectAppearance'),
       exact: true,

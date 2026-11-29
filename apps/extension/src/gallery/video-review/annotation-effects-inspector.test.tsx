@@ -185,7 +185,7 @@ const outlineDimensions: Record<string, readonly string[]> = {
   frame: ['stroke', 'radius'],
   corners: ['stroke'],
   arrow: ['stroke', 'radius'],
-  'leader-labels': ['lineWidth', 'radius'],
+  'leader-labels': ['lineWidth', 'radius', 'markerSize'],
   chapters: ['radius', 'accentWidth'],
   title: ['radius', 'accentWidth'],
   'lower-third': ['radius'],
@@ -343,8 +343,28 @@ it('shows unavailable immutable source and disables pending controls without rep
       />
     )
   );
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-    translate('gallery.videoReview.annotationSourceMissing')
+  expect(host.querySelector('[data-ui="gallery.videoReview.annotationInspector"]')).not.toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.inspectorSections"]')).not.toBeNull();
+  const missingAlert = host.querySelector('.review-inspector-notice[role="alert"]');
+  expect(missingAlert?.textContent).toBe(translate('gallery.videoReview.annotationSourceMissing'));
+  const deleteMissing = host.querySelector<HTMLButtonElement>('[data-selection-action="delete"]');
+  expect(deleteMissing).not.toBeNull();
+  expect(deleteMissing?.disabled).toBe(false);
+  act(() => deleteMissing!.click());
+  expect(value.editor.remove).toHaveBeenCalledWith(value.instance.id);
+  act(() =>
+    root.render(
+      <ReviewAnnotationInspector
+        editor={value.editor}
+        id="selected"
+        source={undefined}
+        duration={4}
+        busy={true}
+      />
+    )
+  );
+  expect(host.querySelector<HTMLButtonElement>('[data-selection-action="delete"]')?.disabled).toBe(
+    true
   );
   expect(value.editor.change).not.toHaveBeenCalled();
   render(value, value.source, true);
@@ -361,7 +381,7 @@ it('disables reflected attachment conversion and restores it when valid geometry
     viewportToContent: [-0.5, 0.125, 0, 0, 0.5, 0, 0, 0, 1],
   });
   render(value);
-  expect(host.textContent).toContain(
+  expect(host.querySelector('.review-inspector-notice[role="status"]')?.textContent).toContain(
     translate('gallery.videoReview.annotationAttachmentUnavailable')
   );
   const open = async () => {
@@ -512,7 +532,7 @@ it('explains unsupported acquisition without offering edit recovery', () => {
   const value = fixture('title');
   value.editor.failure = 'unsupported';
   render(value);
-  const alert = host.querySelector('[role="alert"]');
+  const alert = host.querySelector('.review-inspector-notice[role="alert"]');
   expect(alert?.textContent).toBe(translate('gallery.videoReview.annotationEffectsUnsupported'));
   expect(alert?.querySelector('button')).toBeNull();
 });
@@ -916,4 +936,80 @@ it('renders multiline textareas for Callout title and subtitle and exposes motio
   }
   openSection('sdk:animation');
   expect(host.querySelector('[data-section="sdk:animation"]')).not.toBeNull();
+});
+
+it('resets only appearance SDK controls while preserving content, geometry, and motion overrides', () => {
+  const frame = fixture('frame');
+  frame.instance.controls = {
+    ...frame.instance.controls,
+    accent: '#123456',
+    stroke: 14,
+    radius: 30,
+    title: 'Authored Frame Text',
+  };
+  render(frame);
+  const frameReset = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]');
+  expect(frameReset).not.toBeNull();
+  act(() => frameReset!.click());
+  expect(frame.editor.change).toHaveBeenCalledOnce();
+  const [frameId, framePatch] = vi.mocked(frame.editor.change).mock.lastCall ?? [];
+  expect(frameId).toBe(frame.instance.id);
+  const frameResolved = typeof framePatch === 'function' ? framePatch(frame.instance) : framePatch;
+  expect(frameResolved?.controls?.['stroke']).toBe(
+    resolveEffectControlDefault(
+      frame.document.controls.find((item) => item.id === 'stroke')!,
+      getCurrentLocale()
+    )
+  );
+  expect(frameResolved?.controls?.['accent']).toBe(
+    resolveEffectControlDefault(
+      frame.document.controls.find((item) => item.id === 'accent')!,
+      getCurrentLocale()
+    )
+  );
+  expect(frameResolved?.controls?.['title']).toBe('Authored Frame Text');
+  expect(frameResolved?.transform).toBeUndefined();
+  expect(frameResolved?.anchors).toBeUndefined();
+
+  const callout = fixture('leader-labels');
+  callout.instance.controls = {
+    ...callout.instance.controls,
+    accent: '#123456',
+    lineWidth: 6,
+    radius: 20,
+    textColor: '#abcdef',
+    title: 'Authored Callout Title',
+    subtitle: 'Authored Callout Subtitle',
+    side: 'right',
+    bend: 80,
+    motionStyle: 'fade',
+  };
+  render(callout);
+  const calloutReset = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]');
+  expect(calloutReset).not.toBeNull();
+  act(() => calloutReset!.click());
+  expect(callout.editor.change).toHaveBeenCalledOnce();
+  const [calloutId, calloutPatch] = vi.mocked(callout.editor.change).mock.lastCall ?? [];
+  expect(calloutId).toBe(callout.instance.id);
+  const calloutResolved =
+    typeof calloutPatch === 'function' ? calloutPatch(callout.instance) : calloutPatch;
+  expect(calloutResolved?.controls?.['accent']).toBe(
+    resolveEffectControlDefault(
+      callout.document.controls.find((item) => item.id === 'accent')!,
+      getCurrentLocale()
+    )
+  );
+  expect(calloutResolved?.controls?.['lineWidth']).toBe(
+    resolveEffectControlDefault(
+      callout.document.controls.find((item) => item.id === 'lineWidth')!,
+      getCurrentLocale()
+    )
+  );
+  expect(calloutResolved?.controls?.['title']).toBe('Authored Callout Title');
+  expect(calloutResolved?.controls?.['subtitle']).toBe('Authored Callout Subtitle');
+  expect(calloutResolved?.controls?.['side']).toBe('right');
+  expect(calloutResolved?.controls?.['bend']).toBe(80);
+  expect(calloutResolved?.controls?.['motionStyle']).toBe('fade');
+  expect(calloutResolved?.transform).toBeUndefined();
+  expect(calloutResolved?.anchors).toBeUndefined();
 });

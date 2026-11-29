@@ -7224,6 +7224,7 @@
       "annotationPresets": "Visual presets",
       "annotationCustomPreset": "Custom",
       "annotationDuplicate": "Clone",
+      "annotationReset": "Reset appearance",
       "annotationName": "Annotation",
       "annotationEditFailed": "Could not save annotation edit",
       "annotationMove": "Move annotation",

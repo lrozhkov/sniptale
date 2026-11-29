@@ -133,6 +133,18 @@
     column-gap: 8px;
     align-items: center;
   }
+
+  .sniptale-compact-workspace
+    [data-ui='gallery.videoReview.inspector']
+    :is(
+      [data-ui='gallery.videoReview.annotationInspector'],
+      [data-ui='gallery.videoReview.annotationTextInspector']
+    )
+    .sniptale-parameter-row.sniptale-status-parameter {
+    grid-template-columns: minmax(0, 1fr) max-content !important;
+    column-gap: 8px;
+    align-items: center;
+  }
 }
 
 [data-ui='gallery.videoReview.inspector']
@@ -144,6 +156,14 @@
   )
   .sniptale-parameter-row.sniptale-boolean-parameter
   > .sniptale-parameter-name
+  > span:first-child,
+[data-ui='gallery.videoReview.inspector']
+  :is(
+    [data-ui='gallery.videoReview.annotationInspector'],
+    [data-ui='gallery.videoReview.annotationTextInspector']
+  )
+  .sniptale-parameter-row.sniptale-status-parameter
+  > .sniptale-parameter-name
   > span:first-child {
   white-space: normal;
   overflow-wrap: anywhere;
@@ -154,6 +174,16 @@
 }
 
 .review-caption-dependent .sniptale-parameter-row > .sniptale-parameter-name {
+  padding-inline-start: 8px;
+}
+
+.review-annotation-dependent {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.review-annotation-dependent .sniptale-parameter-row > .sniptale-parameter-name {
   padding-inline-start: 8px;
 }
 

@@ -2,13 +2,15 @@
 import { act, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { Info } from 'lucide-react';
+import { Info, Shapes, Type } from 'lucide-react';
 import { ReviewButton } from './controls';
 import { ReviewInspector as Inspector } from './inspector';
 import { ReviewInspectorSectionNavigationVariantContext } from './inspector-section-navigation';
 import { useReviewInspectorNavigation } from './inspector-navigation';
 import { ReviewInspectorDetailDrawer } from './preset-drawer';
 import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sections';
+import { reviewSelectionIcon, reviewSelectionLabel } from './selected-properties';
+import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { ReviewSelection } from '../../features/video/review/types';
 import { NumericValueField } from '../../ui/compact-inspector-controls/numeric';
 
@@ -1893,4 +1895,50 @@ it('keeps the Notes header Add available in both modes and restores focus', asyn
     host.remove();
     vi.unstubAllGlobals();
   }
+});
+
+it('distinguishes native Text clips from localized SDK graphic annotations in header label and icon', () => {
+  const base = {
+    selection: { kind: 'annotation-effect' as const, id: 'ann-1' },
+    markers: [],
+    advanced: createQuickEditAdvancedState(),
+    editing: { selected: null },
+  };
+  expect(reviewSelectionLabel({ ...base, annotation: { isTextClip: true } })).toBe(
+    'gallery.videoReview.annotationText'
+  );
+  expect(reviewSelectionIcon({ ...base, annotation: { isTextClip: true } })).toBe(Type);
+
+  expect(
+    reviewSelectionLabel({
+      ...base,
+      annotation: {
+        isTextClip: false,
+        documentLabel: { en: 'Frame', ru: 'Рамка' },
+        locale: 'en',
+      },
+    })
+  ).toBe('Frame');
+  expect(
+    reviewSelectionLabel({
+      ...base,
+      annotation: {
+        isTextClip: false,
+        documentLabel: { en: 'Frame', ru: 'Рамка' },
+        locale: 'ru',
+      },
+    })
+  ).toBe('Рамка');
+  expect(
+    reviewSelectionIcon({
+      ...base,
+      annotation: { isTextClip: false, documentLabel: { en: 'Frame', ru: 'Рамка' }, locale: 'en' },
+    })
+  ).toBe(Shapes);
+
+  // Fallback when graphic annotation document is missing.
+  expect(reviewSelectionLabel({ ...base, annotation: { isTextClip: false } })).toBe(
+    'gallery.videoReview.annotationName'
+  );
+  expect(reviewSelectionIcon({ ...base, annotation: { isTextClip: false } })).toBe(Shapes);
 });

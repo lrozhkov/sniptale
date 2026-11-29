@@ -1273,10 +1273,23 @@ button.review-text-template-option[data-command-press] > .sniptale-command-conte
   min-block-size: 26px;
   overflow: hidden;
   border-radius: var(--sniptale-radius-xs, 3px);
-  background-color: #35363c;
+  background-color: var(--sniptale-color-surface-contrast);
   font-size: 16px;
   line-height: 1.2;
   paint-order: stroke fill;
+}
+.review-text-motion-phase {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.review-text-motion-phase + .review-text-motion-phase {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sniptale-color-border-soft);
 }
 .review-text-template-label {
   font-size: 11px;

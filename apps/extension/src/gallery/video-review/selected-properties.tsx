@@ -54,7 +54,8 @@ import { reviewSelectFieldClassName } from './controls';
 import { ReviewOriginalAudioInspector } from './original-audio-inspector';
 import { planReviewActionEdits } from '../../features/video/review/action-edits';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
-import { translate } from '../../platform/i18n';
+import { getCurrentLocale, translate } from '../../platform/i18n';
+import { resolveEffectLocaleText } from '@sniptale/runtime-contracts/effect-controls';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { LoadedReview } from './use-session';
@@ -89,6 +90,7 @@ import {
   Gauge,
   Blend,
   Palette,
+  Type,
 } from 'lucide-react';
 import { ReviewSourceStyleInspector } from './source-style-inspector';
 import type { ReviewSourceStyleEditor } from './use-source-styles';
@@ -927,10 +929,17 @@ function CutTransitionFields(props: {
   );
 }
 
+type ReviewAnnotationSelectionMeta = {
+  isTextClip?: boolean | undefined;
+  documentLabel?: Parameters<typeof resolveEffectLocaleText>[0] | undefined;
+  locale?: string | undefined;
+};
+
 /** Header glyphs follow the selected timeline object's visible kind. */
 export function reviewSelectionIcon(
   state: Pick<SelectedPropertiesProps, 'selection' | 'markers' | 'advanced'> & {
     editing: Pick<SelectedPropertiesProps['editing'], 'selected'>;
+    annotation?: ReviewAnnotationSelectionMeta | undefined;
   }
 ): LucideIcon | undefined {
   const selection = state.selection;
@@ -940,7 +949,7 @@ export function reviewSelectionIcon(
     case 'cursor-focus':
       return Focus;
     case 'annotation-effect':
-      return Shapes;
+      return state.annotation?.isTextClip ? Type : Shapes;
     case 'text':
       return Captions;
     case 'webcam':
@@ -991,14 +1000,23 @@ export function reviewSelectionIcon(
 export function reviewSelectionLabel(
   state: Pick<SelectedPropertiesProps, 'selection' | 'markers' | 'advanced'> & {
     editing: Pick<SelectedPropertiesProps['editing'], 'selected'>;
+    annotation?: ReviewAnnotationSelectionMeta | undefined;
   }
 ): string | undefined {
   const selection = state.selection;
   if (selection.kind === 'cursor-motion') return translate('gallery.videoReview.cursorMotionTrack');
   if (selection.kind === 'cursor-focus')
     return translate('videoEditor.sidebar.cursorFocusPathTitle');
-  if (selection.kind === 'annotation-effect')
-    return translate('gallery.videoReview.annotationName');
+  if (selection.kind === 'annotation-effect') {
+    if (state.annotation?.isTextClip) return translate('gallery.videoReview.annotationText');
+    const localized = state.annotation?.documentLabel
+      ? resolveEffectLocaleText(
+          state.annotation.documentLabel,
+          state.annotation.locale ?? getCurrentLocale()
+        ).trim()
+      : '';
+    return localized || translate('gallery.videoReview.annotationName');
+  }
   if (selection.kind === 'text') return translate('gallery.videoReview.textFragment');
   if (
     selection.kind === 'webcam' ||

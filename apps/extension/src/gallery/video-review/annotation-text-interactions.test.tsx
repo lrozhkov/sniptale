@@ -7,7 +7,21 @@ import {
   createBrowserReviewTextTemplateStorage,
 } from '../../composition/persistence/annotation-text-templates/storage';
 import { installPersistenceLockManagerForTests } from '../../composition/persistence/infrastructure/mutation-barrier';
-import { reviewBuiltinTextTemplates } from '../../features/video/review/annotation-effects/text-templates';
+import {
+  captureReviewTextTemplate,
+  reviewBuiltinTextTemplates,
+} from '../../features/video/review/annotation-effects/text-templates';
+import {
+  createQuickEditAdvancedContent,
+  createQuickEditAdvancedState,
+} from '../../features/video/review/advanced/defaults';
+import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
+import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { createVideoReviewSession } from '../../workflows/video-review/session';
+import { useReviewAdvanced } from './use-advanced';
+import { useReviewAnnotationEffects } from './annotation-effects-editor';
+import { useReviewSnapshot } from './use-session';
+import type { ReviewOperation } from '../../features/video/review/types';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import { anchorReviewVisual } from '../../features/video/review/visual-anchor';
@@ -20,11 +34,19 @@ import {
 } from './annotation-effects-geometry';
 import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import { ReviewAnnotationTextInspector } from './annotation-text-inspector';
+import {
+  createReviewTextTemplateIdentityStore,
+  ReviewTextTemplateIdentityContext,
+} from './annotation-text-templates';
 import { ReviewAnnotationTextOverlay } from './annotation-text-overlay';
 import { ReviewInspectorPresentation } from './inspector-sections';
 
 vi.mock('../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: async (locale: AppLocale) => catalogFixtureMessages(locale),
+}));
+vi.mock('../../features/editor-history/policy', async (load) => ({
+  ...(await load<typeof import('../../features/editor-history/policy')>()),
+  EDITOR_HISTORY_LIMITS: Object.freeze({ maxActions: 12, maxBytes: 8 * 1024 * 1024 }),
 }));
 
 beforeAll(async () => {
@@ -237,7 +259,10 @@ async function chooseTemplate(name: string) {
     (node) => node.lastElementChild?.textContent === name
   );
   if (!choice) throw new Error(`Missing template ${name}`);
-  await act(async () => choice.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  await act(async () => {
+    choice.click();
+    choice.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  });
 }
 
 function expectTemplate(name: string) {
@@ -312,7 +337,7 @@ function templateProfile() {
         },
         set: (next: Record<string, unknown>, callback: () => void) => {
           if (refuse) throw new Error('Storage offline');
-          storage = next;
+          storage = { ...storage, ...next };
           callback();
         },
       },
@@ -347,7 +372,8 @@ it('saves, updates and removes profile templates without altering the current cl
   const submit = () => button(labels('gallery.videoReview.annotationTextTemplateConfirm'));
   const name = () => field('gallery.videoReview.annotationTextTemplateName');
   const personal = save().closest('fieldset');
-  expect(personal?.querySelector('legend')?.textContent).toBe(
+  expect(personal?.querySelector('legend')).toBeNull();
+  expect(personal?.getAttribute('aria-label')).toBe(
     labels('gallery.videoReview.annotationTextTemplatesPersonal')
   );
   act(() => save().click());
@@ -442,6 +468,11 @@ it('retries a new template after another window deletes a different record', asy
   await act(async () => confirm().click());
   expect(profile.read()).toMatchObject({ records: [] });
   expect(name.value).toBe('Свежий заголовок');
+  expect(confirm().disabled).toBe(true);
+  act(() => button(labels('gallery.videoReview.annotationTextTemplateSaveNew')).click());
+  expect(profile.read()).toMatchObject({ records: [] });
+  expect(name.value).toBe('Свежий заголовок');
+  expect(confirm().disabled).toBe(false);
   await act(async () => confirm().click());
   expect(profile.read()).toMatchObject({ records: [{ name: 'Свежий заголовок' }] });
 });
@@ -513,6 +544,16 @@ it('names the original update target and restores focus when its action is repla
   await external.change({ ...second, type: 'create', afterDeletion: null });
   const mounted = mountEditableTitle();
   await mounted.render();
+  const personalDisclosure = [
+    ...host.querySelectorAll<HTMLDetailsElement>('[data-ui="gallery.videoReview.disclosure"]'),
+  ].find((node) =>
+    node
+      .querySelector('summary')
+      ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+  )!;
+  await act(async () => {
+    personalDisclosure.querySelector('summary')!.click();
+  });
   await chooseTemplate(first.name);
   act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
   act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Черновик'));
@@ -562,6 +603,16 @@ it('retries deletion only against its original identity after the selected style
   const original = (await external.load()).records[0]!;
   const mounted = mountEditableTitle();
   await mounted.render();
+  const personalDisclosure = [
+    ...host.querySelectorAll<HTMLDetailsElement>('[data-ui="gallery.videoReview.disclosure"]'),
+  ].find((node) =>
+    node
+      .querySelector('summary')
+      ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+  )!;
+  await act(async () => {
+    personalDisclosure.querySelector('summary')!.click();
+  });
   await chooseTemplate(first.name);
   act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
   act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Новый черновик'));
@@ -1131,3 +1182,3237 @@ it('moves projected content text with pointer and keyboard and cancels invalid p
   act(() => key(badPolygon, 'ArrowRight', true));
   expect(editor.commitGesture).toHaveBeenCalledTimes(2);
 });
+
+it(
+  'keeps My templates collapsed by default, preserves template label after manual edits, ' +
+    'and resets via changeText',
+  async () => {
+    const profile = templateProfile();
+    const mounted = mountEditableTitle();
+    await mounted.render();
+    const personalDisclosure = [
+      ...host.querySelectorAll<HTMLDetailsElement>('[data-ui="gallery.videoReview.disclosure"]'),
+    ].find((node) =>
+      node
+        .querySelector('summary')
+        ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+    );
+    expect(personalDisclosure).not.toBeNull();
+    expect(personalDisclosure?.open).toBe(false);
+    expect(personalDisclosure?.querySelector('fieldset')?.querySelector('legend')).toBeNull();
+
+    // Built-in template stays visible in the trigger after a manual typography edit and can be reapplied.
+    const markerLabel = labels('gallery.videoReview.annotationTextTemplate_marker');
+    await chooseTemplate(markerLabel);
+    expectTemplate(markerLabel);
+    setValue('gallery.videoReview.annotationTextFontSize', '14');
+    expectTemplate(markerLabel);
+    expect(host.querySelector('.review-text-template-label')).toBeNull();
+    await chooseTemplate(markerLabel);
+    expect(mounted.read().fontSize).toBe(reviewBuiltinTextTemplates.marker.fontSize);
+
+    // Personal template stays visible in the trigger after a manual edit without a stray duplicate span.
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Custom Look'));
+    await act(async () =>
+      button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click()
+    );
+    expectTemplate('Custom Look');
+    setValue('gallery.videoReview.annotationTextFontSize', '16');
+    expectTemplate('Custom Look');
+    expect(host.querySelector('.review-text-template-label')).toBeNull();
+    expect(profile.read()).toMatchObject({ records: [{ name: 'Custom Look' }] });
+
+    // Reset action restores clean template while preserving text, timing, and transform.
+    const beforeReset = mounted.read();
+    const reset = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]');
+    expect(reset).not.toBeNull();
+    act(() => reset!.click());
+    expect(mounted.read()).toMatchObject({
+      text: beforeReset.text,
+      start: beforeReset.start,
+      end: beforeReset.end,
+      transform: beforeReset.transform,
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    });
+  }
+);
+
+it(
+  'renders showStatus toggles, dependent parameter insets, separated motion phases, ' +
+    'notices, and remembers tabs',
+  async () => {
+    const { editor } = fixture();
+    const clipA = {
+      ...title,
+      id: 'clip-a',
+      appearance: {
+        ...reviewBuiltinTextTemplates.marker.appearance,
+        outline: { ...reviewBuiltinTextTemplates.marker.appearance.outline, enabled: true },
+        shadow: { ...reviewBuiltinTextTemplates.marker.appearance.shadow, enabled: true },
+      },
+      entrance: { ...title.entrance, preset: 'slide' as const },
+      loop: { ...title.loop, preset: 'shine' as const },
+      exit: { ...title.exit, preset: 'fade' as const },
+    };
+    const clipB = {
+      ...title,
+      id: 'clip-b',
+      appearance: {
+        ...reviewBuiltinTextTemplates.clean.appearance,
+        background: {
+          ...reviewBuiltinTextTemplates.clean.appearance.background,
+          mode: 'none' as const,
+        },
+        outline: { ...reviewBuiltinTextTemplates.clean.appearance.outline, enabled: false },
+        shadow: { ...reviewBuiltinTextTemplates.clean.appearance.shadow, enabled: false },
+      },
+    };
+
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation value="all">
+          <ReviewAnnotationTextInspector
+            clip={clipA}
+            busy={false}
+            editor={{ ...editor, failure: 'save' }}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+    // Canonical notice classes for error and unavailable attachment status.
+    expect(host.querySelector('.review-inspector-notice[role="alert"]')).not.toBeNull();
+    expect(host.querySelector('.review-inspector-notice[role="status"]')).not.toBeNull();
+
+    // showStatus renders status parameter rows for Show annotation, Outline, and Shadow.
+    for (const keyName of [
+      'gallery.videoReview.annotationEnabled',
+      'gallery.videoReview.annotationTextOutline',
+      'gallery.videoReview.annotationTextShadow',
+    ] as const) {
+      const toggle = button(labels(keyName));
+      expect(toggle.closest('.sniptale-status-parameter')).not.toBeNull();
+    }
+
+    // Dependent fields under Background, Outline, Shadow and motion phases use .review-annotation-dependent.
+    const dependents = host.querySelectorAll('.review-annotation-dependent');
+    expect(dependents.length).toBeGreaterThanOrEqual(6);
+
+    // Separated Entrance / Hold / Exit phase fieldsets.
+    const phases = host.querySelectorAll('fieldset.review-text-motion-phase');
+    expect(phases).toHaveLength(3);
+
+    // Clean clip collapses Background and Effects by default while keeping Font open.
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation value="all">
+          <ReviewAnnotationTextInspector key={clipB.id} clip={clipB} busy={false} editor={editor} />
+        </ReviewInspectorPresentation>
+      )
+    );
+    const disclosureByLabel = (name: string) =>
+      [
+        ...host.querySelectorAll<HTMLDetailsElement>('[data-ui="gallery.videoReview.disclosure"]'),
+      ].find((node) => node.querySelector('summary')?.textContent?.trim() === name);
+    expect(disclosureByLabel(labels('gallery.videoReview.annotationTextFont'))?.open).toBe(true);
+    expect(disclosureByLabel(labels('gallery.videoReview.annotationTextBackground'))?.open).toBe(
+      false
+    );
+    expect(disclosureByLabel(labels('gallery.videoReview.annotationTextEffects'))?.open).toBe(
+      false
+    );
+
+    // rememberSection={true} preserves the active tab when switching between text clips.
+    function SwitchHarness() {
+      const [active, setActive] = useState<'a' | 'b'>('a');
+      return (
+        <ReviewInspectorPresentation
+          value="sections"
+          section="selected"
+          selectionScope="annotation-text"
+        >
+          <button data-switch-clip onClick={() => setActive(active === 'a' ? 'b' : 'a')}>
+            Switch
+          </button>
+          <ReviewAnnotationTextInspector
+            key={active}
+            clip={active === 'a' ? clipA : clipB}
+            busy={false}
+            editor={editor}
+          />
+        </ReviewInspectorPresentation>
+      );
+    }
+    act(() => root.render(<SwitchHarness />));
+    const animationTab = [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find((tab) =>
+      tab.textContent?.includes(labels('gallery.videoReview.annotationTextMotion'))
+    )!;
+    act(() => animationTab.click());
+    expect(host.querySelector('[data-section="animation"]')).not.toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>('[data-switch-clip]')!.click());
+    expect(host.querySelector('[data-section="animation"]')).not.toBeNull();
+  }
+);
+
+it('tracks active text template across manual edits and history revert without overwriting user values', async () => {
+  const { editor } = fixture();
+  const initialClean = {
+    ...title,
+    id: 'clip-history',
+    text: 'User authored title',
+    color: reviewBuiltinTextTemplates.clean.color,
+    fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+    appearance: reviewBuiltinTextTemplates.clean.appearance,
+    entrance: reviewBuiltinTextTemplates.clean.entrance,
+    loop: reviewBuiltinTextTemplates.clean.loop,
+    exit: reviewBuiltinTextTemplates.clean.exit,
+  };
+  const markerClip = {
+    ...initialClean,
+    color: reviewBuiltinTextTemplates.marker.color,
+    fontSize: reviewBuiltinTextTemplates.marker.fontSize,
+    appearance: reviewBuiltinTextTemplates.marker.appearance,
+    entrance: reviewBuiltinTextTemplates.marker.entrance,
+    loop: reviewBuiltinTextTemplates.marker.loop,
+    exit: reviewBuiltinTextTemplates.marker.exit,
+  };
+  const markerWithCustomOutline = {
+    ...markerClip,
+    appearance: {
+      ...markerClip.appearance,
+      outline: { ...markerClip.appearance.outline, enabled: true, width: 0.12 },
+    },
+  };
+  const cleanWithCustomColor = {
+    ...initialClean,
+    color: '#123456',
+  };
+
+  let current: typeof title = initialClean;
+  const renderCurrent = () => {
+    act(() =>
+      root.render(
+        <ReviewInspectorPresentation value="all">
+          <ReviewAnnotationTextInspector
+            key={initialClean.id}
+            clip={current}
+            busy={false}
+            editor={{
+              ...editor,
+              changeText: (_id, edit) => {
+                current = edit(current);
+              },
+            }}
+          />
+        </ReviewInspectorPresentation>
+      )
+    );
+  };
+  const presetValue = () =>
+    button(labels('gallery.videoReview.annotationTextTemplates'))
+      .querySelector('.review-preset-trigger-value')
+      ?.textContent?.trim();
+
+  renderCurrent();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+
+  // Apply Marker template, then manually edit Outline: Marker stays active and user values remain intact.
+  current = markerClip;
+  renderCurrent();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+  current = markerWithCustomOutline;
+  renderCurrent();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+  expect(current.text).toBe('User authored title');
+  expect(current.appearance?.outline.enabled).toBe(true);
+
+  // History revert back to Clean updates tracked active template to Clean.
+  current = initialClean;
+  renderCurrent();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+
+  // Subsequent manual edit on Clean preserves Clean (not stale Marker) without replacing user values.
+  current = cleanWithCustomColor;
+  renderCurrent();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+  expect(current.color).toBe('#123456');
+  expect(current.text).toBe('User authored title');
+});
+
+it('restores customized prior text template across Undo, Redo, divergent edit, and catalog deletion', async () => {
+  const profile = templateProfile();
+  const external = createBrowserReviewTextTemplateStorage();
+  const personalStyle = {
+    ...reviewBuiltinTextTemplates.editorial,
+    fontSize: 0.12,
+  };
+  const personalRecord = {
+    id: crypto.randomUUID(),
+    name: 'Editorial Accent',
+    template: personalStyle,
+  };
+  await external.change({ ...personalRecord, type: 'create', afterDeletion: null });
+
+  const { editor } = fixture();
+  const cleanClip = {
+    ...title,
+    id: 'clip-branch',
+    text: 'Branch title',
+    color: reviewBuiltinTextTemplates.clean.color,
+    fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+    appearance: reviewBuiltinTextTemplates.clean.appearance,
+    entrance: reviewBuiltinTextTemplates.clean.entrance,
+    loop: reviewBuiltinTextTemplates.clean.loop,
+    exit: reviewBuiltinTextTemplates.clean.exit,
+  };
+  const otherClip = { ...cleanClip, id: 'clip-other', text: 'Other clip' };
+  const baseContent = createQuickEditAdvancedContent();
+  const makeLane = (clip: typeof title, extra = otherClip) => ({
+    ...baseContent,
+    annotationEffects: { enabled: true, instances: [], textClips: [clip, extra] },
+  });
+
+  let current: typeof title = cleanClip;
+  let history: ReviewOperation[] = [];
+  let cursor = 0;
+  let nextOpSeq = 1;
+  const changeSpy = vi.fn();
+
+  const commit = (next: typeof title) => {
+    const seq = nextOpSeq++;
+    const op: ReviewOperation = {
+      id: `op-${seq}`,
+      at: seq,
+      target: 'advancedContent',
+      before: makeLane(current),
+      after: makeLane(next),
+    };
+    history = [...history.slice(0, cursor), op];
+    cursor = history.length;
+    current = next;
+  };
+  const undo = () => {
+    const op = history[cursor - 1];
+    if (!op || op.target !== 'advancedContent') throw new Error('Nothing to undo');
+    cursor -= 1;
+    current = op.before.annotationEffects!.textClips!.find((c) => c.id === cleanClip.id)!;
+  };
+  const redo = () => {
+    const op = history[cursor];
+    if (!op || op.target !== 'advancedContent') throw new Error('Nothing to redo');
+    cursor += 1;
+    current = op.after.annotationEffects!.textClips!.find((c) => c.id === cleanClip.id)!;
+  };
+
+  const renderState = async () => {
+    await act(async () => {
+      root.render(
+        <ReviewInspectorPresentation value="all">
+          <ReviewAnnotationTextInspector
+            key={cleanClip.id}
+            clip={current}
+            history={{ history, cursor }}
+            busy={false}
+            editor={{
+              ...editor,
+              lane: { enabled: true, instances: [], textClips: [current, otherClip] },
+              previewLane: { enabled: true, instances: [], textClips: [current, otherClip] },
+              changeText: (_id, edit) => {
+                changeSpy();
+                commit(edit(current));
+              },
+            }}
+          />
+        </ReviewInspectorPresentation>
+      );
+    });
+  };
+  const presetValue = () =>
+    button(labels('gallery.videoReview.annotationTextTemplates'))
+      .querySelector('.review-preset-trigger-value')
+      ?.textContent?.trim();
+
+  await renderState();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+
+  // Apply Marker, customize outline so no exact template matches, then apply Block.
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+  await renderState();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+  act(() => button(labels('gallery.videoReview.annotationTextOutline')).click());
+  await renderState();
+  const customizedMarker = current;
+  expect(customizedMarker.appearance?.outline.enabled).toBe(true);
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_block'));
+  await renderState();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_block'));
+
+  // Undo returns to customized Marker without mutating style; chooser must show Marker (not Block).
+  changeSpy.mockClear();
+  undo();
+  await renderState();
+  expect(changeSpy).not.toHaveBeenCalled();
+  expect(current).toEqual(customizedMarker);
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+  // Redo returns to Block without mutating style.
+  redo();
+  await renderState();
+  expect(changeSpy).not.toHaveBeenCalled();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_block'));
+
+  // Undo back to customized Marker, then make a divergent custom edit (font size).
+  undo();
+  await renderState();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+  setValue('gallery.videoReview.annotationTextFontSize', '14');
+  await renderState();
+  expect(current.appearance?.outline.enabled).toBe(true);
+  expect(current.fontSize).toBe(0.14);
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+  // Reapplying the shown Marker template restores exact Marker style.
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+  await renderState();
+  expect(current.appearance?.outline.enabled).toBe(
+    reviewBuiltinTextTemplates.marker.appearance.outline.enabled
+  );
+  expect(current.fontSize).toBe(reviewBuiltinTextTemplates.marker.fontSize);
+
+  // Personal template survives customization + second template + Undo, and clears if deleted from catalog.
+  await chooseTemplate(personalRecord.name);
+  await renderState();
+  expect(presetValue()).toBe(personalRecord.name);
+  act(() => button(labels('gallery.videoReview.annotationTextOutline')).click());
+  await renderState();
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_clean'));
+  await renderState();
+  expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+  undo();
+  await renderState();
+  expect(presetValue()).toBe(personalRecord.name);
+
+  // Deleting the personal record from profile storage removes it as an active restored choice.
+  const loaded = (await external.load()).records[0]!;
+  await external.change({ type: 'delete', id: loaded.id, previous: loaded.revision });
+  await act(async () => profile.listen('local'));
+  await renderState();
+  expect(presetValue()).not.toBe(personalRecord.name);
+});
+
+it('surfaces initial profile catalog read failure outside closed disclosure and recovers on Reload', async () => {
+  const profile = templateProfile();
+  const external = createBrowserReviewTextTemplateStorage();
+  const saved = {
+    id: crypto.randomUUID(),
+    name: 'Saved Brand',
+    template: { ...reviewBuiltinTextTemplates.marker, fontSize: 0.13 },
+  };
+  await external.change({ ...saved, type: 'create', afterDeletion: null });
+  profile.failRead(true);
+
+  const mounted = mountEditableTitle();
+  await mounted.render();
+
+  const personalDisclosure = [
+    ...host.querySelectorAll<HTMLDetailsElement>('[data-ui="gallery.videoReview.disclosure"]'),
+  ].find((node) =>
+    node
+      .querySelector('summary')
+      ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+  )!;
+  expect(personalDisclosure).not.toBeNull();
+  expect(personalDisclosure.open).toBe(false);
+
+  // Alert and Reload button must be visible outside the closed disclosure, with no duplicate alerts.
+  const alerts = [...host.querySelectorAll<HTMLElement>('[role="alert"]')];
+  expect(alerts).toHaveLength(1);
+  const alert = alerts[0]!;
+  expect(personalDisclosure.contains(alert)).toBe(false);
+  expect(alert.textContent).toContain(labels('gallery.videoReview.annotationTextTemplateFailed'));
+  const reload = alert.querySelector<HTMLButtonElement>(
+    `button[aria-label="${labels('gallery.videoReview.annotationTextTemplatesReloadList')}"]`
+  );
+  expect(reload).not.toBeNull();
+
+  // Built-in templates remain usable while profile catalog read is unavailable.
+  await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+  expectTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+  // Opening the disclosure while failed must not duplicate the alert.
+  act(() => {
+    personalDisclosure.open = true;
+  });
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+
+  // Closing again and clicking Reload recovers the catalog and removes the alert.
+  act(() => {
+    personalDisclosure.open = false;
+  });
+  profile.failRead(false);
+  await act(async () => reload!.click());
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  await chooseTemplate(saved.name);
+  expectTemplate(saved.name);
+});
+
+it(
+  'preserves explicit personal template identity for duplicate styles across Undo, Redo, ' +
+    'divergent edits, history replacement, and deletion',
+  async () => {
+    const profile = templateProfile();
+    const external = createBrowserReviewTextTemplateStorage();
+    const { editor } = fixture();
+    const cleanClip = {
+      ...title,
+      id: 'clip-dup',
+      text: 'Duplicate style title',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const otherClip = { ...cleanClip, id: 'clip-dup-other', text: 'Other clip' };
+    const baseContent = createQuickEditAdvancedContent();
+    const makeLane = (clip: typeof title, extra: typeof title) => ({
+      ...baseContent,
+      annotationEffects: { enabled: true, instances: [], textClips: [clip, extra] },
+    });
+
+    let current: typeof title = cleanClip;
+    let currentOther: typeof title = otherClip;
+    let history: ReviewOperation[] = [];
+    let cursor = 0;
+    let nextOpSeq = 1;
+    const changeSpy = vi.fn();
+
+    const commitClips = (nextCurrent: typeof title, nextOther = currentOther) => {
+      const op: ReviewOperation = {
+        id: `op-seq-${nextOpSeq++}`,
+        at: nextOpSeq,
+        target: 'advancedContent',
+        before: makeLane(current, currentOther),
+        after: makeLane(nextCurrent, nextOther),
+      };
+      history = [...history.slice(0, cursor), op];
+      cursor = history.length;
+      current = nextCurrent;
+      currentOther = nextOther;
+    };
+    const undo = () => {
+      const op = history[cursor - 1];
+      if (!op || op.target !== 'advancedContent') throw new Error('Nothing to undo');
+      cursor -= 1;
+      current = op.before.annotationEffects!.textClips!.find((c) => c.id === cleanClip.id)!;
+      currentOther = op.before.annotationEffects!.textClips!.find((c) => c.id === otherClip.id)!;
+    };
+    const redo = () => {
+      const op = history[cursor];
+      if (!op || op.target !== 'advancedContent') throw new Error('Nothing to redo');
+      cursor += 1;
+      current = op.after.annotationEffects!.textClips!.find((c) => c.id === cleanClip.id)!;
+      currentOther = op.after.annotationEffects!.textClips!.find((c) => c.id === otherClip.id)!;
+    };
+
+    const readAcceptedCapture = (): import('./use-advanced-content').ReviewContentCapture => {
+      const checkpoint = cursor === 0 ? null : history[cursor - 1]!.id;
+      const outcome = { status: 'accepted' as const, checkpoint };
+      return {
+        id: cursor,
+        readOutcome: () => outcome,
+        subscribe: () => () => undefined,
+      };
+    };
+    const identityStore = createReviewTextTemplateIdentityStore();
+    const renderClip = async (
+      target: typeof title = current,
+      workspaceScope = { aggregateId: 'agg-1', sourceAssetId: 'src-1' }
+    ) => {
+      await act(async () => {
+        root.render(
+          <ReviewTextTemplateIdentityContext value={identityStore}>
+            <ReviewInspectorPresentation value="all">
+              <ReviewAnnotationTextInspector
+                key={`${workspaceScope.sourceAssetId}:${target.id}`}
+                clip={target}
+                history={{ history, cursor, ...workspaceScope }}
+                busy={false}
+                editor={{
+                  ...editor,
+                  lane: { enabled: true, instances: [], textClips: [current, currentOther] },
+                  previewLane: { enabled: true, instances: [], textClips: [current, currentOther] },
+                  readContentCapture: readAcceptedCapture,
+                  readPendingContentCaptures: () => [],
+                  changeText: (id, edit, onAdmitted) => {
+                    changeSpy();
+                    if (id === current.id) commitClips(edit(current), currentOther);
+                    else commitClips(current, edit(currentOther));
+                    onAdmitted?.(readAcceptedCapture());
+                  },
+                }}
+              />
+            </ReviewInspectorPresentation>
+          </ReviewTextTemplateIdentityContext>
+        );
+      });
+    };
+    const renderUnmounted = async () => {
+      await act(async () => {
+        root.render(
+          <ReviewTextTemplateIdentityContext value={identityStore}>
+            <div data-ui="gallery.videoReview.editHistory" />
+          </ReviewTextTemplateIdentityContext>
+        );
+      });
+    };
+    const presetValue = () =>
+      button(labels('gallery.videoReview.annotationTextTemplates'))
+        .querySelector('.review-preset-trigger-value')
+        ?.textContent?.trim();
+    const personalActionsGroup = (name: string) =>
+      host.querySelector<HTMLElement>(`.review-text-template-actions[aria-label="${name}"]`);
+    const updateButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+      );
+    const deleteButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateDelete')}"]`
+      );
+
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+
+    // 1. Apply built-in Marker, save exact style as 'Brand Marker' without altering it.
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Brand Marker'));
+    await act(async () =>
+      button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click()
+    );
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker');
+    expect(personalActionsGroup('Brand Marker')).not.toBeNull();
+    expect(updateButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+
+    // 1b. Manual Outline on then off returns to the exact duplicate signature without dropping Brand Marker.
+    act(() => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await renderClip();
+    expect(current.appearance?.outline.enabled).toBe(true);
+    expect(presetValue()).toBe('Brand Marker');
+
+    act(() => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await renderClip();
+    expect(current.appearance?.outline.enabled).toBe(false);
+    expect(presetValue()).toBe('Brand Marker');
+    expect(personalActionsGroup('Brand Marker')).not.toBeNull();
+    expect(updateButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+
+    // Manual edit that happens to match Clean appearance must not silently switch away from Brand Marker.
+    commitClips({
+      ...current,
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    });
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker');
+    expect(updateButton()).not.toBeNull();
+    undo();
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker');
+
+    // 2. Customize Outline, interleave another clip edit, apply Block, then navigate via Edit History (unmount/remount).
+    act(() => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await renderClip();
+    const customizedBrand = current;
+    expect(customizedBrand.appearance?.outline.enabled).toBe(true);
+    expect(presetValue()).toBe('Brand Marker');
+
+    commitClips(current, { ...currentOther, text: 'Edited other clip' });
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker');
+
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_block'));
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_block'));
+    expect(updateButton()).toBeNull();
+
+    changeSpy.mockClear();
+    const storageBeforeUndo = structuredClone(profile.read());
+    await renderUnmounted();
+    undo();
+    await renderClip();
+    expect(changeSpy).not.toHaveBeenCalled();
+    expect(profile.read()).toEqual(storageBeforeUndo);
+    expect(current).toEqual(customizedBrand);
+    expect(presetValue()).toBe('Brand Marker');
+    expect(personalActionsGroup('Brand Marker')).not.toBeNull();
+    expect(updateButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+
+    // Switching selected clip A -> B -> A preserves Brand Marker on A, and another workspace does not inherit it.
+    await renderClip(currentOther);
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+    await renderClip(current, { aggregateId: 'agg-other', sourceAssetId: 'src-other' });
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    expect(updateButton()).toBeNull();
+    await renderClip(current);
+    expect(presetValue()).toBe('Brand Marker');
+    expect(personalActionsGroup('Brand Marker')).not.toBeNull();
+    expect(updateButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+
+    // Redo restores Block without writes. Undo and a divergent edit keep Brand Marker.
+    // Reset intentionally switches to Clean.
+    redo();
+    await renderClip();
+    expect(changeSpy).not.toHaveBeenCalled();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_block'));
+    expect(updateButton()).toBeNull();
+
+    undo();
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker');
+    setValue('gallery.videoReview.annotationTextFontSize', '14');
+    await renderClip();
+    expect(current.appearance?.outline.enabled).toBe(true);
+    expect(current.fontSize).toBe(0.14);
+    expect(presetValue()).toBe('Brand Marker');
+    expect(personalActionsGroup('Brand Marker')).not.toBeNull();
+
+    const resetButton = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]')!;
+    expect(resetButton).not.toBeNull();
+    act(() => resetButton.click());
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+    expect(updateButton()).toBeNull();
+    expect(deleteButton()).toBeNull();
+    undo();
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker');
+    expect(updateButton()).not.toBeNull();
+    redo();
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+    undo();
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker');
+
+    // 4. Two personal templates with identical Marker values under distinct UUIDs.
+    const brandMarker = (await external.load()).records[0]!;
+    const secondRecord = {
+      id: crypto.randomUUID(),
+      name: 'Brand Marker Copy',
+      template: reviewBuiltinTextTemplates.marker,
+    };
+    await external.change({ ...secondRecord, type: 'create', afterDeletion: null });
+    await act(async () => profile.listen('local'));
+    await renderClip();
+
+    await chooseTemplate('Brand Marker Copy');
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker Copy');
+    expect(personalActionsGroup('Brand Marker Copy')).not.toBeNull();
+
+    act(() => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await renderClip();
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_block'));
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_block'));
+
+    changeSpy.mockClear();
+    undo();
+    await renderClip();
+    expect(changeSpy).not.toHaveBeenCalled();
+    expect(presetValue()).toBe('Brand Marker Copy');
+    expect(personalActionsGroup('Brand Marker Copy')).not.toBeNull();
+
+    redo();
+    await renderClip();
+    expect(changeSpy).not.toHaveBeenCalled();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_block'));
+
+    undo();
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker Copy');
+
+    // Deleting active duplicate personal preset removes only its UUID and clears its actions.
+    await act(async () => deleteButton()!.click());
+    await renderClip();
+    expect((await external.load()).records.map((r) => r.id)).toEqual([brandMarker.id]);
+    expect(presetValue()).not.toBe('Brand Marker Copy');
+    expect(personalActionsGroup('Brand Marker Copy')).toBeNull();
+
+    // 5. Replacing history at the same cursor index must not reuse an older operation's choice.
+    while (cursor > 0) undo();
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+
+    await chooseTemplate('Brand Marker');
+    await renderClip();
+    expect(presetValue()).toBe('Brand Marker');
+    act(() => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await renderClip();
+
+    undo();
+    undo();
+    await renderClip();
+    expect(cursor).toBe(0);
+
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    act(() => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await renderClip();
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_block'));
+    await renderClip();
+    undo();
+    await renderClip();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    expect(updateButton()).toBeNull();
+    expect(deleteButton()).toBeNull();
+
+    // 6. Other clip with Marker style does not inherit this clip's personal choice.
+    const otherMarker = {
+      ...currentOther,
+      color: reviewBuiltinTextTemplates.marker.color,
+      fontSize: reviewBuiltinTextTemplates.marker.fontSize,
+      appearance: reviewBuiltinTextTemplates.marker.appearance,
+      entrance: reviewBuiltinTextTemplates.marker.entrance,
+      loop: reviewBuiltinTextTemplates.marker.loop,
+      exit: reviewBuiltinTextTemplates.marker.exit,
+    };
+    commitClips(current, otherMarker);
+    await renderClip(currentOther);
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    expect(updateButton()).toBeNull();
+  }
+);
+
+it('preserves default built-in fallback for reopened histories without explicit choice', async () => {
+  templateProfile();
+  const external = createBrowserReviewTextTemplateStorage();
+  await external.change({
+    id: crypto.randomUUID(),
+    name: 'Brand Marker',
+    template: reviewBuiltinTextTemplates.marker,
+    type: 'create',
+    afterDeletion: null,
+  });
+
+  const { editor } = fixture();
+  const cleanClip = {
+    ...title,
+    id: 'clip-reopened',
+    color: reviewBuiltinTextTemplates.clean.color,
+    fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+    appearance: reviewBuiltinTextTemplates.clean.appearance,
+    entrance: reviewBuiltinTextTemplates.clean.entrance,
+    loop: reviewBuiltinTextTemplates.clean.loop,
+    exit: reviewBuiltinTextTemplates.clean.exit,
+  };
+  const markerClip = {
+    ...cleanClip,
+    color: reviewBuiltinTextTemplates.marker.color,
+    fontSize: reviewBuiltinTextTemplates.marker.fontSize,
+    appearance: reviewBuiltinTextTemplates.marker.appearance,
+    entrance: reviewBuiltinTextTemplates.marker.entrance,
+    loop: reviewBuiltinTextTemplates.marker.loop,
+    exit: reviewBuiltinTextTemplates.marker.exit,
+  };
+  const customizedMarker = {
+    ...markerClip,
+    appearance: {
+      ...markerClip.appearance,
+      outline: { ...markerClip.appearance.outline, enabled: true },
+    },
+  };
+  const blockClip = {
+    ...cleanClip,
+    color: reviewBuiltinTextTemplates.block.color,
+    fontSize: reviewBuiltinTextTemplates.block.fontSize,
+    appearance: reviewBuiltinTextTemplates.block.appearance,
+    entrance: reviewBuiltinTextTemplates.block.entrance,
+    loop: reviewBuiltinTextTemplates.block.loop,
+    exit: reviewBuiltinTextTemplates.block.exit,
+  };
+  const baseContent = createQuickEditAdvancedContent();
+  const laneOf = (clip: typeof title) => ({
+    ...baseContent,
+    annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+  });
+  const reopenedHistory: ReviewOperation[] = [
+    {
+      id: 'reopened-op-1',
+      at: 1,
+      target: 'advancedContent',
+      before: laneOf(cleanClip),
+      after: laneOf(markerClip),
+    },
+    {
+      id: 'reopened-op-2',
+      at: 2,
+      target: 'advancedContent',
+      before: laneOf(markerClip),
+      after: laneOf(customizedMarker),
+    },
+    {
+      id: 'reopened-op-3',
+      at: 3,
+      target: 'advancedContent',
+      before: laneOf(customizedMarker),
+      after: laneOf(blockClip),
+    },
+  ];
+  const changeSpy = vi.fn();
+
+  await act(async () => {
+    root.render(
+      <ReviewInspectorPresentation value="all">
+        <ReviewAnnotationTextInspector
+          key={cleanClip.id}
+          clip={customizedMarker}
+          history={{ history: reopenedHistory, cursor: 2 }}
+          busy={false}
+          editor={{ ...editor, changeText: changeSpy }}
+        />
+      </ReviewInspectorPresentation>
+    );
+  });
+
+  const value = button(labels('gallery.videoReview.annotationTextTemplates'))
+    .querySelector('.review-preset-trigger-value')
+    ?.textContent?.trim();
+  expect(value).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+  expect(
+    host.querySelector(
+      `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+    )
+  ).toBeNull();
+  expect(changeSpy).not.toHaveBeenCalled();
+});
+
+it(
+  'keeps delete, stale-delete, and save/update recovery readable and operable when My templates ' +
+    'closes while pending',
+  async () => {
+    let storage: Record<string, unknown> = {};
+    let holdSet: (() => void) | null = null;
+    let rejectNextSet = false;
+    const changes = {
+      addListener: vi.fn<(listener: (value: object, area: string) => void) => void>(),
+      removeListener: vi.fn(),
+    };
+    vi.stubGlobal('chrome', {
+      runtime: {},
+      storage: {
+        onChanged: changes,
+        local: {
+          get: (_keys: string[] | null, callback: (record: object) => void) => {
+            callback(storage);
+          },
+          set: (next: Record<string, unknown>, callback: () => void) => {
+            const finish = () => {
+              if (rejectNextSet) {
+                rejectNextSet = false;
+                throw new Error('Storage offline');
+              }
+              storage = { ...storage, ...next };
+              callback();
+            };
+            if (holdSet) {
+              const release = finish;
+              holdSet = release;
+              return;
+            }
+            finish();
+          },
+        },
+      },
+    });
+    let releaseLock: (() => void) | null = null;
+    let lockDone: Promise<void> = Promise.resolve();
+    let holdLock = false;
+    installPersistenceLockManagerForTests({
+      request: async (_name, _options, task) => {
+        if (holdLock) {
+          holdLock = false;
+          let finish!: () => void;
+          lockDone = new Promise<void>((resolve) => {
+            finish = resolve;
+          });
+          await new Promise<void>((resolve) => {
+            releaseLock = resolve;
+          });
+          try {
+            return await task({});
+          } finally {
+            finish();
+          }
+        }
+        return task({});
+      },
+    });
+    const releaseHeldSave = async () => {
+      expect(releaseLock).not.toBeNull();
+      await act(async () => {
+        const release = releaseLock!;
+        releaseLock = null;
+        release();
+        await lockDone;
+      });
+    };
+
+    const external = createBrowserReviewTextTemplateStorage();
+    const saved = {
+      id: crypto.randomUUID(),
+      name: 'Brand Style',
+      template: { ...reviewBuiltinTextTemplates.marker, fontSize: 0.13 },
+    };
+    await external.change({ ...saved, type: 'create', afterDeletion: null });
+
+    const mounted = mountEditableTitle();
+    await mounted.render();
+    await chooseTemplate(saved.name);
+
+    const personalDisclosure = () =>
+      [
+        ...host.querySelectorAll<HTMLDetailsElement>('[data-ui="gallery.videoReview.disclosure"]'),
+      ].find((node) =>
+        node
+          .querySelector('summary')
+          ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+      )!;
+
+    // 1. Delete rejected while My templates closes during pending operation.
+    act(() => {
+      personalDisclosure().open = true;
+    });
+    holdLock = true;
+    rejectNextSet = true;
+    act(() => {
+      button(labels('gallery.videoReview.annotationTextTemplateDelete')).click();
+    });
+    act(() => {
+      personalDisclosure().open = false;
+    });
+    await releaseHeldSave();
+
+    const deleteAlerts = [...host.querySelectorAll<HTMLElement>('[role="alert"]')];
+    expect(deleteAlerts).toHaveLength(1);
+    expect(personalDisclosure().contains(deleteAlerts[0]!)).toBe(false);
+    expect(deleteAlerts[0]!.textContent).toContain(saved.name);
+    const retryDeleteLabel = labels(
+      'gallery.videoReview.annotationTextTemplateDeleteNamed'
+    ).replace('{name}', saved.name);
+    expect(
+      deleteAlerts[0]!.querySelector(`button[aria-label="${retryDeleteLabel}"]`)
+    ).not.toBeNull();
+    const dismissBtn = deleteAlerts[0]!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateDismiss')}"]`
+    );
+    expect(dismissBtn).not.toBeNull();
+    act(() => dismissBtn!.click());
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+
+    // 2. Stale-revision delete while My templates closes during pending operation; retry while closed.
+    act(() => {
+      personalDisclosure().open = true;
+    });
+    const currentBefore = (await external.load()).records[0]!;
+    holdLock = true;
+    act(() => {
+      button(labels('gallery.videoReview.annotationTextTemplateDelete')).click();
+    });
+    act(() => {
+      personalDisclosure().open = false;
+    });
+    // Mutate storage directly to simulate another window updating the record before our lock runs.
+    const nextRevision = crypto.randomUUID();
+    storage = {
+      [ANNOTATION_TEXT_TEMPLATES_KEY]: {
+        version: 1,
+        deletionRevision: null,
+        records: [{ ...currentBefore, name: 'Brand Style v2', revision: nextRevision }],
+      },
+    };
+    await releaseHeldSave();
+
+    const staleAlerts = [...host.querySelectorAll<HTMLElement>('[role="alert"]')];
+    expect(staleAlerts).toHaveLength(1);
+    expect(personalDisclosure().contains(staleAlerts[0]!)).toBe(false);
+    expect(staleAlerts[0]!.textContent).toContain('Brand Style v2');
+    const retryUpdatedLabel = labels(
+      'gallery.videoReview.annotationTextTemplateDeleteNamed'
+    ).replace('{name}', 'Brand Style v2');
+    const retryUpdatedBtn = staleAlerts[0]!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${retryUpdatedLabel}"]`
+    );
+    expect(retryUpdatedBtn).not.toBeNull();
+    await act(async () => retryUpdatedBtn!.click());
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    expect((await external.load()).records).toHaveLength(0);
+
+    // 3. Save rejected while My templates closes during pending operation; retry while closed.
+    act(() => {
+      personalDisclosure().open = true;
+    });
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Collapsed Save'));
+    holdLock = true;
+    rejectNextSet = true;
+    act(() => {
+      button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click();
+    });
+    act(() => {
+      personalDisclosure().open = false;
+    });
+    await releaseHeldSave();
+
+    const writeAlerts = [...host.querySelectorAll<HTMLElement>('[role="alert"]')];
+    expect(writeAlerts).toHaveLength(1);
+    expect(personalDisclosure().contains(writeAlerts[0]!)).toBe(false);
+    expect(writeAlerts[0]!.textContent).toContain(
+      labels('gallery.videoReview.annotationTextTemplateFailed')
+    );
+    expect(writeAlerts[0]!.textContent).toContain('Collapsed Save');
+    const retrySaveBtn = writeAlerts[0]!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+    );
+    expect(retrySaveBtn).not.toBeNull();
+    await act(async () => retrySaveBtn!.click());
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    expect((await external.load()).records).toMatchObject([{ name: 'Collapsed Save' }]);
+    expect(personalDisclosure().open).toBe(false);
+
+    // 4. Stale-revision Update conflict while My templates closes during pending operation.
+    const savedForUpdate = (await external.load()).records[0]!;
+    act(() => {
+      personalDisclosure().open = true;
+    });
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
+    act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'My Renamed Draft'));
+    holdLock = true;
+    act(() => {
+      button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click();
+    });
+    act(() => {
+      personalDisclosure().open = false;
+    });
+    storage = {
+      [ANNOTATION_TEXT_TEMPLATES_KEY]: {
+        version: 1,
+        deletionRevision: null,
+        records: [
+          {
+            ...savedForUpdate,
+            name: 'External Renamed',
+            revision: crypto.randomUUID(),
+          },
+        ],
+      },
+    };
+    await releaseHeldSave();
+
+    const conflictAlerts = [...host.querySelectorAll<HTMLElement>('[role="alert"]')];
+    expect(conflictAlerts).toHaveLength(1);
+    expect(personalDisclosure().contains(conflictAlerts[0]!)).toBe(false);
+    expect(conflictAlerts[0]!.textContent).toContain('External Renamed');
+    expect(conflictAlerts[0]!.textContent).toContain(
+      labels('gallery.videoReview.annotationTextTemplateChanged')
+    );
+    const reloadConflictBtn = conflictAlerts[0]!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateReload')}"]`
+    );
+    expect(reloadConflictBtn).not.toBeNull();
+    expect(personalDisclosure().open).toBe(false);
+    act(() => reloadConflictBtn!.click());
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    expect(personalDisclosure().open).toBe(true);
+    const refreshedInput = field('gallery.videoReview.annotationTextTemplateName');
+    expect(personalDisclosure().contains(refreshedInput)).toBe(true);
+    expect(refreshedInput.value).toBe('My Renamed Draft');
+    expect(document.activeElement).toBe(refreshedInput);
+    const confirmUpdateBtn = button(
+      labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')
+    );
+    expect(personalDisclosure().contains(confirmUpdateBtn)).toBe(true);
+    expect(confirmUpdateBtn.disabled).toBe(false);
+    await act(async () => confirmUpdateBtn.click());
+    expect((await external.load()).records).toMatchObject([{ name: 'My Renamed Draft' }]);
+
+    // 5. Stale-revision Update conflict after external deletion while My templates is closed:
+    // Save as new reveals My templates, preserves draft, focuses name input, and creates a new record.
+    const deletedTarget = (await external.load()).records[0]!;
+    expect(personalDisclosure().open).toBe(true);
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
+    act(() =>
+      input(field('gallery.videoReview.annotationTextTemplateName'), 'Saved After External Delete')
+    );
+    holdLock = true;
+    act(() => {
+      button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click();
+    });
+    act(() => {
+      personalDisclosure().querySelector('summary')!.click();
+    });
+    expect(personalDisclosure().open).toBe(false);
+    storage = {
+      [ANNOTATION_TEXT_TEMPLATES_KEY]: {
+        version: 1,
+        deletionRevision: crypto.randomUUID(),
+        records: [],
+      },
+    };
+    await releaseHeldSave();
+
+    const deletedConflictAlerts = [...host.querySelectorAll<HTMLElement>('[role="alert"]')];
+    expect(deletedConflictAlerts).toHaveLength(1);
+    expect(personalDisclosure().contains(deletedConflictAlerts[0]!)).toBe(false);
+    const saveNewBtn = deletedConflictAlerts[0]!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateSaveNew')}"]`
+    );
+    expect(saveNewBtn).not.toBeNull();
+    expect(personalDisclosure().open).toBe(false);
+    act(() => saveNewBtn!.click());
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+    expect(personalDisclosure().open).toBe(true);
+    const saveNewInput = field('gallery.videoReview.annotationTextTemplateName');
+    expect(personalDisclosure().contains(saveNewInput)).toBe(true);
+    expect(saveNewInput.value).toBe('Saved After External Delete');
+    expect(document.activeElement).toBe(saveNewInput);
+    const confirmSaveNewBtn = button(labels('gallery.videoReview.annotationTextTemplateConfirm'));
+    expect(personalDisclosure().contains(confirmSaveNewBtn)).toBe(true);
+    expect(confirmSaveNewBtn.disabled).toBe(false);
+    await act(async () => confirmSaveNewBtn.click());
+    const recreated = (await external.load()).records;
+    expect(recreated).toHaveLength(1);
+    expect(recreated[0]!.name).toBe('Saved After External Delete');
+    expect(recreated[0]!.id).not.toBe(deletedTarget.id);
+  }
+);
+
+function createRealTextOwnerHarness(
+  initialClips: (typeof title)[],
+  options?: {
+    initialText?: ReturnType<typeof createQuickEditAdvancedContent>['text'];
+  }
+) {
+  let storage: Record<string, unknown> = {};
+  let failProfileWrites = 0;
+  const changes = {
+    addListener: vi.fn<(listener: (value: object, area: string) => void) => void>(),
+    removeListener: vi.fn(),
+  };
+  vi.stubGlobal('chrome', {
+    runtime: {},
+    storage: {
+      onChanged: changes,
+      local: {
+        get: (_keys: string[] | null, callback: (record: object) => void) => {
+          callback(storage);
+        },
+        set: (next: Record<string, unknown>, callback: () => void) => {
+          if (failProfileWrites > 0) {
+            failProfileWrites -= 1;
+            throw new Error('Storage offline');
+          }
+          storage = { ...storage, ...next };
+          callback();
+        },
+      },
+    },
+  });
+  let releaseLock: (() => void) | null = null;
+  let lockDone: Promise<void> = Promise.resolve();
+  let holdLock = false;
+  const previousLocks = Object.getOwnPropertyDescriptor(navigator, 'locks');
+  Object.defineProperty(navigator, 'locks', {
+    configurable: true,
+    value: {
+      request: async (
+        _name: string,
+        optionsOrCallback: unknown,
+        maybeCallback?: (lock: unknown) => Promise<unknown>
+      ) => {
+        const callback =
+          typeof optionsOrCallback === 'function'
+            ? (optionsOrCallback as (lock: unknown) => Promise<unknown>)
+            : maybeCallback!;
+        return await callback({});
+      },
+    },
+  });
+  installPersistenceLockManagerForTests({
+    request: async (_name, _options, task) => {
+      if (holdLock) {
+        holdLock = false;
+        let finish!: () => void;
+        lockDone = new Promise<void>((resolve) => {
+          finish = resolve;
+        });
+        await new Promise<void>((resolve) => {
+          releaseLock = resolve;
+        });
+        try {
+          return await task({});
+        } finally {
+          finish();
+        }
+      }
+      return task({});
+    },
+  });
+
+  const initialAdvanced = createQuickEditAdvancedState();
+  initialAdvanced.ui.mode = 'advanced';
+  initialAdvanced.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: structuredClone(initialClips),
+  };
+  if (options?.initialText) initialAdvanced.text = structuredClone(options.initialText);
+  let stored: VideoWorkspaceSnapshot = {
+    workspace: {
+      aggregateId: 'recording:f7-receipt',
+      sourceAssetId: 'source:f7-receipt',
+      formatVersion: 1,
+      source: { duration: 6, width: 640, height: 360, mimeType: 'video/webm', size: 5 },
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced: initialAdvanced,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    draft: null,
+  };
+  const read = vi.fn(async () => structuredClone(stored));
+  const save = vi.fn(
+    async (
+      args: Parameters<
+        NonNullable<Parameters<typeof createVideoReviewSession>[1]>['saveVideoWorkspaceSnapshot']
+      >[0]
+    ) => {
+      const workspace = parseVideoWorkspace(args.workspace);
+      if (!workspace) throw new Error('Invalid fixture workspace.');
+      stored = {
+        workspace: { ...workspace, revision: stored.workspace.revision + 1 },
+        draft: null,
+      };
+      return structuredClone(stored);
+    }
+  );
+  const session = createVideoReviewSession(stored, {
+    readVideoWorkspace: read,
+    moveVideoWorkspaceHistory: read,
+    saveVideoWorkspaceAdvanced: read,
+    saveVideoWorkspaceDraft: read,
+    commitVideoWorkspace: read,
+    saveVideoWorkspaceSnapshot: save,
+  });
+  session.setAutosaveEnabled(false);
+
+  let holdQueue = false;
+  let flushGate: PromiseWithResolvers<void> | null = null;
+  let failNextFlush = false;
+  let allowed = true;
+  let activeClipId = initialClips[0]!.id;
+  let unmounted = false;
+  const setLaneSpy = vi.fn();
+  const identityStore = createReviewTextTemplateIdentityStore();
+  let advancedApi!: ReturnType<typeof useReviewAdvanced>;
+  let editorApi!: ReturnType<typeof useReviewAnnotationEffects>;
+  let forceRerender!: () => void;
+
+  function Harness() {
+    const [, setTick] = useState(0);
+    forceRerender = () => setTick((n) => n + 1);
+    const snapshot = useReviewSnapshot(session);
+    const advanced = useReviewAdvanced(session);
+    advancedApi = advanced;
+    const editor = useReviewAnnotationEffects({
+      session,
+      lane: advanced.advanced.annotationEffects,
+      readLane: () => advanced.readCurrentContent().annotationEffects,
+      setLane: (update, discrete) => {
+        setLaneSpy();
+        return advanced.setAnnotationEffects(update, discrete);
+      },
+      readContentCapture: advanced.readContentCapture,
+      readPendingContentCaptures: advanced.readPendingContentCaptures,
+      readContentBaseline: advanced.readContentBaseline,
+      subscribeContentHistoryTransitions: advanced.subscribeContentHistoryTransitions,
+      flush: async () => {
+        while (holdQueue) {
+          flushGate ??= Promise.withResolvers<void>();
+          await flushGate.promise;
+        }
+        if (failNextFlush) {
+          failNextFlush = false;
+          throw new Error('Controlled field flush failure');
+        }
+        await advanced.flush();
+      },
+      allowed: () => allowed,
+      pause: vi.fn(),
+      select: vi.fn(),
+    });
+    editorApi = editor;
+    const clip = editor.lane?.textClips?.find((item) => item.id === activeClipId);
+    return (
+      <ReviewTextTemplateIdentityContext value={identityStore}>
+        <ReviewInspectorPresentation value="all">
+          {!unmounted && clip ? (
+            <ReviewAnnotationTextInspector
+              key={`${snapshot.snapshot.workspace.sourceAssetId}:${clip.id}`}
+              clip={clip}
+              editor={editor}
+              history={snapshot.snapshot.workspace}
+              busy={false}
+            />
+          ) : null}
+        </ReviewInspectorPresentation>
+      </ReviewTextTemplateIdentityContext>
+    );
+  }
+
+  return {
+    session,
+    setLaneSpy,
+    mount: async () => {
+      await act(async () => {
+        root.render(<Harness />);
+      });
+    },
+    holdFieldQueue: () => {
+      holdQueue = true;
+      flushGate = Promise.withResolvers<void>();
+    },
+    releaseFieldQueue: async () => {
+      holdQueue = false;
+      const gate = flushGate;
+      flushGate = null;
+      await act(async () => {
+        gate?.resolve();
+        await advancedApi.flush();
+      });
+    },
+    flush: async () => {
+      await act(async () => {
+        await advancedApi.flush();
+      });
+    },
+    holdProfileSave: () => {
+      holdLock = true;
+    },
+    failProfileWrites: (count: number) => {
+      failProfileWrites = count;
+    },
+    replaceStoredAndReload: async (nextClips: (typeof title)[]) => {
+      const freshAdvanced = createQuickEditAdvancedState();
+      freshAdvanced.ui.mode = 'advanced';
+      freshAdvanced.annotationEffects = {
+        enabled: true,
+        instances: [],
+        textClips: structuredClone(nextClips),
+      };
+      stored = {
+        workspace: {
+          ...stored.workspace,
+          formatVersion: 1,
+          revision: stored.workspace.revision + 1,
+          history: [],
+          cursor: 0,
+          advanced: freshAdvanced,
+          updatedAt: stored.workspace.updatedAt + 1,
+        },
+        draft: null,
+      };
+      delete stored.workspace.baseline;
+      await act(async () => {
+        await session.reload();
+      });
+    },
+    releaseProfileSave: async () => {
+      expect(releaseLock).not.toBeNull();
+      await act(async () => {
+        const release = releaseLock!;
+        releaseLock = null;
+        release();
+        await lockDone;
+      });
+    },
+    setAllowed: (next: boolean) => {
+      allowed = next;
+    },
+    selectClip: async (id: string) => {
+      activeClipId = id;
+      await act(async () => forceRerender());
+    },
+    setUnmounted: async (next: boolean) => {
+      unmounted = next;
+      await act(async () => forceRerender());
+    },
+    undo: async () => {
+      await act(async () => {
+        await session.history('undo');
+      });
+    },
+    redo: async () => {
+      await act(async () => {
+        await session.history('redo');
+      });
+    },
+    resetPending: async () => {
+      await act(async () => {
+        advancedApi.reset();
+      });
+    },
+    failNextFieldFlush: () => {
+      failNextFlush = true;
+    },
+    retryField: async () => {
+      await act(async () => {
+        editorApi.retry();
+        await Promise.resolve();
+      });
+      await act(async () => {
+        await advancedApi.flush();
+      });
+    },
+    editTitleText: async (nextText: string) => {
+      await act(async () => {
+        editorApi.changeText(activeClipId, (clip) => ({ ...clip, text: nextText }));
+      });
+    },
+    editPlacementX: async (x: number) => {
+      await act(async () => {
+        editorApi.changeText(activeClipId, (clip) => ({
+          ...clip,
+          transform: { ...clip.transform, x },
+        }));
+      });
+    },
+    dispose: async () => {
+      await session.dispose();
+      if (previousLocks) Object.defineProperty(navigator, 'locks', previousLocks);
+      else Reflect.deleteProperty(navigator, 'locks');
+    },
+  };
+}
+
+it(
+  '1A: attaches duplicate builtin equality-no-op after held Outline on/off to the later capture ' +
+    'without extra write',
+  async () => {
+    const cleanClip = {
+      ...title,
+      id: 'clip-1a',
+      text: 'Title 1A',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const harness = createRealTextOwnerHarness([cleanClip]);
+    try {
+      const external = createBrowserReviewTextTemplateStorage();
+      await external.change({
+        id: crypto.randomUUID(),
+        name: 'Brand Marker',
+        template: reviewBuiltinTextTemplates.marker,
+        type: 'create',
+        afterDeletion: null,
+      });
+      await harness.mount();
+
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+      const updateButton = () =>
+        host.querySelector<HTMLButtonElement>(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+        );
+
+      await chooseTemplate('Brand Marker');
+      await harness.flush();
+      expect(presetValue()).toBe('Brand Marker');
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+
+      harness.holdFieldQueue();
+      harness.setLaneSpy.mockClear();
+
+      // Toggle Outline ON, then Outline OFF (both held in the real content queue).
+      await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+      await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+
+      // Choose duplicate built-in Marker: equal committed AND optimistic signatures.
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+      await harness.releaseFieldQueue();
+      // Exactly two actual field writes (Outline ON, Outline OFF); no extra write for selection.
+      expect(harness.setLaneSpy).toHaveBeenCalledTimes(2);
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+
+      // Undo Outline OFF -> Outline ON retains Brand Marker.
+      await harness.undo();
+      expect(presetValue()).toBe('Brand Marker');
+      expect(updateButton()).not.toBeNull();
+
+      // Undo Outline ON -> committed Brand Marker retains Brand Marker.
+      await harness.undo();
+      expect(presetValue()).toBe('Brand Marker');
+      expect(updateButton()).not.toBeNull();
+
+      // Redo back to Outline OFF restores built-in Marker.
+      await harness.redo();
+      expect(presetValue()).toBe('Brand Marker');
+      await harness.redo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+    } finally {
+      await harness.dispose();
+    }
+  }
+);
+
+it(
+  '1B: matches held vs accepted Undo identity ordering for personal preset -> title edit -> ' +
+    'builtin equality-no-op',
+  async () => {
+    const runSequence = async (held: boolean) => {
+      const cleanClip = {
+        ...title,
+        id: `clip-1b-${held ? 'held' : 'accepted'}`,
+        text: 'Initial 1B',
+        color: reviewBuiltinTextTemplates.clean.color,
+        fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+        appearance: reviewBuiltinTextTemplates.clean.appearance,
+        entrance: reviewBuiltinTextTemplates.clean.entrance,
+        loop: reviewBuiltinTextTemplates.clean.loop,
+        exit: reviewBuiltinTextTemplates.clean.exit,
+      };
+      const harness = createRealTextOwnerHarness([cleanClip]);
+      try {
+        const external = createBrowserReviewTextTemplateStorage();
+        await external.change({
+          id: crypto.randomUUID(),
+          name: 'Brand Marker',
+          template: reviewBuiltinTextTemplates.marker,
+          type: 'create',
+          afterDeletion: null,
+        });
+        await harness.mount();
+        const presetValue = () =>
+          button(labels('gallery.videoReview.annotationTextTemplates'))
+            .querySelector('.review-preset-trigger-value')
+            ?.textContent?.trim();
+
+        if (held) harness.holdFieldQueue();
+        await chooseTemplate('Brand Marker');
+        if (!held) await harness.flush();
+        await harness.editTitleText('Edited 1B');
+        if (!held) await harness.flush();
+        await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+        if (held) await harness.releaseFieldQueue();
+        else await harness.flush();
+
+        expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+        const afterAll = presetValue();
+        await harness.undo();
+        const afterUndoText = presetValue();
+        await harness.undo();
+        const afterUndoPreset = presetValue();
+        return [afterAll, afterUndoText, afterUndoPreset];
+      } finally {
+        await harness.dispose();
+      }
+    };
+
+    const acceptedOrder = await runSequence(false);
+    const heldOrder = await runSequence(true);
+    expect(acceptedOrder).toEqual([
+      labels('gallery.videoReview.annotationTextTemplate_marker'),
+      'Brand Marker',
+      labels('gallery.videoReview.annotationTextTemplate_clean'),
+    ]);
+    expect(heldOrder).toEqual(acceptedOrder);
+
+    // Prior variant: held Brand Marker -> held Outline ON -> held built-in Marker (3 ops),
+    // plus legitimate identity-only coalescing (held Brand Marker -> held built-in Marker = 1 op).
+    const cleanClip = {
+      ...title,
+      id: 'clip-1b-prior',
+      text: 'Prior 1B',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const harness = createRealTextOwnerHarness([cleanClip]);
+    try {
+      const external = createBrowserReviewTextTemplateStorage();
+      await external.change({
+        id: crypto.randomUUID(),
+        name: 'Brand Marker',
+        template: reviewBuiltinTextTemplates.marker,
+        type: 'create',
+        afterDeletion: null,
+      });
+      await harness.mount();
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+
+      harness.holdFieldQueue();
+      await chooseTemplate('Brand Marker');
+      await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.releaseFieldQueue();
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.undo();
+      expect(presetValue()).toBe('Brand Marker');
+      await harness.undo();
+      expect(presetValue()).toBe('Brand Marker');
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+
+      harness.holdFieldQueue();
+      harness.setLaneSpy.mockClear();
+      await chooseTemplate('Brand Marker');
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.releaseFieldQueue();
+      expect(harness.setLaneSpy).toHaveBeenCalledTimes(1);
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+    } finally {
+      await harness.dispose();
+    }
+  }
+);
+
+it(
+  '2A: attaches held Save of committed style to the submitted capture across an intervening ' +
+    'text edit and Undo',
+  async () => {
+    const cleanClip = {
+      ...title,
+      id: 'clip-2a',
+      text: 'Initial 2A',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const harness = createRealTextOwnerHarness([cleanClip]);
+    try {
+      await harness.mount();
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+      const updateButton = () =>
+        host.querySelector<HTMLButtonElement>(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+        );
+
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.flush();
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() =>
+        input(field('gallery.videoReview.annotationTextTemplateName'), 'Committed Save 2A')
+      );
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+      // Unrelated text and placement edits commit while Save is pending.
+      await harness.editTitleText('Updated 2A');
+      await harness.flush();
+      await harness.editPlacementX(0.35);
+      await harness.flush();
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+
+      await harness.releaseProfileSave();
+      expect(presetValue()).toBe('Committed Save 2A');
+      expect(updateButton()).not.toBeNull();
+
+      // Undo unrelated placement and text edits -> saved identity belongs to the submitted capture.
+      await harness.undo();
+      expect(presetValue()).toBe('Committed Save 2A');
+      expect(updateButton()).not.toBeNull();
+      await harness.undo();
+      expect(presetValue()).toBe('Committed Save 2A');
+      expect(updateButton()).not.toBeNull();
+
+      // Undo Marker -> Clean.
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+      expect(updateButton()).toBeNull();
+    } finally {
+      await harness.dispose();
+    }
+  }
+);
+
+it('2B: persists valid Save but refuses to stamp a recreated same-value branch after Undo', async () => {
+  const cleanClip = {
+    ...title,
+    id: 'clip-2b',
+    text: 'Initial 2B',
+    color: reviewBuiltinTextTemplates.clean.color,
+    fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+    appearance: reviewBuiltinTextTemplates.clean.appearance,
+    entrance: reviewBuiltinTextTemplates.clean.entrance,
+    loop: reviewBuiltinTextTemplates.clean.loop,
+    exit: reviewBuiltinTextTemplates.clean.exit,
+  };
+  const harness = createRealTextOwnerHarness([cleanClip]);
+  try {
+    const external = createBrowserReviewTextTemplateStorage();
+    await harness.mount();
+    const presetValue = () =>
+      button(labels('gallery.videoReview.annotationTextTemplates'))
+        .querySelector('.review-preset-trigger-value')
+        ?.textContent?.trim();
+    const updateButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+      );
+
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await harness.flush();
+    expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+
+    // Hold Outline ON, submit Save, let Outline ON publish, then Undo and recreate Outline ON.
+    harness.holdFieldQueue();
+    await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Branch Save 2B'));
+    harness.holdProfileSave();
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+    await harness.releaseFieldQueue();
+    expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+
+    await harness.undo();
+    await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await harness.flush();
+    expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+
+    await harness.releaseProfileSave();
+    // Catalog result persisted independently, but replacement branch op must NOT be stamped.
+    expect((await external.load()).records.map((r) => r.name)).toContain('Branch Save 2B');
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    expect(updateButton()).toBeNull();
+  } finally {
+    await harness.dispose();
+  }
+});
+
+it(
+  'handles matching pending Save, abandoned Save, unmount/clip switch, refusal, and retry ' +
+    'through real owners',
+  async () => {
+    const cleanClip = {
+      ...title,
+      id: 'clip-2b-ext',
+      text: 'Initial ext',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const otherClip = { ...cleanClip, id: 'clip-2b-other', text: 'Other ext', order: 1 };
+    const harness = createRealTextOwnerHarness([cleanClip, otherClip]);
+    try {
+      const external = createBrowserReviewTextTemplateStorage();
+      await external.change({
+        id: crypto.randomUUID(),
+        name: 'Brand Marker',
+        template: reviewBuiltinTextTemplates.marker,
+        type: 'create',
+        afterDeletion: null,
+      });
+      await harness.mount();
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+      const updateButton = () =>
+        host.querySelector<HTMLButtonElement>(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+        );
+
+      // 1. Accepted matching pending capture: Save resolves BEFORE Outline ON publishes;
+      // when Outline ON publishes, saved ID attaches to Outline ON (not earlier Marker).
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.flush();
+      harness.holdFieldQueue();
+      await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Pending Save'));
+      await act(async () =>
+        button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click()
+      );
+      expect(presetValue()).toBe('Pending Save');
+      await harness.releaseFieldQueue();
+      expect(presetValue()).toBe('Pending Save');
+      expect(updateButton()).not.toBeNull();
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+
+      // 2. Abandoned pending capture while Save is pending: catalog persists, reverted state not stamped.
+      harness.holdFieldQueue();
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_block'));
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Abandoned Block'));
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+      await harness.resetPending();
+      await harness.releaseFieldQueue();
+      await harness.releaseProfileSave();
+      expect((await external.load()).records.map((r) => r.name)).toContain('Abandoned Block');
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+
+      // 3. Clip switch and unmount while Save is pending: catalog persists, other clip is not stamped.
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Switched Save'));
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+      await harness.selectClip(otherClip.id);
+      await harness.releaseProfileSave();
+      expect((await external.load()).records.map((r) => r.name)).toContain('Switched Save');
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+      expect(updateButton()).toBeNull();
+
+      await harness.selectClip(cleanClip.id);
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Unmounted Save'));
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+      await harness.setUnmounted(true);
+      await harness.releaseProfileSave();
+      await harness.setUnmounted(false);
+      expect((await external.load()).records.map((r) => r.name)).toContain('Unmounted Save');
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+
+      // 4. Intentional newer preset choice (Reset -> Clean) while Save is pending must not be clobbered.
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Superseded Save'));
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+      const resetBtn = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]')!;
+      await act(async () => resetBtn.click());
+      await harness.flush();
+      await harness.releaseProfileSave();
+      expect((await external.load()).records.map((r) => r.name)).toContain('Superseded Save');
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_clean'));
+      expect(updateButton()).toBeNull();
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+      // 5. Refusal via authoring owner: refused template selection neither displays nor stamps.
+      harness.setAllowed(false);
+      await chooseTemplate('Brand Marker');
+      harness.setAllowed(true);
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+
+      // 6. Retry after field flush failure settles the SAME capture receipt and stamps the checkpoint.
+      harness.failNextFieldFlush();
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_editorial'));
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_editorial'));
+      await harness.retryField();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_editorial'));
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    } finally {
+      await harness.dispose();
+    }
+  }
+);
+
+it(
+  'preserves held Save and Update identities when originating checkpoint moves into intact ' +
+    'redo branch',
+  async () => {
+    const cleanClip = {
+      ...title,
+      id: 'clip-redo-branch',
+      text: 'Redo Branch Title',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const harness = createRealTextOwnerHarness([cleanClip]);
+    try {
+      await harness.mount();
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+      const updateButton = () =>
+        host.querySelector<HTMLButtonElement>(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+        );
+      const deleteButton = () =>
+        host.querySelector<HTMLButtonElement>(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateDelete')}"]`
+        );
+
+      // Build Marker (op1) -> Outline ON (op2), submit Save while held, then Undo to op1.
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.flush();
+      await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+      await harness.flush();
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(2);
+
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Redo Save'));
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+      // Undo puts op2 on the intact redo side before Save returns.
+      await harness.undo();
+      expect(harness.session.getSnapshot().snapshot.workspace.cursor).toBe(1);
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+
+      await harness.releaseProfileSave();
+      // Current Undo state must stay unrelated (no stale association).
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+      expect(deleteButton()).toBeNull();
+
+      // Redo back to op2 activates the saved template identity and personal actions.
+      await harness.redo();
+      expect(presetValue()).toBe('Redo Save');
+      expect(updateButton()).not.toBeNull();
+      expect(deleteButton()).not.toBeNull();
+
+      // Equivalent Update while originating step moves into redo history.
+      await act(async () => button(labels('gallery.videoReview.annotationTextShadow')).click());
+      await harness.flush();
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(3);
+
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Redo Save v2'));
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click());
+
+      // Undo twice to Marker (op1) so op3 sits intact on the redo branch.
+      await harness.undo();
+      await harness.undo();
+      expect(harness.session.getSnapshot().snapshot.workspace.cursor).toBe(1);
+
+      await harness.releaseProfileSave();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+
+      await harness.redo();
+      expect(presetValue()).toBe('Redo Save v2');
+      await harness.redo();
+      expect(presetValue()).toBe('Redo Save v2');
+      expect(updateButton()).not.toBeNull();
+      expect(deleteButton()).not.toBeNull();
+    } finally {
+      await harness.dispose();
+    }
+  }
+);
+
+it(
+  'switches identity between canonical-equal templates on legacy text clip without ' +
+    'materializing appearance',
+  async () => {
+    const { appearance: _absent, ...legacyClip } = {
+      ...title,
+      id: 'clip-legacy-absent',
+      text: 'Legacy Title',
+    };
+    expect('appearance' in legacyClip).toBe(false);
+    const canonicalLegacy = captureReviewTextTemplate(legacyClip);
+    const harness = createRealTextOwnerHarness([legacyClip]);
+    try {
+      const external = createBrowserReviewTextTemplateStorage();
+      await external.change({
+        id: crypto.randomUUID(),
+        name: 'Legacy Alpha',
+        template: canonicalLegacy,
+        type: 'create',
+        afterDeletion: null,
+      });
+      await external.change({
+        id: crypto.randomUUID(),
+        name: 'Legacy Beta',
+        template: canonicalLegacy,
+        type: 'create',
+        afterDeletion: null,
+      });
+      await harness.mount();
+
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+      const currentClip = () =>
+        (
+          harness.session.getSnapshot().document.advancedContent.annotationEffects?.textClips ?? []
+        ).find((item) => item.id === legacyClip.id)!;
+
+      harness.setLaneSpy.mockClear();
+      await chooseTemplate('Legacy Alpha');
+      await harness.flush();
+      expect(harness.setLaneSpy).not.toHaveBeenCalled();
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
+      expect('appearance' in currentClip()).toBe(false);
+      expect(presetValue()).toBe('Legacy Alpha');
+
+      // Real unrelated text edit creates op1 while preserving absent appearance.
+      await harness.editTitleText('Legacy Edited');
+      await harness.flush();
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+      expect(currentClip().text).toBe('Legacy Edited');
+      expect('appearance' in currentClip()).toBe(false);
+      expect(presetValue()).toBe('Legacy Alpha');
+
+      // Identity-only choice to Legacy Beta must NOT materialize appearance or add a write.
+      harness.setLaneSpy.mockClear();
+      await chooseTemplate('Legacy Beta');
+      await harness.flush();
+      expect(harness.setLaneSpy).not.toHaveBeenCalled();
+      expect(harness.session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+      expect(currentClip().text).toBe('Legacy Edited');
+      expect('appearance' in currentClip()).toBe(false);
+      expect(presetValue()).toBe('Legacy Beta');
+
+      // Undo restores Legacy Alpha; Redo restores Legacy Beta, both without appearance.
+      await harness.undo();
+      expect(currentClip().text).toBe('Legacy Title');
+      expect('appearance' in currentClip()).toBe(false);
+      expect(presetValue()).toBe('Legacy Alpha');
+
+      await harness.redo();
+      expect(currentClip().text).toBe('Legacy Edited');
+      expect('appearance' in currentClip()).toBe(false);
+      expect(presetValue()).toBe('Legacy Beta');
+    } finally {
+      await harness.dispose();
+    }
+  }
+);
+
+it(
+  'preserves accepted template identity across history compaction and blocks unsafe carryover ' +
+    'on reset or branch replacement',
+  async () => {
+    const cleanClip = {
+      ...title,
+      id: 'clip-retention',
+      text: 'Retention Start',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+
+    // 1. Prefix compaction via configured maxActions (12) moves Brand Marker op into baseline.
+    const harness = createRealTextOwnerHarness([cleanClip]);
+    try {
+      const external = createBrowserReviewTextTemplateStorage();
+      await external.change({
+        id: crypto.randomUUID(),
+        name: 'Brand Marker',
+        template: reviewBuiltinTextTemplates.marker,
+        type: 'create',
+        afterDeletion: null,
+      });
+      await harness.mount();
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+      const updateButton = () =>
+        host.querySelector<HTMLButtonElement>(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+        );
+
+      await chooseTemplate('Brand Marker');
+      await harness.flush();
+      const brandOpId = harness.session.getSnapshot().snapshot.workspace.history[0]!.id;
+      expect(presetValue()).toBe('Brand Marker');
+
+      for (let step = 1; step <= 13; step++) {
+        await harness.editTitleText(`Retention Step ${step}`);
+        await harness.flush();
+      }
+      const compactedWorkspace = harness.session.getSnapshot().snapshot.workspace;
+      expect(compactedWorkspace.baseline).toBeDefined();
+      expect(compactedWorkspace.history.some((op) => op.id === brandOpId)).toBe(false);
+      expect(presetValue()).toBe('Brand Marker');
+      expect(updateButton()).not.toBeNull();
+
+      // Undo all the way to cursor 0 (compacted baseline): Brand Marker stays active.
+      while (harness.session.getSnapshot().snapshot.workspace.cursor > 0) {
+        await harness.undo();
+      }
+      expect(presetValue()).toBe('Brand Marker');
+      expect(updateButton()).not.toBeNull();
+
+      // Real baseline replacement equivalent by values must NOT inherit earlier cursor-0 binding.
+      const markerClip = {
+        ...cleanClip,
+        color: reviewBuiltinTextTemplates.marker.color,
+        fontSize: reviewBuiltinTextTemplates.marker.fontSize,
+        appearance: reviewBuiltinTextTemplates.marker.appearance,
+        entrance: reviewBuiltinTextTemplates.marker.entrance,
+        loop: reviewBuiltinTextTemplates.marker.loop,
+        exit: reviewBuiltinTextTemplates.marker.exit,
+      };
+      await harness.replaceStoredAndReload([markerClip]);
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+
+      // Different branch replacement discards old Brand Marker op and keeps new branch identity.
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_block'));
+      await harness.flush();
+      await chooseTemplate('Brand Marker');
+      await harness.flush();
+      expect(presetValue()).toBe('Brand Marker');
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_block'));
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.flush();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_block'));
+      await harness.redo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      expect(updateButton()).toBeNull();
+    } finally {
+      await harness.dispose();
+    }
+
+    // 2. Last assignment acknowledged directly during oversized compaction (history -> []).
+    const oversizedText: NonNullable<ReturnType<typeof createQuickEditAdvancedContent>['text']> = {
+      version: 1,
+      fragments: Array.from({ length: 500 }, (_, index) => ({
+        id: `retention-frag-${index}`,
+        start: 1,
+        end: 2,
+        text: '界'.repeat(1600),
+        originalText: '界'.repeat(1600),
+        revision: 0,
+        timingRevision: 0,
+        alignment: 'manual' as const,
+        timeDomain: 'result' as const,
+        showInVideo: false,
+      })),
+    };
+    const oversizedHarness = createRealTextOwnerHarness([cleanClip], {
+      initialText: oversizedText,
+    });
+    try {
+      const external = createBrowserReviewTextTemplateStorage();
+      await external.change({
+        id: crypto.randomUUID(),
+        name: 'Brand Marker',
+        template: reviewBuiltinTextTemplates.marker,
+        type: 'create',
+        afterDeletion: null,
+      });
+      await oversizedHarness.mount();
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+      const updateButton = () =>
+        host.querySelector<HTMLButtonElement>(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+        );
+
+      await chooseTemplate('Brand Marker');
+      await oversizedHarness.flush();
+      const ws = oversizedHarness.session.getSnapshot().snapshot.workspace;
+      expect(ws.history).toEqual([]);
+      expect(ws.cursor).toBe(0);
+      expect(ws.baseline).toBeDefined();
+      expect(presetValue()).toBe('Brand Marker');
+      expect(updateButton()).not.toBeNull();
+    } finally {
+      await oversizedHarness.dispose();
+    }
+  }
+);
+
+it('retries frozen Save and Update command and capture after collapsed non-conflict refusal', async () => {
+  const cleanClip = {
+    ...title,
+    id: 'clip-frozen-retry',
+    text: 'Frozen Retry Title',
+    color: reviewBuiltinTextTemplates.clean.color,
+    fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+    appearance: reviewBuiltinTextTemplates.clean.appearance,
+    entrance: reviewBuiltinTextTemplates.clean.entrance,
+    loop: reviewBuiltinTextTemplates.clean.loop,
+    exit: reviewBuiltinTextTemplates.clean.exit,
+  };
+  const harness = createRealTextOwnerHarness([cleanClip]);
+  try {
+    const external = createBrowserReviewTextTemplateStorage();
+    await harness.mount();
+    const presetValue = () =>
+      button(labels('gallery.videoReview.annotationTextTemplates'))
+        .querySelector('.review-preset-trigger-value')
+        ?.textContent?.trim();
+    const updateButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+      );
+    const personalDisclosure = () =>
+      [
+        ...host.querySelectorAll<HTMLDetailsElement>('[data-ui="gallery.videoReview.disclosure"]'),
+      ].find((node) =>
+        node
+          .querySelector('summary')
+          ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+      )!;
+    const currentClip = () =>
+      (
+        harness.session.getSnapshot().document.advancedContent.annotationEffects?.textClips ?? []
+      ).find((item) => item.id === cleanClip.id)!;
+
+    // 1. Create (Save) for style A (Marker + Outline ON), collapse, edit to B (Shadow ON).
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await harness.flush();
+    await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await harness.flush();
+    const styleA = captureReviewTextTemplate(currentClip());
+
+    act(() => {
+      personalDisclosure().querySelector('summary')!.click();
+    });
+    expect(personalDisclosure().open).toBe(true);
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Frozen Create'));
+    harness.holdProfileSave();
+    harness.failProfileWrites(2);
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+    // Collapse My templates during controlled write and edit appearance to style B.
+    act(() => {
+      personalDisclosure().querySelector('summary')!.click();
+    });
+    expect(personalDisclosure().open).toBe(false);
+    await act(async () => button(labels('gallery.videoReview.annotationTextShadow')).click());
+    await harness.flush();
+    expect(currentClip().appearance?.shadow.enabled).toBe(true);
+
+    // First request fails -> visible alert outside collapsed disclosure with focusable retry.
+    await harness.releaseProfileSave();
+    const firstAlert = host.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(firstAlert).not.toBeNull();
+    expect(personalDisclosure().contains(firstAlert)).toBe(false);
+    const retryCreateBtn = firstAlert.querySelector<HTMLButtonElement>(
+      `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+    )!;
+    expect(retryCreateBtn).not.toBeNull();
+    retryCreateBtn.focus();
+    expect(document.activeElement).toBe(retryCreateBtn);
+
+    // Second attempt (first retry) also fails -> failure retained and control focused.
+    await act(async () => retryCreateBtn.click());
+    const retainedAlert = host.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(retainedAlert).not.toBeNull();
+    expect(personalDisclosure().contains(retainedAlert)).toBe(false);
+    const retryAgainBtn = retainedAlert.querySelector<HTMLButtonElement>(
+      `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+    )!;
+    expect(retryAgainBtn.disabled).toBe(false);
+    expect.soft(document.activeElement === retryAgainBtn).toBe(true);
+
+    // Third attempt (second retry) succeeds with frozen style A and capture A.
+    await act(async () => retryAgainBtn.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    const savedCreate = (await external.load()).records.find(
+      (record) => record.name === 'Frozen Create'
+    )!;
+    expect(savedCreate).toBeDefined();
+    expect(savedCreate.template).toEqual(styleA);
+    // Clip still has style B as a later unrelated edit.
+    expect(currentClip().appearance?.shadow.enabled).toBe(true);
+    expect(presetValue()).toBe('Frozen Create');
+
+    // Undo B -> A restores exact Frozen Create; Undo A -> Marker leaves Marker unrelated.
+    await harness.undo();
+    expect(currentClip().appearance?.shadow.enabled).toBe(false);
+    expect(presetValue()).toBe('Frozen Create');
+    expect(updateButton()).not.toBeNull();
+    await harness.undo();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    expect(updateButton()).toBeNull();
+    await harness.redo();
+    expect(presetValue()).toBe('Frozen Create');
+    await harness.redo();
+    expect(currentClip().appearance?.shadow.enabled).toBe(true);
+
+    // 2. Update for style A2 (Outline OFF, Shadow ON), collapse, edit to B2 (Shadow OFF).
+    await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await harness.flush();
+    const styleA2 = captureReviewTextTemplate(currentClip());
+
+    act(() => {
+      personalDisclosure().querySelector('summary')!.click();
+    });
+    expect(personalDisclosure().open).toBe(true);
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
+    act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Frozen Update'));
+    harness.holdProfileSave();
+    harness.failProfileWrites(1);
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click());
+
+    act(() => {
+      personalDisclosure().querySelector('summary')!.click();
+    });
+    expect(personalDisclosure().open).toBe(false);
+    await act(async () => button(labels('gallery.videoReview.annotationTextShadow')).click());
+    await harness.flush();
+    expect(currentClip().appearance?.shadow.enabled).toBe(false);
+
+    await harness.releaseProfileSave();
+    const updateAlert = host.querySelector<HTMLElement>('[role="alert"]')!;
+    expect(updateAlert).not.toBeNull();
+    expect(personalDisclosure().contains(updateAlert)).toBe(false);
+    const retryUpdateBtn = updateAlert.querySelector<HTMLButtonElement>(
+      `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')}"]`
+    )!;
+    expect(retryUpdateBtn).not.toBeNull();
+    retryUpdateBtn.focus();
+    expect(document.activeElement).toBe(retryUpdateBtn);
+
+    await act(async () => retryUpdateBtn.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    const savedUpdate = (await external.load()).records.find(
+      (record) => record.name === 'Frozen Update'
+    )!;
+    expect(savedUpdate).toBeDefined();
+    expect(savedUpdate.template).toEqual(styleA2);
+    expect(currentClip().appearance?.shadow.enabled).toBe(false);
+
+    // Undo B2 -> A2 restores Frozen Update with style A2.
+    await harness.undo();
+    expect(currentClip().appearance?.shadow.enabled).toBe(true);
+    expect(presetValue()).toBe('Frozen Update');
+    expect(updateButton()).not.toBeNull();
+  } finally {
+    await harness.dispose();
+  }
+});
+
+const pendingCompactionClip = {
+  ...title,
+  id: 'clip-pending-compaction',
+  text: 'Compaction Start',
+  color: reviewBuiltinTextTemplates.clean.color,
+  fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+  appearance: reviewBuiltinTextTemplates.clean.appearance,
+  entrance: reviewBuiltinTextTemplates.clean.entrance,
+  loop: reviewBuiltinTextTemplates.clean.loop,
+  exit: reviewBuiltinTextTemplates.clean.exit,
+};
+
+it('activates a held Save after prefix compaction and preserves later edits through Undo and Redo', async () => {
+  const heldHarness = createRealTextOwnerHarness([pendingCompactionClip]);
+  try {
+    await heldHarness.mount();
+    const presetValue = () =>
+      button(labels('gallery.videoReview.annotationTextTemplates'))
+        .querySelector('.review-preset-trigger-value')
+        ?.textContent?.trim();
+    const updateButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+      );
+    const deleteButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateDelete')}"]`
+      );
+    const currentClip = () =>
+      (
+        heldHarness.session.getSnapshot().document.advancedContent.annotationEffects?.textClips ??
+        []
+      ).find((item) => item.id === pendingCompactionClip.id)!;
+
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await heldHarness.flush();
+    const markerOpId = heldHarness.session.getSnapshot().snapshot.workspace.history[0]!.id;
+
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() =>
+      input(field('gallery.videoReview.annotationTextTemplateName'), 'Compacted Held Save')
+    );
+    heldHarness.holdProfileSave();
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+    // No render activation while catalog write is still pending.
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    expect(updateButton()).toBeNull();
+
+    for (let step = 1; step <= 26; step++) {
+      await heldHarness.editTitleText(`Held Step ${step}`);
+      await heldHarness.flush();
+    }
+    const ws = heldHarness.session.getSnapshot().snapshot.workspace;
+    expect(ws.baseline).toBeDefined();
+    expect(ws.history.some((op) => op.id === markerOpId)).toBe(false);
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+    await heldHarness.releaseProfileSave();
+    expect(presetValue()).toBe('Compacted Held Save');
+    expect(updateButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+    expect(currentClip().text).toBe('Held Step 26');
+
+    while (heldHarness.session.getSnapshot().snapshot.workspace.cursor > 0) {
+      await heldHarness.undo();
+    }
+    expect(presetValue()).toBe('Compacted Held Save');
+    expect(updateButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+
+    while (
+      heldHarness.session.getSnapshot().snapshot.workspace.cursor <
+      heldHarness.session.getSnapshot().snapshot.workspace.history.length
+    ) {
+      await heldHarness.redo();
+    }
+    expect(presetValue()).toBe('Compacted Held Save');
+    expect(currentClip().text).toBe('Held Step 26');
+  } finally {
+    await heldHarness.dispose();
+  }
+});
+
+it('keeps frozen Save and Update retries across prefix compaction and repeated refusal', async () => {
+  const retryHarness = createRealTextOwnerHarness([pendingCompactionClip]);
+  try {
+    await retryHarness.mount();
+    const presetValue = () =>
+      button(labels('gallery.videoReview.annotationTextTemplates'))
+        .querySelector('.review-preset-trigger-value')
+        ?.textContent?.trim();
+    const updateButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+      );
+    const deleteButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateDelete')}"]`
+      );
+    const currentClip = () =>
+      (
+        retryHarness.session.getSnapshot().document.advancedContent.annotationEffects?.textClips ??
+        []
+      ).find((item) => item.id === pendingCompactionClip.id)!;
+
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await retryHarness.flush();
+    const markerOpId = retryHarness.session.getSnapshot().snapshot.workspace.history[0]!.id;
+
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() =>
+      input(field('gallery.videoReview.annotationTextTemplateName'), 'Compacted Retry Save')
+    );
+    retryHarness.failProfileWrites(2);
+    await act(async () =>
+      button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click()
+    );
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+    for (let step = 1; step <= 13; step++) {
+      await retryHarness.editTitleText(`Retry Step ${step}`);
+      await retryHarness.flush();
+    }
+    expect(
+      retryHarness.session
+        .getSnapshot()
+        .snapshot.workspace.history.some((op) => op.id === markerOpId)
+    ).toBe(false);
+
+    const firstRetryBtn = host
+      .querySelector<HTMLElement>('[role="alert"]')!
+      .querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+      )!;
+    await act(async () => firstRetryBtn.click());
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+    const secondRetryBtn = host
+      .querySelector<HTMLElement>('[role="alert"]')!
+      .querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+      )!;
+    await act(async () => secondRetryBtn.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(presetValue()).toBe('Compacted Retry Save');
+    expect(updateButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+    expect(currentClip().text).toBe('Retry Step 13');
+
+    // Frozen Update retry across another prefix compaction preserves later edits.
+    act(() => updateButton()!.click());
+    act(() =>
+      input(field('gallery.videoReview.annotationTextTemplateName'), 'Compacted Retry Update')
+    );
+    retryHarness.failProfileWrites(1);
+    await act(async () =>
+      button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click()
+    );
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+
+    for (let step = 14; step <= 26; step++) {
+      await retryHarness.editTitleText(`Retry Step ${step}`);
+      await retryHarness.flush();
+    }
+    const retryUpdateBtn = host
+      .querySelector<HTMLElement>('[role="alert"]')!
+      .querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')}"]`
+      )!;
+    await act(async () => retryUpdateBtn.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(presetValue()).toBe('Compacted Retry Update');
+    expect(updateButton()).not.toBeNull();
+    expect(deleteButton()).not.toBeNull();
+    expect(currentClip().text).toBe('Retry Step 26');
+  } finally {
+    await retryHarness.dispose();
+  }
+});
+
+it('rejects a held Save after a superseding choice, branch replacement, or equivalent reset', async () => {
+  const guardHarness = createRealTextOwnerHarness([pendingCompactionClip]);
+  try {
+    const external = createBrowserReviewTextTemplateStorage();
+    await external.change({
+      id: crypto.randomUUID(),
+      name: 'Later Brand Marker',
+      template: reviewBuiltinTextTemplates.marker,
+      type: 'create',
+      afterDeletion: null,
+    });
+    await guardHarness.mount();
+    const presetValue = () =>
+      button(labels('gallery.videoReview.annotationTextTemplates'))
+        .querySelector('.review-preset-trigger-value')
+        ?.textContent?.trim();
+    const updateButton = () =>
+      host.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateUpdate')}"]`
+      );
+
+    // 3a. Older held Save on op1 folded under later explicit choice on op2 must not clobber op2.
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await guardHarness.flush();
+    await guardHarness.editTitleText('Before Later Choice');
+    await guardHarness.flush();
+    await chooseTemplate('Later Brand Marker');
+    await guardHarness.flush();
+
+    await guardHarness.undo();
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Older Folded Save'));
+    guardHarness.holdProfileSave();
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+    await guardHarness.redo();
+    expect(presetValue()).toBe('Later Brand Marker');
+    for (let step = 1; step <= 13; step++) {
+      await guardHarness.editTitleText(`Compete Step ${step}`);
+      await guardHarness.flush();
+    }
+    await guardHarness.releaseProfileSave();
+    expect((await external.load()).records.map((r) => r.name)).toContain('Older Folded Save');
+    expect(presetValue()).toBe('Later Brand Marker');
+
+    // 3b. Genuine branch replacement + compaction must reject held Save even for equal style.
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await guardHarness.flush();
+    await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await guardHarness.flush();
+
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() =>
+      input(field('gallery.videoReview.annotationTextTemplateName'), 'Replaced Branch Save')
+    );
+    guardHarness.holdProfileSave();
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+    await guardHarness.undo();
+    await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+    await guardHarness.flush();
+    for (let step = 1; step <= 13; step++) {
+      await guardHarness.editTitleText(`Branch Step ${step}`);
+      await guardHarness.flush();
+    }
+    await guardHarness.releaseProfileSave();
+    expect((await external.load()).records.map((r) => r.name)).toContain('Replaced Branch Save');
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    expect(updateButton()).toBeNull();
+
+    // 3c. Genuine byte-equivalent baseline replacement must reject held Save.
+    await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    await guardHarness.flush();
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+    act(() =>
+      input(field('gallery.videoReview.annotationTextTemplateName'), 'Reset Baseline Save')
+    );
+    guardHarness.holdProfileSave();
+    act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+    const markerClip = {
+      ...pendingCompactionClip,
+      color: reviewBuiltinTextTemplates.marker.color,
+      fontSize: reviewBuiltinTextTemplates.marker.fontSize,
+      appearance: reviewBuiltinTextTemplates.marker.appearance,
+      entrance: reviewBuiltinTextTemplates.marker.entrance,
+      loop: reviewBuiltinTextTemplates.marker.loop,
+      exit: reviewBuiltinTextTemplates.marker.exit,
+    };
+    await guardHarness.replaceStoredAndReload([markerClip]);
+    await guardHarness.releaseProfileSave();
+    expect((await external.load()).records.map((r) => r.name)).toContain('Reset Baseline Save');
+    expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+    expect(updateButton()).toBeNull();
+  } finally {
+    await guardHarness.dispose();
+  }
+});
+
+it(
+  'routes expanded, Enter, collapsed, and reopened retry affordances to the frozen write ' +
+    'attempt and restores fresh submit after dismiss',
+  async () => {
+    const cleanClip = {
+      ...title,
+      id: 'clip-unified-retry',
+      text: 'Unified Retry Title',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const harness = createRealTextOwnerHarness([cleanClip]);
+    try {
+      const external = createBrowserReviewTextTemplateStorage();
+      await harness.mount();
+      const presetValue = () =>
+        button(labels('gallery.videoReview.annotationTextTemplates'))
+          .querySelector('.review-preset-trigger-value')
+          ?.textContent?.trim();
+      const personalDisclosure = () =>
+        [
+          ...host.querySelectorAll<HTMLDetailsElement>(
+            '[data-ui="gallery.videoReview.disclosure"]'
+          ),
+        ].find((node) =>
+          node
+            .querySelector('summary')
+            ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+        )!;
+      const currentClip = () =>
+        (
+          harness.session.getSnapshot().document.advancedContent.annotationEffects?.textClips ?? []
+        ).find((item) => item.id === cleanClip.id)!;
+      const confirmButtons = (labelKey: Parameters<typeof translate>[0]) =>
+        [...host.querySelectorAll<HTMLButtonElement>('button')].filter(
+          (node) => node.getAttribute('aria-label') === labels(labelKey)
+        );
+      const submitFormViaEnter = async () => {
+        const nameInput = field('gallery.videoReview.annotationTextTemplateName');
+        const form = nameInput.closest('form')!;
+        await act(async () => {
+          nameInput.focus();
+          form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        });
+      };
+
+      // 1. Expanded Save failure -> single Confirm affordance; Enter submits frozen payload/capture.
+      await chooseTemplate(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.flush();
+      await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+      await harness.flush();
+      const styleA = captureReviewTextTemplate(currentClip());
+
+      await act(async () => {
+        personalDisclosure().querySelector('summary')!.click();
+      });
+      expect(personalDisclosure().open).toBe(true);
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Expanded Enter'));
+      harness.failProfileWrites(2);
+      await act(async () =>
+        button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click()
+      );
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      // Only one Confirm affordance exposed while disclosure is expanded.
+      expect(confirmButtons('gallery.videoReview.annotationTextTemplateConfirm')).toHaveLength(1);
+      expect(
+        host
+          .querySelector('[role="alert"]')!
+          .querySelector(
+            `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+          )
+      ).toBeNull();
+
+      // Change appearance meanwhile to style B (Shadow ON).
+      await act(async () => button(labels('gallery.videoReview.annotationTextShadow')).click());
+      await harness.flush();
+      expect(currentClip().appearance?.shadow.enabled).toBe(true);
+
+      // First retry via Enter fails again -> retains frozen state and focuses visible Confirm button.
+      await submitFormViaEnter();
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      const visibleSaveConfirm = confirmButtons(
+        'gallery.videoReview.annotationTextTemplateConfirm'
+      )[0]!;
+      expect(document.activeElement).toBe(visibleSaveConfirm);
+
+      // No double submission when Enter and click fire back-to-back while held.
+      harness.holdProfileSave();
+      const nameInput = field('gallery.videoReview.annotationTextTemplateName');
+      const form = nameInput.closest('form')!;
+      act(() => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+        visibleSaveConfirm.click();
+      });
+      await harness.releaseProfileSave();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      const savedRecords = (await external.load()).records;
+      expect(savedRecords).toHaveLength(1);
+      expect(savedRecords[0]!.name).toBe('Expanded Enter');
+      expect(savedRecords[0]!.template).toEqual(styleA);
+      expect(currentClip().appearance?.shadow.enabled).toBe(true);
+      expect(presetValue()).toBe('Expanded Enter');
+
+      await harness.undo();
+      expect(presetValue()).toBe('Expanded Enter');
+      await harness.undo();
+      expect(presetValue()).toBe(labels('gallery.videoReview.annotationTextTemplate_marker'));
+      await harness.redo();
+      await harness.redo();
+
+      // 2. Collapse mid-save, reopen mid-failure -> Update click & Enter resend frozen style A2.
+      await act(async () => button(labels('gallery.videoReview.annotationTextOutline')).click());
+      await harness.flush();
+      const styleA2 = captureReviewTextTemplate(currentClip());
+
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Reopened Update'));
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click());
+
+      await act(async () => {
+        personalDisclosure().querySelector('summary')!.click();
+      });
+      expect(personalDisclosure().open).toBe(false);
+      await act(async () => button(labels('gallery.videoReview.annotationTextShadow')).click());
+      await harness.flush();
+      expect(currentClip().appearance?.shadow.enabled).toBe(false);
+
+      harness.failProfileWrites(1);
+      await harness.releaseProfileSave();
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(
+        host
+          .querySelector('[role="alert"]')!
+          .querySelector(
+            `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')}"]`
+          )
+      ).not.toBeNull();
+
+      // Reopen My templates mid-failure -> alert retry button hides; form button retries frozen A2.
+      await act(async () => {
+        personalDisclosure().querySelector('summary')!.click();
+      });
+      expect(personalDisclosure().open).toBe(true);
+      expect(
+        confirmButtons('gallery.videoReview.annotationTextTemplateConfirmUpdate')
+      ).toHaveLength(1);
+      harness.failProfileWrites(1);
+      await act(async () =>
+        button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click()
+      );
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(document.activeElement).toBe(
+        confirmButtons('gallery.videoReview.annotationTextTemplateConfirmUpdate')[0]!
+      );
+
+      await submitFormViaEnter();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      const updatedRecord = (await external.load()).records[0]!;
+      expect(updatedRecord.name).toBe('Reopened Update');
+      expect(updatedRecord.template).toEqual(styleA2);
+
+      // 3. Intentional dismissal restores fresh submission with latest live appearance.
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateUpdate')).click());
+      act(() =>
+        input(field('gallery.videoReview.annotationTextTemplateName'), 'Fresh After Dismiss')
+      );
+      harness.failProfileWrites(1);
+      await act(async () =>
+        button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click()
+      );
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+
+      await act(async () => button(labels('gallery.videoReview.annotationTextShadow')).click());
+      await harness.flush();
+      const styleFresh = captureReviewTextTemplate(currentClip());
+
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateDismiss')).click());
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      await act(async () =>
+        button(labels('gallery.videoReview.annotationTextTemplateConfirmUpdate')).click()
+      );
+      const freshRecord = (await external.load()).records[0]!;
+      expect(freshRecord.name).toBe('Fresh After Dismiss');
+      expect(freshRecord.template).toEqual(styleFresh);
+    } finally {
+      await harness.dispose();
+    }
+  }
+);
+
+it(
+  'requires explicit refreshed confirmation for stale create after external deletion even when ' +
+    'My templates is closed',
+  async () => {
+    const cleanClip = {
+      ...title,
+      id: 'clip-stale-create',
+      text: 'Stale Create Title',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const harness = createRealTextOwnerHarness([cleanClip]);
+    try {
+      const external = createBrowserReviewTextTemplateStorage();
+      await external.change({
+        id: crypto.randomUUID(),
+        name: 'Other Record',
+        template: reviewBuiltinTextTemplates.marker,
+        type: 'create',
+        afterDeletion: null,
+      });
+      const existing = (await external.load()).records[0]!;
+      await harness.mount();
+
+      const personalDisclosure = () =>
+        [
+          ...host.querySelectorAll<HTMLDetailsElement>(
+            '[data-ui="gallery.videoReview.disclosure"]'
+          ),
+        ].find((node) =>
+          node
+            .querySelector('summary')
+            ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+        )!;
+
+      // Open My templates, start Save, hold write, collapse disclosure, delete Other Record.
+      act(() => {
+        personalDisclosure().querySelector('summary')!.click();
+      });
+      expect(personalDisclosure().open).toBe(true);
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+      act(() =>
+        input(field('gallery.videoReview.annotationTextTemplateName'), 'Draft After Delete')
+      );
+      harness.holdProfileSave();
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+
+      act(() => {
+        personalDisclosure().querySelector('summary')!.click();
+      });
+      expect(personalDisclosure().open).toBe(false);
+
+      await external.change({ type: 'delete', id: existing.id, previous: existing.revision });
+      const refreshedAuthority = await external.load();
+      expect(refreshedAuthority.deletionRevision).not.toBeNull();
+      expect(refreshedAuthority.records).toEqual([]);
+
+      await harness.releaseProfileSave();
+      expect((await external.load()).records).toEqual([]);
+
+      // Conflict alert outside closed disclosure: no blind retry, explicit refresh offered.
+      const alert = host.querySelector<HTMLElement>('[role="alert"]')!;
+      expect(alert).not.toBeNull();
+      expect(personalDisclosure().contains(alert)).toBe(false);
+      expect(alert.textContent).toContain('Draft After Delete');
+      expect(alert.textContent).toContain(
+        labels('gallery.videoReview.annotationTextTemplateChanged')
+      );
+      expect(
+        alert.querySelector(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+        )
+      ).toBeNull();
+      expect(button(labels('gallery.videoReview.annotationTextTemplateConfirm')).disabled).toBe(
+        true
+      );
+
+      // Blind form submit must not bypass deletion watermark guard.
+      const hiddenForm = field('gallery.videoReview.annotationTextTemplateName').closest('form')!;
+      await act(async () => {
+        hiddenForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      });
+      expect((await external.load()).records).toEqual([]);
+
+      const refreshBtn = alert.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateSaveNew')}"]`
+      )!;
+      expect(refreshBtn).not.toBeNull();
+      refreshBtn.focus();
+      expect(document.activeElement).toBe(refreshBtn);
+
+      // Clicking refresh reopens My templates, preserves draft, focuses input, and does NOT write.
+      act(() => refreshBtn.click());
+      expect((await external.load()).records).toEqual([]);
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(personalDisclosure().open).toBe(true);
+      const draftInput = field('gallery.videoReview.annotationTextTemplateName');
+      expect(draftInput.value).toBe('Draft After Delete');
+      expect(document.activeElement).toBe(draftInput);
+      const confirmBtn = button(labels('gallery.videoReview.annotationTextTemplateConfirm'));
+      expect(confirmBtn.disabled).toBe(false);
+      confirmBtn.focus();
+      expect(document.activeElement).toBe(confirmBtn);
+
+      // Explicit confirmation succeeds against the refreshed deletion watermark.
+      await act(async () => confirmBtn.click());
+      const created = (await external.load()).records;
+      expect(created).toHaveLength(1);
+      expect(created[0]!.name).toBe('Draft After Delete');
+    } finally {
+      await harness.dispose();
+    }
+  }
+);
+
+it(
+  'restores focus to a visible owning control after collapsed recovery without stealing moved, ' +
+    'cross-clip, or unmounted focus',
+  async () => {
+    const cleanClip = {
+      ...title,
+      id: 'clip-focus-a',
+      text: 'Focus Clip A',
+      color: reviewBuiltinTextTemplates.clean.color,
+      fontSize: reviewBuiltinTextTemplates.clean.fontSize,
+      appearance: reviewBuiltinTextTemplates.clean.appearance,
+      entrance: reviewBuiltinTextTemplates.clean.entrance,
+      loop: reviewBuiltinTextTemplates.clean.loop,
+      exit: reviewBuiltinTextTemplates.clean.exit,
+    };
+    const otherClip = { ...cleanClip, id: 'clip-focus-b', text: 'Focus Clip B', order: 1 };
+    const harness = createRealTextOwnerHarness([cleanClip, otherClip]);
+    try {
+      await harness.mount();
+      const personalDisclosure = () =>
+        [
+          ...host.querySelectorAll<HTMLDetailsElement>(
+            '[data-ui="gallery.videoReview.disclosure"]'
+          ),
+        ].find((node) =>
+          node
+            .querySelector('summary')
+            ?.textContent?.includes(labels('gallery.videoReview.annotationTextTemplatesPersonal'))
+        )!;
+      const summary = () => personalDisclosure().querySelector<HTMLElement>('summary')!;
+      const flushFrame = () =>
+        act(async () => {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        });
+
+      const startCollapsedFailure = async (nameText: string, failures: number) => {
+        if (!personalDisclosure().open) {
+          act(() => summary().click());
+        }
+        act(() => button(labels('gallery.videoReview.annotationTextTemplateSave')).click());
+        act(() => input(field('gallery.videoReview.annotationTextTemplateName'), nameText));
+        harness.holdProfileSave();
+        harness.failProfileWrites(failures);
+        act(() => button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click());
+        act(() => summary().click());
+        expect(personalDisclosure().open).toBe(false);
+        await harness.releaseProfileSave();
+        return host.querySelector<HTMLElement>('[role="alert"]')!;
+      };
+
+      // 1. Keyboard collapsed retry -> fails again -> focuses visible retry button; succeeds -> summary.
+      const alert1 = await startCollapsedFailure('Focus Keyboard', 2);
+      const retry1 = alert1.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+      )!;
+      retry1.focus();
+      expect(document.activeElement).toBe(retry1);
+      await act(async () => retry1.click());
+      const retry1Again = host
+        .querySelector<HTMLElement>('[role="alert"]')!
+        .querySelector<HTMLButtonElement>(
+          `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+        )!;
+      expect(document.activeElement).toBe(retry1Again);
+
+      await act(async () => retry1Again.click());
+      await flushFrame();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(personalDisclosure().open).toBe(false);
+      expect(document.activeElement).toBe(summary());
+
+      // 2. Pointer collapsed retry (activeElement at body) -> succeeds -> focuses summary.
+      const alert2 = await startCollapsedFailure('Focus Pointer', 1);
+      (document.activeElement as HTMLElement | null)?.blur?.();
+      const retry2 = alert2.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+      )!;
+      await act(async () => retry2.click());
+      await flushFrame();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(document.activeElement).toBe(summary());
+
+      // 3. Collapsed dismiss -> focuses summary (never hidden opener inside closed disclosure).
+      const alert3 = await startCollapsedFailure('Focus Dismiss', 1);
+      const dismiss3 = alert3.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateDismiss')}"]`
+      )!;
+      dismiss3.focus();
+      act(() => dismiss3.click());
+      await flushFrame();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(personalDisclosure().open).toBe(false);
+      expect(document.activeElement).toBe(summary());
+
+      // 4. Expanded save -> succeeds -> returns focus to existing visible Save opener.
+      await act(async () => summary().click());
+      expect(personalDisclosure().open).toBe(true);
+      act(() => button(labels('gallery.videoReview.annotationTextTemplateCancel')).click());
+      await flushFrame();
+      const saveOpener = button(labels('gallery.videoReview.annotationTextTemplateSave'));
+      saveOpener.focus();
+      act(() => saveOpener.click());
+      await flushFrame();
+      act(() => input(field('gallery.videoReview.annotationTextTemplateName'), 'Focus Expanded'));
+      await act(async () =>
+        button(labels('gallery.videoReview.annotationTextTemplateConfirm')).click()
+      );
+      await flushFrame();
+      expect(personalDisclosure().open).toBe(true);
+      expect(document.activeElement).toBe(saveOpener);
+
+      // 5. Does not steal focus when user already moved to another control while retry is held.
+      const alert5 = await startCollapsedFailure('Focus Moved', 1);
+      const retry5 = alert5.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+      )!;
+      harness.holdProfileSave();
+      retry5.focus();
+      act(() => retry5.click());
+      const titleTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!;
+      titleTextarea.focus();
+      expect(document.activeElement).toBe(titleTextarea);
+      await harness.releaseProfileSave();
+      await flushFrame();
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+      expect(document.activeElement).toBe(titleTextarea);
+
+      // 6. Does not steal focus when clip scope changes while retry is held.
+      const alert6 = await startCollapsedFailure('Focus Scope', 1);
+      const retry6 = alert6.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+      )!;
+      harness.holdProfileSave();
+      retry6.focus();
+      act(() => retry6.click());
+      await harness.selectClip(otherClip.id);
+      const otherTextarea = host.querySelector<HTMLTextAreaElement>('textarea')!;
+      otherTextarea.focus();
+      await harness.releaseProfileSave();
+      await flushFrame();
+      expect(document.activeElement).toBe(otherTextarea);
+
+      // 7. Does not throw or steal focus when editor unmounts while retry is held.
+      await harness.selectClip(cleanClip.id);
+      const alert7 = await startCollapsedFailure('Focus Unmount', 1);
+      const retry7 = alert7.querySelector<HTMLButtonElement>(
+        `button[aria-label="${labels('gallery.videoReview.annotationTextTemplateConfirm')}"]`
+      )!;
+      harness.holdProfileSave();
+      retry7.focus();
+      act(() => retry7.click());
+      await harness.setUnmounted(true);
+      await harness.releaseProfileSave();
+      await flushFrame();
+    } finally {
+      await harness.dispose();
+    }
+  }
+);

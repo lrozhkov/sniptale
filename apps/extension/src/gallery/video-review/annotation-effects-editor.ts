@@ -28,6 +28,7 @@ import type { createVideoReviewSession } from '../../workflows/video-review/sess
 import type { ReviewBeforeAction } from './note-transitions';
 import type { ReviewAnnotationGeometry } from './annotation-effects-geometry';
 import type { ReviewCommandContext, ReviewCommandPort } from './command-context';
+import type { ReviewContentCapture, ReviewContentHistoryTransition } from './use-advanced-content';
 
 /** A transient move updates only stage consumers; the session still owns commit and Undo. */
 export interface ReviewAnnotationMovement {
@@ -118,7 +119,13 @@ export function useReviewAnnotationEffects(
     setLane(
       update: (lane: ReviewAnnotationEffects | undefined) => ReviewAnnotationEffects | undefined,
       discrete?: boolean
-    ): void;
+    ): ReviewContentCapture | void;
+    readContentCapture?: () => ReviewContentCapture;
+    readPendingContentCaptures?: () => readonly ReviewContentCapture[];
+    readContentBaseline?: () => string;
+    subscribeContentHistoryTransitions?: (
+      listener: (transition: ReviewContentHistoryTransition) => void
+    ) => () => void;
     flush(): Promise<void>;
     allowed(): boolean;
     beforeAction?: ReviewBeforeAction | undefined;
@@ -366,7 +373,8 @@ export function useReviewAnnotationEffects(
     update: (
       lane: ReviewAnnotationEffects | undefined
     ) => ReviewAnnotationEffects | undefined | false,
-    onStaged?: () => void
+    onStaged?: () => void,
+    onAdmitted?: (capture: ReviewContentCapture) => void
   ): Promise<boolean> => {
     const owner = args;
     const stage = async () => {
@@ -380,14 +388,24 @@ export function useReviewAnnotationEffects(
       const current = owner.readLane();
       const lane = update(current);
       if (lane === false) return false;
-      if (lane === current) return true;
+      if (
+        lane === current ||
+        (lane !== undefined &&
+          current !== undefined &&
+          JSON.stringify(lane) === JSON.stringify(current))
+      ) {
+        const existing = owner.readContentCapture?.();
+        if (existing) onAdmitted?.(existing);
+        return true;
+      }
       if (lane && !valid(lane)) {
         setFailure('invalid');
         return false;
       }
       owner.pause();
       setFailure(null);
-      owner.setLane(() => lane, true);
+      const capture = owner.setLane(() => lane, true) ?? owner.readContentCapture?.();
+      if (capture) onAdmitted?.(capture);
       fieldPublication.current.staged += 1;
       onStaged?.();
       return publishFields();
@@ -588,14 +606,29 @@ export function useReviewAnnotationEffects(
     addText,
     changeText: (
       id: string,
-      edit: (clip: ReviewAnnotationTextClip) => ReviewAnnotationTextClip
+      edit: (clip: ReviewAnnotationTextClip) => ReviewAnnotationTextClip,
+      onAdmitted?: (capture: ReviewContentCapture) => void
     ) => {
       if (draft.current) return;
-      void stageField((lane) => {
-        const clip = lane?.textClips?.find((item) => item.id === id);
-        return lane && clip ? replaceClip(lane, edit(clip)) : lane;
-      });
+      void stageField(
+        (lane) => {
+          const clip = lane?.textClips?.find((item) => item.id === id);
+          if (!lane || !clip) return lane;
+          const next = edit(clip);
+          return next === clip ? lane : replaceClip(lane, next);
+        },
+        undefined,
+        onAdmitted
+      );
     },
+    ...(args.readContentCapture ? { readContentCapture: args.readContentCapture } : {}),
+    ...(args.readPendingContentCaptures
+      ? { readPendingContentCaptures: args.readPendingContentCaptures }
+      : {}),
+    ...(args.readContentBaseline ? { readContentBaseline: args.readContentBaseline } : {}),
+    ...(args.subscribeContentHistoryTransitions
+      ? { subscribeContentHistoryTransitions: args.subscribeContentHistoryTransitions }
+      : {}),
     change,
     enabled: (enabled: boolean) => {
       if (draft.current || completion.current) return;

@@ -17,7 +17,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from 'react';
-import { Copy, Move, Trash2 } from 'lucide-react';
+import { AlertTriangle, Copy, Move, RotateCcw, Trash2 } from 'lucide-react';
 import { type AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import {
   applyEffectControlPreset,
@@ -80,7 +80,7 @@ function isOutlineDimension(templateId: string, controlId: string): boolean {
     case 'sniptale-arrow':
       return controlId === 'stroke' || controlId === 'radius';
     case 'sniptale-leader-labels':
-      return controlId === 'lineWidth' || controlId === 'radius';
+      return controlId === 'lineWidth' || controlId === 'radius' || controlId === 'markerSize';
     case 'sniptale-chapters':
     case 'sniptale-title':
       return controlId === 'radius' || controlId === 'accentWidth';
@@ -124,8 +124,39 @@ export function ReviewAnnotationInspector(props: Props) {
       ? placement
       : props.editor.previewLane?.instances.find((item) => item.id === props.id);
   if (!instance) return null;
-  if (!document)
-    return <div role="alert">{translate('gallery.videoReview.annotationSourceMissing')}</div>;
+  if (!document) {
+    const disabled = props.busy || props.editor.pending;
+    return (
+      <div data-ui="gallery.videoReview.annotationInspector">
+        <ReviewInspectorSections
+          sections={[
+            {
+              id: 'missing',
+              label: translate('gallery.videoReview.annotationName'),
+              icon: AlertTriangle,
+              content: (
+                <div className="review-inspector-notice" role="alert">
+                  {translate('gallery.videoReview.annotationSourceMissing')}
+                </div>
+              ),
+            },
+            reviewInspectorActions(
+              <ReviewButton
+                selectionAction="delete"
+                label={translate('gallery.videoReview.deleteSelected')}
+                className={reviewDeleteButtonClassName}
+                disabled={disabled}
+                onClick={() => props.editor.remove(instance.id)}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                <span>{translate('gallery.videoReview.deleteSelected')}</span>
+              </ReviewButton>
+            ),
+          ]}
+        />
+      </div>
+    );
+  }
   return (
     <AnnotationParameters
       {...props}
@@ -289,6 +320,14 @@ function AnnotationParameters(
       icon: effectControlRootIcon('appearance'),
       content: enabled,
     });
+  const boundControls = new Set(
+    document.objectLayout?.handles?.flatMap((handle) => [handle.xControl, handle.yControl]) ?? []
+  );
+  const appearanceResetControls = document.controls.filter(
+    (control) =>
+      !boundControls.has(control.id) &&
+      resolveEffectControlGroup(control.group, document.controlGroups) === 'appearance'
+  );
   const sections = [
     ...sdkSections.filter((section) => section.id === 'sdk:content'),
     {
@@ -329,7 +368,7 @@ function AnnotationParameters(
             }}
           />
           {!converted && (
-            <div role="status">
+            <div className="review-inspector-notice" role="status">
               {translate('gallery.videoReview.annotationAttachmentUnavailable')}
             </div>
           )}
@@ -384,6 +423,28 @@ function AnnotationParameters(
     ...sdkSections.filter((section) => section.id !== 'sdk:content'),
     reviewInspectorActions(
       <>
+        {appearanceResetControls.length > 0 ? (
+          <ReviewButton
+            selectionAction="reset"
+            label={translate('gallery.videoReview.annotationReset')}
+            className={reviewTextButtonClassName}
+            disabled={disabled}
+            onClick={() => {
+              const defaults = Object.fromEntries(
+                appearanceResetControls.map((control) => [
+                  control.id,
+                  resolveEffectControlDefault(control, locale),
+                ])
+              );
+              editor.change(instance.id, (current) => ({
+                controls: { ...current.controls, ...defaults },
+              }));
+            }}
+          >
+            <RotateCcw size={16} aria-hidden="true" />
+            <span>{translate('gallery.videoReview.annotationReset')}</span>
+          </ReviewButton>
+        ) : null}
         <ReviewButton
           selectionAction="duplicate"
           label={translate('gallery.videoReview.annotationDuplicate')}
@@ -410,7 +471,7 @@ function AnnotationParameters(
   return (
     <div data-ui="gallery.videoReview.annotationInspector">
       {editor.failure && (
-        <div role="alert">
+        <div className="review-inspector-notice" role="alert">
           {translate(
             editor.failure === 'unsupported'
               ? 'gallery.videoReview.annotationEffectsUnsupported'
@@ -474,7 +535,7 @@ function annotationSdkSections(props: {
     label: label(group),
     icon: effectControlRootIcon(group),
     content: (
-      <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-1">
         <EffectControlTree
           document={document}
           parentId={group}
