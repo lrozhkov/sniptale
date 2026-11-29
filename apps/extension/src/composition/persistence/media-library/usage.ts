@@ -1,4 +1,4 @@
-import { readDeletionDependencyRows } from './deletion-index';
+import { createDeletionDependencyReader } from './deletion-index';
 import { readScenarioStorage } from '../scenario/storage';
 import type { IDBPTransaction } from 'idb';
 import { linkedImageProjectUsage, readIndexedProjectUsage } from './usage-index';
@@ -51,6 +51,8 @@ export const MEDIA_PROJECT_USAGE_STORES = [
 ] as const;
 
 type UsageReadTransaction = IDBPTransaction<unknown, string[], 'readonly' | 'readwrite'>;
+type ReadDependencies = ReturnType<typeof createDeletionDependencyReader>;
+const USAGE_READ_BATCH_SIZE = 4;
 
 interface UsageSnapshot {
   mediaById: Map<string, MediaLibraryEntry>;
@@ -63,9 +65,10 @@ interface UsageSnapshot {
 
 async function loadUsageSnapshot(
   tx: UsageReadTransaction,
-  root: MediaLibraryEntry
+  root: MediaLibraryEntry,
+  readDependencies: ReadDependencies
 ): Promise<UsageSnapshot> {
-  const matches = await readDeletionDependencyRows(tx, root);
+  const matches = await readDependencies(root);
   const scenarioAssets = matches.children
     .map(parseScenarioAssetEntry)
     .filter((entry) => entry !== null);
@@ -177,9 +180,18 @@ export async function listMediaAssetProjectUsageBatch(
   const tx = db.transaction([...MEDIA_PROJECT_USAGE_STORES], 'readonly');
   try {
     const result = new Map<string, MediaAssetProjectUsage[]>();
-    for (const id of ids) {
-      const root = parseMediaLibraryEntry(await tx.objectStore(MEDIA_LIBRARY_STORE).get(id));
-      result.set(id, root ? await readMediaProjectUsageInTransaction(tx, root) : []);
+    const readDependencies = createDeletionDependencyReader(tx);
+    const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
+    for (let offset = 0; offset < ids.length; offset += USAGE_READ_BATCH_SIZE) {
+      const batch = ids.slice(offset, offset + USAGE_READ_BATCH_SIZE);
+      const entries = await Promise.all(
+        batch.map(async (id) => {
+          const root = parseMediaLibraryEntry(await mediaStore.get(id));
+          const usage = root ? await readProjectUsage(tx, root, false, readDependencies) : [];
+          return [id, usage] as const;
+        })
+      );
+      for (const [id, usage] of entries) result.set(id, usage);
     }
     await tx.done;
     return result;
@@ -195,20 +207,29 @@ export async function listMediaAssetProjectUsageBatch(
 }
 
 /** A visibility mutation can recheck the same links as the inspector in its write transaction. */
-export async function readMediaProjectUsageInTransaction(
+export function readMediaProjectUsageInTransaction(
   tx: UsageReadTransaction,
   root: MediaLibraryEntry,
   options: { includeHistory: boolean } = { includeHistory: false }
 ): Promise<MediaAssetProjectUsage[]> {
+  return readProjectUsage(tx, root, options.includeHistory, createDeletionDependencyReader(tx));
+}
+
+async function readProjectUsage(
+  tx: UsageReadTransaction,
+  root: MediaLibraryEntry,
+  includeHistory: boolean,
+  readDependencies: ReadDependencies
+): Promise<MediaAssetProjectUsage[]> {
   const [snapshot, images] = await Promise.all([
-    loadUsageSnapshot(tx, root),
+    loadUsageSnapshot(tx, root, readDependencies),
     tx
       .objectStore(IMAGE_WORKSPACES_STORE)
       .index(ROW_REFERENCE_INDEX)
       .getAll(rowReferenceKey('media', root.id)),
   ]);
   return [
-    ...projectUsageFromSnapshot(root.id, snapshot, options.includeHistory),
+    ...projectUsageFromSnapshot(root.id, snapshot, includeHistory),
     ...linkedImageProjectUsage(root, images),
   ];
 }

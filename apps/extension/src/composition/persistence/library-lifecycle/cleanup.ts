@@ -1,4 +1,4 @@
-import { readDeletionDependencyRows } from '../media-library/deletion-index';
+import { createDeletionDependencyReader } from '../media-library/deletion-index';
 import { runWithLibraryTrashMutation } from './trash';
 import { runWithDurableAssetLifecycleLock } from '../infrastructure/mutation-barrier';
 import { recoverScenarioAssetPublications } from '../scenario/aggregate-mutations';
@@ -165,15 +165,19 @@ export async function cleanupDrafts(args: {
 
 /** Reuse evidence only inside one transaction that prevents reference writers from committing. */
 function createExpiryRetentionReader(tx: IndexedDbWriteTransaction) {
+  const readDependencies = createDeletionDependencyReader(tx);
+  const parsedReviews = new WeakMap<object, ReturnType<typeof parseVideoWorkspace>>();
   return async (current: MediaLibraryEntry): Promise<boolean> => {
     if ((await tx.objectStore(IMAGE_WORKSPACES_STORE).get(current.id)) !== undefined) return true;
-    const matches = await readDeletionDependencyRows(tx, current);
+    const matches = await readDependencies(current);
     if (matches.target.privateProjectAssetIds?.size) return true;
     if (matches.children.some((raw) => !scenarioChildIsUnrelated(raw, matches.target))) return true;
     if (matches.videos.some((raw) => !videoEntryIsUnrelated(raw, matches.target, new Set())))
       return true;
     return matches.reviews.some((raw) => {
-      const workspace = parseVideoWorkspace(raw);
+      if (!raw || typeof raw !== 'object') return true;
+      if (!parsedReviews.has(raw)) parsedReviews.set(raw, parseVideoWorkspace(raw));
+      const workspace = parsedReviews.get(raw);
       return (
         !workspace ||
         workspace.aggregateId === current.id ||

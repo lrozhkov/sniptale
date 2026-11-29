@@ -45,6 +45,7 @@ let video = createVideoProjectEntryWithMediaClip();
 let extraMedia: MediaLibraryEntry | null;
 let snapshotCount = 0;
 const globalReads = vi.fn();
+const unresolvedReads = vi.fn();
 
 beforeEach(() => {
   mocks.initDB.mockReset();
@@ -53,6 +54,7 @@ beforeEach(() => {
   extraMedia = null;
   snapshotCount = 0;
   globalReads.mockClear();
+  unresolvedReads.mockClear();
   media = {
     id: 'project-asset:original',
     kind: 'image',
@@ -115,6 +117,19 @@ beforeEach(() => {
         const objectStore = tx.objectStore.bind(tx);
         tx.objectStore = (name: string) => {
           const source = objectStore(name);
+          const index = source.index.bind(source);
+          source.index = (indexName) => {
+            const selected = index(indexName);
+            const getAll = selected.getAll.bind(selected);
+            return {
+              ...selected,
+              getAll: (query) => {
+                if (query === 'unknown:media' || query === 'unknown:history')
+                  unresolvedReads(name, query);
+                return getAll(query);
+              },
+            };
+          };
           source.getAll = async () => {
             globalReads(name);
             throw new Error('Global warning scan forbidden');
@@ -281,6 +296,19 @@ it('reads each deletion preparation freshly without trusting an advisory index',
   mocks.videos.mockResolvedValue([]);
   mocks.scenarios.mockResolvedValue([]);
   expect(await listMediaAssetProjectUsageBatch([media.id])).toEqual(new Map([[media.id, []]]));
+});
+
+it('shares unresolved dependency lookups in one deletion selection and refreshes them next time', async () => {
+  extraMedia = { ...media, id: 'other', source: { kind: 'screenshot' } };
+  const ids = [media.id, extraMedia.id];
+  const countReads = () =>
+    unresolvedReads.mock.calls.filter(
+      ([store, key]) => store === 'video_workspace_history' && key === 'unknown:history'
+    ).length;
+  await listMediaAssetProjectUsageBatch(ids);
+  expect(countReads()).toBe(1);
+  await listMediaAssetProjectUsageBatch(ids);
+  expect(countReads()).toBe(2);
 });
 
 it('does no storage work for an empty deletion selection and propagates failed authoritative reads', async () => {

@@ -63,6 +63,7 @@ function fixture(count: number, failure: (storeName?: string) => boolean = () =>
   );
   for (const row of media) owner.rows.get('media_library')!.set(row.id, row);
   const reads = vi.fn();
+  const indexReads = vi.fn();
   const transaction = owner.database.transaction.bind(owner.database);
   const transactions = vi
     .spyOn(owner.database, 'transaction')
@@ -71,6 +72,18 @@ function fixture(count: number, failure: (storeName?: string) => boolean = () =>
       const objectStore = tx.objectStore.bind(tx);
       vi.spyOn(tx, 'objectStore').mockImplementation((name) => {
         const store = objectStore(name);
+        const index = store.index.bind(store);
+        store.index = (indexName) => {
+          const selected = index(indexName);
+          const getAllIndexed = selected.getAll.bind(selected);
+          return {
+            ...selected,
+            getAll: (query) => {
+              indexReads(name, indexName, query);
+              return getAllIndexed(query);
+            },
+          };
+        };
         const getAll = store.getAll;
         store.getAll = async (query, count) => {
           reads(name, count);
@@ -82,8 +95,29 @@ function fixture(count: number, failure: (storeName?: string) => boolean = () =>
     });
   mocks.media.mockResolvedValue(media);
   mocks.mutate.mockImplementation(async (operation) => operation(owner.database));
-  return { ...owner, media, reads, transactions };
+  return { ...owner, media, reads, indexReads, transactions };
 }
+
+it('checks unknown references and materializes the same review only once per expiry transaction', async () => {
+  const f = fixture(129);
+  f.rows.get('video_workspaces')!.set('uncertain', {
+    aggregateId: 'uncertain',
+    formatVersion: 999,
+  });
+  await expect(cleanupDrafts(args)).resolves.toMatchObject({ movedCount: 0, retainedCount: 129 });
+  const calls = f.indexReads.mock.calls;
+  expect(
+    calls.filter(
+      ([store, , key]) => store === 'video_workspace_history' && key === 'unknown:history'
+    )
+  ).toHaveLength(3);
+  expect(
+    calls.filter(
+      ([store, index, key]) =>
+        store === 'video_workspace_history' && index === 'aggregateId' && key === 'uncertain'
+    )
+  ).toHaveLength(3);
+});
 
 it('admits bounded groups of expired roots without global dependency reads', async () => {
   const f = fixture(129);
