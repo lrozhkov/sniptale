@@ -6,7 +6,7 @@ import {
 } from './index.test-support';
 import { createRetentionDatabaseFixture } from '../assets/retention-authority.test-support';
 import { createMediaLibraryEntry } from '../projects/index.test-support';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
 import { recoverAssetPublications, recoverPendingAssetPublications } from './index';
 import type {
@@ -16,18 +16,35 @@ import type {
 } from '../assets';
 
 const mocks = getAssetPublicationRecoveryMocks();
+const offscreenDisconnects = new Set<() => void>();
+let captureTime = Date.now();
+afterEach(() => {
+  for (const disconnect of offscreenDisconnects) disconnect();
+  offscreenDisconnects.clear();
+});
 
-it('retries durable physical-delete operations on startup and relays offscreen outcomes', async () => {
+function captureOffscreenMaintenance() {
+  // The recovery owner keeps the same rate window across Port reconnections.
+  captureTime += 1000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(captureTime);
   const postMessage = vi.fn();
   vi.stubGlobal('chrome', {
     runtime: {
       connect: () => ({
         postMessage,
         disconnect: vi.fn(),
-        onDisconnect: { addListener: vi.fn(), removeListener: vi.fn() },
+        onDisconnect: {
+          addListener: (listener: () => void) => offscreenDisconnects.add(listener),
+          removeListener: (listener: () => void) => offscreenDisconnects.delete(listener),
+        },
       }),
     },
   });
+  return { postMessage, clock };
+}
+
+it('retries durable physical deletes and reports time spent in each physical replay phase', async () => {
+  const { postMessage, clock: windowClock } = captureOffscreenMaintenance();
   const operation: PhysicalDeleteAssetOperation = {
     assetIds: ['orphan-1'],
     createdAt: 1,
@@ -37,10 +54,42 @@ it('retries durable physical-delete operations on startup and relays offscreen o
     updatedAt: 1,
   };
   const harness = createDbHarness([operation]);
-  mocks.objects.mockResolvedValue(operation.assetIds);
-  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  let clock = 100;
+  const now = vi.spyOn(performance, 'now').mockImplementation(() => clock);
+  vi.stubGlobal('navigator', {
+    locks: {
+      request: async (
+        name: string,
+        _options: unknown,
+        action: (lock: object) => Promise<unknown>
+      ) => {
+        if (name.endsWith(':durable-assets')) clock += 5;
+        return action({});
+      },
+    },
+  });
+  mocks.objects.mockImplementation(async () => {
+    clock += 11;
+    return operation.assetIds;
+  });
+  mocks.readyClaims.mockImplementation(async () => {
+    clock += 13;
+    return { valid: true, assetIds: new Set(), journals: [] };
+  });
+  mocks.deleteObject.mockImplementation(async () => {
+    clock += 17;
+  });
+  mocks.runMutation.mockImplementation(async (callback) => {
+    clock += 7;
+    return callback(harness.db);
+  });
 
-  await recoverAssetPublications();
+  try {
+    await recoverAssetPublications();
+  } finally {
+    now.mockRestore();
+    windowClock.mockRestore();
+  }
 
   expect(mocks.deleteObject).toHaveBeenCalledWith('orphan-1');
   expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
@@ -55,6 +104,72 @@ it('retries durable physical-delete operations on startup and relays offscreen o
       }),
     })
   );
+  const batches = postMessage.mock.calls
+    .map(([message]) => message.input)
+    .filter((input) => input.code === 'replayed');
+  expect(batches).toEqual([
+    expect.objectContaining({
+      operation: 'physical-delete',
+      lockWaitMs: 5,
+      lockHoldMs: 62,
+      idbMs: 21,
+      opfsMs: 41,
+      counts: { intents: 1, candidates: 1, deleted: 1, retained: 0, absent: 0, failed: 0 },
+    }),
+  ]);
+});
+
+it('preserves offscreen summary admission for a large replay and its immediate retry', async () => {
+  const { postMessage, clock } = captureOffscreenMaintenance();
+  const operations: PhysicalDeleteAssetOperation[] = Array.from({ length: 64 }, (_, index) => ({
+    assetIds: [`missing-${index}`],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: `delete-${index}`,
+    status: 'pending',
+    updatedAt: 1,
+  }));
+  const retry = { ...operations[0]!, assetIds: ['present'], operationId: 'retry' };
+  operations.push(retry);
+  const harness = createDbHarness(operations);
+  mocks.objects.mockResolvedValue(['present']);
+  const failure = new Error('OPFS removal failed');
+  mocks.deleteObject.mockRejectedValueOnce(failure);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  try {
+    await expect(recoverPendingAssetPublications()).rejects.toBe(failure);
+    expect(harness.get('asset_operations', retry.operationId)).toEqual(retry);
+    await recoverPendingAssetPublications();
+  } finally {
+    clock.mockRestore();
+  }
+  const inputs = postMessage.mock.calls.map(([message]) => message.input);
+  expect(inputs[0]).toMatchObject({
+    code: 'failed',
+    counts: { intents: 65, candidates: 65, absent: 64, failed: 1 },
+  });
+  expect(inputs[32]).toMatchObject({ code: 'replayed', counts: { intents: 1, deleted: 1 } });
+  expect(inputs[31]).toMatchObject({ code: 'delete-failed' });
+  expect(inputs).toHaveLength(34);
+  for (const operation of operations)
+    expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
+});
+
+it('reports initial inventory failure without guessing queue counts', async () => {
+  const { postMessage, clock } = captureOffscreenMaintenance();
+  const failure = new Error('IndexedDB unavailable');
+  mocks.runMutation.mockRejectedValueOnce(failure);
+  try {
+    await expect(recoverPendingAssetPublications()).rejects.toBe(failure);
+  } finally {
+    clock.mockRestore();
+  }
+  const summary = postMessage.mock.calls
+    .map(([message]) => message.input)
+    .find((input) => input?.code === 'failed');
+  expect(summary).toMatchObject({ code: 'failed', idbMs: expect.any(Number) });
+  expect(summary).not.toHaveProperty('counts');
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
 });
 
 it('aborts and compensates a crashed restore before removing its uncommitted object', async () => {
@@ -654,6 +769,7 @@ it('settles absent physical targets without validating unrelated malformed docum
 });
 
 it('preserves intent when object enumeration fails instead of assuming absence', async () => {
+  const { postMessage, clock } = captureOffscreenMaintenance();
   const operation: PhysicalDeleteAssetOperation = {
     assetIds: ['unknown'],
     createdAt: 1,
@@ -665,9 +781,23 @@ it('preserves intent when object enumeration fails instead of assuming absence',
   const harness = createDbHarness([operation]);
   mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
   mocks.objects.mockRejectedValueOnce(new Error('OPFS unavailable'));
-  await expect(recoverPendingAssetPublications()).rejects.toThrow('OPFS unavailable');
+  try {
+    await expect(recoverPendingAssetPublications()).rejects.toThrow('OPFS unavailable');
+  } finally {
+    clock.mockRestore();
+  }
   expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
   expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(postMessage).toHaveBeenCalledWith(
+    expect.objectContaining({
+      kind: 'maintenance',
+      input: expect.objectContaining({
+        operation: 'physical-delete',
+        code: 'failed',
+        counts: { intents: 1, candidates: 1, deleted: 0, retained: 0, absent: 0, failed: 0 },
+      }),
+    })
+  );
 });
 
 it('retains logical-only intent when objects are absent and authority is ambiguous', async () => {

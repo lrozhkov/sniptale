@@ -10,6 +10,10 @@ import {
   completePhysicalDeleteOperations,
   readPhysicalDeleteAuthority,
 } from '../assets/operations';
+import {
+  createPhysicalDeleteReplayDiagnostics,
+  type PhysicalDeleteReplayDiagnostics,
+} from '../assets/physical-delete-diagnostics';
 import { runStorageStartupPhase } from '../infrastructure/startup-diagnostics';
 import { sameMediaSource } from '../media-library/dependencies';
 import { readImageSourceClaims } from '../media-library/deletion-index';
@@ -373,49 +377,67 @@ async function deleteOperation(operationId: string): Promise<void> {
 /** Settle absent targets and replay existing bytes before any compensation changes authority. */
 async function replayPendingPhysicalDeletes(
   operations: unknown[],
-  lifecyclePermit: DurableAssetLifecyclePermit
+  lifecyclePermit: DurableAssetLifecyclePermit,
+  diagnostics: PhysicalDeleteReplayDiagnostics
 ): Promise<void> {
   const physicalDeletes = operations.flatMap((raw) => {
     const operation = parsePhysicalDeleteAssetOperation(raw);
     return operation ? [operation] : [];
   });
-  // An absent object already satisfies its delete intent, even if unrelated metadata is invalid.
-  // Enumeration failure propagates: an unavailable directory is not evidence of absence.
-  if (physicalDeletes.length) {
-    const objects = new Set(await listAssetObjectIds());
-    const pending: PhysicalDeleteAssetOperation[] = [];
-    for (const operation of physicalDeletes) {
-      const assetIds = operation.assetIds.filter((id) => objects.has(id));
-      if (assetIds.length || operation.privateSources?.length)
-        pending.push({ ...operation, assetIds });
-      else {
-        await deleteOperation(operation.operationId);
-        void maintenanceLog.append({
-          operation: 'physical-delete',
-          code: 'absent',
-          counts: { absent: operation.assetIds.length },
-        });
-      }
+  if (!physicalDeletes.length) return;
+  diagnostics.inventory(physicalDeletes);
+  // Enumeration failure propagates. Only confirmed absence can settle the physical target.
+  const objects = new Set(await diagnostics.measure('opfsMs', () => listAssetObjectIds()));
+  const pending: PhysicalDeleteAssetOperation[] = [];
+  for (const operation of physicalDeletes) {
+    const assetIds = operation.assetIds.filter((id) => {
+      const present = objects.has(id);
+      if (!present) diagnostics.outcome(id, 'absent');
+      return present;
+    });
+    if (assetIds.length || operation.privateSources?.length)
+      pending.push({ ...operation, assetIds });
+    else {
+      await diagnostics.measure('idbMs', () => deleteOperation(operation.operationId));
+      diagnostics.detail({
+        operation: 'physical-delete',
+        code: 'absent',
+        counts: { absent: operation.assetIds.length },
+      });
     }
-    // No snapshot escapes this batch or crosses compensation/publication graph mutations.
-    if (pending.length)
-      await runStorageStartupPhase('asset-physical-delete-replay', () =>
-        completePhysicalDeleteOperations(pending, lifecyclePermit)
-      );
   }
+  // No snapshot escapes this batch or crosses compensation/publication graph mutations.
+  if (pending.length)
+    await runStorageStartupPhase('asset-physical-delete-replay', () =>
+      completePhysicalDeleteOperations(pending, lifecyclePermit, diagnostics)
+    );
 }
 
 async function recoverBackupRestoreOperations(
-  lifecyclePermit: DurableAssetLifecyclePermit
+  lifecyclePermit: DurableAssetLifecyclePermit,
+  lockRequestedAt: number
 ): Promise<void> {
-  const operations = await runStorageStartupPhase('asset-operation-list', () =>
-    runWithIndexedDbMutation(async (db) => db.getAll(ASSET_OPERATIONS_STORE))
-  );
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(lockRequestedAt);
+  let operations: unknown[];
+  let failed = true;
+  try {
+    operations = await diagnostics.measure('idbMs', () =>
+      runStorageStartupPhase('asset-operation-list', () =>
+        runWithIndexedDbMutation(async (db) => db.getAll(ASSET_OPERATIONS_STORE))
+      )
+    );
+    await replayPendingPhysicalDeletes(operations, lifecyclePermit, diagnostics);
+    failed = false;
+  } finally {
+    const summary = diagnostics.summary(failed);
+    if (summary) void maintenanceLog.append(summary);
+    // Keep the summary within the offscreen Port budget even when detail rows fill it.
+    diagnostics.appendDetails(maintenanceLog.append);
+  }
   const byId = new Map<string, AssetOperation>();
   const blockedCompensations = new Set<string>();
   const archiveSessions = new Map<string, ArchiveRestoreSession>();
   const archiveSessionsWithAmbiguousJournals = new Set<string>();
-  await replayPendingPhysicalDeletes(operations, lifecyclePermit);
   for (const raw of operations) {
     if (parsePhysicalDeleteAssetOperation(raw)) continue;
     const archiveSession = parseArchiveRestoreSession(raw);
@@ -577,9 +599,12 @@ async function recoverPublications(
           );
         })
       );
-      await runStorageStartupPhase('asset-backup-recovery', () =>
-        runWithDurableAssetLifecycleLock((permit) => recoverBackupRestoreOperations(permit))
-      );
+      await runStorageStartupPhase('asset-backup-recovery', () => {
+        const lockRequestedAt = performance.now();
+        return runWithDurableAssetLifecycleLock((permit) =>
+          recoverBackupRestoreOperations(permit, lockRequestedAt)
+        );
+      });
       const recovered = await runStorageStartupPhase('asset-publication-replay', () =>
         recoverStandaloneAssetPublications(
           [

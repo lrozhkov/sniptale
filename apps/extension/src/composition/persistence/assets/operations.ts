@@ -27,7 +27,10 @@ import {
 } from '../infrastructure/indexed-db/core.stores';
 import { runWithPersistenceMutationPermit } from '../infrastructure/mutation-barrier';
 import { createMaintenanceLog } from '../library-lifecycle/maintenance-log';
-import type { MaintenanceLogCode } from '../library-lifecycle/maintenance-log-model';
+import type {
+  MaintenanceLogCode,
+  MaintenanceLogInput,
+} from '../library-lifecycle/maintenance-log-model';
 import { runStorageStartupPhase } from '../infrastructure/startup-diagnostics';
 import { ASSET_OPERATIONS_STORE, initDB } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
@@ -47,12 +50,40 @@ import type {
   ArchiveRestoreStrategy,
 } from './contracts';
 import { collectTargetAssetSnapshot } from './retention-index';
+import { isInvalidReadyClaimError } from './ready-claim-index';
 export { collectBackupRollbackAssetIds, readyJournalClaimsAsset } from './retention-claims';
 import { mergeArchiveRestoreChildIdMap } from './restore-child-ids';
 import { releaseExpiredPrivateSources } from './private-source-retention';
 import { tryAssetResourceCleanup } from './resource-sessions';
+import {
+  measurePhysicalDeletePhase,
+  type PhysicalDeleteReplayDiagnostics,
+} from './physical-delete-diagnostics';
 
 const maintenanceLog = createMaintenanceLog();
+
+function reportPhysicalDelete(
+  input: MaintenanceLogInput,
+  diagnostics?: PhysicalDeleteReplayDiagnostics
+): void {
+  if (diagnostics) diagnostics.detail(input);
+  else void maintenanceLog.append(input);
+}
+
+async function observeReadyClaims(
+  read: () => ReturnType<typeof readAssetReadyClaims>,
+  diagnostics?: PhysicalDeleteReplayDiagnostics
+) {
+  try {
+    const ready = await measurePhysicalDeletePhase(diagnostics, 'opfsMs', read);
+    diagnostics?.issue(undefined, ready.invalidReason);
+    return ready;
+  } catch (error) {
+    if (diagnostics && isInvalidReadyClaimError(error))
+      diagnostics.issue(undefined, 'opfs-inconsistent-ready-claim');
+    throw error;
+  }
+}
 
 interface ArchiveRestoreSessionStore {
   get(operationId: string): Promise<unknown>;
@@ -88,7 +119,8 @@ export async function completePhysicalDeleteOperation(
 /** Reuse validation only while the lifecycle lock prevents ownership changes between intents. */
 export async function completePhysicalDeleteOperations(
   operations: readonly PhysicalDeleteAssetOperation[],
-  lifecyclePermit?: DurableAssetLifecyclePermit
+  lifecyclePermit?: DurableAssetLifecyclePermit,
+  diagnostics?: PhysicalDeleteReplayDiagnostics
 ): Promise<void> {
   if (!operations.length) return;
   if (!(await tryAssetResourceCleanup(async () => true))) return;
@@ -110,16 +142,17 @@ export async function completePhysicalDeleteOperations(
         admitted =
           (await tryAssetResourceCleanup(async () => {
             const ids = (operation.privateSources ?? []).map((source) => source.expectedAssetId);
-            const snapshot = await runWithIndexedDbMutation((db) =>
-              collectTargetAssetSnapshot(db, ids)
+            const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+              runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
             );
-            const ready = await readAssetReadyClaims(ids, activePermit);
+            diagnostics?.issue(snapshot.authorityIssue);
+            const ready = await observeReadyClaims(
+              () => readAssetReadyClaims(ids, activePermit),
+              diagnostics
+            );
             if (!ready.valid) return operation;
-            return releaseExpiredPrivateSources(
-              operation,
-              snapshot,
-              ready.journals,
-              ready.assetIds
+            return measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+              releaseExpiredPrivateSources(operation, snapshot, ready.journals, ready.assetIds)
             );
           })) ?? operation;
         // Logical mutation invalidates a previous projection; a busy reader needs no graph scan.
@@ -129,23 +162,29 @@ export async function completePhysicalDeleteOperations(
         admitted =
           (await tryAssetResourceCleanup(async () => {
             const ids = (admitted.vectorDefinitions ?? []).map((entry) => entry.expectedAssetId);
-            const snapshot = await runWithIndexedDbMutation((db) =>
-              collectTargetAssetSnapshot(db, ids)
+            const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+              runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
             );
-            const ready = await readAssetReadyClaims(ids, activePermit);
+            diagnostics?.issue(snapshot.authorityIssue);
+            const ready = await observeReadyClaims(
+              () => readAssetReadyClaims(ids, activePermit),
+              diagnostics
+            );
             if (!ready.valid) return admitted;
-            return releaseRetiredEditorVectorDefinitions(
-              admitted,
-              snapshot,
-              ready.journals,
-              ready.assetIds
+            return measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+              releaseRetiredEditorVectorDefinitions(
+                admitted,
+                snapshot,
+                ready.journals,
+                ready.assetIds
+              )
             );
           })) ?? admitted;
         authority = undefined;
       }
       if (!admitted.assetIds.length) {
         if (!admitted.privateSources?.length && !admitted.vectorDefinitions?.length)
-          await finishPhysicalDelete(admitted, [], false);
+          await finishPhysicalDelete(admitted, [], false, diagnostics);
         continue;
       }
       for (const id of admitted.assetIds)
@@ -153,7 +192,12 @@ export async function completePhysicalDeleteOperations(
           candidates.add(id);
           authority = undefined;
         }
-      authority ??= await readPhysicalDeleteAuthority([...candidates], undefined, activePermit);
+      authority ??= await readPhysicalDeleteAuthority(
+        [...candidates],
+        undefined,
+        activePermit,
+        diagnostics
+      );
       const currentAuthority = authority;
       const unowned = admitted.assetIds.filter((id) => currentAuthority(id) === 'unowned');
       const retained = admitted.assetIds.filter(
@@ -163,8 +207,8 @@ export async function completePhysicalDeleteOperations(
         retained.length > 0 ||
         Boolean(admitted.privateSources?.length) ||
         Boolean(admitted.vectorDefinitions?.length);
-      reportRetainedAssets(admitted.assetIds, currentAuthority);
-      await finishPhysicalDelete(admitted, unowned, deferred);
+      reportRetainedAssets(admitted.assetIds, currentAuthority, diagnostics);
+      await finishPhysicalDelete(admitted, unowned, deferred, diagnostics);
     }
   }, lifecyclePermit);
 }
@@ -197,16 +241,24 @@ export async function deleteOrphanAssetObjectBatch(
 export async function readPhysicalDeleteAuthority(
   assetIds: readonly string[],
   signal?: AbortSignal,
-  lifecyclePermit?: DurableAssetLifecyclePermit
+  lifecyclePermit?: DurableAssetLifecyclePermit,
+  diagnostics?: PhysicalDeleteReplayDiagnostics
 ) {
   const candidates = new Set(assetIds);
-  const snapshot = await runWithIndexedDbMutation((db) =>
-    runStorageStartupPhase('asset-retention-snapshot', () =>
-      collectTargetAssetSnapshot(db, candidates, signal)
+  const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+    runWithIndexedDbMutation((db) =>
+      runStorageStartupPhase('asset-retention-snapshot', () =>
+        collectTargetAssetSnapshot(db, candidates, signal)
+      )
     )
   );
-  const ready = await runStorageStartupPhase('asset-ready-journal-list', () =>
-    readAssetReadyClaims(candidates, lifecyclePermit)
+  diagnostics?.issue(snapshot.authorityIssue);
+  const ready = await observeReadyClaims(
+    () =>
+      runStorageStartupPhase('asset-ready-journal-list', () =>
+        readAssetReadyClaims(candidates, lifecyclePermit)
+      ),
+    diagnostics
   );
   const refs = new Set(snapshot.refs.map((entry) => entry.assetId));
   const owners = new Set(snapshot.owners.map((entry) => entry.assetId));
@@ -227,47 +279,66 @@ export async function readPhysicalDeleteAuthority(
 
 function reportRetainedAssets(
   ids: readonly string[],
-  authority: Awaited<ReturnType<typeof readPhysicalDeleteAuthority>>
+  authority: Awaited<ReturnType<typeof readPhysicalDeleteAuthority>>,
+  diagnostics?: PhysicalDeleteReplayDiagnostics
 ): void {
   const reasons = new Map<MaintenanceLogCode, number>();
   for (const id of ids) {
     const reason = authority(id);
-    if (reason !== 'unowned') reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+    if (reason !== 'unowned') {
+      reasons.set(reason, (reasons.get(reason) ?? 0) + 1);
+      diagnostics?.outcome(id, 'retained');
+    }
   }
   for (const [code, count] of reasons)
-    void maintenanceLog.append({ operation: 'physical-delete', code, counts: { retained: count } });
+    reportPhysicalDelete(
+      { operation: 'physical-delete', code, counts: { retained: count } },
+      diagnostics
+    );
 }
 
 async function finishPhysicalDelete(
   operation: PhysicalDeleteAssetOperation,
   ids: readonly string[],
-  deferred: boolean
+  deferred: boolean,
+  diagnostics?: PhysicalDeleteReplayDiagnostics
 ) {
   let deleted = 0;
   const started = performance.now();
   try {
-    for (const id of ids) {
-      await deleteAssetObject(id);
-      deleted += 1;
-    }
+    await measurePhysicalDeletePhase(diagnostics, 'opfsMs', async () => {
+      for (const id of ids) {
+        await deleteAssetObject(id);
+        deleted += 1;
+        diagnostics?.outcome(id, 'deleted');
+      }
+    });
     if (!deferred)
-      await runWithIndexedDbMutation((db) =>
-        db.delete(ASSET_OPERATIONS_STORE, operation.operationId)
+      await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+        runWithIndexedDbMutation((db) => db.delete(ASSET_OPERATIONS_STORE, operation.operationId))
       );
     if (deleted)
-      void maintenanceLog.append({
-        operation: 'physical-delete',
-        code: 'deleted',
-        counts: { deleted },
-        durationMs: Math.round(performance.now() - started),
-      });
+      reportPhysicalDelete(
+        {
+          operation: 'physical-delete',
+          code: 'deleted',
+          counts: { deleted },
+          durationMs: Math.round(performance.now() - started),
+        },
+        diagnostics
+      );
   } catch (error) {
-    void maintenanceLog.append({
-      operation: 'physical-delete',
-      code: 'delete-failed',
-      counts: { deleted, failed: ids.length - deleted },
-      durationMs: Math.round(performance.now() - started),
-    });
+    const attempted = ids[deleted];
+    if (attempted !== undefined) diagnostics?.outcome(attempted, 'failed');
+    reportPhysicalDelete(
+      {
+        operation: 'physical-delete',
+        code: 'delete-failed',
+        counts: { deleted, failed: ids.length - deleted },
+        durationMs: Math.round(performance.now() - started),
+      },
+      diagnostics
+    );
     throw error;
   }
 }

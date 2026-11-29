@@ -650,12 +650,23 @@ it.each(['core.stores.ts', 'upgrade/core.ts'])(
   }
 );
 
-it.each([
-  'apps/extension/src/composition/persistence/assets/retention-index.ts',
-  'apps/extension/src/composition/persistence/assets/operations.ts',
-])('selects both Review attachment adapter suites for %s', async (owner) => {
+it('selects the Review attachment adapter suites for the asset retention index', async () => {
   const module = await importOwnerMap();
+  const owner = 'apps/extension/src/composition/persistence/assets/retention-index.ts';
   expect(module.resolveMappedCoverageOwnerTests(owner)).toEqual([
+    'apps/extension/src/workflows/video-review/presentation-attachment.test.ts',
+    'apps/extension/src/workflows/video-review/watermark-image.test.ts',
+  ]);
+});
+
+it('selects the asset operations consumers', async () => {
+  const module = await importOwnerMap();
+  const owner = 'apps/extension/src/composition/persistence/assets/operations.ts';
+  expect(module.resolveMappedCoverageOwnerTests(owner)).toEqual([
+    'apps/extension/src/composition/persistence/asset-publication-recovery/maintenance.integration.test.ts',
+    'apps/extension/src/composition/persistence/vector-elements/backing.test.ts',
+    'apps/extension/src/composition/persistence/vector-elements/library.test.ts',
+    'apps/extension/src/workflows/sync-transfer/native-residency.test.ts',
     'apps/extension/src/workflows/video-review/presentation-attachment.test.ts',
     'apps/extension/src/workflows/video-review/watermark-image.test.ts',
   ]);

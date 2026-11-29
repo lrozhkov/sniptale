@@ -12,6 +12,10 @@ import {
   parseBackupAssetOperation,
 } from './guards';
 import type { AssetOwner, AssetRetentionSnapshot } from './contracts';
+import type {
+  PhysicalDeleteIdbIssue,
+  PhysicalDeleteIdbStore,
+} from '../../../contracts/diagnostics';
 
 const CLAIM_STORES = [
   'editor_vector_library',
@@ -29,7 +33,8 @@ const CLAIM_STORES = [
   'sync_capture',
 ] as const;
 const HISTORY_STORES = ['recording_cursor_trajectories', 'recording_events'] as const;
-const SNAPSHOT_STORES = ['asset_refs', 'asset_owners', ...CLAIM_STORES, ...HISTORY_STORES];
+const UNKNOWN_REFERENCE_STORES = ['asset_refs', 'asset_owners', ...CLAIM_STORES] as const;
+const SNAPSHOT_STORES = [...UNKNOWN_REFERENCE_STORES, ...HISTORY_STORES];
 const ownerKey = (owner: AssetOwner) =>
   `${owner.ownerKind}\u0000${owner.ownerId}\u0000${owner.role}`;
 
@@ -52,7 +57,7 @@ interface AssetSnapshotDatabase {
 
 type SnapshotTransaction = Pick<ReturnType<AssetSnapshotDatabase['transaction']>, 'objectStore'>;
 interface SourceBatch {
-  name: string;
+  name: PhysicalDeleteIdbStore;
   rows: unknown[];
 }
 
@@ -72,6 +77,15 @@ function emptySnapshot(): AssetRetentionSnapshot {
   };
 }
 
+function refuseAuthority(
+  snapshot: AssetRetentionSnapshot,
+  store: PhysicalDeleteIdbStore,
+  reason: PhysicalDeleteIdbIssue['reason'] = 'idb-invalid-row'
+): void {
+  snapshot.authorityValid = false;
+  snapshot.authorityIssue ??= { reason, store };
+}
+
 function admitActualOwner(
   snapshot: AssetRetentionSnapshot,
   owners: Map<string, AssetOwner>,
@@ -80,7 +94,7 @@ function admitActualOwner(
 ): void {
   const owner = parseAssetOwner(row);
   if (!owner || (assetId !== undefined && owner.assetId !== assetId))
-    snapshot.authorityValid = false;
+    refuseAuthority(snapshot, 'asset_owners');
   else owners.set(ownerKey(owner), owner);
 }
 
@@ -91,7 +105,7 @@ function admitSourceBatch(
 ): void {
   for (const row of batch.rows) {
     const projection = projectRetentionRow(batch.name, row);
-    snapshot.authorityValid &&= projection.valid;
+    if (!projection.valid) refuseAuthority(snapshot, batch.name);
     for (const owner of projection.owners) expected.set(ownerKey(owner), owner);
     for (const id of projection.rollbackAssetIds) snapshot.protectedRollbackAssetIds.add(id);
     for (const id of projection.syncAssetIds) snapshot.protectedSyncCaptureAssetIds.add(id);
@@ -131,7 +145,7 @@ async function readAssetEvidence(tx: SnapshotTransaction, id: string) {
 function admitRef(snapshot: AssetRetentionSnapshot, row: unknown, id: string): void {
   if (row === undefined) return;
   const ref = parseAssetRef(row);
-  if (!ref || ref.assetId !== id) snapshot.authorityValid = false;
+  if (!ref || ref.assetId !== id) refuseAuthority(snapshot, 'asset_refs');
   else snapshot.refs.push(ref);
 }
 
@@ -147,7 +161,7 @@ async function admitPublishedSources(
     .getAll(rowReferenceKey('project-asset', expected.ownerId));
   for (const row of rows) {
     const entry = parseMediaLibraryEntry(row);
-    if (!entry) snapshot.authorityValid = false;
+    if (!entry) refuseAuthority(snapshot, 'media_library');
     else if (entry.source.kind === 'project-asset')
       snapshot.publishedProjectAssetIds.add(entry.source.projectAssetId);
   }
@@ -178,11 +192,12 @@ export async function collectTargetAssetSnapshotInTransaction(
   const snapshot = emptySnapshot();
   if (!ids.length) return snapshot;
   const unknown = await Promise.all(
-    ['asset_refs', 'asset_owners', ...CLAIM_STORES].map((name) =>
+    UNKNOWN_REFERENCE_STORES.map((name) =>
       tx.objectStore(name).index(ROW_REFERENCE_INDEX).getKey(UNKNOWN_ASSET_REFERENCES)
     )
   );
-  if (unknown.some((key) => key !== undefined)) snapshot.authorityValid = false;
+  const unknownStore = UNKNOWN_REFERENCE_STORES[unknown.findIndex((key) => key !== undefined)];
+  if (unknownStore) refuseAuthority(snapshot, unknownStore, 'idb-unknown-references');
   const actual = new Map<string, AssetOwner>();
   const expected = new Map<string, AssetOwner>();
   for (const id of ids) {

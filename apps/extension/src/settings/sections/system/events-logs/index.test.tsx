@@ -83,6 +83,38 @@ it('loads on mount, filters messages and exports JSONL; unsubscribes on unmount'
   act(() => root.render(null));
   expect(mocks.unsubscribe).toHaveBeenCalledOnce();
 });
+it('shows the physical deletion summary in the Details column', async () => {
+  mocks.read.mockResolvedValue([
+    createMaintenanceLogEntry(
+      {
+        operation: 'physical-delete',
+        code: 'replay-blocked',
+        counts: { intents: 64, candidates: 128 },
+        lockWaitMs: 1,
+        lockHoldMs: 84,
+        idbMs: 35,
+        opfsMs: 42,
+        invalidReason: 'idb-unknown-references',
+        invalidStore: 'media_library',
+      },
+      1000
+    ),
+  ]);
+  await open();
+  const details = container.querySelector('tbody tr td:last-child')?.textContent;
+  const unit = translate('settings.eventsLogs.durationUnit');
+  for (const value of [
+    '64',
+    `1 ${unit}`,
+    `84 ${unit}`,
+    `35 ${unit}`,
+    `42 ${unit}`,
+    'idb-unknown-references',
+    'media_library',
+  ])
+    expect(details).toContain(value);
+});
+
 it('shows storage failure and recovers on refresh without polling', async () => {
   mocks.read.mockRejectedValueOnce(new Error('storage unavailable'));
   await open();

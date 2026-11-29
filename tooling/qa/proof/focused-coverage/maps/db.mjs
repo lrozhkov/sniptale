@@ -134,8 +134,12 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     productionFile: 'apps/extension/src/composition/persistence/assets/operations.ts',
     allowCrossOwner: true,
     reason:
-      'Review attachment cancellation uses checked physical cleanup and targeted ready claims.',
+      'Attachment cancellation, recovery and source retirement consumers use checked physical cleanup.',
     testFiles: [
+      'apps/extension/src/composition/persistence/asset-publication-recovery/maintenance.integration.test.ts',
+      'apps/extension/src/composition/persistence/vector-elements/backing.test.ts',
+      'apps/extension/src/composition/persistence/vector-elements/library.test.ts',
+      'apps/extension/src/workflows/sync-transfer/native-residency.test.ts',
       'apps/extension/src/workflows/video-review/presentation-attachment.test.ts',
       'apps/extension/src/workflows/video-review/watermark-image.test.ts',
     ],

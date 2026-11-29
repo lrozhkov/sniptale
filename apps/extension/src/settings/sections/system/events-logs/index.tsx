@@ -212,6 +212,7 @@ function journalRows(maintenanceEntries: MaintenanceLogEntry[], runtimeEntries: 
       displayOperation: translate(`settings.eventsLogs.operations.${entry.operation}`),
       displayStatus: translate(`settings.eventsLogs.statuses.${entry.status}`),
       displayMessage: translate(`settings.eventsLogs.codes.${entry.code}`),
+      replay: entry.operation === 'physical-delete' ? entry : undefined,
       jsonl: maintenanceLogJsonl([entry]),
     })),
     ...runtimeEntries.map((entry) => ({
@@ -228,6 +229,7 @@ function journalRows(maintenanceEntries: MaintenanceLogEntry[], runtimeEntries: 
       displayMessage: entry.message,
       counts: undefined,
       durationMs: undefined,
+      replay: undefined,
       dropped: entry.dropped,
       jsonl: runtimeLogJsonl([entry]),
     })),
@@ -288,7 +290,17 @@ function JournalTable({
             </td>
             <td className="px-2 py-1.5 [overflow-wrap:anywhere]">
               <div className="space-y-1">
-                {(['candidates', 'deleted', 'moved', 'retained', 'absent', 'failed'] as const)
+                {(
+                  [
+                    'intents',
+                    'candidates',
+                    'deleted',
+                    'moved',
+                    'retained',
+                    'absent',
+                    'failed',
+                  ] as const
+                )
                   .filter((key) => entry.counts?.[key] !== undefined)
                   .map((key) => (
                     <div key={key}>
@@ -298,6 +310,25 @@ function JournalTable({
                 {entry.durationMs !== undefined ? (
                   <div>
                     {entry.durationMs} {translate('settings.eventsLogs.durationUnit')}
+                  </div>
+                ) : null}
+                {(['lockWaitMs', 'lockHoldMs', 'idbMs', 'opfsMs'] as const).map((key) => {
+                  const value = entry.replay?.[key];
+                  return value === undefined ? null : (
+                    <div key={key}>
+                      {translate(`settings.eventsLogs.replay.${key}`)}: {value}{' '}
+                      {translate('settings.eventsLogs.durationUnit')}
+                    </div>
+                  );
+                })}
+                {entry.replay?.invalidReason ? (
+                  <div>
+                    <code>{entry.replay.invalidReason}</code>
+                    {entry.replay.invalidStore ? (
+                      <div>
+                        <code>{entry.replay.invalidStore}</code>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
                 {'dropped' in entry && entry.dropped > 0 ? (

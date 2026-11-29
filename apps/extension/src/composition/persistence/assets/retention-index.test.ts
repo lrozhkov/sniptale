@@ -71,9 +71,29 @@ it('refuses malformed selected reference evidence rather than reporting an uncla
   const db = createTargetAssetDatabaseFixture(async (name) =>
     name === 'asset_refs' ? [{ ...ref, size: -1 }] : []
   );
-  const snapshot = await collectTargetAssetSnapshot(db, ['target']);
+  const snapshot = await collectTargetAssetSnapshot(
+    {
+      transaction: (...args) => {
+        const tx = db.transaction(...args);
+        return {
+          ...tx,
+          objectStore: (storeName) => {
+            const store = tx.objectStore(storeName);
+            if (storeName !== 'asset_refs') return store;
+            // Model a persisted index that missed the unknown-reference marker for this row.
+            return {
+              ...store,
+              index: (name) => ({ ...store.index(name), getKey: async () => undefined }),
+            };
+          },
+        };
+      },
+    },
+    ['target']
+  );
   expect(snapshot.authorityValid).toBe(false);
   expect(snapshot.refs).toEqual([]);
+  expect(snapshot.authorityIssue).toEqual({ reason: 'idb-invalid-row', store: 'asset_refs' });
 });
 
 it('reads only target claims while preserving projected owners and immutable bindings', async () => {
@@ -106,7 +126,10 @@ it('retains bytes when an unrelated source has unknown physical reference eviden
   const db = createTargetAssetDatabaseFixture(async (name) =>
     name === 'project_assets' ? [{ id: 'corrupt', assetId: null }] : []
   );
-  expect((await collectTargetAssetSnapshot(db, ['target'])).authorityValid).toBe(false);
+  expect(await collectTargetAssetSnapshot(db, ['target'])).toMatchObject({
+    authorityValid: false,
+    authorityIssue: { reason: 'idb-unknown-references', store: 'project_assets' },
+  });
 });
 
 it('keeps conflicting projected owner bindings visible for private-source refusal', async () => {

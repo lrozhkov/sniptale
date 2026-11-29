@@ -1,4 +1,8 @@
-import type { MaintenanceDiagnosticInput } from '../../../contracts/diagnostics';
+import {
+  PHYSICAL_DELETE_BLOCK_REASONS,
+  PHYSICAL_DELETE_IDB_STORES,
+  type MaintenanceDiagnosticInput,
+} from '../../../contracts/diagnostics';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { sanitizeStructuredDiagnosticExportData } from '@sniptale/platform/observability/diagnostics/sanitizer';
 
@@ -31,6 +35,11 @@ const MAINTENANCE_LOG_CODES = {
   failed: { status: 'error', message: 'Maintenance phase failed; remaining work was deferred.' },
   cancelled: { status: 'cancelled', message: 'Maintenance was cancelled.' },
   deleted: { status: 'completed', message: 'Unowned files were physically deleted.' },
+  replayed: { status: 'completed', message: 'Physical deletion replay batch checked.' },
+  'replay-blocked': {
+    status: 'blocked',
+    message: 'Physical deletion replay was blocked by invalid retention evidence.',
+  },
   absent: {
     status: 'completed',
     message: 'Files were already absent; deletion intent was settled.',
@@ -90,7 +99,16 @@ export interface MaintenanceLogEntry extends MaintenanceLogInput {
   message: string;
   repeats: number;
 }
-const countKeys = ['candidates', 'deleted', 'moved', 'retained', 'absent', 'failed'] as const;
+const countKeys = [
+  'intents',
+  'candidates',
+  'deleted',
+  'moved',
+  'retained',
+  'absent',
+  'failed',
+] as const;
+const replayTimeKeys = ['lockWaitMs', 'lockHoldMs', 'idbMs', 'opfsMs'] as const;
 function metric(value: unknown): value is number {
   return (
     typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000
@@ -110,10 +128,35 @@ function timestamp(value: unknown): value is string {
     new Date(value).toISOString() === value
   );
 }
+function parsePhysicalDeleteDetails(raw: Record<string, unknown>) {
+  const timings: Pick<MaintenanceDiagnosticInput, (typeof replayTimeKeys)[number]> = {};
+  for (const key of replayTimeKeys) {
+    const value = raw[key];
+    if (value === undefined) continue;
+    if (!metric(value)) return null;
+    timings[key] = value;
+  }
+  const invalidReason = PHYSICAL_DELETE_BLOCK_REASONS.find(
+    (value) => value === raw['invalidReason']
+  );
+  if (raw['invalidReason'] !== undefined && !invalidReason) return null;
+  const invalidStore = PHYSICAL_DELETE_IDB_STORES.find((value) => value === raw['invalidStore']);
+  if (raw['invalidStore'] !== undefined && !invalidStore) return null;
+  if (Boolean(invalidStore) !== Boolean(invalidReason?.startsWith('idb-'))) return null;
+  if (raw['operation'] !== 'physical-delete' && (Object.keys(timings).length || invalidReason))
+    return null;
+  return {
+    ...timings,
+    ...(invalidReason ? { invalidReason } : {}),
+    ...(invalidStore ? { invalidStore } : {}),
+  };
+}
 /** Reconstruct fixed messages and discard all caller-supplied content at the receiving boundary. */
 export function parseMaintenanceLogInput(raw: unknown): MaintenanceLogInput | null {
   if (!isRecord(raw) || !operation(raw['operation']) || !code(raw['code'])) return null;
   if (raw['durationMs'] !== undefined && !metric(raw['durationMs'])) return null;
+  const physicalDelete = parsePhysicalDeleteDetails(raw);
+  if (!physicalDelete) return null;
   const counts: NonNullable<MaintenanceLogInput['counts']> = {};
   if (raw['counts'] !== undefined) {
     if (!isRecord(raw['counts'])) return null;
@@ -127,6 +170,7 @@ export function parseMaintenanceLogInput(raw: unknown): MaintenanceLogInput | nu
   return {
     operation: raw['operation'],
     code: raw['code'],
+    ...physicalDelete,
     ...(raw['durationMs'] === undefined ? {} : { durationMs: raw['durationMs'] }),
     ...(Object.keys(counts).length ? { counts } : {}),
   };
@@ -190,6 +234,8 @@ export function appendMaintenanceLog(
     ['blocked', 'error', 'skipped'].includes(entry.status) &&
     entry.code === last.code &&
     entry.operation === last.operation &&
+    entry.invalidReason === last.invalidReason &&
+    entry.invalidStore === last.invalidStore &&
     JSON.stringify(entry.counts) === JSON.stringify(last.counts) &&
     Date.parse(entry.time) >= Date.parse(last.lastTime) &&
     Date.parse(entry.time) - Date.parse(last.lastTime) <= 60_000

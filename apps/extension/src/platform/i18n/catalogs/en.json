@@ -346,12 +346,19 @@
       "export": "Export JSONL",
       "exportFailed": "Could not export the log.",
       "counts": {
+        "intents": "Pending deletions",
         "candidates": "Candidates",
         "deleted": "Deleted",
         "moved": "Moved to Trash",
         "retained": "Retained",
         "absent": "Absent",
         "failed": "Failed"
+      },
+      "replay": {
+        "lockWaitMs": "Lock wait",
+        "lockHoldMs": "Lock held",
+        "idbMs": "IndexedDB",
+        "opfsMs": "OPFS"
       },
       "operations": {
         "usage-index": "Usage index",
@@ -377,6 +384,8 @@
         "failed": "Maintenance failed. Remaining work was deferred.",
         "cancelled": "Maintenance was cancelled.",
         "deleted": "Unowned files were physically deleted.",
+        "replayed": "Pending file deletions were checked.",
+        "replay-blocked": "Pending file deletions were deferred because storage metadata could not be verified.",
         "absent": "Files were already absent. Deletion intent was settled.",
         "adopted": "Files have owners and were retained.",
         "referenced": "Documents reference these files. Deletion deferred.",

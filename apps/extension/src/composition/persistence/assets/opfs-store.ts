@@ -6,6 +6,7 @@ import {
   readTargetReadyClaims,
   readTargetReadyMediaClaims,
   removeReadyJournalClaims,
+  type ReadyClaimLookup,
 } from './ready-claim-index';
 import { collectReadyJournalAssetIds } from './retention-claims';
 // policyStateIds: video-recording-control-lease, persistent-data-erasure-lease - active
@@ -533,7 +534,7 @@ export function readAssetReadyClaims(
   assetIds: Iterable<string>,
   lifecyclePermit?: DurableAssetLifecyclePermit,
   options: AssetOpfsOptions = {}
-) {
+): Promise<ReadyClaimLookup> {
   return runWithDurableAssetLifecycleLock(async () => {
     const root = await getAssetRoot(options, false);
     if (!root) return { valid: true, assetIds: new Set<string>(), journals: [] };

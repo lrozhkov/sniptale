@@ -30,12 +30,52 @@ export function parseDiagnosticLogEvent(raw: unknown): DiagnosticLogEvent | null
   return { time: raw['time'], source: raw['source'], message: raw['message'], level };
 }
 
+export const PHYSICAL_DELETE_BLOCK_REASONS = [
+  'idb-unknown-references',
+  'idb-invalid-row',
+  'opfs-incomplete-ready-index',
+  'opfs-inconsistent-ready-claim',
+] as const;
+export const PHYSICAL_DELETE_IDB_STORES = [
+  'asset_refs',
+  'asset_owners',
+  'editor_vector_library',
+  'video_projects',
+  'recordings',
+  'project_assets',
+  'project_exports',
+  'scenario_assets',
+  'scenario_exports',
+  'image_workspaces',
+  'scenario_step_editor_documents',
+  'web_snapshots',
+  'media_library',
+  'asset_operations',
+  'sync_capture',
+  'recording_cursor_trajectories',
+  'recording_events',
+] as const;
+export type PhysicalDeleteBlockReason = (typeof PHYSICAL_DELETE_BLOCK_REASONS)[number];
+export type PhysicalDeleteIdbStore = (typeof PHYSICAL_DELETE_IDB_STORES)[number];
+export type PhysicalDeleteIdbIssue = {
+  reason: Extract<PhysicalDeleteBlockReason, `idb-${string}`>;
+  store: PhysicalDeleteIdbStore;
+};
+export type PhysicalDeleteOpfsIssue = Extract<PhysicalDeleteBlockReason, `opfs-${string}`>;
+
 /** Fixed-code maintenance submissions; the receiving catalog validates operation and reason. */
 export interface MaintenanceDiagnosticInput {
   operation: string;
   code: string;
   durationMs?: number;
+  lockWaitMs?: number;
+  lockHoldMs?: number;
+  idbMs?: number;
+  opfsMs?: number;
+  invalidReason?: PhysicalDeleteBlockReason;
+  invalidStore?: PhysicalDeleteIdbStore;
   counts?: {
+    intents?: number;
     candidates?: number;
     deleted?: number;
     moved?: number;
