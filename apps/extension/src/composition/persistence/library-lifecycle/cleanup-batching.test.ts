@@ -43,7 +43,6 @@ vi.mock('../scenario/aggregate-mutations', () => ({
   recoverScenarioAssetPublications: async () => {},
 }));
 vi.mock('./project-retention', () => ({ repairTemporaryProjectLifecycles: async () => {} }));
-vi.mock('./project-recordings', () => ({ repairLinkedRecordingLifecycles: async () => {} }));
 vi.mock('./maintenance-log', () => ({ createMaintenanceLog: () => ({ append: async () => {} }) }));
 
 beforeEach(() => {

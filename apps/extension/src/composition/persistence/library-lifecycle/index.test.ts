@@ -19,6 +19,7 @@ const persistenceMocks = vi.hoisted(() => ({
   listAggregatePresentations: vi.fn(),
   recoverAndListStoredImageWorkspaces: vi.fn(),
   listMediaLibrary: vi.fn(),
+  readMediaCandidates: vi.fn(),
   listScenarioAssets: vi.fn(),
   listScenarioExports: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
@@ -47,9 +48,11 @@ vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: persistenceMocks.runWithIndexedDbMutation,
 }));
-vi.mock('./project-recordings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./project-recordings')>()),
-  repairLinkedRecordingLifecycles: vi.fn().mockResolvedValue(undefined),
+vi.mock('./draft-candidates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./draft-candidates')>()),
+  async *readDraftCandidatePages() {
+    yield await persistenceMocks.readMediaCandidates();
+  },
 }));
 
 vi.mock('../aggregate-presentations', async (importOriginal) => ({
@@ -125,22 +128,24 @@ beforeEach(() => {
   persistenceMocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([]);
   persistenceMocks.getMediaThumbnail.mockResolvedValue(undefined);
   persistenceMocks.listMediaLibrary.mockResolvedValue([]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([]);
   persistenceMocks.listScenarioAssets.mockResolvedValue([]);
   persistenceMocks.listScenarioExports.mockResolvedValue([]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
   persistenceMocks.listStoredScenarioStepEditorDocuments.mockResolvedValue([]);
   persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
-  persistenceMocks.runWithIndexedDbMutation.mockResolvedValue('moved');
+  persistenceMocks.runWithIndexedDbMutation.mockReset().mockResolvedValue('moved');
 });
 
-function useCleanupFixture(media: MediaLibraryEntry[]) {
+function useCleanupFixture(media: MediaLibraryEntry[], current = media) {
   const fixture = createReviewWorkspaceStoreFixture(() => false);
   for (const rows of fixture.rows.values()) rows.clear();
-  for (const entry of media) fixture.rows.get('media_library')!.set(entry.id, entry);
-  persistenceMocks.listMediaLibrary.mockResolvedValue(media);
+  for (const entry of current) fixture.rows.get('media_library')!.set(entry.id, entry);
+  persistenceMocks.readMediaCandidates.mockResolvedValue(media);
   persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) =>
     operation(fixture.database)
   );
+  return fixture.rows;
 }
 
 describe('library lifecycle cleanup and usage', () => {
@@ -388,60 +393,27 @@ describe('library lifecycle cleanup and usage', () => {
 
 describe('library lifecycle concurrent cleanup', () => {
   it('rechecks lifecycle at commit time and keeps a concurrently promoted media draft', async () => {
-    const expired = {
-      blob: new Blob(['image'], { type: 'image/png' }),
-      createdAt: 1,
-      duration: null,
-      filename: 'draft.png',
-      height: 1,
+    const expired = createMediaLibraryEntry({
       id: 'draft-image',
-      kind: 'image',
       lifecycle: createLibraryLifecycle('temporary', 1),
-      mimeType: 'image/png',
-      originalFilename: 'draft.png',
-      size: 5,
       source: { kind: 'screenshot' },
-      sourceFavicon: null,
-      sourceTitle: null,
-      sourceUrl: null,
-      tags: [],
-      updatedAt: 1,
-      width: 1,
-    };
-    persistenceMocks.listMediaLibrary.mockResolvedValue([expired]);
-    const deleteMedia = vi.fn();
-    persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
-      effect({
-        transaction: vi.fn(() => ({
-          done: Promise.resolve(),
-          objectStore: vi.fn((name: string) =>
-            name === 'media_library'
-              ? {
-                  delete: deleteMedia,
-                  get: vi.fn(async () => ({
-                    ...expired,
-                    lifecycle: createLibraryLifecycle('library', 2),
-                  })),
-                }
-              : { delete: vi.fn(), getAll: vi.fn(async () => []) }
-          ),
-        })),
-      })
-    );
+    });
+    const promoted = { ...expired, lifecycle: createLibraryLifecycle('library', 2) };
+    const rows = useCleanupFixture([expired], [promoted]);
 
     await expect(
       cleanupDrafts({ includeUnexpired: true, now: 3, policy: DEFAULT_LOCAL_STORAGE_POLICY })
     ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
-    expect(deleteMedia).not.toHaveBeenCalled();
+    expect(rows.get('media_library')!.get(expired.id)).toEqual(promoted);
   });
 
-  it('rechecks project references at commit time before deleting media bytes', async () => {
+  it('rechecks project references at commit time before moving media to Trash', async () => {
     const lifecycle = createLibraryLifecycle('temporary', 1);
-    const media = {
+    const media = createMediaLibraryEntry({
       id: 'recording:recording-1',
       lifecycle,
-      source: { kind: 'recording' as const, recordingId: 'recording-1' },
-    };
+      source: { kind: 'recording', recordingId: 'recording-1' },
+    });
     const linkedProject = createVideoProjectEntry(
       {
         baseRecordingId: 'recording-1',
@@ -449,27 +421,13 @@ describe('library lifecycle concurrent cleanup', () => {
       },
       { lifecycle }
     );
-    const deleteMedia = vi.fn();
-    persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
-    persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
-      effect({
-        transaction: vi.fn(() => ({
-          done: Promise.resolve(),
-          objectStore: vi.fn((name: string) =>
-            name === 'media_library'
-              ? { delete: deleteMedia, get: vi.fn(async () => media) }
-              : name === 'video_projects'
-                ? { getAll: vi.fn(async () => [linkedProject]) }
-                : { delete: vi.fn(), getAll: vi.fn(async () => []) }
-          ),
-        })),
-      })
-    );
+    const rows = useCleanupFixture([media]);
+    rows.get('video_projects')!.set(linkedProject.id, linkedProject);
 
     await expect(
       cleanupDrafts({ includeUnexpired: true, now: 2, policy: DEFAULT_LOCAL_STORAGE_POLICY })
-    ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
-    expect(deleteMedia).not.toHaveBeenCalled();
+    ).resolves.toEqual({ movedCount: 0, retainedCount: 1, movedIds: [] });
+    expect(rows.get('media_library')!.get(media.id)).toEqual(media);
   });
 });
 

@@ -25,7 +25,12 @@ vi.mock('../infrastructure/indexed-db/mutation', () => ({ runWithIndexedDbMutati
 import { repairTemporaryProjectLifecycles } from './project-retention';
 
 function createProjectStores(
-  options: { failScenarioPut?: boolean; failReviewPut?: boolean; failVideoReadAt?: number } = {}
+  options: {
+    failScenarioPut?: boolean;
+    failReviewPut?: boolean;
+    failVideoReadAt?: number;
+    failRecordingMirrorPut?: boolean;
+  } = {}
 ) {
   const video = {
     ...createVideoProjectEntry({ id: 'video-1' }),
@@ -109,6 +114,8 @@ function createProjectStores(
           revision?: number;
           unitId?: string;
         }) => {
+          if (name === 'media_library' && options.failRecordingMirrorPut)
+            throw new Error('recording mirror write failed');
           if (name === 'scenario_projects' && options.failScenarioPut) {
             throw new Error('scenario write failed');
           }
@@ -442,7 +449,7 @@ it('rolls back earlier page promotions after a late read failure and retries the
     lowerBound: (lower: IDBValidKey, lowerOpen: boolean) => ({ lower, lowerOpen }),
   });
   try {
-    const options: { failVideoReadAt?: number } = { failVideoReadAt: 2 };
+    const options: Parameters<typeof createProjectStores>[0] = { failVideoReadAt: 2 };
     const f = createProjectStores(options);
     for (let index = 0; index < 512; index++) {
       const id = `paged-${String(index).padStart(4, '0')}`;
@@ -452,17 +459,56 @@ it('rolls back earlier page promotions after a late read failure and retries the
         project: { ...f.video.project, id },
       });
     }
+    const recording = {
+      id: 'linked-recording',
+      assetId: 'recording-object',
+      filename: 'linked.webm',
+      mimeType: 'video/webm',
+      size: 20,
+      createdAt: 10,
+      lifecycle: createLibraryLifecycle('temporary', 10),
+    };
+    const mirror = createMediaLibraryEntry({
+      id: 'recording:' + recording.id,
+      source: { kind: 'recording', recordingId: recording.id },
+      kind: 'recording',
+      lifecycle: recording.lifecycle,
+    });
+    const linked = createVideoProjectEntry(
+      { id: f.video.id, baseRecordingId: recording.id },
+      { lifecycle: f.video.lifecycle }
+    );
+    f.persisted.get('video_projects')!.set(linked.id, linked);
+    f.persisted.get('recordings')!.set(recording.id, recording);
+    f.persisted.get('media_library')!.set(mirror.id, mirror);
     const before = structuredClone(f.persisted);
     await expect(repairTemporaryProjectLifecycles(100)).rejects.toThrow('Page read failed');
     expect(f.abort).toHaveBeenCalledOnce();
     expect(f.persisted).toEqual(before);
     delete options.failVideoReadAt;
+    options.failRecordingMirrorPut = true;
     f.abort.mockClear();
+    await expect(repairTemporaryProjectLifecycles(100)).rejects.toThrow(
+      'recording mirror write failed'
+    );
+    expect(f.abort).toHaveBeenCalledOnce();
+    expect(f.persisted).toEqual(before);
+    delete options.failRecordingMirrorPut;
+    f.abort.mockClear();
+    f.reads.mockClear();
     await expect(repairTemporaryProjectLifecycles(100)).resolves.toBe(514);
     for (const raw of f.persisted.get('video_projects')!.values())
       expect(raw).toMatchObject({ lifecycle: { storageClass: 'library', savedAt: 100 } });
-    for (const [name, count] of f.reads.mock.calls)
-      if (name === 'video_projects') expect(count).toBe(512);
+    expect(f.persisted.get('recordings')?.get(recording.id)).toMatchObject({
+      lifecycle: { storageClass: 'library', savedAt: 100 },
+    });
+    expect(f.persisted.get('media_library')?.get(mirror.id)).toMatchObject({
+      lifecycle: { storageClass: 'library', savedAt: 100 },
+    });
+    expect(f.reads.mock.calls.filter(([name]) => name === 'video_projects')).toEqual([
+      ['video_projects', 512],
+      ['video_projects', 512],
+    ]);
   } finally {
     vi.unstubAllGlobals();
   }

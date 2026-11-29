@@ -43,7 +43,6 @@ import {
   sameMediaSource,
 } from '../media-library/dependencies';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
-import { repairLinkedRecordingLifecycles } from './project-recordings';
 import { repairTemporaryProjectLifecycles } from './project-retention';
 import { recoverRecordingAssetPublications } from '../recordings/asset-publication';
 import { recoverProjectMediaPublications } from '../projects/asset-publication';
@@ -106,8 +105,6 @@ export async function cleanupDrafts(args: {
   if (args.signal?.aborted) return empty;
   const now = args.now ?? Date.now();
   await repairTemporaryProjectLifecycles(now);
-  if (args.signal?.aborted) return empty;
-  await repairLinkedRecordingLifecycles(now);
   if (args.signal?.aborted || (!args.includeUnexpired && !args.policy.cleanupEnabled)) return empty;
   const ordinaryRetention = getDraftRetentionMs(args.policy, 'ordinary');
   const videoRetention = getDraftRetentionMs(args.policy, 'video');

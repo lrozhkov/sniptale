@@ -48,41 +48,37 @@ export async function repairTemporaryProjectLifecycles(now = Date.now()): Promis
     );
     let repaired = 0;
     try {
-      for (const [storeName, parse] of [
-        [VIDEO_PROJECTS_STORE, parseVideoProjectEntry],
-        [SCENARIO_PROJECTS_STORE, parseScenarioProjectEntry],
-      ] as const) {
-        const store =
-          storeName === SCENARIO_PROJECTS_STORE
-            ? createScenarioProjectStore(tx)
-            : tx.objectStore(storeName);
-        const promoteEntry = async (raw: unknown) => {
-          const entry = parse(raw);
-          if (!isRecord(raw) || entry?.lifecycle?.storageClass !== 'temporary') return true;
-          await store.put({
-            ...raw,
-            lifecycle: promoteLibraryLifecycle(entry.lifecycle, now),
-          });
-          repaired += 1;
-          return true;
-        };
-        if (storeName === VIDEO_PROJECTS_STORE)
-          await visitIndexedDbStoreRows(tx.objectStore(VIDEO_PROJECTS_STORE), promoteEntry);
-        else for (const raw of await store.getAll()) await promoteEntry(raw);
-      }
       const stores = {
         mediaLibraryStore: tx.objectStore(MEDIA_LIBRARY_STORE),
         projectAssetStore: tx.objectStore(PROJECT_ASSETS_STORE),
         recordingStore: tx.objectStore(STORE_NAME),
         scenarioAssetStore: tx.objectStore(SCENARIO_ASSETS_STORE),
-        scenarioProjectStore: createScenarioProjectStore(tx),
       };
-      await visitIndexedDbStoreRows(tx.objectStore(VIDEO_PROJECTS_STORE), async (raw) => {
+      const videoProjects = tx.objectStore(VIDEO_PROJECTS_STORE);
+      await visitIndexedDbStoreRows(videoProjects, async (raw) => {
         const entry = parseVideoProjectEntry(raw);
-        if (entry) await promoteProjectSourceLifecycles(entry.project, stores, now, entry.history);
+        if (!entry || !isRecord(raw)) return true;
+        if (entry.lifecycle?.storageClass === 'temporary') {
+          await videoProjects.put({
+            ...raw,
+            lifecycle: promoteLibraryLifecycle(entry.lifecycle, now),
+          });
+          repaired += 1;
+        }
+        await promoteProjectSourceLifecycles(entry.project, stores, now, entry.history);
         return true;
       });
-      for (const raw of await stores.scenarioProjectStore.getAll()) {
+      const scenarioProjects = createScenarioProjectStore(tx);
+      for (const raw of await scenarioProjects.getAll()) {
+        const entry = parseScenarioProjectEntry(raw);
+        if (!isRecord(raw) || entry?.lifecycle?.storageClass !== 'temporary') continue;
+        await scenarioProjects.put({
+          ...raw,
+          lifecycle: promoteLibraryLifecycle(entry.lifecycle, now),
+        });
+        repaired += 1;
+      }
+      for (const raw of await scenarioProjects.getAll()) {
         const entry = parseScenarioProjectEntry(raw);
         if (entry) await promoteScenarioSourceLifecycles(tx, entry, now);
       }
