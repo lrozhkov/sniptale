@@ -146,6 +146,7 @@ export async function completePhysicalDeleteOperations(
               runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
             );
             diagnostics?.issue(snapshot.authorityIssue);
+            if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return operation;
             const ready = await observeReadyClaims(
               () => readAssetReadyClaims(ids, activePermit),
               diagnostics
@@ -166,6 +167,7 @@ export async function completePhysicalDeleteOperations(
               runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
             );
             diagnostics?.issue(snapshot.authorityIssue);
+            if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return admitted;
             const ready = await observeReadyClaims(
               () => readAssetReadyClaims(ids, activePermit),
               diagnostics
@@ -222,10 +224,12 @@ export async function deleteOrphanAssetObjectBatch(
   if (!candidates.length || signal.aborted) return;
   await runWithDurableAssetLifecycleLock(async (activePermit) => {
     const authority = await readPhysicalDeleteAuthority(candidates, signal, activePermit);
-    const writing = new Set(await readWritingAssetIds(candidates));
     reportRetainedAssets(candidates, authority);
+    const unowned = candidates.filter((id) => authority(id) === 'unowned');
+    if (signal.aborted || !unowned.length) return;
+    const writing = new Set(await readWritingAssetIds(unowned));
     if (signal.aborted) return;
-    const ids = candidates.filter((id) => authority(id) === 'unowned' && !writing.has(id));
+    const ids = unowned.filter((id) => !writing.has(id));
     if (!ids.length) return;
     const operation = buildPhysicalDeleteOperation(ids);
     await runWithIndexedDbMutation(async (db) => {
@@ -253,6 +257,8 @@ export async function readPhysicalDeleteAuthority(
     )
   );
   diagnostics?.issue(snapshot.authorityIssue);
+  if (snapshot.authorityIssue?.reason === 'idb-unknown-references')
+    return (_id: string) => 'invalid' as const;
   const ready = await observeReadyClaims(
     () =>
       runStorageStartupPhase('asset-ready-journal-list', () =>
@@ -605,6 +611,8 @@ export async function releasePublishedOperationPins(
       const released = await tryAssetResourceCleanup(async () => {
         const ids = verifiedCandidates.map((object) => object.ref.assetId);
         const snapshot = await collectTargetAssetSnapshot(db, ids, signal);
+        if (snapshot.authorityIssue?.reason === 'idb-unknown-references')
+          throw new Error('Invalid asset retention authority.');
         const ready = await readAssetReadyClaims(ids, lifecyclePermit);
         const writing = new Set(await readWritingAssetIds(ids));
         if (!snapshot.authorityValid || !ready.valid)

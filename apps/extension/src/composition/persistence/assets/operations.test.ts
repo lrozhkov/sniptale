@@ -573,7 +573,7 @@ it('reports a corrupt selected OPFS manifest and preserves the original refusal 
 it('keeps the first IndexedDB issue when the subsequent OPFS read fails', async () => {
   const { db, sourceRows } = installMutationHarness();
   sourceRows.mockImplementation(async (store) =>
-    store === 'recordings' ? [{ id: 'invalid', invalid: true }] : []
+    store === 'recording_events' ? [{ snapshotAssetId: 'shared' }] : []
   );
   const failure = new Error('OPFS unavailable');
   mocks.ready.mockRejectedValueOnce(failure);
@@ -586,8 +586,8 @@ it('keeps the first IndexedDB issue when the subsequent OPFS read fails', async 
   );
   expect(diagnostics.summary(true)).toMatchObject({
     code: 'failed',
-    invalidReason: 'idb-unknown-references',
-    invalidStore: 'recordings',
+    invalidReason: 'idb-invalid-row',
+    invalidStore: 'recording_events',
   });
   expect(db.delete).not.toHaveBeenCalled();
   expect(mocks.deleteObject).not.toHaveBeenCalled();
@@ -1023,4 +1023,38 @@ it('refuses uncertain native retention authority before any remote verification 
   expect(verify).not.toHaveBeenCalled();
   expect(mocks.deleteObject).not.toHaveBeenCalled();
   expect(f.rows).toEqual(before);
+});
+
+it('refuses fresh global retention uncertainty before OPFS commit checks', async () => {
+  const f = ownedOriginalAndPreviewFixture();
+  const unknown = { id: 'unknown-reference', assetId: f.preview.ref.assetId };
+  const verify = vi.fn(async () => {
+    f.table('project_assets').set(unknown.id, unknown);
+  });
+  mocks.ready.mockRejectedValue(new Error('OPFS unavailable'));
+
+  await expect(
+    releasePublishedOperationPins(f.publication, f.authorization, verify)
+  ).rejects.toThrow('Invalid asset retention authority.');
+  expect(verify).toHaveBeenCalledExactlyOnceWith(f.preview);
+  expect(mocks.ready).not.toHaveBeenCalled();
+  expect(mocks.writing).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(f.table('asset_operations').size).toBe(0);
+  expect(f.table('sync_capture').get(f.publication.key)).toEqual(f.publication);
+});
+
+it('does not inspect orphan writing markers after global retention refusal', async () => {
+  const { db, sourceRows } = installMutationHarness();
+  sourceRows.mockImplementation(async (store) =>
+    store === 'recordings' ? [{ id: 'uncertain', invalid: true }] : []
+  );
+  mocks.writing.mockRejectedValue(new Error('OPFS unavailable'));
+  await runWithDurableAssetLifecycleLock((permit) =>
+    deleteOrphanAssetObjectBatch(['orphan'], new AbortController().signal, permit)
+  );
+  expect(mocks.writing).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(db.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Array), 'readonly');
+  expect(mocks.runMutation).toHaveBeenCalledOnce();
 });

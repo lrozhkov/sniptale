@@ -197,7 +197,11 @@ export async function collectTargetAssetSnapshotInTransaction(
     )
   );
   const unknownStore = UNKNOWN_REFERENCE_STORES[unknown.findIndex((key) => key !== undefined)];
-  if (unknownStore) refuseAuthority(snapshot, unknownStore, 'idb-unknown-references');
+  if (unknownStore) {
+    signal?.throwIfAborted();
+    refuseAuthority(snapshot, unknownStore, 'idb-unknown-references');
+    return snapshot;
+  }
   const actual = new Map<string, AssetOwner>();
   const expected = new Map<string, AssetOwner>();
   for (const id of ids) {

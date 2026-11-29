@@ -800,23 +800,59 @@ it('preserves intent when object enumeration fails instead of assuming absence',
   );
 });
 
-it('retains logical-only intent when objects are absent and authority is ambiguous', async () => {
+it('skips the OPFS claim lookup on global IndexedDB refusal and retries after repair', async () => {
   const operation: PhysicalDeleteAssetOperation = {
-    assetIds: [],
+    assetIds: ['orphan'],
     createdAt: 1,
     kind: 'physical-delete',
-    operationId: 'logical-pending',
+    operationId: 'refused-delete',
     status: 'pending',
     updatedAt: 1,
-    privateSources: [{ projectAssetId: 'private', expectedAssetId: 'bytes' }],
   };
   const harness = createDbHarness([operation]);
   harness.put('image_workspaces', 'unrelated-invalid', { invalid: true });
+  mocks.objects.mockResolvedValue(operation.assetIds);
   mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+
   await recoverPendingAssetPublications();
-  expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
+  expect(mocks.readyClaims).not.toHaveBeenCalled();
   expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
+
+  await harness.db.delete('image_workspaces', 'unrelated-invalid');
+  await recoverPendingAssetPublications();
+  expect(mocks.readyClaims).toHaveBeenCalledOnce();
+  expect(mocks.deleteObject).toHaveBeenCalledExactlyOnceWith('orphan');
+  expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
 });
+
+it.each([
+  { privateSources: [{ projectAssetId: 'private', expectedAssetId: 'bytes' }] },
+  {
+    vectorDefinitions: [
+      { definitionId: 'a'.repeat(64), incarnation: 'old', expectedAssetId: 'bytes' },
+    ],
+  },
+])(
+  'retains logical-only intent when objects are absent and authority is ambiguous: %j',
+  async (logical) => {
+    const operation: PhysicalDeleteAssetOperation = {
+      assetIds: [],
+      createdAt: 1,
+      kind: 'physical-delete',
+      operationId: 'logical-pending',
+      status: 'pending',
+      updatedAt: 1,
+      ...logical,
+    };
+    const harness = createDbHarness([operation]);
+    harness.put('image_workspaces', 'unrelated-invalid', { invalid: true });
+    mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+    await recoverPendingAssetPublications();
+    expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
+    expect(mocks.deleteObject).not.toHaveBeenCalled();
+  }
+);
 
 it('selects the registered replica adapter and continues after a deferred replica', async () => {
   const { recoverStandaloneAssetPublications } = await import('../assets/recovery');

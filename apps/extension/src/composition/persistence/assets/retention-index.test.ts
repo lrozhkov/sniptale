@@ -5,6 +5,7 @@ import {
 } from './retention-index';
 import { createTargetAssetDatabaseFixture } from './retention-authority.test-support';
 import { createMediaLibraryEntry, createVideoProjectEntry } from '../projects/index.test-support';
+import { UNKNOWN_ASSET_REFERENCES } from '../infrastructure/indexed-db/row-index-contract';
 
 const source = { id: 'private', assetId: 'target', createdAt: 1, mimeType: 'image/png', size: 3 };
 const ref = {
@@ -130,6 +131,8 @@ it('retains bytes when an unrelated source has unknown physical reference eviden
     authorityValid: false,
     authorityIssue: { reason: 'idb-unknown-references', store: 'project_assets' },
   });
+  expect(db.requests.mock.calls.map(([, , key]) => key)).not.toContain('target');
+  expect(db.requests.mock.calls.every(([, , key]) => key === UNKNOWN_ASSET_REFERENCES)).toBe(true);
 });
 
 it('keeps conflicting projected owner bindings visible for private-source refusal', async () => {

@@ -395,7 +395,7 @@ async function replayPendingPhysicalDeletes(
       if (!present) diagnostics.outcome(id, 'absent');
       return present;
     });
-    if (assetIds.length || operation.privateSources?.length)
+    if (assetIds.length || operation.privateSources?.length || operation.vectorDefinitions?.length)
       pending.push({ ...operation, assetIds });
     else {
       await diagnostics.measure('idbMs', () => deleteOperation(operation.operationId));
