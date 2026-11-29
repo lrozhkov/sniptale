@@ -30,9 +30,10 @@ import { parseVideoProjectEntry } from '../projects/read-guards';
 import { parseScenarioProjectEntry } from '../scenario/read-guards';
 import { promoteLibraryLifecycle } from './contracts';
 import {
-  repairMontageSourcePage,
-  type MontageSourceProgress,
-} from './montage-retention-candidates';
+  repairProjectSourcePage,
+  type ProjectSourceProgress,
+  type RetentionConsumer,
+} from './project-source-retention-candidates';
 
 const REPAIR_PAGE_SIZE = 128;
 
@@ -45,7 +46,7 @@ interface RepairOwner {
   root: string;
   stores: readonly string[];
   temporary?: true;
-  montageSource?: typeof MEDIA_LIBRARY_STORE | typeof STORE_NAME;
+  consumer?: RetentionConsumer;
   repair(tx: IndexedDbWriteTransaction, page: RepairPage, now: number): Promise<number>;
 }
 
@@ -76,12 +77,14 @@ async function repairMontages(
 
 async function repairScenarios(
   tx: IndexedDbWriteTransaction,
-  { rows, range }: RepairPage,
+  { rows }: RepairPage,
   now: number
 ): Promise<number> {
   const scenarioProjects = createScenarioProjectStore(tx);
   let repaired = 0;
-  for (const raw of await materializeScenarioPage(tx, rows, range)) {
+  for (const head of rows) {
+    if (!isRecord(head) || typeof head['id'] !== 'string') continue;
+    const [raw] = await materializeScenarioPage(tx, [head], IDBKeyRange.only(head['id']));
     const entry = parseScenarioProjectEntry(raw);
     if (!entry || !isRecord(raw)) continue;
     if (entry.lifecycle?.storageClass === 'temporary') {
@@ -160,6 +163,26 @@ async function repairReviewWorkspaces(
   return repaired;
 }
 
+function sourceOwners(
+  consumer: RetentionConsumer,
+  stores: readonly string[],
+  repair: RepairOwner['repair']
+): RepairOwner[] {
+  return [STORE_NAME, MEDIA_LIBRARY_STORE].map((root) => ({
+    root,
+    stores: [consumer, ...stores],
+    temporary: true,
+    consumer,
+    repair,
+  }));
+}
+
+const scenarioStores = [
+  SCENARIO_PROJECT_HISTORY_STORE,
+  SCENARIO_PROJECT_UNITS_STORE,
+  SCENARIO_ASSETS_STORE,
+];
+
 const owners: readonly RepairOwner[] = [
   {
     root: VIDEO_PROJECTS_STORE,
@@ -167,26 +190,19 @@ const owners: readonly RepairOwner[] = [
     temporary: true,
     repair: repairMontages,
   },
-  {
-    root: STORE_NAME,
-    stores: [VIDEO_PROJECTS_STORE, PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
-    temporary: true,
-    montageSource: STORE_NAME,
-    repair: repairMontages,
-  },
-  {
-    root: MEDIA_LIBRARY_STORE,
-    stores: [VIDEO_PROJECTS_STORE, PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
-    temporary: true,
-    montageSource: MEDIA_LIBRARY_STORE,
-    repair: repairMontages,
-  },
+  ...sourceOwners(
+    VIDEO_PROJECTS_STORE,
+    [PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
+    repairMontages
+  ),
   {
     root: SCENARIO_PROJECTS_STORE,
-    stores: [SCENARIO_PROJECT_HISTORY_STORE, SCENARIO_PROJECT_UNITS_STORE, SCENARIO_ASSETS_STORE],
+    stores: scenarioStores,
+    temporary: true,
     repair: repairScenarios,
   },
-  { root: IMAGE_WORKSPACES_STORE, stores: [], repair: repairImageWorkspaces },
+  ...sourceOwners(SCENARIO_PROJECTS_STORE, scenarioStores, repairScenarios),
+  ...sourceOwners(IMAGE_WORKSPACES_STORE, [], repairImageWorkspaces),
   {
     root: VIDEO_WORKSPACES_STORE,
     stores: [VIDEO_WORKSPACE_HISTORY_STORE, PROJECT_ASSETS_STORE],
@@ -206,7 +222,7 @@ export async function repairTemporaryProjectLifecycles(
     let opaqueAfter: IDBValidKey | undefined;
     for (const owner of owners) {
       let after: IDBValidKey | undefined;
-      let progress: MontageSourceProgress | undefined;
+      let progress: ProjectSourceProgress | undefined;
       do {
         if (signal?.aborted) return repaired;
         const tx = db.transaction(
@@ -235,11 +251,15 @@ export async function repairTemporaryProjectLifecycles(
           if (first !== undefined && last !== undefined && !signal?.aborted) {
             const range = IDBKeyRange.bound(first, last);
             const repairTime = now ?? Date.now();
-            if (owner.montageSource) {
-              const result = await repairMontageSourcePage(
+            if (
+              owner.consumer &&
+              (owner.root === MEDIA_LIBRARY_STORE || owner.root === STORE_NAME)
+            ) {
+              const result = await repairProjectSourcePage(
                 tx,
                 {
-                  source: owner.montageSource,
+                  source: owner.root,
+                  consumer: owner.consumer,
                   rows,
                   after,
                   progress,
@@ -247,7 +267,7 @@ export async function repairTemporaryProjectLifecycles(
                   opaqueAfter,
                   limit: REPAIR_PAGE_SIZE,
                 },
-                (project) => repairMontages(tx, { rows: [project], range }, repairTime)
+                (project) => owner.repair(tx, { rows: [project], range }, repairTime)
               );
               repaired += result.repaired;
               progress = result.progress;

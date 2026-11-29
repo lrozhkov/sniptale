@@ -1,9 +1,11 @@
 import { createRecordingMediaId } from '../../../features/media-hub/media-id';
 import {
+  IMAGE_WORKSPACES_STORE,
   MEDIA_LIBRARY_STORE,
   MEDIA_RECORDING_SOURCE_INDEX,
   PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
+  SCENARIO_PROJECTS_STORE,
   type STORE_NAME,
   VIDEO_PROJECTS_STORE,
   compareIndexedDbKeys,
@@ -41,7 +43,7 @@ interface ReferenceIndex {
   openCursor(key: IDBValidKey): Promise<ReferenceCursor | null>;
 }
 
-export interface MontageSourceProgress {
+export interface ProjectSourceProgress {
   sourceAfter?: IDBValidKey | undefined;
   opaqueAfter?: IDBValidKey;
   hit?: {
@@ -51,11 +53,17 @@ export interface MontageSourceProgress {
   };
 }
 
-interface MontageSourcePage {
+export type RetentionConsumer =
+  | typeof IMAGE_WORKSPACES_STORE
+  | typeof SCENARIO_PROJECTS_STORE
+  | typeof VIDEO_PROJECTS_STORE;
+
+interface ProjectSourcePage {
+  consumer: RetentionConsumer;
   source: SourceStore;
   rows: unknown[];
   after: IDBValidKey | undefined;
-  progress: MontageSourceProgress | undefined;
+  progress: ProjectSourceProgress | undefined;
   includeOpaque: boolean;
   opaqueAfter: IDBValidKey | undefined;
   limit: number;
@@ -92,10 +100,46 @@ interface ReferenceCandidate<Position> {
 async function* mediaCandidates(
   tx: IndexedDbWriteTransaction,
   media: MediaLibraryEntry,
-  start?: MediaPosition,
+  start: MediaPosition | undefined,
+  consumer: RetentionConsumer,
   throughRecording = false
 ): AsyncGenerator<ReferenceCandidate<MediaPosition>> {
   const mediaKey = rowReferenceKey('media', media.id);
+  if (consumer === IMAGE_WORKSPACES_STORE) {
+    yield { position: { stage: 'media' }, key: media.id };
+    return;
+  }
+
+  if (consumer === VIDEO_PROJECTS_STORE) {
+    yield* montageMediaCandidates(tx, media, mediaKey, start, throughRecording);
+  }
+
+  const index = tx.objectStore(SCENARIO_ASSETS_STORE).index(ROW_REFERENCE_INDEX);
+  let cursor = await cursorAt(
+    index,
+    mediaKey,
+    start?.stage === 'scenario' ? start.child : undefined
+  );
+  while (cursor) {
+    const asset = parseScenarioAssetEntry(cursor.value);
+    let key: string | undefined;
+    if (asset && scenarioAssetOriginalId(asset) === media.id)
+      key =
+        consumer === SCENARIO_PROJECTS_STORE
+          ? asset.projectId
+          : rowReferenceKey('scenario-asset', asset.id);
+    yield { position: { stage: 'scenario', child: cursor.primaryKey }, key };
+    cursor = await cursor.continue();
+  }
+}
+
+async function* montageMediaCandidates(
+  tx: IndexedDbWriteTransaction,
+  media: MediaLibraryEntry,
+  mediaKey: string,
+  start: MediaPosition | undefined,
+  throughRecording: boolean
+): AsyncGenerator<ReferenceCandidate<MediaPosition>> {
   if (!start || start.stage === 'media') yield { position: { stage: 'media' }, key: mediaKey };
   if (!start || start.stage === 'media' || start.stage === 'mirror') {
     if (media.source.kind === 'project-asset')
@@ -133,42 +177,26 @@ async function* mediaCandidates(
       cursor = await cursor.continue();
     }
   }
-
-  const index = tx.objectStore(SCENARIO_ASSETS_STORE).index(ROW_REFERENCE_INDEX);
-  let cursor = await cursorAt(
-    index,
-    mediaKey,
-    start?.stage === 'scenario' ? start.child : undefined
-  );
-  while (cursor) {
-    const asset = parseScenarioAssetEntry(cursor.value);
-    yield {
-      position: { stage: 'scenario', child: cursor.primaryKey },
-      key:
-        asset && scenarioAssetOriginalId(asset) === media.id
-          ? rowReferenceKey('scenario-asset', asset.id)
-          : undefined,
-    };
-    cursor = await cursor.continue();
-  }
 }
 
 async function* sourceCandidates(
   tx: IndexedDbWriteTransaction,
   entry: NonNullable<ReturnType<typeof readTemporarySource>>,
+  consumer: RetentionConsumer,
   start?: KeyPosition
 ): AsyncGenerator<ReferenceCandidate<KeyPosition>> {
   if ('source' in entry) {
     for await (const candidate of mediaCandidates(
       tx,
       entry,
-      start?.stage === 'source' ? start.media : undefined
+      start?.stage === 'source' ? start.media : undefined,
+      consumer
     ))
       yield { position: { stage: 'source', media: candidate.position }, key: candidate.key };
     return;
   }
 
-  if (start?.stage !== 'alias')
+  if (consumer === VIDEO_PROJECTS_STORE && start?.stage !== 'alias')
     yield { position: { stage: 'recording' }, key: rowReferenceKey('recording', entry.id) };
 
   const alias = start?.stage === 'alias' ? start.alias : undefined;
@@ -177,31 +205,76 @@ async function* sourceCandidates(
   while (cursor) {
     const media = parseMediaLibraryEntry(cursor.value);
     const currentAlias = cursor.primaryKey;
+    let hadCandidate = false;
     if (media?.source.kind === 'recording' && media.source.recordingId === entry.id) {
       const startMedia =
         start?.stage === 'alias' && compareIndexedDbKeys(currentAlias, start.alias) === 0
           ? start.media
           : undefined;
-      for await (const candidate of mediaCandidates(tx, media, startMedia, true))
+      for await (const candidate of mediaCandidates(tx, media, startMedia, consumer, true)) {
+        hadCandidate = true;
         yield {
           position: { stage: 'alias', alias: currentAlias, media: candidate.position },
           key: candidate.key,
         };
-    } else {
-      yield { position: { stage: 'alias', alias: currentAlias }, key: undefined };
+      }
     }
+    if (!hadCandidate) yield { position: { stage: 'alias', alias: currentAlias }, key: undefined };
     cursor = await cursor.continue();
   }
 }
 
-/** Bound both matching heads and empty lookups before yielding the native write locks. */
-export async function repairMontageSourcePage(
+interface ParentMatch {
+  primaryKey: IDBValidKey;
+  value: unknown;
+}
+
+async function* parentMatches(
   tx: IndexedDbWriteTransaction,
-  page: MontageSourcePage,
+  consumer: RetentionConsumer,
+  key: string,
+  after: IDBValidKey | undefined
+): AsyncGenerator<ParentMatch> {
+  const store = tx.objectStore(consumer);
+  if (consumer === SCENARIO_PROJECTS_STORE) {
+    if (after !== undefined) return;
+    const value: unknown = await store.get(key);
+    if (value !== undefined) yield { primaryKey: key, value };
+    return;
+  }
+  const index = store.index(ROW_REFERENCE_INDEX);
+  if (consumer === VIDEO_PROJECTS_STORE) {
+    for (let cursor = await firstMatch(index, key, after); cursor; cursor = await cursor.continue())
+      yield cursor;
+    return;
+  }
+
+  // An implicit Image workspace and explicit references share the original primary key order.
+  const direct: unknown =
+    after === undefined || compareIndexedDbKeys(key, after) > 0 ? await store.get(key) : undefined;
+  let implicit = isRecord(direct) && direct['sourceMediaId'] === undefined ? direct : undefined;
+  for (
+    let cursor = await firstMatch(index, rowReferenceKey('media', key), after);
+    cursor;
+    cursor = await cursor.continue()
+  ) {
+    if (implicit && compareIndexedDbKeys(key, cursor.primaryKey) <= 0) {
+      if (compareIndexedDbKeys(key, cursor.primaryKey) < 0)
+        yield { primaryKey: key, value: implicit };
+      implicit = undefined;
+    }
+    yield cursor;
+  }
+  if (implicit) yield { primaryKey: key, value: implicit };
+}
+
+/** Bound both matching heads and empty lookups before yielding the native write locks. */
+export async function repairProjectSourcePage(
+  tx: IndexedDbWriteTransaction,
+  page: ProjectSourcePage,
   repair: (project: unknown) => Promise<number>
-): Promise<{ repaired: number; opaqueComplete: boolean; progress?: MontageSourceProgress }> {
-  const { source, rows, progress, includeOpaque } = page;
-  const index = tx.objectStore(VIDEO_PROJECTS_STORE).index(ROW_REFERENCE_INDEX);
+): Promise<{ repaired: number; opaqueComplete: boolean; progress?: ProjectSourceProgress }> {
+  const { consumer, source, rows, progress, includeOpaque } = page;
   const sourceStore = tx.objectStore(source);
   let remaining = page.limit;
   let repaired = 0;
@@ -210,7 +283,8 @@ export async function repairMontageSourcePage(
     repaired += await repair(value);
   };
 
-  if (includeOpaque) {
+  if (consumer === VIDEO_PROJECTS_STORE && includeOpaque) {
+    const index = tx.objectStore(consumer).index(ROW_REFERENCE_INDEX);
     let cursor = await firstMatch(index, UNKNOWN_MEDIA_REFERENCES, page.opaqueAfter);
     while (cursor) {
       await visit(cursor.value);
@@ -233,7 +307,13 @@ export async function repairMontageSourcePage(
     if (entry) {
       const hit = progress?.hit?.sourceId === id ? progress.hit : undefined;
       let match = hit?.match;
-      matchKeys: for await (const { position, key } of sourceCandidates(tx, entry, hit?.position)) {
+      const scenarioParents = new Set<string>();
+      matchKeys: for await (const { position, key } of sourceCandidates(
+        tx,
+        entry,
+        consumer,
+        hit?.position
+      )) {
         const resumeAfter = match?.key === key ? match?.after : undefined;
         match = undefined;
         if (!remaining)
@@ -242,14 +322,15 @@ export async function repairMontageSourcePage(
             opaqueComplete: true,
             progress: { sourceAfter, hit: { sourceId: id, position } },
           };
-        if (!key) {
+        if (!key || scenarioParents.has(key)) {
           remaining--;
           continue;
         }
-        let cursor = await firstMatch(index, key, resumeAfter);
-        if (!cursor) remaining--;
-        while (cursor) {
-          await visit(cursor.value);
+        if (consumer === SCENARIO_PROJECTS_STORE) scenarioParents.add(key);
+        let matched = false;
+        for await (const parent of parentMatches(tx, consumer, key, resumeAfter)) {
+          matched = true;
+          await visit(parent.value);
           const updated: unknown = await sourceStore.get(id);
           if (!readTemporarySource(source, updated)) break matchKeys;
           if (!remaining)
@@ -258,11 +339,15 @@ export async function repairMontageSourcePage(
               opaqueComplete: true,
               progress: {
                 sourceAfter,
-                hit: { sourceId: id, position, match: { key, after: cursor.primaryKey } },
+                hit: {
+                  sourceId: id,
+                  position,
+                  match: { key, after: parent.primaryKey },
+                },
               },
             };
-          cursor = await cursor.continue();
         }
+        if (!matched) remaining--;
       }
     }
     sourceAfter = id;

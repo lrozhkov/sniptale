@@ -72,7 +72,7 @@ function createProjectStores(
     failReviewPut?: boolean;
     failVideoReadAt?: number;
     failRecordingMirrorPut?: boolean;
-    afterCommit?: (root: string) => void;
+    afterCommit?: (root: string, stores: readonly string[]) => void;
   } = {}
 ) {
   const video = {
@@ -130,7 +130,7 @@ function createProjectStores(
             return Promise.resolve().then(() => {
               if (aborted) return;
               for (const [name, entries] of pending) persisted.set(name, entries);
-              options.afterCommit?.(root);
+              options.afterCommit?.(root, stores);
             });
           },
           objectStore: (name: string) => ({
@@ -245,10 +245,131 @@ it('reads bounded root pages and avoids unrestricted Scenario and Quick Edit his
     ['recordings', 128],
     ['media_library', 128],
     ['scenario_projects', 128],
-    ['image_workspaces', 128],
+    ['recordings', 128],
+    ['media_library', 128],
+    ['recordings', 128],
+    ['media_library', 128],
     ['video_workspaces', 128],
   ]);
 });
+
+it('selects only temporary Scenario roots and skips unrelated Image workspaces', async () => {
+  const f = createProjectStores();
+  for (let index = 0; index < 260; index++) {
+    const project = createGuideProject('Unrelated');
+    f.persisted.get('scenario_projects')!.set(project.id, {
+      ...f.scenario,
+      id: project.id,
+      project,
+      lifecycle: createLibraryLifecycle('library', 1),
+    });
+    const id = `unused-workspace-${index}`;
+    f.persisted.get('image_workspaces')!.set(id, { aggregateId: id });
+  }
+  f.persisted.get('media_library')!.set(
+    'unrelated-draft',
+    createMediaLibraryEntry({
+      id: 'unrelated-draft',
+      lifecycle: createLibraryLifecycle('temporary', 1),
+    })
+  );
+  expect(await repairTemporaryProjectLifecycles(100)).toBe(2);
+  expect(f.indexReads.mock.calls).toContainEqual([
+    'scenario_projects',
+    RETENTION_CLASS_INDEX,
+    IDBKeyRange.bound(['temporary'], ['temporary', []], true),
+  ]);
+  expect(f.reads.mock.calls.filter(([store]) => store === 'image_workspaces')).toEqual([]);
+  expect(f.reads.mock.calls.filter(([store]) => store === 'scenario_projects')).toHaveLength(1);
+});
+
+it.each(['implicit', 'explicit', 'recording alias'] as const)(
+  'repairs a late Image source through its %s link',
+  async (kind) => {
+    const f = createProjectStores();
+    const recording = betaV1Fixture.records.recordings[0]!;
+    const mediaId = 'late-image-origin';
+    const explicit = kind !== 'implicit';
+    const aggregateId = explicit ? 'saved-image' : mediaId;
+    const document = createPersistedEditorDocumentFixture(createEditorDocumentFixture());
+    f.persisted.get('image_workspaces')!.set(aggregateId, {
+      aggregateId,
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 1,
+      sourceTitle: null,
+      sourceUrl: null,
+      document,
+      ...(explicit
+        ? { sourceMediaId: mediaId, lifecycle: createLibraryLifecycle('library', 1) }
+        : {}),
+    });
+    await repairTemporaryProjectLifecycles(100);
+    const alias = kind === 'recording alias';
+    if (alias)
+      f.persisted.get('recordings')!.set(recording.id, {
+        ...recording,
+        lifecycle: { ...createLibraryLifecycle('temporary', 1), trashedAt: 20 },
+      });
+    f.persisted.get('media_library')!.set(
+      mediaId,
+      createMediaLibraryEntry({
+        id: mediaId,
+        ...(alias
+          ? { kind: 'recording', source: { kind: 'recording', recordingId: recording.id } }
+          : {}),
+        lifecycle: alias
+          ? createLibraryLifecycle('library', 1)
+          : { ...createLibraryLifecycle('temporary', 1), trashedAt: 20 },
+      })
+    );
+    await repairTemporaryProjectLifecycles(200);
+    const root = alias
+      ? f.persisted.get('recordings')!.get(recording.id)
+      : f.persisted.get('media_library')!.get(mediaId);
+    expect(root).toMatchObject({
+      lifecycle: { storageClass: 'library', savedAt: 200, trashedAt: 20 },
+    });
+    const media = f.persisted.get('media_library')!.get(mediaId);
+    if (kind === 'implicit') expect(media).not.toHaveProperty('savedIndependently');
+    if (kind === 'explicit') expect(media).toHaveProperty('savedIndependently', false);
+    expect(f.reads.mock.calls.some(([store]) => store === 'image_workspaces')).toBe(false);
+  }
+);
+
+it.each(['a-image', 'z-image'])(
+  'preserves the original Image visibility when the explicit workspace is %s',
+  async (explicitId) => {
+    const f = createProjectStores();
+    const media = createMediaLibraryEntry({
+      id: 'legacy-image',
+      lifecycle: createLibraryLifecycle('temporary', 1),
+    });
+    f.persisted.get('media_library')!.set(media.id, media);
+    const implicit = {
+      aggregateId: media.id,
+      createdAt: 1,
+      updatedAt: 1,
+      revision: 1,
+      sourceTitle: null,
+      sourceUrl: null,
+      document: createPersistedEditorDocumentFixture(createEditorDocumentFixture()),
+    };
+    const workspaces = f.persisted.get('image_workspaces')!;
+    workspaces.set(implicit.aggregateId, implicit);
+    workspaces.set(explicitId, {
+      ...implicit,
+      aggregateId: explicitId,
+      sourceMediaId: media.id,
+      lifecycle: createLibraryLifecycle('library', 1),
+    });
+    await repairTemporaryProjectLifecycles(100);
+    const repaired = f.persisted.get('media_library')!.get(media.id);
+    expect(repaired).toMatchObject({ lifecycle: { storageClass: 'library' } });
+    if (explicitId === 'a-image') expect(repaired).toHaveProperty('savedIndependently', false);
+    else expect(repaired).not.toHaveProperty('savedIndependently');
+  }
+);
 
 it('does not enumerate permanent Montage roots during an unrelated draft pass', async () => {
   const f = createProjectStores();
@@ -571,8 +692,8 @@ it.each(['opaque', 'missing-recording', 'cancelled'] as const)(
     });
     f.persisted.get('media_library')!.set(media.id, media);
     const commits: number[] = [];
-    options.afterCommit = (root) => {
-      if (root !== 'media_library') return;
+    options.afterCommit = (root, stores) => {
+      if (root !== 'media_library' || !stores.includes('video_projects')) return;
       commits.push(f.montageVisits.mock.calls.length);
       if (kind === 'cancelled') controller.abort();
     };
@@ -664,7 +785,7 @@ it('repairs used logical sources even when their parent is already permanent', a
 });
 
 it.each(['current', 'history', 'stored-history'] as const)(
-  'retains scenario source used in %s',
+  'repairs a late source used by a permanent Scenario in %s',
   async (location) => {
     const { persisted, scenario, indexReads } = createProjectStores();
     const step = createGuideStep('Retained');
@@ -680,6 +801,7 @@ it.each(['current', 'history', 'stored-history'] as const)(
     const usedProject = { ...scenario.project, createdAt: 0, updatedAt: 1, items: [step] };
     const entry = {
       ...scenario,
+      lifecycle: createLibraryLifecycle('library', 1),
       project:
         location === 'current' ? usedProject : { ...scenario.project, createdAt: 0, updatedAt: 2 },
       history: location !== 'current' ? [{ revision: 1, savedAt: 1, project: usedProject }] : [],
@@ -707,6 +829,7 @@ it.each(['current', 'history', 'stored-history'] as const)(
       size: 1,
       mimeType: 'image/png',
     });
+    await repairTemporaryProjectLifecycles(80);
     persisted.get('media_library')!.set(
       'origin',
       createMediaLibraryEntry({
@@ -727,6 +850,74 @@ it.each(['current', 'history', 'stored-history'] as const)(
     });
   }
 );
+
+it('bounds Scenario recording aliases without children and reaches the final linked alias', async () => {
+  const options: Parameters<typeof createProjectStores>[0] = {};
+  const f = createProjectStores(options);
+  const recording = betaV1Fixture.records.recordings[0]!;
+  f.persisted.get('recordings')!.set(recording.id, {
+    ...recording,
+    lifecycle: { ...createLibraryLifecycle('temporary', 1), trashedAt: 20 },
+  });
+  const step = createGuideStep('Uses final alias');
+  step.blocks = [
+    createGuideImageBlock({
+      id: 'linked-block',
+      assetId: 'linked-child',
+      width: 10,
+      height: 10,
+      source: { kind: 'import', filename: 'original.png' },
+    }),
+  ];
+  f.persisted.get('scenario_projects')!.set(f.scenario.id, {
+    ...f.scenario,
+    lifecycle: createLibraryLifecycle('library', 1),
+    project: { ...f.scenario.project, items: [step] },
+  });
+  for (let index = 0; index < 260; index++) {
+    const id = `recording-alias-${String(index).padStart(3, '0')}`;
+    f.persisted.get('media_library')!.set(
+      id,
+      createMediaLibraryEntry({
+        id,
+        kind: 'recording',
+        source: { kind: 'recording', recordingId: recording.id },
+        lifecycle: createLibraryLifecycle('library', 1),
+      })
+    );
+  }
+  f.persisted.get('scenario_assets')!.set('linked-child', {
+    id: 'linked-child',
+    projectId: f.scenario.id,
+    assetId: 'bytes',
+    galleryAssetId: 'recording-alias-259',
+    width: 10,
+    height: 10,
+    createdAt: 1,
+    size: 1,
+    mimeType: 'image/png',
+  });
+  const scenarioPages: number[] = [];
+  let previous = 0;
+  options.afterCommit = (owner, stores) => {
+    const probes = f.indexReads.mock.calls.filter(
+      ([store, field, key]) =>
+        store === 'scenario_assets' &&
+        field === ROW_REFERENCE_INDEX &&
+        typeof key === 'string' &&
+        key.startsWith('media:recording-alias-')
+    ).length;
+    if (owner === 'recordings' && stores.includes('scenario_projects'))
+      scenarioPages.push(probes - previous);
+    previous = probes;
+  };
+  await repairTemporaryProjectLifecycles(100);
+  expect(scenarioPages).toHaveLength(3);
+  expect(Math.max(...scenarioPages)).toBeLessThanOrEqual(129);
+  expect(f.persisted.get('recordings')!.get(recording.id)).toMatchObject({
+    lifecycle: { storageClass: 'library', savedAt: 100, trashedAt: 20 },
+  });
+});
 
 it('promotes stored review auxiliary origins without promoting an unrelated draft', async () => {
   const { persisted, indexReads } = createProjectStores();

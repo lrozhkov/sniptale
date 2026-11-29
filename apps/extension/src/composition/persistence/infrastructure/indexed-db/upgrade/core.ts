@@ -81,7 +81,10 @@ function createStore(
 ) {
   const store = db.createObjectStore(name, { keyPath });
   installSyncQueueSummaryStoreIndexes(name, store);
-  if (RETENTION_CLASS_STORES.some((indexed) => indexed === name))
+  if (
+    name === SCENARIO_PROJECTS_STORE ||
+    RETENTION_CLASS_STORES.some((indexed) => indexed === name)
+  )
     store.createIndex(RETENTION_CLASS_INDEX, RETENTION_CLASS_KEY_PATH);
   if (REFERENCE_INDEX_STORES.some((indexed) => indexed === name))
     store.createIndex(ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true });

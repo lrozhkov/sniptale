@@ -17,6 +17,7 @@ import {
   PROJECT_ASSETS_STORE,
   AGGREGATE_PRESENTATIONS_STORE,
   VIDEO_PROJECTS_STORE,
+  SCENARIO_PROJECTS_STORE,
   SCHEMA_CONTRACTS_STORE,
   STORE_NAME,
   SYNC_CAPTURE_STORE,
@@ -39,6 +40,7 @@ import { DRAFT_EXPIRY_INDEX } from './row-index-contract';
 import { betaV82Fixture } from './fixtures/beta-v82';
 import { betaV83Fixture } from './fixtures/beta-v83';
 import { betaV85Fixture } from './fixtures/beta-v85';
+import { betaV86Fixture } from './fixtures/beta-v86';
 import {
   CURRENT_SCHEMA_CONTRACTS,
   DATABASE_MIGRATIONS,
@@ -199,7 +201,7 @@ function installFakeStorage(quota = 16 * 1024 * 1024, usage = 0): void {
 }
 
 async function seedDatabaseVersion(
-  version: 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 85,
+  version: 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 85 | 86,
   domainVersions: Readonly<Record<string, number>>,
   advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44
 ): Promise<void> {
@@ -207,8 +209,10 @@ async function seedDatabaseVersion(
     upgrade(database, oldVersion, newVersion, transaction) {
       handleDatabaseUpgrade(database, oldVersion, newVersion, transaction);
       const media = transaction.objectStore(MEDIA_LIBRARY_STORE);
-      for (const name of RETENTION_CLASS_STORES)
-        transaction.objectStore(name).deleteIndex(RETENTION_CLASS_INDEX);
+      transaction.objectStore(SCENARIO_PROJECTS_STORE).deleteIndex(RETENTION_CLASS_INDEX);
+      if (version < 86)
+        for (const name of RETENTION_CLASS_STORES)
+          transaction.objectStore(name).deleteIndex(RETENTION_CLASS_INDEX);
       if (version < 83) media.deleteIndex(DRAFT_EXPIRY_INDEX);
       if (version < 82)
         for (const name of Object.keys(MEDIA_SOURCE_INDEX_KEY_PATHS)) media.deleteIndex(name);
@@ -297,7 +301,7 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
   await expect(blockedAdmission.inspectDatabaseAdmission()).resolves.toMatchObject({
     availableBytes: 0,
     databaseVersion: config.sourceVersion,
-    requiredBytes: config.requiredBytesToCurrent + 196 * 1024,
+    requiredBytes: config.requiredBytesToCurrent + 260 * 1024,
     status: 'insufficient-space',
     targetDatabaseVersion: DB_VERSION,
   });
@@ -906,6 +910,49 @@ it('preserves the version 85 rows if retention index creation fails after two st
   for (const name of RETENTION_CLASS_STORES)
     expect(tx.objectStore(name).indexNames.contains(RETENTION_CLASS_INDEX)).toBe(true);
   await tx.done;
+  expect((await readDatabaseSnapshot()).serialized).toBe(before.serialized);
+});
+
+it('preserves version 86 Scenario heads when index creation is refused and retries admission', async () => {
+  await seedDatabaseVersion(86, betaV86Fixture.domainVersions, 44);
+  const legacy = await openDB(DB_NAME, 86);
+  const head = { id: 'historical-scenario', lifecycle: { storageClass: 'temporary' } };
+  await legacy.put(SCENARIO_PROJECTS_STORE, head);
+  legacy.close();
+  const before = await readDatabaseSnapshot();
+  const createIndex = IDBObjectStore.prototype.createIndex;
+  const interruption = vi
+    .spyOn(IDBObjectStore.prototype, 'createIndex')
+    .mockImplementation(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore['createIndex']>
+    ) {
+      const result = createIndex.apply(this, args);
+      if (this.name === SCENARIO_PROJECTS_STORE && args[0] === RETENTION_CLASS_INDEX)
+        throw new DOMException('Index space unavailable', 'QuotaExceededError');
+      return result;
+    });
+  try {
+    await expect(openDB(DB_NAME, DB_VERSION, { upgrade: handleDatabaseUpgrade })).rejects.toThrow();
+  } finally {
+    interruption.mockRestore();
+  }
+  expect(await readDatabaseSnapshot()).toEqual(before);
+  const refused = await openDB(DB_NAME, 86);
+  try {
+    const tx = refused.transaction(SCENARIO_PROJECTS_STORE);
+    expect(tx.store.indexNames.contains(RETENTION_CLASS_INDEX)).toBe(false);
+    expect(await tx.store.get(head.id)).toEqual(head);
+    await tx.done;
+  } finally {
+    refused.close();
+  }
+  const core = await loadFreshCore();
+  const ready = await core.initDB();
+  openedDatabases.add(ready);
+  expect(
+    await ready.getFromIndex(SCENARIO_PROJECTS_STORE, RETENTION_CLASS_INDEX, ['temporary', head.id])
+  ).toEqual(head);
   expect((await readDatabaseSnapshot()).serialized).toBe(before.serialized);
 });
 

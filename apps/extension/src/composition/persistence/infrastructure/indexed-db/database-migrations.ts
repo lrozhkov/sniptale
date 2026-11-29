@@ -1462,6 +1462,37 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
       );
     },
   },
+  {
+    fromDatabaseVersion: 86,
+    toDatabaseVersion: 87,
+    domainVersions: [{ domainId: 'scenarioProjects', from: 15, to: 16 }],
+    stores: [SCENARIO_PROJECTS_STORE],
+    risk: 'additive',
+    backupCoverage: 'none',
+    async estimateAdditionalBytes(source) {
+      const count = await source?.transaction(SCENARIO_PROJECTS_STORE, 'readonly').store.count?.();
+      if (count === undefined || !Number.isSafeInteger(count) || count < 0)
+        throw new Error('Scenario retention index requires a valid row count.');
+      const bytes = 64 * 1024 + count * 2048;
+      if (!Number.isSafeInteger(bytes))
+        throw new Error('Scenario retention index size is invalid.');
+      return bytes;
+    },
+    migrate(_db, transaction) {
+      const store = transaction.objectStore(SCENARIO_PROJECTS_STORE);
+      if (!store.createIndex) throw new Error('Scenario retention index creation is unavailable.');
+      if (!store.indexNames?.contains(RETENTION_CLASS_INDEX))
+        store.createIndex(RETENTION_CLASS_INDEX, RETENTION_CLASS_KEY_PATH);
+      return undefined;
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        [SCENARIO_PROJECTS_STORE],
+        'Scenario retention store is unavailable.'
+      );
+    },
+  },
 ];
 
 function projectPrototypeAnimationPreferences(value: unknown) {

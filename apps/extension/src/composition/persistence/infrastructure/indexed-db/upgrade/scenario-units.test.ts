@@ -124,6 +124,7 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
     ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
     ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
+    ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
   ]);
   await vi.waitFor(() => expect(getAll).toHaveBeenCalledExactlyOnceWith(undefined, 128));
   expect(tx.objectStore.mock.calls).toEqual([
@@ -143,6 +144,7 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['video_projects'],
     ['media_library'],
     ['recordings'],
+    ['scenario_projects'],
     ['schema_contracts'],
     ...REFERENCE_INDEX_STORES.slice(1).map((name) => [name]),
     ['video_workspaces'],
@@ -154,7 +156,7 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
   expect(openCursor.mock.calls).toEqual(
     REFERENCE_INDEX_STORES.map(() => []).concat([[], [], [], []])
   );
-  expect(put).toHaveBeenCalledWith({ domainId: 'scenarioProjects', schemaVersion: 15 });
+  expect(put).toHaveBeenCalledWith({ domainId: 'scenarioProjects', schemaVersion: 16 });
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
   expect(tx.abort).not.toHaveBeenCalled();
 });
