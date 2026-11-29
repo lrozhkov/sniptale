@@ -22,6 +22,7 @@ import {
   delayPostRecordPublication,
   hasPendingPostRecordResult,
   PostRecordPublicationError,
+  reconcileRecordingCompletionOutbox,
   retryPendingPostRecordResult,
   stageAndPublishPostRecordResult,
 } from './post-record-publication';
@@ -114,6 +115,51 @@ it('converges after the background consumes the outbox but its accepted response
   await expect(retryPendingPostRecordResult('rec-1', MESSAGING)).resolves.toBe(true);
   expect(sendRuntimeMessageMock).toHaveBeenCalledOnce();
   expect(hasPendingPostRecordResult('rec-1')).toBe(false);
+});
+
+it('allows another recording after reconciliation loses a response for a retired completion', async () => {
+  sendRuntimeMessageMock.mockImplementationOnce(async () => {
+    readCompletionOutboxMock.mockResolvedValue(null);
+    throw new Error('response channel closed');
+  });
+  await expect(reconcileRecordingCompletionOutbox(MESSAGING)).rejects.toBeInstanceOf(
+    PostRecordPublicationError
+  );
+  expect(hasPendingPostRecordResult('rec-1')).toBe(true);
+
+  await expect(reconcileRecordingCompletionOutbox(MESSAGING)).resolves.toBe(false);
+  expect(hasPendingPostRecordResult('rec-1')).toBe(false);
+
+  const next = { recordingId: 'rec-2', primaryRecordingId: 'rec-2-window-1', projectId: null };
+  readCompletionOutboxMock.mockResolvedValue(next);
+  sendRuntimeMessageMock.mockResolvedValueOnce({ success: true, result: 'accepted' });
+  await expect(stageAndPublishPostRecordResult(next, MESSAGING)).resolves.toBeUndefined();
+  expect(hasPendingPostRecordResult('rec-2')).toBe(false);
+  expect(sendRuntimeMessageMock).toHaveBeenCalledTimes(2);
+});
+
+it('does not clear a new publication when an earlier empty-outbox read resumes', async () => {
+  let finishRead!: (value: null) => void;
+  readCompletionOutboxMock.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishRead = resolve;
+    })
+  );
+  const earlier = reconcileRecordingCompletionOutbox(MESSAGING);
+  let finishSend!: (value: { success: true; result: 'accepted' }) => void;
+  sendRuntimeMessageMock.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishSend = resolve;
+    })
+  );
+  const current = stageAndPublishPostRecordResult(RESULT, MESSAGING);
+  await vi.waitFor(() => expect(sendRuntimeMessageMock).toHaveBeenCalledOnce());
+  finishRead(null);
+
+  await expect(earlier).resolves.toBe(false);
+  expect(hasPendingPostRecordResult('rec-1')).toBe(true);
+  finishSend({ success: true, result: 'accepted' });
+  await current;
 });
 
 it('shares one in-flight publication for replayed requests', async () => {

@@ -163,8 +163,13 @@ export async function retryPendingPostRecordResult(
 export async function reconcileRecordingCompletionOutbox(
   messaging: PostRecordMessaging
 ): Promise<boolean> {
+  const pending = publication.pending;
   const persisted = await readVideoRecordingCompletionOutbox();
   if (!persisted) {
+    // A lost background response may leave only the idle in-memory notification.
+    if (pending && publication.pending === pending && !pending.operation) {
+      publication.pending = null;
+    }
     return false;
   }
   await stageAndPublishPostRecordResult(persisted, messaging);

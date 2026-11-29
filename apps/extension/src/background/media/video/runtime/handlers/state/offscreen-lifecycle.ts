@@ -156,6 +156,13 @@ async function processVideoSavedToIdb(
   }
 
   if (!(await authorizeSavedRecordingCompletion(message, existingState))) {
+    // The outbox is atomic with the saved media. Retire only its exact stale notification.
+    if (
+      existingState?.result.recordingId !== message.recordingId &&
+      (await removeVideoRecordingCompletionOutbox(toPostRecordResult(message)))
+    ) {
+      return 'discarded';
+    }
     return 'superseded';
   }
 
