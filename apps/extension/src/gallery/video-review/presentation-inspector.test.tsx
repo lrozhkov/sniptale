@@ -46,6 +46,7 @@ import {
 import {
   createNeutralPresentationSettings,
   parseQuickEditPresentationSettings,
+  presentationEdgeControl,
 } from '../../features/video/review/advanced/presentation';
 
 const preview = vi.hoisted(() => ({ audio: true }));
@@ -568,4 +569,246 @@ it('applies a saved catalogue selection to only the chosen Gallery bookend', asy
   } finally {
     vi.mocked(useGlTransitionCatalog).mockImplementation(createGlCatalogFixture);
   }
+});
+
+const segmentedSelector =
+  '[data-ui="gallery.videoReview.inspectorSectionNavigation"][data-variant="segmented"]';
+function slotTab(name: string) {
+  return host.querySelector<HTMLButtonElement>(
+    `${segmentedSelector} [role="tab"][aria-label="${name}"]`
+  )!;
+}
+function expectNoWrites() {
+  expect(props.onChange).not.toHaveBeenCalled();
+  expect(props.onMode).not.toHaveBeenCalled();
+  expect(props.onChoose).not.toHaveBeenCalled();
+  expect(props.onReset).not.toHaveBeenCalled();
+  expect(props.onPreview).not.toHaveBeenCalled();
+}
+function expectActiveSlot(active: string, inactive: string) {
+  expect(slotTab(active).getAttribute('aria-selected')).toBe('true');
+  expect(slotTab(inactive).getAttribute('aria-selected')).toBe('false');
+  const panels = host.querySelectorAll('[role="tabpanel"]');
+  expect(panels).toHaveLength(1);
+  expect(panels[0]!.id).toBe(slotTab(active).getAttribute('aria-controls'));
+  expect(panels[0]!.getAttribute('aria-labelledby')).toBe(slotTab(active).id);
+  expect(host.querySelector(`section[aria-label="${active}"]`)).not.toBeNull();
+  expect(host.querySelector(`section[aria-label="${inactive}"]`)).toBeNull();
+}
+function pressTabKey(key: string) {
+  const target = document.activeElement as HTMLElement;
+  act(() => {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }));
+  });
+}
+/** Real focus lets the browser-equivalent focus transfer drive the field blur gesture. */
+function focusAndType(label: string, value: string) {
+  const node = field(label);
+  act(() => node.focus());
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(node, value);
+    node.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  return node;
+}
+function ControlledSettings() {
+  const [settings, setSettings] = useState(props.settings);
+  return (
+    <ReviewPresentationInspector
+      {...props}
+      settings={settings}
+      onChange={(next) => {
+        props.onChange(next);
+        setSettings(next);
+      }}
+    />
+  );
+}
+
+it.each([
+  ['en', 'Beginning', 'Ending', 'Beginning and ending'],
+  ['ru', 'Начало ролика', 'Конец ролика', 'Начало и завершение'],
+] as const)(
+  'switches %s Beginning and Ending with one stock segmented control and one mounted panel',
+  async (language, intro, outro, group) => {
+    locale.value = language;
+    await render();
+    const navigation = host.querySelectorAll(segmentedSelector);
+    expect(navigation).toHaveLength(1);
+    const tablist = navigation[0]!.querySelector('[role="tablist"]')!;
+    expect(tablist.getAttribute('aria-label')).toBe(group);
+    expect(
+      [...tablist.querySelectorAll('[role="tab"]')].map((tab) => tab.getAttribute('aria-label'))
+    ).toEqual([intro, outro]);
+    expect(host.querySelector('.review-inspector-columns')).toBeNull();
+    expect(
+      host.querySelector('section[aria-label] > [data-ui="gallery.videoReview.disclosure"]')
+    ).toBeNull();
+    expect(host.querySelector('[role="tabpanel"]')?.className).toContain(
+      'review-inspector-section-body'
+    );
+    expectActiveSlot(intro, outro);
+    expect(slotTab(intro).tabIndex).toBe(0);
+    expect(slotTab(outro).tabIndex).toBe(-1);
+    act(() => slotTab(outro).click());
+    expectActiveSlot(outro, intro);
+    expect(slotTab(outro).tabIndex).toBe(0);
+    expect(host.textContent).not.toContain('gallery.videoReview.');
+    expectNoWrites();
+  }
+);
+
+it('moves keyboard selection and focus across tabs without authored writes', async () => {
+  await render();
+  act(() => slotTab('Beginning').focus());
+  pressTabKey('ArrowRight');
+  expectActiveSlot('Ending', 'Beginning');
+  expect(document.activeElement).toBe(slotTab('Ending'));
+  pressTabKey('ArrowLeft');
+  expectActiveSlot('Beginning', 'Ending');
+  expect(document.activeElement).toBe(slotTab('Beginning'));
+  pressTabKey('End');
+  expectActiveSlot('Ending', 'Beginning');
+  expect(document.activeElement).toBe(slotTab('Ending'));
+  pressTabKey('Home');
+  expectActiveSlot('Beginning', 'Ending');
+  expect(document.activeElement).toBe(slotTab('Beginning'));
+  pressTabKey('ArrowLeft');
+  expectActiveSlot('Ending', 'Beginning');
+  expectNoWrites();
+});
+
+it('keeps Beginning and Ending edits independent across repeated switches', async () => {
+  await act(async () => root.render(<ControlledSettings />));
+  act(() => button('Fade in', section('Beginning')).click());
+  accept(await type('Duration', '0.7'));
+  act(() => slotTab('Ending').click());
+  expect(button('No effect', section('Ending')).getAttribute('aria-pressed')).toBe('true');
+  act(() => button('Fade out', section('Ending')).click());
+  accept(await type('Duration', '1.3'));
+  expect(props.onChange).toHaveBeenCalledTimes(4);
+  act(() => slotTab('Beginning').click());
+  expect(field('Duration', section('Beginning')).value).toBe('0.7');
+  act(() => slotTab('Ending').click());
+  expect(field('Duration', section('Ending')).value).toBe('1.3');
+  expect(props.onChange).toHaveBeenCalledTimes(4);
+  const last = vi.mocked(props.onChange).mock.calls.at(-1)![0];
+  expect(last.introControl).toMatchObject({ mode: 'fade', plain: { duration: 0.7 } });
+  expect(last.outroControl).toMatchObject({ mode: 'fade', plain: { duration: 1.3 } });
+  expect(props.onMode).not.toHaveBeenCalled();
+  expect(props.onReset).not.toHaveBeenCalled();
+});
+
+it('commits a dirty field once when pointer focus moves to the opposite tab', async () => {
+  retained();
+  const before = structuredClone(props.settings);
+  await act(async () => root.render(<ControlledSettings />));
+  focusAndType('Duration', '4.5');
+  expect(props.onChange).not.toHaveBeenCalled();
+  // Pointer down focuses the tab, which blurs the field before the click selects it.
+  act(() => slotTab('Ending').focus());
+  act(() => slotTab('Ending').click());
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      intro: { ...before.intro, image: { ...before.intro.image, duration: 4.5 } },
+    })
+  );
+  const committed = vi.mocked(props.onChange).mock.calls[0]![0];
+  expect(committed.outro).toEqual(before.outro);
+  expect(committed.outroControl).toEqual(before.outroControl);
+  expect(committed.outroTransition).toEqual(before.outroTransition);
+  expectActiveSlot('Ending', 'Beginning');
+  act(() => slotTab('Beginning').click());
+  expect(field('Duration').value).toBe('4.5');
+  expect(props.onChange).toHaveBeenCalledOnce();
+});
+
+it('commits a dirty field once before keyboard tab arrows switch the panel', async () => {
+  retained();
+  await act(async () => root.render(<ControlledSettings />));
+  focusAndType('Duration', '5.5');
+  // Shift+Tab reaches the roving active tab first; arrows then move only within the tablist.
+  act(() => slotTab('Beginning').focus());
+  expect(props.onChange).toHaveBeenCalledOnce();
+  pressTabKey('ArrowRight');
+  expectActiveSlot('Ending', 'Beginning');
+  expect(document.activeElement).toBe(slotTab('Ending'));
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      intro: expect.objectContaining({ image: expect.objectContaining({ duration: 5.5 }) }),
+    })
+  );
+});
+
+it('commits a still-focused field before an activation that does not move focus', async () => {
+  retained();
+  await act(async () => root.render(<ControlledSettings />));
+  const node = focusAndType('Duration', '6.5');
+  expect(document.activeElement).toBe(node);
+  act(() => slotTab('Ending').click());
+  expect(props.onChange).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      intro: expect.objectContaining({ image: expect.objectContaining({ duration: 6.5 }) }),
+    })
+  );
+  expectActiveSlot('Ending', 'Beginning');
+  expect(host.querySelector('[role="tabpanel"]')!.contains(document.activeElement)).toBe(false);
+});
+
+it('finishes a held duration step on release before the opposite tab is selected', async () => {
+  retained();
+  await render();
+  startNumberStep('Duration');
+  expect(props.onChange).not.toHaveBeenCalled();
+  endNumberStep();
+  act(() => slotTab('Ending').click());
+  expect(props.onChange).toHaveBeenCalledOnce();
+  expect(props.onPreview).toHaveBeenLastCalledWith(null);
+  const previews = vi.mocked(props.onPreview).mock.calls.length;
+  act(() => slotTab('Beginning').click());
+  expect(props.onChange).toHaveBeenCalledOnce();
+  expect(props.onPreview).toHaveBeenCalledTimes(previews);
+});
+
+it('unlocks transition settings only for the slot with admitted media across switches', async () => {
+  retained();
+  props.settings.outroTransition = { type: 'dissolve', before: 0.2, after: 0.2 };
+  props.settings.outroControl = {
+    ...presentationEdgeControl(props.settings, 'outro'),
+    mode: 'media',
+  };
+  await render();
+  const joinIntro = 'button[aria-label="Transition to video"]';
+  const joinOutro = translate('gallery.videoReview.presentationJoinOutro');
+  const previewOutro = translate('gallery.videoReview.presentationPreviewJoinOutro');
+  expect(section('Beginning').querySelector(joinIntro)).not.toBeNull();
+  expect(button('Preview transition to video', section('Beginning'))).toBeDefined();
+  act(() => slotTab('Ending').click());
+  expect(button('From computer', section('Ending'))).toBeDefined();
+  expect(section('Ending').querySelector(`button[aria-label="${joinOutro}"]`)).toBeNull();
+  expect(button(previewOutro, section('Ending'))).toBeUndefined();
+  act(() => slotTab('Beginning').click());
+  expect(section('Beginning').querySelector(joinIntro)).not.toBeNull();
+  props.settings.outro = { mode: 'video', video: props.settings.intro.video! };
+  props.slotModes.outro = 'video';
+  await render();
+  act(() => slotTab('Ending').click());
+  expect(section('Ending').querySelector(`button[aria-label="${joinOutro}"]`)).not.toBeNull();
+  act(() => button(previewOutro, section('Ending')).click());
+  expect(props.onJoinPreview).toHaveBeenCalledExactlyOnceWith('outro', 'join');
+  act(() => button('From Library', section('Ending')).click());
+  expect(props.onChoose).toHaveBeenCalledExactlyOnceWith('outro', 'media', 'library');
+  expect(props.onChange).not.toHaveBeenCalled();
+});
+
+it('keeps tabs and the active panel disabled while acquisition is pending', async () => {
+  props.pending = true;
+  await render();
+  const fieldset = host.querySelector('fieldset')!;
+  expect(fieldset.disabled).toBe(true);
+  expect(fieldset.getAttribute('aria-busy')).toBe('true');
+  expect(fieldset.contains(host.querySelector(segmentedSelector))).toBe(true);
+  act(() => slotTab('Ending').click());
+  expectActiveSlot('Beginning', 'Ending');
+  expectNoWrites();
 });

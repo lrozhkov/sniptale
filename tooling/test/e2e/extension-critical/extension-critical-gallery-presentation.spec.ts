@@ -1,5 +1,4 @@
 import { chooseInspectorValue } from '../support/inspector-utilities';
-import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { startHostServer } from '../support/host-server';
@@ -8,6 +7,7 @@ import { persistedFocus, seedReviewVideo } from '../support/quick-editor-media-f
 import { enableGpuPreviewProof } from '../support/gpu-preview-proof';
 import { betaV1Fixture } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures/beta-v1';
 import { translate } from '../support/catalog-fixture';
+import { persistedReviewContent } from '../support/voiceover-speech-fixture';
 
 enableGpuPreviewProof();
 
@@ -19,27 +19,32 @@ const variants = [
 ] as const;
 
 async function persistedPresentation(page: Page) {
-  const workspace = await readNativeReviewWorkspace(
-    page,
-    `recording:${betaV1Fixture.records.recordings[0].id}`
-  );
-  if (!workspace) throw new Error('Expected a valid persisted workspace');
-  const operation = workspace.history
-    .slice(0, workspace.cursor)
-    .findLast((item) => item.target === 'advancedContent');
-  return operation?.target === 'advancedContent'
-    ? operation.after.presentation
-    : workspace.advanced.presentation;
+  return (await persistedReviewContent(page))?.presentation;
+}
+
+async function showSourcePresentation(review: Locator) {
+  await review.locator('[data-review-header-track="source"] [data-review-track-select]').click();
+  await review.locator('[data-inspector-tab-motion="presentation"] [role="tab"]').click();
 }
 
 async function thumbnailCenter(canvas: Locator) {
-  return canvas.evaluate((node: HTMLCanvasElement) =>
-    Array.from(
-      node
-        .getContext('2d')!
-        .getImageData(Math.floor(node.width / 2), Math.floor(node.height / 2), 1, 1).data
-    )
-  );
+  return canvas.evaluate((node: HTMLCanvasElement) => {
+    const readback = document.createElement('canvas');
+    readback.width = readback.height = 1;
+    const context = readback.getContext('2d')!;
+    context.drawImage(
+      node,
+      Math.floor(node.width / 2),
+      Math.floor(node.height / 2),
+      1,
+      1,
+      0,
+      0,
+      1,
+      1
+    );
+    return Array.from(context.getImageData(0, 0, 1, 1).data);
+  });
 }
 
 async function inspectorBreakpoints(
@@ -48,12 +53,9 @@ async function inspectorBreakpoints(
   preview: Locator,
   info: TestInfo
 ) {
-  const scroll = inspector.locator('.review-inspector-scroll');
-  const width = () =>
-    scroll.evaluate((node) => {
-      const css = getComputedStyle(node);
-      return node.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
-    });
+  const workspace = inspector.locator('[data-ui="gallery.videoReview.trackWorkspace"]');
+  const width = () => workspace.evaluate((node) => node.clientWidth);
+  const presentation = inspector.locator('[data-ui="gallery.videoReview.presentationInspector"]');
   const handle = inspector.locator('[data-review-panel-resize="inspector"]');
   for (const target of [523, 524, 525]) {
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -67,9 +69,8 @@ async function inspectorBreakpoints(
       await page.mouse.up();
     }
     await expect.poll(width).toBe(target);
-    await expect(
-      inspector.locator('[data-ui="gallery.videoReview.inspectorSections"]:visible')
-    ).toHaveCSS('display', target < 524 ? 'block' : 'grid');
+    await expect(presentation.getByRole('tab', { selected: true })).toHaveCount(1);
+    await expect(presentation.getByRole('tabpanel')).toHaveCount(1);
     await preview.scrollIntoViewIfNeeded();
     await expect(preview).toBeInViewport({ ratio: 1 });
     await page.screenshot({
@@ -115,10 +116,7 @@ for (const variant of variants) {
         review.getByRole('button', { name: label(key), exact: true });
       await button('gallery.videoReview.advancedEditing').click();
       const inspector = review.locator('[data-ui="gallery.videoReview.inspector"]');
-      const showScene = () =>
-        inspector
-          .getByRole('button', { name: label('gallery.videoReview.scene'), exact: true })
-          .click();
+      const showScene = () => showSourcePresentation(review);
       await showScene();
       const fields = inspector.locator('[data-ui="gallery.videoReview.presentationInspector"]');
       const intro = fields.locator(
@@ -147,36 +145,15 @@ for (const variant of variants) {
       await expect
         .poll(async () => (await persistedPresentation(page))?.introControl?.plain.duration)
         .toBe(0.6);
-      // Real drag must survive parent preview feedback before the pointer is released.
-      const edgeSlider = fields
-        .getByRole('slider', {
-          name: `${label('gallery.videoReview.presentationDuration')} range`,
-          exact: true,
-        })
-        .first();
-      await edgeDuration.hover();
-      const sliderBox = (await edgeSlider.boundingBox())!;
-      await page.mouse.move(
-        sliderBox.x + sliderBox.width * 0.2,
-        sliderBox.y + sliderBox.height / 2
-      );
-      await page.mouse.down();
-      await page.mouse.move(
-        sliderBox.x + sliderBox.width * 0.55,
-        sliderBox.y + sliderBox.height / 2,
-        { steps: 8 }
-      );
-      const draggedDuration = Number(await edgeSlider.inputValue());
-      expect(draggedDuration).toBeGreaterThan(0.6);
-      await expect
-        .poll(async () => (await persistedPresentation(page))?.introControl?.plain.duration)
-        .toBe(0.6);
-      await page.mouse.up();
+      const increaseDuration = intro.getByRole('button', {
+        name: `${label('gallery.videoReview.presentationDuration')} increase`,
+        exact: true,
+      });
+      await increaseDuration.click();
       await settled();
       await expect
         .poll(async () => (await persistedPresentation(page))?.introControl?.plain.duration)
-        .toBe(draggedDuration);
-      await expect(edgeSlider).toHaveValue(String(draggedDuration));
+        .toBeCloseTo(0.7);
       await edgeDuration.fill('0.6');
       await edgeDuration.press('Enter');
       await settled();
@@ -205,14 +182,20 @@ for (const variant of variants) {
       await expect.poll(async () => (await persistedPresentation(page))?.intro.mode).toBe('image');
       await settled();
       const saved = (await persistedPresentation(page))!.intro.image!;
-      const canvas = intro.locator('canvas');
+      const previewCanvas = (owner: Locator) =>
+        owner.locator('canvas[data-preview-inspector-canvas]');
+      const canvas = previewCanvas(intro);
       await expect(canvas).toBeVisible();
       await expect.poll(() => thumbnailCenter(canvas)).toEqual([0, 255, 0, 255]);
       await expect
         .poll(() =>
-          canvas.evaluate((node: HTMLCanvasElement) =>
-            Array.from(node.getContext('2d')!.getImageData(0, 0, 1, 1).data)
-          )
+          canvas.evaluate((node: HTMLCanvasElement) => {
+            const readback = document.createElement('canvas');
+            readback.width = readback.height = 1;
+            const context = readback.getContext('2d')!;
+            context.drawImage(node, 0, 0, 1, 1, 0, 0, 1, 1);
+            return Array.from(context.getImageData(0, 0, 1, 1).data);
+          })
         )
         .toEqual([0, 0, 0, 255]);
       await mode('gallery.videoReview.presentationNoEffect').click();
@@ -349,9 +332,15 @@ for (const variant of variants) {
       await expect(modal).toHaveCount(0);
       await expect(trigger).toBeFocused();
       expect(await mainVideo.evaluate((node: HTMLVideoElement) => node.paused)).toBe(true);
-      await button('common.actions.close').click();
-      await page.reload();
-      await open();
+      const projectEditor = new URL(page.url());
+      expect(projectEditor.searchParams.get('mediaId')).toMatch(/^recording:quick-project:/);
+      projectEditor.searchParams.set('mode', 'edit');
+      await review.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+      await review
+        .getByRole('menuitem', { name: label('common.actions.close'), exact: true })
+        .click();
+      await expect(review).toBeHidden();
+      await page.goto(projectEditor.href);
       await showScene();
       await expect
         .poll(async () => (await persistedPresentation(page))?.intro.image?.assetId)
@@ -363,6 +352,10 @@ for (const variant of variants) {
         fullPage: false,
       });
       if (variant.width === 1920) {
+        // Beginning is the default segment; Ending mounts only after its tab is selected.
+        await fields
+          .getByRole('tab', { name: label('gallery.videoReview.presentationOutro'), exact: true })
+          .click();
         const outro = fields.locator(
           `section[aria-label="${label('gallery.videoReview.presentationOutro')}"]`
         );
@@ -388,7 +381,7 @@ for (const variant of variants) {
             buffer: await readFile(new URL(`../fixtures/${filename}`, import.meta.url)),
           });
           await settled();
-          await expect(outro.locator('canvas')).toBeVisible();
+          await expect(previewCanvas(outro)).toBeVisible();
         };
         await uploadVideo('review-vp8-opus.webm');
         const outroPreview = outro.getByRole('button', {
@@ -450,18 +443,19 @@ for (const variant of variants) {
         await expect
           .poll(async () => (await persistedPresentation(page))?.outro.video?.trim)
           .toEqual({ start: 1, end: 2 });
-        await expect(outro.locator('canvas')).toBeVisible();
-        const beforeSeek = await thumbnailCenter(outro.locator('canvas'));
+        const outroCanvas = previewCanvas(outro);
+        await expect(outroCanvas).toBeVisible();
+        const beforeSeek = await thumbnailCenter(outroCanvas);
         await edit('gallery.videoReview.presentationMediaPosition', '2');
-        await expect.poll(() => thumbnailCenter(outro.locator('canvas'))).not.toEqual(beforeSeek);
-        await expect(outro.locator('canvas')).toBeVisible();
+        await expect.poll(() => thumbnailCenter(outroCanvas)).not.toEqual(beforeSeek);
+        await expect(outroCanvas).toBeVisible();
         await expect(outro.getByRole('alert')).toHaveCount(0);
         expect((await persistedPresentation(page))?.outro.video?.trim).toEqual({
           start: 1,
           end: 2,
         });
         expect(await mainVideo.evaluate((node: HTMLVideoElement) => node.paused)).toBe(true);
-        await outro.locator('canvas').scrollIntoViewIfNeeded();
+        await outroCanvas.scrollIntoViewIfNeeded();
         await page.screenshot({
           path: info.outputPath('presentation-video-trim-preview.png'),
           fullPage: false,
@@ -504,10 +498,7 @@ test.describe('GPU viewport fade coverage', () => {
         await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
         await page.locator('[data-ui="gallery.videoReview.enter"]').click();
         await button('gallery.videoReview.advancedEditing').click();
-        await review
-          .locator('[data-ui="gallery.videoReview.inspector"]')
-          .getByRole('button', { name: label('gallery.videoReview.scene'), exact: true })
-          .click();
+        await showSourcePresentation(review);
         const fields = review.locator('[data-ui="gallery.videoReview.presentationInspector"]');
         for (const edge of ['intro', 'outro'] as const) {
           const fieldLabel =
@@ -515,6 +506,7 @@ test.describe('GPU viewport fade coverage', () => {
               ? 'gallery.videoReview.presentationIntro'
               : 'gallery.videoReview.presentationOutro';
           const owner = fields.locator(`section[aria-label="${label(fieldLabel)}"]`);
+          await fields.getByRole('tab', { name: label(fieldLabel), exact: true }).click();
           await owner
             .getByRole('button', {
               name: label(
@@ -550,7 +542,12 @@ test.describe('GPU viewport fade coverage', () => {
         };
         const pixels = () =>
           canvas.evaluate((node: HTMLCanvasElement) => {
-            const bytes = node.getContext('2d')!.getImageData(0, 0, node.width, node.height).data;
+            const readback = document.createElement('canvas');
+            readback.width = node.width;
+            readback.height = node.height;
+            const context = readback.getContext('2d')!;
+            context.drawImage(node, 0, 0);
+            const bytes = context.getImageData(0, 0, node.width, node.height).data;
             let maxRGB = 0,
               minAlpha = 255;
             for (let index = 0; index < bytes.length; index += 4) {

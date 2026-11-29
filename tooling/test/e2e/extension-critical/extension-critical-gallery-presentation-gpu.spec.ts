@@ -85,18 +85,20 @@ for (const [index, viewport] of PRIMARY_BROWSER_VIEWPORTS.entries()) {
     const inspector = review.locator('[data-ui="gallery.videoReview.inspector"]');
     const fields = inspector.locator('[data-ui="gallery.videoReview.presentationInspector"]');
     const slot = index === 0 ? 'intro' : 'outro';
-    const section = fields.locator(
-      `section[aria-label="` +
-        `${label(
-          slot === 'intro'
-            ? 'gallery.videoReview.presentationIntro'
-            : 'gallery.videoReview.presentationOutro'
-        )}"]`
+    const slotLabel = label(
+      slot === 'intro'
+        ? 'gallery.videoReview.presentationIntro'
+        : 'gallery.videoReview.presentationOutro'
     );
-    const showScene = () =>
-      inspector
-        .getByRole('button', { name: label('gallery.videoReview.scene'), exact: true })
+    const section = fields.locator(`section[aria-label="${slotLabel}"]`);
+    // Returning to Source settings remounts the slot chooser on Beginning.
+    const showScene = async () => {
+      await review
+        .locator('[data-review-header-track="source"] [data-review-track-select]')
         .click();
+      await inspector.locator('[data-inspector-tab-motion="presentation"] [role="tab"]').click();
+      await fields.getByRole('tab', { name: slotLabel, exact: true }).click();
+    };
     const settled = () => expect(fields).toHaveAttribute('aria-busy', 'false');
     const modal = page.locator('[data-ui="gallery.videoReview.presentationPreview"]');
     const trigger = section.getByRole('button', {

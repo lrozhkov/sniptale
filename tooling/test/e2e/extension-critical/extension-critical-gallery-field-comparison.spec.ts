@@ -357,21 +357,28 @@ async function captureSourceVariants(
   await capture(page, inspector, info, 'advanced-source-window-header-browser');
   await tab('presentation').click();
   const presentation = inspector.locator('[data-ui="gallery.videoReview.presentationInspector"]');
-  for (const phase of ['presentationFadeIn', 'presentationFadeOut'] as const) {
+  // Beginning and Ending share one segmented control; only the selected slot is mounted.
+  for (const [slot, phase] of [
+    ['presentationIntro', 'presentationFadeIn'],
+    ['presentationOutro', 'presentationFadeOut'],
+  ] as const) {
+    await presentation
+      .getByRole('tab', { name: label(`gallery.videoReview.${slot}`), exact: true })
+      .click();
     const mode = presentation.getByRole('button', {
       name: label(`gallery.videoReview.${phase}`),
       exact: true,
     });
     await mode.click();
     await expectSharedSegments(mode.locator('..'));
-  }
-  for (const duration of await presentation
-    .getByRole('textbox', {
+    const durations = presentation.getByRole('textbox', {
       name: label('gallery.videoReview.presentationDuration'),
       exact: true,
-    })
-    .all()) {
-    await expectExactNumber(duration);
+    });
+    await expect(durations).not.toHaveCount(0);
+    for (const duration of await durations.all()) {
+      await expectExactNumber(duration);
+    }
   }
   await capture(page, inspector, info, 'advanced-source-presentation-both-fades');
   await openStyleTab('filter', 'videoEditor.sidebar.sourceFiltersEnabled');
