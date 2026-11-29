@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
+import { betaV1Fixture } from '../infrastructure/indexed-db/fixtures/beta-v1';
 import {
   createMediaLibraryEntry,
   createVideoProjectEntryWithMediaClip,
@@ -119,6 +120,114 @@ it('checks unknown references and materializes the same review only once per exp
   ).toHaveLength(3);
 });
 
+it('expires an unrelated draft while keeping the primary and possible auxiliary of an unreadable review', async () => {
+  const f = fixture(3);
+  const [primary, unrelated, auxiliary] = f.media;
+  auxiliary!.source = { kind: 'project-asset', projectAssetId: 'private-audio' };
+  f.rows.get('video_workspaces')!.set('different-workspace', {
+    aggregateId: 'different-workspace',
+    sourceMediaId: primary!.id,
+    sourceAssetId: 'source-asset',
+    formatVersion: 5,
+    historyLength: 1,
+    historyStart: 0,
+  });
+
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 1,
+    movedIds: [unrelated!.id],
+    retainedCount: 2,
+  });
+  const stored = f.rows.get('media_library')!;
+  expect(stored.get(primary!.id)).toEqual(primary);
+  expect(stored.get(auxiliary!.id)).toEqual(auxiliary);
+  expect(stored.get(unrelated!.id)).toMatchObject({ lifecycle: { trashedAt: now } });
+  expect(f.rows.get('asset_operations')!.size).toBe(0);
+});
+
+it('keeps a draft on opaque review evidence and reevaluates it after the primary is recovered', async () => {
+  const f = fixture(1);
+  const workspace = {
+    aggregateId: 'different-workspace',
+    formatVersion: 5,
+    historyLength: 1,
+    historyStart: 0,
+  };
+  f.rows.get('video_workspaces')!.set(workspace.aggregateId, { ...workspace, sourceMediaId: null });
+  await expect(cleanupDrafts(args)).resolves.toMatchObject({ movedCount: 0, retainedCount: 1 });
+
+  f.rows.get('video_workspaces')!.set(workspace.aggregateId, {
+    ...workspace,
+    sourceMediaId: 'known-other-source',
+  });
+  await expect(cleanupDrafts(args)).resolves.toMatchObject({ movedCount: 1, retainedCount: 0 });
+  expect(f.rows.get('media_library')!.get(f.media[0]!.id)).toMatchObject({
+    lifecycle: { trashedAt: now },
+  });
+});
+
+it.each([true, false])(
+  'preserves image sources in a mixed damaged workspace graph (binding known: %s)',
+  async (knownBinding) => {
+    const f = fixture(2);
+    const [linked, unrelated] = f.media;
+    f.rows.get('image_workspaces')!.set('separate-image-project', {
+      aggregateId: 'separate-image-project',
+      sourceMediaId: knownBinding ? linked!.id : null,
+      filename: 17,
+    });
+    f.rows.get('video_workspaces')!.set('different-workspace', {
+      aggregateId: 'different-workspace',
+      sourceMediaId: 'known-other-source',
+      formatVersion: 5,
+      historyLength: 1,
+      historyStart: 0,
+    });
+
+    await expect(cleanupDrafts(args)).resolves.toEqual({
+      movedCount: knownBinding ? 1 : 0,
+      movedIds: knownBinding ? [unrelated!.id] : [],
+      retainedCount: knownBinding ? 1 : 2,
+    });
+    expect(f.rows.get('media_library')!.get(linked!.id)).toEqual(linked);
+    expect(
+      f.indexReads.mock.calls.filter(
+        ([store, , key]) => store === 'image_workspaces' && key === 'unknown:media'
+      )
+    ).toHaveLength(1);
+  }
+);
+
+it('allows an expired recording to move while an unresolved Image source retains screenshots', async () => {
+  const f = fixture(2);
+  const screenshot = f.media[0]!;
+  const recording = {
+    ...betaV1Fixture.records.recordings[0]!,
+    lifecycle: createLibraryLifecycle('temporary', 1),
+  };
+  const recordingMedia = {
+    ...betaV1Fixture.records.media_library[0]!,
+    lifecycle: createLibraryLifecycle('temporary', 1),
+  };
+  f.rows.get('media_library')!.delete(f.media[1]!.id);
+  f.rows.get('media_library')!.set(recordingMedia.id, recordingMedia);
+  f.rows.get('recordings')!.set(recording.id, recording);
+  f.rows.get('image_workspaces')!.set('separate-image-project', {
+    aggregateId: 'separate-image-project',
+    sourceMediaId: null,
+  });
+  mocks.media.mockResolvedValue([screenshot, recordingMedia]);
+
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 1,
+    movedIds: [recordingMedia.id],
+    retainedCount: 1,
+  });
+  expect(f.rows.get('media_library')!.get(screenshot.id)).toEqual(screenshot);
+  expect(f.rows.get('recordings')!.get(recording.id)).toEqual(recording);
+  expect(f.rows.get('asset_operations')!.size).toBe(0);
+});
+
 it('admits bounded groups of expired roots without global dependency reads', async () => {
   const f = fixture(129);
   await expect(cleanupDrafts(args)).resolves.toEqual({
@@ -128,6 +237,7 @@ it('admits bounded groups of expired roots without global dependency reads', asy
   });
   expect(f.transactions).toHaveBeenCalledTimes(3);
   for (const store of [
+    'image_workspaces',
     'project_assets',
     'scenario_assets',
     'video_projects',

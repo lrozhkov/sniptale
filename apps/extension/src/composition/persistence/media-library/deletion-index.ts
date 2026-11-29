@@ -35,13 +35,20 @@ function readOnce<T>(cache: Map<string, Promise<T>>, key: string, read: () => Pr
   return result;
 }
 
-export async function readImageSourceClaims(tx: DependencyReadTransaction, mediaId: string) {
-  const index = tx.objectStore(IMAGE_WORKSPACES_STORE).index(ROW_REFERENCE_INDEX);
-  const [linked, unknown] = await Promise.all([
-    index.getAll(rowReferenceKey('media', mediaId), 1),
-    index.getAll(UNKNOWN_MEDIA_REFERENCES, 1),
-  ]);
-  return { linked: linked.length > 0, unknown: unknown.length > 0 };
+/** Reuse unknown source evidence within the caller's unchanged Image workspace snapshot. */
+export function createImageSourceClaimReader(tx: DependencyReadTransaction) {
+  let unknownSources: Promise<unknown[]> | undefined;
+  return async (mediaId: string) => {
+    const index = tx.objectStore(IMAGE_WORKSPACES_STORE).index(ROW_REFERENCE_INDEX);
+    const linkedSources = index.getAll(rowReferenceKey('media', mediaId), 1);
+    unknownSources ??= index.getAll(UNKNOWN_MEDIA_REFERENCES, 1);
+    const [linked, unknown] = await Promise.all([linkedSources, unknownSources]);
+    return { linked: linked.length > 0, unknown: unknown.length > 0 };
+  };
+}
+
+export function readImageSourceClaims(tx: DependencyReadTransaction, mediaId: string) {
+  return createImageSourceClaimReader(tx)(mediaId);
 }
 
 /** Native locators select candidates; callers still admit each source in their own snapshot. */

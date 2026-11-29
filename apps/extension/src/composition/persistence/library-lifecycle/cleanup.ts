@@ -1,4 +1,8 @@
-import { createDeletionDependencyReader } from '../media-library/deletion-index';
+import {
+  createDeletionDependencyReader,
+  createImageSourceClaimReader,
+} from '../media-library/deletion-index';
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { runWithLibraryTrashMutation } from './trash';
 import { runWithDurableAssetLifecycleLock } from '../infrastructure/mutation-barrier';
 import { recoverScenarioAssetPublications } from '../scenario/aggregate-mutations';
@@ -30,6 +34,7 @@ import { collectVideoProjectReferences } from './references';
 import {
   scenarioChildIsUnrelated,
   videoEntryIsUnrelated,
+  reviewReferencesForMedia,
   reviewWorkspaceUsesMedia,
 } from '../media-library/dependencies';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
@@ -163,12 +168,35 @@ export async function cleanupDrafts(args: {
   return result();
 }
 
+function isReviewMediaIdentity(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 256;
+}
+
+function hasDisjointReviewPrimary(raw: unknown, mediaId: string): boolean {
+  if (!isRecord(raw) || 'historyEvidence' in raw) return false;
+  const version = raw['formatVersion'];
+  const supportedVersions = 'historyLength' in raw ? [2, 3, 4, 5] : [1, 2, 3, 4];
+  if (typeof version !== 'number' || !supportedVersions.includes(version)) return false;
+  const aggregate = raw['aggregateId'];
+  const source = raw['sourceMediaId'] === undefined ? aggregate : raw['sourceMediaId'];
+  return (
+    isReviewMediaIdentity(aggregate) &&
+    aggregate !== mediaId &&
+    isReviewMediaIdentity(source) &&
+    source !== mediaId
+  );
+}
+
 /** Reuse evidence only inside one transaction that prevents reference writers from committing. */
 function createExpiryRetentionReader(tx: IndexedDbWriteTransaction) {
   const readDependencies = createDeletionDependencyReader(tx);
+  const readImageClaims = createImageSourceClaimReader(tx);
   const parsedReviews = new WeakMap<object, ReturnType<typeof parseVideoWorkspace>>();
   return async (current: MediaLibraryEntry): Promise<boolean> => {
     if ((await tx.objectStore(IMAGE_WORKSPACES_STORE).get(current.id)) !== undefined) return true;
+    const image = await readImageClaims(current.id);
+    const canBeImageSource = current.kind === 'image' || current.kind === 'screenshot';
+    if (image.linked || (image.unknown && canBeImageSource)) return true;
     const matches = await readDependencies(current);
     if (matches.target.privateProjectAssetIds?.size) return true;
     if (matches.children.some((raw) => !scenarioChildIsUnrelated(raw, matches.target))) return true;
@@ -178,10 +206,15 @@ function createExpiryRetentionReader(tx: IndexedDbWriteTransaction) {
       if (!raw || typeof raw !== 'object') return true;
       if (!parsedReviews.has(raw)) parsedReviews.set(raw, parseVideoWorkspace(raw));
       const workspace = parsedReviews.get(raw);
+      if (workspace)
+        return (
+          workspace.aggregateId === current.id ||
+          reviewWorkspaceUsesMedia(workspace, matches.target)
+        );
+      // An unreadable history can still retain any eligible auxiliary source.
       return (
-        !workspace ||
-        workspace.aggregateId === current.id ||
-        reviewWorkspaceUsesMedia(workspace, matches.target)
+        reviewReferencesForMedia(matches.target).size > 0 ||
+        !hasDisjointReviewPrimary(raw, current.id)
       );
     });
   };
