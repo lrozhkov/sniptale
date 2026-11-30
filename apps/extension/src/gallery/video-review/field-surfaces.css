@@ -166,6 +166,11 @@
   )
   .sniptale-parameter-row.sniptale-status-parameter
   > .sniptale-parameter-name
+  > span:first-child,
+[data-ui='gallery.videoReview.exportSettings']
+  [data-ui='video.exportDetailEnhancement']
+  .sniptale-parameter-row[data-layout='inline']
+  > .sniptale-parameter-name
   > span:first-child {
   white-space: normal;
   overflow-wrap: anywhere;
