@@ -11,11 +11,17 @@ export interface VideoExportSizeEstimate {
 }
 
 /** Interior strata avoid overweighting opening/closing effects; at most 135 frame intervals are sampled. */
-export function videoExportSampleWindows(duration: number, fps = 30): VideoExportSampleWindow[] {
+export function videoExportSampleWindows(
+  duration: number,
+  fps = 30,
+  { count, framesPerWindow }: { count: number; framesPerWindow: number } = {
+    count: 9,
+    framesPerWindow: 15,
+  }
+): VideoExportSampleWindow[] {
   if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(fps) || fps <= 0)
     throw new Error('Invalid export duration or frame rate');
-  const length = Math.min(0.75, 15 / fps);
-  const count = 9;
+  const length = Math.min(0.75, framesPerWindow / fps);
   if (duration <= length * count) return [{ start: 0, end: duration }];
   return Array.from({ length: count }, (_, index) => {
     const start = (duration * (index + 0.5)) / count - length / 2;

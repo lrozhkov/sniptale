@@ -7,11 +7,13 @@ import {
 } from '@sniptale/runtime-contracts/video/types/types';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import {
+  prepareReviewRender,
   resolveReviewSceneOutput,
   resolveReviewRenderBitrate,
   resolveReviewOutputProfile,
 } from './render-settings';
 import type { ReviewMediaIndex } from './media-index';
+import { reviewRenderFrameSchedule } from './render-schedule';
 
 const index: ReviewMediaIndex = {
   duration: 76,
@@ -266,4 +268,21 @@ it.each([null, 0, {}, 'unknown'])('rejects invalid Gallery detail mode %s', (det
       { frameRate: 0, detailEnhancement },
     ])
   ).toThrow('Invalid enhancement mode');
+});
+
+it('uses the supplied frame probe windows in the ordinary renderer', () => {
+  const windows = [
+    { start: 2, end: 2.2 },
+    { start: 70, end: 70.2 },
+  ];
+  const frameProbe = { windows, add: async () => undefined };
+  const result = prepareReviewRender({
+    index,
+    edits: [],
+    advanced: createQuickEditAdvancedState(),
+    frameProbe,
+  });
+  expect(result.windows).toEqual(
+    reviewRenderFrameSchedule(index.duration, [], result.fps, windows)
+  );
 });

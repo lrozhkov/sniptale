@@ -114,3 +114,19 @@ it('uses the original VFR frame PTS for every output frame of an inserted hold',
   expect(windows[2]!.timestamps[0]).toBe(3);
   expect(windows[2]!.sourceTimes[0]).toBe(1);
 });
+
+it('bounds probe frames across short edited segments while retaining the full export clock', () => {
+  const duration = 0.648;
+  const edits = Array.from({ length: 12 }, (_, position) => ({
+    ...speedEdit(position * 0.05 + 0.01, position * 0.05 + 0.035),
+    rate: 2 as const,
+  }));
+  const probe = reviewRenderFrameSchedule(duration, edits, 30, [{ start: 0, end: 0.498 }]);
+  const output = probe.flatMap((window) => window.timestamps);
+  expect(output).toEqual(Array.from({ length: 15 }, (_, index) => index / 30));
+  expect(probe.flatMap((window) => window.sourceTimes).at(-1)).toBeCloseTo(0.6167, 4);
+
+  const full = reviewRenderFrameSchedule(duration, edits, 30);
+  expect(full.flatMap((window) => window.timestamps).length).toBeGreaterThan(output.length);
+  expect(full[1]!.timestamps[0]).toBe(full[1]!.segment.resultStart);
+});

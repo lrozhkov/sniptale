@@ -626,6 +626,20 @@ it('admits only the sparse probe candidates to the repeatable decoder schedule',
   expect(io.media).not.toHaveBeenCalled();
 });
 
+it('uses the supplied probe windows for both presentation decoding and rendering', async () => {
+  const args = fixture();
+  args.index.duration = 100;
+  const frameProbe = { windows: [{ start: 2, end: 2.2 }], add: vi.fn(async () => {}) };
+  args.frameProbe = frameProbe;
+  await writeReviewPresentationFrames(args);
+  const opened: ReviewPresentationRendererInput = io.open.mock.calls[0]![0];
+  const planned = [...opened.main.plannedCandidates!()];
+  expect(planned).toEqual(io.render.mock.calls.map(([frame]) => frame));
+  expect(planned.length).toBeGreaterThan(0);
+  expect(planned.length).toBe(6);
+  expect(io.media).not.toHaveBeenCalled();
+});
+
 it('uses the shared GPU backend preference for full presentation export', async () => {
   await writeReviewPresentationFrames(fixture());
   expect(io.open.mock.calls[0]![0].renderer).toBe('gpu');

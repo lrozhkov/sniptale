@@ -1,5 +1,4 @@
 import { parseEnhancementMode } from '../../features/video/composition/export-enhancement/mode';
-import type { VideoSample } from 'mediabunny';
 import type { ReviewFrameExportInput } from './render-export-input';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 import type { ReviewEdit } from '../../features/video/review/types';
@@ -264,7 +263,7 @@ export interface ReviewRenderPreparation {
 
 /** Frame rendering validates ranges, while packet copying alone requires keyframes. */
 export function prepareReviewRender(args: {
-  frameProbe?: { add(sample: VideoSample): Promise<void> };
+  frameProbe?: ReviewFrameExportInput['frameProbe'];
   renderSettings?: ReviewRenderSettings | undefined;
   index: ReviewMediaIndex;
   edits: readonly ReviewEdit[];
@@ -288,7 +287,9 @@ export function prepareReviewRender(args: {
     args.index.duration,
     args.edits,
     fps,
-    args.frameProbe ? videoExportSampleWindows(duration, fps) : undefined
+    args.frameProbe
+      ? (args.frameProbe.windows ?? videoExportSampleWindows(duration, fps))
+      : undefined
   );
   if (!windows.length) throw new Error('The edited video is empty.');
   return {

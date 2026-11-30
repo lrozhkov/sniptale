@@ -18,7 +18,10 @@ import {
   encodeReviewProvenance,
   parseReviewProvenance,
 } from '../../features/video/review/provenance';
-import { videoExportSampleWindows } from '../../features/video/project/export/size-estimate';
+import {
+  videoExportSampleWindows,
+  type VideoExportSampleWindow,
+} from '../../features/video/project/export/size-estimate';
 import {
   createExportTimeEstimator,
   planExportTimeWork,
@@ -258,8 +261,9 @@ function audioRanges(
 function createRenderer(
   args: Args,
   prepared: Preparation,
-  preview?: PresentationExportPreview,
-  exportEnhancer?: ExportEnhancer
+  preview: PresentationExportPreview | undefined,
+  exportEnhancer: ExportEnhancer | undefined,
+  probeWindows: readonly VideoExportSampleWindow[] | undefined
 ) {
   return createReviewPresentationRenderer({
     plan: prepared.plan,
@@ -271,12 +275,7 @@ function createRenderer(
       *plannedCandidates() {
         for (const { candidate } of iteratePresentationVideoFrames(prepared.plan, {
           window: preview?.window,
-          windows: args.frameProbe
-            ? videoExportSampleWindows(
-                prepared.plan.totalDurationUs / 1_000_000,
-                prepared.profile.fps
-              )
-            : undefined,
+          windows: probeWindows,
         }))
           yield candidate;
       },
@@ -380,6 +379,12 @@ export async function writeReviewPresentationFrames(
     outputAudioCodec: null,
     videoReencoded: true,
   };
+  const probe = args.frameProbe && {
+    output: args.frameProbe,
+    windows:
+      args.frameProbe.windows ??
+      videoExportSampleWindows(receipt.resultDuration, prepared.profile.fps),
+  };
   let renderer: Renderer | null = null;
   let encoder: Encoder | null = null;
   let output: Output | null = null;
@@ -395,16 +400,16 @@ export async function writeReviewPresentationFrames(
   };
   try {
     renderer = await reviewExportPhase(args.signal, 'compose', () =>
-      createRenderer(args, prepared, preview, enhancement ?? undefined)
+      createRenderer(args, prepared, preview, enhancement ?? undefined, probe?.windows)
     );
     const onProgress = preview ? args.onProgress : progress(args, prepared);
-    if (args.frameProbe) {
+    if (probe) {
       receipt.videoPackets = await renderPresentationVideo({
         plan: prepared.plan,
         renderer,
-        output: args.frameProbe,
+        output: probe.output,
         signal: args.signal,
-        windows: videoExportSampleWindows(receipt.resultDuration, prepared.profile.fps),
+        windows: probe.windows,
         ...(onProgress ? { onProgress } : {}),
       });
       return receipt;

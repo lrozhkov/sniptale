@@ -2,6 +2,7 @@ import type { ReviewRecordingRenderSource } from './recording-render';
 import type { VideoSample } from 'mediabunny';
 import type { SeekableAssetObjectWriter } from '../../composition/persistence/assets';
 import type { VideoProjectExportTimeEstimate } from '../../features/video/project/types/export';
+import type { VideoExportSampleWindow } from '../../features/video/project/export/size-estimate';
 import type { ReviewEdit } from '../../features/video/review/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -25,7 +26,10 @@ export interface ReviewFrameExportInput {
   clickCues?: readonly ReviewClickCue[];
   renderSettings?: ReviewRenderSettings | undefined;
   /** Read-only bounded probe sink; bypasses muxing, audio rendering and writer use. */
-  frameProbe?: { add(sample: VideoSample): Promise<void> };
+  frameProbe?: {
+    windows?: readonly VideoExportSampleWindow[];
+    add(sample: VideoSample): Promise<void>;
+  };
   file: Blob;
   index: ReviewMediaIndex;
   /** Fragment-local edits; `fragmentOffset` maps local time back to global output time. */
