@@ -1,4 +1,4 @@
-import { parseProjectAssetEntry } from '../projects/read-guards';
+import { isRetiredVideoProjectRow, parseProjectAssetEntry } from '../projects/read-guards';
 import { MediaAssetDeletionBlockedError } from './deletion-errors';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { MediaLibraryEntry } from './contracts';
@@ -16,6 +16,7 @@ import {
   type VideoProjectHistorySourceReference,
 } from '../../../features/video/project/history-capture';
 import { isHydratableVideoProjectMetadata } from '../../../features/video/project/validation';
+import { createProjectAssetMediaId } from '../../../features/media-hub/media-id';
 
 /** Root identity used by every project projection, independent of presentation metadata. */
 export type MediaDependencyTarget = Pick<MediaLibraryEntry, 'id' | 'source'> & {
@@ -154,7 +155,7 @@ export function videoSourceUsesMedia(
 }
 
 function sourceReferenceUsesMedia(
-  ref: VideoProjectHistorySourceReference,
+  ref: { kind: unknown; id: string },
   media: MediaDependencyTarget,
   scenarioChildIds: ReadonlySet<string>
 ): boolean {
@@ -353,10 +354,134 @@ export function videoEntryRelation(
 ): MediaDependencyRelation {
   const envelope = parseVideoDependencyEnvelope(value);
   if (!envelope) return 'unknown';
-  return isVideoPrimaryMediaSource(envelope, media) ||
+  return videoEnvelopeUsesMedia(envelope, media, scenarioChildIds) ? 'linked' : 'unrelated';
+}
+
+/** Check native project rows that cannot be opened during confirmed Library deletion. */
+export function videoProjectIsUnrelatedForMediaDeletion(
+  value: unknown,
+  media: MediaDependencyTarget,
+  scenarioChildIds: ReadonlySet<string>
+): boolean {
+  // Some older Library rows carry the project asset identity only in the Library key.
+  const projectAssetPrefix = createProjectAssetMediaId('');
+  const projectAssetId = media.id.startsWith(projectAssetPrefix)
+    ? media.id.slice(projectAssetPrefix.length)
+    : '';
+  const target = projectAssetId
+    ? {
+        ...media,
+        privateProjectAssetIds: new Set([...(media.privateProjectAssetIds ?? []), projectAssetId]),
+      }
+    : media;
+  if (isRetiredVideoProjectRow(value) && isRecord(value))
+    return !retiredVideoProjectUsesMedia(value, target, scenarioChildIds);
+
+  const envelope = parseVideoDependencyEnvelope(value);
+  if (envelope) return !videoEnvelopeUsesMedia(envelope, target, scenarioChildIds);
+
+  if (!isRecord(value) || !isRecord(value['project'])) return false;
+  const { templateInstances, ...project } = value['project'];
+  if (
+    !Array.isArray(templateInstances) ||
+    templateInstances.length !== 0 ||
+    !isHydratableVideoProjectMetadata(project)
+  )
+    return false;
+
+  const standard = parseVideoDependencyEnvelope({ ...value, project });
+  return standard !== null && !videoEnvelopeUsesMedia(standard, target, scenarioChildIds);
+}
+
+function someRecord(
+  values: unknown,
+  predicate: (value: Record<string, unknown>) => boolean
+): boolean {
+  return (
+    Array.isArray(values) && values.some((value: unknown) => isRecord(value) && predicate(value))
+  );
+}
+
+function field(value: unknown, key: string): unknown {
+  return isRecord(value) ? value[key] : undefined;
+}
+
+/** Keep independently readable locators even when the retired document cannot be parsed. */
+function retiredVideoProjectUsesMedia(
+  value: Record<string, unknown>,
+  media: MediaDependencyTarget,
+  scenarioChildIds: ReadonlySet<string>
+): boolean {
+  const matches = (kind: unknown, id: unknown) =>
+    typeof id === 'string' &&
+    id.length > 0 &&
+    sourceReferenceUsesMedia({ kind, id }, media, scenarioChildIds);
+  if (
+    someRecord(field(value['history'], 'sources'), (source) =>
+      matches(source['kind'], source['id'])
+    )
+  )
+    return true;
+
+  const project = value['project'];
+  if (!isRecord(project)) return false;
+  const origin = project['source'];
+  if (
+    (media.source.kind === 'recording' &&
+      project['baseRecordingId'] === media.source.recordingId) ||
+    (field(origin, 'kind') === 'recording' && matches('recording', field(origin, 'recordingId')))
+  )
+    return true;
+
+  if (
+    someRecord(project['assets'], (asset) => {
+      const source = asset['source'];
+      const kind = field(source, 'kind');
+      return (
+        matches('recording', field(asset['recordingPart'], 'recordingId')) ||
+        (kind === 'library-asset' && matches(kind, field(source, 'mediaId'))) ||
+        (kind === 'recording' && matches(kind, field(source, 'recordingId'))) ||
+        (kind === 'scenario-asset' && matches(kind, field(source, 'scenarioAssetId'))) ||
+        (kind === 'project-asset' &&
+          (matches(kind, field(source, 'projectAssetId')) ||
+            matches('library-asset', field(source, 'originMediaId')) ||
+            matches('recording', field(source, 'originRecordingId'))))
+      );
+    })
+  )
+    return true;
+
+  if (media.source.kind !== 'recording') return false;
+  const recordingId = media.source.recordingId;
+  const cursor = project['cursorTrack'];
+  const usesRecordingAnchor = (anchor: unknown) =>
+    field(anchor, 'kind') === 'recording-source' && field(anchor, 'recordingId') === recordingId;
+  return (
+    someRecord(
+      field(cursor, 'sourceObservations'),
+      (group) => group['recordingId'] === recordingId
+    ) ||
+    someRecord(
+      field(cursor, 'samples'),
+      (sample) => field(sample['sourceAnchor'], 'recordingId') === recordingId
+    ) ||
+    someRecord(field(project['cursorFocusPath'], 'segments'), (segment) =>
+      usesRecordingAnchor(segment['binding'])
+    ) ||
+    someRecord(project['actionFeedback'], (group) => group['recordingId'] === recordingId) ||
+    someRecord(project['actionEvents'], (event) => usesRecordingAnchor(event['anchor']))
+  );
+}
+
+function videoEnvelopeUsesMedia(
+  envelope: VideoDependencyEnvelope,
+  media: MediaDependencyTarget,
+  scenarioChildIds: ReadonlySet<string>
+): boolean {
+  return (
+    isVideoPrimaryMediaSource(envelope, media) ||
     (media.source.kind === 'recording' && envelope.recordingIds.has(media.source.recordingId)) ||
     videoHistoryUsesMedia(envelope.historySources, media, scenarioChildIds) ||
     envelope.sources.some((source) => videoSourceUsesMedia(source, media, scenarioChildIds))
-    ? 'linked'
-    : 'unrelated';
+  );
 }

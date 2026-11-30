@@ -317,7 +317,13 @@ it.each<MediaLibraryEntry['source']>([
   dbMocks.getMock.mockResolvedValue(createMediaEntry({ id: 'linked', source }));
   dbMocks.listMediaAssetProjectUsageMock.mockResolvedValueOnce(usage);
   await deleteMediaLibraryAsset('linked', { expectedUsage: usage });
-  expect(dbMocks.deleteCascadeMock).toHaveBeenCalledWith('linked', usage, expect.any(Object));
+  expect(dbMocks.deleteCascadeMock).toHaveBeenCalledWith(
+    'linked',
+    usage,
+    expect.any(Object),
+    false,
+    { confirmedLibraryDeletion: true }
+  );
 });
 
 it('collects an unclaimed project original and retains a manual save or another project', async () => {

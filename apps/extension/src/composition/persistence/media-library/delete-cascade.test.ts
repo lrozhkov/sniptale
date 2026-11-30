@@ -610,7 +610,6 @@ it.each([
 
 it.each([
   { version: 1 },
-  { templateInstances: [] },
   { assets: null },
   { assets: [null] },
   { assets: [{ source: { kind: 'unknown', mediaId } }] },
@@ -619,6 +618,7 @@ it.each([
   { source: { kind: 'recording' } },
   { source: { kind: 'scenario' } },
   { baseRecordingId: [] },
+  { templateInstances: [{}] },
 ])('retains media when the video dependency envelope is ambiguous: %j', async (changes) => {
   const entry = createVideoProjectEntryWithMediaClip();
   rows
@@ -631,19 +631,179 @@ it.each([
   expect(rows.get('media_library')?.has(mediaId)).toBe(true);
 });
 
-it('also retains media when its ambiguous video dependency envelope belongs to a retired project', async () => {
+it.each([
+  { retired: false, templateInstances: [] },
+  { retired: true, templateInstances: [] },
+  { retired: true, templateInstances: [{ id: 'obsolete' }] },
+])(
+  'removes an unrelated file without losing the legacy project’s exact claims: %j',
+  async ({ retired, templateInstances }) => {
+    const entry = createVideoProjectEntryWithMediaClip();
+    const legacy = {
+      ...entry,
+      project: { ...entry.project, templateInstances },
+      ...(retired ? { __sniptaleRetiredVideoProjectV1: true } : {}),
+    };
+    const independent = {
+      ...mediaEntry(),
+      id: 'independent',
+      kind: 'screenshot',
+      source: { kind: 'screenshot' },
+      mimeType: 'image/png',
+      blob: new Blob(['image'], { type: 'image/png' }),
+      imageContentState: 'original',
+      workspaceRevision: 0,
+    };
+    rows.get('video_projects')!.clear();
+    rows.get('video_projects')!.set(entry.id, legacy);
+    rows.get('media_library')!.set(independent.id, independent);
+
+    await deleteMediaAssetWithProjectCascade(independent.id, [], undefined, false, {
+      confirmedLibraryDeletion: true,
+    });
+    expect(rows.get('media_library')?.has(independent.id)).toBe(false);
+    expect(rows.get('video_projects')?.get(entry.id)).toEqual(legacy);
+
+    await expect(
+      deleteMediaAssetWithProjectCascade(mediaId, [], undefined, false, {
+        confirmedLibraryDeletion: true,
+      })
+    ).rejects.toMatchObject({
+      reason: 'invalid-graph',
+      graphDomain: 'video-project',
+    });
+    expect(rows.get('media_library')?.has(mediaId)).toBe(true);
+    expect(rows.get('video_projects')?.get(entry.id)).toEqual(legacy);
+  }
+);
+
+it('does not globally block deletion on an already retired opaque Montage', async () => {
   const entry = createVideoProjectEntryWithMediaClip();
-  const before = rows.get('media_library')?.get(mediaId);
-  rows.get('video_projects')!.set(entry.id, {
+  const retired = {
     ...entry,
+    project: {
+      ...entry.project,
+      assets: entry.project.assets.map((asset) => ({
+        ...asset,
+        source: { kind: 'library-asset', mediaId: 'other-source' },
+      })),
+      effectSnapshots: 'invalid',
+      templateInstances: [{ id: 'opaque' }],
+    },
     __sniptaleRetiredVideoProjectV1: true,
-    project: { ...entry.project, templateInstances: [] },
-  });
+  };
+  rows.get('video_projects')!.clear();
+  rows.get('video_projects')!.set(entry.id, retired);
   await expect(deleteMediaAssetWithProjectCascade(mediaId, [])).rejects.toMatchObject({
     reason: 'invalid-graph',
     graphDomain: 'video-project',
   });
-  expect(rows.get('media_library')?.get(mediaId)).toEqual(before);
+  expect(rows.get('media_library')?.has(mediaId)).toBe(true);
+  await deleteMediaAssetWithProjectCascade(mediaId, [], undefined, false, {
+    confirmedLibraryDeletion: true,
+  });
+  expect(rows.get('media_library')?.has(mediaId)).toBe(false);
+  expect(rows.get('video_projects')?.get(entry.id)).toEqual(retired);
+});
+
+it.each([
+  { retired: false, invalid: false },
+  { retired: false, invalid: true },
+  { retired: true, invalid: true },
+])('retains a legacy Montage recording-part source: %j', async ({ retired, invalid }) => {
+  const entry = createVideoProjectEntryWithMediaClip({ version: 5 });
+  const project = {
+    ...entry.project,
+    templateInstances: [],
+    ...(invalid ? { effectSnapshots: 'invalid' } : {}),
+    assets: entry.project.assets.map((asset) => ({
+      ...asset,
+      type: 'RECORDING',
+      recordingPart: { recordingId: 'camera-source', role: 'camera' },
+    })),
+  };
+  rows.get('media_library')!.set(mediaId, {
+    ...mediaEntry(),
+    source: { kind: 'recording', recordingId: 'camera-source' },
+  });
+  rows.get('video_projects')!.clear();
+  rows.get('video_projects')!.set(entry.id, {
+    ...entry,
+    project,
+    ...(retired ? { __sniptaleRetiredVideoProjectV1: true } : {}),
+  });
+
+  await expect(
+    deleteMediaAssetWithProjectCascade(mediaId, [], undefined, false, {
+      confirmedLibraryDeletion: true,
+    })
+  ).rejects.toMatchObject({
+    reason: 'invalid-graph',
+    graphDomain: 'video-project',
+  });
+  expect(rows.get('media_library')?.has(mediaId)).toBe(true);
+});
+
+it.each(['current source', 'history source'] as const)(
+  'retains the exact %s in a retired Montage with an unreadable sibling',
+  async (claim) => {
+    const entry = createVideoProjectEntryWithMediaClip();
+    const retired = {
+      ...entry,
+      __sniptaleRetiredVideoProjectV1: true,
+      project: {
+        ...entry.project,
+        templateInstances: [],
+        assets: [
+          ...(claim === 'current source' ? entry.project.assets : []),
+          { source: { kind: 'unknown' } },
+        ],
+      },
+      ...(claim === 'history source'
+        ? { history: { sources: [{ kind: 'project-asset', id: 'project-asset-1' }, null] } }
+        : {}),
+    };
+    rows.get('video_projects')!.clear();
+    rows.get('video_projects')!.set(entry.id, retired);
+    await expect(
+      deleteMediaAssetWithProjectCascade(mediaId, [], undefined, false, {
+        confirmedLibraryDeletion: true,
+      })
+    ).rejects.toMatchObject({
+      reason: 'invalid-graph',
+      graphDomain: 'video-project',
+    });
+    expect(rows.get('media_library')?.has(mediaId)).toBe(true);
+  }
+);
+
+it.each([
+  {
+    id: mediaId,
+    media: { kind: 'recording', source: { kind: 'recording', recordingId: '' } },
+    project: { baseRecordingId: '', assets: [] },
+  },
+  {
+    id: 'project-asset:legacy-source',
+    media: { kind: 'screenshot', source: { kind: 'screenshot' } },
+    project: {
+      assets: [{ source: { kind: 'project-asset', projectAssetId: 'legacy-source' } }],
+    },
+  },
+])('protects known retired Montage legacy identities: $id', async ({ id, media, project }) => {
+  const entry = createVideoProjectEntryWithMediaClip();
+  rows.get('video_projects')!.clear();
+  rows.get('video_projects')!.set(entry.id, {
+    ...entry,
+    __sniptaleRetiredVideoProjectV1: true,
+    project: { ...entry.project, ...project, templateInstances: [] },
+  });
+  rows.get('media_library')!.set(id, { ...mediaEntry(), ...media, id });
+
+  await expect(
+    deleteMediaAssetWithProjectCascade(id, [], undefined, false, { confirmedLibraryDeletion: true })
+  ).rejects.toMatchObject({ reason: 'invalid-graph', graphDomain: 'video-project' });
+  expect(rows.get('media_library')?.has(id)).toBe(true);
 });
 
 it.each(['base', 'origin'] as const)(

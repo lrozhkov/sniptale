@@ -340,8 +340,12 @@ export async function deleteMediaLibraryAsset(
           throw new Error('The media asset is still used by projects.');
         if (options.projectRetainedOnly) {
           await deleteMediaAssetWithProjectCascade(assetId, [], permit, true);
+        } else if (options.expectedUsage) {
+          await deleteMediaAssetWithProjectCascade(assetId, options.expectedUsage, permit, false, {
+            confirmedLibraryDeletion: true,
+          });
         } else {
-          await deleteMediaAssetWithProjectCascade(assetId, options.expectedUsage ?? [], permit);
+          await deleteMediaAssetWithProjectCascade(assetId, [], permit);
         }
       })
     );

@@ -163,10 +163,7 @@ it('purges only expired trash by admission time and retains referenced media', a
     { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 7 },
     10 * 86_400_000
   );
-  expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(
-    ['expired'],
-    new Map([['expired', []]])
-  );
+  expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(['expired'], undefined);
   expect(mocks.guard).toHaveBeenCalledWith(
     { kind: 'media', id: 'expired' },
     1,

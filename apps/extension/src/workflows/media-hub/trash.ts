@@ -111,6 +111,13 @@ export async function permanentlyDeleteTrashItem(
   entry: TrashDeletionTarget,
   expectedUsage?: readonly MediaAssetProjectUsage[]
 ): Promise<void> {
+  await deleteTrashedLibraryItem(entry, expectedUsage ?? []);
+}
+
+async function deleteTrashedLibraryItem(
+  entry: TrashDeletionTarget,
+  expectedUsage?: readonly MediaAssetProjectUsage[]
+): Promise<void> {
   await runWithTrashedStoredItem(entry.target, entry.trashedAt, async () => {
     await deleteLibraryTarget(entry.target, expectedUsage);
   });
@@ -126,7 +133,7 @@ async function deleteLibraryTarget(
   if (target.kind === 'media') {
     await deleteMediaLibraryAssetsBatchSafely(
       [target.id],
-      new Map([[target.id, expectedUsage ?? []]])
+      expectedUsage ? new Map([[target.id, expectedUsage]]) : undefined
     );
   } else if (target.kind === 'quick-edit-project') {
     const sourceId = await deleteVideoWorkspaceProject(target.id, target.expectedRevision);
@@ -172,7 +179,7 @@ export async function permanentlyDeleteLibraryItem(
   expectedUsage?: readonly MediaAssetProjectUsage[]
 ): Promise<void> {
   await runWithStoredItemLifecycle(entry.target, entry.lifecycle, () =>
-    deleteLibraryTarget(entry.target, expectedUsage, entry.releaseUnclaimedOriginal)
+    deleteLibraryTarget(entry.target, expectedUsage ?? [], entry.releaseUnclaimedOriginal)
   );
   publishMediaHubLibraryChanged('delete', [entry.target.id]);
 }
@@ -261,7 +268,7 @@ export async function cleanupLibraryTrash(
         continue;
       }
       if (signal?.aborted) break;
-      await permanentlyDeleteTrashItem(entry, []);
+      await deleteTrashedLibraryItem(entry);
       deleted += 1;
     } catch (error) {
       if (!(error instanceof StaleTrashItemError)) failedCount += 1;
