@@ -1,6 +1,6 @@
 import { maintainLibraryAssets } from '../../workflows/media-hub/maintenance';
 import { subscribeToAssetResourceRelease } from '../../composition/persistence/assets/resource-sessions';
-import { getLibraryStorageUsage } from '../../composition/persistence/library-lifecycle';
+import { getLibraryTrashStorageBytes } from '../../composition/persistence/library-lifecycle';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import type { StorageEstimateInfo } from '../../features/media-hub/storage-capacity';
@@ -338,9 +338,9 @@ function loadGalleryTrashUsage(
     args.setTrashUsage({ status: 'ready', bytes: 0 });
   } else {
     void new Promise<void>((resolve) => setTimeout(resolve, 16))
-      .then(() => getLibraryStorageUsage({ recoverImageWorkspaces: false, signal }))
-      .then((usage) => {
-        if (!signal.aborted) args.setTrashUsage({ status: 'ready', bytes: usage.trashBytes });
+      .then(() => getLibraryTrashStorageBytes({ signal }))
+      .then((bytes) => {
+        if (!signal.aborted) args.setTrashUsage({ status: 'ready', bytes });
       })
       .catch((error: unknown) => {
         if (signal.aborted) return;

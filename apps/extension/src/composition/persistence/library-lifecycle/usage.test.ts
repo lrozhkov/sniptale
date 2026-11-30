@@ -47,7 +47,7 @@ vi.mock('../infrastructure/indexed-db/mutation', async (importOriginal) => ({
   runWithIndexedDbMutation: mocks.runMutation,
 }));
 
-import { getLibraryStorageUsage } from './usage';
+import { getLibraryStorageUsage, getLibraryTrashStorageBytes } from './usage';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -574,6 +574,21 @@ it.each([
       totalBytes: projectBytes + 20,
       trashBytes: (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0),
     });
+
+    mocks.listScenarioAssets.mockClear();
+    mocks.listStoredScenarioStepEditorDocuments.mockClear();
+    mocks.getMediaThumbnail.mockClear();
+    await expect(getLibraryTrashStorageBytes()).resolves.toBe(
+      (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0)
+    );
+    expect(mocks.listScenarioAssets).toHaveBeenCalledTimes(parentTrashed ? 1 : 0);
+    expect(mocks.listStoredScenarioStepEditorDocuments).toHaveBeenCalledTimes(
+      parentTrashed ? 1 : 0
+    );
+    expect(mocks.getMediaThumbnail.mock.calls.flat()).toEqual([
+      ...(parentTrashed ? ['scenario:scenario'] : []),
+      ...(exportTrashed ? ['scenario-export:export'] : []),
+    ]);
   }
 );
 
@@ -597,10 +612,18 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
       source: { kind: 'screenshot' },
       lifecycle: { storageClass: 'library', trashedAt: 0 },
     },
-    { id: 'active', size: assetBytes, source: { kind: 'stored-asset', assetId: 'shared' } },
+    {
+      id: 'active',
+      size: assetBytes,
+      hasThumbnail: true,
+      source: { kind: 'stored-asset', assetId: 'shared' },
+    },
   ]);
   mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([workspace]);
-  mocks.getMediaThumbnail.mockResolvedValue({ blob: new Blob([new Uint8Array(11)]) });
+  mocks.listStoredImageWorkspaces.mockResolvedValue([workspace]);
+  mocks.getMediaThumbnail.mockImplementation(async (id: string) =>
+    id === 'image' ? { blob: new Blob([new Uint8Array(11)]) } : undefined
+  );
   mocks.runMutation.mockImplementation(async (effect) =>
     effect({
       getAll: vi.fn(async (store: string) =>
@@ -616,6 +639,11 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
     totalBytes: retained,
     trashBytes: retained,
   });
+  mocks.getMediaThumbnail.mockClear();
+  mocks.recoverAndListStoredImageWorkspaces.mockClear();
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(retained);
+  expect(mocks.getMediaThumbnail).toHaveBeenCalledExactlyOnceWith('image');
+  expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
 });
 
 it('does not start obsolete storage reads when cancelled before admission', async () => {

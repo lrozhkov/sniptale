@@ -13,12 +13,12 @@ import {
 import type { GalleryItem } from '../library/items';
 
 const {
-  getLibraryStorageUsageMock,
+  getLibraryTrashStorageBytesMock,
   getMediaLibraryEntryMock,
   loadGalleryLibrarySnapshotMock,
   subscribeToMediaHubEventsMock,
 } = vi.hoisted(() => ({
-  getLibraryStorageUsageMock: vi.fn(),
+  getLibraryTrashStorageBytesMock: vi.fn(),
   getMediaLibraryEntryMock: vi.fn(),
   loadGalleryLibrarySnapshotMock: vi.fn(),
   subscribeToMediaHubEventsMock: vi.fn(),
@@ -26,7 +26,7 @@ const {
 
 vi.mock('../../composition/persistence/library-lifecycle', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../composition/persistence/library-lifecycle')>()),
-  getLibraryStorageUsage: getLibraryStorageUsageMock,
+  getLibraryTrashStorageBytes: getLibraryTrashStorageBytesMock,
 }));
 
 vi.mock('../../features/media-hub/events', async (importOriginal) => ({
@@ -62,7 +62,7 @@ beforeEach(() => {
   root = createRoot(container);
   getMediaLibraryEntryMock.mockReset();
   loadGalleryLibrarySnapshotMock.mockReset();
-  getLibraryStorageUsageMock.mockResolvedValue({ trashBytes: 0 });
+  getLibraryTrashStorageBytesMock.mockResolvedValue(0);
   loadGalleryLibrarySnapshotMock.mockResolvedValue({
     estimate: { usage: 10, quota: 20 },
     nextItems: [createMediaItem({ id: 'asset-1' })],
@@ -508,9 +508,9 @@ it('updates advisory Trash size after the item snapshot and ignores stale byte r
     estimate: { usage: 10, quota: 20 },
     nextItems: [trashed],
   });
-  let resolveOld: (value: { trashBytes: number }) => void = () => undefined;
-  getLibraryStorageUsageMock.mockReturnValueOnce(
-    new Promise<{ trashBytes: number }>((resolve) => {
+  let resolveOld: (value: number) => void = () => undefined;
+  getLibraryTrashStorageBytesMock.mockReturnValueOnce(
+    new Promise<number>((resolve) => {
       resolveOld = resolve;
     })
   );
@@ -523,13 +523,12 @@ it('updates advisory Trash size after the item snapshot and ignores stale byte r
   expect(values.at(-1)?.items).toEqual([trashed]);
   expect(values.at(-1)?.trashUsage).toEqual({ status: 'loading' });
   await vi.waitFor(() =>
-    expect(getLibraryStorageUsageMock).toHaveBeenCalledWith({
-      recoverImageWorkspaces: false,
+    expect(getLibraryTrashStorageBytesMock).toHaveBeenCalledWith({
       signal: expect.any(AbortSignal),
     })
   );
 
-  getLibraryStorageUsageMock.mockResolvedValueOnce({ trashBytes: 42 });
+  getLibraryTrashStorageBytesMock.mockResolvedValueOnce(42);
   await act(async () => values.at(-1)?.refresh());
   await flushLibraryState();
   await vi.waitFor(async () => {
@@ -537,19 +536,19 @@ it('updates advisory Trash size after the item snapshot and ignores stale byte r
     expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 42 });
   });
 
-  await act(async () => resolveOld({ trashBytes: 99 }));
+  await act(async () => resolveOld(99));
   expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 42 });
 
-  const usageReads = getLibraryStorageUsageMock.mock.calls.length;
+  const usageReads = getLibraryTrashStorageBytesMock.mock.calls.length;
   loadGalleryLibrarySnapshotMock.mockResolvedValueOnce({
     estimate: { usage: 0, quota: 20 },
     nextItems: [],
   });
   await act(async () => values.at(-1)?.refresh());
   expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 0 });
-  expect(getLibraryStorageUsageMock).toHaveBeenCalledTimes(usageReads);
+  expect(getLibraryTrashStorageBytesMock).toHaveBeenCalledTimes(usageReads);
 
-  getLibraryStorageUsageMock.mockRejectedValueOnce(new Error('usage unavailable'));
+  getLibraryTrashStorageBytesMock.mockRejectedValueOnce(new Error('usage unavailable'));
   await act(async () => values.at(-1)?.refresh());
   await flushLibraryState();
   expect(values.at(-1)?.items).toEqual([trashed]);
@@ -747,10 +746,10 @@ it.each(['reject', 'empty'] as const)(
       estimate: { usage: 0, quota: 20 },
       nextItems: [trashed],
     });
-    let resolveOld: (value: { trashBytes: number }) => void = () => undefined;
+    let resolveOld: (value: number) => void = () => undefined;
     let rejectOld: (reason: Error) => void = () => undefined;
-    getLibraryStorageUsageMock.mockReturnValueOnce(
-      new Promise<{ trashBytes: number }>((resolve, reject) => {
+    getLibraryTrashStorageBytesMock.mockReturnValueOnce(
+      new Promise<number>((resolve, reject) => {
         resolveOld = resolve;
         rejectOld = reject;
       })
@@ -761,13 +760,13 @@ it.each(['reject', 'empty'] as const)(
       onSelectionRefresh: vi.fn(),
     });
     await flushLibraryState();
-    await vi.waitFor(() => expect(getLibraryStorageUsageMock).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(getLibraryTrashStorageBytesMock).toHaveBeenCalledOnce());
     if (outcome === 'empty')
       loadGalleryLibrarySnapshotMock.mockResolvedValueOnce({
         estimate: { usage: 0, quota: 20 },
         nextItems: [],
       });
-    else getLibraryStorageUsageMock.mockResolvedValueOnce({ trashBytes: 42 });
+    else getLibraryTrashStorageBytesMock.mockResolvedValueOnce(42);
     await act(async () => values.at(-1)?.refresh());
     await flushLibraryState();
     const expected = { status: 'ready', bytes: outcome === 'empty' ? 0 : 42 };
@@ -776,7 +775,7 @@ it.each(['reject', 'empty'] as const)(
       expect(values.at(-1)?.trashUsage).toEqual(expected);
     });
     await act(async () => {
-      if (outcome === 'empty') resolveOld({ trashBytes: 99 });
+      if (outcome === 'empty') resolveOld(99);
       else rejectOld(new Error('stale read failed'));
     });
     expect(values.at(-1)?.trashUsage).toEqual(expected);
