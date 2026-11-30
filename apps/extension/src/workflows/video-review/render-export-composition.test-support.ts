@@ -52,7 +52,7 @@ export async function renderRenderWindowFrames(
     transitions?: readonly ReviewCutTransitionPlan[];
     transitionFrames?: ReturnType<typeof createReviewTransitionFrames> | null;
     webcamSettings?: QuickEditWebcam;
-    webcam?: Awaited<ReturnType<typeof createReviewWebcamRenderer>> | null;
+    webcam?: Pick<Awaited<ReturnType<typeof createReviewWebcamRenderer>>, 'sourceFrames'> | null;
     watermark?: WatermarkRenderer | null;
     captions?: Awaited<ReturnType<typeof prepareReviewFinalCaptions>>;
     videoOut: { add(sample: VideoSample): Promise<void>; close(): void };

@@ -48,6 +48,8 @@ export interface ReviewPresentationMainInput {
   fps?: number;
   /** Repeatable export/preview lattice; sparse probes supply only their selected candidates. */
   plannedCandidates?: () => Iterable<PresentationCandidate>;
+  /** Cached presentation joins replace these whole main compositions with endpoints. */
+  skipCameraSchedule?: (candidate: PresentationCandidate) => boolean;
   /** Repeatable ordinary-export output times, before the fragment offset; not source PTS. */
   plannedMainTimes?: () => Iterable<number>;
   effective: ReturnType<typeof resolveQuickEditEffectiveState>;
@@ -250,7 +252,8 @@ class PresentationMain {
       const camera = await createReviewWebcamRenderer(
         effective.webcam,
         this.args.readAsset,
-        signal
+        signal,
+        this.decoder ? () => this.plannedPositions(true) : undefined
       );
       if (signal.aborted) {
         camera.dispose();
@@ -290,20 +293,26 @@ class PresentationMain {
   }
 
   private *plannedSourceTimes() {
+    for (const position of this.plannedPositions())
+      yield { tick: position.tick, time: position.sampleTime };
+  }
+
+  private *plannedPositions(forCamera = false) {
     if (this.args.plannedMainTimes) {
       let tick = 0;
       for (const time of this.args.plannedMainTimes())
-        yield { tick: tick++, time: this.mapTime(time).sampleTime };
+        yield { ...this.mapTime(time), tick: tick++ };
       return;
     }
     for (const candidate of this.args.plannedCandidates?.() ?? []) {
       if (
         candidate.segment !== 'main' ||
         candidate.mapping.kind !== 'main' ||
-        candidate.mapping.holdLast
+        candidate.mapping.holdLast ||
+        (forCamera && this.args.skipCameraSchedule?.(candidate))
       )
         continue;
-      yield { tick: candidate.tick, time: this.map(candidate, undefined).sampleTime };
+      yield { ...this.map(candidate, undefined), tick: candidate.tick };
     }
   }
 
@@ -364,11 +373,15 @@ class PresentationMain {
    * Caller releases the output before another candidate; decoder samples close after paint.
    * A held candidate requires the last non-held main clock from the frozen output lattice.
    */
-  async render(candidate: PresentationCandidate, options: { heldMainLocalTime?: number } = {}) {
+  async render(
+    candidate: PresentationCandidate,
+    options: { heldMainLocalTime?: number; cameraEndpoint?: true } = {}
+  ) {
     return this.renderFrame(
       this.map(candidate, options.heldMainLocalTime),
       candidate.tick,
-      candidate.tick
+      candidate.tick,
+      !options.cameraEndpoint && candidate.mapping.kind === 'main' && !candidate.mapping.holdLast
     );
   }
 
@@ -385,7 +398,8 @@ class PresentationMain {
   private async renderFrame(
     mapped: ReturnType<PresentationMain['mapTime']>,
     generation: number,
-    plannedTick?: number
+    plannedTick?: number,
+    useCameraSchedule = true
   ) {
     if (this.disposed || this.busy || this.front)
       throw new Error('Main presentation frame is unavailable');
@@ -400,7 +414,7 @@ class PresentationMain {
       this.transitionFrames = createReviewTransitionFrames(this.transitionSink!, signal);
       this.transitionPlan = blend.plan;
     }
-    const cameraFrames = this.camera?.sourceFrames([this.sourceTime], [this.resultTime]);
+    let camera: Awaited<ReturnType<Camera['readFrame']>> = null;
     let source: Awaited<ReturnType<SampleSink['getSample']>> = null;
     let raw: VideoFrame | undefined;
     let cameraRaw: VideoFrame | undefined;
@@ -433,8 +447,12 @@ class PresentationMain {
       const endpoints = blend ? await this.transitionFrames!.load(blend.plan) : null;
       signal.throwIfAborted();
       if (blend && !endpoints) throw new QuickEditExportUnavailable(['transition-frames']);
-      const cameraResult = await cameraFrames?.next();
-      const camera = cameraResult && !cameraResult.done ? cameraResult.value : null;
+      camera =
+        (await this.camera?.readFrame(
+          this.sourceTime,
+          this.resultTime,
+          useCameraSchedule ? plannedTick : undefined
+        )) ?? null;
       signal.throwIfAborted();
       this.sourceBytes = source.allocationSize();
       this.cameraBytes = camera?.allocationBytes() ?? null;
@@ -515,7 +533,7 @@ class PresentationMain {
       source?.close();
       if (this.args.transitionFrameRetention !== 'transition') this.releaseTransition();
       try {
-        await cameraFrames?.return(undefined);
+        camera?.release();
       } finally {
         for (const lease of leases) lease.release();
         prepared?.release();

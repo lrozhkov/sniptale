@@ -630,6 +630,227 @@ it('decodes planned presentation frames in one stream at the exact mapped clocks
   expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
 });
 
+it.each(['presentation', 'export'] as const)(
+  'streams the visible camera frames once on the planned %s route',
+  async (route) => {
+    const args = fixture();
+    const times = [0.2, 0.6, 1, 1.4];
+    const frames = times.map((time, tick) => ({ ...candidate(time), tick }));
+    if (route === 'presentation') args.plannedCandidates = () => frames;
+    else args.plannedMainTimes = () => times;
+    args.effective.webcam = {
+      ...createQuickEditWebcam(
+        'project-asset:camera',
+        { width: 64, height: 36 },
+        args.dimensions.canonical
+      ),
+      offsetSeconds: 0.1,
+      timeDomain: 'result',
+      hiddenRanges: [{ id: 'hidden', start: 7.55, end: 7.65 }],
+    };
+    const owner = await open(args);
+    for (const [tick, time] of times.entries()) {
+      const output =
+        route === 'presentation'
+          ? await owner.render(frames[tick]!)
+          : await owner.renderAtTime(time);
+      output.release();
+    }
+
+    expect(io.render.mock.calls.map(([frame]) => frame.camera?.representedMediaTime)).toEqual([
+      0.1,
+      undefined,
+      0.9,
+      1.3,
+    ]);
+    expect(io.single).not.toHaveBeenCalled();
+    expect(io.stream).toHaveBeenCalledTimes(2);
+    owner.dispose();
+    await vi.waitFor(() => expect(io.streamClosed).toHaveBeenCalledTimes(2));
+    expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+  }
+);
+
+it('keeps the planned camera stream aligned across a held endpoint and a backward request', async () => {
+  const args = fixture();
+  const frames = [0.2, 0.6, 1].map((time, tick) => ({ ...candidate(time), tick }));
+  const held = { ...candidate(0.2, true), tick: 3 };
+  args.plannedCandidates = () => [...frames, held];
+  args.effective.webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    args.dimensions.canonical
+  );
+  args.effective.webcam.offsetSeconds = 0.1;
+  const owner = await open(args);
+  (await owner.render(frames[0]!)).release();
+  (await owner.render(held, { heldMainLocalTime: 0.2 })).release();
+  (await owner.render(frames[1]!)).release();
+  (await owner.render(frames[0]!)).release();
+  (await owner.render(frames[2]!)).release();
+
+  expect(io.render.mock.calls.map(([frame]) => frame.camera?.representedMediaTime)).toEqual([
+    0.1, 0.1, 0.5, 0.1, 0.9,
+  ]);
+  expect(io.single.mock.calls.filter(([time]) => [0.1, 0.5, 0.9].includes(time))).toEqual([
+    [0.1],
+    [0.1],
+  ]);
+  expect(io.stream).toHaveBeenCalledTimes(2);
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+});
+
+it('opens no camera decode stream for a fully hidden presentation schedule', async () => {
+  const args = fixture();
+  const frames = [0.2, 0.6].map((time, tick) => ({ ...candidate(time), tick }));
+  args.plannedCandidates = () => frames;
+  args.effective.webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    args.dimensions.canonical
+  );
+  args.effective.webcam.hiddenRanges = [{ id: 'hidden', start: 0, end: 3 }];
+  const owner = await open(args);
+  for (const frame of frames) (await owner.render(frame)).release();
+  expect(io.times).toEqual([0.2, 0.6]);
+  expect(io.render.mock.calls.every(([frame]) => !frame.camera)).toBe(true);
+  expect(io.single).not.toHaveBeenCalled();
+  expect(io.stream).toHaveBeenCalledOnce();
+});
+
+it('reads a forward camera endpoint without decoding the camera ticks replaced by a join', async () => {
+  const args = fixture();
+  const frames = [0.2, 0.6, 1, 1.4].map((time, tick) => ({ ...candidate(time), tick }));
+  args.plannedCandidates = () => frames;
+  args.skipCameraSchedule = ({ tick }) => tick >= 1;
+  args.effective.webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    args.dimensions.canonical
+  );
+  args.effective.webcam.offsetSeconds = 0.1;
+  const owner = await open(args);
+  (await owner.render(frames[0]!)).release();
+  (await owner.render(frames[3]!, { cameraEndpoint: true })).release();
+
+  expect(io.times).toEqual([0.2, 0.1, 0.6, 1, 1.4, 1.3]);
+  expect(io.single.mock.calls).toEqual([[1.3]]);
+  expect(io.render.mock.calls.map(([frame]) => frame.camera.representedMediaTime)).toEqual([
+    0.1, 1.3,
+  ]);
+});
+
+it('keeps each result-clock camera pose when a Freeze repeats the same decoded sample', async () => {
+  const args = fixture();
+  const times = [0.8, 1, 10, 20, 599, 601.2];
+  args.plannedMainTimes = () => times;
+  args.edits = [
+    {
+      id: 'long-freeze',
+      kind: 'freeze',
+      start: 1,
+      end: 1,
+      requestedStart: 1,
+      requestedEnd: 1,
+      duration: 600,
+      frameTime: 0.98,
+      frameDuration: 0.04,
+    },
+  ];
+  const camera = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    args.dimensions.canonical
+  );
+  camera.timeDomain = 'result';
+  camera.positions = [
+    {
+      id: 'later-during-freeze',
+      time: 17,
+      placement: { ...camera.placement, x: 0.5 },
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  args.effective.webcam = camera;
+  const owner = await open(args);
+  for (const time of times) (await owner.renderAtTime(time)).release();
+
+  expect(io.single).not.toHaveBeenCalled();
+  expect(io.stream).toHaveBeenCalledTimes(2);
+  const renderedCameras = io.render.mock.calls.map(([frame]) => frame.camera);
+  expect(renderedCameras.map((frame) => frame.representedMediaTime)).toEqual([
+    0.8, 0.98, 0.98, 0.98, 0.98, 1.2,
+  ]);
+  expect(renderedCameras[1].placement.x).toBe(camera.placement.x);
+  expect(renderedCameras[2].placement.x).toBe(0.5);
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+});
+
+it('bounds planned camera requests even when different times resolve to the same sparse frame', async () => {
+  const args = fixture();
+  const times = Array.from({ length: 70 }, (_, tick) => 1 + (tick + 1) / 100);
+  args.plannedMainTimes = () => times;
+  args.effective.webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    args.dimensions.canonical
+  );
+  args.effective.webcam.offsetSeconds = 1;
+  const read = io.sample.getMockImplementation()!;
+  io.sample.mockImplementation(async (time: number) => {
+    const sample = await read(time);
+    if (sample && time < 1) sample.timestamp = 0;
+    return sample;
+  });
+
+  const owner = await open(args);
+  for (const time of times) (await owner.renderAtTime(time)).release();
+  expect(io.render).toHaveBeenCalledTimes(70);
+  expect(io.render.mock.calls.every(([frame]) => frame.camera?.representedMediaTime === 0)).toBe(
+    true
+  );
+  expect(io.single).not.toHaveBeenCalled();
+  expect(io.stream).toHaveBeenCalledTimes(3);
+  expect(io.streamClosed).toHaveBeenCalledOnce();
+  owner.dispose();
+  await vi.waitFor(() => expect(io.streamClosed).toHaveBeenCalledTimes(3));
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+});
+
+it('releases a late planned camera sample and its stream on abort', async () => {
+  const args = fixture();
+  const controller = new AbortController();
+  args.signal = controller.signal;
+  const frame = candidate(1);
+  args.plannedCandidates = () => [frame];
+  args.effective.webcam = createQuickEditWebcam(
+    'project-asset:camera',
+    { width: 64, height: 36 },
+    args.dimensions.canonical
+  );
+  args.effective.webcam.offsetSeconds = 0.5;
+  const entered = Promise.withResolvers<void>();
+  const pending = Promise.withResolvers<void>();
+  const read = io.sample.getMockImplementation()!;
+  io.sample.mockImplementation(async (time: number) => {
+    const sample = await read(time);
+    if (time === 0.5) {
+      entered.resolve();
+      await pending.promise;
+    }
+    return sample;
+  });
+  const owner = await open(args);
+  const rejected = expect(owner.render(frame)).rejects.toThrow();
+  await entered.promise;
+  controller.abort();
+  pending.resolve();
+  await rejected;
+  expect(io.render).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(io.streamClosed).toHaveBeenCalledTimes(2));
+  expect(io.samples.every((sample) => sample.close.mock.calls.length === 1)).toBe(true);
+});
+
 it(
   'prepares archived frame facts on the global output clock and passes the same reader ' +
     'to endpoint drawing',
