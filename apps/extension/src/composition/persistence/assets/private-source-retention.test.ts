@@ -183,6 +183,23 @@ it('rolls logical release back when the durable intent update fails', async () =
   expect([...rows].map(([store, entries]) => [store, [...entries]])).toEqual(before);
 });
 
+it('leaves a retained intent untouched and still retires it after the last reference leaves', async () => {
+  const operation = { ...intent(), updatedAt: 1 };
+  rows.get('asset_operations')!.set(operation.operationId, operation);
+  rows.get('media_library')!.set('project-asset:private', {});
+  failure = true;
+  await expect(releaseExpiredPrivateSources(operation, snapshot(), [])).resolves.toEqual(operation);
+  expect(rows.get('asset_operations')!.get(operation.operationId)).toEqual(operation);
+  expect(rows.get('project_assets')!.get('private')).toEqual(source);
+
+  failure = false;
+  rows.get('media_library')!.delete('project-asset:private');
+  await expect(releaseExpiredPrivateSources(operation, snapshot(), [])).resolves.toMatchObject({
+    assetIds: ['bytes'],
+    privateSources: [],
+  });
+});
+
 it.each(['missing', 'mismatched'] as const)(
   'preserves readable document bytes when another projected owner is %s',
   async (kind) => {

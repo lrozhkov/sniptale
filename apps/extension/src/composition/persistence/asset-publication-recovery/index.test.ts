@@ -913,6 +913,108 @@ it.each([
   }
 );
 
+it('reports logical holds through Gallery replay and leaves their stored intents untouched', async () => {
+  const operation: PhysicalDeleteAssetOperation = {
+    assetIds: [],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'private-held',
+    privateSources: [{ projectAssetId: 'private', expectedAssetId: 'private-bytes' }],
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const definitionId = 'a'.repeat(64);
+  const vector: PhysicalDeleteAssetOperation = {
+    assetIds: [],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'vector-held',
+    vectorDefinitions: [{ definitionId, incarnation: 'current', expectedAssetId: 'vector-bytes' }],
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const harness = createDbHarness([operation, vector]);
+  const ref = createRef('private-bytes');
+  harness.put('project_assets', 'private', {
+    id: 'private',
+    assetId: ref.assetId,
+    mimeType: ref.mimeType,
+    size: ref.size,
+    createdAt: 1,
+  });
+  harness.put(
+    'media_library',
+    'project-asset:private',
+    createMediaLibraryEntry({
+      id: 'project-asset:private',
+      source: { kind: 'project-asset', projectAssetId: 'private' },
+    })
+  );
+  const backing = {
+    key: `definition:${definitionId}`,
+    kind: 'definition',
+    definitionId,
+    assetId: 'vector-bytes',
+    incarnation: 'current',
+    retained: true,
+  };
+  harness.put('editor_vector_library', backing.key, backing);
+  for (const [ownerKind, ownerId, assetId] of [
+    ['project-asset', 'private', 'private-bytes'],
+    ['editor-vector-definition', definitionId, 'vector-bytes'],
+  ] as const) {
+    harness.put('asset_refs', assetId, createRef(assetId));
+    harness.put('asset_owners', [ownerKind, ownerId, 'body'], {
+      ownerKind,
+      ownerId,
+      role: 'body',
+      assetId,
+    });
+  }
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  const { postMessage, clock } = captureOffscreenMaintenance();
+  try {
+    await recoverPendingAssetPublications(new AbortController().signal);
+    await recoverPendingAssetPublications(new AbortController().signal);
+
+    const summaries = postMessage.mock.calls
+      .map(([message]) => message.input)
+      .filter((input) => input?.code === 'replayed');
+    expect(summaries.map((summary) => summary.counts)).toEqual([
+      { intents: 2, candidates: 2, retained: 2, deleted: 0, absent: 0, failed: 0 },
+      { intents: 2, candidates: 2, retained: 2, deleted: 0, absent: 0, failed: 0 },
+    ]);
+    expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
+    expect(harness.get('asset_operations', vector.operationId)).toEqual(vector);
+    expect(mocks.deleteObject).not.toHaveBeenCalled();
+
+    harness.put('editor_vector_library', backing.key, { ...backing, retained: false });
+    mocks.selectedObjects.mockResolvedValueOnce({
+      present: ['vector-bytes'],
+      unavailable: ['private-bytes'],
+    });
+    await recoverPendingAssetPublications(new AbortController().signal);
+
+    const lastSummary = postMessage.mock.calls
+      .map(([message]) => message.input)
+      .filter((input) => input?.code === 'replayed')
+      .at(-1);
+    expect(lastSummary?.counts).toEqual({
+      intents: 2,
+      candidates: 2,
+      retained: 0,
+      deleted: 1,
+      absent: 0,
+      failed: 1,
+    });
+    expect(harness.get('asset_operations', operation.operationId)).toEqual(operation);
+    expect(harness.get('asset_operations', vector.operationId)).toBeUndefined();
+    expect(mocks.deleteObject).toHaveBeenCalledExactlyOnceWith('vector-bytes');
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('selects the registered replica adapter and continues after a deferred replica', async () => {
   const { recoverStandaloneAssetPublications } = await import('../assets/recovery');
   const { recordingAssetPublicationAdapter } = await import('../recordings/asset-publication');

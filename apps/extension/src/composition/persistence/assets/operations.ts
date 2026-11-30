@@ -166,6 +166,9 @@ export async function completePhysicalDeleteOperations(
         globalRefusal ||= checked === null;
         busy ||= checked === undefined;
         admitted = checked ?? operation;
+        if (checked && diagnostics)
+          for (const source of checked.privateSources ?? [])
+            diagnostics.retainPending(source.expectedAssetId);
         // Logical mutation invalidates a previous projection; a busy reader needs no graph scan.
         authority = undefined;
       }
@@ -194,6 +197,9 @@ export async function completePhysicalDeleteOperations(
         globalRefusal ||= checked === null;
         busy ||= checked === undefined;
         admitted = checked ?? admitted;
+        if (checked && diagnostics)
+          for (const definition of checked.vectorDefinitions ?? [])
+            diagnostics.retainPending(definition.expectedAssetId);
         authority = undefined;
       }
       const assetIds = unavailableAssetIds
@@ -730,7 +736,8 @@ async function releaseRetiredEditorVectorDefinitions(
       }
       const pending: NonNullable<PhysicalDeleteAssetOperation['vectorDefinitions']> = [];
       const assetIds = new Set(current.assetIds);
-      for (const candidate of current.vectorDefinitions ?? []) {
+      const vectorDefinitions = current.vectorDefinitions ?? [];
+      for (const candidate of vectorDefinitions) {
         const backing = parseEditorVectorBacking(
           await tx
             .objectStore(EDITOR_VECTOR_LIBRARY_STORE)
@@ -766,6 +773,10 @@ async function releaseRetiredEditorVectorDefinitions(
         await owners.delete([EDITOR_VECTOR_OWNER_KIND, candidate.definitionId, 'body']);
         await tx.objectStore(ASSET_REFS_STORE).delete(candidate.expectedAssetId);
         assetIds.add(candidate.expectedAssetId);
+      }
+      if (pending.length === vectorDefinitions.length) {
+        await tx.done;
+        return current;
       }
       const next = {
         ...current,
