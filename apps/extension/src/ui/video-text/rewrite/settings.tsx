@@ -104,7 +104,9 @@ export function TextRewriteSettings(props: {
       />
       {options.changeIntervals && window && (
         <>
-          <p className="text-xs">{translate('gallery.videoReview.textRewriteWindow')}</p>
+          <p className="text-xs" data-text-rewrite-window-heading="">
+            {translate('gallery.videoReview.textRewriteWindow')}
+          </p>
           <TextRewriteNumberRow
             label={translate('gallery.videoReview.selectionStart')}
             unit="s"

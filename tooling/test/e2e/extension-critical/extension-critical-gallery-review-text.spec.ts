@@ -187,6 +187,53 @@ async function checkFullTextRewrite(
     exact: true,
   });
   await expect(structure).toHaveAttribute('aria-checked', 'false');
+  const rangeLabels = [
+    label('gallery.videoReview.textRewriteWindow'),
+    label('gallery.videoReview.textRewriteTiming'),
+    label('gallery.videoReview.selectionStart'),
+    label('gallery.videoReview.selectionEnd'),
+  ];
+  const rangeStart = form.getByRole('textbox', {
+    name: label('gallery.videoReview.selectionStart'),
+    exact: true,
+  });
+  const rangeEnd = form.getByRole('textbox', {
+    name: label('gallery.videoReview.selectionEnd'),
+    exact: true,
+  });
+  await rangeStart.scrollIntoViewIfNeeded();
+  await expect(rangeStart).toBeInViewport();
+  const acceptedStart = await rangeStart.inputValue();
+  await rangeStart.fill('1');
+  await rangeStart.press('Escape');
+  await expect(rangeStart).toHaveValue(acceptedStart);
+  await expect(rangeStart).toBeFocused();
+  await rangeStart.fill('1');
+  await rangeStart.press('Enter');
+  await expect(rangeStart).toHaveValue('1');
+  await rangeStart.fill(acceptedStart);
+  await rangeStart.press('Enter');
+  await expect(rangeStart).toHaveValue(acceptedStart);
+  const initialWidth = await inspectorContentWidth(dialog);
+  for (const width of new Set([initialWidth, 523, 524, 525])) {
+    if (width !== initialWidth) await resizeInspectorContent(page, dialog, width);
+    await rangeEnd.scrollIntoViewIfNeeded();
+    await expect(form.getByText(rangeLabels[0]!, { exact: true })).toBeInViewport();
+    await expect(rangeStart).toBeInViewport();
+    await expect(rangeEnd).toBeInViewport();
+    const labelEdges = await Promise.all(
+      rangeLabels.map((text) =>
+        form.getByText(text, { exact: true }).evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          return range.getBoundingClientRect().left;
+        })
+      )
+    );
+    expect(Math.max(...labelEdges) - Math.min(...labelEdges)).toBeLessThanOrEqual(1);
+    await capture(`text-rewrite-window-${width}.png`);
+  }
+  await resizeInspectorContent(page, dialog, initialWidth);
   await structure.click();
   await expect(structure).toHaveAttribute('aria-checked', 'true');
   await capture('text-rewrite-permissions.png');
@@ -1586,9 +1633,18 @@ for (const variant of [
       );
       expect(runtimeErrors).toEqual([]);
       if (variant.width < 1280) {
-        await dialog
-          .getByRole('slider', { name: label('videoEditor.timeline.zoom'), exact: true })
-          .press('End');
+        const zoom = page.getByRole('slider', {
+          name: label('videoEditor.timeline.zoom'),
+          exact: true,
+        });
+        const viewportMenu = dialog.locator('[data-ui="gallery.videoReview.viewportMenuTrigger"]');
+        if (!(await zoom.isVisible())) await viewportMenu.click();
+        await zoom.press('End');
+        if (
+          (await viewportMenu.isVisible()) &&
+          (await viewportMenu.getAttribute('aria-expanded')) === 'true'
+        )
+          await zoom.press('Escape');
         const viewport = dialog.locator('[data-ui="gallery.videoReview.timelineViewport"]');
         await expect
           .poll(() => viewport.evaluate((element) => element.scrollWidth > element.clientWidth))
@@ -1602,7 +1658,12 @@ for (const variant of [
           path: info.outputPath('text-horizontal-scroll.png'),
           fullPage: false,
         });
-        await button('gallery.videoReview.fit').click();
+        const fit = page.getByRole('button', {
+          name: label('gallery.videoReview.fit'),
+          exact: true,
+        });
+        if (!(await fit.isVisible())) await viewportMenu.click();
+        await fit.click();
       }
       // Reload exercises the actual advanced writer and persisted history, not a test-only text state.
       await page.reload();

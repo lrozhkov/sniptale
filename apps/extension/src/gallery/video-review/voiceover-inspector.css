@@ -187,6 +187,9 @@
   line-height: 18px;
   overflow-wrap: anywhere;
 }
+.review-text-form [data-text-rewrite-window-heading] {
+  padding-inline: 8px;
+}
 .review-text-form-note,
 .review-text-form-status {
   color: var(--sniptale-color-text-secondary);
