@@ -182,10 +182,9 @@ export async function resolveBackupDependencySelection(
     for (const asset of projectAssets) {
       const id = `project-asset:${asset.id}`;
       if (!asset.originMediaId || (!reviewOwners.has(id) && !selectedMediaIds.has(id))) continue;
-      if (options.scope === 'all') videoDependencies.mediaIds.add(asset.originMediaId);
+      videoDependencies.mediaIds.add(asset.originMediaId);
       if (selectedMediaIds.has(asset.originMediaId)) continue;
       selectedMediaIds.add(asset.originMediaId);
-      videoDependencies.mediaIds.add(asset.originMediaId);
       expanded = true;
     }
     for (const workspace of reviews) {
@@ -197,10 +196,9 @@ export async function resolveBackupDependencySelection(
           expanded = true;
         }
         if (!published.has(reference)) continue;
-        if (options.scope === 'all') videoDependencies.mediaIds.add(reference);
+        videoDependencies.mediaIds.add(reference);
         if (selectedMediaIds.has(reference)) continue;
         selectedMediaIds.add(reference);
-        videoDependencies.mediaIds.add(reference);
         expanded = true;
       }
     }

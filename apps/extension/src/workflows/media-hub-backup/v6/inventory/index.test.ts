@@ -81,6 +81,101 @@ beforeEach(() => {
 });
 
 describe('media backup v6 dependency admission', () => {
+  it('omits only independent missing screenshots from a Library backup', async () => {
+    const missing = createMediaLibraryEntry({
+      id: 'missing',
+      source: { kind: 'screenshot' },
+    });
+    const linked = { ...missing, id: 'linked' };
+    const edited = { ...missing, id: 'edited' };
+    const lostWorkspace = {
+      ...missing,
+      id: 'lost-workspace',
+      workspaceRevision: 1,
+      imageContentState: 'edited',
+    };
+    const revisedOriginal = { ...missing, id: 'revised-original', workspaceRevision: 1 };
+    const healthy = { ...missing, id: 'healthy', blob: new Blob(['image']) };
+    const workspace = {
+      document: createPersistedEditorDocumentFixture(createEditorDocumentFixture()),
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 2,
+      lifecycle: createLibraryLifecycle('library', 1),
+      sourceTitle: null,
+      sourceUrl: null,
+    };
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE)
+        return [missing, linked, healthy, edited, lostWorkspace, revisedOriginal];
+      if (store === IMAGE_WORKSPACES_STORE) {
+        return [
+          { ...workspace, aggregateId: 'image-project', sourceMediaId: 'linked' },
+          { ...workspace, aggregateId: 'edited' },
+        ];
+      }
+      return [];
+    });
+    const all = createMediaHubBackupExportOptions({ scope: 'all' });
+    // The mock inventories no files, so the existing linked-original check rejects its result.
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(all, {
+        allowMissingStandaloneScreenshots: true,
+      })
+    ).rejects.toThrow('excluded draft media item');
+    expect(mocks.buildMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({ id: 'linked' }),
+          expect.objectContaining({ id: 'healthy' }),
+          expect.objectContaining({ id: 'edited' }),
+          expect.objectContaining({ id: 'lost-workspace' }),
+          expect.objectContaining({ id: 'revised-original' }),
+        ],
+      })
+    );
+
+    const selected = createMediaHubBackupExportOptions({
+      scope: 'selected',
+      selected: { mediaAssetIds: ['missing'], scenarioProjectIds: [], videoProjectIds: [] },
+    });
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(selected, {
+        allowMissingStandaloneScreenshots: true,
+      })
+    ).resolves.toMatchObject({ skippedScreenshotCount: 1 });
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(selected, {
+        allowMissingStandaloneScreenshots: true,
+        requireSelected: true,
+      })
+    ).rejects.toThrow('selected backup item is missing');
+    expect(mocks.buildMedia).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        items: expect.arrayContaining([expect.objectContaining({ id: 'missing' })]),
+      })
+    );
+  });
+
+  it('rejects an omission if the screenshot gained an in-place workspace during preparation', async () => {
+    const missing = createMediaLibraryEntry({ id: 'missing', source: { kind: 'screenshot' } });
+    const workspaces: unknown[] = [];
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE) return [missing];
+      if (store === IMAGE_WORKSPACES_STORE) return [...workspaces];
+      return [];
+    });
+    mocks.buildMedia.mockImplementationOnce(async () => {
+      workspaces.push({ aggregateId: 'missing' });
+      return [];
+    });
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(createMediaHubBackupExportOptions(), {
+        allowMissingStandaloneScreenshots: true,
+      })
+    ).rejects.toThrow('Image project inventory changed');
+  });
+
   it.each(['all', 'selected'] as const)(
     'refuses malformed linked project metadata for a %s backup',
     async (scope) => {

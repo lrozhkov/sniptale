@@ -24,11 +24,15 @@ vi.mock('./video-projects', () => ({
 }));
 
 import {
+  MEDIA_LIBRARY_STORE,
+  PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
   SCENARIO_PROJECTS_STORE,
   VIDEO_PROJECTS_STORE,
 } from '../../../../composition/persistence/infrastructure/indexed-db/core';
 import {
+  createMediaLibraryEntry,
+  createProjectAssetEntry,
   createVideoProjectEntry,
   createVideoProjectEntryWithMediaClip,
 } from '../../../../composition/persistence/projects/index.test-support';
@@ -227,6 +231,39 @@ it('requires the original Library identity of a frozen video representation', as
   );
   await expect(buildMediaHubBackupExportPlanFromLibraryV6(options())).rejects.toThrow(
     'requires an excluded draft media item: original-image'
+  );
+});
+
+it('retains a frozen asset origin as required even when it was selected explicitly', async () => {
+  const video = createVideoProjectEntryWithMediaClip();
+  video.id = 'project-1';
+  video.project.id = 'project-1';
+  video.project.assets[0]!.source = { kind: 'project-asset', projectAssetId: 'private' };
+  const privateAsset = createProjectAssetEntry({ id: 'private', originMediaId: 'original-image' });
+  const missing = createMediaLibraryEntry({ id: 'original-image', source: { kind: 'screenshot' } });
+  mocks.db.getAll.mockImplementation(async (store: string) => {
+    if (store === VIDEO_PROJECTS_STORE) return [video];
+    if (store === PROJECT_ASSETS_STORE) return [privateAsset];
+    if (store === MEDIA_LIBRARY_STORE) return [missing];
+    return [];
+  });
+  const selected = createMediaHubBackupExportOptions({
+    scope: 'selected',
+    selected: {
+      mediaAssetIds: ['original-image'],
+      scenarioProjectIds: [],
+      videoProjectIds: ['project-1'],
+    },
+  });
+  await expect(
+    buildMediaHubBackupExportPlanFromLibraryV6(selected, {
+      allowMissingStandaloneScreenshots: true,
+    })
+  ).rejects.toThrow('requires an excluded draft media item: original-image');
+  expect(mocks.buildMedia).toHaveBeenCalledWith(
+    expect.objectContaining({
+      items: [expect.objectContaining({ id: 'original-image' })],
+    })
   );
 });
 

@@ -6773,6 +6773,8 @@
       "textBody": "List text inputs keep their usual shortcuts. Escape in search returns to the list and preserves the query. Menus and dialogs take priority over list commands. Arrows and Space control materials only when a card or row is focused; buttons inside keep their own behavior."
     },
     "backupExportModal": {
+      "completed": "Backup created",
+      "skippedScreenshots": "Screenshots skipped: {count}. Their files are missing.",
       "badge": "Backup",
       "title": "Create a backup",
       "description": "Choose which Library data to include in the backup.",

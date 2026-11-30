@@ -61,12 +61,15 @@ it('renders a canonical product modal with title, description, children, and clo
 });
 
 it('forwards modal sizing to the canonical product modal', () => {
+  const onKeyDown = vi.fn();
   act(() => {
     root?.render(
       <GalleryModalFrame
         title="Default title"
         description="Default description"
         maxWidthClassName="max-w-md"
+        labelledBy="modal-title"
+        onKeyDown={onKeyDown}
         onClose={vi.fn()}
       >
         <div>body</div>
@@ -78,5 +81,8 @@ it('forwards modal sizing to the canonical product modal', () => {
   expect(panel?.className).toContain('sniptale-modal');
   expect(panel?.className).toContain('sniptale-compact-workspace');
   expect(panel?.className).not.toContain('rounded-[16px]');
+  expect(panel?.getAttribute('aria-labelledby')).toBe('modal-title');
+  act(() => panel?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
+  expect(onKeyDown).toHaveBeenCalledOnce();
   expect(container?.querySelector('.sniptale-modal-title-sm')?.textContent).toBe('Default title');
 });

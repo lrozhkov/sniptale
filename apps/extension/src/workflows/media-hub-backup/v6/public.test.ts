@@ -10,10 +10,14 @@ const io = vi.hoisted(() => ({
   write: vi.fn(),
   abort: vi.fn(),
   backfill: vi.fn(),
+  recover: vi.fn(),
   pick: vi.fn(),
 }));
 vi.mock('../../../composition/persistence/scenario/library-publication', () => ({
   backfillScenarioLibraryAssets: io.backfill,
+}));
+vi.mock('../../../composition/persistence/asset-publication-recovery', () => ({
+  recoverAssetPublications: io.recover,
 }));
 vi.mock('../../../composition/archive-transfer', () => ({
   createDirectFileSink: io.pick,
@@ -33,11 +37,12 @@ vi.mock('../../../composition/persistence/scenario/resource-sessions', () => ({
 vi.mock('../../sync-transfer/native-residency', () => ({
   needsNativeEditingPreparation: io.needsPreparation,
 }));
-import { exportMediaHubBackup } from './public';
+import { exportMediaHubBackup, inspectLocalMediaHubBackup } from './public';
 beforeEach(() => {
   vi.clearAllMocks();
   io.active = false;
   io.needsPreparation.mockResolvedValue(false);
+  io.abort.mockResolvedValue(undefined);
   io.pick.mockImplementation(async () => ({ abort: io.abort }));
   io.inventory.mockImplementation(async () => {
     expect(io.active).toBe(true);
@@ -57,6 +62,43 @@ it('protects physical scenario objects from inventory through completion of arch
   expect(io.write).toHaveBeenCalledOnce();
   expect(io.active).toBe(false);
   expect(io.abort).not.toHaveBeenCalled();
+});
+
+it('reports screenshot omissions in the Library summary and only after a successful write', async () => {
+  const plan = {
+    skippedScreenshotCount: 2,
+    roots: [],
+    manifest: {
+      totals: {
+        bytes: 100,
+        rootsByProfile: { libraryItems: 1, scenarioProjects: 0, videoProjects: 0 },
+      },
+    },
+  };
+  io.inventory.mockResolvedValue(plan);
+  await expect(inspectLocalMediaHubBackup()).resolves.toMatchObject({
+    skippedScreenshotCount: 2,
+    assetCount: 1,
+  });
+  const onSkippedScreenshots = vi.fn();
+  io.write.mockRejectedValueOnce(new Error('Write refused'));
+  await expect(exportMediaHubBackup({}, { onSkippedScreenshots })).rejects.toThrow('Write refused');
+  expect(onSkippedScreenshots).not.toHaveBeenCalled();
+  await exportMediaHubBackup({}, { onSkippedScreenshots });
+  expect(onSkippedScreenshots).toHaveBeenCalledExactlyOnceWith(2);
+  expect(io.write.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    onSkippedScreenshots.mock.invocationCallOrder[0]!
+  );
+});
+
+it('keeps connected native backups strict even with a Library omission callback', async () => {
+  await exportMediaHubBackup({}, { requirePreparedNative: true, onSkippedScreenshots: vi.fn() });
+  expect(io.inventory).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      allowMissingStandaloneScreenshots: false,
+    })
+  );
 });
 it('releases backup protection and aborts the sink on a failed writer', async () => {
   io.write.mockImplementationOnce(async () => {

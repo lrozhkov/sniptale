@@ -93,7 +93,10 @@ export async function inspectLocalMediaHubBackup(
   const options = createMediaHubBackupExportOptions(rawOptions);
   const prepareRoot = productBackupPreparation();
   const plan = await runWithScenarioResourceRead(() =>
-    buildMediaHubBackupExportPlanFromLibraryV6(options, { prepareRoot })
+    buildMediaHubBackupExportPlanFromLibraryV6(options, {
+      prepareRoot,
+      allowMissingStandaloneScreenshots: true,
+    })
   );
   const summary = plan.roots.reduce(
     (total, root) => ({
@@ -134,6 +137,9 @@ export async function inspectLocalMediaHubBackup(
     recordingCount: summary.recordingCount,
     savedViewCount,
     scenarioProjectCount: rootsByProfile.scenarioProjects,
+    ...(plan.skippedScreenshotCount > 0
+      ? { skippedScreenshotCount: plan.skippedScreenshotCount }
+      : {}),
     selectedCount:
       options.scope === 'selected'
         ? (options.selected?.mediaAssetIds.length ?? 0) +
@@ -155,6 +161,7 @@ export async function exportMediaHubBackup(
     requirePreparedNative?: boolean;
     filename?: string;
     onProgress?: (progress: ArchiveTransferProgress) => void;
+    onSkippedScreenshots?: (count: number) => void;
     signal?: AbortSignal;
   } = {}
 ): Promise<void> {
@@ -178,6 +185,8 @@ export async function exportMediaHubBackup(
       const plan = await buildMediaHubBackupExportPlanFromLibraryV6(options, {
         ...runtime,
         prepareRoot,
+        allowMissingStandaloneScreenshots:
+          runtime.onSkippedScreenshots !== undefined && !runtime.requirePreparedNative,
       });
       await exportMediaHubBackupV6({
         plan,
@@ -185,6 +194,8 @@ export async function exportMediaHubBackup(
         ...(runtime.onProgress ? { onProgress: runtime.onProgress } : {}),
         ...(runtime.signal ? { signal: runtime.signal } : {}),
       });
+      if (plan.skippedScreenshotCount > 0)
+        runtime.onSkippedScreenshots?.(plan.skippedScreenshotCount);
     } catch (error) {
       await sink.abort(error).catch(() => undefined);
       throw error;

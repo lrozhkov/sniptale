@@ -11,6 +11,7 @@ it('keeps pending backup export state on the gallery app surface contract', () =
     options: MediaHubBackupExportOptions;
     summary: MediaHubLocalBackupSummary | null;
     preparation?: RetainedLibraryPlan;
+    skippedScreenshotCount?: number;
   }>();
   expectTypeOf<
     GalleryAppState['storage']['pendingExport']

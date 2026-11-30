@@ -13,6 +13,7 @@ export interface ImportConflictModalProps {
 }
 
 export interface BackupExportModalProps {
+  skippedScreenshotCount?: number;
   options: MediaHubBackupExportOptions;
   summary: MediaHubLocalBackupSummary | null;
   preparation?: RetainedLibraryPlan;
