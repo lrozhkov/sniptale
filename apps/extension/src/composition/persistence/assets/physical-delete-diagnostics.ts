@@ -35,9 +35,10 @@ export function createPhysicalDeleteReplayDiagnostics(lockRequestedAt: number) {
     },
     outcome(id: string, value: DeleteOutcome) {
       candidates.add(id);
-      outcomes.set(id, value);
+      if (outcomes.get(id) !== 'deleted') outcomes.set(id, value);
     },
     detail(input: MaintenanceLogInput) {
+      if (input.code === 'deleted') return;
       if (details.length === MAX_REPLAY_DETAILS && input.code === 'delete-failed') details.pop();
       if (details.length < MAX_REPLAY_DETAILS) details.push(input);
     },

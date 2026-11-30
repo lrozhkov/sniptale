@@ -96,7 +96,7 @@ it('retries durable physical deletes and reports time spent in each physical rep
   expect(mocks.deleteObject).toHaveBeenCalledWith('orphan-1');
   expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
   expect(mocks.recoverStandalone).toHaveBeenCalledOnce();
-  expect(postMessage).toHaveBeenCalledWith(
+  expect(postMessage).not.toHaveBeenCalledWith(
     expect.objectContaining({
       kind: 'maintenance',
       input: expect.objectContaining({
@@ -152,7 +152,7 @@ it('preserves offscreen summary admission for a large replay and its immediate r
   });
   expect(inputs[32]).toMatchObject({ code: 'replayed', counts: { intents: 1, deleted: 1 } });
   expect(inputs[31]).toMatchObject({ code: 'delete-failed' });
-  expect(inputs).toHaveLength(34);
+  expect(inputs).toHaveLength(33);
   for (const operation of operations)
     expect(harness.get('asset_operations', operation.operationId)).toBeUndefined();
 });

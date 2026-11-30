@@ -84,14 +84,7 @@ async function runLibraryMaintenance(
           }
           throw error;
         });
-        if (result.movedCount > 0) {
-          void maintenanceLog.append({
-            operation: 'drafts',
-            code: 'moved-to-trash',
-            counts: { moved: result.movedCount, retained: result.retainedCount },
-          });
-          publishMediaHubLibraryChanged('cleanup', result.movedIds);
-        }
+        if (result.movedCount > 0) publishMediaHubLibraryChanged('cleanup', result.movedIds);
       },
     ],
     [

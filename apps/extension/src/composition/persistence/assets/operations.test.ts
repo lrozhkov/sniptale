@@ -487,9 +487,7 @@ it('retains the failing and unprocessed intents after a partial replay batch', a
   expect(mocks.log).toHaveBeenCalledWith(
     expect.objectContaining({ code: 'delete-failed', counts: { deleted: 0, failed: 2 } })
   );
-  expect(mocks.log).toHaveBeenCalledWith(
-    expect.objectContaining({ code: 'deleted', counts: { deleted: 1 } })
-  );
+  expect(mocks.log).not.toHaveBeenCalledWith(expect.objectContaining({ code: 'deleted' }));
   expect(db.getAll).not.toHaveBeenCalled();
   expect(db.delete.mock.calls).toEqual([['asset_operations', 'delete-a']]);
   expect(mocks.deleteObject.mock.calls).toEqual([['a'], ['b']]);
@@ -524,6 +522,30 @@ it('reports one outcome per candidate when two physical-delete intents share ret
     invalidReason: 'opfs-incomplete-ready-index',
     counts: { intents: 2, candidates: 1, deleted: 0, retained: 1, absent: 0, failed: 0 },
   });
+});
+
+it('preserves a completed shared deletion in the summary when a later intent fails', async () => {
+  const { db } = installMutationHarness();
+  const intents = ['first', 'second'].map((operationId) => ({
+    ...buildPhysicalDeleteOperation(['shared']),
+    operationId,
+  }));
+  mocks.deleteObject.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('I/O error'));
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(performance.now());
+  diagnostics.inventory(intents);
+
+  await expect(completePhysicalDeleteOperations(intents, undefined, diagnostics)).rejects.toThrow(
+    'I/O error'
+  );
+  expect(db.delete.mock.calls).toEqual([['asset_operations', 'first']]);
+  expect(diagnostics.summary(true)).toMatchObject({
+    code: 'failed',
+    counts: { intents: 2, candidates: 1, deleted: 1 },
+  });
+  diagnostics.appendDetails(mocks.log);
+  expect(mocks.log).toHaveBeenCalledWith(
+    expect.objectContaining({ code: 'delete-failed', counts: { deleted: 0, failed: 1 } })
+  );
 });
 
 it('reports a corrupt selected OPFS manifest and preserves the original refusal and intent', async () => {

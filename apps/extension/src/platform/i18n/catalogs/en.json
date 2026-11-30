@@ -399,6 +399,7 @@
         "delete-failed": "Physical deletion failed. Intent retained for retry.",
         "moved-to-trash": "Drafts were moved to Trash. Their files were retained.",
         "expired": "Expired materials were automatically deleted.",
+        "recording-protected": "The original recording is permanent or has not reached its retention deadline.",
         "in-use": "Material is in use or dependencies are uncertain. Automatic deletion skipped."
       }
     },

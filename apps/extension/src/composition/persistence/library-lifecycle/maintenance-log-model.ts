@@ -80,6 +80,10 @@ const MAINTENANCE_LOG_CODES = {
     status: 'completed',
     message: 'Expired Library materials were automatically deleted.',
   },
+  'recording-protected': {
+    status: 'blocked',
+    message: 'The original recording is permanent or has not reached its retention deadline.',
+  },
   'in-use': {
     status: 'blocked',
     message:

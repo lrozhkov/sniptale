@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
   pages: vi.fn(),
   recoverSnapshot: vi.fn(),
+  log: vi.fn(),
 }));
 vi.mock('./draft-candidates', async (original) => ({
   ...(await original<typeof import('./draft-candidates')>()),
@@ -49,7 +50,7 @@ vi.mock('./project-retention', () => ({ repairTemporaryProjectLifecycles: async 
 vi.mock('../media-library/delete-cascade.recovery', () => ({
   recoverMediaSourcePublications: mocks.recoverSnapshot,
 }));
-vi.mock('./maintenance-log', () => ({ createMaintenanceLog: () => ({ append: async () => {} }) }));
+vi.mock('./maintenance-log', () => ({ createMaintenanceLog: () => ({ append: mocks.log }) }));
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -120,6 +121,11 @@ it('checks unknown references and materializes the same review only once per exp
     formatVersion: 999,
   });
   await expect(cleanupDrafts(args)).resolves.toMatchObject({ movedCount: 0, retainedCount: 129 });
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'drafts', code: 'invalid', counts: { retained: 64 } }],
+    [{ operation: 'drafts', code: 'invalid', counts: { retained: 64 } }],
+    [{ operation: 'drafts', code: 'invalid', counts: { retained: 1 } }],
+  ]);
   const calls = f.indexReads.mock.calls;
   expect(
     calls.filter(
@@ -399,6 +405,24 @@ it('preserves the first committed batch when the next candidate page fails and r
   });
 });
 
+it('does not publish outcomes from before an erasure between candidate pages', async () => {
+  const f = fixture(65);
+  mocks.pages.mockImplementationOnce(async function* () {
+    yield f.media.slice(0, 64);
+    expect(mocks.log).toHaveBeenCalledWith({
+      operation: 'drafts',
+      code: 'moved-to-trash',
+      counts: { moved: 64, retained: 0 },
+    });
+    for (const rows of f.rows.values()) rows.clear();
+    mocks.log.mockClear();
+    yield f.media.slice(64);
+  });
+
+  await expect(cleanupDrafts(args)).resolves.toMatchObject({ movedCount: 64 });
+  expect(mocks.log).not.toHaveBeenCalled();
+});
+
 it('rolls back every staged move in the failed batch before an explicit retry', async () => {
   let writes = 0;
   let fail = true;
@@ -661,7 +685,9 @@ it('checks a legacy project-asset mirror key against retained history inside the
 it('retains a draft with a pending snapshot publication and moves the rest of the batch', async () => {
   const f = fixture(3);
   const [first, snapshot, last] = f.media;
+  snapshot!.kind = 'web-archive';
   snapshot!.source = { kind: 'web-snapshot', snapshotId: 'unavailable' };
+  delete snapshot!.imageContentState;
   mocks.recoverSnapshot.mockRejectedValueOnce(
     new MediaAssetDeletionBlockedError('pending-publication')
   );
@@ -673,4 +699,44 @@ it('retains a draft with a pending snapshot publication and moves the rest of th
   });
   expect(mocks.recoverSnapshot).toHaveBeenCalledExactlyOnceWith(snapshot);
   expect(f.rows.get('media_library')!.get(snapshot!.id)).toEqual(snapshot);
+  expect(mocks.log).toHaveBeenCalledWith({
+    operation: 'drafts',
+    code: 'publication',
+    counts: { retained: 1 },
+  });
+  expect(mocks.log).toHaveBeenCalledWith({
+    operation: 'drafts',
+    code: 'moved-to-trash',
+    counts: { moved: 2, retained: 1 },
+  });
+});
+
+it('retains a draft with a damaged private asset and moves unrelated drafts in the same transaction', async () => {
+  const f = fixture(3);
+  const [first, damaged, last] = f.media;
+  const assets = f.rows.get('project_assets')!;
+  assets.set('damaged-asset', { id: 'damaged-asset', originMediaId: damaged!.id });
+
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 2,
+    movedIds: [first!.id, last!.id],
+    retainedCount: 1,
+  });
+  const media = f.rows.get('media_library')!;
+  expect(media.get(damaged!.id)).toEqual(damaged);
+  for (const id of [first!.id, last!.id])
+    expect(media.get(id)).toMatchObject({ lifecycle: { trashedAt: now } });
+  expect(mocks.log).toHaveBeenCalledWith({
+    operation: 'drafts',
+    code: 'invalid',
+    counts: { retained: 1 },
+  });
+  expect(f.rows.get('asset_operations')!.size).toBe(0);
+
+  f.rows.get('project_assets')!.delete('damaged-asset');
+  await expect(cleanupDrafts(args)).resolves.toEqual({
+    movedCount: 1,
+    movedIds: [damaged!.id],
+    retainedCount: 0,
+  });
 });
