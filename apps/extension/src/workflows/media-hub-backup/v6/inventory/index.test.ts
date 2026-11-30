@@ -1,3 +1,4 @@
+import { createGuideProject } from '../../../../features/scenario/project/public';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -629,3 +630,69 @@ it('does not inspect unrelated visual catalogue for an explicitly selected suppo
   expect(result.roots).toHaveLength(1);
   expect(mocks.buildEffects).not.toHaveBeenCalled();
 });
+
+it.each([false, true])(
+  'omits an unreadable stored root only when the frozen Scenario does not borrow it: borrowed=%s',
+  async (borrowed) => {
+    const unavailable = createMediaLibraryEntry({
+      id: 'backup-audio',
+      kind: 'audio',
+      source: { kind: 'stored-asset', assetId: 'missing-bytes' },
+    });
+    const failure = new Error('Audio source is unavailable');
+    mocks.db.getAll.mockImplementation(async (store: string) =>
+      store === MEDIA_LIBRARY_STORE ? [unavailable] : []
+    );
+    mocks.buildMedia.mockImplementationOnce(async (inventory) => {
+      expect(inventory.onRootFailure(inventory.items[0], failure)).toBe(true);
+      return [];
+    });
+    if (borrowed) {
+      const id = 'scenario';
+      const asset = {
+        borrowedMediaId: unavailable.id,
+        createdAt: 1,
+        galleryAssetId: null,
+        height: null,
+        id: 'borrowed-audio',
+        mimeType: 'audio/wav',
+        projectId: id,
+        size: 4,
+        width: null,
+      };
+      mocks.buildScenarios.mockResolvedValueOnce([
+        {
+          descriptor: {
+            rootKind: 'scenario-project',
+            rootId: id,
+            metadataPath: '_sniptale/metadata/scenario.json',
+            objectCount: 1,
+            totalBytes: 4,
+          },
+          load: async () => ({
+            objects: [],
+            metadata: {
+              entry: {
+                createdAt: 1,
+                id,
+                project: createGuideProject('Scenario', id, 1),
+                updatedAt: 1,
+                workspaceRevision: 1,
+              },
+              assets: [{ entry: asset, objectId: 'source' }],
+              exportThumbnails: [],
+              exports: [],
+              stepDocuments: [],
+            },
+          }),
+        },
+      ]);
+    }
+    const result = buildMediaHubBackupExportPlanFromLibraryV6(
+      createMediaHubBackupExportOptions({ scope: 'all' }),
+      { allowPartialLibraryBackup: true }
+    );
+    if (borrowed) await expect(result).rejects.toBe(failure);
+    else await expect(result).resolves.toMatchObject({ omittedRootCount: 1 });
+  }
+);

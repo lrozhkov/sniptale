@@ -25,7 +25,12 @@ import {
 import { collectVideoProjectReferences } from '../../../../composition/persistence/library-lifecycle/references';
 import { createRecordingMediaId } from '../../../../features/media-hub/media-id';
 import { scenarioLibraryMediaId } from '../../../../composition/persistence/scenario/library-publication';
-import type { MediaHubBackupExportOptions } from '../contracts';
+import type { MediaHubBackupExportOptions, MediaHubBackupRootInventoryItem } from '../contracts';
+import { parsePortableMediaMetadata } from '../root-codecs/media';
+import {
+  parsePortableScenarioProjectMetadata,
+  parsePortableVideoProjectMetadata,
+} from '../root-codecs/projects';
 import type { VideoProjectEntry } from '../../../../composition/persistence/projects/contracts';
 import { collectVideoProjectWorkspaceSources } from '../../../../composition/persistence/projects/history-contracts';
 
@@ -178,35 +183,36 @@ export async function resolveBackupDependencySelection(
     for (const workspace of reviews)
       if (workspace.sourceMediaId) reviewOwners.add(workspace.aggregateId);
   }
-  const projectAssets = (await db.getAll(PROJECT_ASSETS_STORE)).flatMap((raw) => {
-    const entry = parseProjectAssetEntry(raw);
-    return entry ? [entry] : [];
-  });
-  let expanded = true;
-  while (expanded) {
-    expanded = false;
-    for (const asset of projectAssets) {
-      const id = `project-asset:${asset.id}`;
-      if (!asset.originMediaId || (!reviewOwners.has(id) && !selectedMediaIds.has(id))) continue;
-      videoDependencies.mediaIds.add(asset.originMediaId);
-      if (selectedMediaIds.has(asset.originMediaId)) continue;
-      selectedMediaIds.add(asset.originMediaId);
-      expanded = true;
-    }
-    for (const workspace of reviews) {
-      if (!reviewOwners.has(workspace.aggregateId) && !selectedMediaIds.has(workspace.aggregateId))
-        continue;
-      for (const reference of collectReviewAssetReferences(workspace)) {
-        if (!reviewOwners.has(reference)) {
-          reviewOwners.add(reference);
-          expanded = true;
-        }
-        if (!published.has(reference)) continue;
-        videoDependencies.mediaIds.add(reference);
-        if (selectedMediaIds.has(reference)) continue;
-        selectedMediaIds.add(reference);
-        expanded = true;
-      }
+  const origins = new Map<string, string>(
+    (await db.getAll(PROJECT_ASSETS_STORE)).flatMap((raw) => {
+      const entry = parseProjectAssetEntry(raw);
+      return entry?.originMediaId
+        ? [[`project-asset:${entry.id}`, entry.originMediaId] as const]
+        : [];
+    })
+  );
+  const reviewById = new Map(reviews.map((workspace) => [workspace.aggregateId, workspace]));
+  const visited = new Set([...selectedMediaIds, ...reviewOwners]);
+  const pending = [...visited];
+  const visit = (id: string) => {
+    if (visited.has(id)) return;
+    visited.add(id);
+    pending.push(id);
+  };
+  const requireMedia = (id: string) => {
+    videoDependencies.mediaIds.add(id);
+    selectedMediaIds.add(id);
+    visit(id);
+  };
+  for (const id of pending) {
+    const origin = origins.get(id);
+    if (origin) requireMedia(origin);
+
+    const workspace = reviewById.get(id);
+    if (!workspace) continue;
+    for (const reference of collectReviewAssetReferences(workspace)) {
+      if (published.has(reference)) requireMedia(reference);
+      else visit(reference);
     }
   }
   return {
@@ -216,4 +222,48 @@ export async function resolveBackupDependencySelection(
       selected: [...selectedScenarioIds],
     },
   };
+}
+
+/** Check the frozen export roots before an unavailable Library source can be omitted. */
+export async function assertFailedMediaSourcesAreIndependent(args: {
+  failures: ReadonlyMap<string, unknown>;
+  media: readonly MediaHubBackupRootInventoryItem[];
+  scenarios: readonly MediaHubBackupRootInventoryItem[];
+  videos: readonly MediaHubBackupRootInventoryItem[];
+  admittedVideoProjects: readonly VideoProjectEntry[];
+}): Promise<void> {
+  if (!args.failures.size) return;
+  const check = (id: string | null | undefined) => {
+    if (id && args.failures.has(id)) throw args.failures.get(id);
+  };
+  for (const root of args.media) {
+    const { metadata } = await root.load();
+    const item = parsePortableMediaMetadata(metadata, { allowLibraryRelationships: true });
+    check(item.linkedSourceMediaId);
+    check(item.projectAsset?.originMediaId);
+    for (const asset of item.reviewAssets ?? []) {
+      check(asset.libraryMediaId);
+      check(asset.entry.originMediaId);
+    }
+  }
+  for (const root of args.scenarios) {
+    const { metadata } = await root.load();
+    for (const { entry } of parsePortableScenarioProjectMetadata(metadata).assets) {
+      check(entry.borrowedMediaId);
+      check(entry.galleryAssetId);
+      check(scenarioLibraryMediaId(entry.id));
+    }
+  }
+  for (const entry of args.admittedVideoProjects) {
+    const references = collectVideoProjectReferences(entry);
+    for (const id of references.libraryMediaIds) check(id);
+    for (const id of references.recordingIds) check(createRecordingMediaId(id));
+  }
+  for (const root of args.videos) {
+    const { metadata } = await root.load();
+    for (const asset of parsePortableVideoProjectMetadata(metadata).projectAssets) {
+      check(asset.entry.originMediaId);
+      check(asset.libraryMediaId);
+    }
+  }
 }

@@ -17,7 +17,10 @@ import { buildEffectBundleRootInventory } from './effect-bundles';
 import { buildMediaRootInventory } from './media';
 import { buildScenarioProjectRootInventory } from './scenario-projects';
 import { buildVideoProjectRootInventory } from './video-projects';
-import { resolveBackupDependencySelection } from './scenario-dependencies';
+import {
+  assertFailedMediaSourcesAreIndependent,
+  resolveBackupDependencySelection,
+} from './scenario-dependencies';
 import { MEDIA_HUB_BACKUP_SHARED_LAYOUT } from '../layout';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseImageWorkspaceEntry } from '../../../../composition/persistence/image-workspaces/parser';
@@ -28,6 +31,7 @@ interface LibraryInventoryAdmission {
   prepareRoot?: MediaHubBackupRootPreparation;
   archive?: boolean;
   allowPartialLibraryBackup?: boolean;
+  signal?: AbortSignal;
 }
 
 function selectLinkedImageProjects(workspaces: unknown[], selected: ReadonlySet<string> | null) {
@@ -167,6 +171,12 @@ async function collectNativeLibraryRoots(
   for (const id of linkedOriginalIds) coveredProjectMediaIds.delete(id);
   for (const id of dependencies.media.required) missingScreenshots.delete(id);
   for (const id of coveredProjectMediaIds) missingScreenshots.delete(id);
+  const failedStoredMedia = new Map<string, unknown>();
+  const workspaceIds = new Set(
+    [...workspaces, ...reviewWorkspaceHeads].flatMap((row) =>
+      isRecord(row) && typeof row['aggregateId'] === 'string' ? [row['aggregateId']] : []
+    )
+  );
   const media = await buildMediaRootInventory({
     cursorStore: createRecordingCursorTrajectoryStore({
       database: async () => db,
@@ -186,6 +196,24 @@ async function collectNativeLibraryRoots(
     items: items.filter((item) => !missingScreenshots.has(item.id)),
     options: effectiveOptions,
     ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
+    ...(allowPartial
+      ? {
+          onRootFailure(item: (typeof items)[number], error: unknown) {
+            admission.signal?.throwIfAborted();
+            if (
+              item.source.kind !== 'stored-asset' ||
+              item.savedIndependently === false ||
+              item.imageContentState === 'edited' ||
+              (item.workspaceRevision ?? 0) !== 0 ||
+              workspaceIds.has(item.id) ||
+              dependencies.media.required.has(item.id)
+            )
+              return false;
+            failedStoredMedia.set(item.id, error);
+            return true;
+          },
+        }
+      : {}),
     paths,
   });
   const exportedMediaIds = new Set(media.map((root) => root.descriptor.rootId));
@@ -205,6 +233,13 @@ async function collectNativeLibraryRoots(
     options: effectiveOptions,
     ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
     paths,
+  });
+  await assertFailedMediaSourcesAreIndependent({
+    failures: failedStoredMedia,
+    media,
+    scenarios: scenarioProjects,
+    videos: videoProjects,
+    admittedVideoProjects,
   });
   const exportedScenarioIds = new Set(scenarioProjects.map((root) => root.descriptor.rootId));
   const missingScenarioDependency = [...dependencies.scenarios.required].find(
@@ -236,7 +271,8 @@ async function collectNativeLibraryRoots(
           (workspace) =>
             isRecord(workspace) &&
             typeof workspace['aggregateId'] === 'string' &&
-            missingScreenshots.has(workspace['aggregateId'])
+            (missingScreenshots.has(workspace['aggregateId']) ||
+              failedStoredMedia.has(workspace['aggregateId']))
         )
       )
         throw new Error('Image project inventory changed during backup preparation.');
@@ -250,7 +286,7 @@ async function collectNativeLibraryRoots(
     media,
     scenarioProjects,
     videoProjects,
-    omittedRootCount: missingScreenshots.size + omittedVideoProjects,
+    omittedRootCount: missingScreenshots.size + failedStoredMedia.size + omittedVideoProjects,
   };
 }
 

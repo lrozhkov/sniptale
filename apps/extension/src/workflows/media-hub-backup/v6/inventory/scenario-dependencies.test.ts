@@ -24,6 +24,7 @@ vi.mock('./video-projects', () => ({
 }));
 
 import {
+  initDB,
   MEDIA_LIBRARY_STORE,
   PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
@@ -39,6 +40,7 @@ import {
 import { createGuideProject } from '../../../../features/scenario/project/public';
 import { createMediaHubBackupExportOptions } from '../options';
 import { buildMediaHubBackupExportPlanFromLibraryV6 } from './index';
+import { resolveBackupDependencySelection } from './scenario-dependencies';
 
 function options() {
   return createMediaHubBackupExportOptions({
@@ -317,4 +319,42 @@ it('selects the original Library card for a private imported scenario snapshot',
       })
     )
   ).rejects.toThrow('requires an excluded draft media item: original-image');
+});
+
+it('visits dependency identities once on a reverse-ordered origin chain', async () => {
+  const length = 250;
+  const ids = Array.from({ length }, (_, index) => `project-asset:graph-origin-${index}`);
+  const rows = ids
+    .slice(0, -1)
+    .map((_, index) =>
+      createProjectAssetEntry({
+        id: `graph-origin-${index}`,
+        originMediaId: `project-asset:graph-origin-${index + 1}`,
+      })
+    )
+    .reverse();
+  mocks.db.getAll.mockImplementation(async (store: string) =>
+    store === PROJECT_ASSETS_STORE ? rows : []
+  );
+  const selection = createMediaHubBackupExportOptions({
+    scope: 'selected',
+    selected: { mediaAssetIds: [ids[0]!], scenarioProjectIds: [], videoProjectIds: [] },
+  });
+  const has = Set.prototype.has;
+  let probes = 0;
+  const observed = vi.spyOn(Set.prototype, 'has').mockImplementation(function (
+    this: Set<unknown>,
+    key: unknown
+  ) {
+    if (typeof key === 'string' && key.startsWith('project-asset:graph-origin-')) probes++;
+    return has.call(this, key);
+  });
+  try {
+    const result = await resolveBackupDependencySelection(await initDB(), selection);
+    expect(new Set(result.media.selected)).toEqual(new Set(ids));
+    expect(result.media.required).toEqual(new Set(ids.slice(1)));
+    expect(probes).toBeLessThan(length * 12);
+  } finally {
+    observed.mockRestore();
+  }
 });
