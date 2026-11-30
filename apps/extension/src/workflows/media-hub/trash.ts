@@ -88,17 +88,21 @@ async function withTrashPublicationResources(
 
 export async function moveLibraryItemsToTrash(targets: LibraryTrashTarget[]): Promise<void> {
   await withTrashPublicationResources(targets, () => moveStoredItemsToTrash(targets));
-  publishMediaHubLibraryChanged(
-    'update',
-    targets.map((target) => target.id)
-  );
+  publishTrashLifecycleChange(targets);
 }
 
 export async function restoreLibraryTrashItems(targets: LibraryTrashTarget[]): Promise<void> {
   await withTrashPublicationResources(targets, () => restoreStoredItemsFromTrash(targets));
+  publishTrashLifecycleChange(targets);
+}
+
+function publishTrashLifecycleChange(targets: readonly LibraryTrashTarget[]): void {
   publishMediaHubLibraryChanged(
     'update',
-    targets.map((target) => target.id)
+    targets.map((target) => target.id),
+    targets.length > 0 && targets.every((target) => target.kind === 'media')
+      ? 'media-lifecycle'
+      : undefined
   );
 }
 

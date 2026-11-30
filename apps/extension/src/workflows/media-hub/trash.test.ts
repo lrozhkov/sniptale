@@ -174,6 +174,17 @@ it('purges only expired trash by admission time and retains referenced media', a
   );
 });
 
+it('publishes row events only for committed media-only lifecycle commands', async () => {
+  const media = { kind: 'media' as const, id: 'file' };
+  const project = { kind: 'scenario-project' as const, id: 'project' };
+  await moveLibraryItemsToTrash([media]);
+  await restoreLibraryTrashItems([media, project]);
+  expect(mocks.publish.mock.calls).toEqual([
+    ['update', ['file'], 'media-lifecycle'],
+    ['update', ['file', 'project'], undefined],
+  ]);
+});
+
 it('revalidates trash admission before invoking any destructive owner', async () => {
   mocks.guard.mockRejectedValueOnce(new Error('restored'));
   await expect(

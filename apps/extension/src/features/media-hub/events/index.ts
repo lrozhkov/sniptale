@@ -7,7 +7,7 @@ type MediaHubLibraryChangeReason = 'create' | 'update' | 'delete' | 'import' | '
 interface MediaHubLibraryChangedEvent {
   type: 'library-changed';
   reason: MediaHubLibraryChangeReason;
-  scope?: 'media-metadata';
+  scope?: 'media-metadata' | 'media-lifecycle';
   assetIds: string[];
   timestamp: number;
 }

@@ -94,7 +94,7 @@ interface GallerySelectionControllerActions {
     setConfirmDialog: Dispatch<SetStateAction<GalleryConfirmDialogState | null>>;
   };
   storage: {
-    refresh: () => Promise<void>;
+    refresh: GalleryRefresh;
   };
 }
 

@@ -20,9 +20,27 @@ import {
   getDraftRetentionMs,
 } from '../../composition/persistence/library-lifecycle';
 import { listAggregatePresentations } from '../../composition/persistence/aggregate-presentations';
+import type { LocalStoragePolicy } from '../../contracts/settings';
 
 type GalleryLibrarySnapshotOptions = { includeRemote?: boolean; signal?: AbortSignal };
 let snapshotTail = Promise.resolve();
+
+export function applyGalleryDraftExpiry<T extends GalleryItem>(
+  item: T,
+  policy: LocalStoragePolicy
+): T {
+  if (item.lifecycle?.storageClass !== 'temporary' || item.lifecycle.trashedAt !== undefined)
+    return item;
+  const retention = getDraftRetentionMs(
+    policy,
+    (isGalleryMediaItem(item) && item.source.kind === 'recording') ||
+      (isGalleryVideoProjectItem(item) && item.project.retentionKind === 'video')
+      ? 'video'
+      : 'ordinary'
+  );
+  const expiresAt = retention === null ? null : item.lifecycle.updatedAt + retention;
+  return item.expiresAt === expiresAt ? item : { ...item, expiresAt };
+}
 
 function readCatalogBranches<T extends readonly unknown[]>(reads: T) {
   return Promise.all(reads).catch(async (error: unknown) => {
@@ -93,21 +111,7 @@ async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions
     scenarioProjects,
     thumbnailIds,
     videoProjects,
-  }).map((item) => {
-    if (item.lifecycle?.storageClass !== 'temporary' || item.lifecycle.trashedAt !== undefined)
-      return item;
-    const retention = getDraftRetentionMs(
-      policy,
-      (isGalleryMediaItem(item) && item.source.kind === 'recording') ||
-        (isGalleryVideoProjectItem(item) && item.project.retentionKind === 'video')
-        ? 'video'
-        : 'ordinary'
-    );
-    return {
-      ...item,
-      expiresAt: retention === null ? null : item.lifecycle.updatedAt + retention,
-    };
-  });
+  }).map((item) => applyGalleryDraftExpiry(item, policy));
   const localRoots = new Set(
     localItems.flatMap((item) => {
       const kind =

@@ -1,6 +1,7 @@
 import { maintainLibraryAssets } from '../../workflows/media-hub/maintenance';
 import { subscribeToAssetResourceRelease } from '../../composition/persistence/assets/resource-sessions';
 import { getLibraryTrashStorageBytes } from '../../composition/persistence/library-lifecycle';
+import { loadSyncConnection } from '../../composition/persistence/remote-connection/store';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import type { StorageEstimateInfo } from '../../features/media-hub/storage-capacity';
@@ -16,7 +17,7 @@ import {
   type GalleryItem,
   type GalleryMediaItem,
 } from '../library/items';
-import { readGalleryMediaMetadata } from '../library/media-metadata-refresh';
+import { readGalleryMediaRows } from '../library/media-metadata-refresh';
 import type { GalleryRefresh, GalleryTrashSize } from '../library/types';
 import { loadGalleryLibrarySnapshot } from '../library/snapshot';
 
@@ -35,7 +36,8 @@ type GalleryRefreshActionArgs = {
   onRefresh?: (() => void) | undefined;
   onSelectionRefresh: (items: GalleryItem[]) => void;
   refreshEpochRef: React.MutableRefObject<number>;
-  usageControllerRef: React.MutableRefObject<AbortController | null>;
+  snapshotControllerRef: React.MutableRefObject<AbortController | null>;
+  trashUsageControllerRef: React.MutableRefObject<AbortController | null>;
   setHasLoadedLibrarySnapshot: (hasLoaded: boolean) => void;
   setIsLoading: (isLoading: boolean) => void;
   setItems: (items: GalleryItem[]) => void;
@@ -44,7 +46,7 @@ type GalleryRefreshActionArgs = {
   storageInfoRef: React.MutableRefObject<StorageEstimateInfo | null>;
 };
 
-type GalleryRefreshRequest = readonly string[] | null;
+type GalleryRefreshRequest = { ids: readonly string[]; includeLifecycle: boolean } | null;
 
 const logger = createLogger({ namespace: 'GalleryLibraryState' });
 
@@ -57,6 +59,8 @@ function createMediaHubEventHandler(onBanner: (message: string) => void, refresh
     if (event.type === 'library-changed') {
       if (event.reason === 'update' && event.scope === 'media-metadata') {
         void refresh(event.assetIds);
+      } else if (event.reason === 'update' && event.scope === 'media-lifecycle') {
+        void refresh(event.assetIds, 'lifecycle');
       } else {
         void refresh();
       }
@@ -358,15 +362,36 @@ async function runGalleryRefresh(
 ) {
   const isCurrent = () =>
     isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef });
-  if (request !== null && args.completeCatalogueRef.current) {
-    const nextItems = await readGalleryMediaMetadata(
+  const restartTrashUsage = () => {
+    args.trashUsageControllerRef.current?.abort();
+    const controller = new AbortController();
+    args.trashUsageControllerRef.current = controller;
+    args.setTrashUsage({ status: 'loading' });
+    return controller;
+  };
+  // A connected Sync queue can change counterpart membership without a Gallery event.
+  const canReadRows =
+    request !== null &&
+    args.completeCatalogueRef.current &&
+    (!request.includeLifecycle ||
+      (await loadSyncConnection().then(
+        (connection) => connection === null,
+        () => false
+      )));
+  if (!isCurrent()) return;
+  if (request !== null && canReadRows) {
+    const nextItems = await readGalleryMediaRows(
       args.itemsRef.current,
-      request,
-      areGalleryItemsUiEquivalent
+      request.ids,
+      areGalleryItemsUiEquivalent,
+      request.includeLifecycle
     );
     if (!isCurrent()) return;
     if (nextItems !== null) {
       applyGalleryRefreshResult({ ...args, nextItems });
+      if (request.includeLifecycle) {
+        loadGalleryTrashUsage(args, nextItems, restartTrashUsage().signal);
+      }
       args.onRefresh?.();
       return;
     }
@@ -374,16 +399,16 @@ async function runGalleryRefresh(
 
   onFullRefresh();
   args.completeCatalogueRef.current = false;
-  args.usageControllerRef.current?.abort();
-  const usageController = new AbortController();
-  args.usageControllerRef.current = usageController;
-  args.setTrashUsage({ status: 'loading' });
+  args.snapshotControllerRef.current?.abort();
+  const snapshotController = new AbortController();
+  args.snapshotControllerRef.current = snapshotController;
+  const trashUsageController = restartTrashUsage();
   if (args.itemsRef.current.length === 0) {
     args.setIsLoading(true);
   }
   try {
     const { estimate, nextItems, remoteUnavailable } = await loadGalleryLibrarySnapshot({
-      signal: usageController.signal,
+      signal: snapshotController.signal,
     });
     if (!isCurrent()) {
       return;
@@ -393,13 +418,13 @@ async function runGalleryRefresh(
     applyGalleryRefreshResult({ ...args, nextItems });
     args.completeCatalogueRef.current = !remoteUnavailable;
     void Promise.resolve(estimate).then((value) => {
-      if (usageController.signal.aborted) return;
+      if (snapshotController.signal.aborted) return;
       if (value && !isStorageEstimateEqual(args.storageInfoRef.current, value)) {
         args.storageInfoRef.current = value;
         args.setStorageInfo(value);
       }
     });
-    loadGalleryTrashUsage(args, nextItems, usageController.signal);
+    loadGalleryTrashUsage(args, nextItems, trashUsageController.signal);
     args.onRefresh?.();
   } catch (error) {
     if (!isCurrent()) {
@@ -424,7 +449,8 @@ function useGalleryRefreshAction(args: GalleryRefreshActionArgs) {
     onRefresh,
     onSelectionRefresh,
     refreshEpochRef,
-    usageControllerRef,
+    snapshotControllerRef,
+    trashUsageControllerRef,
     setHasLoadedLibrarySnapshot,
     setIsLoading,
     setItems,
@@ -451,17 +477,27 @@ function useGalleryRefreshAction(args: GalleryRefreshActionArgs) {
   }, [refreshEpochRef]);
 
   return useCallback(
-    (mediaMetadataIds?: readonly string[]) => {
+    (mediaIds?: readonly string[], scope?: 'lifecycle') => {
       const queue = queueRef.current;
       if (!queue.mounted) return Promise.resolve();
       refreshEpochRef.current += 1;
-      if (!mediaMetadataIds?.length || queue.pending === null || queue.active === null) {
+      if (scope === 'lifecycle') trashUsageControllerRef.current?.abort();
+      if (!mediaIds?.length || queue.pending === null || queue.active === null) {
         queue.pending = null;
-        if (queue.active !== null) usageControllerRef.current?.abort();
+        if (queue.active !== null) {
+          snapshotControllerRef.current?.abort();
+          trashUsageControllerRef.current?.abort();
+        }
       } else {
-        queue.pending = [
-          ...new Set([...(queue.active ?? []), ...(queue.pending ?? []), ...mediaMetadataIds]),
-        ];
+        queue.pending = {
+          ids: [
+            ...new Set([...(queue.active?.ids ?? []), ...(queue.pending?.ids ?? []), ...mediaIds]),
+          ],
+          includeLifecycle:
+            scope === 'lifecycle' ||
+            queue.active?.includeLifecycle === true ||
+            queue.pending?.includeLifecycle === true,
+        };
       }
       // Turn-local requests share the first read. In-flight requests share a trailing read.
       queue.running ??= Promise.resolve().then(async () => {
@@ -480,7 +516,8 @@ function useGalleryRefreshAction(args: GalleryRefreshActionArgs) {
                   onRefresh,
                   onSelectionRefresh,
                   refreshEpochRef,
-                  usageControllerRef,
+                  snapshotControllerRef,
+                  trashUsageControllerRef,
                   setHasLoadedLibrarySnapshot,
                   setIsLoading,
                   setItems,
@@ -512,7 +549,8 @@ function useGalleryRefreshAction(args: GalleryRefreshActionArgs) {
       onRefresh,
       onSelectionRefresh,
       refreshEpochRef,
-      usageControllerRef,
+      snapshotControllerRef,
+      trashUsageControllerRef,
       setHasLoadedLibrarySnapshot,
       setIsLoading,
       setItems,
@@ -537,8 +575,15 @@ export function useGalleryLibraryState({
   const completeCatalogueRef = useRef(false);
   const itemsRef = useRef<GalleryItem[]>([]);
   const refreshEpochRef = useRef(0);
-  const usageControllerRef = useRef<AbortController | null>(null);
-  useEffect(() => () => usageControllerRef.current?.abort(), []);
+  const trashUsageControllerRef = useRef<AbortController | null>(null);
+  const snapshotControllerRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      snapshotControllerRef.current?.abort();
+      trashUsageControllerRef.current?.abort();
+    },
+    []
+  );
   const storageInfoRef = useRef<StorageEstimateInfo | null>(null);
   const refresh = useGalleryRefreshAction({
     completeCatalogueRef,
@@ -548,7 +593,8 @@ export function useGalleryLibraryState({
     onRefresh,
     onSelectionRefresh,
     refreshEpochRef,
-    usageControllerRef,
+    snapshotControllerRef,
+    trashUsageControllerRef,
     setHasLoadedLibrarySnapshot,
     setIsLoading,
     setItems,

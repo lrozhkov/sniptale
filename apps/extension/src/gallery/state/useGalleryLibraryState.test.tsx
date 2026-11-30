@@ -10,17 +10,22 @@ import {
   createScenarioItem,
   createVideoProjectItem,
 } from '../library/test-support/items';
-import type { GalleryItem } from '../library/items';
+import { createRemoteRootGalleryItem, type GalleryItem } from '../library/items';
+import { createQuickEditProjectGalleryItem } from '../library/items/adapters';
 
 const {
   getLibraryTrashStorageBytesMock,
   getMediaLibraryEntryMock,
   loadGalleryLibrarySnapshotMock,
+  loadSyncConnectionMock,
+  loadSettingsMock,
   subscribeToMediaHubEventsMock,
 } = vi.hoisted(() => ({
   getLibraryTrashStorageBytesMock: vi.fn(),
   getMediaLibraryEntryMock: vi.fn(),
   loadGalleryLibrarySnapshotMock: vi.fn(),
+  loadSyncConnectionMock: vi.fn(),
+  loadSettingsMock: vi.fn(),
   subscribeToMediaHubEventsMock: vi.fn(),
 }));
 
@@ -38,8 +43,18 @@ vi.mock('../../composition/persistence/media-library/index.library', () => ({
   getMediaLibraryEntry: getMediaLibraryEntryMock,
 }));
 
-vi.mock('../library/snapshot', () => ({
+vi.mock('../../composition/persistence/remote-connection/store', () => ({
+  loadSyncConnection: loadSyncConnectionMock,
+}));
+
+vi.mock('../library/snapshot', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../library/snapshot')>()),
   loadGalleryLibrarySnapshot: loadGalleryLibrarySnapshotMock,
+}));
+
+vi.mock('../../composition/persistence/settings', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../composition/persistence/settings')>()),
+  loadSettings: loadSettingsMock,
 }));
 
 const maintainLibraryAssetsMock = vi.hoisted(() =>
@@ -62,6 +77,8 @@ beforeEach(() => {
   root = createRoot(container);
   getMediaLibraryEntryMock.mockReset();
   loadGalleryLibrarySnapshotMock.mockReset();
+  loadSyncConnectionMock.mockReset().mockResolvedValue(null);
+  loadSettingsMock.mockReset().mockResolvedValue(null);
   getLibraryTrashStorageBytesMock.mockResolvedValue(0);
   loadGalleryLibrarySnapshotMock.mockResolvedValue({
     estimate: { usage: 10, quota: 20 },
@@ -170,17 +187,276 @@ function mediaWithStableLifecycle(id: string) {
 }
 
 function emitMetadataChange(...assetIds: string[]) {
+  emitMediaRowChange('media-metadata', ...assetIds);
+}
+
+function emitMediaRowChange(scope: string, ...assetIds: string[]) {
   const handler = (
     subscribeToMediaHubEventsMock as unknown as { handler: (event: unknown) => void }
   ).handler;
   handler({
     type: 'library-changed',
     reason: 'update',
-    scope: 'media-metadata',
+    scope,
     assetIds,
     timestamp: 2,
   });
 }
+
+it('reconciles a moved and restored media card and Trash bytes without a full catalogue read', async () => {
+  const active = mediaWithStableLifecycle('asset-1');
+  const trashed = { ...active, lifecycle: { ...active.lifecycle!, trashedAt: 2 } };
+  loadGalleryLibrarySnapshotMock.mockResolvedValue({ estimate: null, nextItems: [active] });
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+
+  getMediaLibraryEntryMock.mockResolvedValueOnce(trashed);
+  getLibraryTrashStorageBytesMock.mockResolvedValueOnce(40);
+  act(() => emitMediaRowChange('media-lifecycle', active.id));
+  await flushLibraryState();
+  expect(values.at(-1)?.items[0]?.lifecycle).toEqual(trashed.lifecycle);
+  await vi.waitFor(async () => {
+    await flushLibraryState();
+    expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 40 });
+  });
+  getMediaLibraryEntryMock.mockResolvedValueOnce(active);
+  act(() => emitMediaRowChange('media-lifecycle', active.id));
+  await flushLibraryState();
+  expect(values.at(-1)?.items[0]?.lifecycle).toEqual(active.lifecycle);
+  expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 0 });
+  expect(getLibraryTrashStorageBytesMock).toHaveBeenCalledOnce();
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
+});
+
+it.each(['connected', 'unavailable'])(
+  'refreshes the full catalogue when the current Sync connection is %s',
+  async (connection) => {
+    const active = mediaWithStableLifecycle('asset-1');
+    const trashed = { ...active, lifecycle: { ...active.lifecycle!, trashedAt: 2 } };
+    loadGalleryLibrarySnapshotMock
+      .mockResolvedValueOnce({ estimate: null, nextItems: [active] })
+      .mockResolvedValueOnce({ estimate: null, nextItems: [trashed] });
+    const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+    renderConnectedProbe(values, {
+      onBanner: vi.fn(),
+      onPreviewItemRefresh: vi.fn(),
+      onSelectionRefresh: vi.fn(),
+    });
+    await flushLibraryState();
+    if (connection === 'connected') loadSyncConnectionMock.mockResolvedValueOnce({});
+    else loadSyncConnectionMock.mockRejectedValueOnce(new Error('Connection unavailable'));
+    getMediaLibraryEntryMock.mockResolvedValueOnce(trashed);
+
+    act(() => emitMediaRowChange('media-lifecycle', active.id));
+    await flushLibraryState();
+
+    expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(2);
+    expect(getMediaLibraryEntryMock).not.toHaveBeenCalled();
+    expect(values.at(-1)?.items[0]?.lifecycle).toEqual(trashed.lifecycle);
+    await vi.waitFor(async () => {
+      await flushLibraryState();
+      expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 0 });
+    });
+  }
+);
+
+it('clears prior Sync cards on a lifecycle refresh after the connection was removed', async () => {
+  const active = mediaWithStableLifecycle('asset-1');
+  const trashed = { ...active, lifecycle: { ...active.lifecycle!, trashedAt: 2 } };
+  const remote = createRemoteRootGalleryItem({
+    source: 'remote',
+    tags: [],
+    label: 'Remote image',
+    kind: 'image',
+    mimeType: 'image/png',
+    size: 256,
+    createdAt: 1,
+    updatedAt: 2,
+    conflict: false,
+    unavailable: false,
+    deleted: false,
+    selection: {
+      rootKind: 'media',
+      rootId: 'remote-image',
+      operationId: 'operation-1',
+      sourceDigest: 'a'.repeat(64),
+    },
+  });
+  loadGalleryLibrarySnapshotMock
+    .mockResolvedValueOnce({ estimate: null, nextItems: [active, remote] })
+    .mockResolvedValueOnce({ estimate: null, nextItems: [trashed] });
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+  expect(values.at(-1)?.items).toEqual([active, remote]);
+  getMediaLibraryEntryMock.mockResolvedValueOnce(trashed);
+
+  act(() => emitMediaRowChange('media-lifecycle', active.id));
+  await flushLibraryState();
+
+  expect(values.at(-1)?.items).toEqual([trashed]);
+  expect(getMediaLibraryEntryMock).not.toHaveBeenCalled();
+  await vi.waitFor(async () => {
+    await flushLibraryState();
+    expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 0 });
+  });
+});
+
+it('reconciles a linked legacy Quick Edit name when a rename overlaps a move', async () => {
+  const active = mediaWithStableLifecycle('asset-1');
+  const project = createQuickEditProjectGalleryItem({
+    aggregateId: active.id,
+    name: active.filename,
+    lifecycle: active.lifecycle!,
+    createdAt: 1,
+    updatedAt: 1,
+    revision: 1,
+    source: null,
+    unavailableReason: 'invalid-workspace',
+  });
+  const renamed = {
+    ...active,
+    filename: 'Renamed.mp4',
+    lifecycle: { ...active.lifecycle!, trashedAt: 2 },
+  };
+  const updatedProject = createQuickEditProjectGalleryItem({
+    ...project.project,
+    name: renamed.filename,
+  });
+  loadGalleryLibrarySnapshotMock
+    .mockResolvedValueOnce({ estimate: null, nextItems: [active, project] })
+    .mockResolvedValueOnce({ estimate: null, nextItems: [renamed, updatedProject] });
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+  const binding = Promise.withResolvers<null>();
+  loadSyncConnectionMock.mockReturnValueOnce(binding.promise);
+  getMediaLibraryEntryMock.mockResolvedValueOnce(renamed);
+  act(() => emitMediaRowChange('media-lifecycle', active.id));
+  await flushLibraryState();
+  expect(loadSyncConnectionMock).toHaveBeenCalledOnce();
+  act(() => emitMediaRowChange('media-metadata', active.id));
+  await act(async () => binding.resolve(null));
+
+  expect(values.at(-1)?.items).toEqual([renamed, updatedProject]);
+  expect(getMediaLibraryEntryMock).not.toHaveBeenCalled();
+  await vi.waitFor(async () => {
+    await flushLibraryState();
+    expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 0 });
+  });
+});
+
+it('replaces obsolete Trash bytes after a move and restore leave the card unchanged', async () => {
+  const active = mediaWithStableLifecycle('active');
+  const existing = mediaWithStableLifecycle('existing');
+  const trashed = { ...existing, lifecycle: { ...existing.lifecycle!, trashedAt: 1 } };
+  const obsoleteUsage = Promise.withResolvers<number>();
+  getLibraryTrashStorageBytesMock
+    .mockReturnValueOnce(obsoleteUsage.promise)
+    .mockResolvedValueOnce(40);
+  loadGalleryLibrarySnapshotMock.mockResolvedValue({
+    estimate: null,
+    nextItems: [active, trashed],
+  });
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+  await vi.waitFor(() => expect(getLibraryTrashStorageBytesMock).toHaveBeenCalledOnce());
+
+  const moved = Promise.withResolvers<typeof active>();
+  getMediaLibraryEntryMock.mockReturnValueOnce(moved.promise).mockResolvedValueOnce(active);
+  act(() => emitMediaRowChange('media-lifecycle', active.id));
+  await flushLibraryState();
+  expect(getMediaLibraryEntryMock).toHaveBeenCalledExactlyOnceWith(active.id);
+  act(() => emitMediaRowChange('media-lifecycle', active.id));
+
+  await act(async () => obsoleteUsage.resolve(140));
+  expect(values.at(-1)?.trashUsage).not.toEqual({ status: 'ready', bytes: 140 });
+  await act(async () =>
+    moved.resolve({ ...active, lifecycle: { ...active.lifecycle!, trashedAt: 2 } })
+  );
+  await vi.waitFor(async () => {
+    await flushLibraryState();
+    expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 40 });
+  });
+  expect(values.at(-1)?.items).toEqual([active, trashed]);
+  expect(getLibraryTrashStorageBytesMock).toHaveBeenCalledTimes(2);
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
+});
+
+it('recomputes the retention deadline when an ordinary draft is restored', async () => {
+  const initial = mediaWithStableLifecycle('draft');
+  const trashed = {
+    ...initial,
+    lifecycle: { storageClass: 'temporary' as const, updatedAt: 1, savedAt: null, trashedAt: 2 },
+  };
+  loadGalleryLibrarySnapshotMock.mockResolvedValue({ estimate: null, nextItems: [trashed] });
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+  getMediaLibraryEntryMock.mockResolvedValueOnce({
+    ...initial,
+    lifecycle: { storageClass: 'temporary', updatedAt: 10, savedAt: null },
+  });
+  await act(async () => values.at(-1)?.refresh([initial.id], 'lifecycle'));
+  expect(values.at(-1)?.items[0]?.expiresAt).toBe(10 + 30 * 86_400_000);
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
+});
+
+it('recalculates visible draft deadlines when the retention policy changes before a restore', async () => {
+  const active = mediaWithStableLifecycle('asset-1');
+  const trashed = { ...active, lifecycle: { ...active.lifecycle!, trashedAt: 2 } };
+  const draft = {
+    ...mediaWithStableLifecycle('draft'),
+    lifecycle: { storageClass: 'temporary' as const, updatedAt: 10, savedAt: null },
+    expiresAt: 10 + 30 * 86_400_000,
+  };
+  loadGalleryLibrarySnapshotMock.mockResolvedValue({
+    estimate: null,
+    nextItems: [trashed, draft],
+  });
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await vi.waitFor(async () => {
+    await flushLibraryState();
+    expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 0 });
+  });
+  loadSettingsMock.mockResolvedValueOnce({
+    localStoragePolicy: { cleanupEnabled: true, draftRetentionDays: 7 },
+  });
+  getMediaLibraryEntryMock.mockResolvedValueOnce(active);
+
+  await act(async () => values.at(-1)?.refresh([active.id], 'lifecycle'));
+
+  expect(values.at(-1)?.items[0]?.lifecycle).toEqual(active.lifecycle);
+  expect(values.at(-1)?.items[1]?.expiresAt).toBe(10 + 7 * 86_400_000);
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
+});
 
 it('uses a current single media row for a metadata event without rereading the catalogue', async () => {
   const original = mediaWithStableLifecycle('asset-1');
@@ -219,66 +495,82 @@ it('uses a current single media row for a metadata event without rereading the c
   expect(onSelectionRefresh).toHaveBeenLastCalledWith(refreshed);
 });
 
-it('retains both metadata identities when a later write arrives during a read', async () => {
-  const first = mediaWithStableLifecycle('asset-1');
-  const second = mediaWithStableLifecycle('asset-2');
-  const delayed = Promise.withResolvers<typeof first>();
-  getMediaLibraryEntryMock
-    .mockImplementation((id: string) =>
-      Promise.resolve(
-        id === first.id
-          ? { ...first, filename: 'latest.png', updatedAt: 3 }
-          : { ...second, filename: 'second.png', updatedAt: 2 }
+it.each(['media-metadata', 'media-lifecycle'])(
+  'retains both row identities when a later metadata write interrupts %s',
+  async (scope) => {
+    const first = mediaWithStableLifecycle('asset-1');
+    const second = mediaWithStableLifecycle('asset-2');
+    const delayed = Promise.withResolvers<typeof first>();
+    getMediaLibraryEntryMock
+      .mockImplementation((id: string) =>
+        Promise.resolve(
+          id === first.id
+            ? {
+                ...first,
+                filename: 'latest.png',
+                updatedAt: 3,
+                ...(scope === 'media-lifecycle'
+                  ? { lifecycle: { ...first.lifecycle!, trashedAt: 3 } }
+                  : {}),
+              }
+            : { ...second, filename: 'second.png', updatedAt: 2 }
+        )
       )
-    )
-    .mockReturnValueOnce(delayed.promise);
-  loadGalleryLibrarySnapshotMock.mockResolvedValueOnce({
-    estimate: null,
-    nextItems: [first, second],
-  });
-  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
-  renderConnectedProbe(values, {
-    onBanner: vi.fn(),
-    onPreviewItemRefresh: vi.fn(),
-    onSelectionRefresh: vi.fn(),
-  });
-  await flushLibraryState();
+      .mockReturnValueOnce(delayed.promise);
+    loadGalleryLibrarySnapshotMock.mockResolvedValueOnce({
+      estimate: null,
+      nextItems: [first, second],
+    });
+    const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+    renderConnectedProbe(values, {
+      onBanner: vi.fn(),
+      onPreviewItemRefresh: vi.fn(),
+      onSelectionRefresh: vi.fn(),
+    });
+    await flushLibraryState();
 
-  act(() => emitMetadataChange(first.id));
-  await flushLibraryState();
-  expect(getMediaLibraryEntryMock).toHaveBeenCalledExactlyOnceWith(first.id);
-  act(() => emitMetadataChange(second.id));
-  await act(async () => delayed.resolve({ ...first, filename: 'stale.png', updatedAt: 2 }));
+    act(() => emitMediaRowChange(scope, first.id));
+    await flushLibraryState();
+    expect(getMediaLibraryEntryMock).toHaveBeenCalledExactlyOnceWith(first.id);
+    act(() => emitMetadataChange(second.id));
+    await act(async () => delayed.resolve({ ...first, filename: 'stale.png', updatedAt: 2 }));
 
-  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(1);
-  expect(values.at(-1)?.items.map((item) => item.filename)).toEqual(['latest.png', 'second.png']);
-  expect(values.some((value) => value.items.some((item) => item.filename === 'stale.png'))).toBe(
-    false
-  );
-});
+    expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(1);
+    expect(values.at(-1)?.items.map((item) => item.filename)).toEqual(['latest.png', 'second.png']);
+    expect(values.at(-1)?.items[0]?.lifecycle?.trashedAt).toBe(
+      scope === 'media-lifecycle' ? 3 : undefined
+    );
+    expect(values.some((value) => value.items.some((item) => item.filename === 'stale.png'))).toBe(
+      false
+    );
+  }
+);
 
-it('rereads the catalogue when a media change can affect an Image project label', async () => {
-  const project = createImageProjectItem();
-  const original = mediaWithStableLifecycle(project.project.sourceMediaId);
-  const updated = { ...project, filename: 'renamed original.png' };
-  loadGalleryLibrarySnapshotMock
-    .mockResolvedValueOnce({ estimate: null, nextItems: [original, project] })
-    .mockResolvedValueOnce({ estimate: null, nextItems: [original, updated] });
-  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
-  renderConnectedProbe(values, {
-    onBanner: vi.fn(),
-    onPreviewItemRefresh: vi.fn(),
-    onSelectionRefresh: vi.fn(),
-  });
-  await flushLibraryState();
+it.each(['media-metadata', 'media-lifecycle'])(
+  'rereads the catalogue for a linked Image project on %s',
+  async (scope) => {
+    const project = createImageProjectItem();
+    const original = mediaWithStableLifecycle(project.project.sourceMediaId);
+    const updated = { ...project, filename: 'renamed original.png' };
+    loadGalleryLibrarySnapshotMock
+      .mockResolvedValueOnce({ estimate: null, nextItems: [original, project] })
+      .mockResolvedValueOnce({ estimate: null, nextItems: [original, updated] });
+    const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+    renderConnectedProbe(values, {
+      onBanner: vi.fn(),
+      onPreviewItemRefresh: vi.fn(),
+      onSelectionRefresh: vi.fn(),
+    });
+    await flushLibraryState();
 
-  act(() => emitMetadataChange(original.id));
-  await flushLibraryState();
+    act(() => emitMediaRowChange(scope, original.id));
+    await flushLibraryState();
 
-  expect(getMediaLibraryEntryMock).not.toHaveBeenCalled();
-  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(2);
-  expect(values.at(-1)?.items[1]).toBe(updated);
-});
+    expect(getMediaLibraryEntryMock).not.toHaveBeenCalled();
+    expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(2);
+    expect(values.at(-1)?.items[1]).toBe(updated);
+  }
+);
 
 it('does not reapply an old metadata row after a subsequent catalogue invalidation', async () => {
   const original = mediaWithStableLifecycle('asset-1');
@@ -881,6 +1173,36 @@ it('discards trailing catalog reads and admitted results after unmount', async (
   await refresh();
   expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
   expect(onPreviewItemRefresh).not.toHaveBeenCalled();
+});
+
+it('keeps the pending storage estimate when a lifecycle event refreshes Trash bytes', async () => {
+  const original = mediaWithStableLifecycle('file');
+  const estimate = Promise.withResolvers<{ usage: number; quota: number }>();
+  loadGalleryLibrarySnapshotMock.mockResolvedValueOnce({
+    estimate: estimate.promise,
+    nextItems: [original],
+  });
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+  expect(values.at(-1)?.storageInfo).toBeNull();
+  getMediaLibraryEntryMock.mockResolvedValueOnce({
+    ...original,
+    lifecycle: { ...original.lifecycle!, trashedAt: 2 },
+  });
+  getLibraryTrashStorageBytesMock.mockResolvedValueOnce(40);
+  await act(async () => values.at(-1)?.refresh([original.id], 'lifecycle'));
+  await act(async () => estimate.resolve({ usage: 99, quota: 100 }));
+  expect(values.at(-1)?.storageInfo).toMatchObject({ usage: 99, quota: 100 });
+  await vi.waitFor(async () => {
+    await flushLibraryState();
+    expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 40 });
+  });
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
 });
 
 it('renders the snapshot before storage estimation and ignores its superseded result', async () => {
