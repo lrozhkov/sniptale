@@ -62,6 +62,7 @@ import type { prepareReviewCaptions } from './render-captions';
 import { createReviewBackgroundPainter } from './scene-background';
 import {
   createReviewGpuPrimitives,
+  reviewGpuCameraMaskRole,
   reviewGpuFinishLayers,
   type reviewGpuContentLayers,
   type ReviewGpuCamera,
@@ -278,6 +279,10 @@ export function createReviewGpuPreview(args: {
   let sceneReleased = false;
   let artworkRevision = 0;
   let coverage = createRetainedRasterMaterialOwner<HTMLCanvasElement>();
+  let cameraCoverage: {
+    key: string;
+    owner: ReturnType<typeof createRetainedRasterMaterialOwner<HTMLCanvasElement>>;
+  } | null = null;
   let spotlightMaterials = createSceneSpotlightMaterialOwner();
   const lifetime = new AbortController();
   let sceneLifetime = new AbortController();
@@ -305,11 +310,16 @@ export function createReviewGpuPreview(args: {
     slot.artwork?.overlay?.release();
     slot.artwork = null;
   };
+  const clearCameraCoverage = () => {
+    cameraCoverage?.owner.dispose();
+    cameraCoverage = null;
+  };
   const clear = () => {
     spotlightMaterials.dispose();
     spotlightMaterials = createSceneSpotlightMaterialOwner();
     coverage.dispose();
     coverage = createRetainedRasterMaterialOwner<HTMLCanvasElement>();
+    clearCameraCoverage();
     for (const slot of slots) clearSlot(slot);
     sceneReleased = false;
   };
@@ -450,6 +460,7 @@ export function createReviewGpuPreview(args: {
     }
     const slot = slots.find((candidate) => !candidate.active);
     if (!slot) throw new Error('GPU preview overlap is unavailable.');
+    if (!input.camera || !scene.webcam) clearCameraCoverage();
     slot.active = true;
     const sceneSignal = sceneLifetime.signal;
     const signal = AbortSignal.any([input.signal, lifetime.signal, sceneSignal]);
@@ -458,8 +469,21 @@ export function createReviewGpuPreview(args: {
       output.kind === 'presentation' && output.playback && !input.exportEnhancer;
     const primitives = createReviewGpuPrimitives(
       args.resources,
-      (role, key, size, paint) =>
-        coverage.borrow(args.resources, JSON.stringify([role, key, size]), () => {
+      (role, key, size, paint) => {
+        const materialKey = JSON.stringify([role, key, size]);
+        let owner = coverage;
+        if (role === reviewGpuCameraMaskRole) {
+          // Camera requests run serially. Return a changed mask before borrowing its replacement.
+          if (cameraCoverage?.key !== materialKey) {
+            clearCameraCoverage();
+            cameraCoverage = {
+              key: materialKey,
+              owner: createRetainedRasterMaterialOwner<HTMLCanvasElement>(),
+            };
+          }
+          owner = cameraCoverage.owner;
+        }
+        return owner.borrow(args.resources, materialKey, () => {
           const raster = args.resources.canvas(role, size);
           try {
             paint(raster.context);
@@ -468,7 +492,8 @@ export function createReviewGpuPreview(args: {
             raster.release();
             throw error;
           }
-        }),
+        });
+      },
       useGpuSpotlightDim ? spotlightMaterials.acquireGpuDim : spotlightMaterials.acquire
     );
     const ownedFrames: VideoFrame[] = [];

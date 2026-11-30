@@ -62,6 +62,9 @@ type Rect = { x: number; y: number; width: number; height: number };
 type Size = { width: number; height: number };
 const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 
+/** Ledger and texture cache role for the camera silhouette. */
+export const reviewGpuCameraMaskRole = 'preview-gpu-camera-mask';
+
 /** Existing camera capture authority lends pixels until GPU completion. */
 export interface ReviewGpuCamera {
   source: Size;
@@ -567,11 +570,19 @@ function webcamLayers(
     );
     layers.push(texture(artwork, full));
   }
-  const mask = primitives.raster('preview-gpu-camera-mask', output, (context) => {
-    context.fillStyle = '#ffffff';
-    traceCameraShape(context, rect, appearance);
-    context.fill();
-  });
+  const mask = primitives.material(
+    reviewGpuCameraMaskRole,
+    JSON.stringify([rect, appearance.shape, appearance.roundness]),
+    output,
+    (context) => {
+      context.fillStyle = '#ffffff';
+      traceCameraShape(context, rect, appearance);
+      context.fill();
+    }
+  );
+  const maskCache = mask.revision
+    ? { cache: { key: reviewGpuCameraMaskRole, revision: mask.revision } }
+    : {};
   const inverse: QuickEditHomography = webcam.mirrored
     ? [-1, 0, rect.x * 2 + rect.width, 0, 1, 0, 0, 0, 1]
     : identity;
@@ -583,9 +594,12 @@ function webcamLayers(
   };
   if (webcam.mirrored) {
     // Mirroring affects video coordinates; the silhouette stays in the destination plane.
-    const masked = group([video, { ...texture(mask, full), blend: 'mask' }], dimensions);
+    const masked = group(
+      [video, { ...texture(mask.source, full), ...maskCache, blend: 'mask' }],
+      dimensions
+    );
     layers.push({ source: masked, rect: full, inverse: identity });
-  } else layers.push({ ...video, alphaMask: { source: mask, rect: full } });
+  } else layers.push({ ...video, alphaMask: { source: mask.source, rect: full, ...maskCache } });
   return layers;
 }
 

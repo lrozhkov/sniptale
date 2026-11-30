@@ -564,6 +564,79 @@ it('retains the Canvas path when no adapter is available without allocating GPU 
   f.owner.dispose();
 });
 
+it('reuses an unchanged camera silhouette while lending fresh video frames', async () => {
+  const f = fixture();
+  const webcam = createQuickEditWebcam('camera', scene.source, scene.source);
+  const cameraScene = { ...scene, webcam };
+  const cameraFrame = { close: vi.fn() } as unknown as VideoFrame;
+  const laterFrame = { close: vi.fn() } as unknown as VideoFrame;
+  const releaseMask = vi.fn();
+  const allocate = f.allocate.getMockImplementation()!;
+  f.allocate.mockImplementation((role, size) => {
+    const lease = allocate(role, size);
+    return role === gpuLayers.reviewGpuCameraMaskRole ? { ...lease, release: releaseMask } : lease;
+  });
+  const at = (frame: VideoFrame, placement = webcam.placement) => ({
+    ...f.input,
+    scene: cameraScene,
+    camera: { source: scene.source, placement, drawable: { videoFrame: () => frame } },
+  });
+  const masks = () =>
+    f.allocate.mock.calls.filter(([role]) => role === gpuLayers.reviewGpuCameraMaskRole);
+  const layers = () => io.render.mock.lastCall?.[0].layers as GpuPreviewLayer[];
+  const mask = (frame: VideoFrame) => layers().find((layer) => layer.source === frame)?.alphaMask;
+
+  expect(await f.owner.render(at(cameraFrame))).toBe(true);
+  const first = mask(cameraFrame);
+  expect(await f.owner.render(at(laterFrame))).toBe(true);
+  expect(masks()).toHaveLength(1);
+  expect(mask(laterFrame)?.source).toBe(first?.source);
+  expect(mask(laterFrame)?.cache?.revision).toBe(first?.cache?.revision);
+  expect(first?.cache?.revision).toBeDefined();
+
+  const mirrored = { ...cameraScene, webcam: { ...webcam, mirrored: true } };
+  expect(await f.owner.render({ ...at(laterFrame), scene: mirrored })).toBe(true);
+  const mirror = layers()
+    .map((layer) => layer.source)
+    .find(
+      (source) => 'layers' in source && source.layers.some((layer) => layer.source === laterFrame)
+    );
+  expect(mirror).toMatchObject({
+    layers: [
+      expect.objectContaining({ source: laterFrame }),
+      expect.objectContaining({
+        blend: 'mask',
+        source: first?.source,
+        cache: first?.cache,
+      }),
+    ],
+  });
+  expect(masks()).toHaveLength(1);
+  expect(releaseMask).not.toHaveBeenCalled();
+
+  const moved = { ...webcam.placement, x: webcam.placement.x / 2 };
+  expect(await f.owner.render(at(laterFrame, moved))).toBe(true);
+  expect(masks()).toHaveLength(2);
+  expect(releaseMask).toHaveBeenCalledTimes(1);
+  expect(mask(laterFrame)?.cache?.revision).not.toBe(first?.cache?.revision);
+  const square = {
+    ...cameraScene,
+    webcam: { ...webcam, appearance: { ...webcam.appearance, roundness: 0 } },
+  };
+  expect(await f.owner.render({ ...at(laterFrame, moved), scene: square })).toBe(true);
+  expect(masks()).toHaveLength(3);
+  expect(releaseMask).toHaveBeenCalledTimes(2);
+  expect(await f.owner.render({ ...f.input, scene: cameraScene })).toBe(true);
+  expect(masks()).toHaveLength(3);
+  expect(releaseMask).toHaveBeenCalledTimes(3);
+  expect(await f.owner.render(at(laterFrame, moved))).toBe(true);
+  expect(masks()).toHaveLength(4);
+  f.owner.dispose();
+  expect(releaseMask).toHaveBeenCalledTimes(4);
+  expect(cameraFrame.close).not.toHaveBeenCalled();
+  expect(laterFrame.close).not.toHaveBeenCalled();
+});
+
 it('refreshes pooled scene artwork without reusing a previous texture revision', async () => {
   const f = fixture();
   await f.owner.render(f.input);
