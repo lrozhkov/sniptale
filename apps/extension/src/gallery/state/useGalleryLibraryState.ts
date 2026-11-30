@@ -49,7 +49,6 @@ type GalleryRefreshActionArgs = {
 type GalleryRefreshRequest = { ids: readonly string[]; includeLifecycle: boolean } | null;
 
 const logger = createLogger({ namespace: 'GalleryLibraryState' });
-const GALLERY_MAINTENANCE_FOCUS_INTERVAL_MS = 60_000;
 
 function createMediaHubEventHandler(onBanner: (message: string) => void, refresh: GalleryRefresh) {
   return (
@@ -608,14 +607,15 @@ export function useGalleryLibraryState({
     if (!hasLoadedLibrarySnapshot) return;
     const controller = new AbortController();
     let running = false;
-    let resourceBlocked = false;
+    let blockedClaim: string | undefined;
     let readerReleased = false;
     let nextFocusPassAt = 0;
     let focusTimer: number | undefined;
     const schedule = () => {
       if (controller.signal.aborted || running || document.visibilityState === 'hidden') return;
       const waitMs = nextFocusPassAt - performance.now();
-      if (!(resourceBlocked && readerReleased) && waitMs > 0) {
+      const resumeBlockedClaim = readerReleased ? blockedClaim : undefined;
+      if (!resumeBlockedClaim && waitMs > 0) {
         focusTimer ??= window.setTimeout(() => {
           focusTimer = undefined;
           schedule();
@@ -625,28 +625,32 @@ export function useGalleryLibraryState({
       window.clearTimeout(focusTimer);
       focusTimer = undefined;
       running = true;
-      resourceBlocked = false;
+      blockedClaim = undefined;
       readerReleased = false;
       void (async () => {
         try {
-          const outcome = await maintainLibraryAssets(controller.signal, () => {
-            if (!controller.signal.aborted) onBanner(translate('gallery.app.trashCleanupFailed'));
-          });
-          if (outcome !== 'busy') {
-            resourceBlocked = outcome === 'resource-blocked';
-            nextFocusPassAt = performance.now() + GALLERY_MAINTENANCE_FOCUS_INTERVAL_MS;
+          const outcome = await maintainLibraryAssets(
+            controller.signal,
+            () => {
+              if (!controller.signal.aborted) onBanner(translate('gallery.app.trashCleanupFailed'));
+            },
+            resumeBlockedClaim
+          );
+          if (outcome.kind !== 'busy') {
+            if (outcome.kind === 'resource-blocked') blockedClaim = outcome.blockedClaim;
+            nextFocusPassAt = performance.now() + outcome.waitMs;
           }
         } catch {
           logger.debug('Library maintenance deferred');
         } finally {
           running = false;
-          if (resourceBlocked && readerReleased) schedule();
+          if (blockedClaim && readerReleased) schedule();
         }
       })();
     };
     const unsubscribe = subscribeToAssetResourceRelease(() => {
       readerReleased = true;
-      if (resourceBlocked) schedule();
+      if (blockedClaim) schedule();
     });
     window.addEventListener('focus', schedule);
     document.addEventListener('visibilitychange', schedule);

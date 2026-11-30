@@ -64,7 +64,10 @@ import {
   initDB,
 } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
-import { abortIndexedDbMutation } from '../infrastructure/indexed-db/transaction';
+import {
+  abortIndexedDbMutation,
+  readUntilIndexedDbTransactionEnds,
+} from '../infrastructure/indexed-db/transaction';
 import {
   runWithDurableAssetLifecycleLock,
   runWithDurableAssetOperationRecovery,
@@ -511,24 +514,30 @@ async function readGalleryDeletePortion(
   operationIds: readonly string[],
   start: number
 ): Promise<{ operations: PhysicalDeleteAssetOperation[]; next: number; oversized?: string }> {
-  const operations: PhysicalDeleteAssetOperation[] = [];
-  const end = Math.min(start + MAX_DELETE_PORTION_OPERATIONS, operationIds.length);
-  let remaining = MAX_DELETE_PORTION_CANDIDATES;
-  let next = start;
-  while (next < end && remaining > 0) {
-    const id = operationIds[next]!;
-    const raw: unknown = await runWithIndexedDbMutation((db) => db.get(ASSET_OPERATIONS_STORE, id));
-    const count = deleteCandidateCount(raw);
-    if (count > remaining) {
-      if (next === start) return { operations, next, oversized: id };
-      break;
-    }
-    remaining -= count;
-    const operation = parsePhysicalDeleteAssetOperation(raw);
-    if (operation) operations.push(operation);
-    next++;
-  }
-  return { operations, next };
+  return runWithIndexedDbMutation((db) => {
+    const tx = db.transaction(ASSET_OPERATIONS_STORE, 'readonly');
+    return readUntilIndexedDbTransactionEnds(tx, async () => {
+      const store = tx.objectStore(ASSET_OPERATIONS_STORE);
+      const operations: PhysicalDeleteAssetOperation[] = [];
+      const end = Math.min(start + MAX_DELETE_PORTION_OPERATIONS, operationIds.length);
+      let remaining = MAX_DELETE_PORTION_CANDIDATES;
+      let next = start;
+      while (next < end && remaining > 0) {
+        const id = operationIds[next]!;
+        const raw: unknown = await store.get(id);
+        const count = deleteCandidateCount(raw);
+        if (count > remaining) {
+          if (next === start) return { operations, next, oversized: id };
+          break;
+        }
+        remaining -= count;
+        const operation = parsePhysicalDeleteAssetOperation(raw);
+        if (operation) operations.push(operation);
+        next++;
+      }
+      return { operations, next };
+    });
+  });
 }
 
 function rememberPhysicalDeleteResult(

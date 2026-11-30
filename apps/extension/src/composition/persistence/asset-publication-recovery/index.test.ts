@@ -1242,6 +1242,56 @@ it('bounds one Gallery hold even when a stored intent has more than one portion 
   expect(harness.get('asset_operations', backup.operationId)).toBeUndefined();
 });
 
+it('reads 23 Gallery deletion intents in two bounded transactions', async () => {
+  const intents: PhysicalDeleteAssetOperation[] = Array.from({ length: 23 }, (_, index) => ({
+    assetIds: [`bytes-${index}`],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: `intent-${index}`,
+    status: 'pending',
+    updatedAt: 1,
+  }));
+  const harness = createDbHarness(intents);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+
+  const transactions = harness.db.transaction.mock.calls.filter(
+    ([stores, mode]) => stores === 'asset_operations' && mode === 'readonly'
+  );
+  expect(transactions).toHaveLength(2);
+  expect(mocks.selectedObjects.mock.calls.map(([ids]) => ids.length)).toEqual([16, 7]);
+  expect(mocks.deleteObject).toHaveBeenCalledTimes(23);
+});
+
+it('does not replay a partial Gallery portion after a queued intent read fails', async () => {
+  const intents: PhysicalDeleteAssetOperation[] = ['first', 'second'].map((id) => ({
+    assetIds: [id],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: id,
+    status: 'pending',
+    updatedAt: 1,
+  }));
+  const harness = createDbHarness(intents);
+  const get = harness.db.get;
+  vi.spyOn(harness.db, 'get')
+    .mockImplementationOnce(get)
+    .mockRejectedValueOnce(new Error('Intent read failed'));
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+
+  await expect(recoverPendingAssetPublications(new AbortController().signal)).rejects.toThrow(
+    'Intent read failed'
+  );
+  expect(mocks.selectedObjects).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(await harness.db.getAll('asset_operations')).toEqual(intents);
+
+  await recoverPendingAssetPublications(new AbortController().signal);
+  expect(mocks.deleteObject.mock.calls).toEqual([['first'], ['second']]);
+  expect(await harness.db.getAll('asset_operations')).toEqual([]);
+});
+
 it('lets a foreground writer adopt an object before the next Gallery deletion portion', async () => {
   const operations: PhysicalDeleteAssetOperation[] = Array.from({ length: 18 }, (_, index) => ({
     assetIds: [`target-${index}`],

@@ -4,21 +4,58 @@ import { publishMediaHubLibraryChanged } from '../../features/media-hub/events';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { runStorageStartupPhase } from '../../composition/persistence/infrastructure/startup-diagnostics';
 import { tryAssetResourceCleanup } from '../../composition/persistence/assets/resource-sessions';
+import {
+  readGalleryMaintenanceWake,
+  writeGalleryMaintenanceWake,
+} from '../../composition/persistence/library-lifecycle/gallery-maintenance-wake';
 import { tryRunLibraryMaintenance } from './maintenance-admission';
 
 const maintenanceLog = createMaintenanceLog();
 const logger = createLogger({ namespace: 'LibraryAssetMaintenance' });
+const GALLERY_MAINTENANCE_INTERVAL_MS = 5 * 60_000;
+
+type GalleryMaintenanceOutcome =
+  | { kind: 'busy' }
+  | { kind: 'cooldown' | 'settled'; waitMs: number }
+  | { kind: 'resource-blocked'; waitMs: number; blockedClaim: string };
+
 /** Run after rendering. Report Gallery admission and optional resource-gate deferral. */
 export async function maintainLibraryAssets(
   signal: AbortSignal,
-  onTrashCleanupFailure?: () => void
-): Promise<'busy' | 'settled' | 'resource-blocked'> {
-  let resourceBlocked = false;
-  const admitted = await tryRunLibraryMaintenance('gallery', async () => {
-    resourceBlocked = await runLibraryMaintenance(signal, onTrashCleanupFailure);
+  onTrashCleanupFailure?: () => void,
+  resumeBlockedClaim?: string
+): Promise<GalleryMaintenanceOutcome> {
+  let outcome: GalleryMaintenanceOutcome = { kind: 'busy' };
+  await tryRunLibraryMaintenance('gallery', async () => {
+    if (signal.aborted) return;
+    const previous = await readGalleryMaintenanceWake();
+    if (signal.aborted) return;
+    const now = Date.now();
+    const waitMs = (previous?.nextAt ?? now) - now;
+    if (
+      waitMs > 0 &&
+      waitMs <= GALLERY_MAINTENANCE_INTERVAL_MS &&
+      !(resumeBlockedClaim && previous?.blockedClaim === resumeBlockedClaim)
+    ) {
+      outcome = { kind: 'cooldown', waitMs };
+      return;
+    }
+    // Reserve before starting, since the page may close without a final write.
+    await writeGalleryMaintenanceWake({ nextAt: now + GALLERY_MAINTENANCE_INTERVAL_MS });
+    if (signal.aborted) return;
+    const resourceBlocked = await runLibraryMaintenance(signal, onTrashCleanupFailure);
+    if (signal.aborted) return;
+    const nextAt = Date.now() + GALLERY_MAINTENANCE_INTERVAL_MS;
+    if (resourceBlocked) {
+      const blockedClaim = crypto.randomUUID();
+      await writeGalleryMaintenanceWake({ nextAt, blockedClaim });
+      outcome = { kind: 'resource-blocked', waitMs: GALLERY_MAINTENANCE_INTERVAL_MS, blockedClaim };
+    } else {
+      await writeGalleryMaintenanceWake({ nextAt });
+      outcome = { kind: 'settled', waitMs: GALLERY_MAINTENANCE_INTERVAL_MS };
+    }
   });
-  if (!admitted) return 'busy';
-  return resourceBlocked ? 'resource-blocked' : 'settled';
+  return outcome;
 }
 
 async function runLibraryMaintenance(

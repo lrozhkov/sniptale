@@ -12,6 +12,8 @@ const {
   settings,
   log,
   cleanupProbe,
+  readWake,
+  writeWake,
 } = vi.hoisted(() => ({
   cleanupProbe: vi.fn(),
   log: vi.fn(),
@@ -25,6 +27,12 @@ const {
   trash: vi.fn(),
   recover: vi.fn(),
   settings: vi.fn(async () => ({ localStoragePolicy: {} })),
+  readWake: vi.fn<() => Promise<{ nextAt: number; blockedClaim?: string } | undefined>>(),
+  writeWake: vi.fn<(value: { nextAt: number; blockedClaim?: string }) => Promise<void>>(),
+}));
+vi.mock('../../composition/persistence/library-lifecycle/gallery-maintenance-wake', () => ({
+  readGalleryMaintenanceWake: readWake,
+  writeGalleryMaintenanceWake: writeWake,
 }));
 vi.mock('../../composition/persistence/assets/resource-sessions', () => ({
   tryAssetResourceCleanup: cleanupProbe,
@@ -69,6 +77,8 @@ beforeEach(() => {
     .mockImplementation(async (operation: () => Promise<unknown>) => operation());
   settings.mockResolvedValue({ localStoragePolicy: {} });
   trash.mockResolvedValue({ failedCount: 0 });
+  readWake.mockReset().mockResolvedValue(undefined);
+  writeWake.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -78,9 +88,9 @@ afterEach(() => {
 
 it('defers optional housekeeping for an open reader but still recovers publications', async () => {
   cleanupProbe.mockResolvedValue(undefined);
-  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBe(
-    'resource-blocked'
-  );
+  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toMatchObject({
+    kind: 'resource-blocked',
+  });
   expect(usageIndex).not.toHaveBeenCalled();
   expect(provenance).not.toHaveBeenCalled();
   expect(backfill).not.toHaveBeenCalled();
@@ -89,6 +99,57 @@ it('defers optional housekeeping for an open reader but still recovers publicati
   expect(collectOriginals).not.toHaveBeenCalled();
   expect(collect).not.toHaveBeenCalled();
   expect(recover).toHaveBeenCalledOnce();
+});
+
+it('uses the browser-session deadline even when the next Gallery has no local state', async () => {
+  const now = vi.spyOn(Date, 'now').mockReturnValue(1000);
+  try {
+    writeWake.mockImplementation(async (state) => {
+      readWake.mockResolvedValue(state);
+    });
+    await maintainLibraryAssets(new AbortController().signal);
+
+    expect(writeWake).toHaveBeenNthCalledWith(1, { nextAt: 301_000 });
+    expect(writeWake.mock.invocationCallOrder[0]).toBeLessThan(
+      usageIndex.mock.invocationCallOrder[0]!
+    );
+    await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toEqual({
+      kind: 'cooldown',
+      waitMs: 300_000,
+    });
+    expect(usageIndex).toHaveBeenCalledOnce();
+
+    now.mockReturnValue(301_000);
+    await maintainLibraryAssets(new AbortController().signal);
+    expect(usageIndex).toHaveBeenCalledTimes(2);
+  } finally {
+    now.mockRestore();
+  }
+});
+
+it('permits a release retry only for the same shared resource deferral', async () => {
+  const blockedClaim = crypto.randomUUID();
+  readWake.mockResolvedValue({ nextAt: Date.now() + 60_000, blockedClaim });
+  writeWake.mockImplementation(async (state) => {
+    readWake.mockResolvedValue(state);
+  });
+  const first = await maintainLibraryAssets(new AbortController().signal, undefined, blockedClaim);
+  expect(first).toMatchObject({ kind: 'settled' });
+  const stale = await maintainLibraryAssets(new AbortController().signal, undefined, blockedClaim);
+  expect(stale).toMatchObject({ kind: 'cooldown' });
+  readWake.mockResolvedValue({ nextAt: Date.now() + 60_000, blockedClaim: crypto.randomUUID() });
+  const later = await maintainLibraryAssets(new AbortController().signal, undefined, blockedClaim);
+  expect(later).toMatchObject({ kind: 'cooldown' });
+  expect(usageIndex).toHaveBeenCalledOnce();
+});
+
+it('does not start expensive work if the browser session reservation fails', async () => {
+  writeWake.mockRejectedValueOnce(new Error('Storage refused'));
+  await expect(maintainLibraryAssets(new AbortController().signal)).rejects.toThrow(
+    'Storage refused'
+  );
+  expect(usageIndex).not.toHaveBeenCalled();
+  expect(recover).not.toHaveBeenCalled();
 });
 
 it('retries unreleased project originals after publication recovery regardless of Trash policy', async () => {
@@ -131,7 +192,9 @@ it('does not queue a second Gallery pass behind the active executor', async () =
   });
   const first = maintainLibraryAssets(new AbortController().signal);
   await started;
-  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBe('busy');
+  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toEqual({
+    kind: 'busy',
+  });
   expect(usageIndex).toHaveBeenCalledOnce();
   release();
   await first;
@@ -171,7 +234,9 @@ it('yields before maintenance and cancels on unmount or superseding refresh', as
 });
 it('keeps maintenance failures advisory', async () => {
   collect.mockRejectedValueOnce(new Error('unavailable'));
-  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBe('settled');
+  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toMatchObject({
+    kind: 'settled',
+  });
   expect(collect).toHaveBeenCalledOnce();
   expect(log).toHaveBeenCalledWith(
     expect.objectContaining({ operation: 'orphans', code: 'failed' })
@@ -236,7 +301,9 @@ it('refreshes advisory relationships after background indexing completes', async
 
 it('retains unverified data after project retention maintenance fails', async () => {
   drafts.mockRejectedValueOnce(new Error('legacy graph unavailable'));
-  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBe('settled');
+  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toMatchObject({
+    kind: 'settled',
+  });
   expect(trash).not.toHaveBeenCalled();
   expect(collect).not.toHaveBeenCalled();
   expect(log).toHaveBeenCalledWith(

@@ -106,6 +106,15 @@ export function createDbHarness(
           };
         }
         if (mode !== 'readonly') return { done: Promise.resolve(), objectStore };
+        if (names === 'asset_operations') {
+          return {
+            done: Promise.resolve(),
+            objectStore: (name: string) => ({
+              ...objectStore(name),
+              get: (entryKey: unknown) => db.get(name, entryKey),
+            }),
+          };
+        }
         const scope = typeof names === 'string' ? [names] : names;
         if (scope.length > 1)
           return createTargetAssetDatabaseFixture(db.getAll).transaction(scope, 'readonly');

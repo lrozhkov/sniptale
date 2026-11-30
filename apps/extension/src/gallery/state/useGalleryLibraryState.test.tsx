@@ -3,6 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { maintainLibraryAssets } from '../../workflows/media-hub/maintenance';
 import {
   createImageProjectItem,
   createMediaItem,
@@ -61,8 +62,9 @@ const maintainLibraryAssetsMock = vi.hoisted(() =>
   vi.fn(
     async (
       _signal: AbortSignal,
-      _onFailure?: () => void
-    ): Promise<'busy' | 'settled' | 'resource-blocked'> => 'settled'
+      _onFailure?: () => void,
+      _resumeBlockedClaim?: string
+    ): ReturnType<typeof maintainLibraryAssets> => ({ kind: 'settled', waitMs: 300_000 })
   )
 );
 vi.mock('../../workflows/media-hub/maintenance', () => ({
@@ -183,11 +185,14 @@ it('loads library state and reacts to media-hub events', async () => {
 });
 
 function mediaWithStableLifecycle(id: string) {
+  const lifecycle: Parameters<typeof createQuickEditProjectGalleryItem>[0]['lifecycle'] = {
+    storageClass: 'library',
+    savedAt: 1,
+    updatedAt: 1,
+  };
   return {
-    ...createMediaItem({
-      id,
-      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
-    }),
+    ...createMediaItem({ id, lifecycle }),
+    lifecycle,
     expiresAt: null,
   };
 }
@@ -322,7 +327,7 @@ it('reconciles a linked legacy Quick Edit name when a rename overlaps a move', a
   const project = createQuickEditProjectGalleryItem({
     aggregateId: active.id,
     name: active.filename,
-    lifecycle: active.lifecycle!,
+    lifecycle: active.lifecycle,
     createdAt: 1,
     updatedAt: 1,
     revision: 1,
@@ -1291,16 +1296,16 @@ it('coalesces repeated focus and visibility checks after a full maintenance pass
   await act(wake);
   await act(wake);
   expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
-  await act(async () => vi.advanceTimersByTimeAsync(59_999));
+  await act(async () => vi.advanceTimersByTimeAsync(299_999));
   expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
   await act(async () => vi.advanceTimersByTimeAsync(1));
   expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
-  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  await act(async () => vi.advanceTimersByTimeAsync(300_000));
   expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
 });
 
 it('retries on focus immediately after the previous Gallery lock refusal', async () => {
-  maintainLibraryAssetsMock.mockResolvedValueOnce('busy');
+  maintainLibraryAssetsMock.mockResolvedValueOnce({ kind: 'busy' });
   renderConnectedProbe([], {
     onBanner: vi.fn(),
     onPreviewItemRefresh: vi.fn(),
@@ -1332,8 +1337,9 @@ it('ignores reader disposal when maintenance did not defer to a reader', async (
 it.each(['during', 'after'] as const)(
   'retries deferred maintenance when a reader releases %s the pass',
   async (timing) => {
-    let settle!: (outcome: 'resource-blocked') => void;
-    const pass = new Promise<'resource-blocked'>((resolve) => {
+    const blocked = { kind: 'resource-blocked', waitMs: 300_000, blockedClaim: 'claim-1' } as const;
+    let settle!: (outcome: typeof blocked) => void;
+    const pass = new Promise<typeof blocked>((resolve) => {
       settle = resolve;
     });
     maintainLibraryAssetsMock.mockReturnValueOnce(pass);
@@ -1349,9 +1355,10 @@ it.each(['during', 'after'] as const)(
       await act(release);
       expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
     }
-    await act(async () => settle('resource-blocked'));
+    await act(async () => settle(blocked));
     if (timing === 'after') await act(release);
     expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+    expect(maintainLibraryAssetsMock.mock.calls[1]?.[2]).toBe(blocked.blockedClaim);
     await act(release);
     expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
   }
@@ -1369,7 +1376,7 @@ it('keeps a delayed pass out of the hidden Gallery and clears the timer on unmou
     await flushLibraryState();
     await act(async () => window.dispatchEvent(new Event('focus')));
     visibility.mockReturnValue('hidden');
-    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    await act(async () => vi.advanceTimersByTimeAsync(300_000));
     expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
     visibility.mockReturnValue('visible');
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));
@@ -1377,7 +1384,7 @@ it('keeps a delayed pass out of the hidden Gallery and clears the timer on unmou
     await act(async () => window.dispatchEvent(new Event('focus')));
     act(() => root?.unmount());
     root = null;
-    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    await act(async () => vi.advanceTimersByTimeAsync(300_000));
     expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
   } finally {
     visibility.mockRestore();
