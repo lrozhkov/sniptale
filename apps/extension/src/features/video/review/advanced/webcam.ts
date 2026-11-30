@@ -362,6 +362,20 @@ export function quickEditWebcamCropAt(webcam: QuickEditWebcam, time: number): Qu
   return interpolateCameraCrop(previous, next, eased);
 }
 
+/** Resolve the stored time before the timeline previews or writes the move. */
+export function boundedQuickEditWebcamPositionTime(
+  positions: readonly QuickEditWebcamPosition[],
+  index: number,
+  time: number,
+  duration: number
+): number | undefined {
+  const position = positions[index];
+  if (!position || !Number.isFinite(time)) return position?.time;
+  const min = (positions[index - 1]?.time ?? 0) + 0.001;
+  const max = (positions[index + 1]?.time ?? duration) - 0.001;
+  return max < min ? position.time : Math.max(min, Math.min(max, Math.round(time * 1000) / 1000));
+}
+
 /** Move one anchor without crossing adjacent anchors or changing its content. */
 export function moveQuickEditWebcamPosition(
   camera: QuickEditWebcam,
@@ -370,11 +384,8 @@ export function moveQuickEditWebcamPosition(
   duration: number
 ): QuickEditWebcam {
   const index = camera.positions.findIndex((position) => position.id === id);
-  if (index < 0 || !Number.isFinite(time)) return camera;
-  const min = (camera.positions[index - 1]?.time ?? 0) + 0.001;
-  const max = (camera.positions[index + 1]?.time ?? duration) - 0.001;
-  const bounded = Math.max(min, Math.min(max, Math.round(time * 1000) / 1000));
-  if (bounded === camera.positions[index]!.time || max < min) return camera;
+  const bounded = boundedQuickEditWebcamPositionTime(camera.positions, index, time, duration);
+  if (bounded === undefined || bounded === camera.positions[index]?.time) return camera;
   return {
     ...camera,
     positions: camera.positions.map((position) =>

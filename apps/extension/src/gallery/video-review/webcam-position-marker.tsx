@@ -4,33 +4,65 @@ import { SNAP_THRESHOLD_PX } from '../../features/video/review/snap';
 import { useEffect, useRef, useState } from 'react';
 import { Diamond } from 'lucide-react';
 import { translate, formatNumber } from '../../platform/i18n';
-import { moveQuickEditWebcamPosition } from '../../features/video/review/advanced/webcam';
+import { boundedQuickEditWebcamPositionTime } from '../../features/video/review/advanced/webcam';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import { useReviewDragEscape } from './timeline-drag';
+import type { ReviewTrackProjection } from './track-projection';
 import type { useReviewWebcamEditor } from './webcam-editor';
+
+/** The writer applies rounding and adjacent-point bounds to the original request. */
+type PositionPreview = { requested: number; bounded: number };
 
 type Drag = {
   node: HTMLButtonElement;
   pointerId: number;
   x: number;
-  time: number;
-  width: number;
-  moved: boolean;
+  latestX: number;
+  altKey: boolean;
+  resolve(clientX: number, altKey: boolean): PositionPreview;
+  preview: PositionPreview | null;
   admission: ReturnType<typeof deferReviewGesture>;
 };
 
 /** One captured gesture previews locally and writes one bounded source-time anchor on release. */
 export function ReviewWebcamPositionMarker(props: {
   camera: NonNullable<ReturnType<typeof useReviewWebcamEditor>['camera']>;
+  cameraDuration: number;
   selected: boolean;
   commands: Pick<ReturnType<typeof useReviewWebcamEditor>, 'select' | 'navigate' | 'movePosition'>;
   index: number;
-  duration: number;
+  display: ReviewTrackProjection['display'];
   admit: ReviewBeforeAction;
 }) {
-  const snap = useReviewTimelineSnap();
-  const { camera, commands, selected, index, duration, admit } = props;
+  const { camera, cameraDuration, commands, selected, index, display, admit } = props;
+  const { duration } = display;
   const position = camera.positions[index]!;
+  const displayTime = display.resultToDisplay(position.time);
+  const boundedResultTime = (time: number) =>
+    boundedQuickEditWebcamPositionTime(camera.positions, index, time, cameraDuration) ??
+    position.time;
+  const visibleMagnet = (time: number) => {
+    const epsilon = 1e-6;
+    const result = display.displayToResult(time);
+    const stored = boundedResultTime(result);
+    const represented = display.resultToDisplay(stored);
+    if (Math.abs(represented - time) <= epsilon) return time;
+    if (Math.abs(stored - result) > 0.0005 + epsilon) return Number.NaN;
+    const start = Math.min(time, represented);
+    const end = Math.max(time, represented);
+    // Rounding can cross a Speed boundary. A Cut removes the span between its edges.
+    return display.parts.some(
+      (part) =>
+        part.segment.kind === 'cut' &&
+        Math.min(part.end, end) - Math.max(part.start, start) > epsilon
+    )
+      ? Number.NaN
+      : time;
+  };
+  const snap = useReviewTimelineSnap({
+    fromDisplay: visibleMagnet,
+    fromSource: (time, edge) => visibleMagnet(display.sourceToDisplay(time, edge)),
+  });
   const drag = useRef<Drag | null>(null);
   const [preview, setPreview] = useState<number | null>(null);
   const cancel = () => {
@@ -49,22 +81,28 @@ export function ReviewWebcamPositionMarker(props: {
       drag.current?.admission.cancel();
     };
   }, []);
-  const bounded = (time: number) =>
-    moveQuickEditWebcamPosition(camera, position.id, time, duration).positions[index]!.time;
-  const timeLabel = formatNumber(preview ?? position.time, { maximumFractionDigits: 3 });
+  const updateModifier = (altKey: boolean) => {
+    const current = drag.current;
+    if (!current || current.preview === null || current.altKey === altKey) return;
+    current.altKey = altKey;
+    current.preview = current.resolve(current.latestX, altKey);
+    setPreview(current.preview.bounded);
+  };
+  const shownTime = preview === null ? displayTime : display.resultToDisplay(preview);
+  const timeLabel = formatNumber(shownTime, { maximumFractionDigits: 3 });
   const label = `${translate('gallery.videoReview.webcamPosition')} ${index + 1} · ${timeLabel} s`;
   return (
     <button
       type="button"
       data-ui="gallery.videoReview.webcamPosition"
       data-review-action-key={`webcam-position:${position.id}`}
-      data-review-snap-start={position.time}
-      data-review-snap-end={position.time}
+      data-review-snap-start={displayTime}
+      data-review-snap-end={displayTime}
       aria-label={label}
       title={label}
       data-review-hint={reviewTimelineHint(
         `${translate('gallery.videoReview.webcamPosition')} ${index + 1}`,
-        preview ?? position.time
+        shownTime
       )}
       aria-pressed={selected}
       className={
@@ -76,7 +114,7 @@ export function ReviewWebcamPositionMarker(props: {
           : 'border-transparent text-[var(--sniptale-color-text-secondary)]')
       }
       style={{
-        left: `${((preview ?? position.time) / duration) * 100}%`,
+        left: `${(shownTime / duration) * 100}%`,
         cursor: preview === null ? 'grab' : 'grabbing',
         touchAction: 'none',
       }}
@@ -85,13 +123,28 @@ export function ReviewWebcamPositionMarker(props: {
         if (event.button !== 0) return;
         event.preventDefault();
         event.currentTarget.focus({ preventScroll: true });
+        const x = event.clientX;
+        const width = event.currentTarget.parentElement!.getBoundingClientRect().width;
+        const secondsPerPixel = duration / Math.max(1, width);
+        const bounds = {
+          start: display.resultToDisplay(boundedResultTime(display.displayToResult(0))),
+          end: display.resultToDisplay(boundedResultTime(display.displayToResult(duration))),
+        };
         drag.current = {
           node: event.currentTarget,
           pointerId: event.pointerId,
-          x: event.clientX,
-          time: position.time,
-          width: event.currentTarget.parentElement!.getBoundingClientRect().width,
-          moved: false,
+          x,
+          latestX: x,
+          altKey: event.altKey,
+          resolve: (clientX, altKey) => {
+            const time = displayTime + (clientX - x) * secondsPerPixel;
+            const target = altKey
+              ? time
+              : snap(time, [], SNAP_THRESHOLD_PX * secondsPerPixel, bounds).time;
+            const requested = display.displayToResult(target);
+            return { requested, bounded: boundedResultTime(requested) };
+          },
+          preview: null,
           admission: deferReviewGesture(
             admit,
             () => {
@@ -106,18 +159,11 @@ export function ReviewWebcamPositionMarker(props: {
         event.stopPropagation();
         const current = drag.current;
         if (!current || current.pointerId !== event.pointerId) return;
-        if (Math.abs(event.clientX - current.x) >= 3) current.moved = true;
-        if (current.moved)
-          setPreview(
-            bounded(
-              snap(
-                current.time +
-                  ((event.clientX - current.x) / Math.max(1, current.width)) * duration,
-                [],
-                event.altKey ? 0 : (SNAP_THRESHOLD_PX * duration) / Math.max(1, current.width)
-              ).time
-            )
-          );
+        if (current.preview === null && Math.abs(event.clientX - current.x) < 3) return;
+        current.latestX = event.clientX;
+        current.altKey = event.altKey;
+        current.preview = current.resolve(event.clientX, event.altKey);
+        setPreview(current.preview.bounded);
       }}
       onPointerUp={(event) => {
         event.stopPropagation();
@@ -127,15 +173,13 @@ export function ReviewWebcamPositionMarker(props: {
         if (current.node.hasPointerCapture(current.pointerId))
           current.node.releasePointerCapture(current.pointerId);
         setPreview(null);
+        const accepted =
+          current.preview !== null && current.altKey !== event.altKey
+            ? current.resolve(current.latestX, event.altKey)
+            : current.preview;
         current.admission.commit(() =>
-          current.moved
-            ? commands.movePosition(
-                position.id,
-                bounded(
-                  current.time +
-                    ((event.clientX - current.x) / Math.max(1, current.width)) * duration
-                )
-              )
+          accepted
+            ? commands.movePosition(position.id, accepted.requested)
             : current.admission.select()
         );
       }}
@@ -145,6 +189,10 @@ export function ReviewWebcamPositionMarker(props: {
         if (event.detail === 0) admit(() => commands.navigate(position.id));
       }}
       onKeyDown={(event) => {
+        if (event.key === 'Alt') {
+          updateModifier(true);
+          return;
+        }
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
         event.preventDefault();
         event.stopPropagation();
@@ -152,9 +200,12 @@ export function ReviewWebcamPositionMarker(props: {
         admit(() =>
           commands.movePosition(
             position.id,
-            bounded(position.time + (event.key === 'ArrowLeft' ? -step : step))
+            display.displayToResult(displayTime + (event.key === 'ArrowLeft' ? -step : step))
           )
         );
+      }}
+      onKeyUp={(event) => {
+        if (event.key === 'Alt') updateModifier(false);
       }}
     >
       <Diamond

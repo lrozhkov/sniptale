@@ -6,7 +6,7 @@ import { ReviewWebcamHiddenMarker } from './webcam-hidden-marker';
 import { ReviewWebcamPositionMarker } from './webcam-position-marker';
 import { Camera, Eye, EyeOff } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
-import { reviewCompactTrackButtonClassName } from './controls';
+import { reviewTrackStatusButtonClassName } from './controls';
 import { type ReviewBeforeAction } from './note-transitions';
 import type { ReviewTrackProjection } from './track-projection';
 import type { useReviewWebcamEditor } from './webcam-editor';
@@ -28,7 +28,15 @@ export function ReviewWebcamTrack(props: {
   beforeAction?: ReviewBeforeAction | undefined;
 }) {
   const locale = useAppLocale();
-  const { camera, toggle, select, resizeHidden, movePosition, navigate } = props.editor;
+  const {
+    camera,
+    duration: cameraDuration,
+    toggle,
+    select,
+    resizeHidden,
+    movePosition,
+    navigate,
+  } = props.editor;
   const display = props.projection.display;
   const admit = props.beforeAction ?? admitImmediately;
   const current = useRef({ toggle, select, resizeHidden, movePosition, navigate, admit, display });
@@ -44,8 +52,7 @@ export function ReviewWebcamTrack(props: {
           start: current.current.display.displayToResult(range.start),
           end: current.current.display.displayToResult(range.end),
         }),
-      movePosition: (id, time) =>
-        current.current.movePosition(id, current.current.display.displayToResult(time)),
+      movePosition: (id, time) => current.current.movePosition(id, time),
       navigate: (id) => current.current.navigate(id),
       admit: (action) => current.current.admit(action),
     }),
@@ -61,10 +68,6 @@ export function ReviewWebcamTrack(props: {
               start: display.resultToDisplay(range.start),
               end: display.resultToDisplay(range.end, 'end'),
             })),
-            positions: camera.positions.map((position) => ({
-              ...position,
-              time: display.resultToDisplay(position.time),
-            })),
           }
         : camera,
     [camera, display]
@@ -77,6 +80,7 @@ export function ReviewWebcamTrack(props: {
   return (
     <WebcamTrackBody
       camera={projectedCamera}
+      cameraDuration={cameraDuration}
       commands={commands}
       projection={props.projection}
       compact={props.compact ?? false}
@@ -90,6 +94,7 @@ export function ReviewWebcamTrack(props: {
 
 const WebcamTrackBody = memo(function WebcamTrackBody(props: {
   camera: WebcamEditor['camera'];
+  cameraDuration: number;
   commands: WebcamTrackCommands;
   projection: ReviewTrackProjection;
   compact: boolean;
@@ -121,16 +126,14 @@ const WebcamTrackBody = memo(function WebcamTrackBody(props: {
       label={translate('gallery.videoReview.webcam')}
       icon={Camera}
       controls={
-        <>
-          <ReviewTrackVisibilityButton
-            track="webcam"
-            label={translate('gallery.videoReview.webcamApply')}
-            className={reviewCompactTrackButtonClassName}
-            enabled={camera.enabled}
-            onToggle={() => admit(() => void editor.toggle())}
-            icon={camera.enabled ? Eye : EyeOff}
-          />
-        </>
+        <ReviewTrackVisibilityButton
+          track="webcam"
+          label={translate('gallery.videoReview.webcamApply')}
+          className={`${reviewTrackStatusButtonClassName} !h-7 !min-h-7 !w-7 !px-1`}
+          enabled={camera.enabled}
+          onToggle={() => admit(() => void editor.toggle())}
+          icon={camera.enabled ? Eye : EyeOff}
+        />
       }
     >
       <div
@@ -148,11 +151,12 @@ const WebcamTrackBody = memo(function WebcamTrackBody(props: {
         <ReviewTrackCuts projection={projection} />
         <ReviewWebcamTrackMarkers
           camera={camera}
+          cameraDuration={props.cameraDuration}
           commands={props.commands}
           hiddenEnabled={props.hiddenEnabled}
           selectedHiddenId={props.selectedHiddenId}
           selectedPositionId={props.selectedPositionId}
-          duration={projection.display.duration}
+          display={projection.display}
           admit={admit}
           compact={compact}
         />
@@ -164,20 +168,22 @@ const WebcamTrackBody = memo(function WebcamTrackBody(props: {
 /** Authored hide ranges and position anchors share the track's source axis and admission. */
 function ReviewWebcamTrackMarkers({
   camera,
+  cameraDuration,
   commands,
   hiddenEnabled,
   selectedHiddenId,
   selectedPositionId,
-  duration,
+  display,
   admit,
   compact,
 }: {
   camera: NonNullable<WebcamEditor['camera']>;
+  cameraDuration: number;
   commands: WebcamTrackCommands;
   hiddenEnabled: string;
   selectedHiddenId: string | undefined;
   selectedPositionId: string | undefined;
-  duration: number;
+  display: ReviewTrackProjection['display'];
   admit: ReviewBeforeAction;
   compact: boolean;
 }) {
@@ -191,7 +197,7 @@ function ReviewWebcamTrackMarkers({
           enabled={hiddenEnabled[index] === '1'}
           commands={commands}
           id={range.id}
-          duration={duration}
+          duration={display.duration}
           admit={admit}
           compact={compact}
         />
@@ -200,10 +206,11 @@ function ReviewWebcamTrackMarkers({
         <ReviewWebcamPositionMarker
           key={position.id}
           camera={camera}
+          cameraDuration={cameraDuration}
           selected={selectedPositionId === position.id}
           commands={commands}
           index={index}
-          duration={duration}
+          display={display}
           admit={admit}
         />
       ))}
