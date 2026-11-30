@@ -1,9 +1,11 @@
+import { MAX_CAMERA_HIDDEN_RANGES } from '../camera/visibility';
 import {
   parseVideoProjectSourceInteractionDocuments,
   hasAnchoredSourceInteractionContent,
   hasResultSourceInteractionContent,
   hasValidVideoProjectSourceInteractionReferences,
 } from '../source-interaction-documents';
+import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from '../camera/transition-phase';
 import {
   MAX_INTERACTION_PROJECTION_WORK_STEPS,
   MAX_PROJECTED_INTERACTION_SLICES,
@@ -60,7 +62,7 @@ import {
   VideoTimelinePlacementMode,
 } from '../types/index';
 import { isVideoProjectAsset } from './assets';
-import { isVideoProjectClip } from './clips';
+import { isVideoProjectClipCollection } from './clips';
 import {
   isActionEvent,
   isVideoProjectActionPresentation,
@@ -142,9 +144,21 @@ function isTransition(value: unknown): boolean {
 /** Minimum schema for present clip fields, independent of later shape admission. */
 function minimumClipSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
-  if (value['sourceInteractionTiming'] !== undefined) return 56;
-  if (isRecord(value['cameraTiming']) && value['cameraTiming']['timeDomain'] === 'result')
+  const cameraTiming = value['cameraTiming'];
+  if (isRecord(cameraTiming) && cameraTiming['timeDomain'] === 'result') {
+    const positions = value['cameraPositions'];
+    const visibility = value['cameraHiddenRanges'];
+    if (
+      (Array.isArray(visibility) && visibility.length > MAX_CAMERA_HIDDEN_RANGES) ||
+      (Array.isArray(positions) &&
+        positions.some(
+          (position: unknown) => isRecord(position) && position['phase'] !== undefined
+        ))
+    )
+      return CAMERA_PHASE_PROJECT_SCHEMA_VERSION;
     return 56;
+  }
+  if (value['sourceInteractionTiming'] !== undefined) return 56;
   if (value['audioProcessing'] !== undefined) return 53;
   if (value['sourceFilters'] !== undefined) return 52;
   if (value['transcript'] !== undefined) return 44;
@@ -245,7 +259,7 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, 57) &&
+    isBoundedNumber(version, 2, CAMERA_PHASE_PROJECT_SCHEMA_VERSION) &&
     Number.isInteger(version) &&
     (version >= 54 || value['sourceInteractionDocuments'] === undefined) &&
     (version >= 56 || !(interactions ?? []).some(hasResultSourceInteractionContent)) &&
@@ -468,7 +482,7 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
     isFiniteNumber(value['updatedAt']) &&
     isBoundedArray(value['assets'], isVideoProjectAsset) &&
     isBoundedArray(value['tracks'], isVideoProjectTrack) &&
-    isBoundedArray(value['clips'], isVideoProjectClip) &&
+    isVideoProjectClipCollection(value['clips']) &&
     anchoredSourceInteractionsFitClips(
       sourceInteractions,
       value['clips'] as readonly VideoProjectClip[]

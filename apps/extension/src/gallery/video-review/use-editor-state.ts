@@ -380,6 +380,11 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
   const webcamResultClock =
     base.advanced.webcam?.timeDomain === 'result' ||
     timeline.timeline.timeMap.getSegments().some((segment) => segment.kind === 'freeze');
+  const webcamSourceRange =
+    timeline.playbackRange ??
+    (base.activeSelection.kind === 'none' && base.selection.kind === 'range'
+      ? base.selection
+      : null);
   const webcam = useReviewWebcamEditor({
     commands,
     session: base.session,
@@ -394,24 +399,16 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     time: webcamResultClock ? timeline.timeline.sceneOutputTime : timeline.time,
     sourceTime: timeline.time,
     segments: timeline.timeline.timeMap.getSegments(),
+    display: insertionProjection.display,
+    sourceInsertionRange: webcamSourceRange,
     insertionRange: webcamResultClock
       ? reviewResultInsertionContext({
           time: timeline.time,
           resultTime: timeline.timeline.sceneOutputTime,
-          range:
-            timeline.playbackRange ??
-            (base.activeSelection.kind === 'none' && base.selection.kind === 'range'
-              ? base.selection
-              : null),
+          range: webcamSourceRange,
           projection: insertionProjection,
         }).range
-      : reviewInsertionTarget(
-          timeline.time,
-          timeline.playbackRange ??
-            (base.activeSelection.kind === 'none' && base.selection.kind === 'range'
-              ? base.selection
-              : null)
-        ),
+      : webcamSourceRange,
     selection: base.activeSelection,
     select: base.setActiveSelection,
     pause: timeline.pause,

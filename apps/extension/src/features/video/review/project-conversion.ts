@@ -5,6 +5,8 @@ import {
   hasResultSourceInteractionContent,
   type VideoProjectSourceInteractionDocument,
 } from '../project/source-interaction-documents';
+import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from '../project/camera/transition-phase';
+import { MAX_CAMERA_HIDDEN_RANGES } from '../project/camera/visibility';
 import {
   planReviewProjectPresentation,
   type ReviewProjectBookendResource,
@@ -20,7 +22,7 @@ import { applyRecordingReviewInteractions } from './standalone-interactions';
 import { planReviewProjectScene, type ReviewProjectSceneImageResource } from './project-scene';
 import { loadQuickEditAdvancedState } from './advanced/validation';
 import { resolveQuickEditEffectiveFeatures } from './advanced/effective';
-import { buildReviewTimeMap } from './timeline';
+import { buildReviewCameraTimeMap, buildReviewTimeMap } from './timeline';
 import type {
   VideoProject,
   VideoProjectAudioClip,
@@ -268,6 +270,7 @@ export function planReviewProjectConversion(args: {
     )
   )
     return blocked({ kind: 'scene-resources', field: 'identity' });
+  const segments = buildReviewTimeMap(args.source.duration, document.edits);
   const camera = planReviewProjectCamera({
     operationId: args.seed.id,
     webcam: document.advancedContent.webcam,
@@ -275,6 +278,9 @@ export function planReviewProjectConversion(args: {
     applied: application.webcamApplied,
     scene: scene.scene,
     timeline,
+    segments: document.advancedContent.webcam
+      ? buildReviewCameraTimeMap(args.source.duration, document.edits)
+      : segments,
   });
   if (!camera) return blocked({ kind: 'camera-resources' });
   const seedTracks = args.seed.tracks.filter((track) => track.role !== 'CAMERA');
@@ -305,7 +311,7 @@ export function planReviewProjectConversion(args: {
     operationId: args.seed.id,
     annotations: document.advancedContent.annotationEffects,
     snapshots: args.annotationSnapshots ?? [],
-    segments: buildReviewTimeMap(args.source.duration, document.edits),
+    segments,
     source: { ...args.source, assetId: asset.id, sourceInstanceId: timeline.sourceInstanceId },
     scene: { width: scene.scene.width, height: scene.scene.height },
     visible: args.ui.mode === 'advanced' && args.ui.tracks.annotationEffects !== false,
@@ -313,7 +319,6 @@ export function planReviewProjectConversion(args: {
   });
   if (!annotations) return blocked({ kind: 'unmapped-content', field: 'annotationEffects' });
   const authored = document.advancedContent;
-  const segments = buildReviewTimeMap(args.source.duration, document.edits);
   const projectedInteractionTimeline = authored.interactionTimeline
     ? projectReviewInteractionTimeline(authored.interactionTimeline, segments)
     : { presses: [], overrides: [] };
@@ -393,49 +398,58 @@ export function planReviewProjectConversion(args: {
   const hasAnchoredInteractions = sourceInteractionDocuments.some(
     hasAnchoredSourceInteractionContent
   );
-  const contentVersion = hasAnchoredInteractions
-    ? 57
-    : hasResultInteractions ||
-        camera.clips.some((clip) => clip.cameraTiming?.timeDomain === 'result')
-      ? 56
-      : sourceInteractionDocuments.length
-        ? 54
-        : hasAudioProcessing
-          ? 53
-          : camera.clips.some((clip) => clip.cameraShadowDirection !== undefined)
-            ? 47
-            : camera.clips.some(
-                  (clip) =>
-                    clip.cameraScreenBehavior !== undefined ||
-                    clip.cameraPositions?.some(
-                      (position) => position.cameraScreenBehavior !== undefined
-                    )
-                )
-              ? 46
-              : externalAudio.clips.some((clip) => clip.transcript !== undefined)
-                ? 44
-                : compositionJoins.length
-                  ? 40
-                  : annotations.clips.length
-                    ? 38
-                    : cursor?.sourceObservations
-                      ? 33
-                      : camera.clips.length
-                        ? 32
-                        : externalAudio.sourceVoiceoverDocuments.length ||
-                            externalAudio.originalSpeech !== undefined
-                          ? 31
-                          : externalAudio.clips.length
-                            ? 30
-                            : documents.textDocuments.some(
-                                  (entry) => entry.durationMode !== undefined
-                                )
-                              ? 29
-                              : original.ranges?.length || sourceMutes.length
-                                ? 28
-                                : timeline.videoClips.some((clip) => (clip.playbackRate ?? 1) < 0.1)
-                                  ? 27
-                                  : 26;
+  const hasRetainedCameraData = camera.clips.some(
+    (clip) =>
+      (clip.cameraHiddenRanges?.length ?? 0) > MAX_CAMERA_HIDDEN_RANGES ||
+      clip.cameraPositions?.some((position) => position.phase)
+  );
+  const contentVersion = hasRetainedCameraData
+    ? CAMERA_PHASE_PROJECT_SCHEMA_VERSION
+    : hasAnchoredInteractions
+      ? 57
+      : hasResultInteractions ||
+          camera.clips.some((clip) => clip.cameraTiming?.timeDomain === 'result')
+        ? 56
+        : sourceInteractionDocuments.length
+          ? 54
+          : hasAudioProcessing
+            ? 53
+            : camera.clips.some((clip) => clip.cameraShadowDirection !== undefined)
+              ? 47
+              : camera.clips.some(
+                    (clip) =>
+                      clip.cameraScreenBehavior !== undefined ||
+                      clip.cameraPositions?.some(
+                        (position) => position.cameraScreenBehavior !== undefined
+                      )
+                  )
+                ? 46
+                : externalAudio.clips.some((clip) => clip.transcript !== undefined)
+                  ? 44
+                  : compositionJoins.length
+                    ? 40
+                    : annotations.clips.length
+                      ? 38
+                      : cursor?.sourceObservations
+                        ? 33
+                        : camera.clips.length
+                          ? 32
+                          : externalAudio.sourceVoiceoverDocuments.length ||
+                              externalAudio.originalSpeech !== undefined
+                            ? 31
+                            : externalAudio.clips.length
+                              ? 30
+                              : documents.textDocuments.some(
+                                    (entry) => entry.durationMode !== undefined
+                                  )
+                                ? 29
+                                : original.ranges?.length || sourceMutes.length
+                                  ? 28
+                                  : timeline.videoClips.some(
+                                        (clip) => (clip.playbackRate ?? 1) < 0.1
+                                      )
+                                    ? 27
+                                    : 26;
   const sceneVersion = minimumConvertedSceneSchemaVersion(scene);
   const compositionVersion = sceneVersion > contentVersion ? sceneVersion : contentVersion;
   const minimumVersion =

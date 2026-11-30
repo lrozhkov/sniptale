@@ -83,6 +83,7 @@ import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation'
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import {
   applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
   createReviewAdvancedContentOperation,
 } from '../../../features/video/review/document';
 import {
@@ -753,6 +754,8 @@ type CommitVideoWorkspaceArgs = {
   aggregateId: string;
   expectedRevision: number;
   expectedSourceAssetId: string;
+  /** Captured local workspace lifetime for session commits, including legacy absence. */
+  expectedGeneration?: string | undefined;
   operation: unknown;
   consumeDraftRevision?: number;
   /** Snapshot registry and authored operation are admitted by the same durable transaction. */
@@ -768,22 +771,16 @@ function prepareCommittedOperation(
     snapshot: { workspace, draft },
     document,
   } = admitted;
+  if ('expectedGeneration' in args && args.expectedGeneration !== workspace.generation)
+    throw new VideoWorkspaceError('conflict');
   const parsed = parseReviewOperation(args.operation, workspace.source.duration);
   if (!parsed) throw new VideoWorkspaceError('invalid');
   const operation =
     parsed.target === 'edit'
       ? {
           ...parsed,
-          preserveFocusAnchors: true as const,
-          preserveUnderCuts: true as const,
-          preserveVisualAnchors: true as const,
-          preserveAnnotationTextAnchors: true as const,
-          preserveInteractionAnchors: true as const,
-          preserveVoiceoverAnchors: true as const,
-          preserveAudioAnchors: true as const,
-          preserveTextAnchors: true as const,
+          ...CANONICAL_REVIEW_EDIT_FLAGS,
           preserveResultText: true as const,
-          normalizeVoiceoverTempo: true as const,
         }
       : parsed;
   if (

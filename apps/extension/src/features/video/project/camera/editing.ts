@@ -185,8 +185,11 @@ export function cameraPositionSeekTime(
       : clip.cameraPositions?.find((item) => item.id === id);
   if (!position) return clip.startTime;
   const next = clip.cameraPositions?.find((item) => item.sourceTime > position.sourceTime);
+  const transitionEnd = position.phase
+    ? (position.phase.slices.at(-1)?.end ?? position.sourceTime)
+    : position.sourceTime + effectiveCameraTransitionDuration(clip, position);
   const end = Math.min(
-    position.sourceTime + effectiveCameraTransitionDuration(clip, position),
+    transitionEnd,
     (next?.sourceTime ?? Infinity) - cameraTimingRate(clip) / project.fps
   );
   return Math.max(
@@ -222,26 +225,28 @@ function updatePositionTiming(
     (!Number.isFinite(edit.transition.duration) || edit.transition.duration < 0)
   )
     return null;
+  const sourceTime =
+    edit.sourceTime === undefined
+      ? position.sourceTime
+      : Math.max(minimum, Math.min(maximum, edit.sourceTime));
+  const transition = edit.transition
+    ? {
+        ...edit.transition,
+        duration: Math.min(
+          clip.cameraTiming ? 86400 : clip.sourceDuration,
+          edit.transition.duration
+        ),
+      }
+    : position.transition;
+  if (
+    sourceTime === position.sourceTime &&
+    transition.kind === position.transition.kind &&
+    transition.duration === position.transition.duration
+  )
+    return positions;
+  const { phase: _retainedPhase, ...authored } = position;
   return positions.map((item) =>
-    item.id === edit.id
-      ? {
-          ...item,
-          ...(edit.sourceTime === undefined
-            ? {}
-            : { sourceTime: Math.max(minimum, Math.min(maximum, edit.sourceTime)) }),
-          ...(edit.transition
-            ? {
-                transition: {
-                  ...edit.transition,
-                  duration: Math.min(
-                    clip.cameraTiming ? 86400 : clip.sourceDuration,
-                    edit.transition.duration
-                  ),
-                },
-              }
-            : {}),
-        }
-      : item
+    item.id === edit.id ? { ...authored, sourceTime, transition } : item
   );
 }
 

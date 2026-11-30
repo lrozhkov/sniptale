@@ -814,6 +814,7 @@ class VideoReviewSession {
         const snapshot = this.consumeCheckpointAcknowledgement(
           await this.deps.commitVideoWorkspace({
             ...reviewWriteIdentity(this.state.snapshot),
+            expectedGeneration: this.state.snapshot.workspace.generation,
             operation,
           })
         );
@@ -852,6 +853,7 @@ class VideoReviewSession {
             () =>
               commitReviewWorkspace(this.deps, {
                 ...reviewWriteIdentity(this.state.snapshot),
+                expectedGeneration: this.state.snapshot.workspace.generation,
                 operation,
               }),
             {
@@ -1002,6 +1004,7 @@ class VideoReviewSession {
           throw new Error('Review draft is unavailable.');
         return commitReviewWorkspace(this.deps, {
           ...reviewWriteIdentity(this.state.snapshot),
+          expectedGeneration: this.state.snapshot.workspace.generation,
           operation: captured,
           ...(consumeDraft ? { consumeDraftRevision: this.state.snapshot.draft!.revision } : {}),
         });
@@ -1172,6 +1175,7 @@ class VideoReviewSession {
       const snapshot = this.consumeCheckpointAcknowledgement(
         await this.deps.commitVideoWorkspace({
           ...reviewWriteIdentity(this.state.snapshot),
+          expectedGeneration: this.state.snapshot.workspace.generation,
           operation: captured,
         })
       );

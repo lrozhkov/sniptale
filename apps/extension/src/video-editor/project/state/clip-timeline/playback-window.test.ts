@@ -1,3 +1,6 @@
+import { cameraFixture } from '../../../../features/video/review/project-conversion.test-support';
+import { planReviewProjectConversion } from '../../../../features/video/review/project-conversion';
+import { resolveCameraVisualClip } from '../../../../features/video/project/camera/animation';
 import { undoVideoEditorProjectHistory } from '../../history';
 import { createVideoProjectMotionRegion } from '../../../../features/video/project/motion';
 import { bindMotionRegionToClip } from '../../../../features/video/project/motion/source-binding';
@@ -14,7 +17,11 @@ import {
 } from '../../../../features/video/project/factories/creation';
 import { createVideoClipFromAsset } from '../../../../features/video/project/factories/clip';
 import { hydrateVideoProject } from '../../../../features/video/project/hydration';
-import { isExportReadyVideoProject } from '../../../../features/video/project/validation/root';
+import {
+  isExportReadyVideoProject,
+  parseHydratableVideoProject,
+} from '../../../../features/video/project/validation/root';
+import { getLinkedClipIds } from '../../../../features/video/project/timeline';
 import { applyVideoProjectMutationPatch } from '../../../../features/video/project/mutation';
 import {
   getMediaClipSourceTime,
@@ -23,7 +30,156 @@ import {
 import { getClipAudioGain } from '../../../../features/video/project/timeline/presentation.gain';
 import { updateSourceTimedClipTiming } from '../../operations/source-timed-clips';
 import { splitProjectClipsAtTimeWithResult } from './split';
+import { planSourceRangeRemoval } from './source-range';
 import { trimProjectClipStart, trimProjectClipEnd } from './mutations';
+
+it('preserves imported camera visibility when an earlier clip is extended', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  webcam.positions = [];
+  webcam.hiddenRanges = [
+    { id: 'near-hold', start: 1.8, end: 1.98 },
+    ...Array.from({ length: 510 }, (_, index) => ({
+      id: `hidden-${index}`,
+      start: 2.1 + index / 400,
+      end: 2.101 + index / 400,
+    })),
+    { id: 'future-hide', start: 4.2, end: 4.4 },
+  ];
+  input.document.edits = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 1.96,
+      frameDuration: 0.04,
+    },
+    ...[3.5, 4].map((start, index) => ({
+      id: `speed-${index}`,
+      kind: 'speed' as const,
+      start,
+      end: 4 + index,
+      requestedStart: start,
+      requestedEnd: 4 + index,
+      rate: 2 as const,
+      audio: 'speed' as const,
+    })),
+  ];
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result.issues));
+  const store = createVideoEditorProjectTestStore();
+  store.getState().setProject(result.project);
+  const cameras = result.project.clips.filter((clip) => clip.trackId === input.camera.track.id);
+  const first = cameras.find((clip) => clip.startTime === 5.5)!;
+  const second = cameras.find((clip) => clip.startTime === 5.75)!;
+  expect(resolveCameraVisualClip(result.project, second, 5.9)).toMatchObject({
+    transform: { opacity: 0 },
+  });
+  const primary = (groupId: string | null) =>
+    result.project.clips.find(
+      (clip) =>
+        clip.type === 'VIDEO' && clip.groupId === groupId && clip.trackId !== input.camera.track.id
+    )!;
+  store.getState().deleteClip(getLinkedClipIds(result.project, second.id));
+  expect(store.getState().project!.clips.some((clip) => clip.id === second.id)).toBe(false);
+  const trimmed = trimProjectClipEnd(store.getState().project!, primary(first.groupId).id, 6.05);
+  const extended = trimmed.clips.find((clip) => clip.id === first.id)!;
+  expect(extended.startTime + extended.duration).toBeCloseTo(6.05);
+  expect(parseHydratableVideoProject(trimmed)).not.toBeNull();
+  expect(resolveCameraVisualClip(trimmed, extended, 5.9)).toMatchObject({
+    transform: { opacity: 0 },
+  });
+});
+
+it('refuses a split or duplicate that exceeds the retained camera budget atomically', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  webcam.positions = [];
+  webcam.hiddenRanges = [
+    { id: 'near-hold', start: 1.8, end: 1.98 },
+    ...Array.from({ length: 511 }, (_, index) => ({
+      id: `hide-${index}`,
+      start: 2.1 + index / 200,
+      end: 2.101 + index / 200,
+    })),
+  ];
+  input.document.edits = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 1.96,
+      frameDuration: 0.04,
+    },
+    ...Array.from({ length: 254 }, (_, index) => ({
+      id: `speed-${index}`,
+      kind: 'speed' as const,
+      start: (index + 0.25) / 40,
+      end: (index + 0.75) / 40,
+      requestedStart: (index + 0.25) / 40,
+      requestedEnd: (index + 0.75) / 40,
+      rate: 2 as const,
+      audio: 'speed' as const,
+    })),
+  ];
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result.issues));
+  const cameras = result.project.clips.filter((clip) => clip.trackId === input.camera.track.id);
+  expect(cameras).toHaveLength(511);
+  const last = cameras.at(-1)!;
+  expect(last).toMatchObject({ cameraHiddenRanges: expect.any(Array) });
+  const main = result.project.clips.find(
+    (clip) =>
+      clip.type === 'VIDEO' && clip.groupId === last.groupId && clip.trackId !== last.trackId
+  )!;
+  const store = createVideoEditorProjectTestStore();
+  store.getState().setProject(result.project);
+  const before = store.getState();
+  before.splitClipAt(main.id, main.startTime + main.duration / 2);
+  expect(store.getState().project).toBe(before.project);
+  expect(store.getState().selection).toEqual(before.selection);
+  expect(store.getState().projectHistory).toBe(before.projectHistory);
+  before.duplicateClip(main.id);
+  expect(store.getState().project).toBe(before.project);
+  expect(store.getState().selection).toEqual(before.selection);
+  expect(store.getState().projectHistory).toBe(before.projectHistory);
+
+  if (main.type !== 'VIDEO' || !main.sourceInstanceId) throw new Error('Missing recording clip');
+  const removal = {
+    clipId: main.id,
+    sourceInstanceId: main.sourceInstanceId,
+    recordingId: 'recording',
+    sourceStart: 7,
+    sourceEnd: 8,
+  };
+  const removed = planSourceRangeRemoval(result.project, removal);
+  if (removed.status !== 'ready') throw new Error(JSON.stringify(removed));
+  expect(removed.project.clips.filter((clip) => clip.trackId === last.trackId)).toHaveLength(511);
+  expect(parseHydratableVideoProject(removed.project)).not.toBeNull();
+
+  const interiorRemoval = { ...removal, sourceEnd: 7.5 };
+  expect(planSourceRangeRemoval(result.project, interiorRemoval)).toEqual({
+    status: 'blocked',
+    reason: 'linked-timing',
+  });
+
+  before.deleteClip(cameras[0]!.id);
+  const withRoom = store.getState();
+  const removedWithRoom = planSourceRangeRemoval(withRoom.project!, interiorRemoval);
+  if (removedWithRoom.status !== 'ready') throw new Error(JSON.stringify(removedWithRoom));
+  expect(parseHydratableVideoProject(removedWithRoom.project)).not.toBeNull();
+  withRoom.splitClipAt(main.id, main.startTime + main.duration / 2);
+  expect(store.getState().project).not.toBe(withRoom.project);
+  expect(parseHydratableVideoProject(store.getState().project!)).not.toBeNull();
+});
 
 function fixture() {
   const project = createEmptyVideoProject('Playback window', 160, 90);

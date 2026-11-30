@@ -57,7 +57,7 @@ import {
   createReviewFragment,
   type ReviewFragmentSelection,
 } from '../../features/video/review/fragment';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewCameraTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import {
   buildQuickEditAudioPlan,
@@ -332,6 +332,9 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const advanced = {
     ui: workspace.advanced.ui,
     ...document.advancedContent,
+    ...(document.advancedContent.webcam
+      ? { cameraTimeline: buildReviewCameraTimeMap(index.duration, document.edits) }
+      : {}),
   };
   const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
   const fragment = args.selection

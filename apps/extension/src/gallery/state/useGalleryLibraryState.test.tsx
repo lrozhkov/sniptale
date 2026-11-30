@@ -10,7 +10,7 @@ import {
   createScenarioItem,
   createVideoProjectItem,
 } from '../library/test-support/items';
-import { createGalleryMediaItem, type GalleryItem } from '../library/items';
+import type { GalleryItem } from '../library/items';
 
 const {
   getLibraryStorageUsageMock,
@@ -160,12 +160,13 @@ it('loads library state and reacts to media-hub events', async () => {
 });
 
 function mediaWithStableLifecycle(id: string) {
-  return createGalleryMediaItem(
-    createMediaItem({
+  return {
+    ...createMediaItem({
       id,
       lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 1 },
-    })
-  );
+    }),
+    expiresAt: null,
+  };
 }
 
 function emitMetadataChange(...assetIds: string[]) {

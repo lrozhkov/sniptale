@@ -20,6 +20,23 @@ import { getMediaClipSourceTime } from '../timeline/rate';
 import { cameraPositionSeekTime } from './editing';
 import { isHydratableVideoProject } from '../validation/root';
 import { editCameraPosition } from './editing';
+import { cameraTransitionPhaseProgress } from './transition-phase';
+
+it('advances the authored camera phase only within retained slices', () => {
+  const phase = {
+    duration: 4,
+    slices: [
+      { start: 2, end: 3, offset: 0, rate: 1 },
+      { start: 4, end: 5, offset: 2, rate: 2 },
+    ],
+  };
+  expect(cameraTransitionPhaseProgress(phase, 1)).toBe(0);
+  expect(cameraTransitionPhaseProgress(phase, 3.5)).toBe(0.25);
+  expect(cameraTransitionPhaseProgress(phase, 4)).toBe(0.5);
+  expect(cameraTransitionPhaseProgress(phase, 4.5)).toBe(0.75);
+  expect(cameraTransitionPhaseProgress(phase, 5)).toBe(1);
+  expect(cameraTransitionPhaseProgress({ duration: 0, slices: [] }, 1)).toBe(1);
+});
 
 function fixture() {
   const project = createEmptyVideoProject('Camera');
@@ -330,7 +347,7 @@ it('fences timing at schema 32 and admits video timing on compatible ordinary tr
   expect(isHydratableVideoProject({ ...project, version: 53 })).toBe(true);
   expect(isHydratableVideoProject({ ...project, version: 55 })).toBe(true);
   expect(isHydratableVideoProject({ ...project, version: 57 })).toBe(true);
-  expect(isHydratableVideoProject({ ...project, version: 58 })).toBe(false);
+  expect(isHydratableVideoProject({ ...project, version: 59 })).toBe(false);
   expect(
     isHydratableVideoProject({
       ...project,

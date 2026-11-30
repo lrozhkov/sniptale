@@ -3,6 +3,52 @@ import { createQuickEditAdvancedContent } from '../../features/video/review/adva
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { removeReviewTrackItems, reviewTrackItems } from './track-items';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+
+it('lists anchored camera times on the lane even when playback skips them', () => {
+  const source = { duration: 10, width: 160, height: 90, mimeType: 'video/webm', size: 1 };
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  const advancedContent = createQuickEditAdvancedContent();
+  advancedContent.webcam = {
+    ...camera,
+    timeDomain: 'result',
+    positions: [
+      {
+        id: 'point',
+        time: 2,
+        pointAnchor: { sourceTime: 3 },
+        placement: camera.placement,
+        transition: { type: 'none', duration: 0 },
+      },
+    ],
+    hiddenRanges: [
+      {
+        id: 'hidden',
+        start: 2,
+        end: 3,
+        visualAnchor: [{ start: 3.5, end: 4.5, offset: 0, rate: 1 }],
+      },
+    ],
+  };
+  const rows = reviewTrackItems({
+    track: 'webcam',
+    source,
+    filename: 'camera.webm',
+    assets: new Map(),
+    snapshots: [],
+    locale: 'ru',
+    document: {
+      advancedContent,
+      annotations: [],
+      canvasComments: [],
+      edits: [{ id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 }],
+    },
+  });
+  expect(rows.slice(1).map(({ id, start, end }) => [id, start, end])).toEqual([
+    ['point', 3, 3],
+    ['hidden', 3.5, 4.5],
+  ]);
+});
 
 it('keeps retained source focus intervals visible under cuts and separates the read-only source from edits', () => {
   const advancedContent = createQuickEditAdvancedContent();

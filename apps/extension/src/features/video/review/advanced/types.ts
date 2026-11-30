@@ -21,7 +21,7 @@ export type { QuickEditVoiceoverAnchor } from '../time-segment';
 import type { QuickEditWebcam } from './webcam';
 import type { ReviewSpeechTranscript } from '../speech-transcript';
 
-export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 45;
+export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 46;
 
 /** Bumped in v2: v1 placements were stored in source time, v2 stores result time. */
 export const QUICK_EDIT_ADVANCED_SCHEMA_V1 = 1;
@@ -288,6 +288,8 @@ export interface QuickEditAudioState {
 /** Advanced quick-editor state persisted beside the edit history in the same workspace record. */
 export interface QuickEditAdvancedState extends QuickEditAdvancedContent {
   ui: QuickEditUiState;
+  /** Derived from the active edits by preview and export. The workspace parser never loads it. */
+  cameraTimeline?: readonly ReviewTimeSegment[];
   /** Raw v1 payload retained by the deterministic load-time migration. */
   recoveryV1?: string;
 }

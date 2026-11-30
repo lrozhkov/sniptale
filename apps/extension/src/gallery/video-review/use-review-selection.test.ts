@@ -12,6 +12,7 @@ import {
   selectedHistoryRemoval,
 } from './use-review-selection';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { anchorReviewWebcam } from '../../features/video/review/webcam-anchors';
 import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
 import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
 import {
@@ -30,6 +31,50 @@ const document: ReviewDocument = {
   canvasComments: [createCanvasComment({ id: 'c', at: 1 })],
   advancedContent: createQuickEditAdvancedContent(),
 };
+
+it('seeks and selects camera geometry by its authored identity inside Cut', () => {
+  const size = { width: 160, height: 90 };
+  const camera = createQuickEditWebcam('project-asset:camera', size, size);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.webcam = anchorReviewWebcam(
+    {
+      ...camera,
+      timeDomain: 'result',
+      positions: [3, 4].map((time) => ({
+        id: `p${time}`,
+        time,
+        placement: camera.placement,
+        transition: { type: 'none', duration: 0 },
+      })),
+      hiddenRanges: [{ id: 'covered', start: 2.5, end: 4.5 }],
+    },
+    buildReviewTimeMap(12, [])
+  )!;
+  const context = {
+    document: {
+      ...document,
+      edits: [
+        { id: 'cut', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+      ],
+    },
+    advanced,
+    duration: 12,
+    sourceTime: 0,
+    resultTime: 0,
+    markers: [],
+  };
+  const position = { kind: 'webcam-position' as const, id: 'p3' };
+  const interval = { kind: 'webcam-hidden' as const, id: 'covered' };
+  expect(reviewSelectionSeekTarget(position, context, { kind: 'inspector-list' })).toEqual({
+    domain: 'source',
+    time: 3,
+  });
+  expect(
+    reviewSelectionSeekTarget(interval, context, { kind: 'timeline-pointer', displayTime: 4 })
+  ).toEqual({ domain: 'source', time: 4 });
+  expect(reviewSelectionInterval([interval], context)).toEqual({ start: 2.5, end: 4.5 });
+});
 
 it('uses one inside/outside rule for interval selections on every lane', () => {
   const advanced = createQuickEditAdvancedState();

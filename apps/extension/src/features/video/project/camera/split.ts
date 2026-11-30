@@ -104,7 +104,9 @@ function interpolateCameraPanel(from: CameraPanel, to: CameraPanel, weight: numb
 }
 
 import type { VideoProjectTransform } from '../types/layout';
+import type { VideoProjectVideoClip } from '../types/model';
 import { getCameraLayoutTime } from '../timeline/rate';
+import { cameraTransitionPhaseProgress } from './transition-phase';
 
 type SceneSize = { width: number; height: number };
 
@@ -131,6 +133,7 @@ interface CameraSplitPresentationInput {
     cameraScreenBehavior?: CameraScreenBehavior | undefined;
     transform: VideoProjectTransform;
     transition: { kind: 'instant' | 'smooth' | 'shrink'; duration: number };
+    phase?: NonNullable<VideoProjectVideoClip['cameraPositions']>[number]['phase'];
   }[];
 }
 
@@ -148,8 +151,9 @@ export function resolveCameraSplitPresentation(
   const positions = clip.cameraPositions ?? [];
   const index = positions.findLastIndex((position) => position.sourceTime <= sourceTime);
   const current = positions[index];
-  const previous = positions[index - 1];
-  const fromSide = previous?.cameraSplit ?? (index === 0 ? clip.cameraSplit : null);
+  const previous = current?.phase?.from ?? positions[index - 1];
+  const fromBase = index === 0 && !previous;
+  const fromSide = previous?.cameraSplit ?? (fromBase ? clip.cameraSplit : null);
   const toSide = current?.cameraSplit ?? (current ? null : clip.cameraSplit);
   if (!fromSide && !toSide) return null;
   const fromTransform = previous?.transform ?? clip.transform;
@@ -165,7 +169,7 @@ export function resolveCameraSplitPresentation(
   const fromScreen = fromSide
     ? cameraSplitPanels(
         fromSide,
-        previous?.cameraScreenBehavior ?? (index === 0 ? clip.cameraScreenBehavior : undefined)
+        previous?.cameraScreenBehavior ?? (fromBase ? clip.cameraScreenBehavior : undefined)
       ).screen
     : FULL_CAMERA_PANEL;
   const toScreen = toSide
@@ -181,8 +185,9 @@ export function resolveCameraSplitPresentation(
             : Infinity
         )
       : 0;
-  const progress =
-    current && duration > 0
+  const progress = current?.phase
+    ? cameraTransitionPhaseProgress(current.phase, sourceTime)
+    : current && duration > 0
       ? Math.min(1, Math.max(0, (sourceTime - current.sourceTime) / duration))
       : 1;
   const eased = progress * progress * (3 - 2 * progress);

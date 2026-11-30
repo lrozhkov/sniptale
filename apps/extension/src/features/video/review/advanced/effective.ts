@@ -1,3 +1,4 @@
+import { hasReviewWebcamAnchors } from '../webcam-anchors';
 import {
   projectReviewAnnotationEffect,
   projectReviewAnnotationTextClip,
@@ -164,6 +165,9 @@ export function resolveQuickEditEffectiveState(
   const advanced = state.ui.mode === 'advanced';
   const features = resolveQuickEditEffectiveFeatures(state);
   const segments = state.audio.voiceoverSegments;
+  const webcam = state.webcam;
+  const anchoredCamera = webcam && hasReviewWebcamAnchors(webcam);
+  const cameraTimeline = state.cameraTimeline ?? (anchoredCamera ? undefined : segments);
   const resultDuration = segments ? (segments.at(-1)?.resultEnd ?? 0) : Infinity;
   const annotationEffects =
     features.annotationEffectsApplied &&
@@ -203,9 +207,10 @@ export function resolveQuickEditEffectiveState(
     background: advanced ? state.background : { enabled: false },
     canvas: advanced ? state.canvas : undefined,
     windowHeader: advanced ? state.windowHeader : undefined,
-    webcam: features.webcamApplied
-      ? projectReviewWebcam(state.webcam, state.audio.voiceoverSegments)
-      : undefined,
+    webcam:
+      features.webcamApplied && (!anchoredCamera || cameraTimeline)
+        ? projectReviewWebcam(webcam, cameraTimeline)
+        : undefined,
     watermark: features.watermarkApplied ? state.watermark : undefined,
     captions: features.captionsApplied ? state.captions : undefined,
     text: features.captionsApplied ? state.text : undefined,

@@ -11,6 +11,13 @@ import {
 } from '../../features/video/review/advanced/source-style';
 import { createReviewDisplayMap } from '../../features/video/review/timeline';
 import { anchorReviewVisualDisplay } from '../../features/video/review/visual-anchor';
+import {
+  addAnchoredReviewWebcamPosition,
+  hasReviewWebcamAnchors,
+  reviewWebcamDisplayHiddenRanges,
+  reviewWebcamDisplayPositions,
+  setReviewWebcamDisplayHiddenRange,
+} from '../../features/video/review/webcam-anchors';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { originalAudioRangeViews } from '../../features/video/review/advanced/original-audio-mutes';
 import { createReviewCut, createReviewSpeed } from '../../features/video/review/cuts';
@@ -206,6 +213,27 @@ export function cloneReviewTimelineSelection(args: {
         break;
       }
       case 'webcam-position': {
+        if (next.webcam && hasReviewWebcamAnchors(next.webcam)) {
+          const display = createReviewDisplayMap(duration, edits);
+          const positions = reviewWebcamDisplayPositions(next.webcam, display);
+          const source = positions.find((item) => item.id === selection.id);
+          if (!source) return null;
+          const range = vacant(
+            source.time,
+            0.001,
+            positions.map((item) => ({ start: item.time, end: item.time + 0.001 })),
+            display.duration
+          );
+          if (!range || range.start < 0.001) return null;
+          const camera = addAnchoredReviewWebcamPosition(next.webcam, display, {
+            ...source,
+            id: id(),
+            time: range.start,
+          });
+          if (camera === next.webcam) return null;
+          next.webcam = camera;
+          break;
+        }
         const source = next.webcam?.positions.find((item) => item.id === selection.id);
         if (!source || !next.webcam) return null;
         const range = vacant(
@@ -220,6 +248,18 @@ export function cloneReviewTimelineSelection(args: {
         break;
       }
       case 'webcam-hidden': {
+        if (next.webcam && hasReviewWebcamAnchors(next.webcam)) {
+          const display = createReviewDisplayMap(duration, edits);
+          const ranges = reviewWebcamDisplayHiddenRanges(next.webcam, display);
+          const source = ranges.find((item) => item.id === selection.id);
+          if (!source || source.end <= source.start) return null;
+          const range = vacant(source.start, source.end - source.start, ranges, display.duration);
+          if (!range) return null;
+          const camera = setReviewWebcamDisplayHiddenRange(next.webcam, display, id(), range);
+          if (camera === next.webcam) return null;
+          next.webcam = camera;
+          break;
+        }
         const source = next.webcam?.hiddenRanges.find((item) => item.id === selection.id);
         if (!source || !next.webcam) return null;
         const range = vacant(

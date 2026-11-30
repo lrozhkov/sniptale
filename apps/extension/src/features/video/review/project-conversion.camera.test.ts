@@ -10,6 +10,10 @@ import { resolveCameraSplitPresentation } from '../project/camera/split';
 import { cameraPositionSeekTime, editCameraPosition } from '../project/camera/editing';
 import { planReviewProjectConversion } from './project-conversion';
 import { cameraFixture } from './project-conversion.test-support';
+import { anchorReviewWebcam } from './webcam-anchors';
+import { buildReviewCameraTimeMap, buildReviewTimeMap } from './timeline';
+import { projectReviewWebcam } from './timeline-placement';
+import { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS } from './document';
 
 function prepared(input: ReturnType<typeof cameraFixture>) {
   const plan = planReviewProjectConversion(input);
@@ -25,8 +29,405 @@ function cameras(project: VideoProject): VideoProjectVideoClip[] {
   );
 }
 
+it('refuses a transfer whose valid camera phases would expand across too many retained clips', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  const spans = Array.from({ length: 4096 }, (_, index) => ({
+    start: 1 + index / 4096,
+    end: 1 + (index + 1) / 4096,
+    offset: index / 4096,
+    rate: 1,
+  }));
+  webcam.timeDomain = 'result';
+  webcam.hiddenRanges = [];
+  webcam.positions = [
+    {
+      ...webcam.positions[0]!,
+      pointAnchor: { sourceTime: 1 },
+      transitionAnchor: spans,
+      transitionPhaseDuration: 1,
+    },
+  ];
+  input.document.edits = Array.from({ length: 34 }, (_, index) => {
+    const start = 2.125 + (index * 5) / 32;
+    return {
+      id: `speed-${index}`,
+      kind: 'speed',
+      start,
+      end: start + 0.125,
+      requestedStart: start,
+      requestedEnd: start + 0.125,
+      rate: 2,
+      audio: 'speed',
+    };
+  });
+  expect(planReviewProjectConversion(input)).toMatchObject({
+    status: 'blocked',
+    issues: [{ kind: 'camera-resources' }],
+  });
+  input.document.edits = [];
+  const project = prepared(input).project;
+  const clip = cameras(project)[0]!;
+  const native = (count: number) => ({
+    ...project,
+    clips: Array.from({ length: count }, (_, index) => ({
+      ...clip,
+      id: `camera-copy-${index}`,
+      groupId: null,
+      linkMode: 'DETACHED',
+    })),
+  });
+  expect(parseHydratableVideoProject(native(63))).not.toBeNull();
+  expect(parseHydratableVideoProject(native(64))).toBeNull();
+});
+
+it('transfers a legacy camera with 512 hides and an extra held-frame slice', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  webcam.positions = [];
+  webcam.hiddenRanges = [
+    { id: 'near-hold', start: 1.8, end: 1.98 },
+    ...Array.from({ length: 511 }, (_, index) => ({
+      id: `hidden-${index}`,
+      start: 2.1 + index / 100,
+      end: 2.105 + index / 100,
+    })),
+  ];
+  input.document.edits = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 1.96,
+      frameDuration: 0.04,
+    },
+  ];
+  const project = prepared(input).project;
+  const hold = cameras(project).find((clip) => clip.startTime === 2)!;
+  expect(project.version).toBe(58);
+  expect(parseHydratableVideoProject({ ...project, version: 57 })).toBeNull();
+  expect(hold.cameraHiddenRanges).toContainEqual(expect.objectContaining({ start: 2, end: 4 }));
+  expect(resolveCameraVisualClip(project, hold, 3)).toMatchObject({ transform: { opacity: 0 } });
+  expect(webcam.hiddenRanges).toHaveLength(512);
+});
+
+it.each([
+  [2, 2],
+  [1.98, 1.99],
+])(
+  'holds the earlier camera pose with Cut ending at %s and Freeze at %s',
+  (cutEnd, freezeStart) => {
+    const input = cameraFixture();
+    const webcam = input.document.advancedContent.webcam!;
+    webcam.hiddenRanges = [];
+    webcam.positions = [1.5, 1.98].map((time, index) => ({
+      id: `pose-${index}`,
+      time,
+      placement: webcam.placement,
+      crop: { zoom: 1 + index, panX: 0, panY: 0 },
+      transition: { type: 'none', duration: 0 },
+    }));
+    input.document.edits = [
+      {
+        id: 'cut',
+        kind: 'cut',
+        start: 1.94,
+        end: cutEnd,
+        requestedStart: 1.94,
+        requestedEnd: cutEnd,
+      },
+      {
+        id: 'hold',
+        kind: 'freeze',
+        start: freezeStart,
+        end: freezeStart,
+        requestedStart: freezeStart,
+        requestedEnd: freezeStart,
+        duration: 1,
+        frameTime: 1.96,
+        frameDuration: 0.04,
+      },
+    ];
+    const camera = projectReviewWebcam(
+      webcam,
+      buildReviewCameraTimeMap(input.source.duration, input.document.edits)
+    );
+    if (!camera) throw new Error('Expected a projected camera');
+    const heldTime = freezeStart - (cutEnd - 1.94);
+    if (freezeStart > cutEnd)
+      expect(quickEditWebcamFrameAt(camera, cutEnd + 0.005, 6, heldTime - 0.005)?.crop?.zoom).toBe(
+        2
+      );
+    expect(quickEditWebcamFrameAt(camera, 1.96, 6, heldTime + 0.5)?.crop?.zoom).toBe(1);
+    expect(quickEditWebcamFrameAt(camera, freezeStart + 0.1, 6, heldTime + 1.1)?.crop?.zoom).toBe(
+      2
+    );
+    const project = prepared(input).project;
+    const hold = cameras(project).find((clip) => clip.playbackWindow?.holdAt === 0)!;
+    const rendered = resolveCameraVisualClip(project, hold, heldTime + 0.5);
+    expect(rendered).toMatchObject({ cameraAppearance: { zoom: 1 } });
+  }
+);
+
+it('samples an earlier authored Freeze pose in a later retained frame', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  webcam.timeDomain = 'result';
+  webcam.hiddenRanges = [];
+  webcam.positions = [
+    {
+      id: 'older-pose',
+      time: 1.2,
+      pointAnchor: { sourceTime: 0.8, freezeId: 'older-hold', offset: 0.2 },
+      placement: webcam.placement,
+      crop: { zoom: 1.5, panX: 0, panY: 0 },
+      transition: { type: 'none', duration: 0 },
+    },
+    {
+      id: 'following-pose',
+      time: 1.98,
+      pointAnchor: { sourceTime: 1.98 },
+      placement: webcam.placement,
+      crop: { zoom: 2, panX: 0, panY: 0 },
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  input.document.edits = [
+    {
+      id: 'older-hold',
+      kind: 'freeze',
+      start: 1,
+      end: 1,
+      requestedStart: 1,
+      requestedEnd: 1,
+      duration: 0.4,
+      frameTime: 0.98,
+      frameDuration: 0.04,
+    },
+    { id: 'cut', kind: 'cut', start: 1.5, end: 1.98, requestedStart: 1.5, requestedEnd: 1.98 },
+    {
+      id: 'later-hold',
+      kind: 'freeze',
+      start: 1.99,
+      end: 1.99,
+      requestedStart: 1.99,
+      requestedEnd: 1.99,
+      duration: 1,
+      frameTime: 1.96,
+      frameDuration: 0.04,
+    },
+  ];
+  const map = buildReviewCameraTimeMap(input.source.duration, input.document.edits);
+  const held = map.find((segment) => segment.freezeId === 'later-hold')!;
+  const projected = projectReviewWebcam(webcam, map);
+  if (!projected) throw new Error('Expected a projected camera');
+  expect(quickEditWebcamFrameAt(projected, 1.45, 6, 1.85)?.crop?.zoom).toBe(1.5);
+  expect(quickEditWebcamFrameAt(projected, 1.985, 6, held.resultStart - 0.005)?.crop?.zoom).toBe(2);
+  expect(quickEditWebcamFrameAt(projected, 1.96, 6, held.resultStart + 0.5)?.crop?.zoom).toBe(1.5);
+  expect(quickEditWebcamFrameAt(projected, 2.09, 6, held.resultEnd + 0.1)?.crop?.zoom).toBe(2);
+  const project = prepared(input).project;
+  const nativeHold = cameras(project).find((clip) => clip.startTime === held.resultStart)!;
+  expect(resolveCameraVisualClip(project, nativeHold, held.resultStart + 0.5)).toMatchObject({
+    cameraAppearance: { zoom: 1.5 },
+  });
+});
+
+it('keeps the legacy 512-range allowance on each ordinary transferred placement', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  webcam.positions = [];
+  webcam.hiddenRanges = Array.from({ length: 512 }, (_, index) => ({
+    id: `hidden-${index}`,
+    start: index / 100,
+    end: (index + 0.5) / 100,
+  }));
+  input.document.edits = Array.from({ length: 256 }, (_, index) => ({
+    id: `speed-${index}`,
+    kind: 'speed' as const,
+    start: (index + 0.25) / 40,
+    end: (index + 0.75) / 40,
+    requestedStart: (index + 0.25) / 40,
+    requestedEnd: (index + 0.75) / 40,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const clips = cameras(prepared(input).project);
+  expect(clips).toHaveLength(513);
+  expect(clips.at(-1)?.cameraHiddenRanges).toHaveLength(512);
+});
+
+it('transfers the union of inherited and explicit hidden Freeze coverage', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  webcam.timeDomain = 'result';
+  webcam.positions = [];
+  webcam.hiddenRanges = [
+    {
+      id: 'source-hide',
+      start: 4,
+      end: 5,
+      visualAnchor: [{ start: 4, end: 5, offset: 0, rate: 1 }],
+    },
+    {
+      id: 'hold-hide',
+      start: 5.5,
+      end: 6,
+      visualAnchor: [{ start: 0.5, end: 1, offset: 0, rate: 1, freezeId: 'hold', sourceTime: 5 }],
+    },
+  ];
+  input.document.edits = [
+    { id: 'cut', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 },
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 5,
+      end: 5,
+      requestedStart: 5,
+      requestedEnd: 5,
+      duration: 2,
+      frameTime: 4.99,
+      frameDuration: 0.04,
+    },
+  ];
+  const plan = prepared(input);
+  expect(cameras(plan.project).map((clip) => clip.cameraHiddenRanges)).toEqual(
+    cameras(plan.project).map(() => [{ id: 'source-hide', start: 3, end: 6 }])
+  );
+  expect(webcam.hiddenRanges.map((range) => range.id)).toEqual(['source-hide', 'hold-hide']);
+});
+
+it.each([1, 2.4])(
+  'keeps the authored camera phase after Cut and reload with the prior point at %s',
+  (previousTime) => {
+    const input = cameraFixture();
+    const webcam = input.document.advancedContent.webcam!;
+    webcam.timeDomain = 'result';
+    webcam.positions[0]!.time = previousTime;
+    webcam.positions[0]!.split = 'right';
+    webcam.positions[1]!.split = 'left';
+    webcam.positions[1]!.screenBehavior = 'shift';
+    webcam.hiddenRanges = [];
+    input.document.edits = [
+      { id: 'cut', kind: 'cut', start: 2, end: 4.5, requestedStart: 2, requestedEnd: 4.5 },
+    ];
+    input.document.advancedContent.webcam = anchorReviewWebcam(
+      webcam,
+      buildReviewTimeMap(input.source.duration, [])
+    )!;
+    const project = prepared(input).project;
+    expect(project.version).toBe(58);
+    expect(parseHydratableVideoProject({ ...project, version: 57 })).toBeNull();
+    const malformed = structuredClone(project);
+    const phase = cameras(malformed)[0]!.cameraPositions!.find(
+      (position) => position.phase
+    )!.phase!;
+    phase.duration = -1;
+    expect(parseHydratableVideoProject(malformed)).toBeNull();
+    const reopened = parseHydratableVideoProject(JSON.parse(JSON.stringify(project)))!;
+    const clip = cameras(reopened).find((item) => item.sourceStart === 4.5)!;
+    const transition = clip.cameraPositions!.find((position) => position.id === 'removed-key')!;
+    expect(!!transition.phase?.from).toBe(previousTime > 2);
+    for (const offset of [0, 0.04, 0.16]) {
+      const sourceTime = clip.sourceStart + offset;
+      const time = clip.startTime + offset;
+      const gallery = quickEditWebcamFrameAt(webcam, sourceTime, 6, sourceTime)!;
+      const native = resolveCameraVisualClip(reopened, clip, time);
+      if (native.type !== 'VIDEO') throw new Error('Expected a converted video clip');
+      const panels = resolveCameraSplitPresentation(reopened, clip, time)!;
+      const screen = quickEditWebcamScreenPlacementAt(webcam, sourceTime, sourceTime);
+      expect.soft(panels.camera.x / reopened.width).toBeCloseTo(gallery.placement.x, 6);
+      expect.soft(panels.screen.x).toBeCloseTo(screen.x, 6);
+      expect.soft(native.cameraAppearance?.zoom).toBeCloseTo(gallery.crop!.zoom, 6);
+    }
+    const changed = editCameraPosition(reopened, clip.id, clip.startTime, {
+      kind: 'update',
+      id: 'removed-key',
+      transition: { kind: 'instant', duration: 0 },
+    });
+    const updated = cameras(changed).find((item) => item.id === clip.id)!;
+    expect(
+      updated.cameraPositions!.find((position) => position.id === 'removed-key')
+    ).toMatchObject({
+      transition: { kind: 'instant', duration: 0 },
+    });
+    expect(
+      updated.cameraPositions!.find((position) => position.id === 'removed-key')?.phase
+    ).toBeUndefined();
+    expect(parseHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).not.toBeNull();
+  }
+);
+
+it('retains the sampled camera transition phase on a visible Freeze at the edge of a Cut', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  delete webcam.timeDomain;
+  webcam.hiddenRanges = [];
+  webcam.positions = [
+    {
+      id: 'move',
+      time: 2,
+      placement: { ...webcam.placement, x: 0 },
+      crop: { zoom: 2, panX: 0, panY: 0 },
+      transition: { type: 'ease-in-out', duration: 4 },
+    },
+  ];
+  const hold = {
+    id: 'freeze-edge',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  };
+  input.document.edits = [hold];
+  const original = projectReviewWebcam(
+    webcam,
+    buildReviewCameraTimeMap(input.source.duration, [hold])
+  )!;
+  input.document = applyReviewOperation(
+    input.document,
+    {
+      id: 'cut-on-held-edge',
+      target: 'edit',
+      at: 1,
+      before: null,
+      after: { id: 'cut', kind: 'cut', start: 3, end: 4, requestedStart: 3, requestedEnd: 4 },
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    input.source
+  );
+  const afterCut = projectReviewWebcam(
+    input.document.advancedContent.webcam,
+    buildReviewCameraTimeMap(input.source.duration, input.document.edits)
+  )!;
+  const project = prepared(input).project;
+  const restored = parseHydratableVideoProject(structuredClone(project))!;
+  const [clip] = cameras(restored).filter((item) => item.startTime === 3);
+  expect(clip).toBeDefined();
+  const expected = quickEditWebcamFrameAt(webcam, hold.frameTime, 8, hold.frameTime)!;
+  for (const offset of [0.1, 0.8, 1.8]) {
+    const originalHold = quickEditWebcamFrameAt(original, hold.frameTime, 8, 4 + offset)!;
+    const editedHold = quickEditWebcamFrameAt(afterCut, hold.frameTime, 8, 3 + offset)!;
+    const native = resolveCameraVisualClip(restored, clip!, 3 + offset);
+    if (native.type !== 'VIDEO') throw new Error('Expected a converted camera hold');
+    expect.soft(originalHold.crop!.zoom).toBeCloseTo(expected.crop!.zoom, 6);
+    expect.soft(editedHold.crop!.zoom).toBeCloseTo(expected.crop!.zoom, 6);
+    expect.soft(native.cameraAppearance?.zoom).toBeCloseTo(expected.crop!.zoom, 6);
+    expect.soft(native.transform.x / restored.width).toBeCloseTo(expected.placement.x, 6);
+  }
+});
+
 it('requires Native 56 and bounded layout origins before admitting retained camera clocks', () => {
   const input = cameraFixture();
+  for (const position of input.document.advancedContent.webcam!.positions)
+    position.transition = { type: 'none', duration: 0 };
   input.document.edits = [
     {
       id: 'hold',
@@ -45,7 +446,7 @@ it('requires Native 56 and bounded layout origins before admitting retained came
   expect(project.version).toBe(56);
   expect(parseHydratableVideoProject({ ...project, version: 55 })).toBeNull();
   expect(parseHydratableVideoProject({ ...project, version: 57 })).not.toBeNull();
-  expect(parseHydratableVideoProject({ ...project, version: 58 })).toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 59 })).toBeNull();
   for (const patch of [
     { time: Number.NaN },
     { time: -86401 },
@@ -102,7 +503,7 @@ it('retains the camera clock schema when Gallery also converts a spatial focus e
     ],
   };
   const result = prepared(input).project;
-  expect(result.version).toBe(56);
+  expect(result.version).toBe(58);
   expect(parseHydratableVideoProject(JSON.parse(JSON.stringify(result)))).not.toBeNull();
 });
 

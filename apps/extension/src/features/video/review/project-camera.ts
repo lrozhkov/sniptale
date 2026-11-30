@@ -1,4 +1,10 @@
 import { resolveVideoProjectCameraPlacement } from '../project/camera/placement';
+import { MAX_CAMERA_PROJECT_PHASE_UNITS } from '../project/camera/transition-phase';
+import {
+  getOrderedCameraHiddenRanges,
+  MAX_CAMERA_HIDDEN_RANGES,
+  MAX_RETAINED_CAMERA_HIDDEN_RANGES,
+} from '../project/camera/visibility';
 import type {
   VideoProject,
   VideoProjectAsset,
@@ -7,9 +13,16 @@ import type {
 import type { VideoProjectTrack } from '../project/types/layout';
 import { isVideoProjectAsset } from '../project/validation/assets';
 import { isVideoProjectTrack } from '../project/validation/tracks';
-import type { QuickEditWebcam, QuickEditWebcamPlacement } from './advanced/webcam';
+import {
+  getProjectedWebcamPhase,
+  getProjectedWebcamHoldPositions,
+  type QuickEditWebcam,
+  type QuickEditWebcamPlacement,
+  type QuickEditWebcamPosition,
+} from './advanced/webcam';
 import type { ReviewProjectTimelinePlan } from './project-timeline';
 import { projectReviewWebcam } from './timeline-placement';
+import type { ReviewTimeSegment } from './time-segment';
 
 /** Admitted camera media and the translated camera track supplied by the workflow. */
 export interface ReviewProjectCameraResource {
@@ -26,16 +39,14 @@ export function planReviewProjectCamera(args: {
   applied: boolean;
   scene: { width: number; height: number };
   timeline: ReviewProjectTimelinePlan;
+  segments: readonly ReviewTimeSegment[];
 }): {
   assets: VideoProjectAsset[];
   tracks: VideoProjectTrack[];
   clips: VideoProjectVideoClip[];
 } | null {
   const { resource } = args;
-  const webcam = projectReviewWebcam(
-    args.webcam,
-    args.timeline.slices.map((slice) => slice.segment)
-  );
+  const webcam = projectReviewWebcam(args.webcam, args.segments);
   if (!webcam) return resource ? null : { assets: [], tracks: [], clips: [] };
   if (
     !resource ||
@@ -62,6 +73,32 @@ export function planReviewProjectCamera(args: {
     resource.track.locked
   )
     return null;
+  const phaseUnits = (positions: readonly QuickEditWebcamPosition[]) =>
+    positions.reduce((total, position) => {
+      const phase = getProjectedWebcamPhase(position);
+      return phase && phase.duration > 0 && position.transition.type !== 'none'
+        ? total + 1 + phase.slices.length
+        : total;
+    }, 0);
+  const positionsByClip = args.timeline.videoClips.map((clip) =>
+    clip.playbackWindow?.holdAt === undefined
+      ? webcam.positions
+      : (getProjectedWebcamHoldPositions(webcam, clip.startTime) ?? webcam.positions)
+  );
+  const layoutUnits = phaseUnits(webcam.positions);
+  const projectedUnits = positionsByClip.reduce(
+    (total, positions) =>
+      total + (positions === webcam.positions ? layoutUnits : phaseUnits(positions)),
+    0
+  );
+  const hiddenRanges = getOrderedCameraHiddenRanges(webcam.hiddenRanges);
+  const hiddenRangeCount = hiddenRanges.length;
+  if (hiddenRangeCount > MAX_RETAINED_CAMERA_HIDDEN_RANGES) return null;
+  const hiddenUnits =
+    hiddenRangeCount > MAX_CAMERA_HIDDEN_RANGES
+      ? hiddenRangeCount * args.timeline.videoClips.length
+      : 0;
+  if (projectedUnits + hiddenUnits > MAX_CAMERA_PROJECT_PHASE_UNITS) return null;
   const transform = (placement: QuickEditWebcamPlacement) => ({
     x: placement.x * args.scene.width,
     y: placement.y * args.scene.height,
@@ -70,6 +107,48 @@ export function planReviewProjectCamera(args: {
     rotation: 0,
     opacity: 1,
   });
+  const pose = (position: QuickEditWebcamPosition) => ({
+    transform: transform(position.placement),
+    ...(position.screenBehavior ? { cameraScreenBehavior: position.screenBehavior } : {}),
+    ...(position.split !== undefined ? { cameraSplit: position.split } : {}),
+    fitMode: 'COVER' as const,
+    ...(position.crop ? { crop: structuredClone(position.crop) } : {}),
+  });
+  const cameraPositions = (positions: readonly QuickEditWebcamPosition[]) =>
+    positions.map((position, index) => {
+      const phase = getProjectedWebcamPhase(position);
+      const predecessor = phase?.previous;
+      return {
+        ...pose(position),
+        id: position.id,
+        sourceTime: position.time,
+        transition: {
+          kind:
+            position.transition.type === 'none'
+              ? ('instant' as const)
+              : position.transition.type === 'ease-in-out'
+                ? ('smooth' as const)
+                : ('shrink' as const),
+          duration: position.transition.duration,
+        },
+        ...(phase && phase.duration > 0 && position.transition.type !== 'none'
+          ? {
+              phase: {
+                duration: phase.duration,
+                slices: phase.slices.map(({ start, end, offset, rate }) => ({
+                  start,
+                  end,
+                  offset,
+                  rate,
+                })),
+                ...(predecessor && predecessor.id !== positions[index - 1]?.id
+                  ? { from: pose(predecessor) }
+                  : {}),
+              },
+            }
+          : {}),
+      };
+    });
   const clips = args.timeline.videoClips.map((primary, index): VideoProjectVideoClip => {
     const groupId = primary.groupId ?? `${args.operationId}:group:${index}`;
     return {
@@ -120,25 +199,8 @@ export function planReviewProjectCamera(args: {
       },
       cameraAppearance: structuredClone(webcam.appearance),
       cameraMirrored: webcam.mirrored,
-      cameraHiddenRanges: structuredClone(webcam.hiddenRanges),
-      cameraPositions: webcam.positions.map((position) => ({
-        id: position.id,
-        sourceTime: position.time,
-        transform: transform(position.placement),
-        ...(position.screenBehavior ? { cameraScreenBehavior: position.screenBehavior } : {}),
-        ...(position.split !== undefined ? { cameraSplit: position.split } : {}),
-        fitMode: 'COVER',
-        ...(position.crop ? { crop: structuredClone(position.crop) } : {}),
-        transition: {
-          kind:
-            position.transition.type === 'none'
-              ? 'instant'
-              : position.transition.type === 'ease-in-out'
-                ? 'smooth'
-                : 'shrink',
-          duration: position.transition.duration,
-        },
-      })),
+      cameraHiddenRanges: structuredClone(hiddenRanges),
+      cameraPositions: cameraPositions(positionsByClip[index]!),
       ...(webcam.shadow
         ? {
             shadowIntensity: webcam.shadow.intensity,

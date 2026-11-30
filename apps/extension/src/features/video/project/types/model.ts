@@ -2,6 +2,7 @@ import type { CursorMotion } from '../cursor-motion';
 import type { ReviewInteractionTimeline } from '../../review/interaction-types';
 import type { VideoProjectActionFeedback } from '../action-feedback/types';
 import type { CameraShadowDirection } from '../camera/shadow-direction';
+import type { CameraTransitionPhase } from '../camera/transition-phase';
 import type { ReviewOriginalSpeech } from '../../review/original-speech';
 import type { SourceAudioGainRange } from '../../audio/source-envelope';
 import type { QuickEditAudioClip } from '../../review/advanced/types';
@@ -84,6 +85,13 @@ interface CameraPosition {
   transform: VideoProjectTransform;
   fitMode: VideoMediaFitMode;
   transition: { kind: 'instant' | 'smooth' | 'shrink'; duration: number };
+  /** Retained phase and predecessor pose from a Gallery timeline. */
+  phase?: CameraTransitionPhase & {
+    from?: Pick<
+      CameraPosition,
+      'transform' | 'fitMode' | 'crop' | 'cameraSplit' | 'cameraScreenBehavior'
+    >;
+  };
 }
 
 export const VideoProjectAssetType = {
@@ -445,7 +453,8 @@ export interface VideoProject {
     | 54
     | 55
     | 56
-    | 57;
+    | 57
+    | 58;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

@@ -3,8 +3,13 @@ import { parseSourceImageFilterStack } from '../../../image-filters/contract';
 import { isCameraShadowDirection } from '../camera/shadow-direction';
 import { parseReviewSpeechTranscript } from '../../review/speech-validation';
 import { parseMediaSourceCrop } from '../media-crop';
-import { parseCameraHiddenRanges } from '../camera/visibility';
+import {
+  MAX_CAMERA_HIDDEN_RANGES,
+  MAX_RETAINED_CAMERA_HIDDEN_RANGES,
+  parseCameraHiddenRanges,
+} from '../camera/visibility';
 import { isCameraSplitSide, isCameraScreenBehavior } from '../camera/split';
+import { MAX_CAMERA_PROJECT_PHASE_UNITS } from '../camera/transition-phase';
 import { parseColor } from '@sniptale/foundation/color';
 import { parseWindowHeader } from '@sniptale/runtime-contracts/window-header';
 import { isCameraAppearance, isCameraCrop } from '../camera/appearance';
@@ -20,6 +25,7 @@ import {
 } from '../types/index';
 import {
   isBoolean,
+  isBoundedArray,
   isBoundedNumber,
   isBoundedString,
   isColorString,
@@ -249,11 +255,63 @@ function hasBaseClipFields(value: Record<string, unknown>): boolean {
   );
 }
 
-function hasCameraPositions(value: unknown): boolean {
+function hasCameraPhaseFrom(value: unknown): boolean {
+  if (value === undefined) return true;
+  return (
+    isRecord(value) &&
+    isTransform(value['transform']) &&
+    isEnumValue(value['fitMode'], VideoMediaFitMode) &&
+    (value['crop'] === undefined || isCameraCrop(value['crop'])) &&
+    (value['cameraSplit'] === undefined ||
+      value['cameraSplit'] === null ||
+      isCameraSplitSide(value['cameraSplit'])) &&
+    (value['cameraScreenBehavior'] === undefined ||
+      isCameraScreenBehavior(value['cameraScreenBehavior']))
+  );
+}
+
+function countCameraPhaseSlices(
+  value: unknown,
+  transitionDuration: number,
+  limit: number
+): number | null {
+  if (
+    !isRecord(value) ||
+    !isBoundedNumber(value['duration'], Number.MIN_VALUE, transitionDuration) ||
+    !Array.isArray(value['slices']) ||
+    value['slices'].length > limit ||
+    !hasCameraPhaseFrom(value['from'])
+  )
+    return null;
+  const slices: readonly unknown[] = value['slices'];
+  let previousEnd = 0;
+  for (const slice of slices) {
+    if (
+      !isRecord(slice) ||
+      !isBoundedNumber(slice['start'], 0, MAX_VIDEO_PROJECT_DURATION_SECONDS) ||
+      !isBoundedNumber(slice['end'], 0, MAX_VIDEO_PROJECT_DURATION_SECONDS) ||
+      slice['start'] < previousEnd - 1e-7 ||
+      slice['end'] <= slice['start'] ||
+      !isBoundedNumber(slice['offset'], 0, value['duration'] + 1e-7) ||
+      !isBoundedNumber(slice['rate'], 0, MAX_VIDEO_PROJECT_DURATION_SECONDS) ||
+      slice['offset'] + (slice['end'] - slice['start']) * slice['rate'] > value['duration'] + 1e-7
+    )
+      return null;
+    previousEnd = slice['end'];
+  }
+  return slices.length;
+}
+
+function hasCameraPositions(
+  value: unknown,
+  allowPhase: boolean,
+  budget: { remaining: number } | undefined
+): boolean {
   if (value === undefined) return true;
   if (!Array.isArray(value) || value.length > 512) return false;
   const ids = new Set<string>();
   let previous = -1;
+  let remainingPhaseSlices = 16_384;
   return value.every((item: unknown) => {
     if (
       !isRecord(item) ||
@@ -283,6 +341,14 @@ function hasCameraPositions(value: unknown): boolean {
       !isBoundedNumber(item['transition']['duration'], 0, MAX_VIDEO_PROJECT_DURATION_SECONDS)
     )
       return false;
+    if (item['phase'] !== undefined) {
+      if (!allowPhase || item['transition']['kind'] === 'instant') return false;
+      const limit = Math.min(remainingPhaseSlices, budget ? budget.remaining - 1 : Infinity);
+      const count = countCameraPhaseSlices(item['phase'], item['transition']['duration'], limit);
+      if (count === null) return false;
+      remainingPhaseSlices -= count;
+      if (budget) budget.remaining -= 1 + count;
+    }
     ids.add(item['id']);
     previous = item['sourceTime'];
     return true;
@@ -396,6 +462,19 @@ function hasOriginalAudioMute(value: Record<string, unknown>): boolean {
 }
 
 export function isVideoProjectClip(value: unknown): value is VideoProjectClip {
+  return admitVideoProjectClip(value);
+}
+
+/** Bound retained phase work across all clips before accepting project data. */
+export function isVideoProjectClipCollection(value: unknown): value is VideoProjectClip[] {
+  const budget = { remaining: MAX_CAMERA_PROJECT_PHASE_UNITS };
+  return isBoundedArray(value, (clip) => admitVideoProjectClip(clip, budget));
+}
+
+function admitVideoProjectClip(
+  value: unknown,
+  budget?: { remaining: number }
+): value is VideoProjectClip {
   if (!isRecord(value) || !hasBaseClipFields(value) || !hasOriginalAudioMute(value)) {
     return false;
   }
@@ -495,18 +574,25 @@ export function isVideoProjectClip(value: unknown): value is VideoProjectClip {
   )
     return false;
 
-  if (
-    value['cameraHiddenRanges'] !== undefined &&
-    (value['type'] !== VideoProjectClipType.VIDEO ||
-      parseCameraHiddenRanges(value['cameraHiddenRanges']) === null)
-  )
-    return false;
+  const hiddenRanges = value['cameraHiddenRanges'];
+  if (hiddenRanges !== undefined) {
+    if (value['type'] !== VideoProjectClipType.VIDEO) return false;
+    const extended = Array.isArray(hiddenRanges) && hiddenRanges.length > MAX_CAMERA_HIDDEN_RANGES;
+    if (extended && (!isRecord(timing) || timing['timeDomain'] !== 'result')) return false;
+    const limit = extended
+      ? Math.min(budget?.remaining ?? Infinity, MAX_RETAINED_CAMERA_HIDDEN_RANGES)
+      : MAX_CAMERA_HIDDEN_RANGES;
+    const admitted = parseCameraHiddenRanges(hiddenRanges, limit);
+    if (!admitted) return false;
+    if (extended && budget) budget.remaining -= admitted.length;
+  }
 
   if (
     value['type'] !== VideoProjectClipType.VIDEO &&
     Array.isArray(value['cameraPositions']) &&
     value['cameraPositions'].some(
-      (position: unknown) => isRecord(position) && position['crop'] !== undefined
+      (position: unknown) =>
+        isRecord(position) && (position['crop'] !== undefined || position['phase'] !== undefined)
     )
   )
     return false;
@@ -544,7 +630,11 @@ export function isVideoProjectClip(value: unknown): value is VideoProjectClip {
       (value['sourceInstanceId'] === undefined || isString(value['sourceInstanceId'])) &&
       (value['type'] === VideoProjectClipType.AUDIO ||
         (hasMediaVisualFields(value) &&
-          hasCameraPositions(value['cameraPositions']) &&
+          hasCameraPositions(
+            value['cameraPositions'],
+            isRecord(timing) && timing['timeDomain'] === 'result',
+            budget
+          ) &&
           (value['cameraAppearance'] === undefined ||
             isCameraAppearance(value['cameraAppearance']))))
     );

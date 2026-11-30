@@ -37,17 +37,24 @@ export function ReviewWebcamPositionMarker(props: {
   const { camera, cameraDuration, commands, selected, index, display, admit } = props;
   const { duration } = display;
   const position = camera.positions[index]!;
-  const displayTime = display.resultToDisplay(position.time);
-  const boundedResultTime = (time: number) =>
+  const authored = position.pointAnchor !== undefined;
+  const sourceClock = camera.timeDomain !== 'result';
+  const toDisplay = (time: number) =>
+    authored ? time : sourceClock ? display.sourceToDisplay(time) : display.resultToDisplay(time);
+  const fromDisplay = (time: number) =>
+    authored ? time : sourceClock ? display.displayToSource(time) : display.displayToResult(time);
+  const displayTime = toDisplay(position.time);
+  const boundedTime = (time: number) =>
     boundedQuickEditWebcamPositionTime(camera.positions, index, time, cameraDuration) ??
     position.time;
   const visibleMagnet = (time: number) => {
     const epsilon = 1e-6;
-    const result = display.displayToResult(time);
-    const stored = boundedResultTime(result);
-    const represented = display.resultToDisplay(stored);
+    const requested = fromDisplay(time);
+    const stored = boundedTime(requested);
+    const represented = toDisplay(stored);
     if (Math.abs(represented - time) <= epsilon) return time;
-    if (Math.abs(stored - result) > 0.0005 + epsilon) return Number.NaN;
+    if (Math.abs(stored - requested) > 0.0005 + epsilon) return Number.NaN;
+    if (authored || sourceClock) return time;
     const start = Math.min(time, represented);
     const end = Math.max(time, represented);
     // Rounding can cross a Speed boundary. A Cut removes the span between its edges.
@@ -88,7 +95,7 @@ export function ReviewWebcamPositionMarker(props: {
     current.preview = current.resolve(current.latestX, altKey);
     setPreview(current.preview.bounded);
   };
-  const shownTime = preview === null ? displayTime : display.resultToDisplay(preview);
+  const shownTime = preview === null ? displayTime : toDisplay(preview);
   const timeLabel = formatNumber(shownTime, { maximumFractionDigits: 3 });
   const label = `${translate('gallery.videoReview.webcamPosition')} ${index + 1} · ${timeLabel} s`;
   return (
@@ -127,8 +134,8 @@ export function ReviewWebcamPositionMarker(props: {
         const width = event.currentTarget.parentElement!.getBoundingClientRect().width;
         const secondsPerPixel = duration / Math.max(1, width);
         const bounds = {
-          start: display.resultToDisplay(boundedResultTime(display.displayToResult(0))),
-          end: display.resultToDisplay(boundedResultTime(display.displayToResult(duration))),
+          start: toDisplay(boundedTime(fromDisplay(0))),
+          end: toDisplay(boundedTime(fromDisplay(duration))),
         };
         drag.current = {
           node: event.currentTarget,
@@ -141,8 +148,8 @@ export function ReviewWebcamPositionMarker(props: {
             const target = altKey
               ? time
               : snap(time, [], SNAP_THRESHOLD_PX * secondsPerPixel, bounds).time;
-            const requested = display.displayToResult(target);
-            return { requested, bounded: boundedResultTime(requested) };
+            const requested = fromDisplay(target);
+            return { requested, bounded: boundedTime(requested) };
           },
           preview: null,
           admission: deferReviewGesture(
@@ -174,9 +181,7 @@ export function ReviewWebcamPositionMarker(props: {
           current.node.releasePointerCapture(current.pointerId);
         setPreview(null);
         const accepted =
-          current.preview !== null && current.altKey !== event.altKey
-            ? current.resolve(current.latestX, event.altKey)
-            : current.preview;
+          current.preview === null ? null : current.resolve(event.clientX, event.altKey);
         current.admission.commit(() =>
           accepted
             ? commands.movePosition(position.id, accepted.requested)
@@ -200,7 +205,7 @@ export function ReviewWebcamPositionMarker(props: {
         admit(() =>
           commands.movePosition(
             position.id,
-            display.displayToResult(displayTime + (event.key === 'ArrowLeft' ? -step : step))
+            fromDisplay(displayTime + (event.key === 'ArrowLeft' ? -step : step))
           )
         );
       }}

@@ -72,6 +72,12 @@ Explicit media backup v6 excludes pending recordings and retained safety copies.
 
 ## Admission and migration
 
+Gallery advanced schema 46 admits authored camera point and interval anchors. The workspace parser checks the preservation flag in active and redo history. Operations without the flag keep their legacy replay behavior.
+
+Montage schema 58 retains the camera transition phase after transfer. It preserves the predecessor pose when Cut covers that point. The camera and the main video pane use the same phase in preview and export.
+
+Database version 89 advances mediaLibrary from 60 to 61 and videoProjects from 18 to 19. The additive migration preserves existing workspace rows, history, drafts, stores, indexes, and immutable objects. Earlier writers refuse the newer database.
+
 Quick-edit projects can share one source video. The original workspace can use the source media ID. Other projects have their own workspace ID and an explicit `sourceMediaId`. Source lookup, usage, retention, authorization, and transfer resolve that reference. History and draft writes use the workspace ID.
 
 One transaction creates the new project and increases the revision of the previous project. The previous project keeps its ID, content, history, and recovery draft. A retry with the same command ID returns the project that the command created. After permanent deletion of that project, the previous revision cannot authorize its creation again. If the transaction fails, the previous project and its revision remain available for retry.
@@ -557,7 +563,9 @@ Crop values follow source time and the existing position transition. Cuts and ra
 
 Video-project schema 12 admits optional `cameraHiddenRanges` on VIDEO clips. Versions 2–11 refuse this field, including an empty list. Readers refuse future versions. Mutations retain schema 12 after removal. Opening does not write defaults.
 
-Each clip retains at most 512 ordered intervals with unique IDs. Source times are finite seconds from 0 to 86400. The start is less than the end. Intervals can touch but cannot overlap. Visibility includes the start and excludes the end.
+Schema 12 permits up to 512 ordered intervals with unique IDs on each clip. Source times are finite seconds from 0 to 86400. The start is less than the end. Intervals can touch but cannot overlap. Visibility includes the start and excludes the end.
+
+Schema 58 allows up to 1024 intervals on a result-clock clip after conversion. Lists above 512 share a project budget of 262144 entries with camera phases. Split and Duplicate check this budget before they change the project, selection, or history.
 
 Only CAMERA tracks apply these intervals. Other VIDEO clips retain dormant intervals. Montage uses camera source time. Gallery uses main source time before its camera offset. Both editors share interval validation and membership. Conversion must adapt these clocks.
 

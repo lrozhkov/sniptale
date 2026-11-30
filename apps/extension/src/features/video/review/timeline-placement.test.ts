@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { evaluateCursorFocusSegment } from '../project/cursor-focus-path/evaluator';
 import type { CursorFocusPath } from '../project/cursor-focus-path/types';
 import { evaluateCursorMotion, type CursorMotion } from '../project/cursor-motion';
-import { createQuickEditWebcam } from './advanced/webcam';
+import { createQuickEditWebcam, getProjectedWebcamPhase } from './advanced/webcam';
 import type { ReviewTimeSegment } from './time-segment';
 import {
   projectReviewCursorMotions,
@@ -179,8 +179,13 @@ it('projects legacy camera transitions and cursor intervals without retaining cu
   camera.hiddenRanges = [{ id: 'outside', start: 20, end: 21 }];
   const projected = projectReviewWebcam(camera, map)!;
   expect(projected.positions).toMatchObject([
-    { id: 'move', time: 3, transition: { duration: 4 } },
+    { id: 'move', time: 3, transition: { duration: 2 } },
     { id: 'instant', time: 9, transition: { duration: 0 } },
+  ]);
+  expect(getProjectedWebcamPhase(projected.positions[0]!)?.slices).toMatchObject([
+    { start: 3, end: 4, offset: 0, rate: 1 },
+    { start: 4, end: 6, offset: expect.closeTo(0.96, 6), rate: 0 },
+    { start: 6, end: 7, offset: 1, rate: 1 },
   ]);
   expect(projected.hiddenRanges).toEqual([]);
   expect(projectReviewWebcam(projected, map)).toBe(projected);

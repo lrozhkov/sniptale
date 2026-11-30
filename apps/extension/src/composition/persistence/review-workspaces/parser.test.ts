@@ -1,3 +1,4 @@
+import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION } from '../../../features/video/review/advanced/types';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { expect, it } from 'vitest';
 import {
@@ -664,8 +665,10 @@ it('gates preserveAnnotationTextAnchors and textClip visualAnchor on raw schema 
   const validV42Copy = structuredClone(validV42);
   const admittedV42 = inspectVideoWorkspace(validV42);
   expect(admittedV42.failure).toBeNull();
-  expect(admittedV42.workspace?.advanced.schemaVersion).toBe(45);
-  expect(admittedV42.workspace?.baseline?.advancedContent.schemaVersion).toBe(45);
+  expect(admittedV42.workspace?.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+  expect(admittedV42.workspace?.baseline?.advancedContent.schemaVersion).toBe(
+    QUICK_EDIT_ADVANCED_SCHEMA_VERSION
+  );
   expect(validV42).toEqual(validV42Copy);
 
   // 2. Reject preserveAnnotationTextAnchors under raw v42 envelope even with no textClips (active or redo).
@@ -1114,7 +1117,7 @@ it('fences preserveAudioAnchors on schema v44 while replaying legacy v43 audio C
       cursor,
     });
     expect(legacy.failure).toBeNull();
-    expect(legacy.workspace?.advanced.schemaVersion).toBe(45);
+    expect(legacy.workspace?.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
     if (cursor >= 2) {
       expect(legacy.document?.advancedContent.audio.music.map((item) => item.id)).toEqual([
         'm-across',
@@ -1381,6 +1384,56 @@ it('rejects raw v44 redo Cut exceeding generated audio anchor budget and gates s
   );
 });
 
+it('gates webcam Cut replay on both advanced versions, including the redo branch', () => {
+  const advanced = createQuickEditAdvancedState();
+  const baseline = {
+    annotations: [],
+    edits: [],
+    canvasComments: [],
+    advancedContent: reviewAdvancedContentBaseline(advanced),
+  };
+  const operation = {
+    id: 'op-camera-cut',
+    at: 2,
+    target: 'edit',
+    before: null,
+    after: { id: 'c1', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    preserveVisualAnchors: true,
+    preserveWebcamAnchors: true,
+  };
+  const candidate = {
+    ...workspace(),
+    formatVersion: 4,
+    project: {
+      name: 'Webcam Cut',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    },
+    advanced,
+    baseline,
+    history: [operation],
+  };
+  for (const cursor of [0, 1]) {
+    expect(inspectVideoWorkspace({ ...candidate, cursor }).workspace?.history).toEqual([operation]);
+    expect(
+      inspectVideoWorkspace({
+        ...candidate,
+        cursor,
+        advanced: { ...advanced, schemaVersion: 45 },
+      }).workspace
+    ).toBeNull();
+    expect(
+      inspectVideoWorkspace({
+        ...candidate,
+        cursor,
+        baseline: {
+          ...baseline,
+          advancedContent: { ...baseline.advancedContent, schemaVersion: 45 },
+        },
+      }).workspace
+    ).toBeNull();
+  }
+});
+
 it('gates v45 interaction anchors on active history, redo suffix, and complete baseline', () => {
   const project = {
     name: 'V45 Gate',
@@ -1437,7 +1490,10 @@ it('gates v45 interaction anchors on active history, redo suffix, and complete b
         annotations: [],
         edits: [],
         canvasComments: [],
-        advancedContent: { ...reviewAdvancedContentBaseline(baseV45), schemaVersion: 44 },
+        advancedContent: {
+          ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+          schemaVersion: 44,
+        },
       },
       history: [cutOp],
       cursor: 1,
@@ -1471,7 +1527,8 @@ it('gates v45 interaction anchors on active history, redo suffix, and complete b
       edits: [],
       canvasComments: [],
       advancedContent: {
-        ...reviewAdvancedContentBaseline(baseV45),
+        ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+        schemaVersion: 45,
         interactionTimeline: { presses: [press], overrides: [] },
       },
     },

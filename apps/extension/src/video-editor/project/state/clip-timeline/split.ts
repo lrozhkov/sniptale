@@ -1,3 +1,4 @@
+import { canCopyProjectCameraData } from '../../../../features/video/project/camera/transition-phase';
 import { duplicateProjectSourceInteractionDocuments } from '../../../../features/video/project/source-interaction-documents';
 import { duplicateAudioProcessing } from '../../../../features/video/audio/effects/presets';
 import { sliceClipPlaybackWindow } from '../../../../features/video/project/timeline/rate';
@@ -58,6 +59,24 @@ export function splitProjectClipsAtTimeWithResult(
   clipId: string,
   splitTime: number
 ): ProjectClipSplitMutationResult | null {
+  return planClipSplit(project, clipId, splitTime, true);
+}
+
+/** Source removal admits the camera budget on the final plan after discarding the split group. */
+export function splitProjectClipsBeforeSourceRemoval(
+  project: VideoProject,
+  clipId: string,
+  splitTime: number
+): ProjectClipSplitMutationResult | null {
+  return planClipSplit(project, clipId, splitTime, false);
+}
+
+function planClipSplit(
+  project: VideoProject,
+  clipId: string,
+  splitTime: number,
+  checkCameraBudget: boolean
+): ProjectClipSplitMutationResult | null {
   const operation = resolveEditableClipOperation(project, clipId);
   if (!operation || !canSplitProjectClipAtTime(project, clipId, splitTime)) return null;
   if (operation.clip.type === VideoProjectClipType.EFFECT) {
@@ -73,6 +92,12 @@ export function splitProjectClipsAtTimeWithResult(
       : null;
   }
 
+  if (checkCameraBudget) {
+    const copies = operation.affectedClips.filter(
+      (clip) => clip.startTime < splitTime && splitTime < clip.startTime + clip.duration
+    );
+    if (!canCopyProjectCameraData(project.clips, copies)) return null;
+  }
   const offsets = new Map(
     operation.affectedClips.map((item) => [item.id, splitTime - item.startTime])
   );
@@ -185,6 +210,7 @@ export function duplicateProjectClipsWithResult(
       : null;
   }
 
+  if (!canCopyProjectCameraData(project.clips, operation.affectedClips)) return null;
   const duplicateGroupId = operation.clipIds.length > 1 ? createClipGroupId() : null;
   const duplicateIds: string[] = [];
   const sourceInstances = new Map<string, string>();

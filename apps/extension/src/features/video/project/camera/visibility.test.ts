@@ -80,6 +80,36 @@ describe('camera source visibility boundary', () => {
     expect(parseCameraHiddenRanges(maximum)).toEqual(maximum);
     expect(parseCameraHiddenRanges([...maximum, { id: 'extra', start: 512, end: 513 }])).toBeNull();
   });
+  it('bounds extended Native visibility and finds intervals with logarithmic reads', () => {
+    const { project, clip } = fixture();
+    project.version = 58;
+    clip.cameraTiming = {
+      offsetSeconds: 0,
+      transitions: 'bounded',
+      timeDomain: 'result',
+      layoutClock: { time: 0, sourceTime: 0, rate: 1 },
+    };
+    const ranges = Array.from({ length: 1024 }, (_, index) => ({
+      id: `range-${index}`,
+      start: index / 256,
+      end: (index + 0.5) / 256,
+    }));
+    clip.cameraHiddenRanges = ranges;
+    expect(isHydratableVideoProject(project)).toBe(true);
+    expect(isHydratableVideoProject({ ...project, version: 57 })).toBe(false);
+    clip.cameraHiddenRanges = [...ranges, { id: 'overflow', start: 4, end: 5 }];
+    expect(isHydratableVideoProject(project)).toBe(false);
+    let reads = 0;
+    const counted = new Proxy(ranges, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads += 1;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    expect(isCameraHiddenAt(counted, 3.75)).toBe(true);
+    expect(isCameraHiddenAt(counted, 5)).toBe(false);
+    expect(reads).toBeLessThan(24);
+  });
   it.each([
     null,
     {},

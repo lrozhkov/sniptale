@@ -64,6 +64,8 @@ export function ReviewWebcamInspector({
 }) {
   const camera = editor.camera;
   if (!camera) return null;
+  const hideRange = editor.hideRange ?? (editor.authoredHiddenRanges ? null : range);
+  const positionTime = editor.addPositionTime;
   const actions = reviewInspectorActions(
     <>
       {!editor.hidden ? (
@@ -72,9 +74,9 @@ export function ReviewWebcamInspector({
             label={translate('gallery.videoReview.webcamAddPosition')}
             className={`${reviewTextButtonClassName} !w-full justify-start`}
             disabled={
-              editor.time < 0.001 ||
-              editor.time >= editor.duration ||
-              camera.positions.length >= 512
+              positionTime < 0.001 ||
+              positionTime >= (editor.authoredPositionDuration ?? editor.duration) ||
+              (editor.authoredPositions ?? camera.positions).length >= 512
             }
             onClick={editor.addPosition}
           >
@@ -84,16 +86,17 @@ export function ReviewWebcamInspector({
           <ReviewButton
             label={translate('gallery.videoReview.webcamHideRange')}
             className={`${reviewTextButtonClassName} !w-full justify-start`}
-            disabled={!range || !editor.canHide(range)}
+            disabled={!hideRange || !editor.canHide(hideRange)}
             title={
-              !range
+              !hideRange
                 ? translate('gallery.videoReview.webcamSelectRange')
-                : !editor.canHide(range)
+                : !editor.canHide(hideRange)
                   ? translate('gallery.videoReview.webcamHideConflict')
                   : undefined
             }
             onClick={() => {
-              if (range) editor.hide(range);
+              if (editor.hideRange) editor.addHidden();
+              else if (hideRange) editor.hide(hideRange);
             }}
           >
             <EyeOff size={15} aria-hidden="true" />
@@ -205,7 +208,7 @@ function WebcamLayout({ editor }: { editor: Editor }) {
         value={position?.id ?? 'base'}
         options={[
           { value: 'base', label: translate('gallery.videoReview.webcamBasePosition') },
-          ...camera.positions.map((item, i) => ({
+          ...(editor.authoredPositions ?? camera.positions).map((item, i) => ({
             value: item.id,
             label: `${i + 1} · ${formatPreciseTime(item.time)}`,
           })),
@@ -269,15 +272,9 @@ function WebcamLayout({ editor }: { editor: Editor }) {
 function WebcamTiming({ editor }: { editor: Editor }) {
   const camera = editor.camera!;
   const position = editor.selectedPosition;
-  const index = position ? camera.positions.findIndex((item) => item.id === position.id) : -1;
-  const updatePosition = (patch: Partial<NonNullable<Editor['selectedPosition']>>) => {
-    if (position)
-      editor.patch({
-        positions: camera.positions.map((item) =>
-          item.id === position.id ? { ...item, ...patch } : item
-        ),
-      });
-  };
+  const positions = editor.authoredPositions ?? camera.positions;
+  const duration = editor.authoredPositionDuration ?? editor.duration;
+  const index = position ? positions.findIndex((item) => item.id === position.id) : -1;
   return (
     <div className="sniptale-parameter-stack">
       <div title={translate('gallery.videoReview.webcamOffsetHint')}>
@@ -300,8 +297,8 @@ function WebcamTiming({ editor }: { editor: Editor }) {
           <ReviewNumberRow
             label={translate('gallery.videoReview.webcamPositionTime')}
             value={position.time}
-            min={(camera.positions[index - 1]?.time ?? 0) + 0.001}
-            max={(camera.positions[index + 1]?.time ?? editor.duration) - 0.001}
+            min={(positions[index - 1]?.time ?? 0) + 0.001}
+            max={(positions[index + 1]?.time ?? duration) - 0.001}
             step={0.01}
             precision={3}
             unit="s"
@@ -318,7 +315,7 @@ function WebcamTiming({ editor }: { editor: Editor }) {
             ]}
             onChange={(type) => {
               if (type === 'none' || type === 'ease-in-out' || type === 'shrink')
-                updatePosition({ transition: { ...position.transition, type } });
+                editor.setPositionTransition(position.id, { ...position.transition, type });
             }}
           />
           {position.transition.type !== 'none' ? (
@@ -326,15 +323,16 @@ function WebcamTiming({ editor }: { editor: Editor }) {
               label={translate('gallery.videoReview.webcamTransitionDuration')}
               value={position.transition.duration}
               min={0}
-              max={Math.min(
-                60,
-                (camera.positions[index + 1]?.time ?? editor.duration) - position.time
-              )}
+              max={
+                editor.authoredPositions
+                  ? 60
+                  : Math.min(60, (positions[index + 1]?.time ?? duration) - position.time)
+              }
               step={0.05}
               precision={2}
               unit="s"
               onChange={(duration) =>
-                updatePosition({ transition: { ...position.transition, duration } })
+                editor.setPositionTransition(position.id, { ...position.transition, duration })
               }
             />
           ) : null}

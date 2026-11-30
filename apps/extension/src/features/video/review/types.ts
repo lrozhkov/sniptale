@@ -136,6 +136,8 @@ export type ReviewOperation = { id: string; at: number } & (
       preserveAnnotationTextAnchors?: true;
       /** Retains authored keyboard/mouse intervals when CUT changes; absent on legacy history. */
       preserveInteractionAnchors?: true;
+      /** Retains authored camera points and visibility when Cut changes. */
+      preserveWebcamAnchors?: true;
       /** Preserves whole voiceover records in source coordinates; playback alone is projected. */
       preserveVoiceoverAnchors?: true;
       /** Anchors non-hold music and imported voiceover clips across CUT changes; absent on legacy history. */

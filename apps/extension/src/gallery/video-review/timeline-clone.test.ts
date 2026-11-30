@@ -12,7 +12,54 @@ import { createQuickEditZoomRegion } from '../../features/video/review/advanced/
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { projectReviewWebcam } from '../../features/video/review/timeline-placement';
+import { anchorReviewWebcam } from '../../features/video/review/webcam-anchors';
 import type { ReviewSelection } from '../../features/video/review/types';
+
+it('copies a covered camera point and interval to free authored time under the same Cut', () => {
+  const content = createQuickEditAdvancedContent();
+  const size = { width: 160, height: 90 };
+  const camera = createQuickEditWebcam('project-asset:camera', size, size);
+  content.webcam = anchorReviewWebcam(
+    {
+      ...camera,
+      timeDomain: 'result',
+      positions: [
+        {
+          id: 'point',
+          time: 3,
+          placement: camera.placement,
+          transition: { type: 'none', duration: 0 },
+        },
+      ],
+      hiddenRanges: [{ id: 'hidden', start: 2.5, end: 3.5 }],
+    },
+    buildReviewTimeMap(12, [])
+  )!;
+  const ids = ['point-copy', 'hidden-copy'];
+  const clone = cloneReviewTimelineSelection({
+    content,
+    edits: [{ id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 }],
+    selections: [
+      { kind: 'webcam-position', id: 'point' },
+      { kind: 'webcam-hidden', id: 'hidden' },
+    ],
+    duration: 12,
+    id: () => ids.shift()!,
+  });
+  const restored = projectReviewWebcam(clone?.content.webcam, buildReviewTimeMap(12, []))!;
+  expect(restored.positions.map(({ id, time }) => [id, time])).toEqual([
+    ['point', 3],
+    ['point-copy', 3.001],
+  ]);
+  expect(restored.hiddenRanges).toEqual([
+    { id: 'hidden', start: 2.5, end: 3.5 },
+    { id: 'hidden-copy', start: 3.5, end: 4.5 },
+  ]);
+  expect(content.webcam.positions).toHaveLength(1);
+  expect(restored.assetId).toBe(camera.assetId);
+});
 
 it('clones a mixed group without mutating originals or duplicating immutable assets', () => {
   const content = createQuickEditAdvancedContent();

@@ -20,8 +20,8 @@ import {
 } from './effective';
 import { createCanvasComment } from '../comments';
 import type { QuickEditAdvancedState } from './types';
-import { createQuickEditWebcam } from './webcam';
-import { buildReviewTimeMap } from '../timeline';
+import { createQuickEditWebcam, quickEditWebcamFrameAt } from './webcam';
+import { buildReviewCameraTimeMap, buildReviewTimeMap } from '../timeline';
 import { anchorReviewVoiceover } from '../voiceover-edits';
 import { buildQuickEditAudioPlan, planQuickEditClipPlayback } from './audio-plan';
 import { createQuickEditSourceStyle } from './source-style';
@@ -132,6 +132,65 @@ it('keeps authored annotations editable while application is disabled and forces
   state.ui.tracks.annotationEffects = false;
   expect(resolveQuickEditEffectiveState(state).annotationEffects).toBeUndefined();
   expect(state.annotationEffects.instances).toHaveLength(1);
+});
+
+it('does not move an ordinary camera point when only the stored audio clock has a Freeze', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.webcam = true;
+  const source = { width: 160, height: 90 };
+  const webcam = createQuickEditWebcam('project-asset:camera', source, source);
+  webcam.positions = [
+    {
+      id: 'original',
+      time: 3,
+      placement: webcam.placement,
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  state.webcam = webcam;
+  state.audio.voiceoverSegments = buildReviewTimeMap(8, [
+    {
+      id: 'stale-hold',
+      kind: 'freeze',
+      start: 1,
+      end: 1,
+      requestedStart: 1,
+      requestedEnd: 1,
+      duration: 2,
+      frameTime: 0.98,
+      frameDuration: 0.04,
+    },
+  ]);
+  state.cameraTimeline = buildReviewCameraTimeMap(8, []);
+  expect(resolveQuickEditEffectiveState(state).webcam?.positions[0]?.time).toBe(3);
+});
+
+it('hides the held source frame when the ordinary camera hide ends at Freeze insertion', () => {
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.webcam = true;
+  const source = { width: 160, height: 90 };
+  const webcam = createQuickEditWebcam('project-asset:camera', source, source);
+  webcam.hiddenRanges = [{ id: 'secret', start: 1.8, end: 2 }];
+  state.webcam = webcam;
+  state.cameraTimeline = buildReviewCameraTimeMap(8, [
+    {
+      id: 'legacy-hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 1.96,
+      frameDuration: 0.04,
+    },
+  ]);
+  const resolved = resolveQuickEditEffectiveState(state).webcam!;
+  expect(quickEditWebcamFrameAt(resolved, 1.96, 8, 3)).toBeNull();
+  expect(quickEditWebcamFrameAt(resolved, 2.1, 8, 4.1)).not.toBeNull();
+  expect(state.webcam.hiddenRanges).toEqual([{ id: 'secret', start: 1.8, end: 2 }]);
 });
 
 it('keeps the camera lane visible when application is disabled and retains its asset', () => {

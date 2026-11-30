@@ -50,6 +50,11 @@ import type {
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
 import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
 import { resolveCursorMotionPointPresentedTime } from './keyframe-markers';
+import {
+  hasReviewWebcamAnchors,
+  reviewWebcamDisplayHiddenRanges,
+  reviewWebcamDisplayPositions,
+} from '../../features/video/review/webcam-anchors';
 
 type SelectionInterval = { start: number; end: number; domain: 'source' | 'result' };
 type SelectionNavigation = {
@@ -62,6 +67,28 @@ type SelectionNavigation = {
   segments?: readonly ReviewTimeSegment[];
 };
 type SelectionGeometry = Omit<SelectionNavigation, 'sourceTime' | 'resultTime'>;
+
+function anchoredWebcamSelectionRange(
+  selection: ReviewSelection,
+  advanced: QuickEditAdvancedState,
+  display: ReturnType<typeof createReviewDisplayMap>
+) {
+  if (selection.kind !== 'webcam-position' && selection.kind !== 'webcam-hidden') return undefined;
+  const camera = advanced.webcam;
+  if (!camera || !hasReviewWebcamAnchors(camera)) return undefined;
+  if (selection.kind === 'webcam-hidden')
+    return reviewWebcamDisplayHiddenRanges(camera, display).find(
+      (item) => item.id === selection.id
+    );
+  const positions = reviewWebcamDisplayPositions(camera, display);
+  const index = positions.findIndex((item) => item.id === selection.id);
+  return index < 0
+    ? undefined
+    : {
+        start: positions[index]!.time,
+        end: positions[index + 1]?.time ?? display.duration,
+      };
+}
 
 /** Resolve current lane membership and cursor samples before deriving selected-item bounds. */
 export function reviewTimelineSelectionInterval(
@@ -96,14 +123,24 @@ export function reviewSelectionInterval(
     context.advanced.ui.mode
   );
   const display = createReviewDisplayMap(context.duration, effectiveEdits);
-  const intervals = selections.map((selection) => selectionIntervals(selection, context));
+  const intervals = selections.map((selection) => {
+    const authored = anchoredWebcamSelectionRange(selection, context.advanced, display);
+    return authored
+      ? [{ start: authored.start, end: authored.end, domain: 'display' as const }]
+      : selectionIntervals(selection, context);
+  });
   if (!intervals.length || intervals.some((ranges) => !ranges.length)) return null;
   let start = Infinity;
   let end = -Infinity;
   for (const range of intervals.flat()) {
     if (!Number.isFinite(range.start) || !Number.isFinite(range.end) || range.end < range.start)
       return null;
-    const convert = range.domain === 'source' ? display.sourceToDisplay : display.resultToDisplay;
+    const convert =
+      range.domain === 'display'
+        ? (time: number) => time
+        : range.domain === 'source'
+          ? display.sourceToDisplay
+          : display.resultToDisplay;
     start = Math.min(start, convert(range.start));
     end = Math.max(end, convert(range.end, range.start === range.end ? 'start' : 'end'));
   }
@@ -140,6 +177,18 @@ export function reviewSelectionSeekTarget(
   context: SelectionNavigation,
   intent: ReviewSelectionSeekIntent = { kind: 'default' }
 ) {
+  if (
+    (selection.kind === 'webcam-position' || selection.kind === 'webcam-hidden') &&
+    context.advanced.webcam &&
+    hasReviewWebcamAnchors(context.advanced.webcam)
+  ) {
+    const edits = resolveQuickEditEffectiveEdits(context.document.edits, context.advanced.ui.mode);
+    const display = createReviewDisplayMap(context.duration, edits);
+    const range = anchoredWebcamSelectionRange(selection, context.advanced, display);
+    return range
+      ? seekAuthoredWebcamPosition(selection.kind, range, display, context, intent)
+      : null;
+  }
   const intervals = selectionIntervals(selection, context).filter(
     (range) =>
       Number.isFinite(range.start) && Number.isFinite(range.end) && range.end >= range.start
@@ -215,6 +264,43 @@ export function reviewSelectionSeekTarget(
   )
     return null;
   return { domain: first.domain, time: first.start };
+}
+
+function seekAuthoredWebcamPosition(
+  kind: 'webcam-position' | 'webcam-hidden',
+  range: { start: number; end: number },
+  display: ReturnType<typeof createReviewDisplayMap>,
+  context: SelectionNavigation,
+  intent: ReviewSelectionSeekIntent
+) {
+  const hold = display.parts.find(
+    ({ segment }) =>
+      segment.kind === 'freeze' &&
+      context.resultTime >= segment.resultStart &&
+      context.resultTime < segment.resultEnd
+  );
+  const playhead = hold
+    ? display.resultToDisplay(context.resultTime)
+    : display.sourceToDisplay(context.sourceTime);
+  const point = kind === 'webcam-position';
+  if (intent.kind !== 'inspector-list') {
+    const alreadyThere =
+      point && intent.kind === 'timeline-pointer'
+        ? Math.abs(playhead - range.start) <= 0.001
+        : playhead >= range.start && playhead < range.end;
+    if (alreadyThere) return null;
+  }
+  const at = point
+    ? range.start
+    : intent.kind === 'inspector-list'
+      ? (range.start + range.end) / 2
+      : intent.kind === 'timeline-pointer' && Number.isFinite(intent.displayTime)
+        ? Math.max(range.start, Math.min(range.end, intent.displayTime))
+        : range.start;
+  const part = display.parts.find(({ start, end }) => at >= start && at < end);
+  return part?.segment.kind === 'freeze' && part.segment.resultStart < part.segment.resultEnd
+    ? { domain: 'result' as const, time: display.displayToResult(at) }
+    : { domain: 'source' as const, time: display.displayToSource(at) };
 }
 
 function selectionIntervals(
@@ -747,9 +833,17 @@ export function reviewSelectionSourceTime(
     case 'webcam':
       return null;
     case 'webcam-position':
-      return advanced.webcam?.positions.find((item) => item.id === selection.id)?.time ?? null;
-    case 'webcam-hidden':
-      return midpoint(advanced.webcam?.hiddenRanges.find((item) => item.id === selection.id));
+    case 'webcam-hidden': {
+      const display = createReviewDisplayMap(duration, effectiveEdits);
+      const range = anchoredWebcamSelectionRange(selection, advanced, display);
+      if (range)
+        return display.displayToSource(
+          selection.kind === 'webcam-position' ? range.start : (range.start + range.end) / 2
+        );
+      return selection.kind === 'webcam-position'
+        ? (advanced.webcam?.positions.find((item) => item.id === selection.id)?.time ?? null)
+        : midpoint(advanced.webcam?.hiddenRanges.find((item) => item.id === selection.id));
+    }
     case 'edit':
       return midpoint(effectiveEdits.find((item) => item.id === selection.id));
     case 'source-style': {

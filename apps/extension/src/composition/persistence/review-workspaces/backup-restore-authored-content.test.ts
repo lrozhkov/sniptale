@@ -1,3 +1,4 @@
+import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION } from '../../../features/video/review/advanced/types';
 import { expect, it } from 'vitest';
 import {
   parsePortableVideoReview,
@@ -7,16 +8,222 @@ import {
 import type { VideoWorkspace } from './contracts';
 import { collectReviewAssetReferences, encodePortableReviewAssetRefs } from './asset-refs';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import {
   replayReviewHistory,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
-import { buildReviewTimeMap } from '../../../features/video/review/timeline';
+import {
+  buildReviewCameraTimeMap,
+  buildReviewTimeMap,
+} from '../../../features/video/review/timeline';
+import { resolveQuickEditEffectiveState } from '../../../features/video/review/advanced/effective';
 import type { ReviewActionAudioSetting } from '../../../features/video/review/advanced/action-audio';
 import { inspectVideoWorkspace } from './parser';
 import { editReviewTextFragment } from '../../../features/video/review/text-document';
 import { parseVideoWorkspaceTypingChange, prepareVideoWorkspaceTyping } from './typing';
 import { workspace, snapshotDatabase } from './backup-restore.test-support';
+
+it('restores a webcam Cut with anchored camera state in a retained redo operation', () => {
+  const {
+    sourceAssetId: _sourceAssetId,
+    typing: _typing,
+    sourceMediaId: _sourceMediaId,
+    generation: _generation,
+    ...portableWorkspace
+  } = workspace;
+  const source = { ...workspace.source, duration: 12 };
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  const advanced = {
+    ...createQuickEditAdvancedState(),
+    webcam: {
+      ...camera,
+      timeDomain: 'result' as const,
+      positions: [
+        {
+          id: 'inside',
+          time: 3,
+          placement: camera.placement,
+          transition: { type: 'ease-in-out' as const, duration: 1 },
+        },
+      ],
+      hiddenRanges: [{ id: 'covered', start: 2.5, end: 4 }],
+    },
+  };
+  const baseline = {
+    annotations: [],
+    edits: [],
+    canvasComments: [],
+    advancedContent: reviewAdvancedContentBaseline(advanced),
+  };
+  const cut = {
+    id: 'cut-camera',
+    at: 1,
+    target: 'edit' as const,
+    before: null,
+    after: {
+      id: 'cut',
+      kind: 'cut' as const,
+      start: 2,
+      end: 5,
+      requestedStart: 2,
+      requestedEnd: 5,
+    },
+    preserveVisualAnchors: true as const,
+    preserveWebcamAnchors: true as const,
+  };
+  const before = replayReviewHistory([cut], 1, source, baseline).advancedContent;
+  expect(before.webcam?.positions[0]?.pointAnchor).toEqual({ sourceTime: 3 });
+  const after = { ...before, webcam: { ...before.webcam!, mirrored: true } };
+  const archive = encodePortableReviewAssetRefs({
+    workspace: {
+      ...portableWorkspace,
+      formatVersion: 4,
+      source,
+      project: {
+        name: 'Camera Cut',
+        lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+      },
+      advanced,
+      baseline,
+      history: [cut, { id: 'mirror-camera', at: 2, target: 'advancedContent', before, after }],
+      cursor: 1,
+    },
+    draft: null,
+  });
+  const review = parsePortableVideoReview(structuredClone(archive), workspace.aggregateId);
+  const restored = prepareVideoReviewRestore({
+    review,
+    sourceAggregateId: workspace.aggregateId,
+    targetAggregateId: 'recording:restored-camera',
+    sourceAssetId: 'restored-source',
+    assetIdMap: new Map([['camera', 'restored-camera']]),
+  });
+  const admitted = inspectVideoWorkspace(restored.workspace);
+  expect(admitted.document?.advancedContent.webcam).toEqual({
+    ...before.webcam,
+    assetId: 'project-asset:restored-camera',
+  });
+  expect(
+    replayReviewHistory(restored.workspace.history, 2, source, restored.workspace.baseline)
+      .advancedContent.webcam
+  ).toEqual({ ...after.webcam, assetId: 'project-asset:restored-camera' });
+});
+
+it('refuses a portable camera whose anchors expand beyond the Gallery projection budget', () => {
+  const {
+    sourceAssetId: _sourceAssetId,
+    typing: _typing,
+    sourceMediaId: _sourceMediaId,
+    generation: _generation,
+    ...portableWorkspace
+  } = workspace;
+  const source = { ...workspace.source, duration: 600 };
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  const speedEdits = Array.from({ length: 540 }, (_, index) => ({
+    id: `speed-${index}`,
+    kind: 'speed' as const,
+    start: (index + 0.25) / 16,
+    end: (index + 0.75) / 16,
+    requestedStart: (index + 0.25) / 16,
+    requestedEnd: (index + 0.75) / 16,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const positions = Array.from({ length: 500 }, (_, index) => ({
+    id: `camera-${index}`,
+    time: (index + 2) / 1024,
+    pointAnchor: { sourceTime: (index + 2) / 1024 },
+    placement: camera.placement,
+    transition: { type: 'ease-in-out' as const, duration: 34 },
+    transitionAnchor: [{ start: 0.25, end: 34.25, offset: 0, rate: 1 }],
+    transitionPhaseDuration: 34,
+  }));
+  const makeArchive = (
+    count: number,
+    voiceoverSegments?: ReturnType<typeof buildReviewTimeMap>,
+    clock: 'source' | 'anchored' = 'anchored'
+  ) => {
+    const defaults = createQuickEditAdvancedState();
+    const advanced = {
+      ...defaults,
+      audio: voiceoverSegments ? { ...defaults.audio, voiceoverSegments } : defaults.audio,
+      webcam:
+        clock === 'source'
+          ? {
+              ...camera,
+              positions: positions.slice(0, count).map(({ id, placement }, index) => ({
+                id,
+                placement,
+                time: index + 1,
+                transition: { type: 'ease-in-out' as const, duration: 0.25 },
+              })),
+            }
+          : { ...camera, timeDomain: 'result' as const, positions: positions.slice(0, count) },
+    };
+    return encodePortableReviewAssetRefs({
+      workspace: {
+        ...portableWorkspace,
+        source,
+        formatVersion: 4,
+        project: {
+          name: 'Camera proof',
+          lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+        },
+        advanced,
+        baseline: {
+          annotations: [],
+          edits:
+            clock === 'source'
+              ? [
+                  ...speedEdits,
+                  {
+                    id: 'legacy-hold',
+                    kind: 'freeze' as const,
+                    start: 550,
+                    end: 550,
+                    requestedStart: 550,
+                    requestedEnd: 550,
+                    duration: 1,
+                    frameTime: 549.96,
+                    frameDuration: 0.04,
+                  },
+                ]
+              : speedEdits,
+          canvasComments: [],
+          advancedContent: reviewAdvancedContentBaseline(advanced),
+        },
+        history: [],
+        cursor: 0,
+      },
+      draft: null,
+    });
+  };
+  expect(
+    parsePortableVideoReview(makeArchive(1), workspace.aggregateId).workspace.baseline
+      ?.advancedContent.webcam?.positions
+  ).toHaveLength(1);
+  expect(() => parsePortableVideoReview(makeArchive(500), workspace.aggregateId)).toThrow(
+    'invalid'
+  );
+  const staleClock = buildReviewTimeMap(source.duration, []);
+  const stale = parsePortableVideoReview(makeArchive(1, staleClock), workspace.aggregateId);
+  expect(stale.workspace.baseline?.edits).toHaveLength(speedEdits.length);
+  expect(stale.workspace.baseline?.advancedContent.audio.voiceoverSegments).toEqual(staleClock);
+  const ordinary = parsePortableVideoReview(
+    makeArchive(500, undefined, 'source'),
+    workspace.aggregateId
+  );
+  const document = ordinary.workspace.baseline!;
+  const state = {
+    ...ordinary.workspace.advanced,
+    ...document.advancedContent,
+    ui: { ...ordinary.workspace.advanced.ui, mode: 'advanced' as const },
+    cameraTimeline: buildReviewCameraTimeMap(source.duration, document.edits),
+  };
+  state.ui.tracks = { ...state.ui.tracks, webcam: true };
+  expect(resolveQuickEditEffectiveState(state).webcam?.positions).toHaveLength(500);
+});
 
 it('exports authored typing history without receipts and refuses portable markers', async () => {
   const advanced = createQuickEditAdvancedState();
@@ -452,7 +659,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     aggregateId: stored.aggregateId,
     sourceAssetId: stored.sourceAssetId,
   });
-  expect(exported?.workspace.advanced.schemaVersion).toBe(45);
+  expect(exported?.workspace.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
   const portable = encodePortableReviewAssetRefs(exported!);
   const parsed = parsePortableVideoReview(JSON.parse(JSON.stringify(portable)), stored.aggregateId);
   const restored = prepareVideoReviewRestore({
@@ -461,7 +668,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     targetAggregateId: 'recording:cloned-text-anchor',
     sourceAssetId: 'cloned-text-anchor-object',
   });
-  expect(restored.workspace.advanced.schemaVersion).toBe(45);
+  expect(restored.workspace.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
   expect(restored.workspace.cursor).toBe(1);
   expect(collectReviewAssetReferences(restored.workspace)).toEqual(new Set());
   for (const cursor of [0, 1, 2]) {
@@ -528,14 +735,17 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
       stored.aggregateId
     )
   ).toThrow('invalid');
-  // Future schemaVersion 46 is rejected before staging/mutation (mirrors prior v44 receiver refusing v45).
+  // A future schema is rejected before staging or mutation.
   expect(() =>
     parsePortableVideoReview(
       {
         ...parsed,
         workspace: {
           ...parsed.workspace,
-          advanced: { ...parsed.workspace.advanced, schemaVersion: 46 },
+          advanced: {
+            ...parsed.workspace.advanced,
+            schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION + 1,
+          },
         },
       },
       stored.aggregateId
@@ -584,7 +794,7 @@ it('round-trips v43 annotation text anchors, admits v42 workspaces, and rejects 
     targetAggregateId: 'recording:cloned-v42-text',
     sourceAssetId: 'cloned-v42-text-object',
   });
-  expect(restoredV42.workspace.advanced.schemaVersion).toBe(45);
+  expect(restoredV42.workspace.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
   const replayedV42 = replayReviewHistory(
     restoredV42.workspace.history,
     2,
@@ -835,7 +1045,7 @@ it('round-trips portable v44 preserveAudioAnchors history and refuses raw v43 fl
     sourceAssetId: 'cloned-v44-audio-object',
     assetIdMap: new Map([['music-in', 'new-music-in']]),
   });
-  expect(restored.workspace.advanced.schemaVersion).toBe(45);
+  expect(restored.workspace.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
   expect(collectReviewAssetReferences(restored.workspace)).toEqual(
     new Set(['project-asset:new-music-in'])
   );

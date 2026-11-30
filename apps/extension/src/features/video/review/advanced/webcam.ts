@@ -3,8 +3,10 @@ import {
   type CameraShadowDirection,
 } from '../../project/camera/shadow-direction';
 import {
-  parseCameraHiddenRanges,
+  getOrderedCameraHiddenRanges,
+  isCameraHiddenRange,
   isCameraHiddenAt,
+  MAX_CAMERA_HIDDEN_RANGES,
   type CameraHiddenRange,
 } from '../../project/camera/visibility';
 import { parseQuickEditShadow } from './shadow-validation';
@@ -19,6 +21,15 @@ import {
   type CameraAppearance,
 } from '../../project/camera/appearance';
 import { isBoundedNumber } from '../../project/validation/primitives';
+import {
+  cameraTransitionPhaseProgress,
+  type CameraTransitionPhase,
+} from '../../project/camera/transition-phase';
+import {
+  isCanonicalReviewVisualAnchor,
+  parseReviewVisualAnchor,
+  type ReviewVisualPlacement,
+} from '../visual-anchor';
 import {
   cameraSplitPanels,
   FULL_CAMERA_PANEL,
@@ -40,10 +51,18 @@ export interface QuickEditWebcamPlacement {
 
 export type QuickEditWebcamCrop = CameraCrop;
 
-interface QuickEditWebcamPosition {
+export type ReviewWebcamPointAnchor =
+  | { sourceTime: number }
+  | { sourceTime: number; freezeId: string; offset: number };
+
+export interface QuickEditWebcamPosition {
   id: string;
-  /** Original main-video seconds; cuts and speeds never rewrite this anchor. */
+  /** Authored time. A point anchor locates it on the retained timeline. */
   time: number;
+  pointAnchor?: ReviewWebcamPointAnchor;
+  transitionAnchor?: NonNullable<ReviewVisualPlacement['visualAnchor']>;
+  /** Phase duration at authoring, including any part beyond the final retained frame. */
+  transitionPhaseDuration?: number;
   placement: QuickEditWebcamPlacement;
   split?: CameraSplitSide | null;
   screenBehavior?: CameraScreenBehavior;
@@ -67,11 +86,12 @@ export interface QuickEditWebcam {
   split?: CameraSplitSide | undefined;
   screenBehavior?: CameraScreenBehavior;
   positions: QuickEditWebcamPosition[];
-  hiddenRanges: CameraHiddenRange[];
+  hiddenRanges: (CameraHiddenRange & ReviewVisualPlacement)[];
 }
 
 const MAX_TIME = 86_400;
 const MAX_ITEMS = 512;
+export const MAX_WEBCAM_ANCHOR_SPANS = 16_384;
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
 
@@ -89,7 +109,18 @@ function parsePlacement(value: unknown): QuickEditWebcamPlacement | null {
   return { x: value['x'], y: value['y'], width: value['width'], height: value['height'] };
 }
 
-function parsePosition(value: unknown): QuickEditWebcamPosition | null {
+function parsePointAnchor(value: unknown): ReviewWebcamPointAnchor | null {
+  if (!isRecord(value) || !isBoundedNumber(value['sourceTime'], 0, MAX_TIME)) return null;
+  const { sourceTime, freezeId, offset } = value;
+  if (freezeId === undefined) return offset === undefined ? { sourceTime } : null;
+  return identity(freezeId) && isBoundedNumber(offset, 0, MAX_TIME)
+    ? { sourceTime, freezeId, offset }
+    : null;
+}
+
+type ReadWebcamSpans = typeof parseReviewVisualAnchor;
+
+function parsePosition(value: unknown, readSpans: ReadWebcamSpans): QuickEditWebcamPosition | null {
   if (
     !isRecord(value) ||
     !identity(value['id']) ||
@@ -113,10 +144,37 @@ function parsePosition(value: unknown): QuickEditWebcamPosition | null {
   if (crop !== undefined && !isCameraCrop(crop)) return null;
   if (value['split'] !== undefined && value['split'] !== null && !isCameraSplitSide(value['split']))
     return null;
+  const pointAnchor =
+    value['pointAnchor'] === undefined ? undefined : parsePointAnchor(value['pointAnchor']);
+  const transitionPhaseDuration = value['transitionPhaseDuration'];
+  if (
+    transitionPhaseDuration !== undefined &&
+    (!isBoundedNumber(transitionPhaseDuration, Number.MIN_VALUE, transition['duration']) ||
+      !pointAnchor)
+  )
+    return null;
+  const transitionAnchor = readSpans(
+    value['transitionAnchor'],
+    transitionPhaseDuration ?? transition['duration']
+  );
+  if (
+    pointAnchor === null ||
+    transitionAnchor === null ||
+    (transitionPhaseDuration !== undefined && !transitionAnchor) ||
+    (transitionAnchor && (!pointAnchor || transition['type'] === 'none')) ||
+    (pointAnchor &&
+      transition['type'] !== 'none' &&
+      transition['duration'] > 0 &&
+      !transitionAnchor)
+  )
+    return null;
   return {
     ...(crop === undefined ? {} : { crop: { zoom: crop.zoom, panX: crop.panX, panY: crop.panY } }),
     id: value['id'],
     time: value['time'],
+    ...(pointAnchor ? { pointAnchor } : {}),
+    ...(transitionAnchor ? { transitionAnchor } : {}),
+    ...(transitionPhaseDuration === undefined ? {} : { transitionPhaseDuration }),
     placement,
     ...(value['split'] === undefined ? {} : { split: value['split'] }),
     ...(value['screenBehavior'] === undefined ? {} : { screenBehavior: value['screenBehavior'] }),
@@ -124,12 +182,25 @@ function parsePosition(value: unknown): QuickEditWebcamPosition | null {
   };
 }
 
+function parseHiddenRange(
+  value: unknown,
+  readSpans: ReadWebcamSpans
+): QuickEditWebcam['hiddenRanges'][number] | null {
+  if (!isRecord(value) || !isCameraHiddenRange(value)) return null;
+  const { id, start, end } = value;
+  const visualAnchor = readSpans(value['visualAnchor'], end - start);
+  return visualAnchor === null
+    ? null
+    : { id, start, end, ...(visualAnchor ? { visualAnchor } : {}) };
+}
+
 function parseItems<T extends { id: string }>(
   value: unknown,
   parse: (item: unknown) => T | null,
-  follows: (previous: T, next: T) => boolean
+  follows: (previous: T, next: T) => boolean,
+  maxItems = MAX_ITEMS
 ): T[] | null {
-  if (!Array.isArray(value) || value.length > MAX_ITEMS) return null;
+  if (!Array.isArray(value) || value.length > maxItems) return null;
   const result: T[] = [];
   const ids = new Set<string>();
   for (const raw of value) {
@@ -143,7 +214,10 @@ function parseItems<T extends { id: string }>(
 }
 
 /** Strict persisted boundary: malformed present camera content never disappears silently. */
-export function parseQuickEditWebcam(value: unknown): QuickEditWebcam | null {
+export function parseQuickEditWebcam(
+  value: unknown,
+  options?: { allowAnchors?: boolean }
+): QuickEditWebcam | null {
   if (
     !isRecord(value) ||
     !identity(value['assetId']) ||
@@ -157,9 +231,37 @@ export function parseQuickEditWebcam(value: unknown): QuickEditWebcam | null {
   )
     return null;
   const placement = parsePlacement(value['placement']);
-  const positions = parseItems(value['positions'], parsePosition, (a, b) => a.time < b.time);
-  const hiddenRanges = parseCameraHiddenRanges(value['hiddenRanges']);
+  let remainingSpans = MAX_WEBCAM_ANCHOR_SPANS;
+  const readSpans: ReadWebcamSpans = (raw, duration) => {
+    if (raw === undefined) return undefined;
+    if (!options?.allowAnchors || !Array.isArray(raw) || raw.length > remainingSpans) return null;
+    const spans = parseReviewVisualAnchor(raw, duration);
+    if (!spans || !isCanonicalReviewVisualAnchor(spans)) return null;
+    remainingSpans -= spans.length;
+    return spans;
+  };
+  const positions = parseItems(
+    value['positions'],
+    (item) => parsePosition(item, readSpans),
+    (a, b) => a.time < b.time || (a.time === b.time && !!a.pointAnchor && !!b.pointAnchor)
+  );
+  const hiddenRanges = parseItems(
+    value['hiddenRanges'],
+    (item) => parseHiddenRange(item, readSpans),
+    (a, b) => (!!a.visualAnchor && !!b.visualAnchor) || a.end <= b.start,
+    MAX_CAMERA_HIDDEN_RANGES
+  );
   if (!placement || !positions || !hiddenRanges) return null;
+  const hasAnchors =
+    positions.some((item) => item.pointAnchor) || hiddenRanges.some((item) => item.visualAnchor);
+  if (
+    hasAnchors &&
+    (!options?.allowAnchors ||
+      value['timeDomain'] !== 'result' ||
+      positions.some((item) => !item.pointAnchor) ||
+      hiddenRanges.some((item) => !item.visualAnchor))
+  )
+    return null;
   const appearance = value['appearance'];
   if (value['screenBehavior'] !== undefined && !isCameraScreenBehavior(value['screenBehavior']))
     return null;
@@ -217,12 +319,82 @@ export function createQuickEditWebcam(
   };
 }
 
+type ProjectedWebcamPhase = CameraTransitionPhase & {
+  previous: QuickEditWebcamPosition | undefined;
+};
+
+// Projections share the authored positions for reads. Their phases are never serialized.
+const projectedWebcamPhases = new WeakMap<QuickEditWebcamPosition, ProjectedWebcamPhase>();
+
+export function setProjectedWebcamPhase(
+  position: QuickEditWebcamPosition,
+  phase: ProjectedWebcamPhase
+) {
+  projectedWebcamPhases.set(position, phase);
+}
+
+/** Conversion reads the phase from the same projection that Gallery renders. */
+export function getProjectedWebcamPhase(position: QuickEditWebcamPosition) {
+  return projectedWebcamPhases.get(position);
+}
+
+interface ProjectedWebcamHold {
+  start: number;
+  end: number;
+  positions: QuickEditWebcamPosition[];
+}
+
+const projectedWebcamHolds = new WeakMap<QuickEditWebcam, readonly ProjectedWebcamHold[]>();
+
+export function setProjectedWebcamHolds(
+  webcam: QuickEditWebcam,
+  holds: readonly ProjectedWebcamHold[]
+) {
+  if (holds.length) projectedWebcamHolds.set(webcam, holds);
+}
+
+/** A sampled frame can precede a key on the moving timeline. */
+export function getProjectedWebcamHoldPositions(webcam: QuickEditWebcam, time: number) {
+  const holds = projectedWebcamHolds.get(webcam);
+  if (!holds) return undefined;
+  let first = 0;
+  let end = holds.length;
+  while (first < end) {
+    const middle = (first + end) >>> 1;
+    if (holds[middle]!.end <= time) first = middle + 1;
+    else end = middle;
+  }
+  const hold = holds[first];
+  return hold && hold.start <= time ? hold.positions : undefined;
+}
+
+function previousWebcamPosition(
+  positions: readonly QuickEditWebcamPosition[],
+  current: QuickEditWebcamPosition,
+  index: number
+) {
+  const phase = projectedWebcamPhases.get(current);
+  return phase ? phase.previous : positions[index - 1];
+}
+
+export function quickEditWebcamTransitionDuration(
+  current: QuickEditWebcamPosition,
+  next: QuickEditWebcamPosition | undefined
+) {
+  return Math.min(current.transition.duration, (next?.time ?? Infinity) - current.time);
+}
+
 function webcamPositionProgress(
   current: QuickEditWebcamPosition,
   next: QuickEditWebcamPosition | undefined,
   sourceTime: number
 ): number {
-  const duration = Math.min(current.transition.duration, (next?.time ?? Infinity) - current.time);
+  const phase = projectedWebcamPhases.get(current);
+  if (phase)
+    return current.transition.type === 'none'
+      ? 1
+      : cameraTransitionPhaseProgress(phase, sourceTime);
+  const duration = quickEditWebcamTransitionDuration(current, next);
   return current.transition.type === 'none' || duration === 0
     ? 1
     : Math.min(1, Math.max(0, (sourceTime - current.time) / duration));
@@ -230,10 +402,11 @@ function webcamPositionProgress(
 
 /** Evaluates authored layout without camera coverage, so hidden positions remain editable. */
 export function quickEditWebcamPlacementAt(webcam: QuickEditWebcam, sourceTime: number) {
-  const index = webcam.positions.findLastIndex((position) => position.time <= sourceTime);
-  const current = webcam.positions[index];
+  const positions = getProjectedWebcamHoldPositions(webcam, sourceTime) ?? webcam.positions;
+  const index = positions.findLastIndex((position) => position.time <= sourceTime);
+  const current = positions[index];
   if (!current) return webcam.split ? cameraSplitPanels(webcam.split).camera : webcam.placement;
-  const previousPosition = webcam.positions[index - 1];
+  const previousPosition = previousWebcamPosition(positions, current, index);
   const previous = previousPosition
     ? previousPosition.split
       ? cameraSplitPanels(previousPosition.split).camera
@@ -242,7 +415,7 @@ export function quickEditWebcamPlacementAt(webcam: QuickEditWebcam, sourceTime: 
       ? cameraSplitPanels(webcam.split).camera
       : webcam.placement;
   const destination = current.split ? cameraSplitPanels(current.split).camera : current.placement;
-  const progress = webcamPositionProgress(current, webcam.positions[index + 1], sourceTime);
+  const progress = webcamPositionProgress(current, positions[index + 1], sourceTime);
   if (progress === 1) return destination;
   if (progress === 0) return previous;
   const eased = progress * progress * (3 - 2 * progress);
@@ -266,24 +439,23 @@ export function quickEditWebcamScreenPlacementAt(
   resultTime = sourceTime
 ): CameraScreenPanel {
   if (webcam.timeDomain === 'result') sourceTime = resultTime;
-  const index = webcam.positions.findLastIndex((position) => position.time <= sourceTime);
-  const current = webcam.positions[index];
+  const positions = getProjectedWebcamHoldPositions(webcam, sourceTime) ?? webcam.positions;
+  const index = positions.findLastIndex((position) => position.time <= sourceTime);
+  const current = positions[index];
   if (!current)
     return webcam.split
       ? cameraSplitPanels(webcam.split, webcam.screenBehavior).screen
       : FULL_CAMERA_PANEL;
-  const previousSplit = webcam.positions[index - 1]?.split ?? (index === 0 ? webcam.split : null);
+  const previous = previousWebcamPosition(positions, current, index);
+  const previousSplit = previous ? previous.split : webcam.split;
   const from = previousSplit
-    ? cameraSplitPanels(
-        previousSplit,
-        webcam.positions[index - 1]?.screenBehavior ??
-          (index === 0 ? webcam.screenBehavior : undefined)
-      ).screen
+    ? cameraSplitPanels(previousSplit, previous ? previous.screenBehavior : webcam.screenBehavior)
+        .screen
     : FULL_CAMERA_PANEL;
   const to = current.split
     ? cameraSplitPanels(current.split, current.screenBehavior).screen
     : FULL_CAMERA_PANEL;
-  const progress = webcamPositionProgress(current, webcam.positions[index + 1], sourceTime);
+  const progress = webcamPositionProgress(current, positions[index + 1], sourceTime);
   const eased = progress * progress * (3 - 2 * progress);
   return interpolateCameraScreen(from, to, eased);
 }
@@ -304,7 +476,7 @@ export function quickEditWebcamFrameAt(
     !Number.isFinite(cameraDuration) ||
     time < 0 ||
     time >= cameraDuration ||
-    isCameraHiddenAt(webcam.hiddenRanges, visualTime)
+    isCameraHiddenAt(getOrderedCameraHiddenRanges(webcam.hiddenRanges), visualTime)
   )
     return null;
   return {
@@ -340,24 +512,18 @@ export function quickEditWebcamBounds(
 
 /** Crop follows the same source-clock transition as the camera's scene placement. */
 export function quickEditWebcamCropAt(webcam: QuickEditWebcam, time: number): QuickEditWebcamCrop {
-  const index = webcam.positions.findLastIndex((position) => position.time <= time);
-  const current = webcam.positions[index];
+  const positions = getProjectedWebcamHoldPositions(webcam, time) ?? webcam.positions;
+  const index = positions.findLastIndex((position) => position.time <= time);
+  const current = positions[index];
   const base = {
     zoom: webcam.appearance.zoom,
     panX: webcam.appearance.panX,
     panY: webcam.appearance.panY,
   };
   if (!current) return base;
-  const previous = webcam.positions[index - 1]?.crop ?? base;
+  const previous = previousWebcamPosition(positions, current, index)?.crop ?? base;
   const next = current.crop ?? base;
-  const duration = Math.min(
-    current.transition.duration,
-    (webcam.positions[index + 1]?.time ?? Infinity) - current.time
-  );
-  const progress =
-    current.transition.type === 'none' || !duration
-      ? 1
-      : Math.min(1, Math.max(0, (time - current.time) / duration));
+  const progress = webcamPositionProgress(current, positions[index + 1], time);
   const eased = progress * progress * (3 - 2 * progress);
   return interpolateCameraCrop(previous, next, eased);
 }

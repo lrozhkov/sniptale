@@ -3,7 +3,12 @@ import {
   projectReviewAnnotationEffect,
   sampleReviewAnnotationEffect,
 } from './annotation-effects/timing';
-import { projectReviewCursorMotions } from './timeline-placement';
+import { projectReviewCursorMotions, projectReviewWebcam } from './timeline-placement';
+import {
+  createQuickEditWebcam,
+  quickEditWebcamFrameAt,
+  quickEditWebcamPlacementAt,
+} from './advanced/webcam';
 import { evaluateCursorMotion } from '../project/cursor-motion';
 import { createQuickEditZoomRegion } from './advanced/zoom';
 import { createQuickEditWatermark } from '../project/scene/watermark';
@@ -2914,4 +2919,414 @@ it('rejects over-budget interaction projection in baseline, advancedContent, and
       },
     })
   ).not.toThrow();
+});
+
+describe('webcam history through Cut', () => {
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  const content = {
+    ...createQuickEditAdvancedContent(),
+    webcam: {
+      ...camera,
+      timeDomain: 'result' as const,
+      positions: [
+        {
+          id: 'inside-1',
+          time: 3.5,
+          placement: camera.placement,
+          transition: { type: 'ease-in-out' as const, duration: 0.5 },
+        },
+        {
+          id: 'inside-2',
+          time: 4.15,
+          placement: { ...camera.placement, x: 0.1 },
+          transition: { type: 'ease-in-out' as const, duration: 1.1 },
+        },
+        {
+          id: 'after',
+          time: 7.5,
+          placement: { ...camera.placement, x: 0.4 },
+          transition: { type: 'none' as const, duration: 0 },
+        },
+      ],
+      hiddenRanges: [
+        { id: 'hidden-inside', start: 2.4, end: 3.3 },
+        { id: 'hidden-across', start: 4.2, end: 7.2 },
+        { id: 'hidden-after', start: 8, end: 9.5 },
+      ],
+    },
+  };
+  const cut = {
+    kind: 'cut' as const,
+    id: 'cut',
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const moved = { ...cut, start: 3.5, end: 6.5, requestedStart: 3.5, requestedEnd: 6.5 };
+
+  function cutOperations(canonical: boolean): ReviewOperation[] {
+    const flags = canonical ? CANONICAL_REVIEW_EDIT_FLAGS : {};
+    return [
+      { target: 'edit', id: 'add', at: 1, before: null, after: cut, ...flags },
+      { target: 'edit', id: 'move', at: 2, before: cut, after: moved, ...flags },
+      { target: 'edit', id: 'remove', at: 3, before: moved, after: null, ...flags },
+    ];
+  }
+
+  it('retains points authored on the source clock when Cut follows Freeze', () => {
+    const { timeDomain: _clock, ...sourceCamera } = content.webcam;
+    const freeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 6,
+      end: 6,
+      requestedStart: 6,
+      requestedEnd: 6,
+      duration: 1,
+      frameTime: 5.99,
+      frameDuration: 0.04,
+    };
+    const addFreeze: ReviewOperation = {
+      id: 'freeze',
+      target: 'edit',
+      at: 1,
+      before: null,
+      after: freeze,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    };
+    const history = [addFreeze, ...cutOperations(true)];
+    const baseline = { ...content, webcam: sourceCamera };
+    const masked = replayReviewHistory(history, 2, source, baseline).advancedContent.webcam!;
+    expect(masked.positions.map((point) => point.pointAnchor)).toEqual([
+      { sourceTime: 3.5 },
+      { sourceTime: 4.15 },
+      { sourceTime: 7.5 },
+    ]);
+    expect(masked.hiddenRanges.map((range) => range.id)).toEqual(
+      sourceCamera.hiddenRanges.map((range) => range.id)
+    );
+    const uncut = replayReviewHistory(history, 4, source, baseline);
+    expect(uncut.advancedContent.webcam?.positions.map((point) => point.id)).toEqual(
+      sourceCamera.positions.map((point) => point.id)
+    );
+  });
+
+  it('replays a legacy Freeze, covering Cut and complete appearance snapshot', () => {
+    const { preserveWebcamAnchors: _newFlag, ...legacy } = CANONICAL_REVIEW_EDIT_FLAGS;
+    const freeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 3,
+      end: 3,
+      requestedStart: 3,
+      requestedEnd: 3,
+      duration: 1,
+      frameTime: 2.99,
+      frameDuration: 0.04,
+    };
+    const baseline = { ...content, webcam: camera };
+    const timing: ReviewOperation[] = [
+      { id: 'freeze', target: 'edit', at: 1, before: null, after: freeze, ...legacy },
+      { id: 'cut', target: 'edit', at: 2, before: null, after: cut, ...legacy },
+    ];
+    const before = replayReviewHistory(timing, 2, source, baseline).advancedContent;
+    const oldSegments = before.audio.voiceoverSegments!.map(
+      ({ coveredFreezes: _new, ...segment }) => segment
+    );
+    expect(oldSegments).toEqual(before.audio.voiceoverSegments);
+    const oldBefore = { ...before, audio: { ...before.audio, voiceoverSegments: oldSegments } };
+    const after = { ...oldBefore, webcam: { ...camera, mirrored: true } };
+    const history = [
+      ...timing,
+      {
+        id: 'appearance',
+        target: 'advancedContent' as const,
+        at: 3,
+        before: oldBefore,
+        after,
+      },
+    ];
+    expect(replayReviewHistory(history, 3, source, baseline).advancedContent).toEqual(after);
+  });
+
+  it.each([2.2, 1.5])('keeps both legacy hides after moving a Freeze from %s', (start) => {
+    const oldFreeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 1.98,
+      frameDuration: 0.04,
+    };
+    const moved = { ...oldFreeze, start: 6, end: 6, requestedStart: 6, requestedEnd: 6 };
+    const baseline = {
+      annotations: [],
+      canvasComments: [],
+      edits: [oldFreeze],
+      advancedContent: {
+        ...content,
+        webcam: {
+          ...camera,
+          timeDomain: 'result' as const,
+          hiddenRanges: [
+            { id: 'hold-hide', start, end: start + (start < 2 ? 1 : 0.6) },
+            { id: 'moving-hide', start: 5, end: 5.5 },
+          ],
+        },
+      },
+    };
+    const doc = replayReviewHistory(
+      [{ id: 'move-hold', target: 'edit', at: 1, before: oldFreeze, after: moved }],
+      1,
+      source,
+      baseline
+    );
+    const stored = doc.advancedContent.webcam!;
+    expect(stored.hiddenRanges.map((range) => range.id)).toEqual(['hold-hide', 'moving-hide']);
+    const projected = projectReviewWebcam(stored, buildReviewTimeMap(source.duration, doc.edits))!;
+    expect(quickEditWebcamFrameAt(projected, 1.98, 12, 6.4)).toBeNull();
+    expect(quickEditWebcamFrameAt(projected, 3.25, 12, 3.25)).toBeNull();
+    expect(quickEditWebcamFrameAt(projected, 9, 12, 9)).not.toBeNull();
+    expect(projected.hiddenRanges.map((range) => range.id)).toEqual(['hold-hide', 'moving-hide']);
+  });
+
+  it.each([
+    { action: 'insert', hidden: { start: 1, end: 2 }, frames: [[1.98, 2.75]] },
+    {
+      action: 'move',
+      hidden: { start: 2.5, end: 5 },
+      frames: [
+        [2.25, 2.25],
+        [1.98, 6.75],
+      ],
+    },
+  ])(
+    'retains a result-clock camera hide when a canonical Freeze edit is $action',
+    ({ action, hidden, frames }) => {
+      const hold = {
+        id: 'hold',
+        kind: 'freeze' as const,
+        start: 2,
+        end: 2,
+        requestedStart: 2,
+        requestedEnd: 2,
+        duration: 2,
+        frameTime: 1.98,
+        frameDuration: 0.04,
+      };
+      const moving = action === 'move';
+      const baseline = {
+        annotations: [],
+        canvasComments: [],
+        edits: moving ? [hold] : [],
+        advancedContent: {
+          ...content,
+          webcam: {
+            ...camera,
+            timeDomain: 'result' as const,
+            hiddenRanges: [{ id: 'hide', ...hidden }],
+          },
+        },
+      };
+      const doc = replayReviewHistory(
+        [
+          {
+            id: 'edit-hold',
+            target: 'edit',
+            at: 1,
+            before: moving ? hold : null,
+            after: moving
+              ? { ...hold, start: 6, end: 6, requestedStart: 6, requestedEnd: 6 }
+              : hold,
+            ...CANONICAL_REVIEW_EDIT_FLAGS,
+          },
+        ],
+        1,
+        source,
+        baseline
+      );
+      const stored = doc.advancedContent.webcam!;
+      const projected = projectReviewWebcam(
+        stored,
+        buildReviewTimeMap(source.duration, doc.edits)
+      )!;
+      for (const [sourceTime, resultTime] of frames) {
+        expect(quickEditWebcamFrameAt(projected, sourceTime!, 12, resultTime!)).toBeNull();
+      }
+      expect(quickEditWebcamFrameAt(projected, 9, 12, 11)).not.toBeNull();
+      expect(stored.hiddenRanges.map((range) => range.id)).toEqual(['hide']);
+    }
+  );
+
+  it('reuses camera timing while replaying repeated camera-only operations', () => {
+    const timing = cutOperations(true).slice(0, 1);
+    const alreadyAnchored = replayReviewHistory(timing, 1, source, content);
+    let builds = 0;
+    const edits = new Proxy(alreadyAnchored.edits, {
+      get(values, key, receiver) {
+        if (key === 'filter') builds += 1;
+        return Reflect.get(values, key, receiver);
+      },
+    });
+    const baseline = { ...alreadyAnchored, edits };
+    const first = replayReviewHistory([], 0, source, baseline);
+    const initialReads = builds;
+    expect(initialReads).toBeGreaterThan(0);
+    let before = first.advancedContent;
+    const history: ReviewOperation[] = [];
+    for (let index = 0; index < 40; index += 1) {
+      const next = { ...before, webcam: { ...before.webcam!, mirrored: !before.webcam!.mirrored } };
+      history.push({
+        id: `mirror-${index}`,
+        at: index + 1,
+        target: 'advancedContent',
+        before,
+        after: next,
+      });
+      before = next;
+    }
+    expect(replayReviewHistory(history, history.length, source, baseline).advancedContent).toEqual(
+      before
+    );
+    expect(builds).toBe(initialReads);
+  });
+
+  it('checks the projection budget before admitting a new edit or camera snapshot', () => {
+    const speedEdits = Array.from({ length: 256 }, (_, index) => {
+      const start = (index + 0.25) / 32;
+      const end = (index + 0.75) / 32;
+      return {
+        id: `speed-${index}`,
+        kind: 'speed' as const,
+        start,
+        end,
+        requestedStart: start,
+        requestedEnd: end,
+        rate: 2 as const,
+        audio: 'speed' as const,
+      };
+    });
+    const positions = Array.from({ length: 512 }, (_, index) => {
+      const time = (index + 2) / 1024;
+      return {
+        id: `point-${index}`,
+        time,
+        pointAnchor: { sourceTime: time },
+        placement: camera.placement,
+        transition: { type: 'ease-in-out' as const, duration: 8 },
+        transitionAnchor: [{ start: 0.01, end: 8.01, offset: 0, rate: 1 }],
+        transitionPhaseDuration: 8,
+      };
+    });
+    const webcam = { ...camera, timeDomain: 'result' as const, positions };
+    const original = {
+      annotations: [],
+      edits: speedEdits.slice(0, -1),
+      canvasComments: [],
+      advancedContent: { ...content, webcam },
+    };
+    expect(replayReviewHistory([], 0, source, original)).toBe(original);
+    expect(() =>
+      applyReviewOperation(
+        original,
+        {
+          id: 'cross-budget-edit',
+          target: 'edit',
+          at: 1,
+          before: null,
+          after: speedEdits.at(-1)!,
+        },
+        source
+      )
+    ).toThrow(expect.objectContaining({ reason: 'webcam-invalid' }));
+    const smaller = { ...content, webcam: { ...webcam, positions: positions.slice(0, 510) } };
+    const withExtraEdit = { ...original, edits: speedEdits, advancedContent: smaller };
+    expect(replayReviewHistory([], 0, source, withExtraEdit)).toBe(withExtraEdit);
+    expect(() =>
+      applyReviewOperation(
+        withExtraEdit,
+        {
+          id: 'cross-budget-content',
+          target: 'advancedContent',
+          at: 2,
+          before: smaller,
+          after: { ...smaller, webcam },
+        },
+        source
+      )
+    ).toThrow(expect.objectContaining({ reason: 'webcam-invalid' }));
+  });
+
+  it('keeps canonical camera authorship at each cut cursor and after reopening', () => {
+    const input = structuredClone(content);
+    const operations = cutOperations(true);
+    const reopened = structuredClone(operations);
+    for (const [index, cursor] of [1, 2, 1, 2, 3, 3].entries()) {
+      const history = index === 5 ? reopened : operations;
+      const camera = replayReviewHistory(history, cursor, source, content).advancedContent.webcam;
+      expect
+        .soft(camera?.positions, `positions at cursor ${cursor}`)
+        .toMatchObject(content.webcam.positions);
+      expect
+        .soft(camera?.hiddenRanges, `ranges at cursor ${cursor}`)
+        .toMatchObject(content.webcam.hiddenRanges);
+    }
+    expect(content).toEqual(input);
+  });
+
+  it('replays already-saved legacy retiming without rewriting its meaning', () => {
+    const operations = cutOperations(false);
+    const camera = replayReviewHistory(operations, 3, source, content).advancedContent.webcam!;
+    expect(
+      camera.positions.map(({ id, time, transition }) => [id, time, transition.duration])
+    ).toEqual([
+      ['inside-2', 6.5, 0],
+      ['after', 7.5, 0],
+    ]);
+    expect(camera.hiddenRanges.map(({ id, start }) => [id, start])).toEqual([
+      ['hidden-across', 6.5],
+      ['hidden-after', 8],
+    ]);
+    const legacyMutation: ReviewOperation = {
+      target: 'advancedContent',
+      id: 'appearance',
+      at: 4,
+      before: { ...content, webcam: camera },
+      after: { ...content, webcam: { ...camera, mirrored: true } },
+    };
+    expect(
+      replayReviewHistory([...operations, legacyMutation], 4, source, content).advancedContent
+        .webcam?.mirrored
+    ).toBe(true);
+  });
+
+  it('samples the original transition phase on surviving frames at the right Cut edge', () => {
+    const current = replayReviewHistory(cutOperations(true), 1, source, content);
+    const projected = projectReviewWebcam(
+      current.advancedContent.webcam,
+      buildReviewTimeMap(source.duration, current.edits)
+    )!;
+    for (const sourceTime of [5, 5.08, 5.2, 5.3]) {
+      const resultTime = sourceTime - (cut.end - cut.start);
+      const expected = quickEditWebcamPlacementAt(content.webcam, sourceTime);
+      const actual = quickEditWebcamPlacementAt(projected, resultTime);
+      expect
+        .soft(actual.x, `layout at retained source frame ${sourceTime}`)
+        .toBeCloseTo(expected.x, 6);
+    }
+  });
+
+  it('restores camera visibility for the original hidden span when the Cut is removed', () => {
+    const current = replayReviewHistory(cutOperations(true), 3, source, content);
+    const camera = projectReviewWebcam(
+      current.advancedContent.webcam,
+      buildReviewTimeMap(source.duration, current.edits)
+    )!;
+    expect(quickEditWebcamFrameAt(camera, 3, 12, 3)).toBeNull();
+    expect(quickEditWebcamFrameAt(camera, 3.4, 12, 3.4)).not.toBeNull();
+  });
 });

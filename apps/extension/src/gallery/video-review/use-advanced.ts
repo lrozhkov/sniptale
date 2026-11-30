@@ -1,3 +1,5 @@
+import { buildReviewCameraTimeMap } from '../../features/video/review/timeline';
+import type { ReviewDocument } from '../../features/video/review/types';
 import { useTrackControlRequests } from './use-track-control-requests';
 import { useRecoveryLifecycle } from './use-recovery-lifecycle';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -20,6 +22,8 @@ type PendingSave = { revision: number; value: QuickEditAdvancedState };
 export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
   const snapshot = useReviewSnapshot(session);
   const persisted = snapshot.snapshot.workspace.advanced;
+  const edits = snapshot.document.edits;
+  const duration = snapshot.snapshot.workspace.source.duration;
   const contentState = useReviewAdvancedContent(
     session,
     snapshot.document.advancedContent,
@@ -110,7 +114,13 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
   const content = contentState.content;
   const previousAdvanced = useRef<{ session: Session; value: QuickEditAdvancedState } | null>(null);
   const advanced = useMemo<QuickEditAdvancedState>(() => {
-    const next = composeReviewAdvanced(persisted, content, optimistic?.value.ui ?? persisted.ui);
+    const next = composeReviewAdvanced(
+      persisted,
+      content,
+      optimistic?.value.ui ?? persisted.ui,
+      edits,
+      duration
+    );
     const previous =
       previousAdvanced.current?.session === session ? previousAdvanced.current.value : undefined;
     if (previous) {
@@ -131,17 +141,19 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     const value = previous ? retainReviewFields(previous, next) : next;
     previousAdvanced.current = { session, value };
     return value;
-  }, [persisted, optimistic, content, session]);
+  }, [persisted, optimistic, content, session, edits, duration]);
   const readCurrentContent = contentState.readCurrent;
-  const readCurrent = useCallback(
-    () =>
-      composeReviewAdvanced(
-        session.getSnapshot().snapshot.workspace.advanced,
-        readCurrentContent(),
-        pending.current?.value.ui ?? session.getSnapshot().snapshot.workspace.advanced.ui
-      ),
-    [session, readCurrentContent]
-  );
+  const readCurrent = useCallback(() => {
+    const current = session.getSnapshot();
+    const workspace = current.snapshot.workspace;
+    return composeReviewAdvanced(
+      workspace.advanced,
+      readCurrentContent(),
+      pending.current?.value.ui ?? workspace.advanced.ui,
+      current.document.edits,
+      workspace.source.duration
+    );
+  }, [session, readCurrentContent]);
   return {
     ...contentState.commands,
     advanced,
@@ -176,7 +188,9 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
 function composeReviewAdvanced(
   persisted: QuickEditAdvancedState,
   content: QuickEditAdvancedContent,
-  ui: QuickEditAdvancedState['ui']
+  ui: QuickEditAdvancedState['ui'],
+  edits: ReviewDocument['edits'],
+  duration: number
 ): QuickEditAdvancedState {
   const {
     sourceFilters: _baselineSourceFilters,
@@ -200,7 +214,12 @@ function composeReviewAdvanced(
     captions: _baselineCaptions,
     ...workspaceState
   } = persisted;
-  return { ...workspaceState, ui, ...content };
+  return {
+    ...workspaceState,
+    ui,
+    ...content,
+    ...(content.webcam ? { cameraTimeline: buildReviewCameraTimeMap(duration, edits) } : {}),
+  };
 }
 
 /** Persistence parsing clones JSON branches; equal branches must not restart unrelated consumers. */

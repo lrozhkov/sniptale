@@ -626,7 +626,10 @@ it('admits v45 interactionTimeline visualAnchor and rejects it on raw v44 payloa
     };
     const loadedState = loadQuickEditAdvancedState(v45State);
     expect(loadedState?.interactionTimeline).toEqual(interactionTimeline);
-    const v45Content = reviewAdvancedContentBaseline(v45State);
+    const v45Content = {
+      ...reviewAdvancedContentBaseline({ ...createQuickEditAdvancedState(), interactionTimeline }),
+      schemaVersion: 45 as const,
+    };
     expect(loadQuickEditAdvancedContentState(v45Content)?.interactionTimeline).toEqual(
       interactionTimeline
     );

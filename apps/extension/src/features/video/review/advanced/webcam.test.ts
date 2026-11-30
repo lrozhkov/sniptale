@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildReviewTimeMap } from '../timeline';
 import { replayReviewHistory, reviewAdvancedContentBaseline } from '../document';
+import { anchorReviewWebcam } from '../webcam-anchors';
 import { createQuickEditAdvancedState } from './defaults';
 import { loadQuickEditAdvancedState } from './validation';
 import {
@@ -87,6 +88,128 @@ describe('persisted boundary', () => {
     expect(parsed.hiddenRanges).toEqual(webcam.hiddenRanges);
     expect(parsed.appearance).not.toHaveProperty('arbitrary');
     expect(parseQuickEditWebcam(parsed)).toEqual(parsed);
+  });
+
+  const anchoredCamera = () => {
+    const initial = camera();
+    return {
+      ...initial,
+      timeDomain: 'result' as const,
+      positions: [
+        {
+          id: 'source-point',
+          time: 2,
+          pointAnchor: { sourceTime: 4 },
+          placement: initial.placement,
+          transition: { type: 'ease-in-out' as const, duration: 1 },
+          transitionAnchor: [{ start: 4, end: 5, offset: 0, rate: 1 }],
+        },
+        {
+          id: 'freeze-point',
+          time: 4,
+          pointAnchor: { sourceTime: 6, freezeId: 'freeze', offset: 0.5 },
+          placement: initial.placement,
+          transition: { type: 'none' as const, duration: 0 },
+        },
+      ],
+      hiddenRanges: [
+        {
+          id: 'freeze-hide',
+          start: 4,
+          end: 4.5,
+          visualAnchor: [
+            { start: 0.5, end: 1, offset: 0, rate: 1, freezeId: 'freeze', sourceTime: 6 },
+          ],
+        },
+      ],
+    };
+  };
+
+  it('preserves complete camera anchors only at an admitted boundary', () => {
+    const webcam = anchoredCamera();
+    expect(parseQuickEditWebcam(webcam)).toBeNull();
+    expect(parseQuickEditWebcam(webcam, { allowAnchors: true })).toEqual(webcam);
+
+    const authored = {
+      ...webcam,
+      positions: webcam.positions.map(
+        ({ pointAnchor: _pointAnchor, transitionAnchor: _transitionAnchor, ...item }) => item
+      ),
+      hiddenRanges: webcam.hiddenRanges.map(({ id, start, end }) => ({ id, start, end })),
+    };
+    const captured = anchorReviewWebcam(authored, buildReviewTimeMap(12, []));
+    expect(captured?.positions[0]?.pointAnchor).toEqual({ sourceTime: 2 });
+    expect(parseQuickEditWebcam(structuredClone(captured), { allowAnchors: true })).toEqual(
+      captured
+    );
+  });
+
+  it('rejects mixed anchors, malformed points, and invalid transition spans', () => {
+    const webcam = anchoredCamera();
+    const [position, freeze] = webcam.positions;
+    const allow = { allowAnchors: true };
+    expect(parseQuickEditWebcam({ ...webcam, timeDomain: undefined }, allow)).toBeNull();
+    expect(
+      parseQuickEditWebcam(
+        { ...webcam, positions: [position, { ...freeze, pointAnchor: undefined }] },
+        allow
+      )
+    ).toBeNull();
+    expect(
+      parseQuickEditWebcam({ ...webcam, hiddenRanges: [{ id: 'legacy', start: 4, end: 5 }] }, allow)
+    ).toBeNull();
+    for (const pointAnchor of [
+      { sourceTime: 6, offset: 0.5 },
+      { sourceTime: 6, freezeId: 'freeze' },
+      { sourceTime: -1 },
+    ]) {
+      expect(
+        parseQuickEditWebcam({ ...webcam, positions: [{ ...position, pointAnchor }] }, allow)
+      ).toBeNull();
+    }
+    for (const transitionAnchor of [
+      undefined,
+      [{ start: 4, end: 6, offset: 0, rate: 1 }],
+      [
+        { start: 5, end: 5.5, offset: 0, rate: 1 },
+        { start: 4, end: 4.5, offset: 0.5, rate: 1 },
+      ],
+    ]) {
+      expect(
+        parseQuickEditWebcam({ ...webcam, positions: [{ ...position, transitionAnchor }] }, allow)
+      ).toBeNull();
+    }
+    for (const transitionPhaseDuration of [0, 0.5, 2, NaN]) {
+      expect(
+        parseQuickEditWebcam(
+          { ...webcam, positions: [{ ...position, transitionPhaseDuration }] },
+          allow
+        )
+      ).toBeNull();
+    }
+  });
+
+  it('applies the span budget across all items on one camera', () => {
+    const webcam = anchoredCamera();
+    const hiddenRanges = Array.from({ length: 5 }, (_, range) => ({
+      id: `hidden-${range}`,
+      start: range,
+      end: range + 1,
+      visualAnchor: Array.from({ length: 4096 }, (_, span) => ({
+        start: range + span / 4096,
+        end: range + (span + 1) / 4096,
+        offset: span / 4096,
+        rate: 1,
+      })),
+    }));
+    const allow = { allowAnchors: true };
+    expect(
+      parseQuickEditWebcam(
+        { ...webcam, positions: [], hiddenRanges: hiddenRanges.slice(0, 4) },
+        allow
+      )
+    ).not.toBeNull();
+    expect(parseQuickEditWebcam({ ...webcam, positions: [], hiddenRanges }, allow)).toBeNull();
   });
 });
 

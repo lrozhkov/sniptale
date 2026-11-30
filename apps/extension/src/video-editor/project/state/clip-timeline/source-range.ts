@@ -1,3 +1,4 @@
+import { isProjectCameraDataWithinBudget } from '../../../../features/video/project/camera/transition-phase';
 import { resolveRecordingSignalObservation } from '../../operations/recording-events-selection';
 import type { RecordingTelemetryEntry } from '../../../../composition/persistence/recordings/contracts';
 import type {
@@ -14,7 +15,7 @@ import {
 } from '../../operations/source-timed-clips';
 import { reconcileProjectMutation, resolveEditableClipOperation } from '../helpers';
 import { VIDEO_CLIP_PROPERTY_LIMITS } from '../clip-property/constraints';
-import { splitProjectClipsAtTimeWithResult } from './split';
+import { splitProjectClipsAtTimeWithResult, splitProjectClipsBeforeSourceRemoval } from './split';
 import { shiftProjectTrackTailBy } from './mutations';
 
 interface SourceRangeCompressionRequest {
@@ -126,10 +127,11 @@ function planSourceRangeEdit(
   const admission = admitSourceRangeEdit(project, request, remove);
   if (admission.status !== 'ready') return admission;
   const { clip, rate, targetRate, nextDuration, startTime, endTime } = admission;
+  const splitAt = remove ? splitProjectClipsBeforeSourceRemoval : splitProjectClipsAtTimeWithResult;
   let nextProject = project;
   let middleClipId = clip.id;
   if (startTime > clip.startTime + EPSILON) {
-    const split = splitProjectClipsAtTimeWithResult(nextProject, middleClipId, startTime);
+    const split = splitAt(nextProject, middleClipId, startTime);
     if (!split) return { status: 'blocked', reason: 'range-too-short' };
     nextProject = reconcileProjectMutation(
       nextProject,
@@ -139,7 +141,7 @@ function planSourceRangeEdit(
     middleClipId = split.trailingClipId;
   }
   if (endTime < clip.startTime + clip.duration - EPSILON) {
-    const split = splitProjectClipsAtTimeWithResult(nextProject, middleClipId, endTime);
+    const split = splitAt(nextProject, middleClipId, endTime);
     if (!split) return { status: 'blocked', reason: 'range-too-short' };
     nextProject = reconcileProjectMutation(
       nextProject,
@@ -165,6 +167,8 @@ function planSourceRangeEdit(
     targetRate,
     remove,
   });
+  if (remove && !isProjectCameraDataWithinBudget(retimed.clips))
+    return { status: 'blocked', reason: 'linked-timing' };
   nextProject = reconcileProjectMutation(nextProject, retimed);
   const previousDuration = endTime - startTime;
   const removedDuration = previousDuration - nextDuration;

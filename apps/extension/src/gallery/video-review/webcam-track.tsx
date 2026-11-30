@@ -30,6 +30,9 @@ export function ReviewWebcamTrack(props: {
   const locale = useAppLocale();
   const {
     camera,
+    authoredPositions,
+    authoredPositionDuration,
+    authoredHiddenRanges,
     duration: cameraDuration,
     toggle,
     select,
@@ -38,20 +41,54 @@ export function ReviewWebcamTrack(props: {
     navigate,
   } = props.editor;
   const display = props.projection.display;
+  const sourceClock = camera?.timeDomain !== 'result';
   const admit = props.beforeAction ?? admitImmediately;
-  const current = useRef({ toggle, select, resizeHidden, movePosition, navigate, admit, display });
+  const current = useRef({
+    toggle,
+    select,
+    resizeHidden,
+    movePosition,
+    navigate,
+    admit,
+    display,
+    authored: !!authoredHiddenRanges,
+    sourceClock,
+  });
   useLayoutEffect(() => {
-    current.current = { toggle, select, resizeHidden, movePosition, navigate, admit, display };
-  }, [toggle, select, resizeHidden, movePosition, navigate, admit, display]);
+    current.current = {
+      toggle,
+      select,
+      resizeHidden,
+      movePosition,
+      navigate,
+      admit,
+      display,
+      authored: !!authoredHiddenRanges,
+      sourceClock,
+    };
+  }, [
+    toggle,
+    select,
+    resizeHidden,
+    movePosition,
+    navigate,
+    admit,
+    display,
+    authoredHiddenRanges,
+    sourceClock,
+  ]);
   const commands = useMemo<WebcamTrackCommands>(
     () => ({
       toggle: () => current.current.toggle(),
       select: (selection, context) => current.current.select(selection, context),
-      resizeHidden: (id, range) =>
-        current.current.resizeHidden(id, {
-          start: current.current.display.displayToResult(range.start),
-          end: current.current.display.displayToResult(range.end),
-        }),
+      resizeHidden: (id, range) => {
+        const value = current.current;
+        if (value.authored) return value.resizeHidden(id, range);
+        const convert = value.sourceClock
+          ? value.display.displayToSource
+          : value.display.displayToResult;
+        return value.resizeHidden(id, { start: convert(range.start), end: convert(range.end) });
+      },
       movePosition: (id, time) => current.current.movePosition(id, time),
       navigate: (id) => current.current.navigate(id),
       admit: (action) => current.current.admit(action),
@@ -63,24 +100,30 @@ export function ReviewWebcamTrack(props: {
       camera
         ? {
             ...camera,
-            hiddenRanges: camera.hiddenRanges.map((range) => ({
-              ...range,
-              start: display.resultToDisplay(range.start),
-              end: display.resultToDisplay(range.end, 'end'),
-            })),
+            positions: authoredPositions ?? camera.positions,
+            hiddenRanges:
+              authoredHiddenRanges ??
+              camera.hiddenRanges.map((range) => ({
+                ...range,
+                start: sourceClock
+                  ? display.sourceToDisplay(range.start)
+                  : display.resultToDisplay(range.start),
+                end: sourceClock
+                  ? display.sourceToDisplay(range.end, 'end')
+                  : display.resultToDisplay(range.end, 'end'),
+              })),
           }
         : camera,
-    [camera, display]
+    [authoredPositions, authoredHiddenRanges, camera, display, sourceClock]
   );
-  const hiddenEnabled =
-    camera?.hiddenRanges
-      .map((range) => (props.editor.canResizeHidden(range.id, range) ? '1' : '0'))
-      .join('') ?? '';
+  const hiddenEnabled = (authoredHiddenRanges ?? camera?.hiddenRanges ?? [])
+    .map((range) => (props.editor.canResizeHidden(range.id, range) ? '1' : '0'))
+    .join('');
   const selection = props.editor.selection;
   return (
     <WebcamTrackBody
       camera={projectedCamera}
-      cameraDuration={cameraDuration}
+      cameraDuration={authoredPositionDuration ?? cameraDuration}
       commands={commands}
       projection={props.projection}
       compact={props.compact ?? false}

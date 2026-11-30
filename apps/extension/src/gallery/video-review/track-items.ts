@@ -11,6 +11,11 @@ import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
 import {
+  hasReviewWebcamAnchors,
+  reviewWebcamDisplayHiddenRanges,
+  reviewWebcamDisplayPositions,
+} from '../../features/video/review/webcam-anchors';
+import {
   resolveQuickEditActiveFocusRegions,
   quickEditFocusType,
 } from '../../features/video/review/advanced/focus-layout';
@@ -311,10 +316,18 @@ export function reviewTrackItems(args: {
         removable: true,
       })),
     ];
-  if (track === 'webcam' && content.webcam)
+  if (track === 'webcam' && content.webcam) {
+    const camera = content.webcam;
+    const anchored = hasReviewWebcamAnchors(camera);
+    const positions = anchored
+      ? reviewWebcamDisplayPositions(camera, axis.display)
+      : camera.positions;
+    const hiddenRanges = anchored
+      ? reviewWebcamDisplayHiddenRanges(camera, axis.display)
+      : camera.hiddenRanges;
     rows = [
       { ...base({ kind: 'webcam' }), label: title },
-      ...content.webcam.positions.map((position) => ({
+      ...positions.map((position) => ({
         id: position.id,
         start: position.time,
         end: position.time,
@@ -324,7 +337,7 @@ export function reviewTrackItems(args: {
         timelineKey: `webcam-position:${position.id}`,
         removable: true,
       })),
-      ...content.webcam.hiddenRanges.map((range) => ({
+      ...hiddenRanges.map((range) => ({
         id: range.id,
         start: range.start,
         end: range.end,
@@ -335,6 +348,7 @@ export function reviewTrackItems(args: {
         removable: true,
       })),
     ];
+  }
   return rows.toSorted(
     (a, b) =>
       Number(b.id === 'source') - Number(a.id === 'source') || a.start - b.start || a.end - b.end

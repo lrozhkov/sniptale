@@ -177,9 +177,11 @@ function webcamTrackEditor(
       panY: camera.appearance.panY,
     },
     hideRange: null,
+    addPositionTime: 3,
     addHidden: vi.fn(),
     setScreenBehavior: vi.fn(),
     setCrop: vi.fn(),
+    setPositionTransition: vi.fn(),
     selectVisible: vi.fn(),
     patch: vi.fn(),
     place: vi.fn(),
@@ -208,7 +210,7 @@ it('keeps actual webcam presentation stable while committed commands and visual 
     },
   ];
   const projection = createTrackProjection(12, []);
-  const projected = vi.spyOn(projection.display, 'resultToDisplay');
+  const projected = vi.spyOn(projection.display, 'sourceToDisplay');
   const first = {
     toggle: vi.fn(async () => {}),
     select: vi.fn(),
@@ -339,21 +341,21 @@ it('keeps actual webcam presentation stable while committed commands and visual 
       { id: 'cut', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 },
     ]);
     render({ callbacks: latest, data: changed, map });
-    expect(hidden().dataset['reviewSnapStart']).toBe(String(map.display.resultToDisplay(3)));
-    expect(position().dataset['reviewSnapStart']).toBe(String(map.display.resultToDisplay(5)));
+    expect(hidden().dataset['reviewSnapStart']).toBe(String(map.display.sourceToDisplay(3)));
+    expect(position().dataset['reviewSnapStart']).toBe(String(map.display.sourceToDisplay(5)));
     act(() =>
       end().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))
     );
     expect(latest.resizeHidden).toHaveBeenCalledWith('hidden', {
       start: 3,
-      end: map.display.displayToResult(map.display.resultToDisplay(4, 'end') + 1 / 30),
+      end: map.display.displayToSource(map.display.sourceToDisplay(4, 'end') + 1 / 30),
     });
     act(() =>
       position().dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'ArrowRight' }))
     );
     expect(latest.movePosition).toHaveBeenCalledWith(
       'anchor',
-      map.display.displayToResult(map.display.resultToDisplay(5) + 0.1)
+      map.display.displayToSource(map.display.sourceToDisplay(5) + 0.1)
     );
   } finally {
     act(() => root.unmount());
