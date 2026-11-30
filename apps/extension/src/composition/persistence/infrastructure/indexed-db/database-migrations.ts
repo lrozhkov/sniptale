@@ -46,6 +46,7 @@ import {
   MEDIA_LIBRARY_STORE,
   MEDIA_SOURCE_INDEX_KEY_PATHS,
   RETENTION_CLASS_INDEX,
+  REVIEW_WORKSPACE_FORMAT_INDEX,
   RETENTION_CLASS_KEY_PATH,
   RETENTION_CLASS_STORES,
   PROJECT_ASSETS_STORE,
@@ -1490,6 +1491,45 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
         db,
         [SCENARIO_PROJECTS_STORE],
         'Scenario retention store is unavailable.'
+      );
+    },
+  },
+  {
+    fromDatabaseVersion: 87,
+    toDatabaseVersion: 88,
+    domainVersions: [{ domainId: 'mediaLibrary', from: 59, to: 60 }],
+    stores: [VIDEO_WORKSPACES_STORE],
+    risk: 'additive',
+    backupCoverage: 'none',
+    async estimateAdditionalBytes(source) {
+      if (!source) throw new Error('Quick Edit format index requires a source database.');
+      let store;
+      try {
+        store = source.transaction(VIDEO_WORKSPACES_STORE, 'readonly').store;
+      } catch (error) {
+        // The original beta source predates the workspace store.
+        if (error instanceof DOMException && error.name === 'NotFoundError') return 64 * 1024;
+        throw error;
+      }
+      const count = await store.count?.();
+      if (count === undefined || !Number.isSafeInteger(count) || count < 0)
+        throw new Error('Quick Edit format index requires a valid row count.');
+      const bytes = 64 * 1024 + count * 2048;
+      if (!Number.isSafeInteger(bytes)) throw new Error('Quick Edit format index size is invalid.');
+      return bytes;
+    },
+    migrate(_db, transaction) {
+      const store = transaction.objectStore(VIDEO_WORKSPACES_STORE);
+      if (!store.createIndex) throw new Error('Quick Edit format index creation is unavailable.');
+      if (!store.indexNames?.contains(REVIEW_WORKSPACE_FORMAT_INDEX))
+        store.createIndex(REVIEW_WORKSPACE_FORMAT_INDEX, REVIEW_WORKSPACE_FORMAT_INDEX);
+      return undefined;
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        [VIDEO_WORKSPACES_STORE],
+        'Quick Edit store is unavailable.'
       );
     },
   },

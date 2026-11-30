@@ -6,7 +6,7 @@ import { createQuickEditAdvancedState } from '../../../features/video/review/adv
 import { createReviewWorkspaceStoreFixture } from './store.test-support';
 import {
   createVideoWorkspaceStore,
-  materializeReviewPage,
+  materializeWorkspaceHead,
   readAllWorkspaceStorage,
   readWorkspaceStorage,
   writeWorkspaceStorage,
@@ -76,7 +76,7 @@ it('enumerates orphan evidence and refuses replacement without rewriting it', as
   expect(fixture.rows).toEqual(before);
 });
 
-it('reads the selected history range and keeps opaque evidence within that range', async () => {
+it('reads exact workspace history and keeps orphan evidence in the full graph', async () => {
   const db = await openDB('review-repair-window', 1, {
     upgrade(database) {
       database.createObjectStore('video_workspaces', { keyPath: 'aggregateId' });
@@ -101,16 +101,13 @@ it('reads the selected history range and keeps opaque evidence within that range
     await tx.done;
 
     const reader = db.transaction(stores);
-    const pageRange = IDBKeyRange.bound(selected.aggregateId, unavailable.aggregateId);
-    const page = await materializeReviewPage(
-      reader,
-      await reader.objectStore('video_workspaces').getAll(pageRange),
-      pageRange
+    const headStore = reader.objectStore('video_workspaces');
+    const selectedHead = await headStore.get(selected.aggregateId);
+    expect(parseVideoWorkspace(await materializeWorkspaceHead(reader, selectedHead))).toEqual(
+      selected
     );
-    expect(parseVideoWorkspace(page[0])).toEqual(selected);
-    expect(parseVideoWorkspace(page[1])).toBeNull();
-    expect(page[2]).toMatchObject({ aggregateId: 'b-orphan', historyEvidence: [inRangeOrphan] });
-    expect(page).toHaveLength(3);
+    const unavailableHead = await headStore.get(unavailable.aggregateId);
+    expect(parseVideoWorkspace(await materializeWorkspaceHead(reader, unavailableHead))).toBeNull();
     const full = await readAllWorkspaceStorage(reader);
     expect(full).toHaveLength(4);
     expect(full[3]).toMatchObject({ aggregateId: 'z-orphan', historyEvidence: [outsideOrphan] });

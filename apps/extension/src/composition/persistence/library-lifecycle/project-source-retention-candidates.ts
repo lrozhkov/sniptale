@@ -8,6 +8,7 @@ import {
   SCENARIO_PROJECTS_STORE,
   type STORE_NAME,
   VIDEO_PROJECTS_STORE,
+  VIDEO_WORKSPACES_STORE,
   compareIndexedDbKeys,
   type IndexedDbWriteTransaction,
 } from '../infrastructure/indexed-db/core';
@@ -34,7 +35,7 @@ function readTemporarySource(source: SourceStore, raw: unknown) {
 
 interface ReferenceCursor {
   readonly primaryKey: IDBValidKey;
-  readonly value: unknown;
+  readonly value?: unknown;
   continue(): Promise<ReferenceCursor | null>;
   continuePrimaryKey(key: IDBValidKey, primaryKey: IDBValidKey): Promise<ReferenceCursor | null>;
 }
@@ -56,7 +57,8 @@ export interface ProjectSourceProgress {
 export type RetentionConsumer =
   | typeof IMAGE_WORKSPACES_STORE
   | typeof SCENARIO_PROJECTS_STORE
-  | typeof VIDEO_PROJECTS_STORE;
+  | typeof VIDEO_PROJECTS_STORE
+  | typeof VIDEO_WORKSPACES_STORE;
 
 interface ProjectSourcePage {
   consumer: RetentionConsumer;
@@ -76,11 +78,31 @@ async function cursorAt(index: ReferenceIndex, key: IDBValidKey, start?: IDBVali
   return cursor;
 }
 
-async function firstMatch(index: ReferenceIndex, key: string, after?: IDBValidKey) {
+async function firstMatch(index: ReferenceIndex, key: IDBValidKey, after?: IDBValidKey) {
   const cursor = await cursorAt(index, key, after);
   return cursor && after !== undefined && compareIndexedDbKeys(cursor.primaryKey, after) === 0
     ? cursor.continue()
     : cursor;
+}
+
+/** Continue a duplicate-key bucket without reading payloads or repeating earlier primary keys. */
+export async function readReferencePrimaryKeys(
+  index: { openKeyCursor(key: IDBValidKey): Promise<ReferenceCursor | null> },
+  key: IDBValidKey,
+  after: IDBValidKey | undefined,
+  limit: number
+): Promise<IDBValidKey[]> {
+  const keys: IDBValidKey[] = [];
+  const reader = { openCursor: (query: IDBValidKey) => index.openKeyCursor(query) };
+  for (
+    let cursor = await firstMatch(reader, key, after);
+    cursor;
+    cursor = await cursor.continue()
+  ) {
+    keys.push(cursor.primaryKey);
+    if (keys.length === limit) break;
+  }
+  return keys;
 }
 
 type MediaPosition =
@@ -110,8 +132,12 @@ async function* mediaCandidates(
     return;
   }
 
-  if (consumer === VIDEO_PROJECTS_STORE) {
-    yield* montageMediaCandidates(tx, media, mediaKey, start, throughRecording);
+  if (consumer === VIDEO_PROJECTS_STORE || consumer === VIDEO_WORKSPACES_STORE) {
+    yield* videoMediaCandidates(tx, media, mediaKey, start, {
+      montage: consumer === VIDEO_PROJECTS_STORE,
+      throughRecording,
+    });
+    if (consumer === VIDEO_WORKSPACES_STORE) return;
   }
 
   const index = tx.objectStore(SCENARIO_ASSETS_STORE).index(ROW_REFERENCE_INDEX);
@@ -133,22 +159,26 @@ async function* mediaCandidates(
   }
 }
 
-async function* montageMediaCandidates(
+async function* videoMediaCandidates(
   tx: IndexedDbWriteTransaction,
   media: MediaLibraryEntry,
   mediaKey: string,
   start: MediaPosition | undefined,
-  throughRecording: boolean
+  options: { montage: boolean; throughRecording: boolean }
 ): AsyncGenerator<ReferenceCandidate<MediaPosition>> {
   if (!start || start.stage === 'media') yield { position: { stage: 'media' }, key: mediaKey };
   if (!start || start.stage === 'media' || start.stage === 'mirror') {
-    if (media.source.kind === 'project-asset')
+    if (
+      media.source.kind === 'project-asset' &&
+      (options.montage || media.id === `project-asset:${media.source.projectAssetId}`)
+    )
       yield {
         position: { stage: 'mirror' },
         key: rowReferenceKey('project-asset', media.source.projectAssetId),
       };
     if (
-      !throughRecording &&
+      options.montage &&
+      !options.throughRecording &&
       media.source.kind === 'recording' &&
       media.id === createRecordingMediaId(media.source.recordingId)
     )
@@ -226,7 +256,7 @@ async function* sourceCandidates(
 
 interface ParentMatch {
   primaryKey: IDBValidKey;
-  value: unknown;
+  value?: unknown;
 }
 
 async function* parentMatches(
@@ -246,6 +276,17 @@ async function* parentMatches(
   if (consumer === VIDEO_PROJECTS_STORE) {
     for (let cursor = await firstMatch(index, key, after); cursor; cursor = await cursor.continue())
       yield cursor;
+    return;
+  }
+
+  if (consumer === VIDEO_WORKSPACES_STORE) {
+    const reader = { openCursor: (query: IDBValidKey) => index.openKeyCursor(query) };
+    for (
+      let cursor = await firstMatch(reader, key, after);
+      cursor;
+      cursor = await cursor.continue()
+    )
+      yield { primaryKey: cursor.primaryKey, value: undefined };
     return;
   }
 
@@ -272,22 +313,22 @@ async function* parentMatches(
 export async function repairProjectSourcePage(
   tx: IndexedDbWriteTransaction,
   page: ProjectSourcePage,
-  repair: (project: unknown) => Promise<number>
+  repair: (project: unknown, primaryKey: IDBValidKey) => Promise<number>
 ): Promise<{ repaired: number; opaqueComplete: boolean; progress?: ProjectSourceProgress }> {
   const { consumer, source, rows, progress, includeOpaque } = page;
   const sourceStore = tx.objectStore(source);
   let remaining = page.limit;
   let repaired = 0;
-  const visit = async (value: unknown) => {
+  const visit = async (value: unknown, primaryKey: IDBValidKey) => {
     remaining--;
-    repaired += await repair(value);
+    repaired += await repair(value, primaryKey);
   };
 
   if (consumer === VIDEO_PROJECTS_STORE && includeOpaque) {
     const index = tx.objectStore(consumer).index(ROW_REFERENCE_INDEX);
     let cursor = await firstMatch(index, UNKNOWN_MEDIA_REFERENCES, page.opaqueAfter);
     while (cursor) {
-      await visit(cursor.value);
+      await visit(cursor.value, cursor.primaryKey);
       if (!remaining)
         return {
           repaired,
@@ -330,9 +371,11 @@ export async function repairProjectSourcePage(
         let matched = false;
         for await (const parent of parentMatches(tx, consumer, key, resumeAfter)) {
           matched = true;
-          await visit(parent.value);
-          const updated: unknown = await sourceStore.get(id);
-          if (!readTemporarySource(source, updated)) break matchKeys;
+          await visit(parent.value, parent.primaryKey);
+          if (consumer !== VIDEO_WORKSPACES_STORE) {
+            const updated: unknown = await sourceStore.get(id);
+            if (!readTemporarySource(source, updated)) break matchKeys;
+          }
           if (!remaining)
             return {
               repaired,

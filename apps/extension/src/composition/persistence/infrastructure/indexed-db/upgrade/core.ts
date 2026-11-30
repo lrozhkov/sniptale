@@ -27,6 +27,7 @@ import {
   MEDIA_LIBRARY_STORE,
   MEDIA_SOURCE_INDEX_KEY_PATHS,
   RETENTION_CLASS_INDEX,
+  REVIEW_WORKSPACE_FORMAT_INDEX,
   RETENTION_CLASS_KEY_PATH,
   RETENTION_CLASS_STORES,
   NATIVE_TRANSFER_CHUNKS_STORE,
@@ -197,7 +198,11 @@ function createBetaBaseline(db: UpgradeDatabase): void {
   createStore(db, THUMBNAILS_STORE, 'assetId');
   createStore(db, IMAGE_WORKSPACES_STORE, 'aggregateId', ['updatedAt']);
   createStore(db, IMAGE_WORKSPACE_IDENTITIES_STORE, 'aggregateId');
-  createStore(db, VIDEO_WORKSPACES_STORE, 'aggregateId', ['updatedAt', 'usageReferenceKeys']);
+  createStore(db, VIDEO_WORKSPACES_STORE, 'aggregateId', [
+    'updatedAt',
+    'usageReferenceKeys',
+    REVIEW_WORKSPACE_FORMAT_INDEX,
+  ]);
   createStore(db, VIDEO_REVIEW_IDENTITIES_STORE, 'key');
   createStore(db, VIDEO_WORKSPACE_HISTORY_STORE, ['aggregateId', 'ordinal'], ['aggregateId']);
   createStore(db, VIDEO_WORKSPACE_DRAFTS_STORE, 'aggregateId', ['updatedAt']);

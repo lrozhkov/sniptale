@@ -8,7 +8,7 @@ import { DRAFT_EXPIRY_INDEX, ROW_REFERENCE_INDEX } from './row-index-contract';
 // This is the first stable beta persistence generation. Alpha databases use a different name and
 // are intentionally excluded from the supported migration graph.
 export const DB_NAME = 'sniptale-db';
-export const DB_VERSION = 87;
+export const DB_VERSION = 88;
 export const LEGACY_ALPHA_DB_NAMES = ['sniptale-video-db'] as const;
 export const ALPHA_RESET_JOURNAL_KEY = 'sniptale.persistence.alpha-reset.v1';
 export const DATABASE_RESET_JOURNAL_KEY = 'sniptale.persistence.database-reset.v1';
@@ -130,6 +130,7 @@ export const EXPECTED_STORES = [
   SCHEMA_CONTRACTS_STORE,
 ] as const;
 
+export const REVIEW_WORKSPACE_FORMAT_INDEX = 'formatVersion';
 export const RETENTION_CLASS_INDEX = 'retentionStorageClass';
 export const RETENTION_CLASS_KEY_PATH = ['lifecycle.storageClass', 'id'];
 export const RETENTION_CLASS_STORES = [
@@ -180,7 +181,12 @@ export const EXPECTED_INDEXES = {
   [THUMBNAILS_STORE]: [],
   [IMAGE_WORKSPACES_STORE]: ['updatedAt', ROW_REFERENCE_INDEX],
   [IMAGE_WORKSPACE_IDENTITIES_STORE]: [],
-  [VIDEO_WORKSPACES_STORE]: ['updatedAt', 'usageReferenceKeys', ROW_REFERENCE_INDEX],
+  [VIDEO_WORKSPACES_STORE]: [
+    'updatedAt',
+    'usageReferenceKeys',
+    ROW_REFERENCE_INDEX,
+    REVIEW_WORKSPACE_FORMAT_INDEX,
+  ],
   [VIDEO_REVIEW_IDENTITIES_STORE]: [],
   [VIDEO_WORKSPACE_HISTORY_STORE]: ['aggregateId', ROW_REFERENCE_INDEX],
   [VIDEO_WORKSPACE_DRAFTS_STORE]: ['updatedAt'],

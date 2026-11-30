@@ -74,6 +74,23 @@ it('admits known-source receipts without rewriting any released rows or object b
   expect(target.domainVersions).toEqual({ ...source.domainVersions, assetGraph: 3 });
 });
 
+it('reserves the Quick Edit format index before the original source has a workspace store', async () => {
+  const migration = DATABASE_MIGRATIONS.find((step) => step.toDatabaseVersion === 88)!;
+  const quota = await migration.estimateAdditionalBytes({
+    transaction() {
+      throw new DOMException('Missing old workspace store', 'NotFoundError');
+    },
+  });
+  expect(quota).toBe(64 * 1024);
+  await expect(
+    migration.estimateAdditionalBytes({
+      transaction() {
+        throw new DOMException('Storage unavailable', 'InvalidStateError');
+      },
+    })
+  ).rejects.toMatchObject({ name: 'InvalidStateError' });
+});
+
 it('keeps every released migration aligned with its immutable source and target schemas', async () => {
   vi.stubGlobal('IDBKeyRange', { bound: (lower: string, upper: string) => ({ lower, upper }) });
   for (const migration of DATABASE_MIGRATIONS) {

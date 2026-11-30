@@ -116,6 +116,7 @@ it('retains legacy current and history recording links in one cleanup repair pas
                   row['lifecycle']['storageClass'] === 'temporary'
               );
             return {
+              openKeyCursor: async () => null,
               getAll: async () => {
                 if (field !== RETENTION_CLASS_INDEX) return [];
                 if (name === 'video_projects') videoReads();

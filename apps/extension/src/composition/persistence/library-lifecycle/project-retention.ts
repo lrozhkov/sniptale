@@ -1,11 +1,7 @@
-import { materializeVideoWorkspaceProject } from '../review-workspaces/project-metadata';
 import { parseImageWorkspaceEntry } from '../image-workspaces/parser';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { promoteReferencedMediaLifecycles } from './promotion';
 import { createScenarioProjectStore, materializeScenarioPage } from '../scenario/storage';
-import { createVideoWorkspaceStore, materializeReviewPage } from '../review-workspaces/storage';
-import { promoteReviewSourceLifecycles } from '../review-workspaces/new-reference-admission';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { promoteProjectSourceLifecycles } from '../projects/new-reference-admission';
 import { promoteScenarioSourceLifecycles } from '../scenario/library-publication';
 import {
@@ -15,7 +11,6 @@ import {
   IMAGE_WORKSPACES_STORE,
   VIDEO_PROJECTS_STORE,
   VIDEO_WORKSPACES_STORE,
-  VIDEO_WORKSPACE_HISTORY_STORE,
   MEDIA_LIBRARY_STORE,
   PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
@@ -34,25 +29,25 @@ import {
   type ProjectSourceProgress,
   type RetentionConsumer,
 } from './project-source-retention-candidates';
+import { repairSelectedReviewWorkspaces } from './quick-edit-retention-repair';
 
 const REPAIR_PAGE_SIZE = 128;
-
-interface RepairPage {
-  rows: unknown[];
-  range: IDBKeyRange;
-}
 
 interface RepairOwner {
   root: string;
   stores: readonly string[];
-  temporary?: true;
   consumer?: RetentionConsumer;
-  repair(tx: IndexedDbWriteTransaction, page: RepairPage, now: number): Promise<number>;
+  repair(
+    tx: IndexedDbWriteTransaction,
+    rows: unknown[],
+    now: number,
+    primaryKey?: IDBValidKey
+  ): number | Promise<number>;
 }
 
 async function repairMontages(
   tx: IndexedDbWriteTransaction,
-  { rows }: RepairPage,
+  rows: unknown[],
   now: number
 ): Promise<number> {
   const videoProjects = tx.objectStore(VIDEO_PROJECTS_STORE);
@@ -77,7 +72,7 @@ async function repairMontages(
 
 async function repairScenarios(
   tx: IndexedDbWriteTransaction,
-  { rows }: RepairPage,
+  rows: unknown[],
   now: number
 ): Promise<number> {
   const scenarioProjects = createScenarioProjectStore(tx);
@@ -101,7 +96,7 @@ async function repairScenarios(
 
 async function repairImageWorkspaces(
   tx: IndexedDbWriteTransaction,
-  { rows }: RepairPage,
+  rows: unknown[],
   now: number
 ): Promise<number> {
   const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
@@ -124,45 +119,6 @@ async function repairImageWorkspaces(
   return repaired;
 }
 
-async function repairReviewWorkspaces(
-  tx: IndexedDbWriteTransaction,
-  { rows, range }: RepairPage,
-  now: number
-): Promise<number> {
-  const workspaces = createVideoWorkspaceStore(tx);
-  const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
-  const recordingStore = tx.objectStore(STORE_NAME);
-  const assets = tx.objectStore(PROJECT_ASSETS_STORE);
-  let repaired = 0;
-  for (const raw of await materializeReviewPage(tx, rows, range)) {
-    const workspace = parseVideoWorkspace(raw);
-    if (!workspace) continue;
-    const sourceMediaId = workspace.sourceMediaId ?? workspace.aggregateId;
-    const media = parseMediaLibraryEntry(await mediaStore.get(sourceMediaId));
-    await promoteReferencedMediaLifecycles({
-      mediaIds: new Set([sourceMediaId]),
-      mediaStore,
-      recordingStore,
-      now,
-      preserveOriginalVisibility: workspace.sourceMediaId === undefined,
-    });
-    if (media && !workspace.project) {
-      await workspaces.put({
-        ...materializeVideoWorkspaceProject(workspace, media.filename),
-        revision: workspace.revision + 1,
-        updatedAt: Math.max(now, workspace.updatedAt),
-      });
-      repaired++;
-    } else if (media?.lifecycle?.storageClass === 'temporary') repaired++;
-    await promoteReviewSourceLifecycles(
-      workspace,
-      { assets, media: mediaStore, recordings: recordingStore },
-      { assets: new Map(), libraryAudioClaims: [] }
-    );
-  }
-  return repaired;
-}
-
 function sourceOwners(
   consumer: RetentionConsumer,
   stores: readonly string[],
@@ -171,7 +127,6 @@ function sourceOwners(
   return [STORE_NAME, MEDIA_LIBRARY_STORE].map((root) => ({
     root,
     stores: [consumer, ...stores],
-    temporary: true,
     consumer,
     repair,
   }));
@@ -187,7 +142,6 @@ const owners: readonly RepairOwner[] = [
   {
     root: VIDEO_PROJECTS_STORE,
     stores: [PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
-    temporary: true,
     repair: repairMontages,
   },
   ...sourceOwners(
@@ -198,16 +152,10 @@ const owners: readonly RepairOwner[] = [
   {
     root: SCENARIO_PROJECTS_STORE,
     stores: scenarioStores,
-    temporary: true,
     repair: repairScenarios,
   },
   ...sourceOwners(SCENARIO_PROJECTS_STORE, scenarioStores, repairScenarios),
   ...sourceOwners(IMAGE_WORKSPACES_STORE, [], repairImageWorkspaces),
-  {
-    root: VIDEO_WORKSPACES_STORE,
-    stores: [VIDEO_WORKSPACE_HISTORY_STORE, PROJECT_ASSETS_STORE],
-    repair: repairReviewWorkspaces,
-  },
 ];
 
 /** Repair retained sources in fresh native pages. Failure leaves already committed pages intact. */
@@ -220,7 +168,17 @@ export async function repairTemporaryProjectLifecycles(
     let repaired = 0;
     let includeOpaque = true;
     let opaqueAfter: IDBValidKey | undefined;
-    for (const owner of owners) {
+    let reviewSourcesFound = false;
+    const reviewCandidates = new Set<string>();
+    const reviewOwners = sourceOwners(
+      VIDEO_WORKSPACES_STORE,
+      [PROJECT_ASSETS_STORE],
+      (_tx, _rows, _now, key) => {
+        if (typeof key === 'string') reviewCandidates.add(key);
+        return 0;
+      }
+    );
+    for (const owner of [...owners, ...reviewOwners]) {
       let after: IDBValidKey | undefined;
       let progress: ProjectSourceProgress | undefined;
       do {
@@ -230,26 +188,20 @@ export async function repairTemporaryProjectLifecycles(
           'readwrite'
         );
         try {
-          const store = tx.objectStore(owner.root);
-          const reader = owner.temporary ? store.index(RETENTION_CLASS_INDEX) : store;
-          const query = owner.temporary
-            ? IDBKeyRange.bound(
-                after === undefined ? ['temporary'] : ['temporary', after],
-                ['temporary', []],
-                true
-              )
-            : after === undefined
-              ? undefined
-              : IDBKeyRange.lowerBound(after, true);
+          const reader = tx.objectStore(owner.root).index(RETENTION_CLASS_INDEX);
+          const query = IDBKeyRange.bound(
+            after === undefined ? ['temporary'] : ['temporary', after],
+            ['temporary', []],
+            true
+          );
           const [rows, keys]: [unknown[], IDBValidKey[]] = await Promise.all([
             reader.getAll(query, REPAIR_PAGE_SIZE),
             reader.getAllKeys(query, REPAIR_PAGE_SIZE),
           ]);
-          const first = keys[0];
           const last = keys.at(-1);
           if (rows.length !== keys.length) throw new Error('Retention page lost its keys.');
-          if (first !== undefined && last !== undefined && !signal?.aborted) {
-            const range = IDBKeyRange.bound(first, last);
+          if (last !== undefined && !signal?.aborted) {
+            if (owner.consumer === VIDEO_WORKSPACES_STORE) reviewSourcesFound = true;
             const repairTime = now ?? Date.now();
             if (
               owner.consumer &&
@@ -267,14 +219,14 @@ export async function repairTemporaryProjectLifecycles(
                   opaqueAfter,
                   limit: REPAIR_PAGE_SIZE,
                 },
-                (project) => owner.repair(tx, { rows: [project], range }, repairTime)
+                async (project, key) => owner.repair(tx, [project], repairTime, key)
               );
               repaired += result.repaired;
               progress = result.progress;
               includeOpaque = !result.opaqueComplete;
               opaqueAfter = result.progress?.opaqueAfter;
             } else {
-              repaired += await owner.repair(tx, { rows, range }, repairTime);
+              repaired += await owner.repair(tx, rows, repairTime);
             }
           } else progress = undefined;
           await tx.done;
@@ -288,6 +240,14 @@ export async function repairTemporaryProjectLifecycles(
         }
       } while (after !== undefined || progress !== undefined);
     }
-    return repaired;
+    return (
+      repaired +
+      (await repairSelectedReviewWorkspaces(db, reviewCandidates, {
+        limit: REPAIR_PAGE_SIZE,
+        now,
+        signal,
+        includeOpaque: reviewSourcesFound,
+      }))
+    );
   });
 }

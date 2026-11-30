@@ -19,8 +19,13 @@ import { projectRowReferenceKeys } from '../assets/retention-index-projection';
 import {
   RETENTION_CLASS_INDEX,
   MEDIA_RECORDING_SOURCE_INDEX,
+  REVIEW_WORKSPACE_FORMAT_INDEX,
 } from '../infrastructure/indexed-db/core.stores';
-import { ROW_REFERENCE_INDEX } from '../infrastructure/indexed-db/row-index-contract';
+import {
+  ROW_REFERENCE_FIELD,
+  ROW_REFERENCE_INDEX,
+} from '../infrastructure/indexed-db/row-index-contract';
+import { projectWorkspaceReferenceKeys } from '../review-workspaces/index-projection';
 import {
   createVideoProjectEntry,
   createVideoProjectEntryWithMediaClip,
@@ -55,7 +60,12 @@ function fixtureIndexKeys(
     const kind = isRecord(row['lifecycle']) ? row['lifecycle']['storageClass'] : undefined;
     return typeof kind === 'string' && typeof row['id'] === 'string' ? [[kind, row['id']]] : [];
   }
-  if (field === ROW_REFERENCE_INDEX) return projectRowReferenceKeys(name, row);
+  if (field === ROW_REFERENCE_INDEX) {
+    const keys = row[ROW_REFERENCE_FIELD];
+    if (Array.isArray(keys)) return keys.filter((key) => typeof key === 'string');
+    if (name === 'video_workspace_history') return [];
+    return projectRowReferenceKeys(name, row);
+  }
   if (field === MEDIA_RECORDING_SOURCE_INDEX && isRecord(row['source'])) {
     const source = row['source'];
     return source['kind'] === 'recording' && typeof source['recordingId'] === 'string'
@@ -63,13 +73,14 @@ function fixtureIndexKeys(
       : [];
   }
   const key = row[field];
-  return typeof key === 'string' ? [key] : [];
+  return typeof key === 'string' || typeof key === 'number' ? [key] : [];
 }
 
 function createProjectStores(
   options: {
     failScenarioPut?: boolean;
     failReviewPut?: boolean;
+    failReviewPutId?: string;
     failVideoReadAt?: number;
     failRecordingMirrorPut?: boolean;
     afterCommit?: (root: string, stores: readonly string[]) => void;
@@ -112,7 +123,8 @@ function createProjectStores(
   runWithIndexedDbMutation.mockImplementation(async (effect) => {
     let videoReads = 0;
     return effect({
-      transaction(stores: string[]) {
+      transaction(scope: string[] | string, mode: IDBTransactionMode = 'readwrite') {
+        const stores = typeof scope === 'string' ? [scope] : scope;
         const pending = new Map(stores.map((name) => [name, new Map(persisted.get(name))]));
         const root = stores[0]!;
         let aborted = false;
@@ -128,7 +140,7 @@ function createProjectStores(
           },
           get done() {
             return Promise.resolve().then(() => {
-              if (aborted) return;
+              if (aborted || mode === 'readonly') return;
               for (const [name, entries] of pending) persisted.set(name, entries);
               options.afterCommit?.(root, stores);
             });
@@ -144,38 +156,62 @@ function createProjectStores(
             getAllKeys: async (query?: IDBKeyRange, count?: number) =>
               select(name, query, count).map(([key]) => key),
             index: (field: string) => {
+              const keysFor = (row: Record<string, unknown>) => {
+                if (
+                  name === 'video_workspaces' &&
+                  field === ROW_REFERENCE_INDEX &&
+                  !Array.isArray(row[ROW_REFERENCE_FIELD])
+                ) {
+                  const history = [
+                    ...(persisted.get('video_workspace_history')?.values() ?? []),
+                  ].filter((item) => isRecord(item) && item['aggregateId'] === row['aggregateId']);
+                  return projectWorkspaceReferenceKeys(row, history);
+                }
+                return fixtureIndexKeys(name, field, row);
+              };
               const matching = (query: IDBValidKey | IDBKeyRange, count?: number) =>
                 select(name)
                   .filter(
                     ([, value]) =>
                       isRecord(value) &&
-                      fixtureIndexKeys(name, field, value).some((key) =>
+                      keysFor(value).some((key) =>
                         query instanceof IDBKeyRange
                           ? query.includes(key)
                           : indexedDB.cmp(key, query) === 0
                       )
                   )
                   .slice(0, count);
-              return {
-                openCursor: async (query: IDBValidKey) => {
-                  indexReads(name, field, query);
-                  const selected = matching(query);
-                  const at = (offset: number): FixtureCursor | null => {
-                    const row = selected[offset];
-                    if (!row) return null;
-                    return {
-                      get value() {
-                        if (name === 'video_projects') montageVisits(row[0]);
-                        return row[1];
-                      },
-                      primaryKey: row[0],
-                      continue: async () => at(offset + 1),
-                      continuePrimaryKey: async (_key, primaryKey) =>
-                        at(selected.findIndex(([id]) => indexedDB.cmp(id, primaryKey) >= 0)),
-                    };
+              const openCursor = async (query: IDBValidKey) => {
+                indexReads(name, field, query);
+                const selected = matching(query);
+                const primaryKey = ([key, value]: [string, unknown]): IDBValidKey =>
+                  name === 'video_workspace_history' &&
+                  isRecord(value) &&
+                  typeof value['aggregateId'] === 'string' &&
+                  typeof value['ordinal'] === 'number'
+                    ? [value['aggregateId'], value['ordinal']]
+                    : key;
+                const at = (offset: number): FixtureCursor | null => {
+                  const row = selected[offset];
+                  if (!row) return null;
+                  return {
+                    get value() {
+                      if (name === 'video_projects') montageVisits(row[0]);
+                      return row[1];
+                    },
+                    primaryKey: primaryKey(row),
+                    continue: async () => at(offset + 1),
+                    continuePrimaryKey: async (_key, target) =>
+                      at(
+                        selected.findIndex((entry) => indexedDB.cmp(primaryKey(entry), target) >= 0)
+                      ),
                   };
-                  return at(0);
-                },
+                };
+                return at(0);
+              };
+              return {
+                openCursor,
+                openKeyCursor: openCursor,
                 getAll: async (query: IDBValidKey | IDBKeyRange, count?: number) => {
                   indexReads(name, field, query);
                   if (field === RETENTION_CLASS_INDEX) {
@@ -210,7 +246,12 @@ function createProjectStores(
               if (name === 'scenario_projects' && options.failScenarioPut) {
                 throw new Error('scenario write failed');
               }
-              if (name === 'video_workspaces' && options.failReviewPut)
+              if (
+                name === 'video_workspaces' &&
+                (options.failReviewPut ||
+                  (options.failReviewPutId !== undefined &&
+                    options.failReviewPutId === entry.aggregateId))
+              )
                 throw new Error('review write failed');
               let key = entry.id!;
               switch (name) {
@@ -249,8 +290,33 @@ it('reads bounded root pages and avoids unrestricted Scenario and Quick Edit his
     ['media_library', 128],
     ['recordings', 128],
     ['media_library', 128],
-    ['video_workspaces', 128],
+    ['recordings', 128],
+    ['media_library', 128],
   ]);
+});
+
+it('avoids enumerating unrelated modern Quick Edit heads and history', async () => {
+  const f = createProjectStores();
+  for (let index = 0; index < 260; index++) {
+    const id = `review-${index}`;
+    f.persisted.get('video_workspaces')!.set(id, { aggregateId: id, formatVersion: 5 });
+    f.persisted.get('video_workspace_history')!.set(JSON.stringify([id, 0]), {
+      aggregateId: id,
+      ordinal: 0,
+    });
+  }
+  await repairTemporaryProjectLifecycles(100);
+  expect(f.reads.mock.calls.filter(([name]) => name === 'video_workspaces')).toEqual([]);
+  expect(
+    f.indexReads.mock.calls.filter(
+      ([name, index]) => name === 'video_workspaces' && index === REVIEW_WORKSPACE_FORMAT_INDEX
+    )
+  ).toHaveLength(3);
+  expect(
+    f.indexReads.mock.calls.filter(([name, index]) => {
+      return name === 'video_workspace_history' && index === 'aggregateId';
+    })
+  ).toEqual([]);
 });
 
 it('selects only temporary Scenario roots and skips unrelated Image workspaces', async () => {
@@ -957,11 +1023,7 @@ it('promotes stored review auxiliary origins without promoting an unrelated draf
     .get('project_assets')!
     .set('audio', createProjectAssetEntry({ id: 'audio', originMediaId: 'origin' }));
   await repairTemporaryProjectLifecycles(100);
-  expect(indexReads.mock.calls).toContainEqual([
-    'video_workspace_history',
-    'aggregateId',
-    IDBKeyRange.only('root'),
-  ]);
+  expect(indexReads.mock.calls).toContainEqual(['video_workspace_history', 'aggregateId', 'root']);
   expect(persisted.get('media_library')!.get('origin')).toMatchObject({
     lifecycle: { storageClass: 'library' },
   });
@@ -970,10 +1032,229 @@ it('promotes stored review auxiliary origins without promoting an unrelated draf
   });
 });
 
-it.each(['image', 'review', 'review-missing', 'review-failure'] as const)(
+function putModernReview(
+  persisted: ReturnType<typeof createProjectStores>['persisted'],
+  id: string,
+  options: { mediaId?: string; music?: boolean; unadmittedHistory?: boolean } = {}
+) {
+  const advanced = createQuickEditAdvancedState();
+  if (options.music)
+    advanced.audio.music.push({
+      id: 'music',
+      assetId: 'project-asset:audio',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 1,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+    });
+  const workspace = parseVideoWorkspace({
+    aggregateId: id,
+    ...(options.mediaId ? { sourceMediaId: options.mediaId } : {}),
+    formatVersion: 3,
+    project: { name: 'Quick Edit', lifecycle: createLibraryLifecycle('library', 1) },
+    sourceAssetId: 'root-bytes',
+    source: { duration: 2, width: 100, height: 100, size: 5, mimeType: 'video/webm' },
+    revision: 1,
+    cursor: 0,
+    history: [],
+    advanced,
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  if (!workspace) throw new Error('Invalid modern review fixture');
+  const head = workspaceStorageHead(workspace, []);
+  const rows = workspaceStorageRows(workspace);
+  persisted
+    .get('video_workspaces')!
+    .set(
+      id,
+      options.unadmittedHistory ? { ...head, [ROW_REFERENCE_FIELD]: ['media:' + id] } : head
+    );
+  for (const row of rows)
+    persisted
+      .get('video_workspace_history')!
+      .set(
+        JSON.stringify([id, row.ordinal]),
+        options.unadmittedHistory ? { ...row, [ROW_REFERENCE_FIELD]: ['unknown:history'] } : row
+      );
+}
+
+it.each(['private origin', 'mirror', 'unadmitted history'] as const)(
+  'selects a late Quick Edit source through %s',
+  async (kind) => {
+    const f = createProjectStores();
+    const id = kind === 'mirror' ? 'project-asset:audio' : 'late-origin';
+    putModernReview(f.persisted, 'retained-review', {
+      music: true,
+      unadmittedHistory: kind === 'unadmitted history',
+    });
+    await repairTemporaryProjectLifecycles(100);
+    f.persisted.get('project_assets')!.set(
+      'audio',
+      createProjectAssetEntry({
+        id: 'audio',
+        ...(kind === 'mirror' ? {} : { originMediaId: id }),
+      })
+    );
+    f.persisted.get('media_library')!.set(
+      id,
+      createMediaLibraryEntry({
+        id,
+        ...(kind === 'mirror'
+          ? { source: { kind: 'project-asset', projectAssetId: 'audio' } }
+          : {}),
+        lifecycle: { ...createLibraryLifecycle('temporary', 1), trashedAt: 20 },
+      })
+    );
+    await repairTemporaryProjectLifecycles(200);
+    expect(f.persisted.get('media_library')!.get(id)).toMatchObject({
+      savedIndependently: false,
+      lifecycle: { storageClass: 'library', trashedAt: 20 },
+    });
+    expect(f.reads.mock.calls.some(([name]) => name === 'video_workspaces')).toBe(false);
+  }
+);
+
+it('repairs a temporary recording through a permanent Quick Edit source alias', async () => {
+  const f = createProjectStores();
+  const recording = betaV1Fixture.records.recordings[0]!;
+  const id = 'saved-recording-alias';
+  putModernReview(f.persisted, 'retained-review', { mediaId: id });
+  f.persisted.get('media_library')!.set(
+    id,
+    createMediaLibraryEntry({
+      id,
+      kind: 'recording',
+      source: { kind: 'recording', recordingId: recording.id },
+      lifecycle: createLibraryLifecycle('library', 1),
+    })
+  );
+  await repairTemporaryProjectLifecycles(100);
+  f.persisted.get('recordings')!.set(recording.id, {
+    ...recording,
+    lifecycle: { ...createLibraryLifecycle('temporary', 1), trashedAt: 20 },
+  });
+  await repairTemporaryProjectLifecycles(200);
+  expect(f.persisted.get('recordings')!.get(recording.id)).toMatchObject({
+    lifecycle: { storageClass: 'library', savedAt: 200, trashedAt: 20 },
+  });
+});
+
+it.each(['a-review', 'z-review'])(
+  'keeps Quick Edit source visibility in workspace order when the auxiliary consumer is %s',
+  async (auxiliaryId) => {
+    const f = createProjectStores();
+    const id = 'implicit-primary';
+    putModernReview(f.persisted, id);
+    putModernReview(f.persisted, auxiliaryId, { music: true });
+    f.persisted
+      .get('project_assets')!
+      .set('audio', createProjectAssetEntry({ id: 'audio', originMediaId: id }));
+    f.persisted
+      .get('media_library')!
+      .set(id, createMediaLibraryEntry({ id, lifecycle: createLibraryLifecycle('temporary', 1) }));
+    await repairTemporaryProjectLifecycles(100);
+    const media = f.persisted.get('media_library')!.get(id);
+    expect(media).toMatchObject({ lifecycle: { storageClass: 'library' } });
+    if (auxiliaryId === 'a-review') expect(media).toHaveProperty('savedIndependently', false);
+    else expect(media).not.toHaveProperty('savedIndependently');
+  }
+);
+
+it.each(['removed', 'recreated'] as const)(
+  'rechecks a Quick Edit workspace %s after source discovery',
+  async (kind) => {
+    const options: Parameters<typeof createProjectStores>[0] = {};
+    const f = createProjectStores(options);
+    putModernReview(f.persisted, 'selected', { mediaId: 'old-origin' });
+    for (const id of ['old-origin', 'recreated-origin'])
+      f.persisted
+        .get('media_library')!
+        .set(
+          id,
+          createMediaLibraryEntry({ id, lifecycle: createLibraryLifecycle('temporary', 1) })
+        );
+    options.afterCommit = (root, stores) => {
+      if (root !== 'media_library' || !stores.includes('video_workspaces')) return;
+      delete options.afterCommit;
+      f.persisted.get('video_workspaces')!.delete('selected');
+      f.persisted.get('video_workspace_history')!.delete(JSON.stringify(['selected', 0]));
+      if (kind === 'recreated')
+        putModernReview(f.persisted, 'selected', { mediaId: 'recreated-origin' });
+    };
+    await repairTemporaryProjectLifecycles(100);
+    expect(f.persisted.get('media_library')!.get('old-origin')).toMatchObject({
+      lifecycle: { storageClass: 'temporary' },
+    });
+    expect(f.persisted.get('media_library')!.get('recreated-origin')).toMatchObject({
+      lifecycle: { storageClass: kind === 'recreated' ? 'library' : 'temporary' },
+    });
+  }
+);
+
+it('keeps the committed Quick Edit page and retries a refused second page', async () => {
+  const refusedId = 'legacy-128';
+  const options: Parameters<typeof createProjectStores>[0] = { failReviewPutId: refusedId };
+  const f = createProjectStores(options);
+  const media = betaV1Fixture.records.media_library[0]!;
+  const heads = f.persisted.get('video_workspaces')!;
+  for (let index = 0; index < 129; index++) {
+    const id = `legacy-${String(index).padStart(3, '0')}`;
+    heads.set(id, {
+      aggregateId: id,
+      formatVersion: 1,
+      sourceAssetId: 'original',
+      source: { duration: 2, width: 100, height: 100, size: 5, mimeType: 'video/webm' },
+      revision: 1,
+      cursor: 0,
+      history: [],
+      advanced: createQuickEditAdvancedState(),
+      createdAt: 1,
+      updatedAt: 1,
+    });
+    f.persisted.get('media_library')!.set(id, {
+      ...media,
+      id,
+      lifecycle: createLibraryLifecycle('library', 1),
+    });
+  }
+
+  const refused = heads.get(refusedId);
+  await expect(repairTemporaryProjectLifecycles(100)).rejects.toThrow('review write failed');
+  expect(
+    f.indexReads.mock.calls.filter(
+      ([store, index, key]) =>
+        store === 'video_workspaces' && index === REVIEW_WORKSPACE_FORMAT_INDEX && key === 1
+    )
+  ).toHaveLength(2);
+  const committed = f.persisted.get('video_workspaces')!;
+  expect(committed.get(refusedId)).toEqual(refused);
+  const history = f.persisted.get('video_workspace_history')!;
+  expect(history.size).toBe(128);
+  expect(history.has(JSON.stringify([refusedId, 0]))).toBe(false);
+  const prefix = [...committed.entries()].filter(([id]) => id !== refusedId);
+  expect(prefix).toHaveLength(128);
+  for (const [, head] of prefix) expect(head).toMatchObject({ formatVersion: 4, revision: 2 });
+  expect(f.abort).toHaveBeenCalledOnce();
+
+  delete options.failReviewPutId;
+  expect(await repairTemporaryProjectLifecycles(200)).toBe(1);
+  const retried = f.persisted.get('video_workspaces')!;
+  expect(retried.get(refusedId)).toMatchObject({ formatVersion: 4, revision: 2, updatedAt: 200 });
+  expect(f.persisted.get('video_workspace_history')!.has(JSON.stringify([refusedId, 0]))).toBe(
+    true
+  );
+  for (const [id, head] of prefix) expect(retried.get(id)).toEqual(head);
+});
+
+it.each(['image', 'review', 'review-permanent', 'review-missing', 'review-failure'] as const)(
   'repairs the primary Library root of a saved legacy %s project',
   async (kind) => {
-    const { persisted } = createProjectStores({ failReviewPut: kind === 'review-failure' });
+    const options = { failReviewPut: kind === 'review-failure' };
+    const { persisted } = createProjectStores(options);
     const recording = betaV1Fixture.records.recordings[0]!;
     const media =
       kind === 'image'
@@ -983,7 +1264,10 @@ it.each(['image', 'review', 'review-missing', 'review-failure'] as const)(
           })
         : {
             ...betaV1Fixture.records.media_library[0]!,
-            lifecycle: createLibraryLifecycle('temporary', 1),
+            lifecycle: createLibraryLifecycle(
+              kind === 'review-permanent' ? 'library' : 'temporary',
+              1
+            ),
           };
     persisted.get('media_library')!.set(media.id, media);
     let workspace: unknown;
@@ -999,9 +1283,10 @@ it.each(['image', 'review', 'review-missing', 'review-failure'] as const)(
       };
       persisted.set('image_workspaces', new Map([[media.id, workspace]]));
     } else {
-      persisted
-        .get('recordings')!
-        .set(recording.id, { ...recording, lifecycle: createLibraryLifecycle('temporary', 1) });
+      persisted.get('recordings')!.set(recording.id, {
+        ...recording,
+        lifecycle: createLibraryLifecycle(kind === 'review-permanent' ? 'library' : 'temporary', 1),
+      });
       workspace = {
         aggregateId: media.id,
         formatVersion: 1,
@@ -1040,7 +1325,7 @@ it.each(['image', 'review', 'review-missing', 'review-failure'] as const)(
         'recordings',
       ])
         expect(persisted.get(store)).toEqual(allBefore.get(store));
-      return;
+      options.failReviewPut = false;
     }
     await repairTemporaryProjectLifecycles(100);
     expect(persisted.get('media_library')!.get(media.id)).toMatchObject({
