@@ -474,6 +474,11 @@ it.each(['video_projects', 'scenario_assets', 'video_workspaces', 'video_workspa
       retainedCount: 3,
     });
     expect([...f.rows.get('media_library')!.values()]).toEqual(f.media);
+    expect(mocks.log).toHaveBeenCalledWith({
+      operation: 'drafts',
+      code: 'invalid',
+      counts: { retained: 3 },
+    });
   }
 );
 
@@ -521,6 +526,11 @@ it.each([
       retainedCount: 1,
     });
     expect(f.rows.get('media_library')!.get(f.media[0]!.id)).toEqual(f.media[0]);
+    expect(mocks.log).toHaveBeenCalledWith({
+      operation: 'drafts',
+      code: 'in-use',
+      counts: { retained: 1 },
+    });
   }
 );
 

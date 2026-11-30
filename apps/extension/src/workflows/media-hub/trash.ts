@@ -14,6 +14,7 @@ import {
   renameVideoWorkspaceProject,
 } from '../../composition/persistence/review-workspaces/project-commands';
 import { createMaintenanceLog } from '../../composition/persistence/library-lifecycle/maintenance-log';
+import type { MaintenanceLogCode } from '../../composition/persistence/library-lifecycle/maintenance-log-model';
 import type { LocalStoragePolicy } from '../../contracts/settings';
 import type { LibraryLifecycle } from '../../composition/persistence/library-lifecycle/contracts';
 import type { LibraryTrashTarget } from '../../composition/persistence/library-lifecycle/trash';
@@ -25,6 +26,11 @@ import {
   StaleTrashItemError,
 } from '../../composition/persistence/library-lifecycle/trash';
 import { listMediaLibrary } from '../../composition/persistence/media-library';
+import {
+  MediaAssetDeletionBlockedError,
+  PrimaryMediaAssetDeleteError,
+  StaleMediaAssetDeletePreviewError,
+} from '../../composition/persistence/media-library/deletion-errors';
 import { listVideoProjectEntries } from '../../composition/persistence/projects';
 import {
   listScenarioProjectEntries,
@@ -167,6 +173,23 @@ export async function permanentlyDeleteLibraryItem(
   publishMediaHubLibraryChanged('delete', [entry.target.id]);
 }
 
+const blockedMediaRetentionCodes = {
+  'scenario-busy': 'busy',
+  'pending-publication': 'publication',
+  'retained-history': 'in-use',
+  'invalid-graph': 'invalid',
+  'source-unavailable': 'invalid',
+  'unsupported-source': 'invalid',
+} as const satisfies Record<MediaAssetDeletionBlockedError['reason'], MaintenanceLogCode>;
+
+function trashRetentionCode(error: unknown): MaintenanceLogCode | undefined {
+  if (error instanceof StaleTrashItemError || error instanceof StaleMediaAssetDeletePreviewError)
+    return 'conflict';
+  if (error instanceof PrimaryMediaAssetDeleteError) return 'in-use';
+  if (error instanceof MediaAssetDeletionBlockedError)
+    return blockedMediaRetentionCodes[error.reason];
+}
+
 /** Explicit Gallery maintenance; never run from a persistence read API. */
 export async function cleanupLibraryTrash(
   policy: LocalStoragePolicy,
@@ -217,7 +240,10 @@ export async function cleanupLibraryTrash(
   media.forEach((item) => append({ kind: 'media', id: item.id }, item.lifecycle?.trashedAt));
   let failedCount = 0;
   let deleted = 0;
-  let retained = 0;
+  let unclassifiedFailures = 0;
+  const retainedByCode = new Map<MaintenanceLogCode, number>();
+  const retain = (code: MaintenanceLogCode) =>
+    retainedByCode.set(code, (retainedByCode.get(code) ?? 0) + 1);
   for (const entry of candidates) {
     if (signal) await new Promise<void>((resolve) => setTimeout(resolve, 0));
     if (signal?.aborted) break;
@@ -227,31 +253,28 @@ export async function cleanupLibraryTrash(
         entry.target.kind === 'media' &&
         (await listMediaAssetProjectUsage(entry.target.id)).length > 0
       ) {
-        retained += 1;
+        retain('in-use');
         continue;
       }
       if (signal?.aborted) break;
       await permanentlyDeleteTrashItem(entry, []);
       deleted += 1;
     } catch (error) {
-      if (error instanceof StaleTrashItemError)
-        void maintenanceLog.append({
-          operation: 'trash',
-          code: 'conflict',
-          counts: { retained: 1 },
-        });
-      else failedCount += 1;
+      if (!(error instanceof StaleTrashItemError)) failedCount += 1;
+      const code = trashRetentionCode(error);
+      if (code) retain(code);
+      else unclassifiedFailures += 1;
     }
   }
+  for (const [code, retained] of retainedByCode)
+    void maintenanceLog.append({ operation: 'trash', code, counts: { retained } });
   if (deleted)
     void maintenanceLog.append({ operation: 'trash', code: 'expired', counts: { deleted } });
-  if (retained)
-    void maintenanceLog.append({ operation: 'trash', code: 'in-use', counts: { retained } });
-  if (failedCount)
+  if (unclassifiedFailures)
     void maintenanceLog.append({
       operation: 'trash',
       code: 'failed',
-      counts: { failed: failedCount },
+      counts: { failed: unclassifiedFailures },
     });
   return { failedCount };
 }

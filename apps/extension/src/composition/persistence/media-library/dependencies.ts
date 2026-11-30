@@ -181,6 +181,15 @@ export function videoHistoryUsesMedia(
 
 /** Prove disjointness from every scenario source locator before bypassing full content admission. */
 export function scenarioChildIsUnrelated(value: unknown, media: MediaDependencyTarget): boolean {
+  return scenarioChildRelation(value, media) === 'unrelated';
+}
+
+type MediaDependencyRelation = 'unrelated' | 'linked' | 'unknown';
+
+export function scenarioChildRelation(
+  value: unknown,
+  media: MediaDependencyTarget
+): MediaDependencyRelation {
   if (
     !isRecord(value) ||
     typeof value['id'] !== 'string' ||
@@ -188,8 +197,8 @@ export function scenarioChildIsUnrelated(value: unknown, media: MediaDependencyT
     (value['galleryAssetId'] !== null && typeof value['galleryAssetId'] !== 'string') ||
     (value['borrowedMediaId'] !== undefined && typeof value['borrowedMediaId'] !== 'string')
   )
-    return false;
-  return !scenarioChildUsesMedia(
+    return 'unknown';
+  return scenarioChildUsesMedia(
     {
       id: value['id'],
       assetId: value['assetId'],
@@ -199,7 +208,9 @@ export function scenarioChildIsUnrelated(value: unknown, media: MediaDependencyT
         : {}),
     },
     media
-  );
+  )
+    ? 'linked'
+    : 'unrelated';
 }
 
 function parseVideoDependencySource(value: unknown): VideoProjectAssetSource | null {
@@ -332,12 +343,20 @@ export function videoEntryIsUnrelated(
   media: MediaDependencyTarget,
   scenarioChildIds: ReadonlySet<string>
 ): boolean {
+  return videoEntryRelation(value, media, scenarioChildIds) === 'unrelated';
+}
+
+export function videoEntryRelation(
+  value: unknown,
+  media: MediaDependencyTarget,
+  scenarioChildIds: ReadonlySet<string>
+): MediaDependencyRelation {
   const envelope = parseVideoDependencyEnvelope(value);
-  return (
-    envelope !== null &&
-    !isVideoPrimaryMediaSource(envelope, media) &&
-    !(media.source.kind === 'recording' && envelope.recordingIds.has(media.source.recordingId)) &&
-    !videoHistoryUsesMedia(envelope.historySources, media, scenarioChildIds) &&
-    !envelope.sources.some((source) => videoSourceUsesMedia(source, media, scenarioChildIds))
-  );
+  if (!envelope) return 'unknown';
+  return isVideoPrimaryMediaSource(envelope, media) ||
+    (media.source.kind === 'recording' && envelope.recordingIds.has(media.source.recordingId)) ||
+    videoHistoryUsesMedia(envelope.historySources, media, scenarioChildIds) ||
+    envelope.sources.some((source) => videoSourceUsesMedia(source, media, scenarioChildIds))
+    ? 'linked'
+    : 'unrelated';
 }

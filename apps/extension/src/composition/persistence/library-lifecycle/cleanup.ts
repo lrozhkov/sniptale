@@ -35,8 +35,8 @@ import type { LocalStoragePolicy } from '../../../contracts/settings';
 import { createProjectAssetMediaId } from '../../../features/media-hub/media-id';
 import { getDraftRetentionMs } from './policy';
 import {
-  scenarioChildIsUnrelated,
-  videoEntryIsUnrelated,
+  scenarioChildRelation,
+  videoEntryRelation,
   reviewReferencesForMedia,
   reviewWorkspaceUsesMedia,
   sameMediaSource,
@@ -193,6 +193,7 @@ function createExpiryRetentionReader(tx: IndexedDbWriteTransaction) {
   const readImageClaims = createImageSourceClaimReader(tx);
   const parsedReviews = new WeakMap<object, ReturnType<typeof parseVideoWorkspace>>();
   const projectAssetPrefix = createProjectAssetMediaId('');
+  const noScenarioChildren = new Set<string>();
   return async (current: MediaLibraryEntry): Promise<DraftRetentionReason | null> => {
     if ((await tx.objectStore(IMAGE_WORKSPACES_STORE).get(current.id)) !== undefined)
       return 'in-use';
@@ -206,13 +207,17 @@ function createExpiryRetentionReader(tx: IndexedDbWriteTransaction) {
       : undefined;
     const matches = await readDependencies(current, projectAssetId);
     if (matches.target.privateProjectAssetIds?.size) return 'in-use';
-    if (matches.children.some((raw) => !scenarioChildIsUnrelated(raw, matches.target)))
-      return 'in-use';
+    for (const raw of matches.children) {
+      const relation = scenarioChildRelation(raw, matches.target);
+      if (relation !== 'unrelated') return relation === 'linked' ? 'in-use' : 'invalid';
+    }
     const videoTarget = projectAssetId
       ? { ...matches.target, privateProjectAssetIds: new Set([projectAssetId]) }
       : matches.target;
-    if (matches.videos.some((raw) => !videoEntryIsUnrelated(raw, videoTarget, new Set())))
-      return 'in-use';
+    for (const raw of matches.videos) {
+      const relation = videoEntryRelation(raw, videoTarget, noScenarioChildren);
+      if (relation !== 'unrelated') return relation === 'linked' ? 'in-use' : 'invalid';
+    }
     for (const raw of matches.reviews) {
       if (!raw || typeof raw !== 'object') return 'invalid';
       if (!parsedReviews.has(raw)) parsedReviews.set(raw, parseVideoWorkspace(raw));
