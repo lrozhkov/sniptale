@@ -58,6 +58,13 @@ export async function getScenarioProjectEntry(
   id: string
 ): Promise<ScenarioProjectEntry | undefined> {
   await recoverScenarioAssetPublications();
+  return readCommittedScenarioProjectEntry(id);
+}
+
+/** Reads the committed document and revision without starting publication recovery. */
+export async function readCommittedScenarioProjectEntry(
+  id: string
+): Promise<ScenarioProjectEntry | undefined> {
   const db = await initDB();
   return parseScenarioProjectEntry(await getScenarioStoredProject(db, id)) ?? undefined;
 }

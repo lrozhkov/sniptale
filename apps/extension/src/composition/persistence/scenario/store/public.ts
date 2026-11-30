@@ -1,4 +1,8 @@
-export { getScenarioAssetBlob, getScenarioAssetEntry } from './project-records/assets';
+export {
+  getScenarioAssetBlob,
+  getScenarioAssetEntry,
+  readCommittedScenarioAssetBlob,
+} from './project-records/assets';
 export {
   createScenarioProjectRecord,
   deleteScenarioProjectRecord,

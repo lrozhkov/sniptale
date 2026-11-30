@@ -47,6 +47,7 @@ import {
   getScenarioProject,
   getScenarioProjectEntry,
   listScenarioProjects,
+  readCommittedScenarioProjectEntry,
   saveScenarioProject,
 } from './project';
 
@@ -243,13 +244,20 @@ it('handles missing project records and guarded fresh project timestamps', async
 
 it('returns raw scenario project entries for restore ownership checks', async () => {
   const record = createProjectRecord('project-raw', 'Raw', 10, 20);
-  dbGetMock.mockResolvedValueOnce(record);
+  dbGetMock.mockResolvedValueOnce(record).mockResolvedValueOnce(record);
+  const { recoverStandaloneAssetPublications } = await import('../../assets');
 
-  await expect(getScenarioProjectEntry('project-raw')).resolves.toEqual({
+  const committed = await readCommittedScenarioProjectEntry('project-raw');
+  expect(committed?.workspaceRevision).toBe(1);
+  expect(recoverStandaloneAssetPublications).not.toHaveBeenCalled();
+
+  expect(committed).toEqual({
     ...record,
     lifecycle: { savedAt: record.updatedAt, storageClass: 'library', updatedAt: record.updatedAt },
     workspaceRevision: 1,
   });
+  await expect(getScenarioProjectEntry('project-raw')).resolves.toEqual(committed);
+  expect(recoverStandaloneAssetPublications).toHaveBeenCalledOnce();
   expect(dbGetMock).toHaveBeenCalledWith('scenario_projects', 'project-raw');
 });
 

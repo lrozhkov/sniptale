@@ -10,6 +10,7 @@ const {
   listScenarioExportsMock,
   listScenarioProjectsMock,
   listScenarioStepEditorDocumentRecordsMock,
+  readCommittedScenarioAssetMock,
   saveScenarioProjectMock,
 } = vi.hoisted(() => ({
   blobToDataUrlMock: vi.fn(),
@@ -21,6 +22,7 @@ const {
   listScenarioExportsMock: vi.fn(),
   listScenarioProjectsMock: vi.fn(),
   listScenarioStepEditorDocumentRecordsMock: vi.fn(),
+  readCommittedScenarioAssetMock: vi.fn(),
   saveScenarioProjectMock: vi.fn(),
 }));
 
@@ -40,6 +42,7 @@ vi.mock('../../projects', async (importOriginal) => {
     listScenarioAssets: listScenarioAssetsMock,
     listScenarioExports: listScenarioExportsMock,
     listScenarioProjects: listScenarioProjectsMock,
+    readCommittedScenarioAsset: readCommittedScenarioAssetMock,
     saveScenarioProject: saveScenarioProjectMock,
   };
 });
@@ -51,7 +54,11 @@ vi.mock('../step-editor-documents/index', async (importOriginal) => {
     listScenarioStepEditorDocumentRecords: listScenarioStepEditorDocumentRecordsMock,
   };
 });
-import { getScenarioAssetBlob, getScenarioAssetEntry } from './assets';
+import {
+  getScenarioAssetBlob,
+  getScenarioAssetEntry,
+  readCommittedScenarioAssetBlob,
+} from './assets';
 import {
   deleteScenarioStepFromProject,
   moveScenarioStepInProject,
@@ -77,6 +84,17 @@ beforeEach(() => {
   listScenarioAssetsMock.mockResolvedValue([]);
   listScenarioExportsMock.mockResolvedValue([]);
   listScenarioStepEditorDocumentRecordsMock.mockResolvedValue([]);
+});
+
+it('reads committed asset bytes and applies the saved MIME type without recovery', async () => {
+  const file = new Blob(['image']);
+  readCommittedScenarioAssetMock.mockResolvedValueOnce({ file, mimeType: 'image/png' });
+  const result = await readCommittedScenarioAssetBlob('asset-committed');
+
+  expect(result?.type).toBe('image/png');
+  await expect(result?.text()).resolves.toBe('image');
+  expect(readCommittedScenarioAssetMock).toHaveBeenCalledExactlyOnceWith('asset-committed');
+  expect(getScenarioAssetMock).not.toHaveBeenCalled();
 });
 
 async function verifyAssetReadFacadeLifecycle() {
