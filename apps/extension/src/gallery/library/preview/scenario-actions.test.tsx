@@ -122,9 +122,13 @@ it('keeps guide and tour actions in the inspected project Actions section, away 
 });
 
 it('distinguishes historical export metadata from the current project and links only when available', async () => {
-  mocks.snapshot.mockResolvedValue({ project: {} });
+  mocks.snapshot.mockResolvedValue({ project: {}, revision: 7 });
   mocks.steps.mockResolvedValue([]);
-  const item = createScenarioExportItem({ filename: 'old-guide.html' });
+  const saved = createScenarioExportItem({ filename: 'old-guide.html' });
+  const item = {
+    ...saved,
+    project: { ...saved.project, workspaceRevision: 7 },
+  };
   const { host, root } = await render(
     <>
       <main>
@@ -140,13 +144,13 @@ it('distinguishes historical export metadata from the current project and links 
     'gallery.preview.exportCurrentProjectSteps'
   );
   expect(host.querySelector('aside')?.textContent).toContain('gallery.preview.exportSourceProject');
-  const open = host.querySelector<HTMLAnchorElement>('aside a[href*="projectId="]');
-  expect(open?.href).toContain(`projectId=${item.project.id}`);
-  expect(open?.href).not.toContain('view=');
+  expect(host.textContent).toContain('Open current project');
+  expect(host.textContent).not.toContain('gallery.preview.exportSourceUnavailable');
   const unavailable = {
     ...item,
-    project: { ...item.project, availability: 'invalid' as const },
+    project: { ...item.project, workspaceRevision: 8 },
   } as const;
+  mocks.snapshot.mockResolvedValueOnce(null);
   await act(async () =>
     root.render(
       <aside>
@@ -155,15 +159,16 @@ it('distinguishes historical export metadata from the current project and links 
       </aside>
     )
   );
-  expect(host.textContent).toContain('gallery.preview.exportSourceUnavailable');
-  expect(host.querySelector('a[href*="projectId="]')).toBeNull();
+  expect(host.textContent).toContain('The source project is unavailable');
+  expect(host.textContent).not.toContain('Open current project');
 });
 
 it('removes repeated ready-to-edit copy while retaining scenario availability recovery', async () => {
-  const { host, root } = await render(<PreviewMetadataCards item={createScenarioItem()} />);
+  const item = createScenarioItem();
+  const { host, root } = await render(<PreviewMetadataCards item={item} />);
   expect(host.textContent).not.toContain('gallery.preview.editableProject');
   expect(host.textContent).toContain('gallery.preview.type');
-  const item = createScenarioItem();
+  expect(host.textContent).not.toContain('gallery.preview.projectMedia');
   await act(async () =>
     root.render(
       <PreviewMetadataCards

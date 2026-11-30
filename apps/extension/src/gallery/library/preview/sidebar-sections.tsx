@@ -621,8 +621,12 @@ function PreviewPrimaryActions(
       {isGalleryScenarioItem(item) || isGalleryScenarioExportItem(item) ? (
         <ScenarioViewingActions
           projectId={item.project.id}
-          revision={item.workspaceRevision ?? item.project.updatedAt}
+          {...(item.project.workspaceRevision === undefined
+            ? {}
+            : { revision: item.project.workspaceRevision })}
           availability={item.project.availability}
+          sourceInTrash={item.project.lifecycle?.trashedAt !== undefined}
+          sourceLifecycleUpdatedAt={item.project.lifecycle?.updatedAt}
           {...(isGalleryScenarioExportItem(item) ? { exportEntry: item.exportEntry } : {})}
           layout="inspector"
         />

@@ -469,7 +469,7 @@ it('reads retention once for an entire physical-delete operation', async () => {
   expect(mocks.deleteObject).toHaveBeenCalledTimes(32);
 });
 
-it('retains the failing and unprocessed intents after a partial replay batch', async () => {
+it('continues with healthy files and later intents after one physical delete refuses', async () => {
   const { db } = installMutationHarness();
   const intents = [['a'], ['b', 'c'], ['d']].map((assetIds) => ({
     ...buildPhysicalDeleteOperation(assetIds),
@@ -485,16 +485,22 @@ it('retains the failing and unprocessed intents after a partial replay batch', a
   );
   diagnostics.appendDetails(mocks.log);
   expect(mocks.log).toHaveBeenCalledWith(
-    expect.objectContaining({ code: 'delete-failed', counts: { deleted: 0, failed: 2 } })
+    expect.objectContaining({ code: 'delete-failed', counts: { deleted: 1, failed: 1 } })
   );
-  expect(mocks.log).not.toHaveBeenCalledWith(expect.objectContaining({ code: 'deleted' }));
   expect(db.getAll).not.toHaveBeenCalled();
-  expect(db.delete.mock.calls).toEqual([['asset_operations', 'delete-a']]);
-  expect(mocks.deleteObject.mock.calls).toEqual([['a'], ['b']]);
+  expect(db.delete.mock.calls).toEqual([
+    ['asset_operations', 'delete-a'],
+    ['asset_operations', 'delete-d'],
+  ]);
+  expect(mocks.deleteObject.mock.calls).toEqual([['a'], ['b'], ['c'], ['d']]);
   expect(diagnostics.summary(true)).toMatchObject({
     code: 'failed',
-    counts: { intents: 3, candidates: 4, deleted: 1, retained: 0, absent: 0, failed: 1 },
+    counts: { intents: 3, candidates: 4, deleted: 3, retained: 0, absent: 0, failed: 1 },
   });
+
+  mocks.deleteObject.mockResolvedValue(undefined);
+  await expect(completePhysicalDeleteOperations([intents[1]!])).resolves.toBe('checked');
+  expect(db.delete).toHaveBeenLastCalledWith('asset_operations', 'delete-b');
 });
 
 it('reports one outcome per candidate when two physical-delete intents share retained bytes', async () => {

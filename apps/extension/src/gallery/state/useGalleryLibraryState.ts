@@ -289,7 +289,11 @@ function areGalleryItemsUiEquivalent(left: GalleryItem, right: GalleryItem | und
       left.exportEntry.projectId === right.exportEntry.projectId &&
       left.exportEntry.createdAt === right.exportEntry.createdAt &&
       left.project.id === right.project.id &&
-      left.project.updatedAt === right.project.updatedAt
+      left.project.updatedAt === right.project.updatedAt &&
+      left.project.workspaceRevision === right.project.workspaceRevision &&
+      left.project.lifecycle?.trashedAt === right.project.lifecycle?.trashedAt &&
+      left.project.lifecycle?.updatedAt === right.project.lifecycle?.updatedAt &&
+      left.project.availability === right.project.availability
     );
   }
   return (

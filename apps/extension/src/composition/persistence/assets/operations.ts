@@ -141,10 +141,13 @@ export async function completePhysicalDeleteOperations(
     let authority: Awaited<ReturnType<typeof readPhysicalDeleteAuthority>> | undefined;
     let globalRefusal = false;
     let busy = false;
+    let physicalFailure: PhysicalDeleteFailure | undefined;
     for (const operation of operations) {
       // Probe only: never hold the reader gate across nested retirement or metadata mutation.
-      if (!(await tryAssetResourceCleanup(async () => true)))
-        return globalRefusal ? 'global-refusal' : 'busy';
+      if (!(await tryAssetResourceCleanup(async () => true))) {
+        busy = true;
+        break;
+      }
       let admitted = operation;
       if (operation.privateSources?.length) {
         const checked = await tryAssetResourceCleanup(async () => {
@@ -243,8 +246,10 @@ export async function completePhysicalDeleteOperations(
         Boolean(admitted.privateSources?.length) ||
         Boolean(admitted.vectorDefinitions?.length);
       reportRetainedAssets(assetIds, currentAuthority, diagnostics);
-      await finishPhysicalDelete(admitted, unowned, deferred, diagnostics);
+      const failure = await finishPhysicalDelete(admitted, unowned, deferred, diagnostics);
+      physicalFailure ??= failure;
     }
+    if (physicalFailure) throw physicalFailure.error;
     if (globalRefusal) return 'global-refusal';
     return busy ? 'busy' : 'checked';
   }, lifecyclePermit);
@@ -272,7 +277,8 @@ export async function deleteOrphanAssetObjectBatch(
     });
     // Cancellation after commit cannot abandon intent; finish or retain it for replay on failure.
     if (signal.aborted) return;
-    await finishPhysicalDelete(operation, ids, false);
+    const failure = await finishPhysicalDelete(operation, ids, false);
+    if (failure) throw failure.error;
   }, lifecyclePermit);
 }
 
@@ -337,50 +343,61 @@ function reportRetainedAssets(
     );
 }
 
+interface PhysicalDeleteFailure {
+  error: unknown;
+}
+
 async function finishPhysicalDelete(
   operation: PhysicalDeleteAssetOperation,
   ids: readonly string[],
   deferred: boolean,
   diagnostics?: PhysicalDeleteReplayDiagnostics
-) {
+): Promise<PhysicalDeleteFailure | undefined> {
   let deleted = 0;
+  let failed = 0;
+  let failure: PhysicalDeleteFailure | undefined;
   const started = performance.now();
   try {
     await measurePhysicalDeletePhase(diagnostics, 'opfsMs', async () => {
       for (const id of ids) {
-        await deleteAssetObject(id);
-        deleted += 1;
-        diagnostics?.outcome(id, 'deleted');
+        try {
+          await deleteAssetObject(id);
+          deleted += 1;
+          diagnostics?.outcome(id, 'deleted');
+        } catch (error) {
+          failed += 1;
+          failure ??= { error };
+          diagnostics?.outcome(id, 'failed');
+        }
       }
     });
-    if (!deferred)
+    if (!deferred && !failure)
       await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
         runWithIndexedDbMutation((db) => db.delete(ASSET_OPERATIONS_STORE, operation.operationId))
       );
-    if (deleted)
-      reportPhysicalDelete(
-        {
-          operation: 'physical-delete',
-          code: 'deleted',
-          counts: { deleted },
-          durationMs: Math.round(performance.now() - started),
-        },
-        diagnostics
-      );
   } catch (error) {
-    const attempted = ids[deleted];
-    if (attempted !== undefined) diagnostics?.outcome(attempted, 'failed');
     reportPhysicalDelete(
       {
         operation: 'physical-delete',
         code: 'delete-failed',
-        counts: { deleted, failed: ids.length - deleted },
+        counts: { deleted, failed },
         durationMs: Math.round(performance.now() - started),
       },
       diagnostics
     );
     throw error;
   }
+  if (failure || deleted)
+    reportPhysicalDelete(
+      {
+        operation: 'physical-delete',
+        code: failure ? 'delete-failed' : 'deleted',
+        counts: failure ? { deleted, failed } : { deleted },
+        durationMs: Math.round(performance.now() - started),
+      },
+      diagnostics
+    );
+  return failure;
 }
 
 export async function createBackupRestoreOperation(): Promise<AssetOperation> {
