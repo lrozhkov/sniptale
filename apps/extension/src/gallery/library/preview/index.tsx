@@ -25,6 +25,7 @@ import {
   PreviewPromotionAction,
   PreviewMetadataCards,
   PreviewProjectUsage,
+  PreviewReadFailure,
   PreviewTagEditor,
 } from './sidebar-sections';
 import {
@@ -226,8 +227,9 @@ function PreviewPanelSidebar(
   return (
     <aside
       data-ui="gallery.preview.inspector"
+      tabIndex={-1}
       className="flex min-h-0 w-full flex-col overflow-hidden border-l border-[var(--sniptale-color-border-soft)]
-        bg-[var(--sniptale-color-surface-panel)] p-3 text-[var(--sniptale-color-text-primary)]"
+        outline-none bg-[var(--sniptale-color-surface-panel)] p-3 text-[var(--sniptale-color-text-primary)]"
     >
       <PreviewPanelHeader {...props} />
       <div
@@ -235,6 +237,7 @@ function PreviewPanelSidebar(
         className="mt-4 min-h-0 space-y-4 overflow-y-auto"
       >
         <div inert={props.pending} aria-busy={props.pending} className="space-y-4">
+          <PreviewReadFailure {...props} />
           <PreviewFilenameField
             filenameDraft={props.filenameDraft}
             item={props.item}
@@ -491,7 +494,11 @@ function PreviewPanelSurface(props: PreviewPanelProps & { onReview(projectId?: s
         const first = controls[0];
         const last = controls.at(-1);
         if (!first || !last) return;
-        if (event.shiftKey && document.activeElement === first) {
+        const active = document.activeElement;
+        const inspectorBeforeFirst =
+          active?.matches('[data-ui="gallery.preview.inspector"]') &&
+          Boolean(active.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING);
+        if (event.shiftKey && (active === first || inspectorBeforeFirst)) {
           event.preventDefault();
           last.focus();
         } else if (!event.shiftKey && document.activeElement === last) {

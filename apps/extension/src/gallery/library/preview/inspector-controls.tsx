@@ -1,4 +1,4 @@
-import { PanelRightClose, PanelRightOpen, X } from 'lucide-react';
+import { PanelRightClose, PanelRightOpen, TriangleAlert, X } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import { PreviewFloatingControl } from '../../../composition/library-preview/preview-floating-control';
 import type { PreviewPanelProps } from './types';
@@ -6,22 +6,30 @@ import type { PreviewPanelProps } from './types';
 export function PreviewInspectorControls(
   props: Pick<
     PreviewPanelProps,
-    'inspectorCollapsed' | 'onClose' | 'onInspectorToggle' | 'trashMode'
+    'inspectorCollapsed' | 'onClose' | 'onInspectorToggle' | 'previewLoadStatus' | 'trashMode'
   >
 ) {
-  const inspectorLabel = props.inspectorCollapsed
-    ? translate('gallery.preview.showInspector')
-    : translate('gallery.preview.hideInspector');
+  const showWarning =
+    props.inspectorCollapsed &&
+    (props.previewLoadStatus === 'missing' || props.previewLoadStatus === 'error');
+  const inspectorLabel = translate(
+    showWarning
+      ? 'gallery.preview.showReadFailure'
+      : props.inspectorCollapsed
+        ? 'gallery.preview.showInspector'
+        : 'gallery.preview.hideInspector'
+  );
+  const InspectorIcon = showWarning
+    ? TriangleAlert
+    : props.inspectorCollapsed
+      ? PanelRightOpen
+      : PanelRightClose;
 
   return (
     <>
       {!props.trashMode ? (
         <PreviewFloatingControl ariaLabel={inspectorLabel} onClick={props.onInspectorToggle}>
-          {props.inspectorCollapsed ? (
-            <PanelRightOpen className="h-4 w-4" />
-          ) : (
-            <PanelRightClose className="h-4 w-4" />
-          )}
+          <InspectorIcon className="h-4 w-4" aria-hidden="true" />
         </PreviewFloatingControl>
       ) : null}
       <PreviewFloatingControl

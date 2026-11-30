@@ -136,9 +136,15 @@ export async function listCollectableProjectOriginalIds(signal: AbortSignal): Pr
   return ids;
 }
 
-export async function getMediaLibraryEntry(id: string): Promise<MediaLibraryEntry | undefined> {
+export async function getMediaLibraryEntry(
+  id: string,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<MediaLibraryEntry | undefined> {
   const db = await initDB();
-  const entry = parseMediaLibraryEntry(await db.get(MEDIA_LIBRARY_STORE, id));
+  const raw: unknown = await db.get(MEDIA_LIBRARY_STORE, id);
+  const entry = parseMediaLibraryEntry(raw);
+  if (options?.throwOnUnreadable && !entry && raw !== undefined)
+    throw new Error('Media metadata is invalid.');
   return entry ?? undefined;
 }
 
@@ -156,8 +162,11 @@ export async function deleteMediaThumbnail(assetId: string): Promise<void> {
   await runWithIndexedDbMutation((db) => db.delete(THUMBNAILS_STORE, assetId));
 }
 
-export async function getMediaAssetBlob(assetId: string): Promise<Blob | undefined> {
-  const entry = await getMediaLibraryEntry(assetId);
+export async function getMediaAssetBlob(
+  assetId: string,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<Blob | undefined> {
+  const entry = await getMediaLibraryEntry(assetId, options);
   if (!entry) {
     return undefined;
   }
@@ -168,17 +177,20 @@ export async function getMediaAssetBlob(assetId: string): Promise<Blob | undefin
 
   if (entry.source.kind === 'stored-asset') {
     const db = await initDB();
-    const ref = parseAssetRef(await db.get(ASSET_REFS_STORE, entry.source.assetId));
+    const rawRef: unknown = await db.get(ASSET_REFS_STORE, entry.source.assetId);
+    const ref = parseAssetRef(rawRef);
+    if (options?.throwOnUnreadable && !ref && rawRef !== undefined)
+      throw new Error('Media asset reference is invalid.');
     return ref ? readAssetFile(ref, entry.filename) : undefined;
   }
 
   if (entry.source.kind === 'recording') {
-    const recording = await getRecording(entry.source.recordingId);
+    const recording = await getRecording(entry.source.recordingId, options);
     return recording?.file;
   }
 
   if (entry.source.kind === 'project-export') {
-    const projectExport = await getProjectExport(entry.source.exportId);
+    const projectExport = await getProjectExport(entry.source.exportId, options);
     return projectExport?.file;
   }
 
@@ -186,7 +198,7 @@ export async function getMediaAssetBlob(assetId: string): Promise<Blob | undefin
     return getWebSnapshotPackageFile(entry.source.snapshotId);
   }
 
-  const projectAsset = await getProjectAsset(entry.source.projectAssetId);
+  const projectAsset = await getProjectAsset(entry.source.projectAssetId, options);
   if (projectAsset.status === 'ready') return projectAsset.entry.file;
   if (projectAsset.status === 'not-found') return undefined;
   throw new Error(`Project asset ${entry.source.projectAssetId} ${projectAsset.status}.`);

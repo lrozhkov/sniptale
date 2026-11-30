@@ -17,20 +17,29 @@ export async function saveRecording(id: string, blob: Blob, filename: string): P
   await saveRecordingsBatch([{ id, blob, filename }]);
 }
 
-export async function getRecording(id: string): Promise<RecordingEntry | undefined> {
+export async function getRecording(
+  id: string,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<RecordingEntry | undefined> {
   const db = await initDB();
   const rawEntry: unknown = await db.get(STORE_NAME, id);
   const entry = parseRecordingEntry(rawEntry);
 
   if (!entry && rawEntry !== undefined) {
+    if (options?.throwOnUnreadable) throw new Error('Recording metadata is invalid.');
     logger.warn('Ignoring invalid recording entry from IndexedDB', {
       recordingId: id,
     });
   }
 
   if (!entry) return undefined;
-  const ref = parseAssetRef(await db.get(ASSET_REFS_STORE, entry.assetId));
+  const rawRef: unknown = await db.get(ASSET_REFS_STORE, entry.assetId);
+  const ref = parseAssetRef(rawRef);
   if (!ref) {
+    if (options?.throwOnUnreadable) {
+      if (rawRef !== undefined) throw new Error('Recording asset reference is invalid.');
+      return undefined;
+    }
     logger.warn('Recording asset reference is unavailable', {
       assetId: entry.assetId,
       recordingId: id,
@@ -40,6 +49,7 @@ export async function getRecording(id: string): Promise<RecordingEntry | undefin
   try {
     return { ...entry, file: await readAssetFile(ref, entry.filename) };
   } catch (error) {
+    if (options?.throwOnUnreadable) throw error;
     logger.warn('Recording asset object is unavailable', {
       assetId: entry.assetId,
       recordingId: id,

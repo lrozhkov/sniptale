@@ -67,6 +67,7 @@ vi.mock('./media', () => ({
 }));
 
 vi.mock('./sidebar-sections', () => ({
+  PreviewReadFailure: () => null,
   PreviewActions: (props: Pick<PreviewPanelProps, 'trashMode' | 'onRestoreTrash'>) =>
     props.trashMode ? (
       <section data-ui="preview.actions">

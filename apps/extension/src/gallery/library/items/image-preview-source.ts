@@ -3,9 +3,16 @@ import { getMediaAssetBlob } from '../../../composition/persistence/media-librar
 import type { GalleryMediaItem } from './types';
 
 /** Only an unchanged original can use its source bytes in place of a missing presentation. */
-export async function readGalleryImagePreview(item: GalleryMediaItem): Promise<Blob | null> {
+export async function readGalleryImagePreview(
+  item: GalleryMediaItem,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<Blob | null> {
   const id = item.entityId ?? item.id;
-  const preview = await getAggregatePreviewBlob({ id, kind: 'image' });
-  if (preview || item.imageContentState !== 'original') return preview ?? null;
-  return (await getMediaAssetBlob(id)) ?? null;
+  const useOriginalFallback = item.imageContentState === 'original';
+  const preview = await getAggregatePreviewBlob(
+    { id, kind: 'image' },
+    useOriginalFallback ? undefined : options
+  );
+  if (preview || !useOriginalFallback) return preview ?? null;
+  return (await getMediaAssetBlob(id, options)) ?? null;
 }

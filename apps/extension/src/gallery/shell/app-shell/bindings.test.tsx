@@ -37,6 +37,7 @@ let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 type TestLayoutProps = {
+  onPreviewRetry: (itemId: string, requestRevision: number | undefined) => void;
   onPreviewPresented: (
     presentation: import('../../library/types').GalleryPreviewPresentation
   ) => void;
@@ -432,6 +433,33 @@ it('forwards presentation acknowledgements to the resource owner without rewriti
   const presentation = { requestRevision: 4, url: null, outcome: 'terminal' as const };
   layoutProps.onPreviewPresented(presentation);
   expect(acknowledgePresented).toHaveBeenCalledExactlyOnceWith(presentation);
+});
+
+it('retries only the failed preview revision and preserves its draft and inspector state', () => {
+  const { controller, getState, layoutProps } = renderBindings();
+  const item = createMediaItem({ id: 'current' });
+  controller.actions.preview.setPreview({
+    item,
+    url: null,
+    inspectorCollapsed: true,
+    requestRevision: 4,
+    loadStatus: 'missing',
+  });
+  controller.actions.preview.setFilenameDraft('draft name');
+  const preview = getState().preview;
+
+  layoutProps.onPreviewRetry('old-item', 4);
+  layoutProps.onPreviewRetry(item.id, 3);
+  expect(getState().preview.session).toEqual(preview.session);
+
+  layoutProps.onPreviewRetry(item.id, 4);
+  layoutProps.onPreviewRetry(item.id, 5);
+  expect(getState().preview.session).toEqual({
+    ...preview.session,
+    requestRevision: 5,
+    loadStatus: 'loading',
+  });
+  expect(getState().preview.draft).toEqual(preview.draft);
 });
 
 it('keeps the active preview open when saving it to the library', async () => {

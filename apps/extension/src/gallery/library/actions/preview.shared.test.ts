@@ -679,7 +679,10 @@ it('downloads and copies the exact inline original when no aggregate preview exi
 
   await expect(downloadPreviewItem(controller, createRunBusy())).resolves.toBe(true);
   await expect(copyPreviewItem(controller, createRunBusy())).resolves.toBe(true);
-  expect(getMediaAssetBlobMock.mock.calls).toEqual([['inline-original'], ['inline-original']]);
+  expect(getMediaAssetBlobMock.mock.calls).toEqual([
+    ['inline-original', undefined],
+    ['inline-original', undefined],
+  ]);
   expect(URL.createObjectURL).toHaveBeenCalledExactlyOnceWith(original);
   expect(clickedFilename).toBe('original.png');
   expect(writeBrowserClipboardItemsMock).toHaveBeenCalledWith([

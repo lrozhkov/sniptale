@@ -43,6 +43,8 @@ vi.mock('../../../features/web-snapshot/screenshot-validation', async (importOri
   validateWebSnapshotScreenshotBlob: validateWebSnapshotScreenshotBlobMock,
 }));
 
+import { MissingAssetObjectError } from '../../../composition/persistence/assets';
+import { createImageProjectItem } from '../test-support/items';
 import { useGalleryPreviewState } from './useGalleryPreviewState';
 
 let container: HTMLDivElement | null = null;
@@ -123,7 +125,7 @@ it('uses the durable screenshot object for web snapshot previews', async () => {
   });
   await flushEffects();
 
-  expect(getWebSnapshotScreenshotFileMock).toHaveBeenCalledWith('snapshot-1');
+  expect(getWebSnapshotScreenshotFileMock).toHaveBeenCalledWith('snapshot-1', { recover: false });
   expect(validateWebSnapshotScreenshotBlobMock).toHaveBeenCalledWith(thumbnail);
   expect(getMediaAssetBlobMock).not.toHaveBeenCalled();
   expect(URL.createObjectURL).toHaveBeenCalledWith(thumbnail);
@@ -168,6 +170,31 @@ it.each([
   expect(latest()?.state.session.url).toBeNull();
 });
 
+it.each([
+  { error: new MissingAssetObjectError('asset-1'), status: 'missing' },
+  { error: new DOMException('Missing file', 'NotFoundError'), status: 'missing' },
+  { error: new Error('Invalid file size'), status: 'error' },
+])('classifies an asset read failure as $status', async ({ error, status }) => {
+  getMediaAssetBlobMock.mockRejectedValueOnce(error);
+  const values: ReturnType<typeof useGalleryPreviewState>[] = [];
+  act(() => root?.render(<HookProbe onValue={(value) => values.push(value)} />));
+  act(() => {
+    values.at(-1)?.actions.setPreview({
+      inspectorCollapsed: false,
+      item: {
+        ...createItem(),
+        kind: 'video',
+        source: { kind: 'recording', recordingId: 'rec-1' },
+      },
+      url: null,
+    });
+  });
+  await flushEffects();
+
+  expect(getMediaAssetBlobMock).toHaveBeenCalledWith('asset-1', { throwOnUnreadable: true });
+  expect(values.at(-1)?.state.session.loadStatus).toBe(status);
+});
+
 afterEach(() => {
   act(() => {
     root?.unmount();
@@ -193,12 +220,48 @@ it('loads preview blobs and seeds filename and tag drafts from the selected item
   });
   await flushEffects();
 
-  expect(getAggregatePreviewBlobMock).toHaveBeenCalledWith({ id: 'asset-1', kind: 'image' });
+  expect(getAggregatePreviewBlobMock).toHaveBeenCalledWith(
+    { id: 'asset-1', kind: 'image' },
+    { throwOnUnreadable: true }
+  );
   expect(latest()?.state.draft.filename).toBe('preview.png');
   expect(latest()?.state.draft.tags).toEqual(['alpha']);
   expect(latest()?.state.session.url).toBe('blob:preview');
   expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
 });
+
+it.each([
+  { item: createImageProjectItem(), aggregateId: 'image-edit' },
+  ...(['image', 'screenshot'] as const).map((kind) => ({
+    item: {
+      ...createItem(),
+      kind,
+      imageContentState: 'edited' as const,
+      source: { kind: 'stored-asset' as const, assetId: 'original-image' },
+    },
+    aggregateId: 'asset-1',
+  })),
+])(
+  'diagnoses an invalid $item.kind presentation for $aggregateId',
+  async ({ item, aggregateId }) => {
+    const values: ReturnType<typeof useGalleryPreviewState>[] = [];
+    getAggregatePreviewBlobMock.mockRejectedValueOnce(
+      new Error('Aggregate preview metadata is invalid.')
+    );
+    act(() => root?.render(<HookProbe onValue={(value) => values.push(value)} />));
+    act(() => {
+      values.at(-1)?.actions.setPreview({ inspectorCollapsed: false, item, url: null });
+    });
+    await flushEffects();
+
+    expect(getAggregatePreviewBlobMock).toHaveBeenCalledWith(
+      { id: aggregateId, kind: 'image' },
+      { throwOnUnreadable: true }
+    );
+    expect(getMediaAssetBlobMock).not.toHaveBeenCalled();
+    expect(values.at(-1)?.state.session.loadStatus).toBe('error');
+  }
+);
 
 it.each(['original', 'edited'] as const)(
   'reads inline %s image bytes only when they can represent the preview',
@@ -219,9 +282,19 @@ it.each(['original', 'edited'] as const)(
     await flushEffects();
 
     if (imageContentState === 'original') {
-      expect(getMediaAssetBlobMock).toHaveBeenCalledExactlyOnceWith('asset-1');
+      expect(getAggregatePreviewBlobMock).toHaveBeenCalledWith(
+        { id: 'asset-1', kind: 'image' },
+        undefined
+      );
+      expect(getMediaAssetBlobMock).toHaveBeenCalledExactlyOnceWith('asset-1', {
+        throwOnUnreadable: true,
+      });
       expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
     } else {
+      expect(getAggregatePreviewBlobMock).toHaveBeenCalledWith(
+        { id: 'asset-1', kind: 'image' },
+        { throwOnUnreadable: true }
+      );
       expect(getMediaAssetBlobMock).not.toHaveBeenCalled();
       expect(URL.createObjectURL).not.toHaveBeenCalled();
     }
@@ -349,7 +422,7 @@ it('loads a scenario image preview from its stored asset', async () => {
   });
   await flushEffects();
 
-  expect(getMediaAssetBlobMock).toHaveBeenCalledWith('asset-1');
+  expect(getMediaAssetBlobMock).toHaveBeenCalledWith('asset-1', { throwOnUnreadable: true });
   expect(getAggregatePreviewBlobMock).not.toHaveBeenCalled();
   expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
   expect(latest()?.state.session.url).toBe('blob:preview');

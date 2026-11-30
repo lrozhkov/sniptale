@@ -530,6 +530,28 @@ describe('projects-db asset save and read flows', () => {
     });
   });
 
+  it('preserves a missing published project asset file for a diagnostic preview', async () => {
+    const { getProjectAsset } = await importProjectsDbModule();
+    const entry = createProjectAssetEntry();
+    const options = { throwOnUnreadable: true };
+    projectsDbMocks.dbGetMock.mockResolvedValueOnce(entry).mockResolvedValueOnce(undefined);
+    await expect(getProjectAsset(entry.id, options)).rejects.toMatchObject({
+      name: 'MissingAssetObjectError',
+    });
+
+    projectsDbMocks.dbGetMock.mockResolvedValueOnce(entry).mockResolvedValueOnce({
+      assetId: entry.assetId,
+      createdAt: 1,
+      location: { kind: 'opfs', objectKey: `objects/${entry.assetId}` },
+      mimeType: entry.mimeType,
+      sha256: null,
+      size: entry.size,
+    });
+    const failure = new DOMException('Missing file', 'NotFoundError');
+    projectsDbMocks.readAssetFileMock.mockRejectedValueOnce(failure);
+    await expect(getProjectAsset(entry.id, options)).rejects.toBe(failure);
+  });
+
   it('reports IndexedDB failures as unavailable instead of logical absence', async () => {
     const { getProjectAsset } = await importProjectsDbModule();
     projectsDbMocks.dbGetMock.mockRejectedValueOnce(new Error('IndexedDB unavailable'));

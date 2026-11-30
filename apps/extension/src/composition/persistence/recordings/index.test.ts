@@ -98,6 +98,14 @@ describe('recordings catalog', () => {
     await expect(getRecording(stored.id)).resolves.toBeUndefined();
   });
 
+  it('reports the actual object failure to a diagnostic reader', async () => {
+    const failure = new Error('Object size mismatch');
+    mocks.dbGet.mockResolvedValueOnce(stored).mockResolvedValueOnce(ref);
+    mocks.readFile.mockRejectedValueOnce(failure);
+
+    await expect(getRecording(stored.id, { throwOnUnreadable: true })).rejects.toBe(failure);
+  });
+
   it('lists metadata without reading OPFS objects', async () => {
     const recordingGroup = {
       dimensions: { height: 720, width: 1280 },

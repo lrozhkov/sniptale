@@ -249,6 +249,23 @@ it('fails closed when export metadata, ref, or OPFS object is unavailable', asyn
   await expect(getProjectExport(entry.id)).resolves.toBeUndefined();
 });
 
+it('reports the actual export object failure to a diagnostic reader', async () => {
+  const { getProjectExport } = await import('./index');
+  const entry = createProjectExportEntry();
+  exportMocks.dbGetMock.mockResolvedValueOnce(entry).mockResolvedValueOnce({
+    assetId: entry.assetId,
+    createdAt: 1,
+    location: { kind: 'opfs', objectKey: `objects/${entry.assetId}` },
+    mimeType: 'video/mp4',
+    sha256: null,
+    size: entry.size,
+  });
+  const failure = new Error('Object size mismatch');
+  exportMocks.readAssetFileMock.mockRejectedValueOnce(failure);
+
+  await expect(getProjectExport(entry.id, { throwOnUnreadable: true })).rejects.toBe(failure);
+});
+
 it('preserves mirror evidence when the source export is already absent', async () => {
   const { deleteProjectExport } = await import('./index');
   exportMocks.dbGetMock.mockResolvedValueOnce(undefined);

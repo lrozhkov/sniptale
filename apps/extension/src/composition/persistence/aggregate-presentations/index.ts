@@ -23,14 +23,18 @@ import { parseScenarioProjectEntry } from '../scenario/read-guards';
 export * from './contracts';
 
 export async function getAggregatePresentation(
-  ref: AggregateRef
+  ref: AggregateRef,
+  options?: { throwOnUnreadable?: boolean }
 ): Promise<AggregatePresentationEntry | undefined> {
   const db = await initDB();
-  return (
-    parseAggregatePresentationEntry(
-      await db.get(AGGREGATE_PRESENTATIONS_STORE, createAggregatePresentationKey(ref))
-    ) ?? undefined
+  const raw: unknown = await db.get(
+    AGGREGATE_PRESENTATIONS_STORE,
+    createAggregatePresentationKey(ref)
   );
+  const entry = parseAggregatePresentationEntry(raw);
+  if (options?.throwOnUnreadable && !entry && raw !== undefined)
+    throw new Error('Aggregate preview metadata is invalid.');
+  return entry ?? undefined;
 }
 
 export async function listAggregatePresentations(): Promise<AggregatePresentationEntry[]> {
@@ -46,8 +50,11 @@ export async function deleteAggregatePresentation(ref: AggregateRef): Promise<vo
   );
 }
 
-export async function getAggregatePreviewBlob(ref: AggregateRef): Promise<Blob | undefined> {
-  return (await getAggregatePresentation(ref))?.previewBlob;
+export async function getAggregatePreviewBlob(
+  ref: AggregateRef,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<Blob | undefined> {
+  return (await getAggregatePresentation(ref, options))?.previewBlob;
 }
 
 export async function commitProjectAggregatePresentation(args: {

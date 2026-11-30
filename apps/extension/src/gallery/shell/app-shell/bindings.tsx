@@ -106,6 +106,21 @@ function buildGalleryPreviewHandlers(
   return {
     onPreviewPresented: (presentation: GalleryPreviewPresentation) =>
       controller.actions.preview.acknowledgePresented?.(presentation),
+    onPreviewRetry: (itemId: string, requestRevision: number | undefined) =>
+      controller.actions.preview.setPreview((previous) => {
+        if (
+          previous.item?.id !== itemId ||
+          previous.requestRevision !== requestRevision ||
+          (previous.loadStatus !== 'missing' && previous.loadStatus !== 'error')
+        )
+          return previous;
+        return {
+          ...previous,
+          url: null,
+          loadStatus: 'loading',
+          requestRevision: (requestRevision ?? 0) + 1,
+        };
+      }),
     onPreviewClose: () => {
       if (isReadOnlyTrashPreview(controller)) {
         openPreview(controller, null, { inspectorCollapsed: false });

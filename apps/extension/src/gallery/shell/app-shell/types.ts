@@ -59,6 +59,7 @@ export interface GalleryAppLayoutProps {
   ) => Promise<MediaHubLocalBackupSummary>;
   onImport: (strategy: MediaHubImportConflictStrategy) => void;
   onPreviewPresented?: ((presentation: GalleryPreviewPresentation) => void) | undefined;
+  onPreviewRetry?: (itemId: string, requestRevision: number | undefined) => void;
   onPreviewClose: () => void;
   onPreviewInspectorToggle: () => void;
   onFilenameChange: Dispatch<SetStateAction<string>>;

@@ -65,6 +65,7 @@ import {
   createAssetPublicationJournal,
   cancelAssetPublication,
   discardPreparedAsset,
+  MissingAssetObjectError,
   parseAssetRef,
   parseAssetOwner,
   publishReadyJournalWithRetry,
@@ -848,7 +849,10 @@ export async function saveProjectAsset(
   }
 }
 
-export async function getProjectAsset(id: string): Promise<ProjectAssetReadResult> {
+export async function getProjectAsset(
+  id: string,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<ProjectAssetReadResult> {
   let db: Awaited<ReturnType<typeof initDB>>;
   let storedEntry: unknown;
   try {
@@ -867,11 +871,14 @@ export async function getProjectAsset(id: string): Promise<ProjectAssetReadResul
   } catch {
     return { reason: 'asset-reference-unavailable', status: 'unavailable' };
   }
+  if (options?.throwOnUnreadable && storedRef === undefined)
+    throw new MissingAssetObjectError(entry.assetId);
   const ref = parseAssetRef(storedRef);
   if (!ref) return { reason: 'invalid-asset-reference', status: 'invalid' };
   try {
     return { entry: { ...entry, file: await readAssetFile(ref, id) }, status: 'ready' };
-  } catch {
+  } catch (error) {
+    if (options?.throwOnUnreadable) throw error;
     return { reason: 'asset-file-unavailable', status: 'unavailable' };
   }
 }

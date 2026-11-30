@@ -57,6 +57,37 @@ it('hydrates package and screenshot reads from their declared OPFS refs', async 
   );
 });
 
+it('reads a committed screenshot without replaying unrelated publications', async () => {
+  mocks.get
+    .mockResolvedValueOnce(createStoredRecord())
+    .mockResolvedValueOnce(createRef('screenshot-asset', 3, 'image/png'));
+  const blob = new File(['png'], 'screenshot.png', { type: 'image/png' });
+  mocks.readAssetFile.mockResolvedValueOnce(blob);
+  const { getWebSnapshotScreenshotFile } = await import('./read');
+
+  await expect(getWebSnapshotScreenshotFile('snapshot-1', { recover: false })).resolves.toBe(blob);
+  expect(mocks.recover).not.toHaveBeenCalled();
+  expect(mocks.get.mock.calls).toEqual([
+    ['web_snapshots', 'snapshot-1'],
+    ['asset_refs', 'screenshot-asset'],
+  ]);
+});
+
+it('distinguishes an absent screenshot reference from an invalid committed snapshot', async () => {
+  const { getWebSnapshotScreenshotFile } = await import('./read');
+  const options = { recover: false };
+  mocks.get.mockResolvedValueOnce(createStoredRecord()).mockResolvedValueOnce(undefined);
+  await expect(getWebSnapshotScreenshotFile('snapshot-1', options)).rejects.toMatchObject({
+    name: 'MissingAssetObjectError',
+  });
+
+  mocks.get.mockResolvedValueOnce({ id: 'snapshot-1' });
+  await expect(getWebSnapshotScreenshotFile('snapshot-1', options)).rejects.toThrow(
+    'Web snapshot metadata is invalid.'
+  );
+  expect(mocks.recover).not.toHaveBeenCalled();
+});
+
 it('fails closed when metadata points to a missing asset ref', async () => {
   mocks.get.mockImplementation(async (store: string) =>
     store === 'web_snapshots' ? createStoredRecord() : undefined
