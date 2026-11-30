@@ -1,8 +1,9 @@
-vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../scenario/aggregate-mutations')>()),
-  recoverScenarioAssetPublications: vi.fn().mockResolvedValue(0),
-}));
 import { beforeEach, expect, it, vi } from 'vitest';
+
+vi.mock('../assets/recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../assets/recovery')>()),
+  recoverStandaloneAssetPublicationGroups: vi.fn().mockResolvedValue(0),
+}));
 
 vi.mock('../assets', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../assets')>()),
@@ -17,19 +18,6 @@ const persistenceMocks = vi.hoisted(() => ({
   readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
-}));
-
-vi.mock('../projects/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverProjectMediaPublications: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../recordings/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverRecordingAssetPublications: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../image-aggregates/mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../image-aggregates/mutations')>()),
-  recoverImageWorkspacePublications: vi.fn().mockResolvedValue(0),
 }));
 
 vi.mock('../infrastructure/indexed-db/mutation', () => ({

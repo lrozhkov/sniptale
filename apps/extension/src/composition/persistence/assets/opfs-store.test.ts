@@ -687,6 +687,30 @@ it('enumerates committed journals while a zero-byte handle awaits stream close',
   await expect(listReadyJournals(harness.options)).resolves.toEqual([committed, pending]);
 });
 
+it('refuses a ready file that declares another journal identity', async () => {
+  const harness = createHarness();
+  const journal = {
+    assetRefs: [],
+    createdAt: 2,
+    domain: 'project-assets',
+    journalId: 'project-journal',
+    payload: {},
+  };
+  await writeReadyJournal(journal, harness.options);
+  const assetRoot = await harness.root.getDirectoryHandle(ASSET_ROOT_DIRECTORY_NAME);
+  const ready = await assetRoot.getDirectoryHandle('ready');
+  const mismatched = await ready.getFileHandle('recording-journal', { create: true });
+  const stream = await mismatched.createWritable();
+  await stream.write(JSON.stringify({ ...journal, domain: 'recording-assets', createdAt: 1 }));
+  await stream.close();
+
+  await expect(listReadyJournals(harness.options)).rejects.toThrow(
+    'Invalid ready journal binding.'
+  );
+  await expect(ready.getFileHandle('project-journal')).resolves.toBeDefined();
+  await expect(ready.getFileHandle('recording-journal')).resolves.toBeDefined();
+});
+
 it.each(['{', ' '])(
   'retains objects when nonempty journal JSON is corrupt: %j',
   async (contents) => {

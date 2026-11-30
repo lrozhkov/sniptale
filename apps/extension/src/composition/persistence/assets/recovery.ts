@@ -19,8 +19,17 @@ import {
   type DurableAssetLifecyclePermit,
 } from '../infrastructure/mutation-barrier';
 
-export async function recoverStandaloneAssetPublications(
+export function recoverStandaloneAssetPublications(
   adapters: readonly AssetPublicationAdapter[],
+  transitionPermit?: PersistenceMutationTransitionPermit,
+  signal?: AbortSignal
+): Promise<number> {
+  return recoverStandaloneAssetPublicationGroups([adapters], transitionPermit, signal);
+}
+
+/** Replay ordered groups from one ready snapshot under the same lifecycle permit. */
+export async function recoverStandaloneAssetPublicationGroups(
+  groups: readonly (readonly AssetPublicationAdapter[])[],
   transitionPermit?: PersistenceMutationTransitionPermit,
   signal?: AbortSignal
 ): Promise<number> {
@@ -30,11 +39,16 @@ export async function recoverStandaloneAssetPublications(
   await initDB();
   return runWithPersistenceMutationTransitionRecovery(transitionPermit, (activeTransition) => {
     if (signal?.aborted) return 0;
-    return runWithDurableAssetLifecycleLock(async (permit) =>
-      signal?.aborted
-        ? 0
-        : recoverStandaloneJournals(adapters, await listReadyJournals(), permit, activeTransition)
-    );
+    return runWithDurableAssetLifecycleLock(async (permit) => {
+      if (signal?.aborted) return 0;
+      const journals = await listReadyJournals();
+      let recovered = 0;
+      for (const adapters of groups) {
+        if (signal?.aborted) break;
+        recovered += await recoverStandaloneJournals(adapters, journals, permit, activeTransition);
+      }
+      return recovered;
+    });
   });
 }
 

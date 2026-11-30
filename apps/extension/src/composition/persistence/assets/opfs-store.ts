@@ -617,14 +617,16 @@ export async function listReadyJournals(
     throw new Error('Asset journal enumeration is unavailable.');
   }
   const journals: AssetReadyJournal[] = [];
-  for await (const [, handle] of ready.entries()) {
+  for await (const [name, handle] of ready.entries()) {
     if (handle.kind !== 'file') continue;
     const file = await (handle as FileSystemFileHandle).getFile();
     // A newly created handle remains empty until its writable stream commits on close.
     // Page termination can leave that uncommitted handle behind; it owns no ready metadata.
     if (file.size === 0) continue;
     const parsed = parseAssetReadyJournal(JSON.parse(await file.text()) as unknown);
-    if (parsed) journals.push(parsed);
+    if (!parsed) continue;
+    if (parsed.journalId !== name) throw new Error('Invalid ready journal binding.');
+    journals.push(parsed);
   }
   return journals.sort((left, right) => left.createdAt - right.createdAt);
 }

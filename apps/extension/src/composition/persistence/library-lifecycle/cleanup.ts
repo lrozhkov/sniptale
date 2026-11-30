@@ -5,7 +5,8 @@ import {
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { runWithLibraryTrashMutation } from './trash';
 import { runWithDurableAssetLifecycleLock } from '../infrastructure/mutation-barrier';
-import { recoverScenarioAssetPublications } from '../scenario/aggregate-mutations';
+import { scenarioAssetPublicationAdapter } from '../scenario/aggregate-mutations';
+import { recoverStandaloneAssetPublicationGroups } from '../assets/recovery';
 import { recoverMediaSourcePublications } from '../media-library/delete-cascade.recovery';
 import { MediaAssetDeletionBlockedError } from '../media-library/deletion-errors';
 import { createMaintenanceLog } from './maintenance-log';
@@ -43,9 +44,12 @@ import {
 } from '../media-library/dependencies';
 import { parseVideoWorkspace } from '../review-workspaces/parser';
 import { repairTemporaryProjectLifecycles } from './project-retention';
-import { recoverRecordingAssetPublications } from '../recordings/asset-publication';
-import { recoverProjectMediaPublications } from '../projects/asset-publication';
-import { recoverImageWorkspacePublications } from '../image-aggregates/mutations';
+import { recordingAssetPublicationAdapter } from '../recordings/asset-publication';
+import {
+  projectAssetPublicationAdapter,
+  projectExportPublicationAdapter,
+} from '../projects/asset-publication';
+import { imageWorkspacePublicationAdapter } from '../image-aggregates/mutations';
 
 const maintenanceLog = createMaintenanceLog();
 interface ExpiryCandidate {
@@ -96,13 +100,16 @@ export async function cleanupDrafts(args: {
 }): Promise<DraftCleanupResult> {
   const empty = { movedCount: 0, movedIds: [], retainedCount: 0 };
   if (args.signal?.aborted) return empty;
-  await recoverRecordingAssetPublications();
-  if (args.signal?.aborted) return empty;
-  await recoverProjectMediaPublications();
-  if (args.signal?.aborted) return empty;
-  await recoverImageWorkspacePublications();
-  if (args.signal?.aborted) return empty;
-  await recoverScenarioAssetPublications();
+  await recoverStandaloneAssetPublicationGroups(
+    [
+      [recordingAssetPublicationAdapter],
+      [projectAssetPublicationAdapter, projectExportPublicationAdapter],
+      [imageWorkspacePublicationAdapter],
+      [scenarioAssetPublicationAdapter],
+    ],
+    undefined,
+    args.signal
+  );
   if (args.signal?.aborted) return empty;
   const now = args.now ?? Date.now();
   await repairTemporaryProjectLifecycles(args.now, args.signal);

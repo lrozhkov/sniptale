@@ -3,6 +3,11 @@ import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.te
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 
+vi.mock('../assets/recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../assets/recovery')>()),
+  recoverStandaloneAssetPublicationGroups: persistenceMocks.recoverPublications,
+}));
+
 vi.mock('./project-retention', () => ({
   repairTemporaryProjectLifecycles: vi.fn().mockResolvedValue(0),
 }));
@@ -17,28 +22,8 @@ const persistenceMocks = vi.hoisted(() => ({
   readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
-  recoverProjectMediaPublications: vi.fn(),
-  recoverImageWorkspacePublications: vi.fn(),
-  recoverRecordingAssetPublications: vi.fn(),
-  recoverScenarioAssetPublications: vi.fn(),
   completePhysicalDeleteOperation: vi.fn(),
-}));
-
-vi.mock('../projects/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverProjectMediaPublications: persistenceMocks.recoverProjectMediaPublications,
-}));
-vi.mock('../recordings/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverRecordingAssetPublications: persistenceMocks.recoverRecordingAssetPublications,
-}));
-vi.mock('../image-aggregates/mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../image-aggregates/mutations')>()),
-  recoverImageWorkspacePublications: persistenceMocks.recoverImageWorkspacePublications,
-}));
-vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../scenario/aggregate-mutations')>()),
-  recoverScenarioAssetPublications: persistenceMocks.recoverScenarioAssetPublications,
+  recoverPublications: vi.fn(),
 }));
 
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
@@ -73,34 +58,18 @@ beforeEach(() => {
   vi.clearAllMocks();
   persistenceMocks.readMediaCandidates.mockResolvedValue([]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
-  persistenceMocks.recoverProjectMediaPublications.mockResolvedValue(0);
-  persistenceMocks.recoverImageWorkspacePublications.mockResolvedValue(0);
-  persistenceMocks.recoverRecordingAssetPublications.mockResolvedValue(0);
-  persistenceMocks.recoverScenarioAssetPublications.mockResolvedValue(0);
+  persistenceMocks.recoverPublications.mockResolvedValue(0);
   persistenceMocks.completePhysicalDeleteOperation.mockResolvedValue(undefined);
 });
 
-it('does not begin lifecycle cleanup while retained project journals cannot drain', async () => {
-  persistenceMocks.recoverProjectMediaPublications.mockRejectedValueOnce(
+it('does not begin lifecycle cleanup while standalone journals cannot drain', async () => {
+  persistenceMocks.recoverPublications.mockRejectedValueOnce(
     new Error('ready journal replay failed')
   );
 
   await expect(
     cleanupDrafts({ includeUnexpired: true, now: 2, policy: DEFAULT_LOCAL_STORAGE_POLICY })
   ).rejects.toThrow('ready journal replay failed');
-
-  expect(persistenceMocks.readMediaCandidates).not.toHaveBeenCalled();
-  expect(persistenceMocks.runWithIndexedDbMutation).not.toHaveBeenCalled();
-});
-
-it('does not begin lifecycle cleanup while retained image workspace journals cannot drain', async () => {
-  persistenceMocks.recoverImageWorkspacePublications.mockRejectedValueOnce(
-    new Error('image workspace journal replay failed')
-  );
-
-  await expect(
-    cleanupDrafts({ includeUnexpired: true, now: 2, policy: DEFAULT_LOCAL_STORAGE_POLICY })
-  ).rejects.toThrow('image workspace journal replay failed');
 
   expect(persistenceMocks.readMediaCandidates).not.toHaveBeenCalled();
   expect(persistenceMocks.runWithIndexedDbMutation).not.toHaveBeenCalled();

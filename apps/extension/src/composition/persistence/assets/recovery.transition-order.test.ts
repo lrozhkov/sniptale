@@ -457,6 +457,82 @@ it('lets a queued cold-start admission settle once standalone recovery releases 
   expect(admission).toHaveBeenCalledOnce();
 });
 
+it('replays one snapshot in group order while a competing writer waits', async () => {
+  const { barrier, recovery } = await importFreshModules();
+  barrier.installPersistenceLockManagerForTests(recorder.manager);
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const order: string[] = [];
+  mocks.listReadyJournals.mockResolvedValueOnce([
+    createJournal({ domain: 'project-export', journalId: 'export', createdAt: 1 }),
+    createJournal({ domain: 'project-asset', journalId: 'asset', createdAt: 2 }),
+    createJournal({ domain: 'recording', journalId: 'recording', createdAt: 3 }),
+    createJournal({ domain: 'unrelated', journalId: 'unrelated', createdAt: 4 }),
+    createJournal({
+      domain: 'recording',
+      journalId: 'composite',
+      createdAt: 5,
+      operationId: 'operation',
+    }),
+  ]);
+  const publish = async (journal: AssetReadyJournal) => {
+    order.push(journal.journalId);
+  };
+  const recovered = recovery.recoverStandaloneAssetPublicationGroups([
+    [
+      {
+        domain: 'recording',
+        publish: async (journal) => {
+          entered.resolve();
+          await release.promise;
+          await publish(journal);
+        },
+      },
+    ],
+    [
+      { domain: 'project-asset', publish },
+      { domain: 'project-export', publish },
+    ],
+  ]);
+  await entered.promise;
+  const writer = barrier.runWithDurableAssetLifecycleLock(async () => {
+    order.push('writer');
+  });
+  release.resolve();
+  await expect(recovered).resolves.toBe(3);
+  await writer;
+  expect(order).toEqual(['recording', 'export', 'asset', 'writer']);
+  expect(mocks.listReadyJournals).toHaveBeenCalledOnce();
+  expect(mocks.deleteReadyJournal.mock.calls).toEqual([['recording'], ['export'], ['asset']]);
+});
+
+it('settles an admitted group on cancellation and retries with fresh journal evidence', async () => {
+  const { barrier, recovery } = await importFreshModules();
+  barrier.installPersistenceLockManagerForTests(recorder.manager);
+  const abort = new AbortController();
+  const image = createJournal({ domain: 'image', journalId: 'image' });
+  const scenario = createJournal({ domain: 'scenario', journalId: 'scenario' });
+  mocks.listReadyJournals
+    .mockResolvedValueOnce([image, scenario])
+    .mockResolvedValueOnce([scenario])
+    .mockResolvedValueOnce([scenario]);
+  const imagePublish = vi.fn(async () => abort.abort());
+  const scenarioPublish = vi.fn(async () => undefined).mockRejectedValueOnce(new Error('refused'));
+  const groups = [
+    [{ domain: 'image', publish: imagePublish }],
+    [{ domain: 'scenario', publish: scenarioPublish }],
+  ];
+  await expect(
+    recovery.recoverStandaloneAssetPublicationGroups(groups, undefined, abort.signal)
+  ).resolves.toBe(1);
+  expect(scenarioPublish).not.toHaveBeenCalled();
+  await expect(recovery.recoverStandaloneAssetPublicationGroups(groups)).rejects.toThrow('refused');
+  expect(mocks.deleteReadyJournal.mock.calls).toEqual([['image']]);
+  await expect(recovery.recoverStandaloneAssetPublicationGroups(groups)).resolves.toBe(1);
+  expect(imagePublish).toHaveBeenCalledOnce();
+  expect(mocks.deleteReadyJournal.mock.calls).toEqual([['image'], ['scenario']]);
+});
+
 it('does not read ready journals when Gallery cancels before the queued lifecycle grant', async () => {
   const { barrier, core, recovery } = await importFreshModules();
   barrier.installPersistenceLockManagerForTests(recorder.manager);

@@ -1,12 +1,13 @@
 import { projectRowReferenceKeys } from '../assets/retention-index-projection';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { restoreStoredItemsFromTrash } from './trash';
-vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../scenario/aggregate-mutations')>()),
-  recoverScenarioAssetPublications: vi.fn().mockResolvedValue(0),
-}));
 import { betaV1Fixture } from '../infrastructure/indexed-db/fixtures/beta-v1';
 import { beforeEach, expect, it, vi } from 'vitest';
+
+vi.mock('../assets/recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../assets/recovery')>()),
+  recoverStandaloneAssetPublicationGroups: vi.fn().mockResolvedValue(0),
+}));
 
 vi.mock('./project-retention', () => ({
   repairTemporaryProjectLifecycles: vi.fn().mockResolvedValue(0),
@@ -20,19 +21,6 @@ const persistenceMocks = vi.hoisted(() => ({
   readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
-}));
-
-vi.mock('../projects/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverProjectMediaPublications: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../recordings/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverRecordingAssetPublications: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../image-aggregates/mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../image-aggregates/mutations')>()),
-  recoverImageWorkspacePublications: vi.fn().mockResolvedValue(0),
 }));
 
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
@@ -354,38 +342,27 @@ it('retains independently trashed media and its legacy video project', async () 
 });
 
 it('does not start recovery or deletion for cancelled maintenance', async () => {
-  const { recoverRecordingAssetPublications } = await import('../recordings/asset-publication');
+  const { recoverStandaloneAssetPublicationGroups } = await import('../assets/recovery');
   const abort = new AbortController();
   abort.abort();
   await expect(
     cleanupDrafts({ policy: DEFAULT_LOCAL_STORAGE_POLICY, signal: abort.signal })
   ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
-  expect(recoverRecordingAssetPublications).not.toHaveBeenCalled();
+  expect(recoverStandaloneAssetPublicationGroups).not.toHaveBeenCalled();
 });
 
-it.each(['recording', 'project', 'image'] as const)(
-  'cancels after %s recovery without starting retention scans',
-  async (phase) => {
-    const { recoverRecordingAssetPublications } = await import('../recordings/asset-publication');
-    const { recoverProjectMediaPublications } = await import('../projects/asset-publication');
-    const { recoverImageWorkspacePublications } = await import('../image-aggregates/mutations');
-    const abort = new AbortController();
-    const recover =
-      phase === 'recording'
-        ? recoverRecordingAssetPublications
-        : phase === 'project'
-          ? recoverProjectMediaPublications
-          : recoverImageWorkspacePublications;
-    vi.mocked(recover).mockImplementationOnce(async () => {
-      abort.abort();
-      return 0;
-    });
-    await expect(
-      cleanupDrafts({ policy: DEFAULT_LOCAL_STORAGE_POLICY, signal: abort.signal })
-    ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
-    expect(persistenceMocks.readMediaCandidates).not.toHaveBeenCalled();
-  }
-);
+it('cancels after publication recovery without starting retention scans', async () => {
+  const { recoverStandaloneAssetPublicationGroups } = await import('../assets/recovery');
+  const abort = new AbortController();
+  vi.mocked(recoverStandaloneAssetPublicationGroups).mockImplementationOnce(async () => {
+    abort.abort();
+    return 0;
+  });
+  await expect(
+    cleanupDrafts({ policy: DEFAULT_LOCAL_STORAGE_POLICY, signal: abort.signal })
+  ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
+  expect(persistenceMocks.readMediaCandidates).not.toHaveBeenCalled();
+});
 
 it('cancels candidate deletion when discovery completes after cancellation', async () => {
   const abort = new AbortController();

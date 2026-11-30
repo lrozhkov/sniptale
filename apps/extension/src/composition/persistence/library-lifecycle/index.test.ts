@@ -3,6 +3,11 @@ import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.te
 import { createMediaLibraryEntry } from '../projects/index.storage.test-support';
 import type { MediaLibraryEntry } from '../media-library/contracts';
 
+vi.mock('../assets/recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../assets/recovery')>()),
+  recoverStandaloneAssetPublicationGroups: vi.fn().mockResolvedValue(0),
+}));
+
 vi.mock('./project-retention', () => ({
   repairTemporaryProjectLifecycles: vi.fn().mockResolvedValue(0),
 }));
@@ -21,7 +26,7 @@ const persistenceMocks = vi.hoisted(() => ({
   listMediaLibrary: vi.fn(),
   readMediaCandidates: vi.fn(),
   listScenarioAssets: vi.fn(),
-  listScenarioExports: vi.fn(),
+  listScenarioExportsByProject: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   listStoredScenarioStepEditorDocuments: vi.fn(),
   listVideoProjectEntries: vi.fn(),
@@ -79,7 +84,7 @@ vi.mock('../projects', async (importOriginal) => ({
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
   listScenarioAssets: persistenceMocks.listScenarioAssets,
-  listScenarioExports: persistenceMocks.listScenarioExports,
+  listScenarioExportsByProject: persistenceMocks.listScenarioExportsByProject,
   listScenarioProjectEntries: persistenceMocks.listScenarioProjectEntries,
 }));
 import {
@@ -130,7 +135,7 @@ beforeEach(() => {
   persistenceMocks.listMediaLibrary.mockResolvedValue([]);
   persistenceMocks.readMediaCandidates.mockResolvedValue([]);
   persistenceMocks.listScenarioAssets.mockResolvedValue([]);
-  persistenceMocks.listScenarioExports.mockResolvedValue([]);
+  persistenceMocks.listScenarioExportsByProject.mockResolvedValue(new Map());
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
   persistenceMocks.listStoredScenarioStepEditorDocuments.mockResolvedValue([]);
   persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
@@ -333,7 +338,9 @@ describe('library lifecycle cleanup and usage', () => {
         ),
       })
     );
-    persistenceMocks.listScenarioExports.mockResolvedValue([{ size: 3 }]);
+    persistenceMocks.listScenarioExportsByProject.mockResolvedValue(
+      new Map([[scenario.id, [{ size: 3 }]]])
+    );
     const stepDocument = {
       createdAt: 1,
       document: createPersistedEditorDocumentFixture(

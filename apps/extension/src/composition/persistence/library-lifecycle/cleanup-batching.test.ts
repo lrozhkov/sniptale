@@ -23,6 +23,11 @@ const mocks = vi.hoisted(() => ({
   recoverSnapshot: vi.fn(),
   log: vi.fn(),
 }));
+vi.mock('../assets/recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../assets/recovery')>()),
+  recoverStandaloneAssetPublicationGroups: vi.fn().mockResolvedValue(0),
+}));
+
 vi.mock('./draft-candidates', async (original) => ({
   ...(await original<typeof import('./draft-candidates')>()),
   readDraftCandidatePages: mocks.pages,
@@ -33,18 +38,6 @@ vi.mock('../projects', async (original) => ({
 }));
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: mocks.mutate,
-}));
-vi.mock('../recordings/asset-publication', () => ({
-  recoverRecordingAssetPublications: async () => {},
-}));
-vi.mock('../projects/asset-publication', () => ({
-  recoverProjectMediaPublications: async () => {},
-}));
-vi.mock('../image-aggregates/mutations', () => ({
-  recoverImageWorkspacePublications: async () => {},
-}));
-vi.mock('../scenario/aggregate-mutations', () => ({
-  recoverScenarioAssetPublications: async () => {},
 }));
 vi.mock('./project-retention', () => ({ repairTemporaryProjectLifecycles: async () => {} }));
 vi.mock('../media-library/delete-cascade.recovery', () => ({
