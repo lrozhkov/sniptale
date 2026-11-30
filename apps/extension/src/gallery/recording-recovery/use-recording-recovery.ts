@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   listRecoverableRecordings,
   deleteRecoveryRecording,
+  isRecoveryActionSettled,
   prepareOriginalRecordingDownload,
   recoverRecording,
   type RecoveryRecording,
@@ -10,7 +11,7 @@ import {
 import { downloadGalleryBlob } from '../shared/download';
 
 type RecoveryAction = 'recover' | 'download' | 'delete';
-type RecoveryMessage = 'loadFailed' | 'actionFailed' | 'downloadFailed' | null;
+type RecoveryMessage = 'loadFailed' | 'actionFailed' | 'batchFailed' | 'downloadFailed' | null;
 interface RecoveryState {
   entries: RecoveryRecording[];
   loading: boolean;
@@ -51,22 +52,6 @@ async function performRecoveryAction(
   if (action === 'recover') await recoverRecording(entry, feedback.onProgress);
   else await deleteRecoveryRecording(entry.id, entry.incarnation);
   return true;
-}
-
-function completedRecoveryAction(
-  state: RecoveryState,
-  entry: RecoveryRecording,
-  action: RecoveryAction
-): RecoveryState {
-  if (action === 'download') return state;
-  return {
-    ...state,
-    entries: state.entries.filter(
-      (item) => item.id !== entry.id || item.incarnation !== entry.incarnation
-    ),
-    message: null,
-    progress: null,
-  };
 }
 
 export function useRecordingRecovery(disabled: boolean) {
@@ -113,8 +98,12 @@ export function useRecordingRecovery(disabled: boolean) {
     };
   }, [refresh]);
 
-  const run = async (entry: RecoveryRecording, action: RecoveryAction) => {
-    if (pending.current || disabled) return false;
+  const run = async (
+    entries: readonly RecoveryRecording[],
+    action: RecoveryAction,
+    failure: 'actionFailed' | 'batchFailed' = 'actionFailed'
+  ) => {
+    if (pending.current || disabled || !entries.length) return null;
     pending.current = true;
     const actionRevision = ++revision.current;
     setState((current) => ({
@@ -124,28 +113,56 @@ export function useRecordingRecovery(disabled: boolean) {
       message: null,
       progress: null,
     }));
+    const completed = new Map<string, string>();
     try {
-      const completed = await performRecoveryAction(entry, action, {
-        isMounted: () => alive.current,
-        report,
-        onProgress: (value) => {
-          if (!alive.current || !pending.current || revision.current !== actionRevision) return;
+      for (const entry of entries) {
+        if (!alive.current) break;
+        try {
+          const succeeded = await performRecoveryAction(entry, action, {
+            isMounted: () => alive.current,
+            report,
+            onProgress: (value) => {
+              if (!alive.current || !pending.current || revision.current !== actionRevision) return;
+              setState((current) => ({
+                ...current,
+                progress: { id: entry.id, incarnation: entry.incarnation, value },
+              }));
+            },
+          });
+          if (succeeded) completed.set(entry.id, entry.incarnation);
+        } catch {
+          if (
+            failure === 'batchFailed' &&
+            alive.current &&
+            (await isRecoveryActionSettled(entry).catch(() => false))
+          )
+            completed.set(entry.id, entry.incarnation);
+        }
+      }
+      const remaining = entries.filter(({ id, incarnation }) => completed.get(id) !== incarnation);
+      if (alive.current) {
+        if (action !== 'download') {
           setState((current) => ({
             ...current,
-            progress: { id: entry.id, incarnation: entry.incarnation, value },
+            entries: current.entries.filter(
+              (entry) => completed.get(entry.id) !== entry.incarnation
+            ),
           }));
-        },
-      });
-      if (completed && alive.current)
-        setState((current) => completedRecoveryAction(current, entry, action));
-      return completed;
-    } catch {
-      report('actionFailed');
-      return false;
+        }
+        if (remaining.length) report(failure);
+      }
+      return remaining;
     } finally {
       pending.current = false;
       if (alive.current) setState((current) => ({ ...current, busy: false, progress: null }));
     }
   };
-  return { ...state, refresh, run };
+  return {
+    ...state,
+    refresh,
+    run: async (entry: RecoveryRecording, action: RecoveryAction) =>
+      (await run([entry], action))?.length === 0,
+    runBatch: (entries: readonly RecoveryRecording[], action: 'recover' | 'delete') =>
+      run(entries, action, 'batchFailed'),
+  };
 }

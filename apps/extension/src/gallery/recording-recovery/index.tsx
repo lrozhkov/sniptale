@@ -1,12 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { ProductConfirmDialog } from '@sniptale/ui/product-feedback/confirm-dialog';
 import { translate, useAppLocale, formatDateTime, formatNumber } from '../../platform/i18n';
 import { formatBytes } from '../../platform/i18n/format-bytes';
-import type {
-  RecoveryRecording,
-  RecordingRecoveryProgress,
+import {
+  isRecoveryActionSettled,
+  type RecoveryRecording,
+  type RecordingRecoveryProgress,
 } from '../../workflows/video/recording-recovery';
 import { useRecordingRecovery } from './use-recording-recovery';
 
@@ -143,10 +144,12 @@ function RecoveryContents({
   state,
   locked,
   onDelete,
+  onDeleteAll,
 }: {
   state: ReturnType<typeof useRecordingRecovery>;
   locked: boolean;
   onDelete(entry: RecoveryRecording): void;
+  onDeleteAll(): void;
 }) {
   const actions = { locked, progress: state.progress, onAction: state.run, onDelete };
   return (
@@ -155,6 +158,25 @@ function RecoveryContents({
         {translate('gallery.recordingRecovery.description')}
       </p>
       <RecoveryStatus state={state} />
+      {state.entries.length ? (
+        <div className="my-2 flex flex-wrap gap-2">
+          <ProductActionButton
+            compact
+            disabled={locked || state.loading}
+            onClick={() => void state.runBatch(state.entries, 'recover')}
+          >
+            {translate('gallery.recordingRecovery.recoverAll')}
+          </ProductActionButton>
+          <ProductActionButton
+            compact
+            tone="danger"
+            disabled={locked || state.loading}
+            onClick={onDeleteAll}
+          >
+            {translate('gallery.recordingRecovery.deleteAll')}
+          </ProductActionButton>
+        </div>
+      ) : null}
       <RecoveryEntries entries={state.entries} {...actions} />
       <p className="mt-2 text-xs leading-4 text-[var(--sniptale-color-text-secondary)]">
         {translate('gallery.recordingRecovery.rawHint')}
@@ -175,9 +197,44 @@ function RecoveryContents({
 export function GalleryRecordingRecovery({ disabled = false }: { disabled?: boolean }) {
   const state = useRecordingRecovery(disabled);
   const [open, setOpen] = useState(true);
-  const [deleting, setDeleting] = useState<RecoveryRecording | null>(null);
+  const locale = useAppLocale();
+  const [deleting, setDeleting] = useState<
+    { kind: 'one'; entry: RecoveryRecording } | { kind: 'all'; entries: RecoveryRecording[] } | null
+  >(null);
+  const [deleteFailed, setDeleteFailed] = useState(false);
+  const batch = deleting?.kind === 'all' ? deleting : null;
+  const deleteLabel = translate(
+    batch ? 'gallery.recordingRecovery.deleteAll' : 'gallery.recordingRecovery.delete'
+  );
+  const deleteError = batch ? 'batchFailed' : 'actionFailed';
   const locked = disabled || state.busy;
-  if (!state.message && !state.entries.length) return null;
+  useEffect(() => {
+    if (!batch || state.loading || state.busy) return;
+    const currentIncarnations = new Map(
+      state.entries.map(({ id, incarnation }) => [id, incarnation])
+    );
+    const missing = batch.entries.filter(
+      ({ id, incarnation }) => currentIncarnations.get(id) !== incarnation
+    );
+    if (!missing.length) return;
+    let active = true;
+    void Promise.all(
+      missing.map(async (entry) =>
+        (await isRecoveryActionSettled(entry).catch(() => false)) ? entry : null
+      )
+    ).then((resolved) => {
+      if (!active || !resolved.some(Boolean)) return;
+      const settled = new Set(resolved);
+      const entries = batch.entries.filter((entry) => !settled.has(entry));
+      setDeleting((current) =>
+        current === batch ? (entries.length ? { kind: 'all', entries } : null) : current
+      );
+    });
+    return () => {
+      active = false;
+    };
+  }, [batch, state.entries, state.loading, state.busy]);
+  if (!deleting && !state.message && !state.entries.length) return null;
   return (
     <section
       data-ui="gallery.recording-recovery"
@@ -209,32 +266,61 @@ export function GalleryRecordingRecovery({ disabled = false }: { disabled?: bool
           />
         </summary>
         <div className="max-w-[960px] px-2 pb-2 pt-2">
-          <RecoveryContents state={state} locked={locked} onDelete={setDeleting} />
+          <RecoveryContents
+            state={state}
+            locked={locked}
+            onDelete={(entry) => {
+              setDeleteFailed(false);
+              setDeleting({ kind: 'one', entry });
+            }}
+            onDeleteAll={() => {
+              setDeleteFailed(false);
+              setDeleting({ kind: 'all', entries: state.entries });
+            }}
+          />
         </div>
       </details>
       <ProductConfirmDialog
         dialogClassName="sniptale-compact-workspace"
         isOpen={Boolean(deleting)}
-        title={translate('gallery.recordingRecovery.deleteTitle')}
+        title={translate(
+          batch
+            ? 'gallery.recordingRecovery.deleteAllTitle'
+            : 'gallery.recordingRecovery.deleteTitle'
+        )}
         message={
           <>
-            {translate('gallery.recordingRecovery.deleteBody')}
-            {state.message === 'actionFailed' ? (
+            {batch
+              ? translate('gallery.recordingRecovery.deleteAllBody').replace(
+                  '{count}',
+                  formatNumber(batch.entries.length, undefined, locale)
+                )
+              : translate('gallery.recordingRecovery.deleteBody')}
+            {deleteFailed && !state.busy ? (
               <span role="alert" className="mt-2 block select-text">
-                {translate('gallery.recordingRecovery.actionFailed')}
+                {translate(`gallery.recordingRecovery.${deleteError}`)}
               </span>
             ) : null}
           </>
         }
-        confirmText={translate('gallery.recordingRecovery.delete')}
+        confirmText={deleteLabel}
         cancelText={translate('common.actions.cancel')}
-        confirmDisabled={locked}
+        confirmDisabled={locked || (batch !== null && state.loading)}
         isLoading={state.busy}
         onCancel={() => {
           if (!state.busy) setDeleting(null);
         }}
         onConfirm={async () => {
-          if (deleting && (await state.run(deleting, 'delete'))) setDeleting(null);
+          if (!deleting) return;
+          if (deleting.kind === 'one') {
+            if (await state.run(deleting.entry, 'delete')) setDeleting(null);
+            else setDeleteFailed(true);
+            return;
+          }
+          const remaining = await state.runBatch(deleting.entries, 'delete');
+          if (!remaining) return;
+          setDeleting(remaining.length ? { kind: 'all', entries: remaining } : null);
+          setDeleteFailed(remaining.length > 0);
         }}
       />
     </section>

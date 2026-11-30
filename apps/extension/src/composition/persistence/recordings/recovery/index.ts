@@ -15,7 +15,11 @@ import {
   RECORDING_RECOVERY_BLOCKS_STORE as BLOCKS,
 } from '../../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../../infrastructure/indexed-db/mutation';
-import type { PersistenceMutationTransitionPermit } from '../../infrastructure/mutation-barrier';
+import {
+  runWithAtomicPersistenceMutationPermit,
+  type PersistenceMutationPermit,
+  type PersistenceMutationTransitionPermit,
+} from '../../infrastructure/mutation-barrier';
 import { createAssetObjectWriter, readAssetFile, discardPreparedAsset } from '../../assets';
 export { streamRecoveryRecording, type RecoveryRecording } from './storage';
 
@@ -43,6 +47,19 @@ export async function listRecoverableRecordings(): Promise<RecoveryRecording[]> 
     );
   }
   return entries.sort((a, b) => b.createdAt - a.createdAt);
+}
+
+/** Read an exact selection even if an active writer temporarily hides it from discovery. */
+export async function readRecoverySelection(
+  id: string,
+  incarnation: string
+): Promise<RecoveryRecording | null> {
+  const db = await initDB();
+  const raw: unknown = await db.get(SESSIONS, id);
+  if (raw === undefined) return null;
+  const entry = parseRecoveryRecording(raw);
+  if (!entry) throw new Error('Recording recovery metadata is invalid.');
+  return entry.incarnation === incarnation ? entry : null;
 }
 
 /** Hold the source identity across repair, download and publication. */
@@ -95,15 +112,31 @@ export async function readRecoveryRecording(
   }
 }
 
-/** Explicitly delete the selected incarnation and all of its durable bytes. */
-export async function deleteRecoveryRecording(id: string, incarnation: string): Promise<void> {
+function requireCurrentEntry(raw: unknown, expected: RecoveryRecording): RecoveryRecording {
+  const current = parseRecoveryRecording(raw);
+  if (!current || current.incarnation !== expected.incarnation || current.epoch !== expected.epoch)
+    throw new Error('Recording recovery identity is stale.');
+  return current;
+}
+
+/** Delete the selected incarnation. An optional read guard runs under the publication write permit. */
+export async function deleteRecoveryRecording(
+  id: string,
+  incarnation: string,
+  mayDelete?: (entry: RecoveryRecording, permit: PersistenceMutationPermit) => Promise<boolean>
+): Promise<void> {
   await withRecoveryRecording(id, incarnation, async (entry) => {
-    await runWithIndexedDbMutation(async (db) => {
+    const discard = async (
+      db: Awaited<ReturnType<typeof initDB>>,
+      permit: PersistenceMutationPermit
+    ) => {
+      if (mayDelete) {
+        const current = requireCurrentEntry(await db.get(SESSIONS, id), entry);
+        if (!(await mayDelete(current, permit))) return;
+      }
       const tx = createStrictRecordingTransaction(db, [SESSIONS, BLOCKS]);
       try {
-        const current = parseRecoveryRecording(await tx.objectStore(SESSIONS).get(id));
-        if (!current || current.incarnation !== entry.incarnation || current.epoch !== entry.epoch)
-          throw new Error('Recording recovery identity is stale.');
+        requireCurrentEntry(await tx.objectStore(SESSIONS).get(id), entry);
         await deleteRecoveryInTransaction(tx, id);
         await tx.done;
       } catch (error) {
@@ -115,7 +148,14 @@ export async function deleteRecoveryRecording(id: string, incarnation: string): 
         await tx.done.catch(() => undefined);
         throw error;
       }
-    });
+    };
+    if (mayDelete) {
+      await runWithAtomicPersistenceMutationPermit(async (permit) =>
+        discard(await initDB(permit), permit)
+      );
+    } else {
+      await runWithIndexedDbMutation(discard);
+    }
   });
 }
 

@@ -6,7 +6,13 @@ import { parseRecordingEntries, parseRecordingEntry } from './index.guards.ts';
 import type { RecordingEntry } from './contracts';
 import type { StoredRecordingEntry } from './contracts';
 import { saveRecordingsBatch } from './batch';
-import { parseAssetRef, readAssetFile } from '../assets';
+import {
+  AssetObjectSizeMismatchError,
+  MissingAssetObjectError,
+  parseAssetRef,
+  readAssetFile,
+} from '../assets';
+import type { PersistenceMutationPermit } from '../infrastructure/mutation-barrier';
 
 export { saveRecordingsBatch, saveRecordingsBatchWithCompletion } from './batch';
 export type { SaveRecordingBatchInput } from './batch';
@@ -19,9 +25,13 @@ export async function saveRecording(id: string, blob: Blob, filename: string): P
 
 export async function getRecording(
   id: string,
-  options?: { throwOnUnreadable?: boolean }
+  options?: {
+    throwOnUnreadable?: boolean;
+    allowUnavailableAsset?: boolean;
+    persistenceMutationPermit?: PersistenceMutationPermit;
+  }
 ): Promise<RecordingEntry | undefined> {
-  const db = await initDB();
+  const db = await initDB(options?.persistenceMutationPermit);
   const rawEntry: unknown = await db.get(STORE_NAME, id);
   const entry = parseRecordingEntry(rawEntry);
 
@@ -49,6 +59,13 @@ export async function getRecording(
   try {
     return { ...entry, file: await readAssetFile(ref, entry.filename) };
   } catch (error) {
+    if (
+      options?.allowUnavailableAsset &&
+      (error instanceof MissingAssetObjectError ||
+        error instanceof AssetObjectSizeMismatchError ||
+        (error instanceof DOMException && error.name === 'NotFoundError'))
+    )
+      return undefined;
     if (options?.throwOnUnreadable) throw error;
     logger.warn('Recording asset object is unavailable', {
       assetId: entry.assetId,

@@ -1,14 +1,18 @@
 import {
   listRecoverableRecordings as listStoredRecoveryRecordings,
   readRecoveryRecording,
-  deleteRecoveryRecording,
+  readRecoverySelection,
+  deleteRecoveryRecording as deleteStoredRecoveryRecording,
   withRecoveryRecording,
   type RecoveryRecording,
 } from '../../composition/persistence/recordings/recovery';
 import { getRecording } from '../../composition/persistence/recordings';
 import { saveRecordingsBatchSafely } from '../media-hub/store';
 import { remuxRecoveryRecording } from './recording-recovery-remux';
-import { runWithPersistenceMutationTransition } from '../../composition/persistence/infrastructure/mutation-barrier';
+import {
+  runWithPersistenceMutationTransition,
+  type PersistenceMutationPermit,
+} from '../../composition/persistence/infrastructure/mutation-barrier';
 import { releaseAssetReadyProtection } from '../../composition/persistence/assets';
 import {
   createRecoveryProgressReporter,
@@ -17,20 +21,45 @@ import {
 
 export type { RecoveryRecording };
 export type { RecordingRecoveryProgress } from './recording-recovery-progress';
-export { deleteRecoveryRecording };
+
+function readCanonicalRecoveryTarget(
+  id: string,
+  persistenceMutationPermit?: PersistenceMutationPermit
+): ReturnType<typeof getRecording> {
+  return getRecording(id, {
+    allowUnavailableAsset: true,
+    throwOnUnreadable: true,
+    ...(persistenceMutationPermit ? { persistenceMutationPermit } : {}),
+  });
+}
+
+async function isRecoverable(
+  entry: RecoveryRecording,
+  read: (id: string) => ReturnType<typeof getRecording> = getRecording
+): Promise<boolean> {
+  if (!entry.published) return true;
+  return !(await read(entry.id)) && !(await read(entry.recoveryId));
+}
 
 /** Show inactive sources only when publication failed or both saved targets are unavailable. */
 export async function listRecoverableRecordings(): Promise<RecoveryRecording[]> {
   const entries = await listStoredRecoveryRecordings();
   const interrupted: RecoveryRecording[] = [];
-  for (const entry of entries) {
-    if (
-      !entry.published ||
-      (!(await getRecording(entry.id)) && !(await getRecording(entry.recoveryId)))
-    )
-      interrupted.push(entry);
-  }
+  for (const entry of entries) if (await isRecoverable(entry)) interrupted.push(entry);
   return interrupted;
+}
+
+/** Discard only while the source still qualifies for Gallery recovery. */
+export function deleteRecoveryRecording(id: string, incarnation: string): Promise<void> {
+  return deleteStoredRecoveryRecording(id, incarnation, (entry, permit) =>
+    isRecoverable(entry, (targetId) => readCanonicalRecoveryTarget(targetId, permit))
+  );
+}
+
+/** Resolve a stale bulk slot only when its exact source is gone or has a readable saved target. */
+export async function isRecoveryActionSettled(entry: RecoveryRecording): Promise<boolean> {
+  const current = await readRecoverySelection(entry.id, entry.incarnation);
+  return !current || !(await isRecoverable(current, readCanonicalRecoveryTarget));
 }
 
 /** Materializes an immutable download snapshot. The download consumer owns release. */

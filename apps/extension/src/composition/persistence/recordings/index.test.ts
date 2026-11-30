@@ -106,6 +106,22 @@ describe('recordings catalog', () => {
     await expect(getRecording(stored.id, { throwOnUnreadable: true })).rejects.toBe(failure);
   });
 
+  it('distinguishes confirmed unavailable file bytes from uncertain reads for recovery', async () => {
+    const options = { throwOnUnreadable: true, allowUnavailableAsset: true };
+    const absent = new DOMException('Missing', 'NotFoundError');
+    const interrupted = new DOMException('Interrupted', 'AbortError');
+    mocks.dbGet.mockResolvedValueOnce(stored).mockResolvedValueOnce(ref);
+    mocks.readFile.mockRejectedValueOnce(absent);
+    await expect(getRecording(stored.id, options)).resolves.toBeUndefined();
+
+    mocks.dbGet.mockResolvedValueOnce(stored).mockResolvedValueOnce(ref);
+    mocks.readFile.mockRejectedValueOnce(interrupted);
+    await expect(getRecording(stored.id, options)).rejects.toBe(interrupted);
+
+    mocks.dbGet.mockRejectedValueOnce(absent);
+    await expect(getRecording(stored.id, options)).rejects.toBe(absent);
+  });
+
   it('lists metadata without reading OPFS objects', async () => {
     const recordingGroup = {
       dimensions: { height: 720, width: 1280 },
