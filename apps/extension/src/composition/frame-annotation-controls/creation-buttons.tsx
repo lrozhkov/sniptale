@@ -1,6 +1,6 @@
 import { ChevronDown } from 'lucide-react';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useState, type ReactNode, type RefObject } from 'react';
 import { bindFloatingInteractionPositionListeners } from '@sniptale/ui/floating-interactions/placement';
 import {
   FrameCommentIcon,
@@ -22,23 +22,48 @@ function useCreationMenuDirection(
   anchorRef: RefObject<HTMLButtonElement | null>,
   resolve: FrameAnnotationMenuDirectionResolver | undefined
 ) {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [direction, setDirection] = useState<FrameAnnotationMenuDirection>();
+  const attachAnchor = useCallback(
+    (element: HTMLButtonElement | null) => {
+      anchorRef.current = element;
+      setAnchor(element);
+    },
+    [anchorRef]
+  );
+  const refresh = useCallback(() => {
+    if (anchor && resolve) setDirection(resolve(menu, anchor));
+  }, [anchor, menu, resolve]);
+
+  // Toolbar moves and popover measurements can change placement without changing sizes.
+  useLayoutEffect(refresh);
+
   useLayoutEffect(() => {
-    if (!resolve) return;
-    const refresh = () => setDirection(resolve(menu, anchorRef.current));
-    const cleanup = bindFloatingInteractionPositionListeners(anchorRef.current, refresh);
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(refresh);
-    if (anchorRef.current) {
-      observer?.observe(anchorRef.current);
-      const toolbar = anchorRef.current.closest('.sniptale-toolbar');
-      if (toolbar) observer?.observe(toolbar);
-    }
+    if (!anchor || !resolve) return;
+    const cleanup = bindFloatingInteractionPositionListeners(anchor, refresh);
+    const view = anchor.ownerDocument.defaultView;
+    let pendingFrame: number | null = null;
+    // Keep React updates outside the browser's resize notification delivery.
+    const observer =
+      typeof ResizeObserver === 'undefined' || !view
+        ? null
+        : new ResizeObserver(() => {
+            if (pendingFrame !== null) return;
+            pendingFrame = view.requestAnimationFrame(() => {
+              pendingFrame = null;
+              refresh();
+            });
+          });
+    observer?.observe(anchor);
+    const toolbar = anchor.closest('.sniptale-toolbar');
+    if (toolbar) observer?.observe(toolbar);
     return () => {
       cleanup?.();
       observer?.disconnect();
+      if (pendingFrame !== null) view?.cancelAnimationFrame(pendingFrame);
     };
-  });
-  return direction;
+  }, [anchor, refresh, resolve]);
+  return { attachAnchor, direction: resolve ? direction : undefined };
 }
 
 function CreationAnnotationButton(props: {
@@ -55,7 +80,11 @@ function CreationAnnotationButton(props: {
   onToggle: () => void;
   title: string;
 }) {
-  const menuSide = useCreationMenuDirection(props.menu, props.menuRef, props.resolveMenuDirection);
+  const { attachAnchor, direction } = useCreationMenuDirection(
+    props.menu,
+    props.menuRef,
+    props.resolveMenuDirection
+  );
   return (
     <div className="sniptale-annotation-menu-control" data-active={props.active ? 'true' : 'false'}>
       <ContentToolbarButton
@@ -75,11 +104,11 @@ function CreationAnnotationButton(props: {
       </ContentToolbarButton>
       <ContentToolbarButton
         tone="property"
-        ref={props.menuRef}
+        ref={attachAnchor}
         aria-expanded={props.menuOpen}
         aria-haspopup="dialog"
         className="sniptale-annotation-properties-arrow sniptale-full-page-chevron"
-        data-menu-side={menuSide}
+        data-menu-side={direction}
         dataUi={`${props.dataUi}.menu`}
         disabled={props.disabled ?? false}
         onClick={(event) => {
@@ -111,7 +140,11 @@ export function FrameStyleCreationButton(props: {
   const dataUi = props.contentContext
     ? 'content.toolbar.future-frame-style'
     : 'frame-annotation.creation.frame';
-  const menuSide = useCreationMenuDirection('frame', props.frameRef, props.resolveMenuDirection);
+  const { attachAnchor, direction } = useCreationMenuDirection(
+    'frame',
+    props.frameRef,
+    props.resolveMenuDirection
+  );
   const control = (
     <div
       className="sniptale-toolbar-subgroup"
@@ -127,9 +160,9 @@ export function FrameStyleCreationButton(props: {
         dataUi={dataUi}
         disabled={props.disabled ?? false}
         menuOpen={props.activeMenu === 'frame'}
-        anchorRef={props.frameRef}
+        anchorRef={attachAnchor}
         effectMode={props.settings.effectMode}
-        menuSide={menuSide}
+        menuSide={direction}
         onClick={(event) => {
           event.stopPropagation();
           props.toggle('frame');
