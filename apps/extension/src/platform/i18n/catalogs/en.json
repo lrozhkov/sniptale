@@ -6774,7 +6774,7 @@
     },
     "backupExportModal": {
       "completed": "Backup created",
-      "skippedScreenshots": "Screenshots skipped: {count}. Their files are missing.",
+      "omittedRoots": "Items omitted: {count}. They could not be included in this backup.",
       "badge": "Backup",
       "title": "Create a backup",
       "description": "Choose which Library data to include in the backup.",

@@ -200,10 +200,10 @@ it('shows the actual omitted count in the export modal after a partial write', a
   const options = createAllBackupOptions();
   inspectLocalMediaHubBackupMock.mockResolvedValue({
     ...createLocalBackupSummary(),
-    skippedScreenshotCount: 1,
+    omittedRootCount: 1,
   });
   exportMediaHubBackupMock.mockImplementation(async (_options, runtimeOptions) => {
-    runtimeOptions.onSkippedScreenshots(2);
+    runtimeOptions.onOmittedRoots(2);
   });
 
   await createConfirmExportBackupAction(controller)(options, runBusyAction);
@@ -211,7 +211,7 @@ it('shows the actual omitted count in the export modal after a partial write', a
   expect(getState().storage.pendingExport).toEqual({
     options,
     summary: null,
-    skippedScreenshotCount: 2,
+    omittedRootCount: 2,
   });
 });
 

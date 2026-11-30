@@ -247,6 +247,25 @@ it('retains a frozen asset origin as required even when it was selected explicit
     if (store === MEDIA_LIBRARY_STORE) return [missing];
     return [];
   });
+  mocks.buildVideoProjects.mockImplementationOnce(async (admission) => {
+    admission.onAdmittedProject(video);
+    return [
+      {
+        ...scenarioRoot(video.id),
+        descriptor: {
+          ...scenarioRoot(video.id).descriptor,
+          rootKind: 'video-project',
+        },
+        load: async () => ({
+          metadata: {
+            entry: createVideoProjectEntry({ id: video.id }),
+            projectAssets: [],
+            projectExports: [],
+          },
+        }),
+      },
+    ];
+  });
   const selected = createMediaHubBackupExportOptions({
     scope: 'selected',
     selected: {
@@ -257,7 +276,7 @@ it('retains a frozen asset origin as required even when it was selected explicit
   });
   await expect(
     buildMediaHubBackupExportPlanFromLibraryV6(selected, {
-      allowMissingStandaloneScreenshots: true,
+      allowPartialLibraryBackup: true,
     })
   ).rejects.toThrow('requires an excluded draft media item: original-image');
   expect(mocks.buildMedia).toHaveBeenCalledWith(

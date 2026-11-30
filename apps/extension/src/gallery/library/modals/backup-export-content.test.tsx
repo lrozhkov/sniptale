@@ -123,7 +123,7 @@ function renderBackupExportModal(args: {
   onInspect?: (options: MediaHubBackupExportOptions) => Promise<MediaHubLocalBackupSummary>;
   options?: MediaHubBackupExportOptions;
   summary?: MediaHubLocalBackupSummary | null;
-  skippedScreenshotCount?: number;
+  omittedRootCount?: number;
   preparation?: BackupExportModalProps['preparation'];
 }) {
   const onClose = args.onClose ?? vi.fn();
@@ -139,9 +139,9 @@ function renderBackupExportModal(args: {
       <BackupExportModalContent
         options={args.options ?? createExportOptions()}
         summary={args.summary === undefined ? createLocalSummary() : args.summary}
-        {...(args.skippedScreenshotCount === undefined
+        {...(args.omittedRootCount === undefined
           ? {}
-          : { skippedScreenshotCount: args.skippedScreenshotCount })}
+          : { omittedRootCount: args.omittedRootCount })}
         {...(args.preparation === undefined ? {} : { preparation: args.preparation })}
         onClose={onClose}
         onExport={onExport}
@@ -432,15 +432,15 @@ it('shows omissions in the backup summary and the actual count after completion'
   document.body.appendChild(opener);
   opener.focus();
   translateMock.mockImplementation((key) =>
-    key === 'gallery.backupExportModal.skippedScreenshots' ? 'Skipped: {count}' : key
+    key === 'gallery.backupExportModal.omittedRoots' ? 'Skipped: {count}' : key
   );
-  const summary = { ...createLocalSummary(), skippedScreenshotCount: 1 };
+  const summary = { ...createLocalSummary(), omittedRootCount: 1 };
   renderBackupExportModal({ summary });
   expect(container?.querySelector('[role="status"]')?.textContent).toBe('Skipped: 1');
 
   const { onClose, onInspect } = renderBackupExportModal({
     summary: null,
-    skippedScreenshotCount: 2,
+    omittedRootCount: 2,
   });
   expect(modalFramePropsMock).toHaveBeenLastCalledWith(
     expect.objectContaining({

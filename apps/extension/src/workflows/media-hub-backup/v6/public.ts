@@ -95,7 +95,7 @@ export async function inspectLocalMediaHubBackup(
   const plan = await runWithScenarioResourceRead(() =>
     buildMediaHubBackupExportPlanFromLibraryV6(options, {
       prepareRoot,
-      allowMissingStandaloneScreenshots: true,
+      allowPartialLibraryBackup: true,
     })
   );
   const summary = plan.roots.reduce(
@@ -137,9 +137,7 @@ export async function inspectLocalMediaHubBackup(
     recordingCount: summary.recordingCount,
     savedViewCount,
     scenarioProjectCount: rootsByProfile.scenarioProjects,
-    ...(plan.skippedScreenshotCount > 0
-      ? { skippedScreenshotCount: plan.skippedScreenshotCount }
-      : {}),
+    ...(plan.omittedRootCount > 0 ? { omittedRootCount: plan.omittedRootCount } : {}),
     selectedCount:
       options.scope === 'selected'
         ? (options.selected?.mediaAssetIds.length ?? 0) +
@@ -161,7 +159,7 @@ export async function exportMediaHubBackup(
     requirePreparedNative?: boolean;
     filename?: string;
     onProgress?: (progress: ArchiveTransferProgress) => void;
-    onSkippedScreenshots?: (count: number) => void;
+    onOmittedRoots?: (count: number) => void;
     signal?: AbortSignal;
   } = {}
 ): Promise<void> {
@@ -185,8 +183,8 @@ export async function exportMediaHubBackup(
       const plan = await buildMediaHubBackupExportPlanFromLibraryV6(options, {
         ...runtime,
         prepareRoot,
-        allowMissingStandaloneScreenshots:
-          runtime.onSkippedScreenshots !== undefined && !runtime.requirePreparedNative,
+        allowPartialLibraryBackup:
+          runtime.onOmittedRoots !== undefined && !runtime.requirePreparedNative,
       });
       await exportMediaHubBackupV6({
         plan,
@@ -194,8 +192,7 @@ export async function exportMediaHubBackup(
         ...(runtime.onProgress ? { onProgress: runtime.onProgress } : {}),
         ...(runtime.signal ? { signal: runtime.signal } : {}),
       });
-      if (plan.skippedScreenshotCount > 0)
-        runtime.onSkippedScreenshots?.(plan.skippedScreenshotCount);
+      if (plan.omittedRootCount > 0) runtime.onOmittedRoots?.(plan.omittedRootCount);
     } catch (error) {
       await sink.abort(error).catch(() => undefined);
       throw error;
@@ -218,7 +215,7 @@ export function exportVideoProjectPackage(
       scope: 'selected',
       selected: { mediaAssetIds: [], scenarioProjectIds: [], videoProjectIds: [projectId] },
     },
-    runtime
+    { ...runtime, requireSelected: true }
   );
 }
 

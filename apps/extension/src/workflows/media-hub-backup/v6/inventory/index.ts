@@ -1,4 +1,5 @@
 import { createRecordingCursorTrajectoryStore } from '../../../../composition/persistence/recordings/cursor-trajectory/store';
+import type { VideoProjectEntry } from '../../../../composition/persistence/projects/contracts';
 import type { VideoWorkspaceSnapshot } from '../../../../composition/persistence/review-workspaces/contracts';
 import { parsePortableVideoProjectMetadata } from '../root-codecs/projects';
 import {
@@ -26,7 +27,7 @@ interface LibraryInventoryAdmission {
   requireSelected?: boolean;
   prepareRoot?: MediaHubBackupRootPreparation;
   archive?: boolean;
-  allowMissingStandaloneScreenshots?: boolean;
+  allowPartialLibraryBackup?: boolean;
 }
 
 function selectLinkedImageProjects(workspaces: unknown[], selected: ReadonlySet<string> | null) {
@@ -93,8 +94,9 @@ async function collectNativeLibraryRoots(
     .map(parseMediaLibraryEntry)
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
     .map((entry) => ({ ...entry, hasThumbnail: false }));
+  const allowPartial = admission.allowPartialLibraryBackup && !admission.requireSelected;
   const missingScreenshots = new Set<string>();
-  if (admission.allowMissingStandaloneScreenshots && !admission.requireSelected) {
+  if (allowPartial) {
     for (const item of items) {
       if (
         item.source.kind === 'screenshot' &&
@@ -112,7 +114,30 @@ async function collectNativeLibraryRoots(
         missingScreenshots.delete(workspace['aggregateId']);
     }
   }
+  const paths = createArchivePathAllocator();
+  let omittedVideoProjects = 0;
+  const admittedVideoProjects: VideoProjectEntry[] = [];
+  const buildVideoProjects = (projectOptions: MediaHubBackupExportOptions) =>
+    buildVideoProjectRootInventory({
+      db,
+      options: projectOptions,
+      ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
+      ...(allowPartial
+        ? {
+            onOmittedRoot: () => {
+              omittedVideoProjects++;
+            },
+            onAdmittedProject: (entry: VideoProjectEntry) => {
+              admittedVideoProjects.push(entry);
+            },
+          }
+        : {}),
+      paths,
+    });
+  // An omitted project must not confer access to an implicitly selected source.
+  const partialVideoProjects = allowPartial ? await buildVideoProjects(options) : undefined;
   const dependencies = await resolveBackupDependencySelection(db, options, {
+    ...(partialVideoProjects ? { admittedVideoProjects } : {}),
     includeAllDependencies: Boolean(
       admission.archive &&
       (missingScreenshots.size > 0 ||
@@ -137,13 +162,7 @@ async function collectNativeLibraryRoots(
       ];
   }
   const effectiveOptions = withRequiredBackupDependencies(options, dependencies);
-  const paths = createArchivePathAllocator();
-  const videoProjects = await buildVideoProjectRootInventory({
-    db,
-    options: effectiveOptions,
-    ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
-    paths,
-  });
+  const videoProjects = partialVideoProjects ?? (await buildVideoProjects(effectiveOptions));
   const coveredProjectMediaIds = await coveredProjectMedia(videoProjects);
   for (const id of linkedOriginalIds) coveredProjectMediaIds.delete(id);
   for (const id of dependencies.media.required) missingScreenshots.delete(id);
@@ -231,7 +250,7 @@ async function collectNativeLibraryRoots(
     media,
     scenarioProjects,
     videoProjects,
-    skippedScreenshotCount: missingScreenshots.size,
+    omittedRootCount: missingScreenshots.size + omittedVideoProjects,
   };
 }
 
@@ -247,7 +266,7 @@ export async function buildMediaHubBackupExportPlanFromLibraryV6(
   options: MediaHubBackupExportOptions,
   admission: LibraryInventoryAdmission = {}
 ) {
-  const { db, paths, media, scenarioProjects, videoProjects, skippedScreenshotCount } =
+  const { db, paths, media, scenarioProjects, videoProjects, omittedRootCount } =
     await collectNativeLibraryRoots(options, { ...admission, archive: true });
   const effects = options.scope === 'all' ? await buildEffectBundleRootInventory(db, paths) : [];
   const plan = await buildMediaHubBackupExportPlanV6({
@@ -260,7 +279,7 @@ export async function buildMediaHubBackupExportPlanFromLibraryV6(
     },
     roots: [...media, ...effects, ...scenarioProjects, ...videoProjects],
   });
-  return { ...plan, skippedScreenshotCount };
+  return { ...plan, omittedRootCount };
 }
 
 async function coveredProjectMedia(

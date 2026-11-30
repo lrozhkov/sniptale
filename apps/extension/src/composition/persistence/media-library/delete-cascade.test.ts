@@ -631,6 +631,21 @@ it.each([
   expect(rows.get('media_library')?.has(mediaId)).toBe(true);
 });
 
+it('also retains media when its ambiguous video dependency envelope belongs to a retired project', async () => {
+  const entry = createVideoProjectEntryWithMediaClip();
+  const before = rows.get('media_library')?.get(mediaId);
+  rows.get('video_projects')!.set(entry.id, {
+    ...entry,
+    __sniptaleRetiredVideoProjectV1: true,
+    project: { ...entry.project, templateInstances: [] },
+  });
+  await expect(deleteMediaAssetWithProjectCascade(mediaId, [])).rejects.toMatchObject({
+    reason: 'invalid-graph',
+    graphDomain: 'video-project',
+  });
+  expect(rows.get('media_library')?.get(mediaId)).toEqual(before);
+});
+
 it.each(['base', 'origin'] as const)(
   'protects a recording used by an invalid project %s source',
   async (primary) => {

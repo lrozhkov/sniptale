@@ -76,8 +76,8 @@ function GalleryBackupExportOverlay(
     <BackupExportModalContent
       options={props.state.storage.pendingExport.options}
       summary={props.state.storage.pendingExport.summary}
-      {...(props.state.storage.pendingExport.skippedScreenshotCount !== undefined
-        ? { skippedScreenshotCount: props.state.storage.pendingExport.skippedScreenshotCount }
+      {...(props.state.storage.pendingExport.omittedRootCount !== undefined
+        ? { omittedRootCount: props.state.storage.pendingExport.omittedRootCount }
         : {})}
       {...(props.state.storage.pendingExport.preparation
         ? { preparation: props.state.storage.pendingExport.preparation }

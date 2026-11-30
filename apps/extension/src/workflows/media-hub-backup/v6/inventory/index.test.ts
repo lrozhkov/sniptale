@@ -44,6 +44,7 @@ import {
 import {
   createMediaLibraryEntry,
   createVideoProjectEntry,
+  createVideoProjectEntryWithMediaClip,
 } from '../../../../composition/persistence/projects/index.test-support';
 import { reviewFixture } from '../root-publication/media.review-assets.test-support';
 import { createPersistedEditorDocumentFixture } from '../../../../composition/persistence/document-assets/test-support';
@@ -81,6 +82,62 @@ beforeEach(() => {
 });
 
 describe('media backup v6 dependency admission', () => {
+  it('excludes implicit dependencies that belong only to an omitted selected Montage', async () => {
+    const explicit = createMediaLibraryEntry({ id: 'selected-original' });
+    const privateOriginal = createMediaLibraryEntry({
+      id: 'private-origin',
+      savedIndependently: false,
+    });
+    const project = createVideoProjectEntryWithMediaClip({
+      id: 'omitted',
+      source: { kind: 'scenario', scenarioProjectId: 'unselected-scenario' },
+    });
+    project.project.assets[0]!.source = { kind: 'library-asset', mediaId: privateOriginal.id };
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE) return [explicit, privateOriginal];
+      if (store === VIDEO_PROJECTS_STORE) return [project];
+      return [];
+    });
+    mocks.buildVideoProjects.mockImplementationOnce(async (admission) => {
+      admission.onOmittedRoot();
+      return [];
+    });
+    const selected = createMediaHubBackupExportOptions({
+      scope: 'selected',
+      selected: {
+        mediaAssetIds: [explicit.id],
+        videoProjectIds: [project.id],
+        scenarioProjectIds: [],
+      },
+    });
+
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(selected, {
+        allowPartialLibraryBackup: true,
+      })
+    ).resolves.toMatchObject({ omittedRootCount: 1 });
+    expect(mocks.db.getAll).not.toHaveBeenCalledWith(VIDEO_PROJECTS_STORE);
+    expect(mocks.buildMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: expect.objectContaining({
+          selected: expect.objectContaining({
+            mediaAssetIds: [explicit.id],
+          }),
+        }),
+        requiredMediaIds: new Set(),
+      })
+    );
+    expect(mocks.buildScenarios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: expect.objectContaining({
+          selected: expect.objectContaining({
+            scenarioProjectIds: [],
+          }),
+        }),
+      })
+    );
+  });
+
   it('omits only independent missing screenshots from a Library backup', async () => {
     const missing = createMediaLibraryEntry({
       id: 'missing',
@@ -120,7 +177,7 @@ describe('media backup v6 dependency admission', () => {
     // The mock inventories no files, so the existing linked-original check rejects its result.
     await expect(
       buildMediaHubBackupExportPlanFromLibraryV6(all, {
-        allowMissingStandaloneScreenshots: true,
+        allowPartialLibraryBackup: true,
       })
     ).rejects.toThrow('excluded draft media item');
     expect(mocks.buildMedia).toHaveBeenCalledWith(
@@ -141,12 +198,12 @@ describe('media backup v6 dependency admission', () => {
     });
     await expect(
       buildMediaHubBackupExportPlanFromLibraryV6(selected, {
-        allowMissingStandaloneScreenshots: true,
+        allowPartialLibraryBackup: true,
       })
-    ).resolves.toMatchObject({ skippedScreenshotCount: 1 });
+    ).resolves.toMatchObject({ omittedRootCount: 1 });
     await expect(
       buildMediaHubBackupExportPlanFromLibraryV6(selected, {
-        allowMissingStandaloneScreenshots: true,
+        allowPartialLibraryBackup: true,
         requireSelected: true,
       })
     ).rejects.toThrow('selected backup item is missing');
@@ -171,7 +228,7 @@ describe('media backup v6 dependency admission', () => {
     });
     await expect(
       buildMediaHubBackupExportPlanFromLibraryV6(createMediaHubBackupExportOptions(), {
-        allowMissingStandaloneScreenshots: true,
+        allowPartialLibraryBackup: true,
       })
     ).rejects.toThrow('Image project inventory changed');
   });

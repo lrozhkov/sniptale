@@ -26,6 +26,7 @@ import { collectVideoProjectReferences } from '../../../../composition/persisten
 import { createRecordingMediaId } from '../../../../features/media-hub/media-id';
 import { scenarioLibraryMediaId } from '../../../../composition/persistence/scenario/library-publication';
 import type { MediaHubBackupExportOptions } from '../contracts';
+import type { VideoProjectEntry } from '../../../../composition/persistence/projects/contracts';
 import { collectVideoProjectWorkspaceSources } from '../../../../composition/persistence/projects/history-contracts';
 
 interface BackupDependencySelection {
@@ -57,7 +58,7 @@ function indexScenarioAssets(rows: unknown[]) {
 }
 
 function collectVideoDependencies(
-  projects: ReturnType<typeof admittedVideoProjects>,
+  projects: readonly VideoProjectEntry[],
   scenarioAssets: ReturnType<typeof indexScenarioAssets>,
   published: ReadonlySet<string>
 ) {
@@ -106,7 +107,10 @@ function admittedScenarioIds(
 export async function resolveBackupDependencySelection(
   db: Awaited<ReturnType<typeof initDB>>,
   options: MediaHubBackupExportOptions,
-  admission: { includeAllDependencies?: boolean } = {}
+  admission: {
+    includeAllDependencies?: boolean;
+    admittedVideoProjects?: readonly VideoProjectEntry[];
+  } = {}
 ): Promise<BackupDependencySelection> {
   if (options.scope === 'all' && !admission.includeAllDependencies) {
     return {
@@ -115,7 +119,9 @@ export async function resolveBackupDependencySelection(
     };
   }
   const scenarioAssets = indexScenarioAssets(await db.getAll(SCENARIO_ASSETS_STORE));
-  const projects = admittedVideoProjects(await db.getAll(VIDEO_PROJECTS_STORE), options);
+  const projects =
+    admission.admittedVideoProjects ??
+    admittedVideoProjects(await db.getAll(VIDEO_PROJECTS_STORE), options);
   const published = new Set(
     (await db.getAll(MEDIA_LIBRARY_STORE)).flatMap((raw) => {
       const media = parseMediaLibraryEntry(raw);

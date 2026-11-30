@@ -21,7 +21,7 @@ interface PendingImportState {
 }
 
 interface PendingExportState {
-  skippedScreenshotCount?: number;
+  omittedRootCount?: number;
   options: MediaHubBackupExportOptions;
   summary: MediaHubLocalBackupSummary | null;
   preparation?: RetainedLibraryPlan;

@@ -100,6 +100,10 @@ export function parseProjectExportEntry(value: unknown): StoredProjectExportEntr
   };
 }
 
+export function isRetiredVideoProjectRow(value: unknown): boolean {
+  return isRecord(value) && value['__sniptaleRetiredVideoProjectV1'] === true;
+}
+
 export function parseVideoProjectEntry(value: unknown): VideoProjectEntry | null {
   const result = parseVideoProjectEntryResult(value);
   return result.status === 'ready' ? result.entry : null;
@@ -127,7 +131,7 @@ function parseProjectEntryResult<Project extends VideoProjectMetadata>(
 ):
   | { status: 'ready'; entry: Omit<VideoProjectEntry, 'project'> & { project: Project } }
   | Exclude<VideoProjectEntryReadResult, { status: 'ready' }> {
-  if (value === undefined) return { status: 'notFound' };
+  if (value === undefined || isRetiredVideoProjectRow(value)) return { status: 'notFound' };
   if (!isRecord(value)) {
     return { diagnostics: ['invalid-video-project-entry'], status: 'invalid' };
   }

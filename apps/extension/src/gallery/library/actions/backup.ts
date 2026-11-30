@@ -137,7 +137,7 @@ export function createConfirmExportBackupAction(controller: GalleryBackupExportC
         const abortController = new AbortController();
         controller.actions.surface.replaceActiveBackupExport(abortController);
         let phase: 'prepare' | 'write' = 'prepare';
-        let skippedScreenshotCount = 0;
+        let omittedRootCount = 0;
         try {
           const preparation = controller.state.storage.pendingExport?.preparation;
           await runWithAssetResourceRead(async () => {
@@ -155,8 +155,8 @@ export function createConfirmExportBackupAction(controller: GalleryBackupExportC
             phase = 'write';
             await exportMediaHubBackup(options, {
               signal: abortController.signal,
-              onSkippedScreenshots: (count) => {
-                skippedScreenshotCount = count;
+              onOmittedRoots: (count) => {
+                omittedRootCount = count;
               },
               ...(prepared ? { requirePreparedNative: true } : {}),
             });
@@ -165,7 +165,7 @@ export function createConfirmExportBackupAction(controller: GalleryBackupExportC
             return;
           }
           controller.actions.surface.setPendingExport(
-            skippedScreenshotCount > 0 ? { options, summary: null, skippedScreenshotCount } : null
+            omittedRootCount > 0 ? { options, summary: null, omittedRootCount } : null
           );
           await controller.actions.storage.refresh();
         } catch (error) {

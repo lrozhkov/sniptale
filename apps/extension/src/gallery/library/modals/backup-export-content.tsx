@@ -336,7 +336,7 @@ export function BackupExportModalContent({
   preparation,
   onClose,
   onExport,
-  skippedScreenshotCount,
+  omittedRootCount,
 }: BackupExportModalProps) {
   const [focusReturn] = useState(() => {
     const opener = document.activeElement;
@@ -353,13 +353,13 @@ export function BackupExportModalContent({
     options,
     summary,
   });
-  const omitted = skippedScreenshotCount ?? currentSummary?.skippedScreenshotCount ?? 0;
-  const omittedMessage = translate('gallery.backupExportModal.skippedScreenshots').replace(
+  const omitted = omittedRootCount ?? currentSummary?.omittedRootCount ?? 0;
+  const omittedMessage = translate('gallery.backupExportModal.omittedRoots').replace(
     '{count}',
     formatNumber(omitted, undefined, getCurrentLocale())
   );
 
-  if (skippedScreenshotCount !== undefined) {
+  if (omittedRootCount !== undefined) {
     return (
       <BackupExportCompletion
         message={omittedMessage}

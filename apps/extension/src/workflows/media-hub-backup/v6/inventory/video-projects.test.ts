@@ -153,6 +153,56 @@ const paths = {
   reserve: (segments: string[]) => segments.join('/'),
 } as unknown as ArchivePathAllocator;
 
+it('keeps a healthy backup root beside invalid metadata and a failed project source', async () => {
+  const healthy = createVideoProjectEntry({ id: 'healthy' });
+  const broken = createVideoProjectEntry({ id: 'broken-source' });
+  const old = createVideoProjectEntry({ id: 'old-format' });
+  const obsolete = { ...old, project: { ...old.project, templateInstances: [] } };
+  const retired = { ...obsolete, __sniptaleRetiredVideoProjectV1: true };
+  const db = database([], new Map(), [obsolete, broken, healthy]);
+  const options = createMediaHubBackupExportOptions();
+  const onOmittedRoot = vi.fn();
+  const prepareRoot = vi.fn(async ({ rootId }: { rootId: string }) => {
+    if (rootId === broken.id) throw new Error('Source unavailable');
+  });
+
+  const roots = await buildVideoProjectRootInventory({
+    db,
+    paths,
+    options,
+    prepareRoot,
+    onOmittedRoot,
+  });
+  expect(roots.map((root) => root.descriptor.rootId)).toEqual([healthy.id]);
+  expect(onOmittedRoot).toHaveBeenCalledTimes(2);
+  await expect(buildVideoProjectRootInventory({ db, paths, options })).rejects.toThrow();
+  await expect(
+    buildVideoProjectRootInventory({
+      db: database([], new Map(), [retired, healthy]),
+      paths,
+      options,
+    })
+  ).resolves.toHaveLength(1);
+});
+
+it.each([false, true])('counts invalid drafts only when included: %s', async (includeDrafts) => {
+  const old = createVideoProjectEntry(
+    { id: 'old-draft' },
+    { lifecycle: { storageClass: 'temporary', updatedAt: 1, savedAt: null } }
+  );
+  const row = { ...old, project: { ...old.project, templateInstances: [] } };
+  const onOmittedRoot = vi.fn();
+  await expect(
+    buildVideoProjectRootInventory({
+      db: database([], new Map(), [row]),
+      paths,
+      options: createMediaHubBackupExportOptions({ includeDrafts }),
+      onOmittedRoot,
+    })
+  ).resolves.toEqual([]);
+  expect(onOmittedRoot).toHaveBeenCalledTimes(includeDrafts ? 1 : 0);
+});
+
 const REVIEW_AGGREGATE = 'project-asset:project-asset-1';
 
 const workspaceRow = {

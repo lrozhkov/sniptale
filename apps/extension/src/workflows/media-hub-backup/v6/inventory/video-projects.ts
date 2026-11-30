@@ -1,3 +1,4 @@
+import { parseLibraryLifecycle } from '../../../../composition/persistence/library-lifecycle/parser';
 import {
   parseAssetRef,
   parseAssetOwner,
@@ -89,7 +90,8 @@ export function isVideoProjectBackupSelected(
 
 function readSelectedVideoProjects(
   rows: unknown[],
-  options: MediaHubBackupExportOptions
+  options: MediaHubBackupExportOptions,
+  onOmittedRoot?: () => void
 ): VideoProjectEntry[] {
   return rows
     .flatMap((raw) => {
@@ -101,6 +103,13 @@ function readSelectedVideoProjects(
         }
       }
       const result = parseVideoProjectEntryResult(raw);
+      if (onOmittedRoot && (result.status === 'unsupported' || result.status === 'invalid')) {
+        const lifecycle = isRecord(raw)
+          ? parseLibraryLifecycle(raw['lifecycle'], { storageClass: 'library', updatedAt: 0 })
+          : null;
+        if (lifecycle?.storageClass !== 'temporary' || options.includeDrafts) onOmittedRoot();
+        return [];
+      }
       if (result.status === 'unsupported') {
         throw new UnsupportedEngine1VideoProjectError(result.metadata);
       }
@@ -488,14 +497,25 @@ export async function buildVideoProjectRootInventory(args: {
   prepareRoot?: MediaHubBackupRootPreparation;
   deferredAssets?: DeferredInventoryAssets;
   deferredExports?: DeferredProjectExportInventory;
+  onOmittedRoot?: () => void;
+  onAdmittedProject?: (entry: VideoProjectEntry) => void;
 }): Promise<MediaHubBackupRootInventoryItem[]> {
   const entries = readSelectedVideoProjects(
     await args.db.getAll(VIDEO_PROJECTS_STORE),
-    args.options
+    args.options,
+    args.onOmittedRoot
   );
   const roots: MediaHubBackupRootInventoryItem[] = [];
   for (const [index, entry] of entries.entries()) {
-    roots.push(await buildVideoProjectRoot({ ...args, entry, index }));
+    try {
+      roots.push(await buildVideoProjectRoot({ ...args, entry, index }));
+    } catch (error) {
+      if (!args.onOmittedRoot || (error instanceof Error && error.name === 'AbortError'))
+        throw error;
+      args.onOmittedRoot();
+      continue;
+    }
+    args.onAdmittedProject?.(entry);
   }
   return roots;
 }

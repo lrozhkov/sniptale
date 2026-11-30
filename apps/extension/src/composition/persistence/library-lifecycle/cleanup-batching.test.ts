@@ -450,6 +450,86 @@ it('does not start a queued batch after cancellation and preserves the previous 
   expect(f.rows.get('media_library')!.get(f.media[64]!.id)).toEqual(f.media[64]);
 });
 
+it('retires only invalid Montage roots and moves unrelated expired drafts', async () => {
+  const f = fixture(3);
+  const projects = f.rows.get('video_projects')!;
+  const legacy = createVideoProjectEntryWithMediaClip();
+  const invalid = {
+    ...legacy,
+    id: 'invalid-montage',
+    project: { ...legacy.project, id: 'invalid-montage', templateInstances: [] },
+  };
+  const valid = createVideoProjectEntryWithMediaClip({ id: 'valid-montage' });
+  valid.project.assets[0]!.source = { kind: 'library-asset', mediaId: f.media[1]!.id };
+  projects.set(invalid.id, invalid);
+  projects.set(valid.id, valid);
+
+  await expect(cleanupDrafts(args)).resolves.toMatchObject({
+    movedCount: 2,
+    movedIds: [f.media[0]!.id, f.media[2]!.id],
+    retainedCount: 1,
+  });
+  expect(f.rows.get('video_projects')!.get(invalid.id)).toEqual({
+    ...invalid,
+    __sniptaleRetiredVideoProjectV1: true,
+  });
+  expect(f.rows.get('video_projects')!.get(valid.id)).toEqual(valid);
+  expect(f.rows.get('asset_operations')!.size).toBe(0);
+
+  await expect(cleanupDrafts(args)).resolves.toMatchObject({ movedCount: 0, retainedCount: 1 });
+  expect(f.rows.get('video_projects')!.get(invalid.id)).toEqual({
+    ...invalid,
+    __sniptaleRetiredVideoProjectV1: true,
+  });
+});
+
+it('rolls back retirement on a failed expiry write and reevaluates a recreated project', async () => {
+  const writes: (string | undefined)[] = [];
+  const f = fixture(2, (store) => {
+    writes.push(store);
+    return writes.length === 3 && store === 'media_library';
+  });
+  const current = createVideoProjectEntryWithMediaClip({ id: 'recreated-montage' });
+  const invalid = { ...current, project: { ...current.project, templateInstances: [] } };
+  f.rows.get('video_projects')!.set(current.id, invalid);
+  await expect(cleanupDrafts(args)).rejects.toMatchObject({ name: 'DraftCleanupError' });
+  expect(writes).toEqual(['media_library', 'video_projects', 'media_library']);
+  expect(f.rows.get('video_projects')!.get(current.id)).toEqual(invalid);
+  for (const row of f.media) expect(f.rows.get('media_library')!.get(row.id)).toEqual(row);
+
+  current.project.assets[0]!.source = { kind: 'library-asset', mediaId: f.media[0]!.id };
+  f.rows.get('video_projects')!.set(current.id, current);
+  await expect(cleanupDrafts(args)).resolves.toMatchObject({ movedCount: 1, retainedCount: 1 });
+  expect(f.rows.get('video_projects')!.get(current.id)).toEqual(current);
+});
+
+it('keeps a current Montage openable when only its history is invalid', async () => {
+  const f = fixture(1);
+  const project = createVideoProjectEntryWithMediaClip({ id: 'damaged-history' });
+  const row = { ...project, history: { version: 99 } };
+  f.rows.get('video_projects')!.set(project.id, row);
+
+  await expect(cleanupDrafts(args)).resolves.toMatchObject({ movedCount: 0, retainedCount: 1 });
+  expect(f.rows.get('video_projects')!.get(project.id)).toEqual(row);
+});
+
+it('does not retire a project when cancellation stops the triggering draft move', async () => {
+  const f = fixture(1);
+  const controller = new AbortController();
+  const valid = createVideoProjectEntryWithMediaClip({ id: 'cancelled-retirement' });
+  const row = { ...valid, project: { ...valid.project, templateInstances: [] } };
+  f.rows.get('video_projects')!.set(valid.id, row);
+  f.indexReads.mockImplementation((store, _index, key) => {
+    if (store === 'video_projects' && key === 'unknown:media') controller.abort();
+  });
+
+  await expect(cleanupDrafts({ ...args, signal: controller.signal })).resolves.toMatchObject({
+    movedCount: 0,
+    retainedCount: 0,
+  });
+  expect(f.rows.get('video_projects')!.get(valid.id)).toEqual(row);
+});
+
 it.each(['video_projects', 'scenario_assets', 'video_workspaces', 'video_workspace_history'])(
   'retains the complete batch when %s contains ambiguous evidence',
   async (store) => {
