@@ -59,7 +59,7 @@ vi.mock('../../composition/persistence/projects', () => ({
 }));
 vi.mock('../../composition/persistence/scenario/projects', () => ({
   listScenarioProjectEntries: mocks.scenarios,
-  listScenarioExports: mocks.exports,
+  listScenarioExportsByProject: mocks.exports,
   deleteScenarioExport: mocks.deleteExport,
 }));
 vi.mock('../../composition/persistence/scenario/store/public', () => ({
@@ -96,7 +96,7 @@ beforeEach(() => {
   mocks.videos.mockResolvedValue([]);
   mocks.scenarios.mockResolvedValue([]);
   mocks.deleteScenario.mockResolvedValue([]);
-  mocks.exports.mockResolvedValue([]);
+  mocks.exports.mockResolvedValue(new Map());
   mocks.usage.mockResolvedValue([]);
   mocks.guard.mockImplementation(async (_target, _timestamp, action: () => Promise<void>) =>
     action()
@@ -262,15 +262,21 @@ it('deletes only the confirmed export catalogue and thumbnail', async () => {
 });
 
 it('cleans only expired independent export markers while leaving active sibling catalogues intact', async () => {
-  mocks.scenarios.mockResolvedValue([{ id: 'parent' }]);
-  mocks.exports.mockResolvedValue([
-    { id: 'expired', trashState: { updatedAt: 1, trashedAt: 1 } },
-    { id: 'active' },
-  ]);
+  mocks.scenarios.mockResolvedValue([{ id: 'parent' }, { id: 'second-parent' }]);
+  mocks.exports.mockResolvedValue(
+    new Map([
+      ['parent', [{ id: 'expired', trashState: { updatedAt: 1, trashedAt: 1 } }, { id: 'active' }]],
+      [
+        'second-parent',
+        [{ id: 'recent', trashState: { updatedAt: 2, trashedAt: 2 * 86_400_000 } }],
+      ],
+    ])
+  );
   await cleanupLibraryTrash(
     { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
     2 * 86_400_000
   );
+  expect(mocks.exports).toHaveBeenCalledExactlyOnceWith(['parent', 'second-parent']);
   expect(mocks.deleteExport).toHaveBeenCalledExactlyOnceWith('expired');
   expect(mocks.deleteScenario).not.toHaveBeenCalled();
 });

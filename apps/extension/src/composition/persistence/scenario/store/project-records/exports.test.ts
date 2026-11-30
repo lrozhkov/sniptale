@@ -1,14 +1,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const {
-  listScenarioExportsMock,
+  listScenarioExportsByProjectMock,
   renameExportMock,
   publishMediaHubLibraryChangedMock,
   randomUuidMock,
   saveScenarioExportMock,
   saveArtifactMock,
 } = vi.hoisted(() => ({
-  listScenarioExportsMock: vi.fn(),
+  listScenarioExportsByProjectMock: vi.fn(),
   renameExportMock: vi.fn(),
   publishMediaHubLibraryChangedMock: vi.fn(),
   randomUuidMock: vi.fn(),
@@ -18,7 +18,7 @@ const {
 
 vi.mock('../../projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../projects')>()),
-  listScenarioExports: listScenarioExportsMock,
+  listScenarioExportsByProject: listScenarioExportsByProjectMock,
   saveScenarioExport: saveScenarioExportMock,
 }));
 
@@ -36,7 +36,7 @@ vi.mock('../../projects/exports', async (original) => ({
 vi.mock('../../export-artifacts', () => ({ saveScenarioHtmlArtifact: saveArtifactMock }));
 
 import {
-  listScenarioExportRecords,
+  listScenarioExportRecordsByProject,
   renameScenarioHtmlExportRecord,
   saveScenarioExportRecord,
 } from './exports';
@@ -47,7 +47,6 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(1000);
   vi.stubGlobal('crypto', { randomUUID: randomUuidMock });
   randomUuidMock.mockReturnValue('export-1');
-  listScenarioExportsMock.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -78,18 +77,44 @@ describe('scenario project export records', () => {
       'scenario-export:export-1',
     ]);
   });
+});
 
-  it('lists export metadata newest first', async () => {
-    listScenarioExportsMock.mockResolvedValue([
-      { createdAt: 1, filename: 'old.md', format: 'markdown', id: 'old', projectId: 'project-1' },
-      { createdAt: 2, filename: 'new.html', format: 'html', id: 'new', projectId: 'project-1' },
-    ]);
+it('maps each catalogue group in recency order and preserves HTML and Trash metadata', async () => {
+  const newer = {
+    id: 'recent',
+    projectId: 'project-1',
+    createdAt: 20,
+    format: 'html',
+    filename: 'new.html',
+    size: 40,
+    html: { mode: 'guide', assetId: 'body' },
+    trashState: { updatedAt: 30, trashedAt: 30 },
+  };
+  const older = {
+    id: 'older',
+    projectId: 'project-1',
+    createdAt: 3,
+    format: 'pdf',
+    filename: 'old.pdf',
+    size: 10,
+  };
+  listScenarioExportsByProjectMock.mockResolvedValue(
+    new Map([
+      ['project-1', [older, newer]],
+      ['project-2', []],
+    ])
+  );
 
-    await expect(listScenarioExportRecords('project-1')).resolves.toEqual([
-      expect.objectContaining({ id: 'new' }),
-      expect.objectContaining({ id: 'old' }),
-    ]);
-  });
+  await expect(listScenarioExportRecordsByProject(['project-1', 'project-2'])).resolves.toEqual(
+    new Map([
+      ['project-1', [newer, older]],
+      ['project-2', []],
+    ])
+  );
+  expect(listScenarioExportsByProjectMock).toHaveBeenCalledExactlyOnceWith([
+    'project-1',
+    'project-2',
+  ]);
 });
 
 it('announces only a committed selected export rename', async () => {

@@ -28,7 +28,7 @@ import { listMediaLibrary } from '../../composition/persistence/media-library';
 import { listVideoProjectEntries } from '../../composition/persistence/projects';
 import {
   listScenarioProjectEntries,
-  listScenarioExports,
+  listScenarioExportsByProject,
   deleteScenarioExport,
 } from '../../composition/persistence/scenario/projects';
 import {
@@ -189,10 +189,11 @@ export async function cleanupLibraryTrash(
   scenarios.forEach((item) =>
     append({ kind: 'scenario-project', id: item.id }, item.lifecycle?.trashedAt)
   );
-  const exports = (await Promise.all(scenarios.map((item) => listScenarioExports(item.id)))).flat();
-  exports.forEach((item) =>
-    append({ kind: 'scenario-export', id: item.id }, item.trashState?.trashedAt)
-  );
+  const exportsByProject = await listScenarioExportsByProject(scenarios.map((item) => item.id));
+  for (const exports of exportsByProject.values())
+    exports.forEach((item) =>
+      append({ kind: 'scenario-export', id: item.id }, item.trashState?.trashedAt)
+    );
   videos.forEach((item) =>
     append({ kind: 'video-project', id: item.id }, item.lifecycle?.trashedAt)
   );

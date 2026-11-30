@@ -31,7 +31,7 @@ const {
   getScenarioAssetMock,
   getScenarioProjectMock,
   listScenarioAssetsMock,
-  listScenarioExportsMock,
+  listScenarioExportsByProjectMock,
   listScenarioProjectsMock,
   measureImageBlobMock,
   saveScenarioAssetMock,
@@ -47,7 +47,7 @@ const {
   getScenarioAssetMock: vi.fn(),
   getScenarioProjectMock: vi.fn(),
   listScenarioAssetsMock: vi.fn(),
-  listScenarioExportsMock: vi.fn(),
+  listScenarioExportsByProjectMock: vi.fn(),
   listScenarioProjectsMock: vi.fn(),
   measureImageBlobMock: vi.fn(),
   persistScenarioCaptureArtifactsMock: vi.fn(),
@@ -77,7 +77,7 @@ vi.mock('../projects', async (importOriginal) => {
     getScenarioAsset: getScenarioAssetMock,
     getScenarioProject: getScenarioProjectMock,
     listScenarioAssets: listScenarioAssetsMock,
-    listScenarioExports: listScenarioExportsMock,
+    listScenarioExportsByProject: listScenarioExportsByProjectMock,
     listScenarioProjects: listScenarioProjectsMock,
     saveScenarioAsset: saveScenarioAssetMock,
     saveScenarioExport: saveScenarioExportMock,
@@ -101,7 +101,10 @@ vi.mock('./capture-step/assets', async (importOriginal) => {
   };
 });
 import { getScenarioAssetBlob, getScenarioAssetEntry } from './project-records/assets';
-import { listScenarioExportRecords, saveScenarioExportRecord } from './project-records/exports';
+import {
+  listScenarioExportRecordsByProject,
+  saveScenarioExportRecord,
+} from './project-records/exports';
 import { saveScenarioCaptureStepToProject } from './capture-step';
 import { createScenarioStoreProjectFixture } from './test.helpers.ts';
 
@@ -213,27 +216,37 @@ it('persists immutable scenario assets and appends capture overlays to the proje
 });
 
 it('sorts export history by recency', async () => {
-  listScenarioExportsMock.mockResolvedValue([
-    {
-      id: 'export-1',
-      projectId: 'project-1',
-      format: 'html',
-      filename: 'older.html',
-      createdAt: 10,
-      size: 100,
-    },
-    {
-      id: 'export-2',
-      projectId: 'project-1',
-      format: 'markdown',
-      filename: 'newer.zip',
-      createdAt: 20,
-      size: 200,
-    },
-  ]);
+  listScenarioExportsByProjectMock.mockResolvedValue(
+    new Map([
+      [
+        'project-1',
+        [
+          {
+            id: 'export-1',
+            projectId: 'project-1',
+            format: 'html',
+            filename: 'older.html',
+            createdAt: 10,
+            size: 100,
+          },
+          {
+            id: 'export-2',
+            projectId: 'project-1',
+            format: 'markdown',
+            filename: 'newer.zip',
+            createdAt: 20,
+            size: 200,
+          },
+        ],
+      ],
+    ])
+  );
 
-  const exports = await listScenarioExportRecords('project-1');
-  expect(exports.map((entry) => entry.id)).toEqual(['export-2', 'export-1']);
+  const exportsByProject = await listScenarioExportRecordsByProject(['project-1']);
+  expect(exportsByProject.get('project-1')?.map((entry) => entry.id)).toEqual([
+    'export-2',
+    'export-1',
+  ]);
 });
 
 it('stores export audit entries and throws when a scenario project is missing', async () => {

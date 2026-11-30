@@ -1,4 +1,4 @@
-import { listScenarioExports, saveScenarioExport } from '../../projects';
+import { listScenarioExportsByProject, saveScenarioExport } from '../../projects';
 import type { ScenarioExportEntry as DbScenarioExportEntry } from '../../contracts';
 import { publishMediaHubLibraryChanged } from '../../../../../features/media-hub/events';
 import type { ScenarioExportEntry } from '@sniptale/runtime-contracts/scenario/types/session';
@@ -40,13 +40,15 @@ export async function saveScenarioExportRecord(args: {
   return mapScenarioExportEntry(entry);
 }
 
-/**
- * Lists prior exports for a scenario project.
- */
-export async function listScenarioExportRecords(projectId: string): Promise<ScenarioExportEntry[]> {
-  const entries = await listScenarioExports(projectId);
-  return entries
-    .slice()
-    .sort((left, right) => right.createdAt - left.createdAt)
-    .map(mapScenarioExportEntry);
+/** Build the Gallery export groups from one native catalogue read. */
+export async function listScenarioExportRecordsByProject(
+  projectIds: readonly string[]
+): Promise<Map<string, ScenarioExportEntry[]>> {
+  const entries = await listScenarioExportsByProject(projectIds);
+  return new Map(
+    [...entries].map(([projectId, exports]) => [
+      projectId,
+      exports.sort((left, right) => right.createdAt - left.createdAt).map(mapScenarioExportEntry),
+    ])
+  );
 }

@@ -5,7 +5,7 @@ import { listImageWorkspaceProjectSummaries } from '../../composition/persistenc
 import { runStorageStartupPhase } from '../../composition/persistence/infrastructure/startup-diagnostics';
 import { readMediaLibraryCatalog } from '../../composition/persistence/media-library/index.library.ts';
 import { listVideoProjects } from '../../composition/persistence/projects/index';
-import { listScenarioExportRecords } from '../../composition/persistence/scenario/store/project-records/exports';
+import { listScenarioExportRecordsByProject } from '../../composition/persistence/scenario/store/project-records/exports';
 import { listScenarioProjectSummaries } from '../../composition/persistence/scenario/store/project-records/index';
 import {
   getStorageEstimateInfo,
@@ -29,14 +29,6 @@ function readCatalogBranches<T extends readonly unknown[]>(reads: T) {
     await Promise.allSettled(reads);
     throw error;
   });
-}
-
-async function loadScenarioExports(projectId: string) {
-  return [projectId, await listScenarioExportRecords(projectId)] as const;
-}
-
-async function loadScenarioExportsByProject(projectIds: string[]) {
-  return readCatalogBranches(projectIds.map((projectId) => loadScenarioExports(projectId)));
 }
 
 async function loadRemoteGalleryItems() {
@@ -89,7 +81,7 @@ async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions
       : loadRemoteGalleryItems().catch(() => ({ items: [], unavailable: true })),
   ] as const);
   const scenarioExportsByProject = await runStorageStartupPhase('gallery-scenario-exports', () =>
-    loadScenarioExportsByProject(scenarioProjects.map((project) => project.id))
+    listScenarioExportRecordsByProject(scenarioProjects.map((project) => project.id))
   );
 
   const localItems = createGalleryItems({
@@ -97,7 +89,7 @@ async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions
     imageProjects,
     quickEditProjects,
     presentations,
-    scenarioExportsByProjectId: new Map(scenarioExportsByProject),
+    scenarioExportsByProjectId: scenarioExportsByProject,
     scenarioProjects,
     thumbnailIds,
     videoProjects,

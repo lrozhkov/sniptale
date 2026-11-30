@@ -14,4 +14,9 @@ export {
   listScenarioAssets,
   savePendingScenarioAsset,
 } from './assets';
-export { deleteScenarioExport, listScenarioExports, saveScenarioExport } from './exports';
+export {
+  deleteScenarioExport,
+  listScenarioExports,
+  listScenarioExportsByProject,
+  saveScenarioExport,
+} from './exports';
