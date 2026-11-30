@@ -12,6 +12,7 @@ import type {
   RuntimeQuickActionAppearanceResponseByType,
 } from './quick-action-appearance.types';
 import type { RuntimeMessageResponse } from '@sniptale/runtime-contracts/messaging/contracts/response';
+import type { AggregatePromotionResponse } from '../../../aggregate-promotion';
 import type {
   CaptureMessageType,
   MessageType,
@@ -269,9 +270,7 @@ type RuntimeCoreBaseResponseByType = RuntimeVectorCatalogResponseByType &
       result: 'read' | 'written' | 'cleared' | 'stale' | 'stale-document';
       revision: number;
     }>;
-    [MessageType.PROMOTE_AGGREGATE_TO_LIBRARY]: RuntimeMessageResponse<{
-      result?: 'promoted';
-    }>;
+    [MessageType.PROMOTE_AGGREGATE_TO_LIBRARY]: AggregatePromotionResponse;
     [MessageType.EXPORT_CAPTURE_FULL_PAGE]: CaptureResponse;
     [CaptureMessageType.CAPTURE_VISIBLE]: CaptureResponse;
     [CaptureMessageType.CAPTURE_FULL]: CaptureResponse;

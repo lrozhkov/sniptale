@@ -8,7 +8,9 @@ import { listAggregateEditorPresence, type AggregateEditorPresence } from './pre
 
 const EDITOR_PROMOTION_TIMEOUT_MS = 15_000;
 
-export async function coordinateAggregatePromotion(ref: EditableAggregateRef): Promise<void> {
+export async function coordinateAggregatePromotion(
+  ref: EditableAggregateRef
+): Promise<readonly string[] | undefined> {
   const editors = listAggregateEditorPresence(ref);
   if (editors.length > 1) {
     throw new Error('This project is open in multiple editor tabs. Keep one current tab open.');
@@ -17,7 +19,7 @@ export async function coordinateAggregatePromotion(ref: EditableAggregateRef): P
     await requestEditorPromotion(editors[0]!, ref);
     return;
   }
-  await promoteStoredItem(
+  return promoteStoredItem(
     ref.kind === 'image'
       ? { id: ref.id, kind: 'media' }
       : ref.kind === 'scenario'

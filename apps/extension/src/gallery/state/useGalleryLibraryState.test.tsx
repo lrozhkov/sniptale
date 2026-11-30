@@ -3,6 +3,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { MediaLibraryItem } from '../../composition/persistence/media-library/contracts';
 import type { maintainLibraryAssets } from '../../workflows/media-hub/maintenance';
 import {
   createImageProjectItem,
@@ -11,7 +12,11 @@ import {
   createScenarioItem,
   createVideoProjectItem,
 } from '../library/test-support/items';
-import { createRemoteRootGalleryItem, type GalleryItem } from '../library/items';
+import {
+  createGalleryItems,
+  createRemoteRootGalleryItem,
+  type GalleryItem,
+} from '../library/items';
 import { createQuickEditProjectGalleryItem } from '../library/items/adapters';
 
 const {
@@ -20,6 +25,7 @@ const {
   loadGalleryLibrarySnapshotMock,
   loadSyncConnectionMock,
   loadSettingsMock,
+  readVideoProjectPromotionRowsMock,
   subscribeToMediaHubEventsMock,
 } = vi.hoisted(() => ({
   getLibraryTrashStorageBytesMock: vi.fn(),
@@ -27,6 +33,7 @@ const {
   loadGalleryLibrarySnapshotMock: vi.fn(),
   loadSyncConnectionMock: vi.fn(),
   loadSettingsMock: vi.fn(),
+  readVideoProjectPromotionRowsMock: vi.fn(),
   subscribeToMediaHubEventsMock: vi.fn(),
 }));
 
@@ -42,6 +49,11 @@ vi.mock('../../features/media-hub/events', async (importOriginal) => ({
 
 vi.mock('../../composition/persistence/media-library/index.library', () => ({
   getMediaLibraryEntry: getMediaLibraryEntryMock,
+}));
+
+vi.mock('../../composition/persistence/projects/index', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../composition/persistence/projects/index')>()),
+  readVideoProjectPromotionRows: readVideoProjectPromotionRowsMock,
 }));
 
 vi.mock('../../composition/persistence/remote-connection/store', () => ({
@@ -86,6 +98,7 @@ beforeEach(() => {
   loadGalleryLibrarySnapshotMock.mockReset();
   loadSyncConnectionMock.mockReset().mockResolvedValue(null);
   loadSettingsMock.mockReset().mockResolvedValue(null);
+  readVideoProjectPromotionRowsMock.mockReset();
   getLibraryTrashStorageBytesMock.mockResolvedValue(0);
   loadGalleryLibrarySnapshotMock.mockResolvedValue({
     estimate: { usage: 10, quota: 20 },
@@ -196,6 +209,191 @@ function mediaWithStableLifecycle(id: string) {
     expiresAt: null,
   };
 }
+
+function storedMontageFixture() {
+  const project = createVideoProjectItem().project;
+  const media: MediaLibraryItem = {
+    createdAt: 1,
+    duration: 12,
+    filename: 'recording.webm',
+    hasThumbnail: false,
+    height: 720,
+    id: 'recording-alias',
+    kind: 'video',
+    mimeType: 'video/webm',
+    originalFilename: 'recording.webm',
+    size: 256,
+    source: { kind: 'recording', recordingId: 'original' },
+    sourceFavicon: null,
+    sourceTitle: null,
+    sourceUrl: null,
+    tags: [],
+    updatedAt: 1,
+    width: 1280,
+  };
+  const presentation = {
+    aggregateId: project.id,
+    aggregateKind: 'video-project' as const,
+    presentationRevision: 0,
+    thumbnailBlob: new Blob(['preview']),
+    updatedAt: 1,
+  };
+  const permanent = { storageClass: 'library' as const, updatedAt: 2, savedAt: 2 };
+  const draft = { storageClass: 'temporary' as const, updatedAt: 1, savedAt: null };
+  const rows = {
+    project: { ...project, lifecycle: permanent },
+    mediaItems: [{ ...media, lifecycle: permanent, savedIndependently: false }],
+    presentation,
+  };
+  const draftItems = createGalleryItems({
+    mediaItems: [{ ...media, lifecycle: draft }],
+    videoProjects: [{ ...project, lifecycle: draft }],
+    scenarioProjects: [],
+    scenarioExportsByProjectId: new Map(),
+    presentations: [presentation],
+    thumbnailIds: new Set(),
+  });
+  return { draftItems, media, project, rows };
+}
+
+it('refreshes the saved Montage and retained source without reading unrelated catalogue cards', async () => {
+  const { draftItems, media, project, rows } = storedMontageFixture();
+  const unrelated = mediaWithStableLifecycle('other');
+  loadGalleryLibrarySnapshotMock.mockResolvedValue({
+    estimate: null,
+    nextItems: [...draftItems, unrelated],
+  });
+  readVideoProjectPromotionRowsMock.mockResolvedValue(rows);
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  const onPreviewItemRefresh = vi.fn();
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh,
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+
+  await act(async () => values.at(-1)?.refresh([media.id], { promotedVideoProjectId: project.id }));
+
+  expect(readVideoProjectPromotionRowsMock).toHaveBeenCalledExactlyOnceWith(project.id, [media.id]);
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
+  expect(onPreviewItemRefresh).toHaveBeenLastCalledWith(
+    expect.arrayContaining([
+      expect.objectContaining({ entityId: project.id, lifecycle: rows.project.lifecycle }),
+      expect.objectContaining({
+        id: media.id,
+        savedIndependently: false,
+        lifecycle: rows.mediaItems[0]!.lifecycle,
+      }),
+    ])
+  );
+  expect(values.at(-1)?.items.at(-1)).toBe(unrelated);
+});
+
+it('refreshes other draft deadlines against current retention when promoting a stored Montage', async () => {
+  const { draftItems, media, project, rows } = storedMontageFixture();
+  const draft = {
+    ...mediaWithStableLifecycle('other-draft'),
+    lifecycle: { storageClass: 'temporary' as const, updatedAt: 10, savedAt: null },
+    expiresAt: 10 + 30 * 86_400_000,
+  };
+  loadGalleryLibrarySnapshotMock.mockResolvedValue({
+    estimate: null,
+    nextItems: [...draftItems, draft],
+  });
+  readVideoProjectPromotionRowsMock.mockResolvedValue(rows);
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+
+  loadSettingsMock.mockResolvedValueOnce({
+    localStoragePolicy: { cleanupEnabled: true, draftRetentionDays: 7 },
+  });
+  await act(async () => values.at(-1)?.refresh([media.id], { promotedVideoProjectId: project.id }));
+
+  expect(values.at(-1)?.items.at(-1)?.expiresAt).toBe(10 + 7 * 86_400_000);
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledOnce();
+});
+
+it('discards an in-flight Montage read when a later catalogue event moves the project to Trash', async () => {
+  const { draftItems, media, project, rows } = storedMontageFixture();
+  const trashed = draftItems.map((item) =>
+    item.entityId === project.id
+      ? { ...item, lifecycle: { ...rows.project.lifecycle, trashedAt: 3 } }
+      : item
+  );
+  loadGalleryLibrarySnapshotMock
+    .mockResolvedValueOnce({ estimate: null, nextItems: draftItems })
+    .mockResolvedValueOnce({ estimate: null, nextItems: trashed });
+  const delayed = Promise.withResolvers<typeof rows>();
+  readVideoProjectPromotionRowsMock.mockReturnValueOnce(delayed.promise);
+  const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+  const onPreviewItemRefresh = vi.fn();
+  renderConnectedProbe(values, {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh,
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+
+  act(() => {
+    void values.at(-1)?.refresh([media.id], { promotedVideoProjectId: project.id });
+  });
+  await flushLibraryState();
+  expect(readVideoProjectPromotionRowsMock).toHaveBeenCalledOnce();
+  act(() => {
+    void values.at(-1)?.refresh();
+  });
+  delayed.resolve(rows);
+  await flushLibraryState();
+
+  expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(2);
+  expect(onPreviewItemRefresh).toHaveBeenCalledTimes(2);
+  expect(values.at(-1)?.items).toEqual(trashed);
+  await vi.waitFor(async () => {
+    await flushLibraryState();
+    expect(values.at(-1)?.trashUsage).toEqual({ status: 'ready', bytes: 0 });
+  });
+});
+
+it.each(['missing', 'recreated', 'trashed'] as const)(
+  'rebuilds the catalogue when the project from a promotion acknowledgement is %s',
+  async (state) => {
+    const { draftItems, media, project, rows } = storedMontageFixture();
+    const nextRows =
+      state === 'missing'
+        ? null
+        : state === 'recreated'
+          ? { ...rows, project: { ...rows.project, createdAt: 3 } }
+          : {
+              ...rows,
+              project: { ...rows.project, lifecycle: { ...rows.project.lifecycle, trashedAt: 3 } },
+            };
+    readVideoProjectPromotionRowsMock.mockResolvedValue(nextRows);
+    const finalItems = [mediaWithStableLifecycle('current-full-snapshot')];
+    loadGalleryLibrarySnapshotMock
+      .mockResolvedValueOnce({ estimate: null, nextItems: draftItems })
+      .mockResolvedValueOnce({ estimate: null, nextItems: finalItems });
+    const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
+    renderConnectedProbe(values, {
+      onBanner: vi.fn(),
+      onPreviewItemRefresh: vi.fn(),
+      onSelectionRefresh: vi.fn(),
+    });
+    await flushLibraryState();
+
+    await act(async () =>
+      values.at(-1)?.refresh([media.id], { promotedVideoProjectId: project.id })
+    );
+
+    expect(loadGalleryLibrarySnapshotMock).toHaveBeenCalledTimes(2);
+    expect(values.at(-1)?.items).toEqual(finalItems);
+  }
+);
 
 function emitMetadataChange(...assetIds: string[]) {
   emitMediaRowChange('media-metadata', ...assetIds);

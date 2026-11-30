@@ -1295,7 +1295,14 @@ it('rolls back a failed promotion and admits an alias rebind from the earlier wr
     source: { kind: 'recording', recordingId: 'different-source' },
   });
   const promoted = promoteStoredItem(target);
-  await Promise.all([removeOldBinding, rebound, writer.done, promoted]);
+  const [, , , promotedMediaIds] = await Promise.all([
+    removeOldBinding,
+    rebound,
+    writer.done,
+    promoted,
+  ]);
+  expect(promotedMediaIds).toEqual(['recording:style-source-rec']);
+  await expect(promoteStoredItem(target)).resolves.toBeUndefined();
   expect(await readLifecycles()).toEqual(['library', 'library', 'library', 'temporary']);
   expect(await db.get(MEDIA_LIBRARY_STORE, replacedAlias.id)).toMatchObject({
     source: { kind: 'recording', recordingId: 'different-source' },

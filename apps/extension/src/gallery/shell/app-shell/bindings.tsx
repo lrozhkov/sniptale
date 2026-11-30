@@ -206,6 +206,12 @@ function buildGalleryPreviewHandlers(
         type: MessageType.PROMOTE_AGGREGATE_TO_LIBRARY,
       });
       if (!response.success) throw new Error(response.error ?? 'Could not save to the library.');
+      if (target.kind === 'video-project' && response.promotedMediaIds !== undefined) {
+        await controller.actions.storage.refresh(response.promotedMediaIds, {
+          promotedVideoProjectId: target.id,
+        });
+        return;
+      }
       await controller.actions.storage.refresh();
     },
     onPreviewRemoveFromOriginals: async (item: GalleryItem) => {

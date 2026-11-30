@@ -70,14 +70,16 @@ export type LibraryLifecycleTarget =
   | { kind: 'scenario-project'; id: string }
   | { kind: 'video-project'; id: string };
 
-export async function promoteStoredItem(target: LibraryLifecycleTarget): Promise<void> {
+/** Returns the committed media identities for a newly promoted stored video project. */
+export async function promoteStoredItem(
+  target: LibraryLifecycleTarget
+): Promise<readonly string[] | undefined> {
   if (target.kind === 'media') {
     await promoteMediaAggregate(target.id);
     return;
   }
   if (target.kind === 'video-project') {
-    await promoteVideoProjectGraph(target.id);
-    return;
+    return promoteVideoProjectGraph(target.id);
   }
   await promoteScenarioAggregate(target.id);
 }
@@ -144,8 +146,8 @@ async function promoteScenarioAggregate(projectId: string): Promise<void> {
   });
 }
 
-async function promoteVideoProjectGraph(projectId: string): Promise<void> {
-  await runWithIndexedDbMutation(async (db) => {
+async function promoteVideoProjectGraph(projectId: string): Promise<readonly string[] | undefined> {
+  return runWithIndexedDbMutation(async (db) => {
     const tx = db.transaction(
       [
         VIDEO_PROJECTS_STORE,
@@ -203,6 +205,7 @@ async function promoteVideoProjectGraph(projectId: string): Promise<void> {
         [MEDIA_RECORDING_SOURCE_INDEX, 'recording', recordingIds],
         [MEDIA_PROJECT_ASSET_SOURCE_INDEX, 'project-asset', projectAssetIds],
       ] as const;
+      const mediaIds: string[] = [];
       for (const [indexName, kind, ids] of sources) {
         for (const id of ids) {
           const aliases: unknown[] = await mediaStore.index(indexName).getAll([kind, id]);
@@ -224,6 +227,7 @@ async function promoteVideoProjectGraph(projectId: string): Promise<void> {
                 promotedAt
               ),
             });
+            mediaIds.push(media.id);
           }
         }
       }
@@ -234,6 +238,7 @@ async function promoteVideoProjectGraph(projectId: string): Promise<void> {
         })
       );
       await tx.done;
+      return mediaIds;
     } catch (error) {
       return abortIndexedDbMutation(tx, error);
     }

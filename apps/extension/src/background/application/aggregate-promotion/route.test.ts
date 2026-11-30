@@ -37,6 +37,29 @@ it('responds after success and accepts an explicit replay as a separate command'
   expect(respond).toHaveBeenCalledWith({ result: 'promoted', success: true });
 });
 
+it('returns the media identities from a stored video promotion, including an empty set', async () => {
+  const respond = vi.fn();
+  const message = {
+    aggregate: { id: 'video-project-1', kind: 'video-project' },
+    type: MessageType.PROMOTE_AGGREGATE_TO_LIBRARY,
+  };
+  mocks.coordinate.mockResolvedValueOnce(['recording-alias']).mockResolvedValueOnce([]);
+
+  expect(routeAggregatePromotionMessage(message, respond)).toBe(true);
+  expect(routeAggregatePromotionMessage(message, respond)).toBe(true);
+  await vi.waitFor(() => expect(respond).toHaveBeenCalledTimes(2));
+  expect(respond).toHaveBeenNthCalledWith(1, {
+    promotedMediaIds: ['recording-alias'],
+    result: 'promoted',
+    success: true,
+  });
+  expect(respond).toHaveBeenNthCalledWith(2, {
+    promotedMediaIds: [],
+    result: 'promoted',
+    success: true,
+  });
+});
+
 it.each([
   [new Error('stale revision'), 'stale revision'],
   ['failure', 'Could not save this project.'],

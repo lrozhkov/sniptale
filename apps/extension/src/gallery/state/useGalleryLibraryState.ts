@@ -17,7 +17,10 @@ import {
   type GalleryItem,
   type GalleryMediaItem,
 } from '../library/items';
-import { readGalleryMediaRows } from '../library/media-metadata-refresh';
+import {
+  readGalleryMediaRows,
+  readGalleryPromotedVideoProject,
+} from '../library/media-metadata-refresh';
 import type { GalleryRefresh, GalleryTrashSize } from '../library/types';
 import { loadGalleryLibrarySnapshot } from '../library/snapshot';
 
@@ -46,7 +49,11 @@ type GalleryRefreshActionArgs = {
   storageInfoRef: React.MutableRefObject<StorageEstimateInfo | null>;
 };
 
-type GalleryRefreshRequest = { ids: readonly string[]; includeLifecycle: boolean } | null;
+type GalleryRefreshRequest = {
+  ids: readonly string[];
+  includeLifecycle: boolean;
+  promotedVideoProjectId?: string;
+} | null;
 
 const logger = createLogger({ namespace: 'GalleryLibraryState' });
 
@@ -373,19 +380,27 @@ async function runGalleryRefresh(
   const canReadRows =
     request !== null &&
     args.completeCatalogueRef.current &&
-    (!request.includeLifecycle ||
+    ((!request.includeLifecycle && request.promotedVideoProjectId === undefined) ||
       (await loadSyncConnection().then(
         (connection) => connection === null,
         () => false
       )));
   if (!isCurrent()) return;
   if (request !== null && canReadRows) {
-    const nextItems = await readGalleryMediaRows(
-      args.itemsRef.current,
-      request.ids,
-      areGalleryItemsUiEquivalent,
-      request.includeLifecycle
-    );
+    const nextItems =
+      request.promotedVideoProjectId === undefined
+        ? await readGalleryMediaRows(
+            args.itemsRef.current,
+            request.ids,
+            areGalleryItemsUiEquivalent,
+            request.includeLifecycle
+          )
+        : await readGalleryPromotedVideoProject(
+            args.itemsRef.current,
+            request.promotedVideoProjectId,
+            request.ids,
+            areGalleryItemsUiEquivalent
+          );
     if (!isCurrent()) return;
     if (nextItems !== null) {
       applyGalleryRefreshResult({ ...args, nextItems });
@@ -476,27 +491,44 @@ function useGalleryRefreshAction(args: GalleryRefreshActionArgs) {
     };
   }, [refreshEpochRef]);
 
-  return useCallback(
-    (mediaIds?: readonly string[], scope?: 'lifecycle') => {
+  return useCallback<GalleryRefresh>(
+    (mediaIds, scope) => {
       const queue = queueRef.current;
       if (!queue.mounted) return Promise.resolve();
       refreshEpochRef.current += 1;
       if (scope === 'lifecycle') trashUsageControllerRef.current?.abort();
-      if (!mediaIds?.length || queue.pending === null || queue.active === null) {
+      const currentProjectId =
+        queue.pending?.promotedVideoProjectId ?? queue.active?.promotedVideoProjectId;
+      const requestedProjectId =
+        typeof scope === 'object' ? scope.promotedVideoProjectId : undefined;
+      if (
+        (!mediaIds?.length && requestedProjectId === undefined) ||
+        queue.pending === null ||
+        queue.active === null ||
+        (currentProjectId !== undefined &&
+          requestedProjectId !== undefined &&
+          currentProjectId !== requestedProjectId)
+      ) {
         queue.pending = null;
         if (queue.active !== null) {
           snapshotControllerRef.current?.abort();
           trashUsageControllerRef.current?.abort();
         }
       } else {
+        const promotedVideoProjectId = requestedProjectId ?? currentProjectId;
         queue.pending = {
           ids: [
-            ...new Set([...(queue.active?.ids ?? []), ...(queue.pending?.ids ?? []), ...mediaIds]),
+            ...new Set([
+              ...(queue.active?.ids ?? []),
+              ...(queue.pending?.ids ?? []),
+              ...(mediaIds ?? []),
+            ]),
           ],
           includeLifecycle:
             scope === 'lifecycle' ||
             queue.active?.includeLifecycle === true ||
             queue.pending?.includeLifecycle === true,
+          ...(promotedVideoProjectId === undefined ? {} : { promotedVideoProjectId }),
         };
       }
       // Turn-local requests share the first read. In-flight requests share a trailing read.

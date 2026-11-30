@@ -370,6 +370,26 @@ it('promotes each supported gallery owner and refreshes the active scope', async
   expect(controller.actions.storage.refresh).toHaveBeenCalledTimes(4);
 });
 
+it('refreshes a stored Montage response even when it has no media aliases', async () => {
+  const { controller, layoutProps } = renderBindings();
+  sendRuntimeMessageMock.mockResolvedValue({
+    promotedMediaIds: [],
+    result: 'promoted',
+    success: true,
+  });
+
+  await act(async () =>
+    layoutProps.onPreviewPromote({
+      entityId: 'video-1',
+      id: 'video-project:video-1',
+      type: 'video-project',
+    })
+  );
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith([], {
+    promotedVideoProjectId: 'video-1',
+  });
+});
+
 it('opens active projects but preserves the Trash navigation restriction', () => {
   const { actions, controller, layoutProps } = renderBindings();
   const item = createVideoProjectItem();

@@ -587,7 +587,12 @@ export const runtimeActionCoreMessageContracts = {
     ),
     parseResponse: createGuardParser(
       'runtime PROMOTE_AGGREGATE_TO_LIBRARY response',
-      createRuntimeResponseGuard({ optional: { result: (value) => value === 'promoted' } })
+      createRuntimeResponseGuard({
+        optional: {
+          result: (value) => value === 'promoted',
+          promotedMediaIds: (value) => Array.isArray(value) && value.every(isString),
+        },
+      })
     ),
   },
   [MessageType.ERASE_LOCAL_EXTENSION_DATA]: {

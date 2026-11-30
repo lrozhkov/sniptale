@@ -218,7 +218,11 @@ describe('aggregate lifecycle promotion replay', () => {
       video_projects: { get: vi.fn(async () => project), put: projectPut },
     };
     installTransaction(stores);
-    await promoteStoredItem({ id: project.id, kind: 'video-project' });
+    await expect(promoteStoredItem({ id: project.id, kind: 'video-project' })).resolves.toEqual([
+      'recording:recording-1',
+      'legacy-recording-alias',
+      'project-asset:project-asset-1',
+    ]);
 
     expect(listMediaRows).not.toHaveBeenCalled();
     expect(byRecording).toHaveBeenCalledExactlyOnceWith(['recording', 'recording-1']);
