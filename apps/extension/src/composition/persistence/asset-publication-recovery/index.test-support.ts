@@ -198,6 +198,7 @@ vi.mock('../assets/opfs-store', async (importOriginal) => ({
   deleteReadyJournal: mocks.deleteJournal,
   deleteAssetObject: mocks.deleteObject,
   listReadyJournals: mocks.journals,
+  prepareReadyJournalReplay: mocks.journals,
   prepareAssetReadyClaimIndex: mocks.prepareReadyIndex,
   probeAssetObjectIds: mocks.selectedObjects,
   readAssetReadyClaims: mocks.readyClaims,

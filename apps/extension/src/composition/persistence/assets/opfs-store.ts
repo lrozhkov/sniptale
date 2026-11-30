@@ -33,6 +33,7 @@ export const LEGACY_RECORDING_STAGING_DIRECTORY_NAME = 'sniptale-recording-stagi
 const OBJECTS_DIRECTORY_NAME = 'objects';
 const WRITING_DIRECTORY_NAME = 'writing';
 const READY_DIRECTORY_NAME = 'ready';
+const RETIRED_READY_REPLAY_DIRECTORY_NAME = 'retired-ready-replay';
 const ROOT_ABSENCE_PROBE_ENTRY_LIMIT = 64;
 
 export interface AssetOpfsOptions {
@@ -191,6 +192,14 @@ async function getAssetRoot(options: AssetOpfsOptions, create: boolean) {
 async function getAssetDirectory(options: AssetOpfsOptions, name: string, create: boolean) {
   const root = await getAssetRoot(options, create);
   if (!root) return null;
+  return getChildAssetDirectory(root, name, create);
+}
+
+async function getChildAssetDirectory(
+  root: FileSystemDirectoryHandle,
+  name: string,
+  create: boolean
+) {
   try {
     return await root.getDirectoryHandle(name, { create });
   } catch (error) {
@@ -202,7 +211,8 @@ async function getAssetDirectory(options: AssetOpfsOptions, name: string, create
 async function writeTextFile(
   directory: FileSystemDirectoryHandle,
   name: string,
-  text: string
+  text: string,
+  preserveCommitted = false
 ): Promise<void> {
   let writable: FileSystemWritableFileStream | null = null;
   try {
@@ -213,7 +223,9 @@ async function writeTextFile(
   } catch (error) {
     const cleanup = await Promise.allSettled([
       ...(writable ? [writable.abort()] : []),
-      removeIfPresent(directory, name),
+      preserveCommitted
+        ? removeUncommittedTextFile(directory, name)
+        : removeIfPresent(directory, name),
     ]);
     const cleanupFailures = cleanup.flatMap((result) =>
       result.status === 'rejected' ? [result.reason as unknown] : []
@@ -226,6 +238,15 @@ async function writeTextFile(
       );
     }
     throw error;
+  }
+}
+
+async function removeUncommittedTextFile(directory: FileSystemDirectoryHandle, name: string) {
+  try {
+    const handle = await directory.getFileHandle(name);
+    if ((await handle.getFile()).size === 0) await removeIfPresent(directory, name);
+  } catch (error) {
+    if (readErrorName(error) !== 'NotFoundError') throw error;
   }
 }
 
@@ -489,8 +510,11 @@ export async function writeReadyJournal(
   const ready = previousReady ?? (await getAssetDirectory(options, READY_DIRECTORY_NAME, true));
   const root = await getAssetRoot(options, true);
   if (!ready || !root) throw new Error('Unable to create asset ready directory.');
+  const retired = await getChildAssetDirectory(root, RETIRED_READY_REPLAY_DIRECTORY_NAME, false);
+  if (retired) await removeIfPresent(retired, journal.journalId);
   const complete = await beginReadyClaimPublication(root, journal, previousReady === null);
-  await writeTextFile(ready, journal.journalId, JSON.stringify(journal));
+  // A failed replacement must keep the original journal as strict claim evidence.
+  await writeTextFile(ready, journal.journalId, JSON.stringify(journal), true);
   if (complete) await finishReadyClaimPublication(root);
   collectReadyJournalAssetIds(journal).forEach((id) => readyProtectedAssetIds.add(id));
   const writing = await getAssetDirectory(options, WRITING_DIRECTORY_NAME, false);
@@ -612,20 +636,69 @@ export async function listReadyJournals(
   options: AssetOpfsOptions = {}
 ): Promise<AssetReadyJournal[]> {
   const ready = await getAssetDirectory(options, READY_DIRECTORY_NAME, false);
-  if (!ready) return [];
+  return ready ? readReadyJournalDirectory(ready) : [];
+}
+
+/** Prepare standalone replay without discarding malformed claim evidence. */
+export function prepareReadyJournalReplay(
+  permit: DurableAssetLifecyclePermit,
+  options: AssetOpfsOptions = {}
+): Promise<AssetReadyJournal[]> {
+  return runWithDurableAssetLifecycleLock(async () => {
+    const root = await getAssetRoot(options, false);
+    if (!root) return [];
+    const ready = await getChildAssetDirectory(root, READY_DIRECTORY_NAME, false);
+    if (!ready) return [];
+    let retired = await getChildAssetDirectory(root, RETIRED_READY_REPLAY_DIRECTORY_NAME, false);
+    const retiredNames = new Set<string>();
+    if (retired) {
+      for await (const [name, handle] of retired.entries()) {
+        if (handle.kind === 'file') retiredNames.add(name);
+      }
+    }
+    return readReadyJournalDirectory(ready, {
+      retiredNames,
+      async retire(name) {
+        retired ??= await root.getDirectoryHandle(RETIRED_READY_REPLAY_DIRECTORY_NAME, {
+          create: true,
+        });
+        // The empty marker suppresses replay only. Strict readers still use the original file.
+        await retired.getFileHandle(name, { create: true });
+      },
+    });
+  }, permit);
+}
+
+async function readReadyJournalDirectory(
+  ready: FileSystemDirectoryHandle,
+  replay?: { retiredNames: ReadonlySet<string>; retire(name: string): Promise<void> }
+): Promise<AssetReadyJournal[]> {
   if (typeof Reflect.get(ready, 'entries') !== 'function') {
     throw new Error('Asset journal enumeration is unavailable.');
   }
   const journals: AssetReadyJournal[] = [];
   for await (const [name, handle] of ready.entries()) {
-    if (handle.kind !== 'file') continue;
+    if (handle.kind !== 'file' || replay?.retiredNames.has(name)) continue;
     const file = await (handle as FileSystemFileHandle).getFile();
     // A newly created handle remains empty until its writable stream commits on close.
     // Page termination can leave that uncommitted handle behind; it owns no ready metadata.
     if (file.size === 0) continue;
-    const parsed = parseAssetReadyJournal(JSON.parse(await file.text()) as unknown);
+    const text = await file.text();
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch (error) {
+      if (!replay || !(error instanceof SyntaxError)) throw error;
+      await replay.retire(name);
+      continue;
+    }
+    const parsed = parseAssetReadyJournal(value);
     if (!parsed) continue;
-    if (parsed.journalId !== name) throw new Error('Invalid ready journal binding.');
+    if (parsed.journalId !== name) {
+      if (!replay) throw new Error('Invalid ready journal binding.');
+      await replay.retire(name);
+      continue;
+    }
     journals.push(parsed);
   }
   return journals.sort((left, right) => left.createdAt - right.createdAt);

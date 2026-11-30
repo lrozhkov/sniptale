@@ -8,7 +8,7 @@ import {
 import type { AssetPublicationAdapter, AssetReadyJournal } from './contracts';
 import {
   deleteReadyJournal,
-  listReadyJournals,
+  prepareReadyJournalReplay,
   readAssetReadyPublicationClaims,
 } from './opfs-store';
 import { initDB } from '../infrastructure/indexed-db/core';
@@ -45,7 +45,7 @@ export async function recoverStandaloneAssetPublicationGroups(
         if (signal?.aborted) return 0;
         return runWithDurableAssetLifecycleLock(async (permit) => {
           if (signal?.aborted) return 0;
-          const journals = await listReadyJournals();
+          const journals = await prepareReadyJournalReplay(permit);
           let recovered = 0;
           for (const adapters of groups) {
             if (signal?.aborted) break;

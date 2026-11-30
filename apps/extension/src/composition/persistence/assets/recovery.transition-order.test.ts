@@ -274,6 +274,7 @@ async function importFreshModules() {
   const opfsStore = await import('./opfs-store');
   vi.spyOn(opfsStore, 'prepareAssetReadyClaimIndex').mockResolvedValue(undefined);
   vi.spyOn(opfsStore, 'listReadyJournals').mockImplementation(mocks.listReadyJournals);
+  vi.spyOn(opfsStore, 'prepareReadyJournalReplay').mockImplementation(mocks.listReadyJournals);
   vi.spyOn(opfsStore, 'deleteReadyJournal').mockImplementation(mocks.deleteReadyJournal);
   vi.spyOn(opfsStore, 'collectQuiescentWritingObjects').mockImplementation(mocks.collectQuiescent);
   const publication = await import('./publication');

@@ -32,6 +32,7 @@ vi.mock('./opfs-store', async (importOriginal) => ({
     storage.journals.delete(journalId);
   }),
   listReadyJournals: vi.fn(async () => [...storage.journals.values()]),
+  prepareReadyJournalReplay: vi.fn(async () => [...storage.journals.values()]),
   readAssetReadyClaims: async () => ({
     valid: true,
     journals: [...storage.journals.values()],

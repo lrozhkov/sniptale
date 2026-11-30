@@ -14,6 +14,7 @@ import {
   listAssetObjectIds,
   listReadyJournals,
   listWritingAssetIds,
+  prepareReadyJournalReplay,
   MissingAssetObjectError,
   readAssetFile,
   probeAssetObjectIds,
@@ -22,6 +23,7 @@ import {
   writeReadyJournal,
 } from './opfs-store';
 import {
+  runWithDurableAssetLifecycleLock,
   runWithPersistenceMutationTransition,
   runWithPersistentDataErasureBarrier,
 } from '../infrastructure/mutation-barrier';
@@ -709,6 +711,106 @@ it('refuses a ready file that declares another journal identity', async () => {
   );
   await expect(ready.getFileHandle('project-journal')).resolves.toBeDefined();
   await expect(ready.getFileHandle('recording-journal')).resolves.toBeDefined();
+});
+
+it('retires malformed ready files for replay and keeps their strict evidence until exact replacement', async () => {
+  const harness = createHarness();
+  const journal = {
+    assetRefs: [],
+    createdAt: 1,
+    domain: 'scenario-assets',
+    journalId: 'healthy',
+    payload: {},
+  };
+  await writeReadyJournal(journal, harness.options);
+  const root = harness.root.entriesByName.get(ASSET_ROOT_DIRECTORY_NAME) as MemoryDirectoryHandle;
+  const ready = root.entriesByName.get('ready') as MemoryDirectoryHandle;
+  await ready.getFileHandle('uncommitted', { create: true });
+  for (const [name, value] of [
+    ['corrupt', '{'],
+    ['misbound', JSON.stringify(journal)],
+  ] as const) {
+    const handle = await ready.getFileHandle(name, { create: true });
+    const stream = await handle.createWritable();
+    await stream.write(value);
+    await stream.close();
+  }
+  const scan = () =>
+    runWithDurableAssetLifecycleLock((permit) =>
+      prepareReadyJournalReplay(permit, harness.options)
+    );
+
+  await expect(scan()).resolves.toEqual([journal]);
+  const corrupt = ready.entriesByName.get('corrupt') as MemoryFileHandle;
+  const misbound = ready.entriesByName.get('misbound') as MemoryFileHandle;
+  const readCorrupt = vi.spyOn(corrupt, 'getFile');
+  const readMisbound = vi.spyOn(misbound, 'getFile');
+  await expect(scan()).resolves.toEqual([journal]);
+  expect(readCorrupt).not.toHaveBeenCalled();
+  expect(readMisbound).not.toHaveBeenCalled();
+  await expect(listReadyJournals(harness.options)).rejects.toThrow(SyntaxError);
+
+  const replacement = { ...journal, createdAt: 2, journalId: 'corrupt' };
+  const refusal = new DOMException('refused', 'QuotaExceededError');
+  const writeReplacement = () =>
+    runWithDurableAssetLifecycleLock(() => writeReadyJournal(replacement, harness.options));
+  vi.spyOn(corrupt, 'createWritable').mockRejectedValueOnce(refusal).mockRejectedValueOnce(refusal);
+  await expect(writeReplacement()).rejects.toBe(refusal);
+  await expect(writeReplacement()).rejects.toBe(refusal);
+  await expect((await (await ready.getFileHandle('corrupt')).getFile()).text()).resolves.toBe('{');
+  await expect(listReadyJournals(harness.options)).rejects.toThrow(SyntaxError);
+  await expect(scan()).resolves.toEqual([journal]);
+  await writeReplacement();
+  await expect(scan()).resolves.toEqual([journal, replacement]);
+});
+
+it('propagates a ready file I/O failure and retries it without a retirement marker', async () => {
+  const harness = createHarness();
+  const journal = {
+    assetRefs: [],
+    createdAt: 1,
+    domain: 'scenario-assets',
+    journalId: 'healthy',
+    payload: {},
+  };
+  await writeReadyJournal(journal, harness.options);
+  const root = harness.root.entriesByName.get(ASSET_ROOT_DIRECTORY_NAME) as MemoryDirectoryHandle;
+  const ready = root.entriesByName.get('ready') as MemoryDirectoryHandle;
+  const body = ready.entriesByName.get(journal.journalId) as MemoryFileHandle;
+  vi.spyOn(body, 'getFile').mockRejectedValueOnce(
+    new DOMException('unavailable', 'NotReadableError')
+  );
+  const scan = () =>
+    runWithDurableAssetLifecycleLock((permit) =>
+      prepareReadyJournalReplay(permit, harness.options)
+    );
+
+  await expect(scan()).rejects.toMatchObject({ name: 'NotReadableError' });
+  expect(root.entriesByName.has('retired-ready-replay')).toBe(false);
+  await expect(scan()).resolves.toEqual([journal]);
+});
+
+it('retries retirement when marker creation is refused and preserves the original bytes', async () => {
+  const harness = createHarness();
+  const root = await harness.root.getDirectoryHandle(ASSET_ROOT_DIRECTORY_NAME, { create: true });
+  const ready = await root.getDirectoryHandle('ready', { create: true });
+  const corrupt = await ready.getFileHandle('malformed-id', { create: true });
+  const stream = await corrupt.createWritable();
+  await stream.write('{');
+  await stream.close();
+  const retired = await root.getDirectoryHandle('retired-ready-replay', { create: true });
+  vi.spyOn(retired, 'getFileHandle').mockRejectedValueOnce(
+    new DOMException('refused', 'QuotaExceededError')
+  );
+  const scan = () =>
+    runWithDurableAssetLifecycleLock((permit) =>
+      prepareReadyJournalReplay(permit, harness.options)
+    );
+
+  await expect(scan()).rejects.toMatchObject({ name: 'QuotaExceededError' });
+  await expect(scan()).resolves.toEqual([]);
+  await expect((await corrupt.getFile()).text()).resolves.toBe('{');
+  await expect(retired.getFileHandle('malformed-id')).resolves.toBeDefined();
 });
 
 it.each(['{', ' '])(
