@@ -15,7 +15,6 @@ import {
   VIDEO_WORKSPACES_STORE,
 } from '../../../composition/persistence/infrastructure/indexed-db/core';
 import type { ArchiveRestoreStrategy } from '../../../composition/persistence/assets';
-import { recoverAssetPublications } from '../../../composition/persistence/asset-publication-recovery';
 import { translate } from '../../../platform/i18n';
 import { createMediaHubBackupExportOptions } from './options';
 import type {
@@ -88,7 +87,7 @@ export interface MediaHubImportResultV6 {
 export async function inspectLocalMediaHubBackup(
   rawOptions: Partial<MediaHubBackupExportOptions> = {}
 ): Promise<MediaHubLocalBackupSummary> {
-  await recoverAssetPublications();
+  // Match archive export: inventory committed roots without replaying unrelated journals.
   await backfillScenarioLibraryAssets({ validateBorrowedSources: false });
   const options = createMediaHubBackupExportOptions(rawOptions);
   const prepareRoot = productBackupPreparation();

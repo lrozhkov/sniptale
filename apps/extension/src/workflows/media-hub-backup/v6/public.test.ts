@@ -85,6 +85,7 @@ it('reports screenshot omissions in the Library summary and only after a success
     omittedRootCount: 2,
     assetCount: 1,
   });
+  expect(io.recover).not.toHaveBeenCalled();
   const onOmittedRoots = vi.fn();
   io.write.mockRejectedValueOnce(new Error('Write refused'));
   await expect(exportMediaHubBackup({}, { onOmittedRoots })).rejects.toThrow('Write refused');
