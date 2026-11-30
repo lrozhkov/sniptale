@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   buildMedia: vi.fn(),
   buildScenarios: vi.fn(),
   buildVideoProjects: vi.fn(),
+  readAsset: vi.fn(),
   db: { get: vi.fn(), getAll: vi.fn(), getAllFromIndex: vi.fn(), transaction: vi.fn() },
   listGalleryViews: vi.fn(),
 }));
@@ -24,6 +25,10 @@ vi.mock('./scenario-projects', () => ({
 }));
 vi.mock('./video-projects', () => ({
   buildVideoProjectRootInventory: mocks.buildVideoProjects,
+}));
+vi.mock('../../../../composition/persistence/assets', async (original) => ({
+  ...(await original<typeof import('../../../../composition/persistence/assets')>()),
+  readAssetFile: mocks.readAsset,
 }));
 vi.mock('../../../../composition/persistence/gallery-saved-views', async (importOriginal) => ({
   ...(await importOriginal<
@@ -43,6 +48,10 @@ import {
   VIDEO_PROJECTS_STORE,
   VIDEO_WORKSPACES_STORE,
 } from '../../../../composition/persistence/infrastructure/indexed-db/core';
+import {
+  AssetObjectSizeMismatchError,
+  MissingAssetObjectError,
+} from '../../../../composition/persistence/assets';
 import {
   createMediaLibraryEntry,
   createVideoProjectEntry,
@@ -701,9 +710,31 @@ it.each([false, true])(
   }
 );
 
-it.each(['inventory', 'precheck', 'unrelated preparation failure'] as const)(
+const borrowedSourcePhases = [
+  'inventory',
+  'precheck',
+  'missing OPFS object',
+  'missing OPFS directory',
+  'OPFS access refused',
+  'OPFS size mismatch',
+  'unrelated preparation failure',
+] as const;
+
+it.each(borrowedSourcePhases)(
   'validates the borrowed source as a separate admission rule: %s',
   async (phase) => {
+    const invalidBinding = phase === 'inventory' || phase === 'precheck';
+    const objectFailure =
+      phase === 'OPFS size mismatch'
+        ? new AssetObjectSizeMismatchError('frozen', 0)
+        : new DOMException('OPFS access refused', 'NotAllowedError');
+    mocks.readAsset.mockReset();
+    if (phase === 'missing OPFS object')
+      mocks.readAsset.mockRejectedValue(new DOMException('Object not found', 'NotFoundError'));
+    if (phase === 'missing OPFS directory')
+      mocks.readAsset.mockRejectedValue(new MissingAssetObjectError('frozen'));
+    if (phase === 'OPFS access refused' || phase === 'OPFS size mismatch')
+      mocks.readAsset.mockRejectedValue(objectFailure);
     const { buildScenarioProjectRootInventory } =
       await vi.importActual<typeof import('./scenario-projects')>('./scenario-projects');
     const project = createGuideProject('Scenario', 'scenario', 1);
@@ -717,7 +748,7 @@ it.each(['inventory', 'precheck', 'unrelated preparation failure'] as const)(
       kind: 'image',
       source: {
         kind: 'stored-asset',
-        assetId: phase === 'unrelated preparation failure' ? 'frozen' : 'replacement',
+        assetId: invalidBinding ? 'replacement' : 'frozen',
       },
       mimeType: 'image/png',
       size: 4,
@@ -768,7 +799,10 @@ it.each(['inventory', 'precheck', 'unrelated preparation failure'] as const)(
       allowPartialLibraryBackup: true,
       ...(phase === 'inventory' ? {} : { prepareRoot }),
     });
-    if (phase === 'unrelated preparation failure') {
+    if (phase === 'OPFS access refused' || phase === 'OPFS size mismatch') {
+      await expect(result).rejects.toBe(objectFailure);
+      expect(prepareRoot).not.toHaveBeenCalled();
+    } else if (phase === 'unrelated preparation failure') {
       await expect(result).rejects.toBe(preparationError);
       expect(prepareRoot).toHaveBeenCalledExactlyOnceWith({
         rootKind: 'scenario-project',
@@ -778,8 +812,14 @@ it.each(['inventory', 'precheck', 'unrelated preparation failure'] as const)(
     } else {
       await expect(result).resolves.toMatchObject({ omittedRootCount: 2, roots: [] });
       expect(prepareRoot).not.toHaveBeenCalled();
-      expect(mocks.db.get).toHaveBeenCalledExactlyOnceWith(MEDIA_LIBRARY_STORE, source.id);
+      expect(mocks.db.get).toHaveBeenCalledWith(MEDIA_LIBRARY_STORE, source.id);
     }
+    if (invalidBinding) expect(mocks.readAsset).not.toHaveBeenCalled();
+    else
+      expect(mocks.readAsset).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ assetId: child.assetId }),
+        source.filename
+      );
     expect(loadMontage).not.toHaveBeenCalled();
   }
 );

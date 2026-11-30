@@ -28,8 +28,16 @@ import {
 import { MEDIA_HUB_BACKUP_SHARED_LAYOUT } from '../layout';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseImageWorkspaceEntry } from '../../../../composition/persistence/image-workspaces/parser';
-import { assertBorrowedScenarioAssetSource } from '../../../../composition/persistence/scenario/library-publication';
+import {
+  readBorrowedScenarioAssetBinding,
+  UnavailableBorrowedScenarioSourceError,
+} from '../../../../composition/persistence/scenario/library-publication';
 import type { ScenarioAssetEntry } from '../../../../composition/persistence/scenario/contracts';
+import {
+  MissingAssetObjectError,
+  readAssetFile,
+  type AssetRef,
+} from '../../../../composition/persistence/assets';
 
 interface LibraryInventoryAdmission {
   expectedReview?: VideoWorkspaceSnapshot | undefined;
@@ -38,6 +46,19 @@ interface LibraryInventoryAdmission {
   archive?: boolean;
   allowPartialLibraryBackup?: boolean;
   signal?: AbortSignal;
+}
+
+async function assertBorrowedObjectExists(ref: AssetRef, filename: string): Promise<void> {
+  try {
+    await readAssetFile(ref, filename);
+  } catch (error) {
+    if (
+      error instanceof MissingAssetObjectError ||
+      (error instanceof DOMException && error.name === 'NotFoundError')
+    )
+      throw new UnavailableBorrowedScenarioSourceError('Borrowed scenario object is missing.');
+    throw error;
+  }
 }
 
 function selectLinkedImageProjects(workspaces: unknown[], selected: ReadonlySet<string> | null) {
@@ -154,14 +175,20 @@ async function collectNativeLibraryRoots(
       ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
       ...(allowPartial
         ? {
-            readBorrowedSource(asset: ScenarioAssetEntry) {
+            async readBorrowedSource(asset: ScenarioAssetEntry, phase: 'prepare' | 'collect') {
+              admission.signal?.throwIfAborted();
               const tx = db.transaction(
                 [MEDIA_LIBRARY_STORE, PROJECT_ASSETS_STORE, STORE_NAME, ASSET_REFS_STORE],
                 'readonly'
               );
-              return readUntilIndexedDbTransactionEnds(tx, () =>
-                assertBorrowedScenarioAssetSource(tx, asset)
+              const { media, ref } = await readUntilIndexedDbTransactionEnds(tx, () =>
+                readBorrowedScenarioAssetBinding(tx, asset)
               );
+              if (phase === 'prepare') {
+                admission.signal?.throwIfAborted();
+                await assertBorrowedObjectExists(ref, media.filename);
+              }
+              return media;
             },
             onUnavailableBorrowedSource(id: string) {
               admission.signal?.throwIfAborted();

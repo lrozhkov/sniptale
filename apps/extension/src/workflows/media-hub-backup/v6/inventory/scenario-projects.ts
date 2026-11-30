@@ -53,7 +53,10 @@ import { buildPortableAggregatePresentation } from './presentation';
 import type { ScenarioAssetEntry } from '../../../../composition/persistence/scenario/contracts';
 import type { MediaLibraryEntry } from '../../../../composition/persistence/media-library/contracts';
 
-type BorrowedScenarioSourceReader = (asset: ScenarioAssetEntry) => Promise<MediaLibraryEntry>;
+type BorrowedScenarioSourceReader = (
+  asset: ScenarioAssetEntry,
+  phase: 'prepare' | 'collect'
+) => Promise<MediaLibraryEntry>;
 
 /** Normal sync can retain admitted HTML; ordinary archive inventory still reads every body. */
 interface DeferredScenarioExportInventory {
@@ -112,7 +115,7 @@ async function buildScenarioAssets(
       asset.borrowedMediaId ?? asset.galleryAssetId ?? scenarioLibraryMediaId(asset.id);
     const media =
       asset.borrowedMediaId && readBorrowedSource
-        ? await readBorrowedSource(asset)
+        ? await readBorrowedSource(asset, 'collect')
         : parseMediaLibraryEntry(await db.get(MEDIA_LIBRARY_STORE, originId));
     const filename = media?.filename ?? createReadableAssetFilename(index, asset.mimeType);
     const { assetId: _assetId, ...portable } = asset;
@@ -361,7 +364,7 @@ export async function buildScenarioProjectRootInventory(args: {
         const rows = await args.db.getAllFromIndex(SCENARIO_ASSETS_STORE, 'projectId', entry.id);
         for (const raw of rows) {
           const asset = parseScenarioAssetEntry(raw);
-          if (asset?.borrowedMediaId) await args.readBorrowedSource(asset);
+          if (asset?.borrowedMediaId) await args.readBorrowedSource(asset, 'prepare');
         }
       }
       roots.push(await buildScenarioProjectRoot({ ...args, entry, index }));
