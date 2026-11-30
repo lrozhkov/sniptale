@@ -8,20 +8,23 @@ import { tryRunLibraryMaintenance } from './maintenance-admission';
 
 const maintenanceLog = createMaintenanceLog();
 const logger = createLogger({ namespace: 'LibraryAssetMaintenance' });
-/** Cancellable housekeeping runs after rendering; never join it from capture or snapshot reads. */
+/** Run after rendering. Report Gallery admission and optional resource-gate deferral. */
 export async function maintainLibraryAssets(
   signal: AbortSignal,
   onTrashCleanupFailure?: () => void
-): Promise<void> {
-  await tryRunLibraryMaintenance('gallery', () =>
-    runLibraryMaintenance(signal, onTrashCleanupFailure)
-  );
+): Promise<'busy' | 'settled' | 'resource-blocked'> {
+  let resourceBlocked = false;
+  const admitted = await tryRunLibraryMaintenance('gallery', async () => {
+    resourceBlocked = await runLibraryMaintenance(signal, onTrashCleanupFailure);
+  });
+  if (!admitted) return 'busy';
+  return resourceBlocked ? 'resource-blocked' : 'settled';
 }
 
 async function runLibraryMaintenance(
   signal: AbortSignal,
   onTrashCleanupFailure?: () => void
-): Promise<void> {
+): Promise<boolean> {
   const steps: Array<[MaintenanceLogOperation, () => Promise<void>]> = [
     [
       'usage-index',
@@ -127,11 +130,17 @@ async function runLibraryMaintenance(
       },
     ],
   ];
+  let resourceBlocked = false;
   for (const [operation, step] of steps) {
     await new Promise<void>((resolve) => setTimeout(resolve, 16));
-    if (signal.aborted) return;
-    if (operation !== 'publication-recovery' && !(await tryAssetResourceCleanup(async () => true)))
+    if (signal.aborted) return false;
+    if (
+      operation !== 'publication-recovery' &&
+      !(await tryAssetResourceCleanup(async () => true))
+    ) {
+      resourceBlocked = true;
       continue;
+    }
     const started = performance.now();
     void maintenanceLog.append({ operation, code: 'started' });
     try {
@@ -150,7 +159,8 @@ async function runLibraryMaintenance(
         durationMs: Math.round(performance.now() - started),
       });
       if (!signal.aborted) logger.debug('Library maintenance deferred');
-      if (operation === 'drafts') return;
+      if (operation === 'drafts') break;
     }
   }
+  return resourceBlocked && !signal.aborted;
 }

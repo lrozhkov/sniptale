@@ -49,6 +49,7 @@ type GalleryRefreshActionArgs = {
 type GalleryRefreshRequest = { ids: readonly string[]; includeLifecycle: boolean } | null;
 
 const logger = createLogger({ namespace: 'GalleryLibraryState' });
+const GALLERY_MAINTENANCE_FOCUS_INTERVAL_MS = 60_000;
 
 function createMediaHubEventHandler(onBanner: (message: string) => void, refresh: GalleryRefresh) {
   return (
@@ -607,33 +608,52 @@ export function useGalleryLibraryState({
     if (!hasLoadedLibrarySnapshot) return;
     const controller = new AbortController();
     let running = false;
-    let pending = false;
+    let resourceBlocked = false;
+    let readerReleased = false;
+    let nextFocusPassAt = 0;
+    let focusTimer: number | undefined;
     const schedule = () => {
-      if (controller.signal.aborted || document.visibilityState === 'hidden') return;
-      pending = true;
-      if (running) return;
+      if (controller.signal.aborted || running || document.visibilityState === 'hidden') return;
+      const waitMs = nextFocusPassAt - performance.now();
+      if (!(resourceBlocked && readerReleased) && waitMs > 0) {
+        focusTimer ??= window.setTimeout(() => {
+          focusTimer = undefined;
+          schedule();
+        }, waitMs);
+        return;
+      }
+      window.clearTimeout(focusTimer);
+      focusTimer = undefined;
       running = true;
+      resourceBlocked = false;
+      readerReleased = false;
       void (async () => {
         try {
-          while (pending && !controller.signal.aborted) {
-            pending = false;
-            await maintainLibraryAssets(controller.signal, () => {
-              if (!controller.signal.aborted) onBanner(translate('gallery.app.trashCleanupFailed'));
-            });
+          const outcome = await maintainLibraryAssets(controller.signal, () => {
+            if (!controller.signal.aborted) onBanner(translate('gallery.app.trashCleanupFailed'));
+          });
+          if (outcome !== 'busy') {
+            resourceBlocked = outcome === 'resource-blocked';
+            nextFocusPassAt = performance.now() + GALLERY_MAINTENANCE_FOCUS_INTERVAL_MS;
           }
         } catch {
           logger.debug('Library maintenance deferred');
         } finally {
           running = false;
+          if (resourceBlocked && readerReleased) schedule();
         }
       })();
     };
-    const unsubscribe = subscribeToAssetResourceRelease(schedule);
+    const unsubscribe = subscribeToAssetResourceRelease(() => {
+      readerReleased = true;
+      if (resourceBlocked) schedule();
+    });
     window.addEventListener('focus', schedule);
     document.addEventListener('visibilitychange', schedule);
     schedule();
     return () => {
       controller.abort();
+      window.clearTimeout(focusTimer);
       unsubscribe();
       window.removeEventListener('focus', schedule);
       document.removeEventListener('visibilitychange', schedule);

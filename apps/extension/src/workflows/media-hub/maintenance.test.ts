@@ -78,7 +78,9 @@ afterEach(() => {
 
 it('defers optional housekeeping for an open reader but still recovers publications', async () => {
   cleanupProbe.mockResolvedValue(undefined);
-  await maintainLibraryAssets(new AbortController().signal);
+  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBe(
+    'resource-blocked'
+  );
   expect(usageIndex).not.toHaveBeenCalled();
   expect(provenance).not.toHaveBeenCalled();
   expect(backfill).not.toHaveBeenCalled();
@@ -129,7 +131,7 @@ it('does not queue a second Gallery pass behind the active executor', async () =
   });
   const first = maintainLibraryAssets(new AbortController().signal);
   await started;
-  await maintainLibraryAssets(new AbortController().signal);
+  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBe('busy');
   expect(usageIndex).toHaveBeenCalledOnce();
   release();
   await first;
@@ -169,7 +171,7 @@ it('yields before maintenance and cancels on unmount or superseding refresh', as
 });
 it('keeps maintenance failures advisory', async () => {
   collect.mockRejectedValueOnce(new Error('unavailable'));
-  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBeUndefined();
+  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBe('settled');
   expect(collect).toHaveBeenCalledOnce();
   expect(log).toHaveBeenCalledWith(
     expect.objectContaining({ operation: 'orphans', code: 'failed' })
@@ -234,7 +236,7 @@ it('refreshes advisory relationships after background indexing completes', async
 
 it('retains unverified data after project retention maintenance fails', async () => {
   drafts.mockRejectedValueOnce(new Error('legacy graph unavailable'));
-  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBeUndefined();
+  await expect(maintainLibraryAssets(new AbortController().signal)).resolves.toBe('settled');
   expect(trash).not.toHaveBeenCalled();
   expect(collect).not.toHaveBeenCalled();
   expect(log).toHaveBeenCalledWith(

@@ -58,7 +58,12 @@ vi.mock('../../composition/persistence/settings', async (importOriginal) => ({
 }));
 
 const maintainLibraryAssetsMock = vi.hoisted(() =>
-  vi.fn(async (_signal: AbortSignal, _onFailure?: () => void) => undefined)
+  vi.fn(
+    async (
+      _signal: AbortSignal,
+      _onFailure?: () => void
+    ): Promise<'busy' | 'settled' | 'resource-blocked'> => 'settled'
+  )
 );
 vi.mock('../../workflows/media-hub/maintenance', () => ({
   maintainLibraryAssets: maintainLibraryAssetsMock,
@@ -97,6 +102,7 @@ afterEach(() => {
   root = null;
   container?.remove();
   container = null;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -1270,7 +1276,43 @@ it('does not restart or cancel maintenance when the mounted library refreshes', 
   expect(signal.aborted).toBe(false);
 });
 
-it('retries maintenance after reader disposal and removes the retry listener on unmount', async () => {
+it('coalesces repeated focus and visibility checks after a full maintenance pass', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  renderConnectedProbe([], {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+  const wake = async () => {
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+  };
+  await act(wake);
+  await act(wake);
+  expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(59_999));
+  expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+  await act(async () => vi.advanceTimersByTimeAsync(60_000));
+  expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+});
+
+it('retries on focus immediately after the previous Gallery lock refusal', async () => {
+  maintainLibraryAssetsMock.mockResolvedValueOnce('busy');
+  renderConnectedProbe([], {
+    onBanner: vi.fn(),
+    onPreviewItemRefresh: vi.fn(),
+    onSelectionRefresh: vi.fn(),
+  });
+  await flushLibraryState();
+  expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+});
+
+it('ignores reader disposal when maintenance did not defer to a reader', async () => {
   const values: Array<ReturnType<typeof useGalleryLibraryState>> = [];
   renderConnectedProbe(values, {
     onBanner: vi.fn(),
@@ -1280,9 +1322,64 @@ it('retries maintenance after reader disposal and removes the retry listener on 
   await flushLibraryState();
   expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
   await act(async () => window.dispatchEvent(new Event('sniptale:asset-resource-released')));
-  expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+  expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
   act(() => root?.unmount());
   root = null;
   window.dispatchEvent(new Event('sniptale:asset-resource-released'));
-  expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+  expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
+});
+
+it.each(['during', 'after'] as const)(
+  'retries deferred maintenance when a reader releases %s the pass',
+  async (timing) => {
+    let settle!: (outcome: 'resource-blocked') => void;
+    const pass = new Promise<'resource-blocked'>((resolve) => {
+      settle = resolve;
+    });
+    maintainLibraryAssetsMock.mockReturnValueOnce(pass);
+    renderConnectedProbe([], {
+      onBanner: vi.fn(),
+      onPreviewItemRefresh: vi.fn(),
+      onSelectionRefresh: vi.fn(),
+    });
+    await flushLibraryState();
+    expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
+    const release = async () => window.dispatchEvent(new Event('sniptale:asset-resource-released'));
+    if (timing === 'during') {
+      await act(release);
+      expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
+    }
+    await act(async () => settle('resource-blocked'));
+    if (timing === 'after') await act(release);
+    expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+    await act(release);
+    expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+  }
+);
+
+it('keeps a delayed pass out of the hidden Gallery and clears the timer on unmount', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+  try {
+    renderConnectedProbe([], {
+      onBanner: vi.fn(),
+      onPreviewItemRefresh: vi.fn(),
+      onSelectionRefresh: vi.fn(),
+    });
+    await flushLibraryState();
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    visibility.mockReturnValue('hidden');
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(maintainLibraryAssetsMock).toHaveBeenCalledOnce();
+    visibility.mockReturnValue('visible');
+    await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+    expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+    await act(async () => window.dispatchEvent(new Event('focus')));
+    act(() => root?.unmount());
+    root = null;
+    await act(async () => vi.advanceTimersByTimeAsync(60_000));
+    expect(maintainLibraryAssetsMock).toHaveBeenCalledTimes(2);
+  } finally {
+    visibility.mockRestore();
+  }
 });
