@@ -70,6 +70,7 @@ type TestLayoutProps = {
   onProjectOpen: (item: unknown) => void;
   onPreviewNavigate: (item: unknown) => void;
   onPreviewPromote: (item: unknown) => Promise<void>;
+  onPreviewRemoveFromOriginals: (item: unknown) => Promise<void>;
   onPreviewRestoreTrash: (item: unknown) => Promise<boolean>;
   onPreviewResetChanges: () => void;
   onRemoveTag: (tag: string) => void;
@@ -328,7 +329,26 @@ it('saves the original directly while a project retains it', async () => {
     true
   );
   expect(sendRuntimeMessageMock).not.toHaveBeenCalled();
-  expect(controller.actions.storage.refresh).toHaveBeenCalledOnce();
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith(['original']);
+});
+
+it('refreshes only the original after removing its independent claim', async () => {
+  const { controller, layoutProps } = renderBindings();
+  const item = {
+    ...createMediaItem({ id: 'original' }),
+    originalSaveId: '1803c9b9-7ea5-4435-9167-8c30f20b7541',
+  };
+  await act(async () => layoutProps.onPreviewRemoveFromOriginals(item));
+  expect(setOriginalClaimMock).toHaveBeenCalledExactlyOnceWith(
+    {
+      id: item.id,
+      createdAt: item.createdAt,
+      lifecycleUpdatedAt: item.lifecycle?.updatedAt ?? item.updatedAt,
+      originalSaveId: item.originalSaveId,
+    },
+    false
+  );
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith([item.id]);
 });
 
 it('promotes each supported gallery owner and refreshes the active scope', async () => {

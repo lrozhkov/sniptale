@@ -195,8 +195,9 @@ function buildGalleryPreviewHandlers(
     onPreviewPromote: async (item: GalleryItem) => {
       if (isReadOnlyTrashPreview(controller) || item.lifecycle?.trashedAt !== undefined) return;
       if (isGalleryMediaItem(item) && item.savedIndependently === false) {
-        await setMediaOriginalClaim(getOriginalClaimWitness(item), true);
-        await controller.actions.storage.refresh();
+        const witness = getOriginalClaimWitness(item);
+        await setMediaOriginalClaim(witness, true);
+        await controller.actions.storage.refresh([witness.id]);
         return;
       }
       const target = resolvePromotionTarget(item);
@@ -216,8 +217,9 @@ function buildGalleryPreviewHandlers(
     },
     onPreviewRemoveFromOriginals: async (item: GalleryItem) => {
       if (isReadOnlyTrashPreview(controller) || !isGalleryMediaItem(item)) return;
-      await setMediaOriginalClaim(getOriginalClaimWitness(item), false);
-      await controller.actions.storage.refresh();
+      const witness = getOriginalClaimWitness(item);
+      await setMediaOriginalClaim(witness, false);
+      await controller.actions.storage.refresh([witness.id]);
     },
     onPreviewOpen: (item: GalleryItem, options?: { inspectorCollapsed?: boolean }) =>
       controller.state.filters.trashMode

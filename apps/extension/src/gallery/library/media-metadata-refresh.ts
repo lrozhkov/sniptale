@@ -1,5 +1,6 @@
 import { getMediaLibraryEntry } from '../../composition/persistence/media-library/index.library';
 import { readVideoProjectPromotionRows } from '../../composition/persistence/projects/index';
+import { loadSyncConnection } from '../../composition/persistence/remote-connection/store';
 import { loadSettings } from '../../composition/persistence/settings';
 import { DEFAULT_LOCAL_STORAGE_POLICY } from '../../composition/persistence/library-lifecycle/policy';
 import type { LocalStoragePolicy } from '../../contracts/settings';
@@ -30,6 +31,8 @@ async function readMediaReplacement(
   const fields = {
     ...current,
     filename: entry.filename,
+    savedIndependently: entry.savedIndependently,
+    originalSaveId: entry.originalSaveId,
     tags: entry.tags,
     updatedAt: entry.updatedAt,
     sourceFavicon: entry.sourceFavicon,
@@ -70,9 +73,17 @@ export async function readGalleryMediaRows(
 ): Promise<GalleryItem[] | null> {
   const targetIds = new Set(ids);
   const media = new Map<string, GalleryMediaItem>();
+  const linkedImageSources = new Set<string>();
+  let hasRemoteRoots = false;
   for (const item of items) {
-    if (item.type === 'image-project' && targetIds.has(item.project.sourceMediaId)) return null;
-    if (includeLifecycle && item.type === 'remote-root') return null;
+    if (item.type === 'image-project' && targetIds.has(item.project.sourceMediaId)) {
+      if (includeLifecycle) return null;
+      linkedImageSources.add(item.project.sourceMediaId);
+    }
+    if (item.type === 'remote-root') {
+      if (includeLifecycle) return null;
+      hasRemoteRoots = true;
+    }
     if (
       includeLifecycle &&
       item.type === 'quick-edit-project' &&
@@ -89,15 +100,41 @@ export async function readGalleryMediaRows(
     [...media.values()].map((item) => readMediaReplacement(item, equivalent, policy))
   );
   const replacements = new Map<string, GalleryMediaItem>();
+  let originalClaimChanged = false;
   for (const read of reads) {
     if (read.status === 'rejected' || read.value === null) return null;
-    replacements.set(read.value.id, read.value);
+    const updated = read.value;
+    const current = media.get(updated.id);
+    if (!current) return null;
+    // Linked Image cards derive their label and provenance from the original.
+    if (
+      linkedImageSources.has(updated.id) &&
+      (updated.filename !== current.filename ||
+        updated.sourceTitle !== current.sourceTitle ||
+        updated.sourceUrl !== current.sourceUrl)
+    ) {
+      return null;
+    }
+    originalClaimChanged ||=
+      updated.savedIndependently !== current.savedIndependently ||
+      updated.originalSaveId !== current.originalSaveId;
+    replacements.set(updated.id, updated);
   }
 
+  // These writes can publish a native Sync head and change remote counterpart visibility.
+  if (
+    (originalClaimChanged || linkedImageSources.size > 0) &&
+    (hasRemoteRoots || (await loadSyncConnection().catch(() => undefined)) !== null)
+  ) {
+    return null;
+  }
+
+  const expiryPolicy =
+    policy ?? (originalClaimChanged ? await loadGalleryDraftPolicy() : undefined);
   return items.map((item) => {
     const replacement = item.type === 'media' ? replacements.get(item.id) : undefined;
-    if (replacement) return replacement;
-    return policy ? applyGalleryDraftExpiry(item, policy) : item;
+    const next = replacement ?? item;
+    return expiryPolicy ? applyGalleryDraftExpiry(next, expiryPolicy) : next;
   });
 }
 

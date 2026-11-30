@@ -193,7 +193,7 @@ export async function setMediaOriginalClaim(
         setMediaLibraryOriginalClaim(expected, savedIndependently)
       )
   );
-  if (changed) publishMediaHubLibraryChanged('update', [expected.id]);
+  if (changed) publishMediaHubLibraryChanged('update', [expected.id], 'media-metadata');
 }
 
 export async function deleteMediaLibraryAssetsBatchSafely(
