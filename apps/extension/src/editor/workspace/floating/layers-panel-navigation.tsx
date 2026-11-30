@@ -130,21 +130,31 @@ export function EditorFloatingLayersNavigation(props: {
       aria-label={translate('editor.toolbar.layersTitle')}
       role="toolbar"
       className={cx(
-        'pointer-events-auto flex shrink-0 items-center gap-1 border-b p-2',
-        'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_76%,transparent)]',
-        props.collapsed && 'flex-row rounded-[4px] border bg-[var(--sniptale-color-surface-panel)]'
+        'pointer-events-auto flex shrink-0 items-center',
+        props.collapsed
+          ? [
+              'flex-row rounded-[4px] border gap-1 p-2',
+              'border-[color:color-mix(in_srgb,var(--sniptale-color-border-soft)_76%,transparent)]',
+              'bg-[var(--sniptale-color-surface-panel)]',
+            ].join(' ')
+          : 'sniptale-image-inspector-toolbar gap-0.5'
       )}
     >
       {layersMode ? renderModeButton(layersMode, props) : null}
       {historyMode ? renderModeButton(historyMode, props) : null}
-      <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+      <div
+        className={cx(
+          'flex min-w-0 flex-1 items-center',
+          props.collapsed ? 'gap-1 overflow-x-auto' : 'flex-wrap gap-0.5'
+        )}
+      >
         {settingsModes.map((mode) => renderModeButton(mode, props))}
       </div>
-      <span aria-hidden="true" className={props.collapsed ? 'h-5 w-px' : 'ml-auto'} />
+      {props.collapsed ? <span aria-hidden="true" className="h-5 w-px" /> : null}
       {props.collapsed || !props.onCollapse ? null : (
         <EditorIconButton
           title={translate('editor.toolbar.collapseLayers')}
-          className="ml-1 h-8 w-8 shrink-0"
+          className="h-8 w-8 shrink-0"
           data-ui="editor.floating.layers.collapse-button"
           onClick={props.onCollapse}
         >
