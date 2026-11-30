@@ -39,6 +39,7 @@ vi.mock('../../sync-transfer/native-residency', () => ({
 }));
 import {
   exportMediaHubBackup,
+  exportScenarioProjectPackage,
   exportVideoProjectPackage,
   inspectLocalMediaHubBackup,
 } from './public';
@@ -93,6 +94,35 @@ it('reports screenshot omissions in the Library summary and only after a success
   expect(io.write.mock.invocationCallOrder.at(-1)).toBeLessThan(
     onOmittedRoots.mock.invocationCallOrder[0]!
   );
+});
+
+it('defers borrowed Scenario validation to admitted roots only for Library backup', async () => {
+  io.backfill.mockImplementation(async (options?: { validateBorrowedSources: boolean }) => {
+    if (options?.validateBorrowedSources !== false) throw new Error('Unrelated borrowed source');
+  });
+  io.inventory.mockResolvedValue({
+    roots: [],
+    manifest: { totals: { bytes: 0, rootsByProfile: {} } },
+  });
+  try {
+    await expect(inspectLocalMediaHubBackup()).resolves.toBeDefined();
+    await expect(exportMediaHubBackup({}, { onOmittedRoots: vi.fn() })).resolves.toBeUndefined();
+    expect(
+      io.inventory.mock.calls.every(([, admission]) => admission.allowPartialLibraryBackup)
+    ).toBe(true);
+    await expect(
+      exportMediaHubBackup({}, { requirePreparedNative: true, onOmittedRoots: vi.fn() })
+    ).rejects.toThrow('Unrelated borrowed source');
+    await expect(
+      exportMediaHubBackup({}, { requireSelected: true, onOmittedRoots: vi.fn() })
+    ).rejects.toThrow('Unrelated borrowed source');
+    await expect(
+      exportScenarioProjectPackage('direct-scenario', { onOmittedRoots: vi.fn() })
+    ).rejects.toThrow('Unrelated borrowed source');
+    expect(io.write).toHaveBeenCalledOnce();
+  } finally {
+    io.backfill.mockReset();
+  }
 });
 
 it('keeps connected native backups strict even with a Library omission callback', async () => {

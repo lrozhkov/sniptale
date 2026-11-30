@@ -47,6 +47,10 @@ import {
 } from './helpers';
 import { METADATA_ROOT, withDraftRoot } from '../layout';
 import { buildPortableAggregatePresentation } from './presentation';
+import type { ScenarioAssetEntry } from '../../../../composition/persistence/scenario/contracts';
+import type { MediaLibraryEntry } from '../../../../composition/persistence/media-library/contracts';
+
+type BorrowedScenarioSourceReader = (asset: ScenarioAssetEntry) => Promise<MediaLibraryEntry>;
 
 /** Normal sync can retain admitted HTML; ordinary archive inventory still reads every body. */
 interface DeferredScenarioExportInventory {
@@ -87,7 +91,8 @@ function readSelectedScenarioProjects(
 async function buildScenarioAssets(
   db: InventoryDatabase,
   entry: ScenarioProjectEntry,
-  collector: ReturnType<typeof createObjectCollector>
+  collector: ReturnType<typeof createObjectCollector>,
+  readBorrowedSource?: BorrowedScenarioSourceReader
 ) {
   const assets = [];
   const rows = (await db.getAllFromIndex(SCENARIO_ASSETS_STORE, 'projectId', entry.id)).sort(
@@ -102,7 +107,10 @@ async function buildScenarioAssets(
     if (!asset) throw new Error('Stored scenario asset is invalid and cannot be exported.');
     const originId =
       asset.borrowedMediaId ?? asset.galleryAssetId ?? scenarioLibraryMediaId(asset.id);
-    const media = parseMediaLibraryEntry(await db.get(MEDIA_LIBRARY_STORE, originId));
+    const media =
+      asset.borrowedMediaId && readBorrowedSource
+        ? await readBorrowedSource(asset)
+        : parseMediaLibraryEntry(await db.get(MEDIA_LIBRARY_STORE, originId));
     const filename = media?.filename ?? createReadableAssetFilename(index, asset.mimeType);
     const { assetId: _assetId, ...portable } = asset;
     assets.push({
@@ -260,6 +268,7 @@ async function buildScenarioProjectRoot(args: {
   prepareRoot?: MediaHubBackupRootPreparation;
   deferredAssets?: DeferredInventoryAssets;
   deferredExports?: DeferredScenarioExportInventory;
+  readBorrowedSource?: BorrowedScenarioSourceReader;
 }): Promise<MediaHubBackupRootInventoryItem> {
   await args.prepareRoot?.({ rootKind: 'scenario-project', rootId: args.entry.id });
   const collector = createObjectCollector(
@@ -267,7 +276,7 @@ async function buildScenarioProjectRoot(args: {
     args.paths,
     args.deferredAssets
   );
-  const assets = await buildScenarioAssets(args.db, args.entry, collector);
+  const assets = await buildScenarioAssets(args.db, args.entry, collector, args.readBorrowedSource);
   const exports = await buildScenarioExports(args.db, args.entry, collector, args.deferredExports);
   const stepDocuments = await buildScenarioDocuments(args.db, args.entry, collector, args.options);
   const exportThumbnails = await buildScenarioExportThumbnails(args.db, exports, collector);
@@ -334,6 +343,7 @@ export async function buildScenarioProjectRootInventory(args: {
   prepareRoot?: MediaHubBackupRootPreparation;
   deferredAssets?: DeferredInventoryAssets;
   deferredExports?: DeferredScenarioExportInventory;
+  readBorrowedSource?: BorrowedScenarioSourceReader;
 }): Promise<MediaHubBackupRootInventoryItem[]> {
   const projects = readSelectedScenarioProjects(
     await getAllScenarioStoredProjects(args.db),

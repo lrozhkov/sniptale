@@ -4,10 +4,14 @@ import type { VideoWorkspaceSnapshot } from '../../../../composition/persistence
 import { parsePortableVideoProjectMetadata } from '../root-codecs/projects';
 import {
   initDB,
+  ASSET_REFS_STORE,
   IMAGE_WORKSPACES_STORE,
   MEDIA_LIBRARY_STORE,
+  PROJECT_ASSETS_STORE,
+  STORE_NAME,
   VIDEO_WORKSPACES_STORE,
 } from '../../../../composition/persistence/infrastructure/indexed-db/core';
+import { readUntilIndexedDbTransactionEnds } from '../../../../composition/persistence/infrastructure/indexed-db/transaction';
 import { createArchivePathAllocator } from '../../../../composition/archive-transfer';
 import { parseMediaLibraryEntry } from '../../../../composition/persistence/media-library/read-guards';
 import { listGallerySavedViews } from '../../../../composition/persistence/gallery-saved-views';
@@ -24,6 +28,8 @@ import {
 import { MEDIA_HUB_BACKUP_SHARED_LAYOUT } from '../layout';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseImageWorkspaceEntry } from '../../../../composition/persistence/image-workspaces/parser';
+import { assertBorrowedScenarioAssetSource } from '../../../../composition/persistence/scenario/library-publication';
+import type { ScenarioAssetEntry } from '../../../../composition/persistence/scenario/contracts';
 
 interface LibraryInventoryAdmission {
   expectedReview?: VideoWorkspaceSnapshot | undefined;
@@ -232,6 +238,19 @@ async function collectNativeLibraryRoots(
     db,
     options: effectiveOptions,
     ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
+    ...(allowPartial
+      ? {
+          readBorrowedSource(asset: ScenarioAssetEntry) {
+            const tx = db.transaction(
+              [MEDIA_LIBRARY_STORE, PROJECT_ASSETS_STORE, STORE_NAME, ASSET_REFS_STORE],
+              'readonly'
+            );
+            return readUntilIndexedDbTransactionEnds(tx, () =>
+              assertBorrowedScenarioAssetSource(tx, asset)
+            );
+          },
+        }
+      : {}),
     paths,
   });
   await assertFailedMediaSourcesAreIndependent({

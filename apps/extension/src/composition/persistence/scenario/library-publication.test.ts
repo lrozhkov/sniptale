@@ -185,6 +185,24 @@ function seedPublicationSource() {
   return child;
 }
 
+it('backfills owned media while the archive defers validation of borrowed sources', async () => {
+  const child = seedPublicationSource();
+  const borrower = {
+    ...child,
+    id: 'borrower',
+    galleryAssetId: 'missing-original',
+    borrowedMediaId: 'missing-original',
+  };
+  io.rows.get(SCENARIO_ASSETS_STORE)!.set(JSON.stringify(borrower.id), borrower);
+
+  await expect(backfillScenarioLibraryAssets({ validateBorrowedSources: false })).resolves.toBe(1);
+  expect(io.rows.get(MEDIA_LIBRARY_STORE)?.size).toBe(1);
+  expect(io.rows.get(SCENARIO_ASSETS_STORE)?.get(JSON.stringify(borrower.id))).toEqual(borrower);
+  await expect(backfillScenarioLibraryAssets()).rejects.toMatchObject({
+    name: 'UnavailableBorrowedScenarioSourceError',
+  });
+});
+
 it('does not overwrite an occupied Library identity during publication', async () => {
   seedPublicationSource();
   const occupied = { id: 'scenario-asset:source', invalid: true };

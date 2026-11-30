@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   buildMedia: vi.fn(),
   buildScenarios: vi.fn(),
   buildVideoProjects: vi.fn(),
-  db: { getAll: vi.fn(), transaction: vi.fn() },
+  db: { get: vi.fn(), getAll: vi.fn(), getAllFromIndex: vi.fn(), transaction: vi.fn() },
   listGalleryViews: vi.fn(),
 }));
 
@@ -72,7 +72,10 @@ function options() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.db.transaction.mockImplementation(() => ({
-    objectStore: (name: string) => ({ getAll: () => mocks.db.getAll(name) }),
+    objectStore: (name: string) => ({
+      get: (id: string) => mocks.db.get(name, id),
+      getAll: () => mocks.db.getAll(name),
+    }),
     done: Promise.resolve(),
   }));
   mocks.buildEffects.mockResolvedValue([]);
@@ -696,3 +699,50 @@ it.each([false, true])(
     else await expect(result).resolves.toMatchObject({ omittedRootCount: 1 });
   }
 );
+
+it('validates a selected borrowed resource through the Gallery Library inventory entry', async () => {
+  const { buildScenarioProjectRootInventory } =
+    await vi.importActual<typeof import('./scenario-projects')>('./scenario-projects');
+  const project = createGuideProject('Scenario', 'scenario', 1);
+  const entry = { id: project.id, project, createdAt: 1, updatedAt: 1, workspaceRevision: 0 };
+  const source = createMediaLibraryEntry({
+    id: 'source',
+    kind: 'image',
+    source: { kind: 'stored-asset', assetId: 'replacement' },
+    mimeType: 'image/png',
+    size: 4,
+  });
+  const child = {
+    id: 'borrowed',
+    projectId: project.id,
+    assetId: 'frozen',
+    galleryAssetId: source.id,
+    borrowedMediaId: source.id,
+    mimeType: source.mimeType,
+    size: source.size,
+    width: 100,
+    height: 50,
+    createdAt: 1,
+  };
+  mocks.db.getAll.mockImplementation(async (store: string) => {
+    if (store === MEDIA_LIBRARY_STORE) return [source];
+    return store === SCENARIO_PROJECTS_STORE ? [entry] : [];
+  });
+  mocks.db.getAllFromIndex.mockImplementation(async (store: string) =>
+    store === SCENARIO_ASSETS_STORE ? [child] : []
+  );
+  mocks.db.get.mockImplementation(async (store: string) =>
+    store === MEDIA_LIBRARY_STORE ? source : undefined
+  );
+  mocks.buildScenarios.mockImplementationOnce(buildScenarioProjectRootInventory);
+
+  await expect(
+    buildMediaHubBackupExportPlanFromLibraryV6(createMediaHubBackupExportOptions(), {
+      allowPartialLibraryBackup: true,
+    })
+  ).rejects.toMatchObject({
+    name: 'UnavailableBorrowedScenarioSourceError',
+    message: 'Borrowed scenario source has changed.',
+  });
+  expect(mocks.db.get).toHaveBeenCalledExactlyOnceWith(MEDIA_LIBRARY_STORE, source.id);
+});

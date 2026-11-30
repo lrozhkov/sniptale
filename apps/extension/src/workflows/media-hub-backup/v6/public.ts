@@ -89,7 +89,7 @@ export async function inspectLocalMediaHubBackup(
   rawOptions: Partial<MediaHubBackupExportOptions> = {}
 ): Promise<MediaHubLocalBackupSummary> {
   await recoverAssetPublications();
-  await backfillScenarioLibraryAssets();
+  await backfillScenarioLibraryAssets({ validateBorrowedSources: false });
   const options = createMediaHubBackupExportOptions(rawOptions);
   const prepareRoot = productBackupPreparation();
   const plan = await runWithScenarioResourceRead(() =>
@@ -164,7 +164,11 @@ export async function exportMediaHubBackup(
   } = {}
 ): Promise<void> {
   const options = createMediaHubBackupExportOptions(rawOptions);
-  await backfillScenarioLibraryAssets();
+  const allowPartialLibraryBackup =
+    runtime.onOmittedRoots !== undefined &&
+    !runtime.requirePreparedNative &&
+    !runtime.requireSelected;
+  await backfillScenarioLibraryAssets({ validateBorrowedSources: !allowPartialLibraryBackup });
   await runWithScenarioResourceRead(async () => {
     const sink = await createDirectFileSink({
       description: translate('gallery.backupExportModal.archiveDescription'),
@@ -183,8 +187,7 @@ export async function exportMediaHubBackup(
       const plan = await buildMediaHubBackupExportPlanFromLibraryV6(options, {
         ...runtime,
         prepareRoot,
-        allowPartialLibraryBackup:
-          runtime.onOmittedRoots !== undefined && !runtime.requirePreparedNative,
+        allowPartialLibraryBackup,
       });
       await exportMediaHubBackupV6({
         plan,
@@ -223,6 +226,7 @@ export function exportScenarioProjectPackage(
   projectId: string,
   runtime: PortablePackageRuntime = {}
 ): Promise<void> {
+  const { onOmittedRoots: _onOmittedRoots, ...strictRuntime } = runtime;
   return exportMediaHubBackup(
     {
       includeSourceMetadata: true,
@@ -232,7 +236,7 @@ export function exportScenarioProjectPackage(
       scope: 'selected',
       selected: { mediaAssetIds: [], scenarioProjectIds: [projectId], videoProjectIds: [] },
     },
-    runtime
+    strictRuntime
   );
 }
 
