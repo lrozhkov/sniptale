@@ -47,8 +47,15 @@ class ExampleContext {
     const plane = new Float32Array(length);
     return { getChannelData: () => plane };
   });
-  createGain = () => ({ gain: { value: 0 }, connect: vi.fn() });
-  source = { buffer: null, onended: null as (() => void) | null, connect: vi.fn(), start: vi.fn() };
+  createGain = () => ({ gain: { value: 0 }, connect: vi.fn(), disconnect: vi.fn() });
+  source = {
+    buffer: null,
+    onended: null as (() => void) | null,
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    start: vi.fn(),
+    stop: vi.fn(),
+  };
   createBufferSource = () => this.source;
 }
 
@@ -72,7 +79,7 @@ const click = (node: HTMLButtonElement) => act(async () => node.click());
 const delay = () => translate('audioProcessing.effects.delay');
 const listen = (key: 'presetDrawerListen' | 'presetDrawerStopListening', name: string) =>
   button(translate(`gallery.videoReview.${key}`).replace('{name}', name));
-const renderAdd = () =>
+const renderAdd = (source = audition) =>
   act(() =>
     root.render(
       renderReviewAudioEffectAdd(
@@ -84,7 +91,7 @@ const renderAdd = () =>
           add,
           disabled: false,
         },
-        audition
+        source
       )
     )
   );
@@ -117,7 +124,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('runs the same finite reference through either the dry path or the real effect adapter', async () => {
+it('reuses one running context and the finite reference without retaining the prior sound', async () => {
   const instance = mockWorklet();
   worklet.mockResolvedValueOnce(instance);
   renderAdd();
@@ -136,14 +143,20 @@ it('runs the same finite reference through either the dry path or the real effec
   expect(await call.source.read(1, 5)).toEqual([new Float32Array([-0.2, 0.4, 0, 0])]);
   call.source.dispose();
   expect(openSource).toHaveBeenCalledOnce();
-  expect(contexts[0]!.close).toHaveBeenCalledOnce();
+  expect(contexts).toHaveLength(1);
+  expect(call.context).toBe(contexts[0]);
+  expect(contexts[0]!.source.onended).toBeNull();
+  expect(contexts[0]!.source.stop).toHaveBeenCalledOnce();
+  expect(contexts[0]!.source.disconnect).toHaveBeenCalledOnce();
   expect(instance.prime).toHaveBeenCalledWith(0);
   expect(instance.start).toHaveBeenCalledWith(2.08);
   expect(add).not.toHaveBeenCalled();
   await click(listen('presetDrawerStopListening', delay()));
   expect(call.signal.aborted).toBe(true);
-  expect(contexts[1]!.close).toHaveBeenCalledOnce();
+  expect(contexts[0]!.close).not.toHaveBeenCalled();
   expect(listen('presetDrawerListen', delay())).toBeDefined();
+  await click(button(translate('common.actions.cancel')));
+  expect(contexts[0]!.close).toHaveBeenCalledOnce();
 });
 
 it('keeps the first audition preparing when its control is clicked again', async () => {
@@ -187,9 +200,24 @@ it('aborts a loading audition when switching to another effect', async () => {
   await click(listen('presetDrawerListen', reverb));
   await act(async () => resolveFirst(first));
   expect(worklet.mock.calls[0]![0].signal.aborted).toBe(true);
+  expect(worklet.mock.calls[1]![0].context).toBe(worklet.mock.calls[0]![0].context);
   expect(first.start).not.toHaveBeenCalled();
   expect(second.start).toHaveBeenCalledOnce();
   expect(listen('presetDrawerStopListening', reverb).dataset['audioPreview']).toBe('playing');
+});
+
+it('stops the old sample and releases its context when the source changes', async () => {
+  renderAdd();
+  await openAdd();
+  await click(dry());
+  const previous = contexts[0]!;
+  const replacement = new Blob(['replacement']);
+  renderAdd({ ...audition, asset: replacement });
+  expect(previous.source.stop).toHaveBeenCalledOnce();
+  expect(previous.close).toHaveBeenCalledOnce();
+  await click(dry());
+  expect(openSource).toHaveBeenLastCalledWith(replacement, expect.any(AbortSignal));
+  expect(contexts).toHaveLength(2);
 });
 
 it('discards a late worklet result after dismissal and recovers from sample admission failure', async () => {
@@ -211,15 +239,20 @@ it('discards a late worklet result after dismissal and recovers from sample admi
   await openAdd();
   openSource.mockRejectedValueOnce(new Error('Asset has no audio track'));
   await click(listen('presetDrawerListen', delay()));
+  const failedContext = contexts.at(-1);
+  expect(failedContext?.close).toHaveBeenCalledOnce();
   expect(host.querySelector('[role="status"]')?.textContent).toBe(
     translate('gallery.videoReview.presetDrawerAudioUnavailable')
   );
   await click(listen('presetDrawerListen', delay()));
   const options = worklet.mock.calls.at(-1)![0];
+  expect(options.context).not.toBe(failedContext);
   expect(listen('presetDrawerStopListening', delay())).toBeDefined();
   act(() => options.onEnded());
-  expect(contexts.at(-1)!.close).toHaveBeenCalledOnce();
+  expect(contexts.at(-1)!.close).not.toHaveBeenCalled();
   expect(listen('presetDrawerListen', delay())).toBeDefined();
+  await click(button(translate('common.actions.cancel')));
+  expect(contexts.at(-1)!.close).toHaveBeenCalledOnce();
 });
 
 it('auditions the authored built-in processing before applying it to the clip', async () => {

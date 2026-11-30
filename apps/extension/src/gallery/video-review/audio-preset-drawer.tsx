@@ -95,25 +95,19 @@ async function prepareAudioExample(
 }
 
 async function playAudioExample(
+  context: AudioContext,
   example: () => Promise<AudioExample>,
   processing: AudioProcessing | undefined,
   signal: AbortSignal,
   ended: () => void,
   failed: () => void
 ) {
-  const context = new AudioContext({ sampleRate: CANONICAL_AUDIO_RATE });
-  signal.addEventListener(
-    'abort',
-    () => {
-      void context.close().catch(() => undefined);
-    },
-    { once: true }
-  );
   const [, { channels, lengthFrames, planes }] = await Promise.all([context.resume(), example()]);
   signal.throwIfAborted();
   const gain = context.createGain();
   gain.gain.value = 0.6;
   gain.connect(context.destination);
+  signal.addEventListener('abort', () => gain.disconnect(), { once: true });
   if (!processing) {
     const buffer = context.createBuffer(channels, lengthFrames, CANONICAL_AUDIO_RATE);
     planes.forEach((plane, index) => buffer.getChannelData(index).set(plane));
@@ -122,6 +116,15 @@ async function playAudioExample(
     source.onended = ended;
     source.connect(gain);
     source.start();
+    signal.addEventListener(
+      'abort',
+      () => {
+        source.onended = null;
+        source.stop();
+        source.disconnect();
+      },
+      { once: true }
+    );
     return;
   }
   const worklet = await createAudioProcessingWorklet({
@@ -165,6 +168,7 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
     null
   );
   const cached = useRef<AudioExample | null>(null);
+  const audioContext = useRef<AudioContext | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -178,10 +182,16 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
     setFailed(false);
   }, []);
 
+  const closeContext = useCallback(() => {
+    const context = audioContext.current;
+    audioContext.current = null;
+    if (context) void context.close().catch(() => undefined);
+  }, []);
   const release = useCallback(() => {
     cached.current = null;
     stop();
-  }, [stop]);
+    closeContext();
+  }, [closeContext, stop]);
   useLayoutEffect(release, [props.audition?.asset, props.audition?.end, release]);
 
   useLayoutEffect(
@@ -190,8 +200,9 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
       const previous = session.current;
       session.current = null;
       previous?.controller.abort();
+      closeContext();
     },
-    []
+    [closeContext]
   );
 
   const listen = (option?: T) => {
@@ -213,28 +224,36 @@ function AudioPresetField<T extends ReviewPresetOption>(props: {
     const finish = (error: boolean) => {
       if (session.current?.controller !== controller) return;
       stop();
-      if (error) setFailed(true);
+      if (error) {
+        closeContext();
+        setFailed(true);
+      }
     };
-    void playAudioExample(
-      async () => {
-        const requested = audition.start();
-        const sample = cached.current;
-        if (
-          sample &&
-          sample.asset === audition.asset &&
-          sample.requested === requested &&
-          sample.end === audition.end
-        )
-          return sample;
-        const prepared = await prepareAudioExample(audition, requested, controller.signal);
-        if (session.current === current) cached.current = prepared;
-        return prepared;
-      },
-      processing,
-      controller.signal,
-      () => finish(false),
-      () => finish(true)
-    )
+    const play = async () => {
+      audioContext.current ??= new AudioContext({ sampleRate: CANONICAL_AUDIO_RATE });
+      await playAudioExample(
+        audioContext.current,
+        async () => {
+          const requested = audition.start();
+          const sample = cached.current;
+          if (
+            sample &&
+            sample.asset === audition.asset &&
+            sample.requested === requested &&
+            sample.end === audition.end
+          )
+            return sample;
+          const prepared = await prepareAudioExample(audition, requested, controller.signal);
+          if (session.current === current) cached.current = prepared;
+          return prepared;
+        },
+        processing,
+        controller.signal,
+        () => finish(false),
+        () => finish(true)
+      );
+    };
+    void play()
       .then(() => {
         if (session.current !== current) return;
         current.playing = true;
