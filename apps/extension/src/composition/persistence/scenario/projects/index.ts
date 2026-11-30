@@ -4,6 +4,7 @@ export {
   getScenarioProjectEntry,
   listScenarioProjectEntries,
   listScenarioProjects,
+  readCommittedScenarioCurrentDocument,
   readCommittedScenarioProjectEntry,
   saveScenarioProject,
 } from './project';

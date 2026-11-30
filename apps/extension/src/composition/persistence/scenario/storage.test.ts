@@ -5,9 +5,11 @@ import { createGuideProject, createGuideStep } from '../../../features/scenario/
 import { createScenarioProjectEntry } from './projects/entry';
 import { parseScenarioProjectEntry } from './read-guards';
 import { scenarioStorageHead, scenarioStorageRows } from './storage-format';
+import { encodeScenarioUnitStorage } from './storage-units';
 import {
   createScenarioProjectStore,
   getAllScenarioStoredProjects,
+  getScenarioStoredCurrentDocument,
   readAllScenarioStorage,
   readScenarioStorage,
 } from './storage';
@@ -100,6 +102,74 @@ it('returns the complete scenario catalog after the native transaction finishes'
   const [logical] = completed.mock.calls[0]!;
   expect(parseScenarioProjectEntry(logical[0])?.editingHistory).toEqual(editingHistory);
   expect(logical[1]).toMatchObject({ id: 'orphan', unitEvidence: [orphan] });
+});
+
+it.each([false, true])(
+  'reads exact current unit keys without saved or editing history (editing history: %s)',
+  async (withEditingHistory) => {
+    const entry = seed();
+    const previous = {
+      ...entry.project,
+      items: [createGuideStep('Older step', 'step')],
+    };
+    const source = {
+      ...entry,
+      project: { ...entry.project, items: [createGuideStep('Current step', 'step')] },
+      history: [{ revision: 1, savedAt: 2, project: { ...previous, updatedAt: 2 } }],
+      ...(withEditingHistory
+        ? { editingHistory: { version: 1 as const, past: [previous], future: [] } }
+        : {}),
+    };
+    const physical = encodeScenarioUnitStorage(source, []);
+    const currentRef = physical.head.project.items[0]!;
+    const currentKey = [entry.id, currentRef.unitId, currentRef.revision];
+    const headGet = vi.fn().mockResolvedValue(physical.head);
+    const unitGet = vi.fn(async (key: IDBValidKey) =>
+      JSON.stringify(key) === JSON.stringify(currentKey)
+        ? physical.units.find(
+            (row) => row.unitId === currentRef.unitId && row.revision === currentRef.revision
+          )
+        : undefined
+    );
+    const index = vi.fn();
+    const getAll = vi.fn();
+    const transaction = vi.fn(() => ({
+      objectStore: (name: string) => ({
+        get: name === 'scenario_projects' ? headGet : unitGet,
+        index,
+        getAll,
+      }),
+      done: Promise.resolve(),
+    }));
+
+    const current = await getScenarioStoredCurrentDocument({ transaction }, entry.id);
+    expect(parseScenarioProjectEntry(current)).toMatchObject({
+      project: source.project,
+      workspaceRevision: source.workspaceRevision,
+    });
+    expect(physical.units.length).toBeGreaterThan(1);
+    expect(headGet).toHaveBeenCalledExactlyOnceWith(entry.id);
+    expect(unitGet).toHaveBeenCalledExactlyOnceWith(currentKey);
+    expect(index).not.toHaveBeenCalled();
+    expect(getAll).not.toHaveBeenCalled();
+    expect(transaction).toHaveBeenCalledTimes(1);
+
+    unitGet.mockResolvedValueOnce(undefined);
+    await expect(
+      getScenarioStoredCurrentDocument({ transaction }, entry.id)
+    ).resolves.toBeUndefined();
+  }
+);
+
+it('retains the exact read for a legacy Scenario with separate history rows', async () => {
+  const entry = seed();
+  const tx = db.transaction(names);
+  const database = {
+    transaction: () => ({ objectStore: tx.objectStore.bind(tx), done: Promise.resolve() }),
+  };
+  expect(
+    parseScenarioProjectEntry(await getScenarioStoredCurrentDocument(database, entry.id))
+  ).toEqual(entry);
 });
 
 it('reads one coherent complete graph and preserves unchanged historical rows on lifecycle writes', async () => {

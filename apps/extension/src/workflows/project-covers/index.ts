@@ -3,7 +3,7 @@ import type { getMediaAssetBlob } from '../../composition/persistence/media-libr
 import type { getRecording } from '../../composition/persistence/recordings';
 import type {
   getScenarioAsset,
-  getScenarioProjectEntry,
+  readCommittedScenarioCurrentDocument,
 } from '../../composition/persistence/scenario/projects';
 import type { getScenarioAssetBlob } from '../../composition/persistence/scenario/store/public';
 import { buildGuidePreviewSteps } from '../../features/scenario/project/step-projections';
@@ -22,7 +22,7 @@ export interface ProjectCoverSources {
   getMediaAssetBlob: typeof getMediaAssetBlob;
   getRecording: typeof getRecording;
   getScenarioAsset: typeof getScenarioAsset;
-  getScenarioProjectEntry: typeof getScenarioProjectEntry;
+  getScenarioProjectEntry: typeof readCommittedScenarioCurrentDocument;
   getScenarioAssetBlob: typeof getScenarioAssetBlob;
 }
 const MAX_ACTIVE = 3;

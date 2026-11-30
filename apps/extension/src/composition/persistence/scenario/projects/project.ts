@@ -1,4 +1,8 @@
-import { getScenarioStoredProject, getAllScenarioStoredProjects } from '../storage';
+import {
+  getScenarioStoredProject,
+  getAllScenarioStoredProjects,
+  getScenarioStoredCurrentDocument,
+} from '../storage';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import { parseDbEntries } from '../../infrastructure/indexed-db/read-primitives';
 import { parseScenarioProjectEntry, parseScenarioProjectSummary } from '../read-guards';
@@ -67,6 +71,14 @@ export async function readCommittedScenarioProjectEntry(
 ): Promise<ScenarioProjectEntry | undefined> {
   const db = await initDB();
   return parseScenarioProjectEntry(await getScenarioStoredProject(db, id)) ?? undefined;
+}
+
+/** Reads the current saved document for presentation without starting recovery. */
+export async function readCommittedScenarioCurrentDocument(
+  id: string
+): Promise<Pick<ScenarioProjectEntry, 'project' | 'lifecycle' | 'workspaceRevision'> | undefined> {
+  const db = await initDB();
+  return parseScenarioProjectEntry(await getScenarioStoredCurrentDocument(db, id)) ?? undefined;
 }
 
 export interface ScenarioProjectListOptions {

@@ -13,7 +13,9 @@ import {
 import { parseScenarioProjectEntry } from './read-guards';
 import {
   encodeScenarioUnitStorage,
+  materializeScenarioCurrentUnits,
   materializeScenarioUnitStorage,
+  scenarioCurrentUnitKeys,
   sameScenarioStoredValue,
 } from './storage-units';
 
@@ -210,6 +212,47 @@ export async function getScenarioStoredProject(
   const { logical } = await readScenarioStorage(tx, id);
   await tx.done;
   return logical;
+}
+
+/**
+ * Reads the current unit-backed document for presentation. Legacy documents retain exact
+ * admission. This projection does not establish that the saved or editing history is intact.
+ */
+export async function getScenarioStoredCurrentDocument(
+  db: Parameters<typeof getScenarioStoredProject>[0],
+  id: string
+): Promise<unknown> {
+  const tx = db.transaction(
+    [SCENARIO_PROJECTS_STORE, SCENARIO_PROJECT_HISTORY_STORE, SCENARIO_PROJECT_UNITS_STORE],
+    'readonly'
+  );
+  return readUntilIndexedDbTransactionEnds(tx, async () => {
+    const head = await tx.objectStore(SCENARIO_PROJECTS_STORE).get(id);
+    if (!isRecord(head) || head['id'] !== id) return undefined;
+    const format = head['historyFormatVersion'];
+    const unitsStore = tx.objectStore(SCENARIO_PROJECT_UNITS_STORE);
+    if (format !== 2 && format !== 3) {
+      if (format !== 1 && Object.hasOwn(head, 'historyFormatVersion')) return undefined;
+      const [rows, units] = await Promise.all([
+        tx.objectStore(SCENARIO_PROJECT_HISTORY_STORE).index('projectId').getAll(id),
+        unitsStore.index('projectId').getAll(id),
+      ]);
+      return materializeScenarioUnitStorage(head, rows, units);
+    }
+    const keys = scenarioCurrentUnitKeys(head['project'], id);
+    if (!keys) return undefined;
+    const units = await Promise.all(keys.map((key) => unitsStore.get(key)));
+    const project = materializeScenarioCurrentUnits(head['project'], units, id);
+    if (!project) return undefined;
+    return {
+      id,
+      project,
+      createdAt: head['createdAt'],
+      updatedAt: head['updatedAt'],
+      lifecycle: head['lifecycle'],
+      workspaceRevision: head['workspaceRevision'],
+    };
+  });
 }
 
 /** Full graph readers retain both physical stores in one readonly snapshot. */

@@ -17,7 +17,7 @@ const io = vi.hoisted(() => ({
   getScenarioProjectEntry: vi.fn(),
   getScenarioAssetBlob: vi.fn(),
   readCommittedScenarioAsset: vi.fn(),
-  readCommittedScenarioProjectEntry: vi.fn(),
+  readCommittedScenarioCurrentDocument: vi.fn(),
   readCommittedScenarioAssetBlob: vi.fn(),
 }));
 vi.mock('../../../composition/persistence/projects', () => ({
@@ -32,7 +32,7 @@ vi.mock('../../../composition/persistence/scenario/projects', () => ({
   getScenarioAsset: io.getScenarioAsset,
   getScenarioProjectEntry: io.getScenarioProjectEntry,
   readCommittedScenarioAsset: io.readCommittedScenarioAsset,
-  readCommittedScenarioProjectEntry: io.readCommittedScenarioProjectEntry,
+  readCommittedScenarioCurrentDocument: io.readCommittedScenarioCurrentDocument,
 }));
 vi.mock('../../../composition/persistence/scenario/store/public', () => ({
   getScenarioAssetBlob: io.getScenarioAssetBlob,
@@ -88,7 +88,7 @@ function projectWithClips() {
 beforeEach(() => {
   vi.clearAllMocks();
   io.getMediaAssetBlob.mockResolvedValue(undefined);
-  io.readCommittedScenarioProjectEntry.mockResolvedValue(undefined);
+  io.readCommittedScenarioCurrentDocument.mockResolvedValue(undefined);
 });
 
 it('selects the earliest visible used visual clip rather than the first asset', () => {
@@ -194,7 +194,7 @@ it('coalesces concurrent reads and tries the next source when the first is missi
 
 it('uses scenario document order and skips an unavailable image', async () => {
   const item = { ...createScenarioItem(), workspaceRevision: 3 };
-  io.readCommittedScenarioProjectEntry.mockResolvedValue({
+  io.readCommittedScenarioCurrentDocument.mockResolvedValue({
     workspaceRevision: 3,
     project: {
       items: [
@@ -255,7 +255,7 @@ it('uses the committed reader for a Scenario image source in a video project', a
 
 it('renders the first decodable scenario image with its saved frame, fit, and transform', async () => {
   const item = { ...createScenarioItem(), workspaceRevision: 4 };
-  io.readCommittedScenarioProjectEntry.mockResolvedValue({
+  io.readCommittedScenarioCurrentDocument.mockResolvedValue({
     workspaceRevision: 4,
     project: {
       items: [

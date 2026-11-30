@@ -47,6 +47,7 @@ import {
   getScenarioProject,
   getScenarioProjectEntry,
   listScenarioProjects,
+  readCommittedScenarioCurrentDocument,
   readCommittedScenarioProjectEntry,
   saveScenarioProject,
 } from './project';
@@ -259,6 +260,23 @@ it('returns raw scenario project entries for restore ownership checks', async ()
   await expect(getScenarioProjectEntry('project-raw')).resolves.toEqual(committed);
   expect(recoverStandaloneAssetPublications).toHaveBeenCalledOnce();
   expect(dbGetMock).toHaveBeenCalledWith('scenario_projects', 'project-raw');
+});
+
+it('reads the committed current document without recovering publications', async () => {
+  const record = createProjectRecord('project-current', 'Current', 10, 20);
+  dbGetMock.mockResolvedValueOnce({ ...record, historyFormatVersion: 2 }).mockResolvedValueOnce({
+    ...record,
+    historyFormatVersion: 2,
+    project: { ...record.project, items: [{ unitId: 'guide:missing', revision: 1 }] },
+  });
+  const { recoverStandaloneAssetPublications } = await import('../../assets');
+
+  await expect(readCommittedScenarioCurrentDocument(record.id)).resolves.toMatchObject({
+    project: record.project,
+    workspaceRevision: record.workspaceRevision,
+  });
+  await expect(readCommittedScenarioCurrentDocument(record.id)).resolves.toBeUndefined();
+  expect(recoverStandaloneAssetPublications).not.toHaveBeenCalled();
 });
 
 it('rejects malformed project data before writing instead of inventing timestamps', async () => {

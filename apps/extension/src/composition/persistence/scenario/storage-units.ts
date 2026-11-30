@@ -65,6 +65,106 @@ function indexScenarioUnits(units: unknown[], projectId: string) {
   return indexed;
 }
 
+type ScenarioUnitKind = 'guide' | 'tour';
+
+function isUnitReference(value: unknown, kind: ScenarioUnitKind): value is UnitReference {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    typeof value['unitId'] === 'string' &&
+    value['unitId'].startsWith(`${kind}:`) &&
+    typeof value['revision'] === 'number' &&
+    Number.isSafeInteger(value['revision']) &&
+    value['revision'] >= 1
+  );
+}
+
+function mapUnitReferences<T>(
+  value: unknown,
+  kind: ScenarioUnitKind,
+  resolve: (ref: UnitReference) => T | null
+): T[] | null {
+  const limit = kind === 'guide' ? GUIDE_LIMITS.maxItems : TOUR_LIMITS.maxSlides;
+  if (!Array.isArray(value) || value.length > limit) return null;
+  const result: T[] = [];
+  const ids = new Set<string>();
+  for (const ref of value) {
+    if (!isUnitReference(ref, kind) || ids.has(ref.unitId)) return null;
+    const unit = resolve(ref);
+    if (unit === null) return null;
+    ids.add(ref.unitId);
+    result.push(unit);
+  }
+  return result;
+}
+
+function mapProjectUnits(
+  value: unknown,
+  body: (values: unknown, kind: ScenarioUnitKind) => unknown[] | null
+) {
+  if (!isRecord(value)) return null;
+  const items = body(value['items'], 'guide');
+  if (!items) return null;
+  const tour = value['tour'];
+  if (tour === undefined) return { ...value, items };
+  if (!isRecord(tour)) return null;
+  const slides = body(tour['slides'], 'tour');
+  return slides ? { ...value, items, tour: { ...tour, slides } } : null;
+}
+
+/** Collects only the unit keys referenced by the current guide and tour. */
+export function scenarioCurrentUnitKeys(project: unknown, projectId: string): IDBValidKey[] | null {
+  const keys: IDBValidKey[] = [];
+  const inspected = mapProjectUnits(project, (values, kind) => {
+    const list = mapUnitReferences(values, kind, (ref) => [projectId, ref.unitId, ref.revision]);
+    if (list) for (const key of list) keys.push(key);
+    return list;
+  });
+  return inspected ? keys : null;
+}
+
+function createUnitMaterializer(units: unknown[], projectId: string) {
+  const parsedUnits = indexScenarioUnits(units, projectId);
+  if (!parsedUnits) return null;
+  const indexed = parsedUnits;
+  const used = new Set<string>();
+  const lists = { guide: new WeakMap<object, unknown[]>(), tour: new WeakMap<object, unknown[]>() };
+  function body(values: unknown, kind: ScenarioUnitKind): unknown[] | null {
+    if (!Array.isArray(values)) return null;
+    const previous = lists[kind].get(values);
+    if (previous) return previous;
+    const result = mapUnitReferences(values, kind, (ref) => {
+      const key = unitKey(ref.unitId, ref.revision);
+      const value = indexed.get(key)?.['value'];
+      if (
+        !isRecord(value) ||
+        typeof value['id'] !== 'string' ||
+        `${kind}:${value['id']}` !== ref.unitId
+      )
+        return null;
+      used.add(key);
+      return value;
+    });
+    if (result) lists[kind].set(values, result);
+    return result;
+  }
+  return {
+    project: (value: unknown) => mapProjectUnits(value, body),
+    allUnitsUsed: () => used.size === indexed.size,
+  };
+}
+
+/** Validates and projects exactly the supplied current units, without historical admission. */
+export function materializeScenarioCurrentUnits(
+  project: unknown,
+  units: unknown[],
+  projectId: string
+) {
+  const materializer = createUnitMaterializer(units, projectId);
+  const current = materializer?.project(project);
+  return current && materializer?.allUnitsUsed() ? current : null;
+}
+
 /** Every unit must be scoped, referenced and complete before canonical logical admission. */
 export function materializeScenarioUnitStorage(
   head: unknown,
@@ -95,50 +195,9 @@ export function materializeScenarioUnitStorage(
         (SCENARIO_HISTORY_LIMIT + 1 + (hasEditingHistory ? EDITOR_HISTORY_LIMITS.maxActions : 0))
   )
     return unavailable(head, rows, units);
-  const parsedUnits = indexScenarioUnits(units, projectId);
-  if (!parsedUnits) return unavailable(head, rows, units);
-  const indexed = parsedUnits;
-  const used = new Set<string>();
-  const lists = { guide: new WeakMap<object, unknown[]>(), tour: new WeakMap<object, unknown[]>() };
-  function body(values: unknown, kind: 'guide' | 'tour'): unknown[] | null {
-    const limit = kind === 'guide' ? GUIDE_LIMITS.maxItems : TOUR_LIMITS.maxSlides;
-    if (!Array.isArray(values) || values.length > limit) return null;
-    const previous = lists[kind].get(values);
-    if (previous) return previous;
-    const result: unknown[] = [];
-    const ids = new Set<string>();
-    for (const ref of values) {
-      if (
-        !isRecord(ref) ||
-        Object.keys(ref).length !== 2 ||
-        typeof ref['unitId'] !== 'string' ||
-        !ref['unitId'].startsWith(`${kind}:`) ||
-        typeof ref['revision'] !== 'number' ||
-        !Number.isSafeInteger(ref['revision']) ||
-        ids.has(ref['unitId'])
-      )
-        return null;
-      const key = unitKey(ref['unitId'], ref['revision']);
-      const row = indexed.get(key);
-      const value = row?.['value'];
-      if (!isRecord(value) || `${kind}:${String(value['id'])}` !== ref['unitId']) return null;
-      ids.add(ref['unitId']);
-      used.add(key);
-      result.push(value);
-    }
-    lists[kind].set(values, result);
-    return result;
-  }
-  function project(value: unknown): unknown | null {
-    if (!isRecord(value)) return null;
-    const items = body(value['items'], 'guide');
-    if (!items) return null;
-    const tour = value['tour'];
-    if (tour === undefined) return { ...value, items };
-    if (!isRecord(tour)) return null;
-    const slides = body(tour['slides'], 'tour');
-    return slides ? { ...value, items, tour: { ...tour, slides } } : null;
-  }
+  const materializer = createUnitMaterializer(units, projectId);
+  if (!materializer) return unavailable(head, rows, units);
+  const { project, allUnitsUsed } = materializer;
   const current = project(head['project']);
   if (!current) return unavailable(head, rows, units);
   const history: unknown[] = [];
@@ -161,7 +220,7 @@ export function materializeScenarioUnitStorage(
       return unavailable(head, rows, units);
     editingHistory = { version: 1, past, future };
   }
-  if (used.size !== indexed.size) return unavailable(head, rows, units);
+  if (!allUnitsUsed()) return unavailable(head, rows, units);
   return materializeScenarioStorage(
     {
       ...head,

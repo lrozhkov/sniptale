@@ -3,7 +3,7 @@ import { getMediaAssetBlob } from '../../../composition/persistence/media-librar
 import { getRecording } from '../../../composition/persistence/recordings';
 import {
   readCommittedScenarioAsset,
-  readCommittedScenarioProjectEntry,
+  readCommittedScenarioCurrentDocument,
 } from '../../../composition/persistence/scenario/projects';
 import { readCommittedScenarioAssetBlob } from '../../../composition/persistence/scenario/store/public';
 import { createProjectCoverService } from '../../../workflows/project-covers';
@@ -15,7 +15,7 @@ const covers = createProjectCoverService({
   getMediaAssetBlob,
   getRecording,
   getScenarioAsset: readCommittedScenarioAsset,
-  getScenarioProjectEntry: readCommittedScenarioProjectEntry,
+  getScenarioProjectEntry: readCommittedScenarioCurrentDocument,
   getScenarioAssetBlob: readCommittedScenarioAssetBlob,
 });
 
