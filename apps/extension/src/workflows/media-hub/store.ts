@@ -167,7 +167,7 @@ export async function updateMediaLibraryEntrySafely(
       updateMediaLibraryEntry(assetId, patch)
     )
   );
-  publishMediaHubLibraryChanged('update', [assetId]);
+  publishMediaHubLibraryChanged('update', [assetId], 'media-metadata');
 }
 
 export async function addMediaLibraryEntryTagsSafely(

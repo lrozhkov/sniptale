@@ -8,7 +8,7 @@ import type {
   MediaHubLocalBackupSummary,
 } from '../../../workflows/media-hub-backup/index';
 import type { GalleryItem } from '../items';
-import type { GalleryPreviewSessionState } from '../types';
+import type { GalleryPreviewSessionState, GalleryRefresh } from '../types';
 import type { ActiveImportState } from '../import-types';
 import type { PendingMediaFileImportState } from '../import-types';
 import type { PendingWebSnapshotImportState } from '../import-types';
@@ -106,7 +106,7 @@ interface GalleryPreviewControllerActions {
     setTagDrafts: Dispatch<SetStateAction<string[]>>;
   };
   storage: {
-    refresh: () => Promise<void>;
+    refresh: GalleryRefresh;
   };
   surface: {
     setConfirmDialog: Dispatch<SetStateAction<GalleryConfirmDialogState | null>>;

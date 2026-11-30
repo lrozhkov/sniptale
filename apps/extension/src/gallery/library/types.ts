@@ -27,6 +27,8 @@ export type SortMode =
 export type GalleryScope = LibraryFilterScope;
 export type GalleryViewMode = 'list' | 'compact-grid' | 'large-grid';
 
+export type GalleryRefresh = (mediaMetadataIds?: readonly string[]) => Promise<void>;
+
 export type GalleryTrashSize =
   | { status: 'loading' }
   | { status: 'ready'; bytes: number }

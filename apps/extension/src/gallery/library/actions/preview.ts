@@ -343,6 +343,12 @@ export async function persistPreviewMetadata(
   return false;
 }
 
+function refreshPreviewItemMetadata(controller: GalleryPreviewController, item: GalleryItem) {
+  return isGalleryMediaItem(item)
+    ? controller.actions.storage.refresh([item.entityId ?? item.id])
+    : controller.actions.storage.refresh();
+}
+
 export function createSaveMetadataAction(controller: GalleryPreviewController) {
   return async (withBusy: GalleryBusyAction) => {
     const previewItem = controller.state.preview.session.item;
@@ -352,7 +358,7 @@ export function createSaveMetadataAction(controller: GalleryPreviewController) {
 
     await withBusy(async () => {
       if (await persistPreviewMetadata(controller)) {
-        await controller.actions.storage.refresh();
+        await refreshPreviewItemMetadata(controller, previewItem);
       }
     });
   };
@@ -361,7 +367,9 @@ export function createSaveMetadataAction(controller: GalleryPreviewController) {
 export function createClosePreviewAction(
   controller: GalleryPreviewController,
   canClose: () => boolean = () => true,
-  persistMetadata: () => Promise<boolean> = () => persistPreviewMetadata(controller)
+  persistMetadata: () => Promise<boolean> = () => persistPreviewMetadata(controller),
+  refreshMetadata: (item: GalleryItem) => Promise<void> = (item) =>
+    refreshPreviewItemMetadata(controller, item)
 ) {
   return async (withBusy: GalleryBusyAction) => {
     const previewItem = controller.state.preview.session.item;
@@ -378,7 +386,7 @@ export function createClosePreviewAction(
           ? { inspectorCollapsed: false, item: null, url: null }
           : current
       );
-      if (changed) await controller.actions.storage.refresh();
+      if (changed) await refreshMetadata(previewItem);
     });
   };
 }

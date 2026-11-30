@@ -337,7 +337,8 @@ describe('media-hub-store metadata mutation flows', () => {
     expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).toHaveBeenNthCalledWith(
       1,
       'update',
-      ['asset-1']
+      ['asset-1'],
+      'media-metadata'
     );
     expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).toHaveBeenNthCalledWith(
       2,

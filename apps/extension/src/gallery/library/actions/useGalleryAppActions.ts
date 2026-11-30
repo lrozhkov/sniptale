@@ -39,6 +39,7 @@ import {
 import {
   createNavigatePreviewAction,
   createPreviewNavigationCoordinator,
+  flushPreviewMetadataRefresh,
   previewDraftKey,
   savePreviewDraftAfterPending,
   savePreviewDraftBeforeDownload,
@@ -246,12 +247,10 @@ export function useGalleryAppActions(controller: GalleryAppActionsController) {
             previewDraftKey(readPreviewState().preview.draft) === draftKey
         );
         if (changed === null) return false;
-        return changed || coordinator.refreshDue;
-      }
+        return changed || coordinator.refreshDue !== undefined;
+      },
+      () => flushPreviewMetadataRefresh(latestController, coordinator)
     )(withBusy);
-    if (readPreviewState().preview.session.item?.id !== sourceId) {
-      coordinator.refreshDue = false;
-    }
   };
 
   return buildGalleryAppActionsResult({
