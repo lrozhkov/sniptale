@@ -1,9 +1,9 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { translate } from '../../../platform/i18n';
-import { listScenarioPreviewSteps } from '../../../composition/persistence/scenario/store/project-steps/project-step-queries';
 import type { ScenarioPreviewStep } from '../../../features/scenario/contracts/types/project';
 import { isGalleryScenarioExportItem, isGalleryScenarioItem, type GalleryItem } from '../items';
 import { ScenarioPreviewStepCard } from './scenario-step-card';
+import { useScenarioPreviewSteps } from './use-scenario-preview-steps';
 
 function ScenarioPreviewSurface(props: { children: ReactNode }) {
   return <div className="grid w-full max-w-6xl gap-4">{props.children}</div>;
@@ -65,39 +65,10 @@ function ScenarioPreviewStepsGrid(props: {
 }
 
 export function PreviewScenarioStage(props: { item: GalleryItem; trashMode?: boolean }) {
-  const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
-  const [recentSteps, setRecentSteps] = useState<ScenarioPreviewStep[]>([]);
-
-  useEffect(() => {
-    if (!isGalleryScenarioItem(props.item) && !isGalleryScenarioExportItem(props.item)) {
-      return undefined;
-    }
-
-    let active = true;
-    setRecentSteps([]);
-    if (props.item.project.availability !== 'available') {
-      setStatus('unavailable');
-      return;
-    }
-    setStatus('loading');
-    void listScenarioPreviewSteps(props.item.project.id)
-      .then((steps) => {
-        if (active) {
-          setRecentSteps(steps);
-          setStatus('ready');
-        }
-      })
-      .catch(() => {
-        if (active) {
-          setRecentSteps([]);
-          setStatus('unavailable');
-        }
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [props.item]);
+  const { item } = props;
+  const exportMode = isGalleryScenarioExportItem(item);
+  const project = exportMode || isGalleryScenarioItem(item) ? item.project : undefined;
+  const { status, recentSteps } = useScenarioPreviewSteps(project);
 
   if (status !== 'ready')
     return (
@@ -109,7 +80,7 @@ export function PreviewScenarioStage(props: { item: GalleryItem; trashMode?: boo
     );
   return (
     <ScenarioPreviewStepsGrid
-      exportMode={isGalleryScenarioExportItem(props.item)}
+      exportMode={exportMode}
       recentSteps={recentSteps}
       title={props.item.filename}
     />

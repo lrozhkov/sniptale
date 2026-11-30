@@ -6,7 +6,7 @@ import { createGuideImageBlock } from '../../../features/scenario/project/public
 const { getBlob } = vi.hoisted(() => ({ getBlob: vi.fn() }));
 vi.mock('../../../composition/persistence/scenario/store/public', async (original) => ({
   ...(await original<typeof import('../../../composition/persistence/scenario/store/public')>()),
-  getScenarioAssetBlob: getBlob,
+  readCommittedScenarioAssetBlob: getBlob,
 }));
 import { ScenarioPreviewStepCard } from './scenario-step-card';
 

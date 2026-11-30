@@ -36,7 +36,7 @@ vi.mock('../../../composition/persistence/scenario/projects/viewing', () => ({
 vi.mock(
   '../../../composition/persistence/scenario/store/project-steps/project-step-queries',
   () => ({
-    listScenarioPreviewSteps: mocks.steps,
+    readCommittedScenarioPreviewSteps: mocks.steps,
   })
 );
 vi.mock('../../../platform/navigation/extension-pages', async (original) => ({

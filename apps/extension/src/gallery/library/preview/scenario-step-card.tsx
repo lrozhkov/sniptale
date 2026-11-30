@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { translate } from '../../../platform/i18n';
-import { getScenarioAssetBlob } from '../../../composition/persistence/scenario/store/public';
+import { readCommittedScenarioAssetBlob } from '../../../composition/persistence/scenario/store/public';
 import type { ScenarioPreviewStep } from '../../../features/scenario/contracts/types/project';
 
 export function ScenarioPreviewStepCard({ step }: { step: ScenarioPreviewStep }) {
@@ -40,7 +40,7 @@ function ScenarioPreviewImage({ image }: { image: ScenarioPreviewStep['images'][
     const load = () => {
       if (started || !active) return;
       started = true;
-      void getScenarioAssetBlob(image.assetId)
+      void readCommittedScenarioAssetBlob(image.assetId)
         .then((blob) => {
           if (!active) return;
           if (!blob) {
