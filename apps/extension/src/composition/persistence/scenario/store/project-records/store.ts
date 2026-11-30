@@ -2,7 +2,10 @@ import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/gu
 import type { ScenarioProjectSnapshot } from '../../contracts';
 import { createGuideProject } from '../../../../../features/scenario/project/public';
 import { getScenarioProject, listScenarioProjects, saveScenarioProject } from '../../projects';
-import type { SaveScenarioProjectOptions } from '../../projects/project';
+import type {
+  SaveScenarioProjectOptions,
+  ScenarioProjectListOptions,
+} from '../../projects/project';
 import type { ScenarioProjectSummary } from '../../../../../features/scenario/contracts/types/project';
 import { publishMediaHubLibraryChanged } from '../../../../../features/media-hub/events';
 import { createScenarioStoreMutationQueue } from '../mutation-queue';
@@ -88,6 +91,10 @@ export async function updateScenarioProjectRecordMetadata(
 /**
  * Lists stored scenario projects in recency order.
  */
-export async function listScenarioProjectSummaries(): Promise<ScenarioProjectSummary[]> {
-  return (await listScenarioProjects()).filter((project) => project.purpose !== 'step-template');
+export async function listScenarioProjectSummaries(
+  options?: ScenarioProjectListOptions
+): Promise<ScenarioProjectSummary[]> {
+  return (await listScenarioProjects(options)).filter(
+    (project) => project.purpose !== 'step-template'
+  );
 }

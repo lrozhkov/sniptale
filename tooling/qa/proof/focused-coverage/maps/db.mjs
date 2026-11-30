@@ -518,10 +518,15 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
   {
     owner: 'shared-db-scenario-aggregate-mutations',
     productionFile: 'apps/extension/src/composition/persistence/scenario/aggregate-mutations.ts',
-    reason: 'Scenario suites cover aggregate CAS, rollback, and graph deletion.',
+    reason:
+      'Scenario suites cover aggregate CAS, rollback, graph deletion, competing writers, ' +
+      'and publication replay after shared-source removal or same-ID recreation.',
     testFiles: [
       'apps/extension/src/composition/persistence/scenario/store/project-records/delete.test.ts',
       'apps/extension/src/composition/persistence/scenario/aggregate-mutations.test.ts',
+      'apps/extension/src/composition/persistence/scenario/aggregate-mutations.identity.test.ts',
+      'apps/extension/src/composition/persistence/scenario/aggregate-mutations.shared-source.test.ts',
+      'apps/extension/src/composition/persistence/scenario/aggregate-checkpoint-write.test.ts',
       'apps/extension/src/composition/persistence/scenario/store/capture-step/artifact-persistence.test.ts',
     ],
   },

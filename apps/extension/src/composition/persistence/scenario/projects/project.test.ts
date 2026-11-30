@@ -158,6 +158,20 @@ it('stores scenario projects with refreshed timestamps and parses reads', async 
   );
 });
 
+it('lists committed Scenario summaries even if publication recovery has not started', async () => {
+  const { recoverStandaloneAssetPublications } = await import('../../assets');
+  vi.mocked(recoverStandaloneAssetPublications).mockClear();
+  dbGetAllMock.mockResolvedValue([createProjectRecord('project-1', 'Saved', 10, 20)]);
+
+  await expect(listScenarioProjects({ recoverPublications: false })).resolves.toEqual([
+    expect.objectContaining({ id: 'project-1', availability: 'available', name: 'Saved' }),
+  ]);
+  expect(recoverStandaloneAssetPublications).not.toHaveBeenCalled();
+
+  await expect(listScenarioProjects()).resolves.toHaveLength(1);
+  expect(recoverStandaloneAssetPublications).toHaveBeenCalledOnce();
+});
+
 it('lists projects and preserves malformed children during parent deletion', async () => {
   dbGetAllMock.mockResolvedValue([
     createProjectRecord('project-1', 'Existing', 10, 12345),

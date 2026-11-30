@@ -1,5 +1,6 @@
 import { recoverNativeRecordingHistories } from '../recordings/native-history/recovery';
 import { retireJournalRecordingEventStages } from '../recordings/recording-events/staging';
+import { publishMediaHubLibraryChanged } from '../../../features/media-hub/events';
 import { prepareAssetReadyClaimIndex, probeAssetObjectIds } from '../assets/opfs-store';
 import { syncReplicaPublicationAdapter } from '../sync-capture/replica-publication';
 import { recordingCursorTrajectoryPublicationAdapter } from '../recordings/telemetry';
@@ -838,32 +839,44 @@ async function recoverPublications(
         });
       });
       if (gallerySignal?.aborted) return 0;
-      const recovered = await runStorageStartupPhase('asset-publication-replay', () =>
-        recoverStandaloneAssetPublications(
-          [
-            recordingAssetPublicationAdapter,
-            recordingCursorTrajectoryPublicationAdapter,
-            projectAssetPublicationAdapter,
-            projectExportPublicationAdapter,
-            scenarioAssetPublicationAdapter,
-            scenarioHtmlPublicationAdapter,
-            imageWorkspacePublicationAdapter,
-            videoProjectWorkspacePublicationAdapter,
-            editorVectorPublicationAdapter,
-            webSnapshotPublicationAdapter,
-            syncReplicaPublicationAdapter,
-          ],
+      let galleryChanged = false;
+      const markGalleryChanged = () => {
+        galleryChanged = true;
+      };
+      const adapters = [
+        recordingAssetPublicationAdapter,
+        recordingCursorTrajectoryPublicationAdapter,
+        projectAssetPublicationAdapter,
+        projectExportPublicationAdapter,
+        scenarioAssetPublicationAdapter,
+        scenarioHtmlPublicationAdapter,
+        imageWorkspacePublicationAdapter,
+        videoProjectWorkspacePublicationAdapter,
+        editorVectorPublicationAdapter,
+        webSnapshotPublicationAdapter,
+        syncReplicaPublicationAdapter,
+      ];
+      try {
+        const recovered = await runStorageStartupPhase('asset-publication-replay', () =>
+          recoverStandaloneAssetPublications(
+            gallerySignal
+              ? adapters.map((adapter) => ({ ...adapter, onRecovered: markGalleryChanged }))
+              : adapters,
+            transitionPermit,
+            gallerySignal
+          )
+        );
+        if (gallerySignal?.aborted) return recovered;
+        const nativeRecovered = await recoverNativeRecordingHistories(
           transitionPermit,
           gallerySignal
-        )
-      );
-      if (gallerySignal?.aborted) return recovered;
-      const nativeRecovered = await recoverNativeRecordingHistories(
-        transitionPermit,
-        gallerySignal
-      );
-      if (collectOrphans && !snapshotsQuarantined) await collectOrphanAssetObjects();
-      return recovered + nativeRecovered;
+        );
+        if (nativeRecovered > 0) markGalleryChanged();
+        if (collectOrphans && !snapshotsQuarantined) await collectOrphanAssetObjects();
+        return recovered + nativeRecovered;
+      } finally {
+        if (gallerySignal && galleryChanged) publishMediaHubLibraryChanged('sync', []);
+      }
     })
   );
 }

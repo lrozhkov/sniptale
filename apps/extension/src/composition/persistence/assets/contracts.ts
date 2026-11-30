@@ -117,9 +117,11 @@ export interface AssetReadyJournal<TPayload = unknown> {
 
 export interface AssetPublicationAdapter {
   domain: string;
+  /** Advisory notification after a standalone replay batch publishes this domain. */
+  onRecovered?: () => void;
   publish(
     journal: AssetReadyJournal,
     lifecyclePermit?: import('../infrastructure/mutation-barrier').DurableAssetLifecyclePermit,
     transitionPermit?: import('../infrastructure/mutation-barrier').PersistenceMutationTransitionPermit
-  ): Promise<void | 'defer'>;
+  ): Promise<void | 'defer' | 'discarded'>;
 }

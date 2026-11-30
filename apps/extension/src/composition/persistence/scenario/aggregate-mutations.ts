@@ -47,6 +47,7 @@ import { parseScenarioStepEditorDocumentEntry } from './editor-documents/index.g
 import { promoteLibraryLifecycle, type LibraryStorageClass } from '../library-lifecycle/contracts';
 import { areScenarioProjectsEqual } from './aggregate-comparison';
 import { isRecord } from '../infrastructure/indexed-db/read-primitives';
+import { publishMediaHubLibraryChanged } from '../../../features/media-hub/events';
 import {
   assertNewScenarioGallerySource,
   promoteScenarioSourceLifecycles,
@@ -894,8 +895,9 @@ async function isScenarioPublicationAlreadyCommitted(
 
 export const scenarioAssetPublicationAdapter: AssetPublicationAdapter = {
   domain: SCENARIO_ASSET_PUBLICATION_DOMAIN,
+  onRecovered: () => publishMediaHubLibraryChanged('sync', []),
   publish: async (journal, permit) => {
-    await publishScenarioAssetJournal(journal, true, permit);
+    if ((await publishScenarioAssetJournal(journal, true, permit)) === null) return 'discarded';
   },
 };
 

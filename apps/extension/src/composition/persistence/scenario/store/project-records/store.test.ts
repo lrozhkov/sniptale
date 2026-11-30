@@ -210,7 +210,9 @@ it('excludes templates from ordinary gallery and capture project selection', asy
     { id: 'template', name: 'Template', purpose: 'step-template', availability: 'available' },
     { id: 'broken-template', name: 'Broken', purpose: 'step-template', availability: 'invalid' },
   ]);
-  await expect(listScenarioProjectSummaries()).resolves.toEqual([normal]);
+  const options = { recoverPublications: false };
+  await expect(listScenarioProjectSummaries(options)).resolves.toEqual([normal]);
+  expect(listScenarioProjectsMock).toHaveBeenCalledExactlyOnceWith(options);
 });
 
 it('preserves the native receipt object through create and save acknowledgement wrappers', async () => {

@@ -62,8 +62,15 @@ export async function getScenarioProjectEntry(
   return parseScenarioProjectEntry(await getScenarioStoredProject(db, id)) ?? undefined;
 }
 
-export async function listScenarioProjects(): Promise<ScenarioProjectSummary[]> {
-  await recoverScenarioAssetPublications();
+export interface ScenarioProjectListOptions {
+  /** Committed catalogue reads leave journal replay to the existing recovery owners. */
+  recoverPublications?: boolean;
+}
+
+export async function listScenarioProjects(
+  options: ScenarioProjectListOptions = {}
+): Promise<ScenarioProjectSummary[]> {
+  if (options.recoverPublications !== false) await recoverScenarioAssetPublications();
   const db = await initDB();
   return parseDbEntries(await getAllScenarioStoredProjects(db), parseScenarioProjectSummary).sort(
     (a, b) => b.updatedAt - a.updatedAt

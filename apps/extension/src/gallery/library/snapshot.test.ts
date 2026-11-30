@@ -222,7 +222,9 @@ describe('loadGalleryLibrarySnapshot', () => {
     expect(cleanupDraftsMock).not.toHaveBeenCalled();
     expect(readMediaLibraryCatalogMock).toHaveBeenCalledTimes(1);
     expect(listVideoProjectsMock).toHaveBeenCalledTimes(1);
-    expect(listScenarioProjectSummariesMock).toHaveBeenCalledTimes(1);
+    expect(listScenarioProjectSummariesMock).toHaveBeenCalledExactlyOnceWith({
+      recoverPublications: false,
+    });
     expect(listScenarioExportRecordsByProjectMock).toHaveBeenCalledExactlyOnceWith([
       'project-1',
       'project-2',

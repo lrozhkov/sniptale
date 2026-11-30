@@ -89,7 +89,9 @@ async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions
     runStorageStartupPhase('gallery-media-list', () =>
       readMediaLibraryCatalog({ includeProjectRetained: true })
     ),
-    runStorageStartupPhase('gallery-scenario-list', listScenarioProjectSummaries),
+    runStorageStartupPhase('gallery-scenario-list', () =>
+      listScenarioProjectSummaries({ recoverPublications: false })
+    ),
     runStorageStartupPhase('gallery-video-project-list', listVideoProjects),
     runStorageStartupPhase('gallery-presentations', listAggregatePresentations),
     runStorageStartupPhase('gallery-image-project-list', listImageWorkspaceProjectSummaries),

@@ -14,15 +14,75 @@ import { recoverAssetPublications, recoverPendingAssetPublications } from './ind
 import type {
   ArchiveRestoreSession,
   AssetOperation,
+  AssetPublicationAdapter,
   PhysicalDeleteAssetOperation,
 } from '../assets';
 
 const mocks = getAssetPublicationRecoveryMocks();
+const publishLibraryChange = vi.hoisted(() => vi.fn());
+vi.mock('../../../features/media-hub/events', () => ({
+  publishMediaHubLibraryChanged: publishLibraryChange,
+}));
 const offscreenDisconnects = new Set<() => void>();
 let captureTime = Date.now();
 afterEach(() => {
   for (const disconnect of offscreenDisconnects) disconnect();
   offscreenDisconnects.clear();
+  publishLibraryChange.mockReset();
+});
+
+it('announces general Gallery journal and native recording recovery as one update', async () => {
+  const harness = createDbHarness([]);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  mocks.recoverStandalone.mockImplementation(
+    async (adapters: readonly AssetPublicationAdapter[]) => {
+      const callbacks = new Set(adapters.map((adapter) => adapter.onRecovered));
+      expect(callbacks.size).toBe(1);
+      const [notify] = callbacks;
+      expect(notify).toBeTypeOf('function');
+      notify?.();
+      return 2;
+    }
+  );
+  mocks.recoverNative.mockImplementation(async () => {
+    expect(publishLibraryChange).not.toHaveBeenCalled();
+    return 1;
+  });
+
+  await expect(recoverPendingAssetPublications(new AbortController().signal)).resolves.toBe(3);
+  expect(publishLibraryChange).toHaveBeenCalledExactlyOnceWith('sync', []);
+});
+
+it('announces Scenario replay from general startup without a Gallery signal', async () => {
+  const { recoverStandaloneAssetPublications } = await import('../assets/recovery');
+  const { scenarioAssetPublicationAdapter } = await import('../scenario/aggregate-mutations');
+  const published = Promise.withResolvers<void>();
+  const publish = vi
+    .spyOn(scenarioAssetPublicationAdapter, 'publish')
+    .mockReturnValueOnce(published.promise);
+  const harness = createDbHarness([]);
+  mocks.runMutation.mockImplementation(async (callback) => callback(harness.db));
+  mocks.recoverStandalone.mockImplementation(recoverStandaloneAssetPublications);
+  mocks.journals.mockResolvedValue([
+    {
+      assetRefs: [],
+      createdAt: 1,
+      domain: scenarioAssetPublicationAdapter.domain,
+      journalId: 'scenario-ready',
+      payload: {},
+    },
+  ]);
+
+  try {
+    const recovery = recoverPendingAssetPublications();
+    expect(publishLibraryChange).not.toHaveBeenCalled();
+    published.resolve();
+    await expect(recovery).resolves.toBe(1);
+    expect(publish).toHaveBeenCalledOnce();
+    expect(publishLibraryChange).toHaveBeenCalledExactlyOnceWith('sync', []);
+  } finally {
+    publish.mockRestore();
+  }
 });
 
 function captureOffscreenMaintenance() {

@@ -533,6 +533,50 @@ it('settles an admitted group on cancellation and retries with fresh journal evi
   expect(mocks.deleteReadyJournal.mock.calls).toEqual([['image'], ['scenario']]);
 });
 
+it('announces an already published batch once even when a later journal fails', async () => {
+  const { barrier, recovery } = await importFreshModules();
+  barrier.installPersistenceLockManagerForTests(recorder.manager);
+  mocks.listReadyJournals.mockResolvedValueOnce([
+    createJournal({ domain: 'scenario', journalId: 'earlier' }),
+    createJournal({ domain: 'scenario', journalId: 'next' }),
+    createJournal({ domain: 'scenario', journalId: 'failed' }),
+  ]);
+  const notify = vi.fn();
+  const publish = vi.fn(async (journal: AssetReadyJournal) => {
+    expect(notify).not.toHaveBeenCalled();
+    if (journal.journalId === 'failed') throw new Error('later journal refused');
+  });
+  await expect(
+    recovery.recoverStandaloneAssetPublications([
+      { domain: 'scenario', publish, onRecovered: notify },
+    ])
+  ).rejects.toThrow('later journal refused');
+  expect(mocks.deleteReadyJournal.mock.calls).toEqual([['earlier'], ['next']]);
+  expect(notify).toHaveBeenCalledOnce();
+});
+
+it('announces a published record even when journal cleanup fails and skips discarded work', async () => {
+  const { barrier, recovery } = await importFreshModules();
+  barrier.installPersistenceLockManagerForTests(recorder.manager);
+  const discarded = createJournal({ domain: 'scenario', journalId: 'discarded' });
+  const committed = createJournal({ domain: 'scenario', journalId: 'committed' });
+  mocks.listReadyJournals.mockResolvedValueOnce([discarded]).mockResolvedValueOnce([committed]);
+  const notify = vi.fn();
+  const adapter = {
+    domain: 'scenario',
+    publish: async (journal: AssetReadyJournal) =>
+      journal === discarded ? ('discarded' as const) : undefined,
+    onRecovered: notify,
+  };
+  await expect(recovery.recoverStandaloneAssetPublications([adapter])).resolves.toBe(1);
+  expect(notify).not.toHaveBeenCalled();
+  mocks.deleteReadyJournal.mockRejectedValueOnce(new Error('ready cleanup failed'));
+  await expect(recovery.recoverStandaloneAssetPublications([adapter])).rejects.toThrow(
+    'ready cleanup failed'
+  );
+  expect(notify).toHaveBeenCalledOnce();
+});
+
 it('does not read ready journals when Gallery cancels before the queued lifecycle grant', async () => {
   const { barrier, core, recovery } = await importFreshModules();
   barrier.installPersistenceLockManagerForTests(recorder.manager);

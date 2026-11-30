@@ -37,26 +37,42 @@ export async function recoverStandaloneAssetPublicationGroups(
   // this recovery holds the shared transition gate and the durable asset lifecycle lock,
   // or journal replay would queue the exclusive request behind its own shared hold.
   await initDB();
-  return runWithPersistenceMutationTransitionRecovery(transitionPermit, (activeTransition) => {
-    if (signal?.aborted) return 0;
-    return runWithDurableAssetLifecycleLock(async (permit) => {
-      if (signal?.aborted) return 0;
-      const journals = await listReadyJournals();
-      let recovered = 0;
-      for (const adapters of groups) {
-        if (signal?.aborted) break;
-        recovered += await recoverStandaloneJournals(adapters, journals, permit, activeTransition);
+  const notifications = new Set<() => void>();
+  try {
+    return await runWithPersistenceMutationTransitionRecovery(
+      transitionPermit,
+      (activeTransition) => {
+        if (signal?.aborted) return 0;
+        return runWithDurableAssetLifecycleLock(async (permit) => {
+          if (signal?.aborted) return 0;
+          const journals = await listReadyJournals();
+          let recovered = 0;
+          for (const adapters of groups) {
+            if (signal?.aborted) break;
+            recovered += await recoverStandaloneJournals(
+              adapters,
+              journals,
+              permit,
+              activeTransition,
+              notifications
+            );
+          }
+          return recovered;
+        });
       }
-      return recovered;
-    });
-  });
+    );
+  } finally {
+    // A later failure cannot undo an earlier publication.
+    for (const notify of notifications) notify();
+  }
 }
 
 async function recoverStandaloneJournals(
   adapters: readonly AssetPublicationAdapter[],
   journals: readonly AssetReadyJournal[],
   lifecyclePermit: DurableAssetLifecyclePermit,
-  transitionPermit: PersistenceMutationTransitionPermit
+  transitionPermit: PersistenceMutationTransitionPermit,
+  notifications?: Set<() => void>
 ): Promise<number> {
   const byDomain = new Map(adapters.map((adapter) => [adapter.domain, adapter]));
   let recovered = 0;
@@ -64,7 +80,7 @@ async function recoverStandaloneJournals(
     if (journal.operationId) continue;
     const adapter = byDomain.get(journal.domain);
     if (!adapter) continue;
-    let result: void | 'defer';
+    let result: Awaited<ReturnType<AssetPublicationAdapter['publish']>>;
     try {
       result = await adapter.publish(journal, lifecyclePermit, transitionPermit);
     } catch (error) {
@@ -75,6 +91,7 @@ async function recoverStandaloneJournals(
       continue;
     }
     if (result === 'defer') continue;
+    if (result !== 'discarded' && adapter.onRecovered) notifications?.add(adapter.onRecovered);
     await deleteReadyJournal(journal.journalId);
     recovered += 1;
   }
