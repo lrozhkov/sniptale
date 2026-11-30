@@ -37,6 +37,7 @@ import { collectVideoProjectWorkspaceSources } from '../../../../composition/per
 interface BackupDependencySelection {
   media: { required: Set<string>; selected: string[] };
   scenarios: { required: Set<string>; selected: string[] };
+  omittedVideoProjectIds: ReadonlySet<string>;
 }
 
 function admittedVideoProjects(rows: unknown[], options: MediaHubBackupExportOptions) {
@@ -65,11 +66,31 @@ function indexScenarioAssets(rows: unknown[]) {
 function collectVideoDependencies(
   projects: readonly VideoProjectEntry[],
   scenarioAssets: ReturnType<typeof indexScenarioAssets>,
-  published: ReadonlySet<string>
+  published: ReadonlySet<string>,
+  unavailableScenarioIds?: ReadonlySet<string>
 ) {
   const mediaIds = new Set<string>();
   const scenarioIds = new Set<string>();
+  const omittedVideoProjectIds = new Set<string>();
   for (const entry of projects) {
+    const projectScenarios = new Set<string>();
+    for (const source of collectVideoProjectWorkspaceSources(entry)) {
+      if (source.kind === 'scenario-project') projectScenarios.add(source.id);
+      if (source.kind !== 'scenario-asset') continue;
+      const scenarioAsset = scenarioAssets.get(source.id);
+      if (!scenarioAsset) {
+        throw new Error(`Selected video project requires a missing scenario asset: ${source.id}.`);
+      }
+      projectScenarios.add(scenarioAsset.projectId);
+    }
+    if (
+      unavailableScenarioIds &&
+      [...projectScenarios].some((id) => unavailableScenarioIds.has(id))
+    ) {
+      omittedVideoProjectIds.add(entry.id);
+      continue;
+    }
+    for (const id of projectScenarios) scenarioIds.add(id);
     const references = collectVideoProjectReferences(entry);
     for (const id of references.projectAssetIds) {
       const mediaId = `project-asset:${id}`;
@@ -79,17 +100,8 @@ function collectVideoDependencies(
     for (const id of references.recordingIds) {
       mediaIds.add(createRecordingMediaId(id));
     }
-    for (const source of collectVideoProjectWorkspaceSources(entry)) {
-      if (source.kind === 'scenario-project') scenarioIds.add(source.id);
-      if (source.kind !== 'scenario-asset') continue;
-      const scenarioAsset = scenarioAssets.get(source.id);
-      if (!scenarioAsset) {
-        throw new Error(`Selected video project requires a missing scenario asset: ${source.id}.`);
-      }
-      scenarioIds.add(scenarioAsset.projectId);
-    }
   }
-  return { mediaIds, scenarioIds };
+  return { mediaIds, scenarioIds, omittedVideoProjectIds };
 }
 
 function admittedScenarioIds(
@@ -115,25 +127,38 @@ export async function resolveBackupDependencySelection(
   admission: {
     includeAllDependencies?: boolean;
     admittedVideoProjects?: readonly VideoProjectEntry[];
+    unavailableScenarioIds?: ReadonlySet<string>;
   } = {}
 ): Promise<BackupDependencySelection> {
-  if (options.scope === 'all' && !admission.includeAllDependencies) {
+  if (
+    options.scope === 'all' &&
+    !admission.includeAllDependencies &&
+    !admission.unavailableScenarioIds?.size
+  ) {
     return {
       media: { required: new Set(), selected: [] },
       scenarios: { required: new Set(), selected: [] },
+      omittedVideoProjectIds: new Set(),
     };
   }
   const scenarioAssets = indexScenarioAssets(await db.getAll(SCENARIO_ASSETS_STORE));
   const projects =
     admission.admittedVideoProjects ??
     admittedVideoProjects(await db.getAll(VIDEO_PROJECTS_STORE), options);
-  const published = new Set(
-    (await db.getAll(MEDIA_LIBRARY_STORE)).flatMap((raw) => {
-      const media = parseMediaLibraryEntry(raw);
-      return media ? [media.id] : [];
-    })
+  const publishedMedia = (await db.getAll(MEDIA_LIBRARY_STORE)).flatMap((raw) => {
+    const media = parseMediaLibraryEntry(raw);
+    return media ? [media] : [];
+  });
+  const published = new Set(publishedMedia.map((media) => media.id));
+  const allMediaRoots = admission.unavailableScenarioIds?.size
+    ? publishedMedia.filter((media) => media.savedIndependently !== false).map((media) => media.id)
+    : published;
+  const videoDependencies = collectVideoDependencies(
+    projects,
+    scenarioAssets,
+    published,
+    admission.unavailableScenarioIds
   );
-  const videoDependencies = collectVideoDependencies(projects, scenarioAssets, published);
   const selectedScenarioIds = new Set([
     ...(options.selected?.scenarioProjectIds ?? []),
     ...videoDependencies.scenarioIds,
@@ -143,8 +168,12 @@ export async function resolveBackupDependencySelection(
     options.scope === 'all' ? null : selectedScenarioIds,
     options.includeDrafts
   );
+  for (const id of admission.unavailableScenarioIds ?? []) {
+    selectedScenarioIds.delete(id);
+    admittedScenarios.delete(id);
+  }
   const selectedMediaIds = new Set(
-    options.scope === 'all' ? published : (options.selected?.mediaAssetIds ?? [])
+    options.scope === 'all' ? allMediaRoots : (options.selected?.mediaAssetIds ?? [])
   );
   for (const mediaId of videoDependencies.mediaIds) selectedMediaIds.add(mediaId);
   for (const asset of scenarioAssets.values()) {
@@ -154,12 +183,15 @@ export async function resolveBackupDependencySelection(
     selectedMediaIds.add(mediaId);
     videoDependencies.mediaIds.add(mediaId);
   }
+  const admittedProjects = projects.filter(
+    (entry) => !videoDependencies.omittedVideoProjectIds.has(entry.id)
+  );
   const reviewOwners = new Set(
-    projects.flatMap((entry) =>
+    admittedProjects.flatMap((entry) =>
       [...collectVideoProjectReferences(entry).projectAssetIds].map((id) => `project-asset:${id}`)
     )
   );
-  const projectIds = new Set(projects.map((entry) => entry.id));
+  const projectIds = new Set(admittedProjects.map((entry) => entry.id));
   for (const raw of await db.getAll(PROJECT_EXPORTS_STORE)) {
     const entry = parseProjectExportEntry(raw);
     if (entry && projectIds.has(entry.projectId)) {
@@ -221,6 +253,7 @@ export async function resolveBackupDependencySelection(
       required: videoDependencies.scenarioIds,
       selected: [...selectedScenarioIds],
     },
+    omittedVideoProjectIds: videoDependencies.omittedVideoProjectIds,
   };
 }
 

@@ -33,6 +33,7 @@ vi.mock('../../../../composition/persistence/gallery-saved-views', async (import
 }));
 
 import {
+  ASSET_REFS_STORE,
   IMAGE_WORKSPACES_STORE,
   MEDIA_LIBRARY_STORE,
   PROJECT_ASSETS_STORE,
@@ -700,49 +701,85 @@ it.each([false, true])(
   }
 );
 
-it('validates a selected borrowed resource through the Gallery Library inventory entry', async () => {
-  const { buildScenarioProjectRootInventory } =
-    await vi.importActual<typeof import('./scenario-projects')>('./scenario-projects');
-  const project = createGuideProject('Scenario', 'scenario', 1);
-  const entry = { id: project.id, project, createdAt: 1, updatedAt: 1, workspaceRevision: 0 };
-  const source = createMediaLibraryEntry({
-    id: 'source',
-    kind: 'image',
-    source: { kind: 'stored-asset', assetId: 'replacement' },
-    mimeType: 'image/png',
-    size: 4,
-  });
-  const child = {
-    id: 'borrowed',
-    projectId: project.id,
-    assetId: 'frozen',
-    galleryAssetId: source.id,
-    borrowedMediaId: source.id,
-    mimeType: source.mimeType,
-    size: source.size,
-    width: 100,
-    height: 50,
-    createdAt: 1,
-  };
-  mocks.db.getAll.mockImplementation(async (store: string) => {
-    if (store === MEDIA_LIBRARY_STORE) return [source];
-    return store === SCENARIO_PROJECTS_STORE ? [entry] : [];
-  });
-  mocks.db.getAllFromIndex.mockImplementation(async (store: string) =>
-    store === SCENARIO_ASSETS_STORE ? [child] : []
-  );
-  mocks.db.get.mockImplementation(async (store: string) =>
-    store === MEDIA_LIBRARY_STORE ? source : undefined
-  );
-  mocks.buildScenarios.mockImplementationOnce(buildScenarioProjectRootInventory);
+it.each(['inventory', 'precheck', 'unrelated preparation failure'] as const)(
+  'validates the borrowed source as a separate admission rule: %s',
+  async (phase) => {
+    const { buildScenarioProjectRootInventory } =
+      await vi.importActual<typeof import('./scenario-projects')>('./scenario-projects');
+    const project = createGuideProject('Scenario', 'scenario', 1);
+    const montage = createVideoProjectEntryWithMediaClip({
+      id: 'consumer',
+      source: { kind: 'scenario', scenarioProjectId: project.id },
+    });
+    const entry = { id: project.id, project, createdAt: 1, updatedAt: 1, workspaceRevision: 0 };
+    const source = createMediaLibraryEntry({
+      id: 'source',
+      kind: 'image',
+      source: {
+        kind: 'stored-asset',
+        assetId: phase === 'unrelated preparation failure' ? 'frozen' : 'replacement',
+      },
+      mimeType: 'image/png',
+      size: 4,
+    });
+    const child = {
+      id: 'borrowed',
+      projectId: project.id,
+      assetId: 'frozen',
+      galleryAssetId: source.id,
+      borrowedMediaId: source.id,
+      mimeType: source.mimeType,
+      size: source.size,
+      width: 100,
+      height: 50,
+      createdAt: 1,
+    };
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE) return [source];
+      return store === SCENARIO_PROJECTS_STORE ? [entry] : [];
+    });
+    mocks.db.getAllFromIndex.mockImplementation(async (store: string) =>
+      store === SCENARIO_ASSETS_STORE ? [child] : []
+    );
+    mocks.db.get.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE) return source;
+      if (store !== ASSET_REFS_STORE) return undefined;
+      return {
+        assetId: child.assetId,
+        createdAt: 1,
+        size: child.size,
+        mimeType: child.mimeType,
+        sha256: null,
+        location: { kind: 'opfs', objectKey: 'objects/frozen' },
+      };
+    });
+    mocks.buildScenarios.mockImplementationOnce(buildScenarioProjectRootInventory);
+    const loadMontage = vi.fn();
+    mocks.buildVideoProjects.mockImplementationOnce(async ({ onAdmittedProject }) => {
+      onAdmittedProject(montage);
+      return [{ descriptor: { rootId: montage.id }, load: loadMontage }];
+    });
 
-  await expect(
-    buildMediaHubBackupExportPlanFromLibraryV6(createMediaHubBackupExportOptions(), {
+    const preparationError = new Error('Native editor document is unavailable.');
+    const prepareRoot = vi.fn(async () => {
+      throw preparationError;
+    });
+    const result = buildMediaHubBackupExportPlanFromLibraryV6(createMediaHubBackupExportOptions(), {
       allowPartialLibraryBackup: true,
-    })
-  ).rejects.toMatchObject({
-    name: 'UnavailableBorrowedScenarioSourceError',
-    message: 'Borrowed scenario source has changed.',
-  });
-  expect(mocks.db.get).toHaveBeenCalledExactlyOnceWith(MEDIA_LIBRARY_STORE, source.id);
-});
+      ...(phase === 'inventory' ? {} : { prepareRoot }),
+    });
+    if (phase === 'unrelated preparation failure') {
+      await expect(result).rejects.toBe(preparationError);
+      expect(prepareRoot).toHaveBeenCalledExactlyOnceWith({
+        rootKind: 'scenario-project',
+        rootId: project.id,
+      });
+      expect(mocks.db.get).toHaveBeenCalledWith(ASSET_REFS_STORE, child.assetId);
+    } else {
+      await expect(result).resolves.toMatchObject({ omittedRootCount: 2, roots: [] });
+      expect(prepareRoot).not.toHaveBeenCalled();
+      expect(mocks.db.get).toHaveBeenCalledExactlyOnceWith(MEDIA_LIBRARY_STORE, source.id);
+    }
+    expect(loadMontage).not.toHaveBeenCalled();
+  }
+);

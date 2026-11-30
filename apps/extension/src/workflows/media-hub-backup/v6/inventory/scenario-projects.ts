@@ -5,7 +5,10 @@ import {
   projectInventoryLoader,
 } from './helpers';
 import { getAllScenarioStoredProjects } from '../../../../composition/persistence/scenario/storage';
-import { scenarioLibraryMediaId } from '../../../../composition/persistence/scenario/library-publication';
+import {
+  scenarioLibraryMediaId,
+  UnavailableBorrowedScenarioSourceError,
+} from '../../../../composition/persistence/scenario/library-publication';
 import { isRecord } from '../../../../composition/persistence/infrastructure/indexed-db/read-primitives';
 import { parseAssetRef, type AssetRef } from '../../../../composition/persistence/assets';
 import type {
@@ -344,6 +347,7 @@ export async function buildScenarioProjectRootInventory(args: {
   deferredAssets?: DeferredInventoryAssets;
   deferredExports?: DeferredScenarioExportInventory;
   readBorrowedSource?: BorrowedScenarioSourceReader;
+  onUnavailableBorrowedSource?: (scenarioId: string) => void;
 }): Promise<MediaHubBackupRootInventoryItem[]> {
   const projects = readSelectedScenarioProjects(
     await getAllScenarioStoredProjects(args.db),
@@ -351,7 +355,24 @@ export async function buildScenarioProjectRootInventory(args: {
   );
   const roots: MediaHubBackupRootInventoryItem[] = [];
   for (const [index, entry] of projects.entries()) {
-    roots.push(await buildScenarioProjectRoot({ ...args, entry, index }));
+    try {
+      if (args.prepareRoot && args.readBorrowedSource && args.onUnavailableBorrowedSource) {
+        // Admit borrowed origins before native preparation, whose errors are not source-specific.
+        const rows = await args.db.getAllFromIndex(SCENARIO_ASSETS_STORE, 'projectId', entry.id);
+        for (const raw of rows) {
+          const asset = parseScenarioAssetEntry(raw);
+          if (asset?.borrowedMediaId) await args.readBorrowedSource(asset);
+        }
+      }
+      roots.push(await buildScenarioProjectRoot({ ...args, entry, index }));
+    } catch (error) {
+      if (
+        !args.onUnavailableBorrowedSource ||
+        !(error instanceof UnavailableBorrowedScenarioSourceError)
+      )
+        throw error;
+      args.onUnavailableBorrowedSource(entry.id);
+    }
   }
   return roots;
 }

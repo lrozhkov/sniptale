@@ -358,3 +358,72 @@ it('visits dependency identities once on a reverse-ordered origin chain', async 
     observed.mockRestore();
   }
 });
+
+it.each(['all', 'selected'] as const)(
+  'drops only Montage and implicit sources that rely on an omitted Scenario in %s backups',
+  async (scope) => {
+    const video = createVideoProjectEntryWithMediaClip({ id: 'omitted-montage' });
+    video.project.assets[0]!.source = { kind: 'library-asset', mediaId: 'private-source' };
+    video.history = {
+      version: 1,
+      epoch: 'retained',
+      past: [{ assetId: 'inverse' }],
+      future: [],
+      sources: [{ kind: 'scenario-asset', id: 'omitted-child' }],
+    };
+    const omitted = createGuideProject('Omitted', 'omitted-scenario', 1);
+    const healthy = createGuideProject('Healthy', 'healthy-scenario', 1);
+    const children = [
+      { id: 'omitted-child', projectId: omitted.id, galleryAssetId: 'private-source' },
+      { id: 'healthy-child', projectId: healthy.id, galleryAssetId: 'shared-original' },
+    ].map((child) => ({
+      ...child,
+      assetId: child.id,
+      createdAt: 1,
+      height: 100,
+      mimeType: 'image/png',
+      size: 4,
+      width: 100,
+    }));
+    const independent = createMediaLibraryEntry({ id: 'shared-original' });
+    const privateSource = createMediaLibraryEntry({
+      id: 'private-source',
+      savedIndependently: false,
+    });
+    const mirror = createMediaLibraryEntry({
+      id: 'project-asset:private-mirror',
+      savedIndependently: false,
+    });
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === SCENARIO_PROJECTS_STORE)
+        return [omitted, healthy].map((project) => ({
+          id: project.id,
+          project,
+          createdAt: 1,
+          updatedAt: 1,
+          workspaceRevision: 1,
+        }));
+      if (store === SCENARIO_ASSETS_STORE) return children;
+      if (store === MEDIA_LIBRARY_STORE) return [independent, privateSource, mirror];
+      if (store === PROJECT_ASSETS_STORE)
+        return [createProjectAssetEntry({ id: 'private-mirror', originMediaId: privateSource.id })];
+      return [];
+    });
+    const selection = createMediaHubBackupExportOptions({
+      scope,
+      selected: {
+        mediaAssetIds: [independent.id],
+        scenarioProjectIds: [omitted.id, healthy.id],
+        videoProjectIds: [video.id],
+      },
+    });
+    const result = await resolveBackupDependencySelection(await initDB(), selection, {
+      admittedVideoProjects: [video],
+      unavailableScenarioIds: new Set([omitted.id]),
+    });
+    expect(result.omittedVideoProjectIds).toEqual(new Set([video.id]));
+    expect(result.media.required).toEqual(new Set([independent.id]));
+    expect(result.media.selected).toEqual([independent.id]);
+    expect(result.scenarios.selected).not.toContain(omitted.id);
+  }
+);

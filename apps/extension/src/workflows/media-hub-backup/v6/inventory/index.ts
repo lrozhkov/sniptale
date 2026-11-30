@@ -146,14 +146,47 @@ async function collectNativeLibraryRoots(
     });
   // An omitted project must not confer access to an implicitly selected source.
   const partialVideoProjects = allowPartial ? await buildVideoProjects(options) : undefined;
-  const dependencies = await resolveBackupDependencySelection(db, options, {
-    ...(partialVideoProjects ? { admittedVideoProjects } : {}),
-    includeAllDependencies: Boolean(
-      admission.archive &&
-      (missingScreenshots.size > 0 ||
-        mediaRows.some((raw) => isRecord(raw) && raw['savedIndependently'] === false))
-    ),
-  });
+  const unavailableScenarioIds = new Set<string>();
+  const buildScenarioProjects = (projectOptions: MediaHubBackupExportOptions) =>
+    buildScenarioProjectRootInventory({
+      db,
+      options: projectOptions,
+      ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
+      ...(allowPartial
+        ? {
+            readBorrowedSource(asset: ScenarioAssetEntry) {
+              const tx = db.transaction(
+                [MEDIA_LIBRARY_STORE, PROJECT_ASSETS_STORE, STORE_NAME, ASSET_REFS_STORE],
+                'readonly'
+              );
+              return readUntilIndexedDbTransactionEnds(tx, () =>
+                assertBorrowedScenarioAssetSource(tx, asset)
+              );
+            },
+            onUnavailableBorrowedSource(id: string) {
+              admission.signal?.throwIfAborted();
+              unavailableScenarioIds.add(id);
+            },
+          }
+        : {}),
+      paths,
+    });
+  const resolveDependencies = () =>
+    resolveBackupDependencySelection(db, options, {
+      ...(partialVideoProjects ? { admittedVideoProjects } : {}),
+      includeAllDependencies: Boolean(
+        admission.archive &&
+        (missingScreenshots.size > 0 ||
+          mediaRows.some((raw) => isRecord(raw) && raw['savedIndependently'] === false))
+      ),
+      unavailableScenarioIds,
+    });
+  let dependencies = await resolveDependencies();
+  const partialScenarioProjects = allowPartial
+    ? await buildScenarioProjects(withRequiredBackupDependencies(options, dependencies))
+    : undefined;
+  // Re-evaluate implicit media and Montage only when a selected Scenario failed admission.
+  if (unavailableScenarioIds.size) dependencies = await resolveDependencies();
   const linkedOriginalIds = new Set(imageProjects.map((project) => project.sourceMediaId));
   if (admission.archive) {
     for (const row of reviewWorkspaceHeads) {
@@ -172,7 +205,11 @@ async function collectNativeLibraryRoots(
       ];
   }
   const effectiveOptions = withRequiredBackupDependencies(options, dependencies);
-  const videoProjects = partialVideoProjects ?? (await buildVideoProjects(effectiveOptions));
+  const videoProjects = partialVideoProjects
+    ? partialVideoProjects.filter(
+        (root) => !dependencies.omittedVideoProjectIds.has(root.descriptor.rootId)
+      )
+    : await buildVideoProjects(effectiveOptions);
   const coveredProjectMediaIds = await coveredProjectMedia(videoProjects);
   for (const id of linkedOriginalIds) coveredProjectMediaIds.delete(id);
   for (const id of dependencies.media.required) missingScreenshots.delete(id);
@@ -234,31 +271,20 @@ async function collectNativeLibraryRoots(
       `Selected project requires an excluded draft media item: ${missingDependency}.`
     );
   }
-  const scenarioProjects = await buildScenarioProjectRootInventory({
-    db,
-    options: effectiveOptions,
-    ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
-    ...(allowPartial
-      ? {
-          readBorrowedSource(asset: ScenarioAssetEntry) {
-            const tx = db.transaction(
-              [MEDIA_LIBRARY_STORE, PROJECT_ASSETS_STORE, STORE_NAME, ASSET_REFS_STORE],
-              'readonly'
-            );
-            return readUntilIndexedDbTransactionEnds(tx, () =>
-              assertBorrowedScenarioAssetSource(tx, asset)
-            );
-          },
-        }
-      : {}),
-    paths,
-  });
+  const selectedScenarioIds = new Set(dependencies.scenarios.selected);
+  const scenarioProjects = partialScenarioProjects
+    ? partialScenarioProjects.filter(
+        (root) => options.scope === 'all' || selectedScenarioIds.has(root.descriptor.rootId)
+      )
+    : await buildScenarioProjects(effectiveOptions);
   await assertFailedMediaSourcesAreIndependent({
     failures: failedStoredMedia,
     media,
     scenarios: scenarioProjects,
     videos: videoProjects,
-    admittedVideoProjects,
+    admittedVideoProjects: admittedVideoProjects.filter(
+      (entry) => !dependencies.omittedVideoProjectIds.has(entry.id)
+    ),
   });
   const exportedScenarioIds = new Set(scenarioProjects.map((root) => root.descriptor.rootId));
   const missingScenarioDependency = [...dependencies.scenarios.required].find(
@@ -305,7 +331,12 @@ async function collectNativeLibraryRoots(
     media,
     scenarioProjects,
     videoProjects,
-    omittedRootCount: missingScreenshots.size + failedStoredMedia.size + omittedVideoProjects,
+    omittedRootCount:
+      missingScreenshots.size +
+      failedStoredMedia.size +
+      omittedVideoProjects +
+      unavailableScenarioIds.size +
+      dependencies.omittedVideoProjectIds.size,
   };
 }
 
