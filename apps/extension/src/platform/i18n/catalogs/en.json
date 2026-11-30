@@ -7961,6 +7961,8 @@
       "webcamFailed": "Could not load the camera. Retry or disable it.",
       "webcamLoading": "Loading camera…",
       "webcamSettings": "Camera settings",
+      "webcamSplitRatio": "Camera share",
+      "webcamShiftScreen": "Pan original video",
       "webcamScreenBehavior": "Main video",
       "webcamScreenBehavior_shrink": "Shrink",
       "webcamScreenBehavior_shift": "Shift",

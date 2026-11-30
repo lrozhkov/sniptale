@@ -385,19 +385,40 @@ function useReviewEditorCore(resource: LoadedReview, mappedOriginal: boolean) {
     (base.activeSelection.kind === 'none' && base.selection.kind === 'range'
       ? base.selection
       : null);
-  const webcam = useReviewWebcamEditor({
-    commands,
-    session: base.session,
-    advanced: base.advancedState,
-    scene: computeQuickEditSceneSize({
+  const webcamScene = useMemo(
+    () => ({
       source: resource.source,
       background: base.features.background,
       canvas: base.features.canvas,
       windowHeader: base.features.windowHeader,
+      sourceFilters: base.features.sourceFilters,
     }),
+    [
+      resource.source,
+      base.features.background,
+      base.features.canvas,
+      base.features.windowHeader,
+      base.features.sourceFilters,
+    ]
+  );
+  const webcamPreviewPosition = timeline.readPosition();
+  const webcam = useReviewWebcamEditor({
+    commands,
+    session: base.session,
+    advanced: base.advancedState,
+    scene: computeQuickEditSceneSize(webcamScene),
     sourceDuration: webcamResultClock ? timeline.timeline.resultDuration : resource.source.duration,
     time: webcamResultClock ? timeline.timeline.sceneOutputTime : timeline.time,
     sourceTime: timeline.time,
+    previewSource: {
+      file: resource.file,
+      time: webcamPreviewPosition.source?.mediaTime ?? timeline.time,
+      resultTime: webcamPreviewPosition.resultTime ?? timeline.timeline.sceneOutputTime,
+      styles: base.features.sourceStyles,
+      segments: timeline.timeline.timeMap.getSegments(),
+      layout: webcamScene,
+    },
+    playing: timeline.playing,
     segments: timeline.timeline.timeMap.getSegments(),
     display: insertionProjection.display,
     sourceInsertionRange: webcamSourceRange,

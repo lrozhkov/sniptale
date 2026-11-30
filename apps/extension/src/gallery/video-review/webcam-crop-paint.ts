@@ -26,6 +26,7 @@ interface WebcamCropSourceRequest {
   assetId: string;
   attempt: number;
   time: number;
+  strictCoverage?: true;
 }
 
 interface WebcamCropPaintInput {
@@ -85,7 +86,8 @@ export function createWebcamCropPaintOwner(options: {
       current.url === input.source.url &&
       current.assetId === input.source.assetId &&
       current.attempt === input.source.attempt &&
-      current.time === input.source.time
+      current.time === input.source.time &&
+      current.strictCoverage === input.source.strictCoverage
     );
   };
   const renderFrame = async (input: WebcamCropPaintInput, ticket: number) => {
@@ -143,6 +145,24 @@ export function createWebcamCropPaintOwner(options: {
         if (media.error) throw new Error('Camera compatibility source is unavailable.');
       }
       if (!source && !acceptsSource(ticket, signal, time, url)) return;
+      const frame = {
+        width: source?.sourceWidth ?? media.videoWidth,
+        height: source?.sourceHeight ?? media.videoHeight,
+        ...(binding
+          ? {
+              timestamp: binding.timestamp,
+              ...('nextTimestamp' in binding ? { nextTimestamp: binding.nextTimestamp } : {}),
+              ...('heldSourceEnd' in binding && binding.heldSourceEnd !== undefined
+                ? { heldSourceEnd: binding.heldSourceEnd }
+                : {}),
+              ...(binding.heldAtEnd ? { heldAtEnd: true as const } : {}),
+            }
+          : {}),
+      };
+      if (input.source?.strictCoverage && binding?.heldAtEnd) {
+        options.accept?.(input, frame);
+        return;
+      }
       if (input.renderer !== 'legacy') {
         gpu ??= (options.createRenderer ?? createCameraCropGpuRenderer)();
         output = await gpu.render({
@@ -195,22 +215,7 @@ export function createWebcamCropPaintOwner(options: {
           input.crop
         );
       }
-      options.presenter.publish(output ?? null, () =>
-        options.accept?.(input, {
-          width: source?.sourceWidth ?? media.videoWidth,
-          height: source?.sourceHeight ?? media.videoHeight,
-          ...(binding
-            ? {
-                timestamp: binding.timestamp,
-                ...('nextTimestamp' in binding ? { nextTimestamp: binding.nextTimestamp } : {}),
-                ...('heldSourceEnd' in binding && binding.heldSourceEnd !== undefined
-                  ? { heldSourceEnd: binding.heldSourceEnd }
-                  : {}),
-                ...(binding.heldAtEnd ? { heldAtEnd: true as const } : {}),
-              }
-            : {}),
-        })
-      );
+      options.presenter.publish(output ?? null, () => options.accept?.(input, frame));
       accepted = true;
     } catch {
       if (!disposed && !signal.aborted && ticket === version && acceptsRequest(input))

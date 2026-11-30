@@ -195,7 +195,8 @@ function renderCameraCropControls(props: {
   const crop = position?.crop ?? base;
   const value = { ...base, zoom: crop.zoom, panX: crop.panX, panY: crop.panY };
   const split = position ? position.cameraSplit : props.clip.cameraSplit;
-  const panel = split ? cameraSplitPanels(split).camera : undefined;
+  const framing = (position ?? props.clip).cameraSplitFraming;
+  const panel = split ? cameraSplitPanels(split, undefined, framing).camera : undefined;
   const transform = panel
     ? { width: panel.width * props.project.width, height: panel.height * props.project.height }
     : (position?.transform ?? props.clip.transform);

@@ -78,6 +78,10 @@ Montage schema 58 retains the camera transition phase after transfer. It preserv
 
 Database version 89 advances mediaLibrary from 60 to 61 and videoProjects from 18 to 19. The additive migration preserves existing workspace rows, history, drafts, stores, indexes, and immutable objects. Earlier writers refuse the newer database.
 
+Gallery advanced schema 47 and Montage schema 59 admit camera split framing. The optional setting stores the ratio and source pan for a camera pose. An absent setting keeps the default half split and centered source. Earlier schemas refuse the setting.
+
+Database version 90 advances mediaLibrary from 61 to 62 and videoProjects from 19 to 20. The migration keeps existing rows and files. Earlier writers refuse the new database.
+
 Quick-edit projects can share one source video. The original workspace can use the source media ID. Other projects have their own workspace ID and an explicit `sourceMediaId`. Source lookup, usage, retention, authorization, and transfer resolve that reference. History and draft writes use the workspace ID.
 
 One transaction creates the new project and increases the revision of the previous project. The previous project keeps its ID, content, history, and recovery draft. A retry with the same command ID returns the project that the command created. After permanent deletion of that project, the previous revision cannot authorize its creation again. If the transaction fails, the previous project and its revision remain available for retry.

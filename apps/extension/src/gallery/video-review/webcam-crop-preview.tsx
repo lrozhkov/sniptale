@@ -1,3 +1,4 @@
+import type { CameraSplitSide } from '../../features/video/project/camera/split';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cameraContentFrame } from '../../features/video/project/camera/appearance';
 import type {
@@ -19,6 +20,7 @@ export function ReviewWebcamCropPreview(props: {
   time: number;
   width: number;
   height: number;
+  paneSide?: CameraSplitSide | undefined;
   onChange(crop: QuickEditWebcamCrop): void;
 }) {
   const [draft, setDraft] = useState<QuickEditWebcamCrop | null>(null);
@@ -33,10 +35,9 @@ export function ReviewWebcamCropPreview(props: {
     value: QuickEditWebcamCrop;
   } | null>(null);
   const crop = draft ?? props.crop;
-  const { video, canvas, gpuHost, ready, failed, retry, sourceSize } = useWebcamCropFrame(
-    props,
-    crop
-  );
+  const { video, canvas, gpuHost, ready, failed, unavailable, retry, sourceSize } =
+    useWebcamCropFrame(props, crop);
+  const showPresentation = !props.paneSide || ready;
   const clamp = (value: number) => Math.max(-1, Math.min(1, value));
   const cancel = () => {
     const current = gesture.current;
@@ -49,8 +50,15 @@ export function ReviewWebcamCropPreview(props: {
     window.addEventListener('blur', cancel);
     return () => window.removeEventListener('blur', cancel);
   }, []);
+  useEffect(() => {
+    if (props.paneSide && gesture.current) cancel();
+  }, [props.paneSide, props.width, props.height, showPresentation]);
   return (
-    <div data-ui="gallery.videoReview.webcamCrop" className="review-webcam-crop-preview">
+    <div
+      data-ui="gallery.videoReview.webcamCrop"
+      className="review-webcam-crop-preview"
+      data-in-pane={!!props.paneSide || undefined}
+    >
       <video ref={video} muted playsInline preload="auto" hidden />
       <button
         type="button"
@@ -61,8 +69,10 @@ export function ReviewWebcamCropPreview(props: {
           bg-[var(--sniptale-color-surface-muted)]"
         style={{
           aspectRatio: `${props.width} / ${props.height}`,
-          maxWidth: `${(144 * props.width) / props.height}px`,
-          cursor: draft ? 'grabbing' : 'grab',
+          ...(props.paneSide
+            ? { height: '100%' }
+            : { maxWidth: `${(144 * props.width) / props.height}px` }),
+          cursor: ready ? (draft ? 'grabbing' : 'grab') : undefined,
         }}
         onPointerDown={(event) => {
           if (event.button !== 0 || !ready || !video.current) return;
@@ -146,14 +156,19 @@ export function ReviewWebcamCropPreview(props: {
           });
         }}
       >
-        <canvas ref={canvas} className="pointer-events-none block h-full w-full" />
+        <canvas
+          ref={canvas}
+          className="pointer-events-none block h-full w-full"
+          style={showPresentation ? undefined : { visibility: 'hidden' }}
+        />
         <div
           ref={gpuHost}
           data-ui="gallery.videoReview.webcamCrop.gpuHost"
+          style={showPresentation ? undefined : { visibility: 'hidden' }}
           className="pointer-events-none absolute inset-0 h-full w-full"
         />
         <PreviewLoadingOverlay
-          active={!ready && !failed}
+          active={!ready && !failed && !unavailable}
           label={translate('videoEditor.sidebar.framingPreviewLoading')}
         />
         {!ready && failed ? (
@@ -163,7 +178,9 @@ export function ReviewWebcamCropPreview(props: {
         ) : null}
       </button>
       {failed ? (
-        <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+        <div className={props.paneSide ? 'absolute bottom-1 right-1' : undefined}>
+          <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+        </div>
       ) : null}
     </div>
   );
@@ -201,13 +218,25 @@ function useWebcamCropFrame(
   const [revision, setRevision] = useState(0),
     [attempt, setAttempt] = useState(0);
   const paint = useRef<ReturnType<typeof createWebcamCropPaintOwner> | null>(null);
-  const time = Math.max(0, props.time - props.camera.offsetSeconds);
+  const sample = props.time - props.camera.offsetSeconds;
+  const time = Math.max(0, sample);
+  const media = video.current;
+  const hasAsset = asset?.assetId === props.camera.assetId && asset.attempt === attempt;
+  const duration =
+    hasAsset && media && media.getAttribute('src') === asset.url ? media.duration : NaN;
+  const heldEnd =
+    hasAsset && displayed?.source.url === asset.url && displayed.heldAtEnd
+      ? (displayed.heldSourceEnd ?? displayed.nextTimestamp)
+      : undefined;
+  const end = managed ? heldEnd : Number.isFinite(duration) ? duration : undefined;
+  const inPane = !!props.paneSide;
+  const unavailable = inPane && (sample < 0 || (end !== undefined && sample >= end));
   const currentSource = useMemo(
     () =>
-      asset?.assetId === props.camera.assetId && asset.attempt === attempt
-        ? { ...asset, time }
+      hasAsset && !unavailable
+        ? { ...asset, time, ...(inPane ? { strictCoverage: true as const } : {}) }
         : null,
-    [asset, props.camera.assetId, attempt, time]
+    [asset, hasAsset, time, inPane, unavailable]
   );
   const latestSource = useRef<CropSourceRequest | null>(currentSource);
   latestSource.current = currentSource;
@@ -239,20 +268,28 @@ function useWebcamCropFrame(
   const latestTime = useRef(time);
   latestTime.current = time;
   const htmlReady =
+    !unavailable &&
     source?.assetId === props.camera.assetId &&
     source.attempt === attempt &&
     source.time === time &&
     !failed;
   const displayedEnd = displayed?.heldSourceEnd ?? displayed?.nextTimestamp;
+  const publishedSource = displayed?.source;
+  const publishedCurrentAsset =
+    !!currentSource &&
+    publishedSource?.assetId === currentSource.assetId &&
+    publishedSource.attempt === currentSource.attempt &&
+    publishedSource.url === currentSource.url &&
+    publishedSource.strictCoverage === currentSource.strictCoverage;
+  const publishedCurrentTime = publishedCurrentAsset && publishedSource.time === time;
   const ready = managed
-    ? !!currentSource &&
-      !failed &&
-      displayed?.source.assetId === currentSource.assetId &&
-      displayed.source.attempt === currentSource.attempt &&
-      displayed.source.url === currentSource.url &&
-      (displayed.source.time === time ||
-        (displayed.heldAtEnd === true && displayedEnd !== undefined && time >= displayedEnd))
-    : htmlReady;
+    ? !failed &&
+      (publishedCurrentTime ||
+        (publishedCurrentAsset &&
+          displayed?.heldAtEnd === true &&
+          displayedEnd !== undefined &&
+          time >= displayedEnd))
+    : htmlReady && (!inPane || publishedCurrentTime);
   const paintReady = managed ? !!currentSource && !failed : htmlReady;
   useEffect(() => {
     const media = video.current!;
@@ -292,7 +329,11 @@ function useWebcamCropFrame(
     const mediaError = () => {
       if (!managed) error();
     };
-    media.addEventListener('loadedmetadata', seek);
+    const metadata = () => {
+      seek();
+      setRevision((value) => value + 1);
+    };
+    media.addEventListener('loadedmetadata', metadata);
     media.addEventListener('loadeddata', loaded);
     media.addEventListener('seeked', loaded);
     media.addEventListener('error', mediaError);
@@ -312,7 +353,7 @@ function useWebcamCropFrame(
     return () => {
       disposed = true;
       paint.current?.cancel();
-      media.removeEventListener('loadedmetadata', seek);
+      media.removeEventListener('loadedmetadata', metadata);
       media.removeEventListener('loadeddata', loaded);
       media.removeEventListener('seeked', loaded);
       media.removeEventListener('error', mediaError);
@@ -380,7 +421,8 @@ function useWebcamCropFrame(
     gpuHost,
     ready,
     sourceSize: managed ? displayed : null,
-    failed,
+    failed: failed && !unavailable,
+    unavailable,
     retry: () => {
       paint.current?.reset();
       setAttempt((value) => value + 1);

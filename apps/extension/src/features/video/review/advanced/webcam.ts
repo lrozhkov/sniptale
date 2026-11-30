@@ -35,6 +35,8 @@ import {
   FULL_CAMERA_PANEL,
   interpolateCameraScreen,
   isCameraScreenBehavior,
+  isCameraSplitFraming,
+  type CameraSplitFraming,
   type CameraScreenBehavior,
   type CameraScreenPanel,
   isCameraSplitSide,
@@ -66,6 +68,7 @@ export interface QuickEditWebcamPosition {
   placement: QuickEditWebcamPlacement;
   split?: CameraSplitSide | null;
   screenBehavior?: CameraScreenBehavior;
+  splitFraming?: CameraSplitFraming;
   crop?: QuickEditWebcamCrop;
   transition: { type: 'none' | 'ease-in-out' | 'shrink'; duration: number };
 }
@@ -85,6 +88,7 @@ export interface QuickEditWebcam {
   placement: QuickEditWebcamPlacement;
   split?: CameraSplitSide | undefined;
   screenBehavior?: CameraScreenBehavior;
+  splitFraming?: CameraSplitFraming;
   positions: QuickEditWebcamPosition[];
   hiddenRanges: (CameraHiddenRange & ReviewVisualPlacement)[];
 }
@@ -140,6 +144,8 @@ function parsePosition(value: unknown, readSpans: ReadWebcamSpans): QuickEditWeb
     return null;
   if (value['screenBehavior'] !== undefined && !isCameraScreenBehavior(value['screenBehavior']))
     return null;
+  const splitFraming = value['splitFraming'];
+  if (splitFraming !== undefined && !isCameraSplitFraming(splitFraming)) return null;
   const crop = value['crop'];
   if (crop !== undefined && !isCameraCrop(crop)) return null;
   if (value['split'] !== undefined && value['split'] !== null && !isCameraSplitSide(value['split']))
@@ -178,6 +184,14 @@ function parsePosition(value: unknown, readSpans: ReadWebcamSpans): QuickEditWeb
     placement,
     ...(value['split'] === undefined ? {} : { split: value['split'] }),
     ...(value['screenBehavior'] === undefined ? {} : { screenBehavior: value['screenBehavior'] }),
+    ...(splitFraming
+      ? {
+          splitFraming: {
+            ratio: splitFraming.ratio,
+            screenPan: { x: splitFraming.screenPan.x, y: splitFraming.screenPan.y },
+          },
+        }
+      : {}),
     transition: { type: transition['type'], duration: transition['duration'] },
   };
 }
@@ -265,6 +279,8 @@ export function parseQuickEditWebcam(
   const appearance = value['appearance'];
   if (value['screenBehavior'] !== undefined && !isCameraScreenBehavior(value['screenBehavior']))
     return null;
+  const splitFraming = value['splitFraming'];
+  if (splitFraming !== undefined && !isCameraSplitFraming(splitFraming)) return null;
   const direction = value['shadowDirection'];
   if (direction !== undefined && !isCameraShadowDirection(direction)) return null;
   const shadow = value['shadow'];
@@ -293,6 +309,14 @@ export function parseQuickEditWebcam(
     placement,
     ...(value['split'] === undefined ? {} : { split: value['split'] }),
     ...(value['screenBehavior'] === undefined ? {} : { screenBehavior: value['screenBehavior'] }),
+    ...(splitFraming
+      ? {
+          splitFraming: {
+            ratio: splitFraming.ratio,
+            screenPan: { x: splitFraming.screenPan.x, y: splitFraming.screenPan.y },
+          },
+        }
+      : {}),
     positions,
     hiddenRanges,
   };
@@ -405,16 +429,21 @@ export function quickEditWebcamPlacementAt(webcam: QuickEditWebcam, sourceTime: 
   const positions = getProjectedWebcamHoldPositions(webcam, sourceTime) ?? webcam.positions;
   const index = positions.findLastIndex((position) => position.time <= sourceTime);
   const current = positions[index];
-  if (!current) return webcam.split ? cameraSplitPanels(webcam.split).camera : webcam.placement;
+  if (!current)
+    return webcam.split
+      ? cameraSplitPanels(webcam.split, undefined, webcam.splitFraming).camera
+      : webcam.placement;
   const previousPosition = previousWebcamPosition(positions, current, index);
   const previous = previousPosition
     ? previousPosition.split
-      ? cameraSplitPanels(previousPosition.split).camera
+      ? cameraSplitPanels(previousPosition.split, undefined, previousPosition.splitFraming).camera
       : previousPosition.placement
     : webcam.split
-      ? cameraSplitPanels(webcam.split).camera
+      ? cameraSplitPanels(webcam.split, undefined, webcam.splitFraming).camera
       : webcam.placement;
-  const destination = current.split ? cameraSplitPanels(current.split).camera : current.placement;
+  const destination = current.split
+    ? cameraSplitPanels(current.split, undefined, current.splitFraming).camera
+    : current.placement;
   const progress = webcamPositionProgress(current, positions[index + 1], sourceTime);
   if (progress === 1) return destination;
   if (progress === 0) return previous;
@@ -444,16 +473,15 @@ export function quickEditWebcamScreenPlacementAt(
   const current = positions[index];
   if (!current)
     return webcam.split
-      ? cameraSplitPanels(webcam.split, webcam.screenBehavior).screen
+      ? cameraSplitPanels(webcam.split, webcam.screenBehavior, webcam.splitFraming).screen
       : FULL_CAMERA_PANEL;
   const previous = previousWebcamPosition(positions, current, index);
-  const previousSplit = previous ? previous.split : webcam.split;
-  const from = previousSplit
-    ? cameraSplitPanels(previousSplit, previous ? previous.screenBehavior : webcam.screenBehavior)
-        .screen
+  const fromLayout = previous ?? webcam;
+  const from = fromLayout.split
+    ? cameraSplitPanels(fromLayout.split, fromLayout.screenBehavior, fromLayout.splitFraming).screen
     : FULL_CAMERA_PANEL;
   const to = current.split
-    ? cameraSplitPanels(current.split, current.screenBehavior).screen
+    ? cameraSplitPanels(current.split, current.screenBehavior, current.splitFraming).screen
     : FULL_CAMERA_PANEL;
   const progress = webcamPositionProgress(current, positions[index + 1], sourceTime);
   const eased = progress * progress * (3 - 2 * progress);

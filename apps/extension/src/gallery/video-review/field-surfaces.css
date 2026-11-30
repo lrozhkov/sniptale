@@ -197,3 +197,47 @@
   line-height: 16px;
   overflow-wrap: anywhere;
 }
+
+.review-webcam-shift-preview {
+  position: relative;
+  width: calc(100% - 16px);
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #101014;
+}
+
+.review-webcam-crop-preview[data-in-pane] {
+  position: relative;
+  display: block;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.review-webcam-shift-source {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  background: var(--sniptale-color-surface-muted);
+}
+
+.review-webcam-shift-source:not(:disabled) {
+  cursor: grab;
+}
+
+.review-webcam-shift-source[data-dragging] {
+  cursor: grabbing;
+}
+
+.review-webcam-shift-source:focus-visible {
+  outline: 1px solid var(--sniptale-color-accent);
+  outline-offset: -1px;
+}
+
+.review-webcam-crop-preview[data-in-pane] > button:focus-visible {
+  outline: 1px solid var(--sniptale-color-accent);
+  outline-offset: -1px;
+}

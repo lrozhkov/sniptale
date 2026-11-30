@@ -1,3 +1,7 @@
+import {
+  CAMERA_SPLIT_FRAMING_PROJECT_VERSION,
+  usesCameraSplitFraming,
+} from '../project/camera/split';
 import { projectReviewInteractionTimeline } from './interaction-timeline';
 import { reviewTrackEnabled } from './advanced/track-controls';
 import {
@@ -450,8 +454,12 @@ export function planReviewProjectConversion(args: {
                                       )
                                     ? 27
                                     : 26;
+  const versionWithSplitFraming = camera.clips.some(usesCameraSplitFraming)
+    ? CAMERA_SPLIT_FRAMING_PROJECT_VERSION
+    : contentVersion;
   const sceneVersion = minimumConvertedSceneSchemaVersion(scene);
-  const compositionVersion = sceneVersion > contentVersion ? sceneVersion : contentVersion;
+  const compositionVersion =
+    sceneVersion > versionWithSplitFraming ? sceneVersion : versionWithSplitFraming;
   const minimumVersion =
     timeline.videoClips.some((clip) => clip.playbackWindow) && compositionVersion < 43
       ? 43

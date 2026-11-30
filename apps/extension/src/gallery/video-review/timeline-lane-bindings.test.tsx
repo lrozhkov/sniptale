@@ -1,3 +1,4 @@
+import { DEFAULT_CAMERA_SPLIT_FRAMING } from '../../features/video/project/camera/split';
 // @vitest-environment jsdom
 import { act, startTransition, Suspense, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -168,6 +169,11 @@ function webcamTrackEditor(
     hidden: undefined,
     placement: camera.placement,
     cropPlacement: camera.placement,
+    splitFraming: DEFAULT_CAMERA_SPLIT_FRAMING,
+    previewSource: undefined,
+    playing: false,
+    setSplitRatio: vi.fn(),
+    setScreenPan: vi.fn(),
     screenBehavior: undefined,
     split: null,
     scene: { width: 160, height: 90 },

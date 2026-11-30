@@ -1,3 +1,8 @@
+import type { QuickEditSourceAppearance } from '../../features/video/review/advanced/source-style';
+import type {
+  QuickEditCameraSceneInput,
+  QuickEditSourceStyle,
+} from '../../features/video/review/advanced/types';
 import { projectReviewWebcam } from '../../features/video/review/timeline-placement';
 import {
   addAnchoredReviewWebcamPosition,
@@ -34,6 +39,8 @@ import {
   type QuickEditWebcamPosition,
 } from '../../features/video/review/advanced/webcam';
 import {
+  DEFAULT_CAMERA_SPLIT_FRAMING,
+  type CameraSplitFraming,
   isCameraScreenBehavior,
   cameraSplitPanels,
   type CameraScreenBehavior,
@@ -100,6 +107,15 @@ type WebcamEditorArgs = {
   sourceDuration: number;
   time: number;
   sourceTime?: number;
+  previewSource?: {
+    file: File;
+    time: number;
+    resultTime: number;
+    layout: QuickEditCameraSceneInput & QuickEditSourceAppearance;
+    styles?: readonly QuickEditSourceStyle[] | undefined;
+    segments: readonly ReviewTimeSegment[];
+  };
+  playing?: boolean;
   segments?: readonly ReviewTimeSegment[];
   display?: ReturnType<typeof createReviewDisplayMap>;
   insertionRange?: { start: number; end: number } | null;
@@ -328,6 +344,23 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
   );
   const authoredPlacement = selectedPosition?.placement ?? camera?.placement;
   const split = selectedPosition ? (selectedPosition.split ?? null) : (camera?.split ?? null);
+  const splitFraming = (selectedPosition ?? camera)?.splitFraming ?? DEFAULT_CAMERA_SPLIT_FRAMING;
+  const editSplitFraming = (update: (framing: CameraSplitFraming) => CameraSplitFraming) =>
+    mutate((current) =>
+      selectedPosition
+        ? {
+            ...current,
+            positions: current.positions.map((item) =>
+              item.id === selectedPosition.id
+                ? {
+                    ...item,
+                    splitFraming: update(item.splitFraming ?? DEFAULT_CAMERA_SPLIT_FRAMING),
+                  }
+                : item
+            ),
+          }
+        : { ...current, splitFraming: update(current.splitFraming ?? DEFAULT_CAMERA_SPLIT_FRAMING) }
+    );
   const placement =
     camera && authoredPlacement
       ? quickEditWebcamBounds(authoredPlacement, args.scene, camera.appearance.shape)
@@ -429,7 +462,17 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
     selectedPosition,
     hidden,
     placement,
-    cropPlacement: split ? cameraSplitPanels(split).camera : placement,
+    cropPlacement: split ? cameraSplitPanels(split, undefined, splitFraming).camera : placement,
+    splitFraming,
+    previewSource: args.previewSource,
+    playing: args.playing ?? false,
+    setSplitRatio: (ratio: CameraSplitFraming['ratio']) =>
+      editSplitFraming((framing) => ({ ...framing, ratio })),
+    setScreenPan: (axis: 'x' | 'y', value: number) =>
+      editSplitFraming((framing) => ({
+        ...framing,
+        screenPan: { ...framing.screenPan, [axis]: value },
+      })),
     screenBehavior: selectedPosition ? selectedPosition.screenBehavior : camera?.screenBehavior,
     setScreenBehavior: (behavior: CameraScreenBehavior) => {
       if (!isCameraScreenBehavior(behavior)) return;
@@ -526,12 +569,14 @@ export function useReviewWebcamEditor(args: WebcamEditorArgs) {
         mutate((editable) => {
           const previous = positions.findLast((item) => item.time <= time);
           const behavior = previous ? previous.screenBehavior : editable.screenBehavior;
+          const inheritedFraming = (previous ?? editable).splitFraming;
           const position = {
             id,
             time,
             placement: previous?.placement ?? editable.placement,
             split: previous ? (previous.split ?? null) : (editable.split ?? null),
             ...(behavior ? { screenBehavior: behavior } : {}),
+            ...(inheritedFraming ? { splitFraming: inheritedFraming } : {}),
             crop:
               (current.display ? previous?.crop : undefined) ??
               quickEditWebcamCropAt(

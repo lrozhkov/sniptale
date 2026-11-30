@@ -446,7 +446,7 @@ it('requires Native 56 and bounded layout origins before admitting retained came
   expect(project.version).toBe(56);
   expect(parseHydratableVideoProject({ ...project, version: 55 })).toBeNull();
   expect(parseHydratableVideoProject({ ...project, version: 57 })).not.toBeNull();
-  expect(parseHydratableVideoProject({ ...project, version: 59 })).toBeNull();
+  expect(parseHydratableVideoProject({ ...project, version: 60 })).toBeNull();
   for (const patch of [
     { time: Number.NaN },
     { time: -86401 },
@@ -960,4 +960,38 @@ it('selects, retimes, adds and hides converted camera destinations on their resu
     { start: 6.5, end: 6.9 },
   ]);
   expect(parseHydratableVideoProject(JSON.parse(JSON.stringify(hidden)))).not.toBeNull();
+});
+
+it('transfers split ratio and source pan on both poses without losing transition geometry', () => {
+  const input = cameraFixture();
+  const webcam = input.document.advancedContent.webcam!;
+  webcam.split = 'left';
+  webcam.screenBehavior = 'shift';
+  webcam.splitFraming = { ratio: '1/4', screenPan: { x: 1, y: 0 } };
+  webcam.positions = [
+    {
+      id: 'split-move',
+      time: 1,
+      placement: webcam.placement,
+      split: 'top',
+      screenBehavior: 'shift',
+      splitFraming: { ratio: '1/3', screenPan: { x: 0, y: -1 } },
+      transition: { type: 'ease-in-out', duration: 1 },
+    },
+  ];
+  const { project } = prepared(input);
+  expect(project.version).toBe(59);
+  expect(parseHydratableVideoProject({ ...project, version: 58 })).toBeNull();
+  expect(parseHydratableVideoProject(project)).not.toBeNull();
+  const camera = cameras(project)[0]!;
+  expect(camera.cameraSplitFraming).toEqual(webcam.splitFraming);
+  expect(camera.cameraSplitFraming?.screenPan).not.toBe(webcam.splitFraming.screenPan);
+  expect(camera.cameraPositions?.[0]?.cameraSplitFraming).toEqual(
+    webcam.positions[0]!.splitFraming
+  );
+  for (const time of [0.5, 1, 1.5, 2, 2.5]) {
+    expect(resolveCameraSplitPresentation(project, camera, time)?.screen).toEqual(
+      quickEditWebcamScreenPlacementAt(webcam, time)
+    );
+  }
 });

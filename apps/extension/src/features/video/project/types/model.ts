@@ -11,7 +11,7 @@ import type { VideoProjectTextBinding } from '../text/types';
 import type { ReviewSpeechTranscript } from '../../review/speech-transcript';
 import type { CameraHiddenRange } from '../camera/visibility';
 import type { CameraAppearance, CameraCrop } from '../camera/appearance';
-import type { CameraSplitSide, CameraScreenBehavior } from '../camera/split';
+import type { CameraSplitSide, CameraScreenBehavior, CameraSplitFraming } from '../camera/split';
 import type { VideoProjectVoiceTextSnapshot } from '../text/types';
 import type { VideoMediaFitMode } from './media';
 import type {
@@ -79,6 +79,7 @@ interface CameraPosition {
   crop?: CameraCrop;
   cameraSplit?: CameraSplitSide | null;
   cameraScreenBehavior?: CameraScreenBehavior | undefined;
+  cameraSplitFraming?: CameraSplitFraming | undefined;
   id: string;
   /** Source seconds keep the trajectory continuous across trims, splits and rate changes. */
   sourceTime: number;
@@ -89,7 +90,12 @@ interface CameraPosition {
   phase?: CameraTransitionPhase & {
     from?: Pick<
       CameraPosition,
-      'transform' | 'fitMode' | 'crop' | 'cameraSplit' | 'cameraScreenBehavior'
+      | 'transform'
+      | 'fitMode'
+      | 'crop'
+      | 'cameraSplit'
+      | 'cameraScreenBehavior'
+      | 'cameraSplitFraming'
     >;
   };
 }
@@ -286,6 +292,7 @@ export interface VideoProjectVideoClip extends VideoProjectBaseClip, VideoProjec
   cameraShadowDirection?: CameraShadowDirection;
   cameraSplit?: CameraSplitSide | undefined;
   cameraScreenBehavior?: CameraScreenBehavior | undefined;
+  cameraSplitFraming?: CameraSplitFraming | undefined;
   /** Camera-native source seconds survive cuts, rates and project moves. */
   cameraHiddenRanges?: CameraHiddenRange[];
   /** Authored camera anchors use main-source seconds; media seconds subtract the offset. */
@@ -454,7 +461,8 @@ export interface VideoProject {
     | 55
     | 56
     | 57
-    | 58;
+    | 58
+    | 59;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

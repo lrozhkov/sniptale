@@ -7961,6 +7961,8 @@
       "webcamFailed": "Не удалось загрузить камеру. Повторите попытку или отключите её.",
       "webcamLoading": "Загрузка камеры…",
       "webcamSettings": "Настройки камеры",
+      "webcamSplitRatio": "Доля камеры",
+      "webcamShiftScreen": "Сместить исходное видео",
       "webcamScreenBehavior": "Основное видео",
       "webcamScreenBehavior_shrink": "Уменьшить",
       "webcamScreenBehavior_shift": "Сместить",

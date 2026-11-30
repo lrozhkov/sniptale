@@ -946,3 +946,48 @@ it('merges a stale hidden resize with current camera edits and retries after com
   expect(fixture.history).toHaveLength(1);
   expect(editor.duration).toBe(12);
 });
+
+it('saves ratio and screen pan per pose and retains both when switching out of a split', async () => {
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  camera.split = 'left';
+  camera.screenBehavior = 'shift';
+  camera.positions = [
+    {
+      id: 'target',
+      time: 2,
+      placement: camera.placement,
+      split: 'top',
+      screenBehavior: 'shift',
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  const fixture = setup(camera);
+  await act(async () => editor.setSplitRatio('1/4'));
+  await act(async () => editor.setScreenPan('x', 0.4));
+  await act(async () => editor.navigate('target'));
+  await act(async () => editor.setSplitRatio('1/3'));
+  await act(async () => editor.setScreenPan('y', -0.6));
+  await act(async () => editor.setSplit(null));
+  await act(async () => editor.setSplit('top'));
+  expect(editor.cropPlacement?.height).toBeCloseTo(0.98 / 3);
+  await act(async () =>
+    vi.waitFor(
+      () => {
+        expect(fixture.session.getSnapshot().document.advancedContent.webcam).toMatchObject({
+          splitFraming: { ratio: '1/4', screenPan: { x: 0.4, y: 0 } },
+          placement: camera.placement,
+          appearance: camera.appearance,
+          positions: [
+            {
+              id: 'target',
+              split: 'top',
+              splitFraming: { ratio: '1/3', screenPan: { x: 0, y: -0.6 } },
+              placement: camera.placement,
+            },
+          ],
+        });
+      },
+      { timeout: 2500 }
+    )
+  );
+});

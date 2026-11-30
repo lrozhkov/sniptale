@@ -6,6 +6,7 @@ import {
   createQuickEditWebcam,
   moveQuickEditWebcamPosition,
 } from '../../features/video/review/advanced/webcam';
+import { DEFAULT_CAMERA_SPLIT_FRAMING } from '../../features/video/project/camera/split';
 import type { useReviewWebcamEditor } from './webcam-editor';
 import { ReviewWebcamInspector } from './webcam-inspector';
 import { cancelReviewTimelineGestures } from './timeline-drag';
@@ -74,6 +75,14 @@ beforeEach(() => {
     hidden: undefined,
     placement: camera.placement,
     cropPlacement: camera.placement,
+    splitFraming: DEFAULT_CAMERA_SPLIT_FRAMING,
+    previewSource: undefined,
+    playing: false,
+    setSplitRatio: vi.fn((ratio) => {
+      editor.splitFraming = { ...editor.splitFraming, ratio };
+      render();
+    }),
+    setScreenPan: vi.fn(),
     screenBehavior: undefined,
     setScreenBehavior: vi.fn(),
     split: null,
@@ -272,6 +281,8 @@ it('selects a split pane and restores docked placement without rewriting its aut
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
   expect(field(label('webcamPlacement'))).toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('[title="1/4"]')!.click());
+  expect(editor.setSplitRatio).toHaveBeenCalledWith('1/4');
   await choose(label('webcamSplit'), label('webcamSplit_docked'));
   expect(editor.setSplit).toHaveBeenCalledWith(null);
   expect(editor.placement).toEqual(dock);

@@ -2,6 +2,11 @@ import type { ReactNode } from 'react';
 import type { ReviewInspectorSection } from './inspector-sections';
 import { isCameraShadowDirection } from '../../features/video/project/camera/shadow-direction';
 import { ReviewWebcamCropPreview } from './webcam-crop-preview';
+import { ReviewWebcamShiftPreview } from './webcam-shift-preview';
+import {
+  CAMERA_SPLIT_RATIOS,
+  type CameraSplitSide,
+} from '../../features/video/project/camera/split';
 import {
   Palette,
   Clock3,
@@ -235,6 +240,16 @@ function WebcamLayout({ editor }: { editor: Editor }) {
             editor.setSplit(side === 'docked' ? null : side);
         }}
       />
+      {editor.split ? (
+        <SegmentedRow
+          label={translate('gallery.videoReview.webcamSplitRatio')}
+          ariaLabel={translate('gallery.videoReview.webcamSplitRatio')}
+          columns={3}
+          value={editor.splitFraming.ratio}
+          options={CAMERA_SPLIT_RATIOS.map((ratio) => ({ value: ratio, label: ratio }))}
+          onChange={editor.setSplitRatio}
+        />
+      ) : null}
       {editor.split ? (
         <SelectField
           className={reviewSelectFieldClassName}
@@ -537,20 +552,42 @@ function WebcamCrop({ editor }: { editor: Editor }) {
   const camera = editor.camera!,
     crop = editor.crop!,
     placement = editor.cropPlacement!;
+  const cropPreview = (time: number, paneSide?: CameraSplitSide) => (
+    <ReviewWebcamCropPreview
+      camera={
+        editor.split
+          ? { ...camera, appearance: { ...camera.appearance, shape: 'rounded', roundness: 0 } }
+          : camera
+      }
+      crop={crop}
+      time={time}
+      paneSide={paneSide}
+      width={placement.width * editor.scene.width}
+      height={placement.height * editor.scene.height}
+      onChange={editor.setCrop}
+    />
+  );
   return (
     <div className="sniptale-parameter-stack">
-      <ReviewWebcamCropPreview
-        camera={
-          editor.split
-            ? { ...camera, appearance: { ...camera.appearance, shape: 'rounded', roundness: 0 } }
-            : camera
-        }
-        crop={crop}
-        time={editor.selectedPosition?.time ?? Math.max(0, camera.offsetSeconds)}
-        width={placement.width * editor.scene.width}
-        height={placement.height * editor.scene.height}
-        onChange={editor.setCrop}
-      />
+      {editor.split && editor.screenBehavior === 'shift' && editor.previewSource ? (
+        <ReviewWebcamShiftPreview
+          key={editor.selectedPosition?.id ?? 'base'}
+          file={editor.previewSource.file}
+          time={editor.previewSource.time}
+          sourceLayout={editor.previewSource.layout}
+          resultTime={editor.previewSource.resultTime}
+          sourceStyles={editor.previewSource.styles}
+          segments={editor.previewSource.segments}
+          playing={editor.playing}
+          scene={editor.scene}
+          side={editor.split}
+          framing={editor.splitFraming}
+          camera={(time) => cropPreview(time, editor.split ?? undefined)}
+          onPan={editor.setScreenPan}
+        />
+      ) : (
+        cropPreview(editor.selectedPosition?.time ?? Math.max(0, camera.offsetSeconds))
+      )}
       <ReviewNumberRow
         label={translate('videoEditor.sidebar.cameraCropZoom')}
         rangePresentation="field"

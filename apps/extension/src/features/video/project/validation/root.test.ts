@@ -303,7 +303,7 @@ it('fences positional camera crops at schema eleven and keeps inherited data abs
   ).toBe(11);
 });
 
-it('refuses camera phase records on non-video clips', async () => {
+it('refuses camera phase and split framing records on non-video clips', async () => {
   const { createVideoProjectFromRecording } = await import('../factories/creation');
   const project = createVideoProjectFromRecording({
     recordingId: 'audio-camera-phase',
@@ -316,15 +316,17 @@ it('refuses camera phase records on non-video clips', async () => {
   });
   const video = project.clips.find((clip) => clip.type === 'VIDEO')!;
   const audio = { ...video, type: 'AUDIO' };
-  for (const version of [57, 58]) {
+  for (const version of [57, 58, 59]) {
     expect(isHydratableVideoProject({ ...project, version, clips: [audio] })).toBe(true);
-    expect(
-      isHydratableVideoProject({
+    for (const position of [{ phase: {} }, { cameraSplitFraming: 'invalid' }]) {
+      const invalid = {
         ...project,
         version,
-        clips: [{ ...audio, cameraPositions: [{ phase: {} }] }],
-      })
-    ).toBe(false);
+        clips: [{ ...audio, cameraPositions: [position] }],
+      };
+      expect(isHydratableVideoProject(invalid)).toBe(false);
+      expect(isHydratableVideoProjectMetadata(invalid)).toBe(false);
+    }
   }
 });
 
@@ -697,7 +699,7 @@ it('requires schema29 for explicit text duration modes and retains old roots wit
   };
   expect(isHydratableVideoProject({ ...project, version: 29, textDocuments: [entry] })).toBe(true);
   expect(isHydratableVideoProject({ ...project, version: 28, textDocuments: [entry] })).toBe(false);
-  expect(isHydratableVideoProject({ ...project, version: 59, textDocuments: [entry] })).toBe(false);
+  expect(isHydratableVideoProject({ ...project, version: 60, textDocuments: [entry] })).toBe(false);
   expect(
     isHydratableVideoProject({
       ...project,
@@ -737,7 +739,7 @@ it('requires schema30 for explicit audio duration modes', async () => {
     expect(isHydratableVideoProject({ ...changed, version })).toBe(false);
     expect(isHydratableVideoProject({ ...project, version })).toBe(true);
   }
-  expect(isHydratableVideoProject({ ...changed, version: 59 })).toBe(false);
+  expect(isHydratableVideoProject({ ...changed, version: 60 })).toBe(false);
   expect(applyVideoProjectMutationPatch(changed, { clips: [] }).version).toBe(30);
 });
 
@@ -784,7 +786,7 @@ it('admits complete source cursor observations only at schema33 without changing
   expect(isHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).toBe(true);
   for (let version = 2; version < 33; version++)
     expect(isHydratableVideoProject({ ...changed, version })).toBe(false);
-  expect(isHydratableVideoProject({ ...changed, version: 59 })).toBe(false);
+  expect(isHydratableVideoProject({ ...changed, version: 60 })).toBe(false);
   expect(isHydratableVideoProject(project)).toBe(true);
   for (const time of [9, 86400]) {
     const beyondMedia = {
@@ -984,7 +986,7 @@ it('fences explicit effect attachment at schema38 and retains dormant source pla
   expect(isHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).toBe(true);
   for (let version = 2; version < 38; version++)
     expect(isHydratableVideoProject({ ...changed, version })).toBe(false);
-  expect(isHydratableVideoProject({ ...changed, version: 59 })).toBe(false);
+  expect(isHydratableVideoProject({ ...changed, version: 60 })).toBe(false);
   expect(isHydratableVideoProject({ ...changed, clips: [host] })).toBe(true);
   for (const attachment of [
     null,
@@ -1089,7 +1091,7 @@ it('fences retained experimental watermark metadata at schema42 without discardi
   expect(isHydratableVideoProject(project)).toBe(true);
   expect(isHydratableVideoProject(JSON.parse(JSON.stringify(project)))).toBe(true);
   expect(isHydratableVideoProject({ ...project, version: 41 })).toBe(false);
-  expect(isHydratableVideoProject({ ...project, version: 59 })).toBe(false);
+  expect(isHydratableVideoProject({ ...project, version: 60 })).toBe(false);
   expect(
     isHydratableVideoProject({
       ...project,
@@ -1147,7 +1149,7 @@ it('fences known source filters at schema fifty-two and refuses unsupported sour
   expect(changed.version).toBe(52);
   expect(isHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).toBe(true);
   expect(isHydratableVideoProject({ ...changed, version: 51 })).toBe(false);
-  expect(isHydratableVideoProject({ ...changed, version: 59 })).toBe(false);
+  expect(isHydratableVideoProject({ ...changed, version: 60 })).toBe(false);
   for (const sourceFilters of [
     null,
     { ...stack, version: 2 },
@@ -1261,7 +1263,7 @@ it(
     expect(parseHydratableVideoProject(JSON.parse(JSON.stringify(v57)))).toEqual(v57);
     expect(isExportReadyVideoProject(v57)).toBe(true);
     // Reject versions before the field was admitted and a future version.
-    for (const version of [54, 55, 56, 59]) {
+    for (const version of [54, 55, 56, 60]) {
       expect(isHydratableVideoProject({ ...v57, version })).toBe(false);
     }
     // Reject Gallery Freeze reference in Montage v57

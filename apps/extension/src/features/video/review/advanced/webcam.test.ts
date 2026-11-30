@@ -444,3 +444,36 @@ it.each(['classic', 'angle', 'center', 'nearest-edge'] as const)(
       expect(parseQuickEditWebcam({ ...webcam, shadowDirection: direction })).toBeNull();
   }
 );
+
+it('admits independent base and position split framing only in Gallery schema 47', () => {
+  const webcam = camera();
+  webcam.split = 'left';
+  webcam.screenBehavior = 'shift';
+  webcam.splitFraming = { ratio: '1/4', screenPan: { x: 1, y: 0 } };
+  const splitFraming = { ratio: '1/3' as const, screenPan: { x: 0, y: -1 } };
+  const position = {
+    id: 'split-position',
+    time: 2,
+    placement: webcam.placement,
+    split: 'top' as const,
+    screenBehavior: 'shift' as const,
+    splitFraming,
+    transition: { type: 'ease-in-out' as const, duration: 1 },
+  };
+  webcam.positions = [position];
+  const state = { ...createQuickEditAdvancedState(), webcam };
+  expect(loadQuickEditAdvancedState(state)?.webcam).toEqual(webcam);
+  expect(loadQuickEditAdvancedState({ ...state, schemaVersion: 46 })).toBeNull();
+  expect(
+    parseQuickEditWebcam({ ...webcam, splitFraming: { ...splitFraming, ratio: '1/5' } })
+  ).toBeNull();
+  expect(
+    parseQuickEditWebcam({
+      ...webcam,
+      positions: [{ ...position, splitFraming: { ...splitFraming, screenPan: { x: 0, y: 1.01 } } }],
+    })
+  ).toBeNull();
+  expect(quickEditWebcamPlacementAt(webcam, 0).width).toBeCloseTo(0.245);
+  expect(quickEditWebcamPlacementAt(webcam, 2.5).height).toBeCloseTo((1 + 0.98 / 3) / 2);
+  expect(quickEditWebcamScreenPlacementAt(webcam, 3).y).toBeCloseTo(0);
+});

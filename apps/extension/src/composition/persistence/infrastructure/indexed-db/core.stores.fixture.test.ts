@@ -195,6 +195,41 @@ it('admits Gallery camera anchors without changing version 88 rows, indexes, or 
   });
 });
 
+it('admits Gallery camera split framing without changing version 89 rows, indexes, or files', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 89
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 90
+  )!;
+  expect(target.records).toEqual(source.records);
+  expect(target.opfsObjects).toEqual(source.opfsObjects);
+  expect(target.stores).toEqual(source.stores);
+  expect(target.indexes).toEqual(source.indexes);
+  expect(target.domainVersions).toEqual({
+    ...source.domainVersions,
+    mediaLibrary: 62,
+    videoProjects: 20,
+  });
+  expect(buildDatabaseMigrationPlan(90, 89)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 89)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: [
+      'video_workspaces',
+      'video_workspace_history',
+      'video_workspace_drafts',
+      'video_projects',
+      'video_project_revisions',
+    ],
+    domainVersions: [
+      { domainId: 'mediaLibrary', from: 61, to: 62 },
+      { domainId: 'videoProjects', from: 19, to: 20 },
+    ],
+    toDatabaseVersion: 90,
+  });
+});
+
 it('pins the complete released beta fixture to the database and domain registries', () => {
   const fixtureVersions = SUPPORTED_BETA_DATABASE_FIXTURES.map(
     ({ databaseVersion }) => databaseVersion
@@ -523,7 +558,7 @@ it('adds empty capture and native revision stores without rewriting version 39 r
   expect(
     PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'videoProjects')
   ).toMatchObject({
-    schemaVersion: 19,
+    schemaVersion: 20,
     stores: expect.arrayContaining([
       { storeName: 'video_project_revisions', dataClass: 'durable-authority' },
     ]),

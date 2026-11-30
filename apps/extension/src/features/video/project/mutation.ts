@@ -1,3 +1,4 @@
+import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION, usesCameraSplitFraming } from './camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from './camera/visibility';
 import {
   hasAnchoredSourceInteractionContent,
@@ -74,6 +75,7 @@ function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoP
 }
 
 function clipSchemaRequirement(clips: VideoProject['clips']): VideoProject['version'] {
+  if (clips.some(usesCameraSplitFraming)) return CAMERA_SPLIT_FRAMING_PROJECT_VERSION;
   if (
     clips.some(
       (clip) =>

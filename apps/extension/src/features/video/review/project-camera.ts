@@ -110,6 +110,9 @@ export function planReviewProjectCamera(args: {
   const pose = (position: QuickEditWebcamPosition) => ({
     transform: transform(position.placement),
     ...(position.screenBehavior ? { cameraScreenBehavior: position.screenBehavior } : {}),
+    ...(position.splitFraming
+      ? { cameraSplitFraming: structuredClone(position.splitFraming) }
+      : {}),
     ...(position.split !== undefined ? { cameraSplit: position.split } : {}),
     fitMode: 'COVER' as const,
     ...(position.crop ? { crop: structuredClone(position.crop) } : {}),
@@ -182,6 +185,7 @@ export function planReviewProjectCamera(args: {
       transform: transform(webcam.placement),
       ...(webcam.shadowDirection ? { cameraShadowDirection: { ...webcam.shadowDirection } } : {}),
       ...(webcam.screenBehavior ? { cameraScreenBehavior: webcam.screenBehavior } : {}),
+      ...(webcam.splitFraming ? { cameraSplitFraming: structuredClone(webcam.splitFraming) } : {}),
       ...(webcam.split ? { cameraSplit: webcam.split } : {}),
       cameraTiming: {
         offsetSeconds: webcam.offsetSeconds,

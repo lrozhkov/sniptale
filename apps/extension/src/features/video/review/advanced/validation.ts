@@ -934,6 +934,13 @@ function parseAdvancedContentFields(raw: Record<string, unknown>): QuickEditAdva
       webcam.positions.some((position) => position.screenBehavior !== undefined))
   )
     return null;
+  if (
+    webcam &&
+    !supportsAdvancedSchema(raw['schemaVersion'], 47) &&
+    (webcam.splitFraming !== undefined ||
+      webcam.positions.some((item) => item.splitFraming !== undefined))
+  )
+    return null;
   if (webcam?.shadowDirection !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 25))
     return null;
   if (raw['watermark'] !== undefined && !supportsAdvancedSchema(raw['schemaVersion'], 5))
@@ -1034,7 +1041,7 @@ export function supportsAdvancedSchema(version: unknown, firstHistorical: number
     version === QUICK_EDIT_ADVANCED_SCHEMA_VERSION ||
     [
       2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
-      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+      27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46,
     ].some((known) => known >= firstHistorical && version === known)
   );
 }

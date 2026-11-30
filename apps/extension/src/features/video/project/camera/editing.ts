@@ -124,6 +124,7 @@ export function editCameraPosition(
     const visual = resolveCameraClip(clip, time);
     const activeLayout = activeCameraPosition(clip, time);
     const crop = visual.cameraAppearance ?? DEFAULT_CAMERA_APPEARANCE;
+    const splitFraming = (activeLayout ?? clip).cameraSplitFraming;
     const duration =
       Math.max(0, Math.min(0.5, clip.startTime + clip.duration - 1 / project.fps - time)) *
       cameraTimingRate(clip);
@@ -147,6 +148,7 @@ export function editCameraPosition(
                 : clip.cameraScreenBehavior,
             }
           : {}),
+        ...(splitFraming ? { cameraSplitFraming: splitFraming } : {}),
         transform: { ...visual.transform },
         fitMode: visual.fitMode,
         transition: {

@@ -8,7 +8,7 @@ import {
   MAX_RETAINED_CAMERA_HIDDEN_RANGES,
   parseCameraHiddenRanges,
 } from '../camera/visibility';
-import { isCameraSplitSide, isCameraScreenBehavior } from '../camera/split';
+import { isCameraSplitSide, isCameraScreenBehavior, isCameraSplitFraming } from '../camera/split';
 import { MAX_CAMERA_PROJECT_PHASE_UNITS } from '../camera/transition-phase';
 import { parseColor } from '@sniptale/foundation/color';
 import { parseWindowHeader } from '@sniptale/runtime-contracts/window-header';
@@ -255,7 +255,14 @@ function hasBaseClipFields(value: Record<string, unknown>): boolean {
   );
 }
 
-function hasCameraPhaseFrom(value: unknown): boolean {
+type CameraClipBudget = { remaining: number; allowSplitFraming: boolean };
+
+function hasAdmittedSplitFraming(value: Record<string, unknown>, allowed: boolean) {
+  const framing = value['cameraSplitFraming'];
+  return framing === undefined || (allowed && isCameraSplitFraming(framing));
+}
+
+function hasCameraPhaseFrom(value: unknown, allowSplitFraming: boolean): boolean {
   if (value === undefined) return true;
   return (
     isRecord(value) &&
@@ -266,21 +273,23 @@ function hasCameraPhaseFrom(value: unknown): boolean {
       value['cameraSplit'] === null ||
       isCameraSplitSide(value['cameraSplit'])) &&
     (value['cameraScreenBehavior'] === undefined ||
-      isCameraScreenBehavior(value['cameraScreenBehavior']))
+      isCameraScreenBehavior(value['cameraScreenBehavior'])) &&
+    hasAdmittedSplitFraming(value, allowSplitFraming)
   );
 }
 
 function countCameraPhaseSlices(
   value: unknown,
   transitionDuration: number,
-  limit: number
+  limit: number,
+  allowSplitFraming: boolean
 ): number | null {
   if (
     !isRecord(value) ||
     !isBoundedNumber(value['duration'], Number.MIN_VALUE, transitionDuration) ||
     !Array.isArray(value['slices']) ||
     value['slices'].length > limit ||
-    !hasCameraPhaseFrom(value['from'])
+    !hasCameraPhaseFrom(value['from'], allowSplitFraming)
   )
     return null;
   const slices: readonly unknown[] = value['slices'];
@@ -305,7 +314,7 @@ function countCameraPhaseSlices(
 function hasCameraPositions(
   value: unknown,
   allowPhase: boolean,
-  budget: { remaining: number } | undefined
+  budget: CameraClipBudget | undefined
 ): boolean {
   if (value === undefined) return true;
   if (!Array.isArray(value) || value.length > 512) return false;
@@ -324,6 +333,7 @@ function hasCameraPositions(
       (item['crop'] !== undefined && !isCameraCrop(item['crop'])) ||
       (item['cameraScreenBehavior'] !== undefined &&
         !isCameraScreenBehavior(item['cameraScreenBehavior'])) ||
+      !hasAdmittedSplitFraming(item, budget?.allowSplitFraming ?? true) ||
       (item['cameraSplit'] !== undefined &&
         item['cameraSplit'] !== null &&
         !isCameraSplitSide(item['cameraSplit'])) ||
@@ -344,7 +354,12 @@ function hasCameraPositions(
     if (item['phase'] !== undefined) {
       if (!allowPhase || item['transition']['kind'] === 'instant') return false;
       const limit = Math.min(remainingPhaseSlices, budget ? budget.remaining - 1 : Infinity);
-      const count = countCameraPhaseSlices(item['phase'], item['transition']['duration'], limit);
+      const count = countCameraPhaseSlices(
+        item['phase'],
+        item['transition']['duration'],
+        limit,
+        budget?.allowSplitFraming ?? true
+      );
       if (count === null) return false;
       remainingPhaseSlices -= count;
       if (budget) budget.remaining -= 1 + count;
@@ -466,14 +481,17 @@ export function isVideoProjectClip(value: unknown): value is VideoProjectClip {
 }
 
 /** Bound retained phase work across all clips before accepting project data. */
-export function isVideoProjectClipCollection(value: unknown): value is VideoProjectClip[] {
-  const budget = { remaining: MAX_CAMERA_PROJECT_PHASE_UNITS };
+export function isVideoProjectClipCollection(
+  value: unknown,
+  allowSplitFraming = true
+): value is VideoProjectClip[] {
+  const budget = { remaining: MAX_CAMERA_PROJECT_PHASE_UNITS, allowSplitFraming };
   return isBoundedArray(value, (clip) => admitVideoProjectClip(clip, budget));
 }
 
 function admitVideoProjectClip(
   value: unknown,
-  budget?: { remaining: number }
+  budget?: CameraClipBudget
 ): value is VideoProjectClip {
   if (!isRecord(value) || !hasBaseClipFields(value) || !hasOriginalAudioMute(value)) {
     return false;
@@ -569,6 +587,13 @@ function admitVideoProjectClip(
   )
     return false;
   if (
+    !hasAdmittedSplitFraming(
+      value,
+      value['type'] === VideoProjectClipType.VIDEO && (budget?.allowSplitFraming ?? true)
+    )
+  )
+    return false;
+  if (
     value['cameraSplit'] !== undefined &&
     (value['type'] !== VideoProjectClipType.VIDEO || !isCameraSplitSide(value['cameraSplit']))
   )
@@ -592,7 +617,10 @@ function admitVideoProjectClip(
     Array.isArray(value['cameraPositions']) &&
     value['cameraPositions'].some(
       (position: unknown) =>
-        isRecord(position) && (position['crop'] !== undefined || position['phase'] !== undefined)
+        isRecord(position) &&
+        (position['crop'] !== undefined ||
+          position['phase'] !== undefined ||
+          position['cameraSplitFraming'] !== undefined)
     )
   )
     return false;

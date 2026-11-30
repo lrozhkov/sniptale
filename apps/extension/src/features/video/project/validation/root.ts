@@ -1,3 +1,4 @@
+import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION } from '../camera/split';
 import { MAX_CAMERA_HIDDEN_RANGES } from '../camera/visibility';
 import {
   parseVideoProjectSourceInteractionDocuments,
@@ -259,7 +260,7 @@ function isProjectSchemaCompatible(
   }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, CAMERA_PHASE_PROJECT_SCHEMA_VERSION) &&
+    isBoundedNumber(version, 2, CAMERA_SPLIT_FRAMING_PROJECT_VERSION) &&
     Number.isInteger(version) &&
     (version >= 54 || value['sourceInteractionDocuments'] === undefined) &&
     (version >= 56 || !(interactions ?? []).some(hasResultSourceInteractionContent)) &&
@@ -482,7 +483,11 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
     isFiniteNumber(value['updatedAt']) &&
     isBoundedArray(value['assets'], isVideoProjectAsset) &&
     isBoundedArray(value['tracks'], isVideoProjectTrack) &&
-    isVideoProjectClipCollection(value['clips']) &&
+    isVideoProjectClipCollection(
+      value['clips'],
+      typeof value['version'] === 'number' &&
+        value['version'] >= CAMERA_SPLIT_FRAMING_PROJECT_VERSION
+    ) &&
     anchoredSourceInteractionsFitClips(
       sourceInteractions,
       value['clips'] as readonly VideoProjectClip[]
