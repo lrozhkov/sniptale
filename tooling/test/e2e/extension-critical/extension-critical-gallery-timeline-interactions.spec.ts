@@ -2,7 +2,6 @@ import { createQuickEditSpotlight } from '../../../../apps/extension/src/feature
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { replaceNativeReviewWorkspace } from '../support/native-review-workspace';
-import { seedReviewWebcamBundle } from '../support/quick-editor-media-fixture';
 import { inspectVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
 import {
   replayReviewHistory,
@@ -17,9 +16,12 @@ import { createQuickEditZoomRegion } from '../../../../apps/extension/src/featur
 import { readReviewAnnotationEffectDocument } from '../../../../apps/extension/src/features/video/review/annotation-effects/validation';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
-import { betaV1Fixture } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures/beta-v1';
 import { startHostServer } from '../support/host-server';
-import { seedReviewVideo } from '../support/quick-editor-media-fixture';
+import {
+  readFixtureReviewWorkspace,
+  seedReviewVideo,
+  seedReviewWebcamBundle,
+} from '../support/quick-editor-media-fixture';
 import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { persistedReviewContent, syntheticSpeechWav } from '../support/voiceover-speech-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
@@ -37,6 +39,7 @@ async function gesture(page: Page, lane: Locator, start: number, end?: number) {
 
 async function inspectResizeGuide(page: Page, dialog: Locator) {
   const block = dialog.locator('[data-ui="gallery.videoReview.editBlock"]').first();
+  await block.hover();
   const edge = block.locator('[data-edge="end"]');
   await edge.hover();
   const box = await edge.boundingBox();
@@ -55,7 +58,7 @@ async function inspectResizeGuide(page: Page, dialog: Locator) {
     node.scrollTop = 60;
   });
   const viewportBox = await viewport.boundingBox();
-  const labelBox = await guide.locator('span').boundingBox();
+  const labelBox = await guide.locator(':scope > span').boundingBox();
   if (!viewportBox || !labelBox) throw new Error('Resize label is absent');
   expect(labelBox.y).toBeGreaterThanOrEqual(viewportBox.y - 1);
   expect(labelBox.y + labelBox.height).toBeLessThanOrEqual(viewportBox.y + viewportBox.height + 1);
@@ -93,7 +96,9 @@ async function inspectTimelinePanes(dialog: Locator, scroll = false) {
               );
               if (!body) return Infinity;
               const a = header.getBoundingClientRect();
-              const b = body.getBoundingClientRect();
+              // Source markers can occupy space above the visible strip.
+              const strip = body.querySelector('[data-ui="gallery.videoReview.sourceLane"]');
+              const b = (strip ?? body).getBoundingClientRect();
               return Math.max(
                 Math.abs(a.top - b.top),
                 Math.abs(a.bottom - b.bottom),
@@ -168,20 +173,19 @@ async function inspectTrackControls(
   await settings.click();
   for (const track of [
     'source',
-    'actions',
+    'keyboard',
+    'mouse',
+    'cursorMotion',
     'zoom',
     'text',
     'annotationEffects',
-    'webcam',
     'originalAudio',
     'voiceover',
     'music',
   ]) {
     await expect(dialog.locator(`[data-review-track="${track}"]`)).toHaveCount(1);
   }
-  const camera = dialog.locator('[data-review-header-track="webcam"] [role="switch"]');
-  await expect(camera).toBeDisabled();
-  await expect(camera).not.toBeChecked();
+  await expect(dialog.locator('[data-review-header-track="webcam"]')).toHaveCount(0);
   await inspectTimelinePanes(dialog);
   const textToggle = dialog.locator('[data-review-header-track="text"] [role="switch"]');
   await textToggle.uncheck();
@@ -198,32 +202,7 @@ async function inspectTrackControls(
     animations: 'disabled',
   });
   await settings.click();
-  const source = dialog.locator('[data-review-track="source"]');
-  const sourceHeader = dialog.locator('[data-review-header-track="source"]');
-  const lock = sourceHeader.getByRole('button', {
-    name: `${label('gallery.videoReview.trackLock')}: ${label('gallery.videoReview.sourceVideo')}`,
-    exact: true,
-  });
-  const historyBefore = (
-    await readNativeReviewWorkspace(page, `recording:${betaV1Fixture.records.recordings[0]!.id}`)
-  )?.history.length;
-  const guide = await inspectResizeGuide(page, dialog);
-  await lock.focus();
-  await lock.press('Enter');
-  await expect(guide).toHaveCount(0);
-  await page.mouse.up();
-  await expect(source).toHaveAttribute('data-review-track-locked', 'true');
-  expect(
-    (await readNativeReviewWorkspace(page, `recording:${betaV1Fixture.records.recordings[0]!.id}`))
-      ?.history.length
-  ).toBe(historyBefore);
-  await sourceHeader
-    .getByRole('button', {
-      name: `${label('gallery.videoReview.trackUnlock')}: ${label('gallery.videoReview.sourceVideo')}`,
-      exact: true,
-    })
-    .click();
-  await expect(source).toHaveAttribute('data-review-track-locked', 'false');
+  await expect(dialog.locator('[data-review-track="text"]')).toHaveCount(1);
 }
 
 async function inspectPinnedTracks(
@@ -815,14 +794,31 @@ async function inspectNotes(page: Page, dialog: Locator, locale: 'ru' | 'en', ba
   const button = (key: Parameters<typeof translate>[0]) =>
     dialog.getByRole('button', { name: translate(key, locale), exact: true }).first();
   await button('gallery.videoReview.trackSettings').click();
-  await dialog.locator('[data-review-header-track="actions"] [role="switch"]').uncheck();
+  for (const track of ['keyboard', 'mouse']) {
+    await dialog.locator(`[data-review-header-track="${track}"] [role="switch"]`).uncheck();
+  }
   await button('gallery.videoReview.trackSettings').click();
-  if (basic) await button('gallery.videoReview.advancedEditing').click();
-  await expect(dialog.locator('[data-ui="gallery.videoReview.historyTrack"]')).toHaveCount(0);
+  for (const track of ['keyboard', 'mouse']) {
+    await expect(dialog.locator(`[data-review-track="${track}"]`)).toHaveCount(0);
+  }
+  if (basic) {
+    await dialog.locator('[data-ui="gallery.videoReview.moreActions"]').click();
+    await page
+      .getByRole('menuitem', {
+        name: translate('gallery.videoReview.returnBasicMode', locale),
+        exact: true,
+      })
+      .click();
+    await expect(button('gallery.videoReview.advancedEditing')).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
+  }
   const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
   const duration = Number(await ruler.getAttribute('aria-valuemax'));
   await gesture(page, ruler, 0.4, 0.6);
-  await button('gallery.videoReview.addComment').click();
+  await button('gallery.videoReview.comments').click();
+  await dialog.locator('[data-ui="gallery.videoReview.feedAddComment"]').click();
   const field = dialog.getByRole('textbox', {
     name: translate('gallery.videoReview.commentText', locale),
     exact: true,
@@ -830,7 +826,7 @@ async function inspectNotes(page: Page, dialog: Locator, locale: 'ru' | 'en', ba
   await field.fill('Ruler note');
   await button('gallery.videoReview.save').click();
   const readNote = async () => {
-    const workspace = await readNativeReviewWorkspace(page, 'recording:beta-v1-recording');
+    const workspace = await readFixtureReviewWorkspace(page);
     const operation = workspace?.history.filter((item) => item.target === 'annotation').at(-1);
     return operation?.target === 'annotation' ? operation.after : null;
   };
@@ -918,13 +914,11 @@ for (const variant of [
     await page.setViewportSize({ width: variant.width, height: variant.height });
     const host = await startHostServer();
     const label = (key: Parameters<typeof translate>[0]) => translate(key, variant.locale);
-    const history = async () =>
-      (
-        await readNativeReviewWorkspace(
-          page,
-          `recording:${betaV1Fixture.records.recordings[0]!.id}`
-        )
-      )?.history.length ?? 0;
+    const historyLength = async () => {
+      const workspace = await readFixtureReviewWorkspace(page);
+      if (!workspace) throw new Error('Review workspace is absent');
+      return workspace.history.length;
+    };
     try {
       await applyHarnessBootstrap(page, {
         preserveMediaLibrary: true,
@@ -954,7 +948,7 @@ for (const variant of [
       const text = dialog.locator('[data-ui="gallery.videoReview.textTrack"]');
       const annotations = dialog.locator('[data-ui="gallery.videoReview.annotationEffectsLane"]');
       const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
-      const beforeSeek = await history();
+      const beforeSeek = await historyLength();
       await gesture(page, text, 0.25);
       await expect
         .poll(async () => Number(await plane.getAttribute('aria-valuenow')))
@@ -966,24 +960,48 @@ for (const variant of [
       await expect
         .poll(async () => Number(await plane.getAttribute('aria-valuenow')))
         .toBeCloseTo(6, 1);
-      expect(await history()).toBe(beforeSeek);
+      expect(await historyLength()).toBe(beforeSeek);
+      const trackSelect = (track: string) =>
+        dialog.locator(`[data-review-header-track="${track}"] [data-review-track-select]`);
+      const background = (lane: Locator) =>
+        lane.evaluate((node) => getComputedStyle(node).backgroundColor);
+      await expect(trackSelect('annotationEffects')).toHaveAttribute('aria-pressed', 'true');
+      const selectedAnnotationColor = await background(annotations);
+      const unselectedTextColor = await background(text);
+      await trackSelect('text').click();
+      await expect(trackSelect('text')).toHaveAttribute('aria-pressed', 'true');
+      await expect(text).toHaveCSS('background-color', selectedAnnotationColor);
+      await expect(annotations).toHaveCSS('background-color', unselectedTextColor);
+      expect(selectedAnnotationColor).not.toBe(unselectedTextColor);
+      expect(unselectedTextColor).not.toBe('rgba(0, 0, 0, 0)');
       const density = button('gallery.videoReview.compactTrackHeight');
       for (const count of [0, 1, 2]) {
-        if (count) await button('gallery.videoReview.textFragmentAdd').click();
+        if (count) {
+          await trackSelect('text').click();
+          await dialog
+            .locator('[data-ui="gallery.videoReview.toolbar"]')
+            .getByRole('button', {
+              name: label('gallery.videoReview.textFragmentAdd'),
+              exact: true,
+            })
+            .click();
+          await dialog
+            .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
+            .fill(`Caption ${count}`);
+        }
         await expect(text.locator('[data-text-id]')).toHaveCount(count);
         if (count)
           await expect
-            .poll(async () => (await persistedReviewContent(page))?.text?.fragments.length)
-            .toBe(count);
+            .poll(async () =>
+              (await persistedReviewContent(page))?.text?.fragments.map(({ text }) => text)
+            )
+            .toEqual(Array.from({ length: count }, (_, index) => `Caption ${index + 1}`));
         for (const compact of [false, true]) {
           if (((await density.getAttribute('aria-pressed')) === 'true') !== compact)
             await density.click();
           const step = compact ? 28 : 36;
           await expect(text).toHaveCSS('height', `${Math.max(1, count) * step}px`);
           await expect(annotations).toHaveCSS('height', `${step}px`);
-          const textColor = await text.evaluate((node) => getComputedStyle(node).backgroundColor);
-          await expect(annotations).toHaveCSS('background-color', textColor);
-          expect(textColor).not.toBe('rgba(0, 0, 0, 0)');
           const tops = await text
             .locator('[data-text-id]')
             .evaluateAll((nodes) =>
@@ -1010,7 +1028,7 @@ for (const variant of [
           });
         }
       }
-      const beforeRange = await history();
+      const beforeRange = await historyLength();
       const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
       await gesture(page, ruler, 0.1, 0.2);
       await expect(
@@ -1022,25 +1040,54 @@ for (const variant of [
       await expect(dialog.locator('[data-ui="gallery.videoReview.sourceDrawPreview"]')).toHaveCount(
         0
       );
-      expect(await history()).toBe(beforeRange);
+      expect(await historyLength()).toBe(beforeRange);
       await expect(
         dialog.locator('[data-ui="gallery.videoReview.playbackRangeOverlay"]')
       ).toHaveCount(0);
+      await trackSelect('source').click();
+      const duration = Number(await ruler.getAttribute('aria-valuemax'));
+      await gesture(page, ruler, 0.4, 0.6);
+      const speedBlock = source.locator('[data-ui="gallery.videoReview.editBlock"]');
+      const readSpeedBounds = () =>
+        speedBlock.evaluate((block) => ({
+          start: Number(block.getAttribute('data-review-snap-start')),
+          end: Number(block.getAttribute('data-review-snap-end')),
+        }));
+      const readSourceEditHistory = async () => {
+        const workspace = await readFixtureReviewWorkspace(page);
+        return workspace?.history.filter((operation) => operation.target === 'edit');
+      };
       await button('gallery.videoReview.speedMode').click();
-      await gesture(page, source, 0.4, 0.6);
       await expect(source.locator('[data-ui="gallery.videoReview.editBlock"]')).toHaveCount(1);
       await expect(dialog.locator('[data-ui="gallery.videoReview.sourceDrawPreview"]')).toHaveCount(
         0
       );
+      await expect.poll(historyLength).toBe(beforeRange + 1);
+      const sourceEdits = await readSourceEditHistory();
+      expect(sourceEdits).toEqual([
+        expect.objectContaining({
+          after: expect.objectContaining({
+            kind: 'speed',
+            start: expect.closeTo(duration * 0.4, 1),
+            end: expect.closeTo(duration * 0.6, 1),
+          }),
+        }),
+      ]);
+      const speedBounds = await readSpeedBounds();
       await button('gallery.videoReview.undo').click();
       await expect(source.locator('[data-ui="gallery.videoReview.editBlock"]')).toHaveCount(0);
       await button('gallery.videoReview.redo').click();
       await expect(source.locator('[data-ui="gallery.videoReview.editBlock"]')).toHaveCount(1);
+      await button('gallery.videoReview.clearPlaybackRange').click();
+      await expect(
+        dialog.locator('[data-ui="gallery.videoReview.playbackRangeOverlay"]')
+      ).toHaveCount(0);
       const guide = await inspectResizeGuide(page, dialog);
       await page.screenshot({ path: info.outputPath('resize-guide.png'), fullPage: false });
       await page.keyboard.press('Escape');
       await page.mouse.up();
       await expect(guide).toHaveCount(0);
+      await expect.poll(readSpeedBounds).toEqual(speedBounds);
       await page.screenshot({
         path: info.outputPath('source-tools-and-ruler.png'),
         fullPage: false,
@@ -1060,29 +1107,25 @@ for (const variant of [
       );
       await page.screenshot({ path: info.outputPath('workspace-color.png'), fullPage: false });
       await expect
-        .poll(
-          async () =>
-            (
-              await readNativeReviewWorkspace(
-                page,
-                `recording:${betaV1Fixture.records.recordings[0]!.id}`
-              )
-            )?.advanced.ui.workspaceColors
-        )
+        .poll(async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.workspaceColors)
         .toEqual({ [variant.theme]: '#123456ff' });
       await inspectNotes(page, dialog, variant.locale, variant.width === 1920);
       await page.screenshot({
         path: info.outputPath('notes-range-and-point.png'),
         fullPage: false,
       });
+      if (variant.width === 1920) {
+        await advanced.click();
+        await expect
+          .poll(async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.mode)
+          .toBe('advanced');
+      }
       await page.reload();
-      await page
-        .locator('[data-gallery-keyboard-id="recording:beta-v1-recording"]')
-        .getByRole('button', { name: 'beta-v1.webm', exact: true })
-        .first()
-        .click();
-      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await expect(dialog).toBeVisible();
       await expect(workspaceSurface).toHaveCSS('background-color', 'rgb(18, 52, 86)');
+      await expect(text.locator('[data-text-id]')).toHaveCount(2);
+      await expect.poll(readSpeedBounds).toEqual(speedBounds);
+      expect(await readSourceEditHistory()).toEqual(sourceEdits);
       await dialog
         .locator('[data-ui="gallery.videoReview.sourceLane"] button[title="Ruler note"]')
         .click();
@@ -1100,6 +1143,7 @@ for (const variant of [
         });
       }
     } finally {
+      host.server.closeAllConnections();
       await new Promise<void>((resolve, reject) =>
         host.server.close((error) => (error ? reject(error) : resolve()))
       );
