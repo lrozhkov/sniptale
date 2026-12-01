@@ -664,6 +664,7 @@ it('selects the asset operations consumers', async () => {
   const owner = 'apps/extension/src/composition/persistence/assets/operations.ts';
   expect(module.resolveMappedCoverageOwnerTests(owner)).toEqual([
     'apps/extension/src/composition/persistence/asset-publication-recovery/maintenance.integration.test.ts',
+    'apps/extension/src/composition/persistence/assets/private-source-retention.test.ts',
     'apps/extension/src/composition/persistence/vector-elements/backing.test.ts',
     'apps/extension/src/composition/persistence/vector-elements/library.test.ts',
     'apps/extension/src/workflows/sync-transfer/native-residency.test.ts',
