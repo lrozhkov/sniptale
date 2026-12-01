@@ -34,7 +34,7 @@ Selectel connectivity checks controller admission without provisioning. Infrastr
 
 Publish release accepts an admitted provenance finalizer result. It does not provision Selectel or rerun QA.
 
-Product installation also explicitly normalizes the pinned Mediabunny 1.61.3 artifacts through `tooling/ci/mediabunny/normalize.mjs` after `npm ci --ignore-scripts`. This named product-dependency step is separate from npm runtime normalization and adds no lifecycle hook. Local bootstrap fingerprints the patch inputs and checks installed bytes on reuse. Build, unit, coverage, CodeQL and typecheck proof inputs bind the same patch artifacts. Direct Vite, Vitest and typecheck execution performs a read-only installed-byte check and fails if setup is missing or differs from the required state.
+Product installation also explicitly normalizes the pinned Mediabunny 1.61.6 artifacts through `tooling/ci/mediabunny/normalize.mjs` after `npm ci --ignore-scripts`. This named product-dependency step is separate from npm runtime normalization and adds no lifecycle hook. Local bootstrap fingerprints the patch inputs and checks installed bytes on reuse. Build, unit, coverage, CodeQL and typecheck proof inputs bind the same patch artifacts. Direct Vite, Vitest and typecheck execution performs a read-only installed-byte check and fails if setup is missing or differs from the required state.
 
 Run `npm run dependencies:normalize` after a clean root installation. Use `node tooling/ci/mediabunny/normalize.mjs --check` for read-only checking.
 
@@ -56,7 +56,7 @@ Capture continues to discard paused samples independently of the writer. Resume 
 
 Reconstruction uses Node 24.21.0, TypeScript 6.0.3 and esbuild 0.28.2. Compile the five modified TS modules as ES2022/ESNext, preserving explicit `.js` relative imports. Emit their declarations/maps through a full TypeScript program using shipped shared declarations for the tarball's omitted shared TS source. Rebuild the package's five browser/Node CJS/ESM bundles from the resulting ESM index. Browser builds retain upstream's Node/fs exclusion.
 
-Add the same inline metadata union to the aggregate declaration. The manifest pins the resulting distribution bytes so install never depends on an available compiler version. The generated `LICENSES/dependencies/mediabunny-1.61.3-modified/README.md` describes exact package reconstruction from the integrity-checked upstream tarball and supplied replacement payload. That release directory contains the manifest, complete modified sources and distributions in the payload, reviewable source patch, and license. Task-local compiler/proof scripts are development evidence.
+Add the same inline metadata union to the aggregate declaration. The manifest pins the resulting distribution bytes so install never depends on an available compiler version. The generated `LICENSES/dependencies/mediabunny-1.61.6-modified/README.md` describes exact package reconstruction from the integrity-checked upstream tarball and supplied replacement payload. That release directory contains the manifest, complete modified sources and distributions in the payload, reviewable source patch, and license. Task-local compiler/proof scripts are development evidence.
 
 Reconstructing the exact supplied package does not depend on those scripts.
 
