@@ -2,6 +2,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   getMediaThumbnail: vi.fn(),
+  initDB: vi.fn(),
   listAggregatePresentations: vi.fn(),
   listCommittedScenarioTrashHeads: vi.fn(),
   recoverAndListStoredImageWorkspaces: vi.fn(),
@@ -46,6 +47,10 @@ vi.mock('../scenario/editor-documents', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/editor-documents')>()),
   listStoredScenarioStepEditorDocuments: mocks.listStoredScenarioStepEditorDocuments,
 }));
+vi.mock('../infrastructure/indexed-db/core', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../infrastructure/indexed-db/core')>()),
+  initDB: mocks.initDB,
+}));
 vi.mock('../infrastructure/indexed-db/mutation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../infrastructure/indexed-db/mutation')>()),
   runWithIndexedDbMutation: mocks.runMutation,
@@ -55,6 +60,7 @@ import { getLibraryStorageUsage, getLibraryTrashStorageBytes } from './usage';
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.initDB.mockImplementation(async () => createTargetedAssetDb({}).db);
   mocks.listAggregatePresentations.mockResolvedValue([]);
   mocks.listCommittedScenarioTrashHeads.mockResolvedValue([]);
   mocks.getMediaThumbnail.mockResolvedValue(undefined);
@@ -536,6 +542,79 @@ function createRef(assetId: string, size: number) {
   };
 }
 
+function createTargetedAssetDb(options: {
+  owners?: Array<Record<string, unknown>>;
+  refs?: Array<Record<string, unknown>>;
+  onOwnerGet?: (key: [string, string, string]) => Promise<unknown> | unknown;
+  onRefGet?: (assetId: string) => Promise<unknown> | unknown;
+  transactionDone?: () => Promise<unknown>;
+}) {
+  const ownersByKey = new Map<string, unknown>();
+  for (const owner of options.owners ?? []) {
+    const parts = [owner['ownerKind'], owner['ownerId'], owner['role']];
+    ownersByKey.set(parts.map(String).join('\u0000'), owner);
+  }
+  const refsById = new Map<string, unknown>();
+  for (const ref of options.refs ?? []) {
+    refsById.set(String(ref['assetId']), ref);
+  }
+
+  const ownerGet = vi.fn(async (key: [string, string, string]) => {
+    if (options.onOwnerGet) return options.onOwnerGet(key);
+    return ownersByKey.get(`${key[0]}\u0000${key[1]}\u0000${key[2]}`);
+  });
+  const refGet = vi.fn(async (assetId: string) => {
+    if (options.onRefGet) return options.onRefGet(assetId);
+    return refsById.get(assetId);
+  });
+  const ownerGetAll = vi.fn(async () => {
+    throw new Error('Unexpected bulk getAll on asset_owners');
+  });
+  const refGetAll = vi.fn(async () => {
+    throw new Error('Unexpected bulk getAll on asset_refs');
+  });
+
+  const transaction = vi.fn((storeNames: string[], mode: string) => {
+    expect(mode).toBe('readonly');
+    expect(storeNames).toEqual(['asset_owners', 'asset_refs']);
+    const listeners = new Map<string, Set<() => void>>();
+    const done = options.transactionDone ? options.transactionDone() : Promise.resolve();
+    void done.then(
+      () => {
+        for (const listener of listeners.get('complete') ?? []) listener();
+      },
+      () => {
+        for (const listener of listeners.get('abort') ?? []) listener();
+      }
+    );
+    return {
+      done,
+      addEventListener: (event: string, listener: () => void) => {
+        const set = listeners.get(event) ?? new Set();
+        set.add(listener);
+        listeners.set(event, set);
+      },
+      removeEventListener: (event: string, listener: () => void) => {
+        listeners.get(event)?.delete(listener);
+      },
+      objectStore: (storeName: string) => {
+        if (storeName === 'asset_owners') return { get: ownerGet, getAll: ownerGetAll };
+        if (storeName === 'asset_refs') return { get: refGet, getAll: refGetAll };
+        throw new Error(`Unexpected object store: ${storeName}`);
+      },
+    };
+  });
+
+  const db = {
+    getAll: vi.fn(async () => {
+      throw new Error('Unexpected db.getAll');
+    }),
+    transaction,
+  };
+
+  return { db, ownerGet, ownerGetAll, refGet, refGetAll, transaction };
+}
+
 it.each([
   { parentTrashed: false, exportTrashed: true },
   { parentTrashed: true, exportTrashed: false },
@@ -647,13 +726,10 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
   mocks.getMediaThumbnail.mockImplementation(async (id: string) =>
     id === 'image' ? { blob: new Blob([new Uint8Array(11)]) } : undefined
   );
-  mocks.runMutation.mockImplementation(async (effect) =>
-    effect({
-      getAll: vi.fn(async (store: string) =>
-        store === 'asset_refs' ? [createRef('shared', assetBytes)] : []
-      ),
-    })
+  const getAll = vi.fn(async (store: string) =>
+    store === 'asset_refs' ? [createRef('shared', assetBytes)] : []
   );
+  mocks.runMutation.mockImplementation(async (effect) => effect({ getAll }));
   const retained =
     imageBytes + assetBytes + 11 + new TextEncoder().encode(JSON.stringify(workspace)).byteLength;
   await expect(getLibraryStorageUsage()).resolves.toEqual({
@@ -664,7 +740,13 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
   });
   mocks.getMediaThumbnail.mockClear();
   mocks.recoverAndListStoredImageWorkspaces.mockClear();
+  getAll.mockClear();
+  const targeted = createTargetedAssetDb({ refs: [createRef('shared', assetBytes)] });
+  mocks.initDB.mockResolvedValueOnce(targeted.db);
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(retained);
+  expect(getAll).not.toHaveBeenCalled();
+  expect(targeted.ownerGet).not.toHaveBeenCalled();
+  expect(targeted.refGet).toHaveBeenCalledExactlyOnceWith('shared');
   expect(mocks.getMediaThumbnail).toHaveBeenCalledExactlyOnceWith('image');
   expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
 });
@@ -798,19 +880,16 @@ it('skips full graph reads for active unrelated Scenario roots when measuring Tr
       thumbnailBlob: new Blob(['thumb']),
     },
   ]);
-  mocks.runMutation.mockImplementation(async (effect) =>
-    effect({
-      getAll: vi.fn(async (storeName: string) =>
-        storeName === 'asset_refs' ? [createRef('shared-asset', 17)] : []
-      ),
-    })
-  );
+  const targeted = createTargetedAssetDb({ refs: [createRef('shared-asset', 17)] });
+  mocks.initDB.mockResolvedValueOnce(targeted.db);
 
   const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
   const expectedTrashBytes =
     jsonBytes(trashedProject) + 17 + jsonBytes(stepDocument) + 3 + 13 + 7 + 4 + 5;
 
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
+  expect(mocks.runMutation).not.toHaveBeenCalled();
+  expect(targeted.refGet).toHaveBeenCalledExactlyOnceWith('shared-asset');
   expect(mocks.listScenarioProjectEntries).not.toHaveBeenCalled();
   expect(mocks.listCommittedScenarioTrashHeads).toHaveBeenCalledOnce();
   expect(mocks.listScenarioExportsByProject).toHaveBeenCalledExactlyOnceWith([
@@ -964,4 +1043,424 @@ it('stops further Trash scenario reads after AbortSignal cancellation', async ()
   expect(mocks.listScenarioAssets).not.toHaveBeenCalled();
   expect(mocks.listStoredScenarioStepEditorDocuments).not.toHaveBeenCalled();
   expect(mocks.getMediaThumbnail).not.toHaveBeenCalled();
+});
+
+it('measures exact Trash bytes across all owner kinds and roots via targeted deduplicated lookups', async () => {
+  const workspace = {
+    aggregateId: 'trashed-screenshot',
+    document: {
+      assets: [
+        { assetId: 'asset-shared', role: 'source' },
+        { assetId: 'asset-workspace', role: 'canvas' },
+      ],
+    },
+  };
+  const trashedScenario = {
+    id: 'scenario-trashed',
+    project: { title: 'Trashed Scenario' },
+    lifecycle: { storageClass: 'temporary' as const, trashedAt: 5 },
+  };
+  const stepDocument = {
+    document: { assets: [{ assetId: 'asset-step' }, { assetId: 'asset-shared' }] },
+    stepId: 'step-1',
+  };
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'active-recording',
+      size: 999,
+      source: { kind: 'recording', recordingId: 'active-rec' },
+      lifecycle: { storageClass: 'library' },
+    },
+    {
+      id: 'active-snapshot',
+      size: 999,
+      source: { kind: 'web-snapshot', snapshotId: 'active-snap' },
+      lifecycle: { storageClass: 'library' },
+    },
+    {
+      id: 'active-stored',
+      size: 999,
+      source: { kind: 'stored-asset', assetId: 'asset-active-only' },
+      lifecycle: { storageClass: 'library' },
+    },
+    {
+      id: 'trashed-recording-1',
+      size: 999,
+      source: { kind: 'recording', recordingId: 'rec-1' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+    {
+      id: 'trashed-recording-duplicate-owner',
+      size: 999,
+      source: { kind: 'recording', recordingId: 'rec-1' },
+      lifecycle: { storageClass: 'library', trashedAt: 2 },
+    },
+    {
+      id: 'trashed-export',
+      size: 999,
+      source: { kind: 'project-export', exportId: 'exp-1' },
+      lifecycle: { storageClass: 'library', trashedAt: 3 },
+    },
+    {
+      id: 'trashed-project-asset',
+      size: 999,
+      source: { kind: 'project-asset', projectAssetId: 'pa-1' },
+      lifecycle: { storageClass: 'library', trashedAt: 4 },
+    },
+    {
+      id: 'trashed-snapshot',
+      size: 999,
+      source: { kind: 'web-snapshot', snapshotId: 'snap-1' },
+      lifecycle: { storageClass: 'library', trashedAt: 5 },
+    },
+    {
+      id: 'trashed-stored-shared',
+      size: 999,
+      source: { kind: 'stored-asset', assetId: 'asset-shared' },
+      lifecycle: { storageClass: 'temporary', trashedAt: 6 },
+    },
+    {
+      id: 'trashed-stored-direct',
+      size: 999,
+      source: { kind: 'stored-asset', assetId: 'asset-direct' },
+      lifecycle: { storageClass: 'library', trashedAt: 7 },
+    },
+    {
+      id: 'trashed-screenshot',
+      size: 19,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 8 },
+    },
+  ]);
+  mocks.listStoredImageWorkspaces.mockResolvedValue([workspace]);
+  mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([workspace]);
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+    {
+      id: 'scenario-trashed',
+      updatedAt: 1,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'temporary', trashedAt: 5 },
+    },
+  ]);
+  mocks.listScenarioProjectEntries.mockResolvedValue([trashedScenario]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(new Map([['scenario-trashed', []]]));
+  mocks.readCommittedScenarioProjectEntry.mockResolvedValue(trashedScenario);
+  mocks.listScenarioAssets.mockResolvedValue([
+    { assetId: 'asset-shared' },
+    { assetId: 'asset-scenario' },
+  ]);
+  mocks.listStoredScenarioStepEditorDocuments.mockResolvedValue([stepDocument]);
+
+  const owners = [
+    { assetId: 'asset-active-only', ownerKind: 'recording', ownerId: 'active-rec', role: 'body' },
+    {
+      assetId: 'asset-active-only',
+      ownerKind: 'web-snapshot',
+      ownerId: 'active-snap',
+      role: 'package',
+    },
+    { assetId: 'asset-shared', ownerKind: 'recording', ownerId: 'rec-1', role: 'body' },
+    { assetId: 'asset-export', ownerKind: 'project-export', ownerId: 'exp-1', role: 'body' },
+    { assetId: 'asset-shared', ownerKind: 'project-asset', ownerId: 'pa-1', role: 'body' },
+    {
+      assetId: 'asset-snap-pkg',
+      ownerKind: 'web-snapshot',
+      ownerId: 'snap-1',
+      role: 'package',
+    },
+    {
+      assetId: 'asset-snap-shot',
+      ownerKind: 'web-snapshot',
+      ownerId: 'snap-1',
+      role: 'screenshot',
+    },
+  ];
+  const refs = [
+    createRef('asset-active-only', 1000),
+    createRef('asset-shared', 11),
+    createRef('asset-export', 13),
+    createRef('asset-snap-pkg', 17),
+    createRef('asset-snap-shot', 23),
+    createRef('asset-direct', 29),
+    createRef('asset-workspace', 31),
+    createRef('asset-scenario', 37),
+    createRef('asset-step', 41),
+  ];
+
+  const targeted = createTargetedAssetDb({ owners, refs });
+  mocks.initDB.mockResolvedValueOnce(targeted.db);
+
+  const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  const expectedTrashBytes =
+    19 +
+    jsonBytes(workspace) +
+    jsonBytes(trashedScenario.project) +
+    jsonBytes(stepDocument) +
+    11 +
+    13 +
+    17 +
+    23 +
+    29 +
+    31 +
+    37 +
+    41;
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
+  expect(mocks.runMutation).not.toHaveBeenCalled();
+  expect(targeted.db.getAll).not.toHaveBeenCalled();
+  expect(targeted.ownerGetAll).not.toHaveBeenCalled();
+  expect(targeted.refGetAll).not.toHaveBeenCalled();
+  expect(targeted.transaction).toHaveBeenCalledOnce();
+  expect(targeted.ownerGet.mock.calls.map(([key]) => key)).toEqual([
+    ['recording', 'rec-1', 'body'],
+    ['project-export', 'exp-1', 'body'],
+    ['project-asset', 'pa-1', 'body'],
+    ['web-snapshot', 'snap-1', 'package'],
+    ['web-snapshot', 'snap-1', 'screenshot'],
+  ]);
+  expect(new Set(targeted.refGet.mock.calls.map(([id]) => id))).toEqual(
+    new Set([
+      'asset-shared',
+      'asset-export',
+      'asset-snap-pkg',
+      'asset-snap-shot',
+      'asset-direct',
+      'asset-workspace',
+      'asset-scenario',
+      'asset-step',
+    ])
+  );
+  expect(targeted.refGet).toHaveBeenCalledTimes(8);
+
+  mocks.runMutation.mockImplementationOnce(async (effect) =>
+    effect({
+      getAll: vi.fn(async (storeName: string) =>
+        storeName === 'asset_refs' ? refs : storeName === 'asset_owners' ? owners : []
+      ),
+    })
+  );
+  const fullUsage = await getLibraryStorageUsage();
+  expect(fullUsage.trashBytes).toBe(expectedTrashBytes);
+});
+
+it('treats missing and malformed owner or ref records as zero without dropping valid Trash links', async () => {
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'missing-owner',
+      size: 999,
+      source: { kind: 'recording', recordingId: 'rec-missing' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+    {
+      id: 'invalid-owner',
+      size: 999,
+      source: { kind: 'project-export', exportId: 'exp-invalid' },
+      lifecycle: { storageClass: 'library', trashedAt: 2 },
+    },
+    {
+      id: 'partial-snapshot',
+      size: 999,
+      source: { kind: 'web-snapshot', snapshotId: 'snap-partial' },
+      lifecycle: { storageClass: 'library', trashedAt: 3 },
+    },
+    {
+      id: 'missing-ref',
+      size: 999,
+      source: { kind: 'stored-asset', assetId: 'asset-missing-ref' },
+      lifecycle: { storageClass: 'library', trashedAt: 4 },
+    },
+    {
+      id: 'invalid-ref',
+      size: 999,
+      source: { kind: 'stored-asset', assetId: 'asset-invalid-ref' },
+      lifecycle: { storageClass: 'library', trashedAt: 5 },
+    },
+  ]);
+  const owners = [
+    { assetId: 123, ownerKind: 'project-export', ownerId: 'exp-invalid', role: 'body' },
+    {
+      assetId: 'asset-valid',
+      ownerKind: 'web-snapshot',
+      ownerId: 'snap-partial',
+      role: 'package',
+    },
+  ];
+  const refs = [
+    createRef('asset-valid', 29),
+    { assetId: 'asset-invalid-ref', size: 'not-a-number' },
+  ];
+  const targeted = createTargetedAssetDb({ owners, refs });
+  mocks.initDB.mockResolvedValueOnce(targeted.db);
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(29);
+  expect(targeted.transaction).toHaveBeenCalledOnce();
+  expect(new Set(targeted.refGet.mock.calls.map(([id]) => id))).toEqual(
+    new Set(['asset-missing-ref', 'asset-invalid-ref', 'asset-valid'])
+  );
+});
+
+it('preserves the no-read fast path when Trash has no physical asset links', async () => {
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'active-recording',
+      size: 999,
+      source: { kind: 'recording', recordingId: 'rec-active' },
+      lifecycle: { storageClass: 'library' },
+    },
+    {
+      id: 'trashed-legacy',
+      size: 13,
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+    {
+      id: 'trashed-screenshot',
+      size: 11,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 2 },
+    },
+  ]);
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(24);
+  expect(mocks.initDB).not.toHaveBeenCalled();
+  expect(mocks.runMutation).not.toHaveBeenCalled();
+});
+
+it('bounds concurrent owner and ref lookups inside a single readonly transaction', async () => {
+  const count = 24;
+  mocks.listMediaLibrary.mockResolvedValue(
+    Array.from({ length: count }, (_, index) => ({
+      id: `trashed-rec-${index}`,
+      size: 999,
+      source: { kind: 'recording', recordingId: `rec-${index}` },
+      lifecycle: { storageClass: 'library', trashedAt: index + 1 },
+    }))
+  );
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const targeted = createTargetedAssetDb({
+    onOwnerGet: async (key) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await Promise.resolve();
+      inFlight -= 1;
+      return { assetId: `asset-${key[1]}`, ownerKind: key[0], ownerId: key[1], role: key[2] };
+    },
+    onRefGet: async (assetId) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await Promise.resolve();
+      inFlight -= 1;
+      return createRef(assetId, 10);
+    },
+  });
+  mocks.initDB.mockResolvedValueOnce(targeted.db);
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(count * 10);
+  expect(targeted.transaction).toHaveBeenCalledOnce();
+  expect(targeted.ownerGet).toHaveBeenCalledTimes(count);
+  expect(targeted.refGet).toHaveBeenCalledTimes(count);
+  expect(maxInFlight).toBeGreaterThan(1);
+  expect(maxInFlight).toBeLessThanOrEqual(16);
+});
+
+it('rejects Trash measurement on real IndexedDB lookup errors and succeeds on retry', async () => {
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'trashed-rec',
+      size: 999,
+      source: { kind: 'recording', recordingId: 'rec-1' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+  ]);
+
+  const ownerFailureDb = createTargetedAssetDb({
+    onOwnerGet: async () => {
+      throw new Error('IndexedDB owner read failed');
+    },
+  });
+  mocks.initDB.mockResolvedValueOnce(ownerFailureDb.db);
+  await expect(getLibraryTrashStorageBytes()).rejects.toThrow('IndexedDB owner read failed');
+  expect(ownerFailureDb.refGet).not.toHaveBeenCalled();
+
+  const refFailureDb = createTargetedAssetDb({
+    owners: [{ assetId: 'asset-1', ownerKind: 'recording', ownerId: 'rec-1', role: 'body' }],
+    onRefGet: async () => {
+      throw new Error('IndexedDB ref read failed');
+    },
+  });
+  mocks.initDB.mockResolvedValueOnce(refFailureDb.db);
+  await expect(getLibraryTrashStorageBytes()).rejects.toThrow('IndexedDB ref read failed');
+
+  const retryDb = createTargetedAssetDb({
+    owners: [{ assetId: 'asset-1', ownerKind: 'recording', ownerId: 'rec-1', role: 'body' }],
+    refs: [createRef('asset-1', 42)],
+  });
+  mocks.initDB.mockResolvedValueOnce(retryDb.db);
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(42);
+});
+
+it('stops targeted Trash asset lookups on AbortSignal cancellation without partial results', async () => {
+  const initAbort = new AbortController();
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'trashed-stored',
+      size: 999,
+      source: { kind: 'stored-asset', assetId: 'asset-1' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+  ]);
+  const initDb = createTargetedAssetDb({ refs: [createRef('asset-1', 17)] });
+  mocks.initDB.mockImplementationOnce(async () => {
+    initAbort.abort();
+    return initDb.db;
+  });
+  await expect(getLibraryTrashStorageBytes({ signal: initAbort.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(initDb.transaction).not.toHaveBeenCalled();
+
+  const ownerAbort = new AbortController();
+  mocks.listMediaLibrary.mockResolvedValue(
+    Array.from({ length: 20 }, (_, index) => ({
+      id: `trashed-rec-${index}`,
+      size: 999,
+      source: { kind: 'recording', recordingId: `rec-${index}` },
+      lifecycle: { storageClass: 'library', trashedAt: index + 1 },
+    }))
+  );
+  const ownerAbortDb = createTargetedAssetDb({
+    onOwnerGet: async (key) => {
+      ownerAbort.abort();
+      await Promise.resolve();
+      return { assetId: `asset-${key[1]}`, ownerKind: key[0], ownerId: key[1], role: key[2] };
+    },
+  });
+  mocks.initDB.mockResolvedValueOnce(ownerAbortDb.db);
+  await expect(getLibraryTrashStorageBytes({ signal: ownerAbort.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(ownerAbortDb.ownerGet.mock.calls.length).toBeLessThan(20);
+  expect(ownerAbortDb.refGet).not.toHaveBeenCalled();
+
+  const refAbort = new AbortController();
+  mocks.listMediaLibrary.mockResolvedValue(
+    Array.from({ length: 20 }, (_, index) => ({
+      id: `trashed-stored-${index}`,
+      size: 999,
+      source: { kind: 'stored-asset', assetId: `asset-${index}` },
+      lifecycle: { storageClass: 'library', trashedAt: index + 1 },
+    }))
+  );
+  const refAbortDb = createTargetedAssetDb({
+    onRefGet: async (assetId) => {
+      refAbort.abort();
+      await Promise.resolve();
+      return createRef(assetId, 10);
+    },
+  });
+  mocks.initDB.mockResolvedValueOnce(refAbortDb.db);
+  await expect(getLibraryTrashStorageBytes({ signal: refAbort.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(refAbortDb.refGet.mock.calls.length).toBeLessThan(20);
 });

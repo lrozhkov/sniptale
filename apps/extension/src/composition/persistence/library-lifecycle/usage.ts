@@ -16,8 +16,10 @@ import {
 } from '../scenario/projects';
 import { listStoredScenarioStepEditorDocuments } from '../scenario/editor-documents';
 import { parseAssetOwner, parseAssetRef, type AssetOwner, type AssetRef } from '../assets';
-import { ASSET_OWNERS_STORE, ASSET_REFS_STORE } from '../infrastructure/indexed-db/core';
+import { ASSET_OWNERS_STORE, ASSET_REFS_STORE, initDB } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
+import { readUntilIndexedDbTransactionEnds } from '../infrastructure/indexed-db/transaction';
+import { runWithPersistenceMutationPermit } from '../infrastructure/mutation-barrier';
 
 export interface LibraryStorageUsage {
   draftsBytes: number;
@@ -80,7 +82,7 @@ async function measureLibraryStorageUsage(
       ? listStoredImageWorkspaces()
       : recoverAndListStoredImageWorkspaces(),
     listAggregatePresentations(),
-    loadAssetUsageAuthority(),
+    trashOnly ? Promise.resolve(null) : loadAssetUsageAuthority(),
   ]);
   options.signal?.throwIfAborted();
   const usage: LibraryStorageUsage = {
@@ -91,6 +93,8 @@ async function measureLibraryStorageUsage(
   };
   const countedPhysicalAssetIds = new Set<string>();
   const countedTrashAssetIds = new Set<string>();
+  const pendingTrashAssetIds = new Set<string>();
+  const pendingTrashOwnerKeys = new Map<string, AssetOwnerLookupKey>();
   const addBytes = (size: number, storageClass: StorageClass, trashed: boolean) => {
     const safeSize = Math.max(0, size);
     usage.totalBytes += safeSize;
@@ -101,6 +105,10 @@ async function measureLibraryStorageUsage(
   const encoder = new TextEncoder();
   const jsonBytes = (value: unknown) => encoder.encode(JSON.stringify(value)).byteLength;
   const addPhysicalAsset = (assetId: string, storageClass: StorageClass, trashed: boolean) => {
+    if (!assetAuthority) {
+      if (trashed) pendingTrashAssetIds.add(assetId);
+      return;
+    }
     const size = assetAuthority.refsById.get(assetId)?.size ?? 0;
     if (trashed && !countedTrashAssetIds.has(assetId)) {
       countedTrashAssetIds.add(assetId);
@@ -123,13 +131,22 @@ async function measureLibraryStorageUsage(
     const trashed = entry.lifecycle?.trashedAt !== undefined;
     if (!entry.source) addBytes(entry.size, storageClass, trashed);
     else {
-      for (const assetId of resolveMediaPhysicalAssetIds(entry, assetAuthority)) {
-        addPhysicalAsset(assetId, storageClass, trashed);
+      if (assetAuthority) {
+        for (const assetId of resolveMediaPhysicalAssetIds(entry, assetAuthority)) {
+          addPhysicalAsset(assetId, storageClass, trashed);
+        }
+      } else if (trashed) {
+        const { assetIds, ownerKeys } = getMediaPhysicalAssetLinks(entry);
+        for (const assetId of assetIds) pendingTrashAssetIds.add(assetId);
+        for (const key of ownerKeys) {
+          pendingTrashOwnerKeys.set(ownerDomainKey(key[0], key[1], key[2]), key);
+        }
       }
       if (entry.source.kind === 'screenshot') addBytes(entry.size, storageClass, trashed);
     }
     if (entry.hasThumbnail) {
       const thumbnail = await getMediaThumbnail(entry.id);
+      options.signal?.throwIfAborted();
       if (thumbnail) addBytes(thumbnail.blob.size, storageClass, trashed);
     }
   }
@@ -153,6 +170,7 @@ async function measureLibraryStorageUsage(
     const trashed = entry.lifecycle?.trashedAt !== undefined;
     addBytes(jsonBytes(entry.project), storageClass, trashed);
     const legacyThumbnail = await getMediaThumbnail(`video-project:${entry.id}`);
+    options.signal?.throwIfAborted();
     if (legacyThumbnail) {
       addBytes(legacyThumbnail.blob.size, storageClass, trashed);
     }
@@ -225,7 +243,24 @@ async function measureLibraryStorageUsage(
     if (presentation.previewBlob) addBytes(presentation.previewBlob.size, storageClass, trashed);
   }
   options.signal?.throwIfAborted();
+  if (trashOnly) {
+    usage.trashBytes += await measureTargetedPhysicalAssetBytes(
+      pendingTrashOwnerKeys.values(),
+      pendingTrashAssetIds,
+      options.signal
+    );
+    options.signal?.throwIfAborted();
+  }
   return usage;
+}
+
+const MAX_CONCURRENT_TRASH_ASSET_READS = 16;
+
+type AssetOwnerLookupKey = [ownerKind: string, ownerId: string, role: string];
+
+interface MediaPhysicalAssetLinks {
+  assetIds: string[];
+  ownerKeys: AssetOwnerLookupKey[];
 }
 
 interface AssetUsageAuthority {
@@ -247,36 +282,105 @@ async function loadAssetUsageAuthority(): Promise<AssetUsageAuthority> {
   };
 }
 
+async function measureTargetedPhysicalAssetBytes(
+  ownerKeys: Iterable<AssetOwnerLookupKey>,
+  assetIds: Iterable<string>,
+  signal?: AbortSignal
+): Promise<number> {
+  signal?.throwIfAborted();
+  const uniqueOwnerKeys = Array.from(ownerKeys);
+  const resolvedAssetIds = new Set<string>(assetIds);
+  if (uniqueOwnerKeys.length === 0 && resolvedAssetIds.size === 0) return 0;
+
+  const db = await initDB();
+  signal?.throwIfAborted();
+  return runWithPersistenceMutationPermit(async () => {
+    signal?.throwIfAborted();
+    const transaction = db.transaction([ASSET_OWNERS_STORE, ASSET_REFS_STORE], 'readonly');
+    const bytes = await readUntilIndexedDbTransactionEnds(transaction, async () => {
+      const ownerStore = transaction.objectStore(ASSET_OWNERS_STORE);
+      await visitAssetReadBatches(
+        uniqueOwnerKeys,
+        (key) => ownerStore.get(key),
+        (value) => {
+          const owner = parseAssetOwner(value);
+          if (owner) resolvedAssetIds.add(owner.assetId);
+        },
+        signal
+      );
+
+      let totalBytes = 0;
+      const refStore = transaction.objectStore(ASSET_REFS_STORE);
+      await visitAssetReadBatches(
+        [...resolvedAssetIds],
+        (assetId) => refStore.get(assetId),
+        (value) => {
+          const ref = parseAssetRef(value);
+          if (ref) totalBytes += ref.size;
+        },
+        signal
+      );
+      return totalBytes;
+    });
+    signal?.throwIfAborted();
+    return bytes;
+  });
+}
+
+async function visitAssetReadBatches<Key>(
+  keys: readonly Key[],
+  read: (key: Key) => Promise<unknown>,
+  visit: (value: unknown) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  const size = MAX_CONCURRENT_TRASH_ASSET_READS;
+  for (let offset = 0; offset < keys.length; offset += size) {
+    signal?.throwIfAborted();
+    const rows = await Promise.all(keys.slice(offset, offset + size).map(read));
+    signal?.throwIfAborted();
+    rows.forEach(visit);
+  }
+}
+
+function getMediaPhysicalAssetLinks(
+  entry: Awaited<ReturnType<typeof listMediaLibrary>>[number]
+): MediaPhysicalAssetLinks {
+  if (!entry.source) return { assetIds: [], ownerKeys: [] };
+  if (entry.source.kind === 'stored-asset') {
+    return { assetIds: [entry.source.assetId], ownerKeys: [] };
+  }
+  if (entry.source.kind === 'web-snapshot') {
+    return {
+      assetIds: [],
+      ownerKeys: [
+        ['web-snapshot', entry.source.snapshotId, 'package'],
+        ['web-snapshot', entry.source.snapshotId, 'screenshot'],
+      ],
+    };
+  }
+  if (entry.source.kind === 'recording') {
+    return { assetIds: [], ownerKeys: [['recording', entry.source.recordingId, 'body']] };
+  }
+  if (entry.source.kind === 'project-export') {
+    return { assetIds: [], ownerKeys: [['project-export', entry.source.exportId, 'body']] };
+  }
+  if (entry.source.kind === 'project-asset') {
+    return { assetIds: [], ownerKeys: [['project-asset', entry.source.projectAssetId, 'body']] };
+  }
+  return { assetIds: [], ownerKeys: [] };
+}
+
 function resolveMediaPhysicalAssetIds(
   entry: Awaited<ReturnType<typeof listMediaLibrary>>[number],
   authority: AssetUsageAuthority
 ): string[] {
-  if (entry.source.kind === 'web-snapshot') {
-    return [
-      authority.ownersByDomainKey.get(
-        ownerDomainKey('web-snapshot', entry.source.snapshotId, 'package')
-      ),
-      authority.ownersByDomainKey.get(
-        ownerDomainKey('web-snapshot', entry.source.snapshotId, 'screenshot')
-      ),
-    ].flatMap((owner) => (owner ? [owner.assetId] : []));
+  const { assetIds, ownerKeys } = getMediaPhysicalAssetLinks(entry);
+  const resolved = [...assetIds];
+  for (const [ownerKind, ownerId, role] of ownerKeys) {
+    const owner = authority.ownersByDomainKey.get(ownerDomainKey(ownerKind, ownerId, role));
+    if (owner) resolved.push(owner.assetId);
   }
-  if (entry.source.kind === 'stored-asset') return [entry.source.assetId];
-  const owner =
-    entry.source.kind === 'recording'
-      ? authority.ownersByDomainKey.get(
-          ownerDomainKey('recording', entry.source.recordingId, 'body')
-        )
-      : entry.source.kind === 'project-export'
-        ? authority.ownersByDomainKey.get(
-            ownerDomainKey('project-export', entry.source.exportId, 'body')
-          )
-        : entry.source.kind === 'project-asset'
-          ? authority.ownersByDomainKey.get(
-              ownerDomainKey('project-asset', entry.source.projectAssetId, 'body')
-            )
-          : undefined;
-  return owner ? [owner.assetId] : [];
+  return resolved;
 }
 
 function ownerDomainKey(ownerKind: string, ownerId: string, role: string): string {
