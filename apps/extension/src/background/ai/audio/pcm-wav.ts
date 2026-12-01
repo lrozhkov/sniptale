@@ -1,7 +1,7 @@
 export const PCM_WAV_HEADER_BYTES = 44;
 const PCM_SAMPLE_RATE = 24_000;
 const PCM_BYTES_PER_SAMPLE = 2;
-const RIFF_SIGNATURES = new Set(['RIFF', 'RIFX', 'RF64']);
+const RIFF_SIGNATURES: readonly string[] = ['RIFF', 'RIFX', 'RF64'];
 
 /** This wire profile is S16LE/24 kHz/mono; declared alternatives are not reinterpreted. */
 export function isSupportedPcmContentType(contentType: string | null): boolean {
@@ -61,7 +61,7 @@ function isSupportedPcmFormat(view: DataView, offset: number, size: number): boo
  */
 export function extractPcmSamples(payload: Uint8Array<ArrayBuffer>): Uint8Array<ArrayBuffer> {
   const signature = readFourCc(payload, 0);
-  if (signature === null || !RIFF_SIGNATURES.has(signature)) return payload;
+  if (signature === null || !RIFF_SIGNATURES.includes(signature)) return payload;
   const view = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
   if (
     signature !== 'RIFF' ||

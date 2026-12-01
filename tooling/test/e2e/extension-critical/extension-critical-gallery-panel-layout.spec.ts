@@ -452,7 +452,8 @@ for (const variant of [
             await width.press('Home');
             await width.press('End');
             const retainedEditBlock = dialog.locator(
-              `[data-ui="gallery.videoReview.sourceLane"] [data-ui="gallery.videoReview.editBlock"][data-review-removal-key="${editIdentity}"]`
+              '[data-ui="gallery.videoReview.sourceLane"] ' +
+                `[data-ui="gallery.videoReview.editBlock"][data-review-removal-key="${editIdentity}"]`
             );
             await expect(retainedEditBlock).toHaveCount(1);
             await expect(retainedEditBlock).toHaveAttribute('data-review-snap-start', snapStart!);

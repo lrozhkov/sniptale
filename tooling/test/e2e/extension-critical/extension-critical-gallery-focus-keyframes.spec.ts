@@ -500,7 +500,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     }
   });
 
-  test(`edits selected Focus keyframe pose, outgoing transition, and Cursor Motion point easing (${viewport.name})`, async ({
+  test(`edits Focus keyframe pose, transition, and Cursor Motion easing (${viewport.name})`, async ({
     page,
   }, info) => {
     await page.setViewportSize(viewport.size);
@@ -909,7 +909,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   });
 }
 
-test('fits the Focus point drawer at 523/524/525px, preserves manual keys under Follow, and handles Cut-hidden keys (1920x900)', async ({
+test('fits the Focus drawer at 523/524/525px and handles Follow and Cut-hidden keys (1920x900)', async ({
   page,
 }, info) => {
   const locale = 'en';

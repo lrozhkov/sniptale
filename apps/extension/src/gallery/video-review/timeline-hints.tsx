@@ -20,7 +20,7 @@ const TOOLBAR_HINT_ATTRS = [
   'data-suppressed-advanced',
 ];
 
-const NAMEABLE_TAGS = new Set([
+const NAMEABLE_TAGS: readonly string[] = [
   'A',
   'AREA',
   'ARTICLE',
@@ -43,9 +43,9 @@ const NAMEABLE_TAGS = new Set([
   'SUMMARY',
   'TABLE',
   'TEXTAREA',
-]);
+];
 
-const NON_NAMEABLE_ROLES = new Set([
+const NON_NAMEABLE_ROLES: readonly string[] = [
   '',
   'caption',
   'code',
@@ -61,16 +61,16 @@ const NON_NAMEABLE_ROLES = new Set([
   'subscript',
   'suggestion',
   'superscript',
-]);
+];
 
 function supportsAriaLabel(node: Element): boolean {
   const role = node.getAttribute('role')?.trim().toLowerCase();
   if (role !== undefined) {
     const primaryRole = role.split(/\s+/)[0] ?? '';
-    return Boolean(primaryRole) && !NON_NAMEABLE_ROLES.has(primaryRole);
+    return Boolean(primaryRole) && !NON_NAMEABLE_ROLES.includes(primaryRole);
   }
   if (node.tagName === 'A' || node.tagName === 'AREA') return node.hasAttribute('href');
-  return NAMEABLE_TAGS.has(node.tagName);
+  return NAMEABLE_TAGS.includes(node.tagName);
 }
 
 function getSuppressedTrackContent(target: Element): Element | null {

@@ -463,7 +463,7 @@ export function layoutAnimationArrow(
   };
 }
 
-const CONNECTOR_SIDES: ReadonlySet<string> = new Set(['left', 'right', 'top', 'bottom']);
+const CONNECTOR_SIDES: readonly string[] = ['left', 'right', 'top', 'bottom'];
 const CONNECTOR_EPSILON = 1e-6;
 
 /** Deterministic unit-shaft connector leaving the selected panel edge outside the plate to the fixed tip. */
@@ -495,7 +495,7 @@ export function layoutAnimationConnector(input: {
     box.height <= 0 ||
     width <= 0 ||
     width > 128 ||
-    !CONNECTOR_SIDES.has(side) ||
+    !CONNECTOR_SIDES.includes(side) ||
     bend < 0 ||
     bend > 100 ||
     markerRadius < 0 ||

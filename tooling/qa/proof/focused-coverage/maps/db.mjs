@@ -88,7 +88,7 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/database-migrations.ts',
     exclusive: true,
     reason:
-      'Migration fixtures, branch integration and source-style admission prove retained bytes, retry, future-version refusal and malformed prototype refusal.',
+      'Branch and Style migration tests prove retained bytes, retry, and future-version and invalid-prototype refusal.',
     testFiles: [
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/schema-contracts.test.ts',
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.fixture.test.ts',

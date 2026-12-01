@@ -33,9 +33,7 @@ const RASTER_EFFECTS_VARIANT: PreviewPipelineVariant = {
   tint: false,
 };
 const RASTER_EFFECTS_KEY = previewPipelineKey(RASTER_EFFECTS_VARIANT);
-const RASTER_EFFECTS_VARIANTS: ReadonlyMap<string, PreviewPipelineVariant> = new Map([
-  [RASTER_EFFECTS_KEY, RASTER_EFFECTS_VARIANT],
-]);
+const RASTER_EFFECTS_VARIANTS = [[RASTER_EFFECTS_KEY, RASTER_EFFECTS_VARIANT]] as const;
 function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat) {
   type Entry = { advisory: boolean; promise: Promise<GPURenderPipeline> };
   const modules = new Map<string, GPUShaderModule>();
@@ -99,7 +97,7 @@ function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat)
   return {
     has: (key: string) => pipelines.has(key),
     prepare: async (
-      variants: ReadonlyMap<string, PreviewPipelineVariant>,
+      variants: Iterable<readonly [string, PreviewPipelineVariant]>,
       options?: { advisory?: boolean; retryAdvisory?: () => void }
     ) => {
       let settled = false;

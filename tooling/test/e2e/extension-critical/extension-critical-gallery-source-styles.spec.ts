@@ -340,7 +340,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     }
   });
 
-  test(`+Style authoring, independent per-interval vs base appearance, Undo/Redo and reopen (${viewport.name})`, async ({
+  test(`authors Style independently of base appearance, with Undo/Redo and reopen (${viewport.name})`, async ({
     page,
   }, info) => {
     const host = await startHostServer();
@@ -551,7 +551,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     }
   });
 
-  test(`drag/resize selected Style, peer collisions and coexistence with Cut/Speed/Freeze/Transition (${viewport.name})`, async ({
+  test(`drags and resizes Style around peer, Cut, Speed, Freeze and Transition intervals (${viewport.name})`, async ({
     page,
   }, info) => {
     const host = await startHostServer();
@@ -970,7 +970,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   });
 }
 
-test('Focus + content/viewport text across Style padding/header border and exported frame comparison (1920x900)', async ({
+test('exports Focus and content/viewport text across a Style padding and header edge (1920x900)', async ({
   page,
 }, info) => {
   test.setTimeout(180_000);

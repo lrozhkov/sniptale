@@ -77,7 +77,15 @@ export const DEFAULT_QUICK_EDIT_CURSOR_STYLE = Object.freeze({
   shadow: true,
 });
 
-const appearanceFields = new Set(['mode', 'set', 'shape', 'size', 'color', 'outline', 'shadow']);
+const appearanceFields: readonly string[] = [
+  'mode',
+  'set',
+  'shape',
+  'size',
+  'color',
+  'outline',
+  'shadow',
+];
 
 function isCursorAppearanceMode(value: unknown): value is QuickEditCursorAppearanceMode {
   return value === 'inherit' || value === 'dynamic' || value === 'fixed';
@@ -139,7 +147,10 @@ export function isQuickEditCursorMotionPathInherited(
 export function parseQuickEditCursorAppearance(value: unknown): QuickEditCursorAppearance | null {
   if (!isRecord(value)) return null;
   const keys = Object.keys(value);
-  if (keys.length !== appearanceFields.size || keys.some((key) => !appearanceFields.has(key)))
+  if (
+    keys.length !== appearanceFields.length ||
+    keys.some((key) => !appearanceFields.includes(key))
+  )
     return null;
   const { mode, set, shape, size, color, outline, shadow } = value;
   if (
@@ -186,7 +197,7 @@ const DYNAMIC_DRAG_MIN_HOLD_SECONDS = 0.12;
 const DYNAMIC_DRAG_MIN_DISTANCE_SQ = 0.0001;
 const DYNAMIC_MAX_HOLD_SECONDS = 10;
 
-const POINTER_TARGET_KINDS = new Set([
+const POINTER_TARGET_KINDS: readonly string[] = [
   'button',
   'link',
   'checkbox',
@@ -198,7 +209,7 @@ const POINTER_TARGET_KINDS = new Set([
   'slider',
   'tab',
   'menuitem',
-]);
+];
 
 /** True when a recorded cursor sample has a finite, visible, observed normalized point. */
 function isObservedRecordedCursorSample(
@@ -424,7 +435,7 @@ export function resolveDynamicCursorShape(
     const candidateShape: 'text' | 'pointer' | null =
       target.kind === 'text-field' || target.kind === 'number-field'
         ? 'text'
-        : POINTER_TARGET_KINDS.has(target.kind)
+        : POINTER_TARGET_KINDS.includes(target.kind)
           ? 'pointer'
           : null;
     if (!candidateShape) continue;

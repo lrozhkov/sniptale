@@ -43,11 +43,15 @@ const transitionGroups = [
   ['Distort', 'distort warp glitch pixelate noise displace'],
 ] as const;
 
-const transitionDescriptors = new Map(GL_TRANSITIONS.map((entry) => [entry.name, entry]));
+const transitionDescriptors = Object.freeze(
+  Object.fromEntries(GL_TRANSITIONS.map((entry) => [entry.name, entry]))
+);
 
 /** Shared preset drawer metadata (preview sample, groups, search keywords) for Cut and Style transitions. */
 function transitionPresetDetails(value: string) {
-  const descriptor = transitionDescriptors.get(value);
+  const descriptor = Object.hasOwn(transitionDescriptors, value)
+    ? transitionDescriptors[value]
+    : undefined;
   const sample =
     value === 'dissolve'
       ? 'Dissolve'

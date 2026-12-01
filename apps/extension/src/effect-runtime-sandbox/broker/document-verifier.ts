@@ -22,13 +22,13 @@ import {
 const VERIFIER_REQUEST_TYPE = 'sniptale:effect-runtime:verifier-request';
 const VERIFIER_RESPONSE_TYPE = 'sniptale:effect-runtime:verifier-response';
 const VERIFIER_RESPONSE_KEYS = ['digest', 'document', 'job', 'type'] as const;
-const RESOURCE_MIME_TYPES = new Set([
+const RESOURCE_MIME_TYPES: readonly string[] = [
   'font/otf',
   'font/ttf',
   'image/jpeg',
   'image/png',
   'image/webp',
-]);
+];
 
 export type EffectRuntimeDocumentVerificationResult =
   | { document: AnimationTemplate; ok: true }
@@ -69,7 +69,7 @@ function isVerifiedResource(value: unknown): boolean {
   return (
     typeof value['path'] === 'string' &&
     typeof mimeType === 'string' &&
-    RESOURCE_MIME_TYPES.has(mimeType) &&
+    RESOURCE_MIME_TYPES.includes(mimeType) &&
     isFiniteNumber(value['byteLength']) &&
     typeof value['sha256'] === 'string' &&
     typeof value['base64'] === 'string'

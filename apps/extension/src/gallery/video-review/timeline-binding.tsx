@@ -775,13 +775,13 @@ function reviewSelectableTracks(
   };
 }
 
-const GALLERY_BUILTIN_STANDALONE_IDS = new Set([
+const GALLERY_BUILTIN_STANDALONE_IDS: readonly string[] = [
   'sniptale-leader-labels',
   'sniptale-arrow',
   'sniptale-chapters',
   'sniptale-title',
   'sniptale-lower-third',
-]);
+];
 
 /** Source-qualified tool state is disposable; the annotation command owns resource acquisition and history. */
 function useAnnotationPlacement(props: TimelineBindingProps) {
@@ -799,7 +799,7 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
                   document.enabled !== false &&
                   document.kind === 'standalone' &&
                   (item.entry.source !== 'builtin' ||
-                    GALLERY_BUILTIN_STANDALONE_IDS.has(document.id))
+                    GALLERY_BUILTIN_STANDALONE_IDS.includes(document.id))
               )
               .map((document) => ({
                 value: JSON.stringify([

@@ -63,40 +63,46 @@ const identity = (value: unknown): value is string =>
 const isKeyEasing = (value: unknown): value is QuickEditFocusKeyEasing =>
   value === 'linear' || value === 'ease-in-out' || value === 'hold';
 
-const hasOnlyKeys = (value: Record<string, unknown>, allowed: ReadonlySet<string>) =>
-  Object.keys(value).every((key) => allowed.has(key));
+const hasOnlyKeys = (value: Record<string, unknown>, allowed: readonly string[]) =>
+  Object.keys(value).every((key) => allowed.includes(key));
 
-const AREA_FIELDS = new Set(['x', 'y', 'width', 'height']);
-const TRANSFORM_FIELDS = new Set(['scale', 'centerX', 'centerY']);
-const MOTION_BLUR_FIELDS = new Set(['enabled', 'strength']);
-const SPOTLIGHT_FIELDS = new Set(['area', 'effect', 'strength', 'blur', 'roundness']);
-const LENS_FIELDS = new Set([
+const AREA_FIELDS: readonly string[] = ['x', 'y', 'width', 'height'];
+const TRANSFORM_FIELDS: readonly string[] = ['scale', 'centerX', 'centerY'];
+const MOTION_BLUR_FIELDS: readonly string[] = ['enabled', 'strength'];
+const SPOTLIGHT_FIELDS: readonly string[] = ['area', 'effect', 'strength', 'blur', 'roundness'];
+const LENS_FIELDS: readonly string[] = [
   'area',
   'magnification',
   'lensOptics',
   'lensShape',
   'lensEdgeWidth',
   'roundness',
-]);
-const BORDER_FIELDS = new Set(['area', 'color', 'width', 'roundness', 'style']);
-const PERSPECTIVE_FIELDS = new Set(['enabled', 'rotateX', 'rotateY', 'rotateZ', 'strength']);
-const DEPTH_FIELDS = new Set(['enabled', 'mode', 'x', 'y', 'width', 'softness', 'strength']);
-const CURSOR_COMPOSITION_FIELDS = new Set(['mode', 'amount', 'smoothness']);
+];
+const BORDER_FIELDS: readonly string[] = ['area', 'color', 'width', 'roundness', 'style'];
+const PERSPECTIVE_FIELDS: readonly string[] = [
+  'enabled',
+  'rotateX',
+  'rotateY',
+  'rotateZ',
+  'strength',
+];
+const DEPTH_FIELDS: readonly string[] = [
+  'enabled',
+  'mode',
+  'x',
+  'y',
+  'width',
+  'softness',
+  'strength',
+];
+const CURSOR_COMPOSITION_FIELDS: readonly string[] = ['mode', 'amount', 'smoothness'];
 
-const KEY_FIELDS: Record<QuickEditFocusFamily, ReadonlySet<string>> = {
-  zoom: new Set(['id', 'at', 'family', 'transition', 'transform', 'motionBlur']),
-  spotlight: new Set(['id', 'at', 'family', 'transition', 'spotlight']),
-  lens: new Set(['id', 'at', 'family', 'transition', 'spotlight']),
-  border: new Set(['id', 'at', 'family', 'transition', 'border']),
-  '3d': new Set([
-    'id',
-    'at',
-    'family',
-    'transition',
-    'perspective',
-    'depthOfField',
-    'cursorComposition',
-  ]),
+const KEY_FIELDS: Record<QuickEditFocusFamily, readonly string[]> = {
+  zoom: ['id', 'at', 'family', 'transition', 'transform', 'motionBlur'],
+  spotlight: ['id', 'at', 'family', 'transition', 'spotlight'],
+  lens: ['id', 'at', 'family', 'transition', 'spotlight'],
+  border: ['id', 'at', 'family', 'transition', 'border'],
+  '3d': ['id', 'at', 'family', 'transition', 'perspective', 'depthOfField', 'cursorComposition'],
 };
 
 function parseZoomKeyTransform(value: unknown): QuickEditCameraTransform | null {

@@ -368,12 +368,12 @@ const effectIcons = {
   delay: Repeat2,
   reverb: Waves,
 };
-const presetIcons = new Map<string, LucideIcon>([
+const presetIcons: readonly (readonly [string, LucideIcon])[] = [
   ['builtin:speech', Mic],
   ['builtin:telephone', Phone],
   ['builtin:echo', Repeat2],
   ['builtin:room', Waves],
-]);
+];
 
 const effectGroups = {
   eq: 'Frequency',
@@ -451,7 +451,9 @@ export function ReviewAudioPresetControls(
               ),
             ],
           }))}
-          icon={({ value: id }) => presetIcons.get(id) ?? AudioLines}
+          icon={({ value: id }) =>
+            presetIcons.find(([presetId]) => presetId === id)?.[1] ?? AudioLines
+          }
           choose={({ value: id }) => choose(id)}
           prepare={({ value: id }) =>
             materializeAudioProcessingPreset(

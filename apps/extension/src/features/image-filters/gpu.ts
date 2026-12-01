@@ -40,7 +40,7 @@ interface StaticProgramReuseKey extends SourceImageFilterReuseKeyBase {
   readonly programSteps: readonly SourceFilterStep[];
 }
 export type SourceImageFilterReuseKey = FixedSingleSharpenReuseKey | StaticProgramReuseKey;
-const STATIC_STEP_KINDS = new Set<string>([
+const STATIC_STEP_KINDS: readonly string[] = [
   'color',
   'kawase',
   'threshold',
@@ -52,7 +52,7 @@ const STATIC_STEP_KINDS = new Set<string>([
   'sharpen',
   'pixelate',
   'vignette',
-]);
+];
 function isSingleSharpenProgram(program: SourceImageFilterProgram): boolean {
   if (
     program.steps.length !== 1 ||
@@ -92,7 +92,7 @@ function isStaticSourceImageFilterProgram(program: SourceImageFilterProgram): bo
     return false;
   return program.steps.every(
     (step) =>
-      STATIC_STEP_KINDS.has(step.kind) &&
+      STATIC_STEP_KINDS.includes(step.kind) &&
       (step.input === -1 ||
         (Number.isSafeInteger(step.input) &&
           step.input >= 0 &&

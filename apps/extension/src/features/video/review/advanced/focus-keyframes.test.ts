@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_CAMERA_DEPTH,
   DEFAULT_CAMERA_PERSPECTIVE,
+  DEFAULT_CURSOR_COMPOSITION,
   cameraSpatialMotionPose,
 } from '../../project/motion/spatial';
 import {
@@ -179,6 +180,13 @@ describe('parseQuickEditFocusKeys', () => {
       },
     ];
     expect(parseQuickEditFocusKeys(lensKeys, 'lens')).toEqual(lensKeys);
+    const lensEnd = lensKeys[1]!;
+    expect(
+      parseQuickEditFocusKeys(
+        [lensKeys[0], { ...lensEnd, spotlight: { ...lensEnd.spotlight, effect: 'dim' } }],
+        'lens'
+      )
+    ).toBeNull();
 
     const borderKeys: QuickEditBorderFocusKey[] = [
       {
@@ -235,6 +243,34 @@ describe('parseQuickEditFocusKeys', () => {
       zoomKey(`k-${i}`, i / MAX_QUICK_EDIT_FOCUS_KEYS, 1.5)
     );
     expect(parseQuickEditFocusKeys(overCap, 'zoom')).toBeNull();
+  });
+
+  it('rejects unknown fields in each nested 3D key setting', () => {
+    const key: QuickEditSpatialFocusKey = {
+      id: 'key-3d',
+      at: 0.5,
+      family: '3d',
+      perspective: DEFAULT_CAMERA_PERSPECTIVE,
+      depthOfField: DEFAULT_CAMERA_DEPTH,
+      cursorComposition: DEFAULT_CURSOR_COMPOSITION,
+    };
+    expect(parseQuickEditFocusKeys([key], '3d')).toEqual([key]);
+
+    expect(
+      parseQuickEditFocusKeys([{ ...key, perspective: { ...key.perspective, extra: true } }], '3d')
+    ).toBeNull();
+    expect(
+      parseQuickEditFocusKeys(
+        [{ ...key, depthOfField: { ...DEFAULT_CAMERA_DEPTH, extra: true } }],
+        '3d'
+      )
+    ).toBeNull();
+    expect(
+      parseQuickEditFocusKeys(
+        [{ ...key, cursorComposition: { ...DEFAULT_CURSOR_COMPOSITION, extra: true } }],
+        '3d'
+      )
+    ).toBeNull();
   });
 
   it('rejects empty, duplicate, unordered, terminal-transition, or mismatched keys', () => {

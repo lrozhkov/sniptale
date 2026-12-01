@@ -378,7 +378,8 @@ test('timeline toolbar A exposes batch audio commands to a mouse', async ({ page
     const positions = () =>
       toolbar
         .locator(
-          '[data-toolbar-transport], [data-ui="gallery.videoReview.openExport"], [data-ui="gallery.videoReview.moreActions"]'
+          '[data-toolbar-transport], [data-ui="gallery.videoReview.openExport"], ' +
+            '[data-ui="gallery.videoReview.moreActions"]'
         )
         .evaluateAll((nodes) =>
           nodes.map((node) => {
