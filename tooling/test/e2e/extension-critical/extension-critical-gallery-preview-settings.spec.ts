@@ -433,9 +433,21 @@ for (const variant of [variants[0], variants[1]]) {
           .getByRole('button', { name: label(key), exact: true });
       const resolution = field('gallery.videoReview.previewResolution');
       const frameRate = field('gallery.videoReview.previewFrameRate');
-      const rateBounds = await frameRate.boundingBox();
-      const resolutionBounds = await resolution.boundingBox();
-      expect(resolutionBounds?.height).toBe(rateBounds?.height);
+      const fieldAlignmentError = async () => {
+        const [resolutionBox, frameRateBox] = await Promise.all([
+          resolution.boundingBox(),
+          frameRate.boundingBox(),
+        ]);
+        if (!resolutionBox || !frameRateBox) return Infinity;
+        const resolutionRight = resolutionBox.x + resolutionBox.width;
+        const frameRateRight = frameRateBox.x + frameRateBox.width;
+        return Math.max(
+          Math.abs(resolutionBox.height - frameRateBox.height),
+          Math.abs(resolutionBox.width - frameRateBox.width),
+          Math.abs(resolutionRight - frameRateRight)
+        );
+      };
+      await expect.poll(fieldAlignmentError).toBeLessThanOrEqual(0.5);
       await resolution.click();
       const choice = page.getByRole('option', { name: '360p', exact: true });
       await expect(choice).toBeVisible();
@@ -451,7 +463,6 @@ for (const variant of [variants[0], variants[1]]) {
         const handle = review.locator('[data-ui="gallery.videoReview.resizeInspector"]');
         const handleBox = (await handle.boundingBox())!;
         const initial = (await inspector.boundingBox())!;
-        const triggerWidth = (await resolution.boundingBox())!.width;
         const x = handleBox.x + handleBox.width / 2;
         const y = handleBox.y + 20;
         await page.mouse.move(x, y);
@@ -461,11 +472,11 @@ for (const variant of [variants[0], variants[1]]) {
         await expect
           .poll(async () => (await inspector.boundingBox())!.width)
           .toBeGreaterThan(initial.width + 180);
-        expect((await resolution.boundingBox())!.width).toBeCloseTo(triggerWidth, 0);
+        await expect.poll(fieldAlignmentError).toBeLessThanOrEqual(0.5);
         await page.screenshot({ path: info.outputPath('preview-wide-value.png'), fullPage: false });
       }
-      await resolution.click();
-      await expect(choice).toBeVisible();
+      await resolution.press('ArrowDown');
+      await expect(choice).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(choice).toBeHidden();
       await expect(resolution).toBeFocused();
