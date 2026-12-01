@@ -119,36 +119,53 @@ export interface CanvasComment {
   };
 }
 
+/** Commit-time anchor and timing preservation flags recorded on source edit operations. */
+export interface ReviewEditPolicyFlags {
+  /** Commit-time policy; absent on historical operations with fixed result-time focus. */
+  preserveFocusAnchors?: true;
+  /** New non-destructive policy; absent historical operations keep their recorded replay behavior. */
+  preserveUnderCuts?: true;
+  /** Retains the authored visual intervals when CUT changes. */
+  preserveVisualAnchors?: true;
+  /** Retains authored annotation text intervals when CUT changes; absent on legacy history. */
+  preserveAnnotationTextAnchors?: true;
+  /** Retains authored keyboard/mouse intervals when CUT changes; absent on legacy history. */
+  preserveInteractionAnchors?: true;
+  /** Retains authored camera points and visibility when Cut changes. */
+  preserveWebcamAnchors?: true;
+  /** Preserves whole voiceover records in source coordinates; playback alone is projected. */
+  preserveVoiceoverAnchors?: true;
+  /** Anchors non-hold music and imported voiceover clips across CUT changes; absent on legacy history. */
+  preserveAudioAnchors?: true;
+  /** Text follows native voiceover timing only for operations that record this policy. */
+  preserveTextAnchors?: true;
+  /** Result-time text keeps offsets inside inserted holds; absent on legacy history. */
+  preserveResultText?: true;
+  /** New Speed commands restore native sample timing before applying their absolute rate. */
+  normalizeVoiceoverTempo?: true;
+}
+
+/** One atomic source edit deletion step inside an `editBatch` operation. */
+export interface ReviewEditBatchDeleteStep {
+  before: ReviewEdit;
+  after: null;
+}
+
 /** One user commit; before/after values make linear undo deterministic after a restart. */
 export type ReviewOperation = { id: string; at: number } & (
   | { target: 'annotation'; before: ReviewAnnotation | null; after: ReviewAnnotation | null }
-  | {
+  | ({
       target: 'edit';
       before: ReviewEdit | null;
       after: ReviewEdit | null;
-      /** Commit-time policy; absent on historical operations with fixed result-time focus. */
-      preserveFocusAnchors?: true;
-      /** New non-destructive policy; absent historical operations keep their recorded replay behavior. */
-      preserveUnderCuts?: true;
-      /** Retains the authored visual intervals when CUT changes. */
-      preserveVisualAnchors?: true;
-      /** Retains authored annotation text intervals when CUT changes; absent on legacy history. */
-      preserveAnnotationTextAnchors?: true;
-      /** Retains authored keyboard/mouse intervals when CUT changes; absent on legacy history. */
-      preserveInteractionAnchors?: true;
-      /** Retains authored camera points and visibility when Cut changes. */
-      preserveWebcamAnchors?: true;
-      /** Preserves whole voiceover records in source coordinates; playback alone is projected. */
-      preserveVoiceoverAnchors?: true;
-      /** Anchors non-hold music and imported voiceover clips across CUT changes; absent on legacy history. */
-      preserveAudioAnchors?: true;
-      /** Text follows native voiceover timing only for operations that record this policy. */
-      preserveTextAnchors?: true;
-      /** Result-time text keeps offsets inside inserted holds; absent on legacy history. */
-      preserveResultText?: true;
-      /** New Speed commands restore native sample timing before applying their absolute rate. */
-      normalizeVoiceoverTempo?: true;
-    }
+    } & ReviewEditPolicyFlags)
+  | ({
+      /** Atomic batch deletion of 2+ distinct source edits; single deletions stay `target: 'edit'`. */
+      target: 'editBatch';
+      before?: never;
+      after?: never;
+      operations: readonly ReviewEditBatchDeleteStep[];
+    } & ReviewEditPolicyFlags)
   | {
       target: 'canvasComment';
       before: CanvasComment | null;

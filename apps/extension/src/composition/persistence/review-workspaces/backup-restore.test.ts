@@ -27,6 +27,7 @@ import {
 } from '../../../features/video/review/advanced/defaults';
 import {
   replayReviewHistory,
+  reviewDocumentBaseline,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
 
@@ -80,6 +81,63 @@ it.each(['legacy', 'physical'] as const)(
     expect(drafts.delete).not.toHaveBeenCalled();
   }
 );
+
+it('round trips a Source deletion batch and its redo tail through portable backup', async () => {
+  const first = {
+    id: 'first-cut',
+    kind: 'cut' as const,
+    start: 0.1,
+    end: 0.4,
+    requestedStart: 0.1,
+    requestedEnd: 0.4,
+  };
+  const second = {
+    ...first,
+    id: 'second-cut',
+    start: 0.8,
+    end: 1.1,
+    requestedStart: 0.8,
+    requestedEnd: 1.1,
+  };
+  const native: VideoWorkspace = {
+    ...workspace,
+    cursor: 2,
+    history: [
+      { id: 'add-first', at: 1, target: 'edit', before: null, after: first },
+      { id: 'add-second', at: 2, target: 'edit', before: null, after: second },
+      {
+        id: 'delete-cuts',
+        at: 3,
+        target: 'editBatch',
+        operations: [
+          { before: first, after: null },
+          { before: second, after: null },
+        ],
+      },
+    ],
+  };
+  const portable = await readVideoReviewForBackup({
+    aggregateId: native.aggregateId,
+    sourceAssetId: native.sourceAssetId,
+    db: snapshotDatabase(workspaceStorageHead(native, []), undefined, workspaceStorageRows(native)),
+  });
+  const review = parsePortableVideoReview(portable, native.aggregateId);
+  const { workspace: restored } = prepareVideoReviewRestore({
+    review,
+    sourceAggregateId: native.aggregateId,
+    targetAggregateId: 'recording:restored-batch',
+    sourceAssetId: 'restored-local',
+  });
+  expect(restored.history).toEqual(native.history);
+  expect(restored.cursor).toBe(native.cursor);
+  const baseline = reviewDocumentBaseline(restored);
+  expect(
+    replayReviewHistory(restored.history, restored.cursor, restored.source, baseline).edits
+  ).toEqual([first, second]);
+  expect(
+    replayReviewHistory(restored.history, restored.cursor + 1, restored.source, baseline).edits
+  ).toEqual([]);
+});
 
 it('refuses corrupt or stale source state instead of silently dropping it from backup', async () => {
   const db = snapshotDatabase(workspace, undefined);

@@ -1366,3 +1366,70 @@ it('hands unpublished private bindings to the destination transaction', async ()
     })
   );
 });
+
+it('transfers review workspace containing editBatch history into native project via replayReviewHistory', async () => {
+  await mockRecordingProjectLoad();
+  getRecordingTelemetry.mockResolvedValue(undefined);
+  const { createQuickEditAdvancedState } =
+    await import('../../../features/video/review/advanced/defaults');
+  const { inspectVideoWorkspace } =
+    await import('../../../composition/persistence/review-workspaces/parser');
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const cutA = {
+    id: 'cut-a',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const cutB = {
+    id: 'cut-b',
+    kind: 'cut' as const,
+    start: 3,
+    end: 4,
+    requestedStart: 3,
+    requestedEnd: 4,
+  };
+  const rawWorkspace = {
+    aggregateId: 'recording:recording-1',
+    formatVersion: 1,
+    sourceAssetId: 'recording-body',
+    source: { size: 5, mimeType: 'video/webm', duration: 5, width: 1280, height: 720 },
+    revision: 4,
+    createdAt: 10,
+    updatedAt: 25,
+    history: [
+      { id: 'op-1', at: 11, target: 'edit', before: null, after: cutA },
+      { id: 'op-2', at: 12, target: 'edit', before: null, after: cutB },
+      {
+        id: 'op-3',
+        at: 13,
+        target: 'editBatch',
+        operations: [
+          { before: cutA, after: null },
+          { before: cutB, after: null },
+        ],
+      },
+    ],
+    cursor: 3,
+    advanced,
+  };
+  const admitted = inspectVideoWorkspace(rawWorkspace).workspace;
+  expect(admitted).not.toBeNull();
+  readVideoWorkspace.mockResolvedValue({ workspace: admitted!, draft: null });
+  ensureLibraryMediaAssetsMock.mockImplementation(async () => [
+    await importRecordingProjectAssetMock('recording-1'),
+  ]);
+  window.history.replaceState(
+    {},
+    '',
+    '/video-editor.html?review=recording%3Arecording-1' +
+      '&reviewRevision=4&reviewCreatedAt=10&reviewSourceAssetId=recording-body'
+  );
+  const result = await loadInitialProjectFromLocation();
+  expect(result.project).not.toBeNull();
+  expect(result.project!.duration).toBeCloseTo(5, 6);
+  expect(saveVideoProject).toHaveBeenCalledOnce();
+});

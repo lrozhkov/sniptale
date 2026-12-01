@@ -418,7 +418,7 @@ describe('video review history', () => {
   });
 
   it('rejects overlapping edits and a fully removed output, but permits adjacent edits', () => {
-    const cut: ReviewOperation = {
+    const cut: Extract<ReviewOperation, { target: 'edit' }> = {
       id: 'cut',
       at: 1,
       target: 'edit',
@@ -451,7 +451,14 @@ describe('video review history', () => {
         document,
         {
           ...cut,
-          after: { id: 'd', kind: 'cut', start: 4, end: 12, requestedStart: 4, requestedEnd: 12 },
+          after: {
+            id: 'd',
+            kind: 'cut' as const,
+            start: 4,
+            end: 12,
+            requestedStart: 4,
+            requestedEnd: 12,
+          },
         },
         source
       )
@@ -3329,4 +3336,107 @@ describe('webcam history through Cut', () => {
     expect(quickEditWebcamFrameAt(camera, 3, 12, 3)).toBeNull();
     expect(quickEditWebcamFrameAt(camera, 3.4, 12, 3.4)).not.toBeNull();
   });
+});
+
+it('replays editBatch atomically with one undo/redo and rolls back on mid-batch before-mismatch', () => {
+  const cut = {
+    id: 'cut-b',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-b',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const freeze = {
+    id: 'freeze-b',
+    kind: 'freeze' as const,
+    start: 8,
+    end: 8,
+    requestedStart: 8,
+    requestedEnd: 8,
+    duration: 1.5,
+    frameTime: 7.96,
+    frameDuration: 0.04,
+  };
+  const keepCut = {
+    id: 'cut-keep',
+    kind: 'cut' as const,
+    start: 10,
+    end: 11,
+    requestedStart: 10,
+    requestedEnd: 11,
+  };
+  const base = createQuickEditAdvancedContent();
+  base.zoom.enabled = true;
+  base.zoom.regions = [createQuickEditZoomRegion({ id: 'z1', at: 5, duration: 1 })];
+  const flags = {
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    preserveResultText: true as const,
+  };
+  const addOps: ReviewOperation[] = [
+    { id: 'add-1', at: 1, target: 'edit', before: null, after: cut, ...flags },
+    { id: 'add-2', at: 2, target: 'edit', before: null, after: speed, ...flags },
+    { id: 'add-3', at: 3, target: 'edit', before: null, after: freeze, ...flags },
+    { id: 'add-4', at: 4, target: 'edit', before: null, after: keepCut, ...flags },
+  ];
+  const beforeBatch = replayReviewHistory(addOps, 4, source, base);
+  expect(beforeBatch.edits.map((edit) => edit.id)).toEqual([
+    'cut-b',
+    'cut-keep',
+    'freeze-b',
+    'speed-b',
+  ]);
+
+  const batchOp: ReviewOperation = {
+    id: 'batch-del',
+    at: 5,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: speed, after: null },
+      { before: freeze, after: null },
+    ],
+    ...flags,
+  };
+  const sequentialOps: ReviewOperation[] = [
+    { id: 'seq-1', at: 5, target: 'edit', before: cut, after: null, ...flags },
+    { id: 'seq-2', at: 6, target: 'edit', before: speed, after: null, ...flags },
+    { id: 'seq-3', at: 7, target: 'edit', before: freeze, after: null, ...flags },
+  ];
+
+  const afterBatch = replayReviewHistory([...addOps, batchOp], 5, source, base);
+  const afterSequential = replayReviewHistory([...addOps, ...sequentialOps], 7, source, base);
+  expect(afterBatch.edits).toEqual([keepCut]);
+  expect(afterBatch).toEqual(afterSequential);
+
+  // Single undo restores all 3 edits and consistent advancedContent; single redo removes all 3 again.
+  const afterUndo = replayReviewHistory([...addOps, batchOp], 4, source, base);
+  expect(afterUndo).toEqual(beforeBatch);
+  const afterRedo = replayReviewHistory([...addOps, batchOp], 5, source, base);
+  expect(afterRedo).toEqual(afterBatch);
+
+  // Mid-batch before-mismatch throws ReviewHistoryError and leaves input document untouched.
+  const snapshotBeforeFailure = structuredClone(beforeBatch);
+  const failingBatch: ReviewOperation = {
+    id: 'batch-bad',
+    at: 6,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: { ...speed, rate: 4 as const }, after: null },
+    ],
+    ...flags,
+  };
+  expect(() => applyReviewOperation(beforeBatch, failingBatch, source)).toThrow(ReviewHistoryError);
+  expect(beforeBatch).toEqual(snapshotBeforeFailure);
 });

@@ -9,6 +9,7 @@ import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditSimpleEditPlanConflict,
 } from '../../features/video/review/advanced/effective';
+import { createReviewEditDeleteOperation } from '../../features/video/review/document';
 import { simpleEditConflictMessageKey } from './use-edits';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import {
@@ -122,13 +123,13 @@ export function ReviewTimelineBatchInspector({
             mimeType: 'video/webm',
             size: 1,
           };
-          const removeOps = selections
+          const selectedEdits = selections
             .filter(
               (item): item is Extract<ReviewSelection, { kind: 'edit' }> => item.kind === 'edit'
             )
             .map((item) => currentDocument.edits.find((edit) => edit.id === item.id))
-            .filter((edit): edit is NonNullable<typeof edit> => !!edit)
-            .map((before) => ({ before, after: null }));
+            .filter((edit): edit is NonNullable<typeof edit> => !!edit);
+          const removeOps = selectedEdits.map((before) => ({ before, after: null }));
           const conflict = resolveQuickEditSimpleEditPlanConflict({
             mode: activeMode,
             document: currentDocument,
@@ -137,6 +138,16 @@ export function ReviewTimelineBatchInspector({
           });
           if (conflict) {
             commands.setMessage(translate(simpleEditConflictMessageKey(conflict)));
+            return;
+          }
+          if (selections.every((item) => item.kind === 'edit')) {
+            const editOperation = createReviewEditDeleteOperation({
+              id: crypto.randomUUID(),
+              at: Date.now(),
+              edits: selectedEdits,
+            });
+            if (editOperation) await commands.session.commit(editOperation);
+            completed = true;
             return;
           }
           for (const item of selections) {

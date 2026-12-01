@@ -3005,6 +3005,437 @@ it('publishes v45 input Cut on first buffered save from raw v44 and refuses bad 
   expect(afterStale?.workspace.history.map((op) => op.id)).toEqual(['buf-input-cut']);
 });
 
+it('commits, reopens, compacts, and restores editBatch history with canonical flags', async () => {
+  const { replayReviewHistory, reviewDocumentBaseline } =
+    await import('../../../features/video/review/document');
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-s1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-s1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const afterCut = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 'seed-cut', at: 1, target: 'edit', before: null, after: cut },
+  });
+  const afterSpeed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: afterCut.workspace.revision,
+    expectedSourceAssetId: afterCut.workspace.sourceAssetId,
+    expectedGeneration: afterCut.workspace.generation,
+    operation: { id: 'seed-speed', at: 2, target: 'edit', before: null, after: speed },
+  });
+  const batched = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: afterSpeed.workspace.revision,
+    expectedSourceAssetId: afterSpeed.workspace.sourceAssetId,
+    expectedGeneration: afterSpeed.workspace.generation,
+    operation: {
+      id: 'batch-del-1',
+      at: 3,
+      target: 'editBatch',
+      operations: [
+        { before: cut, after: null },
+        { before: speed, after: null },
+      ],
+    },
+  });
+  expect(batched.workspace.cursor).toBe(3);
+  const lastOp = batched.workspace.history[2];
+  expect(lastOp).toMatchObject({
+    id: 'batch-del-1',
+    target: 'editBatch',
+    preserveFocusAnchors: true,
+    preserveResultText: true,
+    preserveWebcamAnchors: true,
+  });
+
+  // Reopen confirms persisted editBatch and single Undo / single Redo.
+  const reopened = await readVideoWorkspace(id);
+  expect(reopened?.workspace.cursor).toBe(3);
+  const replayed = replayReviewHistory(
+    reopened!.workspace.history,
+    reopened!.workspace.cursor,
+    reopened!.workspace.source,
+    reviewDocumentBaseline(reopened!.workspace)
+  );
+  expect(replayed.edits).toEqual([]);
+
+  const undone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: reopened!.workspace.revision,
+    expectedSourceAssetId: reopened!.workspace.sourceAssetId,
+    direction: 'undo',
+  });
+  expect(undone.workspace.cursor).toBe(2);
+  expect(
+    replayReviewHistory(
+      undone.workspace.history,
+      undone.workspace.cursor,
+      undone.workspace.source,
+      reviewDocumentBaseline(undone.workspace)
+    ).edits.map((edit) => edit.id)
+  ).toEqual(['cut-s1', 'speed-s1']);
+
+  const redone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: undone.workspace.revision,
+    expectedSourceAssetId: undone.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  expect(redone.workspace.cursor).toBe(3);
+
+  let retained = redone;
+  for (let index = 0; index < 50; index++) {
+    retained = await commitVideoWorkspace({
+      aggregateId: id,
+      expectedSourceAssetId: retained.workspace.sourceAssetId,
+      expectedRevision: retained.workspace.revision,
+      operation: {
+        ...operation,
+        id: `after-batch-${index}`,
+        after: { ...annotation, id: `note-${index}` },
+      },
+    });
+  }
+  const rolledOver = (await readVideoWorkspace(id))!;
+  expect(rolledOver.workspace.baseline?.edits).toEqual([]);
+  expect(rolledOver.workspace.history.map(({ id }) => id)).toEqual(
+    Array.from({ length: 50 }, (_, index) => `after-batch-${index}`)
+  );
+  expect(rolledOver.workspace.cursor).toBe(50);
+  const rawHead = rows.get('video_workspaces')!.get(id);
+  expect(rawHead).toMatchObject({ historyStart: expect.any(Number) });
+  expect((rawHead as { historyStart: number }).historyStart).toBeGreaterThan(0);
+  expect(inspectVideoWorkspace(rolledOver.workspace).document).toMatchObject({
+    edits: [],
+    annotations: expect.arrayContaining([expect.objectContaining({ id: 'note-49' })]),
+  });
+  const afterUndo = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: rolledOver.workspace.revision,
+    expectedSourceAssetId: rolledOver.workspace.sourceAssetId,
+    direction: 'undo',
+  });
+  expect(afterUndo.workspace.cursor).toBe(49);
+  const undoneDocument = inspectVideoWorkspace(afterUndo.workspace).document;
+  expect(undoneDocument?.edits).toEqual([]);
+  expect(undoneDocument?.annotations).toHaveLength(49);
+  const afterRedo = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: afterUndo.workspace.revision,
+    expectedSourceAssetId: afterUndo.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  expect(afterRedo.workspace.cursor).toBe(50);
+  expect(inspectVideoWorkspace(afterRedo.workspace).document).toEqual(
+    inspectVideoWorkspace(rolledOver.workspace).document
+  );
+});
+
+it('rejects stale concurrent editBatch write without partial deletion', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-c1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-c1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const s1 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 'c-cut', at: 1, target: 'edit', before: null, after: cut },
+  });
+  const s2 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s1.workspace.revision,
+    expectedSourceAssetId: s1.workspace.sourceAssetId,
+    expectedGeneration: s1.workspace.generation,
+    operation: { id: 'c-speed', at: 2, target: 'edit', before: null, after: speed },
+  });
+
+  // Two parallel writers share the same expectedRevision; CAS admits only the first.
+  const firstWrite = commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s2.workspace.revision,
+    expectedSourceAssetId: s2.workspace.sourceAssetId,
+    expectedGeneration: s2.workspace.generation,
+    operation: {
+      id: 'winner-note',
+      at: 3,
+      target: 'annotation',
+      before: null,
+      after: annotation,
+    },
+  });
+  const staleBatch = commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s2.workspace.revision,
+    expectedSourceAssetId: s2.workspace.sourceAssetId,
+    expectedGeneration: s2.workspace.generation,
+    operation: {
+      id: 'loser-batch',
+      at: 4,
+      target: 'editBatch',
+      operations: [
+        { before: cut, after: null },
+        { before: speed, after: null },
+      ],
+    },
+  });
+  const [r1, r2] = await Promise.allSettled([firstWrite, staleBatch]);
+  expect(r1.status).toBe('fulfilled');
+  expect(r2.status).toBe('rejected');
+  if (r2.status === 'rejected') expect(r2.reason).toMatchObject({ code: 'conflict' });
+
+  const stored = await readVideoWorkspace(id);
+  expect(stored?.workspace.history.map((op) => op.id)).toEqual(['c-cut', 'c-speed', 'winner-note']);
+});
+
+it('rejects delayed editBatch commit after workspace delete or backup restore', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-d1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-d1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const s1 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 'd-cut', at: 1, target: 'edit', before: null, after: cut },
+  });
+  const s2 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s1.workspace.revision,
+    expectedSourceAssetId: s1.workspace.sourceAssetId,
+    expectedGeneration: s1.workspace.generation,
+    operation: { id: 'd-speed', at: 2, target: 'edit', before: null, after: speed },
+  });
+
+  // Simulated backup restore with new generation at the same numeric revision rejects stale editBatch.
+  replaceLegacyWorkspaceFixture(rows, id, {
+    ...s2.workspace,
+    generation: 'restored-gen-2',
+  });
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s2.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: s2.workspace.generation,
+      operation: {
+        id: 'delayed-batch-after-restore',
+        at: 3,
+        target: 'editBatch',
+        operations: [
+          { before: cut, after: null },
+          { before: speed, after: null },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.history.map((op) => op.id)).toEqual([
+    'd-cut',
+    'd-speed',
+  ]);
+
+  // Deleting the workspace rejects a delayed editBatch with conflict without resurrecting it.
+  await deleteVideoWorkspaceProject(id, s2.workspace.revision);
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s2.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: 'restored-gen-2',
+      operation: {
+        id: 'delayed-batch-after-delete',
+        at: 4,
+        target: 'editBatch',
+        operations: [
+          { before: cut, after: null },
+          { before: speed, after: null },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect(await readVideoWorkspace(id)).toBeNull();
+});
+
+it('rejects stale editBatch against recreated workspace with same aggregateId', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-r1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-r1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  await deleteVideoWorkspaceProject(id, opened.workspace.revision);
+  const recreated = await openVideoWorkspace(id, source);
+  expect(recreated.workspace.revision).toBe(1);
+  expect(recreated.workspace.generation).not.toBe(opened.workspace.generation);
+
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: opened.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      operation: {
+        id: 'stale-recreated-batch',
+        at: 2,
+        target: 'editBatch',
+        operations: [
+          { before: cut, after: null },
+          { before: speed, after: null },
+        ],
+      },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.history).toEqual([]);
+});
+
+it('allows clean editBatch retry after conflict and blocks duplicate operation id', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const cut = {
+    id: 'cut-t1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-t1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const s1 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 't-cut', at: 1, target: 'edit', before: null, after: cut },
+  });
+  const s2 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s1.workspace.revision,
+    expectedSourceAssetId: s1.workspace.sourceAssetId,
+    expectedGeneration: s1.workspace.generation,
+    operation: { id: 't-speed', at: 2, target: 'edit', before: null, after: speed },
+  });
+  const batchOperation = {
+    id: 'retry-batch-op',
+    at: 3,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: speed, after: null },
+    ],
+  };
+
+  // First attempt fails with conflict (stale revision); retry on current revision succeeds cleanly.
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s1.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: s2.workspace.generation,
+      operation: batchOperation,
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+
+  const committed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s2.workspace.revision,
+    expectedSourceAssetId: s2.workspace.sourceAssetId,
+    expectedGeneration: s2.workspace.generation,
+    operation: batchOperation,
+  });
+  expect(committed.workspace.history.map((op) => op.id)).toEqual([
+    't-cut',
+    't-speed',
+    'retry-batch-op',
+  ]);
+
+  // Re-submitting the same operation id on the new revision is refused without duplication.
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: committed.workspace.revision,
+      expectedSourceAssetId: committed.workspace.sourceAssetId,
+      expectedGeneration: committed.workspace.generation,
+      operation: batchOperation,
+    })
+  ).rejects.toThrow();
+  expect((await readVideoWorkspace(id))?.workspace.history.map((op) => op.id)).toEqual([
+    't-cut',
+    't-speed',
+    'retry-batch-op',
+  ]);
+});
+
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.
 vi.mock('../../../features/editor-history/policy', async (load) => ({
   ...(await load<typeof import('../../../features/editor-history/policy')>()),

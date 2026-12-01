@@ -161,7 +161,7 @@ export function applyLocalReviewChange(
       throw new Error('Review draft is unavailable');
     }
     const operation =
-      change.operation.target === 'edit'
+      change.operation.target === 'edit' || change.operation.target === 'editBatch'
         ? { ...change.operation, ...CANONICAL_REVIEW_EDIT_FLAGS }
         : change.operation;
     workspace = {

@@ -15,6 +15,8 @@ import type {
   ReviewAnchor,
   ReviewAnnotation,
   ReviewEdit,
+  ReviewEditBatchDeleteStep,
+  ReviewEditPolicyFlags,
   ReviewOperation,
   ReviewRegion,
   ReviewSource,
@@ -398,6 +400,72 @@ export function reviewOperationEncodedBytes(operation: ReviewOperation): number 
   return bytes;
 }
 
+function parseReviewEditPolicyFlags(value: Record<string, unknown>): ReviewEditPolicyFlags | null {
+  if (value['preserveFocusAnchors'] !== undefined && value['preserveFocusAnchors'] !== true)
+    return null;
+  if (value['preserveVisualAnchors'] !== undefined && value['preserveVisualAnchors'] !== true)
+    return null;
+  if (
+    (value['preserveAnnotationTextAnchors'] !== undefined &&
+      value['preserveAnnotationTextAnchors'] !== true) ||
+    (value['preserveAnnotationTextAnchors'] === true && value['preserveVisualAnchors'] !== true)
+  )
+    return null;
+  if (
+    (value['preserveInteractionAnchors'] !== undefined &&
+      value['preserveInteractionAnchors'] !== true) ||
+    (value['preserveInteractionAnchors'] === true && value['preserveVisualAnchors'] !== true)
+  )
+    return null;
+  if (
+    value['preserveWebcamAnchors'] !== undefined &&
+    (value['preserveWebcamAnchors'] !== true || value['preserveVisualAnchors'] !== true)
+  )
+    return null;
+  if (value['preserveUnderCuts'] !== undefined && value['preserveUnderCuts'] !== true) return null;
+  if (value['preserveUnderCuts'] === true && value['preserveFocusAnchors'] !== true) return null;
+  if (value['preserveVoiceoverAnchors'] !== undefined && value['preserveVoiceoverAnchors'] !== true)
+    return null;
+  if (
+    (value['preserveAudioAnchors'] !== undefined && value['preserveAudioAnchors'] !== true) ||
+    (value['preserveAudioAnchors'] === true && value['preserveVoiceoverAnchors'] !== true)
+  )
+    return null;
+  if (value['preserveTextAnchors'] !== undefined && value['preserveTextAnchors'] !== true)
+    return null;
+  if (
+    (value['preserveResultText'] !== undefined && value['preserveResultText'] !== true) ||
+    (value['preserveResultText'] === true && value['preserveTextAnchors'] !== true)
+  )
+    return null;
+  if (
+    (value['normalizeVoiceoverTempo'] !== undefined && value['normalizeVoiceoverTempo'] !== true) ||
+    (value['normalizeVoiceoverTempo'] === true && value['preserveVoiceoverAnchors'] !== true)
+  )
+    return null;
+  return {
+    ...(value['preserveFocusAnchors'] === true ? { preserveFocusAnchors: true as const } : {}),
+    ...(value['preserveVisualAnchors'] === true ? { preserveVisualAnchors: true as const } : {}),
+    ...(value['preserveAnnotationTextAnchors'] === true
+      ? { preserveAnnotationTextAnchors: true as const }
+      : {}),
+    ...(value['preserveInteractionAnchors'] === true
+      ? { preserveInteractionAnchors: true as const }
+      : {}),
+    ...(value['preserveWebcamAnchors'] === true ? { preserveWebcamAnchors: true as const } : {}),
+    ...(value['preserveUnderCuts'] === true ? { preserveUnderCuts: true as const } : {}),
+    ...(value['preserveVoiceoverAnchors'] === true
+      ? { preserveVoiceoverAnchors: true as const }
+      : {}),
+    ...(value['preserveAudioAnchors'] === true ? { preserveAudioAnchors: true as const } : {}),
+    ...(value['preserveTextAnchors'] === true ? { preserveTextAnchors: true as const } : {}),
+    ...(value['preserveResultText'] === true ? { preserveResultText: true as const } : {}),
+    ...(value['normalizeVoiceoverTempo'] === true
+      ? { normalizeVoiceoverTempo: true as const }
+      : {}),
+  };
+}
+
 /** Parses both undo values, preserving no unvalidated extension properties. */
 function parseReviewOperationValue(value: unknown, duration: number): ReviewOperation | null {
   if (!isRecord(value) || !identity(value['id']) || !finite(value['at']) || value['at'] < 0)
@@ -424,77 +492,40 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       (!before && !after)
     )
       return null;
-    if (value['preserveFocusAnchors'] !== undefined && value['preserveFocusAnchors'] !== true)
-      return null;
-    if (value['preserveVisualAnchors'] !== undefined && value['preserveVisualAnchors'] !== true)
-      return null;
-    if (
-      (value['preserveAnnotationTextAnchors'] !== undefined &&
-        value['preserveAnnotationTextAnchors'] !== true) ||
-      (value['preserveAnnotationTextAnchors'] === true && value['preserveVisualAnchors'] !== true)
-    )
-      return null;
-    if (
-      (value['preserveInteractionAnchors'] !== undefined &&
-        value['preserveInteractionAnchors'] !== true) ||
-      (value['preserveInteractionAnchors'] === true && value['preserveVisualAnchors'] !== true)
-    )
-      return null;
-    if (
-      value['preserveWebcamAnchors'] !== undefined &&
-      (value['preserveWebcamAnchors'] !== true || value['preserveVisualAnchors'] !== true)
-    )
-      return null;
-    if (value['preserveUnderCuts'] !== undefined && value['preserveUnderCuts'] !== true)
-      return null;
-    if (value['preserveUnderCuts'] === true && value['preserveFocusAnchors'] !== true) return null;
-    if (
-      value['preserveVoiceoverAnchors'] !== undefined &&
-      value['preserveVoiceoverAnchors'] !== true
-    )
-      return null;
-    if (
-      (value['preserveAudioAnchors'] !== undefined && value['preserveAudioAnchors'] !== true) ||
-      (value['preserveAudioAnchors'] === true && value['preserveVoiceoverAnchors'] !== true)
-    )
-      return null;
-    if (value['preserveTextAnchors'] !== undefined && value['preserveTextAnchors'] !== true)
-      return null;
-    if (
-      (value['preserveResultText'] !== undefined && value['preserveResultText'] !== true) ||
-      (value['preserveResultText'] === true && value['preserveTextAnchors'] !== true)
-    )
-      return null;
-    if (
-      (value['normalizeVoiceoverTempo'] !== undefined &&
-        value['normalizeVoiceoverTempo'] !== true) ||
-      (value['normalizeVoiceoverTempo'] === true && value['preserveVoiceoverAnchors'] !== true)
-    )
-      return null;
+    const flags = parseReviewEditPolicyFlags(value);
+    if (!flags) return null;
     return {
       ...metadata,
       target: 'edit',
       before,
       after,
-      ...(value['preserveFocusAnchors'] === true ? { preserveFocusAnchors: true as const } : {}),
-      ...(value['preserveVisualAnchors'] === true ? { preserveVisualAnchors: true as const } : {}),
-      ...(value['preserveAnnotationTextAnchors'] === true
-        ? { preserveAnnotationTextAnchors: true as const }
-        : {}),
-      ...(value['preserveInteractionAnchors'] === true
-        ? { preserveInteractionAnchors: true as const }
-        : {}),
-      ...(value['preserveWebcamAnchors'] === true ? { preserveWebcamAnchors: true as const } : {}),
-      ...(value['preserveUnderCuts'] === true ? { preserveUnderCuts: true as const } : {}),
-      ...(value['preserveVoiceoverAnchors'] === true
-        ? { preserveVoiceoverAnchors: true as const }
-        : {}),
-      ...(value['preserveAudioAnchors'] === true ? { preserveAudioAnchors: true as const } : {}),
-      ...(value['preserveTextAnchors'] === true ? { preserveTextAnchors: true as const } : {}),
-      ...(value['preserveResultText'] === true ? { preserveResultText: true as const } : {}),
-      ...(value['normalizeVoiceoverTempo'] === true
-        ? { normalizeVoiceoverTempo: true as const }
-        : {}),
+      ...flags,
+    };
+  }
+  if (value['target'] === 'editBatch') {
+    const rawOperations = value['operations'];
+    if (!Array.isArray(rawOperations) || rawOperations.length < 2) return null;
+    const flags = parseReviewEditPolicyFlags(value);
+    if (!flags) return null;
+    const operations: ReviewEditBatchDeleteStep[] = [];
+    const seenIds = new Set<string>();
+    for (const step of rawOperations) {
+      if (
+        !isRecord(step) ||
+        Object.keys(step).some((key) => key !== 'before' && key !== 'after') ||
+        step['after'] !== null
+      )
+        return null;
+      const before = parseEdit(step['before'], duration);
+      if (!before || seenIds.has(before.id)) return null;
+      seenIds.add(before.id);
+      operations.push({ before, after: null });
+    }
+    return {
+      ...metadata,
+      target: 'editBatch',
+      operations,
+      ...flags,
     };
   }
   if (value['target'] === 'canvasComment') {

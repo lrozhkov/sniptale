@@ -791,6 +791,13 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
     );
   if (operation.target === 'sourceAudio')
     return translate('gallery.videoReview.audioOriginal', locale);
+  if (operation.target === 'editBatch') {
+    const labels = new Set<string>();
+    for (const step of operation.operations) {
+      labels.add(actionCaption('Removed', translate(editLabels[step.before.kind], locale), locale));
+    }
+    return [...labels].join(' · ');
+  }
   const edit = operation.target === 'edit' ? (operation.after ?? operation.before) : null;
   const subject = translate(
     edit

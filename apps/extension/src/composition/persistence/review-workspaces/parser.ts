@@ -237,9 +237,13 @@ function parseWorkspace(
   if (completeBaseline === null || (!complete && 'baseline' in value)) return null;
   const admitted = parseWorkspaceHistory(value['history'], source, report, operationLifetime);
   if (!admitted) return null;
+  const isEditOperation = (
+    operation: ReviewOperation
+  ): operation is Extract<ReviewOperation, { target: 'edit' | 'editBatch' }> =>
+    operation.target === 'edit' || operation.target === 'editBatch';
   if (
     admitted.history.some(
-      (operation) => operation.target === 'edit' && operation.preserveAnnotationTextAnchors === true
+      (operation) => isEditOperation(operation) && operation.preserveAnnotationTextAnchors === true
     ) &&
     (!isRecord(value['advanced']) ||
       !supportsAdvancedSchema(value['advanced']['schemaVersion'], 43) ||
@@ -253,7 +257,7 @@ function parseWorkspace(
   }
   if (
     admitted.history.some(
-      (operation) => operation.target === 'edit' && operation.preserveAudioAnchors === true
+      (operation) => isEditOperation(operation) && operation.preserveAudioAnchors === true
     ) &&
     (!isRecord(value['advanced']) ||
       !supportsAdvancedSchema(value['advanced']['schemaVersion'], 44) ||
@@ -267,7 +271,7 @@ function parseWorkspace(
   }
   if (
     admitted.history.some(
-      (operation) => operation.target === 'edit' && operation.preserveInteractionAnchors === true
+      (operation) => isEditOperation(operation) && operation.preserveInteractionAnchors === true
     ) &&
     (!isRecord(value['advanced']) ||
       !supportsAdvancedSchema(value['advanced']['schemaVersion'], 45) ||
@@ -281,7 +285,7 @@ function parseWorkspace(
   }
   if (
     admitted.history.some(
-      (operation) => operation.target === 'edit' && operation.preserveWebcamAnchors === true
+      (operation) => isEditOperation(operation) && operation.preserveWebcamAnchors === true
     ) &&
     (!isRecord(value['advanced']) ||
       !supportsAdvancedSchema(value['advanced']['schemaVersion'], 46) ||

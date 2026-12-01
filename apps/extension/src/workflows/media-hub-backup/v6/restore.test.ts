@@ -63,7 +63,7 @@ vi.mock('../../../composition/persistence/gallery-saved-views', async (importOri
 import { createArchiveWriter } from '../../../composition/archive-transfer';
 import { createArchiveMemorySink } from '../../../composition/archive-transfer/test-support';
 import { runWithDurableAssetOperationRecovery } from '../../../composition/persistence/infrastructure/mutation-barrier';
-import { restoreMediaHubBackupV6 } from './restore';
+import { restoreMediaHubBackupV6, type ArchiveRootPublisher } from './restore';
 import { buildMediaHubBackupExportPlanV6, exportMediaHubBackupV6 } from './export';
 import { inspectMediaHubBackupV6 } from './inspect';
 import { createEditorDocumentFixture } from '../../../editor/document/page-session/document.test-support';
@@ -71,7 +71,18 @@ import { createPersistedEditorDocumentFixture } from '../../../composition/persi
 import { encodePortableEditorDocument } from './root-codecs/editor-document';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
-import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
+import {
+  replayReviewHistory,
+  reviewAdvancedContentBaseline,
+  reviewDocumentBaseline,
+} from '../../../features/video/review/document';
+import type { ReviewOperation } from '../../../features/video/review/types';
+import type { VideoWorkspace } from '../../../composition/persistence/review-workspaces/contracts';
+import {
+  prepareVideoReviewRestore,
+  putVideoReviewRestore,
+} from '../../../composition/persistence/review-workspaces/backup-restore';
+import { parsePortableMediaMetadata } from './root-codecs/media';
 import { createInternalObjectSegments } from './layout';
 
 const descriptor = {
@@ -848,8 +859,44 @@ function styleReviewMetadata() {
   };
 }
 
-it('restores Style favicons without staging transport PNGs', async () => {
-  const metadata = styleReviewMetadata();
+it('restores the Source batch redo tail and Style favicons from a ZIP', async () => {
+  const first = {
+    id: 'first-cut',
+    kind: 'cut' as const,
+    start: 0.1,
+    end: 0.4,
+    requestedStart: 0.1,
+    requestedEnd: 0.4,
+  };
+  const second = {
+    ...first,
+    id: 'second-cut',
+    start: 0.8,
+    end: 1.1,
+    requestedStart: 0.8,
+    requestedEnd: 1.1,
+  };
+  const history: ReviewOperation[] = [
+    { id: 'add-first', at: 1, target: 'edit', before: null, after: first },
+    { id: 'add-second', at: 2, target: 'edit', before: null, after: second },
+    {
+      id: 'delete-cuts',
+      at: 3,
+      target: 'editBatch',
+      operations: [
+        { before: first, after: null },
+        { before: second, after: null },
+      ],
+    },
+  ];
+  const style = styleReviewMetadata();
+  const metadata = {
+    ...style,
+    videoReview: {
+      ...style.videoReview,
+      workspace: { ...style.videoReview.workspace, cursor: 2, history },
+    },
+  };
   assertMetadataJson(metadata);
   const videoObject = {
     ...object,
@@ -891,9 +938,20 @@ it('restores Style favicons without staging transport PNGs', async () => {
     inspection: await inspectMediaHubBackupV6(file),
     session: currentSession,
   });
-  const publisher = {
+  const workspaces = { put: vi.fn<(value: VideoWorkspace) => Promise<void>>() };
+  const drafts = { put: vi.fn(), delete: vi.fn() };
+  const publisher: ArchiveRootPublisher = {
     profile: 'media:library-item',
-    publish: vi.fn(async () => {
+    publish: vi.fn(async ({ envelope }) => {
+      const { videoReview } = parsePortableMediaMetadata(envelope.metadata);
+      if (!videoReview) throw new Error('Video review missing from the inspected ZIP.');
+      const review = prepareVideoReviewRestore({
+        review: videoReview,
+        sourceAggregateId: descriptor.rootId,
+        targetAggregateId: 'restored-batch',
+        sourceAssetId: 'local-asset',
+      });
+      await putVideoReviewRestore({ review, workspaces, drafts });
       currentSession = {
         ...currentSession,
         committedRoots: ['media:library-item:one'],
@@ -905,6 +963,14 @@ it('restores Style favicons without staging transport PNGs', async () => {
   await expect(
     restoreMediaHubBackupV6({ file, operationId: 'restore-1', publishers: [publisher] })
   ).resolves.toMatchObject({ status: 'completed' });
+  const restored = workspaces.put.mock.calls[0]![0];
+  expect(restored).toMatchObject({ sourceAssetId: 'local-asset', cursor: 2, history });
+  const baseline = reviewDocumentBaseline(restored);
+  expect(replayReviewHistory(restored.history, 2, restored.source, baseline).edits).toEqual([
+    first,
+    second,
+  ]);
+  expect(replayReviewHistory(restored.history, 3, restored.source, baseline).edits).toEqual([]);
   expect(mocks.stage).toHaveBeenCalledWith(
     expect.objectContaining({
       envelope: expect.objectContaining({

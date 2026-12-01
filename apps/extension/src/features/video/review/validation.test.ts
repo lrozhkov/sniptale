@@ -1,6 +1,7 @@
 import { replayReviewHistory } from './document';
 import { expect, it } from 'vitest';
 import {
+  getAdmittedReviewOperation,
   parseReviewAnnotation,
   parseReviewDocumentBaseline,
   parseReviewOperation,
@@ -168,7 +169,10 @@ it('round-trips linked overlays: annotation link and placement survive parsing',
   const legacyOp = { id: 'op10', at: 3, target: 'canvasComment', before: null, after: legacy };
   expect(parseReviewOperation(legacyOp, 10)).toEqual(legacyOp);
   const parsedLegacy = parseReviewOperation(legacyOp, 10);
-  expect('annotationId' in ((parsedLegacy?.after ?? {}) as Record<string, unknown>)).toBe(false);
+  expect(parsedLegacy?.target).toBe('canvasComment');
+  if (parsedLegacy?.target === 'canvasComment') {
+    expect('annotationId' in ((parsedLegacy.after ?? {}) as Record<string, unknown>)).toBe(false);
+  }
   for (const patch of [{ annotationId: 42 }, { placement: 'side' }]) {
     expect(
       parseReviewOperation(
@@ -255,13 +259,22 @@ it('preserves the voiceover anchor policy and rejects invalid policy values', ()
 it('roundtrips per-cut transition intent while keeping legacy cuts unchanged', () => {
   const cut = { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 };
   const operation = { id: 'op', at: 1, target: 'edit', before: null, after: cut };
-  expect(parseReviewOperation(operation, source.duration)?.after).toEqual(cut);
+  expect(parseReviewOperation(operation, source.duration)).toMatchObject({
+    target: 'edit',
+    after: cut,
+  });
   for (const type of ['dissolve', 'fade-black']) {
     const after = { ...cut, transition: { type, before: 0.3, after: 0.7 } };
-    expect(parseReviewOperation({ ...operation, after }, source.duration)?.after).toEqual(after);
+    expect(parseReviewOperation({ ...operation, after }, source.duration)).toMatchObject({
+      target: 'edit',
+      after,
+    });
     expect(
-      parseReviewOperation({ ...operation, before: after, after: null }, source.duration)?.before
-    ).toEqual(after);
+      parseReviewOperation({ ...operation, before: after, after: null }, source.duration)
+    ).toMatchObject({
+      target: 'edit',
+      before: after,
+    });
   }
 });
 
@@ -285,7 +298,10 @@ it('rejects malformed cut transitions without silently dropping authored setting
     ).toBeNull();
   for (const before of [0, 60]) {
     const after = { ...cut, transition: { type: 'dissolve', before, after: 60 - before } };
-    expect(parseReviewOperation({ ...operation, after }, source.duration)?.after).toEqual(after);
+    expect(parseReviewOperation({ ...operation, after }, source.duration)).toMatchObject({
+      target: 'edit',
+      after,
+    });
   }
 });
 
@@ -296,8 +312,7 @@ it('preserves custom cut colors in history and rejects nonopaque or malformed co
   for (const color of ['#12abEF', '#123456ff']) {
     const after = { ...cut, transition: { ...transition, color } };
     const parsed = parseReviewOperation({ ...operation, after }, source.duration);
-    expect(parsed?.before).toEqual(operation.before);
-    expect(parsed?.after).toEqual(after);
+    expect(parsed).toMatchObject({ target: 'edit', before: operation.before, after });
   }
   for (const color of ['red', '#12345600', '#xyzxyz', '', null, 12]) {
     expect(
@@ -721,3 +736,87 @@ it.each(['preserveInteractionAnchors', 'preserveWebcamAnchors'])(
     expect(parseReviewOperation({ ...operation, preserveVisualAnchors: undefined }, 12)).toBeNull();
   }
 );
+
+it('parses editBatch delete operations, enforces bounds and flags, and accounts for encoded bytes', () => {
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const valid = {
+    id: 'batch-1',
+    at: 10,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: speed, after: null },
+    ],
+    preserveFocusAnchors: true,
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  };
+  const admitted = parseReviewOperation({ ...valid, unrelated: 'drop-me' }, 12);
+  expect(admitted).toEqual(valid);
+  expect(admitted && getAdmittedReviewOperation(admitted, 12)).toBe(admitted);
+  expect(admitted && getAdmittedReviewOperation(admitted, 10)).toBeNull();
+  expect(admitted && reviewOperationEncodedBytes(admitted)).toBe(
+    new TextEncoder().encode(JSON.stringify(valid)).byteLength
+  );
+
+  // Rejects fewer than 2 operations, duplicate before.id, non-null after, extra step keys, invalid flags.
+  expect(parseReviewOperation({ ...valid, operations: [] }, 12)).toBeNull();
+  expect(
+    parseReviewOperation({ ...valid, operations: [{ before: cut, after: null }] }, 12)
+  ).toBeNull();
+  expect(
+    parseReviewOperation(
+      {
+        ...valid,
+        operations: [
+          { before: cut, after: null },
+          { before: { ...speed, id: 'cut-1' }, after: null },
+        ],
+      },
+      12
+    )
+  ).toBeNull();
+  expect(
+    parseReviewOperation(
+      {
+        ...valid,
+        operations: [
+          { before: cut, after: cut },
+          { before: speed, after: null },
+        ],
+      },
+      12
+    )
+  ).toBeNull();
+  expect(
+    parseReviewOperation(
+      {
+        ...valid,
+        operations: [
+          { before: cut, after: null, extra: true },
+          { before: speed, after: null },
+        ],
+      },
+      12
+    )
+  ).toBeNull();
+  expect(parseReviewOperation({ ...valid, preserveVisualAnchors: undefined }, 12)).toBeNull();
+  expect(parseReviewOperation({ ...valid, preserveAudioAnchors: true }, 12)).toBeNull();
+});

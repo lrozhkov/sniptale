@@ -11,6 +11,7 @@ import {
   createQuickEditAdvancedContent,
 } from '../../features/video/review/advanced/defaults';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
 function ReviewTimelineBatchInspector(props: { state: FixtureState; duration: number }) {
@@ -181,7 +182,12 @@ it.each(['cut', 'freeze'] as const)(
       deleteAction: { current: null as (() => void) | null },
     };
     const commit = vi.fn(async (operation) => {
-      if (operation.target === 'edit')
+      if (operation.target === 'editBatch') {
+        const removed = new Set(
+          operation.operations.map((step: { before: { id: string } }) => step.before.id)
+        );
+        documentState.edits = documentState.edits.filter((edit) => !removed.has(edit.id));
+      } else if (operation.target === 'edit')
         documentState.edits = documentState.edits.filter((edit) => edit.id !== operation.before.id);
     });
     const state = {
@@ -423,7 +429,12 @@ it('protects hidden cut transitions during batch delete and clone', async () => 
     edits: [cutWithTransition, speedEdit] as ReviewEdit[],
   };
   const commit = vi.fn(async (operation) => {
-    if (operation.target === 'edit') {
+    if (operation.target === 'editBatch') {
+      const removed = new Set(
+        operation.operations.map((step: { before: { id: string } }) => step.before.id)
+      );
+      documentState.edits = documentState.edits.filter((edit) => !removed.has(edit.id));
+    } else if (operation.target === 'edit') {
       if (operation.after === null)
         documentState.edits = documentState.edits.filter((edit) => edit.id !== operation.before.id);
       else documentState.edits = [...documentState.edits, operation.after];
@@ -529,7 +540,8 @@ it('protects hidden cut transitions during batch delete and clone', async () => 
     });
     commit.mockClear();
     await act(async () => group.deleteAction.current!());
-    expect(commit).toHaveBeenCalledTimes(2);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit.mock.calls[0]?.[0]).toMatchObject({ target: 'editBatch' });
     expect(documentState.edits.some((edit) => edit.id === 'cut-join')).toBe(false);
     expect(documentState.edits.some((edit) => edit.id === 'speed-1')).toBe(false);
     expect(group.clear).toHaveBeenCalledOnce();
@@ -745,6 +757,148 @@ it('refuses Simple clone plans that shorten held result-domain music and allows 
     );
     expect(commit).toHaveBeenCalledTimes(2);
     expect(message).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('groups Source timeline deletes and preserves mixed selection and refusal behavior', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.zoom.regions = [createQuickEditZoomRegion({ id: 'z1', at: 0.5, duration: 1 })];
+  const speedEdit: ReviewEdit = {
+    id: 'speed-1',
+    kind: 'speed',
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+    rate: 2,
+    audio: 'speed',
+  };
+  const cutEdit: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 3,
+    end: 4,
+    requestedStart: 3,
+    requestedEnd: 4,
+  };
+  const freezeEdit: ReviewEdit = {
+    id: 'freeze-1',
+    kind: 'freeze',
+    start: 5,
+    end: 5,
+    requestedStart: 5,
+    requestedEnd: 5,
+    duration: 1,
+    frameTime: 4.96,
+    frameDuration: 0.04,
+  };
+  const documentState = {
+    advancedContent: structuredClone(advanced),
+    edits: [speedEdit, cutEdit, freezeEdit] as ReviewEdit[],
+    annotations: [],
+    canvasComments: [],
+  };
+  let failCommit = false;
+  const commit = vi.fn(async (operation) => {
+    if (failCommit) throw new Error('refused');
+    if (operation.target === 'editBatch') {
+      const removed = new Set(
+        operation.operations.map((step: { before: { id: string } }) => step.before.id)
+      );
+      documentState.edits = documentState.edits.filter((edit) => !removed.has(edit.id));
+    } else if (operation.target === 'edit' && operation.after === null) {
+      documentState.edits = documentState.edits.filter((edit) => edit.id !== operation.before.id);
+    } else if (operation.target === 'advancedContent') {
+      documentState.advancedContent = operation.after;
+    }
+  });
+  const group = {
+    keys: ['edit:speed-1', 'edit:cut-1'],
+    clear: vi.fn(),
+    captureModified: () => false,
+    deleteAction: { current: null as (() => void) | null },
+  };
+  const state = {
+    advanced,
+    snapshot: { document: documentState },
+    projected: { markers: [] },
+    cursorFocusKeys: [],
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: () => true,
+    flushAdvanced: vi.fn(),
+    run: async (action: () => Promise<void>) => {
+      try {
+        await action();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    session: { getSnapshot: () => ({ document: documentState }), commit },
+    setMessage: vi.fn(),
+  } as unknown as Parameters<typeof ReviewTimelineBatchInspector>[0]['state'];
+  const render = () =>
+    act(() =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext value={group}>
+          <ReviewTimelineBatchInspector state={state} duration={6} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+  const clickDelete = () =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionDelete"]'
+        )!
+        .click()
+    );
+  try {
+    // 1. Refusal on commit preserves source-only timeline selection and edits.
+    failCommit = true;
+    render();
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(group.clear).not.toHaveBeenCalled();
+    expect(documentState.edits.map((edit) => edit.id)).toEqual(['speed-1', 'cut-1', 'freeze-1']);
+
+    // 2. Source-only delete commits one editBatch and leaves independent freeze untouched.
+    failCommit = false;
+    commit.mockClear();
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit.mock.calls[0]?.[0]).toMatchObject({
+      target: 'editBatch',
+      operations: [
+        { before: speedEdit, after: null },
+        { before: cutEdit, after: null },
+      ],
+    });
+    expect(documentState.edits).toEqual([freezeEdit]);
+    expect(group.clear).toHaveBeenCalledTimes(1);
+
+    // 3. Mixed timeline selection (edit + zoom) preserves existing separate branch.
+    commit.mockClear();
+    group.clear.mockClear();
+    documentState.edits = [speedEdit, cutEdit, freezeEdit];
+    documentState.advancedContent = structuredClone(advanced);
+    group.keys = ['edit:cut-1', 'focus:z1'];
+    render();
+    await clickDelete();
+    expect(commit.mock.calls.map(([op]) => op.target)).toEqual(['edit', 'advancedContent']);
+    expect(documentState.edits.map((edit) => edit.id)).toEqual(['speed-1', 'freeze-1']);
+    expect(documentState.advancedContent.zoom.regions).toEqual([]);
+    expect(group.clear).toHaveBeenCalledTimes(1);
   } finally {
     act(() => root.unmount());
     host.remove();

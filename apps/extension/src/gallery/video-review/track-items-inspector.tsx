@@ -10,6 +10,7 @@ import type { useReviewAudio } from './use-review-audio';
 import { HistoryCheckbox } from './action-history-list';
 import { ReviewButton, reviewDeleteButtonClassName, reviewTimeLabel } from './controls';
 import { resolveQuickEditSimpleEditPlanConflict } from '../../features/video/review/advanced/effective';
+import { createReviewEditDeleteOperation } from '../../features/video/review/document';
 import { simpleEditConflictMessageKey } from './use-edits';
 import { reviewTrackItems, removeReviewTrackItems, type ReviewTrackItem } from './track-items';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
@@ -140,10 +141,10 @@ export function ReviewTrackItemsInspector(props: {
           const currentDocument = snapshot.document;
           const activeMode = snapshot.snapshot?.workspace?.advanced?.ui?.mode ?? advanced.ui.mode;
           const source = snapshot.snapshot?.workspace?.source ?? resource.source;
-          const operations = checked
+          const edits = checked
             .map((id) => currentDocument.edits.find((item) => item.id === id))
-            .filter((item): item is NonNullable<typeof item> => !!item)
-            .map((before) => ({ before, after: null }));
+            .filter((item): item is NonNullable<typeof item> => !!item);
+          const operations = edits.map((before) => ({ before, after: null }));
           const conflict = resolveQuickEditSimpleEditPlanConflict({
             mode: activeMode,
             document: currentDocument,
@@ -154,23 +155,19 @@ export function ReviewTrackItemsInspector(props: {
             commands.setMessage?.(translate(simpleEditConflictMessageKey(conflict)));
             return;
           }
-          for (const id of ids) {
-            const before = commands.session
-              .getSnapshot()
-              .document.edits.find((item) => item.id === id);
-            if (before)
-              await commands.session.commit({
-                id: crypto.randomUUID(),
-                at: Date.now(),
-                target: 'edit',
-                before,
-                after: null,
-              });
-          }
+          const operation = createReviewEditDeleteOperation({
+            id: crypto.randomUUID(),
+            at: Date.now(),
+            edits,
+          });
+          if (!operation) return;
+          await commands.session.commit(operation);
+          const removedIds = new Set(edits.map((item) => item.id));
+          setSelected((current) => current.filter((id) => !removedIds.has(id)));
         } else {
           const before = commands.session.getSnapshot().document.advancedContent;
           const after = removeReviewTrackItems(before, track, ids, resource.source.duration);
-          if (before !== after)
+          if (before !== after) {
             await commands.session.commit({
               id: crypto.randomUUID(),
               at: Date.now(),
@@ -178,6 +175,8 @@ export function ReviewTrackItemsInspector(props: {
               before,
               after,
             });
+            setSelected((current) => current.filter((id) => !ids.has(id)));
+          }
         }
       });
     } finally {

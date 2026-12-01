@@ -1651,3 +1651,100 @@ it('rejects over-budget v45 interaction projection in raw baseline and unapplied
     target: 'advancedContent',
   });
 });
+
+it('admits editBatch workspaces, enforces schema v43-v46 fences, and keeps legacy history intact', () => {
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-1',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const baseAdvanced = createQuickEditAdvancedState();
+  const project = {
+    name: 'Batch project',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const addCut = { id: 'op1', at: 1, target: 'edit', before: null, after: cut };
+  const addSpeed = { id: 'op2', at: 2, target: 'edit', before: null, after: speed };
+  const batchDelete = {
+    id: 'op3',
+    at: 3,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: speed, after: null },
+    ],
+    preserveFocusAnchors: true,
+    preserveUnderCuts: true,
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+    preserveInteractionAnchors: true,
+    preserveWebcamAnchors: true,
+    preserveVoiceoverAnchors: true,
+    preserveAudioAnchors: true,
+    preserveTextAnchors: true,
+    preserveResultText: true,
+    normalizeVoiceoverTempo: true,
+  };
+
+  // Admits current workspace with editBatch at active cursor and undone cursor.
+  for (const cursor of [2, 3]) {
+    const inspected = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseAdvanced,
+      history: [addCut, addSpeed, batchDelete],
+      cursor,
+    });
+    expect(inspected.failure).toBeNull();
+    expect(inspected.document?.edits.map((edit) => edit.id)).toEqual(
+      cursor === 3 ? [] : ['cut-1', 'speed-1']
+    );
+  }
+
+  // Enforces schemaVersion 43/44/45/46 fences on editBatch flags just like edit.
+  const fencedCases = [
+    { version: 42, flags: { preserveVisualAnchors: true, preserveAnnotationTextAnchors: true } },
+    { version: 43, flags: { preserveVoiceoverAnchors: true, preserveAudioAnchors: true } },
+    { version: 44, flags: { preserveVisualAnchors: true, preserveInteractionAnchors: true } },
+    { version: 45, flags: { preserveVisualAnchors: true, preserveWebcamAnchors: true } },
+  ] as const;
+  for (const { version, flags } of fencedCases) {
+    const rejected = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: { ...baseAdvanced, schemaVersion: version },
+      history: [
+        addCut,
+        addSpeed,
+        {
+          id: `batch-v${version}`,
+          at: 3,
+          target: 'editBatch',
+          operations: [
+            { before: cut, after: null },
+            { before: speed, after: null },
+          ],
+          ...flags,
+        },
+      ],
+      cursor: 3,
+    });
+    expect(rejected.workspace).toBeNull();
+    expect(rejected.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+  }
+});

@@ -230,6 +230,28 @@ it('admits Gallery camera split framing without changing version 89 rows, indexe
   });
 });
 
+it('admits Source batch history with a metadata-only upgrade from database 90', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 90
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 91);
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: source.indexes,
+    domainVersions: { ...source.domainVersions, mediaLibrary: 63 },
+  });
+  expect(buildDatabaseMigrationPlan(91, 90)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 90)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 62, to: 63 }],
+    toDatabaseVersion: 91,
+  });
+});
+
 it('pins the complete released beta fixture to the database and domain registries', () => {
   const fixtureVersions = SUPPORTED_BETA_DATABASE_FIXTURES.map(
     ({ databaseVersion }) => databaseVersion

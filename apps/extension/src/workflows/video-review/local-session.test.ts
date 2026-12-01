@@ -3,7 +3,11 @@ import { applyLocalReviewChange, prepareReviewSpeechTranscriptChange } from './l
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
-import { replayReviewHistory, reviewDocumentBaseline } from '../../features/video/review/document';
+import {
+  createReviewEditDeleteOperation,
+  replayReviewHistory,
+  reviewDocumentBaseline,
+} from '../../features/video/review/document';
 import {
   anchorReviewVoiceover,
   projectReviewVoiceover,
@@ -48,6 +52,57 @@ function document(snapshot: VideoWorkspaceSnapshot) {
 function commit(snapshot: VideoWorkspaceSnapshot, operation: ReviewOperation) {
   return applyLocalReviewChange(snapshot, { kind: 'commit', operation, consumeDraft: false });
 }
+
+it('keeps the existing local edit timing policy for a Source deletion batch', () => {
+  const first: ReviewEdit = {
+    id: 'first-cut',
+    kind: 'cut',
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+  };
+  const second: ReviewEdit = {
+    ...first,
+    id: 'second-cut',
+    start: 5,
+    end: 6,
+    requestedStart: 5,
+    requestedEnd: 6,
+  };
+  const opened = commit(initial(), {
+    id: 'add-first',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: first,
+  });
+  const withCuts = commit(opened, {
+    id: 'add-second',
+    at: 2,
+    target: 'edit',
+    before: null,
+    after: second,
+  });
+  const singleDeletes = [first, second].reduce(
+    (snapshot, before, index) =>
+      commit(snapshot, {
+        id: `delete-${index}`,
+        at: 3 + index,
+        target: 'edit',
+        before,
+        after: null,
+      }),
+    withCuts
+  );
+  const batch = createReviewEditDeleteOperation({ id: 'batch', at: 3, edits: [first, second] })!;
+  const grouped = commit(withCuts, batch);
+  expect(singleDeletes.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
+  expect(grouped.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
+  expect(document(grouped)).toEqual(document(singleDeletes));
+  const undone = applyLocalReviewChange(grouped, { kind: 'history', direction: 'undo' });
+  expect(document(undone)).toEqual(document(withCuts));
+});
 
 it.each([600, 1190])(
   'bounds the paused local buffer after an admitted legacy history mutation at cursor %i',

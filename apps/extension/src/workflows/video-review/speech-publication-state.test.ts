@@ -223,3 +223,52 @@ it('admits speech with its lane master off and acknowledges a receipt after late
   expect(deps.commitVideoWorkspace).toHaveBeenCalledOnce();
   expect(session.getSnapshot().snapshot.workspace.advanced.ui.tracks.originalAudio).toBe(false);
 });
+
+it('rejects publication rebase across uncommitted editBatch', async () => {
+  const { session, deps } = createRecognitionFixture(2);
+  const cut = {
+    id: 'cut-r',
+    kind: 'cut' as const,
+    start: 0.2,
+    end: 0.4,
+    requestedStart: 0.2,
+    requestedEnd: 0.4,
+  };
+  const speed = {
+    id: 'speed-r',
+    kind: 'speed' as const,
+    start: 0.6,
+    end: 1.0,
+    requestedStart: 0.6,
+    requestedEnd: 1.0,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  await session.commit({ id: 'seed-cut', at: 1, target: 'edit', before: null, after: cut });
+  await session.commit({ id: 'seed-speed', at: 2, target: 'edit', before: null, after: speed });
+  await session.saveBuffered();
+
+  const changes = publication(session);
+  const receipt = session.createSpeechPublicationReceipt();
+  const commit = deps.commitVideoWorkspace.getMockImplementation()!;
+  deps.commitVideoWorkspace.mockImplementationOnce(async (request) => {
+    await commit(request);
+    throw new Error('lost acknowledgement');
+  });
+  await expect(session.publishSpeechTranscripts(changes, receipt)).rejects.toThrow();
+
+  await session.commit({
+    id: 'own-batch-del',
+    at: 3,
+    target: 'editBatch',
+    operations: [
+      { before: cut, after: null },
+      { before: speed, after: null },
+    ],
+  });
+
+  await expect(session.publishSpeechTranscripts(changes, receipt)).rejects.toThrow('conflicts');
+  expect(session.getSnapshot().dirty).toBe(true);
+  expect(session.getSnapshot().document.edits).toEqual([]);
+  expect(deps.commitVideoWorkspace).toHaveBeenCalledOnce();
+});

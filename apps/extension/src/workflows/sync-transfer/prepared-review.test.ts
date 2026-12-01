@@ -5,6 +5,7 @@ import { buildProjectAssetMediaEntry } from '../../composition/persistence/media
 import { createProjectAssetEntry } from '../../composition/persistence/projects/index.test-support';
 import { workspace as reviewWorkspace } from '../../composition/persistence/review-workspaces/backup-restore.test-support';
 import { encodePortableReviewAssetRefs } from '../../composition/persistence/review-workspaces/asset-refs';
+import type { VideoWorkspace } from '../../composition/persistence/review-workspaces/contracts';
 import { materializeVideoWorkspaceProject } from '../../composition/persistence/review-workspaces/project-metadata';
 import { parsePreparedVideoReviewReplicaRoot } from '../../composition/persistence/sync-capture/prepared-review';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
@@ -31,7 +32,10 @@ function ref(assetId: string, mimeType = 'video/webm', size = 6): AssetRef {
   };
 }
 
-function fixture(archived = false) {
+function fixture(
+  archived = false,
+  authoring: Pick<VideoWorkspace, 'cursor' | 'history'> = reviewWorkspace
+) {
   const original = createProjectAssetEntry({
     id: 'source',
     assetId: 'local-original',
@@ -57,6 +61,8 @@ function fixture(archived = false) {
   const native = materializeVideoWorkspaceProject(
     {
       ...reviewWorkspace,
+      cursor: authoring.cursor,
+      history: authoring.history,
       aggregateId,
       advanced: {
         ...reviewWorkspace.advanced,
@@ -196,6 +202,49 @@ it.each([false, true])(
     expect(root.assets.some((asset) => asset.ref.assetId === 'local-original')).toBe(false);
   }
 );
+
+it('preserves a Source deletion batch in the synced review redo tail', async () => {
+  const first = {
+    id: 'first-cut',
+    kind: 'cut' as const,
+    start: 0.1,
+    end: 0.4,
+    requestedStart: 0.1,
+    requestedEnd: 0.4,
+  };
+  const second = {
+    ...first,
+    id: 'second-cut',
+    start: 0.8,
+    end: 1.1,
+    requestedStart: 0.8,
+    requestedEnd: 1.1,
+  };
+  const authoring: Pick<VideoWorkspace, 'cursor' | 'history'> = {
+    cursor: 2,
+    history: [
+      { id: 'add-first', at: 1, target: 'edit', before: null, after: first },
+      { id: 'add-second', at: 2, target: 'edit', before: null, after: second },
+      {
+        id: 'delete-cuts',
+        at: 3,
+        target: 'editBatch',
+        operations: [
+          { before: first, after: null },
+          { before: second, after: null },
+        ],
+      },
+    ],
+  };
+  const f = fixture(true, authoring);
+  const parsed = await parsePortableSyncRoot(f.envelope, f.sourceMediaId);
+  expect(parsed.kind).toBe('video-review');
+  const root = await preparePortableVideoReviewRoot({ ...f, expectedLocalGeneration: 0 });
+  const admitted = parsePreparedVideoReviewReplicaRoot(JSON.parse(JSON.stringify(root)));
+  expect(admitted).toEqual(root);
+  expect(admitted?.review.workspace.cursor).toBe(authoring.cursor);
+  expect(admitted?.review.workspace.history).toEqual(authoring.history);
+});
 
 it('allocates replacement private identities once in the prepared journal graph', async () => {
   const f = fixture(true);

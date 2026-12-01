@@ -776,7 +776,7 @@ function prepareCommittedOperation(
   const parsed = parseReviewOperation(args.operation, workspace.source.duration);
   if (!parsed) throw new VideoWorkspaceError('invalid');
   const operation =
-    parsed.target === 'edit'
+    parsed.target === 'edit' || parsed.target === 'editBatch'
       ? {
           ...parsed,
           ...CANONICAL_REVIEW_EDIT_FLAGS,
