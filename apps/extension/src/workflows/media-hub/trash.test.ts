@@ -18,6 +18,8 @@ const mocks = vi.hoisted(() => ({
   renameQuickEdit: vi.fn(),
   videos: vi.fn(),
   scenarios: vi.fn(),
+  scenarioHeads: vi.fn(),
+  readScenario: vi.fn(),
   exports: vi.fn(),
   deleteExport: vi.fn(),
   deleteThumbnail: vi.fn(),
@@ -78,6 +80,8 @@ vi.mock('../../composition/persistence/projects', () => ({
 }));
 vi.mock('../../composition/persistence/scenario/projects', () => ({
   listScenarioProjectEntries: mocks.scenarios,
+  listCommittedScenarioTrashHeads: mocks.scenarioHeads,
+  readCommittedScenarioProjectEntry: mocks.readScenario,
   listScenarioExportsByProject: mocks.exports,
   deleteScenarioExport: mocks.deleteExport,
 }));
@@ -116,6 +120,8 @@ beforeEach(() => {
   mocks.deleteQuickEdit.mockResolvedValue('source');
   mocks.videos.mockResolvedValue([]);
   mocks.scenarios.mockResolvedValue([]);
+  mocks.scenarioHeads.mockResolvedValue([]);
+  mocks.readScenario.mockImplementation(async (id: string) => ({ id, workspaceRevision: 1 }));
   mocks.deleteScenario.mockResolvedValue([]);
   mocks.exports.mockResolvedValue(new Map());
   mocks.usage.mockResolvedValue([]);
@@ -197,6 +203,202 @@ it('purges only expired trash by admission time and retains referenced media', a
   ]);
 });
 
+it('selects active scenario and export candidates without reading complete scenario graphs', async () => {
+  const head = { id: 'active', workspaceRevision: 1 };
+  mocks.scenarioHeads.mockResolvedValueOnce([head]);
+  mocks.exports.mockResolvedValueOnce(new Map([['active', [{ id: 'live-export' }]]]));
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.scenarios).not.toHaveBeenCalled();
+  expect(mocks.scenarioHeads).toHaveBeenCalledOnce();
+  expect(mocks.readScenario).not.toHaveBeenCalled();
+  expect(mocks.deleteScenario).not.toHaveBeenCalled();
+  expect(mocks.deleteExport).not.toHaveBeenCalled();
+});
+
+it('validates selected scenarios and queues projects before exports', async () => {
+  mocks.scenarioHeads.mockResolvedValueOnce([
+    { id: 'expired-template', workspaceRevision: 1, lifecycle: { trashedAt: 10 } },
+    { id: 'active-parent-with-export', workspaceRevision: 1 },
+    { id: 'active-untouched', workspaceRevision: 1 },
+    { id: 'expired-with-export', workspaceRevision: 1, lifecycle: { trashedAt: 20 } },
+  ]);
+  mocks.exports.mockResolvedValueOnce(
+    new Map([
+      ['active-parent-with-export', [{ id: 'exp-1', trashState: { updatedAt: 1, trashedAt: 30 } }]],
+      ['active-untouched', [{ id: 'live-exp' }]],
+      ['expired-with-export', [{ id: 'exp-2', trashState: { updatedAt: 1, trashedAt: 40 } }]],
+    ])
+  );
+  mocks.media.mockResolvedValueOnce([{ id: 'unrelated-media', lifecycle: { trashedAt: 50 } }]);
+  const order: string[] = [];
+  mocks.guard.mockImplementation(async (target, trashedAt, action: () => Promise<void>) => {
+    order.push(`${target.kind}:${target.id}:${trashedAt}`);
+    await action();
+  });
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.scenarios).not.toHaveBeenCalled();
+  expect(mocks.readScenario.mock.calls).toEqual([
+    ['expired-template'],
+    ['active-parent-with-export'],
+    ['expired-with-export'],
+  ]);
+  expect(order).toEqual([
+    'scenario-project:expired-template:10',
+    'scenario-project:expired-with-export:20',
+    'scenario-export:exp-1:30',
+    'scenario-export:exp-2:40',
+    'media:unrelated-media:50',
+  ]);
+});
+
+it('excludes missing or corrupt scenario graphs and their exports without blocking other roots', async () => {
+  mocks.scenarioHeads.mockResolvedValueOnce([
+    { id: 'missing-graph', workspaceRevision: 1, lifecycle: { trashedAt: 1 } },
+    { id: 'valid-scenario', workspaceRevision: 1, lifecycle: { trashedAt: 2 } },
+  ]);
+  mocks.exports.mockResolvedValueOnce(
+    new Map([
+      ['missing-graph', [{ id: 'orphan-export', trashState: { updatedAt: 1, trashedAt: 3 } }]],
+      ['valid-scenario', [{ id: 'valid-export', trashState: { updatedAt: 1, trashedAt: 4 } }]],
+    ])
+  );
+  mocks.media.mockResolvedValueOnce([{ id: 'unrelated-media', lifecycle: { trashedAt: 5 } }]);
+  mocks.readScenario.mockImplementation(async (id: string) =>
+    id === 'missing-graph' ? undefined : { id, workspaceRevision: 1 }
+  );
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.deleteScenario).toHaveBeenCalledExactlyOnceWith('valid-scenario');
+  expect(mocks.deleteExport).toHaveBeenCalledExactlyOnceWith('valid-export');
+  expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(['unrelated-media'], undefined, {
+    automaticTrashAdmission: { trashedAt: 5, originalSaveId: undefined },
+    onCommittedDelete: expect.any(Function),
+  });
+});
+
+it('isolates a targeted scenario read error so its export is preserved and other roots continue', async () => {
+  mocks.scenarioHeads.mockResolvedValueOnce([
+    { id: 'broken-parent', workspaceRevision: 1 },
+    { id: 'healthy-parent', workspaceRevision: 1, lifecycle: { trashedAt: 2 } },
+  ]);
+  mocks.exports.mockResolvedValueOnce(
+    new Map([
+      ['broken-parent', [{ id: 'protected-export', trashState: { updatedAt: 1, trashedAt: 3 } }]],
+      ['healthy-parent', [{ id: 'healthy-export', trashState: { updatedAt: 1, trashedAt: 4 } }]],
+    ])
+  );
+  mocks.media.mockResolvedValueOnce([{ id: 'unrelated-media', lifecycle: { trashedAt: 5 } }]);
+  mocks.readScenario.mockImplementation(async (id: string) => {
+    if (id === 'broken-parent') throw new Error('corrupt history');
+    return { id, workspaceRevision: 1 };
+  });
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 1 });
+
+  expect(mocks.deleteScenario).toHaveBeenCalledExactlyOnceWith('healthy-parent');
+  expect(mocks.deleteExport).toHaveBeenCalledExactlyOnceWith('healthy-export');
+  expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(['unrelated-media'], undefined, {
+    automaticTrashAdmission: { trashedAt: 5, originalSaveId: undefined },
+    onCommittedDelete: expect.any(Function),
+  });
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'trash', code: 'expired', counts: { deleted: 3 } }],
+    [{ operation: 'trash', code: 'failed', counts: { failed: 1 } }],
+  ]);
+});
+
+it('keeps the captured Trash timestamp and defers exports for a changed parent', async () => {
+  mocks.scenarioHeads.mockResolvedValueOnce([
+    { id: 'retrashed', workspaceRevision: 1, lifecycle: { trashedAt: 100 } },
+    { id: 'late-trashed-parent', workspaceRevision: 1 },
+    { id: 'replaced-parent', workspaceRevision: 1 },
+  ]);
+  mocks.exports.mockResolvedValueOnce(
+    new Map([
+      ['late-trashed-parent', [{ id: 'exp-ok', trashState: { updatedAt: 1, trashedAt: 50 } }]],
+      ['replaced-parent', [{ id: 'preserve-export', trashState: { updatedAt: 1, trashedAt: 60 } }]],
+    ])
+  );
+  mocks.readScenario.mockImplementation(async (id: string) =>
+    id === 'retrashed'
+      ? { id, workspaceRevision: 2, lifecycle: { trashedAt: 200 } }
+      : { id, workspaceRevision: id === 'replaced-parent' ? 2 : 1, lifecycle: { trashedAt: 10 } }
+  );
+  mocks.guard
+    .mockRejectedValueOnce(new StaleTrashItemError())
+    .mockImplementationOnce(async (_target, _timestamp, action: () => Promise<void>) => action());
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.guard.mock.calls).toEqual([
+    [{ kind: 'scenario-project', id: 'retrashed' }, 100, expect.any(Function)],
+    [{ kind: 'scenario-export', id: 'exp-ok' }, 50, expect.any(Function)],
+  ]);
+  expect(mocks.deleteScenario).not.toHaveBeenCalled();
+  expect(mocks.deleteExport).toHaveBeenCalledExactlyOnceWith('exp-ok');
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'trash', code: 'conflict', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'expired', counts: { deleted: 1 } }],
+  ]);
+});
+
+it('stops scenario validation and cleanup when cancelled during a pending targeted scenario read', async () => {
+  const abort = new AbortController();
+  mocks.scenarioHeads.mockResolvedValueOnce([
+    { id: 'first', workspaceRevision: 1, lifecycle: { trashedAt: 1 } },
+    { id: 'second', workspaceRevision: 1, lifecycle: { trashedAt: 2 } },
+  ]);
+  mocks.media.mockResolvedValueOnce([{ id: 'expired-media', lifecycle: { trashedAt: 3 } }]);
+  mocks.readScenario.mockImplementationOnce(async (id: string) => {
+    abort.abort();
+    return { id, workspaceRevision: 1 };
+  });
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000,
+      abort.signal
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.readScenario).toHaveBeenCalledExactlyOnceWith('first');
+  expect(mocks.usageBatch).not.toHaveBeenCalled();
+  expect(mocks.guard).not.toHaveBeenCalled();
+  expect(mocks.deleteScenario).not.toHaveBeenCalled();
+  expect(mocks.deleteMedia).not.toHaveBeenCalled();
+});
+
 it('shares a preliminary project-usage snapshot across expired media', async () => {
   const ids = ['first', 'second', 'third'];
   mocks.media.mockResolvedValue(ids.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
@@ -214,7 +416,9 @@ it('shares a preliminary project-usage snapshot across expired media', async () 
 
 it('reads bounded media usage batches after deleting expired projects and before the next batch', async () => {
   const ids = Array.from({ length: 35 }, (_, index) => `media-${index + 1}`);
-  mocks.scenarios.mockResolvedValue([{ id: 'expired-project', lifecycle: { trashedAt: 1 } }]);
+  mocks.scenarioHeads.mockResolvedValue([
+    { id: 'expired-project', workspaceRevision: 1, lifecycle: { trashedAt: 1 } },
+  ]);
   mocks.media.mockResolvedValue(ids.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
   let deleteCountAtSecondBatch = -1;
   mocks.usageBatch.mockImplementation(async (batchIds: readonly string[]) => {
@@ -396,9 +600,9 @@ it('revalidates trash admission before invoking any destructive owner', async ()
 });
 
 it('continues after a failed purge and reports retained failures', async () => {
-  mocks.scenarios.mockResolvedValue([
-    { id: 'a', lifecycle: { trashedAt: 1 } },
-    { id: 'b', lifecycle: { trashedAt: 1 } },
+  mocks.scenarioHeads.mockResolvedValue([
+    { id: 'a', workspaceRevision: 1, lifecycle: { trashedAt: 1 } },
+    { id: 'b', workspaceRevision: 1, lifecycle: { trashedAt: 1 } },
   ]);
   mocks.deleteScenario.mockRejectedValueOnce(new Error('storage'));
   expect(
@@ -489,7 +693,10 @@ it('deletes only the confirmed export catalogue and thumbnail', async () => {
 });
 
 it('cleans only expired independent export markers while leaving active sibling catalogues intact', async () => {
-  mocks.scenarios.mockResolvedValue([{ id: 'parent' }, { id: 'second-parent' }]);
+  mocks.scenarioHeads.mockResolvedValue([
+    { id: 'parent', workspaceRevision: 1 },
+    { id: 'second-parent', workspaceRevision: 1 },
+  ]);
   mocks.exports.mockResolvedValue(
     new Map([
       ['parent', [{ id: 'expired', trashState: { updatedAt: 1, trashedAt: 1 } }, { id: 'active' }]],
@@ -504,6 +711,7 @@ it('cleans only expired independent export markers while leaving active sibling 
     2 * 86_400_000
   );
   expect(mocks.exports).toHaveBeenCalledExactlyOnceWith(['parent', 'second-parent']);
+  expect(mocks.readScenario).toHaveBeenCalledExactlyOnceWith('parent');
   expect(mocks.deleteExport).toHaveBeenCalledExactlyOnceWith('expired');
   expect(mocks.deleteScenario).not.toHaveBeenCalled();
 });

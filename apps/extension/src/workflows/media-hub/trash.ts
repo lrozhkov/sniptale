@@ -34,9 +34,11 @@ import {
 } from '../../composition/persistence/media-library/deletion-errors';
 import { listVideoProjectEntries } from '../../composition/persistence/projects';
 import {
-  listScenarioProjectEntries,
+  listCommittedScenarioTrashHeads,
+  readCommittedScenarioProjectEntry,
   listScenarioExportsByProject,
   deleteScenarioExport,
+  type ScenarioTrashHead,
 } from '../../composition/persistence/scenario/projects';
 import {
   deleteMediaThumbnail,
@@ -234,6 +236,61 @@ async function readTrashCandidateUsage(ids: readonly string[]) {
   return usage && ids.every((id) => usage.has(id)) ? usage : undefined;
 }
 
+async function collectScenarioTrashCandidates(
+  scenarioHeads: readonly ScenarioTrashHead[],
+  cutoff: number,
+  signal?: AbortSignal
+): Promise<{ candidates: TrashDeletionTarget[]; failedCount: number }> {
+  const exportsByProject = await listScenarioExportsByProject(scenarioHeads.map((item) => item.id));
+  if (signal?.aborted) return { candidates: [], failedCount: 0 };
+  let failedCount = 0;
+  const scenarioProjectCandidates: TrashDeletionTarget[] = [];
+  const scenarioExportCandidates: TrashDeletionTarget[] = [];
+  for (const head of scenarioHeads) {
+    const expiredProjectTrashedAt =
+      head.lifecycle?.trashedAt !== undefined && head.lifecycle.trashedAt <= cutoff
+        ? head.lifecycle.trashedAt
+        : undefined;
+    const expiredExports: Array<{ id: string; trashedAt: number }> = [];
+    for (const item of exportsByProject.get(head.id) ?? []) {
+      const trashedAt = item.trashState?.trashedAt;
+      if (trashedAt !== undefined && trashedAt <= cutoff) {
+        expiredExports.push({ id: item.id, trashedAt });
+      }
+    }
+    if (expiredProjectTrashedAt === undefined && expiredExports.length === 0) continue;
+    if (signal?.aborted) break;
+    let entry: Awaited<ReturnType<typeof readCommittedScenarioProjectEntry>>;
+    try {
+      entry = await readCommittedScenarioProjectEntry(head.id);
+    } catch {
+      if (signal?.aborted) break;
+      failedCount += 1;
+      continue;
+    }
+    if (signal?.aborted) break;
+    if (!entry || entry.id !== head.id) continue;
+    if (expiredProjectTrashedAt !== undefined) {
+      scenarioProjectCandidates.push({
+        target: { kind: 'scenario-project', id: head.id },
+        trashedAt: expiredProjectTrashedAt,
+      });
+    }
+    // A changed parent needs a new coherent inventory before admitting its exports.
+    if (entry.workspaceRevision !== head.workspaceRevision) continue;
+    for (const item of expiredExports) {
+      scenarioExportCandidates.push({
+        target: { kind: 'scenario-export', id: item.id },
+        trashedAt: item.trashedAt,
+      });
+    }
+  }
+  return {
+    candidates: [...scenarioProjectCandidates, ...scenarioExportCandidates],
+    failedCount,
+  };
+}
+
 /** Explicit Gallery maintenance; never run from a persistence read API. */
 export async function cleanupLibraryTrash(
   policy: LocalStoragePolicy,
@@ -242,25 +299,20 @@ export async function cleanupLibraryTrash(
 ): Promise<{ failedCount: number }> {
   if (signal?.aborted || !policy.trashCleanupEnabled) return { failedCount: 0 };
   const cutoff = now - (policy.trashRetentionDays ?? 30) * 86_400_000;
-  const [media, videos, scenarios, quickEdits, images] = await Promise.all([
+  const [media, videos, scenarioHeads, quickEdits, images] = await Promise.all([
     listMediaLibrary({ includeProjectRetained: true }),
     listVideoProjectEntries(),
-    listScenarioProjectEntries(),
+    listCommittedScenarioTrashHeads(),
     listVideoWorkspaceSummaries(),
     listImageWorkspaceProjectSummaries(),
   ]);
-  const candidates: TrashDeletionTarget[] = [];
+  if (signal?.aborted) return { failedCount: 0 };
+  const scenarioTrash = await collectScenarioTrashCandidates(scenarioHeads, cutoff, signal);
+  const candidates = scenarioTrash.candidates;
+  let failedCount = scenarioTrash.failedCount;
   const append = (target: LibraryTrashTarget, trashedAt: number | undefined) => {
     if (trashedAt !== undefined && trashedAt <= cutoff) candidates.push({ target, trashedAt });
   };
-  scenarios.forEach((item) =>
-    append({ kind: 'scenario-project', id: item.id }, item.lifecycle?.trashedAt)
-  );
-  const exportsByProject = await listScenarioExportsByProject(scenarios.map((item) => item.id));
-  for (const exports of exportsByProject.values())
-    exports.forEach((item) =>
-      append({ kind: 'scenario-export', id: item.id }, item.trashState?.trashedAt)
-    );
   videos.forEach((item) =>
     append({ kind: 'video-project', id: item.id }, item.lifecycle?.trashedAt)
   );
@@ -292,7 +344,6 @@ export async function cleanupLibraryTrash(
       });
     }
   }
-  let failedCount = 0;
   let deleted = 0;
   const retainedByCode = new Map<MaintenanceLogCode, number>();
   const retain = (code: MaintenanceLogCode) =>

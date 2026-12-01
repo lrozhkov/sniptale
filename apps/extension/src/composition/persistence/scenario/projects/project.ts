@@ -97,6 +97,30 @@ export async function listCommittedScenarioCatalogue(): Promise<ScenarioCatalogu
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+export interface ScenarioTrashHead {
+  id: string;
+  updatedAt: number;
+  lifecycle?: ScenarioProjectEntry['lifecycle'];
+  workspaceRevision: number;
+}
+
+/** Lists committed Scenario head metadata eligible for Trash expiration checks. */
+export async function listCommittedScenarioTrashHeads(): Promise<ScenarioTrashHead[]> {
+  const db = await initDB();
+  return parseDbEntries(await db.getAll(SCENARIO_PROJECTS_STORE), parseScenarioCatalogueHead)
+    .filter(
+      (head): head is ScenarioCatalogueSummary & { workspaceRevision: number } =>
+        head.availability === 'pending' && head.workspaceRevision !== undefined
+    )
+    .sort((left, right) => right.updatedAt - left.updatedAt)
+    .map(({ id, updatedAt, lifecycle, workspaceRevision }) => ({
+      id,
+      updatedAt,
+      workspaceRevision,
+      ...(lifecycle ? { lifecycle } : {}),
+    }));
+}
+
 export interface ScenarioProjectListOptions {
   /** Committed catalogue reads leave journal replay to the existing recovery owners. */
   recoverPublications?: boolean;
