@@ -22,7 +22,6 @@ import {
   seedReviewVideo,
   seedReviewWebcamBundle,
 } from '../support/quick-editor-media-fixture';
-import { readNativeReviewWorkspace } from '../support/native-review-workspace';
 import { persistedReviewContent, syntheticSpeechWav } from '../support/voiceover-speech-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
@@ -81,6 +80,26 @@ async function inspectResizeGuide(page: Page, dialog: Locator) {
   return guide;
 }
 
+async function withTimelineZoom(
+  page: Page,
+  dialog: Locator,
+  locale: 'ru' | 'en',
+  change: (zoom: Locator) => Promise<void>
+) {
+  const selector = { name: translate('videoEditor.timeline.zoom', locale), exact: true };
+  const inline = dialog.getByRole('slider', selector);
+  if (await inline.isVisible()) {
+    await change(inline);
+    return;
+  }
+  await dialog.locator('[data-ui="gallery.videoReview.viewportMenuTrigger"]').click();
+  const popover = page.locator('[data-ui="gallery.videoReview.viewportPopover"]');
+  const zoom = popover.getByRole('slider', selector);
+  await change(zoom);
+  await zoom.press('Escape');
+  await expect(popover).toHaveCount(0);
+}
+
 async function inspectTimelinePanes(dialog: Locator, scroll = false) {
   const panes = dialog.locator('[data-ui="gallery.videoReview.timelinePanes"]');
   const aligned = async () => {
@@ -88,6 +107,9 @@ async function inspectTimelinePanes(dialog: Locator, scroll = false) {
       .poll(() =>
         panes.evaluate((node) => {
           const headers = [...node.querySelectorAll<HTMLElement>('[data-review-header-track]')];
+          const viewport = node.querySelector<HTMLElement>(
+            '[data-ui="gallery.videoReview.timelineViewport"]'
+          );
           return Math.max(
             0,
             ...headers.map((header) => {
@@ -102,7 +124,8 @@ async function inspectTimelinePanes(dialog: Locator, scroll = false) {
               return Math.max(
                 Math.abs(a.top - b.top),
                 Math.abs(a.bottom - b.bottom),
-                Math.abs(a.right - b.left)
+                // Horizontal scrolling moves the rows inside the fixed time viewport.
+                Math.abs(a.right - (b.left + (viewport?.scrollLeft ?? 0)))
               );
             })
           );
@@ -595,11 +618,10 @@ for (const variant of [
         info.outputPath('timeline-selection.png')
       );
       if (variant.width < 1280) {
-        const zoom = dialog.getByRole('slider', {
-          name: translate('videoEditor.timeline.zoom', variant.locale),
-          exact: true,
+        await withTimelineZoom(page, dialog, variant.locale, async (zoom) => {
+          await zoom.press('End');
+          await expect(zoom).toHaveValue('100');
         });
-        await zoom.press('End');
         const viewport = dialog.locator('[data-ui="gallery.videoReview.timelineViewport"]');
         const header = dialog.locator('[data-review-header-track="source"]');
         const headerX = async () => (await header.boundingBox())?.x;
@@ -1152,7 +1174,7 @@ for (const variant of [
 }
 
 async function seedDensityRows(page: Page, count: number, adjacent = false) {
-  const saved = await readNativeReviewWorkspace(page, 'recording:beta-v1-recording');
+  const saved = await readFixtureReviewWorkspace(page);
   if (!saved) throw new Error('Density workspace is absent');
   const before = replayReviewHistory(
     saved.history,
@@ -1296,23 +1318,23 @@ for (const variant of [
         .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
         .click();
       await expect
-        .poll(
-          async () =>
-            (await readNativeReviewWorkspace(page, 'recording:beta-v1-recording'))?.advanced.ui.mode
-        )
+        .poll(async () => (await readFixtureReviewWorkspace(page))?.advanced.ui.mode)
         .toBe('advanced');
       const settings = dialog.getByRole('button', {
         name: label('gallery.videoReview.trackSettings'),
         exact: true,
       });
       await settings.click();
-      await dialog.locator('[data-review-header-track="webcam"] [role="switch"]').click();
+      await dialog.locator('[data-review-header-track="webcam"] [role="switch"]').check();
       await expect
         .poll(async () => (await persistedReviewContent(page))?.webcam?.assetId)
         .toMatch(/^project-asset:/);
       await settings.click();
       await dialog
-        .locator('[data-review-header-track="voiceover"]')
+        .locator('[data-review-header-track="voiceover"] [data-review-track-select]')
+        .click();
+      await dialog
+        .locator('[data-ui="gallery.videoReview.toolbar"]')
         .getByRole('button', { name: label('gallery.videoReview.audioImport'), exact: true })
         .click();
       const drawer = page.locator('[data-ui="music.library.drawer"]');
@@ -1325,6 +1347,11 @@ for (const variant of [
       await expect
         .poll(async () => (await persistedReviewContent(page))?.audio.voiceover.length)
         .toBe(1);
+      const setZoom = (value: string) =>
+        withTimelineZoom(page, dialog, variant.locale, async (zoom) => {
+          await zoom.fill(value);
+          await expect(zoom).toHaveValue(value);
+        });
       for (const [count, adjacent] of [
         [1, false],
         [2, false],
@@ -1332,7 +1359,8 @@ for (const variant of [
         [3, true],
       ] as const) {
         await seedDensityRows(page, count, adjacent);
-        await open();
+        await page.reload();
+        await expect(dialog).toBeVisible();
         for (const compact of [false, true]) {
           const density = dialog.getByRole('button', {
             name: label('gallery.videoReview.compactTrackHeight'),
@@ -1357,7 +1385,11 @@ for (const variant of [
             ],
             ['[data-audio-lane="voiceover"]', '[data-audio-id]', rows],
             ['[data-audio-lane="music"]', '[data-audio-id]', rows],
-            ['[data-ui="gallery.videoReview.webcamTrack"]', ':scope > button', 1],
+            [
+              '[data-ui="gallery.videoReview.webcamTrack"]',
+              '[data-ui="gallery.videoReview.webcamHiddenMarker"]',
+              1,
+            ],
           ] as const) {
             const lane = dialog.locator(laneSelector);
             await expect(lane).toBeAttached();
@@ -1395,11 +1427,7 @@ for (const variant of [
           }
           await inspectTimelinePanes(dialog, count === 3 && !adjacent);
           if (count === 3 && !adjacent) {
-            const zoom = dialog.getByRole('slider', {
-              name: label('videoEditor.timeline.zoom'),
-              exact: true,
-            });
-            await zoom.fill('50');
+            await setZoom('50');
             const viewport = dialog.locator('[data-ui="gallery.videoReview.timelineViewport"]');
             await viewport.evaluate((node) => {
               node.scrollLeft = node.scrollWidth;
@@ -1412,11 +1440,12 @@ for (const variant of [
               path: info.outputPath(`panes-${compact}.png`),
               fullPage: false,
             });
-            await zoom.fill('0');
+            await setZoom('0');
           }
         }
       }
     } finally {
+      host.server.closeAllConnections();
       await new Promise<void>((resolve) => host.server.close(() => resolve()));
     }
   });
