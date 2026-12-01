@@ -12,6 +12,7 @@ import {
   type ReviewActionAudioSetting,
   type ReviewActionAudioTarget,
 } from './advanced/action-audio';
+import { areKeptRunsMonotonic, findKeptRunIndex } from './cue-window';
 import { reviewMarkerVisualAnchor } from './interaction-timeline';
 import { projectReviewVisualAnchor } from './visual-anchor';
 import type { ReviewTelemetryMarker } from './telemetry';
@@ -161,45 +162,6 @@ function samplePhases(setting: ReviewActionAudioSetting, marker: ReviewTelemetry
   return [{ sampleId, at: 0, gain: 1 }];
 }
 
-function areKeptRunsMonotonic(runs: readonly KeptRun[]): boolean {
-  for (let i = 1; i < runs.length; i += 1) {
-    const prev = runs[i - 1]!;
-    const curr = runs[i]!;
-    if (curr.start < prev.start || curr.end < prev.end) return false;
-  }
-  return true;
-}
-
-function findKeptRunIndexForSlice(
-  runs: readonly KeptRun[],
-  monotonic: boolean,
-  sliceStart: number,
-  sliceEnd: number,
-  cursor: number
-): number {
-  if (!monotonic) {
-    for (let i = 0; i < runs.length; i += 1) {
-      const part = runs[i]!;
-      if (sliceStart >= part.start - 1e-7 && sliceEnd <= part.end + 1e-7) return i;
-    }
-    return -1;
-  }
-  const matches = (index: number) => {
-    const part = runs[index];
-    return !!part && sliceStart >= part.start - 1e-7 && sliceEnd <= part.end + 1e-7;
-  };
-  if (matches(cursor) && (cursor === 0 || runs[cursor - 1]!.end < sliceEnd - 1e-7)) return cursor;
-  if (matches(cursor + 1) && (cursor < 0 || runs[cursor]!.end < sliceEnd - 1e-7)) return cursor + 1;
-  let lo = 0;
-  let hi = runs.length;
-  while (lo < hi) {
-    const mid = (lo + hi) >>> 1;
-    if (runs[mid]!.end < sliceEnd - 1e-7) lo = mid + 1;
-    else hi = mid;
-  }
-  return matches(lo) ? lo : -1;
-}
-
 function areSlicePhasesMonotonic(slices: ReturnType<typeof projectReviewVisualAnchor>): boolean {
   for (let i = 1; i < slices.length; i += 1) {
     const prev = slices[i - 1]!;
@@ -339,6 +301,69 @@ export function buildReviewActionAudioPlan(args: {
   return { duration: duration ?? 0, descriptors };
 }
 
+type RecordedCadenceBounds = {
+  block: RecordedDescriptor['block'];
+  startTime: number;
+  blockEnd: number;
+};
+
+function recordedCadenceBlocks(marker: ReviewTelemetryMarker, setting: ReviewActionAudioSetting) {
+  return [
+    ...(marker.keyboardRhythm ?? []),
+    ...(marker.ref.kind === 'signal' ? (marker.recordingCadence?.onsets ?? []) : []),
+    ...(setting.includeRepeats
+      ? [...(marker.keyboardRepeats ?? []), ...(marker.recordingCadence?.repeats ?? [])]
+      : []),
+  ];
+}
+
+function* recordedCadenceBounds(
+  blocks: readonly RecordedDescriptor['block'][]
+): Generator<RecordedCadenceBounds> {
+  for (const block of blocks) {
+    const exact = 'quantumUs' in block ? decodeRecordingEventCadence(block) : null;
+    if ('quantumUs' in block && !exact) throw new Error('Recorded microsecond cadence is invalid.');
+    const startTime = 'startTimeUs' in block ? block.startTimeUs / 1_000_000 : block.startTime;
+    const elapsed = exact
+      ? 0
+      : block.encoding === 'delta'
+        ? block.ticks.reduce((sum, tick) => sum + tick, 0)
+        : block.ticks.reduce(
+            (sum, tick, index) => (index % 2 === 0 ? sum + tick * block.ticks[index + 1]! : sum),
+            0
+          );
+    const blockEnd = exact ? exact.at(-1)! / 1_000_000 : startTime + elapsed / 1000;
+    yield { block, startTime, blockEnd };
+  }
+}
+
+const MAX_KEY_SAMPLE_DURATION = Math.max(
+  ...KEY_SAMPLES.map((id) => ACTION_SOUND_CATALOG[id].durationFrames / 44100)
+);
+
+function recordedDescriptor(
+  { block, startTime, blockEnd }: RecordedCadenceBounds,
+  run: KeptRun,
+  setting: ReviewActionAudioSetting,
+  ref: ReviewActionAudioRef,
+  bounds = run
+): RecordedDescriptor {
+  const first = resultTime(run, Math.max(run.sourceStart, startTime)) + setting.offset;
+  const last = resultTime(run, Math.min(run.sourceEnd, blockEnd)) + setting.offset;
+  return {
+    kind: 'recorded',
+    block,
+    run,
+    queryBounds: { start: first, end: last + MAX_KEY_SAMPLE_DURATION },
+    offset: setting.offset,
+    ref: { ...ref },
+    id: JSON.stringify([ref.kind, ref.id, setting.presetId, block.id]),
+    phaseStart: 0,
+    bounds: { start: bounds.start, end: bounds.end },
+    volume: setting.volume,
+  };
+}
+
 function* anchoredRecordedDescriptors(
   marker: ReviewTelemetryMarker,
   setting: ReviewActionAudioSetting,
@@ -346,13 +371,7 @@ function* anchoredRecordedDescriptors(
   slices: ReturnType<typeof projectReviewVisualAnchor>,
   runs: readonly KeptRun[]
 ): Generator<RecordedDescriptor> {
-  const blocks = [
-    ...(marker.keyboardRhythm ?? []),
-    ...(marker.ref.kind === 'signal' ? (marker.recordingCadence?.onsets ?? []) : []),
-    ...(setting.includeRepeats
-      ? [...(marker.keyboardRepeats ?? []), ...(marker.recordingCadence?.repeats ?? [])]
-      : []),
-  ];
+  const blocks = recordedCadenceBlocks(marker, setting);
   if (!blocks.length) return;
   const monotonicRuns = areKeptRunsMonotonic(runs);
   let runCursor = 0;
@@ -363,13 +382,7 @@ function* anchoredRecordedDescriptors(
     authoredEnd: number;
   }[] = [];
   for (const slice of slices) {
-    const runIndex = findKeptRunIndexForSlice(
-      runs,
-      monotonicRuns,
-      slice.start,
-      slice.end,
-      runCursor
-    );
+    const runIndex = findKeptRunIndex(runs, monotonicRuns, slice.start, slice.end, runCursor);
     if (runIndex < 0) continue;
     runCursor = runIndex;
     const authoredStart = marker.start + slice.offset;
@@ -386,22 +399,8 @@ function* anchoredRecordedDescriptors(
       break;
     }
   }
-  const maxSampleDuration = Math.max(
-    ...KEY_SAMPLES.map((id) => ACTION_SOUND_CATALOG[id].durationFrames / 44100)
-  );
-  for (const block of blocks) {
-    const exact = 'quantumUs' in block ? decodeRecordingEventCadence(block) : null;
-    if ('quantumUs' in block && !exact) throw new Error('Recorded microsecond cadence is invalid.');
-    const startTime = 'startTimeUs' in block ? block.startTimeUs / 1_000_000 : block.startTime;
-    const elapsed = exact
-      ? 0
-      : block.encoding === 'delta'
-        ? block.ticks.reduce((sum, tick) => sum + tick, 0)
-        : block.ticks.reduce(
-            (sum, tick, index) => (index % 2 === 0 ? sum + tick * block.ticks[index + 1]! : sum),
-            0
-          );
-    const blockEnd = exact ? exact.at(-1)! / 1_000_000 : startTime + elapsed / 1000;
+  for (const cadence of recordedCadenceBounds(blocks)) {
+    const { startTime, blockEnd } = cadence;
     let startIdx = 0;
     if (monotonicAuthored) {
       let lo = 0;
@@ -433,23 +432,27 @@ function* anchoredRecordedDescriptors(
         start: slice.start,
         end: slice.end,
       };
-      const first =
-        resultTime(sliceRun, Math.max(sliceRun.sourceStart, startTime)) + setting.offset;
-      const last = resultTime(sliceRun, Math.min(sliceRun.sourceEnd, blockEnd)) + setting.offset;
-      yield {
-        kind: 'recorded',
-        block,
-        run: sliceRun,
-        queryBounds: { start: first, end: last + maxSampleDuration },
-        offset: setting.offset,
-        ref: { ...ref },
-        id: JSON.stringify([ref.kind, ref.id, setting.presetId, block.id]),
-        phaseStart: 0,
-        bounds: { start: run.start, end: run.end },
-        volume: setting.volume,
-      };
+      yield recordedDescriptor(cadence, sliceRun, setting, ref, run);
     }
   }
+}
+
+function typingDescriptor(
+  setting: ReviewActionAudioSetting,
+  ref: ReviewActionAudioRef,
+  span: string,
+  phaseStart: number,
+  bounds: Bounds
+): TypingDescriptor {
+  return {
+    kind: 'typing',
+    ref: { ...ref },
+    id: JSON.stringify([ref.kind, ref.id, setting.presetId, span]),
+    phaseStart,
+    bounds,
+    volume: setting.volume,
+    seed: actionAudioSeed(ref, 'typing-natural-v1', span),
+  };
 }
 
 function* anchoredTypingDescriptors(
@@ -461,13 +464,7 @@ function* anchoredTypingDescriptors(
   const monotonicRuns = areKeptRunsMonotonic(runs);
   let runCursor = 0;
   for (const slice of slices) {
-    const runIndex = findKeptRunIndexForSlice(
-      runs,
-      monotonicRuns,
-      slice.start,
-      slice.end,
-      runCursor
-    );
+    const runIndex = findKeptRunIndex(runs, monotonicRuns, slice.start, slice.end, runCursor);
     if (runIndex < 0) continue;
     runCursor = runIndex;
     const run = runs[runIndex]!;
@@ -476,16 +473,30 @@ function* anchoredTypingDescriptors(
     const start = Math.max(run.start, slice.start + setting.offset);
     const end = Math.min(run.end, slice.end + setting.offset);
     if (end <= start) continue;
-    yield {
-      kind: 'typing',
-      ref: { ...ref },
-      id: JSON.stringify([ref.kind, ref.id, setting.presetId, span]),
-      phaseStart,
-      bounds: { start, end },
-      volume: setting.volume,
-      seed: actionAudioSeed(ref, 'typing-natural-v1', span),
-    };
+    yield typingDescriptor(setting, ref, span, phaseStart, { start, end });
   }
+}
+
+function illustrativeSampleDescriptor(
+  setting: ReviewActionAudioSetting,
+  ref: ReviewActionAudioRef,
+  phase: ReturnType<typeof samplePhases>[number],
+  indices: readonly number[],
+  phaseStart: number,
+  run: KeptRun
+): SampleDescriptor | null {
+  const sample = ACTION_SOUND_CATALOG[phase.sampleId];
+  if (phaseStart >= run.end || phaseStart + sample.durationFrames / sample.sampleRate <= run.start)
+    return null;
+  return {
+    kind: 'sample',
+    ref: { ...ref },
+    id: JSON.stringify([ref.kind, ref.id, setting.presetId, ...indices]),
+    phaseStart,
+    bounds: { start: run.start, end: run.end },
+    sampleId: phase.sampleId,
+    volume: setting.volume * phase.gain,
+  };
 }
 
 function* anchoredSampleDescriptors(
@@ -508,13 +519,7 @@ function* anchoredSampleDescriptors(
       const offset = phase.time - marker.start;
       const slice = findSliceForPhaseOffset(slices, monotonicSlices, offset);
       if (!slice) continue;
-      const runIndex = findKeptRunIndexForSlice(
-        runs,
-        monotonicRuns,
-        slice.start,
-        slice.end,
-        runCursor
-      );
+      const runIndex = findKeptRunIndex(runs, monotonicRuns, slice.start, slice.end, runCursor);
       if (runIndex < 0) continue;
       runCursor = runIndex;
       const run = runs[runIndex]!;
@@ -533,32 +538,20 @@ function* anchoredSampleDescriptors(
   for (const [index, phase] of samplePhases(setting, marker).entries()) {
     const slice = findSliceForPhaseOffset(slices, monotonicSlices, phase.at);
     if (!slice) continue;
-    const runIndex = findKeptRunIndexForSlice(
-      runs,
-      monotonicRuns,
-      slice.start,
-      slice.end,
-      runCursor
-    );
+    const runIndex = findKeptRunIndex(runs, monotonicRuns, slice.start, slice.end, runCursor);
     if (runIndex < 0) continue;
     runCursor = runIndex;
     const run = runs[runIndex]!;
     const phaseStart = slice.start + (phase.at - slice.offset) / slice.rate + setting.offset;
-    const sample = ACTION_SOUND_CATALOG[phase.sampleId];
-    if (
-      phaseStart >= run.end ||
-      phaseStart + sample.durationFrames / sample.sampleRate <= run.start
-    )
-      continue;
-    yield {
-      kind: 'sample',
-      ref: { ...ref },
-      id: JSON.stringify([ref.kind, ref.id, setting.presetId, index, runIndex]),
+    const descriptor = illustrativeSampleDescriptor(
+      setting,
+      ref,
+      phase,
+      [index, runIndex],
       phaseStart,
-      bounds: { start: run.start, end: run.end },
-      sampleId: phase.sampleId,
-      volume: setting.volume * phase.gain,
-    };
+      run
+    );
+    if (descriptor) yield descriptor;
   }
 }
 
@@ -577,15 +570,7 @@ function* typingDescriptors(
     const end = Math.min(run.end, resultTime(run, to) + setting.offset),
       start = Math.max(run.start, phaseStart);
     if (end <= start) continue;
-    yield {
-      kind: 'typing',
-      ref: { ...ref },
-      id: JSON.stringify([ref.kind, ref.id, setting.presetId, span]),
-      phaseStart,
-      bounds: { start, end },
-      volume: setting.volume,
-      seed: actionAudioSeed(ref, 'typing-natural-v1', span),
-    };
+    yield typingDescriptor(setting, ref, span, phaseStart, { start, end });
   }
 }
 
@@ -675,22 +660,9 @@ function* illustrativeSampleDescriptors(
   if (!run) return;
   const anchor = resultTime(run, marker.start) + setting.offset;
   for (const [index, phase] of samplePhases(setting, marker).entries()) {
-    const phaseStart = anchor + phase.at,
-      sample = ACTION_SOUND_CATALOG[phase.sampleId];
-    if (
-      phaseStart >= run.end ||
-      phaseStart + sample.durationFrames / sample.sampleRate <= run.start
-    )
-      continue;
-    yield {
-      kind: 'sample',
-      ref: { ...ref },
-      id: JSON.stringify([ref.kind, ref.id, setting.presetId, index]),
-      phaseStart,
-      bounds: { start: run.start, end: run.end },
-      sampleId: phase.sampleId,
-      volume: setting.volume * phase.gain,
-    };
+    const phaseStart = anchor + phase.at;
+    const descriptor = illustrativeSampleDescriptor(setting, ref, phase, [index], phaseStart, run);
+    if (descriptor) yield descriptor;
   }
 }
 
@@ -700,48 +672,11 @@ function* recordedDescriptors(
   ref: ReviewActionAudioRef,
   runs: readonly KeptRun[]
 ): Generator<RecordedDescriptor> {
-  const blocks = [
-    ...(marker.keyboardRhythm ?? []),
-    ...(marker.ref.kind === 'signal' ? (marker.recordingCadence?.onsets ?? []) : []),
-    ...(setting.includeRepeats
-      ? [...(marker.keyboardRepeats ?? []), ...(marker.recordingCadence?.repeats ?? [])]
-      : []),
-  ];
-  for (const block of blocks) {
-    const exact = 'quantumUs' in block ? decodeRecordingEventCadence(block) : null;
-    if ('quantumUs' in block && !exact) throw new Error('Recorded microsecond cadence is invalid.');
-    const startTime = 'startTimeUs' in block ? block.startTimeUs / 1_000_000 : block.startTime;
-    const elapsed = exact
-      ? 0
-      : block.encoding === 'delta'
-        ? block.ticks.reduce((sum, tick) => sum + tick, 0)
-        : block.ticks.reduce(
-            (sum, tick, index) => (index % 2 === 0 ? sum + tick * block.ticks[index + 1]! : sum),
-            0
-          );
-    const blockEnd = exact ? exact.at(-1)! / 1_000_000 : startTime + elapsed / 1000;
+  for (const cadence of recordedCadenceBounds(recordedCadenceBlocks(marker, setting))) {
+    const { startTime, blockEnd } = cadence;
     for (const run of runs) {
       if (startTime >= run.sourceEnd || blockEnd < run.sourceStart) continue;
-      const first = resultTime(run, Math.max(run.sourceStart, startTime)) + setting.offset;
-      const last = resultTime(run, Math.min(run.sourceEnd, blockEnd)) + setting.offset;
-      const queryBounds = {
-        start: first,
-        end:
-          last +
-          Math.max(...KEY_SAMPLES.map((id) => ACTION_SOUND_CATALOG[id].durationFrames / 44100)),
-      };
-      yield {
-        kind: 'recorded',
-        block,
-        run,
-        queryBounds,
-        offset: setting.offset,
-        ref: { ...ref },
-        id: JSON.stringify([ref.kind, ref.id, setting.presetId, block.id]),
-        phaseStart: 0,
-        bounds: { start: run.start, end: run.end },
-        volume: setting.volume,
-      };
+      yield recordedDescriptor(cadence, run, setting, ref);
     }
   }
 }

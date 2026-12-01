@@ -964,6 +964,65 @@ async function drawPreparedCanvasFrame(
       frame.transition?.blend.plan.sourceSplit !== undefined &&
       frame.transition.blend.plan.type !== 'fade-black') ||
       isTwoSideStyleTransition);
+  type AnnotationRenderer = NonNullable<Assets['annotations']>;
+  const drawStreamedViewportAnnotations = async ({
+    context,
+    canvas,
+    frame,
+    renderer,
+    plans,
+    clips,
+    density,
+    fps,
+    annotationScope,
+  }: {
+    context: CanvasRenderingContext2D;
+    canvas: HTMLCanvasElement;
+    frame: Frame;
+    renderer: AnnotationRenderer;
+    plans: ReturnType<AnnotationRenderer['describe']>;
+    clips: Parameters<typeof reviewAnnotationLayers>[1];
+    density: ReturnType<typeof annotationRasterDensity>;
+    fps: number;
+    annotationScope: Parameters<AnnotationRenderer['render']>[5];
+  }) => {
+    const layers = reviewAnnotationLayers(
+      plans,
+      clips,
+      annotationTextTime,
+      'viewport',
+      annotationSegments
+    );
+    const target = { x: 0, y: 0, width: canvas.width, height: canvas.height };
+    for (const layer of layers) {
+      signal.throwIfAborted();
+      if (layer.kind === 'text') {
+        drawReviewAnnotationText(
+          context,
+          layer.clip,
+          annotationTextTime,
+          dimensions.canonical,
+          canvas,
+          annotationSegments
+        );
+        continue;
+      }
+      admit(frame, [layer.frame.plan.renderDimensions]);
+      const bitmap = await renderer.render(
+        frame.resultTime,
+        density,
+        fps,
+        signal,
+        [layer.frame.instance],
+        annotationScope
+      );
+      try {
+        for (const entry of bitmap.entries) drawReviewAnnotationFrame(context, entry, target);
+      } finally {
+        bitmap.release();
+      }
+    }
+  };
   try {
     let sample: Drawable = frame.source;
     let preFilterVideoTransition = false;
@@ -1085,16 +1144,7 @@ async function drawPreparedCanvasFrame(
           cameraScale: request.camera.scale,
         },
       };
-      const density = {
-        content: {
-          width: request.layout.videoTransform.width / scene.source.width,
-          height: request.layout.videoTransform.height / scene.source.height,
-        },
-        viewport: {
-          width: dimensions.backing.width / dimensions.canonical.width,
-          height: dimensions.backing.height / dimensions.canonical.height,
-        },
-      };
+      const density = annotationRasterDensity(request.layout.videoTransform, scene, dimensions);
       const fps = frame.fps ?? 30;
       const drawInstances = deferStyleViewportAnnotations
         ? lane?.instances.filter((instance) => instance.attachment === 'content')
@@ -1270,44 +1320,43 @@ async function drawPreparedCanvasFrame(
         if (!retainsBatch) annotations?.release();
       }
       if (streamViewport && assets.annotations) {
-        const layers = reviewAnnotationLayers(
-          viewportPlans,
-          transformMain ? [] : (nativeText ?? []),
-          annotationTextTime,
-          'viewport',
-          annotationSegments
-        );
-        const target = { x: 0, y: 0, width: canvas.width, height: canvas.height };
-        for (const layer of layers) {
-          signal.throwIfAborted();
-          if (layer.kind === 'text') {
-            drawReviewAnnotationText(
-              context,
-              layer.clip,
-              annotationTextTime,
-              dimensions.canonical,
-              canvas,
-              annotationSegments
-            );
-            continue;
-          }
-          admit(frame, [layer.frame.plan.renderDimensions]);
-          const bitmap = await assets.annotations.render(
-            frame.resultTime,
-            density,
-            fps,
-            signal,
-            [layer.frame.instance],
-            annotationScope
-          );
-          try {
-            for (const entry of bitmap.entries) drawReviewAnnotationFrame(context, entry, target);
-          } finally {
-            bitmap.release();
-          }
-        }
+        await drawStreamedViewportAnnotations({
+          context,
+          canvas,
+          frame,
+          renderer: assets.annotations,
+          plans: viewportPlans,
+          clips: transformMain ? [] : (nativeText ?? []),
+          density,
+          fps,
+          annotationScope,
+        });
       }
       return reviewPresentedGeometry(resolvedScene, dimensions, frame.resultTime, request.camera);
+    };
+    const paintJoin = async (
+      surface: RenderCanvasLease,
+      drawEndpoint: Parameters<typeof paintReviewCutDissolve>[3],
+      plan: { type: 'gl'; selection: GlTransitionSelection } | { type: 'dissolve' | 'fade-black' },
+      progress: number
+    ) => {
+      if (plan.type !== 'gl') {
+        await paintReviewCutDissolve(context, surface, progress, drawEndpoint, canvas);
+        return;
+      }
+      await drawEndpoint(context, canvas, 0);
+      await drawEndpoint(surface.context, surface.canvas, 1);
+      await previewGlJoin(assets, resources).render({
+        context,
+        from: canvas,
+        to: surface.canvas,
+        width: canvas.width,
+        height: canvas.height,
+        selection: plan.selection,
+        progress,
+        ratio: dimensions.canonical.width / dimensions.canonical.height,
+        signal,
+      });
     };
     if (!videoOnly && frame.transition && frame.transition.blend.plan.type !== 'fade-black') {
       geometry = reviewPresentedGeometry(
@@ -1338,22 +1387,7 @@ async function drawPreparedCanvasFrame(
           { draw: endpoint.sample.draw.bind(endpoint.sample) }
         );
       };
-      if (blend.plan.type === 'gl') {
-        await drawEndpoint(context, canvas, 0);
-        await drawEndpoint(transition.context, transition.canvas, 1);
-        await previewGlJoin(assets, resources).render({
-          context,
-          from: canvas,
-          to: transition.canvas,
-          width: canvas.width,
-          height: canvas.height,
-          selection: blend.plan.selection,
-          progress: blend.incoming,
-          ratio: dimensions.canonical.width / dimensions.canonical.height,
-          signal,
-        });
-      } else
-        await paintReviewCutDissolve(context, transition, blend.incoming, drawEndpoint, canvas);
+      await paintJoin(transition, drawEndpoint, blend.plan, blend.incoming);
     } else if (styleTransition && styleTransition.transition.type !== 'fade-black') {
       geometry = reviewPresentedGeometry(
         request.resolvedScene,
@@ -1373,29 +1407,12 @@ async function drawPreparedCanvasFrame(
       ) => {
         await draw(target, surface, frame, sample, false, sideAppearances[side]);
       };
-      if (styleTransition.transition.type === 'gl') {
-        await drawEndpoint(context, canvas, 0);
-        await drawEndpoint(transition.context, transition.canvas, 1);
-        await previewGlJoin(assets, resources).render({
-          context,
-          from: canvas,
-          to: transition.canvas,
-          width: canvas.width,
-          height: canvas.height,
-          selection: styleTransition.transition.selection,
-          progress: styleTransition.progress,
-          ratio: dimensions.canonical.width / dimensions.canonical.height,
-          signal,
-        });
-      } else {
-        await paintReviewCutDissolve(
-          context,
-          transition,
-          styleTransition.progress,
-          drawEndpoint,
-          canvas
-        );
-      }
+      await paintJoin(
+        transition,
+        drawEndpoint,
+        styleTransition.transition,
+        styleTransition.progress
+      );
     } else {
       geometry = await draw(
         context,
@@ -1429,16 +1446,11 @@ async function drawPreparedCanvasFrame(
       const styleViewportInstances = lane.instances.filter(
         (instance) => instance.attachment === 'viewport'
       );
-      const viewportDensity = {
-        content: {
-          width: request.layout.videoTransform.width / scene.source.width,
-          height: request.layout.videoTransform.height / scene.source.height,
-        },
-        viewport: {
-          width: dimensions.backing.width / dimensions.canonical.width,
-          height: dimensions.backing.height / dimensions.canonical.height,
-        },
-      };
+      const viewportDensity = annotationRasterDensity(
+        request.layout.videoTransform,
+        scene,
+        dimensions
+      );
       const fps = frame.fps ?? 30;
       const viewportPlans =
         styleViewportInstances.length && assets.annotations
@@ -1456,41 +1468,17 @@ async function drawPreparedCanvasFrame(
       if (streamDeferredViewport && assets.annotations) {
         const annotationScope =
           styleContentAnnotationScope ?? assets.annotations.createFrameScope();
-        const layers = reviewAnnotationLayers(
-          viewportPlans,
-          nativeText ?? [],
-          annotationTextTime,
-          'viewport',
-          annotationSegments
-        );
-        for (const layer of layers) {
-          signal.throwIfAborted();
-          if (layer.kind === 'text') {
-            drawReviewAnnotationText(
-              context,
-              layer.clip,
-              annotationTextTime,
-              dimensions.canonical,
-              canvas,
-              annotationSegments
-            );
-            continue;
-          }
-          admit(frame, [layer.frame.plan.renderDimensions]);
-          const bitmap = await assets.annotations.render(
-            frame.resultTime,
-            viewportDensity,
-            fps,
-            signal,
-            [layer.frame.instance],
-            annotationScope
-          );
-          try {
-            for (const entry of bitmap.entries) drawReviewAnnotationFrame(context, entry, target);
-          } finally {
-            bitmap.release();
-          }
-        }
+        await drawStreamedViewportAnnotations({
+          context,
+          canvas,
+          frame,
+          renderer: assets.annotations,
+          plans: viewportPlans,
+          clips: nativeText ?? [],
+          density: viewportDensity,
+          fps,
+          annotationScope,
+        });
       } else if (viewportPlans.length && assets.annotations) {
         admit(
           frame,
@@ -1588,6 +1576,19 @@ async function drawPreparedCanvasFrame(
       ...(assets.renderer === 'gpu' && !frame.exportEnhancer
         ? { fallback: assets.gpu?.fallbackReason ?? 'unavailable' }
         : {}),
+    },
+  };
+}
+
+function annotationRasterDensity(videoTransform: Size, scene: Scene, dimensions: Dimensions) {
+  return {
+    content: {
+      width: videoTransform.width / scene.source.width,
+      height: videoTransform.height / scene.source.height,
+    },
+    viewport: {
+      width: dimensions.backing.width / dimensions.canonical.width,
+      height: dimensions.backing.height / dimensions.canonical.height,
     },
   };
 }
@@ -1880,6 +1881,42 @@ function admitRender(
     };
   }
   const candidates = [calculatePreviewRenderAllocation(base)];
+  const addTransitionCandidate = (
+    frame: Frame,
+    scene: Scene,
+    resultTime: number,
+    sourceTime: number,
+    hasTransitionRaster: boolean
+  ) => {
+    const graph = resolvePreviewRenderAllocation({
+      scene,
+      dimensions: prepared.dimensions,
+      resultTime,
+      sourceTime,
+      ...(frame.cameraTransform ? { cameraTransform: frame.cameraTransform } : {}),
+      sourceAllocationBytes: null,
+      sourceBacking: frame.source.backing,
+      camera: { retainedBytes: null, activeBytes: null },
+      transitionBytes: null,
+      previousFront: input.publication.previousFront,
+      assets: assets.allocation,
+      previousBackgroundCache: previousCache,
+    });
+    candidates.push(
+      calculatePreviewRenderAllocation({
+        ...base,
+        background: graph.background,
+        scene: {
+          ...graph.scene,
+          spatial: base.scene.spatial,
+          exportWindowRaster: base.scene.exportWindowRaster,
+          ...(hasTransitionRaster ? { transitionRaster: prepared.dimensions.backing } : {}),
+          splitRaster,
+          ...(annotationBitmaps ? { annotationBitmaps } : {}),
+        },
+      })
+    );
+  };
   if (!videoOnly && frame?.transition && frame.transition.blend.plan.type !== 'fade-black') {
     const sides = reviewCutTransitionSides(
       frame.transition.blend,
@@ -1889,34 +1926,7 @@ function admitRender(
       frame.transition.resultOffset
     );
     for (const side of sides) {
-      const graph = resolvePreviewRenderAllocation({
-        scene: prepared.scene,
-        dimensions: prepared.dimensions,
-        resultTime: side.resultTime,
-        sourceTime: side.sample.timestamp,
-        ...(frame.cameraTransform ? { cameraTransform: frame.cameraTransform } : {}),
-        sourceAllocationBytes: null,
-        sourceBacking: frame.source.backing,
-        camera: { retainedBytes: null, activeBytes: null },
-        transitionBytes: null,
-        previousFront: input.publication.previousFront,
-        assets: assets.allocation,
-        previousBackgroundCache: previousCache,
-      });
-      candidates.push(
-        calculatePreviewRenderAllocation({
-          ...base,
-          background: graph.background,
-          scene: {
-            ...graph.scene,
-            spatial: base.scene.spatial,
-            exportWindowRaster: base.scene.exportWindowRaster,
-            transitionRaster: prepared.dimensions.backing,
-            splitRaster,
-            ...(annotationBitmaps ? { annotationBitmaps } : {}),
-          },
-        })
-      );
+      addTransitionCandidate(frame, prepared.scene, side.resultTime, side.sample.timestamp, true);
     }
   } else if (frame && styleTransition) {
     const isTwoSide = styleTransition.transition.type !== 'fade-black';
@@ -1925,34 +1935,7 @@ function admitRender(
       : [styleTransition.beforeMidpoint ? styleTransition.fromSlice : styleTransition.toSlice];
     for (const sideSlice of sideSlices) {
       const sideScene = resolveReviewPreviewSceneForSlice(prepared.scene, sideSlice);
-      const graph = resolvePreviewRenderAllocation({
-        scene: sideScene,
-        dimensions: prepared.dimensions,
-        resultTime: frame.resultTime,
-        sourceTime: frame.sourceTime,
-        ...(frame.cameraTransform ? { cameraTransform: frame.cameraTransform } : {}),
-        sourceAllocationBytes: null,
-        sourceBacking: frame.source.backing,
-        camera: { retainedBytes: null, activeBytes: null },
-        transitionBytes: null,
-        previousFront: input.publication.previousFront,
-        assets: assets.allocation,
-        previousBackgroundCache: previousCache,
-      });
-      candidates.push(
-        calculatePreviewRenderAllocation({
-          ...base,
-          background: graph.background,
-          scene: {
-            ...graph.scene,
-            spatial: base.scene.spatial,
-            exportWindowRaster: base.scene.exportWindowRaster,
-            ...(isTwoSide ? { transitionRaster: prepared.dimensions.backing } : {}),
-            splitRaster,
-            ...(annotationBitmaps ? { annotationBitmaps } : {}),
-          },
-        })
-      );
+      addTransitionCandidate(frame, sideScene, frame.resultTime, frame.sourceTime, isTwoSide);
     }
   }
   const gpu =

@@ -1,5 +1,5 @@
 import { ownReviewOutputCancellation } from './render-output-lifetime';
-import { reviewFrameDecorations } from './render-export-input';
+import { reviewPresentationMainInput } from './render-export-input';
 import { createReviewExportSampling } from './export-source-sampling';
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 import type { AudioSample, Output } from 'mediabunny';
@@ -279,19 +279,10 @@ function createRenderer(
         }))
           yield candidate;
       },
-      file: args.file,
-      index: args.index,
-      edits: args.edits,
-      ...(args.transitionFragment ? { transitionFragment: args.transitionFragment } : {}),
-      ...(args.captionTimeMap ? { captionTimeMap: args.captionTimeMap } : {}),
-      ...(args.effectSnapshots ? { effectSnapshots: args.effectSnapshots } : {}),
+      ...reviewPresentationMainInput(args),
       fps: prepared.profile.fps,
       effective: prepared.effective,
-      ...reviewFrameDecorations(args),
-      fragmentOffset: args.fragmentOffset,
       dimensions: prepared.dimensions,
-      readAsset: args.readProjectAsset,
-      signal: args.signal,
     },
   });
 }

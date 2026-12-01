@@ -479,6 +479,24 @@ export function createReviewPreviewStyleAssetCache(args: {
     evictUnborrowed(0, 0);
   };
 
+  const createLease = (
+    entriesByDemand: readonly CacheEntry[],
+    borrowed: CacheEntry[]
+  ): ReviewPreviewStyleAssetLease => {
+    const backgrounds = new Map<string, ImageBitmap>();
+    const headers = new Map<string, ImageBitmap>();
+    for (const entry of entriesByDemand) {
+      const bitmaps = entry.kind === 'background' ? backgrounds : headers;
+      bitmaps.set(entry.assetKey, entry.bitmap);
+    }
+    return {
+      resources: { backgrounds, headers },
+      release() {
+        for (const entry of borrowed.splice(0)) releaseEntry(entry);
+      },
+    };
+  };
+
   const runFlight = async (flight: InFlight) => {
     let bitmap: ImageBitmap | null = null;
     let committed = false;
@@ -862,21 +880,7 @@ export function createReviewPreviewStyleAssetCache(args: {
         if (signal.aborted || batchController.signal.aborted || disposed) {
           throw abortError(signal.aborted ? signal.reason : batchController.signal.reason);
         }
-        const bgMap = new Map<string, ImageBitmap>();
-        const hdrMap = new Map<string, ImageBitmap>();
-        for (const entry of results) {
-          if (entry.kind === 'background') bgMap.set(entry.assetKey, entry.bitmap);
-          else hdrMap.set(entry.assetKey, entry.bitmap);
-        }
-        let released = false;
-        return {
-          resources: { backgrounds: bgMap, headers: hdrMap },
-          release() {
-            if (released) return;
-            released = true;
-            for (const entry of acquired.splice(0)) releaseEntry(entry);
-          },
-        };
+        return createLease(results, acquired);
       } catch (error) {
         batchFailed = true;
         batchController.abort(error);
@@ -910,24 +914,12 @@ export function createReviewPreviewStyleAssetCache(args: {
         if (!entry) return null;
         matched.push(entry);
       }
-      const bgMap = new Map<string, ImageBitmap>();
-      const hdrMap = new Map<string, ImageBitmap>();
       for (const entry of matched) {
         entries.delete(entry.key);
         entries.set(entry.key, entry);
         entry.borrowers++;
-        if (entry.kind === 'background') bgMap.set(entry.assetKey, entry.bitmap);
-        else hdrMap.set(entry.assetKey, entry.bitmap);
       }
-      let released = false;
-      return {
-        resources: { backgrounds: bgMap, headers: hdrMap },
-        release() {
-          if (released) return;
-          released = true;
-          for (const entry of matched.splice(0)) releaseEntry(entry);
-        },
-      };
+      return createLease(matched, matched);
     },
 
     retainAllowed(

@@ -40,24 +40,6 @@
       }
     },
     {
-      "id": "02b4bcb754d3fb4ddb842a718abf2877bbaf674af1d90cdded482dfa055a276f",
-      "classification": "tool-noise",
-      "owner": "features/video/project/motion and features/video/review/advanced",
-      "reason": "The endpoints return a rectangle record after different validators. Project crop permits positive values viazero check; review webcam requires Number.EPSILON and owns its own boundary. Both check normalized extents.",
-      "removalCondition": "Remove the exact pair when its endpoints change or disappear; reassess if both contracts acquire one accepted authority.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/project/motion/spatial.ts",
-        "start": 377,
-        "end": 383
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/review/advanced/webcam.ts",
-        "start": 84,
-        "end": 90
-      }
-    },
-    {
       "id": "02c6d78fc7fd1cc1ed32671ad173887ba42eba391224f3fad21c6bfc059d5003",
       "classification": "tool-noise",
       "owner": "apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures",
@@ -109,6 +91,24 @@
         "path": "packages/ui/src/styles/toolbar/menu-items.css",
         "start": 161,
         "end": 168
+      }
+    },
+    {
+      "id": "041f9a5deb49d0b1d02582e2fd48ea49377439dc62e20bdd7632f86ee6b19d01",
+      "classification": "tool-noise",
+      "owner": "Gallery and Native camera layout controls",
+      "reason": "The optional legacy item and shrink/shift/overlay choices project the same compatibility contract. Gallery writes editor.setScreenBehavior; Native issues an exact clip camera-position edit. They retain different mutation authorities.",
+      "removalCondition": "Remove this record if screen-layout geometry or mutation authority is duplicated.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
+        "start": 260,
+        "end": 273
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-layout.tsx",
+        "start": 183,
+        "end": 196
       }
     },
     {
@@ -181,6 +181,42 @@
         "path": "packages/ui/src/styles/toolbar-shell/vertical.css",
         "start": 142,
         "end": 149
+      }
+    },
+    {
+      "id": "0bf87f6125685b5aa8a90e2c4c5a679ad767737d0a01e8f1e96d41a7d68e29ba",
+      "classification": "tool-noise",
+      "owner": "Gallery and Native camera appearance controls",
+      "reason": "The four camera shape labels are shared enum metadata. Gallery performs its own shape admission/update while Native calls its camera appearance patch owner and applies disabled policy. Both reuse their existing select control; shape geometry is not copied.",
+      "removalCondition": "Remove this record if camera silhouette/crop computation is duplicated in the inspectors.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
+        "start": 446,
+        "end": 453
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
+        "start": 72,
+        "end": 79
+      }
+    },
+    {
+      "id": "0c3a2de42ff6edd8cb23ba52eb68d4d549f9a324a10e4b475117e404eea2c9cb",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/video-review/field-surfaces.css",
+      "reason": "Compact inspector text toggles and text label truncation target the same five panels. The first selector sets the compact row grid. The second targets a nested label span in every layout.",
+      "removalCondition": "Remove when one panel class owns both selectors or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/field-surfaces.css",
+        "start": 124,
+        "end": 132
+      },
+      "secondFile": {
+        "path": "apps/extension/src/gallery/video-review/field-surfaces.css",
+        "start": 151,
+        "end": 159
       }
     },
     {
@@ -292,6 +328,24 @@
       }
     },
     {
+      "id": "1b4036e85c11976826791f013fe5b489033449695be9c030fb3fa3aeab4c1234",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/video-review/text-voice-panel.tsx",
+      "reason": "Gallery changeProfile invalidates disposable takes. Scenario reset can refuse while it owns selected targets and previews. Equal profile reset flags retain separate operation lifetimes.",
+      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
+      "reviewBy": "2027-04-28",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/text-voice-panel.tsx",
+        "start": 182,
+        "end": 188
+      },
+      "secondFile": {
+        "path": "apps/extension/src/scenario-editor/page-shell/tour/narration-ai.tsx",
+        "start": 66,
+        "end": 72
+      }
+    },
+    {
       "id": "1bbfe68a0cb322fa228b6e92172cafd8a05ffa2d1ffa9a4e0dcdfde3efd8e6ff",
       "classification": "tool-noise",
       "owner": "offscreen/recording/encoding",
@@ -307,6 +361,24 @@
         "path": "apps/extension/src/offscreen/recording/encoding/live-artifact-session-owner.ts",
         "start": 431,
         "end": 445
+      }
+    },
+    {
+      "id": "1d48a45ca8220cf44d3d2ea4f18a0c4ebc90ef6580c8c1c1e319162672b671e4",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/library/sidebar/types.ts",
+      "reason": "Sidebar and shell callback ports differ in required and optional facets and surrounding responsibilities. The narrow matching declarations do not establish a shared state owner.",
+      "removalCondition": "Remove when this exact finding disappears or when the stated contract distinction is replaced by an accepted common owner.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/library/sidebar/types.ts",
+        "start": 51,
+        "end": 56
+      },
+      "secondFile": {
+        "path": "apps/extension/src/gallery/shell/app-shell/types.ts",
+        "start": 87,
+        "end": 92
       }
     },
     {
@@ -382,42 +454,6 @@
       }
     },
     {
-      "id": "2072387373a0a3d7ddf2bebb87d350b01380c7eb9d0ffa9f33caff61b0581346",
-      "classification": "tool-noise",
-      "owner": "workflows/video-review freeze frame timing <-> source metadata inspection",
-      "reason": "The match contains six lines that open a decoder and attach abort disposal. Freeze reads and validates an original frame interval. Source inspection validates metadata and provenance. Each operation closes its own input in finally. Shared setup syntax does not unify decoder work or admission.",
-      "removalCondition": "Remove when this exact pair disappears or an accepted common decoder operation owns both lifetimes.",
-      "reviewBy": "2027-05-15",
-      "firstFile": {
-        "path": "apps/extension/src/workflows/video-review/freeze-frame.ts",
-        "start": 12,
-        "end": 17
-      },
-      "secondFile": {
-        "path": "apps/extension/src/workflows/video-review/source.ts",
-        "start": 108,
-        "end": 113
-      }
-    },
-    {
-      "id": "2090eb0a42acbcbb21dfdf8a76c5b84079a3ca25683a1256e2d55e0ad64fa06c",
-      "classification": "tool-noise",
-      "owner": "composition/persistence/infrastructure/indexed-db",
-      "reason": "These ranges import canonical store identifiers for separate schema-description and native-upgrade consumers. The match contains no duplicate executable algorithm or store definition.",
-      "removalCondition": "Remove when this exact detector pair disappears or either consumer no longer needs these imports.",
-      "reviewBy": "2027-05-02",
-      "firstFile": {
-        "path": "apps/extension/src/composition/persistence/infrastructure/indexed-db/schema-contracts.ts",
-        "start": 4,
-        "end": 42
-      },
-      "secondFile": {
-        "path": "apps/extension/src/composition/persistence/infrastructure/indexed-db/upgrade/core.ts",
-        "start": 6,
-        "end": 44
-      }
-    },
-    {
       "id": "20badf6c7ad5c562992c6e48d54b4eb9f2e2062f74a5f716fb57c3d328c0e09e",
       "classification": "tool-noise",
       "owner": "apps/extension/src/video-editor/timeline/project/tracks/list.tsx",
@@ -490,6 +526,24 @@
       }
     },
     {
+      "id": "2522d61b8b769af7c6994f7ad9e5883b0d590fbc2efdf8f9e26784f1306802d4",
+      "classification": "tool-noise",
+      "owner": "features/video/project/motion and features/video/review/advanced",
+      "reason": "Project crop rejects zero width or height. Webcam placement requires width and height at least Number.EPSILON. Each validator builds a rectangle and checks normalized extents.",
+      "removalCondition": "Remove the exact pair when its endpoints change or disappear; reassess if both contracts acquire one accepted authority.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/project/motion/spatial.ts",
+        "start": 377,
+        "end": 383
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/review/advanced/webcam.ts",
+        "start": 61,
+        "end": 67
+      }
+    },
+    {
       "id": "2568f931f703a8c88c06df49787737ded6ffa4ca3c833b01fbbf1849f9c8ee64",
       "classification": "tool-noise",
       "owner": "simplify-engine-texture",
@@ -505,6 +559,24 @@
         "path": "apps/extension/src/features/simplify/engine/compact-textures.mjs",
         "start": 57,
         "end": 62
+      }
+    },
+    {
+      "id": "258517c462c63ccadfbc4e7134f45de34494fcf5f8d4c54897a75afc7f52d350",
+      "classification": "tool-noise",
+      "owner": "Gallery video-review inspector and shared compact inspector",
+      "reason": "The matched range includes unrelated preceding declaration tails, an identical explanatory comment, and @layer utilities. Subsequent selectors target Gallery row action buttons versus shared select/color field construction. No complete CSS rule or behavior matches.",
+      "removalCondition": "Remove this finding when comment/token changes make these exact lexical endpoints disappear.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/inspector.css",
+        "start": 143,
+        "end": 148
+      },
+      "secondFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+        "start": 256,
+        "end": 261
       }
     },
     {
@@ -562,6 +634,24 @@
       }
     },
     {
+      "id": "28739702b8f6a8b1eb0cde339eb941b0428e4b22bd136f61cd483729014e6b6c",
+      "classification": "tool-noise",
+      "owner": "project and review camera adapters",
+      "reason": "The fragment publishes a success result and bounds a four-entry cache. Project and review adapters own different conflict records, keys, contexts, and observation inputs. A shared cache wrapper would not unify those contracts.",
+      "removalCondition": "Remove if this exact match disappears or an accepted common camera result and cache owner replaces both adapters.",
+      "reviewBy": "2026-12-09",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/composition/motion/project-follow.ts",
+        "start": 712,
+        "end": 719
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/review/advanced/scene.ts",
+        "start": 413,
+        "end": 419
+      }
+    },
+    {
       "id": "28b800992c9649204d5569e71497c1e6fd83cf26819dc564eb81c42c1fd1bc36",
       "classification": "tool-noise",
       "owner": "apps/extension/src/gallery/video-review/use-text-rewrite.ts",
@@ -580,21 +670,21 @@
       }
     },
     {
-      "id": "2ae8deed45bed715c4335e95b0958b03048a934f146df42dd48c25289e2cdb2c",
+      "id": "2a18de1fb2e7a89b7e6d71a163e0a2a73af68fc9941088f5a745f16da39087c8",
       "classification": "tool-noise",
-      "owner": "Gallery and Native text inspector",
-      "reason": "Both declare document/cards view controls using SegmentedRow. Each owns its own editor typing session and local view state. The match is shared UI options and typing-boundary wiring, not text editing or projection logic.",
-      "removalCondition": "Remove this record if document/card rendering or typing-session implementation is copied.",
+      "owner": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+      "reason": "The pressed notes and export buttons in toolbar utilities use the same tokens as pressed view controls inside the folded viewport popover. The controls have separate toolbar and popover states and hover scopes.",
+      "removalCondition": "Remove when one pressed-state style covers both surfaces or the exact pair disappears.",
       "reviewBy": "2027-04-15",
       "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/text-panel.tsx",
-        "start": 143,
-        "end": 151
+        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+        "start": 183,
+        "end": 189
       },
       "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/text.tsx",
-        "start": 174,
-        "end": 182
+        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+        "start": 521,
+        "end": 527
       }
     },
     {
@@ -904,6 +994,42 @@
       }
     },
     {
+      "id": "3b8dc3b35e99de6a19c1b6f776768d830cc9117f5996c319dbfba26b4bfdfc63",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/video-review/timeline-chrome.tsx <-> apps/extension/src/video-editor/timeline/project/toolbar/project-menu.tsx",
+      "reason": "Gallery accepts controlled open state and lays out a 248 px viewport popup with zoom inputs. Montage owns its project menu state and a 240 px command popup. Both call the shared portal layout hook.",
+      "removalCondition": "Remove when the shared popup control owns both interfaces or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/timeline-chrome.tsx",
+        "start": 438,
+        "end": 447
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/timeline/project/toolbar/project-menu.tsx",
+        "start": 95,
+        "end": 104
+      }
+    },
+    {
+      "id": "3bba5f4d95fd208dcbc912497777bf0d633ea4abb0487c797009b99197964333",
+      "classification": "tool-noise",
+      "owner": "workflows/video-review freeze frame timing <-> source metadata inspection",
+      "reason": "These decoder adapters use the same BlobSource setup and abort disposal. Freeze checks frame decodability and reads an original frame interval. Source inspection reads metadata and provenance and owns distinct load errors.",
+      "removalCondition": "Remove when this exact pair disappears or an accepted common decoder operation owns both lifetimes.",
+      "reviewBy": "2027-05-15",
+      "firstFile": {
+        "path": "apps/extension/src/workflows/video-review/freeze-frame.ts",
+        "start": 12,
+        "end": 19
+      },
+      "secondFile": {
+        "path": "apps/extension/src/workflows/video-review/source.ts",
+        "start": 122,
+        "end": 129
+      }
+    },
+    {
       "id": "3c3cca099c3e1fe2af6a3c423731fe4ead49478a7290f519aa7cb60f97ba52b9",
       "classification": "tool-noise",
       "owner": "composition geometry and Native source sampling",
@@ -937,6 +1063,24 @@
         "path": "apps/extension/src/gallery/video-review/presentation-library.tsx",
         "start": 76,
         "end": 88
+      }
+    },
+    {
+      "id": "3e9d5183e4d78bf8bebe174ec0d9f609b7e12f3fe37aa3519e8bd8725b537b62",
+      "classification": "tool-noise",
+      "owner": "video composition mip renderer <-> video composition scene renderer",
+      "reason": "The match contains WebGPU pipeline and bind-group setup. Mip rendering binds its input level. Scene composition additionally binds optional masks and operation clips, then applies scissor and blend policy. The shared syntax does not define one render operation.",
+      "removalCondition": "Remove when this exact pair disappears or both render operations adopt one accepted binding and draw contract.",
+      "reviewBy": "2027-05-15",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-filter.ts",
+        "start": 250,
+        "end": 259
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-slot.ts",
+        "start": 795,
+        "end": 804
       }
     },
     {
@@ -1117,24 +1261,6 @@
         "path": "apps/extension/src/contracts/ai/audio.ts",
         "start": 331,
         "end": 338
-      }
-    },
-    {
-      "id": "51fe6476657aed0d9da486e15b8762026edb359d885cf1ab62c750cc5e42b6bc",
-      "classification": "tool-noise",
-      "owner": "features/image-filters GPU renderer <-> video composition mip renderer",
-      "reason": "The match contains WebGPU command syntax. Image filtering binds two textures and a sampler at slots 1 through 3. Video mip filtering binds a sampler and one input view at slots 1 and 2. These shaders require different binding contracts.",
-      "removalCondition": "Remove when this exact pair disappears or both shaders adopt one accepted binding and resource contract.",
-      "reviewBy": "2027-05-15",
-      "firstFile": {
-        "path": "apps/extension/src/features/image-filters/gpu.ts",
-        "start": 179,
-        "end": 189
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-filter.ts",
-        "start": 248,
-        "end": 258
       }
     },
     {
@@ -1369,6 +1495,24 @@
         "path": "packages/ui/src/styles/toolbar/transient/feedback.css",
         "start": 58,
         "end": 63
+      }
+    },
+    {
+      "id": "64ce424f47cf8df91c013da4e87d6d82f05937c64d56553e1504d516fab06e99",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/video-review/voiceover-inspector.css",
+      "reason": "The input setup caption and the duration option label use the same secondary text tokens. The setup caption is a flex descendant. The duration label occupies its own grid cell.",
+      "removalCondition": "Remove when the recorder owns a common caption style for these slots or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/voiceover-inspector.css",
+        "start": 31,
+        "end": 36
+      },
+      "secondFile": {
+        "path": "apps/extension/src/gallery/video-review/voiceover-inspector.css",
+        "start": 56,
+        "end": 61
       }
     },
     {
@@ -1624,21 +1768,21 @@
       }
     },
     {
-      "id": "740fb0f14e002fecdfc291efc4591cd8b55c8f08a1271397ea7be6ee61f93c67",
+      "id": "730ca1220662b074198e1c485af5d4f2abf66d3f3877fbb57d41c2ea02393729",
       "classification": "tool-noise",
-      "owner": "Gallery and Native camera appearance controls",
-      "reason": "The four camera shape labels are shared enum metadata. Gallery performs its own shape admission/update while Native calls its camera appearance patch owner and applies disabled policy. Both reuse their existing select control; shape geometry is not copied.",
-      "removalCondition": "Remove this record if camera silhouette/crop computation is duplicated in the inspectors.",
+      "owner": "apps/extension/src/gallery/video-review/preset-drawer.css",
+      "reason": "A selectable preset card and a status alert share surface and text tokens. The card participates in grid selection and hover. The alert is a static message with its own padding and flex layout.",
+      "removalCondition": "Remove when a common card and alert surface rule owns these declarations or the exact pair disappears.",
       "reviewBy": "2027-04-15",
       "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
-        "start": 433,
-        "end": 440
+        "path": "apps/extension/src/gallery/video-review/preset-drawer.css",
+        "start": 270,
+        "end": 275
       },
       "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
-        "start": 72,
-        "end": 79
+        "path": "apps/extension/src/gallery/video-review/preset-drawer.css",
+        "start": 863,
+        "end": 868
       }
     },
     {
@@ -1768,42 +1912,6 @@
       }
     },
     {
-      "id": "813f48804da3d2868cc69f29f6b1b7b597ebb9aa819ffd824d3ec9cecba5f042",
-      "classification": "tool-noise",
-      "owner": "video composition mip renderer <-> video composition scene renderer",
-      "reason": "The match contains WebGPU pipeline and bind-group setup. Mip rendering binds its input level. Scene composition additionally binds optional masks and operation clips, then applies scissor and blend policy. The shared syntax does not define one render operation.",
-      "removalCondition": "Remove when this exact pair disappears or both render operations adopt one accepted binding and draw contract.",
-      "reviewBy": "2027-05-15",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-filter.ts",
-        "start": 250,
-        "end": 259
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-slot.ts",
-        "start": 397,
-        "end": 406
-      }
-    },
-    {
-      "id": "825e7f3dd099f9352cfc7bdc193cf5c3a310ecf076a4ebe8fb9d2e0857930c90",
-      "classification": "tool-noise",
-      "owner": "project and review camera adapters",
-      "reason": "The fragment publishes a success result and bounds a four-entry cache. Project and review adapters own different conflict records, keys, contexts, and observation inputs. A shared cache wrapper would not unify those contracts.",
-      "removalCondition": "Remove if this exact match disappears or an accepted common camera result and cache owner replaces both adapters.",
-      "reviewBy": "2026-12-09",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/composition/motion/project-follow.ts",
-        "start": 712,
-        "end": 719
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/review/advanced/scene.ts",
-        "start": 367,
-        "end": 373
-      }
-    },
-    {
       "id": "82c1a40b87c65980d36919ded64396ed05c07b6749b21e3a4546cbf4292389d0",
       "classification": "tool-noise",
       "owner": "features/video/project/cursor-motion/apple pinned source artwork",
@@ -1855,24 +1963,6 @@
         "path": "apps/extension/src/features/video/project/cursor-motion/apple/crosshair.svg",
         "start": 49,
         "end": 58
-      }
-    },
-    {
-      "id": "85186763477bc764e711efd98acbb12c91b8e36896a728a56dc636cde75fc83b",
-      "classification": "tool-noise",
-      "owner": "Gallery and Native camera layout controls",
-      "reason": "The optional legacy item and shrink/shift/overlay choices project the same compatibility contract. Gallery writes editor.setScreenBehavior; Native issues an exact clip camera-position edit. They retain different mutation authorities.",
-      "removalCondition": "Remove this record if screen-layout geometry or mutation authority is duplicated.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
-        "start": 242,
-        "end": 255
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-layout.tsx",
-        "start": 183,
-        "end": 196
       }
     },
     {
@@ -2038,24 +2128,6 @@
       }
     },
     {
-      "id": "924aa4a1664193253fa0ac0e76657a5dc7f185f9ceb6731fbb802ec69a7ee400",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/video-review/text-voice-panel.tsx",
-      "reason": "Gallery changeProfile invalidates disposable takes. Scenario reset can refuse while it owns selected targets and previews. Equal profile reset flags retain separate operation lifetimes.",
-      "removalCondition": "Remove when this exact match disappears or an accepted common owner replaces the stated contract distinction.",
-      "reviewBy": "2027-04-28",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/text-voice-panel.tsx",
-        "start": 169,
-        "end": 175
-      },
-      "secondFile": {
-        "path": "apps/extension/src/scenario-editor/page-shell/tour/narration-ai.tsx",
-        "start": 66,
-        "end": 72
-      }
-    },
-    {
       "id": "929dfd5e208fff568e681c9d12e39ae4e75fb245a5497f317004d3091f74601d",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/content-popover <-> packages/ui/src/styles/glass",
@@ -2092,24 +2164,6 @@
       }
     },
     {
-      "id": "931f66f6f8fbdcd54cfd69a48ce1ec7714a00e6f2bee19e508b1ed9f468113de",
-      "classification": "tool-noise",
-      "owner": "Gallery video-review inspector and shared compact inspector",
-      "reason": "The matched range includes unrelated preceding declaration tails, an identical explanatory comment, and @layer utilities. Subsequent selectors target Gallery row action buttons versus shared select/color field construction. No complete CSS rule or behavior matches.",
-      "removalCondition": "Remove this finding when comment/token changes make these exact lexical endpoints disappear.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/inspector.css",
-        "start": 127,
-        "end": 132
-      },
-      "secondFile": {
-        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
-        "start": 256,
-        "end": 261
-      }
-    },
-    {
       "id": "93515c92082f31b716997e5b5449f5387d5967be2c1118e56070c4dae3c00903",
       "classification": "tool-noise",
       "owner": "tooling/design-reference example entry pages",
@@ -2125,6 +2179,24 @@
         "path": "tooling/design-reference/examples/navigation/index.html",
         "start": 6,
         "end": 14
+      }
+    },
+    {
+      "id": "93ca483f6710bedcb218049fb832e90ed940c10d57359e0ee120906f9e4d6fb2",
+      "classification": "tool-noise",
+      "owner": "composition spotlight painting",
+      "reason": "The fragment projects a point and appends it to a closed Path2D. Rounded openings sample corner curves. Outlines traverse authored vertices. Their point-generation contracts remain distinct.",
+      "removalCondition": "Remove if this exact match disappears or an accepted common point-generation contract replaces both algorithms.",
+      "reviewBy": "2026-12-09",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/composition/draw/spotlight.ts",
+        "start": 654,
+        "end": 663
+      },
+      "secondFile": {
+        "path": "apps/extension/src/features/video/composition/draw/spotlight.ts",
+        "start": 698,
+        "end": 707
       }
     },
     {
@@ -2305,24 +2377,6 @@
         "path": "apps/extension/src/video-editor/project/state/effects.effect-instance.ts",
         "start": 138,
         "end": 146
-      }
-    },
-    {
-      "id": "9af29f4e55d437d9159d5895ed48ff9e9ce28efa386075e1a907bc592514ce95",
-      "classification": "tool-noise",
-      "owner": "composition spotlight painting",
-      "reason": "The fragment projects a point and appends it to a closed Path2D. Rounded openings sample corner curves. Outlines traverse authored vertices. Their point-generation contracts remain distinct.",
-      "removalCondition": "Remove if this exact match disappears or an accepted common point-generation contract replaces both algorithms.",
-      "reviewBy": "2026-12-09",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/composition/draw/spotlight.ts",
-        "start": 559,
-        "end": 568
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/composition/draw/spotlight.ts",
-        "start": 603,
-        "end": 612
       }
     },
     {
@@ -2632,6 +2686,24 @@
       }
     },
     {
+      "id": "aafeca3a3e990414eb3818f260752d2b40b1604d50d8566877b6a71536237e75",
+      "classification": "tool-noise",
+      "owner": "Gallery and Native camera appearance controls",
+      "reason": "The classic/angle/center/nearest-edge labels and icons are declarative enum metadata for the camera shadow contract. Gallery writes camera state; Native adds disabled policy and writes clip edits. No shadow direction calculation or rendering is duplicated.",
+      "removalCondition": "Remove this record if shadow vector or geometry calculation appears in either inspector.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
+        "start": 504,
+        "end": 517
+      },
+      "secondFile": {
+        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
+        "start": 141,
+        "end": 154
+      }
+    },
+    {
       "id": "ab936d8333bbdb859af21441e1e4009358c46de244c8d890e2225d07b2e4ad4a",
       "classification": "tool-noise",
       "owner": "editor AI prompt <-> scenario editor voice field",
@@ -2683,42 +2755,6 @@
         "path": "tooling/design-reference/examples/navigation/index.html",
         "start": 2,
         "end": 13
-      }
-    },
-    {
-      "id": "af7d3b0d2de11d66a57277c640f5cf1f5898c1b9f922d016a09576558df13db7",
-      "classification": "tool-noise",
-      "owner": "features/image-filters GPU renderer <-> video composition mip renderer",
-      "reason": "Pipeline descriptors use different shader modules with the same WebGPU descriptor structure. Image filtering owns program textures and uniforms. Mip filtering owns sampled mip levels and retained content. Sharing descriptor syntax would not unify these rendering contracts.",
-      "removalCondition": "Remove when this exact pair disappears or one accepted shader and resource contract replaces both renderers.",
-      "reviewBy": "2027-05-15",
-      "firstFile": {
-        "path": "apps/extension/src/features/image-filters/gpu.ts",
-        "start": 36,
-        "end": 45
-      },
-      "secondFile": {
-        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-filter.ts",
-        "start": 106,
-        "end": 113
-      }
-    },
-    {
-      "id": "b06d1d4ae26983ad4ba033294ddf466b698c83a1c8683729ff8fe470a75c0c48",
-      "classification": "tool-noise",
-      "owner": "apps/extension/src/gallery/library/sidebar/types.ts",
-      "reason": "Sidebar and shell callback ports differ in required and optional facets and surrounding responsibilities. The narrow matching declarations do not establish a shared state owner.",
-      "removalCondition": "Remove when this exact finding disappears or when the stated contract distinction is replaced by an accepted common owner.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/library/sidebar/types.ts",
-        "start": 51,
-        "end": 56
-      },
-      "secondFile": {
-        "path": "apps/extension/src/gallery/shell/app-shell/types.ts",
-        "start": 86,
-        "end": 91
       }
     },
     {
@@ -3262,6 +3298,24 @@
       }
     },
     {
+      "id": "d2221545f2a73ce486e330c6a63fe711be206e935b3034178cd55647512f490c",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/video-review/field-surfaces.css <-> apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+      "reason": "The Gallery definition-list row and the shared editor parameter row use the same sizing tokens for label and value alignment. The metadata row uses baseline alignment and fixed vertical padding. The field row has stacked and control-specific overrides.",
+      "removalCondition": "Remove when one sizing rule serves both metadata and form rows or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/field-surfaces.css",
+        "start": 45,
+        "end": 62
+      },
+      "secondFile": {
+        "path": "apps/extension/src/ui/compact-inspector-controls/inspector-surface.css",
+        "start": 332,
+        "end": 349
+      }
+    },
+    {
       "id": "d379f9ec0b1e6be3fe697a1dce28eeab417c829fa049b23f07e61b14ae8b87fa",
       "classification": "tool-noise",
       "owner": "Gallery and Native background inspector adapters",
@@ -3370,6 +3424,24 @@
       }
     },
     {
+      "id": "d9f2e02f37ba22ecad1919b586e4fddc256000763f6daf6901d25445da277482",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+      "reason": "An open viewport toggle and an active transport button share neutral selected colors. The toggle thickens its pressed icon stroke. The transport translates the play icon in its paused state.",
+      "removalCondition": "Remove when one selected-state style owns both viewport and transport states or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+        "start": 167,
+        "end": 172
+      },
+      "secondFile": {
+        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+        "start": 339,
+        "end": 344
+      }
+    },
+    {
       "id": "da685115db52a71975e79838b2f15ae39b565be2047df8a6ab908ef9b2d236d6",
       "classification": "tool-noise",
       "owner": "apps/extension/src/features/video/project/validation",
@@ -3424,24 +3496,6 @@
       }
     },
     {
-      "id": "dd9542be2f90aec659d19c9f36f56ab1c018634a70d76989b71db80743fe3866",
-      "classification": "tool-noise",
-      "owner": "video composition preview sampling <-> video review export source planning",
-      "reason": "The match enumerates four rectangle corners before shared point projection. Preview returns null for an unavailable projection. Export throws when projection crosses the camera horizon. Both already share point projection and bound reduction. A common transform would change their failure contracts.",
-      "removalCondition": "Remove when this exact pair disappears or preview and export adopt one accepted projection failure contract.",
-      "reviewBy": "2027-05-15",
-      "firstFile": {
-        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-plan.ts",
-        "start": 736,
-        "end": 741
-      },
-      "secondFile": {
-        "path": "apps/extension/src/workflows/video-review/export-source-plan.ts",
-        "start": 91,
-        "end": 96
-      }
-    },
-    {
       "id": "df3eb459126c3ceec94d985fd25f550373efbf0f5591a80a16312ba88e00c87d",
       "classification": "tool-noise",
       "owner": "packages/ui/src/styles/toolbar/legacy-actions.css",
@@ -3457,6 +3511,24 @@
         "path": "packages/ui/src/styles/toolbar/legacy-actions.css",
         "start": 58,
         "end": 69
+      }
+    },
+    {
+      "id": "e0385f027b9c07b15f8681c14f9019c688b1a58055410192500bd7ffcae490e8",
+      "classification": "tool-noise",
+      "owner": "video composition preview sampling <-> video review export source planning",
+      "reason": "The match enumerates four rectangle corners before shared point projection. Preview returns null for an unavailable projection. Export throws when projection crosses the camera horizon. Both already share point projection and bound reduction. A common transform would change their failure contracts.",
+      "removalCondition": "Remove when this exact pair disappears or preview and export adopt one accepted projection failure contract.",
+      "reviewBy": "2027-05-15",
+      "firstFile": {
+        "path": "apps/extension/src/features/video/composition/canvas/gpu-preview-plan.ts",
+        "start": 783,
+        "end": 788
+      },
+      "secondFile": {
+        "path": "apps/extension/src/workflows/video-review/export-source-plan.ts",
+        "start": 91,
+        "end": 96
       }
     },
     {
@@ -3532,24 +3604,6 @@
       }
     },
     {
-      "id": "ebe42b4d28d3a4af60b328b23019d63e352427aca2f479e09d3c2a80224a681e",
-      "classification": "tool-noise",
-      "owner": "Gallery and Native camera appearance controls",
-      "reason": "The classic/angle/center/nearest-edge labels and icons are declarative enum metadata for the camera shadow contract. Gallery writes camera state; Native adds disabled policy and writes clip edits. No shadow direction calculation or rendering is duplicated.",
-      "removalCondition": "Remove this record if shadow vector or geometry calculation appears in either inspector.",
-      "reviewBy": "2027-04-15",
-      "firstFile": {
-        "path": "apps/extension/src/gallery/video-review/webcam-inspector.tsx",
-        "start": 491,
-        "end": 504
-      },
-      "secondFile": {
-        "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inputs/camera-appearance.tsx",
-        "start": 141,
-        "end": 154
-      }
-    },
-    {
       "id": "eccc05b76d9a646252c9ddce0032d1566ed4934612199cf75326add498f742d8",
       "classification": "tool-noise",
       "owner": "simplify-engine-components",
@@ -3586,7 +3640,7 @@
       }
     },
     {
-      "id": "f33d1c6e71b2c85d2348a53f155db1b26480465e695ca56399c89972cd54e4bb",
+      "id": "f1c51e8e6718eee4daa6c389d0c8a4ca5835e4659bc4cda742f3f81dd6b7625e",
       "classification": "tool-noise",
       "owner": "apps/extension/src/gallery/video-review/speech-panel.tsx",
       "reason": "Gallery uses SelectField and its recognition command. Montage uses OptionButtonsField and inspector callbacks. Shared option literals do not unify field controls.",
@@ -3594,13 +3648,31 @@
       "reviewBy": "2027-04-28",
       "firstFile": {
         "path": "apps/extension/src/gallery/video-review/speech-panel.tsx",
-        "start": 622,
-        "end": 629
+        "start": 647,
+        "end": 654
       },
       "secondFile": {
         "path": "apps/extension/src/video-editor/workspace/sidebar/selection/inspection/recognition.tsx",
-        "start": 215,
-        "end": 222
+        "start": 216,
+        "end": 223
+      }
+    },
+    {
+      "id": "f4a0e2f502dc4bad55152e6a2fe6ad9ebe3ddc5a54b347c87530ebd07f17b8bc",
+      "classification": "tool-noise",
+      "owner": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+      "reason": "A hovered pressed destination toggle and any hovered enabled Play button use the same field color tokens. The destination selector requires a pressed state. The transport selector applies while playing or paused.",
+      "removalCondition": "Remove when one hover selector covers these control states or the exact pair disappears.",
+      "reviewBy": "2027-04-15",
+      "firstFile": {
+        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+        "start": 194,
+        "end": 199
+      },
+      "secondFile": {
+        "path": "apps/extension/src/gallery/video-review/timeline-toolbar.css",
+        "start": 334,
+        "end": 339
       }
     },
     {

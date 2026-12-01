@@ -67,7 +67,8 @@
   outline-offset: 2px;
   border-radius: var(--sniptale-radius-sm);
 }
-.review-history-open {
+.review-history-open,
+.review-track-items-open {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 16px;
   align-items: center;
@@ -81,7 +82,8 @@
   text-align: start;
   cursor: pointer;
 }
-.review-history-open:disabled {
+.review-history-open:disabled,
+.review-track-items-open:disabled {
   cursor: default;
 }
 .review-history-body {

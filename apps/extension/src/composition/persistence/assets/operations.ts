@@ -85,6 +85,20 @@ async function observeReadyClaims(
   }
 }
 
+async function readPhysicalDeleteReleaseState(
+  ids: readonly string[],
+  permit: DurableAssetLifecyclePermit,
+  diagnostics?: PhysicalDeleteReplayDiagnostics
+) {
+  const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
+    runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
+  );
+  diagnostics?.issue(snapshot.authorityIssue);
+  if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return null;
+  const ready = await observeReadyClaims(() => readAssetReadyClaims(ids, permit), diagnostics);
+  return { snapshot, ready };
+}
+
 interface ArchiveRestoreSessionStore {
   get(operationId: string): Promise<unknown>;
   put(value: ArchiveRestoreSession): Promise<unknown>;
@@ -152,15 +166,9 @@ export async function completePhysicalDeleteOperations(
       if (operation.privateSources?.length) {
         const checked = await tryAssetResourceCleanup(async () => {
           const ids = (operation.privateSources ?? []).map((source) => source.expectedAssetId);
-          const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
-            runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
-          );
-          diagnostics?.issue(snapshot.authorityIssue);
-          if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return null;
-          const ready = await observeReadyClaims(
-            () => readAssetReadyClaims(ids, activePermit),
-            diagnostics
-          );
+          const state = await readPhysicalDeleteReleaseState(ids, activePermit, diagnostics);
+          if (!state) return null;
+          const { snapshot, ready } = state;
           if (!ready.valid) return operation;
           return measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
             releaseExpiredPrivateSources(operation, snapshot, ready.journals, ready.assetIds)
@@ -178,15 +186,9 @@ export async function completePhysicalDeleteOperations(
       if (admitted.vectorDefinitions?.length) {
         const checked = await tryAssetResourceCleanup(async () => {
           const ids = (admitted.vectorDefinitions ?? []).map((entry) => entry.expectedAssetId);
-          const snapshot = await measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
-            runWithIndexedDbMutation((db) => collectTargetAssetSnapshot(db, ids))
-          );
-          diagnostics?.issue(snapshot.authorityIssue);
-          if (snapshot.authorityIssue?.reason === 'idb-unknown-references') return null;
-          const ready = await observeReadyClaims(
-            () => readAssetReadyClaims(ids, activePermit),
-            diagnostics
-          );
+          const state = await readPhysicalDeleteReleaseState(ids, activePermit, diagnostics);
+          if (!state) return null;
+          const { snapshot, ready } = state;
           if (!ready.valid) return admitted;
           return measurePhysicalDeletePhase(diagnostics, 'idbMs', () =>
             releaseRetiredEditorVectorDefinitions(

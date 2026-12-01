@@ -343,6 +343,24 @@ export function useReviewExport(resource: LoadedReview) {
     context,
     enabled: !checkingCodecs && phase === 'idle' && !previewActive && choices.rendering,
   });
+  const exportCurrentSnapshot = (
+    options: Omit<
+      Parameters<typeof exportReviewedVideo>[0],
+      'renderSettings' | 'snapshot' | 'pendingOriginal'
+    >
+  ) => {
+    const { snapshot } = resource.session.getSnapshot();
+    const pendingOriginal =
+      resource.original && snapshot.workspace.revision === resource.snapshot.workspace.revision
+        ? resource.original
+        : undefined;
+    return exportReviewedVideo({
+      ...options,
+      renderSettings,
+      snapshot,
+      ...(pendingOriginal ? { pendingOriginal } : {}),
+    });
+  };
   const start = async (
     destination: 'gallery' | 'download' = 'gallery',
     selection?: ReviewFragmentSelection
@@ -366,16 +384,8 @@ export function useReviewExport(resource: LoadedReview) {
     publishing.current = false;
     changePhase('exporting');
     try {
-      const { snapshot } = resource.session.getSnapshot();
-      const pendingOriginal =
-        resource.original && snapshot.workspace.revision === resource.snapshot.workspace.revision
-          ? resource.original
-          : undefined;
-      const value = await exportReviewedVideo({
+      const value = await exportCurrentSnapshot({
         diagnostics,
-        renderSettings,
-        snapshot,
-        ...(pendingOriginal ? { pendingOriginal } : {}),
         index,
         signal: controller.signal,
         destination,
@@ -446,16 +456,8 @@ export function useReviewExport(resource: LoadedReview) {
     active.current = controller;
     if (mounted.current) setPreviewActive(true);
     try {
-      const { snapshot } = resource.session.getSnapshot();
-      const pendingOriginal =
-        resource.original && snapshot.workspace.revision === resource.snapshot.workspace.revision
-          ? resource.original
-          : undefined;
-      const value = await exportReviewedVideo({
+      const value = await exportCurrentSnapshot({
         diagnostics,
-        renderSettings,
-        snapshot,
-        ...(pendingOriginal ? { pendingOriginal } : {}),
         index,
         signal: controller.signal,
         destination: 'preview',

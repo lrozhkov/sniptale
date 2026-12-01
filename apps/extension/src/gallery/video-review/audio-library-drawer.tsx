@@ -1,3 +1,4 @@
+import { useReviewPresetDrawerGrid } from './preset-drawer-grid';
 import {
   useEffect,
   useId,
@@ -21,13 +22,11 @@ import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { SegmentedSwitch } from '@sniptale/ui/segmented-switch';
 import { SearchField } from '../../ui/compact-inspector-controls';
 import { translate, useAppLocale } from '../../platform/i18n';
-import type { MediaLibraryItem } from '../../composition/persistence/media-library/contracts';
 import { formatDurationLabel } from '../../composition/audio-recording/format';
 import { useAudioLibraryState } from '../../composition/audio-library/state';
+import type { AudioLibraryPickerProps } from '../../composition/audio-library/picker';
 import { ReviewPresetDrawerOverlay } from './preset-drawer';
 import './preset-drawer.css';
-
-const pageSize = 12;
 
 function activeElementFor(element: HTMLElement | null): Element | null {
   if (!element) return null;
@@ -36,23 +35,10 @@ function activeElementFor(element: HTMLElement | null): Element | null {
 }
 
 /** Callbacks retain ownership of playback, durable insertion, cancellation, and successful closure. */
-interface ReviewAudioLibraryDrawerProps {
-  label?: string;
-  anchor: HTMLElement | null;
+interface ReviewAudioLibraryDrawerProps extends AudioLibraryPickerProps {
   nested?: boolean;
   restoreOnRemoval?: boolean;
   restoreFocus?: (() => HTMLElement | null) | undefined;
-  onClose(): void;
-  onSelect(id: string): Promise<void>;
-  onUpload(file: File): Promise<void>;
-  onRetry?: (() => Promise<void>) | undefined;
-  describeSelectionError?: ((cause: unknown) => string | undefined) | undefined;
-  onPreview(id: string): Promise<void>;
-  onStopPreview(): void;
-  playingId: string | null;
-  loadingId: string | null;
-  error?: string | null;
-  unavailable(item: MediaLibraryItem): string | null;
 }
 
 /** Gallery-contained audio library and file upload drawer sharing the inspector drawer host. */
@@ -91,14 +77,10 @@ function ReviewAudioLibraryDrawerContent(
   const searchInput = useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
-  const scroll = useRef<HTMLDivElement>(null);
-  const tail = useRef<HTMLDivElement>(null);
-  const pendingFocus = useRef<string | null>(null);
   const pending = useRef(false);
   const mounted = useRef(true);
   const [draft, setDraft] = useState<string | null>(null);
   const [showViews, setShowViews] = useState(false);
-  const [limit, setLimit] = useState(pageSize);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [retryingAlert, setRetryingAlert] = useState<string | null>(null);
@@ -115,9 +97,19 @@ function ReviewAudioLibraryDrawerContent(
   }, []);
 
   const title = props.label ?? translate('gallery.videoReview.musicLibrary');
-  const total = state.visible.length;
-  const visible = state.visible.slice(0, limit);
-  const hasMore = visible.length < total;
+  const {
+    scroll,
+    tail,
+    total,
+    visible,
+    hasMore,
+    reset: resetList,
+    navigate: navigateGrid,
+  } = useReviewPresetDrawerGrid(
+    state.visible,
+    (item) => item.id,
+    (item) => !!props.unavailable(item)
+  );
   const selectedItem =
     state.status === 'ready'
       ? (state.visible.find((item) => item.id === draft && !props.unavailable(item)) ?? null)
@@ -125,38 +117,6 @@ function ReviewAudioLibraryDrawerContent(
   const isBusy = busy !== null;
   const hasSelection = selectedItem !== null;
   const isAdding = isBusy && busy !== 'upload' && busy !== 'retry';
-
-  const choices = () => [
-    ...(scroll.current?.querySelectorAll<HTMLButtonElement>('.review-preset-card') ?? []),
-  ];
-
-  const resetList = () => {
-    pendingFocus.current = null;
-    setLimit(pageSize);
-    if (scroll.current) scroll.current.scrollTop = 0;
-  };
-
-  useEffect(() => {
-    if (!hasMore || !scroll.current || !tail.current || typeof IntersectionObserver === 'undefined')
-      return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setLimit((old) => Math.min(total, old + pageSize));
-        }
-      },
-      { root: scroll.current, rootMargin: '0px 0px 80px' }
-    );
-    observer.observe(tail.current);
-    return () => observer.disconnect();
-  }, [hasMore, total, visible.length]);
-
-  useLayoutEffect(() => {
-    const index = visible.findIndex((item) => item.id === pendingFocus.current);
-    if (index < 0) return;
-    pendingFocus.current = null;
-    choices()[index]?.focus();
-  }, [visible]);
 
   const requestClose = () => {
     props.markRestoreFocus();
@@ -203,40 +163,7 @@ function ReviewAudioLibraryDrawerContent(
       requestClose();
       return;
     }
-    const buttons = choices();
-    if (event.target === searchInput.current && event.key === 'ArrowDown') {
-      event.preventDefault();
-      event.stopPropagation();
-      buttons.find((button) => !button.disabled)?.focus();
-      return;
-    }
-    const index = buttons.findIndex((button) => button === event.target);
-    if (index < 0) return;
-    const grid = buttons[index]?.closest('.review-preset-grid');
-    const columns = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
-    const steps: Record<string, number> = {
-      ArrowLeft: -1,
-      ArrowRight: 1,
-      ArrowUp: -columns,
-      ArrowDown: columns,
-    };
-    const step = steps[event.key];
-    if (step === undefined) return;
-    let next = index + step;
-    while (next >= 0 && next < total && !!props.unavailable(state.visible[next]!)) {
-      next += Math.sign(step);
-    }
-    const target = state.visible[next];
-    if (!target) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const button = buttons[next];
-    if (button) {
-      button.focus();
-    } else {
-      pendingFocus.current = target.id;
-      setLimit(Math.min(total, Math.max(limit + pageSize, next + 1)));
-    }
+    navigateGrid(event, searchInput.current, true);
   };
 
   const alertMessage = props.error || failure || (busy === 'retry' ? retryingAlert : null);
@@ -248,6 +175,16 @@ function ReviewAudioLibraryDrawerContent(
       ? 'gallery.videoReview.musicAdding'
       : 'gallery.videoReview.musicAdd'
   );
+
+  const addSelectedButton = {
+    disabled: !hasSelection,
+    'aria-disabled': (hasSelection && isBusy) || undefined,
+    'aria-busy': isAdding,
+    onClick: () => {
+      if (pending.current || isBusy || !selectedItem) return;
+      void run(selectedItem.id, () => props.onSelect(selectedItem.id));
+    },
+  };
 
   return (
     <section
@@ -270,13 +207,7 @@ function ReviewAudioLibraryDrawerContent(
             className="review-preset-apply"
             aria-label={translate('gallery.videoReview.musicAdd')}
             title={translate('gallery.videoReview.musicAdd')}
-            disabled={!hasSelection}
-            aria-disabled={(hasSelection && isBusy) || undefined}
-            aria-busy={isAdding}
-            onClick={() => {
-              if (pending.current || isBusy || !selectedItem) return;
-              void run(selectedItem.id, () => props.onSelect(selectedItem.id));
-            }}
+            {...addSelectedButton}
           >
             <ArrowLeft size={16} aria-hidden="true" />
           </ContentToolbarButton>
@@ -552,17 +483,7 @@ function ReviewAudioLibraryDrawerContent(
           <button type="button" onClick={requestClose}>
             {translate('common.actions.cancel')}
           </button>
-          <button
-            type="button"
-            className="review-preset-footer-apply"
-            disabled={!hasSelection}
-            aria-disabled={(hasSelection && isBusy) || undefined}
-            aria-busy={isAdding}
-            onClick={() => {
-              if (pending.current || isBusy || !selectedItem) return;
-              void run(selectedItem.id, () => props.onSelect(selectedItem.id));
-            }}
-          >
+          <button type="button" className="review-preset-footer-apply" {...addSelectedButton}>
             {addLabel}
           </button>
         </footer>

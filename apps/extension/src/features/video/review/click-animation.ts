@@ -137,6 +137,32 @@ export function scheduleReviewClicks(
       const gesture = marker.gesture;
       const end = gesture.upTime ?? marker.end;
       const path = gesture.path ?? [];
+      const projectedGestureCue = (
+        points: NonNullable<ReviewClickCue['gesture']>['path'],
+        from: number,
+        to: number,
+        mapTime: (time: number) => number,
+        monotonicGaps = false
+      ): ReviewClickCue[] => {
+        const first = points[0];
+        if (!first) return [];
+        return [
+          {
+            id: marker.ref.id,
+            settings: style,
+            point: { x: first.x, y: first.y },
+            anchor: mapTime(gesture.downTime),
+            start: mapTime(from),
+            end: mapTime(to),
+            gesture: {
+              path: points,
+              ...(gesture.gaps
+                ? { gaps: selectOverlappingGaps(gesture.gaps, monotonicGaps, from, to, mapTime) }
+                : {}),
+            },
+          },
+        ];
+      };
       const visualAnchor = reviewMarkerVisualAnchor(marker);
       if (visualAnchor) {
         const slices = projectReviewVisualAnchor(visualAnchor, segments);
@@ -206,25 +232,7 @@ export function scheduleReviewClicks(
           const points = [...(before ? [before] : []), ...inRange, ...(after ? [after] : [])].map(
             (point) => ({ ...point, time: mapping(point.time) })
           );
-          if (!points.length) return [];
-          return [
-            {
-              id: marker.ref.id,
-              settings: style,
-              point: { x: points[0]!.x, y: points[0]!.y },
-              anchor: mapping(gesture.downTime),
-              start: mapping(from),
-              end: mapping(to),
-              gesture: {
-                path: points,
-                ...(gesture.gaps
-                  ? {
-                      gaps: selectOverlappingGaps(gesture.gaps, monotonicGaps, from, to, mapping),
-                    }
-                  : {}),
-              },
-            },
-          ];
+          return projectedGestureCue(points, from, to, mapping, monotonicGaps);
         });
       }
       if (marker.timeDomain === 'result') {
@@ -233,30 +241,7 @@ export function scheduleReviewClicks(
         const to = Math.min(resultEnd, end);
         if (to <= from) return [];
         const points = path.filter((point) => point.time >= 0 && point.time <= resultEnd);
-        if (!points.length) return [];
-        return [
-          {
-            id: marker.ref.id,
-            settings: style,
-            point: { x: points[0]!.x, y: points[0]!.y },
-            anchor: gesture.downTime,
-            start: from,
-            end: to,
-            gesture: {
-              path: points,
-              ...(gesture.gaps
-                ? {
-                    gaps: gesture.gaps
-                      .filter((gap) => gap.end > from && gap.start < to)
-                      .map((gap) => ({
-                        start: Math.max(from, gap.start),
-                        end: Math.min(to, gap.end),
-                      })),
-                  }
-                : {}),
-            },
-          },
-        ];
+        return projectedGestureCue(points, from, to, (time) => time);
       }
       return segments.flatMap<ReviewClickCue>((part, index) => {
         if (part.kind === 'cut') return [];
@@ -279,30 +264,7 @@ export function scheduleReviewClicks(
           ...path.filter((point) => point.time >= part.sourceStart && point.time <= part.sourceEnd),
           ...(after ? [after] : []),
         ].map((point) => ({ ...point, time: mapping(point.time) }));
-        if (!points.length) return [];
-        return [
-          {
-            id: marker.ref.id,
-            settings: style,
-            point: { x: points[0]!.x, y: points[0]!.y },
-            anchor: mapping(gesture.downTime),
-            start: mapping(from),
-            end: mapping(to),
-            gesture: {
-              path: points,
-              ...(gesture.gaps
-                ? {
-                    gaps: gesture.gaps
-                      .filter((gap) => gap.end > from && gap.start < to)
-                      .map((gap) => ({
-                        start: mapping(Math.max(from, gap.start)),
-                        end: mapping(Math.min(to, gap.end)),
-                      })),
-                  }
-                : {}),
-            },
-          },
-        ];
+        return projectedGestureCue(points, from, to, mapping);
       });
     }
     if (!marker.focusPoint) return [];

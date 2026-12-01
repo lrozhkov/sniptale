@@ -72,6 +72,53 @@ export function ReviewDetailDrawerFooter(props: { children: ReactNode; className
   return <div className={props.className ?? 'review-text-form-actions'}>{props.children}</div>;
 }
 
+type DrawerFocusOptions = {
+  restoreOnRemoval?: boolean | undefined;
+  restoreFocus?: (() => HTMLElement | null) | undefined;
+  onRelease?: (() => void) | undefined;
+};
+
+function useDrawerFocusLease(
+  props: DrawerFocusOptions,
+  owner: RefObject<symbol>,
+  containerNode: RefObject<HTMLElement | null>,
+  openSlot: Slot['open'] | undefined,
+  closeSlot: Slot['close'] | undefined
+) {
+  const restoreOnUnmount = useRef(false);
+  const restoreOnRemoval = useRef(props.restoreOnRemoval);
+  restoreOnRemoval.current = props.restoreOnRemoval;
+  const wasOpen = useRef(false);
+  const onRelease = useRef(props.onRelease);
+  onRelease.current = props.onRelease;
+  const restoreFocusRef = useRef(props.restoreFocus);
+  restoreFocusRef.current = props.restoreFocus;
+
+  useLayoutEffect(() => {
+    const id = owner.current;
+    const readContainer = () => containerNode.current;
+    openSlot?.(id);
+    return () => {
+      const container = readContainer();
+      const active = activeElementFor(container);
+      const shouldRestore =
+        (restoreOnUnmount.current || restoreOnRemoval.current) &&
+        container !== null &&
+        active !== null &&
+        container.contains(active);
+      restoreOnUnmount.current = false;
+      if (closeSlot) {
+        if (shouldRestore) closeSlot(id, () => restoreFocusRef.current?.() ?? null);
+        else closeSlot(id);
+      } else if (shouldRestore) {
+        focusIfAvailable(restoreFocusRef.current?.() ?? null);
+      }
+    };
+  }, [owner, containerNode, openSlot, closeSlot]);
+
+  return { restoreOnUnmount, wasOpen, onRelease };
+}
+
 function activeElementFor(element: HTMLElement | null): Element | null {
   if (!element) return null;
   const root = element.getRootNode();
@@ -252,14 +299,6 @@ export function ReviewInspectorDetailDrawer(props: {
   const previous = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
   const activatedNav = useRef<'previous' | 'next' | null>(null);
-  const restoreOnUnmount = useRef(false);
-  const restoreOnRemoval = useRef(props.restoreOnRemoval);
-  restoreOnRemoval.current = props.restoreOnRemoval;
-  const wasOpen = useRef(false);
-  const onRelease = useRef(props.onRelease);
-  onRelease.current = props.onRelease;
-  const restoreFocusRef = useRef(props.restoreFocus);
-  restoreFocusRef.current = props.restoreFocus;
   const hasNestedRef = useRef(false);
   hasNestedRef.current = Boolean(slot?.nested);
   const open = slot ? slot.active === owner.current : true;
@@ -269,26 +308,13 @@ export function ReviewInspectorDetailDrawer(props: {
   const closeSlot = slot?.close;
 
   // Claim the shared lease only on explicit mount; never steal it back from another active owner.
-  useLayoutEffect(() => {
-    const id = owner.current;
-    openSlot?.(id);
-    return () => {
-      const container = drawerNode.current;
-      const active = activeElementFor(container);
-      const shouldRestore =
-        (restoreOnUnmount.current || restoreOnRemoval.current) &&
-        container !== null &&
-        active !== null &&
-        container.contains(active);
-      restoreOnUnmount.current = false;
-      if (closeSlot) {
-        if (shouldRestore) closeSlot(id, () => restoreFocusRef.current?.() ?? null);
-        else closeSlot(id);
-      } else if (shouldRestore) {
-        focusIfAvailable(restoreFocusRef.current?.() ?? null);
-      }
-    };
-  }, [openSlot, closeSlot]);
+  const { restoreOnUnmount, wasOpen, onRelease } = useDrawerFocusLease(
+    props,
+    owner,
+    drawerNode,
+    openSlot,
+    closeSlot
+  );
 
   useLayoutEffect(() => {
     if (open) {
@@ -305,7 +331,7 @@ export function ReviewInspectorDetailDrawer(props: {
       if (wasOpen.current) onRelease.current?.();
     }
     wasOpen.current = open;
-  }, [open, props.focusKey]);
+  }, [open, props.focusKey, restoreOnUnmount, onRelease, wasOpen]);
 
   useLayoutEffect(() => {
     restoreOnUnmount.current = false;
@@ -321,7 +347,7 @@ export function ReviewInspectorDetailDrawer(props: {
     if (!focusIfAvailable(back.current)) {
       focusIfAvailable(pending === 'previous' ? next.current : previous.current);
     }
-  }, [open, hasPrevious, hasNext, props.title]);
+  }, [open, hasPrevious, hasNext, props.title, restoreOnUnmount]);
 
   const close = () => {
     if (backDisabled) return;
@@ -492,14 +518,6 @@ export function ReviewPresetDrawerOverlay(props: {
   const isNested = Boolean((props.nested ?? insideDetailDrawer) && insideDetailDrawer);
   const owner = useRef(Symbol());
   const containerNode = useRef<HTMLElement | null>(null);
-  const restoreOnUnmount = useRef(false);
-  const restoreOnRemoval = useRef(props.restoreOnRemoval);
-  restoreOnRemoval.current = props.restoreOnRemoval;
-  const wasOpen = useRef(false);
-  const onRelease = useRef(props.onRelease);
-  onRelease.current = props.onRelease;
-  const restoreFocusRef = useRef(props.restoreFocus);
-  restoreFocusRef.current = props.restoreFocus;
 
   const openSlot = isNested ? slot?.openNested : slot?.open;
   const closeSlot = isNested ? slot?.closeNested : slot?.close;
@@ -509,41 +527,31 @@ export function ReviewPresetDrawerOverlay(props: {
       : slot.active === owner.current
     : true;
 
+  const { restoreOnUnmount, wasOpen, onRelease } = useDrawerFocusLease(
+    props,
+    owner,
+    containerNode,
+    openSlot,
+    closeSlot
+  );
+
   const containerRef = useCallback((node: HTMLElement | null) => {
     containerNode.current = node;
   }, []);
   const markRestoreFocus = useCallback(() => {
     restoreOnUnmount.current = true;
-  }, []);
-  const onBlur = useCallback((event: FocusEvent<HTMLElement>) => {
-    if (
-      !(event.relatedTarget instanceof Node) ||
-      !event.currentTarget.contains(event.relatedTarget)
-    ) {
-      restoreOnUnmount.current = false;
-    }
-  }, []);
-
-  useLayoutEffect(() => {
-    const id = owner.current;
-    openSlot?.(id);
-    return () => {
-      const container = containerNode.current;
-      const active = activeElementFor(container);
-      const shouldRestore =
-        (restoreOnUnmount.current || restoreOnRemoval.current) &&
-        container !== null &&
-        active !== null &&
-        container.contains(active);
-      restoreOnUnmount.current = false;
-      if (closeSlot) {
-        if (shouldRestore) closeSlot(id, () => restoreFocusRef.current?.() ?? null);
-        else closeSlot(id);
-      } else if (shouldRestore) {
-        focusIfAvailable(restoreFocusRef.current?.() ?? null);
+  }, [restoreOnUnmount]);
+  const onBlur = useCallback(
+    (event: FocusEvent<HTMLElement>) => {
+      if (
+        !(event.relatedTarget instanceof Node) ||
+        !event.currentTarget.contains(event.relatedTarget)
+      ) {
+        restoreOnUnmount.current = false;
       }
-    };
-  }, [openSlot, closeSlot]);
+    },
+    [restoreOnUnmount]
+  );
 
   useLayoutEffect(() => {
     if (!open) {
@@ -551,7 +559,7 @@ export function ReviewPresetDrawerOverlay(props: {
       if (wasOpen.current) onRelease.current?.();
     }
     wasOpen.current = open;
-  }, [open]);
+  }, [open, restoreOnUnmount, onRelease, wasOpen]);
 
   if (!open) return null;
 

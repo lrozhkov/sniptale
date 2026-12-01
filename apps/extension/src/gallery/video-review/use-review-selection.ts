@@ -213,6 +213,13 @@ export function reviewSelectionSeekTarget(
     }
     return { domain: longest.domain, time: (longest.start + longest.end) / 2 };
   }
+  const alreadyWithinSelection = () =>
+    sorted.some((range) => {
+      const time = range.domain === 'source' ? context.sourceTime : context.resultTime;
+      return range.end === range.start
+        ? Math.abs(time - range.start) <= 0.001
+        : time >= range.start && time < range.end;
+    });
   if (intent.kind === 'timeline-pointer') {
     if (selection.kind === 'webcam-position') {
       const time = first.domain === 'source' ? context.sourceTime : context.resultTime;
@@ -220,15 +227,7 @@ export function reviewSelectionSeekTarget(
         ? null
         : { domain: first.domain, time: first.start };
     }
-    if (
-      sorted.some((range) => {
-        const time = range.domain === 'source' ? context.sourceTime : context.resultTime;
-        return range.end === range.start
-          ? Math.abs(time - range.start) <= 0.001
-          : time >= range.start && time < range.end;
-      })
-    )
-      return null;
+    if (alreadyWithinSelection()) return null;
     if (isPoint) return { domain: first.domain, time: first.start };
     if (Number.isFinite(intent.displayTime)) {
       const effectiveEdits = resolveQuickEditEffectiveEdits(
@@ -254,15 +253,7 @@ export function reviewSelectionSeekTarget(
     }
     return { domain: first.domain, time: first.start };
   }
-  if (
-    sorted.some((range) => {
-      const time = range.domain === 'source' ? context.sourceTime : context.resultTime;
-      return range.end === range.start
-        ? Math.abs(time - range.start) <= 0.001
-        : time >= range.start && time < range.end;
-    })
-  )
-    return null;
+  if (alreadyWithinSelection()) return null;
   return { domain: first.domain, time: first.start };
 }
 

@@ -227,6 +227,16 @@ export async function createGpuPreviewSlot({
     entry.texture.destroy();
     entry.reservation.release();
   };
+  const releasePendingCoverageInputs = () => {
+    for (const entry of pendingCoverageInputs.splice(0)) {
+      entry.texture.destroy();
+      entry.reservation.release();
+    }
+    for (const entry of pendingCoverageFallbacks.splice(0)) {
+      entry.canvas.width = entry.canvas.height = 0;
+      entry.reservation.release();
+    }
+  };
   const clean = () => {
     for (const [key, entry] of textures) dropTexture(key, entry);
     for (const entry of targets.values()) {
@@ -245,14 +255,7 @@ export async function createGpuPreviewSlot({
       entry.buffer.destroy();
       entry.reservation.release();
     }
-    for (const entry of pendingCoverageInputs.splice(0)) {
-      entry.texture.destroy();
-      entry.reservation.release();
-    }
-    for (const entry of pendingCoverageFallbacks.splice(0)) {
-      entry.canvas.width = entry.canvas.height = 0;
-      entry.reservation.release();
-    }
+    releasePendingCoverageInputs();
     pendingCoverageTextures.splice(0);
     context.unconfigure();
     outputReservation?.release();
@@ -987,14 +990,7 @@ export async function createGpuPreviewSlot({
               retained.canvas.width = retained.canvas.height = 0;
               retained.reservation.release();
             }
-            for (const entry of pendingCoverageInputs.splice(0)) {
-              entry.texture.destroy();
-              entry.reservation.release();
-            }
-            for (const entry of pendingCoverageFallbacks.splice(0)) {
-              entry.canvas.width = entry.canvas.height = 0;
-              entry.reservation.release();
-            }
+            releasePendingCoverageInputs();
             for (const pending of pendingCoverageTextures.splice(0)) {
               if (!completed && textures.get(pending.key) === pending.entry)
                 dropTexture(pending.key, pending.entry);

@@ -26,6 +26,7 @@ import {
 } from '../../features/video/review/annotation-effects/timing';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import {
+  reviewAnnotationCanonicalPointer,
   reviewAnnotationBodyGeometry,
   reviewAnnotationClipPolygons,
   setReviewAnnotationBodyBounds,
@@ -73,19 +74,6 @@ type Drag = {
   targets: ReturnType<typeof reviewAnnotationMagnetTargets>;
   locks: AnnotationMagnetLocks;
 };
-
-function canonicalPointer(
-  node: SVGSVGElement,
-  geometry: ReviewAnnotationGeometry,
-  event: Pick<PointerEvent, 'clientX' | 'clientY'>
-): Point | null {
-  const bounds = node.getBoundingClientRect();
-  if (!(bounds.width > 0 && bounds.height > 0)) return null;
-  return {
-    x: ((event.clientX - bounds.left) * geometry.viewport.width) / bounds.width,
-    y: ((event.clientY - bounds.top) * geometry.viewport.height) / bounds.height,
-  };
-}
 
 /** Only interaction geometry is SVG; the existing prepared compositor owns effect pixels. */
 export function ReviewAnnotationOverlay({
@@ -282,7 +270,7 @@ export function ReviewAnnotationOverlay({
   ) => {
     if (event.button !== 0 || binding.busy || binding.editor.pending || drag.current) return;
     const node = event.currentTarget.ownerSVGElement;
-    const canonical = node && canonicalPointer(node, geometry, event);
+    const canonical = node && reviewAnnotationCanonicalPointer(node, geometry, event);
     const start = canonical && reviewAnnotationPlanePoint(geometry, instance.attachment, canonical);
     if (!node || !start) return;
     event.preventDefault();
@@ -423,7 +411,7 @@ export function ReviewAnnotationOverlay({
       onPointerMove={(event) => {
         const current = drag.current;
         if (!current || current.ended || current.pointerId !== event.pointerId) return;
-        const canonical = canonicalPointer(current.node, current.geometry, event);
+        const canonical = reviewAnnotationCanonicalPointer(current.node, current.geometry, event);
         const point =
           canonical &&
           reviewAnnotationPlanePoint(current.geometry, current.instance.attachment, canonical);

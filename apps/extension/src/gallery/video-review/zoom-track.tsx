@@ -34,7 +34,7 @@ import {
 } from '../../features/video/review/snap';
 import { reviewTrackStatusButtonClassName, reviewTimeLabel } from './controls';
 import { reviewTimelinePointerSource, type ReviewTrackProjection } from './track-projection';
-import { useReviewDragEscape } from './timeline-drag';
+import { reviewTimelineLaneTime, useReviewDragEscape } from './timeline-drag';
 import {
   focusKeyBoundaryKind,
   resolveFocusKeyLabel,
@@ -897,12 +897,8 @@ function ReviewZoomRegionBlock(
           event.target.closest('[data-zoom-edge],[data-focus-key],button')
         )
           return;
-        const laneBounds = event.currentTarget.parentElement!.getBoundingClientRect();
-        if (!(laneBounds.width > 0)) return;
-        const displayTime =
-          (Math.max(0, Math.min(laneBounds.width, event.clientX - laneBounds.left)) /
-            laneBounds.width) *
-          duration;
+        const displayTime = reviewTimelineLaneTime(event, duration);
+        if (displayTime === null) return;
         const resultTime = displayMap ? displayMap.displayToResult(displayTime) : displayTime;
         props.onAddKeyAtResultTime(region.id, resultTime);
       }}

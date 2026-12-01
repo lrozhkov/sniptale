@@ -1,7 +1,7 @@
+import { HistoryCheckbox } from './action-history-list';
 import { TextDocument } from '../../ui/text-document';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -377,6 +377,23 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
     }
   }, [showDocumentBar, view, list.selected]);
 
+  const fragmentEditorProps = openedFragment
+    ? ({
+        fragment: openedFragment,
+        next: fragments[openedIndex + 1],
+        editor: props.editor,
+        busy: props.busy,
+        voice: props.voice,
+        voiceStatus: voiceStatusById.get(openedFragment.id) ?? 'none',
+        errorMessage,
+        focus: list.focusRequest?.id === openedFragment.id,
+        focusRevision: list.focusRequest?.revision,
+        textSelection: openedTextSelection,
+        onTextSelectionChange: onOpenedTextSelectionChange,
+        onOpenOperation: (kind: 'voice' | 'rewrite') => openFragmentOperation(openedFragment, kind),
+        onOperationTriggerRef,
+      } satisfies React.ComponentProps<typeof ReviewTextFragmentEditorContent>)
+    : null;
   return (
     <section
       ref={voiceMode.root}
@@ -648,21 +665,9 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
                 </div>
               </header>
               <div className="review-text-detail-scroll">
-                <ReviewTextFragmentEditorContent
-                  fragment={openedFragment}
-                  next={fragments[openedIndex + 1]}
-                  editor={props.editor}
-                  busy={props.busy}
-                  voice={props.voice}
-                  voiceStatus={voiceStatusById.get(openedFragment.id) ?? 'none'}
-                  errorMessage={errorMessage}
-                  focus={list.focusRequest?.id === openedFragment.id}
-                  focusRevision={list.focusRequest?.revision}
-                  textSelection={openedTextSelection}
-                  onTextSelectionChange={onOpenedTextSelectionChange}
-                  onOpenOperation={(kind) => openFragmentOperation(openedFragment, kind)}
-                  onOperationTriggerRef={onOperationTriggerRef}
-                />
+                {fragmentEditorProps && (
+                  <ReviewTextFragmentEditorContent {...fragmentEditorProps} />
+                )}
               </div>
             </>
           ) : query.eligible.length >= 2 ? (
@@ -751,24 +756,12 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
         >
           {form}
         </ReviewInspectorDetailDrawer>
-      ) : listVisible && !wide && openedFragment ? (
+      ) : listVisible && !wide && fragmentEditorProps ? (
         <ReviewTextFragmentDrawer
-          fragment={openedFragment}
-          next={fragments[openedIndex + 1]}
+          {...fragmentEditorProps}
           index={openedIndex}
-          editor={props.editor}
-          busy={props.busy}
-          voice={props.voice}
-          voiceStatus={voiceStatusById.get(openedFragment.id) ?? 'none'}
-          errorMessage={errorMessage}
-          focus={list.focusRequest?.id === openedFragment.id}
-          focusRevision={list.focusRequest?.revision}
-          textSelection={openedTextSelection}
-          onTextSelectionChange={onOpenedTextSelectionChange}
           onPrevious={onPrevious}
           onNext={onNext}
-          onOpenOperation={(kind) => openFragmentOperation(openedFragment, kind)}
-          onOperationTriggerRef={onOperationTriggerRef}
           onClose={() => {
             returnPhraseOp.current = null;
             list.close();
@@ -823,18 +816,12 @@ function ReviewTextListRow({
       data-active={active ? 'true' : undefined}
     >
       {batch && (
-        <label
-          className="review-history-checkbox review-text-row-check"
-          title={translate('gallery.videoReview.speechSelectPhrase')}
-        >
-          <input
-            type="checkbox"
-            aria-label={translate('gallery.videoReview.speechSelectPhrase')}
-            checked={selected}
-            onChange={onSelect}
-          />
-          <span aria-hidden="true">{selected && <Check size={12} />}</span>
-        </label>
+        <HistoryCheckbox
+          label={translate('gallery.videoReview.speechSelectPhrase')}
+          checked={selected}
+          onChange={onSelect}
+          className="review-text-row-check"
+        />
       )}
       <div className="review-text-row-body">
         <button

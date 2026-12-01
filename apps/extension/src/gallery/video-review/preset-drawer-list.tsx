@@ -1,3 +1,4 @@
+import { useReviewPresetDrawerGrid } from './preset-drawer-grid';
 import {
   useEffect,
   useId,
@@ -21,7 +22,6 @@ export type ReviewPresetOption = {
   disabled?: boolean;
 };
 
-const pageSize = 12;
 const comparable = (value: string, locale: string) =>
   value.toLocaleLowerCase(locale).replaceAll('ё', 'е').replace(/[-_]+/g, ' ').trim();
 
@@ -156,14 +156,10 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
   const titleId = useId();
   const categoriesId = useId();
   const input = useRef<HTMLInputElement>(null);
-  const scroll = useRef<HTMLDivElement>(null);
-  const tail = useRef<HTMLDivElement>(null);
-  const pendingFocus = useRef<string | null>(null);
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState('');
   const [showCategories, setShowCategories] = useState(false);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
-  const [limit, setLimit] = useState(pageSize);
   const motion = usePreviewTarget();
   const categories = [...new Set(props.options.flatMap((option) => option.categories ?? []))];
   const hasCategories = categories.length > 1;
@@ -177,38 +173,24 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
     );
     return terms.every((term) => text.includes(term));
   });
-  const total = results.length;
-  const visible = results.slice(0, limit);
-  const hasMore = visible.length < total;
-  const choices = () => [
-    ...(scroll.current?.querySelectorAll<HTMLButtonElement>('.review-preset-card') ?? []),
-  ];
-  const refresh = () => {
-    pendingFocus.current = null;
-    setLimit(pageSize);
-    motion.stop();
-    if (scroll.current) scroll.current.scrollTop = 0;
-  };
   useLayoutEffect(() => input.current?.focus({ preventScroll: true }), []);
-  useEffect(() => {
-    if (!hasMore || !scroll.current || !tail.current || typeof IntersectionObserver === 'undefined')
-      return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting))
-          setLimit((old) => Math.min(total, old + pageSize));
-      },
-      { root: scroll.current, rootMargin: '0px 0px 80px' }
-    );
-    observer.observe(tail.current);
-    return () => observer.disconnect();
-  }, [hasMore, total, visible.length]);
-  useLayoutEffect(() => {
-    const index = visible.findIndex((option) => option.value === pendingFocus.current);
-    if (index < 0) return;
-    pendingFocus.current = null;
-    choices()[index]?.focus();
-  }, [visible]);
+  const {
+    scroll,
+    tail,
+    total,
+    visible,
+    hasMore,
+    reset,
+    navigate: navigateGrid,
+  } = useReviewPresetDrawerGrid(
+    results,
+    (option) => option.value,
+    (option) => !!option.disabled
+  );
+  const refresh = () => {
+    motion.stop();
+    reset();
+  };
 
   const navigate = (event: KeyboardEvent<HTMLElement>) => {
     if (event.nativeEvent.isComposing) return;
@@ -218,36 +200,7 @@ export function ReviewPresetDrawerList<T extends ReviewPresetOption>(props: Prop
       props.onCancel();
       return;
     }
-    const buttons = choices();
-    if (event.target === input.current && event.key === 'ArrowDown') {
-      event.preventDefault();
-      buttons.find((button) => !button.disabled)?.focus();
-      return;
-    }
-    const index = buttons.findIndex((button) => button === event.target);
-    if (index < 0) return;
-    const grid = buttons[index]?.closest('.review-preset-grid');
-    const columns = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 1;
-    const steps: Record<string, number> = {
-      ArrowLeft: -1,
-      ArrowRight: 1,
-      ArrowUp: -columns,
-      ArrowDown: columns,
-    };
-    const step = steps[event.key];
-    if (step === undefined) return;
-    let next = index + step;
-    while (next >= 0 && next < total && results[next]?.disabled) next += Math.sign(step);
-    const option = results[next];
-    if (!option) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const button = buttons[next];
-    if (button) button.focus();
-    else {
-      pendingFocus.current = option.value;
-      setLimit(Math.min(total, Math.max(limit + pageSize, next + 1)));
-    }
+    navigateGrid(event, input.current);
   };
 
   return (

@@ -14,8 +14,7 @@ const voiceStatusKeys = {
   changed: 'gallery.videoReview.textFragmentVoiceStatusChanged',
 } as const;
 
-/** Shared phrase editor and operation navigation rows used in both narrow drawer and wide split pane. */
-export function ReviewTextFragmentEditorContent(props: {
+interface TextFragmentEditorProps {
   fragment: ReviewTextFragment;
   next: ReviewTextFragment | undefined;
   editor: ReturnType<typeof useReviewText>;
@@ -31,7 +30,10 @@ export function ReviewTextFragmentEditorContent(props: {
   onOperationTriggerRef?:
     | ((kind: 'voice' | 'rewrite', node: HTMLButtonElement | null) => void)
     | undefined;
-}) {
+}
+
+/** Shared phrase editor and operation navigation rows used in both narrow drawer and wide split pane. */
+export function ReviewTextFragmentEditorContent(props: TextFragmentEditorProps) {
   const { fragment, editor, voice, onOperationTriggerRef } = props;
   const voiceStatusLabel = translate(voiceStatusKeys[props.voiceStatus ?? 'none']);
   return (
@@ -108,28 +110,15 @@ export function ReviewTextFragmentEditorContent(props: {
 }
 
 /** One drawer owns a phrase in narrow mode and delegates heavy operations to the top-level drawer. */
-export function ReviewTextFragmentDrawer(props: {
-  fragment: ReviewTextFragment;
-  next: ReviewTextFragment | undefined;
-  index: number;
-  editor: ReturnType<typeof useReviewText>;
-  busy: boolean;
-  voice: ReviewTextVoiceAccess | undefined;
-  voiceStatus?: FragmentVoiceStatus | undefined;
-  errorMessage: string | null;
-  focus?: boolean | undefined;
-  focusRevision?: number | undefined;
-  textSelection?: ReviewTextSelection | undefined;
-  onTextSelectionChange?: ((selection: ReviewTextSelection) => void) | undefined;
-  onPrevious?: (() => void) | undefined;
-  onNext?: (() => void) | undefined;
-  onOpenOperation(kind: 'voice' | 'rewrite'): void;
-  onOperationTriggerRef?:
-    | ((kind: 'voice' | 'rewrite', node: HTMLButtonElement | null) => void)
-    | undefined;
-  restoreFocus(): HTMLElement | null;
-  onClose(): void;
-}) {
+export function ReviewTextFragmentDrawer(
+  props: TextFragmentEditorProps & {
+    index: number;
+    onPrevious?: (() => void) | undefined;
+    onNext?: (() => void) | undefined;
+    restoreFocus(): HTMLElement | null;
+    onClose(): void;
+  }
+) {
   const { editor } = props;
   const locale = useAppLocale();
   const number = formatNumber(props.index + 1, {}, locale);

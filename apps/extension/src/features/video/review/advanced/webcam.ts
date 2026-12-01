@@ -77,6 +77,23 @@ function parsePointAnchor(value: unknown): ReviewWebcamPointAnchor | null {
 
 type ReadWebcamSpans = typeof parseReviewVisualAnchor;
 
+function parseWebcamScreen(value: Record<string, unknown>) {
+  const { screenBehavior, splitFraming } = value;
+  if (screenBehavior !== undefined && !isCameraScreenBehavior(screenBehavior)) return null;
+  if (splitFraming !== undefined && !isCameraSplitFraming(splitFraming)) return null;
+  return {
+    ...(screenBehavior === undefined ? {} : { screenBehavior }),
+    ...(splitFraming
+      ? {
+          splitFraming: {
+            ratio: splitFraming.ratio,
+            screenPan: { x: splitFraming.screenPan.x, y: splitFraming.screenPan.y },
+          },
+        }
+      : {}),
+  };
+}
+
 function parsePosition(value: unknown, readSpans: ReadWebcamSpans): QuickEditWebcamPosition | null {
   if (
     !isRecord(value) ||
@@ -95,10 +112,8 @@ function parsePosition(value: unknown, readSpans: ReadWebcamSpans): QuickEditWeb
     !isBoundedNumber(transition['duration'], 0, 60)
   )
     return null;
-  if (value['screenBehavior'] !== undefined && !isCameraScreenBehavior(value['screenBehavior']))
-    return null;
-  const splitFraming = value['splitFraming'];
-  if (splitFraming !== undefined && !isCameraSplitFraming(splitFraming)) return null;
+  const screen = parseWebcamScreen(value);
+  if (!screen) return null;
   const crop = value['crop'];
   if (crop !== undefined && !isCameraCrop(crop)) return null;
   if (value['split'] !== undefined && value['split'] !== null && !isCameraSplitSide(value['split']))
@@ -136,15 +151,7 @@ function parsePosition(value: unknown, readSpans: ReadWebcamSpans): QuickEditWeb
     ...(transitionPhaseDuration === undefined ? {} : { transitionPhaseDuration }),
     placement,
     ...(value['split'] === undefined ? {} : { split: value['split'] }),
-    ...(value['screenBehavior'] === undefined ? {} : { screenBehavior: value['screenBehavior'] }),
-    ...(splitFraming
-      ? {
-          splitFraming: {
-            ratio: splitFraming.ratio,
-            screenPan: { x: splitFraming.screenPan.x, y: splitFraming.screenPan.y },
-          },
-        }
-      : {}),
+    ...screen,
     transition: { type: transition['type'], duration: transition['duration'] },
   };
 }
@@ -230,10 +237,8 @@ export function parseQuickEditWebcam(
   )
     return null;
   const appearance = value['appearance'];
-  if (value['screenBehavior'] !== undefined && !isCameraScreenBehavior(value['screenBehavior']))
-    return null;
-  const splitFraming = value['splitFraming'];
-  if (splitFraming !== undefined && !isCameraSplitFraming(splitFraming)) return null;
+  const screen = parseWebcamScreen(value);
+  if (!screen) return null;
   const direction = value['shadowDirection'];
   if (direction !== undefined && !isCameraShadowDirection(direction)) return null;
   const shadow = value['shadow'];
@@ -261,15 +266,7 @@ export function parseQuickEditWebcam(
     ...(direction ? { shadowDirection: { mode: direction.mode, angle: direction.angle } } : {}),
     placement,
     ...(value['split'] === undefined ? {} : { split: value['split'] }),
-    ...(value['screenBehavior'] === undefined ? {} : { screenBehavior: value['screenBehavior'] }),
-    ...(splitFraming
-      ? {
-          splitFraming: {
-            ratio: splitFraming.ratio,
-            screenPan: { x: splitFraming.screenPan.x, y: splitFraming.screenPan.y },
-          },
-        }
-      : {}),
+    ...screen,
     positions,
     hiddenRanges,
   };

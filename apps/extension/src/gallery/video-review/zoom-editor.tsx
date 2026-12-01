@@ -633,18 +633,24 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     });
   const selected = (zoom: ZoomState): QuickEditZoomRegion | null =>
     zoom.regions.find((item) => item.id === selection) ?? null;
-  const commitFocusKeyAtPhase = (
-    regionId: string,
-    phase: number,
-    context?: ReviewCommandContext,
-    requireReachablePhase = true
-  ): string | null => {
+  const focusKeyEditInput = (regionId: string, context?: ReviewCommandContext) => {
     const sourceRegions = context ? context.advanced.zoom.regions : args.zoom.regions;
     const region = sourceRegions.find((item) => item.id === regionId);
     if (!region || region.dormant) return null;
     const timeMap = context
       ? buildReviewTimeMap(context.scope.sourceDuration, context.document.edits)
       : args.timeMap;
+    return { region, timeMap };
+  };
+  const commitFocusKeyAtPhase = (
+    regionId: string,
+    phase: number,
+    context?: ReviewCommandContext,
+    requireReachablePhase = true
+  ): string | null => {
+    const input = focusKeyEditInput(regionId, context);
+    if (!input) return null;
+    const { region, timeMap } = input;
     if (requireReachablePhase) {
       if (resolveQuickEditFocusKeyPresentedTime(region, phase, timeMap) === null) return null;
     }
@@ -666,12 +672,9 @@ export function useReviewZoomEditor(args: ZoomEditorArgs) {
     resultTime: number,
     context?: ReviewCommandContext
   ): string | null => {
-    const sourceRegions = context ? context.advanced.zoom.regions : args.zoom.regions;
-    const region = sourceRegions.find((item) => item.id === regionId);
-    if (!region || region.dormant) return null;
-    const timeMap = context
-      ? buildReviewTimeMap(context.scope.sourceDuration, context.document.edits)
-      : args.timeMap;
+    const input = focusKeyEditInput(regionId, context);
+    if (!input) return null;
+    const { region, timeMap } = input;
     const phase = resolveQuickEditFocusPhaseAtResultTime(region, resultTime, timeMap);
     if (phase === null) return null;
     return commitFocusKeyAtPhase(regionId, phase, context, false);

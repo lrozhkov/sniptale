@@ -4,16 +4,12 @@ import { Copy } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { ReviewDocument } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
-import {
-  resolveQuickEditEffectiveEdits,
-  resolveQuickEditSimpleEditPlanConflict,
-} from '../../features/video/review/advanced/effective';
-import { simpleEditConflictMessageKey } from './use-edits';
+import { resolveQuickEditEffectiveEdits } from '../../features/video/review/advanced/effective';
 import type { LoadedReview } from './use-session';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { ReviewInspectorCloneContext } from './inspector-sections';
-import { canCloneReviewSelection, cloneReviewTimelineSelection } from './timeline-clone';
-import { commitReviewTimelineClonePlan } from './timeline-clone-commit';
+import { canCloneReviewSelection } from './timeline-clone';
+import { tryCloneReviewTimelineSelection } from './timeline-clone-commit';
 
 type MutationCommands = {
   session: LoadedReview['session'];
@@ -56,43 +52,7 @@ export function ReviewTimelineCloneScope({
     try {
       await commands.run(async () => {
         await commands.flushAdvanced();
-        const snapshot = commands.session.getSnapshot();
-        const document = snapshot.document;
-        const activeMode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
-        const source = snapshot.snapshot?.workspace.source ?? {
-          duration,
-          width: 1,
-          height: 1,
-          mimeType: 'video/webm',
-          size: 1,
-        };
-        const projectedEdits = resolveQuickEditEffectiveEdits(document.edits, activeMode);
-        const plan = cloneReviewTimelineSelection({
-          content: document.advancedContent,
-          edits: projectedEdits,
-          selections: [selection],
-          duration,
-        });
-        if (!plan) {
-          commands.setMessage(translate('gallery.videoReview.timelineSelectionCloneUnavailable'));
-          return;
-        }
-        const conflict = resolveQuickEditSimpleEditPlanConflict({
-          mode: activeMode,
-          document,
-          source,
-          operations: plan.edits.map((copy) => ({ before: null, after: copy })),
-        });
-        if (conflict) {
-          commands.setMessage(translate(simpleEditConflictMessageKey(conflict)));
-          return;
-        }
-        await commitReviewTimelineClonePlan(
-          commands.session,
-          document,
-          plan,
-          selection.kind !== 'edit'
-        );
+        await tryCloneReviewTimelineSelection(commands, [selection], advanced.ui.mode, duration);
       });
     } finally {
       setPending(false);

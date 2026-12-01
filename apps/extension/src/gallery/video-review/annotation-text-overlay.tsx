@@ -21,6 +21,7 @@ import {
   reviewAnnotationTextSelectionBounds,
 } from '../../workflows/video-review/annotation-text-layout';
 import {
+  reviewAnnotationCanonicalPointer,
   reviewAnnotationClipPolygons,
   reviewAnnotationPlanePoint,
   reviewAnnotationTextAttachment,
@@ -56,19 +57,6 @@ function move(transform: ReviewAnnotationEffectTransform, x: number, y: number) 
     ...transform,
     x: Math.max(-16, Math.min(16, transform.x + x)),
     y: Math.max(-16, Math.min(16, transform.y + y)),
-  };
-}
-
-function canonicalPointer(
-  svg: SVGSVGElement,
-  geometry: ReviewAnnotationGeometry,
-  event: Pick<PointerEvent, 'clientX' | 'clientY'>
-): Point | null {
-  const bounds = svg.getBoundingClientRect();
-  if (!(bounds.width > 0 && bounds.height > 0)) return null;
-  return {
-    x: ((event.clientX - bounds.left) * geometry.viewport.width) / bounds.width,
-    y: ((event.clientY - bounds.top) * geometry.viewport.height) / bounds.height,
   };
 }
 
@@ -195,7 +183,8 @@ export function ReviewAnnotationTextOverlay({
     current.delta = { x, y };
     if (current.content) {
       const svg = current.node.ownerSVGElement;
-      const canonical = svg && canonicalPointer(svg, current.content.geometry, event);
+      const canonical =
+        svg && reviewAnnotationCanonicalPointer(svg, current.content.geometry, event);
       const projected =
         canonical && reviewAnnotationPlanePoint(current.content.geometry, 'content', canonical);
       if (!projected) {
@@ -250,7 +239,7 @@ export function ReviewAnnotationTextOverlay({
       if (!svg || !rectBounds?.width || !rectBounds.height) return;
       let content: Drag['content'];
       if (attachment === 'content') {
-        const canonical = canonicalPointer(svg, geometry, event);
+        const canonical = reviewAnnotationCanonicalPointer(svg, geometry, event);
         const startPlane = canonical && reviewAnnotationPlanePoint(geometry, 'content', canonical);
         if (!startPlane) return;
         content = { geometry, startPlane, point: startPlane, valid: true };

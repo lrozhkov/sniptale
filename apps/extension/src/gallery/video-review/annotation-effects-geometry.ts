@@ -184,6 +184,28 @@ export function reviewAnnotationPlanePoint(
   );
 }
 
+export function reviewAnnotationCanonicalPointer(
+  svg: SVGSVGElement,
+  geometry: ReviewAnnotationGeometry,
+  event: Pick<PointerEvent, 'clientX' | 'clientY'>
+): Point | null {
+  const bounds = svg.getBoundingClientRect();
+  if (!(bounds.width > 0 && bounds.height > 0)) return null;
+  return {
+    x: ((event.clientX - bounds.left) * geometry.viewport.width) / bounds.width,
+    y: ((event.clientY - bounds.top) * geometry.viewport.height) / bounds.height,
+  };
+}
+
+function mapBodyCorners<T>(bounds: BodyBounds, corner: (x: number, y: number) => T): T[] {
+  return [
+    corner(bounds.x, bounds.y),
+    corner(bounds.x + bounds.width, bounds.y),
+    corner(bounds.x + bounds.width, bounds.y + bounds.height),
+    corner(bounds.x, bounds.y + bounds.height),
+  ];
+}
+
 /** Shared visible body corners and fixed scene handles for canvas hit/contour interaction. */
 export function reviewAnnotationBodyGeometry(
   instance: ReviewAnnotationEffect,
@@ -201,12 +223,7 @@ export function reviewAnnotationBodyGeometry(
   };
   const corner = (x: number, y: number) =>
     projectQuickEditPoint(matrix, mapAnimationObjectPoint(document, box, { x, y }));
-  const corners = [
-    corner(bounds.x, bounds.y),
-    corner(bounds.x + bounds.width, bounds.y),
-    corner(bounds.x + bounds.width, bounds.y + bounds.height),
-    corner(bounds.x, bounds.y + bounds.height),
-  ];
+  const corners = mapBodyCorners(bounds, corner);
   if (corners.some((point) => !point)) return null;
   const effectiveControls = document.objectLayout?.handles?.every(
     (handle) => instance.anchors?.[handle.id]
@@ -391,12 +408,7 @@ export function reviewAnnotationTextSelectionCorners(
       x: centerX + x * cos - y * sin,
       y: centerY + x * sin + y * cos,
     });
-  const corners = [
-    corner(bounds.x, bounds.y),
-    corner(bounds.x + bounds.width, bounds.y),
-    corner(bounds.x + bounds.width, bounds.y + bounds.height),
-    corner(bounds.x, bounds.y + bounds.height),
-  ];
+  const corners = mapBodyCorners(bounds, corner);
   return corners.every((point): point is Point => point !== null) ? corners : null;
 }
 

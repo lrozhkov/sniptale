@@ -112,6 +112,15 @@ export function parseReviewInteractionTimeline(
     overrides: ReviewInteractionTimeline['overrides'] = [];
   const ids = new Set<string>();
   let totalAnchorSpans = 0;
+  const parseAnchor = (value: unknown, timeDomain: unknown, duration: number) => {
+    if (value !== undefined && (!allowVisualAnchors || timeDomain !== 'result' || duration <= 0))
+      return null;
+    const anchor = parseReviewVisualAnchor(value, duration, anchorOptions);
+    if (!anchor) return anchor;
+    if (!isCanonicalReviewVisualAnchor(anchor)) return null;
+    totalAnchorSpans += anchor.length;
+    return totalAnchorSpans <= MAX_TOTAL_INTERACTION_ANCHOR_SPANS ? anchor : null;
+  };
   for (const p of raw['presses']) {
     if (
       !isRecord(p) ||
@@ -137,19 +146,8 @@ export function parseReviewInteractionTimeline(
       p['y'] > 1
     )
       return null;
-    if (p['visualAnchor'] !== undefined && (!allowVisualAnchors || p['timeDomain'] !== 'result'))
-      return null;
-    const visualAnchor = parseReviewVisualAnchor(
-      p['visualAnchor'],
-      p['end'] - p['start'],
-      anchorOptions
-    );
-    if (visualAnchor === null || (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)))
-      return null;
-    if (visualAnchor) {
-      totalAnchorSpans += visualAnchor.length;
-      if (totalAnchorSpans > MAX_TOTAL_INTERACTION_ANCHOR_SPANS) return null;
-    }
+    const visualAnchor = parseAnchor(p['visualAnchor'], p['timeDomain'], p['end'] - p['start']);
+    if (visualAnchor === null) return null;
     const keys = p['keys'];
     if (
       keys !== undefined &&
@@ -189,22 +187,8 @@ export function parseReviewInteractionTimeline(
       typeof p['enabled'] !== 'boolean'
     )
       return null;
-    if (
-      p['visualAnchor'] !== undefined &&
-      (!allowVisualAnchors || p['timeDomain'] !== 'result' || p['end'] <= p['start'])
-    )
-      return null;
-    const visualAnchor = parseReviewVisualAnchor(
-      p['visualAnchor'],
-      p['end'] - p['start'],
-      anchorOptions
-    );
-    if (visualAnchor === null || (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)))
-      return null;
-    if (visualAnchor) {
-      totalAnchorSpans += visualAnchor.length;
-      if (totalAnchorSpans > MAX_TOTAL_INTERACTION_ANCHOR_SPANS) return null;
-    }
+    const visualAnchor = parseAnchor(p['visualAnchor'], p['timeDomain'], p['end'] - p['start']);
+    if (visualAnchor === null) return null;
     const kind = p['ref']['kind'];
     if (kind !== 'action' && kind !== 'signal' && kind !== 'cursor') return null;
     const key = JSON.stringify([kind, p['ref']['id']]);
@@ -468,6 +452,15 @@ type ProjectedPlacement =
       visualAnchor: NonNullable<ReviewVisualPlacement['visualAnchor']>;
     };
 
+function projectedInteractionTiming(placement: Extract<ProjectedPlacement, { start: number }>) {
+  return {
+    ...(placement.kind === 'source' ? {} : { timeDomain: 'result' as const }),
+    ...(placement.kind === 'anchored-result' ? { visualAnchor: placement.visualAnchor } : {}),
+    start: placement.start,
+    end: placement.end,
+  };
+}
+
 function projectAnchoredPlacement(
   anchor: NonNullable<ReviewVisualPlacement['visualAnchor']>,
   authoredDuration: number,
@@ -559,11 +552,17 @@ export function projectReviewInteractionTimeline(
   const foldedActionIds = new Set<string>();
   const presses: ReviewAuthoredPress[] = [];
   let totalProjectedSpans = 0;
-  const admitProjectedAnchor = (
-    projected: Extract<ProjectedPlacement, { kind: 'anchored-result' }>
-  ): boolean => {
-    totalProjectedSpans += projected.visualAnchor.length;
-    return totalProjectedSpans <= MAX_TOTAL_INTERACTION_ANCHOR_SPANS;
+  const projectWithinBudget = (
+    anchor: NonNullable<ReviewVisualPlacement['visualAnchor']>,
+    duration: number,
+    isAuthoredPress: boolean
+  ): ProjectedPlacement => {
+    const projected = projectAnchoredPlacement(anchor, duration, segments, isAuthoredPress);
+    if (projected.kind === 'anchored-result') {
+      totalProjectedSpans += projected.visualAnchor.length;
+      if (totalProjectedSpans > MAX_TOTAL_INTERACTION_ANCHOR_SPANS) return { kind: 'unmapped' };
+    }
+    return projected;
   };
   for (const press of timeline.presses) {
     const override = actionOverrides.get(press.id);
@@ -576,30 +575,7 @@ export function projectReviewInteractionTimeline(
         presses.push(press);
         continue;
       }
-      if (override.visualAnchor) {
-        foldedActionIds.add(press.id);
-        const projected = projectAnchoredPlacement(
-          override.visualAnchor,
-          override.end - override.start,
-          segments,
-          true
-        );
-        if (projected.kind === 'unmapped') return null;
-        if (projected.kind === 'empty') continue;
-        if (projected.kind === 'anchored-result' && !admitProjectedAnchor(projected)) return null;
-        const { visualAnchor: _anchor, timeDomain: _domain, ...rest } = press;
-        presses.push({
-          ...rest,
-          ...(projected.kind === 'result' || projected.kind === 'anchored-result'
-            ? { timeDomain: 'result' as const }
-            : {}),
-          ...(projected.kind === 'anchored-result' ? { visualAnchor: projected.visualAnchor } : {}),
-          start: projected.start,
-          end: projected.end,
-        });
-        continue;
-      }
-      if (press.visualAnchor) {
+      if (press.visualAnchor && !override.visualAnchor) {
         foldedActionIds.add(press.id);
         const { visualAnchor: _anchor, timeDomain: _domain, ...rest } = press;
         presses.push({
@@ -610,31 +586,25 @@ export function projectReviewInteractionTimeline(
         });
         continue;
       }
+    }
+    const anchored = override ?? press;
+    if (!anchored.visualAnchor) {
       presses.push(press);
       continue;
     }
-    if (!press.visualAnchor) {
-      presses.push(press);
-      continue;
-    }
-    const projected = projectAnchoredPlacement(
-      press.visualAnchor,
-      press.end - press.start,
-      segments,
+    if (override) foldedActionIds.add(press.id);
+    const projected = projectWithinBudget(
+      anchored.visualAnchor,
+      anchored.end - anchored.start,
       true
     );
     if (projected.kind === 'unmapped') return null;
     if (projected.kind === 'empty') continue;
-    if (projected.kind === 'anchored-result' && !admitProjectedAnchor(projected)) return null;
+
     const { visualAnchor: _anchor, timeDomain: _domain, ...rest } = press;
     presses.push({
       ...rest,
-      ...(projected.kind === 'result' || projected.kind === 'anchored-result'
-        ? { timeDomain: 'result' as const }
-        : {}),
-      ...(projected.kind === 'anchored-result' ? { visualAnchor: projected.visualAnchor } : {}),
-      start: projected.start,
-      end: projected.end,
+      ...projectedInteractionTiming(projected),
     });
   }
   const overrides: ReviewInteractionTimeline['overrides'] = [];
@@ -652,10 +622,9 @@ export function projectReviewInteractionTimeline(
       });
       continue;
     }
-    const projected = projectAnchoredPlacement(
+    const projected = projectWithinBudget(
       visualAnchor,
       override.end - override.start,
-      segments,
       Boolean(override.source)
     );
     if (projected.kind === 'unmapped') return null;
@@ -667,15 +636,10 @@ export function projectReviewInteractionTimeline(
       });
       continue;
     }
-    if (projected.kind === 'anchored-result' && !admitProjectedAnchor(projected)) return null;
+
     overrides.push({
       ...rest,
-      ...(projected.kind === 'result' || projected.kind === 'anchored-result'
-        ? { timeDomain: 'result' as const }
-        : {}),
-      ...(projected.kind === 'anchored-result' ? { visualAnchor: projected.visualAnchor } : {}),
-      start: projected.start,
-      end: projected.end,
+      ...projectedInteractionTiming(projected),
     });
   }
   return { presses, overrides };

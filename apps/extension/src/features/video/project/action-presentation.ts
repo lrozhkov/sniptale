@@ -82,7 +82,11 @@ function getCachedFeedbackRuns(
   return cached;
 }
 
-function firstClipEndingAfter(clips: readonly VideoProjectVideoClip[], time: number): number {
+/** Find the first ordered feedback clip that can still contain this project time. */
+export function firstClipEndingAfter(
+  clips: readonly VideoProjectVideoClip[],
+  time: number
+): number {
   let lo = 0;
   let hi = clips.length;
   while (lo < hi) {

@@ -90,6 +90,61 @@ export function useReviewDragEscape<T extends CapturedPointerDrag>(
   });
 }
 
+export function reviewTimelineLaneTime(
+  event: React.MouseEvent<HTMLDivElement>,
+  duration: number
+): number | null {
+  const bounds = event.currentTarget.parentElement?.getBoundingClientRect();
+  if (!bounds || !(bounds.width > 0)) return null;
+  return (
+    (Math.max(0, Math.min(bounds.width, event.clientX - bounds.left)) / bounds.width) * duration
+  );
+}
+
+export function startReviewRangeDrag(
+  event: React.PointerEvent<HTMLDivElement>,
+  range: { start: number; end: number }
+) {
+  return {
+    x: event.clientX,
+    width: event.currentTarget.parentElement!.getBoundingClientRect().width,
+    range: { start: range.start, end: range.end },
+    moved: false,
+    node: event.currentTarget,
+    pointerId: event.pointerId,
+  };
+}
+
+export function updateReviewRangeDrag<T extends { width: number; x: number; moved: boolean }>(
+  current: T | null,
+  clientX: number
+): current is T {
+  if (!current || current.width <= 0) return false;
+  current.moved ||= Math.abs(clientX - current.x) > 3;
+  return true;
+}
+
+export function finishReviewRangeDrag<T>(
+  drag: MutableRefObject<T | null>,
+  event: React.PointerEvent<HTMLDivElement>,
+  reset: () => void
+): T | null {
+  const current = drag.current;
+  drag.current = null;
+  reset();
+  if (event.currentTarget.hasPointerCapture(event.pointerId))
+    event.currentTarget.releasePointerCapture(event.pointerId);
+  return current;
+}
+
+export function reviewRangeDragHandle(event: React.PointerEvent<HTMLDivElement>) {
+  event.stopPropagation();
+  const target = event.target;
+  return target instanceof Element
+    ? target.closest('[data-edge]')?.getAttribute('data-edge')
+    : null;
+}
+
 export const planeTimeFromBounds = (
   bounds: Pick<DOMRectReadOnly, 'left' | 'width'>,
   clientX: number,

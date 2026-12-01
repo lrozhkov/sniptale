@@ -15,24 +15,24 @@ import type { ReviewAnchor, ReviewAnnotation, ReviewEdit } from '../../features/
 import { reviewTimeLabel } from './controls';
 import { ReviewTrackRow } from './track-row';
 import { ReviewCommentMarkers } from './timeline-comment-markers';
-import { useReviewDragEscape } from './timeline-drag';
+import {
+  finishReviewRangeDrag,
+  reviewRangeDragHandle,
+  startReviewRangeDrag,
+  updateReviewRangeDrag,
+  useReviewDragEscape,
+} from './timeline-drag';
 import { snapReviewEditDrag } from './timeline-edit-snap';
 import {
   ReviewSourceStyleBlock,
+  reviewSourceRangeStyle,
+  reviewSourceRowClass,
+  visibleSourceRowCount,
   type ReviewSourceStyleTimelineItem,
 } from './source-style-timeline';
 import { sourceStyleDisplayRange, type SourceStyleDisplayEditEdge } from './use-source-styles';
 
-type SelectionProps = {
-  sourceCompact?: boolean | undefined;
-  beforeAction?: ReviewBeforeAction | undefined;
-  rangeEnabled?: boolean;
-  drawingRange?: Extract<ReviewAnchor, { kind: 'range' }> | null | undefined;
-  drawingKind?: 'cut' | 'speed' | undefined;
-  freezeRangeEnabled?: boolean | undefined;
-  snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
-  duration: number;
-  time: number;
+export type ReviewSourceLaneContentProps = {
   selection: ReviewAnchor;
   annotations: readonly ReviewAnnotation[];
   edits?: readonly ReviewEdit[];
@@ -48,6 +48,18 @@ type SelectionProps = {
         edge?: SourceStyleDisplayEditEdge
       ) => boolean | void | Promise<boolean | void>)
     | undefined;
+};
+
+type SelectionProps = ReviewSourceLaneContentProps & {
+  sourceCompact?: boolean | undefined;
+  beforeAction?: ReviewBeforeAction | undefined;
+  rangeEnabled?: boolean;
+  drawingRange?: Extract<ReviewAnchor, { kind: 'range' }> | null | undefined;
+  drawingKind?: 'cut' | 'speed' | undefined;
+  freezeRangeEnabled?: boolean | undefined;
+  snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
+  duration: number;
+  time: number;
   boundaries?: readonly number[];
   snapTimes?: readonly number[] | undefined;
   snapToKeyframes?: boolean;
@@ -107,7 +119,7 @@ export function ReviewSourceLane(props: SelectionProps) {
       <div
         data-ui="gallery.videoReview.sourceLane"
         style={
-          packing.count > reviewSourceRowClasses.length
+          packing.count > visibleSourceRowCount
             ? { height: 32 + (packing.count - 1) * 28 }
             : undefined
         }
@@ -177,13 +189,6 @@ export function ReviewSourceLane(props: SelectionProps) {
     </ReviewTrackRow>
   );
 }
-
-const reviewSourceRowClasses = [
-  'top-1 h-6 z-[6]',
-  'top-8 h-6 z-[5]',
-  'top-[60px] h-6 z-[5]',
-  'top-[88px] h-6 z-[5]',
-];
 
 /** Pack half-open intervals across edits and styles using typed keys so rows stay minimal. */
 function packReviewSourceRows(
@@ -318,22 +323,10 @@ function ReviewEditBlock(
         reviewTimelineItemTone(selected, edit.kind === 'freeze' ? 'neutral' : edit.kind),
       ].join(' ')}
       data-drag-edge={dragEdge ?? (splitPreview !== null ? 'split' : undefined)}
-      style={{
-        left: percent(range.start, duration),
-        width: percent(range.end - range.start, duration),
-        ...(props.row !== undefined && props.row >= reviewSourceRowClasses.length
-          ? { top: 4 + props.row * 28 }
-          : {}),
-        cursor: dragEdge === 'move' ? 'grabbing' : dragEdge ? 'ew-resize' : undefined,
-      }}
+      style={reviewSourceRangeStyle(range, duration, props.row, dragEdge)}
       onPointerDown={(event) => {
         if (props.rangeEnabled === false || event.button !== 0 || committing.current) return;
-        event.stopPropagation();
-        const target = event.target;
-        const edge =
-          target instanceof Element
-            ? target.closest('[data-edge]')?.getAttribute('data-edge')
-            : null;
+        const edge = reviewRangeDragHandle(event);
         if (edit.kind === 'freeze' && edge !== 'end') {
           (props.beforeAction ?? ((action) => action()))(() => props.onEdit?.(edit));
           return;
@@ -342,20 +335,14 @@ function ReviewEditBlock(
         setDragEdge(gesture);
         drag.current = {
           admission: deferReviewGesture(props.beforeAction, () => props.onEdit?.(edit), 'click'),
-          x: event.clientX,
-          width: event.currentTarget.parentElement!.getBoundingClientRect().width,
+          ...startReviewRangeDrag(event, edit),
           edge: gesture,
-          range: { start: edit.start, end: edit.end },
-          moved: false,
-          node: event.currentTarget,
-          pointerId: event.pointerId,
         };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
         const current = drag.current;
-        if (!current || current.width <= 0) return;
-        current.moved ||= Math.abs(event.clientX - current.x) > 3;
+        if (!updateReviewRangeDrag(current, event.clientX)) return;
         if (current.edge === 'split' && edit.kind === 'transition') {
           const next = changeSplit(
             edit.split + ((event.clientX - current.x) * duration) / current.width
@@ -396,12 +383,10 @@ function ReviewEditBlock(
         }
       }}
       onPointerUp={async (event) => {
-        const current = drag.current;
-        drag.current = null;
-        setDragEdge(null);
-        onSnap(null);
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          event.currentTarget.releasePointerCapture(event.pointerId);
+        const current = finishReviewRangeDrag(drag, event, () => {
+          setDragEdge(null);
+          onSnap(null);
+        });
         if (!current) return;
         if (!current.moved) {
           setPreview(null);
@@ -530,8 +515,7 @@ function reviewEditPresentation(
         ) ?? [])
       : [];
   const hint = covered.length ? ` · ${translate('gallery.videoReview.cutOverlapHint')}` : '';
-  const position =
-    row === undefined ? 'inset-y-1 z-[5]' : (reviewSourceRowClasses[row] ?? 'h-6 z-[5]');
+  const position = reviewSourceRowClass(row, 'inset-y-1 z-[5]');
   return {
     name,
     value,

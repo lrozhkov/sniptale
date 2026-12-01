@@ -1,5 +1,8 @@
 import { sanitizeWebSnapshotSvgText } from '../../features/web-snapshot/sanitize-svg';
-import { readWebSnapshotEncodedImageDimensionCandidates } from '../../features/web-snapshot/screenshot-validation';
+import {
+  readCompactVp8lDimensions,
+  readWebSnapshotEncodedImageDimensionCandidates,
+} from '../../features/web-snapshot/screenshot-validation';
 
 export const BACKGROUND_IMAGE_ACCEPT =
   'image/png,image/jpeg,image/webp,image/avif,image/gif,image/bmp,image/x-icon,image/vnd.microsoft.icon,image/svg+xml';
@@ -76,23 +79,6 @@ function hasValidPngIhdr(bytes: Uint8Array): boolean {
     bytes[14] === 0x44 &&
     bytes[15] === 0x52
   );
-}
-
-function readCompactVp8lDimensions(bytes: Uint8Array): { width: number; height: number } | null {
-  if (
-    bytes.length >= 25 &&
-    bytes[12] === 0x56 &&
-    bytes[13] === 0x50 &&
-    bytes[14] === 0x38 &&
-    bytes[15] === 0x4c &&
-    bytes[20] === 0x2f
-  ) {
-    return {
-      height: 1 + ((bytes[22]! >> 6) | (bytes[23]! << 2) | ((bytes[24]! & 0x0f) << 10)),
-      width: 1 + bytes[21]! + ((bytes[22]! & 0x3f) << 8),
-    };
-  }
-  return null;
 }
 
 function isJpegStartOfFrame(marker: number): boolean {

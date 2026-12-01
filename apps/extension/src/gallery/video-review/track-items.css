@@ -22,23 +22,7 @@
   padding: 0;
   list-style: none;
 }
-.review-track-items-open {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 16px;
-  align-items: center;
-  gap: 8px;
-  flex: 1;
-  min-width: 0;
-  padding: 2px 0;
-  border: 0;
-  background: transparent;
-  color: var(--sniptale-color-text-primary);
-  text-align: start;
-  cursor: pointer;
-}
-.review-track-items-open:disabled {
-  cursor: default;
-}
+
 .review-track-items-static {
   flex: 1;
   min-width: 0;

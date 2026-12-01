@@ -131,49 +131,35 @@ function adaptKeyedPatch(
     return { ...globalPatch, keys: updated.keys };
   }
 
-  if (selectedKey.family === 'spotlight' && family === 'spotlight') {
+  if ((family === 'spotlight' || family === 'lens') && selectedKey.family === family) {
     if (!patch.spotlight) return globalPatch;
     const nextSpotlight = patch.spotlight;
     const base = region.spotlight ?? createQuickEditSpotlight();
-    const keyPayload: QuickEditSpotlightKeyPayload = {
-      area: { ...nextSpotlight.area },
-      effect: nextSpotlight.effect === 'blur' ? 'blur' : 'dim',
-      strength: nextSpotlight.strength,
-      blur: nextSpotlight.blur,
-      roundness: nextSpotlight.roundness,
-    };
-    const updated = updateQuickEditFocusKey(region, selectedKey.id, { spotlight: keyPayload });
-    if (!updated?.keys) return null;
-    const revealChanged =
-      nextSpotlight.reveal !== base.reveal || nextSpotlight.exitReveal !== base.exitReveal;
-    if (revealChanged) {
-      globalPatch.spotlight = {
-        ...base,
-        reveal: nextSpotlight.reveal,
-        exitReveal: nextSpotlight.exitReveal,
-      };
-    } else {
-      delete globalPatch.spotlight;
-    }
-    return { ...globalPatch, keys: updated.keys };
-  }
-
-  if (selectedKey.family === 'lens' && family === 'lens') {
-    if (!patch.spotlight) return globalPatch;
-    const nextSpotlight = patch.spotlight;
-    const base = region.spotlight ?? createQuickEditSpotlight();
-    const keyPayload: QuickEditLensKeyPayload = {
-      area: { ...nextSpotlight.area },
-      ...(nextSpotlight.magnification === undefined
-        ? {}
-        : { magnification: nextSpotlight.magnification }),
-      ...(nextSpotlight.lensOptics === undefined ? {} : { lensOptics: nextSpotlight.lensOptics }),
-      ...(nextSpotlight.lensShape === undefined ? {} : { lensShape: nextSpotlight.lensShape }),
-      ...(nextSpotlight.lensEdgeWidth === undefined
-        ? {}
-        : { lensEdgeWidth: nextSpotlight.lensEdgeWidth }),
-      roundness: nextSpotlight.roundness,
-    };
+    const keyPayload: QuickEditSpotlightKeyPayload | QuickEditLensKeyPayload =
+      family === 'spotlight'
+        ? {
+            area: { ...nextSpotlight.area },
+            effect: nextSpotlight.effect === 'blur' ? 'blur' : 'dim',
+            strength: nextSpotlight.strength,
+            blur: nextSpotlight.blur,
+            roundness: nextSpotlight.roundness,
+          }
+        : {
+            area: { ...nextSpotlight.area },
+            ...(nextSpotlight.magnification === undefined
+              ? {}
+              : { magnification: nextSpotlight.magnification }),
+            ...(nextSpotlight.lensOptics === undefined
+              ? {}
+              : { lensOptics: nextSpotlight.lensOptics }),
+            ...(nextSpotlight.lensShape === undefined
+              ? {}
+              : { lensShape: nextSpotlight.lensShape }),
+            ...(nextSpotlight.lensEdgeWidth === undefined
+              ? {}
+              : { lensEdgeWidth: nextSpotlight.lensEdgeWidth }),
+            roundness: nextSpotlight.roundness,
+          };
     const updated = updateQuickEditFocusKey(region, selectedKey.id, { spotlight: keyPayload });
     if (!updated?.keys) return null;
     const revealChanged =

@@ -889,8 +889,23 @@ function ReviewRecordedHistory({
       | 'onSelect'
       | 'onOpenItem'
     >
-  >(
-    () => ({
+  >(() => {
+    const activateMarker = (
+      marker: Parameters<NonNullable<ComponentProps<typeof ReviewActionHistory>['onSelect']>>[0],
+      trigger?: HTMLElement,
+      keyboard?: boolean
+    ) => {
+      const { state, onSelection } = latest.current;
+      const context = state.commands.activation.capture();
+      if (!context) return;
+      state.commands.activation.admit(context, (captured) => {
+        const selection = { kind: 'telemetry' as const, ref: marker.ref };
+        state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
+        if (trigger) onSelection(selection, trigger, keyboard);
+        else onSelection(selection);
+      });
+    };
+    return {
       onAudioChange: (targets, patch) => {
         void changeRecordedActionAudio(recordedPresentation(latest.current.state), targets, patch);
       },
@@ -901,29 +916,10 @@ function ReviewRecordedHistory({
         changeRecordedKeys(recordedPresentation(latest.current.state), ids, patch),
       onChange: (ids, patch) =>
         changeRecordedClicks(recordedPresentation(latest.current.state), ids, patch),
-      onSelect: (marker) => {
-        const { state, onSelection } = latest.current;
-        const context = state.commands.activation.capture();
-        if (!context) return;
-        state.commands.activation.admit(context, (captured) => {
-          const selection = { kind: 'telemetry' as const, ref: marker.ref };
-          state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
-          onSelection(selection);
-        });
-      },
-      onOpenItem: (marker, trigger, keyboard) => {
-        const { state, onSelection } = latest.current;
-        const context = state.commands.activation.capture();
-        if (!context) return;
-        state.commands.activation.admit(context, (captured) => {
-          const selection = { kind: 'telemetry' as const, ref: marker.ref };
-          state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
-          onSelection(selection, trigger, keyboard);
-        });
-      },
-    }),
-    []
-  );
+      onSelect: activateMarker,
+      onOpenItem: activateMarker,
+    };
+  }, []);
   const projectedMarkers = state.model.projected.markers;
   const markers = useMemo(
     () =>

@@ -1,6 +1,6 @@
 import type { EncodedPacket } from 'mediabunny';
 import type { ReviewFrameExportInput } from './render-export-input';
-import { reviewFrameDecorations } from './render-export-input';
+import { reviewPresentationMainInput } from './render-export-input';
 import { createReviewPresentationMain } from './presentation-main';
 import { createReviewMediaOutput } from './media-output';
 import {
@@ -27,19 +27,10 @@ export async function prepareReviewFrameDecorations(
         for (const window of preparation.windows) yield* window.timestamps;
       },
       ...(exportEnhancer ? { exportEnhancer } : {}),
-      file: args.file,
-      index: args.index,
-      edits: args.edits,
-      ...(args.transitionFragment ? { transitionFragment: args.transitionFragment } : {}),
-      ...(args.captionTimeMap ? { captionTimeMap: args.captionTimeMap } : {}),
-      ...(args.effectSnapshots ? { effectSnapshots: args.effectSnapshots } : {}),
+      ...reviewPresentationMainInput(args),
       fps: preparation.fps,
       effective: preparation.effective,
-      ...reviewFrameDecorations(args),
-      fragmentOffset: args.fragmentOffset,
       dimensions: source.dimensions,
-      readAsset: args.readProjectAsset,
-      signal: args.signal,
     }),
   };
 }

@@ -16,7 +16,13 @@ import {
   reviewTimelineResizeHandleClassName,
 } from './controls';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
-import { useReviewDragEscape } from './timeline-drag';
+import {
+  finishReviewRangeDrag,
+  reviewRangeDragHandle,
+  startReviewRangeDrag,
+  updateReviewRangeDrag,
+  useReviewDragEscape,
+} from './timeline-drag';
 import { reviewTimelineHint } from './timeline-hints';
 import { ReviewTimelineLabel } from './timeline-label';
 import { useReviewTimelineSnap, type ReviewTimelineSnap } from './timeline-magnets';
@@ -31,14 +37,34 @@ export interface ReviewSourceStyleTimelineItem {
   readonly end: number;
 }
 
-const reviewSourceRowClasses = [
+const sourceRowClasses = [
   'top-1 h-6 z-[6]',
   'top-8 h-6 z-[5]',
   'top-[60px] h-6 z-[5]',
   'top-[88px] h-6 z-[5]',
 ];
 
+export const visibleSourceRowCount = sourceRowClasses.length;
+
+export function reviewSourceRowClass(row: number | undefined, unstacked: string) {
+  return row === undefined ? unstacked : (sourceRowClasses[row] ?? 'h-6 z-[5]');
+}
+
 const percent = (time: number, duration: number) => `${(time / duration) * 100}%`;
+
+export function reviewSourceRangeStyle(
+  range: { start: number; end: number },
+  duration: number,
+  row: number | undefined,
+  dragEdge: string | null
+) {
+  return {
+    left: percent(range.start, duration),
+    width: percent(range.end - range.start, duration),
+    ...(row !== undefined && row >= visibleSourceRowCount ? { top: 4 + row * 28 } : {}),
+    cursor: dragEdge === 'move' ? 'grabbing' : dragEdge ? 'ew-resize' : undefined,
+  };
+}
 
 type StyleDrag = {
   admission: ReturnType<typeof deferReviewGesture>;
@@ -171,10 +197,7 @@ export function ReviewSourceStyleBlock(props: {
   const name = translate('gallery.videoReview.overlayStyle');
   const hint = covered.length ? ` · ${translate('gallery.videoReview.cutOverlapHint')}` : '';
   const caption = `${name} · ${reviewTimeLabel(range.start)} – ${reviewTimeLabel(range.end)}${hint}`;
-  const position =
-    props.row === undefined
-      ? 'inset-y-1 z-[5]'
-      : (reviewSourceRowClasses[props.row] ?? 'h-6 z-[5]');
+  const position = reviewSourceRowClass(props.row, 'inset-y-1 z-[5]');
 
   const snapCandidates = () =>
     getSnapCandidates({
@@ -207,22 +230,10 @@ export function ReviewSourceStyleBlock(props: {
         position,
         reviewTimelineItemTone(props.selected, 'style'),
       ].join(' ')}
-      style={{
-        left: percent(range.start, duration),
-        width: percent(range.end - range.start, duration),
-        ...(props.row !== undefined && props.row >= reviewSourceRowClasses.length
-          ? { top: 4 + props.row * 28 }
-          : {}),
-        cursor: dragEdge === 'move' ? 'grabbing' : dragEdge ? 'ew-resize' : undefined,
-      }}
+      style={reviewSourceRangeStyle(range, duration, props.row, dragEdge)}
       onPointerDown={(event) => {
         if (props.rangeEnabled === false || event.button !== 0 || committing.current) return;
-        event.stopPropagation();
-        const target = event.target;
-        const edge =
-          target instanceof Element
-            ? target.closest('[data-edge]')?.getAttribute('data-edge')
-            : null;
+        const edge = reviewRangeDragHandle(event);
         const gesture: StyleDrag['edge'] = edge === 'start' || edge === 'end' ? edge : 'move';
         setDragEdge(gesture);
         drag.current = {
@@ -231,20 +242,14 @@ export function ReviewSourceStyleBlock(props: {
             () => props.onSelect?.(item.style.id),
             'click'
           ),
-          x: event.clientX,
-          width: event.currentTarget.parentElement!.getBoundingClientRect().width,
+          ...startReviewRangeDrag(event, item),
           edge: gesture,
-          range: { start: item.start, end: item.end },
-          moved: false,
-          node: event.currentTarget,
-          pointerId: event.pointerId,
         };
         event.currentTarget.setPointerCapture(event.pointerId);
       }}
       onPointerMove={(event) => {
         const current = drag.current;
-        if (!current || current.width <= 0) return;
-        current.moved ||= Math.abs(event.clientX - current.x) > 3;
+        if (!updateReviewRangeDrag(current, event.clientX)) return;
         const snapped = snapStyleDragRange({
           edge: current.edge,
           current: { start: item.start, end: item.end },
@@ -276,12 +281,10 @@ export function ReviewSourceStyleBlock(props: {
         }
       }}
       onPointerUp={(event) => {
-        const current = drag.current;
-        drag.current = null;
-        setDragEdge(null);
-        onSnap(null);
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          event.currentTarget.releasePointerCapture(event.pointerId);
+        const current = finishReviewRangeDrag(drag, event, () => {
+          setDragEdge(null);
+          onSnap(null);
+        });
         if (!current) return;
         if (!current.moved) {
           setPreview(null);

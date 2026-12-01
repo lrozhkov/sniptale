@@ -20,6 +20,7 @@ export function HistoryCheckbox(props: {
   checked: boolean;
   mixed?: boolean;
   disabled?: boolean;
+  className?: string;
   onChange(checked: boolean): void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -27,7 +28,12 @@ export function HistoryCheckbox(props: {
     if (input.current) input.current.indeterminate = !!props.mixed;
   }, [props.mixed]);
   return (
-    <label className="review-history-checkbox" title={props.label}>
+    <label
+      className={
+        props.className ? `review-history-checkbox ${props.className}` : 'review-history-checkbox'
+      }
+      title={props.label}
+    >
       <input
         ref={input}
         type="checkbox"

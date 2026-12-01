@@ -699,26 +699,19 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                         .closest('[data-annotation-effect-edge]')
                         ?.getAttribute('data-annotation-effect-edge')
                     : null;
+                const timing: Drag['before'] = {
+                  start: instance.start,
+                  end: instance.end,
+                  ...(instance.isText ? { isText: true } : {}),
+                  ...(instance.authoredDuration !== undefined
+                    ? { authoredDuration: instance.authoredDuration }
+                    : {}),
+                  ...(instance.result ? { result: instance.result } : {}),
+                };
                 const current: Drag = {
                   id: instance.id,
-                  before: {
-                    start: instance.start,
-                    end: instance.end,
-                    ...(instance.isText ? { isText: true } : {}),
-                    ...(instance.authoredDuration !== undefined
-                      ? { authoredDuration: instance.authoredDuration }
-                      : {}),
-                    ...(instance.result ? { result: instance.result } : {}),
-                  },
-                  after: {
-                    start: instance.start,
-                    end: instance.end,
-                    ...(instance.isText ? { isText: true } : {}),
-                    ...(instance.authoredDuration !== undefined
-                      ? { authoredDuration: instance.authoredDuration }
-                      : {}),
-                    ...(instance.result ? { result: instance.result } : {}),
-                  },
+                  before: timing,
+                  after: { ...timing },
                   edge: edge === 'start' || edge === 'end' ? edge : 'move',
                   x: event.clientX,
                   width: Math.max(

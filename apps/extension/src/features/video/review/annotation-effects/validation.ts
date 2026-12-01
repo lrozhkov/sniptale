@@ -221,13 +221,17 @@ function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
   };
 }
 
-function workFitsIntervals(intervals: readonly { start: number; end: number; work: number }[]) {
-  const events = intervals
+function sortedWorkEvents(intervals: readonly { start: number; end: number; work: number }[]) {
+  return intervals
     .flatMap(({ start, end, work }) => [
       { time: start, work },
       { time: end, work: -work },
     ])
     .sort((a, b) => a.time - b.time || a.work - b.work);
+}
+
+function workFitsIntervals(intervals: readonly { start: number; end: number; work: number }[]) {
+  const events = sortedWorkEvents(intervals);
   let work = 0;
   for (const event of events) {
     work += event.work;
@@ -509,12 +513,7 @@ export function reviewAnnotationTextWorkFitsSegments(
     }
   }
 
-  const uEvents = unanchoredIntervals
-    .flatMap(({ start, end, work }) => [
-      { time: start, work },
-      { time: end, work: -work },
-    ])
-    .sort((a, b) => a.time - b.time || a.work - b.work);
+  const uEvents = sortedWorkEvents(unanchoredIntervals);
   const unanchored: UnanchoredSweepCursor = { events: uEvents, index: 0, work: 0 };
 
   const sourcePositions = new Int32Array(sourceTracks.length);

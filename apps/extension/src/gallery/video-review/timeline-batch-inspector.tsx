@@ -15,8 +15,8 @@ import {
   resolveReviewTimelineSelection,
   removeReviewTimelineSelection,
 } from './timeline-batch-selection';
-import { canCloneReviewSelection, cloneReviewTimelineSelection } from './timeline-clone';
-import { commitReviewTimelineClonePlan } from './timeline-clone-commit';
+import { canCloneReviewSelection } from './timeline-clone';
+import { tryCloneReviewTimelineSelection } from './timeline-clone-commit';
 import { reviewSelectionExists } from './use-review-selection';
 import {
   ReviewInspectorActionTrayContext,
@@ -103,44 +103,12 @@ export function ReviewTimelineBatchInspector({
       await commands.run(async () => {
         await commands.flushAdvanced();
         if (operation === 'clone') {
-          const snapshot = commands.session.getSnapshot();
-          const document = snapshot.document;
-          const activeMode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
-          const source = snapshot.snapshot?.workspace.source ?? {
-            duration,
-            width: 1,
-            height: 1,
-            mimeType: 'video/webm',
-            size: 1,
-          };
-          const projectedEdits = resolveQuickEditEffectiveEdits(document.edits, activeMode);
-          const plan = cloneReviewTimelineSelection({
-            content: document.advancedContent,
-            edits: projectedEdits,
+          completed = await tryCloneReviewTimelineSelection(
+            commands,
             selections,
-            duration,
-          });
-          if (!plan) {
-            commands.setMessage(translate('gallery.videoReview.timelineSelectionCloneUnavailable'));
-            return;
-          }
-          const conflict = resolveQuickEditSimpleEditPlanConflict({
-            mode: activeMode,
-            document,
-            source,
-            operations: plan.edits.map((copy) => ({ before: null, after: copy })),
-          });
-          if (conflict) {
-            commands.setMessage(translate(simpleEditConflictMessageKey(conflict)));
-            return;
-          }
-          await commitReviewTimelineClonePlan(
-            commands.session,
-            document,
-            plan,
-            selections.some((item) => item.kind !== 'edit')
+            advanced.ui.mode,
+            duration
           );
-          completed = true;
           return;
         }
         if (operation === 'remove') {

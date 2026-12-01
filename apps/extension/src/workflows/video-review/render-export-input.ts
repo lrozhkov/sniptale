@@ -55,6 +55,22 @@ export interface ReviewFrameExportInput {
   onTimeEstimate?(estimate: VideoProjectExportTimeEstimate | null): void;
 }
 
+/** Adapts the shared export source and decorations to the main composition owner. */
+export function reviewPresentationMainInput(args: ReviewFrameExportInput) {
+  return {
+    file: args.file,
+    index: args.index,
+    edits: args.edits,
+    ...(args.transitionFragment ? { transitionFragment: args.transitionFragment } : {}),
+    ...(args.captionTimeMap ? { captionTimeMap: args.captionTimeMap } : {}),
+    ...(args.effectSnapshots ? { effectSnapshots: args.effectSnapshots } : {}),
+    fragmentOffset: args.fragmentOffset,
+    readAsset: args.readProjectAsset,
+    signal: args.signal,
+    ...reviewFrameDecorations(args),
+  };
+}
+
 export function reviewFrameDecorations(
   args: Pick<ReviewFrameExportInput, 'comments' | 'clickCues' | 'keyCues' | 'recordingHistory'>
 ) {

@@ -1,5 +1,10 @@
 import { resolveQuickEditActiveFocusRegions } from './focus-layout';
-import { evaluateQuickEditFocusPhase, evaluateQuickEditZoomKeyAtPhase } from './focus-keyframes';
+import {
+  cameraTranslation,
+  evaluateQuickEditFocusPhase,
+  evaluateQuickEditZoomKeyAtPhase,
+  interpolateZoomCamera,
+} from './focus-keyframes';
 import { cameraTransitionProgress } from '../../project/motion/transitions';
 import { insetMediaCanvas } from '../../project/window-geometry';
 import { uncropMediaSourceRect } from '../../project/media-crop';
@@ -649,31 +654,6 @@ function cameraProgress(
 
 const lerp = (from: number, to: number, progress: number) => from + (to - from) * progress;
 
-/** Translation in units of the unscaled camera window; clamping prevents empty camera edges. */
-function cameraTranslation(camera: QuickEditCameraTransform) {
-  const offset = (center: number) =>
-    Math.max(0, Math.min(camera.scale - 1, center * camera.scale - 0.5));
-  return { x: offset(camera.centerX), y: offset(camera.centerY) };
-}
-
-function interpolateCamera(
-  from: QuickEditCameraTransform,
-  to: QuickEditCameraTransform,
-  progress: number
-): QuickEditCameraTransform {
-  if (progress <= 0) return from;
-  if (progress >= 1) return to;
-  const scale = lerp(from.scale, to.scale, progress);
-  const start = cameraTranslation(from);
-  const end = cameraTranslation(to);
-  // Interpolate rendered translation first, then recover a window-space center.
-  return {
-    scale,
-    centerX: (lerp(start.x, end.x, progress) + 0.5) / scale,
-    centerY: (lerp(start.y, end.y, progress) + 0.5) / scale,
-  };
-}
-
 /**
  * Camera at a timeline time over validated (ascending, non-overlapping) zoom regions.
  * Regions are half-open [start, end): adjacent regions hand over exactly at the boundary.
@@ -777,7 +757,7 @@ function evaluateQuickEditZoomCameraAtTime(
           centerX: (fitted.pan.x / linkPlan!.fit!.window.width + 0.5) / fitted.scale,
           centerY: (fitted.pan.y / linkPlan!.fit!.window.height + 0.5) / fitted.scale,
         }
-      : interpolateCamera(from, target, sample.progress);
+      : interpolateZoomCamera(from, target, sample.progress);
   return applyReviewCameraSpatial(regions, timelineTime, sample, camera);
 }
 

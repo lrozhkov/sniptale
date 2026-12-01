@@ -78,7 +78,7 @@ import { ReviewInspectorSections, reviewInspectorActions } from './inspector-sec
 import { SegmentedRow } from '../../ui/compact-inspector-controls';
 import { DraftNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { useReviewTimelineSnap } from './timeline-magnets';
-import { useReviewDragEscape } from './timeline-drag';
+import { reviewTimelineLaneTime, useReviewDragEscape } from './timeline-drag';
 import {
   ReviewKeyframeMarkers,
   resolveCursorMotionPhaseAtResultTime,
@@ -130,6 +130,24 @@ function hasCursorMotionInteriorPoints(motion: QuickEditCursorMotion): boolean {
   return motion.points.some((_, index) => !isCursorMotionBoundaryPoint(motion.points, index));
 }
 
+function admitCurrentCursorMotions(
+  commands: ReviewCommandPort,
+  run: (context: ReviewCommandContext) => void
+) {
+  const context = commands.capture();
+  if (!context) return;
+  commands.admit(context, (accepted) => {
+    const unchanged = commands.isCurrent(
+      accepted,
+      'temporal',
+      (current) =>
+        JSON.stringify(current.advanced.cursorMotions) ===
+        JSON.stringify(accepted.advanced.cursorMotions)
+    );
+    if (unchanged) run(accepted);
+  });
+}
+
 /** Shared live deletion owner for inspector and keyboard removal of interior Cursor Motion points. */
 export function deleteReviewCursorMotionPoint(args: {
   commands: ReviewCommandPort;
@@ -140,17 +158,7 @@ export function deleteReviewCursorMotionPoint(args: {
   canStart?(): boolean;
 }): void {
   if (args.canStart && !args.canStart()) return;
-  const context = args.commands.capture();
-  if (!context) return;
-  args.commands.admit(context, (accepted) => {
-    const unchanged = args.commands.isCurrent(
-      accepted,
-      'temporal',
-      (current) =>
-        JSON.stringify(current.advanced.cursorMotions) ===
-        JSON.stringify(accepted.advanced.cursorMotions)
-    );
-    if (!unchanged) return;
+  admitCurrentCursorMotions(args.commands, (accepted) => {
     const currentMotions = accepted.advanced.cursorMotions ?? [];
     const target = currentMotions.find((motion) => motion.id === args.motionId);
     if (!target || isQuickEditCursorMotionPathInherited(target)) return;
@@ -268,20 +276,8 @@ export function useReviewCursorMotions(args: {
       return;
     args.select({ kind: 'cursor-motion', id: motionId, pointId: targetPointId });
   };
-  const admitCurrentMotions = (run: (context: ReviewCommandContext) => void) => {
-    const context = args.commands.capture();
-    if (!context) return;
-    args.commands.admit(context, (accepted) => {
-      const unchanged = args.commands.isCurrent(
-        accepted,
-        'temporal',
-        (current) =>
-          JSON.stringify(current.advanced.cursorMotions) ===
-          JSON.stringify(accepted.advanced.cursorMotions)
-      );
-      if (unchanged) run(accepted);
-    });
-  };
+  const admitCurrentMotions = (run: (context: ReviewCommandContext) => void) =>
+    admitCurrentCursorMotions(args.commands, run);
   const add = () => {
     if (!args.canStart()) return;
     admitCurrentMotions((accepted) => {
@@ -1038,12 +1034,8 @@ function CursorMotionPill({
           event.target.closest('[data-motion-edge],[data-motion-point],button')
         )
           return;
-        const laneBounds = event.currentTarget.parentElement!.getBoundingClientRect();
-        if (!(laneBounds.width > 0)) return;
-        const displayTime =
-          (Math.max(0, Math.min(laneBounds.width, event.clientX - laneBounds.left)) /
-            laneBounds.width) *
-          display.duration;
+        const displayTime = reviewTimelineLaneTime(event, display.duration);
+        if (displayTime === null) return;
         editor.addPointAtResultTime(m.id, display.displayToResult(displayTime));
       }}
       onClick={() => {

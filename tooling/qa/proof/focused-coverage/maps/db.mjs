@@ -133,10 +133,10 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     owner: 'review-attachment-physical-cleanup-consumers',
     productionFile: 'apps/extension/src/composition/persistence/assets/operations.ts',
     allowCrossOwner: true,
-    reason:
-      'Attachment cancellation, recovery and source retirement consumers use checked physical cleanup.',
+    reason: 'Attachment cancellation, recovery and source retirement use checked physical cleanup.',
     testFiles: [
       'apps/extension/src/composition/persistence/asset-publication-recovery/maintenance.integration.test.ts',
+      'apps/extension/src/composition/persistence/assets/private-source-retention.test.ts',
       'apps/extension/src/composition/persistence/vector-elements/backing.test.ts',
       'apps/extension/src/composition/persistence/vector-elements/library.test.ts',
       'apps/extension/src/workflows/sync-transfer/native-residency.test.ts',

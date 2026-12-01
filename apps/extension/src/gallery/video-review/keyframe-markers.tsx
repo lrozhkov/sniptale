@@ -105,6 +105,20 @@ export function resolveReviewFocusSampleTime(
   return (region.start + region.end) / 2;
 }
 
+function* visibleCursorMotionClocks(
+  motion: QuickEditCursorMotion,
+  segments?: readonly ReviewTimeSegment[]
+) {
+  const projected = projectReviewCursorMotions([motion], segments) ?? [];
+  for (let index = 0; index < projected.length; index++) {
+    const slice = projected[index]!;
+    const clock = slice.phaseClock ?? slice;
+    const span = clock.end - clock.start;
+    if (!(span > 0) || !(slice.end > slice.start)) continue;
+    yield { slice, clock, span, final: index === projected.length - 1 };
+  }
+}
+
 /**
  * Resolves a CursorMotion point's normalized phase `at` to its exact presented result time,
  * or null when hidden by a Cut or removed Freeze.
@@ -115,17 +129,10 @@ export function resolveCursorMotionPointPresentedTime(
   segments?: readonly ReviewTimeSegment[]
 ): number | null {
   if (!Number.isFinite(pointAt) || pointAt < 0 || pointAt > 1) return null;
-  const projected = projectReviewCursorMotions([motion], segments) ?? [];
-  if (!projected.length) return null;
   const eps = 1e-9;
-  for (let index = 0; index < projected.length; index++) {
-    const slice = projected[index]!;
-    const clock = slice.phaseClock ?? slice;
-    const span = clock.end - clock.start;
-    if (!(span > 0) || !(slice.end > slice.start)) continue;
+  for (const { slice, clock, span, final } of visibleCursorMotionClocks(motion, segments)) {
     const raw = clock.start + pointAt * span;
-    const isFinalEnd =
-      pointAt >= 1 - eps && index === projected.length - 1 && Math.abs(raw - slice.end) <= 1e-7;
+    const isFinalEnd = pointAt >= 1 - eps && final && Math.abs(raw - slice.end) <= 1e-7;
     if (raw >= slice.start - eps && (raw < slice.end - eps || isFinalEnd)) {
       return Math.min(slice.end - 1e-6, Math.max(slice.start, raw));
     }
@@ -143,18 +150,11 @@ export function resolveCursorMotionPhaseAtResultTime(
   segments?: readonly ReviewTimeSegment[]
 ): number | null {
   if (!Number.isFinite(resultTime)) return null;
-  const projected = projectReviewCursorMotions([motion], segments) ?? [];
-  if (!projected.length) return null;
   const eps = 1e-9;
-  for (let index = 0; index < projected.length; index++) {
-    const slice = projected[index]!;
-    const clock = slice.phaseClock ?? slice;
-    const span = clock.end - clock.start;
-    if (!(span > 0) || !(slice.end > slice.start)) continue;
-    const isFinal = index === projected.length - 1;
+  for (const { slice, clock, span, final } of visibleCursorMotionClocks(motion, segments)) {
     if (
       resultTime >= slice.start - eps &&
-      (resultTime < slice.end - eps || (isFinal && resultTime <= slice.end + eps))
+      (resultTime < slice.end - eps || (final && resultTime <= slice.end + eps))
     ) {
       const clampedResult = Math.max(slice.start, Math.min(slice.end, resultTime));
       return clamp01((clampedResult - clock.start) / span);

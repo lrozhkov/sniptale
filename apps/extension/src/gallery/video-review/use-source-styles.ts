@@ -686,16 +686,22 @@ export function useReviewSourceStyles(args: {
     }
   };
 
+  const editableStyle = (id: string) => {
+    if (!args.canEdit()) return null;
+    const currentContent = args.advancedState.readCurrentContent();
+    const currentStyles = currentContent.sourceStyles ?? [];
+    const existing = currentStyles.find((style) => style.id === id);
+    return existing ? { currentContent, currentStyles, existing } : null;
+  };
+
   const moveOrResize = (
     id: string,
     nextDisplayRange: { start: number; end: number },
     edge?: SourceStyleDisplayEditEdge
   ): boolean => {
-    if (!args.canEdit()) return false;
-    const currentContent = args.advancedState.readCurrentContent();
-    const currentStyles = currentContent.sourceStyles ?? [];
-    const existing = currentStyles.find((style) => style.id === id);
-    if (!existing) return false;
+    const input = editableStyle(id);
+    if (!input) return false;
+    const { currentStyles, existing } = input;
     const currentEdits = args.session.getSnapshot().document.edits;
     const acceptedDisplay = createReviewDisplayMap(args.sourceDuration, currentEdits);
     if (
@@ -756,11 +762,9 @@ export function useReviewSourceStyles(args: {
     family: QuickEditSourceStyleFamily,
     inherit: boolean
   ): boolean => {
-    if (!args.canEdit()) return false;
-    const currentContent = args.advancedState.readCurrentContent();
-    const currentStyles = currentContent.sourceStyles ?? [];
-    const existing = currentStyles.find((style) => style.id === id);
-    if (!existing) return false;
+    const input = editableStyle(id);
+    if (!input) return false;
+    const { currentContent, currentStyles, existing } = input;
     if (inherit && family === 'background') setBackgroundGesture(null);
     if (isQuickEditSourceStyleFamilyInherited(existing, family) === inherit) return false;
 

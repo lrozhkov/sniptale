@@ -61,6 +61,20 @@ function jpegBytes(width: number, height: number, app1Payloads: readonly number[
   bytes[offset++] = 0xd9;
   return bytes;
 }
+it('reads an admitted compact lossless WebP and refuses a truncated version', async () => {
+  const bytes = new Uint8Array(25);
+  bytes.set(new TextEncoder().encode('RIFF'), 0);
+  bytes.set(new TextEncoder().encode('WEBPVP8L'), 8);
+  bytes.set([0x2f, 0x7f, 0xc2, 0x77, 0], 20);
+  await expect(probeStoredBackgroundRaster(new Blob([bytes]))).resolves.toEqual({
+    width: 640,
+    height: 480,
+  });
+  await expect(probeStoredBackgroundRaster(new Blob([bytes.slice(0, 24)]))).rejects.toThrow(
+    'Unsupported background image'
+  );
+});
+
 it('retains passive SVG gradients while removing scripts, foreign content and external resources', () => {
   const result = prepareBackgroundSvg(
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" onload="evil()"><script>evil()</script><foreignObject/><image href="https://example.com/a.png"/>' +

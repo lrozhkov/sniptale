@@ -1,14 +1,6 @@
+import { HistoryCheckbox } from './action-history-list';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import {
-  Check,
-  ChevronDown,
-  LocateFixed,
-  Merge,
-  Palette,
-  Scissors,
-  Trash2,
-  Type,
-} from 'lucide-react';
+import { ChevronDown, LocateFixed, Merge, Palette, Scissors, Trash2, Type } from 'lucide-react';
 import { TextareaField } from '../../ui/compact-inspector-controls';
 import type { ReviewSpeechPhrase } from '../../features/video/review/speech-transcript';
 import {
@@ -93,18 +85,11 @@ function PhraseSummary({
       ].join(' ')}
     >
       {batch && (
-        <label
-          className="review-history-checkbox"
-          title={translate('gallery.videoReview.speechSelectPhrase')}
-        >
-          <input
-            type="checkbox"
-            aria-label={translate('gallery.videoReview.speechSelectPhrase')}
-            checked={selected}
-            onChange={onSelect}
-          />
-          <span aria-hidden="true">{selected && <Check size={12} />}</span>
-        </label>
+        <HistoryCheckbox
+          label={translate('gallery.videoReview.speechSelectPhrase')}
+          checked={selected}
+          onChange={onSelect}
+        />
       )}
       {onToggle ? (
         <button

@@ -69,6 +69,62 @@ const spatialResourceMappings = [
 }));
 
 export const VIDEO_EDITOR_ARCHITECTURE_OWNER_MAPPINGS = [
+  {
+    owner: 'review-preset-grid-navigation',
+    productionFile: 'apps/extension/src/gallery/video-review/preset-drawer-grid.ts',
+    reason: 'Preset and audio grids exercise shared paging, disabled cards and keyboard focus.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/preset-drawer.test.tsx',
+      'apps/extension/src/gallery/video-review/audio-library-drawer.test.tsx',
+      'apps/extension/src/gallery/video-review/audio-preset-drawer.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-preset-drawer-list',
+    productionFile: 'apps/extension/src/gallery/video-review/preset-drawer-list.tsx',
+    reason:
+      'Mounted preset consumers exercise the shared list and its own selection and apply paths.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/preset-drawer.test.tsx',
+      'apps/extension/src/gallery/video-review/audio-preset-drawer.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-text-fragment-detail',
+    productionFile: 'apps/extension/src/gallery/video-review/text-fragment-drawer.tsx',
+    reason: 'The mounted text panel opens phrase details, navigates and returns from operations.',
+    testFiles: ['apps/extension/src/gallery/video-review/text-panel.test.tsx'],
+  },
+  {
+    owner: 'review-timeline-clone-admission',
+    productionFile: 'apps/extension/src/gallery/video-review/timeline-clone-commit.ts',
+    reason: 'Timeline copy consumers exercise plan refusal and ordered history publication.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/timeline-batch-inspector.test.tsx',
+      'apps/extension/src/gallery/video-review/timeline-clone.test.ts',
+      'apps/extension/src/gallery/video-review/review-selection-tools.integration.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-timeline-menu-dismissal',
+    productionFile: 'apps/extension/src/gallery/video-review/timeline-menu.ts',
+    reason: 'Both mounted menu consumers exercise outside dismissal and keyboard focus return.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/keyboard-help.test.tsx',
+      'apps/extension/src/gallery/video-review/timeline-chrome.test.tsx',
+    ],
+  },
+  {
+    owner: 'review-interaction-cue-window',
+    productionFile: 'apps/extension/src/features/video/review/cue-window.ts',
+    reason: 'Action, click, and key consumers prove kept-window, cut and presentation timing.',
+    testFiles: [
+      'apps/extension/src/features/video/review/action-audio.test.ts',
+      'apps/extension/src/features/video/review/click-animation.test.ts',
+      'apps/extension/src/features/video/review/key-animation.test.ts',
+      'apps/extension/src/features/video/project/action-presentation.test.ts',
+    ],
+  },
   ...VIDEO_PREVIEW_GPU_OWNER_MAPPINGS,
   {
     owner: 'native-materialized-frame-publication',

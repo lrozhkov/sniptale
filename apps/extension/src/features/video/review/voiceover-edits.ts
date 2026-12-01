@@ -1,4 +1,8 @@
 import {
+  buildVoiceoverTimingSpan,
+  voiceoverGroupStart,
+  firstAnchorEndingAfterSource,
+  firstSegmentEndingAfterSource,
   retimeReviewVoiceover,
   reviewVoiceoverSampleDelta,
   reviewVoiceoverSourceAtOffset,
@@ -33,33 +37,6 @@ function firstSegmentAtOrAfterSource(map: readonly ReviewTimeSegment[], source: 
   while (low < high) {
     const mid = (low + high) >> 1;
     if (map[mid]!.sourceEnd < source) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-}
-
-/** First segment with sourceEnd > source (skips zero-width freezes at source). */
-function firstSegmentEndingAfterSource(map: readonly ReviewTimeSegment[], source: number): number {
-  let low = 0;
-  let high = map.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (map[mid]!.sourceEnd <= source) low = mid + 1;
-    else high = mid;
-  }
-  return low;
-}
-
-/** First anchor whose end is strictly greater than source. */
-function firstAnchorEndingAfterSource(
-  anchors: readonly QuickEditVoiceoverAnchor[],
-  source: number
-): number {
-  let low = 0;
-  let high = anchors.length;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (anchors[mid]!.end <= source) low = mid + 1;
     else high = mid;
   }
   return low;
@@ -281,8 +258,7 @@ export function captureReviewAudioCutPhase(
   let ratedIndex = 0;
   let anyRated = false;
   for (const [index, group] of groups.entries()) {
-    let source =
-      previousEnd === undefined ? group.start : previousEnd + group.start - groups[index - 1]!.end;
+    let source = voiceoverGroupStart(groups, index, previousEnd);
     let offset = group.offset;
     let remaining = group.duration;
     if (index === 0 || (nextIndex < next.length && next[nextIndex]!.sourceStart > source)) {
@@ -362,19 +338,19 @@ export function captureReviewAudioCutPhase(
       if (anchors.length >= MAX_AUDIO_ANCHOR_SPANS_PER_CLIP) return null;
       budget.remainingSpans -= 1;
       if (budget.remainingSpans < 0) return null;
-      const capacity = nextPart ? ((boundary - source) * tempo) / rate : remaining;
-      const duration = Math.min(remaining, capacity);
-      const end = nextPart && remaining >= capacity ? boundary : source + (duration * rate) / tempo;
-      anchors.push({
-        start: source,
-        end,
+      const span = buildVoiceoverTimingSpan({
+        source,
         offset,
-        duration,
-        ...(preserveRate ? { rate } : {}),
+        remaining,
+        boundary: nextPart ? boundary : undefined,
+        rate,
+        tempo,
+        preserveRate,
       });
-      source = end;
-      offset += duration;
-      remaining -= duration;
+      anchors.push(span);
+      source = span.end;
+      offset += span.duration;
+      remaining -= span.duration;
     } while (remaining > 1e-7);
     previousEnd = source;
   }

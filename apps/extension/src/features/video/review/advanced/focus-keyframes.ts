@@ -330,13 +330,15 @@ function sampleQuickEditFocusKeySpan<T extends QuickEditFocusKey>(
   return { from, to, t };
 }
 
-function cameraTranslation(camera: QuickEditCameraTransform) {
+/** Translation in units of the unscaled camera window; clamping prevents empty camera edges. */
+export function cameraTranslation(camera: QuickEditCameraTransform) {
   const offset = (center: number) =>
     Math.max(0, Math.min(camera.scale - 1, center * camera.scale - 0.5));
   return { x: offset(camera.centerX), y: offset(camera.centerY) };
 }
 
-function interpolateZoomCamera(
+/** Interpolates rendered translation before recovering a window-space center. */
+export function interpolateZoomCamera(
   from: QuickEditCameraTransform,
   to: QuickEditCameraTransform,
   progress: number
@@ -886,6 +888,42 @@ export function resolveQuickEditFocusKeyPresentedTime(
   return null;
 }
 
+function nearestVisibleFocusPhase(
+  slices: ReturnType<typeof visibleFocusPhaseSlices>,
+  input: {
+    minAt: number;
+    maxAt: number;
+    preferred: number;
+    measureFrom: number;
+    endInset: number;
+    acceptFinalEnd?: boolean;
+    accepts?(phase: number): boolean;
+  }
+): number | null {
+  const duration = slices[0]!.duration;
+  let bestAt: number | null = null;
+  let bestDistance = Infinity;
+  for (const [index, slice] of slices.entries()) {
+    if (!(slice.end > slice.start) || !(slice.rate > 0)) continue;
+    const low = clamp01(slice.offset / duration);
+    const rawHigh = clamp01((slice.offset + (slice.end - slice.start) * slice.rate) / duration);
+    const finalEnd =
+      input.acceptFinalEnd && index === slices.length - 1 && Math.abs(rawHigh - 1) <= 1e-7;
+    const high = finalEnd ? 1 : Math.max(low, rawHigh - input.endInset);
+    const winLow = Math.max(low, input.minAt);
+    const winHigh = Math.min(high, input.maxAt);
+    if (winLow > winHigh) continue;
+    const candidate = Math.max(winLow, Math.min(winHigh, input.preferred));
+    if (input.accepts && !input.accepts(candidate)) continue;
+    const distance = Math.abs(candidate - input.measureFrom);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      bestAt = candidate;
+    }
+  }
+  return bestAt;
+}
+
 /** Moves an unreachable key (hidden by a cut/removed freeze) to the nearest visible phase in its window. */
 export function recoverUnreachableFocusKey(
   region: QuickEditZoomRegion,
@@ -903,26 +941,14 @@ export function recoverUnreachableFocusKey(
   const minAt = index > 0 ? existing[index - 1]!.at + MIN_FOCUS_KEY_GAP : 0;
   const maxAt = index < existing.length - 1 ? existing[index + 1]!.at - MIN_FOCUS_KEY_GAP : 1;
   if (minAt > maxAt) return null;
-  const duration = slices[0]!.duration;
-  let bestAt: number | null = null;
-  let bestDistance = Infinity;
-  for (let i = 0; i < slices.length; i++) {
-    const slice = slices[i]!;
-    if (!(slice.end > slice.start) || !(slice.rate > 0)) continue;
-    const low = clamp01(slice.offset / duration);
-    const rawHigh = clamp01((slice.offset + (slice.end - slice.start) * slice.rate) / duration);
-    const isFinalEnd = i === slices.length - 1 && Math.abs(rawHigh - 1) <= 1e-7;
-    const high = isFinalEnd ? 1 : Math.max(low, rawHigh - 1e-6);
-    const winLow = Math.max(low, minAt);
-    const winHigh = Math.min(high, maxAt);
-    if (winLow > winHigh) continue;
-    const candidate = Math.max(winLow, Math.min(winHigh, current.at));
-    const distance = Math.abs(candidate - current.at);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      bestAt = candidate;
-    }
-  }
+  const bestAt = nearestVisibleFocusPhase(slices, {
+    minAt,
+    maxAt,
+    preferred: current.at,
+    measureFrom: current.at,
+    endInset: 1e-6,
+    acceptFinalEnd: true,
+  });
   return bestAt === null ? null : moveQuickEditFocusKey(region, keyId, bestAt);
 }
 
@@ -1127,29 +1153,15 @@ export function resolveQuickEditFirstFocusKeyPhase(
   if (!slices.length) return null;
   const duration = slices[0]!.duration;
   if (!(duration > 0)) return null;
-  const minAt = MIN_FOCUS_KEY_GAP;
-  const maxAt = 1 - MIN_FOCUS_KEY_GAP;
-  const step = Math.max(1e-6, (2 * 1e-9) / duration);
-  let bestAt: number | null = null;
-  let bestDistance = Infinity;
-  for (let i = 0; i < slices.length; i++) {
-    const slice = slices[i]!;
-    if (!(slice.end > slice.start) || !(slice.rate > 0)) continue;
-    const low = clamp01(slice.offset / duration);
-    const rawHigh = clamp01((slice.offset + (slice.end - slice.start) * slice.rate) / duration);
-    const high = Math.max(low, rawHigh - step);
-    const winLow = Math.max(low, minAt);
-    const winHigh = Math.min(high, maxAt);
-    if (winLow > winHigh) continue;
-    const candidate = Math.max(winLow, Math.min(winHigh, target));
-    if (resolveQuickEditFocusKeyPresentedTime(region, candidate, segments) === null) continue;
-    const distance = Math.abs(candidate - phase);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      bestAt = candidate;
-    }
-  }
-  return bestAt;
+  return nearestVisibleFocusPhase(slices, {
+    minAt: MIN_FOCUS_KEY_GAP,
+    maxAt: 1 - MIN_FOCUS_KEY_GAP,
+    preferred: target,
+    measureFrom: phase,
+    endInset: Math.max(1e-6, (2 * 1e-9) / duration),
+    accepts: (candidate) =>
+      resolveQuickEditFocusKeyPresentedTime(region, candidate, segments) !== null,
+  });
 }
 
 /**

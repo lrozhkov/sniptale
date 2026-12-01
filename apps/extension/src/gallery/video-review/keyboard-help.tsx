@@ -7,7 +7,7 @@ import {
   resolveThemeSafePortalTarget,
   useResolvedPortalTheme,
 } from '@sniptale/ui/theme/safe-portal';
-import { isComposedEventWithinElement } from '@sniptale/ui/dom-events';
+import { watchReviewTimelineMenu } from './timeline-menu';
 import {
   Archive,
   FilePlus2,
@@ -142,19 +142,8 @@ export function ReviewKeyboardHelp(props: {
     ];
     const available = items();
     (entry.current === 'last' ? available.at(-1) : available[0])?.focus({ preventScroll: true });
-    const outside = (event: PointerEvent) => {
-      if (
-        !isComposedEventWithinElement(event, root.current) &&
-        !isComposedEventWithinElement(event, menu.current)
-      )
-        close(false);
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        close();
-      } else if (event.key === 'Tab') {
+    return watchReviewTimelineMenu(root, menu, close, (event) => {
+      if (event.key === 'Tab') {
         // Native Tab continues from the original trigger, not the portal's DOM position.
         close();
       } else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
@@ -170,13 +159,7 @@ export function ReviewKeyboardHelp(props: {
               : (current + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
         buttons[next]?.focus({ preventScroll: true });
       }
-    };
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', key, true);
-    return () => {
-      document.removeEventListener('pointerdown', outside, true);
-      document.removeEventListener('keydown', key, true);
-    };
+    });
   }, [open]);
   return (
     <div ref={root} className="shrink-0">

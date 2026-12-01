@@ -178,10 +178,16 @@ export function createReviewInteractionEditor(input: Input) {
     input.setPendingKeyPress?.(null);
     input.setActiveSelection({ kind: 'none' });
   };
-  const startKeyboardDraft = (
-    range?: Extract<ReviewAnchor, { kind: 'range' }>,
-    onAdded?: () => void,
-    captured?: ReviewCommandContext
+  const admitPressInsertion = (
+    range: Extract<ReviewAnchor, { kind: 'range' }> | undefined,
+    captured: ReviewCommandContext | undefined,
+    apply: (insertion: {
+      accepted: ReviewCommandContext;
+      advanced: ReviewCommandContext['advanced'];
+      start: number;
+      end: number;
+      cursor: { x: number; y: number } | null | undefined;
+    }) => void
   ) => {
     if (!input.canStart()) return;
     const context = captured ?? input.commands.capture();
@@ -206,6 +212,15 @@ export function createReviewInteractionEditor(input: Input) {
       const { start, end } = target;
       const cursor =
         input.insertionPoint?.(start) ?? evaluateCursorMotion(advanced.cursorMotions, start);
+      apply({ accepted, advanced, start, end, cursor });
+    });
+  };
+  const startKeyboardDraft = (
+    range?: Extract<ReviewAnchor, { kind: 'range' }>,
+    onAdded?: () => void,
+    captured?: ReviewCommandContext
+  ) => {
+    admitPressInsertion(range, captured, ({ accepted, start, end, cursor }) => {
       const draft: ReviewPendingKeyPress = {
         id: `authored-press:${crypto.randomUUID()}`,
         start,
@@ -323,29 +338,7 @@ export function createReviewInteractionEditor(input: Input) {
       startKeyboardDraft(range, onAdded, captured);
       return;
     }
-    if (!input.canStart()) return;
-    const context = captured ?? input.commands.capture();
-    if (!context) return;
-    input.commands.admit(context, (accepted) => {
-      const insertion = reviewCommandInsertion(accepted, 'result');
-      if (!insertion) return;
-      const advanced = accepted.advanced;
-      if (
-        !input.canStart() ||
-        insertion.duration < 0.05 ||
-        (advanced.interactionTimeline?.presses.length ?? 0) >= 10000
-      )
-        return;
-      const target = reviewInsertionRange({
-        ...insertion,
-        seconds: 0.2,
-        range: range ?? insertion.range,
-        occupied: input.blockedRanges,
-      });
-      if (!target) return;
-      const { start, end } = target;
-      const cursor =
-        input.insertionPoint?.(start) ?? evaluateCursorMotion(advanced.cursorMotions, start);
+    admitPressInsertion(range, captured, ({ accepted, advanced, start, end, cursor }) => {
       const originalPress = original
         ? advanced.interactionTimeline?.presses.find((item) => item.id === original.ref.id)
         : undefined;

@@ -258,15 +258,40 @@ async function withAudioGaps(bytes: Uint8Array) {
   }
 }
 
+/** Reads the review currently selected in Gallery, including its materialized project on reopen. */
+export function readFixtureReviewWorkspace(page: Page) {
+  const mediaId = new URL(page.url()).searchParams.get('mediaId');
+  const aggregateId = mediaId?.startsWith('recording:quick-project:')
+    ? mediaId
+    : `recording:${betaV1Fixture.records.recordings[0].id}`;
+  return readNativeReviewWorkspace(page, aggregateId);
+}
+
 export async function persistedFocus(page: Page) {
-  const workspace = await readNativeReviewWorkspace(
-    page,
-    `recording:${betaV1Fixture.records.recordings[0].id}`
-  );
+  const workspace = await readFixtureReviewWorkspace(page);
   const latest = workspace?.history
     .slice(0, workspace.cursor)
     .findLast((operation) => operation.target === 'advancedContent');
   return latest?.target === 'advancedContent' ? latest.after.zoom.regions.at(-1) : undefined;
+}
+
+/** Closes the editor and opens the saved project from its original recording card. */
+export async function reopenFixtureReview(page: Page, locale: 'en' | 'ru') {
+  const review = page.locator('[data-ui="gallery.videoReview.dialog"]');
+  const moreActions = translate('gallery.videoReview.moreActions', locale);
+  await review.getByRole('button', { name: moreActions, exact: true }).click();
+  await page
+    .getByRole('menu', { name: moreActions, exact: true })
+    .getByRole('menuitem', { name: translate('common.actions.close', locale), exact: true })
+    .click();
+  await expect(review).toHaveCount(0);
+  const enter = page.locator('[data-ui="gallery.videoReview.enter"]');
+  await enter.click();
+  const project = enter
+    .locator('..')
+    .locator('button.gallery-preview-related[title="beta-v1.webm"]');
+  await project.click();
+  await expect(review).toBeVisible();
 }
 
 /** Opens the export section before invoking its chosen destination. */
@@ -360,15 +385,17 @@ export async function recordedAudioResources(page: Page, excludedKeys: string[] 
 export async function addReviewFocus(
   page: Page,
   locale?: Parameters<typeof translate>[1],
-  kind: 'zoom' | 'border' = 'zoom'
+  kind: 'zoom' | 'border' | '3d' = 'zoom'
 ) {
   const dialog = page.locator('dialog');
   await dialog.locator('[data-review-header-track="zoom"] [data-review-track-select]').click();
+  const labelKey = {
+    zoom: 'gallery.videoReview.zoomRegionLabel',
+    border: 'gallery.videoReview.focusBorder',
+    '3d': 'gallery.videoReview.focus3d',
+  } as const;
   const tool = dialog.locator('[data-ui="gallery.videoReview.focusTools"]').getByRole('button', {
-    name: translate(
-      kind === 'border' ? 'gallery.videoReview.focusBorder' : 'gallery.videoReview.zoomRegionLabel',
-      locale
-    ),
+    name: translate(labelKey[kind], locale),
     exact: true,
   });
   const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');

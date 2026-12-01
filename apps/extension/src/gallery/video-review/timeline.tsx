@@ -29,10 +29,7 @@ import {
   useRef,
 } from 'react';
 import { REVIEW_TRACK_ORDER } from './track-order';
-import type {
-  QuickEditSourceStyle,
-  QuickEditTrack,
-} from '../../features/video/review/advanced/types';
+import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import { reviewTrackStatusButtonClassName } from './controls';
 import type { ReviewClickAnimation } from '../../features/video/review/advanced/click-animation';
 import { ReviewPlaybackRangeOverlay, useReviewRulerRange } from './ruler-range';
@@ -42,7 +39,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { ReviewTrackRow, ReviewTrackCuts, reviewTrackMetrics } from './track-row';
 import { createTrackProjection } from './track-projection';
 import { ReviewPlayhead, ReviewRulerRow, ReviewToolbar } from './timeline-chrome';
-import { ReviewSourceLane } from './timeline-selection';
+import { ReviewSourceLane, type ReviewSourceLaneContentProps } from './timeline-selection';
 import type { ReactNode, CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type {
@@ -67,106 +64,92 @@ import {
 import { reviewTimeLabel } from './controls';
 import { createReviewTimeMap } from '../../features/video/review/timeline';
 
-type TimelineProps = ReviewCursorTimelineInteractions & {
-  onHoverIntent?: ((starting: boolean) => void) | undefined;
-  onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
-  onHistoryRange?: ((range: { start: number; end: number }) => void) | undefined;
-  cursorArchiveAvailable?: boolean | undefined;
-  sourceId?: string | undefined;
-  interactionEditor?: import('./interaction-editor').ReviewInteractionEditor | undefined;
-  keyboardEnabled?: boolean | undefined;
-  mouseEnabled?: boolean | undefined;
-  onToggleFamily?(family: 'keyboard' | 'mouse'): void;
-  actionsEnabled?: boolean | undefined;
-  onToggleActions?: (() => void) | undefined;
-  keyAnimations?:
-    | readonly import('../../features/video/project/action-feedback/key-animation').ReviewKeyAnimation[]
-    | undefined;
-  clickAnimations?: readonly ReviewClickAnimation[] | undefined;
-  fillHeight?: boolean | undefined;
-  sourceCompact?: boolean | undefined;
-  compactTrackList?: boolean | undefined;
-  placementHints?: ReviewPlacementHints | undefined;
-  beforeAction?: ReviewBeforeAction | undefined;
-  busy?: boolean;
-  playbackRange?: ReviewPlaybackRange | null | undefined;
-  onPlaybackRange?: ((range: ReviewPlaybackRange | null) => void) | undefined;
-  onPause?: (() => void) | undefined;
-  annotationTool?: boolean;
-  annotationDrawing?: boolean;
-  sourceRangeTool?: boolean;
-  sourceRangeKind?: 'cut' | 'speed' | undefined;
-  duration: number;
-  resultTime?: number | null;
-  resultDuration?: number;
-  onSeekResult?: ((time: number) => void) | undefined;
-  onFreezeDurationChange?: ((edit: ReviewEdit, duration: number) => unknown) | undefined;
-  onFreezeMove?: ((edit: ReviewEdit, time: number) => unknown) | undefined;
-  sourceLaneEdits?: readonly ReviewEdit[];
-  snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
-  time: number;
-  playing: boolean;
-  navigationRevision?: number | undefined;
-  selection: ReviewAnchor;
-  annotations: readonly ReviewAnnotation[];
-  edits?: readonly ReviewEdit[];
-  selectedEditId?: string | undefined;
-  sourceStyles?: readonly QuickEditSourceStyle[] | undefined;
-  sourceDisplay?: ReturnType<typeof createReviewDisplayMap> | undefined;
-  selectedSourceStyleId?: string | null | undefined;
-  onSelectSourceStyle?: ((id: string) => void) | undefined;
-  onChangeSourceStyle?:
-    | ((
-        id: string,
-        range: { start: number; end: number },
-        edge?: import('./use-source-styles').SourceStyleDisplayEditEdge
-      ) => boolean | void | Promise<boolean | void>)
-    | undefined;
-  zoomAnchor?: number | null | undefined;
-  historyControls?: ReactNode;
-  utilityControls?: ReactNode;
-  navigationControls?: ReactNode;
-  modeControl?: ReactNode;
-  inspectorControls?: ReactNode;
-  tools?: ReactNode;
-  trackControls?: ReactNode;
-  expandedTools?: boolean;
-  cursorMotionTrack?: ReactNode;
-  zoomTrack?: ReactNode;
-  webcamTrack?: ReactNode;
-  audioTracks?: Partial<Record<'originalAudio' | 'voiceover' | 'music', ReactNode>>;
-  trackOrder?: readonly QuickEditTrack[];
-  textTrack?: ReactNode;
-  annotationEffectsTrack?: ReactNode;
-  boundaries?: readonly number[];
-  snapTimes?: readonly number[] | undefined;
-  onRangeCommit?(range: ReviewAnchor): void;
-  onTextRangeCommit?: ((range: Extract<ReviewAnchor, { kind: 'range' }>) => void) | undefined;
-  onTrackRangeCommit?: ((range: Extract<ReviewAnchor, { kind: 'range' }>) => void) | undefined;
-  onFocusRangeCommit?: ((range: ReviewAnchor) => void) | undefined;
-  onFocusRangePreview?: ((range: ReviewAnchor | null) => void) | undefined;
-  originalRangeTool?: boolean;
-  snapRangePreview?: boolean;
-  onChangeEdit?(
-    edit: ReviewEdit,
-    range: ReviewAnchor,
-    placement?: ReviewTransitionPlacement
-  ): void | Promise<void>;
-  onEdit?(edit: ReviewEdit): void;
-  markers: readonly ReviewTelemetryMarker[];
-  captureCapabilities?: RecordingTelemetryCapabilities | null | undefined;
-  selectedTelemetryRef?: ReviewTelemetryMarker['ref'];
-  onSeek(time: number, snap?: boolean): void;
-  onClearSelection?(): void;
-  onSelect(value: ReviewAnchor): void;
-  onPlay(): void;
-  onOpenExport?: (() => void) | undefined;
-  exportActive?: boolean | undefined;
+type TimelineProps = ReviewCursorTimelineInteractions &
+  ReviewSourceLaneContentProps & {
+    onHoverIntent?: ((starting: boolean) => void) | undefined;
+    onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
+    onHistoryRange?: ((range: { start: number; end: number }) => void) | undefined;
+    cursorArchiveAvailable?: boolean | undefined;
+    sourceId?: string | undefined;
+    interactionEditor?: import('./interaction-editor').ReviewInteractionEditor | undefined;
+    keyboardEnabled?: boolean | undefined;
+    mouseEnabled?: boolean | undefined;
+    onToggleFamily?(family: 'keyboard' | 'mouse'): void;
+    actionsEnabled?: boolean | undefined;
+    onToggleActions?: (() => void) | undefined;
+    keyAnimations?:
+      | readonly import('../../features/video/project/action-feedback/key-animation').ReviewKeyAnimation[]
+      | undefined;
+    clickAnimations?: readonly ReviewClickAnimation[] | undefined;
+    fillHeight?: boolean | undefined;
+    sourceCompact?: boolean | undefined;
+    compactTrackList?: boolean | undefined;
+    placementHints?: ReviewPlacementHints | undefined;
+    beforeAction?: ReviewBeforeAction | undefined;
+    busy?: boolean;
+    playbackRange?: ReviewPlaybackRange | null | undefined;
+    onPlaybackRange?: ((range: ReviewPlaybackRange | null) => void) | undefined;
+    onPause?: (() => void) | undefined;
+    annotationTool?: boolean;
+    annotationDrawing?: boolean;
+    sourceRangeTool?: boolean;
+    sourceRangeKind?: 'cut' | 'speed' | undefined;
+    duration: number;
+    resultTime?: number | null;
+    resultDuration?: number;
+    onSeekResult?: ((time: number) => void) | undefined;
+    onFreezeDurationChange?: ((edit: ReviewEdit, duration: number) => unknown) | undefined;
+    onFreezeMove?: ((edit: ReviewEdit, time: number) => unknown) | undefined;
+    sourceLaneEdits?: readonly ReviewEdit[];
+    snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
+    time: number;
+    playing: boolean;
+    navigationRevision?: number | undefined;
+    zoomAnchor?: number | null | undefined;
+    historyControls?: ReactNode;
+    utilityControls?: ReactNode;
+    navigationControls?: ReactNode;
+    modeControl?: ReactNode;
+    inspectorControls?: ReactNode;
+    tools?: ReactNode;
+    trackControls?: ReactNode;
+    expandedTools?: boolean;
+    cursorMotionTrack?: ReactNode;
+    zoomTrack?: ReactNode;
+    webcamTrack?: ReactNode;
+    audioTracks?: Partial<Record<'originalAudio' | 'voiceover' | 'music', ReactNode>>;
+    trackOrder?: readonly QuickEditTrack[];
+    textTrack?: ReactNode;
+    annotationEffectsTrack?: ReactNode;
+    boundaries?: readonly number[];
+    snapTimes?: readonly number[] | undefined;
+    onRangeCommit?(range: ReviewAnchor): void;
+    onTextRangeCommit?: ((range: Extract<ReviewAnchor, { kind: 'range' }>) => void) | undefined;
+    onTrackRangeCommit?: ((range: Extract<ReviewAnchor, { kind: 'range' }>) => void) | undefined;
+    onFocusRangeCommit?: ((range: ReviewAnchor) => void) | undefined;
+    onFocusRangePreview?: ((range: ReviewAnchor | null) => void) | undefined;
+    originalRangeTool?: boolean;
+    snapRangePreview?: boolean;
+    onChangeEdit?(
+      edit: ReviewEdit,
+      range: ReviewAnchor,
+      placement?: ReviewTransitionPlacement
+    ): void | Promise<void>;
+    onEdit?(edit: ReviewEdit): void;
+    markers: readonly ReviewTelemetryMarker[];
+    captureCapabilities?: RecordingTelemetryCapabilities | null | undefined;
+    selectedTelemetryRef?: ReviewTelemetryMarker['ref'];
+    onSeek(time: number, snap?: boolean): void;
+    onClearSelection?(): void;
+    onSelect(value: ReviewAnchor): void;
+    onPlay(): void;
+    onOpenExport?: (() => void) | undefined;
+    exportActive?: boolean | undefined;
 
-  actionsTrackVisible?: boolean;
-  onMarker(marker: ReviewTelemetryMarker): void;
-  onComment(annotation: ReviewAnnotation): void;
-};
+    actionsTrackVisible?: boolean;
+    onMarker(marker: ReviewTelemetryMarker): void;
+    onComment(annotation: ReviewAnnotation): void;
+  };
 
 const TIMELINE_POINTER_EXCLUDED = [
   '[data-ui="gallery.videoReview.ruler"]',

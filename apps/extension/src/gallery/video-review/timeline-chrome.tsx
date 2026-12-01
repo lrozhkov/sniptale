@@ -12,7 +12,7 @@ import {
   resolveThemeSafePortalTarget,
   useResolvedPortalTheme,
 } from '@sniptale/ui/theme/safe-portal';
-import { isComposedEventWithinElement } from '@sniptale/ui/dom-events';
+import { watchReviewTimelineMenu } from './timeline-menu';
 import type { ReviewPlaybackRange } from './playback-range';
 import { ReviewPlaybackRangeOverlay } from './ruler-range';
 import { AutosaveControl } from '@sniptale/ui/autosave-control';
@@ -462,19 +462,8 @@ function ReviewViewportPopover(props: {
       ) ?? []),
     ];
     focusables()[0]?.focus({ preventScroll: true });
-    const outside = (event: PointerEvent) => {
-      if (
-        !isComposedEventWithinElement(event, root.current) &&
-        !isComposedEventWithinElement(event, menu.current)
-      )
-        close(false);
-    };
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        close(true);
-      } else if (event.key === 'Tab') {
+    return watchReviewTimelineMenu(root, menu, close, (event) => {
+      if (event.key === 'Tab') {
         const items = focusables();
         if (items.length === 0) {
           close(true);
@@ -494,13 +483,7 @@ function ReviewViewportPopover(props: {
           close(true);
         }
       }
-    };
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('keydown', key, true);
-    return () => {
-      document.removeEventListener('pointerdown', outside, true);
-      document.removeEventListener('keydown', key, true);
-    };
+    });
   }, [open, close]);
   const label = translate('gallery.videoReview.timelineZoom');
   return (

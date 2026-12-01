@@ -52,7 +52,8 @@ export function buildReviewKeptRuns(
   return runs;
 }
 
-function areKeptRunsMonotonic(runs: readonly { start: number; end: number }[]): boolean {
+/** Whether the kept runs support the ordered cue lookup. */
+export function areKeptRunsMonotonic(runs: readonly { start: number; end: number }[]): boolean {
   for (let i = 1; i < runs.length; i += 1) {
     const prev = runs[i - 1]!;
     const curr = runs[i]!;
@@ -61,7 +62,8 @@ function areKeptRunsMonotonic(runs: readonly { start: number; end: number }[]): 
   return true;
 }
 
-function findKeptRunIndex(
+/** Find the first kept run that fully contains the projected cue slice. */
+export function findKeptRunIndex(
   runs: readonly { start: number; end: number }[],
   monotonic: boolean,
   sliceStart: number,

@@ -1,5 +1,27 @@
 export const LOCAL_OWNER_MAPPINGS = [
   {
+    owner: 'audio-library-audition-consumers',
+    productionFile: 'apps/extension/src/composition/audio-library/audition.ts',
+    allowCrossOwner: true,
+    reason: 'Both selection surfaces exercise disposable playback and retained auditioned bytes.',
+    testFiles: [
+      'apps/extension/src/composition/audio-library/selection.test.tsx',
+      'apps/extension/src/gallery/video-review/text-voice-gallery.test.tsx',
+    ],
+  },
+  {
+    owner: 'web-snapshot-raster-header-consumers',
+    productionFile: 'apps/extension/src/features/web-snapshot/screenshot-validation.ts',
+    allowCrossOwner: true,
+    reason:
+      'Snapshot asset, screenshot and background consumers use the same bounded header reader.',
+    testFiles: [
+      'apps/extension/src/features/web-snapshot/asset-validation.test.ts',
+      'apps/extension/src/features/web-snapshot/screenshot-validation.test.ts',
+      'apps/extension/src/workflows/background-images/intake.test.ts',
+    ],
+  },
+  {
     owner: 'editor-native-image-restore',
     productionFile: 'apps/extension/src/editor/document/page-session/index.ts',
     reason:

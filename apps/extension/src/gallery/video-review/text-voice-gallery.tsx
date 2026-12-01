@@ -1,11 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronRight, FolderOpen } from 'lucide-react';
-import { readLibraryAudioBindingSource } from '../../composition/persistence/projects/library-asset-binding';
-import type { AudioLibrarySelectionValue } from '../../composition/audio-library/selection';
 import {
-  reviewAudioRestriction,
-  UnsupportedAudioFileError,
-} from '../../workflows/video-review/audio-import';
+  audioLibraryRestrictionLabel,
+  useAudioLibraryAudition,
+} from '../../composition/audio-library/audition';
+import type { AudioLibrarySelectionValue } from '../../composition/audio-library/selection';
+import { UnsupportedAudioFileError } from '../../workflows/video-review/audio-import';
 import { translate } from '../../platform/i18n';
 import { ReviewAudioLibraryDrawer } from './audio-library-drawer';
 import type { useReviewTextVoiceOperation } from './use-text-voice';
@@ -37,43 +37,22 @@ export function ReviewTextVoiceGallery(props: {
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const pendingTriggerFocus = useRef(false);
-  const [state, setState] = useState({
-    open: false,
-    playingId: null as string | null,
-    loadingId: null as string | null,
-  });
-  const lifetime = useRef({
-    mounted: true,
-    generation: 0,
-    sessionGeneration: 0,
-    audio: null as HTMLAudioElement | null,
-    url: '',
-    auditioned: new Map<string, Awaited<ReturnType<typeof readLibraryAudioBindingSource>>>(),
-  });
-  const stop = () => {
-    const owner = lifetime.current;
-    owner.generation += 1;
-    owner.audio?.pause();
-    owner.audio = null;
-    if (owner.url) URL.revokeObjectURL(owner.url);
-    owner.url = '';
-    if (owner.mounted) setState((current) => ({ ...current, playingId: null, loadingId: null }));
-  };
+  const [open, setOpen] = useState(false);
+  const audition = useAudioLibraryAudition();
+  const lifetime = useRef({ mounted: true, sessionGeneration: 0 });
   useEffect(() => {
     const owner = lifetime.current;
     owner.mounted = true;
     return () => {
       owner.mounted = false;
       owner.sessionGeneration += 1;
-      stop();
-      owner.auditioned.clear();
     };
   }, []);
 
   const triggerDisabled = Boolean(props.disabled || props.operation.running);
 
   useLayoutEffect(() => {
-    if (state.open || triggerDisabled || !pendingTriggerFocus.current) return;
+    if (open || triggerDisabled || !pendingTriggerFocus.current) return;
     pendingTriggerFocus.current = false;
     const button = triggerRef.current;
     if (!button || !button.isConnected || button.disabled || button.closest('[inert]')) return;
@@ -85,53 +64,29 @@ export function ReviewTextVoiceGallery(props: {
     if (!active || active === doc.body || active === parentBack) {
       button.focus({ preventScroll: true });
     }
-  }, [state.open, triggerDisabled]);
+  }, [open, triggerDisabled]);
 
   const close = () => {
     const owner = lifetime.current;
     owner.sessionGeneration += 1;
-    stop();
-    owner.auditioned.clear();
+    audition.stop();
+    audition.clear();
     props.operation.cancel();
     props.operation.clearError();
-    if (owner.mounted) setState((current) => ({ ...current, open: false }));
+    if (owner.mounted) setOpen(false);
   };
 
   const choose = async (selection: AudioLibrarySelectionValue) => {
     const owner = lifetime.current;
     const sessionGeneration = owner.sessionGeneration;
-    const auditionedSource =
-      selection.kind === 'library' ? owner.auditioned.get(selection.id) : undefined;
-    const captured = auditionedSource ? { ...selection, auditionedSource } : selection;
-    stop();
+    const captured = audition.capture(selection);
+    audition.stop();
     const pending = props.operation.prepareLocal(captured);
     if (!pending) throw new Error('busy');
     await pending;
     if (!owner.mounted || sessionGeneration !== owner.sessionGeneration) return;
-    owner.auditioned.clear();
-    setState((current) => ({ ...current, open: false }));
-  };
-
-  const audition = async (id: string) => {
-    stop();
-    const owner = lifetime.current;
-    const generation = owner.generation;
-    setState((current) => ({ ...current, loadingId: id }));
-    try {
-      const source = await readLibraryAudioBindingSource(id);
-      if (!owner.mounted || generation !== owner.generation) return;
-      owner.auditioned.set(id, source);
-      owner.url = URL.createObjectURL(source.file);
-      const audio = new Audio(owner.url);
-      owner.audio = audio;
-      audio.onended = stop;
-      await audio.play();
-      if (!owner.mounted || generation !== owner.generation) return;
-      setState((current) => ({ ...current, playingId: id, loadingId: null }));
-    } catch (error) {
-      if (owner.mounted && generation === owner.generation) stop();
-      throw error;
-    }
+    audition.clear();
+    setOpen(false);
   };
 
   const label = translate(
@@ -156,7 +111,7 @@ export function ReviewTextVoiceGallery(props: {
         onClick={() => {
           pendingTriggerFocus.current = false;
           lifetime.current.sessionGeneration += 1;
-          setState((current) => ({ ...current, open: true }));
+          setOpen(true);
         }}
       >
         <FolderOpen size={16} aria-hidden="true" />
@@ -166,7 +121,7 @@ export function ReviewTextVoiceGallery(props: {
         </span>
         <ChevronRight size={16} aria-hidden="true" />
       </button>
-      {state.open && (
+      {open && (
         <ReviewAudioLibraryDrawer
           nested
           restoreOnRemoval
@@ -189,23 +144,10 @@ export function ReviewTextVoiceGallery(props: {
           onSelect={(id) => choose({ kind: 'library', id })}
           onUpload={(file) => choose({ kind: 'file', file })}
           describeSelectionError={describeAudioSelectionError}
-          onPreview={audition}
-          onStopPreview={stop}
-          playingId={state.playingId}
-          loadingId={state.loadingId}
-          unavailable={(item) => {
-            const restriction = reviewAudioRestriction({
-              mimeType: item.mimeType,
-              size: item.size,
-            });
-            return restriction
-              ? translate(
-                  restriction === 'size'
-                    ? 'gallery.videoReview.musicTooLarge'
-                    : 'gallery.videoReview.musicUnsupported'
-                )
-              : null;
-          }}
+          onPreview={audition.audition}
+          onStopPreview={audition.stop}
+          {...audition.playback}
+          unavailable={audioLibraryRestrictionLabel}
         />
       )}
     </div>
