@@ -7,9 +7,12 @@ import {
 import { getMediaThumbnail, listMediaLibrary } from '../media-library';
 import { listVideoProjectEntries } from '../projects';
 import {
+  listCommittedScenarioTrashHeads,
   listScenarioAssets,
   listScenarioExportsByProject,
   listScenarioProjectEntries,
+  readCommittedScenarioProjectEntry,
+  type ScenarioTrashHead,
 } from '../scenario/projects';
 import { listStoredScenarioStepEditorDocuments } from '../scenario/editor-documents';
 import { parseAssetOwner, parseAssetRef, type AssetOwner, type AssetRef } from '../assets';
@@ -26,6 +29,8 @@ export interface LibraryStorageUsage {
 
 type StorageClass = 'temporary' | 'library';
 type LibraryUsageOptions = { recoverImageWorkspaces?: boolean; signal?: AbortSignal };
+type ScenarioProjectEntry = Awaited<ReturnType<typeof listScenarioProjectEntries>>[number];
+type ScenarioExportMap = Awaited<ReturnType<typeof listScenarioExportsByProject>>;
 
 /** Existing callers recover image publications; read-only callers can suppress recovery. */
 export function getLibraryStorageUsage(
@@ -57,23 +62,27 @@ async function measureLibraryStorageUsage(
     options.signal?.throwIfAborted();
     turnStarted = performance.now();
   };
+  const scenarioRead = trashOnly
+    ? listCommittedScenarioTrashHeads().then((heads) => ({ kind: 'heads' as const, heads }))
+    : listScenarioProjectEntries().then((entries) => ({ kind: 'entries' as const, entries }));
   const [
     allMedia,
     allVideoProjects,
-    scenarioProjects,
+    scenarioSource,
     imageWorkspaces,
     presentations,
     assetAuthority,
   ] = await Promise.all([
     listMediaLibrary({ includeProjectRetained: true }),
     listVideoProjectEntries(),
-    listScenarioProjectEntries(),
+    scenarioRead,
     options.recoverImageWorkspaces === false
       ? listStoredImageWorkspaces()
       : recoverAndListStoredImageWorkspaces(),
     listAggregatePresentations(),
     loadAssetUsageAuthority(),
   ]);
+  options.signal?.throwIfAborted();
   const usage: LibraryStorageUsage = {
     draftsBytes: 0,
     libraryBytes: 0,
@@ -107,7 +116,6 @@ async function measureLibraryStorageUsage(
   const videoProjects = include(allVideoProjects);
   const mediaById = new Map(media.map((entry) => [entry.id, entry]));
   const videoById = new Map(videoProjects.map((entry) => [entry.id, entry]));
-  const scenarioById = new Map(scenarioProjects.map((entry) => [entry.id, entry]));
 
   for (const entry of media) {
     await yieldIfNeeded();
@@ -150,9 +158,21 @@ async function measureLibraryStorageUsage(
     }
   }
   options.signal?.throwIfAborted();
-  const scenarioExports = await listScenarioExportsByProject(
-    scenarioProjects.map((entry) => entry.id)
-  );
+  const scenarioRows =
+    scenarioSource.kind === 'heads' ? scenarioSource.heads : scenarioSource.entries;
+  const scenarioIds = scenarioRows.map(({ id }) => id);
+  const scenarioExports = await listScenarioExportsByProject(scenarioIds);
+  options.signal?.throwIfAborted();
+  const scenarioProjects =
+    scenarioSource.kind === 'heads'
+      ? await loadTrashRelevantScenarioEntries(
+          scenarioSource.heads,
+          scenarioExports,
+          yieldIfNeeded,
+          options.signal
+        )
+      : scenarioSource.entries;
+  const scenarioById = new Map(scenarioProjects.map((entry) => [entry.id, entry]));
   for (const entry of include(scenarioProjects)) {
     await yieldIfNeeded();
     const storageClass = entry.lifecycle?.storageClass ?? 'library';
@@ -163,6 +183,7 @@ async function measureLibraryStorageUsage(
       listStoredScenarioStepEditorDocuments(entry.id),
       getMediaThumbnail(`scenario:${entry.id}`),
     ]);
+    options.signal?.throwIfAborted();
     for (const asset of assets) {
       addPhysicalAsset(asset.assetId, storageClass, trashed);
     }
@@ -186,6 +207,7 @@ async function measureLibraryStorageUsage(
       await yieldIfNeeded();
       addBytes(scenarioExport.size, storageClass, exportTrashed);
       const exportThumbnail = await getMediaThumbnail(`scenario-export:${scenarioExport.id}`);
+      options.signal?.throwIfAborted();
       if (exportThumbnail) addBytes(exportThumbnail.blob.size, storageClass, exportTrashed);
     }
   }
@@ -284,4 +306,27 @@ function resolvePresentationRoot(
         ? roots.scenarioById.get(presentation.aggregateId)
         : roots.videoById.get(presentation.aggregateId);
   return root;
+}
+
+async function loadTrashRelevantScenarioEntries(
+  scenarioHeads: readonly ScenarioTrashHead[],
+  scenarioExports: ScenarioExportMap,
+  yieldIfNeeded: () => Promise<void>,
+  signal?: AbortSignal
+): Promise<ScenarioProjectEntry[]> {
+  const scenarioProjects: ScenarioProjectEntry[] = [];
+  for (const head of scenarioHeads) {
+    const headTrashed = head.lifecycle?.trashedAt !== undefined;
+    const hasTrashedExport =
+      scenarioExports
+        .get(head.id)
+        ?.some((scenarioExport) => scenarioExport.trashState?.trashedAt !== undefined) ?? false;
+    if (!headTrashed && !hasTrashedExport) continue;
+    await yieldIfNeeded();
+    signal?.throwIfAborted();
+    const entry = await readCommittedScenarioProjectEntry(head.id);
+    signal?.throwIfAborted();
+    if (entry) scenarioProjects.push(entry);
+  }
+  return scenarioProjects;
 }

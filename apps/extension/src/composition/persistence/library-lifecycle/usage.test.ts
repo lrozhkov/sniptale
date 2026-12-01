@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getMediaThumbnail: vi.fn(),
   listAggregatePresentations: vi.fn(),
+  listCommittedScenarioTrashHeads: vi.fn(),
   recoverAndListStoredImageWorkspaces: vi.fn(),
   listStoredImageWorkspaces: vi.fn(),
   listMediaLibrary: vi.fn(),
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   listScenarioProjectEntries: vi.fn(),
   listStoredScenarioStepEditorDocuments: vi.fn(),
   listVideoProjectEntries: vi.fn(),
+  readCommittedScenarioProjectEntry: vi.fn(),
   runMutation: vi.fn(),
 }));
 
@@ -34,9 +36,11 @@ vi.mock('../projects', async (importOriginal) => ({
 }));
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
+  listCommittedScenarioTrashHeads: mocks.listCommittedScenarioTrashHeads,
   listScenarioAssets: mocks.listScenarioAssets,
   listScenarioExportsByProject: mocks.listScenarioExportsByProject,
   listScenarioProjectEntries: mocks.listScenarioProjectEntries,
+  readCommittedScenarioProjectEntry: mocks.readCommittedScenarioProjectEntry,
 }));
 vi.mock('../scenario/editor-documents', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/editor-documents')>()),
@@ -52,6 +56,7 @@ import { getLibraryStorageUsage, getLibraryTrashStorageBytes } from './usage';
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.listAggregatePresentations.mockResolvedValue([]);
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([]);
   mocks.getMediaThumbnail.mockResolvedValue(undefined);
   mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([]);
   mocks.listStoredImageWorkspaces.mockResolvedValue([]);
@@ -60,6 +65,7 @@ beforeEach(() => {
   mocks.listScenarioAssets.mockResolvedValue([]);
   mocks.listScenarioExportsByProject.mockResolvedValue(new Map());
   mocks.listVideoProjectEntries.mockResolvedValue([]);
+  mocks.readCommittedScenarioProjectEntry.mockResolvedValue(undefined);
 });
 
 it.each([
@@ -540,14 +546,19 @@ it.each([
   async ({ parentTrashed, exportTrashed }) => {
     const project = { title: 'Scenario' };
     const projectBytes = new TextEncoder().encode(JSON.stringify(project)).byteLength;
+    const lifecycle = {
+      storageClass: 'temporary' as const,
+      ...(parentTrashed ? { trashedAt: 0 } : {}),
+    };
+    const scenarioEntry = { id: 'scenario', project, lifecycle };
     mocks.listMediaLibrary.mockResolvedValue([]);
-    mocks.listScenarioProjectEntries.mockResolvedValue([
-      {
-        id: 'scenario',
-        project,
-        lifecycle: { storageClass: 'temporary', ...(parentTrashed ? { trashedAt: 0 } : {}) },
-      },
+    mocks.listScenarioProjectEntries.mockResolvedValue([scenarioEntry]);
+    mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+      { id: 'scenario', updatedAt: 1, workspaceRevision: 1, lifecycle },
     ]);
+    mocks.readCommittedScenarioProjectEntry.mockImplementation(async (id: string) =>
+      id === 'scenario' ? scenarioEntry : undefined
+    );
     mocks.listScenarioExportsByProject.mockResolvedValue(
       new Map([
         [
@@ -575,12 +586,24 @@ it.each([
       trashBytes: (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0),
     });
 
+    mocks.listScenarioProjectEntries.mockClear();
+    mocks.listCommittedScenarioTrashHeads.mockClear();
+    mocks.listScenarioExportsByProject.mockClear();
+    mocks.readCommittedScenarioProjectEntry.mockClear();
     mocks.listScenarioAssets.mockClear();
     mocks.listStoredScenarioStepEditorDocuments.mockClear();
     mocks.getMediaThumbnail.mockClear();
     await expect(getLibraryTrashStorageBytes()).resolves.toBe(
       (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0)
     );
+    expect(mocks.listScenarioProjectEntries).not.toHaveBeenCalled();
+    expect(mocks.listCommittedScenarioTrashHeads).toHaveBeenCalledOnce();
+    expect(mocks.listScenarioExportsByProject).toHaveBeenCalledExactlyOnceWith(['scenario']);
+    if (parentTrashed || exportTrashed) {
+      expect(mocks.readCommittedScenarioProjectEntry).toHaveBeenCalledExactlyOnceWith('scenario');
+    } else {
+      expect(mocks.readCommittedScenarioProjectEntry).not.toHaveBeenCalled();
+    }
     expect(mocks.listScenarioAssets).toHaveBeenCalledTimes(parentTrashed ? 1 : 0);
     expect(mocks.listStoredScenarioStepEditorDocuments).toHaveBeenCalledTimes(
       parentTrashed ? 1 : 0
@@ -689,4 +712,256 @@ it('counts Scenario exports for multiple parents through one catalogue read', as
     trashBytes: 13,
   });
   expect(mocks.listScenarioExportsByProject).toHaveBeenCalledExactlyOnceWith(['draft', 'saved']);
+});
+
+it('skips full graph reads for active unrelated Scenario roots when measuring Trash', async () => {
+  const trashedProject = { title: 'Trashed Scenario' };
+  const activeParentProject = { title: 'Active Parent' };
+  const stepDocument = { document: { assets: [{ assetId: 'shared-asset' }] }, stepId: 'step-1' };
+  mocks.listMediaLibrary.mockResolvedValue([]);
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+    {
+      id: 'active-unrelated',
+      updatedAt: 3,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'library' },
+    },
+    {
+      id: 'active-parent',
+      updatedAt: 2,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'temporary' },
+    },
+    {
+      id: 'trashed-parent',
+      updatedAt: 1,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'temporary', trashedAt: 1 },
+    },
+  ]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(
+    new Map([
+      ['active-unrelated', [{ id: 'active-export-1', size: 100 }]],
+      [
+        'active-parent',
+        [
+          { id: 'active-export-2', size: 200 },
+          { id: 'trashed-export', size: 13, trashState: { updatedAt: 2, trashedAt: 2 } },
+        ],
+      ],
+      ['trashed-parent', [{ id: 'active-export-3', size: 300 }]],
+    ])
+  );
+  mocks.readCommittedScenarioProjectEntry.mockImplementation(async (id: string) => {
+    if (id === 'active-parent') {
+      return {
+        id: 'active-parent',
+        project: activeParentProject,
+        lifecycle: { storageClass: 'temporary' },
+      };
+    }
+    if (id === 'trashed-parent') {
+      return {
+        id: 'trashed-parent',
+        project: trashedProject,
+        lifecycle: { storageClass: 'temporary', trashedAt: 1 },
+      };
+    }
+    return undefined;
+  });
+  mocks.listScenarioAssets.mockResolvedValue([{ assetId: 'shared-asset' }]);
+  mocks.listStoredScenarioStepEditorDocuments.mockResolvedValue([stepDocument]);
+  mocks.getMediaThumbnail.mockImplementation(async (id: string) => {
+    const sizes: Record<string, number> = {
+      'scenario:trashed-parent': 3,
+      'scenario-export:trashed-export': 7,
+    };
+    return sizes[id] === undefined ? undefined : { blob: new Blob([new Uint8Array(sizes[id])]) };
+  });
+  mocks.listAggregatePresentations.mockResolvedValue([
+    {
+      aggregateId: 'active-unrelated',
+      aggregateKind: 'scenario',
+      previewBlob: new Blob(['ignored']),
+      thumbnailBlob: new Blob(['ignored']),
+    },
+    {
+      aggregateId: 'active-parent',
+      aggregateKind: 'scenario',
+      previewBlob: new Blob(['ignored']),
+      thumbnailBlob: new Blob(['ignored']),
+    },
+    {
+      aggregateId: 'trashed-parent',
+      aggregateKind: 'scenario',
+      previewBlob: new Blob(['prev']),
+      thumbnailBlob: new Blob(['thumb']),
+    },
+  ]);
+  mocks.runMutation.mockImplementation(async (effect) =>
+    effect({
+      getAll: vi.fn(async (storeName: string) =>
+        storeName === 'asset_refs' ? [createRef('shared-asset', 17)] : []
+      ),
+    })
+  );
+
+  const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  const expectedTrashBytes =
+    jsonBytes(trashedProject) + 17 + jsonBytes(stepDocument) + 3 + 13 + 7 + 4 + 5;
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
+  expect(mocks.listScenarioProjectEntries).not.toHaveBeenCalled();
+  expect(mocks.listCommittedScenarioTrashHeads).toHaveBeenCalledOnce();
+  expect(mocks.listScenarioExportsByProject).toHaveBeenCalledExactlyOnceWith([
+    'active-unrelated',
+    'active-parent',
+    'trashed-parent',
+  ]);
+  expect(mocks.readCommittedScenarioProjectEntry.mock.calls).toEqual([
+    ['active-parent'],
+    ['trashed-parent'],
+  ]);
+  expect(mocks.listScenarioAssets).toHaveBeenCalledExactlyOnceWith('trashed-parent');
+  expect(mocks.listStoredScenarioStepEditorDocuments).toHaveBeenCalledExactlyOnceWith(
+    'trashed-parent'
+  );
+});
+
+it('excludes trashed exports when their parent Scenario is missing or corrupted', async () => {
+  mocks.listMediaLibrary.mockResolvedValue([]);
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+    { id: 'missing-parent', updatedAt: 1, workspaceRevision: 1 },
+  ]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(
+    new Map([
+      [
+        'missing-parent',
+        [{ id: 'orphan-export', size: 13, trashState: { updatedAt: 1, trashedAt: 1 } }],
+      ],
+    ])
+  );
+  mocks.readCommittedScenarioProjectEntry.mockResolvedValue(undefined);
+  mocks.runMutation.mockImplementation(async (effect) => effect({ getAll: vi.fn(async () => []) }));
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(0);
+  expect(mocks.readCommittedScenarioProjectEntry).toHaveBeenCalledExactlyOnceWith('missing-parent');
+  expect(mocks.getMediaThumbnail).not.toHaveBeenCalled();
+});
+
+it('reflects a Trash marker cleared before the targeted Scenario read', async () => {
+  mocks.listMediaLibrary.mockResolvedValue([]);
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+    {
+      id: 'restored',
+      updatedAt: 1,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+  ]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(new Map([['restored', []]]));
+  mocks.readCommittedScenarioProjectEntry.mockResolvedValue({
+    id: 'restored',
+    project: { title: 'Restored' },
+    lifecycle: { storageClass: 'library' },
+  });
+  mocks.runMutation.mockImplementation(async (effect) => effect({ getAll: vi.fn(async () => []) }));
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(0);
+  expect(mocks.readCommittedScenarioProjectEntry).toHaveBeenCalledExactlyOnceWith('restored');
+  expect(mocks.listScenarioAssets).not.toHaveBeenCalled();
+  expect(mocks.listStoredScenarioStepEditorDocuments).not.toHaveBeenCalled();
+  expect(mocks.getMediaThumbnail).not.toHaveBeenCalled();
+});
+
+it('rejects Trash measurement when a targeted Scenario read fails', async () => {
+  mocks.listMediaLibrary.mockResolvedValue([]);
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+    {
+      id: 'broken',
+      updatedAt: 1,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+  ]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(new Map([['broken', []]]));
+  mocks.readCommittedScenarioProjectEntry.mockRejectedValue(new Error('IndexedDB read failed'));
+  mocks.runMutation.mockImplementation(async (effect) => effect({ getAll: vi.fn(async () => []) }));
+
+  await expect(getLibraryTrashStorageBytes()).rejects.toThrow('IndexedDB read failed');
+});
+
+it('stops further Trash scenario reads after AbortSignal cancellation', async () => {
+  mocks.listMediaLibrary.mockResolvedValue([]);
+  mocks.runMutation.mockImplementation(async (effect) => effect({ getAll: vi.fn(async () => []) }));
+
+  const headsAbort = new AbortController();
+  mocks.listCommittedScenarioTrashHeads.mockImplementationOnce(async () => {
+    headsAbort.abort();
+    return [
+      {
+        id: 'first',
+        updatedAt: 2,
+        workspaceRevision: 1,
+        lifecycle: { storageClass: 'library', trashedAt: 1 },
+      },
+    ];
+  });
+  await expect(getLibraryTrashStorageBytes({ signal: headsAbort.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(mocks.listScenarioExportsByProject).not.toHaveBeenCalled();
+  expect(mocks.readCommittedScenarioProjectEntry).not.toHaveBeenCalled();
+
+  const exportsAbort = new AbortController();
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+    {
+      id: 'first',
+      updatedAt: 2,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+    {
+      id: 'second',
+      updatedAt: 1,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+  ]);
+  mocks.listScenarioExportsByProject.mockImplementationOnce(async () => {
+    exportsAbort.abort();
+    return new Map([
+      ['first', []],
+      ['second', []],
+    ]);
+  });
+  await expect(getLibraryTrashStorageBytes({ signal: exportsAbort.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(mocks.readCommittedScenarioProjectEntry).not.toHaveBeenCalled();
+
+  const targetedAbort = new AbortController();
+  mocks.listScenarioExportsByProject.mockResolvedValue(
+    new Map([
+      ['first', []],
+      ['second', []],
+    ])
+  );
+  mocks.readCommittedScenarioProjectEntry.mockImplementationOnce(async (id: string) => {
+    targetedAbort.abort();
+    return {
+      id,
+      project: { title: 'First' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    };
+  });
+  await expect(getLibraryTrashStorageBytes({ signal: targetedAbort.signal })).rejects.toMatchObject(
+    {
+      name: 'AbortError',
+    }
+  );
+  expect(mocks.readCommittedScenarioProjectEntry).toHaveBeenCalledExactlyOnceWith('first');
+  expect(mocks.listScenarioAssets).not.toHaveBeenCalled();
+  expect(mocks.listStoredScenarioStepEditorDocuments).not.toHaveBeenCalled();
+  expect(mocks.getMediaThumbnail).not.toHaveBeenCalled();
 });
