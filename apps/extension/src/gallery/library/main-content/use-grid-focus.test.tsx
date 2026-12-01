@@ -6,7 +6,8 @@ import { createMediaItem } from '../actions/test-support/index';
 import { useGalleryGridFocus } from './use-grid-focus';
 import { PreviewPanel } from '../preview';
 vi.mock('../preview/media', () => ({ PreviewMedia: () => null }));
-vi.mock('../preview/sidebar-sections', () => ({
+vi.mock('../preview/sidebar-sections', async (original) => ({
+  ...(await original<typeof import('../preview/sidebar-sections')>()),
   PreviewActions: () => <button data-ui="gallery.preview.restore">Restore</button>,
   PreviewMetadataCards: () => null,
   PreviewProjectUsage: () => null,

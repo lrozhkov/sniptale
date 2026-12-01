@@ -40,6 +40,7 @@ vi.mock('../assets/opfs-store', async (original) => ({
   ...(await original<typeof import('../assets/opfs-store')>()),
   writeReadyJournal: io.write,
   listReadyJournals: io.list,
+  prepareReadyJournalReplay: io.list,
   deleteReadyJournal: io.remove,
   releaseAssetPublicationTransitions: io.release,
 }));

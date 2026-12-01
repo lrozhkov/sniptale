@@ -23,10 +23,17 @@ const delegatedMutationHelpers = new Set([
   // Validates the caller's active permit before returning its transaction writer.
   'apps/extension/src/composition/persistence/effect-bundles/settings-transfer.ts',
   'apps/extension/src/composition/persistence/image-workspaces/backup-restore.ts',
+  // Both projections write only through the admitted native versionchange transaction.
+  'apps/extension/src/composition/persistence/infrastructure/indexed-db/deletion-index-migration.ts',
+  'apps/extension/src/composition/persistence/infrastructure/indexed-db/draft-expiry-index.ts',
   // Installed only by admitted initDB; delegates writes to the caller's native transaction.
   'apps/extension/src/composition/persistence/infrastructure/indexed-db/indexed-row-projections.ts',
   // The v72 upgrade writes only through its caller's native upgrade transaction.
   'apps/extension/src/composition/persistence/infrastructure/indexed-db/legacy-library-projects-migration.ts',
+  // Project saves supply both stores from their admitted native transaction.
+  'apps/extension/src/composition/persistence/library-lifecycle/project-recordings.ts',
+  // repairTemporaryProjectLifecycles admits all repair pages under its active permit.
+  'apps/extension/src/composition/persistence/library-lifecycle/quick-edit-retention-repair.ts',
   'apps/extension/src/composition/persistence/projects/asset-references.ts',
   'apps/extension/src/composition/persistence/recordings/backup-restore.ts',
   // Facts update only the source store's admitted caller transaction.

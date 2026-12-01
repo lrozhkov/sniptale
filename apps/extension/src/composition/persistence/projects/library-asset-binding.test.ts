@@ -27,6 +27,7 @@ vi.mock('../infrastructure/indexed-db/mutation', () => ({
 vi.mock('../assets/opfs-store', async (original) => ({
   ...(await original<typeof import('../assets/opfs-store')>()),
   listReadyJournals: async () => [...harness.journals.values()],
+  prepareReadyJournalReplay: async () => [...harness.journals.values()],
   readAssetReadyClaims: async (ids: Iterable<string>) => {
     const selected = new Set(ids);
     const journals = [...harness.journals.values()].filter((journal) =>
