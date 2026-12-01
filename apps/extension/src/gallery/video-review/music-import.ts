@@ -249,6 +249,7 @@ export function useReviewMusicImport(state: MusicImportState) {
     drawer: anchor
       ? {
           anchor,
+          lane: intent.current?.lane ?? ('music' as ReviewAudioLane),
           onClose: close,
           onSelect: (id: string) => submit({ kind: 'library', id }),
           onUpload: (file: File) => submit({ kind: 'file', file }),
@@ -296,10 +297,11 @@ async function commitMusicClip(args: {
   if (before.audio[target.lane].some((clip) => clip.id === clipId))
     throw new Error(translate('gallery.videoReview.musicChanged'));
   const map = createReviewTimeMap(args.sourceDuration, snapshot.document.edits);
+  const segments = [...map.getSegments()];
   const placement = reviewMusicPlacement(
     target.resultStart,
     Math.min(target.resultEnd ?? map.getDuration(), map.getDuration()),
-    target.lane === 'music' ? projectReviewVoiceover(before.audio.music, map.getSegments()) : []
+    target.lane === 'music' ? projectReviewVoiceover(before.audio.music, segments, 'fill') : []
   );
   if (
     target.resultEnd !== null &&
@@ -323,10 +325,10 @@ async function commitMusicClip(args: {
           target.lane === 'voiceover'
             ? {
                 ...before.audio,
-                voiceoverSegments: before.audio.voiceoverSegments ?? [...map.getSegments()],
+                voiceoverSegments: before.audio.voiceoverSegments ?? segments,
                 voiceover: [
                   ...before.audio.voiceover.map((item) =>
-                    anchorReviewVoiceover(item, before.audio.voiceoverSegments ?? map.getSegments())
+                    anchorReviewVoiceover(item, before.audio.voiceoverSegments ?? segments)
                   ),
                   clip,
                 ],

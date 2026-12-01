@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { CameraVisibilityControls } from './camera-visibility';
+import { cameraTimelineTime } from '../../../../../features/video/project/camera/animation';
+import { formatPreciseTime } from '../../../../../composition/library-preview/time-format';
 import {
   createEmptyVideoProject,
   createVideoProjectAsset,
@@ -67,6 +69,37 @@ function number(label: string, value: string) {
   });
   act(() => field.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Enter' })));
 }
+
+it('opens the maximum retained list and selects a hidden interval at the end', async () => {
+  const props = fixture();
+  props.clip.cameraTiming = {
+    offsetSeconds: 0,
+    transitions: 'bounded',
+    timeDomain: 'result',
+    layoutClock: { time: 0, sourceTime: 2, rate: 2 },
+  };
+  props.clip.cameraHiddenRanges = Array.from({ length: 1024 }, (_, index) => ({
+    id: `retained-${index}`,
+    start: index / 200,
+    end: (index + 0.5) / 200,
+  }));
+  act(() => root.render(<CameraVisibilityControls {...props} />));
+  await act(async () => button('cameraHiddenRange').click());
+  const choices = document.body.querySelectorAll<HTMLButtonElement>('[role="option"]');
+  expect(choices).toHaveLength(1024);
+  const last = props.clip.cameraHiddenRanges.at(-1)!;
+  const label = [last.start, last.end]
+    .map((time) => formatPreciseTime(cameraTimelineTime(props.clip, time)))
+    .join('–');
+  const choice = [...choices].find((item) => item.title === label);
+  if (!choice) throw new Error('Expected the last hidden interval in the menu');
+  await act(async () => choice.click());
+  act(() => button('cameraShowInterval').click());
+  expect(props.onEdit).toHaveBeenLastCalledWith(props.clip.id, {
+    kind: 'show',
+    id: 'retained-1023',
+  });
+});
 
 it('adds a result-clock hide interval after a freeze independently of the camera source extent', () => {
   const props = fixture();

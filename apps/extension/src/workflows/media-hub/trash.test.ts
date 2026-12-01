@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_LOCAL_STORAGE_POLICY } from '../../composition/persistence/library-lifecycle/policy';
+import { MediaAssetDeletionBlockedError } from '../../composition/persistence/media-library/deletion-errors';
 
 const mocks = vi.hoisted(() => ({
   media: vi.fn(),
@@ -19,11 +20,17 @@ const mocks = vi.hoisted(() => ({
   guard: vi.fn(),
   lifecycleGuard: vi.fn(),
   deleteMedia: vi.fn(),
+  purgeMedia: vi.fn(),
   collectableOriginals: vi.fn(),
   deleteOriginal: vi.fn(),
   deleteVideo: vi.fn(),
   deleteScenario: vi.fn(),
   publish: vi.fn(),
+  storageAlert: vi.fn(),
+  log: vi.fn(),
+}));
+vi.mock('../../composition/persistence/library-lifecycle/maintenance-log', () => ({
+  createMaintenanceLog: () => ({ append: mocks.log }),
 }));
 vi.mock('../sync-transfer/editing-admission', () => ({
   runWithNativePublicationResources: mocks.prepare,
@@ -48,7 +55,10 @@ vi.mock('../../composition/persistence/library-lifecycle/trash', () => ({
   runWithStoredItemLifecycle: mocks.lifecycleGuard,
   StaleTrashItemError: class extends Error {},
 }));
-vi.mock('../../composition/persistence/media-library', () => ({ listMediaLibrary: mocks.media }));
+vi.mock('../../composition/persistence/media-library/index', () => ({
+  listMediaLibrary: mocks.media,
+  deleteMediaLibraryAsset: mocks.purgeMedia,
+}));
 vi.mock('../../composition/persistence/media-library/index.library.ts', () => ({
   deleteMediaLibraryAsset: mocks.deleteOriginal,
   deleteMediaThumbnail: mocks.deleteThumbnail,
@@ -59,7 +69,7 @@ vi.mock('../../composition/persistence/projects', () => ({
 }));
 vi.mock('../../composition/persistence/scenario/projects', () => ({
   listScenarioProjectEntries: mocks.scenarios,
-  listScenarioExports: mocks.exports,
+  listScenarioExportsByProject: mocks.exports,
   deleteScenarioExport: mocks.deleteExport,
 }));
 vi.mock('../../composition/persistence/scenario/store/public', () => ({
@@ -72,6 +82,7 @@ vi.mock('./store', () => ({ deleteMediaLibraryAssetsBatchSafely: mocks.deleteMed
 vi.mock('./video-projects', () => ({ purgePersistedVideoProject: mocks.deleteVideo }));
 vi.mock('../../features/media-hub/events', () => ({
   publishMediaHubLibraryChanged: mocks.publish,
+  publishMediaHubStorageAlert: mocks.storageAlert,
 }));
 import {
   cleanupLibraryTrash,
@@ -96,7 +107,7 @@ beforeEach(() => {
   mocks.videos.mockResolvedValue([]);
   mocks.scenarios.mockResolvedValue([]);
   mocks.deleteScenario.mockResolvedValue([]);
-  mocks.exports.mockResolvedValue([]);
+  mocks.exports.mockResolvedValue(new Map());
   mocks.usage.mockResolvedValue([]);
   mocks.guard.mockImplementation(async (_target, _timestamp, action: () => Promise<void>) =>
     action()
@@ -152,15 +163,23 @@ it('purges only expired trash by admission time and retains referenced media', a
     { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 7 },
     10 * 86_400_000
   );
-  expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(
-    ['expired'],
-    new Map([['expired', []]])
-  );
+  expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(['expired'], undefined);
   expect(mocks.guard).toHaveBeenCalledWith(
     { kind: 'media', id: 'expired' },
     1,
     expect.any(Function)
   );
+});
+
+it('publishes row events only for committed media-only lifecycle commands', async () => {
+  const media = { kind: 'media' as const, id: 'file' };
+  const project = { kind: 'scenario-project' as const, id: 'project' };
+  await moveLibraryItemsToTrash([media]);
+  await restoreLibraryTrashItems([media, project]);
+  expect(mocks.publish.mock.calls).toEqual([
+    ['update', ['file'], 'media-lifecycle'],
+    ['update', ['file', 'project'], undefined],
+  ]);
 });
 
 it('revalidates trash admission before invoking any destructive owner', async () => {
@@ -262,15 +281,21 @@ it('deletes only the confirmed export catalogue and thumbnail', async () => {
 });
 
 it('cleans only expired independent export markers while leaving active sibling catalogues intact', async () => {
-  mocks.scenarios.mockResolvedValue([{ id: 'parent' }]);
-  mocks.exports.mockResolvedValue([
-    { id: 'expired', trashState: { updatedAt: 1, trashedAt: 1 } },
-    { id: 'active' },
-  ]);
+  mocks.scenarios.mockResolvedValue([{ id: 'parent' }, { id: 'second-parent' }]);
+  mocks.exports.mockResolvedValue(
+    new Map([
+      ['parent', [{ id: 'expired', trashState: { updatedAt: 1, trashedAt: 1 } }, { id: 'active' }]],
+      [
+        'second-parent',
+        [{ id: 'recent', trashState: { updatedAt: 2, trashedAt: 2 * 86_400_000 } }],
+      ],
+    ])
+  );
   await cleanupLibraryTrash(
     { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
     2 * 86_400_000
   );
+  expect(mocks.exports).toHaveBeenCalledExactlyOnceWith(['parent', 'second-parent']);
   expect(mocks.deleteExport).toHaveBeenCalledExactlyOnceWith('expired');
   expect(mocks.deleteScenario).not.toHaveBeenCalled();
 });
@@ -289,6 +314,40 @@ it('cancels automatic deletion after a pending usage check resolves', async () =
   );
   expect(mocks.guard).not.toHaveBeenCalled();
   expect(mocks.deleteMedia).not.toHaveBeenCalled();
+});
+
+it('reports typed refusals through the guarded Trash purge and deletes unrelated expired entries', async () => {
+  const ids = ['unreadable', 'publishing', 'busy', 'held', 'unexpected', 'unrelated'];
+  mocks.media.mockResolvedValue(ids.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
+  const { deleteMediaLibraryAssetsBatchSafely } =
+    await vi.importActual<typeof import('./store')>('./store');
+  for (const _id of ids)
+    mocks.deleteMedia.mockImplementationOnce(deleteMediaLibraryAssetsBatchSafely);
+  mocks.purgeMedia
+    .mockRejectedValueOnce(new MediaAssetDeletionBlockedError('invalid-graph', 'video-project'))
+    .mockRejectedValueOnce(new MediaAssetDeletionBlockedError('pending-publication'))
+    .mockRejectedValueOnce(new MediaAssetDeletionBlockedError('scenario-busy'))
+    .mockRejectedValueOnce(new MediaAssetDeletionBlockedError('retained-history'))
+    .mockRejectedValueOnce(new Error('private text'))
+    .mockResolvedValueOnce(undefined);
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 5 });
+  expect(mocks.purgeMedia.mock.calls.map(([id]) => id)).toEqual(ids);
+  expect(mocks.publish).toHaveBeenLastCalledWith('delete', ['unrelated']);
+  expect(mocks.storageAlert).not.toHaveBeenCalled();
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'trash', code: 'invalid', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'publication', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'busy', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'in-use', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'expired', counts: { deleted: 1 } }],
+    [{ operation: 'trash', code: 'failed', counts: { failed: 1 } }],
+  ]);
 });
 
 it('purges an expired quick-edit project through its owner before considering the source', async () => {

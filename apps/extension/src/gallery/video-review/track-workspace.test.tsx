@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
-import { act, useState } from 'react';
+import { act, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { expect, it, vi } from 'vitest';
 import { Info, Scan } from 'lucide-react';
-import { ReviewTrackWorkspace, ReviewTrackWorkspaceHeading } from './track-workspace';
+import {
+  ReviewTrackHeaderSectionSlotContext,
+  ReviewTrackWorkspace,
+  ReviewTrackWorkspaceHeading,
+} from './track-workspace';
 import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 import {
   createReviewInspectorTrackView,
@@ -544,6 +548,457 @@ it('focuses keyboard tabs after accepted value commit and keeps same-value and r
     host.remove();
     context.mockRestore();
     focus.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses the resolved section in the breadcrumb without rerendering ancestors', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  let admitted = true;
+  let ancestorRenders = 0;
+  let trackView!: ReturnType<typeof createReviewInspectorTrackView>;
+
+  function Fixture({
+    track = 'source',
+    sections = [
+      { id: 'canvas', label: 'Canvas', icon: Scan, content: <div>Canvas body</div> },
+      { id: 'style', label: 'Style', icon: Info, content: <div>Style body</div> },
+    ],
+  }: {
+    track?: 'source' | 'music' | 'zoom';
+    sections?: { id: string; label: string; icon: typeof Info; content: ReactNode }[];
+  }) {
+    ancestorRenders += 1;
+    const [view] = useState(() =>
+      createReviewInspectorTrackView((action) => {
+        if (admitted) action();
+      })
+    );
+    trackView = view;
+    const [sectionSlot, setSectionSlot] = useState<HTMLSpanElement | null>(null);
+    return (
+      <>
+        <ReviewTrackWorkspaceHeading id="lane" track={track} onSectionSlot={setSectionSlot} />
+        <ReviewTrackHeaderSectionSlotContext value={sectionSlot}>
+          <ReviewTrackWorkspace
+            key={track}
+            id="lane"
+            track={track}
+            view={view}
+            list={<div>List body</div>}
+            sections={sections}
+          />
+        </ReviewTrackHeaderSectionSlotContext>
+      </>
+    );
+  }
+
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const breadcrumb = () =>
+    host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackHeadingSection"]');
+  const separator = () => host.querySelector<HTMLElement>('.review-track-heading-sep');
+
+  try {
+    await act(async () => root.render(<Fixture />));
+    expect(breadcrumb()?.textContent).toBe('gallery.videoReview.trackTab');
+    expect(separator()?.textContent).toBe('/');
+    expect(
+      host
+        .querySelector('[data-ui="gallery.videoReview.inspectorSectionNavigation"]')
+        ?.getAttribute('data-variant')
+    ).toBe('track');
+
+    // Switching tabs updates the header breadcrumb without re-rendering the ancestor.
+    const rendersBeforeSwitch = ancestorRenders;
+    await act(async () => tabs()[1]!.click());
+    expect(breadcrumb()?.textContent).toBe('Canvas');
+    expect(ancestorRenders).toBe(rendersBeforeSwitch);
+
+    // Refused admission preserves current resolved tab, focus, and breadcrumb.
+    tabs()[1]!.focus();
+    admitted = false;
+    await act(async () =>
+      tabs()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+    );
+    expect(tabs()[1]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs()[1]);
+    expect(breadcrumb()?.textContent).toBe('Canvas');
+
+    // Admitted keyboard navigation moves focus and updates the breadcrumb.
+    admitted = true;
+    await act(async () =>
+      tabs()[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    );
+    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs()[2]);
+    expect(breadcrumb()?.textContent).toBe('Style');
+    expect(ancestorRenders).toBe(rendersBeforeSwitch);
+
+    // Controlled external updates via trackView propagate to the breadcrumb.
+    await act(async () => trackView.show('source', 'list'));
+    expect(breadcrumb()?.textContent).toBe('gallery.videoReview.trackTab');
+    await act(async () => trackView.choose('source', 'style'));
+    expect(breadcrumb()?.textContent).toBe('Style');
+
+    // Removing the remembered section falls back to the first available section.
+    await act(async () =>
+      root.render(
+        <Fixture
+          sections={[
+            { id: 'canvas', label: 'Canvas', icon: Scan, content: <div>Canvas body</div> },
+          ]}
+        />
+      )
+    );
+    expect(breadcrumb()?.textContent).toBe('Canvas');
+
+    // Lanes with no section choices render a plain heading and no navigation row.
+    await act(async () => root.render(<Fixture track="zoom" sections={[]} />));
+    expect(tabs()).toHaveLength(0);
+    expect(breadcrumb()).toBeNull();
+    expect(separator()).toBeNull();
+    expect(host.querySelector('h2')?.textContent).toBe('gallery.videoReview.zoomTrack');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps track and segmented buttons in place when the active tab changes', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let width = 305;
+  const resizeCallbacks: ResizeObserverCallback[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    font: '',
+    measureText: (text: string) => ({ width: text.length * 7 }),
+  } as unknown as CanvasRenderingContext2D);
+  const clientWidth = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      return this.getAttribute('role') === 'tablist' ? width : 0;
+    });
+  const animateCalls = vi.fn();
+  const originalAnimate = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'animate');
+  Object.defineProperty(HTMLElement.prototype, 'animate', {
+    configurable: true,
+    value: animateCalls,
+  });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+
+  const sixItems = [
+    { id: 'list', label: 'Track', icon: Info },
+    { id: 'canvas', label: 'Canvas', icon: Scan },
+    { id: 'style', label: 'Style', icon: Info },
+    { id: 'presentation', label: 'Intro & Outro', icon: Info },
+    { id: 'watermark', label: 'Watermark', icon: Info },
+    { id: 'information', label: 'About project', icon: Info },
+  ];
+  const twoItems = [
+    { id: 'list', label: 'Track', icon: Info },
+    { id: 'volume', label: 'Volume', icon: Scan },
+  ];
+  const fourStyleItems = [
+    { id: 'background', label: 'Background', icon: Info },
+    { id: 'header', label: 'Header', icon: Scan },
+    { id: 'filter', label: 'Filters', icon: Info },
+    { id: 'transitions', label: 'Transitions', icon: Info },
+  ];
+
+  function Fixture({
+    variant,
+    items,
+  }: {
+    variant: 'track' | 'segmented';
+    items: readonly { id: string; label: string; icon: typeof Info }[];
+  }) {
+    const [value, setValue] = useState(items[0]!.id);
+    return (
+      <ReviewInspectorSectionNavigation
+        id="stable"
+        value={value}
+        items={items}
+        onChange={setValue}
+        variant={variant}
+      />
+    );
+  }
+
+  const tablist = () => host.querySelector<HTMLElement>('[role="tablist"]')!;
+  const slotWidths = () =>
+    [...host.querySelectorAll<HTMLElement>('[data-inspector-tab-motion]')].map((slot) =>
+      slot.style.getPropertyValue('--review-tab-width')
+    );
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+
+  try {
+    // 6-tab track lane at narrow 305px collapses to equal icon cells and never shifts on selection.
+    width = 305;
+    act(() => root.render(<Fixture key="six" variant="track" items={sixItems} />));
+    expect(tablist().getAttribute('data-track-layout')).toBe('icons');
+    expect(slotWidths()).toEqual(['', '', '', '', '', '']);
+    act(() => tabs()[2]!.click());
+    act(() => tabs()[5]!.click());
+    expect(tablist().getAttribute('data-track-layout')).toBe('icons');
+    expect(slotWidths()).toEqual(['', '', '', '', '', '']);
+    expect(animateCalls).not.toHaveBeenCalled();
+
+    // Resizing to wide 525px expands all 6 labels with deterministic widths independent of active tab.
+    width = 525;
+    act(() => resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver)));
+    expect(tablist().getAttribute('data-track-layout')).toBe('labels');
+    const wideWidths = slotWidths();
+    expect(wideWidths.every((value) => value.endsWith('px'))).toBe(true);
+    act(() => tabs()[0]!.click());
+    act(() => tabs()[3]!.click());
+    expect(slotWidths()).toEqual(wideWidths);
+    expect(animateCalls).not.toHaveBeenCalled();
+
+    // 2-tab track lane uses equal label cells on narrow and compact label widths on wide.
+    width = 305;
+    act(() => root.render(<Fixture key="two" variant="track" items={twoItems} />));
+    expect(tablist().getAttribute('data-track-layout')).toBe('labels-equal');
+    width = 525;
+    act(() => resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver)));
+    expect(tablist().getAttribute('data-track-layout')).toBe('labels');
+    const twoWideWidths = slotWidths();
+    act(() => tabs()[1]!.click());
+    expect(slotWidths()).toEqual(twoWideWidths);
+    expect(animateCalls).not.toHaveBeenCalled();
+
+    // Segmented variant (B1 Style switcher) keeps equal cells for 4 tabs and keyboard navigation.
+    act(() => root.render(<Fixture key="segmented" variant="segmented" items={fourStyleItems} />));
+    expect(tablist().getAttribute('data-variant')).toBe('segmented');
+    expect(tablist().style.getPropertyValue('--review-tab-count')).toBe('4');
+    tabs()[0]!.focus();
+    act(() => tablist().dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true })));
+    expect(tabs()[3]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs()[3]);
+    expect(animateCalls).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    context.mockRestore();
+    clientWidth.mockRestore();
+    if (originalAnimate) Object.defineProperty(HTMLElement.prototype, 'animate', originalAnimate);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('shows the breadcrumb when the selected tab caption is hidden or clipped', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let width = 620;
+  let fontScale = 7;
+  let clipStyleByOnePixel = false;
+  let ancestorRenders = 0;
+  const resizeCallbacks: ResizeObserverCallback[] = [];
+  let resolveFontsReady!: () => void;
+  const fontsReady = new Promise<void>((resolve) => {
+    resolveFontsReady = resolve;
+  });
+  const originalFonts = Object.getOwnPropertyDescriptor(document, 'fonts');
+  Object.defineProperty(document, 'fonts', {
+    configurable: true,
+    value: { ready: fontsReady },
+  });
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallbacks.push(callback);
+      }
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+    font: '',
+    measureText: (text: string) => ({ width: text.length * fontScale }),
+  } as unknown as CanvasRenderingContext2D);
+  const labelAvailableWidth = (labelNode: HTMLElement): number => {
+    const tablist = labelNode.closest<HTMLElement>('[role="tablist"]');
+    if (!tablist || tablist.getAttribute('data-track-layout') === 'icons') return 0;
+    const slot = labelNode.closest<HTMLElement>('[data-inspector-tab-motion]');
+    const slotWidth = Number.parseFloat(slot?.style.getPropertyValue('--review-tab-width') ?? '');
+    if (!Number.isFinite(slotWidth)) return Math.max(0, Math.floor((width - 8) / 2) - 32);
+    return Math.max(0, Math.floor(slotWidth - 32));
+  };
+  const labelNaturalWidth = (labelNode: HTMLElement): number => {
+    const tablist = labelNode.closest<HTMLElement>('[role="tablist"]');
+    if (!tablist || tablist.getAttribute('data-track-layout') === 'icons') return 0;
+    return Math.ceil((labelNode.textContent?.length ?? 0) * fontScale);
+  };
+  const clientWidth = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.getAttribute('role') === 'tablist') return width;
+      if (this.classList.contains('review-inspector-tab-label')) {
+        return Math.min(labelNaturalWidth(this), labelAvailableWidth(this));
+      }
+      return 0;
+    });
+  const scrollWidth = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.classList.contains('review-inspector-tab-label')) {
+        if (clipStyleByOnePixel && this.textContent === 'Style') return this.clientWidth + 1;
+        return labelNaturalWidth(this);
+      }
+      return 0;
+    });
+
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+
+  function Fixture() {
+    ancestorRenders += 1;
+    const [view] = useState(createReviewInspectorTrackView);
+    const [sectionSlot, setSectionSlot] = useState<HTMLSpanElement | null>(null);
+    return (
+      <>
+        <ReviewTrackWorkspaceHeading id="adaptive" track="source" onSectionSlot={setSectionSlot} />
+        <ReviewTrackHeaderSectionSlotContext value={sectionSlot}>
+          <ReviewTrackWorkspace
+            id="adaptive"
+            track="source"
+            view={view}
+            list={<div>List body</div>}
+            sections={[
+              { id: 'canvas', label: 'Canvas', icon: Scan, content: <div>Canvas body</div> },
+              { id: 'style', label: 'Style', icon: Info, content: <div>Style body</div> },
+              {
+                id: 'presentation',
+                label: 'Intro & Outro',
+                icon: Info,
+                content: <div>Presentation body</div>,
+              },
+              {
+                id: 'watermark',
+                label: 'Watermark',
+                icon: Info,
+                content: <div>Watermark body</div>,
+              },
+              {
+                id: 'information',
+                label: 'About project',
+                icon: Info,
+                content: <div>Information body</div>,
+              },
+            ]}
+          />
+        </ReviewTrackHeaderSectionSlotContext>
+      </>
+    );
+  }
+
+  const tabs = () => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  const tablist = () => host.querySelector<HTMLElement>('[role="tablist"]')!;
+  const breadcrumb = () =>
+    host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackHeadingSection"]');
+  const separator = () => host.querySelector<HTMLElement>('.review-track-heading-sep');
+
+  try {
+    // Wide width where the selected caption fits hides the duplicate header breadcrumb.
+    width = 760;
+    await act(async () => root.render(<Fixture />));
+    expect(tablist().getAttribute('data-track-layout')).toBe('labels');
+    expect(breadcrumb()).toBeNull();
+    expect(separator()).toBeNull();
+    expect(host.querySelector('h2')?.textContent).toBe('gallery.videoReview.sourceVideo');
+    const rendersAfterMount = ancestorRenders;
+
+    // Medium width clips long captions while short captions still fit.
+    width = 480;
+    await act(async () =>
+      resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
+    );
+    expect(tablist().getAttribute('data-track-layout')).toBe('labels');
+    await act(async () => tabs()[2]!.click());
+    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(breadcrumb()).toBeNull();
+
+    // Switching to a clipped caption shows the breadcrumb without ancestor rerenders.
+    tabs()[2]!.focus();
+    await act(async () =>
+      tabs()[2]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    );
+    expect(tabs()[3]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs()[3]);
+    expect(breadcrumb()?.textContent).toBe('Intro & Outro');
+    expect(separator()?.textContent).toBe('/');
+    expect(ancestorRenders).toBe(rendersAfterMount);
+
+    // Switching back to a fitting caption hides the breadcrumb and preserves focus.
+    await act(async () =>
+      tabs()[3]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+    );
+    expect(tabs()[2]!.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(tabs()[2]);
+    expect(breadcrumb()).toBeNull();
+    expect(ancestorRenders).toBe(rendersAfterMount);
+
+    clipStyleByOnePixel = true;
+    await act(async () =>
+      resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
+    );
+    expect(breadcrumb()?.textContent).toBe('Style');
+    clipStyleByOnePixel = false;
+
+    // Resizing down to icon-only mode shows the breadcrumb while keeping focus on the active tab.
+    width = 305;
+    await act(async () =>
+      resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
+    );
+    expect(tablist().getAttribute('data-track-layout')).toBe('icons');
+    expect(breadcrumb()?.textContent).toBe('Style');
+    expect(document.activeElement).toBe(tabs()[2]);
+
+    // Resizing back to a width where the selected label fits hides the breadcrumb again.
+    width = 760;
+    await act(async () =>
+      resizeCallbacks.forEach((callback) => callback([], {} as ResizeObserver))
+    );
+    expect(tablist().getAttribute('data-track-layout')).toBe('labels');
+    expect(breadcrumb()).toBeNull();
+    expect(document.activeElement).toBe(tabs()[2]);
+    expect(ancestorRenders).toBe(rendersAfterMount);
+
+    // Font readiness re-evaluates fit at the same width and shows the breadcrumb if loaded metrics clip the active tab.
+    await act(async () => tabs()[3]!.click());
+    expect(breadcrumb()).toBeNull();
+    fontScale = 10;
+    await act(async () => {
+      resolveFontsReady();
+      await fontsReady;
+    });
+    expect(breadcrumb()?.textContent).toBe('Intro & Outro');
+    expect(ancestorRenders).toBe(rendersAfterMount);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    context.mockRestore();
+    clientWidth.mockRestore();
+    scrollWidth.mockRestore();
+    if (originalFonts) Object.defineProperty(document, 'fonts', originalFonts);
+    else Reflect.deleteProperty(document, 'fonts');
     vi.unstubAllGlobals();
   }
 });

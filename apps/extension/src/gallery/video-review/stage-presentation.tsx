@@ -1,17 +1,23 @@
-import { LoaderCircle } from 'lucide-react';
+import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
+import { LoaderCircle, X } from 'lucide-react';
+import { tryRunWithPersistenceMutationPermit } from '../../composition/persistence/infrastructure/mutation-barrier';
 import type { ReviewAnnotationEditing } from './annotation-effects-overlay';
 import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
 import { DelayedLoadingFallback } from '@sniptale/ui/loading-delay';
 import {
+  useContext,
   useEffect,
-  useState,
   useMemo,
+  useRef,
+  useState,
   useSyncExternalStore,
   type RefObject,
   type PointerEvent,
 } from 'react';
+import { ReviewRecordingHistoryContext } from './use-recording-history';
 import { sameQuickEditCamera } from '../../features/video/review/advanced/motion-blur';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import { resolveQuickEditSourceAppearanceAtTime } from '../../features/video/review/advanced/source-style';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import { DEFAULT_QUICK_PREVIEW_PREFERENCES } from '../../features/video/preview/quick-preferences';
 import { translate, useAppLocale } from '../../platform/i18n';
@@ -32,7 +38,9 @@ type PreviewInput = Parameters<typeof useReviewPreviewPresentation>[0];
 /** Presentation input is independent of the stage component that consumes this adapter. */
 type PresentationProps = {
   annotationEditing?: Pick<ReviewAnnotationEditing, 'editor'> | undefined;
-  cursorMotions?: import('../../features/video/project/cursor-motion').CursorMotion[] | undefined;
+  cursorAppearance?: PreviewInput['scene']['cursorAppearance'];
+  cursorMotions?: PreviewInput['scene']['cursorMotions'];
+  recordedCursor?: PreviewInput['scene']['recordedCursor'];
   captions?: PreviewInput['scene']['captions'];
   annotationEffects?: PreviewInput['scene']['annotationEffects'];
   readAsset?: PreviewInput['readAsset'];
@@ -57,6 +65,7 @@ type PresentationProps = {
         preferences: PreviewInput['preferences'];
         playing: boolean;
         onPresentationActive?: PreviewInput['onPresentationActive'];
+        onDecodedSurfaceOwnership?: PreviewInput['onDecodedSurfaceOwnership'];
         interacting?: boolean;
         sourceToResult: PreviewInput['sourceToResult'];
         readPosition?: PreviewInput['readPosition'];
@@ -73,7 +82,9 @@ type PresentationProps = {
 function stagePresentationScene(
   props: Pick<
     PresentationProps,
+    | 'cursorAppearance'
     | 'cursorMotions'
+    | 'recordedCursor'
     | 'source'
     | 'captions'
     | 'annotationEffects'
@@ -87,12 +98,15 @@ function stagePresentationScene(
   >
 ): Parameters<typeof useReviewPreviewPresentation>[0]['scene'] {
   return {
+    ...(props.cursorAppearance ? { cursorAppearance: props.cursorAppearance } : {}),
     ...(props.cursorMotions ? { cursorMotions: props.cursorMotions } : {}),
+    ...(props.recordedCursor !== undefined ? { recordedCursor: props.recordedCursor } : {}),
     ...(props.captions ? { captions: props.captions } : {}),
     ...(props.annotationEffects ? { annotationEffects: props.annotationEffects } : {}),
     outerFadePlan: props.outerFadePlan,
     source: { width: props.source.width, height: props.source.height },
     ...(props.scene?.sourceFilters ? { sourceFilters: props.scene.sourceFilters } : {}),
+    ...(props.scene?.sourceStyles?.length ? { sourceStyles: props.scene.sourceStyles } : {}),
     ...(props.scene?.canvas ? { canvas: props.scene.canvas } : {}),
     background: props.scene?.background ?? { enabled: false },
     ...(props.scene?.windowHeader ? { windowHeader: props.scene.windowHeader } : {}),
@@ -115,11 +129,25 @@ function pausedCameraOverride(
   source: ReviewSource
 ) {
   if (playing || !scene) return undefined;
-  const evaluated = evaluateQuickEditCameraAtTime(
-    scene.focus?.regions ?? [],
-    scene.focus?.time ?? 0,
-    { ...scene, source }
-  );
+  const time = scene.focus?.time ?? 0;
+  const appearance = scene.sourceStyles?.length
+    ? resolveQuickEditSourceAppearanceAtTime(
+        {
+          background: scene.background,
+          ...(scene.windowHeader ? { windowHeader: scene.windowHeader } : {}),
+          ...(scene.sourceFilters ? { sourceFilters: scene.sourceFilters } : {}),
+        },
+        scene.sourceStyles,
+        time
+      )
+    : null;
+  const evaluated = evaluateQuickEditCameraAtTime(scene.focus?.regions ?? [], time, {
+    ...scene,
+    ...(appearance
+      ? { background: appearance.background, windowHeader: appearance.windowHeader }
+      : {}),
+    source,
+  });
   return sameQuickEditCamera(scene.camera, evaluated) ? undefined : scene.camera;
 }
 
@@ -148,13 +176,20 @@ export function useStagePresentation(
       globalThis.window.removeEventListener('keydown', cancel);
     };
   }, []);
+  const recordingHistory = useContext(ReviewRecordingHistoryContext);
   const presentation = useReviewPreviewPresentation({
     video: props.video,
     ...(onGeometry ? { onGeometry } : {}),
     host: publication,
     sourceIdentity: props.url,
+    ...(recordingHistory && recordingHistory.sourceIdentity === props.url
+      ? { recordingHistory }
+      : {}),
     ...(props.preview?.onPresentationActive
       ? { onPresentationActive: props.preview.onPresentationActive }
+      : {}),
+    ...(props.preview?.onDecodedSurfaceOwnership
+      ? { onDecodedSurfaceOwnership: props.preview.onDecodedSurfaceOwnership }
       : {}),
     ...(props.readAsset ? { readAsset: props.readAsset } : {}),
     sourceFrameRate: props.preview?.sourceFrameRate,
@@ -222,11 +257,74 @@ export function useStagePresentation(
   };
 }
 
+const CAPTION_CONFLICT_DISMISSED_STORAGE_KEY = 'sniptale.gallery.caption-conflict-dismissed';
+
+function readCaptionConflictDismissed(): boolean {
+  try {
+    return (
+      typeof window !== 'undefined' &&
+      window.localStorage.getItem(CAPTION_CONFLICT_DISMISSED_STORAGE_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+function writeCaptionConflictDismissed(): Promise<void> {
+  try {
+    if (typeof window === 'undefined') return Promise.resolve();
+    const storage = window.localStorage;
+    return tryRunWithPersistenceMutationPermit(() => {
+      try {
+        storage.setItem(CAPTION_CONFLICT_DISMISSED_STORAGE_KEY, '1');
+      } catch {
+        // Advisory notice dismissal must fail soft.
+      }
+    }).then(
+      () => undefined,
+      () => undefined
+    );
+  } catch {
+    return Promise.resolve();
+  }
+}
+
+const FOCUS_HIDDEN_SELECTOR = '[hidden],[aria-hidden="true"],[inert],fieldset:disabled';
+const PREVIEW_FOCUSABLE_SELECTOR =
+  'button:not(:disabled),summary,input:not(:disabled),[tabindex="0"]';
+
+function isUsableFocusTarget(
+  element: HTMLElement | null,
+  notice: HTMLElement | null
+): element is HTMLElement {
+  if (!element || !element.isConnected || element === document.body || notice?.contains(element)) {
+    return false;
+  }
+  if (element.closest(FOCUS_HIDDEN_SELECTOR)) return false;
+  return !('disabled' in element && Boolean((element as HTMLButtonElement).disabled));
+}
+
+function findPreviewFallbackFocus(notice: HTMLElement): HTMLElement | null {
+  const container =
+    notice.closest<HTMLElement>('[data-ui="gallery.videoReview.previewFrame"]') ??
+    notice.closest<HTMLElement>('[data-ui="gallery.videoReview.workspaceSurface"]') ??
+    notice.parentElement;
+  if (!container) return null;
+  const control =
+    Array.from(container.querySelectorAll<HTMLElement>(PREVIEW_FOCUSABLE_SELECTOR)).find((el) =>
+      isUsableFocusTarget(el, notice)
+    ) ?? null;
+  if (control) return control;
+  if (!container.hasAttribute('tabindex')) container.tabIndex = -1;
+  return container;
+}
+
 /** Presentation feedback is independent of authored scene layers and handles. */
 export function ReviewStagePresentationFeedback({
   presentation,
   showFrameRate,
   waitingReason,
+  nativeWaiting,
   captions,
   onCaptionSelect,
 }: {
@@ -240,10 +338,43 @@ export function ReviewStagePresentationFeedback({
   };
   showFrameRate: boolean;
   waitingReason?: string | undefined;
+  nativeWaiting?: boolean | undefined;
   captions?: PresentationProps['captions'];
   onCaptionSelect?: PresentationProps['onCaptionSelect'];
 }) {
+  const [captionConflictsDismissed, setCaptionConflictsDismissed] = useState(
+    readCaptionConflictDismissed
+  );
+  const captionConflictsNotice = useRef<HTMLDivElement>(null);
+  const priorCaptionConflictFocus = useRef<HTMLElement | null>(null);
   const manual = presentation.active;
+  const showCaptionConflicts =
+    manual &&
+    presentation.status.phase === 'ready' &&
+    !captionConflictsDismissed &&
+    !!presentation.status.captionConflicts?.length;
+  useEffect(() => {
+    if (!showCaptionConflicts) return;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      !captionConflictsNotice.current?.contains(active)
+    ) {
+      priorCaptionConflictFocus.current = active;
+    }
+  }, [showCaptionConflicts]);
+  const dismissCaptionConflicts = () => {
+    const notice = captionConflictsNotice.current;
+    if (notice?.contains(document.activeElement)) {
+      const destination = isUsableFocusTarget(priorCaptionConflictFocus.current, notice)
+        ? priorCaptionConflictFocus.current
+        : findPreviewFallbackFocus(notice);
+      destination?.focus({ preventScroll: true });
+    }
+    setCaptionConflictsDismissed(true);
+    void writeCaptionConflictDismissed();
+  };
   const cameraFailed = manual && presentation.webcamManual.phase === 'failed';
   const failed = cameraFailed || presentation.status.phase === 'failed';
   const replacing =
@@ -254,30 +385,54 @@ export function ReviewStagePresentationFeedback({
       ? translate(
           replacing ? 'gallery.videoReview.previewUpdating' : 'gallery.videoReview.previewLoading'
         )
-      : null,
+      : nativeWaiting && !failed
+        ? translate('gallery.videoReview.previewLoading')
+        : null,
   ]
-    .filter(Boolean)
+    .filter(
+      (value, index, items): value is string => Boolean(value) && items.indexOf(value) === index
+    )
     .join('\n');
   return (
     <>
-      {manual &&
-        presentation.status.phase === 'ready' &&
-        !!presentation.status.captionConflicts?.length && (
-          <div
-            role="alert"
-            data-ui="gallery.videoReview.captionConflicts"
-            onPointerDown={(event) => event.stopPropagation()}
-            className={[
-              'absolute inset-x-0 top-0 z-40 max-h-32 overflow-y-auto',
-              'bg-[var(--sniptale-color-surface-panel)] px-3 py-1 text-xs',
-            ].join(' ')}
-          >
+      {showCaptionConflicts && (
+        <div
+          ref={captionConflictsNotice}
+          role="alert"
+          data-ui="gallery.videoReview.captionConflicts"
+          onFocus={(event) => {
+            if (
+              event.relatedTarget instanceof HTMLElement &&
+              event.relatedTarget !== document.body &&
+              !captionConflictsNotice.current?.contains(event.relatedTarget)
+            ) {
+              priorCaptionConflictFocus.current = event.relatedTarget;
+            }
+          }}
+          onPointerDown={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Escape') {
+              event.preventDefault();
+              dismissCaptionConflicts();
+            }
+          }}
+          className={[
+            'absolute inset-x-0 top-0 z-40 flex max-h-32 items-start gap-2 overflow-y-auto',
+            'bg-[var(--sniptale-color-surface-panel)] px-3 py-1 text-xs',
+          ].join(' ')}
+        >
+          <div className="min-w-0 flex-1">
             <p>{translate('gallery.videoReview.captionConflict')}</p>
             <p>{translate('gallery.videoReview.captionConflictHint')}</p>
-            {presentation.status.captionConflicts.some((entry) => entry.conservative) && (
+            {presentation.status.captionConflicts?.some((entry) => entry.conservative) && (
               <p>{translate('gallery.videoReview.captionConflictPossible')}</p>
             )}
-            {[...new Set(presentation.status.captionConflicts.map((entry) => entry.fragmentId))]
+            {[
+              ...new Set(
+                (presentation.status.captionConflicts ?? []).map((entry) => entry.fragmentId)
+              ),
+            ]
               .slice(0, 5)
               .map((id) => {
                 const fragment = captions?.document?.fragments.find((entry) => entry.id === id);
@@ -299,7 +454,21 @@ export function ReviewStagePresentationFeedback({
                 ) : null;
               })}
           </div>
-        )}
+          <ContentToolbarButton
+            type="button"
+            tone="utility"
+            size="compact"
+            className="shrink-0"
+            dataUi="gallery.videoReview.captionConflictsDismiss"
+            data-local-space-activation="true"
+            title={translate('gallery.videoReview.dismissFeedback')}
+            aria-label={translate('gallery.videoReview.dismissFeedback')}
+            onClick={dismissCaptionConflicts}
+          >
+            <X size={16} aria-hidden="true" />
+          </ContentToolbarButton>
+        </div>
+      )}
       {failed ? (
         <div
           role="alert"

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act } from 'react';
+import { act, type KeyboardEventHandler, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type {
@@ -23,10 +23,21 @@ vi.mock('../../../platform/i18n', async (importOriginal) => {
 });
 
 vi.mock('./frame', () => ({
-  GalleryModalFrame: (props: { children: React.ReactNode; onClose: () => void; title: string }) => {
+  GalleryModalFrame: (props: {
+    children: ReactNode;
+    onClose: () => void;
+    title: ReactNode;
+    labelledBy?: string;
+    onKeyDown?: KeyboardEventHandler<HTMLDivElement>;
+  }) => {
     modalFramePropsMock(props);
     return (
-      <div data-ui="test.modal-frame">
+      <div
+        data-ui="test.modal-frame"
+        role="dialog"
+        aria-labelledby={props.labelledBy}
+        onKeyDown={props.onKeyDown}
+      >
         <button type="button" onClick={props.onClose}>
           close
         </button>
@@ -112,6 +123,7 @@ function renderBackupExportModal(args: {
   onInspect?: (options: MediaHubBackupExportOptions) => Promise<MediaHubLocalBackupSummary>;
   options?: MediaHubBackupExportOptions;
   summary?: MediaHubLocalBackupSummary | null;
+  omittedRootCount?: number;
   preparation?: BackupExportModalProps['preparation'];
 }) {
   const onClose = args.onClose ?? vi.fn();
@@ -127,6 +139,9 @@ function renderBackupExportModal(args: {
       <BackupExportModalContent
         options={args.options ?? createExportOptions()}
         summary={args.summary === undefined ? createLocalSummary() : args.summary}
+        {...(args.omittedRootCount === undefined
+          ? {}
+          : { omittedRootCount: args.omittedRootCount })}
         {...(args.preparation === undefined ? {} : { preparation: args.preparation })}
         onClose={onClose}
         onExport={onExport}
@@ -410,4 +425,45 @@ it('keeps full-library confirmation honest after options change while the old pr
   await act(async () => findButton('common.actions.cancel').click());
   expect(onClose).toHaveBeenCalledOnce();
   expect(onExport).not.toHaveBeenCalled();
+});
+
+it('shows omissions in the backup summary and the actual count after completion', () => {
+  const opener = document.createElement('button');
+  document.body.appendChild(opener);
+  opener.focus();
+  translateMock.mockImplementation((key) =>
+    key === 'gallery.backupExportModal.omittedRoots' ? 'Skipped: {count}' : key
+  );
+  const summary = { ...createLocalSummary(), omittedRootCount: 1 };
+  renderBackupExportModal({ summary });
+  expect(container?.querySelector('[role="status"]')?.textContent).toBe('Skipped: 1');
+
+  const { onClose, onInspect } = renderBackupExportModal({
+    summary: null,
+    omittedRootCount: 2,
+  });
+  expect(modalFramePropsMock).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      description: 'Skipped: 2',
+    })
+  );
+  expect(onInspect).not.toHaveBeenCalled();
+  expect(container?.querySelector('[role="heading"]')?.textContent).toBe(
+    'gallery.backupExportModal.completed'
+  );
+  const footer = findButton('common.actions.close');
+  const header = findButton('close');
+  expect(document.activeElement).toBe(footer);
+  act(() => footer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
+  expect(document.activeElement).toBe(header);
+  act(() =>
+    header.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
+    )
+  );
+  expect(document.activeElement).toBe(footer);
+  act(() => footer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(opener);
+  opener.remove();
 });

@@ -51,7 +51,13 @@ export function ReviewZoomLane(props: {
       snapTimes={props.snapTimes}
       toOutputTime={props.toOutputTime}
       selectedId={props.zoom.selection}
+      selectedKeyId={props.zoom.selectedKeyId}
       onSelect={props.zoom.setSelection}
+      onSelectKey={(regionId, keyId) => props.zoom.selectKey(regionId, keyId)}
+      onMoveKey={props.zoom.moveKey}
+      onAddKeyAtResultTime={(regionId, resultTime) =>
+        props.zoom.addKeyAtResultTime(regionId, resultTime)
+      }
       onLink={(id, linkTo) =>
         (props.beforeAction ?? ((action) => action()))(() => props.zoom.change(id, { linkTo }))
       }

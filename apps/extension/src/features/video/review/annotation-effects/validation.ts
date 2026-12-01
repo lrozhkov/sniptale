@@ -1,6 +1,8 @@
-import { parseReviewVisualAnchor } from '../visual-anchor';
+import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
+import type { ReviewTimeSegment } from '../time-segment';
 import {
   readVerifiedRuntimeAnimationSource,
+  readVerifiedRuntimeAnimationSourceProof,
   verifyRuntimeAnimationSource,
 } from '../../../../contracts/effect-runtime/animation';
 import { sha256 } from '@noble/hashes/sha2.js';
@@ -28,6 +30,8 @@ const MAX_RETAINED_BYTES = 512 * 1024 * 1024;
 const MAX_TIME = 86_400;
 const MAX_CONCURRENT_TEXT_WORK = 8192;
 const TEXT_CLIP_PAINT_COST = 64;
+/** Aggregate physical-span budget across all text clips in one lane (4x single-clip limit). */
+export const MAX_TOTAL_TEXT_ANCHOR_SPANS = 16_384;
 const identity = (value: unknown): value is string =>
   typeof value === 'string' &&
   value.length > 0 &&
@@ -185,6 +189,12 @@ function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     !/^#[a-f0-9]{6}$/iu.test(raw['color'])
   )
     return null;
+  const attachment = raw['attachment'];
+  if (attachment !== undefined && attachment !== 'content' && attachment !== 'viewport')
+    return null;
+  const visualAnchor = parseReviewVisualAnchor(raw['visualAnchor'], raw['end'] - raw['start']);
+  if (visualAnchor === null) return null;
+  if (visualAnchor && !isCanonicalReviewVisualAnchor(visualAnchor)) return null;
   const transform = parseTransform(raw['transform']);
   const entrance = parseTextTransition(raw['entrance']);
   const exit = parseTextTransition(raw['exit']);
@@ -198,6 +208,8 @@ function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
     text: raw['text'],
     start: raw['start'],
     end: raw['end'],
+    ...(visualAnchor ? { visualAnchor } : {}),
+    ...(attachment ? { attachment } : {}),
     transform,
     color: raw['color'],
     fontSize: raw['fontSize'],
@@ -209,17 +221,17 @@ function parseTextClip(raw: unknown): ReviewAnnotationTextClip | null {
   };
 }
 
-function textWorkFitsFrame(clips: readonly ReviewAnnotationTextClip[]) {
-  const events = clips
-    .filter((clip) => clip.enabled && clip.text.trim())
-    .flatMap(({ start, end, text }) => {
-      const work = Math.max(TEXT_CLIP_PAINT_COST, text.length);
-      return [
-        { time: start, work },
-        { time: end, work: -work },
-      ];
-    })
+function sortedWorkEvents(intervals: readonly { start: number; end: number; work: number }[]) {
+  return intervals
+    .flatMap(({ start, end, work }) => [
+      { time: start, work },
+      { time: end, work: -work },
+    ])
     .sort((a, b) => a.time - b.time || a.work - b.work);
+}
+
+function workFitsIntervals(intervals: readonly { start: number; end: number; work: number }[]) {
+  const events = sortedWorkEvents(intervals);
   let work = 0;
   for (const event of events) {
     work += event.work;
@@ -228,8 +240,379 @@ function textWorkFitsFrame(clips: readonly ReviewAnnotationTextClip[]) {
   return true;
 }
 
+interface SweepHeapEntry {
+  key: number;
+  clipIndex: number;
+}
+
+function heapPush(heap: SweepHeapEntry[], entry: SweepHeapEntry) {
+  let index = heap.length;
+  heap.push(entry);
+  while (index > 0) {
+    const parent = (index - 1) >> 1;
+    if (heap[parent]!.key <= entry.key) break;
+    heap[index] = heap[parent]!;
+    index = parent;
+  }
+  heap[index] = entry;
+}
+
+function heapPop(heap: SweepHeapEntry[]): SweepHeapEntry {
+  const top = heap[0]!;
+  const last = heap.pop()!;
+  if (heap.length > 0) {
+    let index = 0;
+    const half = heap.length >> 1;
+    while (index < half) {
+      let child = (index << 1) + 1;
+      const right = child + 1;
+      if (right < heap.length && heap[right]!.key < heap[child]!.key) child = right;
+      if (last.key <= heap[child]!.key) break;
+      heap[index] = heap[child]!;
+      index = child;
+    }
+    heap[index] = last;
+  }
+  return top;
+}
+
+interface SortedSpanTrack {
+  work: number;
+  spans: readonly { start: number; end: number }[];
+}
+
+interface UnanchoredSweepCursor {
+  events: readonly { time: number; work: number }[];
+  index: number;
+  work: number;
+}
+
+function advanceUnanchoredBefore(cursor: UnanchoredSweepCursor, limitTime: number): boolean {
+  const { events } = cursor;
+  while (cursor.index < events.length && events[cursor.index]!.time < limitTime) {
+    const t = events[cursor.index]!.time;
+    while (cursor.index < events.length && events[cursor.index]!.time === t) {
+      cursor.work += events[cursor.index]!.work;
+      cursor.index += 1;
+    }
+    if (cursor.work > MAX_CONCURRENT_TEXT_WORK) return false;
+  }
+  return true;
+}
+
+function advanceUnanchoredAt(cursor: UnanchoredSweepCursor, time: number): void {
+  const { events } = cursor;
+  while (cursor.index < events.length && events[cursor.index]!.time === time) {
+    cursor.work += events[cursor.index]!.work;
+    cursor.index += 1;
+  }
+}
+
+/** Sweeps one monotonic segment against active/pending span heaps and unanchored events in O(C) memory. */
+function sweepSegmentTrack(args: {
+  tracks: readonly SortedSpanTrack[];
+  positions: Int32Array;
+  pending: SweepHeapEntry[];
+  active: SweepHeapEntry[];
+  trackWork: number;
+  unanchored: UnanchoredSweepCursor;
+  origin: number;
+  limit: number;
+  resultStart: number;
+  resultEnd: number;
+  rate: number;
+}): { ok: boolean; trackWork: number } {
+  const { tracks, positions, pending, active, unanchored, origin, limit, resultStart, resultEnd } =
+    args;
+  const { rate } = args;
+  let { trackWork } = args;
+  const toResult = (pos: number) => resultStart + (pos - origin) / rate;
+  const advanceClip = (clipIndex: number) => {
+    const nextPos = positions[clipIndex]! + 1;
+    positions[clipIndex] = nextPos;
+    const spans = tracks[clipIndex]!.spans;
+    if (nextPos < spans.length) heapPush(pending, { key: spans[nextPos]!.start, clipIndex });
+  };
+
+  let deferred: SweepHeapEntry[] | undefined;
+  const deferOrAdvance = (clipIndex: number) => {
+    const span = tracks[clipIndex]!.spans[positions[clipIndex]!]!;
+    if (span.end <= limit) {
+      advanceClip(clipIndex);
+    } else {
+      deferred ??= [];
+      deferred.push({ key: span.start, clipIndex });
+    }
+  };
+
+  while (
+    active.length > 0 &&
+    (active[0]!.key <= origin || toResult(Math.min(limit, active[0]!.key)) <= resultStart)
+  ) {
+    const { clipIndex } = heapPop(active);
+    trackWork -= tracks[clipIndex]!.work;
+    deferOrAdvance(clipIndex);
+  }
+  while (pending.length > 0 && pending[0]!.key <= origin) {
+    const { clipIndex } = heapPop(pending);
+    const span = tracks[clipIndex]!.spans[positions[clipIndex]!]!;
+    if (span.end <= origin) {
+      advanceClip(clipIndex);
+      continue;
+    }
+    if (toResult(Math.min(limit, span.end)) <= resultStart) {
+      deferOrAdvance(clipIndex);
+      continue;
+    }
+    trackWork += tracks[clipIndex]!.work;
+    heapPush(active, { key: span.end, clipIndex });
+  }
+  if (trackWork + unanchored.work > MAX_CONCURRENT_TEXT_WORK) return { ok: false, trackWork };
+
+  for (;;) {
+    const nextUnanchored =
+      unanchored.index < unanchored.events.length &&
+      unanchored.events[unanchored.index]!.time < resultEnd
+        ? unanchored.events[unanchored.index]!.time
+        : Infinity;
+    let nextEnd = Infinity;
+    if (active.length > 0 && active[0]!.key < limit) {
+      const mapped = toResult(active[0]!.key);
+      if (mapped < resultEnd) nextEnd = mapped;
+    }
+    let nextStart = Infinity;
+    if (pending.length > 0 && pending[0]!.key < limit) {
+      const mapped = toResult(pending[0]!.key);
+      if (mapped < resultEnd) nextStart = mapped;
+    }
+    const t = Math.min(nextUnanchored, nextEnd, nextStart);
+    if (!Number.isFinite(t)) break;
+
+    // Half-open [start, end): ends at t release budget before starts at t claim it.
+    while (
+      unanchored.index < unanchored.events.length &&
+      unanchored.events[unanchored.index]!.time === t &&
+      unanchored.events[unanchored.index]!.work < 0
+    ) {
+      unanchored.work += unanchored.events[unanchored.index]!.work;
+      unanchored.index += 1;
+    }
+    while (active.length > 0 && active[0]!.key < limit && toResult(active[0]!.key) <= t) {
+      const { clipIndex } = heapPop(active);
+      trackWork -= tracks[clipIndex]!.work;
+      advanceClip(clipIndex);
+    }
+
+    while (
+      unanchored.index < unanchored.events.length &&
+      unanchored.events[unanchored.index]!.time === t &&
+      unanchored.events[unanchored.index]!.work > 0
+    ) {
+      unanchored.work += unanchored.events[unanchored.index]!.work;
+      unanchored.index += 1;
+    }
+    while (pending.length > 0 && pending[0]!.key < limit && toResult(pending[0]!.key) <= t) {
+      const { clipIndex } = heapPop(pending);
+      const span = tracks[clipIndex]!.spans[positions[clipIndex]!]!;
+      const sliceStart = toResult(span.start);
+      const sliceEnd = toResult(Math.min(limit, span.end));
+      if (sliceEnd <= sliceStart) {
+        deferOrAdvance(clipIndex);
+        continue;
+      }
+      trackWork += tracks[clipIndex]!.work;
+      heapPush(active, { key: span.end, clipIndex });
+    }
+
+    if (trackWork + unanchored.work > MAX_CONCURRENT_TEXT_WORK) return { ok: false, trackWork };
+  }
+  if (deferred) {
+    for (const entry of deferred) heapPush(pending, entry);
+  }
+  return { ok: true, trackWork };
+}
+
+/**
+ * Checks active text clips against the shared per-frame paint budget on projected result intervals.
+ * Streams segment-by-segment in O((S + N) log C) time and O(C) heap memory without allocating slices.
+ */
+export function reviewAnnotationTextWorkFitsSegments(
+  clips: readonly ReviewAnnotationTextClip[] | undefined,
+  segments: readonly ReviewTimeSegment[]
+): boolean {
+  if (!clips?.length) return true;
+  const unanchoredIntervals: { start: number; end: number; work: number }[] = [];
+  const sourceTracks: SortedSpanTrack[] = [];
+  const freezeAnchored: {
+    work: number;
+    anchor: NonNullable<ReviewAnnotationTextClip['visualAnchor']>;
+  }[] = [];
+  let totalAnchorSpans = 0;
+  for (const clip of clips) {
+    if (clip.visualAnchor) {
+      totalAnchorSpans += clip.visualAnchor.length;
+      if (totalAnchorSpans > MAX_TOTAL_TEXT_ANCHOR_SPANS) return false;
+    }
+    if (!clip.enabled || !clip.text.trim()) continue;
+    const work = Math.max(TEXT_CLIP_PAINT_COST, clip.text.length);
+    if (!clip.visualAnchor) {
+      if (clip.end > clip.start)
+        unanchoredIntervals.push({ start: clip.start, end: clip.end, work });
+      continue;
+    }
+    if (!isCanonicalReviewVisualAnchor(clip.visualAnchor)) return false;
+    let hasSource = false;
+    let hasFreeze = false;
+    for (const span of clip.visualAnchor) {
+      if (span.freezeId === undefined) hasSource = true;
+      else hasFreeze = true;
+    }
+    if (hasSource) {
+      const spans = hasFreeze
+        ? clip.visualAnchor.filter((span) => span.freezeId === undefined)
+        : clip.visualAnchor;
+      sourceTracks.push({ work, spans });
+    }
+    if (hasFreeze) freezeAnchored.push({ work, anchor: clip.visualAnchor });
+  }
+  if (sourceTracks.length === 0 && freezeAnchored.length === 0) {
+    return unanchoredIntervals.length === 0 || workFitsIntervals(unanchoredIntervals);
+  }
+
+  let freezeTracksById: Map<string, SortedSpanTrack[]> | undefined;
+  if (freezeAnchored.length > 0) {
+    let presentFreezeIds: Set<string> | undefined;
+    for (const segment of segments) {
+      if (segment.kind === 'freeze' && segment.freezeId) {
+        if (!presentFreezeIds) presentFreezeIds = new Set();
+        presentFreezeIds.add(segment.freezeId);
+      }
+    }
+    if (presentFreezeIds) {
+      for (const { work, anchor } of freezeAnchored) {
+        const byId = new Map<string, { start: number; end: number }[]>();
+        for (const span of anchor) {
+          if (!span.freezeId || !presentFreezeIds.has(span.freezeId)) continue;
+          let list = byId.get(span.freezeId);
+          if (!list) {
+            list = [];
+            byId.set(span.freezeId, list);
+          }
+          list.push(span);
+        }
+        for (const [freezeId, spans] of byId) {
+          if (!freezeTracksById) freezeTracksById = new Map();
+          let list = freezeTracksById.get(freezeId);
+          if (!list) {
+            list = [];
+            freezeTracksById.set(freezeId, list);
+          }
+          list.push({ work, spans });
+        }
+      }
+    }
+  }
+
+  const uEvents = sortedWorkEvents(unanchoredIntervals);
+  const unanchored: UnanchoredSweepCursor = { events: uEvents, index: 0, work: 0 };
+
+  const sourcePositions = new Int32Array(sourceTracks.length);
+  const sourcePending: SweepHeapEntry[] = [];
+  const sourceActive: SweepHeapEntry[] = [];
+  let sourceWork = 0;
+  const resetSourceHeaps = () => {
+    sourcePositions.fill(0);
+    sourcePending.length = 0;
+    sourceActive.length = 0;
+    sourceWork = 0;
+    for (let i = 0; i < sourceTracks.length; i += 1) {
+      heapPush(sourcePending, { key: sourceTracks[i]!.spans[0]!.start, clipIndex: i });
+    }
+  };
+  resetSourceHeaps();
+
+  let prevSourceSegmentEnd = -Infinity;
+  for (const segment of segments) {
+    if (segment.kind === 'cut' || segment.resultEnd <= segment.resultStart) continue;
+    if (!advanceUnanchoredBefore(unanchored, segment.resultStart)) return false;
+    advanceUnanchoredAt(unanchored, segment.resultStart);
+
+    if (segment.kind === 'freeze') {
+      const freezeTracks = segment.freezeId ? freezeTracksById?.get(segment.freezeId) : undefined;
+      if (!freezeTracks?.length) {
+        if (unanchored.work > MAX_CONCURRENT_TEXT_WORK) return false;
+        if (!advanceUnanchoredBefore(unanchored, segment.resultEnd)) return false;
+        continue;
+      }
+      const freezePositions = new Int32Array(freezeTracks.length);
+      const freezePending: SweepHeapEntry[] = [];
+      const freezeActive: SweepHeapEntry[] = [];
+      for (let i = 0; i < freezeTracks.length; i += 1) {
+        heapPush(freezePending, { key: freezeTracks[i]!.spans[0]!.start, clipIndex: i });
+      }
+      const result = sweepSegmentTrack({
+        tracks: freezeTracks,
+        positions: freezePositions,
+        pending: freezePending,
+        active: freezeActive,
+        trackWork: 0,
+        unanchored,
+        origin: 0,
+        limit: segment.resultEnd - segment.resultStart,
+        resultStart: segment.resultStart,
+        resultEnd: segment.resultEnd,
+        rate: 1,
+      });
+      if (!result.ok) return false;
+      continue;
+    }
+
+    if (sourceTracks.length === 0) {
+      if (unanchored.work > MAX_CONCURRENT_TEXT_WORK) return false;
+      if (!advanceUnanchoredBefore(unanchored, segment.resultEnd)) return false;
+      continue;
+    }
+    if (segment.sourceStart < prevSourceSegmentEnd) resetSourceHeaps();
+    prevSourceSegmentEnd = segment.sourceEnd;
+
+    const result = sweepSegmentTrack({
+      tracks: sourceTracks,
+      positions: sourcePositions,
+      pending: sourcePending,
+      active: sourceActive,
+      trackWork: sourceWork,
+      unanchored,
+      origin: segment.sourceStart,
+      limit: segment.sourceEnd,
+      resultStart: segment.resultStart,
+      resultEnd: segment.resultEnd,
+      rate: segment.rate,
+    });
+    if (!result.ok) return false;
+    sourceWork = result.trackWork;
+  }
+
+  return advanceUnanchoredBefore(unanchored, Infinity);
+}
+
+function textWorkFitsUnanchored(clips: readonly ReviewAnnotationTextClip[]) {
+  const intervals: { start: number; end: number; work: number }[] = [];
+  for (const clip of clips) {
+    if (clip.visualAnchor || !clip.enabled || !clip.text.trim()) continue;
+    intervals.push({
+      start: clip.start,
+      end: clip.end,
+      work: Math.max(TEXT_CLIP_PAINT_COST, clip.text.length),
+    });
+  }
+  return intervals.length === 0 || workFitsIntervals(intervals);
+}
+
 /** Canonical JSON instances; disabled and wholly cut annotations remain authored content. */
-export function parseReviewAnnotationEffects(raw: unknown): ReviewAnnotationEffects | null {
+export function parseReviewAnnotationEffects(
+  raw: unknown,
+  segments?: readonly ReviewTimeSegment[]
+): ReviewAnnotationEffects | null {
   if (
     !isRecord(raw) ||
     typeof raw['enabled'] !== 'boolean' ||
@@ -251,16 +634,26 @@ export function parseReviewAnnotationEffects(raw: unknown): ReviewAnnotationEffe
     instances.push(instance);
   }
   const textClips: ReviewAnnotationTextClip[] = [];
+  let totalTextAnchorSpans = 0;
   if (Array.isArray(raw['textClips'])) {
     for (const value of raw['textClips']) {
       const clip = parseTextClip(value);
       if (!clip || ids.has(clip.id) || orders.has(clip.order)) return null;
+      if (clip.visualAnchor) {
+        totalTextAnchorSpans += clip.visualAnchor.length;
+        if (totalTextAnchorSpans > MAX_TOTAL_TEXT_ANCHOR_SPANS) return null;
+      }
       ids.add(clip.id);
       orders.add(clip.order);
       textClips.push(clip);
     }
   }
-  if (!textWorkFitsFrame(textClips)) return null;
+  if (
+    segments
+      ? !reviewAnnotationTextWorkFitsSegments(textClips, segments)
+      : !textWorkFitsUnanchored(textClips)
+  )
+    return null;
   return {
     enabled: raw['enabled'],
     instances: instances.sort((a, b) => a.order - b.order),
@@ -295,9 +688,12 @@ function parseSnapshot(raw: unknown): ReviewAnnotationEffectSnapshot | null {
     raw['assets'].length !== 0
   )
     return null;
-  const sourceBytes = new TextEncoder().encode(raw['source']).byteLength;
+  const verified = readVerifiedRuntimeAnimationSourceProof(raw['source'], raw['sha256']);
+  const sourceBytes = verified
+    ? verified.byteLength
+    : new TextEncoder().encode(raw['source']).byteLength;
   if (sourceBytes !== raw['retainedByteLength']) return null;
-  const document = readReviewAnnotationEffectDocument(raw['source'], raw['sha256']);
+  const document = verified ? verified.document : readReviewAnnotationEffectDocument(raw['source']);
   if (!document || document.id !== raw['documentId']) return null;
   return {
     id: raw['id'],

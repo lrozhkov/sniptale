@@ -77,6 +77,40 @@ it('accepts an immutable local Lottie package with intrinsic geometry and its ex
     inputFrames: {},
   });
   expect(request).toEqual(before);
+  const parsed = parseEffectRuntimeWorkerRequest(request);
+  expect(parsed).not.toBeNull();
+  expect('sceneScale' in parsed!).toBe(false);
+});
+
+it('accepts optional checked sceneScale while rejecting malformed sceneScale values', () => {
+  const base = createRequest();
+  const withScale = { ...base, sceneScale: { x: 2, y: 0.5 } };
+  expect(parseEffectRuntimeWorkerRequest(withScale)).toMatchObject({
+    sceneScale: { x: 2, y: 0.5 },
+    width: 320,
+    height: 180,
+    renderWidth: 160,
+    renderHeight: 90,
+  });
+  for (const sceneScale of [
+    undefined,
+    null,
+    1,
+    {},
+    { x: 1 },
+    { x: 1, y: 1, z: 1 },
+    { x: 0, y: 1 },
+    { x: -2, y: 1 },
+    { x: NaN, y: 1 },
+    { x: Infinity, y: 1 },
+    { x: 1 / 8193, y: 1 },
+    { x: 8193, y: 1 },
+  ]) {
+    expect(
+      parseEffectRuntimeWorkerRequest({ ...base, sceneScale }),
+      JSON.stringify(sceneScale)
+    ).toBeNull();
+  }
 });
 
 it('rejects identity, timing, dimensions, controls and input contract drift', () => {

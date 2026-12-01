@@ -31,13 +31,17 @@ import { isValidProjectAssetReviewResource } from './asset-publication-payload';
 import { assertNewProjectSources, promoteProjectSourceLifecycles } from './new-reference-admission';
 import type { VideoProject } from '../../../features/video/project/types';
 import {
+  AGGREGATE_PRESENTATIONS_STORE,
   ASSET_REFS_STORE,
   ASSET_OWNERS_STORE,
   initDB,
   MEDIA_LIBRARY_STORE,
   PROJECT_ASSETS_STORE,
+  THUMBNAILS_STORE,
   VIDEO_PROJECTS_STORE,
 } from '../infrastructure/indexed-db/core';
+import { createAggregatePresentationKey } from '../aggregate-presentations/contracts';
+import { parseAggregatePresentationEntry } from '../aggregate-presentations/parser';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { deleteMediaAssetWithProjectCascade } from '../media-library/delete-cascade';
 import { MediaAssetDeletionBlockedError } from '../media-library/deletion-errors';
@@ -65,6 +69,7 @@ import {
   createAssetPublicationJournal,
   cancelAssetPublication,
   discardPreparedAsset,
+  MissingAssetObjectError,
   parseAssetRef,
   parseAssetOwner,
   publishReadyJournalWithRetry,
@@ -577,6 +582,56 @@ export async function listVideoProjects(): Promise<VideoProjectListItem[]> {
     .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+/** Read the catalogue rows for a promoted project and its recorded aliases in one snapshot. */
+export async function readVideoProjectPromotionRows(
+  projectId: string,
+  mediaIds: readonly string[]
+) {
+  const db = await initDB();
+  const tx = db.transaction(
+    [VIDEO_PROJECTS_STORE, AGGREGATE_PRESENTATIONS_STORE, MEDIA_LIBRARY_STORE, THUMBNAILS_STORE],
+    'readonly'
+  );
+  const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
+  const thumbnails = tx.objectStore(THUMBNAILS_STORE);
+  const projectRow: Promise<unknown> = tx.objectStore(VIDEO_PROJECTS_STORE).get(projectId);
+  const presentationRow: Promise<unknown> = tx
+    .objectStore(AGGREGATE_PRESENTATIONS_STORE)
+    .get(createAggregatePresentationKey({ id: projectId, kind: 'video-project' }));
+  const [rawProject, rawPresentation, mediaItems] = await Promise.all([
+    projectRow,
+    presentationRow,
+    Promise.all(
+      mediaIds.map(async (id) => {
+        const mediaRow: Promise<unknown> = mediaStore.get(id);
+        const [row, thumbnailKey] = await Promise.all([mediaRow, thumbnails.getKey(id)]);
+        const media = parseMediaLibraryEntry(row);
+        if (media?.id !== id) return null;
+        const { blob: _blob, ...entry } = media;
+        return { ...entry, hasThumbnail: thumbnailKey !== undefined };
+      })
+    ),
+    tx.done,
+  ]);
+  const result = parseVideoProjectCurrentEntryResult(rawProject);
+  const presentation = parseAggregatePresentationEntry(rawPresentation);
+  if (
+    result.status !== 'ready' ||
+    result.entry.project.id !== projectId ||
+    presentation?.aggregateId !== projectId ||
+    presentation.aggregateKind !== 'video-project' ||
+    mediaItems.some((item) => item === null)
+  ) {
+    return null;
+  }
+  const { project, lifecycle, workspaceRevision } = result.entry;
+  return {
+    mediaItems: mediaItems.filter((item) => item !== null),
+    presentation,
+    project: createVideoProjectListItem(project, lifecycle, workspaceRevision),
+  };
+}
+
 export async function listVideoProjectReadResults(): Promise<VideoProjectReadResult[]> {
   const db = await initDB();
   const all = (await db.getAll(VIDEO_PROJECTS_STORE)).map(parseVideoProjectCurrentEntryResult);
@@ -848,7 +903,10 @@ export async function saveProjectAsset(
   }
 }
 
-export async function getProjectAsset(id: string): Promise<ProjectAssetReadResult> {
+export async function getProjectAsset(
+  id: string,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<ProjectAssetReadResult> {
   let db: Awaited<ReturnType<typeof initDB>>;
   let storedEntry: unknown;
   try {
@@ -867,11 +925,14 @@ export async function getProjectAsset(id: string): Promise<ProjectAssetReadResul
   } catch {
     return { reason: 'asset-reference-unavailable', status: 'unavailable' };
   }
+  if (options?.throwOnUnreadable && storedRef === undefined)
+    throw new MissingAssetObjectError(entry.assetId);
   const ref = parseAssetRef(storedRef);
   if (!ref) return { reason: 'invalid-asset-reference', status: 'invalid' };
   try {
     return { entry: { ...entry, file: await readAssetFile(ref, id) }, status: 'ready' };
-  } catch {
+  } catch (error) {
+    if (options?.throwOnUnreadable) throw error;
     return { reason: 'asset-file-unavailable', status: 'unavailable' };
   }
 }

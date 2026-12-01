@@ -16,6 +16,7 @@ interface ReviewReportLabels {
   comment: string;
   cut: string;
   speed: string;
+  transition: string;
   telemetry: string;
   excluded: string;
   empty: string;
@@ -191,7 +192,9 @@ export function createVideoReviewReport(args: {
     },
     annotations,
     edits: document.edits.map(({ start, end, requestedStart, requestedEnd, ...edit }) => ({
-      ...edit,
+      ...(edit.kind === 'transition'
+        ? { id: edit.id, kind: edit.kind, effect: edit.effect, splitUs: microseconds(edit.split) }
+        : edit),
       startUs: microseconds(start),
       endUs: microseconds(end),
       requestedStartUs: microseconds(requestedStart),
@@ -214,7 +217,12 @@ export function createVideoReviewReport(args: {
   for (const edit of document.edits)
     entries.push({
       time: edit.start,
-      label: edit.kind === 'cut' ? args.labels.cut : args.labels.speed,
+      label:
+        edit.kind === 'cut'
+          ? args.labels.cut
+          : edit.kind === 'transition'
+            ? args.labels.transition
+            : args.labels.speed,
       text: [
         `${edit.start.toFixed(3)}–${edit.end.toFixed(3)} s`,
         edit.kind === 'speed' ? ` · ${edit.rate}× · ${edit.audio}` : '',

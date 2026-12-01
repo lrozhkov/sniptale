@@ -73,10 +73,22 @@ export function editProjectSourceInteraction(
       ? getVideoClipInteractionTime
       : getVideoClipSourceTime;
     const delta = clock(clip, requested) - clock(clip, current);
-    press = { ...press, start: press.start + delta, end: press.end + delta };
+    const shiftAnchor = (anchor: typeof press.visualAnchor): typeof press.visualAnchor =>
+      anchor?.map((span) => ({ ...span, start: span.start + delta, end: span.end + delta }));
+    press = {
+      ...press,
+      start: press.start + delta,
+      end: press.end + delta,
+      ...(press.visualAnchor ? { visualAnchor: shiftAnchor(press.visualAnchor) } : {}),
+    };
     overrides = overrides.map((item) =>
       item.ref.kind === 'action' && item.ref.id === press.id
-        ? { ...item, start: item.start + delta, end: item.end + delta }
+        ? {
+            ...item,
+            start: item.start + delta,
+            end: item.end + delta,
+            ...(item.visualAnchor ? { visualAnchor: shiftAnchor(item.visualAnchor) } : {}),
+          }
         : item
     );
   }
@@ -116,7 +128,9 @@ export function editProjectSourceInteraction(
         }
       : document
   );
-  const parsed = parseVideoProjectSourceInteractionDocuments(documents);
+  const parsed = parseVideoProjectSourceInteractionDocuments(documents, {
+    allowVisualAnchors: project.version >= 57,
+  });
   return parsed ? { ...project, sourceInteractionDocuments: parsed } : project;
 }
 /** Only user-authored presses are removed; captured facts and unrelated source documents remain. */
@@ -195,6 +209,8 @@ export function patchSourceInteractionFeedback(
       ? { ...document, feedback: { settings: [], ...document.feedback, ...patch } }
       : document
   );
-  const parsed = parseVideoProjectSourceInteractionDocuments(documents);
+  const parsed = parseVideoProjectSourceInteractionDocuments(documents, {
+    allowVisualAnchors: project.version >= 57,
+  });
   return parsed ? { ...project, sourceInteractionDocuments: parsed } : project;
 }

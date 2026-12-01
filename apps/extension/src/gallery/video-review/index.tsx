@@ -1,6 +1,8 @@
 import { openGalleryPage } from '../../platform/navigation/extension-pages';
+import { ReviewPresetDrawerProvider } from './preset-drawer';
 import { ReviewInspectorActions } from './edit-actions';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
+import { ReviewRecordingHistoryContext } from './use-recording-history';
 import { useReviewLiveSeek } from './use-live-seek';
 import { Magnet } from 'lucide-react';
 import { ReviewLiveSeekIcon } from './live-seek-icon';
@@ -8,7 +10,10 @@ import { ReviewButton, reviewIconButtonClassName } from './controls';
 import { resolveReviewTimelineSelection } from './timeline-batch-selection';
 import { ReviewInspectorToolbarNavigation } from './review-toolbar';
 import { ReviewSelectionActionsSurface } from './selection-actions';
-import { reviewTimelineSelectionInterval } from './use-review-selection';
+import {
+  reviewTimelineSelectionInterval,
+  ReviewTimelinePointerCaptureContext,
+} from './use-review-selection';
 import { ReviewTimelineFragment } from './selection-fragment';
 import type { ReviewPlaybackRange } from './playback-range';
 import { setGalleryQuickEditUrl, clearGalleryQuickEditUrl } from '../platform/browser-driver';
@@ -30,6 +35,8 @@ import { useReviewProjectCommands } from './project-controls';
 import { ReviewKeyboardHelp } from './keyboard-help';
 import { usePresentationPreview } from './use-presentation-preview';
 import { ReviewEditorPresentationDialog } from './presentation-preview-dialog';
+import { useFragmentQuickPreview } from './use-fragment-quick-preview';
+import { ReviewFragmentQuickPreviewDialog } from './fragment-quick-preview-dialog';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
@@ -39,11 +46,18 @@ import {
   useReviewPreviewPreferences,
 } from './use-preview-preferences';
 import { useReviewMusicImport } from './music-import';
-import { AudioLibraryPicker } from '../../composition/audio-library/picker';
+import { ReviewAudioLibraryDrawer } from './audio-library-drawer';
 import { ReviewPanelResizeHandle, useReviewPanelLayout } from './panel-layout';
 import { ReviewPreviewBinding, type ReviewPreviewInputs } from './preview-binding';
 import type { ReviewStageBinding } from './stage-binding';
-import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveFeatures,
+} from '../../features/video/review/advanced/effective';
+import {
+  isQuickEditSourceStyleFamilyInherited,
+  projectQuickEditSourceStyles,
+} from '../../features/video/review/advanced/source-style';
 import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
 import { resolveReviewOutputProfile } from '../../workflows/video-review/render-settings';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
@@ -52,7 +66,7 @@ import { ReviewDialog } from './review-dialog';
 import { ReviewHistoryControls } from './timeline-chrome';
 import { ReviewEditHistory } from './edit-history';
 import { reviewSelectionLabel, createReviewInspectorEditCommands } from './selected-properties';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { translate, useAppLocale, usePageLocaleMetadata } from '../../platform/i18n';
 import { useReviewWaveforms } from './audio-waveform';
 import { ReviewTimelineBinding } from './timeline-binding';
@@ -60,6 +74,7 @@ import { useLoadedReview, type LoadedReview } from './use-session';
 import { ReviewVoiceoverLayer } from './voiceover-panel';
 import { useReviewEditorState } from './use-editor-state';
 import { ReviewModeChoice } from './mode-choice';
+import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 
 /** Audio lane wiring: import and the recorder reuse the state-owned audio selection. */
 function ReviewHistoryControlBinding({
@@ -82,12 +97,14 @@ function ReviewHistoryControlBinding({
         saving: snapshot.pending > 0 || snapshot.saving === true,
         busy,
         onChange: (enabled) => state.beforeAction(() => state.session.setAutosaveEnabled(enabled)),
-        onReload: () =>
-          state.runComposer(async () => {
+        onReload: async () => {
+          await state.runComposer(async () => {
             await state.composer.reload();
             state.annotationEffects.cancelGesture();
+            state.discardPendingKeyPress();
             state.resetAdvanced();
-          }),
+          });
+        },
       }}
     />
   );
@@ -114,7 +131,7 @@ function useEditorPresentationPreview(
         ? {
             file: resource.file,
             index: editing.exporter.index,
-            edits: snapshot.document.edits,
+            edits: resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
             advanced,
             fragmentOffset: 0,
             renderSettings: editing.exporter.renderSettings,
@@ -180,6 +197,18 @@ function ReviewEditor({
     if (context) state.commands.admit(context, () => {});
   };
   const previewInputs = useReviewPreviewInputs(resource, state);
+  const recordingHistorySource = useMemo(
+    () =>
+      resource.historyProject && resource.telemetry
+        ? {
+            sourceIdentity: resource.url,
+            project: resource.historyProject,
+            telemetry: resource.telemetry,
+            sourceDuration: resource.source.duration,
+          }
+        : null,
+    [resource.url, resource.historyProject, resource.telemetry, resource.source.duration]
+  );
   usePageLocaleMetadata(
     'videoEditor.app.documentTitle',
     state.snapshot.snapshot.workspace.project?.name ?? resource.filename
@@ -234,6 +263,10 @@ function ReviewEditor({
   const music = useReviewMusicImport(state);
   const { audio, canvasComments, editing, snapshot, composer, advanced, features, zoom, busy } =
     state;
+  const effectiveEdits = useMemo(
+    () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
+    [snapshot.document.edits, advanced.ui.mode]
+  );
   const inspectorCurrent = useRef(state);
   inspectorCurrent.current = state;
   const inspectorEditCommands = useMemo(
@@ -288,6 +321,11 @@ function ReviewEditor({
         exitOwner.current.session === state.session
     );
   };
+  const exporterBusy = editing.exporter.phase !== 'idle' || editing.exporter.previewActive;
+  const quickPreview = useFragmentQuickPreview({
+    sourceFile: resource.file,
+    render: editing.exporter.renderSelectionPreview,
+  });
   const joinPreview = useEditorPresentationPreview(resource, state, previewPreferences.preferences);
   const projectCommands = useReviewProjectCommands(
     state,
@@ -311,6 +349,56 @@ function ReviewEditor({
     }
     state.setSelection({ kind: 'range', start: range.start, end: range.end });
   };
+  const { activeSelection, cursorFocusKeys, projected, source, timeline } = state;
+  const selectionActionsVisible = navigation.shown === 'selected' && !voiceover.recording;
+  const selectionActionsDisabled = busy || exporterBusy;
+  const pendingKeyPressSelected =
+    !!state.pendingKeyPress &&
+    activeSelection.kind === 'telemetry' &&
+    activeSelection.ref.kind === 'action' &&
+    activeSelection.ref.id === state.pendingKeyPress.id;
+  const resolveSelectionInterval = useCallback(
+    (keys: readonly string[]) => {
+      if (activeSelection.kind === 'none' && keys.length <= 1) return null;
+      return reviewTimelineSelectionInterval(
+        keys,
+        activeSelection,
+        {
+          document: snapshot.document,
+          advanced,
+          duration: source.duration,
+          markers: projected.markers,
+          segments: timeline.timeMap.getSegments(),
+        },
+        cursorFocusKeys
+      );
+    },
+    [
+      activeSelection,
+      snapshot.document,
+      advanced,
+      source.duration,
+      projected.markers,
+      timeline.timeMap,
+      cursorFocusKeys,
+    ]
+  );
+  const canSelectInterval = useMemo<((keys: readonly string[]) => boolean) | undefined>(() => {
+    if (
+      !editorReady ||
+      pendingKeyPressSelected ||
+      selectionActionsDisabled ||
+      !selectionActionsVisible
+    )
+      return undefined;
+    return (keys: readonly string[]) => resolveSelectionInterval(keys) !== null;
+  }, [
+    editorReady,
+    pendingKeyPressSelected,
+    selectionActionsDisabled,
+    selectionActionsVisible,
+    resolveSelectionInterval,
+  ]);
   const timelineRow = panels.timelineHeight === null ? 'auto' : `${panels.timelineHeight}px`;
   if (!editorReady) {
     return (
@@ -319,33 +407,30 @@ function ReviewEditor({
   }
   return (
     <ReviewSelectionActionsSurface
-      selection={state.activeSelection}
-      onSelectInterval={(keys) =>
-        state.beforeAction(() => {
-          const range = reviewTimelineSelectionInterval(
-            keys,
-            state.activeSelection,
-            {
-              document: state.snapshot.document,
-              advanced: state.advanced,
-              duration: state.source.duration,
-              markers: state.projected.markers,
-              segments: state.timeline.timeMap.getSegments(),
-            },
-            state.cursorFocusKeys
-          );
-          if (!range) return;
-          applyInterval(range);
-        })
+      selection={activeSelection}
+      canSelectInterval={canSelectInterval}
+      onSelectInterval={
+        pendingKeyPressSelected
+          ? undefined
+          : (keys) =>
+              state.beforeAction(() => {
+                const range = resolveSelectionInterval(keys);
+                if (!range) return;
+                applyInterval(range);
+              })
       }
-      fragmentAction={(keys) => (
-        <ReviewTimelineFragment
-          state={state}
-          keys={keys}
-          onSelectInterval={applyInterval}
-          onOpenExport={() => requestExport((current) => current + 1)}
-        />
-      )}
+      fragmentAction={
+        pendingKeyPressSelected
+          ? undefined
+          : (keys) => (
+              <ReviewTimelineFragment
+                state={state}
+                keys={keys}
+                onSelectInterval={applyInterval}
+                onPreview={quickPreview.open}
+              />
+            )
+      }
       onSelectKey={(key) => {
         if (!key) {
           state.setActiveSelection({ kind: 'none' });
@@ -359,16 +444,25 @@ function ReviewEditor({
         } else state.setActiveSelection(selection);
         navigation.setSection('selected');
       }}
-      visible={navigation.shown === 'selected' && !voiceover.recording}
-      disabled={busy || editing.exporter.phase !== 'idle'}
+      visible={selectionActionsVisible}
+      disabled={selectionActionsDisabled}
     >
       <ReviewPlaybackPresentationClockContext.Provider value={state.playheadClock}>
         <ReviewPreviewRendererContext.Provider value={previewPreferences.preferences.renderer}>
           <ReviewEditorPresentationDialog preview={joinPreview} />
+          <ReviewFragmentQuickPreviewDialog preview={quickPreview} />
           <div
             ref={panels.container}
             data-ui="gallery.videoReview.workspace"
             onPointerDownCapture={(event) => {
+              if (
+                !(
+                  event.target instanceof Element &&
+                  event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                )
+              ) {
+                state.timelinePointer.clear();
+              }
               const field =
                 event.target instanceof Element
                   ? event.target.closest(
@@ -384,39 +478,64 @@ function ReviewEditor({
               if (event.button === 0 && !continuingFieldEdit) state.advancedState.endTyping();
               interruptParameterPlayback(event.target);
             }}
+            onPointerUpCapture={(event) => {
+              if (
+                !(
+                  event.target instanceof Element &&
+                  event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                )
+              ) {
+                state.abandonTimelinePointer(event.pointerId);
+              }
+            }}
+            onPointerCancelCapture={(event) => {
+              if (
+                !(
+                  event.target instanceof Element &&
+                  event.target.closest('[data-ui="gallery.videoReview.timePlane"]')
+                )
+              ) {
+                state.timelinePointer.clear(event.pointerId);
+              }
+            }}
+            onKeyDownCapture={() => {
+              state.timelinePointer.clear();
+            }}
             onFocusCapture={(event) => interruptParameterPlayback(event.target)}
             style={{
               ...workspaceColor.style,
               gridTemplateColumns: `minmax(0,1fr) ${panels.inspectorWidth}px`,
               gridTemplateRows: `minmax(0,1fr) ${timelineRow}`,
             }}
-            className="grid h-full min-h-0 min-w-0"
+            className="grid h-full min-h-0 min-w-[1254px]"
           >
             <div className="contents" inert={voiceover.recording}>
-              <ReviewPreviewBinding
-                annotationMagnetEnabled={annotationMagnetEnabled}
-                previewOverlay={
-                  <canvas
-                    ref={liveSeek.canvas}
-                    hidden={!liveSeek.visible}
-                    data-ui="gallery.videoReview.liveSeekFrame"
-                    data-time={liveSeek.time ?? undefined}
-                    className="pointer-events-none absolute inset-0 z-30 h-full w-full"
-                  />
-                }
-                onOpenPreviewSettings={navigation.openPreview}
-                previewPreferences={previewPreferences.preferences}
-                onPreviewRaster={previewSettings.setRaster}
-                onPreviewRendererStatus={setPreviewRendererStatus}
-                {...previewInputs}
-                onPresentedTime={onLiveSeekPresented}
-                sceneActive={
-                  features.mode === 'advanced' &&
-                  navigation.shown === 'track' &&
-                  trackNavigation.track === 'source'
-                }
-                watermarkEditingAvailability={trackNavigation.view.sourceSettings}
-              />
+              <ReviewRecordingHistoryContext.Provider value={recordingHistorySource}>
+                <ReviewPreviewBinding
+                  annotationMagnetEnabled={annotationMagnetEnabled}
+                  previewOverlay={
+                    <canvas
+                      ref={liveSeek.canvas}
+                      hidden={!liveSeek.visible}
+                      data-ui="gallery.videoReview.liveSeekFrame"
+                      data-time={liveSeek.time ?? undefined}
+                      className="pointer-events-none absolute inset-0 z-30 h-full w-full"
+                    />
+                  }
+                  onOpenPreviewSettings={navigation.openPreview}
+                  previewPreferences={previewPreferences.preferences}
+                  onPreviewRaster={previewSettings.setRaster}
+                  onPreviewRendererStatus={setPreviewRendererStatus}
+                  {...previewInputs}
+                  onPresentedTime={onLiveSeekPresented}
+                  sceneActive={
+                    features.mode === 'advanced' &&
+                    navigation.shown === 'track' &&
+                    trackNavigation.track === 'source'
+                  }
+                  watermarkEditingAvailability={trackNavigation.view.sourceSettings}
+                />
+              </ReviewRecordingHistoryContext.Provider>
             </div>
             <ReviewInspectorBinding
               onProject={() => {
@@ -475,6 +594,7 @@ function ReviewEditor({
                   windowHeader: features.windowHeader,
                 },
                 activeSelection: state.activeSelection,
+                pendingKeyPress: state.pendingKeyPress,
                 selection: state.selection,
                 playbackRange: state.playbackRange,
                 selected: state.selected,
@@ -482,6 +602,10 @@ function ReviewEditor({
                 playing: state.playing,
                 cursorFocusPath: state.cursorFocusPath,
                 cursorFocusKeys: state.cursorFocusKeys,
+                cursorHistory: {
+                  capability: state.cursorHistoryCapability,
+                  retry: state.history.retry,
+                },
                 projected: {
                   markers: state.projected.markers,
                   captureCapabilities: state.projected.captureCapabilities,
@@ -498,6 +622,7 @@ function ReviewEditor({
                 watermark: state.watermark,
                 presentation: state.presentation,
                 backgroundImport: state.backgroundImport,
+                sourceStyles: state.sourceStyles,
                 interactionEditor: state.interactionEditor,
                 composer: state.composer,
                 editing: { selected: editing.selected, commands: inspectorEditCommands },
@@ -516,6 +641,7 @@ function ReviewEditor({
                 setWindowHeader: state.setWindowHeader,
                 setSourceFilters: state.setSourceFilters,
                 setCameraFollowDefaults: state.setCameraFollowDefaults,
+                setCursorAppearance: state.setCursorAppearance,
                 beforeAction: state.beforeAction,
                 run: state.run,
                 runComposer: state.runComposer,
@@ -551,7 +677,7 @@ function ReviewEditor({
                   exporter={editing.exporter}
                   fragment={
                     inspectorFragment
-                      ? { selection: inspectorFragment, edits: snapshot.document.edits }
+                      ? { selection: inspectorFragment, edits: effectiveEdits }
                       : undefined
                   }
                   toolKey={`${editing.mode}:${zoom.drawing}:${zoom.insertionType}:${audio.originalTool}`}
@@ -559,7 +685,7 @@ function ReviewEditor({
                     void state.run(() => openGalleryPage({ mediaId }));
                   }}
                   advanced={advanced.ui.mode === 'advanced'}
-                  hasEdits={snapshot.document.edits.length > 0}
+                  hasEdits={effectiveEdits.length > 0}
                   busy={busy}
                   composerBusy={!!composer.before}
                   onExport={() => state.beforeAction(() => void editing.exporter.start())}
@@ -583,6 +709,11 @@ function ReviewEditor({
             <div
               inert={voiceover.recording}
               ref={panels.timeline}
+              style={
+                panelsEnabled && panels.timelineResize.min > 120
+                  ? ({ '--timeline-min': `${panels.timelineResize.min}px` } as CSSProperties)
+                  : undefined
+              }
               className={
                 `relative ${voiceover.recording ? 'opacity-50' : ''} ` +
                 (fullHeight || voiceover.recording
@@ -591,160 +722,187 @@ function ReviewEditor({
               }
             >
               {panelsEnabled ? <ReviewPanelResizeHandle resize={panels.timelineResize} /> : null}
-              <ReviewTimelineBinding
-                commands={state.commands}
-                onHoverTime={liveSeek.hover}
-                onHoverIntent={(starting) => {
-                  if (starting) liveSeek.hold();
-                  else
-                    liveSeek.finishIntent(
-                      () => state.transport.getStatusSnapshot().position.resultTime ?? undefined
-                    );
-                }}
-                interactionEditor={state.interactionEditor}
-                onInteractionAdded={() => navigation.setSection('selected')}
-                cursorMotion={state.cursorMotion}
-                onOpenProject={trackNavigation.openProject}
-                onOpenTrack={trackNavigation.openTrack}
-                onTrackChange={trackNavigation.setTrack}
-                onHistoryRange={state.setHistoryRange}
-                cursorArchiveAvailable={state.cursorArchiveAvailable}
-                annotationEffects={state.annotationEffects}
-                annotationToolCancellation={state.annotationToolCancellation}
-                effectSnapshots={state.snapshot.snapshot.workspace.effectSnapshots ?? []}
-                annotationSourceId={state.snapshot.snapshot.workspace.sourceAssetId}
-                {...reviewTimelineTextCommands(state)}
-                {...reviewTimelineInspectorCommands({
-                  video: state.video,
-                  pause: state.pause,
-                  select: state.setActiveSelection,
-                  navigation,
-                  selectedTextId: state.text.selectedId,
-                  selection: state.activeSelection,
-                  requestExport,
-                })}
-                webcam={state.webcam}
-                fillHeight={panels.timelineHeight !== null}
-                playbackRange={state.playbackRange}
-                onPlaybackRange={state.setPlaybackRange}
-                zoomAnchor={state.zoomAnchor}
-                beforeAction={state.beforeAction}
-                historyControls={<ReviewHistoryControlBinding state={state} />}
-                inspectorControls={
-                  <ReviewInspectorToolbarNavigation
-                    navigation={navigation}
-                    advanced={features.mode === 'advanced'}
-                    busy={busy || editing.exporter.phase !== 'idle'}
-                  />
-                }
-                navigationControls={
-                  <>
-                    {features.mode === 'advanced' && (
+              <ReviewTimelinePointerCaptureContext.Provider value={state.timelinePointer}>
+                <ReviewTimelineBinding
+                  commands={state.commands}
+                  onHoverTime={liveSeek.hover}
+                  onHoverIntent={(starting) => {
+                    if (starting) liveSeek.hold();
+                    else
+                      liveSeek.finishIntent(
+                        () => state.transport.getStatusSnapshot().position.resultTime ?? undefined
+                      );
+                  }}
+                  interactionEditor={state.interactionEditor}
+                  onInteractionAdded={() => navigation.setSection('selected')}
+                  cursorMotion={state.cursorMotion}
+                  sourceStyles={state.sourceStyles}
+                  onOpenProject={trackNavigation.openProject}
+                  onOpenTrack={trackNavigation.openTrack}
+                  onTrackChange={trackNavigation.setTrack}
+                  onHistoryRange={state.setHistoryRange}
+                  cursorArchiveAvailable={state.cursorArchiveAvailable}
+                  annotationEffects={state.annotationEffects}
+                  annotationToolCancellation={state.annotationToolCancellation}
+                  effectSnapshots={state.snapshot.snapshot.workspace.effectSnapshots ?? []}
+                  annotationSourceId={state.snapshot.snapshot.workspace.sourceAssetId}
+                  {...reviewTimelineTextCommands(state)}
+                  {...reviewTimelineInspectorCommands({
+                    video: state.video,
+                    pause: state.pause,
+                    select: state.setActiveSelection,
+                    navigation,
+                    selectedTextId: state.text.selectedId,
+                    selection: state.activeSelection,
+                    requestExport,
+                  })}
+                  webcam={state.webcam}
+                  fillHeight={panels.timelineHeight !== null}
+                  playbackRange={state.playbackRange}
+                  onPlaybackRange={state.setPlaybackRange}
+                  zoomAnchor={state.zoomAnchor}
+                  beforeAction={state.beforeAction}
+                  historyControls={<ReviewHistoryControlBinding state={state} />}
+                  inspectorControls={
+                    <ReviewInspectorToolbarNavigation
+                      navigation={navigation}
+                      advanced={features.mode === 'advanced'}
+                      busy={busy || editing.exporter.phase !== 'idle'}
+                    />
+                  }
+                  navigationControls={
+                    <>
+                      {features.mode === 'advanced' && (
+                        <ReviewButton
+                          label={translate('gallery.videoReview.annotationMagnet')}
+                          title={translate('gallery.videoReview.annotationMagnetHint')}
+                          className={reviewIconButtonClassName}
+                          aria-pressed={annotationMagnetEnabled}
+                          data-ui="gallery.videoReview.annotationMagnetToggle"
+                          onClick={() =>
+                            state.setTimelinePreferences({
+                              annotationMagnetEnabled: !annotationMagnetEnabled,
+                            })
+                          }
+                        >
+                          <Magnet size={16} aria-hidden="true" />
+                        </ReviewButton>
+                      )}
                       <ReviewButton
-                        label={translate('gallery.videoReview.annotationMagnet')}
-                        title={translate('gallery.videoReview.annotationMagnetHint')}
+                        label={translate('gallery.videoReview.liveSeek')}
                         className={reviewIconButtonClassName}
-                        aria-pressed={annotationMagnetEnabled}
-                        data-ui="gallery.videoReview.annotationMagnetToggle"
-                        onClick={() =>
-                          state.setTimelinePreferences({
-                            annotationMagnetEnabled: !annotationMagnetEnabled,
-                          })
-                        }
+                        aria-pressed={liveSeek.enabled}
+                        disabled={!liveSeek.available || busy || editing.exporter.phase !== 'idle'}
+                        data-ui="gallery.videoReview.liveSeekToggle"
+                        onClick={() => liveSeek.setEnabled(!liveSeek.enabled)}
                       >
-                        <Magnet size={16} aria-hidden="true" />
+                        <ReviewLiveSeekIcon />
                       </ReviewButton>
-                    )}
-                    <ReviewButton
-                      label={translate('gallery.videoReview.liveSeek')}
-                      className={reviewIconButtonClassName}
-                      aria-pressed={liveSeek.enabled}
-                      disabled={!liveSeek.available || busy || editing.exporter.phase !== 'idle'}
-                      data-ui="gallery.videoReview.liveSeekToggle"
-                      onClick={() => liveSeek.setEnabled(!liveSeek.enabled)}
-                    >
-                      <ReviewLiveSeekIcon />
-                    </ReviewButton>
-                  </>
-                }
-                utilityControls={
-                  <ReviewKeyboardHelp
-                    onOpenEditHistory={() => navigation.setSection('editHistory')}
-                    onBasicMode={
-                      features.mode === 'advanced' ? () => state.setMode('basic') : undefined
-                    }
-                    busy={busy || editing.exporter.phase !== 'idle'}
-                    onClose={panelsEnabled ? leaveEditor : undefined}
-                    onNewProject={projectCommands.newProject}
-                    onBackup={
-                      resource.original &&
-                      snapshot.snapshot.workspace.revision === resource.snapshot.workspace.revision
-                        ? undefined
-                        : () => void state.run(() => backupReview(state, canvasComments))
-                    }
-                  />
-                }
-                editing={editing}
-                edits={snapshot.document.edits}
-                annotations={snapshot.document.annotations}
-                source={state.source}
-                busy={busy}
-                composerBusy={!!composer.before}
-                selection={state.selection}
-                setSelection={state.setSelection}
-                advanced={advanced}
-                resultDuration={state.timeline.resultDuration}
-                outputTime={state.timeline.outputTime}
-                toOutputTime={state.timeline.toOutputTime}
-                onCutPlacement={() =>
-                  state.setMessage(translate('gallery.videoReview.placementOnCut'))
-                }
-                onToggleActions={
-                  advanced.ui.mode === 'advanced'
-                    ? () =>
-                        state.beforeAction(() =>
-                          state.setActionsEnabled(advanced.actionsEnabled === false)
-                        )
-                    : undefined
-                }
-                setTrackVisibility={state.setTrackVisibility}
-                setMode={state.setMode}
-                telemetryAvailable={state.projected.markers.length > 0}
-                time={state.time}
-                onPause={state.pause}
-                insertionPoint={state.insertionPoint}
-                playing={state.playing}
-                navigationRevision={state.navigationRevision}
-                markers={state.projected.markers}
-                captureCapabilities={state.projected.captureCapabilities}
-                zoom={zoom}
-                audio={audio}
-                audioState={advanced.audio}
-                waveforms={waveforms}
-                onImportAudioFile={onImportAudioFile}
-                onPrepareImportAudioFile={onPrepareImportAudioFile}
-                onRecordVoiceover={() => state.beforeAction(voiceover.open)}
-                onOpenMusic={music.open}
-                onClearSelection={() => state.setActiveSelection({ kind: 'none' })}
-                selectedObject={state.activeSelection.kind !== 'none'}
-                cursorFocusKeys={state.cursorFocusKeys}
-                {...historyCommands}
-                onComment={state.selectComment}
-                onSeekResult={(time) => {
-                  state.seekResult(time);
-                  const accepted = state.transport.getStatusSnapshot().position.resultTime;
-                  if (accepted !== null) liveSeek.commit(accepted);
-                }}
-                onSeek={(time, snap) => {
-                  state.seek(time, snap);
-                  const accepted = state.transport.getStatusSnapshot().position.resultTime;
-                  if (accepted !== null) liveSeek.commit(accepted);
-                }}
-                onPlay={() => state.beforeAction(state.play)}
-              />
+                    </>
+                  }
+                  utilityControls={
+                    <ReviewKeyboardHelp
+                      onOpenEditHistory={() => navigation.setSection('editHistory')}
+                      onBasicMode={
+                        features.mode === 'advanced' ? () => state.setMode('basic') : undefined
+                      }
+                      busy={busy || editing.exporter.phase !== 'idle'}
+                      onClose={panelsEnabled ? leaveEditor : undefined}
+                      onNewProject={projectCommands.newProject}
+                      onBackup={
+                        resource.original &&
+                        snapshot.snapshot.workspace.revision ===
+                          resource.snapshot.workspace.revision
+                          ? undefined
+                          : () => void state.run(() => backupReview(state, canvasComments))
+                      }
+                    />
+                  }
+                  editing={editing}
+                  edits={snapshot.document.edits}
+                  annotations={snapshot.document.annotations}
+                  source={state.source}
+                  busy={busy}
+                  composerBusy={!!composer.before}
+                  selection={state.selection}
+                  setSelection={state.setSelection}
+                  advanced={advanced}
+                  resultDuration={state.timeline.resultDuration}
+                  outputTime={state.timeline.outputTime}
+                  toOutputTime={state.timeline.toOutputTime}
+                  onCutPlacement={() =>
+                    state.setMessage(translate('gallery.videoReview.placementOnCut'))
+                  }
+                  onToggleActions={
+                    advanced.ui.mode === 'advanced'
+                      ? () =>
+                          state.beforeAction(() =>
+                            state.setActionsEnabled(advanced.actionsEnabled === false)
+                          )
+                      : undefined
+                  }
+                  setTrackVisibility={state.setTrackVisibility}
+                  setMode={state.setMode}
+                  telemetryAvailable={state.projected.markers.length > 0}
+                  time={state.time}
+                  onPause={state.pause}
+                  insertionPoint={state.insertionPoint}
+                  playing={state.playing}
+                  navigationRevision={state.navigationRevision}
+                  markers={state.projected.markers}
+                  captureCapabilities={state.projected.captureCapabilities}
+                  zoom={zoom}
+                  audio={audio}
+                  audioState={advanced.audio}
+                  waveforms={waveforms}
+                  onImportAudioFile={onImportAudioFile}
+                  onPrepareImportAudioFile={onPrepareImportAudioFile}
+                  onRecordVoiceover={() => state.beforeAction(voiceover.open)}
+                  onOpenMusic={music.open}
+                  onClearSelection={() => state.setActiveSelection({ kind: 'none' })}
+                  selectedObject={state.activeSelection.kind !== 'none'}
+                  cursorFocusKeys={state.cursorFocusKeys}
+                  {...historyCommands}
+                  onComment={state.selectComment}
+                  onSeekResult={(time) => {
+                    state.seekResult(time);
+                    const accepted = state.transport.getStatusSnapshot().position.resultTime;
+                    if (accepted !== null) liveSeek.commit(accepted);
+                  }}
+                  onSeek={(time, snap) => {
+                    state.seek(time, snap);
+                    const accepted = state.transport.getStatusSnapshot().position.resultTime;
+                    if (accepted !== null) liveSeek.commit(accepted);
+                  }}
+                  onPlay={() => state.beforeAction(state.play)}
+                />
+              </ReviewTimelinePointerCaptureContext.Provider>
             </div>
           </div>
-          {music.drawer && <AudioLibraryPicker {...music.drawer} />}
+          {music.drawer && (
+            <ReviewAudioLibraryDrawer
+              {...music.drawer}
+              restoreOnRemoval
+              restoreFocus={() => {
+                if (music.drawer?.anchor?.isConnected) return music.drawer.anchor;
+                const openerLabel = translate(
+                  music.drawer?.lane === 'voiceover'
+                    ? 'gallery.videoReview.audioImport'
+                    : 'gallery.videoReview.musicLibrary'
+                );
+                return (
+                  Array.from(
+                    panels.timeline.current?.querySelectorAll<HTMLButtonElement>('button') ?? []
+                  ).find((button) => button.getAttribute('aria-label') === openerLabel) ?? null
+                );
+              }}
+              label={translate(
+                music.drawer.lane === 'voiceover'
+                  ? 'gallery.videoReview.audioImport'
+                  : 'gallery.videoReview.musicLibrary'
+              )}
+            />
+          )}
         </ReviewPreviewRendererContext.Provider>
       </ReviewPlaybackPresentationClockContext.Provider>
     </ReviewSelectionActionsSurface>
@@ -797,16 +955,19 @@ export function VideoReview({
   return (
     <ReviewDialog>
       {resource ? (
-        <ReviewEditor
+        <ReviewPresetDrawerProvider
           key={`${resource.snapshot.workspace.aggregateId}:${resource.snapshot.workspace.createdAt}`}
-          resource={resource}
-          onProjectCreated={(id, originalId) => {
-            setActive({ aggregateId: id, sourceMediaId: originalId });
-          }}
-          onBack={onBack}
-          onClose={onClose}
-          onJoinPreview={onJoinPreview}
-        />
+        >
+          <ReviewEditor
+            resource={resource}
+            onProjectCreated={(id, originalId) => {
+              setActive({ aggregateId: id, sourceMediaId: originalId });
+            }}
+            onBack={onBack}
+            onClose={onClose}
+            onJoinPreview={onJoinPreview}
+          />
+        </ReviewPresetDrawerProvider>
       ) : (
         <ReviewLoadStatus failure={failed} onBack={onBack} onRetry={retry} />
       )}
@@ -820,13 +981,28 @@ function useReviewEditorNavigation(
   recordingAvailable: boolean
 ) {
   const [exportRequest, requestExport] = useState(0);
+  const pendingMarker: ReviewTelemetryMarker | undefined =
+    state.pendingKeyPress &&
+    state.activeSelection.kind === 'telemetry' &&
+    state.activeSelection.ref.kind === 'action' &&
+    state.activeSelection.ref.id === state.pendingKeyPress.id
+      ? {
+          timeDomain: 'result',
+          ref: { kind: 'action', id: state.pendingKeyPress.id },
+          eventType: 'KEY',
+          start: state.pendingKeyPress.start,
+          end: state.pendingKeyPress.end,
+        }
+      : undefined;
   const navigation = useReviewInspectorNavigation({
     beforeAction: state.beforeAction,
     contextKey: reviewInspectorContext(state),
     contextSelection: state.activeSelection,
     selectionLabel: reviewSelectionLabel({
       selection: state.activeSelection,
-      markers: state.projected.markers,
+      markers: pendingMarker
+        ? [...state.projected.markers, pendingMarker]
+        : state.projected.markers,
       advanced: state.advanced,
       editing: state.editing,
     }),
@@ -835,6 +1011,20 @@ function useReviewEditorNavigation(
     recordingAvailable,
     exportRequest,
   });
+  const pendingKeyPressId = state.pendingKeyPress?.id ?? null;
+  const { discardPendingKeyPress } = state;
+  const pendingShown = useRef<string | null>(null);
+  useEffect(() => {
+    if (!pendingKeyPressId) {
+      pendingShown.current = null;
+      return;
+    }
+    if (navigation.shown === 'selected') {
+      pendingShown.current = pendingKeyPressId;
+      return;
+    }
+    if (pendingShown.current === pendingKeyPressId) discardPendingKeyPress();
+  }, [pendingKeyPressId, navigation.shown, discardPendingKeyPress]);
   const historyCommands = {
     onNavigateCursorFocus: (time: number, key?: (typeof state.cursorFocusKeys)[number]) => {
       state.selectCursorFocusKey(key?.id, time);
@@ -915,10 +1105,13 @@ type PreviewEditorInput = Pick<
   text: Pick<EditorState['text'], 'jump'>;
   features: Pick<
     EditorState['features'],
+    | 'cursorAppearance'
     | 'cursorMotions'
+    | 'recordedCursor'
     | 'webcam'
     | 'canvas'
     | 'sourceFilters'
+    | 'sourceStyles'
     | 'windowHeader'
     | 'zoomRegions'
     | 'background'
@@ -941,6 +1134,7 @@ type PreviewEditorInput = Pick<
   editing: { exporter: Pick<EditorState['editing']['exporter'], 'phase'> };
   advanced: EditorState['advanced'];
   backgroundPreview?: EditorState['backgroundPreview'];
+  sourceStyles?: Pick<EditorState['sourceStyles'], 'backgroundPreview'> | undefined;
   presentation: Pick<EditorState['presentation'], 'settings'>;
   watermark: Pick<
     EditorState['watermark'],
@@ -951,7 +1145,10 @@ type PreviewEditorInput = Pick<
   zoom: Pick<
     EditorState['zoom'],
     'selected' | 'previewRegion' | 'preview' | 'previewChanges' | 'change' | 'setSelection'
-  >;
+  > &
+    Partial<
+      Pick<EditorState['zoom'], 'revision' | 'changeAtRevision' | 'spatialTool' | 'spatialAxis'>
+    >;
 } & Pick<EditorState, 'readPosition'>;
 
 /** Root composition adapts editor owners once; preview consumers receive only their own ports. */
@@ -1026,20 +1223,70 @@ export function useReviewPreviewInputs(
   const background = advanced
     ? (state.backgroundPreview ?? state.features.background)
     : state.features.background;
+  const sourceStyleBase = useMemo(
+    () => ({
+      background,
+      ...(state.features.windowHeader ? { windowHeader: state.features.windowHeader } : {}),
+      ...(state.features.sourceFilters ? { sourceFilters: state.features.sourceFilters } : {}),
+    }),
+    [background, state.features.windowHeader, state.features.sourceFilters]
+  );
+  const projectedSourceStyles = useMemo(() => {
+    if (!state.features.sourceStyles?.length) return undefined;
+    const slices = projectQuickEditSourceStyles(
+      state.features.sourceStyles,
+      segments,
+      sourceStyleBase
+    );
+    return slices.length ? slices : undefined;
+  }, [state.features.sourceStyles, segments, sourceStyleBase]);
+  const sourceStylePreviewId = advanced
+    ? (state.sourceStyles?.backgroundPreview?.styleId ?? null)
+    : null;
+  const sourceStylePreviewBackground = advanced
+    ? (state.sourceStyles?.backgroundPreview?.value ?? null)
+    : null;
+  const sourceStyles = useMemo(() => {
+    if (!projectedSourceStyles) return undefined;
+    if (!sourceStylePreviewId || !sourceStylePreviewBackground) return projectedSourceStyles;
+    let changed = false;
+    const next = projectedSourceStyles.map((slice) => {
+      if (
+        slice.styleId !== sourceStylePreviewId ||
+        isQuickEditSourceStyleFamilyInherited(slice.style, 'background') ||
+        slice.appearance.background === sourceStylePreviewBackground
+      )
+        return slice;
+      changed = true;
+      return {
+        ...slice,
+        style: { ...slice.style, background: sourceStylePreviewBackground },
+        appearance: { ...slice.appearance, background: sourceStylePreviewBackground },
+      };
+    });
+    return changed ? next : projectedSourceStyles;
+  }, [projectedSourceStyles, sourceStylePreviewId, sourceStylePreviewBackground]);
+  const effectiveEdits = useMemo(
+    () => resolveQuickEditEffectiveEdits(state.snapshot.document.edits, state.advanced.ui.mode),
+    [state.snapshot.document.edits, state.advanced.ui.mode]
+  );
   const scene = useMemo<ReviewPreviewInputs['scene']>(
     () => ({
       source: state.source,
       canvas: state.features.canvas,
       sourceFilters: state.features.sourceFilters,
+      ...(sourceStyles ? { sourceStyles } : {}),
       windowHeader: state.features.windowHeader,
       background,
       zoomRegions: state.features.zoomRegions,
       zoomApplied: state.features.zoomApplied,
       zoomTrackVisible: state.features.zoomTrackVisible,
+      cursorAppearance: state.features.cursorAppearance,
       cursorMotions: state.features.cursorMotions,
+      recordedCursor: state.features.recordedCursor,
       comments: state.snapshot.document.canvasComments,
       annotations: state.snapshot.document.annotations,
-      edits: state.snapshot.document.edits,
+      edits: effectiveEdits,
       overlaysVisible: state.features.overlaysVisible,
       annotationEffects: annotations,
       captions,
@@ -1053,15 +1300,18 @@ export function useReviewPreviewInputs(
       state.source,
       state.features.canvas,
       state.features.sourceFilters,
+      sourceStyles,
       state.features.windowHeader,
       background,
       state.features.zoomRegions,
       state.features.zoomApplied,
       state.features.zoomTrackVisible,
+      state.features.cursorAppearance,
       state.features.cursorMotions,
+      state.features.recordedCursor,
       state.snapshot.document.canvasComments,
       state.snapshot.document.annotations,
-      state.snapshot.document.edits,
+      effectiveEdits,
       state.features.overlaysVisible,
       annotations,
       captions,
@@ -1150,6 +1400,13 @@ export function useReviewPreviewInputs(
       clock: state.playheadClock,
       readPosition: state.readPosition,
       readTimeMap: state.transport?.getTimeMapSnapshot,
+      onDecodedSurfaceOwnership: state.transport?.setDecodedSurfaceOwnership,
+      nativeVisualGated: state.transport
+        ? {
+            read: state.transport.isNativeVisualGated,
+            subscribe: state.transport.subscribeNativeVisualGated,
+          }
+        : undefined,
       timeMap: state.timeline.timeMap,
       resultDuration: state.timeline.resultDuration,
       seekRevision: state.seekRevision,
@@ -1218,6 +1475,10 @@ export function useReviewPreviewInputs(
         previewChanges: state.zoom.previewChanges,
         change: state.zoom.change,
         setSelection: state.zoom.setSelection,
+        ...(state.zoom.revision ? { revision: state.zoom.revision } : {}),
+        ...(state.zoom.changeAtRevision ? { changeAtRevision: state.zoom.changeAtRevision } : {}),
+        ...(state.zoom.spatialTool ? { spatialTool: state.zoom.spatialTool } : {}),
+        ...(state.zoom.spatialAxis ? { spatialAxis: state.zoom.spatialAxis } : {}),
       },
       authoredZoom: state.advanced.zoom,
       cursorPath,

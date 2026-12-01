@@ -196,3 +196,45 @@ it.each([0, 0.37, 1.333, 3.3])(
     }
   }
 );
+
+it('preserves materialized cut-speed phase across ordinary Montage timing edits and round-trip', () => {
+  const doc = fixture();
+  doc.reference = [
+    { kind: 'keep', rate: 1, sourceStart: 0, sourceEnd: 2, resultStart: 0, resultEnd: 2 },
+    { kind: 'speed', rate: 2, sourceStart: 2, sourceEnd: 3, resultStart: 2, resultEnd: 2.5 },
+    { kind: 'keep', rate: 1, sourceStart: 3, sourceEnd: 10, resultStart: 2.5, resultEnd: 9.5 },
+  ];
+  doc.take = {
+    ...doc.take,
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 3,
+    sourceAnchor: [
+      { start: 2, end: 3, offset: 0, duration: 0.5 },
+      { start: 3, end: 5.5, offset: 0.5, duration: 2.5 },
+    ],
+  };
+  expect(getSourceVoiceoverTimingBounds(doc, 10)).toMatchObject({
+    positionMax: 10,
+    startMin: 0,
+    endMax: 10,
+  });
+  const trimmedEnd = editSourceVoiceoverTiming(doc, { kind: 'end', time: 2 }, 10)!;
+  expect(trimmedEnd.sourceAnchor).toEqual([
+    { start: 2, end: 3, offset: 0, duration: 0.5 },
+    { start: 3, end: 4.5, offset: 0.5, duration: 1.5 },
+  ]);
+  expect(trimmedEnd.sourceAnchor!.every((span) => !('rate' in span))).toBe(true);
+  const reopened = parseReviewAudioClip(JSON.parse(JSON.stringify(trimmedEnd)))!;
+  expect(reopened).toEqual(trimmedEnd);
+  const trimmedStart = editSourceVoiceoverTiming(
+    { ...doc, take: reopened },
+    { kind: 'start', time: 0.25 },
+    10
+  )!;
+  expect(trimmedStart.timelineStart).toBeCloseTo(2.5, 6);
+  expect(trimmedStart.sourceAnchor).toEqual([
+    { start: 2.5, end: 3, offset: 0, duration: 0.25 },
+    { start: 3, end: 4.5, offset: 0.25, duration: 1.5 },
+  ]);
+});

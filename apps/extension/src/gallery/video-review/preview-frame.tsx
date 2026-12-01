@@ -50,6 +50,19 @@ function usePreviewFullscreen(onOpenPreviewSettings: PreviewFrameProps['onOpenPr
   return { fullscreen, failed, setFailed, openSettings };
 }
 
+const previewOverlayButtonClassName = [
+  '!absolute !h-8 !min-h-8 !w-8 !min-w-8 !p-0 top-2 z-20',
+  '!rounded-[var(--sniptale-radius-sm)] !border !border-solid',
+  '!border-[var(--sniptale-color-border-strong)]',
+  '!bg-[var(--sniptale-color-surface-panel)]',
+  '!text-[var(--sniptale-color-text-primary)] !shadow-none',
+  'enabled:hover:!border-[var(--sniptale-color-border-strong)]',
+  'enabled:hover:!bg-[color-mix(in_srgb,var(--sniptale-color-text-secondary)_18%,var(--sniptale-color-surface-panel))]',
+  'enabled:hover:!text-[var(--sniptale-color-text-primary-strong)]',
+  'focus-visible:!border-[var(--sniptale-color-border-strong)] focus-visible:!shadow-none',
+  'disabled:!cursor-default disabled:!opacity-40',
+].join(' ');
+
 export function ReviewPreviewFrame(props: PreviewFrameProps) {
   const { fullscreen, failed, setFailed, openSettings } = usePreviewFullscreen(
     props.onOpenPreviewSettings
@@ -85,9 +98,7 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
         {props.onOpenPreviewSettings ? (
           <ContentToolbarButton
             dataUi="gallery.videoReview.previewSettings"
-            tone="utility"
-            className="!absolute !h-8 !min-h-8 !w-8 !p-0 right-12 top-2 z-20
-              !bg-[var(--sniptale-color-surface-panel)] opacity-70 hover:opacity-100 focus-visible:opacity-100"
+            className={`${previewOverlayButtonClassName} right-12`}
             title={translate('gallery.videoReview.previewSettings')}
             aria-label={translate('gallery.videoReview.previewSettings')}
             disabled={props.disabled}
@@ -99,9 +110,7 @@ export function ReviewPreviewFrame(props: PreviewFrameProps) {
         <ContentToolbarButton
           ref={fullscreen.fullscreenButton}
           dataUi="gallery.videoReview.fullscreen"
-          tone="utility"
-          className="!absolute !h-8 !min-h-8 !w-8 !p-0 right-2 top-2 z-20 !bg-[var(--sniptale-color-surface-panel)]
-            opacity-70 hover:opacity-100 focus-visible:opacity-100"
+          className={`${previewOverlayButtonClassName} right-2`}
           title={label}
           aria-label={label}
           disabled={!fullscreen.fullscreen && (props.disabled || !document.fullscreenEnabled)}

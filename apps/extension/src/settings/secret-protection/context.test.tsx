@@ -2,7 +2,10 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { SyncProductStatus } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
 import { translate } from '../../platform/i18n';
+import { createSyncProductClient } from '../../platform/runtime-messaging/sync-product-client';
+import { createSyncConnectionController } from '../sections/capture/saving/sync-connection-controller';
 import type { SecretProtectionState, SecretProtectionStatus } from './controller';
 import {
   SettingsSecretProtectionProvider,
@@ -83,6 +86,69 @@ it('composes one shared controller and dialog for AI and WebDAV, using injected 
   );
   act(() => button?.click());
   expect(open).toHaveBeenCalledOnce();
+});
+it('holds a connected WebDAV credential update for fresh enrollment and verified unlock', async () => {
+  const read = Promise.withResolvers<unknown>();
+  mocks.send.mockReturnValueOnce(read.promise);
+  await render();
+  const connected: SyncProductStatus = {
+    connection: {
+      expected: { incarnation: '10000000-0000-4000-8000-000000000001', revision: 1 },
+      phase: 'paused',
+      rootUrl: 'https://dav.example/workspace/',
+      accountId: 'fixture',
+    },
+    workspace: null,
+    products: [],
+    workspaceJob: null,
+  };
+  const client = createSyncProductClient();
+  vi.spyOn(client, 'readStatus').mockResolvedValue({ kind: 'status', status: connected });
+  vi.spyOn(client, 'readCheckpointPolicy').mockResolvedValue({
+    kind: 'checkpoint-policy',
+    intervalMs: 300000,
+  });
+  vi.spyOn(client, 'subscribeToWorkspaceSettled').mockReturnValue(() => {});
+  const write = vi
+    .spyOn(client, 'updateConnectionAuthentication')
+    .mockResolvedValue({ kind: 'status', status: connected });
+  const controller = createSyncConnectionController({
+    client,
+    ensureUnlocked: () => state.ensureUnlocked('webdav'),
+    requestPermission: async () => false,
+    readLocalPresence: async () => false,
+    onChange: vi.fn(),
+  });
+  try {
+    await act(async () => controller.activate());
+    const saved = vi.fn();
+    const pending = controller.updateAuthentication(
+      { kind: 'basic', username: 'fixture', password: 'synthetic-password' },
+      saved
+    );
+    expect(write).not.toHaveBeenCalled();
+    const locked: SecretProtectionStatus = {
+      isEnabled: true,
+      isUnlocked: false,
+      mode: 'passphrase',
+      participants: { ai: false, webdav: true },
+    };
+    await act(async () => read.resolve({ success: true, secretProtectionStatus: locked }));
+    expect(state.dialog?.mode).toBe('unlock');
+    expect(write).not.toHaveBeenCalled();
+    mocks.send.mockResolvedValue({
+      success: true,
+      secretProtectionStatus: { ...locked, isUnlocked: true },
+    });
+    await act(async () => {
+      await state.handleUnlockSubmit('synthetic-passphrase');
+      await pending;
+    });
+    expect(write).toHaveBeenCalledOnce();
+    expect(saved).toHaveBeenCalledOnce();
+  } finally {
+    controller.dispose();
+  }
 });
 it('asks truthful global reset consent and focuses Cancel before any destructive command', async () => {
   await render();
@@ -234,7 +300,10 @@ it('refreshes native membership and lock state on route re-entry without a dupli
   expect(mocks.send).toHaveBeenCalledTimes(2);
   expect(state.status).toBeNull();
   expect(state.isLoading).toBe(true);
-  await expect(state.ensureUnlocked('ai')).rejects.toThrow();
+  const onStatusReady = vi.fn();
+  const waiting = state.ensureUnlocked('ai').then(onStatusReady);
+  await act(async () => {});
+  expect(onStatusReady).not.toHaveBeenCalled();
   await act(async () =>
     resolveFresh({
       success: true,
@@ -248,5 +317,6 @@ it('refreshes native membership and lock state on route re-entry without a dupli
   );
   expect(state.status?.isUnlocked).toBe(false);
   expect(state.status?.participants).toEqual({ ai: false, webdav: true });
-  await expect(state.ensureUnlocked('ai')).resolves.toBeUndefined();
+  await waiting;
+  expect(onStatusReady).toHaveBeenCalledOnce();
 });

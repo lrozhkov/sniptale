@@ -1,3 +1,5 @@
+import type { PhysicalDeleteIdbIssue } from '../../../contracts/diagnostics';
+
 export interface AssetRef {
   assetId: string;
   createdAt: number;
@@ -75,6 +77,7 @@ export interface ArchiveRestoreSession {
 /** Durable ownership and custody evidence for a complete or indexed retention read. */
 export interface AssetRetentionSnapshot {
   authorityValid: boolean;
+  authorityIssue?: PhysicalDeleteIdbIssue;
   archiveSessions: ArchiveRestoreSession[];
   embeddedBinaryMetadata: string[];
   expectedOwnerAssets: Map<string, string>;
@@ -114,9 +117,11 @@ export interface AssetReadyJournal<TPayload = unknown> {
 
 export interface AssetPublicationAdapter {
   domain: string;
+  /** Advisory notification after a standalone replay batch publishes this domain. */
+  onRecovered?: () => void;
   publish(
     journal: AssetReadyJournal,
     lifecyclePermit?: import('../infrastructure/mutation-barrier').DurableAssetLifecyclePermit,
     transitionPermit?: import('../infrastructure/mutation-barrier').PersistenceMutationTransitionPermit
-  ): Promise<void | 'defer'>;
+  ): Promise<void | 'defer' | 'discarded'>;
 }

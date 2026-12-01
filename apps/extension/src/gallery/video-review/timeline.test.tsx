@@ -7,6 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReviewAnchor } from '../../features/video/review/types';
 import { ReviewTimelineHoverGuide } from './timeline-hover';
 import { ReviewTimeline } from './timeline';
+import { ReviewTimelinePointerCaptureContext } from './use-review-selection';
 import * as i18n from '../../platform/i18n';
 import { useReviewTimelineNavigation, useReviewTimelineGeometry } from './timeline-geometry';
 vi.mock('../../platform/i18n', async (importOriginal) => ({
@@ -1071,6 +1072,36 @@ it('resizes a freeze duration through the shared end handle without moving its s
   expect(freeze).toMatchObject({ start: 1, end: 1, frameTime: 0.98, duration: 2 });
 });
 
+it('extends the final freeze with the keyboard when source boundaries are indexed', async () => {
+  const freeze = {
+    id: 'final-hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  };
+  const onFreezeDurationChange = vi.fn();
+  const { host } = renderTimeline({
+    duration: 4,
+    edits: [freeze],
+    boundaries: [0, 2, 4],
+    onFreezeDurationChange,
+  });
+  const handle = host.querySelector(
+    '[data-ui="gallery.videoReview.freezeBlock"] [data-edge="end"]'
+  )!;
+  await act(async () => {
+    handle.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true })
+    );
+  });
+  expect(onFreezeDurationChange).toHaveBeenCalledExactlyOnceWith(freeze, 3);
+});
+
 it('reports an unchanged visible source window once while the playhead traverses inserted time', () => {
   const onHistoryRange = vi.fn();
   const edits = [
@@ -1176,6 +1207,120 @@ it('resizes an interval inside freeze time, pauses before drafting and commits o
     result: { start: 1.5, end: 3 },
   });
   expect(geometry).toHaveBeenCalledOnce();
+});
+
+it('keeps live pointer capture to one geometry read on selection targets and zero on resize handles', () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 1,
+    end: 1,
+    requestedStart: 1,
+    requestedEnd: 1,
+    duration: 2,
+    frameTime: 0.98,
+    frameDuration: 0.04,
+  };
+  const timelinePointer = {
+    capture: vi.fn(),
+    move: vi.fn(),
+    release: vi.fn(),
+    clear: vi.fn(),
+  };
+  const props: Parameters<typeof ReviewTimeline>[0] = {
+    duration: 4,
+    time: 1,
+    resultTime: 2,
+    playing: false,
+    selection: { kind: 'point', time: 1 },
+    annotations: [],
+    edits: [freeze],
+    markers: [],
+    playbackRange: { start: 1, end: 1, result: { start: 1, end: 3 } },
+    onPlaybackRange: vi.fn(),
+    onSeek: vi.fn(),
+    onSelect: vi.fn(),
+    onPlay: vi.fn(),
+    onMarker: vi.fn(),
+    onComment: vi.fn(),
+  };
+  act(() =>
+    environment.root!.render(
+      <ReviewTimelinePointerCaptureContext.Provider value={timelinePointer}>
+        <ReviewTimeline {...props} />
+      </ReviewTimelinePointerCaptureContext.Provider>
+    )
+  );
+  const host = environment.host!;
+  const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+  const gutter = parseFloat(plane.style.getPropertyValue('--review-track-gutter'));
+  const geometry = vi.fn(() => new DOMRect(100, 0, 600 + gutter, 400));
+  Object.assign(plane, { getBoundingClientRect: geometry });
+
+  const rangeHandle = host.querySelector<HTMLElement>('[data-playback-range-edge="start"]')!;
+  Object.assign(rangeHandle, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  act(() =>
+    rangeHandle.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 300, button: 0 })
+    )
+  );
+  expect(geometry).toHaveBeenCalledOnce();
+  expect(timelinePointer.capture).not.toHaveBeenCalled();
+  expect(timelinePointer.clear).toHaveBeenCalled();
+
+  geometry.mockClear();
+  timelinePointer.capture.mockClear();
+  timelinePointer.clear.mockClear();
+
+  const freezeBody = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.freezeBlock"] button:not([data-edge])'
+  )!;
+  const freezePointerDown = new MouseEvent('pointerdown', {
+    bubbles: true,
+    clientX: 100 + gutter + 300,
+    button: 0,
+  });
+  Object.defineProperty(freezePointerDown, 'pointerId', { value: 7 });
+  act(() => freezeBody.dispatchEvent(freezePointerDown));
+  expect(geometry).toHaveBeenCalledOnce();
+  expect(timelinePointer.capture).toHaveBeenCalledExactlyOnceWith(7, 100 + gutter + 300, 3);
+  const stopBubble = (event: Event) => event.stopPropagation();
+  freezeBody.addEventListener('pointerup', stopBubble);
+  const freezePointerUp = new MouseEvent('pointerup', {
+    bubbles: true,
+    clientX: 100 + gutter + 300,
+    button: 0,
+  });
+  Object.defineProperty(freezePointerUp, 'pointerId', { value: 7 });
+  act(() => freezeBody.dispatchEvent(freezePointerUp));
+  freezeBody.removeEventListener('pointerup', stopBubble);
+  expect(timelinePointer.release).toHaveBeenCalledExactlyOnceWith(7);
+
+  geometry.mockClear();
+  timelinePointer.capture.mockClear();
+  timelinePointer.clear.mockClear();
+
+  const freezeBlock = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.freezeBlock"]'
+  )!;
+  Object.assign(freezeBlock, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const freezeEdge = freezeBlock.querySelector<HTMLElement>('[data-edge="end"]')!;
+  act(() =>
+    freezeEdge.dispatchEvent(
+      new MouseEvent('pointerdown', { bubbles: true, clientX: 100 + gutter + 300, button: 0 })
+    )
+  );
+  expect(geometry).not.toHaveBeenCalled();
+  expect(timelinePointer.capture).not.toHaveBeenCalled();
+  expect(timelinePointer.clear).toHaveBeenCalledOnce();
 });
 
 it('keeps event lane presentation asleep for seek-only parent updates and publishes the latest marker action', () => {
@@ -1290,4 +1435,480 @@ it('selects a freeze body without moving it or changing its duration on drag', a
   expect(onEdit).toHaveBeenCalledExactlyOnceWith(freeze);
   expect(onFreezeDurationChange).not.toHaveBeenCalled();
   expect(onChangeEdit).not.toHaveBeenCalled();
+});
+
+it.each([
+  { holdAt: 3, travel: 4, requested: { start: 4, end: 6 }, split: 7.5, placement: { split: 5.5 } },
+  { holdAt: 4, travel: 1, requested: { start: 3, end: 5 }, split: 4.5, placement: { split: 4.5 } },
+  {
+    holdAt: 4,
+    travel: 2.5,
+    requested: { start: 4, end: 6 },
+    split: 6,
+    placement: { split: 5.5, freezeStart: { freezeId: 'hold', offset: 0.5 } },
+  },
+  {
+    holdAt: 9,
+    travel: 6.5,
+    requested: { start: 8, end: 10 },
+    split: 10,
+    placement: { split: 9.5, displaySourceStart: 8.5 },
+  },
+])('keeps the transition width during a move near the hold at $holdAt', async (test) => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: test.holdAt,
+    end: test.holdAt,
+    requestedStart: test.holdAt,
+    requestedEnd: test.holdAt,
+    duration: 2,
+    frameTime: test.holdAt - 0.02,
+    frameDuration: 0.04,
+  };
+  const edit = {
+    id: 'join',
+    kind: 'transition' as const,
+    start: 2,
+    end: 4,
+    split: 3.5,
+    requestedStart: 2,
+    requestedEnd: 4,
+    effect: { type: 'dissolve' as const },
+  };
+  const change = vi.fn();
+  const { host } = renderTimeline({ duration: 10, edits: [freeze, edit], onChangeEdit: change });
+  const block = host.querySelector<HTMLElement>('[data-edit-kind="transition"]')!;
+  vi.spyOn(block.parentElement!, 'getBoundingClientRect').mockReturnValue(
+    new DOMRect(0, 0, 1200, 48)
+  );
+  Object.assign(block, {
+    setPointerCapture: vi.fn(),
+    hasPointerCapture: () => true,
+    releasePointerCapture: vi.fn(),
+  });
+  const drag = async (type: string, x: number) =>
+    act(async () => {
+      const event = new MouseEvent(type, { bubbles: true, clientX: x, button: 0, altKey: true });
+      Object.defineProperty(event, 'pointerId', { value: 1 });
+      block.dispatchEvent(event);
+    });
+  await drag('pointerdown', 260);
+  await drag('pointermove', 260 + test.travel * 100);
+  expect(Number.parseFloat(block.style.width)).toBeCloseTo((2 / 12) * 100);
+  expect(block.style.clipPath).toBe('');
+  if (test.holdAt === 4) expect(block.parentElement?.classList.contains('h-[60px]')).toBe(true);
+  expect(block.querySelector('[role="slider"]')?.getAttribute('aria-valuenow')).toBe(
+    String(test.split)
+  );
+  await drag('pointerup', 260 + test.travel * 100);
+  expect(change).toHaveBeenCalledExactlyOnceWith(
+    edit,
+    { kind: 'range', ...test.requested },
+    test.placement
+  );
+});
+
+it('releases hover intent once on lost capture, pointerup, or pointercancel only for the active pointer', () => {
+  const onHoverIntent = vi.fn();
+  const { host, props } = renderTimeline({
+    onHoverIntent,
+    zoomTrack: (
+      <div data-ui="gallery.videoReview.zoomLane">
+        <button
+          type="button"
+          data-focus-key="key-1"
+          onPointerDown={(event) => event.stopPropagation()}
+        />
+      </div>
+    ),
+  });
+  const key = host.querySelector<HTMLButtonElement>('[data-focus-key="key-1"]')!;
+  const dispatchPointer = (type: string, pointerId: number, button = 0) => {
+    const event = new MouseEvent(type, { bubbles: true, button });
+    Object.defineProperty(event, 'pointerId', { value: pointerId });
+    act(() => {
+      key.dispatchEvent(event);
+    });
+  };
+
+  dispatchPointer('pointerdown', 7);
+  expect(onHoverIntent.mock.calls).toEqual([[true]]);
+
+  dispatchPointer('pointerdown', 8);
+  dispatchPointer('lostpointercapture', 8);
+  dispatchPointer('pointerup', 8);
+  dispatchPointer('pointercancel', 8);
+  expect(onHoverIntent.mock.calls).toEqual([[true]]);
+
+  dispatchPointer('lostpointercapture', 7);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+  dispatchPointer('pointerup', 7);
+  dispatchPointer('pointercancel', 7);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+  expect(props.onSeek).not.toHaveBeenCalled();
+
+  onHoverIntent.mockClear();
+  dispatchPointer('pointerdown', 11);
+  dispatchPointer('pointerup', 11);
+  dispatchPointer('lostpointercapture', 11);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+
+  onHoverIntent.mockClear();
+  dispatchPointer('pointerdown', 12);
+  dispatchPointer('pointercancel', 12);
+  dispatchPointer('lostpointercapture', 12);
+  expect(onHoverIntent.mock.calls).toEqual([[true], [false]]);
+});
+
+it('operates the folded ReviewToolbar viewport popover with zoom, fit, keyboard, and outside dismiss', () => {
+  const layout = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect());
+  const scrollWidth = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset['ui'] === 'gallery.videoReview.toolbar') {
+        return this.dataset['viewportFolded'] === 'true' ? 760 : 920;
+      }
+      return 0;
+    });
+  const outside = document.createElement('button');
+  outside.type = 'button';
+  document.body.appendChild(outside);
+  document.body.appendChild(environment.host!);
+  const { host } = renderTimeline();
+  try {
+    const toolbar = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.toolbar"]')!;
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+    )!;
+    const inlineViewport = host.querySelector<HTMLElement>('[data-toolbar-viewport]')!;
+    const getPopover = () =>
+      document.querySelector<HTMLElement>('[data-ui="gallery.videoReview.viewportPopover"]');
+
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(toolbar.dataset['viewportMenuOpen']).toBeUndefined();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(getPopover()).toBeNull();
+
+    // Open by click: mounts portal dialog, hides inline viewport controls, focuses zoom slider.
+    act(() => trigger.click());
+    const popover = getPopover()!;
+    expect(popover).not.toBeNull();
+    expect(popover.getAttribute('role')).toBe('dialog');
+    expect(toolbar.dataset['viewportMenuOpen']).toBe('true');
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    expect(inlineViewport.querySelector('input[type="range"]')).toBeNull();
+
+    const slider = popover.querySelector<HTMLInputElement>(
+      '[aria-label="videoEditor.timeline.zoom"]'
+    )!;
+    const fit = popover.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.fit"]')!;
+    expect(document.activeElement).toBe(slider);
+
+    // Native range zoom and Fit work inside the popover.
+    changeZoom(popover, '50');
+    expect(slider.valueAsNumber).toBeCloseTo(50);
+    act(() => fit.click());
+    expect(slider.valueAsNumber).toBe(0);
+
+    // Escape closes the popover and returns focus to the trigger.
+    act(() =>
+      slider.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      )
+    );
+    expect(getPopover()).toBeNull();
+    expect(toolbar.dataset['viewportMenuOpen']).toBeUndefined();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+
+    // ArrowDown reopens; Shift+Tab at first focusable closes and returns focus to trigger.
+    act(() =>
+      trigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })
+      )
+    );
+    const reopened = getPopover()!;
+    expect(reopened).not.toBeNull();
+    const reopenedSlider = reopened.querySelector<HTMLInputElement>(
+      '[aria-label="videoEditor.timeline.zoom"]'
+    )!;
+    expect(document.activeElement).toBe(reopenedSlider);
+    act(() =>
+      reopenedSlider.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Tab',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      )
+    );
+    expect(getPopover()).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    // Inside pointerdown keeps popover open; outside pointerdown dismisses without stealing focus.
+    act(() => trigger.click());
+    const thirdPopover = getPopover()!;
+    expect(thirdPopover).not.toBeNull();
+    act(() => thirdPopover.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    expect(getPopover()).not.toBeNull();
+    act(() => outside.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    expect(getPopover()).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).not.toBe(trigger);
+  } finally {
+    outside.remove();
+    host.remove();
+    scrollWidth.mockRestore();
+    layout.mockRestore();
+  }
+});
+
+it('transfers viewport focus on resize and Escape after widening', async () => {
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  const observers: Array<{ callback: ResizeObserverCallback; targets: Set<Element> }> = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      private entry: { callback: ResizeObserverCallback; targets: Set<Element> };
+      constructor(callback: ResizeObserverCallback) {
+        this.entry = { callback, targets: new Set() };
+        observers.push(this.entry);
+      }
+      observe(target: Element) {
+        this.entry.targets.add(target);
+      }
+      unobserve(target: Element) {
+        this.entry.targets.delete(target);
+      }
+      disconnect() {
+        this.entry.targets.clear();
+      }
+    }
+  );
+  let available = 1200;
+  const clientWidth = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      return this.dataset['ui'] === 'gallery.videoReview.toolbar' ? available : 800;
+    });
+  const scrollWidth = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      if (this.dataset['ui'] === 'gallery.videoReview.toolbar') {
+        return this.dataset['viewportFolded'] === 'true' ? 760 : 920;
+      }
+      return 0;
+    });
+  const layout = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockReturnValue(new DOMRect());
+  document.body.appendChild(environment.host!);
+  const { host } = renderTimeline();
+  const toolbar = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.toolbar"]')!;
+  const inlineViewport = host.querySelector<HTMLElement>('[data-toolbar-viewport]')!;
+  const trigger = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+  )!;
+  const play = host.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.play"]')!;
+  const getInlineZoom = () =>
+    inlineViewport.querySelector<HTMLInputElement>('[aria-label="videoEditor.timeline.zoom"]');
+  const getPopover = () =>
+    document.querySelector<HTMLElement>('[data-ui="gallery.videoReview.viewportPopover"]');
+  const resizeToolbar = (nextWidth: number) => {
+    available = nextWidth;
+    const boxSize: ResizeObserverSize = { inlineSize: nextWidth, blockSize: 40 };
+    const entry: ResizeObserverEntry = {
+      target: toolbar,
+      contentRect: new DOMRect(0, 0, nextWidth, 40),
+      borderBoxSize: [boxSize],
+      contentBoxSize: [boxSize],
+      devicePixelContentBoxSize: [boxSize],
+    };
+    act(() => {
+      for (const observer of observers) {
+        if (!observer.targets.has(toolbar)) continue;
+        observer.callback([entry], { observe() {}, unobserve() {}, disconnect() {} });
+      }
+    });
+  };
+
+  try {
+    // Starts wide (unfolded): focusing inline zoom and narrowing transfers focus to the trigger.
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    const inlineZoom = getInlineZoom()!;
+    inlineZoom.focus();
+    expect(document.activeElement).toBe(inlineZoom);
+
+    resizeToolbar(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(trigger);
+
+    // Widening back transfers focus from the trigger to the inline zoom range.
+    resizeToolbar(1200);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(getInlineZoom());
+
+    // Unrelated toolbar controls never lose focus across fold transitions.
+    play.focus();
+    expect(document.activeElement).toBe(play);
+    resizeToolbar(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(play);
+    resizeToolbar(1200);
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(play);
+
+    // Popup stays open across widening; Escape restores to trigger and subsequent fit transfers to inline zoom.
+    resizeToolbar(800);
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    act(() => trigger.click());
+    const popover = getPopover()!;
+    expect(popover).not.toBeNull();
+    const popoverSlider = popover.querySelector<HTMLInputElement>(
+      '[aria-label="videoEditor.timeline.zoom"]'
+    )!;
+    expect(document.activeElement).toBe(popoverSlider);
+
+    resizeToolbar(1200);
+    expect(getPopover()).not.toBeNull();
+    expect(toolbar.dataset['viewportFolded']).toBe('true');
+    expect(document.activeElement).toBe(popoverSlider);
+
+    await act(async () => {
+      popoverSlider.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(getPopover()).toBeNull();
+    expect(toolbar.dataset['viewportFolded']).toBeUndefined();
+    expect(document.activeElement).toBe(getInlineZoom());
+  } finally {
+    host.remove();
+    clientWidth.mockRestore();
+    scrollWidth.mockRestore();
+    layout.mockRestore();
+  }
+});
+
+it('maps anchored keyboard/mouse markers onto source axis in Cut-only mode without shifting', async () => {
+  const { resolveReviewInteractions } =
+    await import('../../features/video/review/interaction-timeline');
+  const markers = resolveReviewInteractions([], {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 4.7, end: 5.6, offset: 0, rate: 1 }],
+        id: 'k-across',
+        family: 'keyboard',
+        start: 4.7,
+        end: 5.6,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.2, end: 9.0, offset: 0, rate: 1 }],
+        id: 'k-after',
+        family: 'keyboard',
+        start: 8.2,
+        end: 9.0,
+        label: 'Cmd+P',
+        keys: ['Meta', 'P'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  });
+  const { host } = renderTimeline({
+    duration: 12,
+    time: 0,
+    edits: [{ id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 }],
+    markers,
+  });
+  expect(
+    host.querySelectorAll(
+      '[data-review-track="keyboard"] [data-ui="gallery.videoReview.historyCluster"]'
+    )
+  ).toHaveLength(0);
+  const afterEl = host.querySelector(
+    '[data-review-track="keyboard"] [data-review-action-key="telemetry:action:k-after"]'
+  );
+  const insideEl = host.querySelector(
+    '[data-review-track="keyboard"] [data-review-action-key="telemetry:action:k-inside"]'
+  );
+  const acrossEl = host.querySelector(
+    '[data-review-track="keyboard"] [data-review-action-key="telemetry:action:k-across"]'
+  );
+  expect(Number(insideEl?.getAttribute('data-review-snap-start'))).toBeCloseTo(2.4, 5);
+  expect(Number(acrossEl?.getAttribute('data-review-snap-start'))).toBeCloseTo(4.7, 5);
+  expect(Number(afterEl?.getAttribute('data-review-snap-start'))).toBeCloseTo(8.2, 5);
+  expect(Number(afterEl?.getAttribute('data-review-snap-end'))).toBeCloseTo(9, 5);
+});
+
+it('maps anchored markers onto source coordinates even after the last Speed or Freeze edit is removed', async () => {
+  const { resolveReviewInteractions } =
+    await import('../../features/video/review/interaction-timeline');
+  // Authored at result [4, 4.2] under 2x Speed -> source [8, 8.4], then all edits removed (edits = []).
+  const markers = resolveReviewInteractions([], {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8, end: 8.4, offset: 0, rate: 2 }],
+        id: 'k-speed-removed',
+        family: 'keyboard',
+        start: 4,
+        end: 4.2,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  });
+  const onMarker = vi.fn();
+  const { host } = renderTimeline({
+    duration: 12,
+    time: 0,
+    edits: [],
+    markers,
+    onMarker,
+  });
+  const el = host.querySelector<HTMLButtonElement>(
+    '[data-review-track="keyboard"] [data-review-action-key="telemetry:action:k-speed-removed"]'
+  );
+  expect(el).not.toBeNull();
+  expect(Number(el?.getAttribute('data-review-snap-start'))).toBeCloseTo(8, 5);
+  expect(Number(el?.getAttribute('data-review-snap-end'))).toBeCloseTo(8.4, 5);
+  act(() => {
+    el!.click();
+  });
+  expect(onMarker).toHaveBeenCalledWith(markers[0]);
 });

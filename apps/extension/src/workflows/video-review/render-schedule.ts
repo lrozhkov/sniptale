@@ -23,19 +23,19 @@ export function reviewRenderFrameSchedule(
     .filter((part) => part.kind !== 'cut')
     .flatMap((segment) =>
       (ranges ?? [{ start: segment.resultStart, end: segment.resultEnd }]).flatMap((range) => {
-        const startFrame = Math.max(0, Math.ceil((range.start - segment.resultStart) * fps - 1e-9));
+        // A sparse probe shares one output clock, even when edits split a sample window.
+        const origin = ranges ? 0 : segment.resultStart;
+        const start = Math.max(range.start, segment.resultStart);
+        const startFrame = Math.ceil((start - origin) * fps - 1e-9);
         const end = Math.min(range.end, segment.resultEnd);
-        const count = Math.max(0, Math.ceil((end - segment.resultStart) * fps - 1e-9) - startFrame);
+        const count = Math.max(0, Math.ceil((end - origin) * fps - 1e-9) - startFrame);
         if (!count) return [];
         return [
           {
             segment,
-            timestamps: Array.from(
-              { length: count },
-              (_, k) => segment.resultStart + (startFrame + k) / fps
-            ),
+            timestamps: Array.from({ length: count }, (_, k) => origin + (startFrame + k) / fps),
             sourceTimes: Array.from({ length: count }, (_, k) =>
-              reviewSegmentSourceTime(segment, segment.resultStart + (startFrame + k) / fps)
+              reviewSegmentSourceTime(segment, origin + (startFrame + k) / fps)
             ),
           },
         ];

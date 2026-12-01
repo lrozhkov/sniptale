@@ -22,11 +22,15 @@ function KeyChoice({
   excluded,
   onChange,
   adding = false,
+  autoFocus = false,
+  onCancel,
 }: {
   value: string;
   excluded: readonly string[];
   onChange(value: string): void;
   adding?: boolean;
+  autoFocus?: boolean | undefined;
+  onCancel?: (() => void) | undefined;
 }) {
   useAppLocale();
   const [open, setOpen] = useState(false),
@@ -61,6 +65,9 @@ function KeyChoice({
     input.current?.focus({ preventScroll: true });
   };
   useEffect(() => {
+    if (autoFocus) input.current?.focus({ preventScroll: true });
+  }, [autoFocus]);
+  useEffect(() => {
     if (open)
       menuRef.current
         ?.querySelector<HTMLElement>(`[data-key-active="true"]`)
@@ -85,7 +92,11 @@ function KeyChoice({
         aria-activedescendant={open && options[active] ? `${id}-${active}` : undefined}
         value={open ? query : (chosen?.label ?? value)}
         placeholder={translate(
-          adding ? 'gallery.videoReview.addChordKey' : 'gallery.videoReview.searchChordKey'
+          adding
+            ? 'gallery.videoReview.addChordKey'
+            : !value && !open
+              ? 'gallery.videoReview.chooseChordKey'
+              : 'gallery.videoReview.searchChordKey'
         )}
         className="sniptale-input-compact"
         onClick={() => {
@@ -125,10 +136,16 @@ function KeyChoice({
               setQuery('');
               setActive(-1);
             }
-          } else if (event.key === 'Escape' && open) {
-            event.preventDefault();
-            event.stopPropagation();
-            setOpen(false);
+          } else if (event.key === 'Escape') {
+            if (open) {
+              event.preventDefault();
+              event.stopPropagation();
+              setOpen(false);
+            } else if (onCancel) {
+              event.preventDefault();
+              event.stopPropagation();
+              onCancel();
+            }
           } else if (event.key === 'Tab') setOpen(false);
         }}
       />
@@ -215,37 +232,51 @@ export function ReviewKeyboardChord({
   label,
   keys,
   onChange,
+  autoFocus = false,
+  onCancel,
 }: {
   label: string;
   keys?: readonly string[] | undefined;
   onChange(label: string, keys: string[]): void;
+  autoFocus?: boolean | undefined;
+  onCancel?: (() => void) | undefined;
 }) {
   const values = reviewChordKeys(label, keys);
   const change = (next: string[]) => {
     if (next.length && next.length <= 8) onChange(reviewChordLabel(next), next);
   };
   return (
-    <div className="space-y-1.5" data-ui="gallery.videoReview.keyboardChord">
+    <div
+      className="space-y-1.5"
+      data-ui="gallery.videoReview.keyboardChord"
+      data-pending={values.length === 0 ? 'true' : undefined}
+    >
       <InspectorParameterRow label={translate('gallery.videoReview.keyCombination')} stacked>
         <div className="sniptale-parameter-stack">
-          {values.map((value, index) => (
+          {(values.length ? values : ['']).map((value, index) => (
             <div className="sniptale-text-compound" key={index}>
               <KeyChoice
                 value={value}
-                excluded={values.filter((_, i) => i !== index)}
-                onChange={(v) => change(values.map((k, i) => (i === index ? v : k)))}
+                excluded={values.length ? values.filter((_, i) => i !== index) : []}
+                autoFocus={!values.length && autoFocus}
+                onCancel={!values.length ? onCancel : undefined}
+                onChange={(v) =>
+                  change(values.length ? values.map((k, i) => (i === index ? v : k)) : [v])
+                }
               />
-              <ReviewButton
-                label={translate('gallery.videoReview.removeChordKey')}
-                className={reviewIconButtonClassName}
-                disabled={values.length === 1}
-                onClick={() => change(values.filter((_, i) => i !== index))}
-              >
-                <X size={14} />
-              </ReviewButton>
+              {values.length ? (
+                <ReviewButton
+                  label={translate('gallery.videoReview.removeChordKey')}
+                  className={reviewIconButtonClassName}
+                  disabled={values.length === 1}
+                  onClick={() => change(values.filter((_, i) => i !== index))}
+                >
+                  <X size={14} />
+                </ReviewButton>
+              ) : null}
             </div>
           ))}
-          {values.length < 8 ? (
+          {values.length > 0 && values.length < 8 ? (
             <div className="sniptale-text-compound">
               <KeyChoice
                 value=""

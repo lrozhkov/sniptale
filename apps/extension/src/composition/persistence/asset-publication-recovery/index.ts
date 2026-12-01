@@ -1,6 +1,7 @@
 import { recoverNativeRecordingHistories } from '../recordings/native-history/recovery';
 import { retireJournalRecordingEventStages } from '../recordings/recording-events/staging';
-import { prepareAssetReadyClaimIndex } from '../assets/opfs-store';
+import { publishMediaHubLibraryChanged } from '../../../features/media-hub/events';
+import { prepareAssetReadyClaimIndex, probeAssetObjectIds } from '../assets/opfs-store';
 import { syncReplicaPublicationAdapter } from '../sync-capture/replica-publication';
 import { recordingCursorTrajectoryPublicationAdapter } from '../recordings/telemetry';
 import { retireJournalCursorTrajectoryStages } from '../recordings/cursor-trajectory/staging';
@@ -9,7 +10,12 @@ import { createMaintenanceLog } from '../library-lifecycle/maintenance-log';
 import {
   completePhysicalDeleteOperations,
   readPhysicalDeleteAuthority,
+  type PhysicalDeleteReplayResult,
 } from '../assets/operations';
+import {
+  createPhysicalDeleteReplayDiagnostics,
+  type PhysicalDeleteReplayDiagnostics,
+} from '../assets/physical-delete-diagnostics';
 import { runStorageStartupPhase } from '../infrastructure/startup-diagnostics';
 import { sameMediaSource } from '../media-library/dependencies';
 import { readImageSourceClaims } from '../media-library/deletion-index';
@@ -60,6 +66,10 @@ import {
 } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import {
+  abortIndexedDbMutation,
+  readUntilIndexedDbTransactionEnds,
+} from '../infrastructure/indexed-db/transaction';
+import {
   runWithDurableAssetLifecycleLock,
   runWithDurableAssetOperationRecovery,
   type DurableAssetOperationPermit,
@@ -80,10 +90,17 @@ import { editorVectorPublicationAdapter } from '../vector-elements';
 import { imageWorkspacePublicationAdapter } from '../image-aggregates/mutations';
 import { videoProjectWorkspacePublicationAdapter } from '../projects/workspace-commit';
 import { webSnapshotPublicationAdapter } from '../web-snapshots/publication';
+import { repairWebSnapshotAssetReferences } from '../web-snapshots/retention-repair';
 export { auditDurableAssets, collectOrphanAssetObjects } from './audit';
 import { collectOrphanAssetObjects } from './audit';
 
 const maintenanceLog = createMaintenanceLog();
+const INITIAL_PHYSICAL_DELETE_RETRY_MS = 30_000;
+const MAX_PHYSICAL_DELETE_RETRY_MS = 300_000;
+const MAX_DELETE_PORTION_OPERATIONS = 16;
+const MAX_DELETE_PORTION_CANDIDATES = 32;
+// Advisory scheduling only. A new runtime can always recheck the durable queue.
+let physicalDeleteRetry: { delayMs: number; at: number } | undefined;
 
 async function restorePreviousRecord(
   store: { put(value: unknown): Promise<unknown> },
@@ -372,52 +389,273 @@ async function deleteOperation(operationId: string): Promise<void> {
 
 /** Settle absent targets and replay existing bytes before any compensation changes authority. */
 async function replayPendingPhysicalDeletes(
-  operations: unknown[],
-  lifecyclePermit: DurableAssetLifecyclePermit
-): Promise<void> {
-  const physicalDeletes = operations.flatMap((raw) => {
-    const operation = parsePhysicalDeleteAssetOperation(raw);
-    return operation ? [operation] : [];
-  });
-  // An absent object already satisfies its delete intent, even if unrelated metadata is invalid.
-  // Enumeration failure propagates: an unavailable directory is not evidence of absence.
-  if (physicalDeletes.length) {
-    const objects = new Set(await listAssetObjectIds());
-    const pending: PhysicalDeleteAssetOperation[] = [];
-    for (const operation of physicalDeletes) {
-      const assetIds = operation.assetIds.filter((id) => objects.has(id));
-      if (assetIds.length || operation.privateSources?.length)
-        pending.push({ ...operation, assetIds });
-      else {
-        await deleteOperation(operation.operationId);
-        void maintenanceLog.append({
-          operation: 'physical-delete',
-          code: 'absent',
-          counts: { absent: operation.assetIds.length },
-        });
-      }
+  physicalDeletes: readonly PhysicalDeleteAssetOperation[],
+  lifecyclePermit: DurableAssetLifecyclePermit,
+  diagnostics: PhysicalDeleteReplayDiagnostics,
+  probeSelectedObjects = false
+): Promise<PhysicalDeleteReplayResult> {
+  if (!physicalDeletes.length) return 'checked';
+  diagnostics.inventory(physicalDeletes);
+  const inventory = await diagnostics.measure('opfsMs', async () =>
+    probeSelectedObjects
+      ? probeAssetObjectIds(
+          physicalDeletes.flatMap((operation) => [
+            ...operation.assetIds,
+            ...(operation.privateSources ?? []).map((source) => source.expectedAssetId),
+            ...(operation.vectorDefinitions ?? []).map((source) => source.expectedAssetId),
+          ])
+        )
+      : { present: await listAssetObjectIds(), unavailable: [] }
+  );
+  const objects = new Set(inventory.present);
+  const unavailable = new Set(inventory.unavailable);
+  for (const id of unavailable) diagnostics.outcome(id, 'failed');
+  if (unavailable.size)
+    diagnostics.detail({
+      operation: 'physical-delete',
+      code: 'delete-failed',
+      counts: { failed: unavailable.size },
+    });
+  const pending: PhysicalDeleteAssetOperation[] = [];
+  for (const operation of physicalDeletes) {
+    const assetIds = operation.assetIds.filter((id) => {
+      const present = objects.has(id) || unavailable.has(id);
+      if (!present) diagnostics.outcome(id, 'absent');
+      return present;
+    });
+    if (assetIds.length || operation.privateSources?.length || operation.vectorDefinitions?.length)
+      pending.push({ ...operation, assetIds });
+    else {
+      await diagnostics.measure('idbMs', () => deleteOperation(operation.operationId));
+      diagnostics.detail({
+        operation: 'physical-delete',
+        code: 'absent',
+        counts: { absent: operation.assetIds.length },
+      });
     }
-    // No snapshot escapes this batch or crosses compensation/publication graph mutations.
-    if (pending.length)
-      await runStorageStartupPhase('asset-physical-delete-replay', () =>
-        completePhysicalDeleteOperations(pending, lifecyclePermit)
-      );
+  }
+  // No snapshot escapes this batch or crosses compensation/publication graph mutations.
+  if (!pending.length) return 'checked';
+  return runStorageStartupPhase('asset-physical-delete-replay', () =>
+    completePhysicalDeleteOperations(
+      pending,
+      lifecyclePermit,
+      diagnostics,
+      unavailable.size ? unavailable : undefined
+    )
+  );
+}
+
+function deleteCandidateCount(raw: unknown): number {
+  if (!isRecord(raw) || raw['kind'] !== 'physical-delete' || raw['status'] !== 'pending') return 0;
+  return ['privateSources', 'vectorDefinitions', 'assetIds'].reduce((sum, field) => {
+    const values = raw[field];
+    return sum + (Array.isArray(values) ? values.length : 0);
+  }, 0);
+}
+
+/** Rewrite queue metadata atomically under the recovery gate, without holding the lifecycle lock. */
+async function partitionOversizedDeleteOperation(
+  operationId: string,
+  signal: AbortSignal
+): Promise<string[]> {
+  return runWithIndexedDbMutation(async (db) => {
+    if (signal.aborted) return [];
+    const tx = db.transaction(ASSET_OPERATIONS_STORE, 'readwrite');
+    const store = tx.objectStore(ASSET_OPERATIONS_STORE);
+    try {
+      const raw: unknown = await store.get(operationId);
+      const current = parsePhysicalDeleteAssetOperation(raw);
+      if (!current || deleteCandidateCount(raw) <= MAX_DELETE_PORTION_CANDIDATES) {
+        await tx.done;
+        return current ? [operationId] : [];
+      }
+
+      const operationIds: string[] = [];
+      let privateOffset = 0;
+      let vectorOffset = 0;
+      let assetOffset = 0;
+      let left = deleteCandidateCount(current);
+      do {
+        const privateSources = (current.privateSources ?? []).slice(
+          privateOffset,
+          privateOffset + MAX_DELETE_PORTION_CANDIDATES
+        );
+        const vectorCapacity = MAX_DELETE_PORTION_CANDIDATES - privateSources.length;
+        const vectorDefinitions = (current.vectorDefinitions ?? []).slice(
+          vectorOffset,
+          vectorOffset + vectorCapacity
+        );
+        const assetCapacity = vectorCapacity - vectorDefinitions.length;
+        const assetIds = current.assetIds.slice(assetOffset, assetOffset + assetCapacity);
+        privateOffset += privateSources.length;
+        vectorOffset += vectorDefinitions.length;
+        assetOffset += assetIds.length;
+        const last = left <= MAX_DELETE_PORTION_CANDIDATES;
+        const operation = {
+          ...(last ? current : buildPhysicalDeleteOperation(assetIds)),
+          assetIds,
+          privateSources,
+          vectorDefinitions,
+        };
+        if (last) await store.put(operation);
+        else await store.add(operation);
+        operationIds.push(operation.operationId);
+        left -= MAX_DELETE_PORTION_CANDIDATES;
+      } while (left > 0);
+      await tx.done;
+      return operationIds;
+    } catch (error) {
+      return abortIndexedDbMutation(tx, error);
+    }
+  });
+}
+
+async function readGalleryDeletePortion(
+  operationIds: readonly string[],
+  start: number
+): Promise<{ operations: PhysicalDeleteAssetOperation[]; next: number; oversized?: string }> {
+  return runWithIndexedDbMutation((db) => {
+    const tx = db.transaction(ASSET_OPERATIONS_STORE, 'readonly');
+    return readUntilIndexedDbTransactionEnds(tx, async () => {
+      const store = tx.objectStore(ASSET_OPERATIONS_STORE);
+      const operations: PhysicalDeleteAssetOperation[] = [];
+      const end = Math.min(start + MAX_DELETE_PORTION_OPERATIONS, operationIds.length);
+      let remaining = MAX_DELETE_PORTION_CANDIDATES;
+      let next = start;
+      while (next < end && remaining > 0) {
+        const id = operationIds[next]!;
+        const raw: unknown = await store.get(id);
+        const count = deleteCandidateCount(raw);
+        if (count > remaining) {
+          if (next === start) return { operations, next, oversized: id };
+          break;
+        }
+        remaining -= count;
+        const operation = parsePhysicalDeleteAssetOperation(raw);
+        if (operation) operations.push(operation);
+        next++;
+      }
+      return { operations, next };
+    });
+  });
+}
+
+function rememberPhysicalDeleteResult(
+  result: PhysicalDeleteReplayResult,
+  automatic: boolean
+): void {
+  if (result === 'checked') physicalDeleteRetry = undefined;
+  if (automatic && result === 'global-refusal') {
+    const delayMs = physicalDeleteRetry
+      ? Math.min(physicalDeleteRetry.delayMs * 2, MAX_PHYSICAL_DELETE_RETRY_MS)
+      : INITIAL_PHYSICAL_DELETE_RETRY_MS;
+    physicalDeleteRetry = { delayMs, at: performance.now() + delayMs };
   }
 }
 
+function physicalDeleteRetryIsDue(): boolean {
+  return !physicalDeleteRetry || performance.now() >= physicalDeleteRetry.at;
+}
+
+async function readPendingGalleryDeleteKeys(): Promise<string[]> {
+  const startedAt = performance.now();
+  try {
+    const keys = await runStorageStartupPhase('asset-operation-list', () =>
+      runWithIndexedDbMutation((db) =>
+        db.getAllKeysFromIndex(ASSET_OPERATIONS_STORE, 'status', 'pending')
+      )
+    );
+    return keys.filter((key) => typeof key === 'string');
+  } catch (error) {
+    void maintenanceLog.append({
+      operation: 'physical-delete',
+      code: 'failed',
+      idbMs: Math.round(performance.now() - startedAt),
+    });
+    throw error;
+  }
+}
+
+async function replayGalleryPhysicalDeletes(signal: AbortSignal): Promise<void> {
+  if (signal.aborted || !physicalDeleteRetryIsDue()) return;
+  let operationIds = await readPendingGalleryDeleteKeys();
+  let next = 0;
+  while (next < operationIds.length && !signal.aborted) {
+    const lockRequestedAt = performance.now();
+    let oversized: string | undefined;
+    const result = await runWithDurableAssetLifecycleLock(async (permit) => {
+      if (signal.aborted) return 'busy';
+      const diagnostics = createPhysicalDeleteReplayDiagnostics(lockRequestedAt);
+      let failed = true;
+      try {
+        const portion = await diagnostics.measure('idbMs', () =>
+          readGalleryDeletePortion(operationIds, next)
+        );
+        next = portion.next;
+        oversized = portion.oversized;
+        const outcome = signal.aborted
+          ? 'busy'
+          : await replayPendingPhysicalDeletes(portion.operations, permit, diagnostics, true);
+        failed = false;
+        return outcome;
+      } finally {
+        const summary = diagnostics.summary(failed);
+        if (summary) void maintenanceLog.append(summary);
+        diagnostics.appendDetails(maintenanceLog.append);
+      }
+    });
+    if (result !== 'checked') {
+      rememberPhysicalDeleteResult(result, true);
+      return;
+    }
+    if (oversized && !signal.aborted) {
+      const partitions = await partitionOversizedDeleteOperation(oversized, signal);
+      operationIds = operationIds.slice(0, next).concat(partitions, operationIds.slice(next + 1));
+    }
+  }
+  if (!signal.aborted) rememberPhysicalDeleteResult('checked', true);
+}
+
 async function recoverBackupRestoreOperations(
-  lifecyclePermit: DurableAssetLifecyclePermit
+  lifecyclePermit: DurableAssetLifecyclePermit,
+  lockRequestedAt: number,
+  automatic: boolean,
+  deferDeleteReplay: boolean
 ): Promise<void> {
-  const operations = await runStorageStartupPhase('asset-operation-list', () =>
-    runWithIndexedDbMutation(async (db) => db.getAll(ASSET_OPERATIONS_STORE))
-  );
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(lockRequestedAt);
+  let operations: unknown[];
+  let failed = true;
+  try {
+    operations = await diagnostics.measure('idbMs', () =>
+      runStorageStartupPhase('asset-operation-list', () =>
+        runWithIndexedDbMutation(async (db) => db.getAll(ASSET_OPERATIONS_STORE))
+      )
+    );
+    if (!deferDeleteReplay && (!automatic || physicalDeleteRetryIsDue())) {
+      const physicalDeletes = operations.flatMap((raw) => {
+        const operation = parsePhysicalDeleteAssetOperation(raw);
+        return operation ? [operation] : [];
+      });
+      const result = await replayPendingPhysicalDeletes(
+        physicalDeletes,
+        lifecyclePermit,
+        diagnostics
+      );
+      rememberPhysicalDeleteResult(result, automatic);
+    }
+    failed = false;
+  } finally {
+    const summary = diagnostics.summary(failed);
+    if (summary) void maintenanceLog.append(summary);
+    // Keep the summary within the offscreen Port budget even when detail rows fill it.
+    diagnostics.appendDetails(maintenanceLog.append);
+  }
   const byId = new Map<string, AssetOperation>();
   const blockedCompensations = new Set<string>();
   const archiveSessions = new Map<string, ArchiveRestoreSession>();
   const archiveSessionsWithAmbiguousJournals = new Set<string>();
-  await replayPendingPhysicalDeletes(operations, lifecyclePermit);
   for (const raw of operations) {
-    if (parsePhysicalDeleteAssetOperation(raw)) continue;
     const archiveSession = parseArchiveRestoreSession(raw);
     if (archiveSession) {
       archiveSessions.set(archiveSession.operationId, archiveSession);
@@ -551,17 +789,26 @@ async function recoverBackupRestoreOperations(
 async function recoverPublications(
   permit: DurableAssetOperationPermit | undefined,
   transitionPermit: PersistenceMutationTransitionPermit | undefined,
-  collectOrphans: boolean
+  collectOrphans: boolean,
+  gallerySignal?: AbortSignal
 ): Promise<number> {
+  if (gallerySignal?.aborted) return 0;
   // Cold database admission reserves the exclusive transition gate; it must settle before
   // the durable operation and lifecycle locks are held or nested IndexedDB mutations would
   // queue it behind this context's own holds.
-  await initDB();
+  const db = await initDB();
+  // A failed repair leaves the legacy marker as evidence for the existing fail-closed deletion.
+  const snapshotsQuarantined = await repairWebSnapshotAssetReferences(db, gallerySignal).catch(
+    () => false
+  );
   return runStorageStartupPhase('asset-recovery', () =>
     runWithDurableAssetOperationRecovery(permit, async () => {
+      if (gallerySignal?.aborted) return 0;
       await runStorageStartupPhase('asset-writing-cleanup', () =>
         runWithDurableAssetLifecycleLock(async (lifecyclePermit) => {
+          if (gallerySignal?.aborted) return;
           await prepareAssetReadyClaimIndex(lifecyclePermit);
+          if (snapshotsQuarantined) return;
           return collectQuiescentWritingObjects(
             {},
             async (assetId) => {
@@ -570,37 +817,66 @@ async function recoverPublications(
                 undefined,
                 lifecyclePermit
               );
-              const state = authority(assetId);
+              const state = authority?.(assetId) ?? 'invalid';
               return state === 'invalid' || state === 'mismatch' ? null : state !== 'unowned';
             },
             lifecyclePermit
           );
         })
       );
-      await runStorageStartupPhase('asset-backup-recovery', () =>
-        runWithDurableAssetLifecycleLock((permit) => recoverBackupRestoreOperations(permit))
-      );
-      const recovered = await runStorageStartupPhase('asset-publication-replay', () =>
-        recoverStandaloneAssetPublications(
-          [
-            recordingAssetPublicationAdapter,
-            recordingCursorTrajectoryPublicationAdapter,
-            projectAssetPublicationAdapter,
-            projectExportPublicationAdapter,
-            scenarioAssetPublicationAdapter,
-            scenarioHtmlPublicationAdapter,
-            imageWorkspacePublicationAdapter,
-            videoProjectWorkspacePublicationAdapter,
-            editorVectorPublicationAdapter,
-            webSnapshotPublicationAdapter,
-            syncReplicaPublicationAdapter,
-          ],
-          transitionPermit
-        )
-      );
-      const nativeRecovered = await recoverNativeRecordingHistories(transitionPermit);
-      if (collectOrphans) await collectOrphanAssetObjects();
-      return recovered + nativeRecovered;
+      if (gallerySignal && !snapshotsQuarantined) await replayGalleryPhysicalDeletes(gallerySignal);
+      if (gallerySignal?.aborted) return 0;
+      await runStorageStartupPhase('asset-backup-recovery', () => {
+        const lockRequestedAt = performance.now();
+        return runWithDurableAssetLifecycleLock((permit) => {
+          if (gallerySignal?.aborted) return;
+          return recoverBackupRestoreOperations(
+            permit,
+            lockRequestedAt,
+            !collectOrphans,
+            !!gallerySignal || snapshotsQuarantined
+          );
+        });
+      });
+      if (gallerySignal?.aborted) return 0;
+      let galleryChanged = false;
+      const markGalleryChanged = () => {
+        galleryChanged = true;
+      };
+      const adapters = [
+        recordingAssetPublicationAdapter,
+        recordingCursorTrajectoryPublicationAdapter,
+        projectAssetPublicationAdapter,
+        projectExportPublicationAdapter,
+        scenarioAssetPublicationAdapter,
+        scenarioHtmlPublicationAdapter,
+        imageWorkspacePublicationAdapter,
+        videoProjectWorkspacePublicationAdapter,
+        editorVectorPublicationAdapter,
+        webSnapshotPublicationAdapter,
+        syncReplicaPublicationAdapter,
+      ];
+      try {
+        const recovered = await runStorageStartupPhase('asset-publication-replay', () =>
+          recoverStandaloneAssetPublications(
+            gallerySignal
+              ? adapters.map((adapter) => ({ ...adapter, onRecovered: markGalleryChanged }))
+              : adapters,
+            transitionPermit,
+            gallerySignal
+          )
+        );
+        if (gallerySignal?.aborted) return recovered;
+        const nativeRecovered = await recoverNativeRecordingHistories(
+          transitionPermit,
+          gallerySignal
+        );
+        if (nativeRecovered > 0) markGalleryChanged();
+        if (collectOrphans && !snapshotsQuarantined) await collectOrphanAssetObjects();
+        return recovered + nativeRecovered;
+      } finally {
+        if (gallerySignal && galleryChanged) publishMediaHubLibraryChanged('sync', []);
+      }
     })
   );
 }
@@ -614,6 +890,6 @@ export async function recoverAssetPublications(
 }
 
 /** Recover durable publication intents without a full orphan sweep on the interactive path. */
-export function recoverPendingAssetPublications(): Promise<number> {
-  return recoverPublications(undefined, undefined, false);
+export function recoverPendingAssetPublications(gallerySignal?: AbortSignal): Promise<number> {
+  return recoverPublications(undefined, undefined, false, gallerySignal);
 }

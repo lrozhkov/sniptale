@@ -100,17 +100,27 @@ it('annotation addition is advanced-only, admitted through the note owner and bl
     expect(button()).toBeNull();
     await render('advanced');
     const trigger = button()!;
-    expect(trigger.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(trigger.hasAttribute('data-local-space-activation')).toBe(true);
+    expect(trigger.classList.contains('review-command')).toBe(true);
     expect(
       host.querySelector(`[aria-label="${translate('gallery.videoReview.pointerTool')}"]`)
     ).toBeNull();
     await act(async () => trigger.click());
-    const option = document.querySelector<HTMLButtonElement>('[role="option"]')!;
+    expect(toggle).toHaveBeenCalledExactlyOnceWith(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const option = host.querySelector<HTMLButtonElement>('[data-preset-value="title"]')!;
     expect(option).not.toBeNull();
     await act(async () => option.click());
     expect(choose).not.toHaveBeenCalled();
+    expect(admitted).toBeUndefined();
+    tool.available = false;
+    await render('advanced');
+    expect(button()?.disabled).toBe(true);
+    await act(async () => host.querySelector<HTMLButtonElement>('.review-preset-apply')!.click());
     act(() => admitted?.());
     expect(choose).toHaveBeenCalledExactlyOnceWith('title');
+    tool.available = true;
     await render('advanced', true);
     expect(button()?.disabled).toBe(true);
     const selector = () => button()!;
@@ -459,6 +469,85 @@ it('shows the density control only in advanced mode without toggling tracks', as
   }
 });
 
+it('keeps compact track commands in the dialog and restores focus when settings opens', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const togglePinned = vi.fn();
+  const toggleHeight = vi.fn();
+  const toggleWidth = vi.fn();
+  let compact = true;
+  let configuring = false;
+  const openSettings = vi.fn(() => {
+    compact = false;
+    configuring = true;
+    render();
+  });
+  const render = (collapsed = false) =>
+    root.render(
+      <ReviewTrackControls
+        advanced={advanced}
+        busy={false}
+        telemetryAvailable
+        setMode={vi.fn()}
+        setTrackVisibility={vi.fn()}
+        width={{ compact, onToggle: toggleWidth }}
+        density={{ compact: false, onToggle: toggleHeight }}
+        disclosure={{ collapsed, toggle: togglePinned }}
+        settings={{ active: configuring, toggle: openSettings }}
+      />
+    );
+  const button = (name: string) =>
+    host.querySelector<HTMLButtonElement>(`[data-ui="gallery.videoReview.${name}"]`)!;
+  const menu = () => host.querySelector<HTMLElement>('[role="menu"]');
+  const items = () => Array.from(menu()!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
+  const key = (target: HTMLElement, value: string) =>
+    act(() => target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true })));
+  const click = (target: HTMLButtonElement) => act(() => target.click());
+  try {
+    act(() => render());
+    await click(button('trackListWidth'));
+    expect(toggleWidth).toHaveBeenCalledOnce();
+    const more = button('trackControlsMore');
+    await key(more, 'ArrowUp');
+    expect(document.activeElement).toBe(items()[2]);
+    await key(items()[2]!, 'Home');
+    expect(document.activeElement).toBe(items()[0]);
+    await key(items()[0]!, 'ArrowDown');
+    expect(document.activeElement).toBe(items()[1]);
+    await click(items()[1]!);
+    expect(toggleHeight).toHaveBeenCalledOnce();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(more);
+    await click(more);
+    await click(items()[0]!);
+    expect(togglePinned).toHaveBeenCalledOnce();
+    act(() => render(true));
+    await click(more);
+    expect(items()[2]!.disabled).toBe(true);
+    await key(items()[0]!, 'Escape');
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(more);
+    await click(more);
+    act(() => host.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    expect(menu()).toBeNull();
+    act(() => render());
+    await click(more);
+    await click(items()[2]!);
+    expect(openSettings).toHaveBeenCalledOnce();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(button('trackSettings'));
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('retains five unchanged focus buttons and dispatches only the latest committed receiver', async () => {
   const { prepareGalleryTranslations } = await import('../test-support/translations.test-support');
   await prepareGalleryTranslations('en');
@@ -550,5 +639,972 @@ it('retains five unchanged focus buttons and dispatches only the latest committe
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
     await prepareGalleryTranslations('en');
+  }
+});
+
+it('shows the Style tool only on the source track in advanced mode with busy and hint admission', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const onAdd = vi.fn();
+  const render = async (options: {
+    mode: 'basic' | 'advanced';
+    track?: Parameters<typeof ReviewTimelineToolbar>[0]['selectedTrack'];
+    busy?: boolean;
+    available?: boolean;
+    hint?: string;
+  }) => {
+    advanced.ui.mode = options.mode;
+    await act(async () =>
+      root.render(
+        <ReviewTimelineToolbar
+          selectedTrack={options.track ?? 'source'}
+          advanced={advanced}
+          busy={options.busy ?? false}
+          composerBusy={false}
+          selection={{ kind: 'point', time: 0 }}
+          edits={[]}
+          sourceStyleTool={{
+            available: options.available ?? true,
+            hint: options.hint,
+            onAdd,
+          }}
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          telemetryAvailable={false}
+          editing={{
+            mode: null,
+            rate: 2,
+            audio: 'speed',
+            exporter: { index: null, phase: 'idle' },
+            setCutting: vi.fn(),
+            toggle: vi.fn(),
+            canApply: vi.fn(() => true),
+            changeRate: vi.fn(),
+            changeAudio: vi.fn(),
+          }}
+        />
+      )
+    );
+  };
+  const styleButton = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.sourceStyleAdd"]');
+  try {
+    await render({ mode: 'basic' });
+    expect(styleButton()).toBeNull();
+    await render({ mode: 'advanced', track: 'zoom' });
+    expect(styleButton()).toBeNull();
+    await render({ mode: 'advanced', track: 'source' });
+    const button = styleButton()!;
+    expect(button).not.toBeNull();
+    expect(button.getAttribute('aria-label')).toBe(translate('gallery.videoReview.overlayStyle'));
+    expect(button.hasAttribute('data-review-toolbar-button')).toBe(true);
+    expect(button.disabled).toBe(false);
+    await act(async () => button.click());
+    expect(onAdd).toHaveBeenCalledOnce();
+    await render({
+      mode: 'advanced',
+      available: false,
+      hint: translate('gallery.videoReview.placement_occupied'),
+    });
+    expect(styleButton()?.disabled).toBe(true);
+    expect(styleButton()?.title).toBe(translate('gallery.videoReview.placement_occupied'));
+    await render({ mode: 'advanced', available: true, busy: true });
+    expect(styleButton()?.disabled).toBe(true);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('assigns stable 1-based aria-keyshortcuts across disabled slots, track changes, and non-tool controls', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.zoom = true;
+  advanced.ui.tracks.annotationEffects = true;
+  const render = async (
+    track: NonNullable<Parameters<typeof ReviewTimelineToolbar>[0]['selectedTrack']>,
+    options: { speedMode?: boolean; styleAvailable?: boolean } = {}
+  ) => {
+    await act(async () =>
+      root.render(
+        <ReviewTimelineToolbar
+          selectedTrack={track}
+          advanced={advanced}
+          busy={false}
+          composerBusy={false}
+          selection={{ kind: 'point', time: 0 }}
+          edits={[]}
+          sourceStyleTool={{
+            available: options.styleAvailable ?? true,
+            onAdd: vi.fn(),
+          }}
+          focusTool={{
+            active: false,
+            available: true,
+            onToggle: vi.fn(),
+          }}
+          annotationTool={{
+            active: false,
+            available: true,
+            value: 'title',
+            options: [{ value: 'title', label: 'Title' }],
+            phase: 'ready',
+            pending: false,
+            failure: 'Failed',
+            retryable: true,
+            onToggle: vi.fn(),
+            onChoose: vi.fn(),
+            addText: vi.fn(),
+            onReload: vi.fn(),
+            onRetry: vi.fn(),
+          }}
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          telemetryAvailable={false}
+          editing={{
+            mode: options.speedMode ? 'speed' : null,
+            rate: 2,
+            audio: 'speed',
+            exporter: { index: null, phase: 'idle' },
+            setCutting: vi.fn(),
+            toggle: vi.fn(),
+            canApply: vi.fn(() => true),
+            changeRate: vi.fn(),
+            changeAudio: vi.fn(),
+          }}
+        />
+      )
+    );
+  };
+  const numbered = () =>
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.editingTools"] button[data-review-track-tool]'
+      )
+    ).map((button) => [
+      button.getAttribute('aria-label'),
+      button.getAttribute('aria-keyshortcuts'),
+    ]);
+  try {
+    // Source track: Speed parameter selects do not shift numbering; disabled Style keeps its slot.
+    await render('source', { speedMode: true, styleAvailable: false });
+    expect(numbered()).toEqual([
+      [translate('gallery.videoReview.cutMode'), '1'],
+      [translate('gallery.videoReview.transitionMode'), '2'],
+      [translate('gallery.videoReview.speedMode'), '3'],
+      [translate('gallery.videoReview.overlayStyle'), '4'],
+    ]);
+    expect(
+      host
+        .querySelector(`[aria-label="${translate('gallery.videoReview.speedRate')}"]`)
+        ?.hasAttribute('aria-keyshortcuts')
+    ).toBe(false);
+
+    // Zoom track: only the 5 focus modes are numbered; Add Keyframe lives in the inspector.
+    await render('zoom');
+    expect(numbered()).toEqual([
+      [translate('gallery.videoReview.zoomRegionLabel'), '1'],
+      [translate('gallery.videoReview.focusSpotlight'), '2'],
+      [translate('gallery.videoReview.focusLens'), '3'],
+      [translate('gallery.videoReview.focus3d'), '4'],
+      [translate('gallery.videoReview.focusBorder'), '5'],
+    ]);
+    expect(host.querySelector('[data-ui="gallery.videoReview.focusAddKey"]')).toBeNull();
+    expect(host.querySelector('[aria-keyshortcuts="6"]')).toBeNull();
+
+    // Annotation track: only Add Annotation + Add Text are numbered; Retry recovery is excluded.
+    await render('annotationEffects');
+    expect(numbered()).toEqual([
+      [translate('gallery.videoReview.annotationEffectsAdd'), '1'],
+      [translate('gallery.videoReview.annotationTextAdd'), '2'],
+    ]);
+    expect(
+      host
+        .querySelector(`[aria-label="${translate('gallery.videoReview.retry')}"]`)
+        ?.hasAttribute('aria-keyshortcuts')
+    ).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('manages the + track menu visibility, keyboard, busy/collapsed guards, and focus fallback', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { Captions, Sticker } = await import('lucide-react');
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const reenableAnnotation = vi.fn();
+  const reenableText = vi.fn();
+  const makeItems = (keys: readonly ('annotation' | 'text')[]) =>
+    keys.map((key) =>
+      key === 'annotation'
+        ? { label: 'Annotations', icon: Sticker, run: reenableAnnotation }
+        : { label: 'Captions', icon: Captions, run: reenableText }
+    );
+  const render = (options: {
+    mode?: 'basic' | 'advanced';
+    compactWidth?: boolean;
+    collapsed?: boolean;
+    busy?: boolean;
+    excluded?: readonly ('annotation' | 'text')[];
+  }) => {
+    advanced.ui.mode = options.mode ?? 'advanced';
+    return act(async () =>
+      root.render(
+        <ReviewTrackControls
+          advanced={advanced}
+          busy={options.busy ?? false}
+          telemetryAvailable
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          width={{ compact: options.compactWidth ?? false, onToggle: vi.fn() }}
+          density={{ compact: false, onToggle: vi.fn() }}
+          disclosure={{ collapsed: options.collapsed ?? false, toggle: vi.fn() }}
+          settings={{ active: false, toggle: vi.fn() }}
+          excludedTracks={makeItems(options.excluded ?? [])}
+        />
+      )
+    );
+  };
+  const plus = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menu = () =>
+    host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackControlsAddMenu"]');
+  const items = () =>
+    Array.from(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  const key = (target: HTMLElement, value: string) =>
+    act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true }));
+    });
+  try {
+    // Hidden in basic mode, when none excluded, and in compactWidth.
+    await render({ mode: 'basic', excluded: ['annotation'] });
+    expect(plus()).toBeNull();
+    await render({ mode: 'advanced', excluded: [] });
+    expect(plus()).toBeNull();
+    await render({ mode: 'advanced', compactWidth: true, excluded: ['annotation'] });
+    expect(plus()).toBeNull();
+
+    // Visible immediately after trackSettings in advanced full-width when excluded tracks exist.
+    await render({ mode: 'advanced', excluded: ['annotation', 'text'] });
+    const addButton = plus()!;
+    expect(addButton).not.toBeNull();
+    expect(addButton.getAttribute('aria-label')).toBe(translate('gallery.videoReview.enableTrack'));
+    expect(addButton.getAttribute('data-local-space-activation')).toBe('true');
+    expect(settings().nextElementSibling?.contains(addButton)).toBe(true);
+
+    // Keyboard navigation: ArrowDown, End, Home, ArrowUp, Escape, Tab.
+    await key(addButton, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(items()[0]);
+    await key(items()[0]!, 'End');
+    expect(document.activeElement).toBe(items()[1]);
+    await key(items()[1]!, 'Home');
+    expect(document.activeElement).toBe(items()[0]);
+    await key(items()[0]!, 'ArrowUp');
+    expect(document.activeElement).toBe(items()[1]);
+    await key(items()[1]!, 'Escape');
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(addButton);
+
+    await key(addButton, 'ArrowUp');
+    expect(document.activeElement).toBe(items()[1]);
+    await key(items()[1]!, 'Tab');
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(addButton);
+
+    // Outside pointerdown closes without stealing focus.
+    const external = document.createElement('button');
+    host.append(external);
+    await act(async () => addButton.click());
+    expect(menu()).not.toBeNull();
+    external.focus();
+    await act(async () => {
+      external.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(external);
+    external.remove();
+
+    // Auto-closes on busy and disables on collapsed.
+    await act(async () => addButton.click());
+    expect(menu()).not.toBeNull();
+    await render({ mode: 'advanced', busy: true, excluded: ['annotation', 'text'] });
+    expect(menu()).toBeNull();
+    await render({ mode: 'advanced', collapsed: true, excluded: ['annotation', 'text'] });
+    expect(plus()!.disabled).toBe(true);
+
+    // Rejected/unchanged activation keeps focus on +; async last-track re-enable falls back to trackSettings.
+    await render({ mode: 'advanced', excluded: ['annotation'] });
+    await act(async () => plus()!.click());
+    await act(async () => items()[0]!.click());
+    expect(reenableAnnotation).toHaveBeenCalledOnce();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    // Async completion unmounts + and moves focus to trackSettings.
+    await render({ mode: 'advanced', excluded: [] });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(settings());
+
+    // Escape resets pending fallback focus so a later external unmount does not steal focus.
+    const bystander = document.createElement('button');
+    host.append(bystander);
+    await render({ mode: 'advanced', excluded: ['text'] });
+    await act(async () => plus()!.click());
+    await act(async () => items()[0]!.click());
+    await act(async () => plus()!.click());
+    await key(items()[0]!, 'Escape');
+    bystander.focus();
+    await render({ mode: 'advanced', excluded: [] });
+    expect(document.activeElement).toBe(bystander);
+    bystander.remove();
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('restores + or trackSettings focus after busy async admission loses native focus', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { Captions, Sticker } = await import('lucide-react');
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const makeItems = (keys: readonly ('annotation' | 'text')[]) =>
+    keys.map((key) =>
+      key === 'annotation'
+        ? { label: 'Annotations', icon: Sticker, run: vi.fn() }
+        : { label: 'Captions', icon: Captions, run: vi.fn() }
+    );
+  const render = (options: { busy?: boolean; excluded: readonly ('annotation' | 'text')[] }) =>
+    act(async () =>
+      root.render(
+        <ReviewTrackControls
+          advanced={advanced}
+          busy={options.busy ?? false}
+          telemetryAvailable
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          width={{ compact: false, onToggle: vi.fn() }}
+          density={{ compact: false, onToggle: vi.fn() }}
+          disclosure={{ collapsed: false, toggle: vi.fn() }}
+          settings={{ active: false, toggle: vi.fn() }}
+          excludedTracks={makeItems(options.excluded)}
+        />
+      )
+    );
+  const fieldset = () =>
+    host.querySelector<HTMLFieldSetElement>('[data-ui="gallery.videoReview.trackControls"]')!;
+  const plus = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menuItems = () =>
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
+      )
+    );
+  const simulateDisabledFocusLoss = () => {
+    expect(fieldset().disabled).toBe(true);
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && fieldset().contains(active)) {
+      // jsdom skips .blur() on disabled fieldset descendants; toggle briefly to simulate native focus loss.
+      fieldset().disabled = false;
+      active.blur();
+      fieldset().disabled = true;
+    }
+    expect(document.activeElement).toBe(document.body);
+  };
+  const bystander = document.createElement('button');
+  document.body.append(bystander);
+  try {
+    // 1. Controlled busy -> settled refusal: native fieldset disabling drops focus; settling restores +.
+    await render({ excluded: ['annotation', 'text'] });
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    await render({ busy: true, excluded: ['annotation', 'text'] });
+    simulateDisabledFocusLoss();
+    await render({ busy: false, excluded: ['annotation', 'text'] });
+    expect(document.activeElement).toBe(plus());
+
+    // 2. Controlled busy -> settled non-last success: restores + after native focus loss.
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    await render({ busy: true, excluded: ['annotation', 'text'] });
+    simulateDisabledFocusLoss();
+    await render({ busy: false, excluded: ['text'] });
+    expect(document.activeElement).toBe(plus());
+
+    // 3. Controlled busy -> settled last-track success (unmounting while still busy): restores trackSettings.
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    await render({ busy: true, excluded: ['text'] });
+    simulateDisabledFocusLoss();
+    await render({ busy: true, excluded: [] });
+    expect(plus()).toBeNull();
+    await render({ busy: false, excluded: [] });
+    expect(document.activeElement).toBe(settings());
+
+    // 4. Intentional user focus elsewhere during busy admission is never stolen on refusal or success.
+    await render({ excluded: ['annotation', 'text'] });
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    await render({ busy: true, excluded: ['annotation', 'text'] });
+    bystander.focus();
+    expect(document.activeElement).toBe(bystander);
+    await render({ busy: false, excluded: ['annotation', 'text'] });
+    expect(document.activeElement).toBe(bystander);
+
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    await render({ busy: true, excluded: ['annotation'] });
+    bystander.focus();
+    await render({ busy: false, excluded: [] });
+    expect(document.activeElement).toBe(bystander);
+  } finally {
+    bystander.remove();
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('preserves sibling trackSettings focus when a held + track activation settles', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { Captions, Sticker } = await import('lucide-react');
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  let resolveFirst!: () => void;
+  const firstWrite = new Promise<void>((resolve) => {
+    resolveFirst = resolve;
+  });
+  const makeItems = (keys: readonly ('annotation' | 'text')[]) =>
+    keys.map((key) =>
+      key === 'annotation'
+        ? { label: 'Annotations', icon: Sticker, run: () => firstWrite }
+        : { label: 'Captions', icon: Captions, run: vi.fn() }
+    );
+  const render = (excluded: readonly ('annotation' | 'text')[]) =>
+    act(async () =>
+      root.render(
+        <ReviewTrackControls
+          advanced={advanced}
+          busy={false}
+          telemetryAvailable
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          width={{ compact: false, onToggle: vi.fn() }}
+          density={{ compact: false, onToggle: vi.fn() }}
+          disclosure={{ collapsed: false, toggle: vi.fn() }}
+          settings={{ active: false, toggle: vi.fn() }}
+          excludedTracks={makeItems(excluded)}
+        />
+      )
+    );
+  const plus = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menuItems = () =>
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
+      )
+    );
+  try {
+    await render(['annotation', 'text']);
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    // Simulate Shift+Tab moving focus from + to the adjacent Track Settings sibling while write is held.
+    settings().focus();
+    expect(document.activeElement).toBe(settings());
+
+    // First write completes (2 -> 1): focus must stay on Track Settings, not be stolen back to +.
+    await act(async () => {
+      resolveFirst();
+      await firstWrite;
+    });
+    await render(['text']);
+    expect(plus()).not.toBeNull();
+    expect(document.activeElement).toBe(settings());
+  } finally {
+    resolveFirst();
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hands off to trackSettings after queued 2->1->0 + activations and recovers on rejection', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { Captions, Sticker } = await import('lucide-react');
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  let resolveFirst!: () => void;
+  let resolveSecond!: () => void;
+  let rejectRetry!: (error: Error) => void;
+  const firstWrite = new Promise<void>((resolve) => {
+    resolveFirst = resolve;
+  });
+  const secondWrite = new Promise<void>((resolve) => {
+    resolveSecond = resolve;
+  });
+  const failingWrite = new Promise<void>((_, reject) => {
+    rejectRetry = reject;
+  });
+  let annotationRun: () => Promise<void> = () => firstWrite;
+  const makeItems = (keys: readonly ('annotation' | 'text')[]) =>
+    keys.map((key) =>
+      key === 'annotation'
+        ? { label: 'Annotations', icon: Sticker, run: () => annotationRun() }
+        : { label: 'Captions', icon: Captions, run: () => secondWrite }
+    );
+  const render = (excluded: readonly ('annotation' | 'text')[], busy = false) =>
+    act(async () =>
+      root.render(
+        <ReviewTrackControls
+          advanced={advanced}
+          busy={busy}
+          telemetryAvailable
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          width={{ compact: false, onToggle: vi.fn() }}
+          density={{ compact: false, onToggle: vi.fn() }}
+          disclosure={{ collapsed: false, toggle: vi.fn() }}
+          settings={{ active: false, toggle: vi.fn() }}
+          excludedTracks={makeItems(excluded)}
+        />
+      )
+    );
+  const plus = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menuItems = () =>
+    Array.from(
+      host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
+      )
+    );
+  try {
+    await render(['annotation', 'text']);
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    // Reopen + while first write is still held and queue the second track.
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[1]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    // First write settles (2 -> 1): + stays mounted and focused.
+    await render(['text']);
+    await act(async () => {
+      resolveFirst();
+      await firstWrite;
+    });
+    expect(plus()).not.toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    // Second write settles (1 -> 0): + unmounts and hands focus off to trackSettings.
+    await render([]);
+    await act(async () => {
+      resolveSecond();
+      await secondWrite;
+    });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(settings());
+
+    // Pending rejection recovers focus to + if focus was dropped while waiting.
+    annotationRun = () => failingWrite;
+    await render(['annotation']);
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    plus()!.blur();
+    expect(document.activeElement).toBe(document.body);
+    await act(async () => {
+      rejectRetry(new Error('write failed'));
+      await failingWrite.catch(() => {});
+    });
+    expect(document.activeElement).toBe(plus());
+  } finally {
+    resolveFirst();
+    resolveSecond();
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps open-menu focus on surviving item when held A settles and recovers trigger keys', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { Captions, Sticker } = await import('lucide-react');
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  let resolveA!: () => void;
+  let writeA = new Promise<void>((resolve) => {
+    resolveA = resolve;
+  });
+  const resetWriteA = () => {
+    writeA = new Promise<void>((resolve) => {
+      resolveA = resolve;
+    });
+  };
+  const makeItems = (keys: readonly ('annotation' | 'text')[]) =>
+    keys.map((key) =>
+      key === 'annotation'
+        ? { label: 'Annotations', icon: Sticker, run: () => writeA }
+        : { label: 'Captions', icon: Captions, run: vi.fn() }
+    );
+  const render = (excluded: readonly ('annotation' | 'text')[]) =>
+    act(async () =>
+      root.render(
+        <ReviewTrackControls
+          advanced={advanced}
+          busy={false}
+          telemetryAvailable
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          width={{ compact: false, onToggle: vi.fn() }}
+          density={{ compact: false, onToggle: vi.fn() }}
+          disclosure={{ collapsed: false, toggle: vi.fn() }}
+          settings={{ active: false, toggle: vi.fn() }}
+          excludedTracks={makeItems(excluded)}
+        />
+      )
+    );
+  const plus = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const menu = () =>
+    host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackControlsAddMenu"]');
+  const menuItems = () =>
+    Array.from(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  const key = async (target: HTMLElement, value: string, init: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      key: value,
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    return event;
+  };
+  const bystander = document.createElement('button');
+  document.body.append(bystander);
+  try {
+    // 1. Held A -> reopen with ArrowDown (focus on A) -> settle A without choosing B: B becomes focused.
+    await render(['annotation', 'text']);
+    await key(plus()!, 'ArrowDown');
+    expect(document.activeElement).toBe(menuItems()[0]);
+    await act(async () => menuItems()[0]!.click());
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    await key(plus()!, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    await act(async () => {
+      resolveA();
+      await writeA;
+    });
+    await render(['text']);
+    expect(menu()).not.toBeNull();
+    expect(menuItems()).toHaveLength(1);
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    // Escape closes the surviving open menu and ArrowDown reopens onto B reliably.
+    await key(menuItems()[0]!, 'Escape');
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+    await key(plus()!, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menuItems()[0]);
+    await key(menuItems()[0]!, 'Escape');
+
+    // 2. When B already owns focus in the open menu and A disappears, focus stays on B.
+    resetWriteA();
+    await render(['annotation', 'text']);
+    await key(plus()!, 'ArrowDown');
+    await act(async () => menuItems()[0]!.click());
+    await key(plus()!, 'ArrowDown');
+    await key(menuItems()[0]!, 'ArrowDown');
+    const itemB = menuItems()[1]!;
+    expect(document.activeElement).toBe(itemB);
+    await act(async () => {
+      resolveA();
+      await writeA;
+    });
+    await render(['text']);
+    expect(document.activeElement).toBe(itemB);
+    await key(itemB, 'Escape');
+
+    // 3. Intentional external focus while menu is open is never stolen when A disappears.
+    resetWriteA();
+    await render(['annotation', 'text']);
+    await key(plus()!, 'ArrowDown');
+    await act(async () => menuItems()[0]!.click());
+    await key(plus()!, 'ArrowDown');
+    bystander.focus();
+    expect(document.activeElement).toBe(bystander);
+    await act(async () => {
+      resolveA();
+      await writeA;
+    });
+    await render(['text']);
+    expect(document.activeElement).toBe(bystander);
+
+    // 4. Expanded trigger recovery: ArrowDown enters menu, Escape closes, Tab/Shift+Tab closes without preventDefault.
+    plus()!.focus();
+    await key(plus()!, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    plus()!.focus();
+    await key(plus()!, 'Escape');
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    await key(plus()!, 'ArrowDown');
+    plus()!.focus();
+    const tabEvent = await key(plus()!, 'Tab', { shiftKey: true });
+    expect(menu()).toBeNull();
+    expect(tabEvent.defaultPrevented).toBe(false);
+  } finally {
+    resolveA();
+    bystander.remove();
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps focus on body when a reopened + menu is dismissed on a blank element before held writes settle', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const { Captions, Sticker } = await import('lucide-react');
+  const host = document.createElement('dialog');
+  host.open = true;
+  document.body.append(host);
+  const blank = document.createElement('div');
+  document.body.append(blank);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  let resolveA!: () => void;
+  let writeA = new Promise<void>((resolve) => {
+    resolveA = resolve;
+  });
+  let resolveB!: () => void;
+  let writeB = new Promise<void>((resolve) => {
+    resolveB = resolve;
+  });
+  const resetWrites = () => {
+    writeA = new Promise<void>((resolve) => {
+      resolveA = resolve;
+    });
+    writeB = new Promise<void>((resolve) => {
+      resolveB = resolve;
+    });
+  };
+  const makeItems = (keys: readonly ('annotation' | 'text')[]) =>
+    keys.map((key) =>
+      key === 'annotation'
+        ? { label: 'Annotations', icon: Sticker, run: () => writeA }
+        : { label: 'Captions', icon: Captions, run: () => writeB }
+    );
+  const render = (excluded: readonly ('annotation' | 'text')[]) =>
+    act(async () =>
+      root.render(
+        <ReviewTrackControls
+          advanced={advanced}
+          busy={false}
+          telemetryAvailable
+          setMode={vi.fn()}
+          setTrackVisibility={vi.fn()}
+          width={{ compact: false, onToggle: vi.fn() }}
+          density={{ compact: false, onToggle: vi.fn() }}
+          disclosure={{ collapsed: false, toggle: vi.fn() }}
+          settings={{ active: false, toggle: vi.fn() }}
+          excludedTracks={makeItems(excluded)}
+        />
+      )
+    );
+  const plus = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menu = () =>
+    host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackControlsAddMenu"]');
+  const menuItems = () =>
+    Array.from(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  try {
+    // 1. 2 -> 1: held A, reopen +, dismiss on non-focusable blank element, then settle A.
+    await render(['annotation', 'text']);
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => plus()!.click());
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    expect(blank.isConnected).toBe(true);
+    await act(async () => {
+      blank.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      resolveA();
+      await writeA;
+    });
+    await render(['text']);
+    expect(plus()).not.toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    // Subsequent activation remains available and still performs final 1 -> 0 handoff to trackSettings.
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+    await render([]);
+    await act(async () => {
+      resolveB();
+      await writeB;
+    });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(settings());
+
+    // 2. 1 -> 0: held final track, reopen +, dismiss on non-focusable blank element, then settle.
+    resetWrites();
+    await render(['annotation']);
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => plus()!.click());
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    await act(async () => {
+      blank.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    await render([]);
+    await act(async () => {
+      resolveA();
+      await writeA;
+    });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    // 3. Already-closed menu: explicit pointerdown on blank surface while write is held revokes restoration.
+    resetWrites();
+    await render(['annotation']);
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => {
+      blank.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      plus()!.blur();
+    });
+    expect(document.activeElement).toBe(document.body);
+    await render([]);
+    await act(async () => {
+      resolveA();
+      await writeA;
+    });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    // 4. Native Tab exit from reopened + menu relinquishes old restoration; Escape retains + owner for 1 -> 0 handoff.
+    resetWrites();
+    await render(['annotation']);
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    await act(async () => plus()!.click());
+    const tabEvent = new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+    await act(async () => {
+      menuItems()[0]!.dispatchEvent(tabEvent);
+      plus()!.blur();
+    });
+    expect(tabEvent.defaultPrevented).toBe(false);
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+    await render([]);
+    await act(async () => {
+      resolveA();
+      await writeA;
+    });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    resetWrites();
+    await render(['annotation']);
+    await act(async () => plus()!.click());
+    await act(async () => menuItems()[0]!.click());
+    await act(async () => plus()!.click());
+    await act(async () => {
+      menuItems()[0]!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+      );
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+    await render([]);
+    await act(async () => {
+      resolveA();
+      await writeA;
+    });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(settings());
+  } finally {
+    resolveA();
+    resolveB();
+    blank.remove();
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
   }
 });

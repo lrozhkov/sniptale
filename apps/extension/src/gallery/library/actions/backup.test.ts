@@ -195,6 +195,26 @@ async function verifyConfirmExportRequiresFreshDisclosureInspection() {
   });
 }
 
+it('shows the actual omitted count in the export modal after a partial write', async () => {
+  const { controller, getState } = createController();
+  const options = createAllBackupOptions();
+  inspectLocalMediaHubBackupMock.mockResolvedValue({
+    ...createLocalBackupSummary(),
+    omittedRootCount: 1,
+  });
+  exportMediaHubBackupMock.mockImplementation(async (_options, runtimeOptions) => {
+    runtimeOptions.onOmittedRoots(2);
+  });
+
+  await createConfirmExportBackupAction(controller)(options, runBusyAction);
+
+  expect(getState().storage.pendingExport).toEqual({
+    options,
+    summary: null,
+    omittedRootCount: 2,
+  });
+});
+
 async function verifyDirectSinkFailureIsAuthoritative() {
   const { controller } = createController();
   inspectLocalMediaHubBackupMock.mockResolvedValue(createLocalBackupSummary());

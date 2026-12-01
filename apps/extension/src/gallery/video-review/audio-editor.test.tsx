@@ -139,7 +139,7 @@ it('binds inspector actions to the selected lane without duplicating its heading
   expect(host.querySelector('[data-ui="gallery.videoReview.audioInspector"]')).toBeNull();
 });
 
-it('explains cut suppression without changing the authored mute flag or deleting the recording', () => {
+it('keeps voiceover controls available under Cut without showing a cut overlap notice', () => {
   const clip = createQuickEditAudioClip({
     id: 'voice',
     assetId: 'voice-asset',
@@ -147,25 +147,32 @@ it('explains cut suppression without changing the authored mute flag or deleting
     duration: 4,
     endMax: 10,
   });
+  const patchClip = vi.fn();
+  const removeClip = vi.fn();
   act(() =>
     root.render(
-      <ReviewAudioClipEditor
-        clip={clip}
-        cutSuppressed
+      <ReviewAudioInspectorSection
+        audio={
+          {
+            selected: { lane: 'voiceover' as const, clip, cutSuppressed: true },
+            patchClip,
+            removeClip,
+          } as never
+        }
         busy={false}
-        onPatch={onPatch}
-        onDelete={onDelete}
       />
     )
   );
-  expect(host.querySelector('[role="status"]')?.textContent).toContain(
-    'gallery.videoReview.voiceoverCut'
-  );
-  expect(host.querySelector('[aria-label="gallery.videoReview.audioClipMute"]')).not.toBeNull();
-  expect(onPatch).not.toHaveBeenCalled();
-  expect(onDelete).not.toHaveBeenCalled();
-  renderEditor(clip);
   expect(host.querySelector('[role="status"]')).toBeNull();
+  expect(host.textContent).not.toContain('gallery.videoReview.voiceoverCut');
+  const mute = host.querySelector<HTMLButtonElement>(
+    '[aria-label="gallery.videoReview.audioClipMute"]'
+  )!;
+  expect(mute).not.toBeNull();
+  expect(mute.disabled).toBe(false);
+  act(() => mute.click());
+  expect(patchClip).toHaveBeenCalledWith('voiceover', 'voice', { volume: 0 });
+  expect(removeClip).not.toHaveBeenCalled();
 });
 
 it('keeps long fades available through the exact time fields', () => {
@@ -448,3 +455,41 @@ it('retains combined level and processing fields for consumers that do not opt i
   expect(host.querySelector('[data-ui="audio.processing-fields"]')).not.toBeNull();
   expect(host.querySelector('[data-ui="shared.ui.compact-inspector.segmented-row"]')).toBeNull();
 });
+
+it.each(['voiceover', 'music'] as const)(
+  'applies a catalog effect to the %s clip only after confirmation',
+  async (lane) => {
+    const clip = createQuickEditAudioClip({
+      id: 'a1',
+      assetId: 'asset:1',
+      timelineStart: 1,
+      duration: 2,
+      endMax: 10,
+    });
+    const patchClip = vi.fn();
+    const audio = { selected: { lane, clip }, patchClip, removeClip: vi.fn() };
+    await act(async () => {
+      root.render(<ReviewAudioInspectorSection audio={audio as never} busy={false} />);
+    });
+    const button = (label: string) =>
+      host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-audio-effects"]')!
+        .click()
+    );
+    act(() => button('audioProcessing.addEffect').click());
+    const effect = host.querySelector<HTMLButtonElement>('[data-preset-value="delay"]')!;
+    act(() => effect.click());
+    expect(patchClip).not.toHaveBeenCalled();
+    act(() => button('gallery.videoReview.presetDrawerApply').click());
+    expect(patchClip).toHaveBeenCalledOnce();
+    expect(patchClip).toHaveBeenCalledWith(lane, clip.id, {
+      audioProcessing: {
+        version: 1,
+        bypassed: false,
+        effects: [expect.objectContaining({ kind: 'delay', enabled: true })],
+      },
+    });
+  }
+);

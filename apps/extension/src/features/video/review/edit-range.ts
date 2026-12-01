@@ -1,3 +1,4 @@
+import { REVIEW_TRANSITION_MIN_SIDE } from './transition-edit';
 import { createReviewCut, createReviewSpeed } from './cuts';
 import type { ReviewEdit } from './types';
 
@@ -12,7 +13,29 @@ export function reviewEditEdgeLimits(args: {
   const { edit, edge, duration } = args;
   if (edit.kind === 'freeze') return { min: edit.start, max: edit.start, values: [edit.start] };
 
-  const others = args.edits.filter((item) => item.id !== edit.id);
+  const others = args.edits.filter(
+    (item) => item.id !== edit.id && (edit.kind === 'transition' || item.kind !== 'transition')
+  );
+  if (edit.kind === 'transition') {
+    const occupied = others.filter((item) => item.kind !== 'speed');
+    return edge === 'start'
+      ? {
+          min: Math.max(
+            0,
+            ...occupied.filter((item) => item.end <= edit.start).map((item) => item.end)
+          ),
+          max: edit.split - REVIEW_TRANSITION_MIN_SIDE,
+          values: undefined,
+        }
+      : {
+          min: edit.split + REVIEW_TRANSITION_MIN_SIDE,
+          values: undefined,
+          max: Math.min(
+            duration,
+            ...occupied.filter((item) => item.start >= edit.end).map((item) => item.start)
+          ),
+        };
+  }
   const minimum = Math.min(0.01, edit.end - edit.start);
   const before = Math.max(
     0,

@@ -22,9 +22,20 @@ import {
   isReviewSpeedRate,
   type ReviewSpeedRate,
 } from '../../features/video/review/speed';
-import { Scissors, Download, FileVideo, Gauge, MousePointer2 } from 'lucide-react';
+import {
+  Blend,
+  Scissors,
+  Download,
+  FileVideo,
+  Gauge,
+  MonitorPlay,
+  MousePointer2,
+} from 'lucide-react';
 import { translate } from '../../platform/i18n';
-import type { QuickEditExportReason } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  type QuickEditExportReason,
+} from '../../features/video/review/advanced/effective';
 import type { QuickEditCameraConflict } from '../../features/video/review/advanced/scene';
 import { formatPreciseTime } from '../../composition/library-preview/time-format';
 import {
@@ -35,8 +46,12 @@ import {
   reviewTimeLabel,
 } from './controls';
 
-const REASON_LABEL: Record<QuickEditExportReason, Parameters<typeof translate>[0]> = {
+export const REVIEW_EXPORT_REASON_LABEL: Record<
+  QuickEditExportReason,
+  Parameters<typeof translate>[0]
+> = {
   'source-filters': 'videoEditor.sidebar.sourceFiltersTitle',
+  'source-style': 'gallery.videoReview.overlayStyle',
   canvas: 'gallery.videoReview.canvas',
   'canvas-size': 'gallery.videoReview.exportBlockerCanvasSize',
   'key-animations': 'gallery.videoReview.keyDisplay',
@@ -53,6 +68,7 @@ const REASON_LABEL: Record<QuickEditExportReason, Parameters<typeof translate>[0
   'precise-edits': 'gallery.videoReview.exportPreciseEdits',
   'freeze-frame': 'gallery.videoReview.freezeFrame',
   'cut-transition': 'gallery.videoReview.cutTransition',
+  'source-transition': 'gallery.videoReview.transitionMode',
   'transition-frames': 'gallery.videoReview.cutTransitionFramesUnavailable',
   zoom: 'gallery.videoReview.exportBlockerZoom',
   background: 'gallery.videoReview.exportBlockerBackground',
@@ -69,8 +85,11 @@ const REASON_LABEL: Record<QuickEditExportReason, Parameters<typeof translate>[0
 };
 
 const plain = reviewIconButtonClassName;
+const exportActionButtonClassName =
+  `${reviewTextButtonClassName} !h-auto !min-h-8 !w-full min-w-0 justify-start py-1 ` +
+  '!whitespace-normal !text-left !leading-tight';
 
-const CAMERA_REASON_LABEL: Record<
+export const REVIEW_CAMERA_REASON_LABEL: Record<
   QuickEditCameraConflict['reason'],
   Parameters<typeof translate>[0]
 > = {
@@ -87,16 +106,19 @@ export function ReviewTimelineTools(props: {
   mode: 'cut' | 'speed' | 'audio' | 'focus' | 'annotation' | null;
   sourceTools?: boolean;
   showPointer?: boolean;
+  showTransition?: boolean;
   available: boolean;
   cutAvailable?: boolean;
   cutHint?: string | undefined;
   speedHint?: string | undefined;
   speedAvailable?: boolean;
+  transitionAvailable?: boolean;
+  transitionHint?: string | undefined;
   busy: boolean;
   rate: number;
   audio: 'speed' | 'mute';
   onPointer(): void;
-  onToggle(kind: 'cut' | 'speed'): void;
+  onToggle(kind: 'cut' | 'speed' | 'transition'): void;
   onRate(value: ReviewSpeedRate): void;
   onAudio(value: 'speed' | 'mute'): void;
 }) {
@@ -116,6 +138,7 @@ export function ReviewTimelineTools(props: {
       {props.sourceTools !== false ? (
         <>
           <ReviewButton
+            trackTool
             label={translate('gallery.videoReview.cutMode')}
             toolbarLabel={translate('gallery.videoReview.toolbarCut')}
             title={props.cutHint ?? translate('gallery.videoReview.cutGesture')}
@@ -126,11 +149,25 @@ export function ReviewTimelineTools(props: {
           >
             <Scissors size={16} />
           </ReviewButton>
+          {props.showTransition !== false ? (
+            <ReviewButton
+              trackTool
+              label={translate('gallery.videoReview.transitionMode')}
+              toolbarLabel={translate('gallery.videoReview.transitionMode')}
+              title={props.transitionHint ?? translate('gallery.videoReview.transitionMode')}
+              className={plain}
+              disabled={!props.available || props.busy || props.transitionAvailable === false}
+              onClick={() => props.onToggle('transition')}
+            >
+              <Blend size={16} aria-hidden />
+            </ReviewButton>
+          ) : null}
           <ReviewToolGroup
             active={props.mode === 'speed'}
             label={translate('gallery.videoReview.speedMode')}
           >
             <ReviewButton
+              trackTool
               label={translate('gallery.videoReview.speedMode')}
               toolbarLabel={translate('gallery.videoReview.speedMode')}
               title={props.speedHint ?? translate('gallery.videoReview.speedMode')}
@@ -260,8 +297,12 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
     <div className="space-y-2">
       {running || completion ? (
         <div
+          style={{
+            backgroundColor: 'var(--sniptale-color-surface-canvas)',
+            backgroundImage:
+              'linear-gradient(var(--sniptale-color-surface-panel), var(--sniptale-color-surface-panel))',
+          }}
           className={`sticky top-0 z-10 space-y-1 py-2
-            bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)]
             ${props.settings ? 'border-b border-[var(--sniptale-color-border-soft)]' : ''}`}
           data-ui="gallery.videoReview.exportProgress"
         >
@@ -327,8 +368,7 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
       >
         <ReviewButton
           label={translate('gallery.videoReview.exportVideo')}
-          className={`${reviewTextButtonClassName}
-            !w-full min-w-0 justify-start !whitespace-normal !text-left !leading-tight`}
+          className={exportActionButtonClassName}
           disabled={!props.available || props.busy || running || props.audioUnavailable || blocked}
           onClick={props.onExport}
         >
@@ -337,7 +377,7 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
         </ReviewButton>
         <ReviewButton
           label={translate('gallery.videoReview.downloadVideo')}
-          className={`${reviewTextButtonClassName} !w-full justify-start`}
+          className={exportActionButtonClassName}
           disabled={
             running ||
             props.busy ||
@@ -352,7 +392,7 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
         {props.fragmentAction}
       </div>
       {props.failed ? (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="text-xs text-[var(--sniptale-color-danger)]">
           {props.failureDetail ?? translate('gallery.videoReview.exportFailed')}
         </p>
       ) : null}
@@ -372,7 +412,7 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
             .advancedBlockers!.filter(
               (reason) => reason !== 'camera-follow' || !props.cameraConflicts?.length
             )
-            .map((blocker) => translate(REASON_LABEL[blocker]))
+            .map((blocker) => translate(REVIEW_EXPORT_REASON_LABEL[blocker]))
             .join(' · ')}
           {props.cameraConflicts?.map((conflict) => (
             <p key={`${conflict.regionId}:${conflict.time}:${conflict.reason}`}>
@@ -380,7 +420,7 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
                 .replace('{start}', formatPreciseTime(conflict.interval.start))
                 .replace('{end}', formatPreciseTime(conflict.interval.end))
                 .replace('{time}', formatPreciseTime(conflict.time))}{' '}
-              {translate(CAMERA_REASON_LABEL[conflict.reason])}
+              {translate(REVIEW_CAMERA_REASON_LABEL[conflict.reason])}
             </p>
           ))}
         </div>
@@ -389,9 +429,10 @@ export function ReviewEditActions(props: ReviewEditActionProps) {
   );
 }
 
-/** A range-only download affordance; unavailable or fully removed intervals cannot be exported. */
+/** A range-only fragment affordance; unavailable or fully removed intervals cannot be rendered. */
 export function ReviewFragmentAction(props: {
   selection: Parameters<typeof createReviewFragment>[0]['selection'];
+  mode?: 'download' | 'preview';
   snapToKeyframes?: boolean;
   showLabel?: boolean;
   persistent?: boolean;
@@ -399,9 +440,18 @@ export function ReviewFragmentAction(props: {
   index: ReviewMediaIndex | null;
   edits: readonly ReviewEdit[];
   busy: boolean;
-  onDownload(selection: ReviewFragmentSelection): void;
+  onDownload(
+    selection: ReviewFragmentSelection,
+    anchor?: HTMLButtonElement,
+    displayRange?: { start: number; end: number }
+  ): void;
 }) {
   const { selection, index, edits } = props;
+  const effectiveEdits = useMemo(
+    () => (props.snapToKeyframes === true ? resolveQuickEditEffectiveEdits(edits, 'basic') : edits),
+    [edits, props.snapToKeyframes]
+  );
+  const preview = props.mode === 'preview';
   const fragment = useMemo(
     () =>
       index
@@ -410,27 +460,34 @@ export function ReviewFragmentAction(props: {
             duration: index.duration,
             boundaries: index.boundaries,
             snapToKeyframes: props.snapToKeyframes !== false,
-            edits,
+            edits: effectiveEdits,
           })
         : null,
-    [selection, index, edits, props.snapToKeyframes]
+    [selection, index, effectiveEdits, props.snapToKeyframes]
   );
   if (selection.kind !== 'range' && !props.persistent) return null;
   const audioUnavailable =
     !!index?.audioCodec &&
     !index.processedAudioCodec &&
     fragment?.edits.some((edit) => edit.kind === 'speed');
-  const hint = translate('gallery.videoReview.downloadSelectionHint');
+  const hint = translate(
+    preview
+      ? 'gallery.videoReview.quickPreviewSelectionHint'
+      : 'gallery.videoReview.downloadSelectionHint'
+  );
   const rangeLabel = fragment
     ? `${reviewTimeLabel(fragment.start)} – ${reviewTimeLabel(fragment.end)}. `
     : '';
+  const label = translate(
+    preview
+      ? 'gallery.videoReview.quickPreviewSelection'
+      : props.showLabel
+        ? 'gallery.videoReview.exportSelection'
+        : 'gallery.videoReview.downloadSelection'
+  );
   return (
     <ReviewButton
-      label={translate(
-        props.showLabel
-          ? 'gallery.videoReview.exportSelection'
-          : 'gallery.videoReview.downloadSelection'
-      )}
+      label={label}
       toolbarLabel={
         props.showLabel || props.iconOnly
           ? undefined
@@ -438,13 +495,18 @@ export function ReviewFragmentAction(props: {
       }
       title={rangeLabel + hint}
       disabled={!fragment || props.busy || audioUnavailable}
-      className={props.showLabel ? `${reviewTextButtonClassName} !w-full justify-start` : plain}
-      onClick={() => {
-        if (selection.kind === 'range') props.onDownload(selection);
+      className={props.showLabel ? exportActionButtonClassName : plain}
+      onClick={(event) => {
+        if (selection.kind === 'range')
+          props.onDownload(
+            selection,
+            event.currentTarget,
+            fragment ? { start: fragment.start, end: fragment.end } : undefined
+          );
       }}
     >
-      <Download size={16} />
-      {props.showLabel ? <span>{translate('gallery.videoReview.exportSelection')}</span> : null}
+      {preview ? <MonitorPlay size={16} aria-hidden="true" /> : <Download size={16} />}
+      {props.showLabel ? <span>{label}</span> : null}
     </ReviewButton>
   );
 }
@@ -684,6 +746,7 @@ export function ReviewInspectorActions({
           composerBusy ||
           checkingCodecs ||
           exporter.phase !== 'idle' ||
+          exporter.previewActive ||
           exporter.plan(fragment.selection).kind === 'unavailable'
         }
         onDownload={exporter.downloadSelection}
@@ -692,7 +755,13 @@ export function ReviewInspectorActions({
   const settings = advanced ? (
     <ReviewRenderOptions
       exporter={exporter}
-      busy={busy || composerBusy || checkingCodecs || exporter.phase !== 'idle'}
+      busy={
+        busy ||
+        composerBusy ||
+        checkingCodecs ||
+        exporter.phase !== 'idle' ||
+        exporter.previewActive
+      }
     />
   ) : null;
   return (
@@ -702,7 +771,7 @@ export function ReviewInspectorActions({
         fragmentAction={fragmentAction}
         available={!!exporter.index && exporter.index.boundaries.length >= 2}
         hasEdits={hasEdits}
-        busy={busy || composerBusy || checkingCodecs}
+        busy={busy || composerBusy || checkingCodecs || exporter.previewActive}
         phase={exporter.phase}
         progress={exporter.progress}
         timeEstimate={exporter.timeEstimate}

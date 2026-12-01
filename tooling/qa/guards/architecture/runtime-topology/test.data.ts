@@ -98,6 +98,7 @@ export const DEFAULT_RUNTIME_TOPOLOGY = [
     entrypointFiles: [
       'apps/extension/src/effect-runtime-sandbox/index.html',
       'apps/extension/src/effect-runtime-sandbox/index.ts',
+      'apps/extension/src/effect-runtime-sandbox/verifier/index.ts',
       'apps/extension/src/effect-runtime-sandbox/worker/index.ts',
     ],
   },

@@ -12,11 +12,18 @@ import {
   parseVideoWorkspaceDraft,
 } from '../../composition/persistence/review-workspaces/parser';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
-import { useReviewAdvancedContent } from './use-advanced-content';
+import {
+  useReviewAdvancedContent,
+  type ReviewContentHistoryTransition,
+} from './use-advanced-content';
 import { useReviewAudio } from './use-review-audio';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 vi.mock('../../composition/persistence/media-library', () => ({
   listMediaLibrary: vi.fn(async () => []),
+}));
+vi.mock('../../features/editor-history/policy', async (load) => ({
+  ...(await load<typeof import('../../features/editor-history/policy')>()),
+  EDITOR_HISTORY_LIMITS: Object.freeze({ maxActions: 12, maxBytes: 8 * 1024 * 1024 }),
 }));
 import { useReviewSnapshot } from './use-session';
 import {
@@ -26,7 +33,7 @@ import {
 
 let root: Root;
 let content: ReturnType<typeof useReviewAdvancedContent>;
-function setup() {
+function setup(overrides?: Partial<NonNullable<Parameters<typeof createVideoReviewSession>[1]>>) {
   let stored: VideoWorkspaceSnapshot = {
     workspace: {
       aggregateId: 'recording:r',
@@ -72,6 +79,7 @@ function setup() {
     commitVideoWorkspace: vi.fn(async () => {
       throw new Error('Buffered edits must use snapshot publication.');
     }),
+    ...overrides,
   });
   function Harness() {
     const snapshot = useReviewSnapshot(session);
@@ -383,3 +391,255 @@ it.each(['original', 'voiceover', 'music'] as const)(
     ]);
   }
 );
+
+it('issues ordered content capture receipts across no-ops, retry after failure, and reset abandonment', async () => {
+  const { session } = setup();
+  const initialReceipt = content.commands.readContentCapture();
+  expect(initialReceipt.readOutcome()).toEqual({ status: 'accepted', checkpoint: null });
+
+  const originalStageAutosave = session.stageAutosave.bind(session);
+  let failCaptureOnce = true;
+  const stageSpy = vi.spyOn(session, 'stageAutosave').mockImplementation((key, capture, policy) => {
+    if (key === 'content' && failCaptureOnce) {
+      failCaptureOnce = false;
+      capture().fail(new Error('Controlled capture refusal'));
+      return;
+    }
+    originalStageAutosave(key, capture, policy);
+  });
+
+  const outcomes: Array<ReturnType<typeof initialReceipt.readOutcome>> = [];
+  let firstReceipt!: typeof initialReceipt;
+  let noopReceipt!: typeof initialReceipt;
+  act(() => {
+    firstReceipt = content.commands.setAnnotationEffects(
+      () => ({ enabled: true, instances: [] }),
+      true
+    );
+    firstReceipt.subscribe((outcome) => outcomes.push(outcome));
+    noopReceipt = content.commands.setAnnotationEffects(
+      () => ({ enabled: true, instances: [] }),
+      true
+    );
+  });
+  expect(noopReceipt).toBe(firstReceipt);
+  expect(content.commands.readPendingContentCaptures()).toEqual([firstReceipt]);
+  // First capture attempt failed: receipt stays pending for retry rather than being abandoned.
+  expect(firstReceipt.readOutcome()).toBeNull();
+  expect(content.saveFailed).toBe(true);
+  stageSpy.mockRestore();
+
+  // Stage a second distinct mutation to trigger schedule() for the still-pending first entry.
+  let secondReceipt!: typeof initialReceipt;
+  act(() => {
+    secondReceipt = content.commands.setAnnotationEffects(
+      () => ({ enabled: false, instances: [] }),
+      true
+    );
+  });
+  await act(async () => content.flush());
+  const [firstOp, secondOp] = session.getSnapshot().snapshot.workspace.history;
+  expect(firstOp?.id).toBeTruthy();
+  expect(secondOp?.id).toBeTruthy();
+  expect(firstReceipt.readOutcome()).toEqual({ status: 'accepted', checkpoint: firstOp!.id });
+  expect(outcomes).toEqual([{ status: 'accepted', checkpoint: firstOp!.id }]);
+  expect(secondReceipt.readOutcome()).toEqual({ status: 'accepted', checkpoint: secondOp!.id });
+  expect(content.commands.readPendingContentCaptures()).toEqual([]);
+
+  // Abandoning a pending capture via reset settles it as abandoned so later edits cannot adopt it.
+  let abandonedReceipt!: typeof initialReceipt;
+  const abandonedOutcomes: Array<ReturnType<typeof initialReceipt.readOutcome>> = [];
+  act(() => {
+    abandonedReceipt = content.commands.setAnnotationEffects(
+      () => ({ enabled: true, instances: [] }),
+      true
+    );
+    abandonedReceipt.subscribe((outcome) => abandonedOutcomes.push(outcome));
+  });
+  expect(abandonedReceipt.readOutcome()).toBeNull();
+  act(() => content.reset());
+  expect(abandonedReceipt.readOutcome()).toEqual({ status: 'abandoned' });
+  expect(abandonedOutcomes).toEqual([{ status: 'abandoned' }]);
+  expect(content.commands.readPendingContentCaptures()).toEqual([]);
+});
+
+it('flushes multiple closed pending groups on unmount without throwing or dropping edits', async () => {
+  const { session, commit } = setup();
+  let firstReceipt!: ReturnType<typeof content.commands.readContentCapture>;
+  let secondReceipt!: ReturnType<typeof content.commands.readContentCapture>;
+  act(() => {
+    firstReceipt = content.commands.setAnnotationEffects(
+      () => ({ enabled: true, instances: [] }),
+      true
+    );
+    secondReceipt = content.commands.setAnnotationEffects(
+      () => ({ enabled: false, instances: [] }),
+      true
+    );
+  });
+  expect(firstReceipt.readOutcome()).toBeNull();
+  expect(secondReceipt.readOutcome()).toBeNull();
+
+  await act(async () => {
+    root.unmount();
+  });
+  await act(async () => {
+    await session.flush();
+  });
+
+  const operations = session.getSnapshot().snapshot.workspace.history;
+  expect(operations).toHaveLength(2);
+  expect(operations[0]).toMatchObject({
+    target: 'advancedContent',
+    after: { annotationEffects: { enabled: true, instances: [] } },
+  });
+  expect(operations[1]).toMatchObject({
+    target: 'advancedContent',
+    before: { annotationEffects: { enabled: true, instances: [] } },
+    after: { annotationEffects: { enabled: false, instances: [] } },
+  });
+  expect(firstReceipt.readOutcome()).toEqual({ status: 'accepted', checkpoint: operations[0]!.id });
+  expect(secondReceipt.readOutcome()).toEqual({
+    status: 'accepted',
+    checkpoint: operations[1]!.id,
+  });
+  expect(session.getSnapshot()).toMatchObject({ error: null, dirty: false });
+  expect(commit).toHaveBeenCalled();
+});
+
+it('flushes a held publication, queued rebase, and trailing closed group on unmount', async () => {
+  let releaseAdmission!: () => void;
+  const acquireSyncCheckpointEdit = vi
+    .fn<
+      NonNullable<
+        NonNullable<Parameters<typeof createVideoReviewSession>[1]>['acquireSyncCheckpointEdit']
+      >
+    >()
+    .mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        releaseAdmission = resolve;
+      });
+      return { release: async () => undefined };
+    })
+    .mockImplementation(async () => ({ release: async () => undefined }));
+  const { session, commit } = setup({ acquireSyncCheckpointEdit });
+
+  act(() => content.commands.setActionsEnabled(false));
+  await act(async () => vi.advanceTimersByTimeAsync(EDITOR_AUTOSAVE_POLICY.delay));
+  expect(acquireSyncCheckpointEdit).toHaveBeenCalledTimes(1);
+
+  let trailingReceipt!: ReturnType<typeof content.commands.readContentCapture>;
+  act(() => {
+    content.commands.setZoom((zoom) => ({ ...zoom, enabled: true }));
+    trailingReceipt = content.commands.setAnnotationEffects(
+      () => ({ enabled: true, instances: [] }),
+      true
+    );
+  });
+  expect(trailingReceipt.readOutcome()).toBeNull();
+
+  await act(async () => {
+    root.unmount();
+  });
+  await act(async () => {
+    releaseAdmission();
+    await Promise.resolve();
+  });
+  await act(async () => {
+    await session.flush();
+  });
+
+  const operations = session.getSnapshot().snapshot.workspace.history;
+  expect(operations).toHaveLength(3);
+  expect(operations[0]).toMatchObject({
+    target: 'advancedContent',
+    after: { actionsEnabled: false, zoom: { enabled: false } },
+  });
+  expect(operations[1]).toMatchObject({
+    target: 'advancedContent',
+    before: { actionsEnabled: false, zoom: { enabled: false } },
+    after: { actionsEnabled: false, zoom: { enabled: true } },
+  });
+  expect(operations[2]).toMatchObject({
+    target: 'advancedContent',
+    before: { actionsEnabled: false, zoom: { enabled: true } },
+    after: {
+      actionsEnabled: false,
+      zoom: { enabled: true },
+      annotationEffects: { enabled: true, instances: [] },
+    },
+  });
+  expect(trailingReceipt.readOutcome()).toEqual({
+    status: 'accepted',
+    checkpoint: operations[2]!.id,
+  });
+  expect(session.getSnapshot()).toMatchObject({ error: null, dirty: false });
+  expect(commit).toHaveBeenCalled();
+});
+
+it('tracks owner-confirmed compaction, branch pruning, and baseline replacement transitions', async () => {
+  const { session } = setup();
+  const transitions: ReviewContentHistoryTransition[] = [];
+  const unsubscribe = content.commands.subscribeContentHistoryTransitions((transition) => {
+    transitions.push(transition);
+  });
+  try {
+    const initialBaseline = content.commands.readContentBaseline();
+    const initialCapture = content.commands.readContentCapture();
+    expect(initialCapture.readOutcome()).toEqual({ status: 'accepted', checkpoint: null });
+    expect(initialCapture.readBaseline?.()).toBe(initialBaseline);
+
+    // 1. Prefix compaction under configured maxActions (12) emits compacted with exact op IDs.
+    act(() => {
+      content.commands.setAnnotationEffects(() => ({ enabled: true, instances: [] }), true);
+    });
+    await act(async () => content.flush());
+    const firstOpId = session.getSnapshot().snapshot.workspace.history[0]!.id;
+    for (let step = 1; step <= 13; step++) {
+      act(() => {
+        content.commands.setActionsEnabled(step % 2 === 0);
+        content.endTyping();
+      });
+      await act(async () => content.flush());
+    }
+    const compacted = transitions.find((item) => item.kind === 'compacted');
+    expect(compacted).toBeDefined();
+    if (compacted?.kind === 'compacted') {
+      expect(compacted.fromBaseline).toBe(initialBaseline);
+      expect(compacted.compactedIds).toContain(firstOpId);
+      expect(compacted.toBaseline).not.toBe(initialBaseline);
+      expect(compacted.retainedIds.has(firstOpId)).toBe(false);
+    }
+    const postCompactionBaseline = content.commands.readContentBaseline();
+    expect(postCompactionBaseline).not.toBe(initialBaseline);
+
+    // 2. Different branch replacement emits branch with same baseline and pruned redo IDs.
+    transitions.length = 0;
+    await act(async () => {
+      await session.history('undo');
+    });
+    const undoneOpId = session.getSnapshot().snapshot.workspace.history.at(-1)!.id;
+    act(() => {
+      content.commands.setZoom((zoom) => ({ ...zoom, enabled: true }));
+      content.endTyping();
+    });
+    await act(async () => content.flush());
+    const branch = transitions.find((item) => item.kind === 'branch');
+    expect(branch).toBeDefined();
+    if (branch?.kind === 'branch') {
+      expect(branch.baseline).toBe(postCompactionBaseline);
+      expect(branch.retainedIds.has(undoneOpId)).toBe(false);
+    }
+
+    // 3. Real session.reset() emits replaced with a fresh baseline token.
+    transitions.length = 0;
+    await act(async () => {
+      await session.reset();
+    });
+    const replaced = transitions.find((item) => item.kind === 'replaced');
+    expect(replaced).toBeDefined();
+    expect(content.commands.readContentBaseline()).not.toBe(postCompactionBaseline);
+  } finally {
+    unsubscribe();
+  }
+});

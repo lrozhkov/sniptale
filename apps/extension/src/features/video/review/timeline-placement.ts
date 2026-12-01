@@ -1,8 +1,13 @@
 import { projectReviewVisualAnchor } from './visual-anchor';
 import type { QuickEditCursorMotion } from './advanced/types';
 import type { ReviewTimeSegment } from './time-segment';
-import type { CursorMotion } from '../project/cursor-motion';
 import type { QuickEditWebcam } from './advanced/webcam';
+import {
+  anchorReviewWebcam,
+  hasReviewWebcamAnchors,
+  projectAnchoredReviewWebcam,
+  reviewWebcamWorkFitsSegments,
+} from './webcam-anchors';
 import type { CursorFocusPath, CursorFocusKey } from '../project/cursor-focus-path/types';
 import { evaluateCursorFocusSegment } from '../project/cursor-focus-path/evaluator';
 
@@ -16,8 +21,8 @@ const webcamProjections = new WeakMap<
   WeakMap<readonly ReviewTimeSegment[], QuickEditWebcam>
 >();
 const cursorMotionProjections = new WeakMap<
-  readonly CursorMotion[],
-  WeakMap<readonly ReviewTimeSegment[], CursorMotion[]>
+  readonly QuickEditCursorMotion[],
+  WeakMap<readonly ReviewTimeSegment[], QuickEditCursorMotion[]>
 >();
 
 /** Recorded observations hold their captured position while the project clock keeps advancing. */
@@ -101,47 +106,28 @@ export function projectReviewWebcam(
   webcam: QuickEditWebcam | undefined,
   segments?: readonly ReviewTimeSegment[]
 ): QuickEditWebcam | undefined {
-  if (
-    !webcam ||
-    webcam.timeDomain === 'result' ||
-    !segments ||
-    !segments.some((segment) => segment.kind === 'freeze')
-  )
-    return webcam;
+  if (!webcam) return undefined;
+  if (!segments) return webcam;
   let projections = webcamProjections.get(webcam);
   const cached = projections?.get(segments);
   if (cached) return cached;
-  const point = (time: number) =>
-    projectReviewVisualRange({ start: time, end: time + 1e-7 }, segments)?.start;
-  const projected: QuickEditWebcam = {
-    ...webcam,
-    timeDomain: 'result',
-    hiddenRanges: webcam.hiddenRanges.flatMap((range) => {
-      const projected = projectReviewVisualRange(range, segments);
-      return projected ? [{ ...range, ...projected }] : [];
-    }),
-    positions: webcam.positions.flatMap((position) => {
-      const time = point(position.time);
-      if (time === undefined) return [];
-      const transition = projectReviewVisualRange(
-        { start: position.time, end: position.time + Math.max(1e-7, position.transition.duration) },
-        segments
-      );
-      return [
-        {
-          ...position,
-          time,
-          transition: {
-            ...position.transition,
-            duration:
-              position.transition.duration > 0 && transition
-                ? Math.min(60, transition.end - time)
-                : 0,
-          },
-        },
-      ];
-    }),
-  };
+  const anchored = hasReviewWebcamAnchors(webcam);
+  const sourceWithFreeze =
+    !anchored &&
+    webcam.timeDomain !== 'result' &&
+    segments.some((segment) => segment.kind === 'freeze');
+  const authored = sourceWithFreeze ? anchorReviewWebcam(webcam, segments) : webcam;
+  if (
+    !authored ||
+    ((anchored || sourceWithFreeze) && !reviewWebcamWorkFitsSegments(authored, segments))
+  )
+    return undefined;
+  const projected =
+    anchored || (sourceWithFreeze && hasReviewWebcamAnchors(authored))
+      ? projectAnchoredReviewWebcam(authored, segments)
+      : sourceWithFreeze
+        ? { ...authored, timeDomain: 'result' as const }
+        : authored;
   if (!projections) {
     projections = new WeakMap();
     webcamProjections.set(webcam, projections);
@@ -154,13 +140,13 @@ export function projectReviewWebcam(
 export function projectReviewCursorMotions(
   motions: readonly QuickEditCursorMotion[] | undefined,
   segments?: readonly ReviewTimeSegment[]
-) {
+): QuickEditCursorMotion[] | undefined {
   if (!motions) return undefined;
   if (!segments) return [...motions];
   let projections = cursorMotionProjections.get(motions);
   const cached = projections?.get(segments);
   if (cached) return cached;
-  const projected = motions.flatMap<CursorMotion>((motion) => {
+  const projected = motions.flatMap<QuickEditCursorMotion>((motion) => {
     if (motion.visualAnchor) {
       const { visualAnchor, ...authored } = motion;
       return projectReviewVisualAnchor(visualAnchor, segments).map((slice, index) => {

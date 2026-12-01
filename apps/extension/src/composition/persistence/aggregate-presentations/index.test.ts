@@ -32,6 +32,28 @@ beforeEach(() => {
   mocks.initDB.mockResolvedValue({ get: mocks.get, getAll: mocks.getAll });
 });
 
+it('diagnoses a present invalid preview row while default readers can fall back', async () => {
+  const id = { id: 'image-1', kind: 'image' as const };
+  const thumbnailBlob = new Blob(['thumbnail']);
+  const invalid = {
+    aggregateId: id.id,
+    aggregateKind: id.kind,
+    presentationRevision: 2,
+    updatedAt: 1,
+    thumbnailBlob,
+    previewBlob: 'not a blob',
+  };
+  const options = { throwOnUnreadable: true };
+  mocks.get.mockResolvedValueOnce(undefined).mockResolvedValueOnce(invalid);
+  await expect(getAggregatePreviewBlob(id, options)).resolves.toBeUndefined();
+  await expect(getAggregatePreviewBlob(id, options)).rejects.toThrow(
+    'Aggregate preview metadata is invalid.'
+  );
+
+  mocks.get.mockResolvedValueOnce(invalid);
+  await expect(getAggregatePreviewBlob(id)).resolves.toBeUndefined();
+});
+
 it('CAS-writes a project presentation only for the current root revision', async () => {
   const project = createVideoProjectEntry({}, { workspaceRevision: 3 });
   const put = vi.fn();

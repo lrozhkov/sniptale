@@ -34,7 +34,18 @@ import {
 } from '../../features/video/review/snap';
 import { reviewTrackStatusButtonClassName, reviewTimeLabel } from './controls';
 import { reviewTimelinePointerSource, type ReviewTrackProjection } from './track-projection';
-import { useReviewDragEscape } from './timeline-drag';
+import { reviewTimelineLaneTime, useReviewDragEscape } from './timeline-drag';
+import {
+  focusKeyBoundaryKind,
+  resolveFocusKeyLabel,
+  resolveFocusKeyMoveBounds,
+  ReviewKeyframeMarkers,
+} from './keyframe-markers';
+import {
+  resolveQuickEditFocusKeyPresentedTime,
+  resolveQuickEditFocusPhaseAtResultTime,
+} from '../../features/video/review/advanced/focus-keyframes';
+import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 
 type FocusRange = Pick<QuickEditZoomRegion, 'start' | 'end' | 'sourceAnchor' | 'visualAnchor'>;
 type FocusAxis = Pick<ReviewTrackProjection, 'duration' | 'source' | 'output'>;
@@ -70,7 +81,11 @@ type ZoomTrackProps = {
   /** Source-to-result projection; removed source points return null. */
   toOutputTime(source: number): number | null;
   selectedId: string | null;
+  selectedKeyId?: string | null | undefined;
   onSelect(id: string | null): void;
+  onSelectKey?(regionId: string, keyId: string): void;
+  onMoveKey?(regionId: string, keyId: string, nextAt: number): void;
+  onAddKeyAtResultTime?(regionId: string, resultTime: number): void;
   onLink?(id: string, targetId: string | null): void;
   /** Transient connection-settings selection; a linked gap opens it instead of unlinking. */
   linkSelectedId?: string | null;
@@ -83,19 +98,38 @@ type ZoomTrackProps = {
   ): void;
 };
 
-interface ZoomDragState {
-  admission: ReturnType<typeof deferReviewGesture>;
-  id: string;
-  x: number;
-  sourceAtPointer: number;
-  width: number;
-  edge: 'start' | 'end' | 'move';
-  range: FocusRange;
-  length: number;
-  moved: boolean;
-  node: HTMLDivElement;
-  pointerId: number;
-}
+type ZoomDragState =
+  | {
+      kind: 'region';
+      admission: ReturnType<typeof deferReviewGesture>;
+      id: string;
+      x: number;
+      sourceAtPointer: number;
+      width: number;
+      edge: 'start' | 'end' | 'move';
+      range: FocusRange;
+      length: number;
+      moved: boolean;
+      node: HTMLDivElement;
+      pointerId: number;
+    }
+  | {
+      kind: 'key';
+      admission: ReturnType<typeof deferReviewGesture>;
+      id: string;
+      keyId: string;
+      x: number;
+      width: number;
+      laneLeft: number;
+      initialAt: number;
+      initialDisplay: number;
+      draftAt: number;
+      minAt: number;
+      maxAt: number;
+      moved: boolean;
+      node: HTMLDivElement;
+      pointerId: number;
+    };
 
 /**
  * Drag math for one zoom region: a move picks one snap delta for both edges and
@@ -103,7 +137,7 @@ interface ZoomDragState {
  * trim/move helpers enforce the neighbor window.
  */
 function zoomDragRange(args: {
-  edge: ZoomDragState['edge'];
+  edge: Extract<ZoomDragState, { kind: 'region' }>['edge'];
   delta: number;
   length: number;
   region: QuickEditZoomRegion;
@@ -211,10 +245,11 @@ export function ReviewZoomTrack(incoming: ZoomTrackProps) {
             const { sourceAnchor, visualAnchor, ...region } = item;
             return {
               ...region,
+              // A source-anchored range includes a Hold at its start and excludes one at its end.
               start: visualAnchor
                 ? displayReviewVisualAnchor(item, display)
                 : sourceAnchor && item.timeDomain !== 'result'
-                  ? display.sourceToDisplay(sourceAnchor.start)
+                  ? display.sourceToDisplay(sourceAnchor.start, 'end')
                   : display.resultToDisplay(item.start),
               end: visualAnchor
                 ? displayReviewVisualAnchor(item, display, reviewVisualAnchorDuration(visualAnchor))
@@ -267,12 +302,20 @@ export function ReviewZoomTrack(incoming: ZoomTrackProps) {
   );
   const [guide, setGuide] = useState<number | null>(null);
   const [preview, setPreview] = useState<(FocusRange & { id: string }) | null>(null);
+  const [keyDraft, setKeyDraft] = useState<{ regionId: string; keyId: string; at: number } | null>(
+    null
+  );
   const drag = useRef<ZoomDragState | null>(null);
   useReviewDragEscape(drag, () => {
     setPreview(null);
     setGuide(null);
+    setKeyDraft(null);
   });
-  const boundary = drag.current;
+  const segments = useMemo<readonly ReviewTimeSegment[] | undefined>(
+    () => display?.parts.map((part) => part.segment),
+    [display]
+  );
+  const boundary = drag.current?.kind === 'region' ? drag.current : null;
   const originalRegion = props.regions.find((region) => region.id === boundary?.id);
   const originalSpan = focusSourceSpan(originalRegion, props.projection);
   const resizedSpan = focusSourceSpan(boundary?.range, props.projection);
@@ -375,6 +418,11 @@ export function ReviewZoomTrack(incoming: ZoomTrackProps) {
           <ReviewZoomRegionBlock
             key={region.id}
             {...props}
+            authoredRegion={incoming.regions.find((item) => item.id === region.id) ?? region}
+            displayMap={display}
+            segments={segments}
+            keyDraft={keyDraft?.regionId === region.id ? keyDraft : null}
+            onKeyDraft={setKeyDraft}
             snapEdges={snapEdges}
             sourceSnapEdges={getSnapCandidates({
               edits,
@@ -572,7 +620,7 @@ function projectFocusDrag(
     sourceSnapEdges: readonly number[];
     snap?: ReviewTimelineSnap | undefined;
   },
-  current: ZoomDragState,
+  current: Extract<ZoomDragState, { kind: 'region' }>,
   pixels: number,
   bypass: boolean
 ): FocusRange & { guide: number | null } {
@@ -621,6 +669,11 @@ function ReviewZoomRegionBlock(
   props: ZoomTrackProps & {
     row: number;
     region: QuickEditZoomRegion;
+    authoredRegion: QuickEditZoomRegion;
+    displayMap?: ReviewTrackProjection['display'] | undefined;
+    segments?: readonly ReviewTimeSegment[] | undefined;
+    keyDraft: { regionId: string; keyId: string; at: number } | null;
+    onKeyDraft(draft: { regionId: string; keyId: string; at: number } | null): void;
     range: FocusRange;
     snap?: ReviewTimelineSnap | undefined;
     selected: boolean;
@@ -632,33 +685,120 @@ function ReviewZoomRegionBlock(
     onGuide(guide: number | null): void;
   }
 ) {
-  const { region, duration, onPreview, onGuide } = props;
+  const { region, authoredRegion, displayMap, segments, duration, onPreview, onGuide, onKeyDraft } =
+    props;
   const { cutOverlap, kindLabel, label, style } = reviewZoomBlockPresentation(props);
   const locale = useAppLocale();
+  const isKeyedZoom =
+    quickEditFocusType(authoredRegion) === 'zoom' && (authoredRegion.keys?.length ?? 0) > 0;
   const scaleLabel = `${formatNumber(region.transform.scale, { maximumFractionDigits: 1 }, locale)}×`;
   const tone = reviewTimelineItemTone(props.selected, 'focus');
-  const cancel = () => {
-    if (!props.drag.current) return;
-    props.drag.current.admission.cancel();
+  const suppressMarkerClick = useRef(false);
+  const prevSelected = useRef(props.selected);
+  const doubleClickArmed = useRef(false);
+  const lastDragMoved = useRef(false);
+  if (prevSelected.current !== props.selected) {
+    if (!props.selected) doubleClickArmed.current = false;
+    prevSelected.current = props.selected;
+  }
+  const keyDisplayTime = (at: number, presented: number | null): number => {
+    if (!displayMap) return region.start + at * (region.end - region.start);
+    if (presented !== null) return displayMap.resultToDisplay(presented);
+    return authoredRegion.visualAnchor
+      ? displayReviewVisualAnchor(
+          authoredRegion,
+          displayMap,
+          at * reviewVisualAnchorDuration(authoredRegion.visualAnchor)
+        )
+      : authoredRegion.sourceAnchor && authoredRegion.timeDomain !== 'result'
+        ? displayMap.sourceToDisplay(
+            authoredRegion.sourceAnchor.start +
+              at * (authoredRegion.sourceAnchor.end - authoredRegion.sourceAnchor.start)
+          )
+        : displayMap.resultToDisplay(
+            authoredRegion.start + at * (authoredRegion.end - authoredRegion.start)
+          );
+  };
+  const keyPositionPercent = (at: number, presented: number | null): number =>
+    displayMap
+      ? ((keyDisplayTime(at, presented) - region.start) /
+          Math.max(0.001, region.end - region.start)) *
+        100
+      : at * 100;
+  const isOwnedDrag = (
+    current: ZoomDragState | null,
+    event: React.PointerEvent<HTMLDivElement>
+  ): current is ZoomDragState =>
+    !!current && current.pointerId === event.pointerId && current.node === event.currentTarget;
+  const cancel = (event: React.PointerEvent<HTMLDivElement>) => {
+    const current = props.drag.current;
+    if (!isOwnedDrag(current, event)) return;
     props.drag.current = null;
+    if (current.node.hasPointerCapture(current.pointerId))
+      current.node.releasePointerCapture(current.pointerId);
+    current.admission.cancel();
     onPreview(null);
     onGuide(null);
+    onKeyDraft(null);
   };
   const begin = (event: React.PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || props.drag.current) return;
     event.stopPropagation();
+    lastDragMoved.current = false;
+    suppressMarkerClick.current = false;
+    const target = event.target;
+    const keyId =
+      target instanceof Element
+        ? target.closest<HTMLElement>('[data-focus-key]')?.dataset['focusKey']
+        : undefined;
+    const laneBounds = event.currentTarget.parentElement!.getBoundingClientRect();
+    if (keyId && authoredRegion.keys?.length) {
+      doubleClickArmed.current = false;
+      const index = authoredRegion.keys.findIndex((item) => item.id === keyId);
+      const key = index >= 0 ? authoredRegion.keys[index] : undefined;
+      if (!key) return;
+      const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, key.at, segments);
+      if (presented === null) return;
+      const bounds = resolveFocusKeyMoveBounds(authoredRegion.keys, index);
+      if (!bounds) return;
+      const { minAt, maxAt } = bounds;
+      const admission = deferReviewGesture(
+        props.beforeAction,
+        () => props.onSelectKey?.(region.id, keyId),
+        'click'
+      );
+      props.drag.current = {
+        kind: 'key',
+        admission,
+        id: region.id,
+        keyId,
+        x: event.clientX,
+        width: laneBounds.width,
+        laneLeft: laneBounds.left,
+        initialAt: key.at,
+        initialDisplay: keyDisplayTime(key.at, presented),
+        draftAt: key.at,
+        minAt,
+        maxAt,
+        moved: false,
+        node: event.currentTarget,
+        pointerId: event.pointerId,
+      };
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
     const admission = deferReviewGesture(
       props.beforeAction,
       () => props.onSelect(region.id),
       'click'
     );
-    const target = event.target;
     const edge =
       target instanceof Element
         ? target.closest('[data-zoom-edge]')?.getAttribute('data-zoom-edge')
         : null;
-    const laneBounds = event.currentTarget.parentElement!.getBoundingClientRect();
+    if (edge) doubleClickArmed.current = false;
     props.drag.current = {
+      kind: 'region',
       admission,
       id: region.id,
       x: event.clientX,
@@ -679,6 +819,26 @@ function ReviewZoomRegionBlock(
     onPreview(props.drag.current.range);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
+  const keyMarkers = (authoredRegion.keys ?? []).map((key, index) => {
+    const at = props.keyDraft?.keyId === key.id ? props.keyDraft.at : key.at;
+    const presented = resolveQuickEditFocusKeyPresentedTime(authoredRegion, at, segments);
+    const unreachable = presented === null;
+    const boundary = focusKeyBoundaryKind(key);
+    const markerLabel = resolveFocusKeyLabel(authoredRegion, key, index);
+    const title = unreachable
+      ? `${markerLabel} · ${translate('gallery.videoReview.focusKeyHidden')}`
+      : `${markerLabel} · ${reviewTimeLabel(presented)}`;
+    return {
+      id: key.id,
+      positionPercent: keyPositionPercent(at, presented),
+      label: markerLabel,
+      title,
+      selected: props.selected && props.selectedKeyId === key.id,
+      unreachable,
+      draggable: !unreachable && boundary === null,
+      boundary: boundary ?? undefined,
+    };
+  });
   return (
     <div
       role="button"
@@ -697,20 +857,20 @@ function ReviewZoomRegionBlock(
       }
       tabIndex={0}
       aria-label={label}
-      title={`${label}${region.spotlight || region.border ? '' : ` · ${scaleLabel}`}`}
+      title={`${label}${region.spotlight || region.border || isKeyedZoom ? '' : ` · ${scaleLabel}`}`}
       data-review-hint={reviewTimelineHint(
         kindLabel,
         region.start,
         region.end,
         [
-          region.spotlight || region.border ? '' : scaleLabel,
+          region.spotlight || region.border || isKeyedZoom ? '' : scaleLabel,
           cutOverlap ? translate('gallery.videoReview.cutOverlapHint') : '',
         ]
           .filter(Boolean)
           .join('\n')
       )}
       aria-pressed={props.selected}
-      className={`absolute inset-y-0 z-[5] cursor-grab rounded border text-xs
+      className={`group/pill absolute inset-y-0 z-[5] cursor-grab rounded border text-xs
           active:cursor-grabbing ${tone}`}
       style={{
         ...style,
@@ -720,11 +880,54 @@ function ReviewZoomRegionBlock(
         height: reviewTrackMetrics(props.compact).body,
         bottom: 'auto',
       }}
+      onMouseDown={(event) => {
+        if (event.button !== 0) return;
+        const target = event.target instanceof Element ? event.target : null;
+        const onInteractiveChild = !!target?.closest('[data-zoom-edge],[data-focus-key],button');
+        if (event.detail <= 1) doubleClickArmed.current = props.selected && !onInteractiveChild;
+        else if (onInteractiveChild) doubleClickArmed.current = false;
+      }}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        const armed = doubleClickArmed.current;
+        doubleClickArmed.current = false;
+        if (!armed || lastDragMoved.current || !props.onAddKeyAtResultTime) return;
+        if (
+          event.target instanceof Element &&
+          event.target.closest('[data-zoom-edge],[data-focus-key],button')
+        )
+          return;
+        const displayTime = reviewTimelineLaneTime(event, duration);
+        if (displayTime === null) return;
+        const resultTime = displayMap ? displayMap.displayToResult(displayTime) : displayTime;
+        props.onAddKeyAtResultTime(region.id, resultTime);
+      }}
       onPointerDown={begin}
       onPointerMove={(event) => {
         const current = props.drag.current;
-        if (!current || current.width <= 0) return;
+        if (!isOwnedDrag(current, event) || current.width <= 0) return;
         current.moved ||= Math.abs(event.clientX - current.x) > 3;
+        if (current.kind === 'key') {
+          if (!current.moved || current.minAt > current.maxAt) return;
+          const deltaDisplay = ((event.clientX - current.x) / current.width) * duration;
+          const displayTime = Math.max(
+            0,
+            Math.min(duration, current.initialDisplay + deltaDisplay)
+          );
+          const resultTime = displayMap ? displayMap.displayToResult(displayTime) : displayTime;
+          const resolved = resolveQuickEditFocusPhaseAtResultTime(
+            authoredRegion,
+            resultTime,
+            segments
+          );
+          if (resolved === null) return;
+          const clamped = Math.max(current.minAt, Math.min(current.maxAt, resolved));
+          if (resolveQuickEditFocusKeyPresentedTime(authoredRegion, clamped, segments) === null)
+            return;
+          current.draftAt = clamped;
+          onKeyDraft({ regionId: region.id, keyId: current.keyId, at: clamped });
+          return;
+        }
         const next = projectFocusDrag(props, current, event.clientX - current.x, event.altKey);
         onGuide(current.edge === 'move' ? next.guide : null);
         if (next.start < next.end) {
@@ -735,12 +938,28 @@ function ReviewZoomRegionBlock(
       }}
       onPointerUp={(event) => {
         const current = props.drag.current;
+        if (!isOwnedDrag(current, event)) return;
         props.drag.current = null;
         onPreview(null);
         onGuide(null);
+        onKeyDraft(null);
+        lastDragMoved.current = current.moved;
         if (event.currentTarget.hasPointerCapture(event.pointerId))
           event.currentTarget.releasePointerCapture(event.pointerId);
-        if (current?.moved)
+        if (current.kind === 'key') {
+          suppressMarkerClick.current = true;
+          if (current.moved) {
+            if (Math.abs(current.draftAt - current.initialAt) > 1e-9)
+              current.admission.commit(() =>
+                props.onMoveKey?.(current.id, current.keyId, current.draftAt)
+              );
+            else current.admission.cancel();
+          } else {
+            current.admission.select();
+          }
+          return;
+        }
+        if (current.moved)
           current.admission.commit(() =>
             current.range.sourceAnchor
               ? props.onDragCommit(
@@ -751,8 +970,8 @@ function ReviewZoomRegionBlock(
                 )
               : props.onDragCommit(current.id, current.range, current.edge)
           );
-        else if (current?.edge === 'move') current.admission.select();
-        else current?.admission.cancel();
+        else if (current.edge === 'move') current.admission.select();
+        else current.admission.cancel();
       }}
       onPointerCancel={cancel}
       onLostPointerCapture={cancel}
@@ -789,10 +1008,24 @@ function ReviewZoomRegionBlock(
                     : 'gallery.videoReview.zoomRegionLabel'
           )}
           value={
-            region.effect === '3d' || region.spotlight || region.border ? undefined : scaleLabel
+            region.effect === '3d' || region.spotlight || region.border || isKeyedZoom
+              ? undefined
+              : scaleLabel
           }
         />
       </span>
+      <ReviewKeyframeMarkers
+        pillSelected={props.selected}
+        dataAttr="focus-key"
+        markers={keyMarkers}
+        verticalBand="top"
+        suppressClickRef={suppressMarkerClick}
+        onSelect={(keyId) =>
+          (props.beforeAction ?? ((action) => action()))(() =>
+            props.onSelectKey?.(region.id, keyId)
+          )
+        }
+      />
       {(['start', 'end'] as const).map((edge) => (
         <span
           key={edge}

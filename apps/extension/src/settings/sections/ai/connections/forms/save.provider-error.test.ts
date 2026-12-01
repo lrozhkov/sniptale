@@ -121,6 +121,49 @@ it('preserves structured locked-secret mutation reasons in the provider submit e
   expect(toastErrorMock).not.toHaveBeenCalled();
 });
 
+it.each(['unlock', 'write-success', 'write-error'] as const)(
+  'retires the provider form while waiting for %s',
+  async (phase) => {
+    const { saveProviderForm } = await import('./save');
+    const form = new AbortController();
+    const entered = Promise.withResolvers<void>();
+    const held = Promise.withResolvers<void>();
+    const pause = () => {
+      entered.resolve();
+      return held.promise;
+    };
+    addAIProviderMock.mockImplementation(phase === 'unlock' ? async () => undefined : pause);
+    const onSave = vi.fn();
+    const setErrors = vi.fn();
+    const setIsSaving = vi.fn();
+    const saving = saveProviderForm({
+      formData: {
+        name: 'Provider',
+        connectionType: 'openai-compatible',
+        baseUrl: 'https://api.example.com',
+        apiKey: 'synthetic-credential',
+      },
+      isEditing: false,
+      onSave,
+      ...(phase === 'unlock' ? { ensureUnlockedBeforeSecretSave: pause } : {}),
+      signal: form.signal,
+      setErrors,
+      setIsSaving,
+    });
+    await entered.promise;
+    form.abort();
+    if (phase === 'write-error') held.reject(new Error('native refusal'));
+    else held.resolve();
+    await saving;
+
+    expect(addAIProviderMock).toHaveBeenCalledTimes(phase === 'unlock' ? 0 : 1);
+    expect(onSave).not.toHaveBeenCalled();
+    expect(setErrors).not.toHaveBeenCalled();
+    expect(setIsSaving.mock.calls).toEqual([[true]]);
+    expect(loggerErrorMock).not.toHaveBeenCalled();
+  }
+);
+
 vi.mock('../../../../../platform/i18n/catalog-transport', () => ({
   loadCatalogMessages: (locale: Parameters<typeof loadSettingsCatalogFixture>[0]) =>
     loadSettingsCatalogFixture(locale),

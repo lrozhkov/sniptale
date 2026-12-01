@@ -1,4 +1,4 @@
-import { getScenarioProject } from '../../projects';
+import { getScenarioProject, readCommittedScenarioProjectEntry } from '../../projects';
 import type {
   ScenarioRecentStep,
   ScenarioPreviewStep,
@@ -26,8 +26,15 @@ export async function listRecentScenarioSteps(
   });
 }
 
-/** Returns complete library preview metadata without acquiring image bytes. */
-export async function listScenarioPreviewSteps(projectId: string): Promise<ScenarioPreviewStep[]> {
-  const project = await getScenarioProject(projectId);
-  return project ? buildGuidePreviewSteps({ project }) : [];
+/** Reads the saved preview steps. An unavailable revision has no preview. */
+export async function readCommittedScenarioPreviewSteps(
+  projectId: string,
+  expectedRevision: number | undefined
+): Promise<ScenarioPreviewStep[] | null> {
+  const entry = await readCommittedScenarioProjectEntry(projectId);
+  if (!entry || (expectedRevision !== undefined && entry.workspaceRevision !== expectedRevision)) {
+    return null;
+  }
+
+  return buildGuidePreviewSteps({ project: entry.project });
 }

@@ -570,8 +570,9 @@ for (const size of [
           })
           .click();
         await page
-          .getByRole('option', { name: label('gallery.videoReview.cutDissolve'), exact: true })
-          .click();
+          .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+          .getByRole('button', { name: label('gallery.videoReview.cutDissolve'), exact: true })
+          .dblclick();
         const hint = settings.getByRole('status');
         await hint.scrollIntoViewIfNeeded();
         await expect(hint).toHaveCSS('padding-left', '8px');
@@ -586,14 +587,18 @@ for (const size of [
           fullPage: false,
           animations: 'disabled',
         });
-        await command('gallery.videoReview.textTrackOpen').click();
-        const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
-        await document
-          .getByRole('button', { name: label('gallery.videoReview.textFragmentAdd'), exact: true })
+        await review
+          .locator('[data-review-header-track="text"] [data-review-track-select]')
           .click();
-        await document
+        const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
+        await document.locator('[data-text-add-trigger]').click();
+        await review
+          .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
           .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
           .fill('Один фрагмент текста');
+        await review
+          .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+          .click();
         await review
           .locator('[data-ui="gallery.videoReview.textTrack"] [data-text-id]')
           .first()
@@ -682,18 +687,17 @@ for (const size of [
           .locator('[data-review-header-track="text"] [data-review-track-select]')
           .click();
         const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
-        await document
-          .getByRole('button', {
-            name: label('gallery.videoReview.textFragmentAdd'),
-            exact: true,
-          })
-          .click();
-        await document
+        await document.locator('[data-text-add-trigger]').click();
+        await review
+          .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
           .getByRole('textbox', {
             name: label('gallery.videoReview.speechText'),
             exact: true,
           })
           .fill('Проверка записи одного фрагмента');
+        await review
+          .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+          .click();
         await review
           .locator('[data-ui="gallery.videoReview.textTrack"] [data-text-id]')
           .first()
@@ -833,3 +837,160 @@ for (const size of [
       }
     });
   }
+
+for (const { width, height, theme } of [
+  { width: 1280, height: 560, theme: 'light' },
+  { width: 1280, height: 560, theme: 'dark' },
+  { width: 1920, height: 900, theme: 'dark' },
+] as const) {
+  test(`recording header shares the inspector surface at ${width}x${height} in ${theme}`, async ({}, info) => {
+    const launched = await launchExtensionBrowser({
+      viewport: { width, height },
+      fakeMediaDevices: true,
+    });
+    const page = await launched.context.newPage();
+    try {
+      const review = await openReview(page, launched.extensionId, theme);
+      await review
+        .locator('[data-review-header-track="voiceover"] [data-review-track-select]')
+        .click();
+      await review
+        .getByRole('button', { name: label('gallery.videoReview.recordVoiceover'), exact: true })
+        .click();
+      const panel = review.locator('[data-ui="gallery.videoReview.voiceoverInspector"]');
+      const header = panel.locator('.review-voiceover-header');
+      const button = (key: Parameters<typeof label>[0]) =>
+        panel.getByRole('button', { name: label(key), exact: true });
+      await button('videoEditor.app.recordAudioStart').click();
+      await expect(button('videoEditor.app.recordAudioPause')).toBeVisible();
+      await expect.poll(() => panel.getByRole('meter').getAttribute('aria-valuenow')).not.toBe('0');
+      await button('videoEditor.app.recordAudioStop').click();
+      const save = button('videoEditor.app.recordAudioSave');
+      await expect(save).toBeVisible();
+      if (width === 1280 && theme === 'light') {
+        await page.setViewportSize({ width, height: 400 });
+        const scroller = review.locator('[data-ui="gallery.videoReview.recordingTab"]');
+        const before = (await header.boundingBox())!.y;
+        await scroller.hover();
+        await page.mouse.wheel(0, 500);
+        await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+        expect((await header.boundingBox())!.y).toBeCloseTo(before, 0);
+      }
+      const backgrounds = await header.evaluate((node) => {
+        const surface = getComputedStyle(node);
+        const dialog = getComputedStyle(node.closest('dialog')!);
+        return [
+          surface.backgroundColor,
+          surface.backgroundImage,
+          dialog.backgroundColor,
+          dialog.backgroundImage,
+        ];
+      });
+      expect.soft(backgrounds.slice(0, 2)).toEqual(backgrounds.slice(2));
+      await page.screenshot({ path: info.outputPath('recording-header.png'), fullPage: false });
+      await save.click();
+      await expect(panel).toBeHidden();
+      await expect(review.locator('[data-audio-lane="voiceover"] [data-audio-id]')).toHaveCount(1);
+    } finally {
+      await closeExtensionBrowser(launched);
+    }
+  });
+}
+for (const [width, height, theme] of [
+  [1280, 560, 'dark'],
+  [1920, 900, 'light'],
+] as const) {
+  test(`recorder preserves focus without repeated checks on capture ticks ${width}`, async ({}, info) => {
+    const launched = await launchExtensionBrowser({
+      viewport: { width, height },
+      fakeMediaDevices: true,
+    });
+    const page = await launched.context.newPage();
+    try {
+      const review = await openReview(page, launched.extensionId, theme);
+      await review
+        .locator('[data-review-header-track="voiceover"] [data-review-track-select]')
+        .click();
+      await review
+        .getByRole('button', { name: label('gallery.videoReview.recordVoiceover'), exact: true })
+        .click();
+      const panel = review.locator('[data-ui="gallery.videoReview.voiceoverInspector"]');
+      const button = (key: Parameters<typeof label>[0]) =>
+        panel.getByRole('button', { name: label(key), exact: true });
+      await button('videoEditor.app.recordAudioStart').press('Enter');
+      await expect(button('videoEditor.app.recordAudioPause')).toBeVisible();
+      const close = button('common.actions.close');
+      await close.focus();
+      const timer = panel.locator('.review-voiceover-transport strong');
+      const disabledChecks = await close.evaluate(async (control) => {
+        const timer = control
+          .closest('section')
+          ?.querySelector('.review-voiceover-transport strong');
+        if (!timer) throw new Error('Missing recorder timer');
+        const original = control.matches;
+        let checks = 0;
+        control.matches = function (selector: string) {
+          if (selector === ':disabled') checks += 1;
+          return original.call(this, selector);
+        };
+        try {
+          await new Promise<void>((resolve, reject) => {
+            let changes = 0;
+            const observer = new MutationObserver(() => {
+              changes += 1;
+              if (changes < 2) return;
+              observer.disconnect();
+              clearTimeout(deadline);
+              resolve();
+            });
+            const deadline = setTimeout(() => {
+              observer.disconnect();
+              reject(new Error('Recorder timer did not advance twice'));
+            }, 8000);
+            observer.observe(timer, { childList: true, characterData: true, subtree: true });
+          });
+          return checks;
+        } finally {
+          Reflect.deleteProperty(control, 'matches');
+        }
+      });
+      await expect(timer).toBeVisible();
+      await expect(close).toBeFocused();
+      await expect.poll(() => panel.getByRole('meter').getAttribute('aria-valuenow')).not.toBe('0');
+      expect(disabledChecks).toBe(0);
+      const focusIsValid = () =>
+        panel.evaluate((node) => {
+          const active = document.activeElement;
+          return !!active && node.contains(active) && !active.matches(':disabled');
+        });
+      await button('videoEditor.app.recordAudioPause').press('Enter');
+      await expect(button('videoEditor.app.recordAudioResume')).toBeVisible();
+      expect(await focusIsValid()).toBe(true);
+      await button('videoEditor.app.recordAudioResume').press('Enter');
+      await expect(button('videoEditor.app.recordAudioPause')).toBeVisible();
+      expect(await focusIsValid()).toBe(true);
+      await button('videoEditor.app.recordAudioStop').press('Enter');
+      const save = button('videoEditor.app.recordAudioSave');
+      await expect(save).toBeVisible();
+      expect(await focusIsValid()).toBe(true);
+      await close.press('Escape');
+      const confirmation = review.getByRole('alertdialog');
+      await expect(confirmation).toBeVisible();
+      await confirmation
+        .getByRole('button', {
+          name: label('videoEditor.app.recordAudioKeep'),
+          exact: true,
+        })
+        .click();
+      await expect(confirmation).toBeHidden();
+      await expect(save).toBeVisible();
+      expect(await focusIsValid()).toBe(true);
+      await page.screenshot({
+        path: info.outputPath('recording-focus-probe.png'),
+        fullPage: false,
+      });
+    } finally {
+      await closeExtensionBrowser(launched);
+    }
+  });
+}

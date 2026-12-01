@@ -5,6 +5,7 @@ import {
 import {
   animationRuntimeDuration,
   effectRuntimeFrameIndex,
+  resolveRuntimeAnimationSceneScale,
 } from '../../../../../contracts/effect-runtime/animation';
 import { resolveEffectObjectControls } from '../../../project/effect-instance/layout';
 import {
@@ -70,7 +71,8 @@ export function resolveEffectRuntimeFramePlans(
     if (!target || target.kind !== 'scene')
       throw new EffectRuntimePlanError('effectPlanTargetFailure');
     const controls = resolveEffectObjectControls(document, instance, target.placement);
-    const bounds = resolveAnimationObjectRenderBounds(document, controls);
+    const sceneScale = resolveRuntimeAnimationSceneScale(document, target.placement);
+    const bounds = resolveAnimationObjectRenderBounds(document, controls, sceneScale);
     const bitmapBounds = resolveAnimationObjectBitmapBounds(document, bounds);
     const width = target.placement.width * bitmapBounds.width,
       height = target.placement.height * bitmapBounds.height;
@@ -91,6 +93,7 @@ export function resolveEffectRuntimeFramePlans(
       bitmapBounds,
       dimensions: { width: bounds.width, height: bounds.height },
       renderDimensions,
+      ...(sceneScale ? { sceneScale } : {}),
       documentSha256: snapshot.sha256,
       documentSource: snapshot.source,
       duration,

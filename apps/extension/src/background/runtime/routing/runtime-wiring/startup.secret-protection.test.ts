@@ -18,8 +18,8 @@ vi.mock('../../../../composition/persistence/infrastructure/indexed-db/core', as
   >()),
   ensurePersistentStorage: async () => undefined,
 }));
-vi.mock('../../../../composition/persistence/library-lifecycle', () => ({
-  cleanupDrafts: async () => undefined,
+vi.mock('./draft-maintenance', () => ({
+  startDraftMaintenance: async () => undefined,
 }));
 vi.mock('../../../../composition/persistence/settings', () => ({
   loadSettings: async () => ({ localStoragePolicy: {} }),

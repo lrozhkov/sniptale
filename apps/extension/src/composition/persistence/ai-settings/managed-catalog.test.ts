@@ -257,4 +257,69 @@ describe('serialized managed catalog commits', () => {
     expect(await admitStoredAICatalogRefresh(provider.id, false, 1500)).toBeNull();
     expect(await admitStoredAICatalogRefresh(provider.id, false, DAY + 1500)).not.toBeNull();
   });
+
+  it('refreshes recent legacy catalog facts once and keeps them on a failed attempt', async () => {
+    const oldModel = {
+      id: 'existing-speech-id',
+      providerId: provider.id,
+      modelCode: 'speech-code',
+      displayName: 'Speech model',
+      source: 'catalog',
+      capabilities: { operations: {}, input: {}, output: {}, features: {} },
+      catalog: facts,
+    } as const;
+    storage.state.local[AI_PROVIDERS_KEY] = [
+      { ...provider, catalogUpdatedAt: 1000, lastRefreshAttemptAt: 1050 },
+    ];
+    storage.state.local[AI_MODELS_KEY] = [oldModel];
+
+    const admitted = await Promise.all([
+      admitStoredAICatalogRefresh(provider.id, false, 1100),
+      admitStoredAICatalogRefresh(provider.id, false, 1100),
+    ]);
+    expect(admitted.filter(Boolean)).toHaveLength(1);
+    const attempt = admitted.find((entry) => entry !== null)!;
+    expect(storage.state.local[AI_PROVIDERS_KEY]).toMatchObject([{ catalogUpdatedAt: 1000 }]);
+    await commitStoredAICatalogRefresh(attempt.token, { kind: 'failure', reason: 'network' }, 1200);
+    expect(models()).toEqual([oldModel]);
+    expect(storage.state.local[AI_PROVIDERS_KEY]).toMatchObject([{ catalogUpdatedAt: 1000 }]);
+    expect(await admitStoredAICatalogRefresh(provider.id, false, 1300)).toBeNull();
+
+    const retry = await admitStoredAICatalogRefresh(provider.id, false, 1100 + 5 * 60 * 1000);
+    expect(retry).not.toBeNull();
+    await commitStoredAICatalogRefresh(
+      retry!.token,
+      {
+        ...catalog,
+        models: [
+          {
+            modelCode: oldModel.modelCode,
+            facts: {
+              ...facts,
+              capabilities: { ...facts.capabilities, operations: { speech: 'supported' } },
+            },
+          },
+        ],
+      },
+      1200 + 5 * 60 * 1000
+    );
+    expect(models()).toMatchObject([
+      { id: oldModel.id, capabilities: { operations: { speech: 'supported' } } },
+    ]);
+    expect(storage.state.local[AI_PROVIDERS_KEY]).toMatchObject([
+      { catalogUpdatedAt: 1200 + 5 * 60 * 1000 },
+    ]);
+    expect(await admitStoredAICatalogRefresh(provider.id, false, 1300 + 5 * 60 * 1000)).toBeNull();
+  });
+
+  it.each([{ management: 'manual' }, { enabled: false }] as const)(
+    'keeps automatic refresh refused for a legacy connection with %o',
+    async (configuration) => {
+      storage.state.local[AI_PROVIDERS_KEY] = [
+        { ...provider, ...configuration, catalogUpdatedAt: 1000 },
+      ];
+      expect(await admitStoredAICatalogRefresh(provider.id, false, 1100)).toBeNull();
+      expect(storage.local.set).not.toHaveBeenCalled();
+    }
+  );
 });

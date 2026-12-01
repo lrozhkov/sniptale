@@ -15,6 +15,7 @@ import { isGalleryMediaItem } from '../items';
 import { usesGalleryImagePresentation } from '../items/types';
 import { createPreviewResources } from './resources';
 import type { GalleryPreviewPresentation, GalleryPreviewSessionState } from '../types';
+import { MissingAssetObjectError } from '../../../composition/persistence/assets';
 import { getAggregatePreviewBlob } from '../../../composition/persistence/aggregate-presentations';
 import { validateWebSnapshotScreenshotBlob } from '../../../features/web-snapshot/screenshot-validation';
 
@@ -97,25 +98,31 @@ function normalizePreviewSelectionChange(
 async function loadPreviewBlob(
   previewItem: NonNullable<GalleryPreviewSessionState['item']>
 ): Promise<Blob | null> {
-  if (previewItem.type === 'image-project')
-    return (await getAggregatePreviewBlob({ id: previewItem.entityId, kind: 'image' })) ?? null;
+  const options = { throwOnUnreadable: true };
+  if (previewItem.type === 'image-project') {
+    const preview = await getAggregatePreviewBlob(
+      { id: previewItem.entityId, kind: 'image' },
+      options
+    );
+    return preview ?? null;
+  }
   if (!isGalleryMediaItem(previewItem)) {
     return null;
   }
 
   const assetId = previewItem.entityId ?? previewItem.id;
-  if (usesGalleryImagePresentation(previewItem)) {
-    return readGalleryImagePreview(previewItem);
+  if (usesGalleryImagePresentation(previewItem) || previewItem.imageContentState === 'edited') {
+    return readGalleryImagePreview(previewItem, options);
   }
   if (previewItem.kind === 'web-archive') {
-    const screenshot = (await getWebSnapshotScreenshotFile(assetId)) ?? null;
+    const screenshot = (await getWebSnapshotScreenshotFile(assetId, { recover: false })) ?? null;
     if (screenshot) {
       await validateWebSnapshotScreenshotBlob(screenshot);
     }
     return screenshot;
   }
 
-  return (await getMediaAssetBlob(assetId)) ?? null;
+  return (await getMediaAssetBlob(assetId, options)) ?? null;
 }
 
 function applyPreviewItemDraftState(
@@ -248,7 +255,12 @@ export function useGalleryPreviewState() {
         const url = URL.createObjectURL(blob);
         if (resources.offer(requestRevision, url)) publish(url, 'ready');
       })
-      .catch(() => publish(null, 'error'));
+      .catch((error: unknown) => {
+        const missing =
+          error instanceof MissingAssetObjectError ||
+          (error instanceof DOMException && error.name === 'NotFoundError');
+        publish(null, missing ? 'missing' : 'error');
+      });
     return () => {
       active = false;
     };

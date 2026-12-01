@@ -4,6 +4,7 @@ import {
   patchReviewKeys,
 } from '../project/action-feedback/key-animation';
 import { scheduleReviewKeys } from './key-animation';
+import { resolveReviewInteractions } from './interaction-timeline';
 import { buildReviewTimeMap } from './timeline';
 import { createQuickEditAdvancedContent, createQuickEditAdvancedState } from './advanced/defaults';
 import { loadQuickEditAdvancedContentState } from './advanced/validation';
@@ -104,3 +105,127 @@ it.each(['KEY_HOLD', 'KEY_MODIFIERS'])(
     ]);
   }
 );
+
+it('projects anchored key presses onto retained output slices only and omits cut-covered presses', () => {
+  const segments = buildReviewTimeMap(12, [
+    { id: 'c', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  ]);
+  const markers = resolveReviewInteractions([], {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 4.7, end: 5.6, offset: 0, rate: 1 }],
+        id: 'across',
+        family: 'keyboard',
+        start: 4.7,
+        end: 5.6,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.2, end: 9.0, offset: 0, rate: 1 }],
+        id: 'after',
+        family: 'keyboard',
+        start: 8.2,
+        end: 9.0,
+        label: 'Cmd+P',
+        keys: ['Meta', 'P'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  });
+  const settings = patchReviewKeys([], ['inside', 'across', 'after'], {
+    enabled: true,
+    before: 0,
+    after: 0.9,
+    offset: 0,
+  });
+  const cues = scheduleReviewKeys(markers, settings, segments);
+  expect(cues.map((c) => [c.label, Number(c.start.toFixed(3)), Number(c.end.toFixed(3))])).toEqual([
+    ['Cmd+S', 2, 2.6],
+    ['Cmd+P', 5.2, 6.1],
+  ]);
+});
+
+it('builds kept runs lazily once across anchored keys and reads zero segments when disabled', () => {
+  const segments = buildReviewTimeMap(12, [
+    { id: 'c1', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+    { id: 'c2', kind: 'cut', start: 6, end: 7, requestedStart: 6, requestedEnd: 7 },
+  ]);
+  const markers = resolveReviewInteractions([], {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 0.5, end: 1.0, offset: 0, rate: 1 }],
+        id: 'k1',
+        family: 'keyboard',
+        start: 0.5,
+        end: 1.0,
+        label: 'Cmd+A',
+        keys: ['Meta', 'A'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.0, end: 8.5, offset: 0, rate: 1 }],
+        id: 'k2',
+        family: 'keyboard',
+        start: 8.0,
+        end: 8.5,
+        label: 'Cmd+B',
+        keys: ['Meta', 'B'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  });
+  let disabledReads = 0;
+  const proxiedDisabled = new Proxy(segments, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) disabledReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  expect(
+    scheduleReviewKeys(
+      markers,
+      patchReviewKeys([], ['k1', 'k2'], { enabled: false }),
+      proxiedDisabled
+    )
+  ).toEqual([]);
+  expect(disabledReads).toBe(0);
+
+  const enabled = scheduleReviewKeys(
+    markers,
+    patchReviewKeys([], ['k1', 'k2'], { enabled: true, before: 0, after: 0.5, offset: 0 }),
+    segments
+  );
+  expect(enabled.map((cue) => [cue.label, Number(cue.start.toFixed(3))])).toEqual([
+    ['Cmd+A', 0.5],
+    ['Cmd+B', 6],
+  ]);
+});

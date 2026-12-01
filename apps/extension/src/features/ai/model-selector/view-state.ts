@@ -1,9 +1,23 @@
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type { AIModel } from '../../../contracts/settings';
+import { translate } from '../../../platform/i18n';
 import { getFilteredAIProviders, getSelectedAIModelLabel } from './helpers';
 import type { AIModelSelectorProvider } from './helpers';
 
 type EventWithinElementResolver = (event: MouseEvent, element: Element | null) => boolean;
+
+export type AIModelSelectorFieldState = 'loading' | 'empty' | 'unresolved' | 'selected';
+
+function resolveModelSelectorFieldState(args: {
+  loading: boolean;
+  modelsCount: number;
+  selectedLabel: string | null;
+}): AIModelSelectorFieldState {
+  if (args.modelsCount === 0) {
+    return args.loading ? 'loading' : 'empty';
+  }
+  return args.selectedLabel ? 'selected' : 'unresolved';
+}
 
 export function createDismissStateArgs(args: {
   dropdownRef: RefObject<HTMLDivElement | null>;
@@ -32,6 +46,7 @@ export function createDismissStateArgs(args: {
 }
 
 export function resolveModelSelectorViewState(args: {
+  loading: boolean;
   models: AIModel[];
   onSelect: (modelId: string | null) => void;
   providers: AIModelSelectorProvider[];
@@ -40,13 +55,34 @@ export function resolveModelSelectorViewState(args: {
   setIsOpen: Dispatch<SetStateAction<boolean>>;
   setSearchQuery: Dispatch<SetStateAction<string>>;
 }) {
+  const selectedLabel = getSelectedAIModelLabel(args.models, args.providers, args.selectedModelId);
+  const fieldState = resolveModelSelectorFieldState({
+    loading: args.loading,
+    modelsCount: args.models.length,
+    selectedLabel,
+  });
+  const canOpen = fieldState === 'selected' || fieldState === 'unresolved';
+  const triggerLabel =
+    fieldState === 'selected'
+      ? (selectedLabel ?? translate('aiModal.modelUnsetOption'))
+      : fieldState === 'loading'
+        ? translate('common.states.loading')
+        : fieldState === 'empty'
+          ? translate('aiModal.modelsNotAvailable')
+          : translate('aiModal.modelUnsetOption');
+
   return {
-    filteredProviders: getFilteredAIProviders(args.providers, args.models, args.searchQuery),
+    canOpen,
+    fieldState,
+    filteredProviders: canOpen
+      ? getFilteredAIProviders(args.providers, args.models, args.searchQuery)
+      : [],
     handleSelect: (modelId: string) => {
       args.onSelect(modelId);
       args.setIsOpen(false);
       args.setSearchQuery('');
     },
-    selectedLabel: getSelectedAIModelLabel(args.models, args.providers, args.selectedModelId),
+    selectedLabel,
+    triggerLabel,
   };
 }

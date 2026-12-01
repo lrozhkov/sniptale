@@ -7,7 +7,13 @@ import {
 } from './action-feedback/projection';
 import { REVIEW_CLICK_DEFAULT } from './action-feedback/validation';
 import type { ReviewClickStyle } from './action-feedback/types';
-import { reviewCueWindow } from '../review/cue-window';
+import { reviewAnchoredCueWindows, reviewCueWindow } from '../review/cue-window';
+import { projectReviewVisualAnchor } from '../review/visual-anchor';
+import {
+  createSourceInteractionActionLookup,
+  type SourceInteractionActionLookup,
+} from './source-interaction-documents';
+import { getVideoClipInteractionRate, getVideoClipInteractionTime } from './timeline/rate';
 import { getActionClickStyle, getActionKeyStyle } from './action-style';
 import {
   resolveVideoProjectActionOccurrences,
@@ -19,7 +25,217 @@ import type {
   VideoProjectActionPoint,
   VideoProjectActionPresentation,
   VideoProjectActionPreset,
+  VideoProjectVideoClip,
 } from './types';
+
+type FeedbackRunsResult = ReturnType<typeof getVideoProjectFeedbackRuns>;
+
+interface CachedFeedbackRuns {
+  runs: FeedbackRunsResult;
+  runIndexByClipId: ReadonlyMap<string, number>;
+}
+
+interface PresentationResolveContext {
+  clipsById: ReadonlyMap<string, VideoProject['clips'][number]>;
+  feedbackRuns: Map<string, CachedFeedbackRuns>;
+  interactionLookup: SourceInteractionActionLookup;
+  skipDisabled: boolean;
+}
+
+function getCachedFeedbackRuns(
+  context: PresentationResolveContext,
+  project: VideoProject,
+  anchor: Exclude<VideoProjectActionEvent['anchor'], { kind: 'project' }>,
+  timeDomain: 'result' | undefined,
+  respectCutBoundaries: boolean
+): CachedFeedbackRuns {
+  const key =
+    anchor.kind === 'source'
+      ? JSON.stringify([
+          'source',
+          anchor.assetId,
+          anchor.sourceInstanceId,
+          timeDomain ?? '',
+          respectCutBoundaries,
+        ])
+      : JSON.stringify([
+          'recording-source',
+          anchor.recordingId,
+          anchor.sourceInstanceId,
+          timeDomain ?? '',
+          respectCutBoundaries,
+        ]);
+  let cached = context.feedbackRuns.get(key);
+  if (!cached) {
+    const runs = getVideoProjectFeedbackRuns(project, anchor, timeDomain, { respectCutBoundaries });
+    const runIndexByClipId = new Map<string, number>();
+    for (let i = 0; i < runs.length; i += 1) {
+      for (const clip of runs[i]!.clips) {
+        if (!runIndexByClipId.has(clip.id)) {
+          runIndexByClipId.set(clip.id, i);
+        }
+      }
+    }
+    cached = { runs, runIndexByClipId };
+    context.feedbackRuns.set(key, cached);
+  }
+  return cached;
+}
+
+/** Find the first ordered feedback clip that can still contain this project time. */
+export function firstClipEndingAfter(
+  clips: readonly VideoProjectVideoClip[],
+  time: number
+): number {
+  let lo = 0;
+  let hi = clips.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const clip = clips[mid]!;
+    if (clip.startTime + clip.duration <= time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function projectWindowsOntoOrderedClips(
+  windows: readonly { anchor: number; start: number; end: number }[],
+  clips: readonly VideoProjectVideoClip[],
+  timeDomain: 'result' | undefined,
+  out: { clipId: string | null; start: number; end: number }[]
+): void {
+  if (!windows.length || !clips.length) return;
+  if (timeDomain !== 'result' && clips.some((clip) => Boolean(clip.playbackWindow))) {
+    for (const entry of windows) {
+      for (const clip of clips) {
+        const interval = projectVideoProjectFeedbackInterval(
+          clip,
+          entry.start,
+          entry.end,
+          timeDomain
+        );
+        if (interval) out.push(interval);
+      }
+    }
+    return;
+  }
+  let clipCursor = 0;
+  for (const entry of windows) {
+    if (entry.end <= entry.start) continue;
+    if (clipCursor >= clips.length) {
+      clipCursor = firstClipEndingAfter(clips, entry.start);
+    } else {
+      const current = clips[clipCursor]!;
+      if (current.startTime + current.duration <= entry.start) {
+        if (
+          clipCursor + 1 < clips.length &&
+          clips[clipCursor + 1]!.startTime + clips[clipCursor + 1]!.duration > entry.start
+        ) {
+          clipCursor += 1;
+        } else {
+          clipCursor = firstClipEndingAfter(clips, entry.start);
+        }
+      } else if (
+        clipCursor > 0 &&
+        clips[clipCursor - 1]!.startTime + clips[clipCursor - 1]!.duration > entry.start
+      ) {
+        clipCursor = firstClipEndingAfter(clips, entry.start);
+      }
+    }
+    let idx = clipCursor;
+    while (idx < clips.length) {
+      const clip = clips[idx]!;
+      if (clip.startTime >= entry.end) break;
+      const interval = projectVideoProjectFeedbackInterval(
+        clip,
+        entry.start,
+        entry.end,
+        timeDomain
+      );
+      if (interval) out.push(interval);
+      idx += 1;
+    }
+    clipCursor = idx > clipCursor ? idx - 1 : clipCursor;
+  }
+}
+
+function resolveSourceFeedbackProjection(
+  project: VideoProject,
+  occurrence: VideoProjectActionOccurrence,
+  visualAnchor: ReturnType<SourceInteractionActionLookup['visualAnchor']>,
+  offset: number,
+  before: number,
+  after: number,
+  context: PresentationResolveContext
+): {
+  clips: VideoProjectVideoClip[];
+  windows: { anchor: number; start: number; end: number }[];
+  renderIntervals: { clipId: string | null; start: number; end: number }[];
+  feedbackOccurrence: VideoProjectActionOccurrence;
+} {
+  const anchor = occurrence.event.anchor;
+  if (anchor.kind === 'project') {
+    return { clips: [], windows: [], renderIntervals: [], feedbackOccurrence: occurrence };
+  }
+  const respectCutBoundaries = Boolean(visualAnchor);
+  const cached = getCachedFeedbackRuns(
+    context,
+    project,
+    anchor,
+    occurrence.timeDomain,
+    respectCutBoundaries
+  );
+  let matchedRuns: FeedbackRunsResult;
+  if (respectCutBoundaries) {
+    const clipIds =
+      occurrence.playbackRun?.clipIds ?? (occurrence.clipId ? [occurrence.clipId] : []);
+    const matchedIndices: number[] = [];
+    const seenRunIndices = new Set<number>();
+    for (const clipId of clipIds) {
+      const idx = cached.runIndexByClipId.get(clipId);
+      if (idx === undefined || seenRunIndices.has(idx)) continue;
+      seenRunIndices.add(idx);
+      matchedIndices.push(idx);
+    }
+    matchedIndices.sort((a, b) => a - b);
+    matchedRuns = matchedIndices.map((idx) => cached.runs[idx]!);
+  } else {
+    const idx = occurrence.clipId ? cached.runIndexByClipId.get(occurrence.clipId) : undefined;
+    matchedRuns = idx !== undefined ? [cached.runs[idx]!] : [];
+  }
+  const clips: VideoProjectVideoClip[] = [];
+  const windows: { anchor: number; start: number; end: number }[] = [];
+  const renderIntervals: { clipId: string | null; start: number; end: number }[] = [];
+  for (const subrun of matchedRuns) {
+    const subrunWindows = visualAnchor
+      ? reviewAnchoredCueWindows(subrun.visualSegments, visualAnchor, offset, before, after)
+      : (() => {
+          const single = reviewCueWindow(
+            subrun.visualSegments,
+            anchor.sourceTime,
+            offset,
+            before,
+            after
+          );
+          return single ? [single] : [];
+        })();
+    for (const clip of subrun.clips) clips.push(clip);
+    for (const entry of subrunWindows) windows.push(entry);
+    projectWindowsOntoOrderedClips(
+      subrunWindows,
+      subrun.clips,
+      occurrence.timeDomain,
+      renderIntervals
+    );
+  }
+  const feedbackOccurrence = clips.length
+    ? {
+        ...occurrence,
+        playbackRun: { id: clips[0]!.id, clipIds: clips.map((clip) => clip.id) },
+      }
+    : occurrence;
+  return { clips, windows, renderIntervals, feedbackOccurrence };
+}
 
 export type VideoProjectActionPresentationReason =
   | 'track-disabled'
@@ -44,6 +260,7 @@ export interface ResolvedVideoProjectActionPresentation {
   occurrence: VideoProjectActionOccurrence;
   pointSpace: 'source-normalized' | 'scene';
   renderIntervals: { clipId: string | null; start: number; end: number }[];
+  cueWindows?: readonly { start: number; end: number }[];
   suppressedByOccurrence: { eventId: string; clipId: string | null } | null;
   overridden: boolean;
   renderKind: 'accent' | 'keystroke' | null;
@@ -71,16 +288,43 @@ export function getVideoProjectActionPresentation(
 /** Resolves every history event, retaining disabled rows and immutable event identity. */
 export function resolveVideoProjectActionPresentations(
   project: VideoProject,
-  selectedSourceActions: readonly VideoProjectActionEvent[] = []
+  selectedSourceActions: readonly VideoProjectActionEvent[] = [],
+  options?: { includeSourceClicks?: boolean; skipDisabled?: boolean }
 ): ResolvedVideoProjectActionPresentation[] {
   const defaults = getVideoProjectActionPresentation(project);
+  const includeSourceClicks = options?.includeSourceClicks !== false;
+  const skipDisabled = options?.skipDisabled === true;
+  if (skipDisabled && !defaults.enabled) return [];
+  const context: PresentationResolveContext = {
+    clipsById: new Map(project.clips.map((clip) => [clip.id, clip])),
+    feedbackRuns: new Map(),
+    interactionLookup: createSourceInteractionActionLookup(project),
+    skipDisabled,
+  };
   const leaders = new Map<string, VideoProjectActionOccurrence>();
-  return resolveVideoProjectActionOccurrences(project, selectedSourceActions).map((occurrence) => {
-    const row = resolveEvent(project, defaults, occurrence);
+  const rows: ResolvedVideoProjectActionPresentation[] = [];
+  for (const occurrence of resolveVideoProjectActionOccurrences(project, selectedSourceActions)) {
     const event = occurrence.event;
+    if (skipDisabled && event.presentation?.enabled === false) continue;
+    const sourceClick = getVideoProjectClickStyle(project, event);
+    if (sourceClick) {
+      if (!includeSourceClicks) continue;
+      if (skipDisabled && (sourceClick.effect === 'off' || !event.point)) continue;
+      const row = resolveSourceClick(project, defaults, occurrence, sourceClick, context);
+      if (!skipDisabled || row.enabled) rows.push(row);
+      continue;
+    }
+    const sourceKey = getVideoProjectKeyStyle(project, event);
+    if (sourceKey) {
+      if (skipDisabled && (!sourceKey.enabled || !event.label)) continue;
+      const row = resolveSourceKey(project, defaults, occurrence, sourceKey, context);
+      if (!skipDisabled || row.enabled) rows.push(row);
+      continue;
+    }
+    const row = resolveEvent(project, defaults, occurrence, context);
+    if (!row) continue;
     if (
       row.enabled &&
-      getVideoProjectClickStyle(project, event) === null &&
       event.kind === 'CLICK' &&
       !(
         typeof event.data['gestureType'] === 'string' &&
@@ -94,44 +338,70 @@ export function resolveVideoProjectActionPresentations(
         occurrence.time - leader.time < defaults.clickSuppressionInterval &&
         event.presentation?.enabled !== true
       ) {
-        return {
-          ...row,
-          enabled: false,
-          reason: 'suppressed' as const,
-          suppressedByOccurrence: { eventId: leader.eventId, clipId: leader.clipId },
-          renderKind: null,
-        };
+        if (!skipDisabled) {
+          rows.push({
+            ...row,
+            enabled: false,
+            reason: 'suppressed' as const,
+            suppressedByOccurrence: { eventId: leader.eventId, clipId: leader.clipId },
+            renderKind: null,
+          });
+        }
+        continue;
       }
       if (!leader || occurrence.time - leader.time >= defaults.clickSuppressionInterval)
         leaders.set(key, occurrence);
     }
-    return row;
-  });
+    if (!skipDisabled || row.enabled) rows.push(row);
+  }
+  return rows;
 }
 
 function resolveEvent(
   project: VideoProject,
   defaults: VideoProjectActionPresentation,
-  occurrence: VideoProjectActionOccurrence
-): ResolvedVideoProjectActionPresentation {
+  occurrence: VideoProjectActionOccurrence,
+  context: PresentationResolveContext
+): ResolvedVideoProjectActionPresentation | null {
   const event = occurrence.event;
-  const sourceClick = getVideoProjectClickStyle(project, event);
-  if (sourceClick) return resolveSourceClick(project, defaults, occurrence, sourceClick);
-  const sourceKey = getVideoProjectKeyStyle(project, event);
-  if (sourceKey) return resolveSourceKey(project, defaults, occurrence, sourceKey);
   const override = event.presentation;
   const preset = override?.preset ?? (event.kind === 'CLICK' ? defaults.clickPreset : 'NONE');
+  if (context.skipDisabled && resolveReason(event, defaults, preset, true) !== null) return null;
   const duration = override?.duration ?? defaults.duration;
   const offset = override?.offset ?? defaults.offset;
   const animationStart = occurrence.time + offset;
   const intervals = occurrence.playbackRun
     ? occurrence.playbackRun.clipIds.flatMap((clipId) => {
-        const clip = project.clips.find((item) => item.id === clipId);
+        const clip = context.clipsById.get(clipId);
         return clip ? [{ clipId, start: clip.startTime, end: clip.startTime + clip.duration }] : [];
       })
     : [{ clipId: null, start: 0, end: project.duration }];
+  const visualAnchor = context.interactionLookup.visualAnchor(event);
   const renderIntervals = intervals.flatMap((interval) => {
-    const clip = project.clips.find((item) => item.id === interval.clipId);
+    const clip = interval.clipId ? context.clipsById.get(interval.clipId) : undefined;
+    if (visualAnchor && clip?.type === 'VIDEO' && occurrence.timeDomain === 'result') {
+      const slices = projectReviewVisualAnchor(visualAnchor, [
+        {
+          sourceStart: getVideoClipInteractionTime(clip, clip.startTime),
+          sourceEnd: getVideoClipInteractionTime(clip, clip.startTime + clip.duration),
+          resultStart: clip.startTime,
+          resultEnd: clip.startTime + clip.duration,
+          kind: 'keep',
+          rate: getVideoClipInteractionRate(clip),
+        },
+      ]);
+      return slices.flatMap((slice) => {
+        const origin = slice.start - slice.offset / slice.rate + offset;
+        const start = Math.max(0, origin, slice.start, interval.start);
+        const end = Math.min(
+          project.duration,
+          origin + duration / slice.rate,
+          slice.end,
+          interval.end
+        );
+        return end > start ? [{ clipId: interval.clipId, start, end }] : [];
+      });
+    }
     if (clip?.type === 'VIDEO' && clip.playbackWindow) {
       const projected = projectVideoProjectFeedbackInterval(
         clip,
@@ -191,45 +461,22 @@ function resolveSourceClick(
   project: VideoProject,
   defaults: VideoProjectActionPresentation,
   occurrence: VideoProjectActionOccurrence,
-  style: Readonly<ReviewClickStyle>
+  style: Readonly<ReviewClickStyle>,
+  context: PresentationResolveContext
 ): ResolvedVideoProjectActionPresentation {
-  const event = occurrence.event,
-    anchor = event.anchor;
-  const run =
-    anchor.kind !== 'project'
-      ? getVideoProjectFeedbackRuns(project, anchor, occurrence.timeDomain).find((item) =>
-          item.clips.some((clip) => clip.id === occurrence.clipId)
-        )
-      : undefined;
-  const clips = run?.clips ?? [];
-  const window =
-    anchor.kind !== 'project' && run
-      ? reviewCueWindow(
-          run.visualSegments,
-          anchor.sourceTime,
-          style.offset,
-          style.before,
-          style.after
-        )
-      : null;
-  const feedbackOccurrence = run
-    ? {
-        ...occurrence,
-        playbackRun: { id: run.clips[0]!.id, clipIds: clips.map((clip) => clip.id) },
-      }
-    : occurrence;
+  const event = occurrence.event;
+  const visualAnchor = context.interactionLookup.visualAnchor(event);
+  const { windows, renderIntervals, feedbackOccurrence } = resolveSourceFeedbackProjection(
+    project,
+    occurrence,
+    visualAnchor,
+    style.offset,
+    style.before,
+    style.after,
+    context
+  );
+  const window = windows[0] ?? null;
   const animationStart = (window?.anchor ?? occurrence.time + style.offset) - style.before;
-  const renderIntervals = window
-    ? clips.flatMap((clip) => {
-        const interval = projectVideoProjectFeedbackInterval(
-          clip,
-          window.start,
-          window.end,
-          occurrence.timeDomain
-        );
-        return interval ? [interval] : [];
-      })
-    : [];
   const reason = resolveSourceClickReason(event, defaults, style, renderIntervals.length > 0);
   const start = renderIntervals[0]?.start ?? Math.max(0, animationStart);
   return {
@@ -319,55 +566,35 @@ function resolveSourceKey(
   project: VideoProject,
   defaults: VideoProjectActionPresentation,
   occurrence: VideoProjectActionOccurrence,
-  settings: Readonly<ReviewKeyStyle>
+  settings: Readonly<ReviewKeyStyle>,
+  context: PresentationResolveContext
 ): ResolvedVideoProjectActionPresentation {
   const event = occurrence.event;
-  const anchor = event.anchor;
-  const run =
-    anchor.kind !== 'project'
-      ? getVideoProjectFeedbackRuns(project, anchor, occurrence.timeDomain).find((item) =>
-          item.clips.some((clip) => clip.id === occurrence.clipId)
-        )
-      : undefined;
-  const window =
-    anchor.kind !== 'project' && run
-      ? reviewCueWindow(
-          run.visualSegments,
-          anchor.sourceTime,
-          settings.offset,
-          settings.before,
-          settings.after
-        )
-      : null;
-  const renderIntervals = window
-    ? (run?.clips ?? []).flatMap((clip) => {
-        const interval = projectVideoProjectFeedbackInterval(
-          clip,
-          window.start,
-          window.end,
-          occurrence.timeDomain
-        );
-        return interval ? [interval] : [];
-      })
-    : [];
+  const visualAnchor = context.interactionLookup.visualAnchor(event);
+  const { windows, renderIntervals, feedbackOccurrence } = resolveSourceFeedbackProjection(
+    project,
+    occurrence,
+    visualAnchor,
+    settings.offset,
+    settings.before,
+    settings.after,
+    context
+  );
+  const window = windows[0] ?? null;
   let reason: VideoProjectActionPresentationReason | null = null;
   if (!defaults.enabled) reason = 'track-disabled';
   else if (event.presentation?.enabled === false) reason = 'event-disabled';
   else if (!settings.enabled) reason = 'keystrokes-disabled';
   else if (!event.label) reason = 'unsupported';
   else if (!renderIntervals.length) reason = 'outside-source';
-  const animationStart =
-    window?.start ?? Math.max(0, occurrence.time + settings.offset - settings.before);
+  const animationStart = visualAnchor
+    ? Math.max(0, (window?.anchor ?? occurrence.time + settings.offset) - settings.before)
+    : (window?.start ?? Math.max(0, occurrence.time + settings.offset - settings.before));
   const start = renderIntervals[0]?.start ?? animationStart;
   const end = renderIntervals.at(-1)?.end ?? start;
   return {
     event,
-    occurrence: run
-      ? {
-          ...occurrence,
-          playbackRun: { id: run.clips[0]!.id, clipIds: run.clips.map((clip) => clip.id) },
-        }
-      : occurrence,
+    occurrence: feedbackOccurrence,
     clickStyle: getActionClickStyle(defaults.clickStyle),
     keyStyle: settings.style,
     easing: 'LINEAR',
@@ -380,6 +607,7 @@ function resolveSourceKey(
     reason,
     renderKind: reason ? null : 'keystroke',
     renderIntervals,
+    ...(visualAnchor ? { cueWindows: windows.map(({ start, end }) => ({ start, end })) } : {}),
     suppressedByOccurrence: null,
     overridden: settings !== REVIEW_KEY_DEFAULT || event.presentation?.enabled !== undefined,
     start,

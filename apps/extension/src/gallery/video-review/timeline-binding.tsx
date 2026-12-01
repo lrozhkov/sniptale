@@ -2,7 +2,11 @@ import { reviewCommandInsertion, type ReviewCommandPort } from './command-contex
 import { reviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import { ReviewInteractionAdd } from './interaction-editor';
 import type { ReviewCursorMotionEditor } from './cursor-motion-editor';
-import { ReviewCursorMotionTrack, ReviewCursorMotionAdd } from './cursor-motion-editor';
+import {
+  ReviewCursorMotionTrack,
+  ReviewCursorMotionAdd,
+  ReviewCursorMotionAddPoint,
+} from './cursor-motion-editor';
 import { ReviewTimelineMagnets } from './timeline-magnets';
 import { useFocusPlacement } from './focus-placement';
 import type { ReviewFocusType } from './zoom-editor';
@@ -43,7 +47,22 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Camera, EyeOff, Snowflake } from 'lucide-react';
+import {
+  AudioLines,
+  Camera,
+  Captions,
+  EyeOff,
+  Focus,
+  Keyboard,
+  Mouse,
+  MousePointer2,
+  Music,
+  Snowflake,
+  Sticker,
+  Volume2,
+  type LucideIcon,
+} from 'lucide-react';
+import type { TrackMenuCommand } from './track-controls-menu';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { createTrackProjection, type ReviewTrackProjection } from './track-projection';
 import { ReviewTimeline } from './timeline';
@@ -58,7 +77,10 @@ import type { useReviewText } from './use-review-text';
 import { ReviewWebcamTrack } from './webcam-track';
 import type { useReviewWebcamEditor } from './webcam-editor';
 import { nearestReviewBoundary } from '../../features/video/review/cuts';
-import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveFeatures,
+} from '../../features/video/review/advanced/effective';
 import type {
   QuickEditAdvancedState,
   QuickEditAudioState,
@@ -70,6 +92,7 @@ import type { useReviewAudio, ReviewAudioLane } from './use-review-audio';
 import type { useReviewEdits } from './use-edits';
 import type { useReviewExport } from './use-export';
 import type { useReviewZoomEditor } from './zoom-editor';
+import type { ReviewSourceStyleEditor } from './use-source-styles';
 
 type Editing = ReturnType<typeof useReviewEdits>;
 type Exporter = ReturnType<typeof useReviewExport>;
@@ -88,7 +111,7 @@ type TimelineBindingProps = {
   effectSnapshots?: readonly ReviewAnnotationEffectSnapshot[];
   annotationSourceId?: string;
   /** Wiring invokes the mounted tool reset through its existing shortcut owner. */
-  annotationToolCancellation?: RefObject<(() => void) | null> | undefined;
+  annotationToolCancellation?: RefObject<(() => boolean) | null> | undefined;
   selectedAnnotationEffectId?: string | null;
   onSelectAnnotationEffect?(id: string): void;
   text?: ReturnType<typeof useReviewText>;
@@ -111,6 +134,7 @@ type TimelineBindingProps = {
     cutting: Editing['cutting'];
     exporter: Exporter;
   };
+  sourceStyles?: ReviewSourceStyleEditor | undefined;
   edits: readonly ReviewEdit[];
   source: { duration: number; width?: number; height?: number };
   resultDuration: number;
@@ -128,7 +152,10 @@ type TimelineBindingProps = {
   setSelection(value: ReviewAnchor): void;
   advanced: QuickEditAdvancedState;
   onToggleActions?: (() => void) | undefined;
-  setTrackVisibility(track: Exclude<QuickEditTrack, 'source'> | 'audio', visible: boolean): void;
+  setTrackVisibility(
+    track: Exclude<QuickEditTrack, 'source'> | 'audio',
+    visible: boolean
+  ): void | Promise<void>;
   setMode(mode: 'basic' | 'advanced'): void;
   telemetryAvailable: boolean;
   time: number;
@@ -200,9 +227,9 @@ function ReviewTimelineToolsBinding(
   const range: ReviewAnchor = target
     ? { kind: 'range', ...target }
     : { kind: 'point', time: props.time };
-  const editRange = (kind: 'cut' | 'speed') =>
+  const editRange = (kind: Parameters<Editing['canApply']>[0]) =>
     reviewEditInsertionRange(kind, props.time, props.source.duration, props.edits, selectedRange);
-  const issue = (kind: 'cut' | 'speed') =>
+  const issue = (kind: Parameters<Editing['canApply']>[0]) =>
     reviewEditRangeIssue(props, kind, editRange(kind) ?? range);
   const originalInsertionRange = () =>
     reviewInsertionRange({
@@ -226,6 +253,7 @@ function ReviewTimelineToolsBinding(
         trackTools={
           props.selectedTrack === 'source' && props.advanced.ui.mode === 'advanced' ? (
             <ReviewButton
+              trackTool
               label={translate('gallery.videoReview.freezeFrame')}
               className={reviewTextButtonClassName}
               disabled={props.busy || props.editing.freezing}
@@ -263,8 +291,27 @@ function ReviewTimelineToolsBinding(
           });
         }}
         rulerRange={props.playbackRange ? range : undefined}
-        placementHints={{ cut: placementHint(issue('cut')), speed: placementHint(issue('speed')) }}
+        placementHints={{
+          cut: placementHint(issue('cut')),
+          speed: placementHint(issue('speed')),
+          transition: placementHint(issue('transition')),
+        }}
         focusTool={props.focusTool}
+        sourceStyleTool={
+          props.sourceStyles
+            ? {
+                available: props.sourceStyles.canAdd,
+                hint: props.sourceStyles.addHint,
+                onAdd: () => {
+                  props.clearAnnotationTool();
+                  props.clearFocusTool();
+                  props.audio.setOriginalTool(false);
+                  props.editing.setCutting(false);
+                  props.sourceStyles?.add();
+                },
+              }
+            : undefined
+        }
         {...(props.annotationTool ? { annotationTool: props.annotationTool } : {})}
         editing={{
           mode: props.editing.mode,
@@ -307,21 +354,41 @@ function ReviewTimelineToolsBinding(
 
 /** One timeline binding: tools, zoom track, edit lanes, and the selection contract. */
 export function ReviewTimelineBinding(props: TimelineBindingProps) {
+  const effectiveEdits = useMemo(
+    () => resolveQuickEditEffectiveEdits(props.edits, props.advanced.ui.mode),
+    [props.edits, props.advanced.ui.mode]
+  );
+  const rawEdits = props.edits;
+  const effectiveProps = useMemo(
+    () => (effectiveEdits === props.edits ? props : { ...props, edits: effectiveEdits }),
+    [props, effectiveEdits]
+  );
   const blocked = props.busy || props.composerBusy || props.editing.exporter.phase !== 'idle';
   const [compact, setCompact] = useState(false);
+  const [compactWidth, setCompactWidth] = useState(false);
   const [configuring, setConfiguring] = useState(false);
   const [showPinnedOnly, setShowPinnedOnly] = useState(false);
   const projection = useMemo(
-    () => createTrackProjection(props.source.duration, props.edits),
-    [props.source.duration, props.edits]
+    () => createTrackProjection(props.source.duration, effectiveEdits),
+    [props.source.duration, effectiveEdits]
   );
   const features = resolveQuickEditEffectiveFeatures(props.advanced);
   const collapsed = features.mode === 'advanced' && showPinnedOnly;
+  const compactTrackList = features.mode === 'advanced' && compactWidth;
   const configurationVisible = features.mode === 'advanced' && configuring && !collapsed;
   const trackOrder = useReviewTrackOrder(configurationVisible && !blocked);
-  useOriginalAudioPlacement(props);
-  const focus = useFocusPlacement(props, projection);
-  const annotation = useAnnotationPlacement(props);
+  useOriginalAudioPlacement(effectiveProps);
+  const focus = useFocusPlacement(effectiveProps, projection);
+  const annotation = useAnnotationPlacement(effectiveProps);
+  const cancelAnnotationTool = props.annotationToolCancellation;
+  const clearAnnotation = annotation.clear;
+  useEffect(() => {
+    if (!cancelAnnotationTool) return;
+    cancelAnnotationTool.current = clearAnnotation;
+    return () => {
+      if (cancelAnnotationTool.current === clearAnnotation) cancelAnnotationTool.current = null;
+    };
+  }, [cancelAnnotationTool, clearAnnotation]);
   const selectable = reviewSelectableTracks(props, features, configurationVisible);
   const trackCommands = reviewTrackCommands(props);
   const clearTools = () => {
@@ -427,7 +494,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 projection={projection}
                 selectedId={props.selectedAnnotationEffectId ?? null}
                 snapTimes={[
-                  ...props.edits.flatMap((edit) => [edit.start, edit.end]),
+                  ...effectiveEdits.flatMap((edit) => [edit.start, edit.end]),
                   ...reviewLoopSnapTimes(props),
                 ]}
                 beforeAction={props.beforeAction}
@@ -450,11 +517,12 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           }
           fillHeight={props.fillHeight}
           sourceCompact={compact}
+          compactTrackList={compactTrackList}
           playbackRange={props.playbackRange}
           onPlaybackRange={props.onPlaybackRange}
           sourceRangeTool={!!props.editing.mode}
           sourceRangeKind={props.editing.mode ?? undefined}
-          placementHints={reviewCursorPlacementHints(props, focus.tool.hint)}
+          placementHints={reviewCursorPlacementHints(effectiveProps, focus.tool.hint)}
           zoomAnchor={props.zoomAnchor}
           beforeAction={props.beforeAction}
           onOpenExport={() => (props.beforeAction ?? ((action) => action()))(props.onOpenExport)}
@@ -467,6 +535,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
             features.mode === 'basic' ? (
               <ReviewModeControl
                 advanced={props.advanced}
+                edits={rawEdits}
                 busy={blocked}
                 setMode={(mode) =>
                   (props.beforeAction ?? ((action) => action()))(() => props.setMode(mode))
@@ -479,15 +548,20 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           duration={props.source.duration}
           tools={
             <ReviewTimelineToolsBinding
-              {...props}
+              {...effectiveProps}
               selectedTrack={selectedTrack}
               trackHasActions={selectable[selectedTrack]}
               trackTools={
-                (selectedTrack === 'keyboard' || selectedTrack === 'mouse') &&
-                props.interactionEditor ? (
+                selectedTrack === 'keyboard' && props.interactionEditor ? (
                   <ReviewInteractionAdd
                     editor={props.interactionEditor}
-                    family={selectedTrack}
+                    family="keyboard"
+                    onAdded={() => props.onInteractionAdded?.()}
+                  />
+                ) : selectedTrack === 'mouse' && props.interactionEditor ? (
+                  <ReviewInteractionAdd
+                    editor={props.interactionEditor}
+                    family="mouse"
                     range={
                       reviewInsertionRange({
                         time: props.time,
@@ -502,6 +576,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 ) : selectedTrack === 'cursorMotion' && props.cursorMotion ? (
                   <>
                     <ReviewCursorMotionAdd editor={props.cursorMotion} busy={blocked} />
+                    <ReviewCursorMotionAddPoint editor={props.cursorMotion} busy={blocked} />
                     {props.interactionEditor ? (
                       <>
                         <ReviewInteractionAdd
@@ -520,6 +595,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 ) : selectedTrack === 'webcam' && props.webcam?.camera ? (
                   <>
                     <ReviewButton
+                      trackTool
                       label={translate('gallery.videoReview.webcamAddPosition')}
                       toolbarLabel={translate('gallery.videoReview.webcamAddPosition')}
                       className={reviewTextButtonClassName}
@@ -533,6 +609,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                       <Camera size={16} aria-hidden />
                     </ReviewButton>
                     <ReviewButton
+                      trackTool
                       label={translate('gallery.videoReview.webcamHideRange')}
                       toolbarLabel={translate('gallery.videoReview.webcamHideRange')}
                       className={reviewTextButtonClassName}
@@ -568,9 +645,19 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           snapRangePreview={props.advanced.ui.mode !== 'advanced' && props.editing.cutting}
           trackControls={
             <ReviewTimelineTrackControls
+              width={{
+                compact: compactTrackList,
+                onToggle: () => {
+                  setConfiguring(false);
+                  setCompactWidth((value) => !value);
+                },
+              }}
               settings={{
                 active: configurationVisible,
-                toggle: () => setConfiguring((value) => !value),
+                toggle: () => {
+                  setCompactWidth(false);
+                  setConfiguring((value) => !value);
+                },
               }}
               disclosure={{
                 collapsed,
@@ -580,6 +667,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 },
               }}
               props={props}
+              trackOrder={trackOrder.order}
               webcamVisible={features.webcamTrackVisible}
               density={{ compact, onToggle: () => setCompact((value) => !value) }}
             />
@@ -604,7 +692,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
                 advanced={props.advanced}
                 resultDuration={props.resultDuration}
                 outputTime={props.outputTime}
-                edits={props.edits}
+                edits={effectiveEdits}
                 snapTimes={reviewLoopSnapTimes(props)}
                 zoom={props.zoom}
                 toOutputTime={props.toOutputTime}
@@ -614,7 +702,7 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           {...(props.advanced.ui.mode !== 'advanced' && props.editing.exporter.index
             ? { boundaries: props.editing.exporter.index.boundaries }
             : {})}
-          {...reviewTimelineAudioTrack(props, features, projection, compact)}
+          {...reviewTimelineAudioTrack(effectiveProps, features, projection, compact)}
           onTrackRangeCommit={(range) => {
             props.onPlaybackRange?.(range);
             props.onSeek(range.start);
@@ -622,20 +710,24 @@ export function ReviewTimelineBinding(props: TimelineBindingProps) {
           onRangeCommit={(range) => {
             if (props.editing.mode) void props.editing.commitRange(range);
           }}
-          onChangeEdit={async (edit, range) => {
-            await props.editing.commitRange(range, edit);
+          onChangeEdit={async (edit, range, placement) => {
+            await props.editing.commitRange(range, edit, undefined, undefined, placement);
           }}
           time={props.time}
           playing={props.playing}
           navigationRevision={props.navigationRevision}
           selection={reviewTimelineSourceSelection(props)}
-          edits={props.edits}
+          edits={effectiveEdits}
           onFreezeMove={props.editing.moveFreeze}
           onFreezeDurationChange={(edit, duration) =>
             props.editing.changeFreezeDuration(edit, duration)
           }
           onEdit={props.editing.select}
           selectedEditId={props.editing.selected?.id}
+          sourceStyles={features.mode === 'advanced' ? props.sourceStyles?.items : undefined}
+          selectedSourceStyleId={props.sourceStyles?.selectedId}
+          onSelectSourceStyle={props.sourceStyles?.select}
+          onChangeSourceStyle={props.sourceStyles?.moveOrResize}
           annotations={props.annotations}
           {...reviewTimelineHistoryBinding(props)}
           onSeek={props.onSeek}
@@ -683,6 +775,14 @@ function reviewSelectableTracks(
   };
 }
 
+const GALLERY_BUILTIN_STANDALONE_IDS: readonly string[] = [
+  'sniptale-leader-labels',
+  'sniptale-arrow',
+  'sniptale-chapters',
+  'sniptale-title',
+  'sniptale-lower-third',
+];
+
 /** Source-qualified tool state is disposable; the annotation command owns resource acquisition and history. */
 function useAnnotationPlacement(props: TimelineBindingProps) {
   const locale = useAppLocale();
@@ -694,7 +794,13 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       catalog.items.flatMap((item) =>
         item.status === 'ready' && item.entry.enabled
           ? item.entry.documents
-              .filter((document) => document.enabled !== false && document.kind === 'standalone')
+              .filter(
+                (document) =>
+                  document.enabled !== false &&
+                  document.kind === 'standalone' &&
+                  (item.entry.source !== 'builtin' ||
+                    GALLERY_BUILTIN_STANDALONE_IDS.includes(document.id))
+              )
               .map((document) => ({
                 value: JSON.stringify([
                   item.entry.source,
@@ -705,6 +811,7 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
                 ]),
                 label: readCatalogPresentation(document)?.label[locale] ?? document.id,
                 catalog: item.entry,
+                document,
                 documentId: document.id,
               }))
           : []
@@ -735,9 +842,16 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
     };
   };
   const intent = useRef<NonNullable<ReturnType<typeof capture>> | null>(null);
-  const clear = useCallback(() => {
+  const cancellation = useRef<(() => void) | null>(null);
+  const discard = useCallback(() => {
     intent.current = null;
   }, []);
+  const clear = useCallback(() => {
+    const closeDrawer = cancellation.current;
+    discard();
+    closeDrawer?.();
+    return !!closeDrawer;
+  }, [discard]);
   const arm = (target: NonNullable<ReturnType<typeof capture>>) => {
     props.commands.admit(target.context, () => {
       if (intent.current !== target) return;
@@ -823,7 +937,11 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
       available,
       hint: available ? undefined : translate('gallery.videoReview.placement_invalid-range'),
       value: '',
-      options: choices.map(({ value, label }) => ({ value, label })),
+      options: choices.map(({ value, label, catalog, document }) => ({
+        value,
+        label,
+        preview: { catalog, document },
+      })),
       phase: catalog.phase,
       pending: !!props.annotationEffects?.pending,
       failure: props.annotationEffects?.failure
@@ -831,6 +949,8 @@ function useAnnotationPlacement(props: TimelineBindingProps) {
         : null,
       retryable: props.annotationEffects?.failure !== 'unsupported',
       onChoose: placeChoice,
+      onDismiss: discard,
+      cancellation,
       addText,
       textAvailable: !!reviewInsertionRange({
         time: renderContext.time,
@@ -912,12 +1032,12 @@ export function reviewAudioSnapTimes(
 /** Source edit availability shares the exact commit candidate, with explicit placement feedback. */
 function reviewEditRangeIssue(
   props: TimelineBindingProps,
-  kind: 'cut' | 'speed',
+  kind: Parameters<Editing['canApply']>[0],
   range: ReviewAnchor
 ) {
   return reviewRangePlacementIssue({
     range,
-    edits: props.edits,
+    edits: kind === 'transition' ? [] : props.edits,
     available: props.editing.canApply(kind, range),
     occupied:
       range.kind === 'range' &&
@@ -957,25 +1077,91 @@ function reviewCursorPlacementHints(props: TimelineBindingProps, focus: string |
   };
 }
 
+const EXCLUDED_TRACK_PRESENTATION: Record<
+  Exclude<QuickEditTrack, 'source' | 'actions'>,
+  { label: Parameters<typeof translate>[0]; icon: LucideIcon }
+> = {
+  keyboard: { label: 'gallery.videoReview.historyKeyboard', icon: Keyboard },
+  mouse: { label: 'gallery.videoReview.historyMouse', icon: Mouse },
+  webcam: { label: 'gallery.videoReview.webcam', icon: Camera },
+  zoom: { label: 'gallery.videoReview.zoomTrack', icon: Focus },
+  cursorMotion: { label: 'gallery.videoReview.cursorMotionTrack', icon: MousePointer2 },
+  originalAudio: { label: 'gallery.videoReview.audioOriginal', icon: Volume2 },
+  annotationEffects: { label: 'gallery.videoReview.annotationEffects', icon: Sticker },
+  text: { label: 'gallery.videoReview.textTrack', icon: Captions },
+  voiceover: { label: 'gallery.videoReview.audioVoiceover', icon: AudioLines },
+  music: { label: 'gallery.videoReview.audioMusic', icon: Music },
+};
+
+function isExcludedTrackAvailable(
+  props: TimelineBindingProps,
+  track: Exclude<QuickEditTrack, 'source' | 'actions'>
+): boolean {
+  switch (track) {
+    case 'webcam':
+      return !!props.webcam?.available && !!props.advanced.webcam;
+    case 'cursorMotion':
+      return !!props.cursorMotion;
+    case 'originalAudio':
+      return props.editing.exporter.index === null || !!props.editing.exporter.index.audioCodec;
+    case 'annotationEffects':
+      return !!props.annotationEffects;
+    case 'text':
+      return !!props.text && !!props.onOpenText && !!props.onSelectText;
+    case 'keyboard':
+    case 'mouse':
+    case 'zoom':
+    case 'voiceover':
+    case 'music':
+      return true;
+  }
+}
+
 /** Applies the shared action admission policy to every track visibility control. */
 function ReviewTimelineTrackControls({
   props,
+  trackOrder,
   webcamVisible,
+  width,
   settings,
   density,
   disclosure,
 }: {
   props: TimelineBindingProps;
+  trackOrder: readonly QuickEditTrack[];
   webcamVisible: boolean;
+  width: { compact: boolean; onToggle(): void };
   settings: { active: boolean; toggle(): void };
   density: { compact: boolean; onToggle(): void };
   disclosure: { collapsed: boolean; toggle(): void };
 }) {
+  useAppLocale();
+  const excludedTracks: TrackMenuCommand[] = [];
+  for (const track of trackOrder) {
+    if (track === 'source' || track === 'actions') continue;
+    if (reviewTrackEnabled(props.advanced.ui, track)) continue;
+    if (!isExcludedTrackAvailable(props, track)) continue;
+    const presentation = EXCLUDED_TRACK_PRESENTATION[track];
+    excludedTracks.push({
+      label: translate(presentation.label),
+      icon: presentation.icon,
+      run: (onSettlement) => {
+        cancelReviewTimelineGestures();
+        const execute = () => {
+          const settled = props.setTrackVisibility(track, true);
+          if (settled && typeof settled.then === 'function') onSettlement?.(settled);
+        };
+        (props.beforeAction ?? ((action) => action()))(execute);
+      },
+    });
+  }
   return (
     <ReviewTrackControls
+      width={width}
       settings={settings}
       density={density}
       disclosure={disclosure}
+      excludedTracks={excludedTracks}
       webcam={
         props.webcam
           ? {

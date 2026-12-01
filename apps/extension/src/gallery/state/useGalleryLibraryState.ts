@@ -1,6 +1,7 @@
 import { maintainLibraryAssets } from '../../workflows/media-hub/maintenance';
 import { subscribeToAssetResourceRelease } from '../../composition/persistence/assets/resource-sessions';
-import { getLibraryStorageUsage } from '../../composition/persistence/library-lifecycle';
+import { getLibraryTrashStorageBytes } from '../../composition/persistence/library-lifecycle';
+import { loadSyncConnection } from '../../composition/persistence/remote-connection/store';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import type { StorageEstimateInfo } from '../../features/media-hub/storage-capacity';
@@ -16,7 +17,11 @@ import {
   type GalleryItem,
   type GalleryMediaItem,
 } from '../library/items';
-import type { GalleryTrashSize } from '../library/types';
+import {
+  readGalleryMediaRows,
+  readGalleryPromotedVideoProject,
+} from '../library/media-metadata-refresh';
+import type { GalleryRefresh, GalleryTrashSize } from '../library/types';
 import { loadGalleryLibrarySnapshot } from '../library/snapshot';
 
 interface UseGalleryLibraryStateOptions {
@@ -27,13 +32,15 @@ interface UseGalleryLibraryStateOptions {
 }
 
 type GalleryRefreshActionArgs = {
+  completeCatalogueRef: React.MutableRefObject<boolean>;
   itemsRef: React.MutableRefObject<GalleryItem[]>;
   onBanner: (message: string) => void;
   onPreviewItemRefresh: (items: GalleryItem[]) => void;
   onRefresh?: (() => void) | undefined;
   onSelectionRefresh: (items: GalleryItem[]) => void;
   refreshEpochRef: React.MutableRefObject<number>;
-  usageControllerRef: React.MutableRefObject<AbortController | null>;
+  snapshotControllerRef: React.MutableRefObject<AbortController | null>;
+  trashUsageControllerRef: React.MutableRefObject<AbortController | null>;
   setHasLoadedLibrarySnapshot: (hasLoaded: boolean) => void;
   setIsLoading: (isLoading: boolean) => void;
   setItems: (items: GalleryItem[]) => void;
@@ -42,19 +49,28 @@ type GalleryRefreshActionArgs = {
   storageInfoRef: React.MutableRefObject<StorageEstimateInfo | null>;
 };
 
+type GalleryRefreshRequest = {
+  ids: readonly string[];
+  includeLifecycle: boolean;
+  promotedVideoProjectId?: string;
+} | null;
+
 const logger = createLogger({ namespace: 'GalleryLibraryState' });
 
-function createMediaHubEventHandler(
-  onBanner: (message: string) => void,
-  refresh: () => Promise<void>
-) {
+function createMediaHubEventHandler(onBanner: (message: string) => void, refresh: GalleryRefresh) {
   return (
     event: Parameters<typeof subscribeToMediaHubEvents>[0] extends (event: infer T) => void
       ? T
       : never
   ) => {
     if (event.type === 'library-changed') {
-      void refresh();
+      if (event.reason === 'update' && event.scope === 'media-metadata') {
+        void refresh(event.assetIds);
+      } else if (event.reason === 'update' && event.scope === 'media-lifecycle') {
+        void refresh(event.assetIds, 'lifecycle');
+      } else {
+        void refresh();
+      }
       return;
     }
 
@@ -111,7 +127,9 @@ function areGalleryItemsEquivalent(left: GalleryItem[], right: GalleryItem[]): b
     return false;
   }
 
-  return left.every((item, index) => areGalleryItemsUiEquivalent(item, right[index]));
+  return left.every(
+    (item, index) => item === right[index] || areGalleryItemsUiEquivalent(item, right[index])
+  );
 }
 
 function areStringArraysEqual(
@@ -271,7 +289,11 @@ function areGalleryItemsUiEquivalent(left: GalleryItem, right: GalleryItem | und
       left.exportEntry.projectId === right.exportEntry.projectId &&
       left.exportEntry.createdAt === right.exportEntry.createdAt &&
       left.project.id === right.project.id &&
-      left.project.updatedAt === right.project.updatedAt
+      left.project.updatedAt === right.project.updatedAt &&
+      left.project.workspaceRevision === right.project.workspaceRevision &&
+      left.project.lifecycle?.trashedAt === right.project.lifecycle?.trashedAt &&
+      left.project.lifecycle?.updatedAt === right.project.lifecycle?.updatedAt &&
+      left.project.availability === right.project.availability
     );
   }
   return (
@@ -291,57 +313,24 @@ function areGalleryItemsUiEquivalent(left: GalleryItem, right: GalleryItem | und
 function useGalleryLibrarySubscriptions({
   onBanner,
   refresh,
-  refreshEpochRef,
 }: {
   onBanner: (message: string) => void;
-  refresh: () => Promise<void>;
-  refreshEpochRef: React.MutableRefObject<number>;
+  refresh: GalleryRefresh;
 }) {
   useEffect(() => {
-    let disposed = false;
-    let pending = false;
-    let running = false;
-    const drain = async () => {
-      if (disposed || running) return;
-      running = true;
-      try {
-        while (pending && !disposed) {
-          pending = false;
-          await refresh();
-        }
-      } finally {
-        running = false;
-      }
-    };
-    const scheduleRefresh = () => {
-      if (disposed) return Promise.resolve();
-      pending = true;
-      // A queued change already invalidates the snapshot currently being read.
-      refreshEpochRef.current += 1;
-      return Promise.resolve().then(drain);
-    };
-    void scheduleRefresh();
+    void refresh();
     const reconcile = () => {
-      if (document.visibilityState === 'visible') void scheduleRefresh();
+      if (document.visibilityState === 'visible') void refresh();
     };
     window.addEventListener('focus', reconcile);
     document.addEventListener('visibilitychange', reconcile);
-    const unsubscribe = subscribeToMediaHubEvents(
-      createMediaHubEventHandler(onBanner, scheduleRefresh)
-    );
+    const unsubscribe = subscribeToMediaHubEvents(createMediaHubEventHandler(onBanner, refresh));
     return () => {
-      disposed = true;
       unsubscribe();
       window.removeEventListener('focus', reconcile);
       document.removeEventListener('visibilitychange', reconcile);
     };
-  }, [onBanner, refresh, refreshEpochRef]);
-}
-
-function beginGalleryRefreshEpoch(args: Pick<GalleryRefreshActionArgs, 'refreshEpochRef'>) {
-  const refreshEpoch = args.refreshEpochRef.current + 1;
-  args.refreshEpochRef.current = refreshEpoch;
-  return refreshEpoch;
+  }, [onBanner, refresh]);
 }
 
 function isCurrentGalleryRefreshEpoch(args: {
@@ -352,9 +341,8 @@ function isCurrentGalleryRefreshEpoch(args: {
 }
 
 function loadGalleryTrashUsage(
-  args: Pick<GalleryRefreshActionArgs, 'setTrashUsage' | 'refreshEpochRef'>,
+  args: Pick<GalleryRefreshActionArgs, 'setTrashUsage'>,
   nextItems: GalleryItem[],
-  refreshEpoch: number,
   signal: AbortSignal
 ) {
   if (
@@ -365,68 +353,107 @@ function loadGalleryTrashUsage(
     args.setTrashUsage({ status: 'ready', bytes: 0 });
   } else {
     void new Promise<void>((resolve) => setTimeout(resolve, 16))
-      .then(() => getLibraryStorageUsage({ recoverImageWorkspaces: false, signal: signal }))
-      .then((usage) => {
-        if (isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef })) {
-          args.setTrashUsage({ status: 'ready', bytes: usage.trashBytes });
-        }
+      .then(() => getLibraryTrashStorageBytes({ signal }))
+      .then((bytes) => {
+        if (!signal.aborted) args.setTrashUsage({ status: 'ready', bytes });
       })
       .catch((error: unknown) => {
         if (signal.aborted) return;
-        if (isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef })) {
-          logger.warn('Failed to load gallery trash size', error);
-          args.setTrashUsage({ status: 'unavailable' });
-        }
+        logger.warn('Failed to load gallery trash size', error);
+        args.setTrashUsage({ status: 'unavailable' });
       });
   }
 }
 
-async function runGalleryRefresh(args: GalleryRefreshActionArgs) {
-  args.usageControllerRef.current?.abort();
-  const usageController = new AbortController();
-  args.usageControllerRef.current = usageController;
-  const refreshEpoch = beginGalleryRefreshEpoch(args);
-  args.setTrashUsage({ status: 'loading' });
+async function runGalleryRefresh(
+  args: GalleryRefreshActionArgs,
+  refreshEpoch: number,
+  request: GalleryRefreshRequest,
+  onFullRefresh: () => void
+) {
+  const isCurrent = () =>
+    isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef });
+  const restartTrashUsage = () => {
+    args.trashUsageControllerRef.current?.abort();
+    const controller = new AbortController();
+    args.trashUsageControllerRef.current = controller;
+    args.setTrashUsage({ status: 'loading' });
+    return controller;
+  };
+  // A connected Sync queue can change counterpart membership without a Gallery event.
+  const canReadRows =
+    request !== null &&
+    args.completeCatalogueRef.current &&
+    ((!request.includeLifecycle && request.promotedVideoProjectId === undefined) ||
+      (await loadSyncConnection().then(
+        (connection) => connection === null,
+        () => false
+      )));
+  if (!isCurrent()) return;
+  if (request !== null && canReadRows) {
+    const nextItems =
+      request.promotedVideoProjectId === undefined
+        ? await readGalleryMediaRows(
+            args.itemsRef.current,
+            request.ids,
+            areGalleryItemsUiEquivalent,
+            request.includeLifecycle
+          )
+        : await readGalleryPromotedVideoProject(
+            args.itemsRef.current,
+            request.promotedVideoProjectId,
+            request.ids,
+            areGalleryItemsUiEquivalent
+          );
+    if (!isCurrent()) return;
+    if (nextItems !== null) {
+      applyGalleryRefreshResult({ ...args, nextItems });
+      if (request.includeLifecycle) {
+        loadGalleryTrashUsage(args, nextItems, restartTrashUsage().signal);
+      }
+      args.onRefresh?.();
+      return;
+    }
+  }
+
+  onFullRefresh();
+  args.completeCatalogueRef.current = false;
+  args.snapshotControllerRef.current?.abort();
+  const snapshotController = new AbortController();
+  args.snapshotControllerRef.current = snapshotController;
+  const trashUsageController = restartTrashUsage();
   if (args.itemsRef.current.length === 0) {
     args.setIsLoading(true);
   }
   try {
-    const { estimate, nextItems, remoteUnavailable } = await loadGalleryLibrarySnapshot();
-    if (!isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef })) {
+    const { estimate, nextItems, remoteUnavailable } = await loadGalleryLibrarySnapshot({
+      signal: snapshotController.signal,
+    });
+    if (!isCurrent()) {
       return;
     }
 
     if (remoteUnavailable) args.onBanner(translate('gallery.app.remoteCatalogFailed'));
-    applyGalleryRefreshResult({
-      itemsRef: args.itemsRef,
-      nextItems,
-      onPreviewItemRefresh: args.onPreviewItemRefresh,
-      onSelectionRefresh: args.onSelectionRefresh,
-      setHasLoadedLibrarySnapshot: args.setHasLoadedLibrarySnapshot,
-      setItems: args.setItems,
-    });
+    applyGalleryRefreshResult({ ...args, nextItems });
+    args.completeCatalogueRef.current = !remoteUnavailable;
     void Promise.resolve(estimate).then((value) => {
-      if (
-        usageController.signal.aborted ||
-        !isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef })
-      )
-        return;
+      if (snapshotController.signal.aborted) return;
       if (value && !isStorageEstimateEqual(args.storageInfoRef.current, value)) {
         args.storageInfoRef.current = value;
         args.setStorageInfo(value);
       }
     });
-    loadGalleryTrashUsage(args, nextItems, refreshEpoch, usageController.signal);
+    loadGalleryTrashUsage(args, nextItems, trashUsageController.signal);
     args.onRefresh?.();
   } catch (error) {
-    if (!isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef })) {
+    if (!isCurrent()) {
       return;
     }
     logger.error('Failed to refresh gallery library state', error);
     args.setTrashUsage({ status: 'unavailable' });
     args.onBanner(translate('common.states.error'));
   } finally {
-    if (isCurrentGalleryRefreshEpoch({ refreshEpoch, refreshEpochRef: args.refreshEpochRef })) {
+    if (isCurrent()) {
       args.setIsLoading(false);
     }
   }
@@ -434,13 +461,15 @@ async function runGalleryRefresh(args: GalleryRefreshActionArgs) {
 
 function useGalleryRefreshAction(args: GalleryRefreshActionArgs) {
   const {
+    completeCatalogueRef,
     onBanner,
     itemsRef,
     onPreviewItemRefresh,
     onRefresh,
     onSelectionRefresh,
     refreshEpochRef,
-    usageControllerRef,
+    snapshotControllerRef,
+    trashUsageControllerRef,
     setHasLoadedLibrarySnapshot,
     setIsLoading,
     setItems,
@@ -449,31 +478,115 @@ function useGalleryRefreshAction(args: GalleryRefreshActionArgs) {
     storageInfoRef,
   } = args;
 
-  return useCallback(
-    () =>
-      runGalleryRefresh({
-        onBanner,
-        itemsRef,
-        onPreviewItemRefresh,
-        onRefresh,
-        onSelectionRefresh,
-        refreshEpochRef,
-        usageControllerRef,
-        setHasLoadedLibrarySnapshot,
-        setIsLoading,
-        setItems,
-        setTrashUsage,
-        setStorageInfo,
-        storageInfoRef,
-      }),
+  const queueRef = useRef<{
+    mounted: boolean;
+    active?: GalleryRefreshRequest;
+    pending?: GalleryRefreshRequest;
+    running?: Promise<void>;
+  }>({ mounted: false });
+
+  useEffect(() => {
+    const queue = queueRef.current;
+    queue.mounted = true;
+    return () => {
+      queue.mounted = false;
+      delete queue.pending;
+      refreshEpochRef.current += 1;
+    };
+  }, [refreshEpochRef]);
+
+  return useCallback<GalleryRefresh>(
+    (mediaIds, scope) => {
+      const queue = queueRef.current;
+      if (!queue.mounted) return Promise.resolve();
+      refreshEpochRef.current += 1;
+      if (scope === 'lifecycle') trashUsageControllerRef.current?.abort();
+      const currentProjectId =
+        queue.pending?.promotedVideoProjectId ?? queue.active?.promotedVideoProjectId;
+      const requestedProjectId =
+        typeof scope === 'object' ? scope.promotedVideoProjectId : undefined;
+      if (
+        (!mediaIds?.length && requestedProjectId === undefined) ||
+        queue.pending === null ||
+        queue.active === null ||
+        (currentProjectId !== undefined &&
+          requestedProjectId !== undefined &&
+          currentProjectId !== requestedProjectId)
+      ) {
+        queue.pending = null;
+        if (queue.active !== null) {
+          snapshotControllerRef.current?.abort();
+          trashUsageControllerRef.current?.abort();
+        }
+      } else {
+        const promotedVideoProjectId = requestedProjectId ?? currentProjectId;
+        queue.pending = {
+          ids: [
+            ...new Set([
+              ...(queue.active?.ids ?? []),
+              ...(queue.pending?.ids ?? []),
+              ...(mediaIds ?? []),
+            ]),
+          ],
+          includeLifecycle:
+            scope === 'lifecycle' ||
+            queue.active?.includeLifecycle === true ||
+            queue.pending?.includeLifecycle === true,
+          ...(promotedVideoProjectId === undefined ? {} : { promotedVideoProjectId }),
+        };
+      }
+      // Turn-local requests share the first read. In-flight requests share a trailing read.
+      queue.running ??= Promise.resolve().then(async () => {
+        try {
+          while (queue.pending !== undefined) {
+            const request = queue.pending;
+            delete queue.pending;
+            queue.active = request;
+            try {
+              await runGalleryRefresh(
+                {
+                  completeCatalogueRef,
+                  onBanner,
+                  itemsRef,
+                  onPreviewItemRefresh,
+                  onRefresh,
+                  onSelectionRefresh,
+                  refreshEpochRef,
+                  snapshotControllerRef,
+                  trashUsageControllerRef,
+                  setHasLoadedLibrarySnapshot,
+                  setIsLoading,
+                  setItems,
+                  setTrashUsage,
+                  setStorageInfo,
+                  storageInfoRef,
+                },
+                refreshEpochRef.current,
+                request,
+                () => {
+                  queue.active = null;
+                }
+              );
+            } finally {
+              delete queue.active;
+            }
+          }
+        } finally {
+          delete queue.running;
+        }
+      });
+      return queue.running;
+    },
     [
+      completeCatalogueRef,
       onBanner,
       itemsRef,
       onPreviewItemRefresh,
       onRefresh,
       onSelectionRefresh,
       refreshEpochRef,
-      usageControllerRef,
+      snapshotControllerRef,
+      trashUsageControllerRef,
       setHasLoadedLibrarySnapshot,
       setIsLoading,
       setItems,
@@ -495,19 +608,29 @@ export function useGalleryLibraryState({
   const [storageInfo, setStorageInfo] = useState<StorageEstimateInfo | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [hasLoadedLibrarySnapshot, setHasLoadedLibrarySnapshot] = useState(false);
+  const completeCatalogueRef = useRef(false);
   const itemsRef = useRef<GalleryItem[]>([]);
   const refreshEpochRef = useRef(0);
-  const usageControllerRef = useRef<AbortController | null>(null);
-  useEffect(() => () => usageControllerRef.current?.abort(), []);
+  const trashUsageControllerRef = useRef<AbortController | null>(null);
+  const snapshotControllerRef = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      snapshotControllerRef.current?.abort();
+      trashUsageControllerRef.current?.abort();
+    },
+    []
+  );
   const storageInfoRef = useRef<StorageEstimateInfo | null>(null);
   const refresh = useGalleryRefreshAction({
+    completeCatalogueRef,
     itemsRef,
     onBanner,
     onPreviewItemRefresh,
     onRefresh,
     onSelectionRefresh,
     refreshEpochRef,
-    usageControllerRef,
+    snapshotControllerRef,
+    trashUsageControllerRef,
     setHasLoadedLibrarySnapshot,
     setIsLoading,
     setItems,
@@ -520,40 +643,64 @@ export function useGalleryLibraryState({
     if (!hasLoadedLibrarySnapshot) return;
     const controller = new AbortController();
     let running = false;
-    let pending = false;
+    let blockedClaim: string | undefined;
+    let readerReleased = false;
+    let nextFocusPassAt = 0;
+    let focusTimer: number | undefined;
     const schedule = () => {
-      if (controller.signal.aborted || document.visibilityState === 'hidden') return;
-      pending = true;
-      if (running) return;
+      if (controller.signal.aborted || running || document.visibilityState === 'hidden') return;
+      const waitMs = nextFocusPassAt - performance.now();
+      const resumeBlockedClaim = readerReleased ? blockedClaim : undefined;
+      if (!resumeBlockedClaim && waitMs > 0) {
+        focusTimer ??= window.setTimeout(() => {
+          focusTimer = undefined;
+          schedule();
+        }, waitMs);
+        return;
+      }
+      window.clearTimeout(focusTimer);
+      focusTimer = undefined;
       running = true;
+      blockedClaim = undefined;
+      readerReleased = false;
       void (async () => {
         try {
-          while (pending && !controller.signal.aborted) {
-            pending = false;
-            await maintainLibraryAssets(controller.signal, () => {
+          const outcome = await maintainLibraryAssets(
+            controller.signal,
+            () => {
               if (!controller.signal.aborted) onBanner(translate('gallery.app.trashCleanupFailed'));
-            });
+            },
+            resumeBlockedClaim
+          );
+          if (outcome.kind !== 'busy') {
+            if (outcome.kind === 'resource-blocked') blockedClaim = outcome.blockedClaim;
+            nextFocusPassAt = performance.now() + outcome.waitMs;
           }
         } catch {
           logger.debug('Library maintenance deferred');
         } finally {
           running = false;
+          if (blockedClaim && readerReleased) schedule();
         }
       })();
     };
-    const unsubscribe = subscribeToAssetResourceRelease(schedule);
+    const unsubscribe = subscribeToAssetResourceRelease(() => {
+      readerReleased = true;
+      if (blockedClaim) schedule();
+    });
     window.addEventListener('focus', schedule);
     document.addEventListener('visibilitychange', schedule);
     schedule();
     return () => {
       controller.abort();
+      window.clearTimeout(focusTimer);
       unsubscribe();
       window.removeEventListener('focus', schedule);
       document.removeEventListener('visibilitychange', schedule);
     };
   }, [hasLoadedLibrarySnapshot, onBanner]);
 
-  useGalleryLibrarySubscriptions({ onBanner, refresh, refreshEpochRef });
+  useGalleryLibrarySubscriptions({ onBanner, refresh });
 
   return {
     hasLoadedLibrarySnapshot,

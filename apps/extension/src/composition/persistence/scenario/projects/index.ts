@@ -4,6 +4,8 @@ export {
   getScenarioProjectEntry,
   listScenarioProjectEntries,
   listScenarioProjects,
+  readCommittedScenarioCurrentDocument,
+  readCommittedScenarioProjectEntry,
   saveScenarioProject,
 } from './project';
 export {
@@ -12,6 +14,12 @@ export {
   getPendingScenarioAsset,
   getScenarioAsset,
   listScenarioAssets,
+  readCommittedScenarioAsset,
   savePendingScenarioAsset,
 } from './assets';
-export { deleteScenarioExport, listScenarioExports, saveScenarioExport } from './exports';
+export {
+  deleteScenarioExport,
+  listScenarioExports,
+  listScenarioExportsByProject,
+  saveScenarioExport,
+} from './exports';

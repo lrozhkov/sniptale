@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ReviewDialog } from './review-dialog';
 afterEach(() => vi.restoreAllMocks());
 
-it('keeps focused control outlines visible for keyboard activation and navigation', () => {
+it('guards native dismissal and keeps control outlines visible during keyboard navigation', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const show = (HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
     this.open = true;
@@ -38,6 +38,9 @@ it('keeps focused control outlines visible for keyboard activation and navigatio
     );
     expect(show).toHaveBeenCalledTimes(1);
     const dialog = host.querySelector('dialog')!;
+    const cancel = new Event('cancel', { cancelable: true });
+    expect(dialog.dispatchEvent(cancel)).toBe(false);
+    expect(dialog.open).toBe(true);
     const button = host.querySelector('button')!;
     button.focus();
     button.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));

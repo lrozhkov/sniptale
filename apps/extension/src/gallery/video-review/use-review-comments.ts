@@ -37,11 +37,11 @@ export function useReviewCommentActions(args: {
     args.setSelected(annotation);
     args.setSelection(annotation.anchor);
   };
-  const add = (marker?: ReviewTelemetryMarker) => {
+  const add = (marker?: ReviewTelemetryMarker, context?: ReviewCommandContext) => {
     if (args.busy || args.exporterPhase !== 'idle' || !args.canStart()) return;
-    const context = args.commands.capture();
-    if (!context) return;
-    args.commands.admit(context, (accepted) => {
+    const captured = context ?? args.commands.capture();
+    if (!captured) return;
+    args.commands.admit(captured, (accepted) => {
       const insertion = reviewCommandInsertion(accepted, 'source');
       if (!insertion) return;
       args.setCutting(false);

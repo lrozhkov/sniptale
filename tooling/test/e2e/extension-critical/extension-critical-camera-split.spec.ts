@@ -41,6 +41,94 @@ async function readSavedCamera(page: Page) {
 }
 
 for (const { size } of PRIMARY_BROWSER_VIEWPORTS) {
+  test(`Gallery fits the camera layout label at ${size.width}×${size.height}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize(size);
+    const locale = size.width === 1280 ? 'en' : 'ru';
+    const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': locale },
+      });
+      const base = `${host.origin}${GALLERY_HARNESS_PATH}`;
+      await page.goto(base);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewWebcamBundle(page);
+      await page.goto(`${base}?mediaId=recording:beta-v1-recording&mode=edit`);
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.advancedEditing') })
+        .click();
+      await dialog
+        .locator('[data-review-header-track="webcam"] [data-review-track-select]')
+        .click();
+      const settings = dialog.getByRole('button', {
+        name: label('gallery.videoReview.webcamSettings'),
+        exact: true,
+      });
+      if (await settings.isVisible()) await settings.click();
+      const inspector = dialog.locator('[data-ui="gallery.videoReview.webcamInspector"]');
+      const position = inspector.getByRole('tab', {
+        name: label('gallery.videoReview.spatialToolPosition'),
+        exact: true,
+      });
+      if (await position.isVisible()) await position.click();
+      const fieldName = label('gallery.videoReview.webcamSplit');
+      const layout = inspector.getByRole('button', { name: fieldName, exact: true });
+      const layoutLabel = inspector.getByText(fieldName, { exact: true });
+      const labelOverflow = () =>
+        layoutLabel.evaluate((node) => node.scrollWidth - node.clientWidth);
+      await layout.scrollIntoViewIfNeeded();
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      await expect.poll(labelOverflow).toBeLessThanOrEqual(1);
+      await layout.click();
+      await page
+        .getByRole('option', { name: label('gallery.videoReview.webcamSplit_left'), exact: true })
+        .click();
+      await expect(layout).toContainText(label('gallery.videoReview.webcamSplit_left'));
+      await expect(
+        inspector.getByRole('button', {
+          name: label('gallery.videoReview.webcamScreenBehavior'),
+          exact: true,
+        })
+      ).toBeVisible();
+      await page.screenshot({ path: info.outputPath('camera-layout-narrow.png'), fullPage: false });
+
+      if (size.width === 1920) {
+        const handle = dialog.getByRole('separator', {
+          name: label('videoEditor.sidebar.resizeInspector'),
+        });
+        await handle.press('End');
+        await expect
+          .poll(async () => (await inspector.boundingBox())?.width ?? 0)
+          .toBeGreaterThanOrEqual(524);
+        await expect.poll(labelOverflow).toBeLessThanOrEqual(1);
+        await layout.click();
+        await page
+          .getByRole('option', {
+            name: label('gallery.videoReview.webcamSplit_docked'),
+            exact: true,
+          })
+          .click();
+        const columns = inspector.locator('.review-inspector-columns');
+        await expect
+          .poll(() =>
+            columns.evaluate((node) => getComputedStyle(node).gridTemplateColumns.split(' ').length)
+          )
+          .toBe(2);
+        await expect.poll(labelOverflow).toBeLessThanOrEqual(1);
+        await page.screenshot({ path: info.outputPath('camera-layout-wide.png'), fullPage: false });
+      }
+    } finally {
+      await new Promise<void>((resolve, reject) =>
+        host.server.close((error) => (error ? reject(error) : resolve()))
+      );
+    }
+  });
+
   test(`Gallery composes and edits split camera at ${size.width}×${size.height}`, async ({
     page,
   }, info) => {

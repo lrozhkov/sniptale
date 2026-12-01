@@ -90,20 +90,81 @@ export function useReviewDragEscape<T extends CapturedPointerDrag>(
   });
 }
 
+export function reviewTimelineLaneTime(
+  event: React.MouseEvent<HTMLDivElement>,
+  duration: number
+): number | null {
+  const bounds = event.currentTarget.parentElement?.getBoundingClientRect();
+  if (!bounds || !(bounds.width > 0)) return null;
+  return (
+    (Math.max(0, Math.min(bounds.width, event.clientX - bounds.left)) / bounds.width) * duration
+  );
+}
+
+export function startReviewRangeDrag(
+  event: React.PointerEvent<HTMLDivElement>,
+  range: { start: number; end: number }
+) {
+  return {
+    x: event.clientX,
+    width: event.currentTarget.parentElement!.getBoundingClientRect().width,
+    range: { start: range.start, end: range.end },
+    moved: false,
+    node: event.currentTarget,
+    pointerId: event.pointerId,
+  };
+}
+
+export function updateReviewRangeDrag<T extends { width: number; x: number; moved: boolean }>(
+  current: T | null,
+  clientX: number
+): current is T {
+  if (!current || current.width <= 0) return false;
+  current.moved ||= Math.abs(clientX - current.x) > 3;
+  return true;
+}
+
+export function finishReviewRangeDrag<T>(
+  drag: MutableRefObject<T | null>,
+  event: React.PointerEvent<HTMLDivElement>,
+  reset: () => void
+): T | null {
+  const current = drag.current;
+  drag.current = null;
+  reset();
+  if (event.currentTarget.hasPointerCapture(event.pointerId))
+    event.currentTarget.releasePointerCapture(event.pointerId);
+  return current;
+}
+
+export function reviewRangeDragHandle(event: React.PointerEvent<HTMLDivElement>) {
+  event.stopPropagation();
+  const target = event.target;
+  return target instanceof Element
+    ? target.closest('[data-edge]')?.getAttribute('data-edge')
+    : null;
+}
+
+export const planeTimeFromBounds = (
+  bounds: Pick<DOMRectReadOnly, 'left' | 'width'>,
+  clientX: number,
+  duration: number,
+  gutter: number
+) =>
+  Math.max(
+    0,
+    Math.min(
+      duration,
+      ((clientX - bounds.left - gutter) / Math.max(1, bounds.width - gutter)) * duration
+    )
+  );
+
 export const planeTime = (
   event: React.PointerEvent<HTMLDivElement>,
   duration: number,
   gutter: number
-) => {
-  const bounds = event.currentTarget.getBoundingClientRect();
-  return Math.max(
-    0,
-    Math.min(
-      duration,
-      ((event.clientX - bounds.left - gutter) / Math.max(1, bounds.width - gutter)) * duration
-    )
-  );
-};
+) =>
+  planeTimeFromBounds(event.currentTarget.getBoundingClientRect(), event.clientX, duration, gutter);
 
 /** The same hit zones drive both the gesture and its cursor/hover preview. */
 export function reviewPlaneLane(
@@ -140,7 +201,12 @@ export function reviewPlaneLane(
       : 'track';
   if (
     target.closest(
-      '[data-review-track="keyboard"],[data-review-track="mouse"],[data-review-track="cursorMotion"]'
+      [
+        '[data-review-track="keyboard"]',
+        '[data-review-track="mouse"]',
+        '[data-review-track="cursorMotion"]',
+        '[data-ui="gallery.videoReview.webcamTrack"]',
+      ].join(',')
     )
   )
     return 'seek';
@@ -202,7 +268,6 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
     onPointerDown: (event: React.PointerEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
       const gutter = props.gutter ?? 0;
-      if (event.clientX < event.currentTarget.getBoundingClientRect().left + gutter) return;
       const hit = reviewPlaneLane(
         event.target,
         !!props.onFocusRangeCommit,
@@ -218,7 +283,9 @@ export function useReviewTimelinePlaneDrag(props: PlaneDragProps) {
         hit === 'gap'
       )
         return;
-      const time = planeTime(event, props.duration, gutter);
+      const bounds = event.currentTarget.getBoundingClientRect();
+      if (event.clientX < bounds.left + gutter) return;
+      const time = planeTimeFromBounds(bounds, event.clientX, props.duration, gutter);
       if (props.busy) {
         (props.beforeAction ?? ((action) => action()))(() => props.onSeek(time, false));
         return;

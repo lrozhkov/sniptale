@@ -1,6 +1,6 @@
 {
   "name": "@sniptale/platform",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "author": "Lev Rozhkov",
@@ -79,8 +79,8 @@
     "./data/state-manager/types": "./src/data/state-manager/types.ts"
   },
   "dependencies": {
-    "@sniptale/foundation": "0.5.2",
-    "@sniptale/runtime-contracts": "0.5.2",
+    "@sniptale/foundation": "0.5.3",
+    "@sniptale/runtime-contracts": "0.5.3",
     "dompurify": "^3.4.17",
     "jszip": "^3.10.2"
   },

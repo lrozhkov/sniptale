@@ -76,6 +76,7 @@ function RecognitionForm({ project, clipId, controller }: RecognitionInspectorPr
           label={label('gallery.videoReview.speechTranscriptionModel')}
         >
           <AIModelSelector
+            loading={!controller.catalog && !controller.configurationFailed}
             models={controller.catalog?.models ?? []}
             providers={controller.catalog?.providers ?? []}
             selectedModelId={modelId || null}

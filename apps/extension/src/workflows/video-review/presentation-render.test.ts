@@ -571,6 +571,37 @@ it('releases an acquired outgoing endpoint when incoming decode fails', async ()
   expect(io.mediaDispose).toHaveBeenCalledTimes(2);
 });
 
+it('avoids the forward camera schedule for a non-held outro join endpoint', async () => {
+  const args = fixture();
+  args.settings.outroTransition = { type: 'dissolve', before: 0.5, after: 0.5 };
+  const planned = planReviewPresentationSequence({
+    settings: args.settings,
+    mainDuration: 1,
+    fragmentOffset: 7,
+    includeBookends: true,
+    rate: args.plan.rate,
+  });
+  if (!planned.ok) throw new Error('Invalid join fixture');
+  args.plan = planned.plan;
+  const join = args.plan.joins?.[0];
+  if (join?.type !== 'dissolve') throw new Error('Missing outro dissolve');
+  const candidates = [...iteratePresentationCandidates(args.plan)];
+  const endpoint = candidates.find((candidate) => candidate.tick === join.outgoingTick)!;
+  expect(endpoint.mapping).toMatchObject({ kind: 'main', holdLast: false });
+  const owner = await open(args);
+  (await owner.render(endpoint)).release();
+
+  expect(io.render).toHaveBeenCalledWith(
+    endpoint,
+    expect.objectContaining({ cameraEndpoint: true })
+  );
+  const { skipCameraSchedule } = io.main.mock.calls[0]![0];
+  expect(skipCameraSchedule(endpoint)).toBe(true);
+  expect(skipCameraSchedule(candidates.find((candidate) => candidate.segment === 'main')!)).toBe(
+    false
+  );
+});
+
 it.each([
   { before: 0, after: 0.5, tick: 2, color: [255, 255, 255] },
   { before: 0, after: 0.5, tick: 3, color: [127.5, 127.5, 255] },

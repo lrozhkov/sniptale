@@ -97,6 +97,7 @@ it('loads once, previews crop gestures, commits once and releases resources on c
     camera,
     crop: { zoom: 2, panX: 0, panY: 0 },
     time: 2,
+    paneSide: undefined as 'left' | 'right' | undefined,
     width: 100,
     height: 100,
     onChange: vi.fn(),
@@ -158,6 +159,33 @@ it('loads once, previews crop gestures, commits once and releases resources on c
     pointer(button, 'pointerup', 60);
     expect(props.onChange).toHaveBeenLastCalledWith({ zoom: 2, panX: 0.2, panY: -0.2 });
     expect(drawReviewWebcam).toHaveBeenCalled();
+    props = { ...props, paneSide: 'left' };
+    await render();
+    expect(button.disabled).toBe(false);
+    props.onChange.mockClear();
+    pointer(button, 'pointerdown', 50);
+    pointer(button, 'pointermove', 60);
+    props = { ...props, width: 65 };
+    await render();
+    pointer(button, 'pointerup', 60);
+    expect(props.onChange).not.toHaveBeenCalled();
+    pointer(button, 'pointerdown', 50);
+    pointer(button, 'pointermove', 60);
+    props = { ...props, paneSide: 'right' };
+    await render();
+    pointer(button, 'pointerup', 60);
+    expect(props.onChange).not.toHaveBeenCalled();
+    props = { ...props, time: 1, camera: { ...props.camera, offsetSeconds: 2 } };
+    await render();
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector('canvas')?.style.visibility).toBe('hidden');
+    props = { ...props, time: 12, camera, width: 100 };
+    await render();
+    act(() => video.dispatchEvent(new Event('loadedmetadata')));
+    expect(button.disabled).toBe(true);
+    expect(button.querySelector('canvas')?.style.visibility).toBe('hidden');
+    props = { ...props, time: 2, paneSide: undefined, width: 100 };
+
     Object.defineProperties(video, { videoWidth: { value: 640 }, videoHeight: { value: 480 } });
     props = {
       ...props,
@@ -165,6 +193,7 @@ it('loads once, previews crop gestures, commits once and releases resources on c
       crop: { zoom: 1, panX: 0, panY: 0 },
     };
     await render();
+    await act(async () => video.dispatchEvent(new Event('seeked')));
     expect(button.style.aspectRatio).toBe('100 / 100');
     props.onChange.mockClear();
     pointer(button, 'pointerdown', 50);
@@ -188,7 +217,10 @@ it('loads once, previews crop gestures, commits once and releases resources on c
   expect(revoke).toHaveBeenCalledTimes(2);
 });
 
-async function mountedCrop(renderer: 'gpu' | 'legacy' = 'gpu') {
+async function mountedCrop(
+  renderer: 'gpu' | 'legacy' = 'gpu',
+  paneSide?: Parameters<typeof ReviewWebcamCropPreview>[0]['paneSide']
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal(
     'ResizeObserver',
@@ -248,6 +280,7 @@ async function mountedCrop(renderer: 'gpu' | 'legacy' = 'gpu') {
   );
   let props = {
     camera,
+    paneSide,
     crop: { zoom: 2, panX: 0, panY: 0 },
     time: 2,
     width: 100,
@@ -423,6 +456,32 @@ it('seeks durationless WebM and publishes GPU pixels only after seeked recovery'
     expect(first.release).toHaveBeenCalledOnce();
     expect(drawReviewWebcam).not.toHaveBeenCalled();
     expect(f.create).toHaveBeenCalledOnce();
+  } finally {
+    f.unmount();
+  }
+});
+
+it('keeps the paired HTML camera covered until the sought frame is published', async () => {
+  const f = await mountedCrop('gpu', 'left');
+  try {
+    const gpuHost = f.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.webcamCrop.gpuHost"]'
+    )!;
+    await f.loaded();
+    await act(async () => f.jobs[0]!.complete());
+    expect(f.button.disabled).toBe(false);
+
+    await f.update({ time: 4 });
+    await act(async () => f.video.dispatchEvent(new Event('seeked')));
+    expect(f.jobs).toHaveLength(2);
+    expect(f.fallback.style.visibility).toBe('hidden');
+    expect(gpuHost.style.visibility).toBe('hidden');
+    expect(f.button.disabled).toBe(true);
+
+    await act(async () => f.jobs[1]!.complete());
+    expect(f.fallback.style.visibility).toBe('');
+    expect(gpuHost.style.visibility).toBe('');
+    expect(f.button.disabled).toBe(false);
   } finally {
     f.unmount();
   }
@@ -656,3 +715,107 @@ it('keeps verified compatible EOF editable without inventing ordinary interval c
     f.unmount();
   }
 });
+
+it.each([
+  { declared: 30, trackEnd: 3, covered: false },
+  { declared: 1, trackEnd: 10, covered: true },
+])(
+  'uses camera track end $trackEnd in Shift with a declared duration of $declared',
+  async ({ declared, trackEnd, covered }) => {
+    vi.stubGlobal('VideoDecoder', class {});
+    vi.stubGlobal('VideoFrame', class {});
+    const source = { sourceWidth: 400, sourceHeight: 200, draw: vi.fn(), toVideoFrame: vi.fn() };
+    const release = vi.fn();
+    sources.acquire.mockImplementation(async ([request]: { time: number }[]) => {
+      const time = request!.time;
+      const held = time >= trackEnd;
+      return {
+        bindings: new Map([
+          [
+            'camera-crop',
+            {
+              source,
+              target: time,
+              timestamp: held ? trackEnd - 0.1 : time - 0.1,
+              nextTimestamp: held ? trackEnd : time + 0.1,
+              ...(held ? { heldAtEnd: true } : {}),
+              url: 'blob:crop',
+            },
+          ],
+        ]),
+        release,
+      };
+    });
+    const f = await mountedCrop('gpu', 'left');
+    try {
+      await act(async () => f.jobs[0]!.complete());
+      expect(f.button.disabled).toBe(false);
+      Object.defineProperty(f.video, 'duration', { value: declared });
+      await f.update({ time: 4 });
+      expect(sources.acquire).toHaveBeenLastCalledWith(
+        [expect.objectContaining({ time: 4, holdSourceEnd: true })],
+        expect.any(AbortSignal),
+        { discontinuity: true }
+      );
+      if (covered) {
+        expect(f.jobs).toHaveLength(2);
+        await act(async () => f.jobs[1]!.complete());
+        expect(f.button.disabled).toBe(false);
+        expect(f.fallback.style.visibility).toBe('');
+      } else {
+        expect(f.jobs).toHaveLength(1);
+        expect(f.button.disabled).toBe(true);
+        expect(f.fallback.style.visibility).toBe('hidden');
+        expect(release).toHaveBeenCalledTimes(2);
+      }
+    } finally {
+      f.unmount();
+    }
+  }
+);
+
+it.each([
+  { pane: 'left' as const, visibility: 'hidden' },
+  { pane: undefined, visibility: '' },
+])(
+  'keeps the correct publication visibility on a pending and failed seek in pane $pane',
+  async ({ pane, visibility }) => {
+    vi.stubGlobal('VideoDecoder', class {});
+    vi.stubGlobal('VideoFrame', class {});
+    const pending = Promise.withResolvers<never>();
+    const source = { sourceWidth: 400, sourceHeight: 200, draw: vi.fn(), toVideoFrame: vi.fn() };
+    sources.acquire.mockImplementation(async ([request]: { time: number }[]) =>
+      request!.time > 3
+        ? pending.promise
+        : {
+            bindings: new Map([
+              [
+                'camera-crop',
+                { source, target: 2, timestamp: 1.9, nextTimestamp: 2.1, url: 'blob:crop' },
+              ],
+            ]),
+            release: vi.fn(),
+          }
+    );
+    const f = await mountedCrop('gpu', pane);
+    try {
+      const gpuHost = f.host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.webcamCrop.gpuHost"]'
+      )!;
+      await act(async () => f.jobs[0]!.complete());
+      expect(f.button.disabled).toBe(false);
+      expect(f.fallback.style.visibility).toBe('');
+      expect(gpuHost.style.visibility).toBe('');
+      await f.update({ time: 4 });
+      expect(f.button.disabled).toBe(true);
+      expect(f.fallback.style.visibility).toBe(visibility);
+      expect(gpuHost.style.visibility).toBe(visibility);
+      await act(async () => pending.reject(new Error('Camera sample unavailable')));
+      expect(f.host.textContent).toContain('videoEditor.sidebar.framingPreviewFailed');
+      expect(f.fallback.style.visibility).toBe(visibility);
+      expect(gpuHost.style.visibility).toBe(visibility);
+    } finally {
+      f.unmount();
+    }
+  }
+);

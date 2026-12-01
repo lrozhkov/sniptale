@@ -67,7 +67,10 @@ export function ReviewSpotlightPreview(props: {
     enter: { type: 'none' as const, duration: 0 },
     exit: { type: 'none' as const, duration: 0 },
   };
+  delete framingRegion.keys;
   delete framingRegion.borderClock;
+  delete framingRegion.phaseClock;
+  delete framingRegion.spatialClock;
   if (framingRegion.border) framingRegion.border = { ...framingRegion.border, loop: false };
   const regions = framing ? [framingRegion] : (props.focus?.regions ?? [region]);
   const args = {
@@ -79,6 +82,7 @@ export function ReviewSpotlightPreview(props: {
   };
   const motion = computeQuickEditSceneCamera(props.layout, props.background ?? { enabled: false });
   const spotlights = evaluateQuickEditSpotlightsAtTime(args);
+  const borders = evaluateQuickEditBordersAtTime(args);
   const clip = { rect: motion.windowClip, radius: props.cornerRadius * motion.scale };
   const { presented: acceptedSnapshot, ...paintProps } = props;
   const accepted = props.live ? acceptedSnapshot : null;
@@ -89,6 +93,7 @@ export function ReviewSpotlightPreview(props: {
     ? { rect: shownMotion.windowClip, radius: accepted.cornerRadius * shownMotion.scale }
     : clip;
   const shownSpotlights = accepted?.spotlightFrames ?? spotlights;
+  const shownBorders = accepted?.borderFrames ?? borders;
   return (
     <div className="relative">
       {!gpuActive ? (
@@ -114,7 +119,7 @@ export function ReviewSpotlightPreview(props: {
         {...paintProps}
         lensFrames={spotlights.filter((frame) => frame.lens).map((frame) => ({ ...frame, clip }))}
         spotlightFrames={spotlights.map((frame) => ({ ...frame, clip }))}
-        borderFrames={evaluateQuickEditBordersAtTime(args)}
+        borderFrames={borders}
         currentTime={args.time}
         onBackend={setGpuActive}
       />
@@ -144,7 +149,7 @@ export function ReviewSpotlightPreview(props: {
       {!gpuActive ? (
         <ReviewBorderOverlay
           output={accepted?.output ?? props.output}
-          frames={accepted?.borderFrames ?? evaluateQuickEditBordersAtTime(args)}
+          frames={shownBorders}
           clip={shownClip}
         />
       ) : null}

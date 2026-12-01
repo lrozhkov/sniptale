@@ -30,6 +30,7 @@ function fixture() {
     },
   ];
   const download = vi.fn();
+  const preview = vi.fn();
   const pause = vi.fn();
   let allowed = true;
   const state = {
@@ -61,6 +62,7 @@ function fixture() {
         },
         checkingCodecs: false,
         phase: 'idle',
+        previewActive: false,
         downloadSelection: download,
       },
     },
@@ -71,7 +73,7 @@ function fixture() {
     },
     pause,
   } as unknown as Props['state'];
-  const props: Props = { state, keys: [], onSelectInterval: vi.fn(), onOpenExport: vi.fn() };
+  const props: Props = { state, keys: [], onSelectInterval: vi.fn(), onPreview: preview };
   const host = document.createElement('div');
   const root = createRoot(host);
   const render = () => act(() => root.render(<ReviewTimelineFragment {...props} />));
@@ -82,6 +84,7 @@ function fixture() {
     root,
     render,
     download,
+    preview,
     pause,
     setAllowed: (value: boolean) => {
       allowed = value;
@@ -89,7 +92,7 @@ function fixture() {
   };
 }
 
-it('keeps an icon-only disabled action without a range, and exports a range without an object', () => {
+it('keeps an icon-only disabled action without a range, and previews a range without an object', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const f = fixture();
   try {
@@ -104,7 +107,12 @@ it('keeps an icon-only disabled action without a range, and exports a range with
     f.render();
     expect(button.disabled).toBe(false);
     act(() => button.click());
-    expect(f.download).toHaveBeenCalledExactlyOnceWith({ kind: 'range', ...f.state.playbackRange });
+    expect(f.preview).toHaveBeenCalledExactlyOnceWith(
+      { kind: 'range', ...f.state.playbackRange },
+      button,
+      { start: 1, end: 3 }
+    );
+    expect(f.download).not.toHaveBeenCalled();
     expect(f.props.onSelectInterval).not.toHaveBeenCalled();
     expect(f.pause).toHaveBeenCalledOnce();
   } finally {
@@ -113,39 +121,48 @@ it('keeps an icon-only disabled action without a range, and exports a range with
   }
 });
 
-it.each([false, true])('selects item bounds before downloading, multiple=%s', (multiple) => {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  const f = fixture();
-  try {
-    const order: string[] = [];
-    f.state.activeSelection = { kind: 'zoom', id: 'one' };
-    f.props.keys = multiple ? ['focus:one', 'focus:two'] : [];
-    f.props.onSelectInterval = vi.fn(() => {
-      order.push('interval');
-    });
-    f.download.mockImplementation(() => {
-      order.push('download');
-    });
-    f.render();
-    act(() => f.host.querySelector('button')!.click());
-    const end = multiple ? 9 : 4;
-    expect(f.props.onSelectInterval).toHaveBeenCalledExactlyOnceWith({
-      start: 2,
-      end,
-      result: { start: 2, end },
-    });
-    expect(f.download).toHaveBeenCalledExactlyOnceWith({
-      kind: 'range',
-      start: 2,
-      end,
-      result: { start: 2, end },
-    });
-    expect(order).toEqual(['interval', 'download']);
-  } finally {
-    act(() => f.root.unmount());
-    vi.unstubAllGlobals();
+it.each([false, true])(
+  'selects item bounds before opening quick preview, multiple=%s',
+  (multiple) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const f = fixture();
+    try {
+      const order: string[] = [];
+      f.state.activeSelection = { kind: 'zoom', id: 'one' };
+      f.props.keys = multiple ? ['focus:one', 'focus:two'] : [];
+      f.props.onSelectInterval = vi.fn(() => {
+        order.push('interval');
+      });
+      f.preview.mockImplementation(() => {
+        order.push('preview');
+      });
+      f.render();
+      const button = f.host.querySelector('button')!;
+      act(() => button.click());
+      const end = multiple ? 9 : 4;
+      expect(f.props.onSelectInterval).toHaveBeenCalledExactlyOnceWith({
+        start: 2,
+        end,
+        result: { start: 2, end },
+      });
+      expect(f.preview).toHaveBeenCalledExactlyOnceWith(
+        {
+          kind: 'range',
+          start: 2,
+          end,
+          result: { start: 2, end },
+        },
+        button,
+        { start: 2, end }
+      );
+      expect(f.download).not.toHaveBeenCalled();
+      expect(order).toEqual(['interval', 'preview']);
+    } finally {
+      act(() => f.root.unmount());
+      vi.unstubAllGlobals();
+    }
   }
-});
+);
 
 it('prefers a source editing interval and preserves admission refusal and busy state', () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -155,15 +172,23 @@ it('prefers a source editing interval and preserves admission refusal and busy s
     f.state.activeSelection = { kind: 'zoom', id: 'one' };
     f.setAllowed(false);
     f.render();
-    act(() => f.host.querySelector('button')!.click());
-    expect(f.download).not.toHaveBeenCalled();
+    const button = f.host.querySelector('button')!;
+    act(() => button.click());
+    expect(f.preview).not.toHaveBeenCalled();
     expect(f.props.onSelectInterval).not.toHaveBeenCalled();
     f.setAllowed(true);
-    act(() => f.host.querySelector('button')!.click());
-    expect(f.download).toHaveBeenCalledExactlyOnceWith(f.state.selection);
+    act(() => button.click());
+    expect(f.preview).toHaveBeenCalledExactlyOnceWith(f.state.selection, button, {
+      start: 5,
+      end: 6,
+    });
+    f.state.editing.exporter.previewActive = true;
+    f.render();
+    expect(button.disabled).toBe(true);
+    f.state.editing.exporter.previewActive = false;
     f.state.busy = true;
     f.render();
-    expect(f.host.querySelector('button')!.disabled).toBe(true);
+    expect(button.disabled).toBe(true);
   } finally {
     act(() => f.root.unmount());
     vi.unstubAllGlobals();

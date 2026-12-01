@@ -18,6 +18,7 @@ import {
   RotateCcw,
   Tag,
   Trash2,
+  TriangleAlert,
   Undo2,
   X,
   ChevronDown,
@@ -620,8 +621,12 @@ function PreviewPrimaryActions(
       {isGalleryScenarioItem(item) || isGalleryScenarioExportItem(item) ? (
         <ScenarioViewingActions
           projectId={item.project.id}
-          revision={item.workspaceRevision ?? item.project.updatedAt}
+          {...(item.project.workspaceRevision === undefined
+            ? {}
+            : { revision: item.project.workspaceRevision })}
           availability={item.project.availability}
+          sourceInTrash={item.project.lifecycle?.trashedAt !== undefined}
+          sourceLifecycleUpdatedAt={item.project.lifecycle?.updatedAt}
           {...(isGalleryScenarioExportItem(item) ? { exportEntry: item.exportEntry } : {})}
           layout="inspector"
         />
@@ -630,28 +635,84 @@ function PreviewPrimaryActions(
   );
 }
 
+function PreviewDeleteAction(props: Pick<PreviewPanelProps, 'onDelete' | 'trashMode'>) {
+  return (
+    <ProductActionButton
+      compact
+      tone="danger"
+      type="button"
+      className={
+        props.trashMode ? previewActionButtonClassName : previewDangerActionButtonClassName
+      }
+      onClick={(event) =>
+        void props.onDelete({ anchor: event.currentTarget, keyboard: event.detail === 0 })
+      }
+    >
+      <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+      {translate(props.trashMode ? 'gallery.app.permanentDelete' : 'common.actions.delete')}
+    </ProductActionButton>
+  );
+}
+
+export function PreviewReadFailure(
+  props: Pick<PreviewPanelProps, 'previewLoadStatus' | 'onRetryPreview' | 'onDelete' | 'trashMode'>
+) {
+  if (props.previewLoadStatus !== 'missing' && props.previewLoadStatus !== 'error') return null;
+  return (
+    <section
+      data-ui="gallery.preview.readFailure"
+      aria-label={translate('gallery.preview.readFailure')}
+      className="space-y-2 border-b border-[var(--sniptale-color-border-soft)] pb-3"
+    >
+      <h3 className="flex items-center gap-2 text-sm font-medium">
+        <TriangleAlert size={14} className="shrink-0" aria-hidden="true" />
+        {translate('gallery.preview.readFailure')}
+      </h3>
+      <p className="text-sm text-[var(--sniptale-color-text-secondary)]">
+        {translate(
+          props.previewLoadStatus === 'missing'
+            ? 'gallery.preview.mediaMissing'
+            : 'gallery.preview.mediaUnavailable'
+        )}
+      </p>
+      <div className="grid gap-1">
+        {props.onRetryPreview ? (
+          <ProductActionButton
+            compact
+            type="button"
+            tone="secondary"
+            className={previewActionButtonClassName}
+            onClick={(event) => {
+              const inspector = event.currentTarget.closest<HTMLElement>(
+                '[data-ui="gallery.preview.inspector"]'
+              );
+              inspector?.focus({ preventScroll: true });
+              props.onRetryPreview?.();
+            }}
+          >
+            <RotateCcw size={14} aria-hidden="true" />
+            {translate('common.actions.retry')}
+          </ProductActionButton>
+        ) : null}
+        <PreviewDeleteAction {...props} />
+      </div>
+    </section>
+  );
+}
+
 export function PreviewActions(
   props: PreviewPanelProps & { onReview?: (projectId?: string) => void }
 ) {
+  const hasReadFailure =
+    props.previewLoadStatus === 'missing' || props.previewLoadStatus === 'error';
   if (props.trashMode)
     return (
       <>
         <PreviewRestoreAction {...props} />
-        <ProductActionButton
-          compact
-          tone="danger"
-          type="button"
-          className={previewActionButtonClassName}
-          onClick={(event) =>
-            void props.onDelete({ anchor: event.currentTarget, keyboard: event.detail === 0 })
-          }
-        >
-          <Trash2 className="h-4 w-4" aria-hidden="true" />
-          {translate('gallery.app.permanentDelete')}
-        </ProductActionButton>
+        {hasReadFailure ? null : <PreviewDeleteAction {...props} />}
       </>
     );
-  const { item, onCopy, onDelete, onDownload, onResetChanges } = props;
+  const { item, onCopy, onDownload, onResetChanges } = props;
   const canEditMetadata =
     isMetadataEditable(item) ||
     item.type === 'quick-edit-project' ||
@@ -759,23 +820,14 @@ export function PreviewActions(
             ) : null}
           </PreviewActionGroup>
         ) : null}
-        <div
-          data-ui="gallery.preview.lifecycle-actions"
-          className="border-t border-[var(--sniptale-color-border-soft)] pt-2"
-        >
-          <ProductActionButton
-            compact
-            tone="danger"
-            type="button"
-            onClick={(event) =>
-              void onDelete({ anchor: event.currentTarget, keyboard: event.detail === 0 })
-            }
-            className={previewDangerActionButtonClassName}
+        {hasReadFailure ? null : (
+          <div
+            data-ui="gallery.preview.lifecycle-actions"
+            className="border-t border-[var(--sniptale-color-border-soft)] pt-2"
           >
-            <Trash2 className="h-4 w-4 shrink-0" aria-hidden="true" />
-            {translate('common.actions.delete')}
-          </ProductActionButton>
-        </div>
+            <PreviewDeleteAction {...props} />
+          </div>
+        )}
       </div>
     </section>
   );

@@ -1,8 +1,18 @@
+import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION } from '../camera/split';
+import { MAX_CAMERA_HIDDEN_RANGES } from '../camera/visibility';
 import {
   parseVideoProjectSourceInteractionDocuments,
+  hasAnchoredSourceInteractionContent,
   hasResultSourceInteractionContent,
   hasValidVideoProjectSourceInteractionReferences,
 } from '../source-interaction-documents';
+import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from '../camera/transition-phase';
+import {
+  MAX_INTERACTION_PROJECTION_WORK_STEPS,
+  MAX_PROJECTED_INTERACTION_SLICES,
+  reviewInteractionWorkFitsSegments,
+} from '../../review/interaction-timeline';
+import { getVideoClipInteractionRate, getVideoClipInteractionTime } from '../timeline/rate';
 import {
   parseVideoProjectTransition,
   hasValidVideoProjectTransitionReferences,
@@ -53,7 +63,7 @@ import {
   VideoTimelinePlacementMode,
 } from '../types/index';
 import { isVideoProjectAsset } from './assets';
-import { isVideoProjectClip } from './clips';
+import { isVideoProjectClipCollection } from './clips';
 import {
   isActionEvent,
   isVideoProjectActionPresentation,
@@ -135,9 +145,21 @@ function isTransition(value: unknown): boolean {
 /** Minimum schema for present clip fields, independent of later shape admission. */
 function minimumClipSchemaVersion(value: unknown): number {
   if (!isRecord(value)) return 2;
-  if (value['sourceInteractionTiming'] !== undefined) return 56;
-  if (isRecord(value['cameraTiming']) && value['cameraTiming']['timeDomain'] === 'result')
+  const cameraTiming = value['cameraTiming'];
+  if (isRecord(cameraTiming) && cameraTiming['timeDomain'] === 'result') {
+    const positions = value['cameraPositions'];
+    const visibility = value['cameraHiddenRanges'];
+    if (
+      (Array.isArray(visibility) && visibility.length > MAX_CAMERA_HIDDEN_RANGES) ||
+      (Array.isArray(positions) &&
+        positions.some(
+          (position: unknown) => isRecord(position) && position['phase'] !== undefined
+        ))
+    )
+      return CAMERA_PHASE_PROJECT_SCHEMA_VERSION;
     return 56;
+  }
+  if (value['sourceInteractionTiming'] !== undefined) return 56;
   if (value['audioProcessing'] !== undefined) return 53;
   if (value['sourceFilters'] !== undefined) return 52;
   if (value['transcript'] !== undefined) return 44;
@@ -204,33 +226,45 @@ function minimumMotionSchemaVersion(value: unknown): number {
 }
 
 /** Refuse fields that the declared reader version does not support. */
-function isProjectSchemaCompatible(value: Record<string, unknown>): boolean {
+function isProjectSchemaCompatible(
+  value: Record<string, unknown>,
+  interactions: readonly import('../types').VideoProjectSourceInteractionDocument[] | null
+): boolean {
   const version = value['version'];
-  const interactions = parseVideoProjectSourceInteractionDocuments(
-    value['sourceInteractionDocuments']
-  );
   const clips = value['clips'];
-  const hasOrigins =
-    !Array.isArray(clips) ||
-    (clips.length <= MAX_VIDEO_PROJECT_ITEMS &&
-      (interactions ?? []).every(
+  const resultDocs = (interactions ?? []).filter(hasResultSourceInteractionContent);
+  let hasOrigins = true;
+  if (Array.isArray(clips)) {
+    if (clips.length > MAX_VIDEO_PROJECT_ITEMS) {
+      hasOrigins = false;
+    } else if (resultDocs.length > 0) {
+      const missingOriginBindings = new Set<string>();
+      for (const clip of clips) {
+        if (
+          isRecord(clip) &&
+          clip['type'] === 'VIDEO' &&
+          typeof clip['assetId'] === 'string' &&
+          typeof clip['sourceInstanceId'] === 'string' &&
+          clip['sourceInteractionTiming'] === undefined
+        ) {
+          missingOriginBindings.add(JSON.stringify([clip['assetId'], clip['sourceInstanceId']]));
+        }
+      }
+      hasOrigins = resultDocs.every(
         (document) =>
-          !hasResultSourceInteractionContent(document) ||
-          clips.every(
-            (clip: unknown) =>
-              !isRecord(clip) ||
-              clip['type'] !== 'VIDEO' ||
-              clip['assetId'] !== document.binding.assetId ||
-              clip['sourceInstanceId'] !== document.binding.sourceInstanceId ||
-              clip['sourceInteractionTiming'] !== undefined
+          !missingOriginBindings.has(
+            JSON.stringify([document.binding.assetId, document.binding.sourceInstanceId])
           )
-      ));
+      );
+    }
+  }
   return (
     hasOrigins &&
-    isBoundedNumber(version, 2, 56) &&
+    isBoundedNumber(version, 2, CAMERA_SPLIT_FRAMING_PROJECT_VERSION) &&
     Number.isInteger(version) &&
     (version >= 54 || value['sourceInteractionDocuments'] === undefined) &&
     (version >= 56 || !(interactions ?? []).some(hasResultSourceInteractionContent)) &&
+    (version >= 57 || !(interactions ?? []).some(hasAnchoredSourceInteractionContent)) &&
     (version >= 54 ||
       !Array.isArray(value['actionEvents']) ||
       value['actionEvents'].every(
@@ -359,10 +393,60 @@ function isProjectSchemaCompatible(value: Record<string, unknown>): boolean {
   );
 }
 
+function anchoredSourceInteractionsFitClips(
+  documents: readonly import('../types').VideoProjectSourceInteractionDocument[],
+  clips: readonly VideoProjectClip[]
+): boolean {
+  if (!documents.some(hasAnchoredSourceInteractionContent)) return true;
+  const clipsBySourceInstance = new Map<
+    string,
+    Extract<VideoProjectClip, { type: typeof VideoProjectClipType.VIDEO }>[]
+  >();
+  for (const clip of clips) {
+    if (clip.type !== VideoProjectClipType.VIDEO || !clip.sourceInstanceId) continue;
+    const group = clipsBySourceInstance.get(clip.sourceInstanceId);
+    if (group) group.push(clip);
+    else clipsBySourceInstance.set(clip.sourceInstanceId, [clip]);
+  }
+  const budget = {
+    remainingWorkSteps: MAX_INTERACTION_PROJECTION_WORK_STEPS,
+    remainingProjectedSlices: MAX_PROJECTED_INTERACTION_SLICES,
+  };
+  for (const document of documents) {
+    if (!hasAnchoredSourceInteractionContent(document)) continue;
+    const instanceClips = clipsBySourceInstance.get(document.binding.sourceInstanceId);
+    if (!instanceClips?.length) continue;
+    for (const clip of instanceClips) {
+      if (clip.assetId !== document.binding.assetId || clip.sourceInteractionTiming === undefined) {
+        return false;
+      }
+    }
+    const segments = [...instanceClips]
+      .sort((a, b) => a.startTime - b.startTime || a.id.localeCompare(b.id))
+      .map((clip) => ({
+        sourceStart: getVideoClipInteractionTime(clip, clip.startTime),
+        sourceEnd: getVideoClipInteractionTime(clip, clip.startTime + clip.duration),
+        resultStart: clip.startTime,
+        resultEnd: clip.startTime + clip.duration,
+        kind: 'keep' as const,
+        rate: getVideoClipInteractionRate(clip),
+      }));
+    if (!reviewInteractionWorkFitsSegments(document.timeline, segments, { budget })) return false;
+  }
+  return true;
+}
+
 function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metadata'): boolean {
+  if (!isRecord(value)) return false;
+  const allowVisualAnchors = typeof value['version'] === 'number' && value['version'] >= 57;
+  const sourceInteractions = parseVideoProjectSourceInteractionDocuments(
+    value['sourceInteractionDocuments'],
+    { allowVisualAnchors }
+  );
+  if (!isProjectSchemaCompatible(value, sourceInteractions) || sourceInteractions === null) {
+    return false;
+  }
   return (
-    isRecord(value) &&
-    isProjectSchemaCompatible(value) &&
     (value['cameraFollowDefaults'] === undefined ||
       parseCameraFollowSettings(value['cameraFollowDefaults']) !== null) &&
     isString(value['id']) &&
@@ -374,7 +458,6 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
       parseVideoProjectSourceAudioDocuments(value['sourceAudioDocuments']) !== null) &&
     (value['sourceVoiceoverDocuments'] === undefined ||
       parseVideoProjectSourceVoiceoverDocuments(value['sourceVoiceoverDocuments']) !== null) &&
-    parseVideoProjectSourceInteractionDocuments(value['sourceInteractionDocuments']) !== null &&
     isString(value['name']) &&
     isProjectSource(value['source']) &&
     isNullable(value['baseRecordingId'], isString) &&
@@ -400,7 +483,15 @@ function isHydratableProjectShape(value: unknown, effectMode: 'native' | 'metada
     isFiniteNumber(value['updatedAt']) &&
     isBoundedArray(value['assets'], isVideoProjectAsset) &&
     isBoundedArray(value['tracks'], isVideoProjectTrack) &&
-    isBoundedArray(value['clips'], isVideoProjectClip) &&
+    isVideoProjectClipCollection(
+      value['clips'],
+      typeof value['version'] === 'number' &&
+        value['version'] >= CAMERA_SPLIT_FRAMING_PROJECT_VERSION
+    ) &&
+    anchoredSourceInteractionsFitClips(
+      sourceInteractions,
+      value['clips'] as readonly VideoProjectClip[]
+    ) &&
     isNullable(value['cursorTrack'], isCursorTrack) &&
     parseVideoProjectActionFeedback(value['actionFeedback']) !== null &&
     (value['cursorFocusPath'] === undefined ||

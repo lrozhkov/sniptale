@@ -3,6 +3,24 @@ import { betaV69Fixture } from './beta-v69';
 import { betaV70Fixture } from './beta-v70';
 import { betaV71Fixture } from './beta-v71';
 import { betaV72Fixture } from './beta-v72';
+import { betaV73Fixture } from './beta-v73';
+import { betaV74Fixture } from './beta-v74';
+import { betaV75Fixture } from './beta-v75';
+import { betaV76Fixture } from './beta-v76';
+import { betaV77Fixture } from './beta-v77';
+import { betaV78Fixture } from './beta-v78';
+import { betaV79Fixture } from './beta-v79';
+import { betaV80Fixture } from './beta-v80';
+import { betaV81Fixture } from './beta-v81';
+import { betaV82Fixture } from './beta-v82';
+import { betaV83Fixture } from './beta-v83';
+import { betaV84Fixture } from './beta-v84';
+import { betaV85Fixture } from './beta-v85';
+import { betaV86Fixture } from './beta-v86';
+import { betaV87Fixture } from './beta-v87';
+import { betaV88Fixture } from './beta-v88';
+import { betaV89Fixture } from './beta-v89';
+import { betaV90Fixture } from './beta-v90';
 import { betaV67Fixture } from './beta-v67';
 import { betaV66Fixture } from './beta-v66';
 import { betaV64Fixture } from './beta-v64';
@@ -158,4 +176,22 @@ export const SUPPORTED_BETA_DATABASE_FIXTURES: readonly BetaDatabaseFixtureContr
   betaV70Fixture,
   betaV71Fixture,
   betaV72Fixture,
+  betaV73Fixture,
+  betaV74Fixture,
+  betaV75Fixture,
+  betaV76Fixture,
+  betaV77Fixture,
+  betaV78Fixture,
+  betaV79Fixture,
+  betaV80Fixture,
+  betaV81Fixture,
+  betaV82Fixture,
+  betaV83Fixture,
+  betaV84Fixture,
+  betaV85Fixture,
+  betaV86Fixture,
+  betaV87Fixture,
+  betaV88Fixture,
+  betaV89Fixture,
+  betaV90Fixture,
 ];

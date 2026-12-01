@@ -2,13 +2,18 @@ import { expect, test } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
-import { addReviewFocus, seedReviewVideo } from '../support/quick-editor-media-fixture';
-import { readNativeReviewWorkspace } from '../support/native-review-workspace';
+import {
+  addReviewFocus,
+  readFixtureReviewWorkspace,
+  reopenFixtureReview,
+  seedReviewVideo,
+} from '../support/quick-editor-media-fixture';
+import { numericControl, openNumericControl } from '../support/inspector-numeric';
 import { persistedReviewContent } from '../support/voiceover-speech-fixture';
 
 for (const variant of [
   { width: 1280, height: 560, locale: 'ru', theme: 'light', title: 'Главная мысль' },
-  { width: 1920, height: 900, locale: 'en', theme: 'dark', title: 'Main idea' },
+  { width: 1920, height: 900, locale: 'en', theme: 'dark', title: 'Title' },
 ] as const) {
   test(`annotation attachment remains editable in perspective at ${variant.width}`, async ({
     page,
@@ -21,7 +26,7 @@ for (const variant of [
     const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
     const button = (key: Parameters<typeof translate>[0]) =>
       dialog.getByRole('button', { name: label(key), exact: true });
-    const workspace = () => readNativeReviewWorkspace(page, 'recording:beta-v1-recording');
+    const workspace = () => readFixtureReviewWorkspace(page);
     const instance = async () =>
       (await persistedReviewContent(page))?.annotationEffects?.instances[0];
     try {
@@ -47,35 +52,29 @@ for (const variant of [
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       await button('gallery.videoReview.advancedEditing').click();
       await expect.poll(async () => (await persistedReviewContent(page))?.zoom.enabled).toBe(true);
-      await addReviewFocus(page);
+      await addReviewFocus(page, variant.locale, '3d');
       await button('gallery.videoReview.spatialToolTilt').click();
-      const tilt = dialog.getByRole('textbox', {
-        name: label('gallery.videoReview.perspectiveY'),
-        exact: true,
-      });
-      await tilt.fill('-30');
+      const tiltLabel = label('gallery.videoReview.perspectiveY');
+      const tilt = numericControl(dialog, tiltLabel);
+      await (await openNumericControl(dialog, tiltLabel)).fill('-30');
       await tilt.press('Enter');
       await dialog
         .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
         .click();
-      await button('gallery.videoReview.annotationEffectsAdd').click();
-      await button('gallery.videoReview.annotationEffectsChoose').click();
-      await page.getByRole('option', { name: variant.title, exact: true }).click();
-      const lane = dialog.locator('[data-ui="gallery.videoReview.annotationEffectsLane"]');
-      await lane.scrollIntoViewIfNeeded();
-      const box = (await lane.boundingBox())!;
-      await page.mouse.move(box.x + box.width / 12, box.y + box.height / 2);
+      const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
+      await ruler.scrollIntoViewIfNeeded();
+      const bounds = (await ruler.boundingBox())!;
+      await page.mouse.move(bounds.x + bounds.width / 12, bounds.y + 15);
       await page.mouse.down();
-      await page.mouse.move(box.x + (box.width * 7) / 12, box.y + box.height / 2, { steps: 8 });
+      await page.mouse.move(bounds.x + (bounds.width * 7) / 12, bounds.y + 15, { steps: 8 });
       await page.mouse.up();
-      await button('gallery.videoReview.pointerTool').click();
-      await dialog.locator('[data-annotation-effect-id]').first().click();
+      await button('gallery.videoReview.annotationEffectsAdd').click();
       await dialog
-        .locator('[data-ui="gallery.videoReview.stage"] video')
-        .first()
-        .evaluate((video: HTMLVideoElement) => {
-          video.currentTime = 1.5;
-        });
+        .locator('[data-ui="gallery.videoReview.presetDrawer"]')
+        .getByRole('button', { name: variant.title, exact: true })
+        .dblclick();
+      await dialog.locator('[data-annotation-effect-id]').first().click();
+      await ruler.click({ position: { x: bounds.width * (1.5 / 12), y: 15 } });
       await expect.poll(async () => (await instance())?.attachment).toBe('content');
       await expect(
         dialog.locator(
@@ -92,7 +91,9 @@ for (const variant of [
       const cursor = (await workspace())!.cursor;
       const attachment = button('gallery.videoReview.annotationAttachment');
       if (!(await attachment.isVisible()))
-        await button('gallery.videoReview.annotationPlacement').click();
+        await dialog
+          .getByRole('tab', { name: label('gallery.videoReview.annotationPlacement'), exact: true })
+          .click();
       await attachment.scrollIntoViewIfNeeded();
       await attachment.click();
       const viewport = page.getByRole('option', {
@@ -132,16 +133,13 @@ for (const variant of [
       await expect.poll(async () => (await instance())?.attachment).toBe('content');
       const back = (await instance())!;
       expect((await workspace())!.cursor).toBe(cursor + 2);
-      await dialog
-        .locator('header')
-        .getByRole('button', { name: label('common.actions.close'), exact: true })
-        .click();
-      await expect(dialog).toHaveCount(0);
-      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await reopenFixtureReview(page, variant.locale);
       await dialog.locator('[data-annotation-effect-id]').first().click();
       await expect.poll(instance).toEqual(back);
       if (!(await attachment.isVisible()))
-        await button('gallery.videoReview.annotationPlacement').click();
+        await dialog
+          .getByRole('tab', { name: label('gallery.videoReview.annotationPlacement'), exact: true })
+          .click();
       await expect(attachment).toHaveText(label('gallery.videoReview.annotationContentAttachment'));
       expect(errors).toEqual([]);
     } finally {

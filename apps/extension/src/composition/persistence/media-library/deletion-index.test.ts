@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import {
   createMediaLibraryEntry,
@@ -6,7 +6,7 @@ import {
 } from '../projects/index.test-support';
 import { admitKnownLibraryPublication } from '../projects/known-library-source';
 import { SupersededAssetPublicationError } from '../assets/publication';
-import { readDeletionDependencyRows } from './deletion-index';
+import { createDeletionDependencyReader, readDeletionDependencyRows } from './deletion-index';
 
 const stores = [
   'media_library',
@@ -121,4 +121,30 @@ it('finds matching locators despite unrelated presentation errors and includes u
     source: { kind: 'screenshot' },
   });
   expect(matches.videos).toEqual([{ id: 'unknown', project: { unknownSource: true } }]);
+});
+
+it('does not keep an exact-only workspace history across deletion targets', async () => {
+  const head = { aggregateId: 'scoped-workspace', formatVersion: 2 };
+  const readHistory = vi.fn(async () => []);
+  const read = createDeletionDependencyReader({
+    objectStore(store) {
+      return {
+        get: async () => undefined,
+        index: (index) => ({
+          getAll: async (key) => {
+            if (store === 'video_workspace_history' && index === 'aggregateId')
+              return readHistory();
+            if (store === 'video_workspaces' && (key === 'media:first' || key === 'media:second'))
+              return [head];
+            return [];
+          },
+        }),
+      };
+    },
+  });
+  for (const id of ['first', 'second']) {
+    const matches = await read({ id, source: { kind: 'screenshot' } });
+    expect(matches.reviews).toHaveLength(1);
+  }
+  expect(readHistory).toHaveBeenCalledTimes(2);
 });

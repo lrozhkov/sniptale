@@ -1,21 +1,28 @@
-import { useGlTransitionCatalog } from '../../composition/gl-transition-presets/catalog';
+import { REVIEW_TRANSITION_MIN_SIDE } from '../../features/video/review/transition-edit';
 import {
-  glTransitionChoiceValue,
-  resolveGlTransitionChoice,
-  sceneJoinTransitionChoices,
-} from '../../ui/gl-transition-choices';
-
-import { GlTransitionFields } from '../../ui/gl-transition-fields';
+  ReviewTransitionEffectParameters,
+  ReviewTransitionPresetField,
+} from './transition-preset-fields';
 import { withCursorMotionPath } from '../../features/video/project/cursor-motion';
 import { createRecordingCursorAvailabilityReader } from '../../workflows/video-review/cursor-trajectory';
 import {
   sameCursorAvailabilitySource,
   type CursorAvailabilityInterval,
 } from '../../features/video/project/cursor-trajectory/availability';
-import { reviewFocusSourceRange } from '../../features/video/review/focus-edits';
+import {
+  projectReviewFocus,
+  reviewFocusSourceRange,
+} from '../../features/video/review/focus-edits';
+import {
+  projectReviewCursorMotions,
+  projectReviewCursorPath,
+} from '../../features/video/review/timeline-placement';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { useReviewRecordingHistory } from './use-recording-history';
-import type { CompositionJoinSettings } from '../../features/video/project/scene/composition-join';
-import { resolveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
+import {
+  hasReviewCursorObservationsInInterval,
+  resolveReviewCursorFocusPath,
+} from '../../features/video/review/advanced/cursor-focus-path';
 import { ReviewTextPhrase } from './speech-phrase';
 import { ReviewTextVoiceForm } from './text-voice-panel';
 import { ReviewTextRewriteForm } from './text-rewrite-panel';
@@ -27,16 +34,28 @@ import type { ReviewSpeechFlushRegistration } from './speech-edit-guard';
 import { ReviewSpeechPanel } from './speech-panel';
 import type { ReviewBeforeAction } from './note-transitions';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveState,
+} from '../../features/video/review/advanced/effective';
+import {
+  isQuickEditSourceStyleFamilyInherited,
+  projectQuickEditSourceStyles,
+  resolveQuickEditSourceAppearanceAtTime,
+} from '../../features/video/review/advanced/source-style';
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from 'react';
-import { ColorField, NumericRow, SelectField } from '../../ui/compact-inspector-controls';
-import type { ReviewEdit } from '../../features/video/review/types';
+import { NumericRow, SelectField } from '../../ui/compact-inspector-controls';
+import type {
+  ReviewEdit,
+  ReviewSelection,
+  ReviewTransitionSettings,
+} from '../../features/video/review/types';
 import { reviewSelectFieldClassName } from './controls';
 import { ReviewOriginalAudioInspector } from './original-audio-inspector';
 import { planReviewActionEdits } from '../../features/video/review/action-edits';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
-import { translate } from '../../platform/i18n';
-import type { ReviewSelection } from '../../features/video/review/types';
+import { getCurrentLocale, translate } from '../../platform/i18n';
+import { resolveEffectLocaleText } from '@sniptale/runtime-contracts/effect-controls';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { LoadedReview } from './use-session';
@@ -70,7 +89,11 @@ import {
   Scissors,
   Gauge,
   Blend,
+  Palette,
+  Type,
 } from 'lucide-react';
+import { ReviewSourceStyleInspector } from './source-style-inspector';
+import type { ReviewSourceStyleEditor } from './use-source-styles';
 import {
   ReviewButton,
   ReviewDetails,
@@ -83,6 +106,8 @@ import { ReviewActionProperties } from './action-properties';
 import { ReviewAudioInspectorSection } from './audio-editor';
 import { ReviewAdvancedPanels } from './advanced-panels';
 import { ReviewZoomPreview } from './zoom-preview';
+import { resolveReviewFocusSampleTime } from './keyframe-markers';
+import { resolveEditableFocusTarget } from './focus-keyframe-panel';
 import { useZoomPreviewSource } from './use-zoom-preview-source';
 import { ReviewCanvasCommentsSection } from './comment-editor';
 import type { useCanvasComments } from './use-canvas-comments';
@@ -117,7 +142,7 @@ export function createReviewInspectorEditCommands(read: () => EditController) {
       selected(id)?.changeSelectedAudio(value),
     changeFreezeDuration: (id: string, value: number) =>
       selected(id)?.changeSelectedFreezeDuration(value),
-    changeTransition: (id: string, value: CompositionJoinSettings | null) =>
+    changeTransition: (id: string, value: ReviewTransitionSettings | null) =>
       selected(id)?.changeSelectedTransition(value),
   };
 }
@@ -138,6 +163,7 @@ type SelectedPropertiesProps = {
     exporter: { index: ReviewMediaIndex | null; phase: 'idle' | 'exporting' | 'publishing' };
   };
   zoom: ReturnType<typeof useReviewZoomEditor>;
+  sourceStyles?: ReviewSourceStyleEditor | undefined;
   busy: boolean;
   interactionEditor?: import('./interaction-editor').ReviewInteractionEditor | undefined;
   markers: readonly ReviewTelemetryMarker[];
@@ -185,27 +211,41 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
           (item) => item.ref.kind === selection.ref.kind && item.ref.id === selection.ref.id
         )
       : undefined;
+  const rawEdits = resource.session.getSnapshot().document.edits;
+  const edits = useMemo(
+    () => resolveQuickEditEffectiveEdits(rawEdits, advanced.ui.mode),
+    [rawEdits, advanced.ui.mode]
+  );
   const plan = marker
     ? planReviewActionEdits({
         marker,
         duration: resource.source.duration,
-        edits: resource.session.getSnapshot().document.edits,
+        edits,
         regions: advanced.zoom.regions,
         boundaries: editing.exporter.index?.boundaries,
         snapToKeyframes: advanced.ui.mode !== 'advanced',
       })
     : null;
   const previewLoader = useZoomPreviewSource(resource.file);
+  const segments = useMemo(
+    () => buildReviewTimeMap(resource.source.duration, edits),
+    [resource.source.duration, edits]
+  );
   const cameraSelected = selection.kind === 'zoom' || selection.kind === 'zoom-link';
+  const selectedKeyId = selection.kind === 'zoom' ? selection.keyId : undefined;
   const selectedRegion = cameraSelected
     ? advanced.zoom.regions.find((region) => region.id === zoom.selection)
     : undefined;
-  const middle = selectedRegion ? (selectedRegion.start + selectedRegion.end) / 2 : 0;
+  const middle = selectedRegion
+    ? resolveReviewFocusSampleTime(selectedRegion, selectedKeyId, segments)
+    : 0;
   const miniTime = props.playback ? (props.focusTime ?? middle) : middle;
   const miniSourceTime = selectedRegion ? props.toSourceTime(miniTime) : 0;
   const miniNeedsCursor =
-    !!selectedRegion &&
-    (selectedRegion.followCursor ?? advanced.cursorFocusPath?.mode === 'follow');
+    selectedRegion?.effect === '3d'
+      ? (zoom.previewRegion(selectedRegion).cursorComposition?.mode ?? 'off') !== 'off'
+      : !!selectedRegion &&
+        (selectedRegion.followCursor ?? advanced.cursorFocusPath?.mode === 'follow');
   const selectedHistory = useReviewRecordingHistory(
     {
       source: resource.source,
@@ -241,7 +281,26 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
       advanced.cursorMotionEnabled,
     ]
   );
-  const edits = resource.session.getSnapshot().document.edits;
+  const sourceStyleSlices = useMemo(
+    () =>
+      projectQuickEditSourceStyles(
+        advanced.ui.mode === 'advanced' ? advanced.sourceStyles : undefined,
+        segments,
+        {
+          background: advanced.background,
+          windowHeader: advanced.windowHeader,
+          sourceFilters: advanced.sourceFilters,
+        }
+      ),
+    [
+      advanced.ui.mode,
+      advanced.sourceStyles,
+      segments,
+      advanced.background,
+      advanced.windowHeader,
+      advanced.sourceFilters,
+    ]
+  );
   const regionId = selectedRegion?.id,
     start = selectedRegion?.start,
     end = selectedRegion?.end;
@@ -252,12 +311,9 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
     const range =
       anchorStart !== undefined && anchorEnd !== undefined
         ? { start: anchorStart, end: anchorEnd }
-        : reviewFocusSourceRange(
-            { start, end },
-            buildReviewTimeMap(resource.source.duration, edits)
-          );
+        : reviewFocusSourceRange({ start, end }, segments);
     return range ? { startTime: range.start, duration: range.end - range.start } : null;
-  }, [regionId, start, end, anchorStart, anchorEnd, resource.source.duration, edits]);
+  }, [regionId, start, end, anchorStart, anchorEnd, segments]);
   const inlineCursorPath = useMemo(
     () =>
       cameraSelected
@@ -269,17 +325,40 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
         : undefined,
     [cameraSelected, resource.telemetry, resource.source, advanced.cursorFocusPath]
   );
+  const enabledCursorMotions =
+    advanced.cursorMotionEnabled !== false && advanced.ui.tracks.cursorMotion !== false
+      ? advanced.cursorMotions
+      : undefined;
+  const spatialCursor = useMemo(
+    () =>
+      selectedRegion?.effect === '3d'
+        ? spatialCursorAvailability(
+            selectedRegion,
+            segments,
+            inlineCursorPath,
+            enabledCursorMotions
+          )
+        : null,
+    [selectedRegion, segments, inlineCursorPath, enabledCursorMotions]
+  );
   const cursor = useSelectedCursorAvailability(
     resource.historyProject,
-    sourceInterval,
-    withCursorMotionPath(
-      inlineCursorPath,
-      advanced.cursorMotionEnabled !== false && advanced.ui.tracks.cursorMotion !== false
-        ? advanced.cursorMotions
-        : undefined
-    ),
+    spatialCursor?.intervals ?? (sourceInterval ? [sourceInterval] : []),
+    spatialCursor?.inline ??
+      cursorPathIntersects(
+        sourceInterval,
+        withCursorMotionPath(inlineCursorPath, enabledCursorMotions)
+      ),
     regionId
   );
+  const selectedSourceStyle =
+    selection.kind === 'source-style' &&
+    advanced.ui.mode === 'advanced' &&
+    props.sourceStyles &&
+    props.sourceStyles.selected &&
+    props.sourceStyles.selected.id === selection.id
+      ? { editor: props.sourceStyles, style: props.sourceStyles.selected }
+      : null;
   return (
     <>
       <fieldset disabled={busy || editing.exporter.phase !== 'idle'} className="min-w-0 space-y-3">
@@ -352,55 +431,115 @@ export function ReviewSelectedProperties(props: SelectedPropertiesProps) {
               <ReviewAudioInspectorSection audio={audio} busy={busy} />
             )}
           </>
+        ) : selectedSourceStyle ? (
+          <SelectedSourceStyle
+            key={selectedSourceStyle.style.id}
+            style={selectedSourceStyle.style}
+            advanced={advanced}
+            sourceStyles={selectedSourceStyle.editor}
+            resource={resource}
+            busy={busy || editing.exporter.phase !== 'idle'}
+          />
         ) : selection.kind === 'edit' && editing.selected ? (
-          <SelectedEdit editing={editing} advanced={advanced} resource={resource} busy={busy} />
+          <SelectedEdit editing={editing} advanced={advanced} busy={busy} />
         ) : selection.kind === 'zoom' || selection.kind === 'zoom-link' ? (
           <ReviewAdvancedPanels
             advanced={advanced}
             {...(cursorPath ? { cursorPath } : {})}
             cursorAvailable={cursor.available}
             cursorPending={cursor.pending}
+            focusTime={props.focusTime ?? middle}
+            busy={busy || editing.exporter.phase !== 'idle'}
             zoom={zoom}
-            zoomPreview={(region, previewing = false) => (
-              <ReviewZoomPreview
-                disabled={busy || editing.exporter.phase !== 'idle' || selectedHistory.pending}
-                region={zoom.previewRegion(region)}
-                previewing={previewing}
-                cursorFollowing={
-                  !region.spotlight &&
-                  !region.border &&
-                  (region.followCursor ?? advanced.cursorFocusPath?.mode === 'follow')
-                }
-                spatialEdit={{
-                  region,
-                  revision: zoom.revision(region),
-                  enabled: advanced.zoom.enabled,
-                  onCommit: (revision, patch) => zoom.changeAtRevision(region.id, revision, patch),
-                }}
-                focus={{
-                  regions: selectedReviewCameraRegions(props, selectedHistory.telemetry),
-                  time: props.playback
-                    ? (props.focusTime ?? (region.start + region.end) / 2)
-                    : (region.start + region.end) / 2,
-                }}
-                background={advanced.background}
-                sourceFilters={advanced.sourceFilters}
-                source={resource.source}
-                canvas={advanced.canvas}
-                windowHeader={advanced.windowHeader}
-                sourceTime={props.toSourceTime((region.start + region.end) / 2)}
-                onInteract={props.onPreviewFrame}
-                loadFrame={previewLoader}
-                playback={props.playback}
-                onChange={(patch) => zoom.change(region.id, patch)}
-                onPreview={(patch) => zoom.preview(region.id, patch)}
-              />
-            )}
+            zoomPreview={(region, previewing = false) => {
+              const target = resolveEditableFocusTarget(region, selectedKeyId, segments);
+              const previewTarget = resolveEditableFocusTarget(
+                zoom.previewRegion(region),
+                selectedKeyId,
+                segments
+              );
+              const targetTime = resolveReviewFocusSampleTime(region, selectedKeyId, segments);
+              const sampleTime = props.playback ? (props.focusTime ?? targetTime) : targetTime;
+              const appearance = resolveQuickEditSourceAppearanceAtTime(
+                advanced,
+                sourceStyleSlices,
+                sampleTime
+              );
+              const baseRevision = zoom.revision(region);
+              const spatialRevision = selectedKeyId
+                ? `${baseRevision}::key:${selectedKeyId}`
+                : baseRevision;
+              const staleSelectedKey = Boolean(selectedKeyId) && !target.selectedKey;
+              const poseBlocked =
+                target.unreachable || target.requiresKeySelection || staleSelectedKey;
+              const hasCursor = cursor.available;
+              return (
+                <ReviewZoomPreview
+                  disabled={
+                    busy ||
+                    editing.exporter.phase !== 'idle' ||
+                    selectedHistory.pending ||
+                    poseBlocked
+                  }
+                  region={selectedPreviewComposition(previewTarget.editableRegion, hasCursor)}
+                  selectedKeyId={selectedKeyId}
+                  previewing={previewing}
+                  cursorFollowing={
+                    !region.spotlight &&
+                    !region.border &&
+                    region.effect !== '3d' &&
+                    (region.followCursor ?? advanced.cursorFocusPath?.mode === 'follow')
+                  }
+                  spatialEdit={{
+                    region: selectedPreviewComposition(target.editableRegion, hasCursor),
+                    revision: spatialRevision,
+                    enabled: advanced.zoom.enabled && !poseBlocked,
+                    axis: zoom.spatialAxis,
+                    onAxis: zoom.setSpatialAxis,
+                    onCommit: (revision, patch) => {
+                      if (revision !== spatialRevision) return;
+                      const adapted = target.toRegionPatch(patch);
+                      if (adapted) zoom.changeAtRevision(region.id, baseRevision, adapted);
+                    },
+                  }}
+                  focus={{
+                    regions: selectedReviewCameraRegions(props, selectedHistory.telemetry),
+                    time: sampleTime,
+                  }}
+                  background={appearance.background}
+                  sourceFilters={appearance.sourceFilters}
+                  source={resource.source}
+                  canvas={advanced.canvas}
+                  windowHeader={appearance.windowHeader}
+                  sourceTime={target.unreachable ? null : props.toSourceTime(targetTime)}
+                  onInteract={poseBlocked ? undefined : props.onPreviewFrame}
+                  loadFrame={previewLoader}
+                  playback={props.playback}
+                  onChange={(patch) => {
+                    const adapted = target.toRegionPatch(patch);
+                    if (adapted) zoom.change(region.id, adapted);
+                  }}
+                  onPreview={(patch) => {
+                    if (patch === null) {
+                      zoom.preview(region.id, null);
+                      return;
+                    }
+                    const adapted = target.toRegionPatch(patch);
+                    if (adapted) zoom.preview(region.id, adapted);
+                  }}
+                />
+              );
+            }}
           />
         ) : null}
       </fieldset>
     </>
   );
+}
+
+function selectedPreviewComposition(region: QuickEditZoomRegion, hasCursor: boolean) {
+  if (region.effect !== '3d' || hasCursor || !region.cursorComposition) return region;
+  return { ...region, cursorComposition: { ...region.cursorComposition, mode: 'off' as const } };
 }
 
 /** The selected preview consumes the source/time-mapped camera policy shared with export. */
@@ -451,27 +590,103 @@ function SelectedOriginalAudio(
   const { audio, resource, advanced } = props;
   const selected = audio.selectedOriginal;
   return (
-    <>
-      <ReviewOriginalAudioInspector
-        audio={audio}
-        duration={resource.source.duration}
-        originalMuted={advanced.audio.original.muted}
-        speedMuted={!!selected && overlapsSelected(resource, selected, 'speed', true)}
-      />
-      {selected && overlapsSelected(resource, selected, 'cut') ? (
-        <p role="status" className="review-inspector-notice">
-          {translate('gallery.videoReview.cutOverlapHint')}
-        </p>
-      ) : null}
-    </>
+    <ReviewOriginalAudioInspector
+      audio={audio}
+      duration={resource.source.duration}
+      originalMuted={advanced.audio.original.muted}
+      speedMuted={!!selected && overlapsSelected(resource, selected, 'speed', true)}
+    />
   );
 }
 
-function SelectedEdit(
-  props: Pick<SelectedPropertiesProps, 'editing' | 'advanced' | 'resource' | 'busy'>
-) {
-  const { editing, resource, busy } = props;
+function SelectedSourceStyle(props: {
+  style: NonNullable<ReviewSourceStyleEditor['selected']>;
+  advanced: QuickEditAdvancedState;
+  sourceStyles: ReviewSourceStyleEditor;
+  resource: LoadedReview;
+  busy: boolean;
+}) {
+  const { style, advanced, sourceStyles, resource, busy } = props;
+  const styleId = style.id;
+  const disabled = busy;
+  const inheritBackground = isQuickEditSourceStyleFamilyInherited(style, 'background');
+  const inheritHeader = isQuickEditSourceStyleFamilyInherited(style, 'windowHeader');
+  const inheritFilters = isQuickEditSourceStyleFamilyInherited(style, 'sourceFilters');
+  const background = inheritBackground
+    ? advanced.background
+    : sourceStyles.backgroundPreview?.styleId === styleId
+      ? sourceStyles.backgroundPreview.value
+      : (style.background ?? advanced.background);
+  const windowHeader = inheritHeader ? advanced.windowHeader : style.windowHeader;
+  const sourceFilters = inheritFilters ? advanced.sourceFilters : style.sourceFilters;
+  const headerIdentity = `${resource.snapshot?.workspace.aggregateId ?? 'source'}:source-style:${styleId}`;
+  return (
+    <div className="space-y-3" data-ui="gallery.videoReview.selectedSourceStyle">
+      <ReviewInterval start={style.start} end={style.end} />
+      <ReviewSourceStyleInspector
+        background={background}
+        windowHeader={windowHeader}
+        headerIdentity={headerIdentity}
+        sourceFilters={sourceFilters}
+        inheritance={{
+          background: inheritBackground,
+          windowHeader: inheritHeader,
+          sourceFilters: inheritFilters,
+          onChange: (family, inherit) => {
+            if (!disabled) sourceStyles.setFamilyInherited(styleId, family, inherit);
+          },
+        }}
+        transitions={{
+          enter: style.enter,
+          exit: style.exit,
+          onChange: (edge, value) => {
+            if (!disabled) sourceStyles.updateTransition(styleId, edge, value);
+          },
+        }}
+        actions={
+          <ReviewButton
+            selectionAction="delete"
+            label={translate('gallery.videoReview.deleteSelected')}
+            className={`${reviewDeleteButtonClassName} !w-full justify-start`}
+            disabled={disabled}
+            onClick={() => {
+              if (!disabled) sourceStyles.remove(styleId);
+            }}
+          >
+            <Trash2 size={15} aria-hidden="true" />
+            <span>{translate('gallery.videoReview.deleteSelected')}</span>
+          </ReviewButton>
+        }
+        disabled={disabled}
+        pending={sourceStyles.backgroundImportPending}
+        failed={sourceStyles.backgroundImportFailed}
+        onBackgroundChange={(patch) => {
+          if (!disabled && !inheritBackground) sourceStyles.updateBackground(styleId, patch);
+        }}
+        onBackgroundPreview={(patch) => {
+          if (patch === null || (!disabled && !inheritBackground))
+            sourceStyles.previewBackground(styleId, patch);
+        }}
+        onImportBackgroundImage={(file, originMediaId) => {
+          if (!disabled && !inheritBackground)
+            void sourceStyles.importBackgroundImage(styleId, file, originMediaId);
+        }}
+        onWindowHeaderChange={(header) => {
+          if (!disabled && !inheritHeader) sourceStyles.updateWindowHeader(styleId, header);
+        }}
+        onSourceFiltersChange={(filters) => {
+          if (!disabled && !inheritFilters) sourceStyles.updateSourceFilters(styleId, filters);
+        }}
+      />
+    </div>
+  );
+}
+
+function SelectedEdit(props: Pick<SelectedPropertiesProps, 'editing' | 'advanced' | 'busy'>) {
+  const { editing, busy } = props;
+  const advancedMode = props.advanced.ui.mode === 'advanced';
   const selected = editing.selected!;
+  if (!advancedMode && (selected.kind === 'freeze' || selected.kind === 'transition')) return null;
   if (selected.kind === 'freeze')
     return (
       <div className="space-y-3">
@@ -500,46 +715,48 @@ function SelectedEdit(
         />
       </div>
     );
+  const primarySection =
+    selected.kind === 'speed'
+      ? {
+          id: 'speed',
+          label: translate('gallery.videoReview.speedMode'),
+          icon: Gauge,
+          content: (
+            <ReviewSpeedOptions
+              layout="inspector"
+              rate={selected.rate}
+              audio={selected.audio}
+              busy={busy}
+              onRate={(value) => editing.commands.changeRate(selected.id, value)}
+              onAudio={(value) => editing.commands.changeAudio(selected.id, value)}
+            />
+          ),
+        }
+      : advancedMode
+        ? {
+            id: 'transition',
+            label: translate(
+              selected.kind === 'transition'
+                ? 'gallery.videoReview.transitionMode'
+                : 'gallery.videoReview.cutTransition'
+            ),
+            icon: Blend,
+            content: (
+              <CutTransitionFields
+                key={selected.id}
+                edit={selected}
+                disabled={busy}
+                onChange={(value) => editing.commands.changeTransition(selected.id, value)}
+              />
+            ),
+          }
+        : null;
   return (
     <div className="space-y-3">
       <ReviewInterval start={selected.start} end={selected.end} />
-      {selected.kind === 'speed' && overlapsSelected(resource, selected, 'cut') ? (
-        <p role="status" className="review-inspector-notice">
-          {translate('gallery.videoReview.cutOverlapHint')}
-        </p>
-      ) : null}
       <ReviewInspectorSections
         sections={[
-          selected.kind === 'speed'
-            ? {
-                id: 'speed',
-                label: translate('gallery.videoReview.speedMode'),
-                icon: Gauge,
-                content: (
-                  <ReviewSpeedOptions
-                    layout="inspector"
-                    rate={selected.rate}
-                    audio={selected.audio}
-                    busy={busy}
-                    onRate={(value) => editing.commands.changeRate(selected.id, value)}
-                    onAudio={(value) => editing.commands.changeAudio(selected.id, value)}
-                  />
-                ),
-              }
-            : {
-                id: 'transition',
-                label: translate('gallery.videoReview.cutTransition'),
-                icon: Blend,
-                content: (
-                  <CutTransitionFields
-                    key={selected.id}
-                    edit={selected}
-                    edits={resource.session.getSnapshot().document.edits}
-                    duration={resource.source.duration}
-                    onChange={(value) => editing.commands.changeTransition(selected.id, value)}
-                  />
-                ),
-              },
+          ...(primarySection ? [primarySection] : []),
           reviewInspectorActions(
             <ReviewButton
               selectionAction="delete"
@@ -557,27 +774,34 @@ function SelectedEdit(
   );
 }
 
+function authoredTransition(
+  edit: Extract<ReviewEdit, { kind: 'cut' | 'transition' }>
+): ReviewTransitionSettings | null {
+  return edit.kind === 'cut'
+    ? (edit.transition ?? null)
+    : { ...edit.effect, before: edit.split - edit.start, after: edit.end - edit.split };
+}
+
 /** One local gesture draft; the existing edit command remains the only durable writer. */
 function CutTransitionFields(props: {
-  edit: Extract<ReviewEdit, { kind: 'cut' }>;
-  edits: readonly ReviewEdit[];
-  duration: number;
-  onChange(value: CompositionJoinSettings | null): Promise<boolean> | undefined;
+  edit: Extract<ReviewEdit, { kind: 'cut' | 'transition' }>;
+  disabled: boolean;
+  onChange(value: ReviewTransitionSettings | null): Promise<boolean> | undefined;
 }) {
-  const glCatalog = useGlTransitionCatalog();
-  const [draft, setDraft] = useState(props.edit.transition ?? null);
+  const standalone = props.edit.kind === 'transition';
+  const [draft, setDraft] = useState(() => authoredTransition(props.edit));
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
-  useEffect(() => setDraft(props.edit.transition ?? null), [props.edit]);
-  const commit = async (value: CompositionJoinSettings | null) => {
+  useEffect(() => setDraft(authoredTransition(props.edit)), [props.edit]);
+  const commit = async (value: ReviewTransitionSettings | null) => {
     if (pending.current) return;
     const next = value && value.before + value.after > 0 ? value : null;
-    if (JSON.stringify(next) === JSON.stringify(props.edit.transition ?? null)) return;
+    if (JSON.stringify(next) === JSON.stringify(authoredTransition(props.edit))) return;
     pending.current = true;
     setSaving(true);
     setDraft(next);
     try {
-      if (!(await props.onChange(next))) setDraft(props.edit.transition ?? null);
+      if (!(await props.onChange(next))) setDraft(authoredTransition(props.edit));
     } finally {
       pending.current = false;
       setSaving(false);
@@ -586,6 +810,14 @@ function CutTransitionFields(props: {
   const total = draft ? draft.before + draft.after : 0;
   const change = (field: 'total' | 'before' | 'after', value: number) => {
     if (!draft) return null;
+    if (standalone && field !== 'total') {
+      const portion = Math.max(
+        REVIEW_TRANSITION_MIN_SIDE,
+        Math.min(total - REVIEW_TRANSITION_MIN_SIDE, value)
+      );
+      const before = field === 'before' ? portion : total - portion;
+      return { ...draft, before, after: total - before };
+    }
     const next =
       field === 'total'
         ? {
@@ -596,7 +828,7 @@ function CutTransitionFields(props: {
         : { ...draft, [field]: value };
     return next;
   };
-  const timingField = (current: CompositionJoinSettings, field: 'total' | 'before' | 'after') => (
+  const timingField = (current: ReviewTransitionSettings, field: 'total' | 'before' | 'after') => (
     <NumericRow
       appearance="plain"
       className="w-full"
@@ -608,8 +840,14 @@ function CutTransitionFields(props: {
             : 'gallery.videoReview.cutTransitionAfter'
       )}
       value={field === 'total' ? total : current[field]}
-      min={0}
-      max={field === 'total' ? 60 : 60 - current[field === 'before' ? 'after' : 'before']}
+      min={standalone ? REVIEW_TRANSITION_MIN_SIDE : 0}
+      max={
+        standalone
+          ? Math.max(REVIEW_TRANSITION_MIN_SIDE, total - REVIEW_TRANSITION_MIN_SIDE)
+          : field === 'total'
+            ? 60
+            : 60 - current[field === 'before' ? 'after' : 'before']
+      }
       unit="s"
       step={0.05}
       precision={3}
@@ -619,82 +857,89 @@ function CutTransitionFields(props: {
   );
   return (
     <fieldset
-      disabled={saving}
+      disabled={saving || props.disabled}
       className="min-w-0 sniptale-parameter-stack"
       data-ui="gallery.videoReview.cutTransition"
     >
-      <SelectField<string>
-        className={reviewSelectFieldClassName}
-        label={translate('gallery.videoReview.cutTransition')}
-        value={
-          draft?.type === 'gl'
-            ? glTransitionChoiceValue(glCatalog, draft.selection)
-            : (draft?.type ?? 'none')
-        }
-        options={sceneJoinTransitionChoices(
-          glCatalog,
-          draft?.type === 'gl' ? draft.selection : undefined
+      <ReviewTransitionPresetField
+        label={translate(
+          standalone ? 'gallery.videoReview.transitionMode' : 'gallery.videoReview.cutTransition'
         )}
-        onChange={(type) => {
-          if (type === 'none') {
+        value={draft}
+        allowNone={!standalone}
+        disabled={saving || props.disabled}
+        onChange={(choice) => {
+          if (!choice) {
             void commit(null);
             return;
           }
-          const timing = { before: draft?.before ?? 0.25, after: draft?.after ?? 0.25 };
-          if (type === 'dissolve' || type === 'fade-black') {
-            void commit({ ...timing, type, ...(draft?.color ? { color: draft.color } : {}) });
-            return;
-          }
-          const selection = resolveGlTransitionChoice(glCatalog, type);
-          if (selection)
-            void commit({
-              ...timing,
-              type: 'gl',
-              selection,
-              easing: draft?.type === 'gl' ? draft.easing : 'LINEAR',
-            });
+          const timing = {
+            before: draft?.before ?? 0.25,
+            after: draft?.after ?? 0.25,
+            ...(draft?.scope ? { scope: draft.scope } : {}),
+          };
+          void commit({ ...timing, ...choice });
         }}
       />
       {draft ? (
         <>
-          {draft.type === 'fade-black' ? (
-            <ColorField
-              className={reviewSelectFieldClassName}
-              label={translate('gallery.videoReview.cutTransitionColor')}
-              title={translate('gallery.videoReview.cutTransitionColor')}
-              value={draft.color ?? '#000000'}
-              allowAlpha={false}
-              allowTransparent={false}
-              onChange={(color) => void commit({ ...draft, color })}
-            />
-          ) : null}
-          {timingField(draft, 'total')}
-          {draft.type === 'gl' && (
-            <GlTransitionFields
-              selection={draft.selection}
-              easing={draft.easing}
-              disabled={saving}
-              onChangeSelection={(selection) => void commit({ ...draft, selection })}
-              onChangeEasing={(easing) => void commit({ ...draft, easing })}
-            />
+          <SelectField<'scene' | 'video'>
+            className={reviewSelectFieldClassName}
+            label={translate('gallery.videoReview.transitionScope')}
+            value={draft.scope ?? 'scene'}
+            options={[
+              { value: 'scene', label: translate('gallery.videoReview.transitionScopeScene') },
+              { value: 'video', label: translate('gallery.videoReview.transitionScopeVideo') },
+            ]}
+            onChange={(scope) => {
+              const { scope: _scope, ...settings } = draft;
+              void commit(scope === 'video' ? { ...settings, scope } : settings);
+            }}
+          />
+          <ReviewTransitionEffectParameters
+            value={draft}
+            disabled={saving || props.disabled}
+            timing={standalone ? null : timingField(draft, 'total')}
+            onChange={(choice) => {
+              const timing = {
+                before: draft.before,
+                after: draft.after,
+                ...(draft.scope ? { scope: draft.scope } : {}),
+              };
+              void commit({ ...timing, ...choice });
+            }}
+          />
+          {standalone ? (
+            <>
+              {timingField(draft, 'before')}
+              {timingField(draft, 'after')}
+            </>
+          ) : (
+            <ReviewDetails
+              label={translate('gallery.videoReview.presentationJoinTiming')}
+              preferenceId="cut.transition.timing"
+            >
+              {timingField(draft, 'before')}
+              {timingField(draft, 'after')}
+            </ReviewDetails>
           )}
-          <ReviewDetails
-            label={translate('gallery.videoReview.presentationJoinTiming')}
-            preferenceId="cut.transition.timing"
-          >
-            {timingField(draft, 'before')}
-            {timingField(draft, 'after')}
-          </ReviewDetails>
         </>
       ) : null}
     </fieldset>
   );
 }
 
+type ReviewAnnotationSelectionMeta = {
+  isTextClip?: boolean | undefined;
+  documentLabel?: Parameters<typeof resolveEffectLocaleText>[0] | undefined;
+  locale?: string | undefined;
+};
+
 /** Header glyphs follow the selected timeline object's visible kind. */
 export function reviewSelectionIcon(
   state: Pick<SelectedPropertiesProps, 'selection' | 'markers' | 'advanced'> & {
     editing: Pick<SelectedPropertiesProps['editing'], 'selected'>;
+    annotation?: ReviewAnnotationSelectionMeta | undefined;
   }
 ): LucideIcon | undefined {
   const selection = state.selection;
@@ -704,7 +949,7 @@ export function reviewSelectionIcon(
     case 'cursor-focus':
       return Focus;
     case 'annotation-effect':
-      return Shapes;
+      return state.annotation?.isTextClip ? Type : Shapes;
     case 'text':
       return Captions;
     case 'webcam':
@@ -737,12 +982,16 @@ export function reviewSelectionIcon(
       return Volume2;
     case 'audio':
       return selection.lane === 'voiceover' ? Mic : Music;
+    case 'source-style':
+      return Palette;
     case 'edit':
       return state.editing.selected?.kind === 'freeze'
         ? Snowflake
         : state.editing.selected?.kind === 'cut'
           ? Scissors
-          : Gauge;
+          : state.editing.selected?.kind === 'transition'
+            ? Blend
+            : Gauge;
     default:
       return undefined;
   }
@@ -751,14 +1000,23 @@ export function reviewSelectionIcon(
 export function reviewSelectionLabel(
   state: Pick<SelectedPropertiesProps, 'selection' | 'markers' | 'advanced'> & {
     editing: Pick<SelectedPropertiesProps['editing'], 'selected'>;
+    annotation?: ReviewAnnotationSelectionMeta | undefined;
   }
 ): string | undefined {
   const selection = state.selection;
   if (selection.kind === 'cursor-motion') return translate('gallery.videoReview.cursorMotionTrack');
   if (selection.kind === 'cursor-focus')
     return translate('videoEditor.sidebar.cursorFocusPathTitle');
-  if (selection.kind === 'annotation-effect')
-    return translate('gallery.videoReview.annotationName');
+  if (selection.kind === 'annotation-effect') {
+    if (state.annotation?.isTextClip) return translate('gallery.videoReview.annotationText');
+    const localized = state.annotation?.documentLabel
+      ? resolveEffectLocaleText(
+          state.annotation.documentLabel,
+          state.annotation.locale ?? getCurrentLocale()
+        ).trim()
+      : '';
+    return localized || translate('gallery.videoReview.annotationName');
+  }
   if (selection.kind === 'text') return translate('gallery.videoReview.textFragment');
   if (
     selection.kind === 'webcam' ||
@@ -796,13 +1054,16 @@ export function reviewSelectionLabel(
         ? 'gallery.videoReview.audioVoiceover'
         : 'gallery.videoReview.audioMusic'
     );
+  if (selection.kind === 'source-style') return translate('gallery.videoReview.overlayStyle');
   if (selection.kind === 'edit' && state.editing.selected)
     return translate(
       state.editing.selected.kind === 'freeze'
         ? 'gallery.videoReview.freezeFrame'
         : state.editing.selected.kind === 'cut'
           ? 'gallery.videoReview.cutLabel'
-          : 'gallery.videoReview.speedMode'
+          : state.editing.selected.kind === 'transition'
+            ? 'gallery.videoReview.transitionMode'
+            : 'gallery.videoReview.speedMode'
     );
   return undefined;
 }
@@ -895,63 +1156,120 @@ export function ReviewSelectedTextProperties(props: {
   );
 }
 
-/** The selected source interval owns admission; the playhead supplies only mini render facts. */
-function useSelectedCursorAvailability(
-  project: LoadedReview['historyProject'],
+type SelectedCursorPath = ReturnType<typeof resolveReviewCursorFocusPath> | undefined;
+
+function cursorPathIntersects(
   interval: CursorAvailabilityInterval | null,
-  path: ReturnType<typeof resolveReviewCursorFocusPath> | undefined,
-  selectionId: string | undefined
-) {
-  const retained = useRef({ project, interval, selectionId });
-  const previous = retained.current;
-  if (
-    !sameCursorAvailabilitySource(previous.project, project) ||
-    previous.selectionId !== selectionId ||
-    previous.interval?.startTime !== interval?.startTime ||
-    previous.interval?.duration !== interval?.duration ||
-    previous.interval?.sourceBinding?.clipId !== interval?.sourceBinding?.clipId
-  )
-    retained.current = { project, interval, selectionId };
-  const query = retained.current;
-  const reader = useMemo(() => createRecordingCursorAvailabilityReader(), []);
-  const [completed, setCompleted] = useState<{
-    project: LoadedReview['historyProject'];
-    interval: CursorAvailabilityInterval;
-    available: boolean;
-  } | null>(null);
-  useEffect(() => {
-    const { project, interval } = query;
-    if (!project || !interval) return;
-    const controller = new AbortController();
-    let active = true;
-    void reader
-      .available(project, interval, controller.signal)
-      .then((available) => {
-        if (active && !controller.signal.aborted) setCompleted({ project, interval, available });
-      })
-      .catch(() => {
-        if (active && !controller.signal.aborted)
-          setCompleted({ project, interval, available: false });
-      });
-    return () => {
-      active = false;
-      controller.abort();
-      reader.clear();
-    };
-  }, [query, reader]);
-  const inline =
+  path: SelectedCursorPath
+): boolean {
+  return (
     !!interval &&
     !!path?.segments.some(
       (segment) =>
         segment.keys.length > 0 &&
         segment.end >= interval.startTime &&
         segment.start <= interval.startTime + interval.duration
+    )
+  );
+}
+
+function spatialCursorAvailability(
+  region: QuickEditZoomRegion,
+  segments: readonly ReviewTimeSegment[],
+  inlinePath: SelectedCursorPath,
+  motions: QuickEditAdvancedState['cursorMotions']
+) {
+  const slices = projectReviewFocus([region], segments);
+  const resultClock =
+    segments.some((part) => part.kind === 'freeze') ||
+    motions?.some((motion) => motion.timeDomain === 'result') === true;
+  const path = resultClock
+    ? withCursorMotionPath(
+        projectReviewCursorPath(inlinePath, segments),
+        projectReviewCursorMotions(motions, segments)
+      )
+    : withCursorMotionPath(inlinePath, motions);
+  const inline =
+    !!path &&
+    slices.some(({ start, end }) =>
+      hasReviewCursorObservationsInInterval(
+        { path, ...(resultClock ? {} : { timeMap: segments }) },
+        start,
+        end
+      )
     );
-  const ready =
-    !!completed && completed.project === query.project && completed.interval === query.interval;
+  const intervals = slices.flatMap((slice) =>
+    segments.flatMap((part) => {
+      if (part.kind === 'cut') return [];
+      const start = Math.max(slice.start, part.resultStart);
+      const end = Math.min(slice.end, part.resultEnd);
+      if (end <= start) return [];
+      if (part.kind === 'freeze')
+        // Native cursor observations use integer microseconds. A hold samples one source frame.
+        return [{ startTime: part.frameTime ?? part.sourceStart, duration: 1e-6 }];
+      return [
+        {
+          startTime: part.sourceStart + (start - part.resultStart) * part.rate,
+          duration: (end - start) * part.rate,
+        },
+      ];
+    })
+  );
+  return { intervals, inline };
+}
+
+/** The selected spans own admission; the playhead supplies only mini render facts. */
+function useSelectedCursorAvailability(
+  project: LoadedReview['historyProject'],
+  intervals: readonly CursorAvailabilityInterval[],
+  inline: boolean,
+  selectionId: string | undefined
+) {
+  const retained = useRef({ project, intervals, selectionId });
+  const previous = retained.current;
+  if (
+    !sameCursorAvailabilitySource(previous.project, project) ||
+    previous.selectionId !== selectionId ||
+    previous.intervals.length !== intervals.length ||
+    previous.intervals.some((interval, index) => {
+      const next = intervals[index]!;
+      return (
+        interval.startTime !== next.startTime ||
+        interval.duration !== next.duration ||
+        interval.sourceBinding?.clipId !== next.sourceBinding?.clipId
+      );
+    })
+  )
+    retained.current = { project, intervals, selectionId };
+  const query = retained.current;
+  const reader = useMemo(() => createRecordingCursorAvailabilityReader(), []);
+  const [completed, setCompleted] = useState<{ query: typeof query; available: boolean } | null>(
+    null
+  );
+  useEffect(() => {
+    const { project, intervals } = query;
+    if (!project || !intervals.length) return;
+    const controller = new AbortController();
+    const find = async () => {
+      for (const interval of intervals) {
+        controller.signal.throwIfAborted();
+        if (await reader.available(project, interval, controller.signal)) return true;
+      }
+      return false;
+    };
+    const publish = (available: boolean) => {
+      if (!controller.signal.aborted) setCompleted({ query, available });
+    };
+    void find().then(publish, () => publish(false));
+    return () => {
+      controller.abort();
+      reader.clear();
+    };
+  }, [query, reader]);
+  const ready = completed?.query === query;
   return {
     available: inline || (ready && completed.available),
-    pending: !inline && !!project && !!interval && !ready,
+    pending: !inline && !!project && intervals.length > 0 && !ready,
   };
 }
 

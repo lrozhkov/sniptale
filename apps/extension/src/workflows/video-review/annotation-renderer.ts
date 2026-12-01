@@ -2,6 +2,7 @@ import { createEffectRuntimeGpuFrameReuse } from '../../features/video/compositi
 import {
   animationRuntimeDuration,
   effectRuntimeFrameIndex,
+  resolveRuntimeAnimationSceneScale,
 } from '../../contracts/effect-runtime/animation';
 import type { GpuPreviewLayer } from '../../features/video/composition/canvas/gpu-preview';
 import { prepareEffectRuntimeGpuFramePlans } from '../../features/video/composition/effect-runtime/runtime/gpu-driver';
@@ -85,7 +86,8 @@ export function planReviewAnnotationFrame(args: {
   if (!clock) return null;
   const box = resolveReviewAnnotationEffectBox(instance.transform, plane);
   const controls = resolveReviewAnnotationEffectControls(document, instance, plane);
-  const bounds = resolveAnimationObjectRenderBounds(document, controls);
+  const sceneScale = resolveRuntimeAnimationSceneScale(document, box);
+  const bounds = resolveAnimationObjectRenderBounds(document, controls, sceneScale);
   const bitmapBounds = resolveAnimationObjectBitmapBounds(document, bounds);
   const dimensions = { width: bounds.width, height: bounds.height };
   const renderDimensions = {
@@ -98,6 +100,7 @@ export function planReviewAnnotationFrame(args: {
     controls,
     dimensions,
     renderDimensions,
+    ...(sceneScale ? { sceneScale } : {}),
     documentSha256: args.snapshot.sha256,
     documentSource: args.snapshot.source,
     duration: animationRuntimeDuration(document),
@@ -192,8 +195,22 @@ export async function createReviewAnnotationRenderer(
         start: number;
       }
     | undefined;
+  let warmClock:
+    | {
+        time: number;
+        context: object;
+        signal: AbortSignal;
+        inputs: readonly object[];
+        instances: readonly ReviewAnnotationEffect[];
+        fps: number;
+      }
+    | undefined;
   const cancelWarm = (resetAttempt = false) => {
-    if (resetAttempt) attempted = undefined;
+    if (resetAttempt) {
+      attempted = undefined;
+      foregroundTime = -Infinity;
+      warmClock = undefined;
+    }
     const flight = warm;
     warm = undefined;
     if (!flight) return;
@@ -209,8 +226,7 @@ export async function createReviewAnnotationRenderer(
     if (disposed) return;
     disposed = true;
     gpuFrameReuse.dispose();
-    cancelWarm();
-    attempted = undefined;
+    cancelWarm(true);
     executor?.dispose();
     executor = undefined;
     for (const release of releases) release();
@@ -317,6 +333,7 @@ export async function createReviewAnnotationRenderer(
           entry.plan.dimensions,
           entry.plan.renderDimensions,
           entry.plan.bitmapBounds,
+          entry.plan.sceneScale ? [entry.plan.sceneScale.x, entry.plan.sceneScale.y] : null,
           entry.instance.attachment,
         ])
     );
@@ -422,10 +439,29 @@ export async function createReviewAnnotationRenderer(
           !captured ||
           !captured.lane.enabled ||
           !deps.createWarmExecutor ||
-          args.signal.aborted
+          args.signal.aborted ||
+          !Number.isFinite(args.time)
         )
           return;
         const instances = args.instances ?? captured.lane.instances;
+        const sameWarmScope = Boolean(
+          warmClock &&
+          warmClock.context === args.context &&
+          warmClock.signal === args.signal &&
+          warmClock.instances === instances &&
+          warmClock.fps === args.fps &&
+          warmClock.inputs.length === (args.inputs?.length ?? 0) &&
+          warmClock.inputs.every((value, index) => value === args.inputs?.[index])
+        );
+        if (sameWarmScope && warmClock && args.time < warmClock.time) return;
+        warmClock = {
+          time: args.time,
+          context: args.context,
+          signal: args.signal,
+          inputs: args.inputs ?? [],
+          instances,
+          fps: args.fps,
+        };
         const unchanged = matchesWarmInput(args, instances);
         if (
           unchanged &&
@@ -459,6 +495,7 @@ export async function createReviewAnnotationRenderer(
           plan.dimensions,
           plan.renderDimensions,
           plan.bitmapBounds,
+          plan.sceneScale ? [plan.sceneScale.x, plan.sceneScale.y] : null,
           plan.time,
           plan.progress,
           plan.fps,
@@ -522,12 +559,14 @@ export async function createReviewAnnotationRenderer(
       density: Record<Plane, Size>,
       fps: number,
       signal: AbortSignal,
-      instances?: readonly ReviewAnnotationEffect[]
+      instances?: readonly ReviewAnnotationEffect[],
+      options?: { advanceClock?: boolean }
     ) {
       signal.throwIfAborted();
-      foregroundTime = time;
+      const advanceClock = options?.advanceClock !== false;
+      if (advanceClock && Number.isFinite(time) && time > foregroundTime) foregroundTime = time;
       const planned = describe(time, density, fps, instances);
-      if (warm && time >= warm.start) cancelWarm();
+      if (advanceClock && warm && foregroundTime >= warm.start) cancelWarm();
       executor ??= (deps.createExecutor ?? createEffectRuntimeSandboxExecutor)();
       if (!executor.prepareGpuFrame) {
         const legacy = await owner.render(time, density, fps, signal, instances);
@@ -541,6 +580,21 @@ export async function createReviewAnnotationRenderer(
         (bytes) => deps.resources.bytes('annotation-gpu-plan-resources', bytes),
         owner.maximumInFlight
       );
+      if (!planned.length) {
+        let released = false;
+        const release = () => {
+          released = true;
+        };
+        return {
+          independent: true,
+          entries: [],
+          release,
+          retain() {
+            if (released || disposed) throw new Error('Annotation GPU batch is released.');
+            return { release() {} };
+          },
+        };
+      }
       const frames = await gpuFrameReuse.prepare({
         executor,
         plans: planned.map((entry) => entry.plan),

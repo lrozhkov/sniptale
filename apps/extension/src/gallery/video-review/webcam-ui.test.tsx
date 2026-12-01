@@ -6,6 +6,7 @@ import {
   createQuickEditWebcam,
   moveQuickEditWebcamPosition,
 } from '../../features/video/review/advanced/webcam';
+import { DEFAULT_CAMERA_SPLIT_FRAMING } from '../../features/video/project/camera/split';
 import type { useReviewWebcamEditor } from './webcam-editor';
 import { ReviewWebcamInspector } from './webcam-inspector';
 import { cancelReviewTimelineGestures } from './timeline-drag';
@@ -62,6 +63,7 @@ beforeEach(() => {
       return editor.time;
     },
     hideRange: null,
+    addPositionTime: 3,
     addHidden: vi.fn(),
     duration: 12,
     available: true,
@@ -73,6 +75,14 @@ beforeEach(() => {
     hidden: undefined,
     placement: camera.placement,
     cropPlacement: camera.placement,
+    splitFraming: DEFAULT_CAMERA_SPLIT_FRAMING,
+    previewSource: undefined,
+    playing: false,
+    setSplitRatio: vi.fn((ratio) => {
+      editor.splitFraming = { ...editor.splitFraming, ratio };
+      render();
+    }),
+    setScreenPan: vi.fn(),
     screenBehavior: undefined,
     setScreenBehavior: vi.fn(),
     split: null,
@@ -92,6 +102,13 @@ beforeEach(() => {
     }),
     movePosition: vi.fn((id, time) =>
       editor.patch(moveQuickEditWebcamPosition(editor.camera!, id, time, editor.duration))
+    ),
+    setPositionTransition: vi.fn((id, transition) =>
+      editor.patch({
+        positions: editor.camera!.positions.map((item) =>
+          item.id === id ? { ...item, transition } : item
+        ),
+      })
     ),
     select: vi.fn(),
     selectVisible: vi.fn(),
@@ -264,6 +281,8 @@ it('selects a split pane and restores docked placement without rewriting its aut
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
   expect(field(label('webcamPlacement'))).toBeNull();
+  act(() => host.querySelector<HTMLButtonElement>('[title="1/4"]')!.click());
+  expect(editor.setSplitRatio).toHaveBeenCalledWith('1/4');
   await choose(label('webcamSplit'), label('webcamSplit_docked'));
   expect(editor.setSplit).toHaveBeenCalledWith(null);
   expect(editor.placement).toEqual(dock);
@@ -352,7 +371,8 @@ it('keeps camera markers on the source axis and does not create hide intervals t
   expect(field(label('webcamSettings'))).toBeNull();
   pointer(track, 'pointerdown', 100);
   pointer(track, 'pointerup', 100);
-  expect(editor.select).toHaveBeenCalledWith({ kind: 'webcam' }, undefined);
+  expect(editor.select).not.toHaveBeenCalled();
+  expect(editor.hide).not.toHaveBeenCalled();
   const markers = [
     track.querySelector<HTMLButtonElement>('[title="gallery.videoReview.webcamHidden"]')!,
     track.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.webcamPosition"]')!,
@@ -362,6 +382,13 @@ it('keeps camera markers on the source axis and does not create hide intervals t
     { kind: 'webcam-hidden', id: 'hidden' },
     undefined
   );
+  pointer(markers[1]!, 'pointerdown', 600);
+  pointer(markers[1]!, 'pointerup', 600);
+  expect(editor.select).toHaveBeenLastCalledWith(
+    { kind: 'webcam-position', id: 'position' },
+    undefined
+  );
+  expect(editor.navigate).not.toHaveBeenCalled();
   act(() => markers[1]!.click());
   expect(editor.navigate).toHaveBeenCalledWith('position');
   pointer(markers[1]!, 'pointerdown', 600);
@@ -537,6 +564,79 @@ it('drags position markers once, cancels with Escape, and offers keyboard nudges
   expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('p0', 4.1);
 });
 
+it('shows separate covered camera points and commits a move in display coordinates', () => {
+  const camera = editor.camera!;
+  editor.authoredPositions = [3, 4].map((time) => ({
+    id: `covered-${time}`,
+    time,
+    pointAnchor: { sourceTime: time },
+    placement: camera.placement,
+    transition: { type: 'none', duration: 0 },
+  }));
+  editor.authoredPositionDuration = 12;
+  const projection = createTrackProjection(12, [
+    { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  ]);
+  act(() => root.render(<ReviewWebcamTrack editor={editor} projection={projection} />));
+  const markers = Array.from(
+    host.querySelectorAll<HTMLElement>('[data-ui="gallery.videoReview.webcamPosition"]')
+  );
+  expect(markers.map((marker) => marker.dataset['reviewSnapStart'])).toEqual(['3', '4']);
+  const first = markers[0]!;
+  pointer(first, 'pointerdown', 300);
+  pointer(first, 'pointermove', 340);
+  expect(first.style.left).toBe(`${(3.4 / 12) * 100}%`);
+  vi.mocked(editor.movePosition).mockImplementation(() => undefined);
+  pointer(first, 'pointerup', 350);
+  expect(editor.movePosition).toHaveBeenCalledExactlyOnceWith('covered-3', 3.5);
+});
+
+it('shows a covered hide interval and sends its resized edge without collapsing it into Cut', () => {
+  editor.authoredHiddenRanges = [{ id: 'covered-range', start: 2.5, end: 4 }];
+  vi.mocked(editor.canResizeHidden).mockReturnValue(true);
+  vi.mocked(editor.resizeHidden).mockImplementation(() => undefined);
+  const projection = createTrackProjection(12, [
+    { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  ]);
+  act(() => root.render(<ReviewWebcamTrack editor={editor} projection={projection} />));
+  const handle = hiddenHandle('end', 'covered-range');
+  pointer(handle, 'pointerdown', 400);
+  pointer(handle, 'pointermove', 416);
+  pointer(handle, 'pointerup', 425);
+  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('covered-range', {
+    start: 2.5,
+    end: 4.25,
+  });
+});
+
+it('keeps original source-camera markers and resize requests on the source clock under Cut', () => {
+  const camera = editor.camera!;
+  camera.positions = [
+    {
+      id: 'source-point',
+      time: 3,
+      placement: camera.placement,
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  camera.hiddenRanges = [{ id: 'source-hide', start: 2.5, end: 4 }];
+  const projection = createTrackProjection(12, [
+    { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  ]);
+  act(() => root.render(<ReviewWebcamTrack editor={editor} projection={projection} />));
+  const marker = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.webcamPosition"]')!;
+  expect(marker.dataset['reviewSnapStart']).toBe('3');
+  const handle = hiddenHandle('end', 'source-hide');
+  vi.mocked(editor.resizeHidden).mockImplementation(() => undefined);
+  pointer(handle, 'pointerdown', 400);
+  pointer(handle, 'pointermove', 420);
+  pointer(handle, 'pointerup', 425);
+  expect(editor.resizeHidden).toHaveBeenCalledExactlyOnceWith('source-hide', {
+    start: 2.5,
+    end: 4.25,
+  });
+});
+
 it.each(['shrink', 'shift', 'overlay'] as const)(
   'does not place dormant dock handles over the %s camera panel',
   (screenBehavior) => {
@@ -573,9 +673,9 @@ it('retains shadow angle across inspector modes and normalizes a full turn', asy
   expect(editor.camera?.shadowDirection).toEqual({ mode: 'angle', angle: 0 });
 });
 
-function hiddenHandle(edge: 'start' | 'end') {
+function hiddenHandle(edge: 'start' | 'end', id = 'hidden') {
   return host.querySelector<HTMLButtonElement>(
-    `[data-webcam-hidden-id="hidden"][data-edge="${edge}"]`
+    `[data-webcam-hidden-id="${id}"][data-edge="${edge}"]`
   )!;
 }
 function renderHidden(admit: (action: () => void) => void = (action) => action()) {

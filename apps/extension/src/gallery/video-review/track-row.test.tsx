@@ -369,6 +369,68 @@ it.each(['annotationEffects', 'text'] as const)(
   }
 );
 
+it.each(['annotationEffects', 'text'] as const)(
+  'hides and re-enables %s outside settings mode without committing unrelated lane controls',
+  async (track) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    const advanced = createQuickEditAdvancedState();
+    const otherCommits = vi.fn();
+    let setEnabledState!: (next: boolean) => void;
+    const rows = (
+      <>
+        <ReviewTrackRow track={track} label="Target">
+          <div />
+        </ReviewTrackRow>
+        <Profiler id="unrelated-reenable" onRender={otherCommits}>
+          <ReviewTrackRow track="music" label="Music">
+            <div />
+          </ReviewTrackRow>
+          <ReviewTrackRow track="source" label="Source">
+            <div />
+          </ReviewTrackRow>
+        </Profiler>
+      </>
+    );
+    function Fixture() {
+      const [enabled, setEnabled] = useState(true);
+      setEnabledState = setEnabled;
+      return (
+        <ReviewTrackControlsProvider
+          value={{
+            ui: { ...advanced.ui, tracks: { ...advanced.ui.tracks, [track]: enabled } },
+            configuring: false,
+            busy: false,
+            unavailable: {},
+            setEnabled: (_track, next) => setEnabled(next),
+          }}
+        >
+          {rows}
+        </ReviewTrackControlsProvider>
+      );
+    }
+    try {
+      await act(async () => root.render(<Fixture />));
+      expect(host.querySelector(`[data-review-track="${track}"]`)).not.toBeNull();
+      otherCommits.mockClear();
+
+      await act(async () => setEnabledState(false));
+      expect(host.querySelector(`[data-review-track="${track}"]`)).toBeNull();
+      expect(otherCommits).not.toHaveBeenCalled();
+
+      await act(async () => setEnabledState(true));
+      expect(host.querySelector(`[data-review-track="${track}"]`)).not.toBeNull();
+      expect(otherCommits).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  }
+);
+
 it('retains header identity during fresh lane and action updates while commands stay live', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');

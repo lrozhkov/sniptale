@@ -50,24 +50,61 @@ export function createEffectRuntimeSandboxExecutor(
     canAdopt?: () => boolean;
   };
   let standby: WarmSession | undefined;
+  let recycled: EffectRuntimeSandboxSessionManager | undefined;
   const retire = (warm: WarmSession | undefined) => {
     if (!warm || warm.retired || warm.adopted) return;
     warm.retired = true;
     if (standby === warm) standby = undefined;
     warm.manager.dispose();
   };
+  const takeReusableManager = (
+    canAdopt?: () => boolean
+  ): EffectRuntimeSandboxSessionManager | undefined => {
+    let reusable: EffectRuntimeSandboxSessionManager | undefined;
+    if (
+      canAdopt &&
+      standby?.canAdopt &&
+      standby.ready &&
+      !standby.pending &&
+      !standby.retired &&
+      !standby.adopted &&
+      standby.manager.isReusableIdle()
+    ) {
+      const detached = standby;
+      detached.closed = true;
+      detached.retired = true;
+      standby = undefined;
+      reusable = detached.manager;
+    } else {
+      retire(standby);
+    }
+    if (recycled) {
+      const candidate = recycled;
+      recycled = undefined;
+      if (!reusable && canAdopt && candidate.isReusableIdle()) reusable = candidate;
+      else candidate.dispose();
+    }
+    return reusable;
+  };
   const foreground = () => {
     if (!disposed) {
       const warm = standby;
       const eligible = warm && (!foregroundUsed || warm.canAdopt?.());
       if (eligible && foregroundPending === 0) {
-        if (warm.ready && !warm.pending && !warm.retired) {
+        if (
+          warm.ready &&
+          !warm.pending &&
+          !warm.retired &&
+          (!warm.canAdopt || warm.manager.isReusableIdle())
+        ) {
           standby = undefined;
           warm.adopted = true;
-          manager.dispose();
+          const outgoing = manager;
           manager = warm.manager;
           // Completed pixels and immutable metadata belong to the parent, not the replaced worker.
           observedFrameContext = manager.gpuFrameReuseContext;
+          if (warm.canAdopt && !recycled && outgoing.isReusableIdle()) recycled = outgoing;
+          else outgoing.dispose();
         } else retire(warm);
       }
       foregroundUsed = true;
@@ -89,9 +126,8 @@ export function createEffectRuntimeSandboxExecutor(
     canAdopt?: () => boolean
   ): EffectRuntimeSandboxExecutor | undefined => {
     if (disposed || (foregroundUsed && !canAdopt) || (standby && !standby.closed)) return undefined;
-    retire(standby);
     const warm: WarmSession = {
-      manager: createManager(),
+      manager: takeReusableManager(canAdopt) ?? createManager(),
       pending: 0,
       ready: false,
       closed: false,
@@ -103,7 +139,8 @@ export function createEffectRuntimeSandboxExecutor(
     warm.manager.preload();
     const run = async <T extends EffectRuntimeSceneResult>(
       request: EffectRuntimeRenderCommand,
-      render: () => Promise<T>
+      render: () => Promise<T>,
+      signal?: AbortSignal
     ): Promise<T | EffectRuntimeFrameFailure> => {
       if (warm.closed || warm.retired || warm.adopted)
         return createEffectRuntimeFailure(request, 'stale');
@@ -111,8 +148,13 @@ export function createEffectRuntimeSandboxExecutor(
       warm.ready = false;
       try {
         const result = await render();
-        if (result.kind === 'error') retire(warm);
-        else if (!warm.retired) warm.ready = true;
+        if (
+          (warm.canAdopt && signal?.aborted) ||
+          (result.kind === 'error' &&
+            (result.code === 'cacheMiss' || result.rendererReset !== true))
+        )
+          retire(warm);
+        else if (result.kind !== 'error' && !warm.retired) warm.ready = true;
         return result;
       } catch (error) {
         retire(warm);
@@ -129,13 +171,14 @@ export function createEffectRuntimeSandboxExecutor(
         if (!warm.closed && !warm.retired && !warm.adopted) warm.manager.preload();
       },
       prepareGpuFrame: (request, signal) =>
-        run(request, () => warm.manager.prepareGpuFrame(request, signal)),
+        run(request, () => warm.manager.prepareGpuFrame(request, signal), signal),
       renderFrame: (request) => run(request, () => warm.manager.renderFrame(request)),
       dispose: () => {
         if (warm.closed) return;
         warm.closed = true;
         // The parent retains only idle successful startup state; foreground never waits for it.
-        if (!warm.ready || warm.pending) retire(warm);
+        if (!warm.ready || warm.pending || (warm.canAdopt && !warm.manager.isReusableIdle()))
+          retire(warm);
       },
     };
   };
@@ -156,6 +199,11 @@ export function createEffectRuntimeSandboxExecutor(
       if (disposed) return;
       disposed = true;
       retire(standby);
+      if (recycled) {
+        const parked = recycled;
+        recycled = undefined;
+        parked.dispose();
+      }
       manager.dispose();
     },
     ...(scene

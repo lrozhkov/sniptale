@@ -48,6 +48,7 @@ export interface EffectRuntimeFramePlan {
   kind: 'standalone' | 'targetEffect' | 'transition';
   progress: number;
   renderDimensions: EffectRuntimeFrameDimensions;
+  sceneScale?: { x: number; y: number };
   snapshotId: string;
   target: EffectRuntimeFrameTarget;
   time: number;

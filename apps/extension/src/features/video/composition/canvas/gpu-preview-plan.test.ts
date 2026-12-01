@@ -1,4 +1,5 @@
 import { createSourceImageFilter } from '../../../image-filters/contract';
+import { createGlTransitionSelection } from '../../project/transition/gl-catalog';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   omitLeadingGroupCopies,
@@ -6,7 +7,12 @@ import {
   validateGpuPreviewFrame,
   requiresRasterSource,
 } from './gpu-preview-plan';
-import type { GpuPreviewGroup, GpuPreviewLayer } from './gpu-preview-types';
+import type {
+  GpuPreviewGroup,
+  GpuPreviewLayer,
+  GpuPreviewSpotlightDimSource,
+} from './gpu-preview-types';
+import { buildSpotlightCoverageTable } from './gpu-preview-spotlight';
 
 beforeEach(() => {
   class Frame {
@@ -202,4 +208,192 @@ it('keeps active source filters on wrapper groups while neutral stacks preserve 
   expect(compiled?.steps[0]?.values[0]).toBe(2);
   color.parameters.exposure = 0;
   expect(compiled?.steps[0]?.values[0]).toBe(2);
+});
+
+it('tracks lazily-created staticFilterFrames aliases, group dedup, GL membership, and omits regular plans', () => {
+  const f = fixture();
+  const vf = f.video.source as VideoFrame;
+  const regular = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [f.video],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(regular.staticFilterFrames).toBeUndefined();
+
+  const taggedVideo = {
+    ...f.video,
+    imageFilters: {
+      stack: { version: 1 as const, filters: [createSourceImageFilter('sharpen', 's')] },
+      logical: f.request.logical,
+      reuseToken: Object.freeze({}),
+      reuseMode: 'static-program' as const,
+    },
+  };
+  const sole = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [taggedVideo],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(sole.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/0',
+    inGlTransition: false,
+    unique: true,
+  });
+
+  // Tagged first, repeated with an untagged entry marks aliased.
+  const taggedThenUntagged = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [taggedVideo, { ...f.video }],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(taggedThenUntagged.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/0',
+    inGlTransition: false,
+    unique: false,
+  });
+
+  // Untagged first, tagged late derives unique: false from nativeFrames.
+  const taggedLate = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [f.video, taggedVideo],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(taggedLate.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/1',
+    inGlTransition: false,
+    unique: false,
+  });
+
+  const taggedGroup: GpuPreviewGroup = {
+    kind: 'group',
+    output: f.request.output,
+    logical: f.request.logical,
+    layers: [taggedVideo],
+  };
+  const sharedGroup = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [
+        { ...f.wrapper, source: taggedGroup },
+        { ...f.wrapper, source: taggedGroup, opacity: 0.5 },
+      ],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(sharedGroup.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/0/0',
+    inGlTransition: false,
+    unique: true,
+  });
+
+  const glGroup: GpuPreviewGroup = {
+    kind: 'group',
+    output: f.request.output,
+    logical: f.request.logical,
+    layers: [taggedVideo, f.background],
+    composition: {
+      kind: 'gl-transition',
+      selection: createGlTransitionSelection('BowTie')!,
+      progress: 0.5,
+    },
+  };
+  const glPlan = validateGpuPreviewFrame(
+    {
+      output: f.request.output,
+      logical: f.request.logical,
+      layers: [{ ...f.wrapper, source: glGroup }],
+      signal: f.request.signal,
+    },
+    8192
+  );
+  expect(glPlan.staticFilterFrames?.get(vf)).toEqual({
+    layer: taggedVideo,
+    path: '/0/0',
+    inGlTransition: true,
+    unique: true,
+  });
+});
+
+it('validates private spotlight-dim sources and accounts for compact aperture input bytes', () => {
+  const region = { x: 4, y: 6, width: 16, height: 12 };
+  const aperture = { width: 64, height: 36 } as HTMLCanvasElement;
+  const source: GpuPreviewSpotlightDimSource = {
+    kind: 'spotlight-dim',
+    width: 64,
+    height: 36,
+    aperture,
+    region,
+    ...buildSpotlightCoverageTable(0.6, 1, region),
+  };
+  const spotlightLayer: GpuPreviewLayer = {
+    source,
+    rect: { x: 0, y: 0, width: 64, height: 36 },
+    inverse: identity,
+  };
+  const plan = validateGpuPreviewFrame(
+    {
+      output: { width: 64, height: 36 },
+      logical: { width: 64, height: 36 },
+      layers: [spotlightLayer],
+      signal: new AbortController().signal,
+    },
+    8192
+  );
+  expect(plan.hasSpotlightDim).toBe(true);
+  expect(gpuPreviewTextureBytes([spotlightLayer])).toBe(64 * 36 * 4 + 16 * 12 * 4);
+
+  const lostAperture: GpuPreviewSpotlightDimSource = {
+    ...source,
+    aperture: { width: 0, height: 0 } as HTMLCanvasElement,
+  };
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        output: { width: 64, height: 36 },
+        logical: { width: 64, height: 36 },
+        layers: [{ ...spotlightLayer, source: lostAperture }],
+        signal: new AbortController().signal,
+      },
+      8192
+    )
+  ).toThrow('spotlight source');
+
+  const outOfBounds: GpuPreviewSpotlightDimSource = {
+    ...source,
+    region: { x: 60, y: 0, width: 8, height: 8 },
+    ...buildSpotlightCoverageTable(0.6, 1, { x: 60, y: 0, width: 8, height: 8 }),
+  };
+  expect(() =>
+    validateGpuPreviewFrame(
+      {
+        output: { width: 64, height: 36 },
+        logical: { width: 64, height: 36 },
+        layers: [{ ...spotlightLayer, source: outOfBounds }],
+        signal: new AbortController().signal,
+      },
+      8192
+    )
+  ).toThrow('spotlight source');
 });

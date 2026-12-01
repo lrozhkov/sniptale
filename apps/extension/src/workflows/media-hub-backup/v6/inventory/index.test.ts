@@ -1,3 +1,4 @@
+import { createGuideProject } from '../../../../features/scenario/project/public';
 import { createEmptyVideoProject } from '../../../../features/video/project/factories/creation';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -6,7 +7,8 @@ const mocks = vi.hoisted(() => ({
   buildMedia: vi.fn(),
   buildScenarios: vi.fn(),
   buildVideoProjects: vi.fn(),
-  db: { getAll: vi.fn(), transaction: vi.fn() },
+  readAsset: vi.fn(),
+  db: { get: vi.fn(), getAll: vi.fn(), getAllFromIndex: vi.fn(), transaction: vi.fn() },
   listGalleryViews: vi.fn(),
 }));
 
@@ -24,6 +26,10 @@ vi.mock('./scenario-projects', () => ({
 vi.mock('./video-projects', () => ({
   buildVideoProjectRootInventory: mocks.buildVideoProjects,
 }));
+vi.mock('../../../../composition/persistence/assets', async (original) => ({
+  ...(await original<typeof import('../../../../composition/persistence/assets')>()),
+  readAssetFile: mocks.readAsset,
+}));
 vi.mock('../../../../composition/persistence/gallery-saved-views', async (importOriginal) => ({
   ...(await importOriginal<
     typeof import('../../../../composition/persistence/gallery-saved-views')
@@ -32,6 +38,7 @@ vi.mock('../../../../composition/persistence/gallery-saved-views', async (import
 }));
 
 import {
+  ASSET_REFS_STORE,
   IMAGE_WORKSPACES_STORE,
   MEDIA_LIBRARY_STORE,
   PROJECT_ASSETS_STORE,
@@ -42,8 +49,13 @@ import {
   VIDEO_WORKSPACES_STORE,
 } from '../../../../composition/persistence/infrastructure/indexed-db/core';
 import {
+  AssetObjectSizeMismatchError,
+  MissingAssetObjectError,
+} from '../../../../composition/persistence/assets';
+import {
   createMediaLibraryEntry,
   createVideoProjectEntry,
+  createVideoProjectEntryWithMediaClip,
 } from '../../../../composition/persistence/projects/index.test-support';
 import { reviewFixture } from '../root-publication/media.review-assets.test-support';
 import { createPersistedEditorDocumentFixture } from '../../../../composition/persistence/document-assets/test-support';
@@ -70,7 +82,10 @@ function options() {
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.db.transaction.mockImplementation(() => ({
-    objectStore: (name: string) => ({ getAll: () => mocks.db.getAll(name) }),
+    objectStore: (name: string) => ({
+      get: (id: string) => mocks.db.get(name, id),
+      getAll: () => mocks.db.getAll(name),
+    }),
     done: Promise.resolve(),
   }));
   mocks.buildEffects.mockResolvedValue([]);
@@ -81,6 +96,157 @@ beforeEach(() => {
 });
 
 describe('media backup v6 dependency admission', () => {
+  it('excludes implicit dependencies that belong only to an omitted selected Montage', async () => {
+    const explicit = createMediaLibraryEntry({ id: 'selected-original' });
+    const privateOriginal = createMediaLibraryEntry({
+      id: 'private-origin',
+      savedIndependently: false,
+    });
+    const project = createVideoProjectEntryWithMediaClip({
+      id: 'omitted',
+      source: { kind: 'scenario', scenarioProjectId: 'unselected-scenario' },
+    });
+    project.project.assets[0]!.source = { kind: 'library-asset', mediaId: privateOriginal.id };
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE) return [explicit, privateOriginal];
+      if (store === VIDEO_PROJECTS_STORE) return [project];
+      return [];
+    });
+    mocks.buildVideoProjects.mockImplementationOnce(async (admission) => {
+      admission.onOmittedRoot();
+      return [];
+    });
+    const selected = createMediaHubBackupExportOptions({
+      scope: 'selected',
+      selected: {
+        mediaAssetIds: [explicit.id],
+        videoProjectIds: [project.id],
+        scenarioProjectIds: [],
+      },
+    });
+
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(selected, {
+        allowPartialLibraryBackup: true,
+      })
+    ).resolves.toMatchObject({ omittedRootCount: 1 });
+    expect(mocks.db.getAll).not.toHaveBeenCalledWith(VIDEO_PROJECTS_STORE);
+    expect(mocks.buildMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: expect.objectContaining({
+          selected: expect.objectContaining({
+            mediaAssetIds: [explicit.id],
+          }),
+        }),
+        requiredMediaIds: new Set(),
+      })
+    );
+    expect(mocks.buildScenarios).toHaveBeenCalledWith(
+      expect.objectContaining({
+        options: expect.objectContaining({
+          selected: expect.objectContaining({
+            scenarioProjectIds: [],
+          }),
+        }),
+      })
+    );
+  });
+
+  it('omits only independent missing screenshots from a Library backup', async () => {
+    const missing = createMediaLibraryEntry({
+      id: 'missing',
+      source: { kind: 'screenshot' },
+    });
+    const linked = { ...missing, id: 'linked' };
+    const edited = { ...missing, id: 'edited' };
+    const lostWorkspace = {
+      ...missing,
+      id: 'lost-workspace',
+      workspaceRevision: 1,
+      imageContentState: 'edited',
+    };
+    const revisedOriginal = { ...missing, id: 'revised-original', workspaceRevision: 1 };
+    const healthy = { ...missing, id: 'healthy', blob: new Blob(['image']) };
+    const workspace = {
+      document: createPersistedEditorDocumentFixture(createEditorDocumentFixture()),
+      revision: 1,
+      createdAt: 1,
+      updatedAt: 2,
+      lifecycle: createLibraryLifecycle('library', 1),
+      sourceTitle: null,
+      sourceUrl: null,
+    };
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE)
+        return [missing, linked, healthy, edited, lostWorkspace, revisedOriginal];
+      if (store === IMAGE_WORKSPACES_STORE) {
+        return [
+          { ...workspace, aggregateId: 'image-project', sourceMediaId: 'linked' },
+          { ...workspace, aggregateId: 'edited' },
+        ];
+      }
+      return [];
+    });
+    const all = createMediaHubBackupExportOptions({ scope: 'all' });
+    // The mock inventories no files, so the existing linked-original check rejects its result.
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(all, {
+        allowPartialLibraryBackup: true,
+      })
+    ).rejects.toThrow('excluded draft media item');
+    expect(mocks.buildMedia).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: [
+          expect.objectContaining({ id: 'linked' }),
+          expect.objectContaining({ id: 'healthy' }),
+          expect.objectContaining({ id: 'edited' }),
+          expect.objectContaining({ id: 'lost-workspace' }),
+          expect.objectContaining({ id: 'revised-original' }),
+        ],
+      })
+    );
+
+    const selected = createMediaHubBackupExportOptions({
+      scope: 'selected',
+      selected: { mediaAssetIds: ['missing'], scenarioProjectIds: [], videoProjectIds: [] },
+    });
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(selected, {
+        allowPartialLibraryBackup: true,
+      })
+    ).resolves.toMatchObject({ omittedRootCount: 1 });
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(selected, {
+        allowPartialLibraryBackup: true,
+        requireSelected: true,
+      })
+    ).rejects.toThrow('selected backup item is missing');
+    expect(mocks.buildMedia).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        items: expect.arrayContaining([expect.objectContaining({ id: 'missing' })]),
+      })
+    );
+  });
+
+  it('rejects an omission if the screenshot gained an in-place workspace during preparation', async () => {
+    const missing = createMediaLibraryEntry({ id: 'missing', source: { kind: 'screenshot' } });
+    const workspaces: unknown[] = [];
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE) return [missing];
+      if (store === IMAGE_WORKSPACES_STORE) return [...workspaces];
+      return [];
+    });
+    mocks.buildMedia.mockImplementationOnce(async () => {
+      workspaces.push({ aggregateId: 'missing' });
+      return [];
+    });
+    await expect(
+      buildMediaHubBackupExportPlanFromLibraryV6(createMediaHubBackupExportOptions(), {
+        allowPartialLibraryBackup: true,
+      })
+    ).rejects.toThrow('Image project inventory changed');
+  });
+
   it.each(['all', 'selected'] as const)(
     'refuses malformed linked project metadata for a %s backup',
     async (scope) => {
@@ -477,3 +643,183 @@ it('does not inspect unrelated visual catalogue for an explicitly selected suppo
   expect(result.roots).toHaveLength(1);
   expect(mocks.buildEffects).not.toHaveBeenCalled();
 });
+
+it.each([false, true])(
+  'omits an unreadable stored root only when the frozen Scenario does not borrow it: borrowed=%s',
+  async (borrowed) => {
+    const unavailable = createMediaLibraryEntry({
+      id: 'backup-audio',
+      kind: 'audio',
+      source: { kind: 'stored-asset', assetId: 'missing-bytes' },
+    });
+    const failure = new Error('Audio source is unavailable');
+    mocks.db.getAll.mockImplementation(async (store: string) =>
+      store === MEDIA_LIBRARY_STORE ? [unavailable] : []
+    );
+    mocks.buildMedia.mockImplementationOnce(async (inventory) => {
+      expect(inventory.onRootFailure(inventory.items[0], failure)).toBe(true);
+      return [];
+    });
+    if (borrowed) {
+      const id = 'scenario';
+      const asset = {
+        borrowedMediaId: unavailable.id,
+        createdAt: 1,
+        galleryAssetId: null,
+        height: null,
+        id: 'borrowed-audio',
+        mimeType: 'audio/wav',
+        projectId: id,
+        size: 4,
+        width: null,
+      };
+      mocks.buildScenarios.mockResolvedValueOnce([
+        {
+          descriptor: {
+            rootKind: 'scenario-project',
+            rootId: id,
+            metadataPath: '_sniptale/metadata/scenario.json',
+            objectCount: 1,
+            totalBytes: 4,
+          },
+          load: async () => ({
+            objects: [],
+            metadata: {
+              entry: {
+                createdAt: 1,
+                id,
+                project: createGuideProject('Scenario', id, 1),
+                updatedAt: 1,
+                workspaceRevision: 1,
+              },
+              assets: [{ entry: asset, objectId: 'source' }],
+              exportThumbnails: [],
+              exports: [],
+              stepDocuments: [],
+            },
+          }),
+        },
+      ]);
+    }
+    const result = buildMediaHubBackupExportPlanFromLibraryV6(
+      createMediaHubBackupExportOptions({ scope: 'all' }),
+      { allowPartialLibraryBackup: true }
+    );
+    if (borrowed) await expect(result).rejects.toBe(failure);
+    else await expect(result).resolves.toMatchObject({ omittedRootCount: 1 });
+  }
+);
+
+const borrowedSourcePhases = [
+  'inventory',
+  'precheck',
+  'missing OPFS object',
+  'missing OPFS directory',
+  'OPFS access refused',
+  'OPFS size mismatch',
+  'unrelated preparation failure',
+] as const;
+
+it.each(borrowedSourcePhases)(
+  'validates the borrowed source as a separate admission rule: %s',
+  async (phase) => {
+    const invalidBinding = phase === 'inventory' || phase === 'precheck';
+    const objectFailure =
+      phase === 'OPFS size mismatch'
+        ? new AssetObjectSizeMismatchError('frozen', 0)
+        : new DOMException('OPFS access refused', 'NotAllowedError');
+    mocks.readAsset.mockReset();
+    if (phase === 'missing OPFS object')
+      mocks.readAsset.mockRejectedValue(new DOMException('Object not found', 'NotFoundError'));
+    if (phase === 'missing OPFS directory')
+      mocks.readAsset.mockRejectedValue(new MissingAssetObjectError('frozen'));
+    if (phase === 'OPFS access refused' || phase === 'OPFS size mismatch')
+      mocks.readAsset.mockRejectedValue(objectFailure);
+    const { buildScenarioProjectRootInventory } =
+      await vi.importActual<typeof import('./scenario-projects')>('./scenario-projects');
+    const project = createGuideProject('Scenario', 'scenario', 1);
+    const montage = createVideoProjectEntryWithMediaClip({
+      id: 'consumer',
+      source: { kind: 'scenario', scenarioProjectId: project.id },
+    });
+    const entry = { id: project.id, project, createdAt: 1, updatedAt: 1, workspaceRevision: 0 };
+    const source = createMediaLibraryEntry({
+      id: 'source',
+      kind: 'image',
+      source: {
+        kind: 'stored-asset',
+        assetId: invalidBinding ? 'replacement' : 'frozen',
+      },
+      mimeType: 'image/png',
+      size: 4,
+    });
+    const child = {
+      id: 'borrowed',
+      projectId: project.id,
+      assetId: 'frozen',
+      galleryAssetId: source.id,
+      borrowedMediaId: source.id,
+      mimeType: source.mimeType,
+      size: source.size,
+      width: 100,
+      height: 50,
+      createdAt: 1,
+    };
+    mocks.db.getAll.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE) return [source];
+      return store === SCENARIO_PROJECTS_STORE ? [entry] : [];
+    });
+    mocks.db.getAllFromIndex.mockImplementation(async (store: string) =>
+      store === SCENARIO_ASSETS_STORE ? [child] : []
+    );
+    mocks.db.get.mockImplementation(async (store: string) => {
+      if (store === MEDIA_LIBRARY_STORE) return source;
+      if (store !== ASSET_REFS_STORE) return undefined;
+      return {
+        assetId: child.assetId,
+        createdAt: 1,
+        size: child.size,
+        mimeType: child.mimeType,
+        sha256: null,
+        location: { kind: 'opfs', objectKey: 'objects/frozen' },
+      };
+    });
+    mocks.buildScenarios.mockImplementationOnce(buildScenarioProjectRootInventory);
+    const loadMontage = vi.fn();
+    mocks.buildVideoProjects.mockImplementationOnce(async ({ onAdmittedProject }) => {
+      onAdmittedProject(montage);
+      return [{ descriptor: { rootId: montage.id }, load: loadMontage }];
+    });
+
+    const preparationError = new Error('Native editor document is unavailable.');
+    const prepareRoot = vi.fn(async () => {
+      throw preparationError;
+    });
+    const result = buildMediaHubBackupExportPlanFromLibraryV6(createMediaHubBackupExportOptions(), {
+      allowPartialLibraryBackup: true,
+      ...(phase === 'inventory' ? {} : { prepareRoot }),
+    });
+    if (phase === 'OPFS access refused' || phase === 'OPFS size mismatch') {
+      await expect(result).rejects.toBe(objectFailure);
+      expect(prepareRoot).not.toHaveBeenCalled();
+    } else if (phase === 'unrelated preparation failure') {
+      await expect(result).rejects.toBe(preparationError);
+      expect(prepareRoot).toHaveBeenCalledExactlyOnceWith({
+        rootKind: 'scenario-project',
+        rootId: project.id,
+      });
+      expect(mocks.db.get).toHaveBeenCalledWith(ASSET_REFS_STORE, child.assetId);
+    } else {
+      await expect(result).resolves.toMatchObject({ omittedRootCount: 2, roots: [] });
+      expect(prepareRoot).not.toHaveBeenCalled();
+      expect(mocks.db.get).toHaveBeenCalledWith(MEDIA_LIBRARY_STORE, source.id);
+    }
+    if (invalidBinding) expect(mocks.readAsset).not.toHaveBeenCalled();
+    else
+      expect(mocks.readAsset).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ assetId: child.assetId }),
+        source.filename
+      );
+    expect(loadMontage).not.toHaveBeenCalled();
+  }
+);

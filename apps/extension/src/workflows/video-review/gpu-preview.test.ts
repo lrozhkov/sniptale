@@ -37,6 +37,17 @@ import {
   sceneBackgroundDriftRect,
 } from '../../features/video/project/scene/background-motion';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import * as annotationText from './draw-annotation-text';
+import {
+  createQuickEditSourceStyle,
+  projectQuickEditSourceStyles,
+  resolveQuickEditSourceStyleAppearance,
+} from '../../features/video/review/advanced/source-style';
+import { reviewPreviewHeaderKeyForAppearance } from './preview-source-style';
+import { reviewCutTransitionAt } from '../../features/video/review/cuts';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 
 const io = vi.hoisted(() => ({
   create: vi.fn(),
@@ -551,6 +562,79 @@ it('retains the Canvas path when no adapter is available without allocating GPU 
   expect(await f.owner.render(f.input)).toBe(false);
   expect(io.create).toHaveBeenCalledOnce();
   f.owner.dispose();
+});
+
+it('reuses an unchanged camera silhouette while lending fresh video frames', async () => {
+  const f = fixture();
+  const webcam = createQuickEditWebcam('camera', scene.source, scene.source);
+  const cameraScene = { ...scene, webcam };
+  const cameraFrame = { close: vi.fn() } as unknown as VideoFrame;
+  const laterFrame = { close: vi.fn() } as unknown as VideoFrame;
+  const releaseMask = vi.fn();
+  const allocate = f.allocate.getMockImplementation()!;
+  f.allocate.mockImplementation((role, size) => {
+    const lease = allocate(role, size);
+    return role === gpuLayers.reviewGpuCameraMaskRole ? { ...lease, release: releaseMask } : lease;
+  });
+  const at = (frame: VideoFrame, placement = webcam.placement) => ({
+    ...f.input,
+    scene: cameraScene,
+    camera: { source: scene.source, placement, drawable: { videoFrame: () => frame } },
+  });
+  const masks = () =>
+    f.allocate.mock.calls.filter(([role]) => role === gpuLayers.reviewGpuCameraMaskRole);
+  const layers = () => io.render.mock.lastCall?.[0].layers as GpuPreviewLayer[];
+  const mask = (frame: VideoFrame) => layers().find((layer) => layer.source === frame)?.alphaMask;
+
+  expect(await f.owner.render(at(cameraFrame))).toBe(true);
+  const first = mask(cameraFrame);
+  expect(await f.owner.render(at(laterFrame))).toBe(true);
+  expect(masks()).toHaveLength(1);
+  expect(mask(laterFrame)?.source).toBe(first?.source);
+  expect(mask(laterFrame)?.cache?.revision).toBe(first?.cache?.revision);
+  expect(first?.cache?.revision).toBeDefined();
+
+  const mirrored = { ...cameraScene, webcam: { ...webcam, mirrored: true } };
+  expect(await f.owner.render({ ...at(laterFrame), scene: mirrored })).toBe(true);
+  const mirror = layers()
+    .map((layer) => layer.source)
+    .find(
+      (source) => 'layers' in source && source.layers.some((layer) => layer.source === laterFrame)
+    );
+  expect(mirror).toMatchObject({
+    layers: [
+      expect.objectContaining({ source: laterFrame }),
+      expect.objectContaining({
+        blend: 'mask',
+        source: first?.source,
+        cache: first?.cache,
+      }),
+    ],
+  });
+  expect(masks()).toHaveLength(1);
+  expect(releaseMask).not.toHaveBeenCalled();
+
+  const moved = { ...webcam.placement, x: webcam.placement.x / 2 };
+  expect(await f.owner.render(at(laterFrame, moved))).toBe(true);
+  expect(masks()).toHaveLength(2);
+  expect(releaseMask).toHaveBeenCalledTimes(1);
+  expect(mask(laterFrame)?.cache?.revision).not.toBe(first?.cache?.revision);
+  const square = {
+    ...cameraScene,
+    webcam: { ...webcam, appearance: { ...webcam.appearance, roundness: 0 } },
+  };
+  expect(await f.owner.render({ ...at(laterFrame, moved), scene: square })).toBe(true);
+  expect(masks()).toHaveLength(3);
+  expect(releaseMask).toHaveBeenCalledTimes(2);
+  expect(await f.owner.render({ ...f.input, scene: cameraScene })).toBe(true);
+  expect(masks()).toHaveLength(3);
+  expect(releaseMask).toHaveBeenCalledTimes(3);
+  expect(await f.owner.render(at(laterFrame, moved))).toBe(true);
+  expect(masks()).toHaveLength(4);
+  f.owner.dispose();
+  expect(releaseMask).toHaveBeenCalledTimes(4);
+  expect(cameraFrame.close).not.toHaveBeenCalled();
+  expect(laterFrame.close).not.toHaveBeenCalled();
 });
 
 it('refreshes pooled scene artwork without reusing a previous texture revision', async () => {
@@ -1168,6 +1252,75 @@ async function dissolveInput(f: ReturnType<typeof fixture>) {
     transition: { blend, frames: { left: { ...retained, timestamp: 1.9 }, right: retained } },
   };
 }
+
+it('projects content text inside both GPU GL endpoints and paints screen text after the join', async () => {
+  const f = fixture();
+  const base = await dissolveInput(f);
+  const viewport = createReviewAnnotationTextClip('screen', 'Screen', 1.7, 1.9, 0);
+  const content = { ...viewport, id: 'content', attachment: 'content' as const, order: 1 };
+  const titled: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      lane: { enabled: true, instances: [], textClips: [viewport, content] },
+      segments: [],
+      snapshots: [],
+    },
+  };
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const plan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  const paint = vi.spyOn(annotationText, 'drawReviewAnnotationText').mockImplementation(() => {});
+  try {
+    expect(
+      await f.owner.render({
+        ...base,
+        scene: titled,
+        geometry: reviewPresentedGeometry(titled, dimensions, 1.8, {
+          scale: 2,
+          centerX: 0.5,
+          centerY: 0.5,
+        }),
+        transition: { ...base.transition, blend: { ...base.transition.blend, plan } },
+      })
+    ).toBe(true);
+    expect(paint.mock.calls.map(([, clip, time]) => [clip.id, time])).toEqual([
+      ['content', 1.8],
+      ['content', 1.8],
+      ['screen', 1.8],
+    ]);
+    const rasters = paint.mock.calls.map(([context]) => {
+      const resource = f.allocate.mock.results.find(({ value }) => value.context === context);
+      if (!resource) throw new Error('Expected the text raster lease.');
+      return resource.value.canvas;
+    });
+    const request: Parameters<GpuPreviewRenderer['render']>[0] = io.render.mock.calls[0]![0];
+    const join = request.layers[0]!.source;
+    if (!('kind' in join) || join.kind !== 'group') throw new Error('Expected the GL join.');
+    expect(join.composition?.kind).toBe('gl-transition');
+    expect(join.layers).toHaveLength(2);
+    for (const [index, layer] of join.layers.entries()) {
+      const endpoint = layer.source;
+      if (!('kind' in endpoint) || endpoint.kind !== 'group')
+        throw new Error('Expected a composed GL endpoint.');
+      const projected = endpoint.layers.find(
+        ({ source }) =>
+          'kind' in source &&
+          source.kind === 'group' &&
+          source.layers.some((item) => item.source === rasters[index] && item.operationClip)
+      );
+      expect(projected?.inverse).toBeDefined();
+    }
+    expect(request.layers.filter((layer) => layer.source === rasters[2])).toHaveLength(1);
+  } finally {
+    paint.mockRestore();
+    f.owner.dispose();
+  }
+});
+
 it('keeps raw annotation outputs through a controlled fence and disposes without a late publication', async () => {
   const f = fixture();
   const annotation = borrowedAnnotations();
@@ -2530,6 +2683,2261 @@ it('validates and starts boundary pipeline preparation without rendering an outp
     expect(io.render).not.toHaveBeenCalled();
     expect(f.context.drawImage).not.toHaveBeenCalled();
   } finally {
+    f.owner.dispose();
+  }
+});
+
+async function glAnnotatedPresentationFixture(range: { start: number; end: number }) {
+  const f = fixture(2);
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const glPlan = {
+    ...timing,
+    type: 'gl' as const,
+    selection: createGlTransitionSelection('BowTie')!,
+    easing: 'LINEAR' as const,
+  };
+  const annotatedScene: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      lane: {
+        enabled: true,
+        instances: [
+          {
+            id: 'note-1',
+            snapshotId: 'snap-1',
+            start: range.start,
+            end: range.end,
+            enabled: true,
+            attachment: 'content',
+            order: 0,
+            transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+            controls: {},
+          },
+        ],
+      },
+      snapshots: [],
+      segments: buildReviewTimeMap(10, []),
+    },
+  };
+  const packets: { close: ReturnType<typeof vi.fn>; release: ReturnType<typeof vi.fn> }[] = [];
+  const annotations: NonNullable<Parameters<typeof f.owner.render>[0]['annotations']> = {
+    ...borrowedAnnotations().annotations,
+    maximumInFlight: 2,
+    describe: vi.fn((time: number) =>
+      time >= range.start && time < range.end
+        ? [
+            {
+              instance: annotatedScene.annotationEffects!.lane.instances[0]!,
+              box: { x: 10, y: 10, width: 40, height: 40, rotation: 0 },
+              bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
+              plan: { renderDimensions: { width: 40, height: 40 } },
+            },
+          ]
+        : []
+    ) as unknown as NonNullable<Parameters<typeof f.owner.render>[0]['annotations']>['describe'],
+    prepareGpu: vi.fn(async (time: number) => {
+      if (!(time >= range.start && time < range.end)) {
+        return {
+          independent: true,
+          entries: [],
+          release: vi.fn(),
+          retain: () => ({ release: vi.fn() }),
+        };
+      }
+      const owned = borrowedAnnotations();
+      const batch = await owned.annotations.prepareGpu(
+        time,
+        { content: { width: 1, height: 1 }, viewport: { width: 1, height: 1 } },
+        30,
+        new AbortController().signal
+      );
+      const release = vi.spyOn(batch, 'release');
+      packets.push({ close: owned.bitmaps[0]!.close, release });
+      return { ...batch, independent: true };
+    }) as unknown as NonNullable<Parameters<typeof f.owner.render>[0]['annotations']>['prepareGpu'],
+    warmUpcomingGpu: vi.fn(),
+    cancelWarm: vi.fn(),
+    dispose: vi.fn(),
+  };
+  const gates = [deferred<void>(), deferred<void>()];
+  const entered = [deferred<void>(), deferred<void>()];
+  const present = vi.fn(() => {
+    const index = present.mock.calls.length - 1;
+    entered[index]!.resolve();
+    return gates[index]!.promise;
+  });
+  const surfaceReleased = vi.fn();
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => ({ present, dispose: vi.fn() }),
+  });
+  const acquireOutput = vi.fn(() => {
+    const canvas = {} as HTMLCanvasElement;
+    return {
+      canvas,
+      surface: { canvas, present, dispose: vi.fn() },
+      release: surfaceReleased,
+    };
+  });
+  const transition = {
+    ...base.transition,
+    blend: { ...base.transition.blend, plan: glPlan },
+  };
+  const input = {
+    ...base,
+    scene: annotatedScene,
+    geometry: reviewPresentedGeometry(annotatedScene, dimensions, 1.8),
+    annotations,
+    transition,
+    acquireOutput,
+    playback: true,
+    allowAnnotatedGlOverlap:
+      [1.8, glPlan.seam].filter((time) => time >= range.start && time < range.end).length <= 1,
+  };
+  return { f, input, annotations, packets, gates, entered, present, surfaceReleased, base };
+}
+
+it('overlaps two single-batch GL presentation frames and a single-batch GL frame with a normal sibling', async () => {
+  const g = await glAnnotatedPresentationFixture({ start: 0, end: 2 });
+  try {
+    const first = g.f.owner.renderPresentation(g.input);
+    await g.entered[0]!.promise;
+    const second = g.f.owner.renderPresentation(g.input);
+    const secondResult = second.then(
+      (value) => value,
+      (error: unknown) => error
+    );
+    await Promise.race([g.entered[1]!.promise, secondResult]);
+    expect(g.present).toHaveBeenCalledTimes(2);
+    expect(g.packets).toHaveLength(2);
+    g.gates[0]!.resolve();
+    g.gates[1]!.resolve();
+    const out1 = await first;
+    const out2 = await second;
+    expect(out1).toBeTruthy();
+    expect(out2).toBeTruthy();
+    if (out1) out1.release();
+    if (out2) out2.release();
+    expect(g.packets.every((packet) => packet.close.mock.calls.length === 1)).toBe(true);
+  } finally {
+    g.f.owner.dispose();
+  }
+
+  const sibling = await glAnnotatedPresentationFixture({ start: 2, end: 4 });
+  try {
+    const first = sibling.f.owner.renderPresentation(sibling.input);
+    await sibling.entered[0]!.promise;
+    const { transition: _transition, ...normalInput } = sibling.input;
+    const second = sibling.f.owner.renderPresentation(normalInput);
+    const secondResult = second.then(
+      (value) => value,
+      (error: unknown) => error
+    );
+    await Promise.race([sibling.entered[1]!.promise, secondResult]);
+    expect(sibling.present).toHaveBeenCalledTimes(2);
+    sibling.gates[0]!.resolve();
+    sibling.gates[1]!.resolve();
+    const out1 = await first;
+    const out2 = await second;
+    if (out1) out1.release();
+    if (out2) out2.release();
+  } finally {
+    sibling.f.owner.dispose();
+  }
+});
+
+it('rejects overlap for two-batch GL, dissolve, non-playing, bitmap, and distinct owners', async () => {
+  const twoBatch = await glAnnotatedPresentationFixture({ start: 0, end: 6 });
+  try {
+    const first = twoBatch.f.owner.renderPresentation(twoBatch.input);
+    await twoBatch.entered[0]!.promise;
+    await expect(twoBatch.f.owner.renderPresentation(twoBatch.input)).rejects.toThrow('overlap');
+    twoBatch.gates[0]!.resolve();
+    const out = await first;
+    if (out) out.release();
+  } finally {
+    twoBatch.f.owner.dispose();
+  }
+
+  const single = await glAnnotatedPresentationFixture({ start: 0, end: 2 });
+  try {
+    const first = single.f.owner.renderPresentation(single.input);
+    await single.entered[0]!.promise;
+    await expect(
+      single.f.owner.renderPresentation({
+        ...single.input,
+        transition: single.base.transition,
+      })
+    ).rejects.toThrow('overlap');
+    await expect(
+      single.f.owner.renderPresentation({ ...single.input, playback: false })
+    ).rejects.toThrow('overlap');
+    await expect(
+      single.f.owner.render({
+        ...single.input,
+        context: single.f.context as unknown as CanvasRenderingContext2D,
+      })
+    ).rejects.toThrow('overlap');
+    await expect(
+      single.f.owner.renderPresentation({
+        ...single.input,
+        annotations: { ...single.annotations },
+      })
+    ).rejects.toThrow('overlap');
+    single.gates[0]!.resolve();
+    const out = await first;
+    if (out) out.release();
+  } finally {
+    single.f.owner.dispose();
+  }
+});
+
+it('shares one annotated GL batch per standalone frame across both endpoints and both live slots', async () => {
+  const g = await glAnnotatedPresentationFixture({ start: 0, end: 6 });
+  const input = {
+    ...g.input,
+    transition: {
+      ...g.input.transition,
+      blend: {
+        ...g.input.transition.blend,
+        plan: { ...g.input.transition.blend.plan, sourceSplit: 2 },
+      },
+    },
+    allowAnnotatedGlOverlap: true,
+  };
+  try {
+    const first = g.f.owner.renderPresentation(input);
+    await g.entered[0]!.promise;
+    const second = g.f.owner.renderPresentation(input);
+    await Promise.race([g.entered[1]!.promise, second.catch(() => undefined)]);
+    expect(g.packets).toHaveLength(2);
+    expect(g.packets.every((packet) => !packet.close.mock.calls.length)).toBe(true);
+    g.gates.forEach((gate) => gate.resolve());
+    ((await first) || undefined)?.release();
+    ((await second) || undefined)?.release();
+    expect(g.packets.every((packet) => packet.close.mock.calls.length === 1)).toBe(true);
+  } finally {
+    g.gates.forEach((gate) => gate.resolve());
+    g.f.owner.dispose();
+  }
+});
+
+it.each(['abort', 'device'] as const)(
+  'settles both overlapping single-batch GL presentation frames and releases borrows on %s',
+  async (outcome) => {
+    const g = await glAnnotatedPresentationFixture({ start: 0, end: 2 });
+    const controller = new AbortController();
+    try {
+      const first = g.f.owner.renderPresentation({ ...g.input, signal: controller.signal });
+      await g.entered[0]!.promise;
+      const second = g.f.owner.renderPresentation(g.input);
+      const secondObserved = second.then(
+        (value) => value,
+        (error: unknown) => error
+      );
+      await Promise.race([g.entered[1]!.promise, secondObserved]);
+      expect(g.present).toHaveBeenCalledTimes(2);
+      if (outcome === 'abort') {
+        controller.abort();
+        g.gates[0]!.reject(new DOMException('Aborted', 'AbortError'));
+        await expect(first).rejects.toMatchObject({ name: 'AbortError' });
+        expect(g.packets[0]!.close).toHaveBeenCalledOnce();
+        expect(g.packets[1]!.close).not.toHaveBeenCalled();
+        g.gates[1]!.resolve();
+        const out2 = await second;
+        expect(out2).toBeTruthy();
+        if (out2) out2.release();
+        expect(g.packets[1]!.close).toHaveBeenCalledOnce();
+      } else {
+        g.gates[0]!.reject(new GpuPreviewDeviceError('Device lost'));
+        await expect(first).resolves.toBe(false);
+        expect(g.f.owner.fallbackReason).toBe('device-failed');
+        g.gates[1]!.reject(new DOMException('Aborted', 'AbortError'));
+        await expect(second).resolves.toBe(false);
+        expect(g.packets[0]!.close).toHaveBeenCalledOnce();
+        expect(g.packets[1]!.close).toHaveBeenCalledOnce();
+      }
+    } finally {
+      g.f.owner.dispose();
+    }
+  }
+);
+
+it('keeps future boundary pipeline preparation from canceling active annotation warm speculation', async () => {
+  const f = fixture();
+  const preparePipelines = vi.fn<NonNullable<GpuPreviewRenderer['preparePipelines']>>(
+    async () => {}
+  );
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    preparePipelines,
+  });
+  const prepareGpu = vi.fn(async () => ({
+    independent: true,
+    entries: [],
+    release: vi.fn(),
+    retain: () => ({ release: vi.fn() }),
+  }));
+  const annotations: NonNullable<Parameters<typeof f.owner.render>[0]['annotations']> = {
+    ...borrowedAnnotations().annotations,
+    maximumInFlight: 2,
+    describe: vi.fn(() => []),
+    prepareGpu: prepareGpu as unknown as NonNullable<
+      Parameters<typeof f.owner.render>[0]['annotations']
+    >['prepareGpu'],
+    warmUpcomingGpu: vi.fn(),
+    cancelWarm: vi.fn(),
+    dispose: vi.fn(),
+  };
+  try {
+    await f.owner.prepareBoundaryPipelines({
+      ...f.input,
+      geometry: reviewPresentedGeometry(scene, dimensions, 5),
+      annotations,
+    });
+    expect(prepareGpu).toHaveBeenCalledOnce();
+    expect((prepareGpu.mock.calls[0] as unknown[])[5]).toEqual({ advanceClock: false });
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+function collectFilteredLayers(layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] {
+  const found: GpuPreviewLayer[] = [];
+  const seen = new Set<object>();
+  const visit = (items: readonly GpuPreviewLayer[]) => {
+    for (const layer of items) {
+      if (layer.imageFilters) found.push(layer);
+      if ('kind' in layer.source && layer.source.kind === 'group' && !seen.has(layer.source)) {
+        seen.add(layer.source);
+        visit(layer.source.layers);
+      }
+    }
+  };
+  visit(layers);
+  return found;
+}
+
+it('identifies the retained fixed side of a live GL transition', async () => {
+  const f = fixture();
+  const base = await dissolveInput(f);
+  const selection = createGlTransitionSelection('BowTie')!;
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const glPlan = { ...timing, type: 'gl' as const, selection, easing: 'LINEAR' as const };
+  const sharpenScene: PreviewScene = {
+    ...scene,
+    sourceFilters: { version: 1, filters: [createSourceImageFilter('sharpen', 's')] },
+  };
+  const requests: Parameters<GpuPreviewRenderer['render']>[0][] = [];
+  const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    requests.push(request);
+  });
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => ({ canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() }),
+  });
+  const acquireOutput = () => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: { canvas, present, dispose: vi.fn() }, release: vi.fn() };
+  };
+  try {
+    const glInput = {
+      ...base,
+      scene: sharpenScene,
+      geometry: reviewPresentedGeometry(sharpenScene, dimensions, 1.8),
+      transition: { ...base.transition, blend: { ...base.transition.blend, plan: glPlan } },
+      acquireOutput,
+      playback: true,
+    };
+    const out1 = await f.owner.renderPresentation(glInput);
+    const out2 = await f.owner.renderPresentation(glInput);
+    if (out1) out1.release();
+    if (out2) out2.release();
+    expect(requests).toHaveLength(2);
+    const sideLayers = (req: Parameters<GpuPreviewRenderer['render']>[0]) => {
+      const main = req.layers[0]!.source;
+      if (!('kind' in main) || main.kind !== 'group') throw new Error('Expected GL group.');
+      return [
+        collectFilteredLayers([main.layers[0]!]),
+        collectFilteredLayers([main.layers[1]!]),
+      ] as const;
+    };
+    const [moving1, fixed1] = sideLayers(requests[0]!);
+    const [moving2, fixed2] = sideLayers(requests[1]!);
+    expect(moving1[0]?.imageFilters?.reuseToken).toBeUndefined();
+    expect(moving2[0]?.imageFilters?.reuseToken).toBeUndefined();
+    const token1 = fixed1[0]?.imageFilters?.reuseToken;
+    const token2 = fixed2[0]?.imageFilters?.reuseToken;
+    expect(typeof token1).toBe('object');
+    expect(token1).not.toBeNull();
+    expect(token2).toBe(token1);
+
+    // Replacing the retained fixed sample mints a distinct token.
+    const replacementRight = { ...base.transition.frames.right };
+    const out3 = await f.owner.renderPresentation({
+      ...glInput,
+      transition: {
+        ...glInput.transition,
+        frames: { ...base.transition.frames, right: replacementRight },
+      },
+    });
+    if (out3) out3.release();
+    const [, fixed3] = sideLayers(requests[2]!);
+    expect(fixed3[0]?.imageFilters?.reuseToken).toBeDefined();
+    expect(fixed3[0]?.imageFilters?.reuseToken).not.toBe(token1);
+
+    // After crossing the seam, side 0 (left) becomes fixed and side 1 (right) becomes moving.
+    Object.assign(f.frame, { timestamp: 4_200_000 });
+    const afterSeam = await f.owner.renderPresentation({
+      ...glInput,
+      sourceTime: 4.2,
+      geometry: reviewPresentedGeometry(sharpenScene, dimensions, 2.2),
+      transition: {
+        ...glInput.transition,
+        blend: { ...glInput.transition.blend, beforeSeam: false, incoming: 0.7 },
+      },
+    });
+    if (afterSeam) afterSeam.release();
+    const [fixedLeft, movingRight] = sideLayers(requests[3]!);
+    expect(fixedLeft[0]?.imageFilters?.reuseToken).toBeDefined();
+    expect(fixedLeft[0]?.imageFilters?.reuseToken).not.toBe(token1);
+    expect(movingRight[0]?.imageFilters?.reuseToken).toBeUndefined();
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('excludes other render routes from fixed GL source reuse', async () => {
+  const f = fixture();
+  const base = await dissolveInput(f);
+  const selection = createGlTransitionSelection('BowTie')!;
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const glPlan = { ...timing, type: 'gl' as const, selection, easing: 'LINEAR' as const };
+  const fadePlan = { ...timing, type: 'fade-black' as const, color: '#000000' };
+  const sharpenScene: PreviewScene = {
+    ...scene,
+    sourceFilters: { version: 1, filters: [createSourceImageFilter('sharpen', 's')] },
+  };
+  const presented: Parameters<GpuPreviewRenderer['render']>[0][] = [];
+  const prepared: Parameters<NonNullable<GpuPreviewRenderer['preparePipelines']>>[0][] = [];
+  const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    presented.push(request);
+  });
+  const preparePipelines = vi.fn(
+    async (request: Parameters<NonNullable<GpuPreviewRenderer['preparePipelines']>>[0]) => {
+      prepared.push(request);
+    }
+  );
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    preparePipelines,
+    createSurface: () => ({ canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() }),
+  });
+  const acquireOutput = () => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: { canvas, present, dispose: vi.fn() }, release: vi.fn() };
+  };
+  const samplingSpy = vi
+    .spyOn(sourceSampling, 'prepareReviewExportSourceSampling')
+    .mockResolvedValue(null);
+  io.render.mockImplementation(
+    async ({ output }) =>
+      ({
+        width: output.width,
+        height: output.height,
+        close: vi.fn(),
+      }) as unknown as ImageBitmap
+  );
+  try {
+    const glTransition = { ...base.transition, blend: { ...base.transition.blend, plan: glPlan } };
+    const glBase = {
+      ...base,
+      scene: sharpenScene,
+      geometry: reviewPresentedGeometry(sharpenScene, dimensions, 1.8),
+      transition: glTransition,
+    };
+    await f.owner.render(glBase);
+    expect(
+      collectFilteredLayers(io.render.mock.calls[0]![0].layers).every(
+        (layer) => layer.imageFilters?.reuseToken === undefined
+      )
+    ).toBe(true);
+
+    await f.owner.prepareBoundaryPipelines(glBase);
+    expect(
+      collectFilteredLayers(prepared[0]!.layers).every(
+        (layer) => layer.imageFilters?.reuseToken === undefined
+      )
+    ).toBe(true);
+
+    const frameSize = { displayWidth: scene.source.width, displayHeight: scene.source.height };
+    Object.assign(f.frame, frameSize);
+    Object.assign(base.transition.frames.right.toVideoFrame(), frameSize);
+    const exportOut = await f.owner.renderPresentation({
+      ...glBase,
+      acquireOutput,
+      exportEnhancer: { withEnhancedRegion: vi.fn(), dispose: vi.fn() },
+      sourceSample: { timestamp: 1.8, draw: vi.fn() },
+    });
+    if (exportOut) exportOut.release();
+    const dissolveOut = await f.owner.renderPresentation({
+      ...glBase,
+      transition: base.transition,
+      acquireOutput,
+    });
+    if (dissolveOut) dissolveOut.release();
+    const fadeOut = await f.owner.renderPresentation({
+      ...glBase,
+      transition: { ...base.transition, blend: { ...base.transition.blend, plan: fadePlan } },
+      acquireOutput,
+    });
+    if (fadeOut) fadeOut.release();
+    const rendersBeforeAnnotation = io.render.mock.calls.length;
+    const annotatedOut = await f.owner.renderPresentation({
+      ...glBase,
+      annotations: borrowedAnnotations().annotations,
+      acquireOutput,
+    });
+    expect(io.render.mock.calls.length).toBeGreaterThan(rendersBeforeAnnotation);
+    if (annotatedOut) annotatedOut.release();
+
+    expect(presented).toHaveLength(4);
+    for (const req of presented) {
+      expect(
+        collectFilteredLayers(req.layers).every(
+          (layer) => layer.imageFilters?.reuseToken === undefined
+        )
+      ).toBe(true);
+    }
+  } finally {
+    samplingSpy.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('forwards static-program reuse only for live playback presentation without transitions or export', async () => {
+  const f = fixture();
+  const base = await dissolveInput(f);
+  const { color: _color, ...timing } = base.transition.blend.plan;
+  const fadePlan = { ...timing, type: 'fade-black' as const, color: '#000000' };
+  const filterScene: PreviewScene = {
+    ...scene,
+    sourceFilters: {
+      version: 1,
+      filters: [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')],
+    },
+  };
+  const presented: Parameters<GpuPreviewRenderer['render']>[0][] = [];
+  const prepared: Parameters<NonNullable<GpuPreviewRenderer['preparePipelines']>>[0][] = [];
+  const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    presented.push(request);
+  });
+  const preparePipelines = vi.fn(
+    async (request: Parameters<NonNullable<GpuPreviewRenderer['preparePipelines']>>[0]) => {
+      prepared.push(request);
+    }
+  );
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    preparePipelines,
+    createSurface: () => ({ canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() }),
+  });
+  const acquireOutput = () => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: { canvas, present, dispose: vi.fn() }, release: vi.fn() };
+  };
+  const samplingSpy = vi
+    .spyOn(sourceSampling, 'prepareReviewExportSourceSampling')
+    .mockResolvedValue(null);
+  const token = Object.freeze({});
+  try {
+    const liveInput = {
+      ...f.input,
+      scene: filterScene,
+      geometry: reviewPresentedGeometry(filterScene, dimensions, 1.8),
+      freezeSampleIdentity: token,
+      acquireOutput,
+      playback: true,
+    };
+    const liveOut = await f.owner.renderPresentation(liveInput);
+    if (liveOut) liveOut.release();
+    const liveFiltered = collectFilteredLayers(presented[0]!.layers);
+    expect(liveFiltered).toHaveLength(1);
+    expect(liveFiltered[0]?.imageFilters?.reuseToken).toBe(token);
+    expect(liveFiltered[0]?.imageFilters?.reuseMode).toBe('static-program');
+
+    const pausedOut = await f.owner.renderPresentation({ ...liveInput, playback: false });
+    if (pausedOut) pausedOut.release();
+    const noTokenOut = await f.owner.renderPresentation({
+      ...liveInput,
+      freezeSampleIdentity: undefined,
+    });
+    if (noTokenOut) noTokenOut.release();
+    Object.assign(f.frame, {
+      displayWidth: scene.source.width,
+      displayHeight: scene.source.height,
+    });
+    const exportOut = await f.owner.renderPresentation({
+      ...liveInput,
+      exportEnhancer: { withEnhancedRegion: vi.fn(), dispose: vi.fn() },
+      sourceSample: { timestamp: 1.8, draw: vi.fn() },
+    });
+    if (exportOut) exportOut.release();
+    const fadeOut = await f.owner.renderPresentation({
+      ...liveInput,
+      transition: { ...base.transition, blend: { ...base.transition.blend, plan: fadePlan } },
+    });
+    if (fadeOut) fadeOut.release();
+
+    for (const req of presented.slice(1)) {
+      const filtered = collectFilteredLayers(req.layers);
+      expect(filtered.every((layer) => layer.imageFilters?.reuseToken === undefined)).toBe(true);
+      expect(filtered.every((layer) => layer.imageFilters?.reuseMode === undefined)).toBe(true);
+    }
+
+    await f.owner.render({
+      ...f.input,
+      scene: filterScene,
+      geometry: reviewPresentedGeometry(filterScene, dimensions, 1.8),
+      freezeSampleIdentity: token,
+    });
+    expect(
+      collectFilteredLayers(io.render.mock.calls[0]![0].layers).every(
+        (layer) => layer.imageFilters?.reuseToken === undefined
+      )
+    ).toBe(true);
+
+    await f.owner.prepareBoundaryPipelines({
+      ...f.input,
+      scene: filterScene,
+      geometry: reviewPresentedGeometry(filterScene, dimensions, 1.8),
+      freezeSampleIdentity: token,
+    });
+    expect(
+      collectFilteredLayers(prepared[0]!.layers).every(
+        (layer) => layer.imageFilters?.reuseToken === undefined
+      )
+    ).toBe(true);
+  } finally {
+    samplingSpy.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('warms raster effects once after first surface present when opted in with a magnify cue', async () => {
+  const magnifyScene: PreviewScene = {
+    ...scene,
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.70925,
+        start: 1.25925,
+        end: 2.0,
+      },
+    ],
+  };
+  const presentGate = Promise.withResolvers<void>();
+  const present = vi.fn(() => presentGate.promise);
+  const warmRasterEffectsPipeline = vi.fn();
+  const createSurface = vi.fn((canvas: HTMLCanvasElement) => ({
+    canvas,
+    present,
+    dispose: vi.fn(),
+  }));
+  const f = fixture();
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface,
+    warmRasterEffectsPipeline,
+  });
+  const acquireOutput = vi.fn(
+    (_size: { width: number; height: number }, provider: GpuPreviewRenderer) => {
+      const canvas = {} as HTMLCanvasElement;
+      return { canvas, surface: provider.createSurface!(canvas), release: vi.fn() };
+    }
+  );
+  const optedIn = createReviewGpuPreview({
+    resources: f.resources,
+    reserve: f.resources.bytes.bind(null, 'gpu'),
+    allowEarlyEffectsWarm: true,
+  });
+  try {
+    const pending = optedIn.renderPresentation({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+      acquireOutput,
+      playback: true,
+    });
+    await vi.waitFor(() => expect(present).toHaveBeenCalledOnce());
+    expect(warmRasterEffectsPipeline).not.toHaveBeenCalled();
+    presentGate.resolve();
+    const first = await pending;
+    expect(first).not.toBe(false);
+    if (first) first.release();
+    expect(warmRasterEffectsPipeline).toHaveBeenCalledOnce();
+
+    present.mockResolvedValue(undefined);
+    const second = await optedIn.renderPresentation({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0.1),
+      sourceTime: 0.1,
+      acquireOutput,
+      playback: true,
+    });
+    if (second) second.release();
+    expect(warmRasterEffectsPipeline).toHaveBeenCalledOnce();
+  } finally {
+    optedIn.dispose();
+    f.owner.dispose();
+  }
+});
+
+it('skips early raster-effects warm-up for generic, bitmap, export, and unreachable cues', async () => {
+  const magnifyScene: PreviewScene = {
+    ...scene,
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.70925,
+        start: 1.25925,
+        end: 2.0,
+      },
+    ],
+  };
+  const present = vi.fn(async () => undefined);
+  const warmRasterEffectsPipeline = vi.fn();
+  const preparePipelines = vi.fn(async () => {});
+  const createSurface = vi.fn((canvas: HTMLCanvasElement) => ({
+    canvas,
+    present,
+    dispose: vi.fn(),
+  }));
+  const f = fixture();
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface,
+    preparePipelines,
+    warmRasterEffectsPipeline,
+  });
+  const acquireOutput = vi.fn(
+    (_size: { width: number; height: number }, provider: GpuPreviewRenderer) => {
+      const canvas = {} as HTMLCanvasElement;
+      return { canvas, surface: provider.createSurface!(canvas), release: vi.fn() };
+    }
+  );
+  const generic = createReviewGpuPreview({
+    resources: f.resources,
+    reserve: f.resources.bytes.bind(null, 'gpu'),
+  });
+  const optedIn = createReviewGpuPreview({
+    resources: f.resources,
+    reserve: f.resources.bytes.bind(null, 'gpu'),
+    allowEarlyEffectsWarm: true,
+  });
+  const samplingSpy = vi
+    .spyOn(sourceSampling, 'prepareReviewExportSourceSampling')
+    .mockResolvedValue(null);
+  try {
+    const genericOut = await generic.renderPresentation({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+      acquireOutput,
+    });
+    if (genericOut) genericOut.release();
+
+    await optedIn.render({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+    });
+    await optedIn.prepareBoundaryPipelines({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+    });
+    Object.assign(f.frame, {
+      displayWidth: scene.source.width,
+      displayHeight: scene.source.height,
+    });
+    const exportOut = await optedIn.renderPresentation({
+      ...f.input,
+      scene: magnifyScene,
+      geometry: reviewPresentedGeometry(magnifyScene, dimensions, 0),
+      sourceTime: 0,
+      acquireOutput,
+      exportEnhancer: { withEnhancedRegion: vi.fn(), dispose: vi.fn() },
+      sourceSample: { timestamp: 0, draw: vi.fn() },
+    });
+    if (exportOut) exportOut.release();
+
+    const excludedClicks: PreviewScene['clicks'] = [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'ripple', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.5,
+        start: 1.0,
+        end: 2.0,
+      },
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.5,
+        start: 1.0,
+        end: 2.0,
+      },
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.5,
+        start: 1.5,
+        end: 1.5,
+      },
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.5,
+        start: 1.0,
+        end: 2.0,
+        gesture: { path: [{ time: 1.0, x: 0.5, y: 0.5 }] },
+      },
+    ];
+    for (const click of excludedClicks) {
+      const excluded: PreviewScene = { ...scene, clicks: [click] };
+      const out = await optedIn.renderPresentation({
+        ...f.input,
+        scene: excluded,
+        geometry: reviewPresentedGeometry(excluded, dimensions, 0),
+        sourceTime: 0,
+        acquireOutput,
+      });
+      if (out) out.release();
+    }
+    expect(warmRasterEffectsPipeline).not.toHaveBeenCalled();
+  } finally {
+    samplingSpy.mockRestore();
+    generic.dispose();
+    optedIn.dispose();
+    f.owner.dispose();
+  }
+});
+
+it('uses typed GPU Spotlight only for Gallery playback and keeps paused and bitmap masks stock', async () => {
+  const f = fixture();
+  const present = vi.fn(async (_request: { layers: readonly GpuPreviewLayer[] }) => {});
+  const createSurface = vi.fn(() => ({
+    canvas: {} as HTMLCanvasElement,
+    present,
+    dispose: vi.fn(),
+  }));
+  io.create.mockResolvedValue({
+    render: io.render,
+    createSurface,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+  });
+  const zoom = {
+    ...createQuickEditZoomRegion({ id: 'spot', at: 0, duration: 4 }),
+    transform: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    spotlight: {
+      effect: 'dim' as const,
+      area: { x: 0.2, y: 0.2, width: 0.4, height: 0.4 },
+      strength: 0.6,
+      blur: 0,
+      roundness: 8,
+      reveal: 'fade' as const,
+      exitReveal: 'fade' as const,
+    },
+  };
+  const spotlightScene: PreviewScene = { ...scene, zoomRegions: [zoom] };
+  const spotlightGeometry = reviewPresentedGeometry(spotlightScene, dimensions, 2);
+  vi.stubGlobal(
+    'Path2D',
+    class {
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+    }
+  );
+  f.allocate.mockImplementation((_role: string, size: { width: number; height: number }) => ({
+    canvas: { ...size },
+    context: {
+      translate: vi.fn(),
+      arc: vi.fn(),
+      moveTo: vi.fn(),
+      stroke: vi.fn(),
+      beginPath: vi.fn(),
+      roundRect: vi.fn(),
+      rect: vi.fn(),
+      clip: vi.fn(),
+      fill: vi.fn(),
+      fillRect: vi.fn(),
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      scale: vi.fn(),
+      drawImage: vi.fn(),
+      resetTransform: vi.fn(),
+      getImageData: vi.fn((_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+        width: w,
+        height: h,
+      })),
+      createImageData: vi.fn((w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+        width: w,
+        height: h,
+      })),
+      putImageData: vi.fn(),
+    },
+    release: f.released,
+  }));
+  const acquireOutput = vi.fn(() => ({
+    canvas: {} as HTMLCanvasElement,
+    surface: { canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() },
+    release: vi.fn(),
+  }));
+  const findSpotlightLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] => {
+    const found: GpuPreviewLayer[] = [];
+    for (const entry of layers) {
+      if (entry.cache?.key.startsWith('spotlight:')) found.push(entry);
+      if ('kind' in entry.source && entry.source.kind === 'group')
+        found.push(...findSpotlightLayers(entry.source.layers));
+    }
+    return found;
+  };
+  try {
+    const playing = await f.owner.renderPresentation({
+      ...f.input,
+      scene: spotlightScene,
+      geometry: spotlightGeometry,
+      acquireOutput,
+      playback: true,
+    });
+    expect(playing).not.toBe(false);
+    if (playing) playing.release();
+    const playingReq = present.mock.calls[0]![0];
+    const playingSpotlights = findSpotlightLayers(playingReq.layers);
+    expect(playingSpotlights).toHaveLength(1);
+    expect('kind' in playingSpotlights[0]!.source && playingSpotlights[0]!.source.kind).toBe(
+      'spotlight-dim'
+    );
+    expect(playingSpotlights[0]!.cache?.key).toMatch(/:gpu-dim$/);
+
+    const paused = await f.owner.renderPresentation({
+      ...f.input,
+      scene: spotlightScene,
+      geometry: spotlightGeometry,
+      acquireOutput,
+      playback: false,
+    });
+    expect(paused).not.toBe(false);
+    if (paused) paused.release();
+    const pausedReq = present.mock.calls[1]![0];
+    const pausedSpotlights = findSpotlightLayers(pausedReq.layers);
+    expect(pausedSpotlights).toHaveLength(1);
+    expect('kind' in pausedSpotlights[0]!.source).toBe(false);
+    expect(pausedSpotlights[0]!.cache?.key).toMatch(/:dim$/);
+    expect(pausedSpotlights[0]!.cache?.key).not.toBe(playingSpotlights[0]!.cache?.key);
+
+    await f.owner.render({
+      ...f.input,
+      scene: spotlightScene,
+      geometry: spotlightGeometry,
+    });
+    const bitmapReq = io.render.mock.calls[0]![0] as { layers: readonly GpuPreviewLayer[] };
+    const bitmapSpotlights = findSpotlightLayers(bitmapReq.layers);
+    expect(bitmapSpotlights).toHaveLength(1);
+    expect('kind' in bitmapSpotlights[0]!.source).toBe(false);
+    expect(bitmapSpotlights[0]!.cache?.key).toBe(pausedSpotlights[0]!.cache?.key);
+  } finally {
+    vi.unstubAllGlobals();
+    f.owner.dispose();
+  }
+});
+
+it('switches GPU style at exact boundaries and scopes frozen filter reuse tokens', async () => {
+  const f = fixture();
+  const baseFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'base-blur')],
+  };
+  const styleFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('sepia', 'style-sepia')],
+  };
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'gpu-style',
+    placement: { start: 2, end: 4, visualAnchor: anchorReviewVisualSource({ start: 2, end: 4 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'image',
+        assetId: 'asset:style',
+        imageFit: 'cover',
+        layout: { padding: 40, cornerRadius: 12 },
+      },
+      sourceFilters: styleFilter,
+    },
+  })!;
+  const styledScene: PreviewScene = {
+    ...scene,
+    background: {
+      enabled: true,
+      type: 'image',
+      assetId: 'asset:base',
+      imageFit: 'cover',
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+    windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Base' },
+    sourceFilters: baseFilter,
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const baseImage = { width: 320, height: 180 } as ImageBitmap;
+  const styleImage = { width: 160, height: 90 } as ImageBitmap;
+  const baseHeader = { width: 320, height: 24 } as ImageBitmap;
+  const presented: Parameters<GpuPreviewRenderer['render']>[0][] = [];
+  const present = vi.fn(async (request: Parameters<GpuPreviewRenderer['render']>[0]) => {
+    presented.push(request);
+  });
+  io.create.mockResolvedValue({
+    render: io.render,
+    dispose: io.dispose,
+    allocatedBytes: 0,
+    createSurface: () => ({ canvas: {} as HTMLCanvasElement, present, dispose: vi.fn() }),
+  });
+  const acquireOutput = () => {
+    const canvas = {} as HTMLCanvasElement;
+    return { canvas, surface: { canvas, present, dispose: vi.fn() }, release: vi.fn() };
+  };
+  const findFiltered = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      ...(layer.imageFilters ? [layer] : []),
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findFiltered(layer.source.layers)
+        : []),
+    ]);
+  const findHeader = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      ...(layer.cache?.key === 'header' ? [layer] : []),
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findHeader(layer.source.layers)
+        : []),
+    ]);
+  const freezeToken = Object.freeze({});
+  const styleResources = {
+    backgrounds: new Map<string, ImageBitmap>([
+      ['asset:base', baseImage],
+      ['asset:style', styleImage],
+    ]),
+    headers: new Map<string, ImageBitmap>(),
+  };
+  try {
+    for (const time of [1.9, 2, 3, 4]) {
+      const resolved =
+        time >= 2 && time < 4
+          ? {
+              ...styledScene,
+              background: resolveQuickEditSourceStyleAppearance(styledScene, style).background,
+              windowHeader: undefined,
+              sourceFilters: style.sourceFilters,
+            }
+          : styledScene;
+      const out = await f.owner.renderPresentation({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(resolved, dimensions, time),
+        image: baseImage,
+        header: baseHeader,
+        styleResources,
+        freezeSampleIdentity: freezeToken,
+        acquireOutput,
+        playback: true,
+      });
+      expect(out).not.toBe(false);
+      if (out) out.release();
+    }
+    const filtered = presented.map((req) => findFiltered(req.layers)[0]!);
+    expect(style.sourceFilters).toBeDefined();
+    expect(filtered[0]!.imageFilters?.stack).toBe(baseFilter);
+    expect(filtered[1]!.imageFilters?.stack).toBe(style.sourceFilters);
+    expect(filtered[2]!.imageFilters?.stack).toBe(style.sourceFilters);
+    expect(filtered[2]!.imageFilters?.stack).toBe(filtered[1]!.imageFilters?.stack);
+    expect(filtered[1]!.imageFilters?.stack).not.toBe(baseFilter);
+    expect(filtered[3]!.imageFilters?.stack).toBe(baseFilter);
+
+    // Same frozen PTS across a style boundary gets distinct reuse tokens, while repeated ticks
+    // inside one style share the token.
+    expect(filtered[0]!.imageFilters?.reuseMode).toBe('static-program');
+    expect(filtered[1]!.imageFilters?.reuseMode).toBe('static-program');
+    expect(filtered[1]!.imageFilters?.reuseToken).not.toBe(filtered[0]!.imageFilters?.reuseToken);
+    expect(filtered[2]!.imageFilters?.reuseToken).toBe(filtered[1]!.imageFilters?.reuseToken);
+    expect(filtered[3]!.imageFilters?.reuseToken).toBe(filtered[0]!.imageFilters?.reuseToken);
+
+    // Header appears on base frames (1.9, 4.0) and is absent inside the style slice (2.0, 3.0).
+    expect(findHeader(presented[0]!.layers)).toHaveLength(1);
+    expect(findHeader(presented[1]!.layers)).toHaveLength(0);
+    expect(findHeader(presented[2]!.layers)).toHaveLength(0);
+    expect(findHeader(presented[3]!.layers)).toHaveLength(1);
+
+    // Painter received baseImage at 1.9, styleImage at 2.0 (reused at 3.0), and baseImage again at 4.0.
+    // fixture() shares f.input.painter.draw across created painters via vi.fn(painter.draw),
+    // so read the shared spy once.
+    const drawnImages = f.input.painter.draw.mock.calls.map(([, paint]) => paint.image);
+    expect(drawnImages).toEqual([baseImage, styleImage, baseImage]);
+    expect(drawnImages[0]).toBe(baseImage);
+    expect(drawnImages[1]).toBe(styleImage);
+    expect(drawnImages[2]).toBe(baseImage);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('renders distinct styled endpoints on both sides of a GPU GL scene transition', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, []);
+  const styleFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('monochrome', 'right-mono')],
+  };
+  const style = createQuickEditSourceStyle({
+    id: 'gpu-right-style',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 60, cornerRadius: 16 },
+      },
+      sourceFilters: styleFilter,
+    },
+  })!;
+  const styledScene: PreviewScene = {
+    ...scene,
+    background: {
+      enabled: true,
+      type: 'solid',
+      color: '#111111ff',
+      layout: { padding: 8, cornerRadius: 4 },
+    },
+    windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Base' },
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'gl-join',
+      type: 'gl',
+      selection: createGlTransitionSelection('BowTie')!,
+      easing: 'LINEAR',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  const rightFrame = {
+    timestamp: 4_000_000,
+    close: vi.fn(),
+  } as unknown as VideoFrame;
+  const leftSample = { timestamp: 1.8, draw: vi.fn(), close: vi.fn(), toVideoFrame: () => f.frame };
+  const rightSample = {
+    timestamp: 4,
+    draw: vi.fn(),
+    close: vi.fn(),
+    toVideoFrame: () => rightFrame,
+  };
+  const baseHeader = { width: 320, height: 24 } as ImageBitmap;
+  try {
+    const rendered = await f.owner.render({
+      ...f.input,
+      scene: styledScene,
+      geometry: reviewPresentedGeometry(styledScene, dimensions, 1.8),
+      sourceTime: 1.8,
+      header: baseHeader,
+      transition: {
+        blend,
+        frames: { left: leftSample, right: rightSample },
+      },
+    });
+    expect(rendered).toBe(true);
+    const request = io.render.mock.calls[0]![0] as { layers: readonly GpuPreviewLayer[] };
+    const glGroup = request.layers[0]!.source;
+    if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+    expect(glGroup.composition?.kind).toBe('gl-transition');
+    expect(glGroup.layers).toHaveLength(2);
+    const leftEndpoint = glGroup.layers[0]!.source;
+    const rightEndpoint = glGroup.layers[1]!.source;
+    if (
+      !('kind' in leftEndpoint && leftEndpoint.kind === 'group') ||
+      !('kind' in rightEndpoint && rightEndpoint.kind === 'group')
+    )
+      throw new Error('Expected endpoint groups');
+    const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+      layers.flatMap((layer) => [
+        layer,
+        ...('kind' in layer.source && layer.source.kind === 'group'
+          ? findLayers(layer.source.layers)
+          : []),
+      ]);
+    const leftAll = findLayers(leftEndpoint.layers);
+    const rightAll = findLayers(rightEndpoint.layers);
+    // Left endpoint (1.8) has base header and no filter; right endpoint (2.0) has no header and styleFilter.
+    expect(leftAll.some((layer) => layer.cache?.key === 'header')).toBe(true);
+    expect(rightAll.some((layer) => layer.cache?.key === 'header')).toBe(false);
+    expect(leftAll.some((layer) => layer.imageFilters !== undefined)).toBe(false);
+    expect(style.sourceFilters).toBeDefined();
+    const rightFiltered = rightAll.find((layer) => layer.imageFilters);
+    expect(rightFiltered?.imageFilters?.stack).toBe(style.sourceFilters);
+    // Right endpoint evaluates its source filters at the right endpoint's resultTime (2.0), not left's (1.8).
+    expect(rightFiltered?.imageFilters?.projectTime).toBe(2);
+    // Right endpoint has heavier padding, so its video layer rect is narrower than left endpoint's.
+    const leftVideo = leftAll.find((layer) => layer.source === f.frame)!;
+    const rightVideo = rightAll.find((layer) => layer.source === rightFrame)!;
+    expect(rightVideo.rect.width).toBeLessThan(leftVideo.rect.width);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('renders distinct Magnify-backed local headers on GPU scene transition endpoints', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'gpu-header-style',
+    placement: { start: 1, end: 6, visualAnchor: anchorReviewVisualSource({ start: 1, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 24, cornerRadius: 8 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Local' },
+    },
+  })!;
+  const styledScene: PreviewScene = {
+    ...scene,
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const magnifyScene: PreviewScene = {
+    ...styledScene,
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 2.0,
+        start: 1.8,
+        end: 2.4,
+      },
+    ],
+  };
+  const styleAppearance = resolveQuickEditSourceStyleAppearance(styledScene, style);
+  const leftHeaderKey = reviewPreviewHeaderKeyForAppearance(
+    styledScene,
+    styleAppearance,
+    dimensions
+  )!;
+  const rightHeaderKey = reviewPreviewHeaderKeyForAppearance(
+    magnifyScene,
+    styleAppearance,
+    dimensions
+  )!;
+  expect(rightHeaderKey).not.toBe(leftHeaderKey);
+
+  const leftHeaderBitmap = { width: 320, height: 24 } as ImageBitmap;
+  const rightHeaderBitmap = { width: 512, height: 38 } as ImageBitmap;
+  const styleResources = {
+    backgrounds: new Map<string, ImageBitmap>(),
+    headers: new Map<string, ImageBitmap>([
+      [leftHeaderKey, leftHeaderBitmap],
+      [rightHeaderKey, rightHeaderBitmap],
+    ]),
+  };
+  const blend = reviewCutTransitionAt(1.8, [
+    {
+      id: 'gl-magnify-join',
+      type: 'gl',
+      selection: createGlTransitionSelection('BowTie')!,
+      easing: 'LINEAR',
+      seam: 2,
+      before: 1,
+      after: 1,
+      left: { start: 0, end: 2 },
+      right: { start: 4, end: 8 },
+    },
+  ])!;
+  Object.assign(f.frame, { timestamp: 1_800_000 });
+  const rightFrame = { timestamp: 4_000_000, close: vi.fn() } as unknown as VideoFrame;
+  const leftSample = { timestamp: 1.8, draw: vi.fn(), close: vi.fn(), toVideoFrame: () => f.frame };
+  const rightSample = {
+    timestamp: 4,
+    draw: vi.fn(),
+    close: vi.fn(),
+    toVideoFrame: () => rightFrame,
+  };
+  const sceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+    sourceTime >= 4 ? magnifyScene : styledScene
+  );
+  try {
+    const rendered = await f.owner.render({
+      ...f.input,
+      scene: styledScene,
+      geometry: reviewPresentedGeometry(styledScene, dimensions, 1.8),
+      sourceTime: 1.8,
+      styleResources,
+      sceneAt,
+      transition: { blend, frames: { left: leftSample, right: rightSample } },
+    });
+    expect(rendered).toBe(true);
+    const request = io.render.mock.calls[0]![0] as { layers: readonly GpuPreviewLayer[] };
+    const glGroup = request.layers[0]!.source;
+    if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+    const [leftLayer, rightLayer] = glGroup.layers;
+    if (
+      !('kind' in leftLayer!.source && leftLayer!.source.kind === 'group') ||
+      !('kind' in rightLayer!.source && rightLayer!.source.kind === 'group')
+    )
+      throw new Error('Expected endpoint groups');
+    const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+      layers.flatMap((layer) => [
+        layer,
+        ...('kind' in layer.source && layer.source.kind === 'group'
+          ? findLayers(layer.source.layers)
+          : []),
+      ]);
+    const leftHeader = findLayers(leftLayer!.source.layers).find(
+      (layer) => layer.source === leftHeaderBitmap
+    );
+    const rightHeader = findLayers(rightLayer!.source.layers).find(
+      (layer) => layer.source === rightHeaderBitmap
+    );
+    expect(leftHeader).toBeDefined();
+    expect(rightHeader).toBeDefined();
+    expect(leftHeader!.cache?.key).not.toBe(rightHeader!.cache?.key);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('uses decoded source timestamps for GPU transition sides and history', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, []);
+  const style = createQuickEditSourceStyle({
+    id: 'gpu-sample-clock-style',
+    placement: { start: 0, end: 6, visualAnchor: anchorReviewVisualSource({ start: 0, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 24, cornerRadius: 8 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Local' },
+    },
+  })!;
+  const styledScene: PreviewScene = {
+    ...scene,
+    windowHeader: { ...DEFAULT_WINDOW_HEADER, style: 'macos', title: 'Base' },
+    sourceStyles: projectQuickEditSourceStyles([style], segments),
+  };
+  const magnifyScene: PreviewScene = {
+    ...styledScene,
+    clicks: [
+      {
+        settings: { ...REVIEW_CLICK_DEFAULT, effect: 'magnify', magnification: 1.6 },
+        point: { x: 0.5, y: 0.5 },
+        anchor: 1.2,
+        start: 1.0,
+        end: 1.6,
+      },
+    ],
+  };
+  const styleAppearance = resolveQuickEditSourceStyleAppearance(styledScene, style);
+  const plainStyleHeaderKey = reviewPreviewHeaderKeyForAppearance(
+    styledScene,
+    styleAppearance,
+    dimensions
+  )!;
+  const magnifyStyleHeaderKey = reviewPreviewHeaderKeyForAppearance(
+    magnifyScene,
+    styleAppearance,
+    dimensions
+  )!;
+  expect(magnifyStyleHeaderKey).not.toBe(plainStyleHeaderKey);
+
+  const baseHeader = { width: 320, height: 24 } as ImageBitmap;
+  const plainStyleHeader = { width: 320, height: 26 } as ImageBitmap;
+  const magnifyStyleHeader = { width: 512, height: 38 } as ImageBitmap;
+  const styleResources = {
+    backgrounds: new Map<string, ImageBitmap>(),
+    headers: new Map<string, ImageBitmap>([
+      [plainStyleHeaderKey, plainStyleHeader],
+      [magnifyStyleHeaderKey, magnifyStyleHeader],
+    ]),
+  };
+  const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      layer,
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findLayers(layer.source.layers)
+        : []),
+    ]);
+  const readEndpoints = (callIndex: number) => {
+    const request = io.render.mock.calls[callIndex]![0] as { layers: readonly GpuPreviewLayer[] };
+    const glGroup = request.layers[0]!.source;
+    if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+    const [leftLayer, rightLayer] = glGroup.layers;
+    if (
+      !('kind' in leftLayer!.source && leftLayer!.source.kind === 'group') ||
+      !('kind' in rightLayer!.source && rightLayer!.source.kind === 'group')
+    )
+      throw new Error('Expected endpoint groups');
+    return [findLayers(leftLayer!.source.layers), findLayers(rightLayer!.source.layers)] as const;
+  };
+
+  // Real WebM PTS 1.001 truncates to 1_000_999 us (1.000999 s) on native VideoFrame.
+  const truncatedUs = Math.trunc(1.001 * 1e6);
+  expect(truncatedUs / 1e6).toBe(1.000999);
+  Object.assign(f.frame, { timestamp: truncatedUs });
+
+  try {
+    // 1) After seam, right range starts at exact half-open 1.001: authoritative sourceSample (1.001)
+    // is admitted instead of falling back to rightSample (1.05) or reading history at 1.000999.
+    const afterSeamBlend = reviewCutTransitionAt(1.2, [
+      {
+        id: 'gl-after-seam-clock',
+        type: 'gl',
+        selection: createGlTransitionSelection('BowTie')!,
+        easing: 'LINEAR',
+        seam: 1,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 1 },
+        right: { start: 1.001, end: 5 },
+      },
+    ])!;
+    const leftRetainedAfter = { timestamp: 950_000, close: vi.fn() } as unknown as VideoFrame;
+    const rightRetainedAfter = { timestamp: 1_050_000, close: vi.fn() } as unknown as VideoFrame;
+    const leftSampleAfter = {
+      timestamp: 0.95,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => leftRetainedAfter,
+    };
+    const rightSampleAfter = {
+      timestamp: 1.05,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => rightRetainedAfter,
+    };
+    const afterSceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+      sourceTime >= 1.001 && sourceTime < 1.05 ? magnifyScene : styledScene
+    );
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(styledScene, dimensions, 1.2),
+        sourceTime: 1.001,
+        sourceSample: { timestamp: 1.001, draw: vi.fn() },
+        header: baseHeader,
+        styleResources,
+        sceneAt: afterSceneAt,
+        transition: {
+          blend: afterSeamBlend,
+          frames: { left: leftSampleAfter, right: rightSampleAfter },
+        },
+      })
+    ).toBe(true);
+    expect(afterSceneAt.mock.calls.map(([, sourceTime]) => sourceTime)).toEqual([0.95, 1.001]);
+    const [afterLeft, afterRight] = readEndpoints(0);
+    expect(afterLeft.some((layer) => layer.source === leftRetainedAfter)).toBe(true);
+    expect(afterRight.some((layer) => layer.source === f.frame)).toBe(true);
+    expect(afterRight.some((layer) => layer.source === rightRetainedAfter)).toBe(false);
+    expect(afterLeft.some((layer) => layer.source === plainStyleHeader)).toBe(true);
+    expect(afterRight.some((layer) => layer.source === magnifyStyleHeader)).toBe(true);
+    expect(afterRight.some((layer) => layer.source === baseHeader)).toBe(false);
+
+    // 2) Before seam, left range ends at exact half-open 1.001: authoritative sourceSample (1.001)
+    // is excluded so GPU uses leftSample (0.99) and never reads a third history at 1.000999.
+    const beforeSeamBlend = reviewCutTransitionAt(0.8, [
+      {
+        id: 'gl-before-seam-clock',
+        type: 'gl',
+        selection: createGlTransitionSelection('BowTie')!,
+        easing: 'LINEAR',
+        seam: 1,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 1.001 },
+        right: { start: 4, end: 8 },
+      },
+    ])!;
+    const leftRetainedBefore = { timestamp: 990_000, close: vi.fn() } as unknown as VideoFrame;
+    const rightRetainedBefore = { timestamp: 4_000_000, close: vi.fn() } as unknown as VideoFrame;
+    const leftSampleBefore = {
+      timestamp: 0.99,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => leftRetainedBefore,
+    };
+    const rightSampleBefore = {
+      timestamp: 4,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => rightRetainedBefore,
+    };
+    const beforeSceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+      sourceTime === 0.99 ? magnifyScene : styledScene
+    );
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(styledScene, dimensions, 0.8),
+        sourceTime: 1.001,
+        sourceSample: { timestamp: 1.001, draw: vi.fn() },
+        header: baseHeader,
+        styleResources,
+        sceneAt: beforeSceneAt,
+        transition: {
+          blend: beforeSeamBlend,
+          frames: { left: leftSampleBefore, right: rightSampleBefore },
+        },
+      })
+    ).toBe(true);
+    expect(beforeSceneAt.mock.calls.map(([, sourceTime]) => sourceTime)).toEqual([0.99, 4]);
+    const [beforeLeft, beforeRight] = readEndpoints(1);
+    expect(beforeLeft.some((layer) => layer.source === leftRetainedBefore)).toBe(true);
+    expect(beforeLeft.some((layer) => layer.source === f.frame)).toBe(false);
+    expect(beforeRight.some((layer) => layer.source === rightRetainedBefore)).toBe(true);
+    expect(beforeLeft.some((layer) => layer.source === magnifyStyleHeader)).toBe(true);
+    expect(beforeLeft.some((layer) => layer.source === baseHeader)).toBe(false);
+    expect(beforeRight.some((layer) => layer.source === plainStyleHeader)).toBe(true);
+
+    // 3) Direct callers without sourceSample retain native frame.timestamp / 1e6 fallback.
+    const fallbackRejectedSceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+      sourceTime >= 1.001 && sourceTime < 1.05 ? magnifyScene : styledScene
+    );
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(styledScene, dimensions, 1.2),
+        sourceTime: 1.000999,
+        header: baseHeader,
+        styleResources,
+        sceneAt: fallbackRejectedSceneAt,
+        transition: {
+          blend: afterSeamBlend,
+          frames: { left: leftSampleAfter, right: rightSampleAfter },
+        },
+      })
+    ).toBe(true);
+    expect(fallbackRejectedSceneAt.mock.calls.map(([, sourceTime]) => sourceTime)).toEqual([
+      0.95, 1.05,
+    ]);
+    const [, fallbackRejectedRight] = readEndpoints(2);
+    expect(fallbackRejectedRight.some((layer) => layer.source === rightRetainedAfter)).toBe(true);
+    expect(fallbackRejectedRight.some((layer) => layer.source === plainStyleHeader)).toBe(true);
+
+    Object.assign(f.frame, { timestamp: 1_001_000 });
+    const fallbackAdmittedSceneAt = vi.fn(async (_resultTime: number, sourceTime: number) =>
+      sourceTime >= 1.001 && sourceTime < 1.05 ? magnifyScene : styledScene
+    );
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: styledScene,
+        geometry: reviewPresentedGeometry(styledScene, dimensions, 1.2),
+        sourceTime: 1.001,
+        header: baseHeader,
+        styleResources,
+        sceneAt: fallbackAdmittedSceneAt,
+        transition: {
+          blend: afterSeamBlend,
+          frames: { left: leftSampleAfter, right: rightSampleAfter },
+        },
+      })
+    ).toBe(true);
+    expect(fallbackAdmittedSceneAt.mock.calls.map(([, sourceTime]) => sourceTime)).toEqual([
+      0.95, 1.001,
+    ]);
+    const [, fallbackAdmittedRight] = readEndpoints(3);
+    expect(fallbackAdmittedRight.some((layer) => layer.source === f.frame)).toBe(true);
+    expect(fallbackAdmittedRight.some((layer) => layer.source === magnifyStyleHeader)).toBe(true);
+    expect(fallbackAdmittedRight.some((layer) => layer.source === baseHeader)).toBe(false);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('renders WebGPU style dissolve, fade-black, and GL transitions reusing one presented VideoFrame', async () => {
+  const f = fixture();
+  const paintText = vi
+    .spyOn(annotationText, 'drawReviewAnnotationText')
+    .mockImplementation(() => {});
+  const segments = buildReviewTimeMap(10, []);
+  const glSelection = createGlTransitionSelection('BowTie')!;
+  const styleFilter = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'gpu-style-blur')],
+  };
+  const baseBg = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const makeStyledScene = (
+    enter: NonNullable<Parameters<typeof createQuickEditSourceStyle>[0]['enter']>
+  ): PreviewScene => {
+    const style = createQuickEditSourceStyle({
+      id: 'gpu-edge-style',
+      placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#224466ff',
+          layout: { padding: 64, cornerRadius: 16 },
+        },
+        sourceFilters: styleFilter,
+      },
+      enter,
+    })!;
+    return {
+      ...scene,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([style], segments),
+    };
+  };
+  const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      layer,
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findLayers(layer.source.layers)
+        : []),
+    ]);
+
+  try {
+    // 1. Dissolve: 2 endpoint groups, same VideoFrame, incoming opacity = progress.
+    const dissolveScene = makeStyledScene({ type: 'dissolve', duration: 1 });
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: dissolveScene,
+        geometry: reviewPresentedGeometry(dissolveScene, dimensions, 2.25),
+        sourceTime: 2.25,
+      })
+    ).toBe(true);
+    const dissolveReq = io.render.mock.calls[0]![0] as { layers: readonly GpuPreviewLayer[] };
+    const dissolveGroup = dissolveReq.layers[0]!.source;
+    if (!('kind' in dissolveGroup && dissolveGroup.kind === 'group'))
+      throw new Error('Expected dissolve group');
+    expect(dissolveGroup.composition).toBeUndefined();
+    expect(dissolveGroup.layers).toHaveLength(2);
+    expect(dissolveGroup.layers[0]!.opacity).toBe(1);
+    expect(dissolveGroup.layers[1]!.opacity).toBeCloseTo(0.25, 6);
+    const [fromGroup, toGroup] = dissolveGroup.layers.map((l) => l.source);
+    if (
+      !('kind' in fromGroup! && fromGroup.kind === 'group') ||
+      !('kind' in toGroup! && toGroup.kind === 'group')
+    )
+      throw new Error('Expected endpoint groups');
+    const fromAll = findLayers(fromGroup.layers);
+    const toAll = findLayers(toGroup.layers);
+    expect(fromAll.find((l) => l.source === f.frame)?.imageFilters).toBeUndefined();
+    expect(toAll.find((l) => l.source === f.frame)?.imageFilters?.stack).toEqual(styleFilter);
+
+    // 2. GL: gl-transition composition with domain EASE_IN_OUT progress and deferred viewport text.
+    const glScene: PreviewScene = {
+      ...makeStyledScene({
+        type: 'gl',
+        duration: 1,
+        selection: glSelection,
+        easing: 'EASE_IN_OUT',
+      }),
+      annotationEffects: {
+        lane: {
+          enabled: true,
+          instances: [],
+          textClips: [createReviewAnnotationTextClip('title-1', 'Overlay', 0, 10, 0)],
+        },
+        snapshots: [],
+        segments,
+      },
+    };
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: glScene,
+        geometry: reviewPresentedGeometry(glScene, dimensions, 2.25),
+        sourceTime: 2.25,
+      })
+    ).toBe(true);
+    const glReq = io.render.mock.calls[1]![0] as { layers: readonly GpuPreviewLayer[] };
+    const glGroup = glReq.layers[0]!.source;
+    if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+    expect(glGroup.composition?.kind).toBe('gl-transition');
+    if (glGroup.composition?.kind === 'gl-transition') {
+      expect(glGroup.composition.selection).toEqual(glSelection);
+      expect(glGroup.composition.progress).toBeCloseTo(0.0625, 5);
+    }
+    // Viewport annotation text is deferred above the GL group.
+    expect(glReq.layers.length).toBeGreaterThan(1);
+    expect(paintText).toHaveBeenCalledTimes(1);
+
+    // 3. Fade-black: switches appearance at midpoint and overlays style-fade fill inside main before finish layers.
+    const fadeScene = makeStyledScene({ type: 'fade-black', duration: 1, color: '#223344' });
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: fadeScene,
+        geometry: reviewPresentedGeometry(fadeScene, dimensions, 2.25),
+        sourceTime: 2.25,
+      })
+    ).toBe(true);
+    const fadeBeforeReq = io.render.mock.calls[2]![0] as { layers: readonly GpuPreviewLayer[] };
+    const fadeBeforeGroup = fadeBeforeReq.layers[0]!.source;
+    if (!('kind' in fadeBeforeGroup && fadeBeforeGroup.kind === 'group'))
+      throw new Error('Expected fade group');
+    expect(fadeBeforeGroup.layers).toHaveLength(2);
+    expect(
+      findLayers(fadeBeforeGroup.layers).find((l) => l.source === f.frame)?.imageFilters
+    ).toBeUndefined();
+
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: fadeScene,
+        geometry: reviewPresentedGeometry(fadeScene, dimensions, 2.75),
+        sourceTime: 2.75,
+      })
+    ).toBe(true);
+    const fadeAfterReq = io.render.mock.calls[3]![0] as { layers: readonly GpuPreviewLayer[] };
+    const fadeAfterGroup = fadeAfterReq.layers[0]!.source;
+    if (!('kind' in fadeAfterGroup && fadeAfterGroup.kind === 'group'))
+      throw new Error('Expected fade group');
+    expect(fadeAfterGroup.layers).toHaveLength(2);
+    expect(
+      findLayers(fadeAfterGroup.layers).find((l) => l.source === f.frame)?.imageFilters?.stack
+    ).toEqual(styleFilter);
+  } finally {
+    paintText.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('validates GPU annotation density across Style transition endpoints and respects Cut precedence', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, []);
+  const baseBg = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const diffPaddingStyle = createQuickEditSourceStyle({
+    id: 'gpu-diff-pad',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 100, cornerRadius: 20 },
+      },
+    },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+  const samePaddingStyle = createQuickEditSourceStyle({
+    id: 'gpu-same-pad',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+    },
+    enter: { type: 'dissolve', duration: 1 },
+  })!;
+
+  const makeAnnotations = () => {
+    const densities: Array<{ width: number; height: number }> = [];
+    const prepareGpu = vi.fn(
+      async (_time: number, density: { content: { width: number; height: number } }) => {
+        densities.push({ ...density.content });
+        return {
+          independent: true,
+          entries: [],
+          retain: () => ({ release: vi.fn() }),
+          release: vi.fn(),
+        };
+      }
+    );
+    const annotations = {
+      maximumInFlight: 2 as const,
+      describe: vi.fn(() => []),
+      prepareGpu,
+      warmUpcomingGpu: vi.fn(),
+      cancelWarm: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as NonNullable<Parameters<typeof f.owner.render>[0]['annotations']>;
+    return { annotations, prepareGpu, densities };
+  };
+
+  try {
+    // Different padding -> different density -> prepareGpu called TWICE with distinct densities.
+    const diff = makeAnnotations();
+    const diffScene: PreviewScene = {
+      ...scene,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([diffPaddingStyle], segments),
+    };
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: diffScene,
+        geometry: reviewPresentedGeometry(diffScene, dimensions, 2.25),
+        sourceTime: 2.25,
+        annotations: diff.annotations,
+      })
+    ).toBe(true);
+    expect(diff.prepareGpu).toHaveBeenCalledTimes(2);
+    expect(diff.densities[0]!.width).not.toBe(diff.densities[1]!.width);
+
+    // Same padding -> identical density -> prepareGpu called ONCE (shared batch).
+    const same = makeAnnotations();
+    const sameScene: PreviewScene = {
+      ...scene,
+      background: baseBg,
+      sourceStyles: projectQuickEditSourceStyles([samePaddingStyle], segments),
+    };
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: sameScene,
+        geometry: reviewPresentedGeometry(sameScene, dimensions, 2.25),
+        sourceTime: 2.25,
+        annotations: same.annotations,
+      })
+    ).toBe(true);
+    expect(same.prepareGpu).toHaveBeenCalledTimes(1);
+
+    // Cut transition takes precedence over overlapping Style transition.
+    const cutBlend = reviewCutTransitionAt(2.25, [
+      {
+        id: 'gpu-cut-precedence',
+        type: 'dissolve',
+        seam: 2.5,
+        before: 0.5,
+        after: 0.5,
+        left: { start: 0, end: 2.5 },
+        right: { start: 4, end: 8 },
+      },
+    ])!;
+    Object.assign(f.frame, { timestamp: 2_250_000 });
+    const rightFrame = { timestamp: 4_000_000, close: vi.fn() } as unknown as VideoFrame;
+    const leftSample = {
+      timestamp: 2.25,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => f.frame,
+    };
+    const rightSample = {
+      timestamp: 4,
+      draw: vi.fn(),
+      close: vi.fn(),
+      toVideoFrame: () => rightFrame,
+    };
+    expect(
+      await f.owner.render({
+        ...f.input,
+        scene: diffScene,
+        geometry: reviewPresentedGeometry(diffScene, dimensions, 2.25),
+        sourceTime: 2.25,
+        transition: { blend: cutBlend, frames: { left: leftSample, right: rightSample } },
+      })
+    ).toBe(true);
+    const cutReq = io.render.mock.calls.at(-1)![0] as { layers: readonly GpuPreviewLayer[] };
+    const cutGroup = cutReq.layers[0]!.source;
+    if (!('kind' in cutGroup && cutGroup.kind === 'group')) throw new Error('Expected Cut group');
+    expect(cutGroup.layers).toHaveLength(2);
+    expect(cutGroup.layers[1]!.opacity).toBeCloseTo(cutBlend.incoming, 6);
+  } finally {
+    f.owner.dispose();
+  }
+});
+
+it('keeps ordered viewport packages and text fixed outside WebGPU Style fade, dissolve, and GL graphs', async () => {
+  const f = fixture();
+  const paintedText: string[] = [];
+  const paintText = vi
+    .spyOn(annotationText, 'drawReviewAnnotationText')
+    .mockImplementation((_context, clip) => {
+      paintedText.push(clip.text);
+    });
+  const segments = buildReviewTimeMap(10, []);
+  const glSelection = createGlTransitionSelection('BowTie')!;
+  const baseBg = {
+    enabled: true as const,
+    type: 'solid' as const,
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const contentInstance = {
+    id: 'gpu-content-pkg',
+    snapshotId: 'snap-1',
+    start: 0,
+    end: 10,
+    enabled: true,
+    attachment: 'content' as const,
+    order: 0,
+    transform: { x: 0.1, y: 0.1, width: 0.3, height: 0.2, rotation: 0 },
+    controls: {},
+  };
+  const viewportInstance = {
+    id: 'gpu-viewport-pkg',
+    snapshotId: 'snap-1',
+    start: 0,
+    end: 10,
+    enabled: true,
+    attachment: 'viewport' as const,
+    order: 1,
+    transform: { x: 0.2, y: 0.3, width: 0.35, height: 0.2, rotation: 0 },
+    controls: {},
+  };
+  const textBefore = createReviewAnnotationTextClip('gpu-vp-before', 'Before', 0, 10, 0);
+  const textAfter = createReviewAnnotationTextClip('gpu-vp-after', 'After', 0, 10, 2);
+  const captions: NonNullable<Parameters<typeof f.owner.render>[0]['captions']> = {
+    plan: {
+      conflicts: [],
+      cues: [
+        {
+          id: 'style-caption',
+          fragmentId: 'fragment',
+          start: 0,
+          end: 10,
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 30,
+          lines: ['Caption'],
+          pixels: 16,
+          padding: 2,
+          lineHeight: 18,
+          style: { position: 'bottom', fontSize: 0.04, color: '#ffffff', background: '#000000' },
+        },
+      ],
+    },
+    draw: vi.fn(),
+    assertExportable() {},
+  };
+
+  const makeStyledScene = (
+    enter: NonNullable<Parameters<typeof createQuickEditSourceStyle>[0]['enter']>,
+    padding = 100
+  ): PreviewScene => {
+    const style = createQuickEditSourceStyle({
+      id: 'gpu-viewport-style',
+      placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#224466ff',
+          layout: { padding, cornerRadius: 20 },
+        },
+      },
+      enter,
+    })!;
+    return {
+      ...scene,
+      background: baseBg,
+      annotationEffects: {
+        lane: {
+          enabled: true,
+          instances: [contentInstance, viewportInstance],
+          textClips: [textAfter, textBefore],
+        },
+        snapshots: [],
+        segments,
+      },
+      sourceStyles: projectQuickEditSourceStyles([style], segments),
+    };
+  };
+
+  const makeAnnotations = (independent = true) => {
+    let active = false;
+    const contentBitmap = { width: 80, height: 60, close: vi.fn() };
+    const viewportBitmap = { width: 120, height: 90, close: vi.fn() };
+    const requestedInstances: string[][] = [];
+    const prepareGpu = vi.fn(
+      async (
+        _time: number,
+        _density: unknown,
+        _fps: number,
+        _signal: AbortSignal,
+        instances?: readonly { id: string; attachment: 'content' | 'viewport' }[]
+      ) => {
+        if (!independent && active) throw new Error('Annotation bitmap batch is already admitted.');
+        if (!independent) active = true;
+        const selected = instances ?? [contentInstance, viewportInstance];
+        requestedInstances.push(selected.map((instance) => instance.id));
+        let releaseRequested = false;
+        let borrowers = 0;
+        const finish = () => {
+          if (!independent && releaseRequested && borrowers === 0) active = false;
+        };
+        return {
+          independent,
+          entries: selected.map((instance) => ({
+            instance,
+            source: instance.attachment === 'viewport' ? viewportBitmap : contentBitmap,
+            bitmap: instance.attachment === 'viewport' ? viewportBitmap : contentBitmap,
+            bitmapBounds: { x: 0, y: 0, width: 1, height: 1 },
+          })),
+          retain() {
+            borrowers += 1;
+            let done = false;
+            return {
+              release() {
+                if (done) return;
+                done = true;
+                borrowers -= 1;
+                finish();
+              },
+            };
+          },
+          release() {
+            releaseRequested = true;
+            finish();
+          },
+        };
+      }
+    );
+    const annotations = {
+      maximumInFlight: (independent ? 2 : 1) as 1 | 2,
+      describe: vi.fn(
+        (
+          _time: number,
+          _density: unknown,
+          _fps: number,
+          instances?: readonly { id: string; attachment: 'content' | 'viewport' }[]
+        ) =>
+          (instances ?? [contentInstance, viewportInstance]).map((instance) => ({
+            instance,
+            plan: { renderDimensions: { width: 100, height: 80 } },
+          }))
+      ),
+      prepareGpu,
+      warmUpcomingGpu: vi.fn(),
+      cancelWarm: vi.fn(),
+      dispose: vi.fn(),
+    } as unknown as NonNullable<Parameters<typeof f.owner.render>[0]['annotations']>;
+    return { annotations, prepareGpu, contentBitmap, viewportBitmap, requestedInstances };
+  };
+
+  const findLayers = (layers: readonly GpuPreviewLayer[]): GpuPreviewLayer[] =>
+    layers.flatMap((layer) => [
+      layer,
+      ...('kind' in layer.source && layer.source.kind === 'group'
+        ? findLayers(layer.source.layers)
+        : []),
+    ]);
+
+  try {
+    // 1. Opaque Style fade-black midpoint (t=2.5, fadeOpacity=1) with independent=false legacy batch:
+    //    ordered viewport text + package appear AFTER the fade group and BEFORE captions, with ONE prepareGpu call.
+    {
+      paintedText.length = 0;
+      const ann = makeAnnotations(false);
+      const fadeScene = makeStyledScene({ type: 'fade-black', duration: 1, color: '#223344' });
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: fadeScene,
+          captions,
+          geometry: reviewPresentedGeometry(fadeScene, dimensions, 2.5),
+          sourceTime: 2.5,
+          annotations: ann.annotations,
+        })
+      ).toBe(true);
+      const req = io.render.mock.calls.at(-1)![0] as { layers: readonly GpuPreviewLayer[] };
+      const fadeGroup = req.layers[0]!.source;
+      if (!('kind' in fadeGroup && fadeGroup.kind === 'group'))
+        throw new Error('Expected fade group');
+      const insideFade = findLayers(fadeGroup.layers);
+      expect(insideFade.some((layer) => layer.source === ann.contentBitmap)).toBe(true);
+      expect(insideFade.some((layer) => layer.source === ann.viewportBitmap)).toBe(false);
+      // Top-level order: [fadeGroup, text(Before), viewportPkg, text(After), captions]
+      expect(req.layers).toHaveLength(5);
+      expect(req.layers[2]!.source).toBe(ann.viewportBitmap);
+      expect(req.layers[4]!.cache?.key).toBe('captions');
+      expect(paintedText).toEqual(['Before', 'After']);
+      expect(ann.prepareGpu).toHaveBeenCalledTimes(1);
+    }
+
+    // 2. Spatial Style GL with different endpoint padding:
+    //    neither GL endpoint contains viewport package/text; viewport package is prepared ONCE and placed after GL.
+    {
+      paintedText.length = 0;
+      const ann = makeAnnotations(true);
+      const glScene = makeStyledScene({
+        type: 'gl',
+        duration: 1,
+        selection: glSelection,
+        easing: 'EASE_IN_OUT',
+      });
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: glScene,
+          captions,
+          geometry: reviewPresentedGeometry(glScene, dimensions, 2.25),
+          sourceTime: 2.25,
+          annotations: ann.annotations,
+        })
+      ).toBe(true);
+      const req = io.render.mock.calls.at(-1)![0] as { layers: readonly GpuPreviewLayer[] };
+      const glGroup = req.layers[0]!.source;
+      if (!('kind' in glGroup && glGroup.kind === 'group')) throw new Error('Expected GL group');
+      expect(glGroup.composition?.kind).toBe('gl-transition');
+      expect(glGroup.layers).toHaveLength(2);
+      const insideGl = findLayers(glGroup.layers);
+      expect(insideGl.some((layer) => layer.source === ann.contentBitmap)).toBe(true);
+      expect(insideGl.some((layer) => layer.source === ann.viewportBitmap)).toBe(false);
+      // Top-level order: [glGroup, text(Before), viewportPkg, text(After), captions]
+      expect(req.layers).toHaveLength(5);
+      expect(req.layers[2]!.source).toBe(ann.viewportBitmap);
+      expect(req.layers[4]!.cache?.key).toBe('captions');
+      expect(paintedText).toEqual(['Before', 'After']);
+      const viewportCalls = ann.requestedInstances.filter((ids) =>
+        ids.includes('gpu-viewport-pkg')
+      );
+      const contentCalls = ann.requestedInstances.filter((ids) => ids.includes('gpu-content-pkg'));
+      expect(viewportCalls).toHaveLength(1);
+      expect(contentCalls).toHaveLength(2);
+    }
+
+    // 3. Style dissolve with same padding:
+    //    One shared prepareGpu call, with viewport layers added after the dissolve.
+    {
+      paintedText.length = 0;
+      const ann = makeAnnotations(true);
+      const dissolveScene = makeStyledScene({ type: 'dissolve', duration: 1 }, 12);
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: dissolveScene,
+          captions,
+          geometry: reviewPresentedGeometry(dissolveScene, dimensions, 2.25),
+          sourceTime: 2.25,
+          annotations: ann.annotations,
+        })
+      ).toBe(true);
+      const req = io.render.mock.calls.at(-1)![0] as { layers: readonly GpuPreviewLayer[] };
+      const dissolveGroup = req.layers[0]!.source;
+      if (!('kind' in dissolveGroup && dissolveGroup.kind === 'group'))
+        throw new Error('Expected dissolve group');
+      expect(dissolveGroup.composition).toBeUndefined();
+      expect(dissolveGroup.layers).toHaveLength(2);
+      const insideDissolve = findLayers(dissolveGroup.layers);
+      expect(insideDissolve.some((layer) => layer.source === ann.contentBitmap)).toBe(true);
+      expect(insideDissolve.some((layer) => layer.source === ann.viewportBitmap)).toBe(false);
+      expect(req.layers).toHaveLength(5);
+      expect(req.layers[2]!.source).toBe(ann.viewportBitmap);
+      expect(req.layers[4]!.cache?.key).toBe('captions');
+      expect(paintedText).toEqual(['Before', 'After']);
+      expect(ann.prepareGpu).toHaveBeenCalledTimes(1);
+    }
+  } finally {
+    paintText.mockRestore();
+    f.owner.dispose();
+  }
+});
+
+it('renders anchored annotation textClips on GPU preview at their projected visible frames across a Cut', async () => {
+  const f = fixture();
+  const segments = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+  ]);
+  const textA = {
+    ...createReviewAnnotationTextClip('text-a', 'Before', 1, 4, 0),
+    visualAnchor: anchorReviewVisualSource({ start: 1, end: 4 }),
+  };
+  const textB = {
+    ...createReviewAnnotationTextClip('text-b', 'Across', 2, 5, 1),
+    visualAnchor: anchorReviewVisualSource({ start: 2, end: 5 }),
+  };
+  const textC = {
+    ...createReviewAnnotationTextClip('text-c', 'After', 6, 8, 2),
+    visualAnchor: anchorReviewVisualSource({ start: 6, end: 8 }),
+  };
+  const cutScene: PreviewScene = {
+    ...scene,
+    annotationEffects: {
+      lane: { enabled: true, instances: [], textClips: [textA, textB, textC] },
+      snapshots: [],
+      segments,
+    },
+  };
+  const painted: { id: string; time: number; hasSegments: boolean }[] = [];
+  const spy = vi
+    .spyOn(annotationText, 'drawReviewAnnotationText')
+    .mockImplementation((_ctx, clip, time, _plane, _output, segs) => {
+      painted.push({ id: clip.id, time, hasSegments: segs === segments });
+    });
+  try {
+    for (const [resultTime, sourceTime, expectedIds] of [
+      [1.5, 1.5, ['text-a']],
+      [2.5, 4.5, ['text-b']],
+      [4.5, 6.5, ['text-c']],
+      [6.5, 8.5, []],
+    ] as const) {
+      painted.length = 0;
+      expect(
+        await f.owner.render({
+          ...f.input,
+          scene: cutScene,
+          geometry: reviewPresentedGeometry(cutScene, dimensions, resultTime),
+          sourceTime,
+        })
+      ).toBe(true);
+      expect(painted.map((entry) => entry.id)).toEqual([...expectedIds]);
+      expect(painted.every((entry) => entry.hasSegments)).toBe(true);
+    }
+  } finally {
+    spy.mockRestore();
     f.owner.dispose();
   }
 });

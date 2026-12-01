@@ -8,9 +8,25 @@ import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import type { AssetReadyJournal } from './contracts';
 import { parseAssetReadyJournal } from './guards';
 import { collectReadyJournalAssetIds } from './retention-claims';
+import type { PhysicalDeleteOpfsIssue } from '../../../contracts/diagnostics';
 
 const INDEX_DIRECTORY = 'ready-claims-v1';
 const COMPLETE = 'complete';
+const invalidClaimErrors = new WeakSet<Error>();
+
+export function isInvalidReadyClaimError(error: unknown): boolean {
+  return error instanceof Error && invalidClaimErrors.has(error);
+}
+
+function parseClaimJson(value: string): unknown {
+  try {
+    return JSON.parse(value);
+  } catch (error) {
+    if (error instanceof SyntaxError) invalidClaimErrors.add(error);
+    throw error;
+  }
+}
+
 interface ClaimManifest {
   version: 1;
   journalId: string;
@@ -19,10 +35,11 @@ interface ClaimManifest {
   projectionVersion?: 3;
 }
 
-interface ReadyClaimLookup {
+export interface ReadyClaimLookup {
   valid: boolean;
   assetIds: Set<string>;
   journals: AssetReadyJournal[];
+  invalidReason?: PhysicalDeleteOpfsIssue;
 }
 
 function isMissing(error: unknown): boolean {
@@ -125,9 +142,12 @@ async function manifestAt(
   const value = await text(manifests, key);
   // A zero-byte handle has not committed metadata, just like an empty ready handle.
   if (value === null || value === '') return null;
-  const parsed = parseManifest(JSON.parse(value));
-  if (!parsed || (await filename(parsed.journalId)) !== key)
-    throw new Error('Invalid ready claim manifest binding.');
+  const parsed = parseManifest(parseClaimJson(value));
+  if (!parsed || (await filename(parsed.journalId)) !== key) {
+    const error = new Error('Invalid ready claim manifest binding.');
+    invalidClaimErrors.add(error);
+    throw error;
+  }
   return parsed;
 }
 async function persist(
@@ -281,6 +301,7 @@ interface SelectedClaims {
   valid: boolean;
   selectedIds: Set<string>;
   journals: Map<string, AssetReadyJournal>;
+  invalidReason?: PhysicalDeleteOpfsIssue;
 }
 
 async function aliasJournalId(
@@ -289,7 +310,7 @@ async function aliasJournalId(
   selection: ClaimSelection
 ): Promise<string | null> {
   const value = await text(claims, name);
-  const alias: unknown = value ? JSON.parse(value) : null;
+  const alias = value ? parseClaimJson(value) : null;
   if (!isRecord(alias) || alias['version'] !== 1 || alias[selection.field] !== selection.id)
     return null;
   const journalId = alias['journalId'];
@@ -327,7 +348,7 @@ async function journalForManifest(
 ): Promise<{ valid: boolean; journal: AssetReadyJournal | null }> {
   const value = ready ? await text(ready, manifest.journalId) : null;
   if (value === null || value === '') return { valid: true, journal: null };
-  const journal = parseAssetReadyJournal(JSON.parse(value));
+  const journal = parseAssetReadyJournal(parseClaimJson(value));
   if (!journal) return { valid: false, journal: null };
   return { valid: manifestCoversJournal(manifest, journal), journal };
 }
@@ -366,7 +387,8 @@ async function readSelectedReadyClaims(
 ): Promise<SelectedClaims> {
   const result: SelectedClaims = { valid: false, selectedIds: new Set(), journals: new Map() };
   const index = await directory(root, INDEX_DIRECTORY);
-  if (!index || (await text(index, COMPLETE)) !== '3') return result;
+  if (!index || (await text(index, COMPLETE)) !== '3')
+    return { ...result, invalidReason: 'opfs-incomplete-ready-index' };
   result.valid = true;
   const aliases = await directory(index, field === 'assetId' ? 'assets' : 'media');
   if (!aliases) return result;
@@ -379,6 +401,7 @@ async function readSelectedReadyClaims(
     for (const selectedId of selected.selectedIds) result.selectedIds.add(selectedId);
     for (const [journalId, journal] of selected.journals) result.journals.set(journalId, journal);
   }
+  if (!result.valid) result.invalidReason = 'opfs-inconsistent-ready-claim';
   return result;
 }
 
@@ -393,6 +416,7 @@ export async function readTargetReadyClaims(
     valid: result.valid,
     assetIds: result.selectedIds,
     journals: [...result.journals.values()],
+    ...(result.invalidReason ? { invalidReason: result.invalidReason } : {}),
   };
 }
 

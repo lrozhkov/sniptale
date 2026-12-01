@@ -1,3 +1,4 @@
+import { replayReviewHistory } from './document';
 import { expect, it } from 'vitest';
 import {
   parseReviewAnnotation,
@@ -464,3 +465,259 @@ it('validates transient operations without retaining immutable copies', () => {
   ).toBeNull();
   expect(Object.isFrozen(raw.after)).toBe(false);
 });
+
+it('round-trips transition geometry and refuses an invalid split or effect', () => {
+  const edit = {
+    id: 'transition',
+    kind: 'transition',
+    start: 1,
+    split: 2,
+    end: 4,
+    requestedStart: 1,
+    requestedEnd: 4,
+    effect: { type: 'fade-black', color: '#123456' },
+  };
+  const operation = { id: 'op', at: 1, target: 'edit', before: null, after: edit };
+  expect(parseReviewOperation(operation, 10)).toEqual(operation);
+  for (const patch of [{ split: 1 }, { split: 4 }, { effect: { type: 'unknown' } }])
+    expect(parseReviewOperation({ ...operation, after: { ...edit, ...patch } }, 10)).toBeNull();
+});
+
+it('replays, undoes and deletes visual transition edits without reconciling other tracks', () => {
+  const baseline = {
+    annotations: [],
+    edits: [],
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  const after = {
+    id: 'transition',
+    kind: 'transition' as const,
+    start: 1,
+    split: 2,
+    end: 4,
+    requestedStart: 1,
+    requestedEnd: 4,
+    effect: { type: 'dissolve' as const },
+  };
+  const flags = {
+    preserveFocusAnchors: true as const,
+    preserveVisualAnchors: true as const,
+    preserveVoiceoverAnchors: true as const,
+    preserveTextAnchors: true as const,
+  };
+  const insert = { ...flags, id: 'add', at: 1, target: 'edit' as const, before: null, after };
+  const reset = {
+    ...flags,
+    id: 'delete',
+    at: 2,
+    target: 'edit' as const,
+    before: after,
+    after: null,
+  };
+  const history = [insert, reset];
+  expect(replayReviewHistory(history, 0, source, baseline)).toBe(baseline);
+  const authored = replayReviewHistory(history, 1, source, baseline);
+  expect(authored.edits).toEqual([after]);
+  expect(authored.advancedContent).toBe(baseline.advancedContent);
+  const deleted = replayReviewHistory(history, 2, source, baseline);
+  expect(deleted.edits).toEqual([]);
+  expect(deleted.advancedContent).toBe(baseline.advancedContent);
+});
+
+it('retains the video override for standalone and cut effects and defaults legacy and scene settings', () => {
+  const range = { id: 'scope', start: 1, end: 3, requestedStart: 1, requestedEnd: 3 };
+  const standalone = { ...range, kind: 'transition', split: 2, effect: { type: 'dissolve' } };
+  const cut = {
+    ...range,
+    kind: 'cut',
+    transition: { type: 'dissolve', before: 0.25, after: 0.25 },
+  };
+  const op = { id: 'op', at: 1, target: 'edit', before: null };
+  for (const [edit, key] of [
+    [standalone, 'effect'],
+    [cut, 'transition'],
+  ] as const) {
+    expect(parseReviewOperation({ ...op, after: edit }, 10)).toMatchObject({ after: edit });
+    const effect = key === 'effect' ? standalone.effect : cut.transition;
+    const withScope = (scope: unknown) => ({ ...edit, [key]: { ...effect, scope } });
+    expect(parseReviewOperation({ ...op, after: withScope('video') }, 10)).toMatchObject({
+      after: withScope('video'),
+    });
+    expect(parseReviewOperation({ ...op, after: withScope('scene') }, 10)).toEqual({
+      ...op,
+      after: edit,
+    });
+    expect(parseReviewOperation({ ...op, after: withScope('overlay') }, 10)).toBeNull();
+  }
+});
+
+it('preserves the transition position inside a hold in stored edit operations', () => {
+  const after = {
+    id: 'join',
+    kind: 'transition',
+    start: 3,
+    end: 5,
+    split: 4,
+    requestedStart: 3,
+    requestedEnd: 5,
+    effect: { type: 'dissolve' },
+    freezeStart: { freezeId: 'hold', offset: 0.25 },
+  };
+  const entry = { id: 'move', at: 1, target: 'edit', before: null, after };
+  expect(parseReviewOperation(entry, 10)).toEqual(entry);
+  for (const freezeStart of [
+    null,
+    { freezeId: '', offset: 0 },
+    { freezeId: 'hold', offset: -1 },
+    { freezeId: 'hold', offset: 601 },
+    { freezeId: 'hold', offset: Infinity },
+  ])
+    expect(parseReviewOperation({ ...entry, after: { ...after, freezeStart } }, 10)).toBeNull();
+});
+
+it('preserves a source placement separate from the fitting range before a terminal hold', () => {
+  const after = {
+    id: 'join',
+    kind: 'transition',
+    start: 8,
+    end: 10,
+    split: 9.5,
+    requestedStart: 8,
+    requestedEnd: 10,
+    effect: { type: 'dissolve' },
+    displaySourceStart: 8.5,
+  };
+  const entry = { id: 'move', at: 1, target: 'edit', before: null, after };
+  expect(parseReviewOperation(entry, 10)).toEqual(entry);
+  for (const displaySourceStart of [null, 7.9, 10.1, Infinity])
+    expect(
+      parseReviewOperation({ ...entry, after: { ...after, displaySourceStart } }, 10)
+    ).toBeNull();
+  const conflict = { ...after, freezeStart: { freezeId: 'hold', offset: 0.25 } };
+  expect(parseReviewOperation({ ...entry, after: conflict }, 10)).toBeNull();
+});
+
+it('round-trips preserveAnnotationTextAnchors with preserveVisualAnchors and rejects invalid visualAnchor', () => {
+  const operation = {
+    id: 'cut-text-anchor',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  };
+  expect(parseReviewOperation(operation, 12)).toEqual(operation);
+  for (const invalid of [false, 'true', 1, null]) {
+    expect(
+      parseReviewOperation({ ...operation, preserveAnnotationTextAnchors: invalid }, 12)
+    ).toBeNull();
+  }
+  expect(parseReviewOperation({ ...operation, preserveVisualAnchors: undefined }, 12)).toBeNull();
+
+  const before = createQuickEditAdvancedContent();
+  const baseClip = {
+    id: 'title-1',
+    enabled: true,
+    text: 'Anchored title',
+    start: 4,
+    end: 7,
+    order: 0,
+    transform: { x: 0.15, y: 0.38, width: 0.7, height: 0.24, rotation: 0 },
+    color: '#ffffff',
+    fontSize: 0.075,
+    entrance: {
+      preset: 'fade' as const,
+      duration: 0.35,
+      direction: 'up' as const,
+      distance: 0.15,
+      stagger: 0.6,
+    },
+    loop: { preset: 'none' as const, period: 1.6, amount: 0.35 },
+    exit: {
+      preset: 'none' as const,
+      duration: 0.35,
+      direction: 'up' as const,
+      distance: 0.15,
+      stagger: 0.6,
+    },
+  };
+  const anchored = {
+    ...before,
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      textClips: [{ ...baseClip, visualAnchor: [{ start: 4, end: 7, offset: 0, rate: 1 }] }],
+    },
+  };
+  const validOp = { id: 'add-text', at: 2, target: 'advancedContent', before, after: anchored };
+  expect(parseReviewOperation(validOp, 12)).toEqual(validOp);
+
+  for (const visualAnchor of [
+    [],
+    null,
+    [{ start: 7, end: 4, offset: 0, rate: 1 }],
+    [{ start: 4, end: 9, offset: 0, rate: 1 }],
+    [
+      { start: 4, end: 5, offset: 1, rate: 1 },
+      { start: 5, end: 6, offset: 0.5, rate: 1 },
+    ],
+  ]) {
+    expect(
+      parseReviewOperation(
+        {
+          ...validOp,
+          after: {
+            ...before,
+            annotationEffects: {
+              enabled: true,
+              instances: [],
+              textClips: [{ ...baseClip, visualAnchor }],
+            },
+          },
+        },
+        12
+      )
+    ).toBeNull();
+  }
+});
+
+it('round-trips preserveAudioAnchors with preserveVoiceoverAnchors and rejects invalid values', () => {
+  const operation = {
+    id: 'cut-audio-anchor',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    preserveVoiceoverAnchors: true,
+    preserveAudioAnchors: true,
+  };
+  expect(parseReviewOperation(operation, 12)).toEqual(operation);
+  for (const invalid of [false, 'true', 1, null]) {
+    expect(parseReviewOperation({ ...operation, preserveAudioAnchors: invalid }, 12)).toBeNull();
+  }
+  expect(
+    parseReviewOperation({ ...operation, preserveVoiceoverAnchors: undefined }, 12)
+  ).toBeNull();
+});
+
+it.each(['preserveInteractionAnchors', 'preserveWebcamAnchors'])(
+  'round-trips %s with preserveVisualAnchors and rejects invalid values',
+  (flag) => {
+    const operation = {
+      id: 'cut-interaction-anchor',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+      preserveVisualAnchors: true,
+      [flag]: true,
+    };
+    expect(parseReviewOperation(operation, 12)).toEqual(operation);
+    for (const invalid of [false, 'true', 1, null]) {
+      expect(parseReviewOperation({ ...operation, [flag]: invalid }, 12)).toBeNull();
+    }
+    expect(parseReviewOperation({ ...operation, preserveVisualAnchors: undefined }, 12)).toBeNull();
+  }
+);

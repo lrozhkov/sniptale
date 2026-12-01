@@ -11,13 +11,14 @@ import {
   type PreviewSceneKey,
 } from '../../workflows/video-review/preview-scene';
 import type { RefObject } from 'react';
-import type { ReviewTransportPosition } from './transport';
+import type { ReviewTransportDecodedSurfaceOwnership, ReviewTransportPosition } from './transport';
 import type { QuickPreviewPreferences } from '../../features/video/preview/quick-preferences';
 import { resolveQuickPreviewRasterSize } from '../../features/video/preview/raster';
 import type { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
 import type { ReviewCutPreviewBinding } from './cut-transition-preview';
 import type { ReviewWebcamStageBinding } from './webcam-overlay';
 import type { QuickEditWebcamPlacement } from '../../features/video/review/advanced/webcam';
+import type { ReviewPreviewRecordingHistorySource } from './use-recording-history';
 
 export type Renderer = ReturnType<typeof createReviewPreviewRenderer>;
 export type PresentedFrame = Awaited<ReturnType<Renderer['renderPresentation']>>;
@@ -26,11 +27,15 @@ export type Prepared = Awaited<ReturnType<Renderer['prepare']>>;
 export type RenderFrame = Parameters<Renderer['render']>[1];
 type Size = { width: number; height: number };
 
+export type DecodedGpuSurfaceOwnership = ReviewTransportDecodedSurfaceOwnership;
+
 /** Stage geometry and transport remain caller-owned; scene regions already include editor drafts. */
 export interface PresentationInput {
   video: RefObject<HTMLVideoElement | null>;
   host: RefObject<HTMLDivElement | null>;
   sourceIdentity: string;
+  /** Optional archive source for resolving distant transition endpoint cursor facts on demand. */
+  recordingHistory?: ReviewPreviewRecordingHistorySource | undefined;
   /** Originating session resources are read within the existing prepare transaction. */
   readAsset?: (reference: string, signal: AbortSignal) => Promise<Blob | null>;
   sourceFrameRate?: number | undefined;
@@ -61,6 +66,9 @@ export interface PresentationInput {
     sourceIdentity?: string
   ): void;
   onPresentationActive?(sourceIdentity: string, active: boolean): void;
+  onDecodedSurfaceOwnership?:
+    | ((owner: object, state: DecodedGpuSurfaceOwnership | null) => void)
+    | undefined;
   onStatistics?(status: ReviewPreviewPresentationStatus): void;
 }
 
@@ -117,6 +125,7 @@ export function createPresentationFrameStatistics() {
 export type Description = {
   annotationMove?: { instance: ReviewAnnotationEffect; baseline: Scene } | undefined;
   interactionKey?: PreviewSceneKey | undefined;
+  sceneKey?: PreviewSceneKey | undefined;
   renderer?: VideoPreviewRenderer;
   scene: Scene;
   dimensions: { canonical: Size; backing: Size };
@@ -165,6 +174,9 @@ export function resolvePresentationDescription(
     input.seekRevision,
     position?.epoch,
     position?.mapRevision,
+    input.cut?.edits.filter(
+      (edit) => edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition)
+    ),
     input.backgroundPending,
     input.playing,
     input.deferFrames,
@@ -194,6 +206,7 @@ export function resolvePresentationDescription(
           interacting && !input.playing
             ? annotationInteractionKey(scene, input.annotationGesture, context)
             : undefined,
+        sceneKey: key,
         renderer: input.preferences.renderer,
         scene,
         dimensions: { canonical: input.canonical, backing },

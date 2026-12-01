@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { blobToDataUrlMock, getScenarioAssetBlobMock, getScenarioProjectMock } = vi.hoisted(() => ({
-  blobToDataUrlMock: vi.fn(),
-  getScenarioAssetBlobMock: vi.fn(),
-  getScenarioProjectMock: vi.fn(),
-}));
+const { blobToDataUrlMock, getScenarioAssetBlobMock, getScenarioProjectMock, readEntry } =
+  vi.hoisted(() => ({
+    blobToDataUrlMock: vi.fn(),
+    getScenarioAssetBlobMock: vi.fn(),
+    getScenarioProjectMock: vi.fn(),
+    readEntry: vi.fn(),
+  }));
 
 vi.mock('../../../../../platform/media-utils/data-url', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../platform/media-utils/data-url')>()),
@@ -14,6 +16,7 @@ vi.mock('../../../../../platform/media-utils/data-url', async (importOriginal) =
 vi.mock('../../projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../projects')>()),
   getScenarioProject: getScenarioProjectMock,
+  readCommittedScenarioProjectEntry: readEntry,
 }));
 
 vi.mock('../project-records/assets', async (importOriginal) => ({
@@ -25,12 +28,13 @@ import {
   createScenarioStoreProjectFixture,
   createCapturedGuideStepFixture,
 } from '../test.helpers.ts';
-import { listRecentScenarioSteps, listScenarioPreviewSteps } from './project-step-queries';
+import { listRecentScenarioSteps, readCommittedScenarioPreviewSteps } from './project-step-queries';
 
 beforeEach(() => {
   vi.clearAllMocks();
   blobToDataUrlMock.mockResolvedValue('data:image/png;base64,preview');
   getScenarioProjectMock.mockResolvedValue(undefined);
+  readEntry.mockResolvedValue(undefined);
   getScenarioAssetBlobMock.mockResolvedValue(undefined);
 });
 
@@ -40,6 +44,7 @@ describe('project step queries', () => {
     const second = createCapturedGuideStepFixture('asset-2', 'Second');
     const project = { ...createScenarioStoreProjectFixture(), items: [first, second] };
     getScenarioProjectMock.mockResolvedValue(project);
+    readEntry.mockResolvedValue({ project, workspaceRevision: 7 });
     getScenarioAssetBlobMock.mockResolvedValue(new Blob(['asset'], { type: 'image/png' }));
     expect(await listRecentScenarioSteps(project.id, 1)).toEqual([
       expect.objectContaining({
@@ -51,21 +56,30 @@ describe('project step queries', () => {
       }),
     ]);
     expect(getScenarioAssetBlobMock).toHaveBeenCalledWith('asset-2');
-    expect((await listScenarioPreviewSteps(project.id)).map((step) => step.id)).toEqual([
-      first.id,
-      second.id,
-    ]);
+    expect(
+      (await readCommittedScenarioPreviewSteps(project.id, 7))?.map((step) => step.id)
+    ).toEqual([first.id, second.id]);
+    expect(getScenarioProjectMock).toHaveBeenCalledTimes(1);
+    expect(getScenarioAssetBlobMock).toHaveBeenCalledTimes(1);
   });
 
   it('returns empty results without reading assets for missing projects', async () => {
     await expect(listRecentScenarioSteps('missing')).resolves.toEqual([]);
-    await expect(listScenarioPreviewSteps('missing')).resolves.toEqual([]);
+    await expect(readCommittedScenarioPreviewSteps('missing', undefined)).resolves.toBeNull();
     expect(getScenarioAssetBlobMock).not.toHaveBeenCalled();
   });
 
   it('propagates unavailable project failures instead of presenting an empty guide', async () => {
-    getScenarioProjectMock.mockRejectedValue(new Error('unavailable'));
-    await expect(listScenarioPreviewSteps('old')).rejects.toThrow('unavailable');
+    readEntry.mockRejectedValueOnce(new Error('unavailable'));
+    await expect(readCommittedScenarioPreviewSteps('old', 1)).rejects.toThrow('unavailable');
     expect(getScenarioAssetBlobMock).not.toHaveBeenCalled();
+  });
+  it('distinguishes an empty saved guide from a revision mismatch', async () => {
+    const project = { ...createScenarioStoreProjectFixture(), items: [] };
+    readEntry.mockResolvedValue({ project, workspaceRevision: 2 });
+
+    await expect(readCommittedScenarioPreviewSteps(project.id, 1)).resolves.toBeNull();
+    await expect(readCommittedScenarioPreviewSteps(project.id, 2)).resolves.toEqual([]);
+    expect(getScenarioProjectMock).not.toHaveBeenCalled();
   });
 });

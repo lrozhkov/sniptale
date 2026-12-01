@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { createReviewCommandFixture } from './editor-fixture.test-support';
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { reviewClickSections } from './click-animation-fields';
@@ -386,3 +386,362 @@ it.each(['keyboard', 'mouse'] as const)(
     }
   }
 );
+
+it('renders Mouse and Keyboard Information rows, omits empty target, and keeps long chords', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const longChord = 'Ctrl+Alt+Shift+Cmd+Backspace+Space+Enter+Escape';
+  try {
+    act(() =>
+      root.render(
+        <ReviewActionProperties
+          marker={{ ...marker, focusPoint: { x: 0.4, y: 0.6 } }}
+          plan={plan}
+          busy={false}
+          onEdit={vi.fn()}
+          onFocus={vi.fn()}
+        />
+      )
+    );
+    const rootNode = host.querySelector('[data-ui="gallery.videoReview.actionProperties"]')!;
+    expect(rootNode.classList.contains('text-xs')).toBe(false);
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-information"]')!.click()
+    );
+    const clickList = host.querySelector('dl.review-action-info');
+    expect(clickList).not.toBeNull();
+    expect(clickList!.querySelectorAll('.review-action-info-row')).toHaveLength(4);
+    expect(clickList!.querySelector(`dd[title="${marker.target}"]`)?.textContent).toBe(
+      marker.target
+    );
+
+    const { target: _omitted, ...clickWithoutTarget } = marker;
+    act(() =>
+      root.render(
+        <ReviewActionProperties
+          marker={clickWithoutTarget}
+          plan={plan}
+          busy={false}
+          onEdit={vi.fn()}
+          onFocus={vi.fn()}
+        />
+      )
+    );
+    const fallbackList = host.querySelector('dl.review-action-info');
+    expect(fallbackList).not.toBeNull();
+    expect(fallbackList!.querySelectorAll('.review-action-info-row')).toHaveLength(3);
+    expect(fallbackList!.textContent).not.toContain(translate('gallery.videoReview.clickTarget'));
+    const noPoint = host.querySelector('p[role="status"]');
+    expect(noPoint?.textContent).toBe(translate('gallery.videoReview.clickNoPoint'));
+    expect(noPoint?.classList.contains('review-inspector-notice')).toBe(true);
+
+    act(() =>
+      root.render(
+        <ReviewActionProperties
+          marker={{ ...marker, eventType: 'KEY', target: longChord, end: 1.5 }}
+          plan={plan}
+          busy={false}
+          onEdit={vi.fn()}
+          onFocus={vi.fn()}
+        />
+      )
+    );
+    const keyList = host.querySelector('dl.review-action-info');
+    expect(keyList).not.toBeNull();
+    expect(keyList!.classList.contains('text-xs')).toBe(false);
+    expect(keyList!.querySelector(`dd[title="${longChord}"]`)?.textContent).toBe(longChord);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps ReviewActionShortcuts contextual and disabled-reason help text at 12px', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const interval = { ...marker, eventType: 'SCROLL', end: 3 };
+  const blockedPlan: ReturnType<typeof planReviewActionEdits> = {
+    ...plan,
+    contextual: true,
+    cut: null,
+    speed: null,
+    focus: null,
+    editReason: 'overlap',
+    focusReason: 'focus-overlap',
+  };
+  try {
+    act(() =>
+      root.render(
+        <ReviewActionProperties
+          marker={interval}
+          plan={blockedPlan}
+          busy={false}
+          onEdit={vi.fn()}
+          onFocus={vi.fn()}
+        />
+      )
+    );
+    const notices = [...host.querySelectorAll('p')].filter(
+      (node) =>
+        node.textContent === translate('gallery.videoReview.actionContextInterval') ||
+        node.textContent === translate('gallery.videoReview.actionEditOverlap') ||
+        node.textContent === translate('gallery.videoReview.actionFocusOverlap')
+    );
+    expect(notices.length).toBeGreaterThanOrEqual(3);
+    for (const notice of notices) {
+      expect(notice.classList.contains('text-xs')).toBe(true);
+      expect(notice.classList.contains('leading-4')).toBe(true);
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('handles history back, click animation reset, and sound controls on a click action', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onOpenHistory = vi.fn();
+  const onClickAnimation = vi.fn();
+  const onActionAudio = vi.fn();
+  const onAudition = vi.fn();
+  const onStopAudition = vi.fn();
+  const clickMarker = { ...marker, focusPoint: { x: 0.4, y: 0.6 } };
+  try {
+    act(() =>
+      root.render(
+        <ReviewActionProperties
+          marker={clickMarker}
+          plan={plan}
+          busy={false}
+          onOpenHistory={onOpenHistory}
+          onClickAnimation={onClickAnimation}
+          actionAudio={[
+            {
+              ref: clickMarker.ref,
+              enabled: true,
+              presetId: 'mouse-classic-v1',
+              volume: 0.8,
+              offset: 0,
+            },
+          ]}
+          onActionAudio={onActionAudio}
+          onAudition={onAudition}
+          onStopAudition={onStopAudition}
+          onEdit={vi.fn()}
+          onFocus={vi.fn()}
+        />
+      )
+    );
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.historyBack')}"]`
+        )!
+        .click()
+    );
+    expect(onOpenHistory).toHaveBeenCalledOnce();
+
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.clickReset')}"]`
+        )!
+        .click()
+    );
+    expect(onClickAnimation).toHaveBeenCalledExactlyOnceWith(['click'], null);
+
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-action-audio"]')!.click()
+    );
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.actionAudioListen')}"]`
+        )!
+        .click()
+    );
+    expect(onAudition).toHaveBeenCalledOnce();
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.actionAudioReset"]')!
+        .click()
+    );
+    expect(onActionAudio).toHaveBeenCalledWith(
+      [expect.objectContaining({ ref: clickMarker.ref, family: 'mouse' })],
+      null
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+  expect(onStopAudition).toHaveBeenCalled();
+});
+
+it('shows the removed notice and omits interval shortcuts when an action is cut out', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const interval = { ...marker, eventType: 'SCROLL', end: 3 };
+  try {
+    act(() =>
+      root.render(
+        <ReviewActionProperties
+          marker={interval}
+          plan={{ ...plan, removed: true }}
+          busy={false}
+          onEdit={vi.fn()}
+          onFocus={vi.fn()}
+        />
+      )
+    );
+    expect(host.querySelector('p[role="status"]')?.textContent).toBe(
+      translate('gallery.videoReview.actionRemoved')
+    );
+    expect(
+      host.querySelector(`[aria-label="${translate('gallery.videoReview.actionCut')}"]`)
+    ).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('gates pending key edits and hands focus to the committed chord combobox on Enter', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const prevScrollIntoView = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = vi.fn();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const commands = createReviewCommandFixture(() => ({ duration: 6, time: 1, advanced }));
+  const onActionAudio = vi.fn();
+  const onAudition = vi.fn();
+  const onKeyAnimation = vi.fn();
+  let pending: ReturnType<typeof createReviewInteractionEditor>['pendingKeyPress'] = null;
+  let commitRender: (() => void) | null = null;
+  const makeEditor = () =>
+    createReviewInteractionEditor({
+      advanced,
+      commands,
+      duration: 6,
+      time: 1,
+      pendingKeyPress: pending,
+      readPendingKeyPress: () => pending,
+      setPendingKeyPress: (next) => {
+        pending = next;
+        commitRender?.();
+      },
+      setMode: vi.fn(),
+      setActiveSelection: vi.fn(),
+      seek: vi.fn(),
+      beforeAction: (action) => action(),
+      canStart: () => true,
+      setInteractionTimeline: (update) => {
+        advanced.interactionTimeline = update(
+          advanced.interactionTimeline ?? { presses: [], overrides: [] }
+        );
+      },
+      setKeyAnimations: (update) => {
+        advanced.keyAnimations = update(advanced.keyAnimations ?? []);
+      },
+      setClickAnimations: (update) => {
+        advanced.clickAnimations = update(advanced.clickAnimations ?? []);
+      },
+    });
+  makeEditor().startKeyboardDraft();
+  const draftId = pending!.id;
+  function Harness() {
+    const [, setTick] = useState(0);
+    commitRender = () => setTick((n) => n + 1);
+    const editor = makeEditor();
+    const press = advanced.interactionTimeline?.presses.find((item) => item.id === draftId);
+    const activeMarker: ReviewTelemetryMarker = {
+      ref: { kind: 'action', id: draftId },
+      eventType: 'KEY',
+      start: press?.start ?? pending!.start,
+      end: press?.end ?? pending!.end,
+      target: press?.label ?? '',
+    };
+    return (
+      <ReviewActionProperties
+        marker={activeMarker}
+        plan={plan}
+        busy={false}
+        interactionEditor={editor}
+        keyAnimations={advanced.keyAnimations}
+        onKeyAnimation={onKeyAnimation}
+        onActionAudio={onActionAudio}
+        onAudition={onAudition}
+        onEdit={vi.fn()}
+        onFocus={vi.fn()}
+      />
+    );
+  }
+  try {
+    act(() => root.render(<Harness />));
+    const draftCombobox = host.querySelector<HTMLInputElement>(
+      '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
+    )!;
+    expect(document.activeElement).toBe(draftCombobox);
+
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-action-audio"]')!.click()
+    );
+    expect(
+      host.querySelector<HTMLFieldSetElement>('[data-ui="gallery.videoReview.actionAudioFields"]')!
+        .disabled
+    ).toBe(true);
+    expect(
+      host.querySelector<HTMLButtonElement>(
+        `[aria-label="${translate('gallery.videoReview.actionAudioListen')}"]`
+      )!.disabled
+    ).toBe(true);
+
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-display"]')!.click()
+    );
+    const combobox = host.querySelector<HTMLInputElement>(
+      '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
+    )!;
+    act(() => {
+      combobox.focus();
+      combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    });
+    act(() => {
+      combobox.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+
+    expect(pending).toBeNull();
+    expect(advanced.interactionTimeline?.presses).toHaveLength(1);
+    const committedCombobox = host.querySelector<HTMLInputElement>(
+      '[data-ui="gallery.videoReview.keyboardChord"] [role="combobox"]'
+    )!;
+    expect(document.activeElement).toBe(committedCombobox);
+
+    act(() =>
+      host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-action-audio"]')!.click()
+    );
+    expect(
+      host.querySelector<HTMLFieldSetElement>('[data-ui="gallery.videoReview.actionAudioFields"]')!
+        .disabled
+    ).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    HTMLElement.prototype.scrollIntoView = prevScrollIntoView;
+    vi.unstubAllGlobals();
+  }
+});

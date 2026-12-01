@@ -8,7 +8,7 @@ import { getMediaThumbnail, listMediaLibrary } from '../media-library';
 import { listVideoProjectEntries } from '../projects';
 import {
   listScenarioAssets,
-  listScenarioExports,
+  listScenarioExportsByProject,
   listScenarioProjectEntries,
 } from '../scenario/projects';
 import { listStoredScenarioStepEditorDocuments } from '../scenario/editor-documents';
@@ -25,10 +25,28 @@ export interface LibraryStorageUsage {
 }
 
 type StorageClass = 'temporary' | 'library';
+type LibraryUsageOptions = { recoverImageWorkspaces?: boolean; signal?: AbortSignal };
 
 /** Existing callers recover image publications; read-only callers can suppress recovery. */
-export async function getLibraryStorageUsage(
-  options: { recoverImageWorkspaces?: boolean; signal?: AbortSignal } = {}
+export function getLibraryStorageUsage(
+  options: LibraryUsageOptions = {}
+): Promise<LibraryStorageUsage> {
+  return measureLibraryStorageUsage(options, false);
+}
+
+export async function getLibraryTrashStorageBytes(
+  options: { signal?: AbortSignal } = {}
+): Promise<number> {
+  const { trashBytes } = await measureLibraryStorageUsage(
+    { ...options, recoverImageWorkspaces: false },
+    true
+  );
+  return trashBytes;
+}
+
+async function measureLibraryStorageUsage(
+  options: LibraryUsageOptions,
+  trashOnly: boolean
 ): Promise<LibraryStorageUsage> {
   options.signal?.throwIfAborted();
   let turnStarted = performance.now();
@@ -39,17 +57,23 @@ export async function getLibraryStorageUsage(
     options.signal?.throwIfAborted();
     turnStarted = performance.now();
   };
-  const [media, videoProjects, scenarioProjects, imageWorkspaces, presentations, assetAuthority] =
-    await Promise.all([
-      listMediaLibrary({ includeProjectRetained: true }),
-      listVideoProjectEntries(),
-      listScenarioProjectEntries(),
-      options.recoverImageWorkspaces === false
-        ? listStoredImageWorkspaces()
-        : recoverAndListStoredImageWorkspaces(),
-      listAggregatePresentations(),
-      loadAssetUsageAuthority(),
-    ]);
+  const [
+    allMedia,
+    allVideoProjects,
+    scenarioProjects,
+    imageWorkspaces,
+    presentations,
+    assetAuthority,
+  ] = await Promise.all([
+    listMediaLibrary({ includeProjectRetained: true }),
+    listVideoProjectEntries(),
+    listScenarioProjectEntries(),
+    options.recoverImageWorkspaces === false
+      ? listStoredImageWorkspaces()
+      : recoverAndListStoredImageWorkspaces(),
+    listAggregatePresentations(),
+    loadAssetUsageAuthority(),
+  ]);
   const usage: LibraryStorageUsage = {
     draftsBytes: 0,
     libraryBytes: 0,
@@ -77,6 +101,10 @@ export async function getLibraryStorageUsage(
     countedPhysicalAssetIds.add(assetId);
     addBytes(size, storageClass, false);
   };
+  const include = <T extends { lifecycle?: { trashedAt?: number } | undefined }>(rows: T[]) =>
+    trashOnly ? rows.filter((row) => row.lifecycle?.trashedAt !== undefined) : rows;
+  const media = include(allMedia);
+  const videoProjects = include(allVideoProjects);
   const mediaById = new Map(media.map((entry) => [entry.id, entry]));
   const videoById = new Map(videoProjects.map((entry) => [entry.id, entry]));
   const scenarioById = new Map(scenarioProjects.map((entry) => [entry.id, entry]));
@@ -121,14 +149,17 @@ export async function getLibraryStorageUsage(
       addBytes(legacyThumbnail.blob.size, storageClass, trashed);
     }
   }
-  for (const entry of scenarioProjects) {
+  options.signal?.throwIfAborted();
+  const scenarioExports = await listScenarioExportsByProject(
+    scenarioProjects.map((entry) => entry.id)
+  );
+  for (const entry of include(scenarioProjects)) {
     await yieldIfNeeded();
     const storageClass = entry.lifecycle?.storageClass ?? 'library';
     const trashed = entry.lifecycle?.trashedAt !== undefined;
     addBytes(jsonBytes(entry.project), storageClass, trashed);
-    const [assets, exports, stepDocuments, legacyThumbnail] = await Promise.all([
+    const [assets, stepDocuments, legacyThumbnail] = await Promise.all([
       listScenarioAssets(entry.id),
-      listScenarioExports(entry.id),
       listStoredScenarioStepEditorDocuments(entry.id),
       getMediaThumbnail(`scenario:${entry.id}`),
     ]);
@@ -143,8 +174,16 @@ export async function getLibraryStorageUsage(
       }
     }
     if (legacyThumbnail) addBytes(legacyThumbnail.blob.size, storageClass, trashed);
+  }
+  // An export can be in Trash while its parent Scenario stays active.
+  for (const [projectId, exports] of scenarioExports) {
+    const project = scenarioById.get(projectId);
+    if (!project) continue;
+    const storageClass = project.lifecycle?.storageClass ?? 'library';
     for (const scenarioExport of exports) {
       const exportTrashed = scenarioExport.trashState?.trashedAt !== undefined;
+      if (trashOnly && !exportTrashed) continue;
+      await yieldIfNeeded();
       addBytes(scenarioExport.size, storageClass, exportTrashed);
       const exportThumbnail = await getMediaThumbnail(`scenario-export:${scenarioExport.id}`);
       if (exportThumbnail) addBytes(exportThumbnail.blob.size, storageClass, exportTrashed);
@@ -157,7 +196,7 @@ export async function getLibraryStorageUsage(
       scenarioById,
       videoById,
     });
-    if (!root) continue;
+    if (!root || (trashOnly && root.lifecycle?.trashedAt === undefined)) continue;
     const storageClass = root.lifecycle?.storageClass ?? 'library';
     const trashed = root.lifecycle?.trashedAt !== undefined;
     addBytes(presentation.thumbnailBlob.size, storageClass, trashed);

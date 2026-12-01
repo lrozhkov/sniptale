@@ -6,8 +6,15 @@ import {
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { reviewStagePickRegions, ReviewStageFocusTargets } from './stage-focus';
+import {
+  ReviewStageFocusControl,
+  reviewStagePickRegions,
+  ReviewStageFocusTargets,
+} from './stage-focus';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
+import { withReviewFocusType } from './zoom-editor';
+import { computeQuickEditSceneLayout } from '../../features/video/review/advanced/scene';
+import { DEFAULT_CAMERA_PERSPECTIVE } from '../../features/video/project/motion/spatial';
 
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
 
@@ -115,6 +122,138 @@ it('matches the unselected circular lens target to its physical circle bounds', 
       '100px',
       '100px',
     ]);
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('renders 3D stage controls, hides cut-hidden keys, and shows Follow key ghost', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const output = { width: 400, height: 225 };
+  const layout = computeQuickEditSceneLayout({
+    source: { width: 400, height: 225 },
+    background: { enabled: false },
+    output,
+    camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+  });
+  const onChange = vi.fn();
+  const onPreview = vi.fn();
+  const onInteract = vi.fn();
+  const spatialBase = withReviewFocusType(
+    createQuickEditZoomRegion({ id: 'spatial-1', at: 0, duration: 4 }),
+    '3d'
+  );
+  const spatialRegion = {
+    ...spatialBase,
+    perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: -12, rotateY: 18 },
+    keys: [
+      {
+        id: 'k1',
+        at: 0.25,
+        family: '3d' as const,
+        perspective: { ...DEFAULT_CAMERA_PERSPECTIVE, enabled: true, rotateX: -12, rotateY: 18 },
+      },
+    ],
+  };
+  try {
+    // 1. Selected keyed 3D renders spatial tilt handle rather than 2D zoomTarget.
+    act(() =>
+      root.render(
+        <ReviewStageFocusControl
+          scene={{ source: { width: 400, height: 225 }, background: { enabled: false } }}
+          layout={layout}
+          output={output}
+          focus={{
+            region: spatialRegion,
+            selectedKeyId: 'k1',
+            spatialTool: 'tilt',
+            spatialAxis: 'both',
+            onPreview,
+            onChange,
+            onInteract,
+          }}
+        />
+      )
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.stageSpatialTarget"]')).not.toBeNull();
+    expect(host.querySelector('[data-spatial-handle="tilt"]')).not.toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.zoomTarget"]')).toBeNull();
+
+    // 1b. Legacy no-key 3D preserves legacy stage behavior instead of mounting stageSpatialTarget.
+    act(() =>
+      root.render(
+        <ReviewStageFocusControl
+          scene={{ source: { width: 400, height: 225 }, background: { enabled: false } }}
+          layout={layout}
+          output={output}
+          focus={{
+            region: spatialBase,
+            spatialTool: 'tilt',
+            spatialAxis: 'both',
+            onPreview,
+            onChange,
+            onInteract,
+          }}
+        />
+      )
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.stageSpatialTarget"]')).toBeNull();
+    expect(host.querySelector('[data-spatial-handle="tilt"]')).toBeNull();
+
+    // 2. Cut-hidden key renders no interactive stage handles.
+    act(() =>
+      root.render(
+        <ReviewStageFocusControl
+          scene={{ source: { width: 400, height: 225 }, background: { enabled: false } }}
+          layout={layout}
+          output={output}
+          focus={{
+            region: spatialRegion,
+            selectedKeyId: 'k1',
+            unreachable: true,
+            onPreview,
+            onChange,
+            onInteract,
+          }}
+        />
+      )
+    );
+    expect(host.querySelector('[data-ui="gallery.videoReview.stageSpatialTarget"]')).toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.zoomTarget"]')).toBeNull();
+
+    // 3. Keyed Zoom under Follow shows dashed manual key ghost without interactive pan target.
+    const zoomRegion = {
+      ...createQuickEditZoomRegion({ id: 'zoom-1', at: 0, duration: 4 }),
+      followCursor: true,
+      transform: { scale: 2, centerX: 0.25, centerY: 0.75 },
+    };
+    act(() =>
+      root.render(
+        <ReviewStageFocusControl
+          scene={{ source: { width: 400, height: 225 }, background: { enabled: false } }}
+          layout={layout}
+          output={output}
+          focus={{
+            region: zoomRegion,
+            selectedKeyId: 'zk1',
+            followCursor: true,
+            onPreview,
+            onChange,
+            onInteract,
+          }}
+        />
+      )
+    );
+    const ghost = host.querySelector(
+      '[data-ui="gallery.videoReview.manualKeyGhost"]'
+    ) as HTMLElement;
+    expect(ghost).not.toBeNull();
+    expect(host.querySelector('[data-ui="gallery.videoReview.zoomTarget"]')).toBeNull();
+    expect(ghost.style.left).toBe('100px');
+    expect(ghost.style.top).toBe('168.75px');
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

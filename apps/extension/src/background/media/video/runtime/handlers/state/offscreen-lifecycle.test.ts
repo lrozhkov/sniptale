@@ -1,5 +1,6 @@
 import { installBackgroundRuntimeMessagingMock } from '../../../../../routing-contracts/runtime-messaging/mock';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { removeVideoRecordingCompletionOutbox } from '../../../../../../composition/persistence/recordings/completion-outbox';
 
 vi.mock(
   '../../../../../../composition/persistence/recordings/completion-outbox',
@@ -628,6 +629,7 @@ it('ignores stale offscreen recording errors and saved notifications', async () 
   expect(resetVideoRecordingRuntimeStateMock).not.toHaveBeenCalled();
   expectAcceptedLifecycleResponse(sendResponse);
 
+  vi.mocked(removeVideoRecordingCompletionOutbox).mockResolvedValueOnce(false);
   handleVideoSavedToIdb({ primaryRecordingId: 'old-rec', recordingId: 'old-rec' }, sendResponse);
   await flushAsyncRoute();
   expect(finalizeRecordingDiagnosticsMock).not.toHaveBeenCalled();
@@ -669,6 +671,7 @@ it('opens the video popup without navigating directly to the editor after save',
   expectAcceptedLifecycleResponse(sendResponse);
 
   getVideoRecordingIdMock.mockReturnValue(null);
+  vi.mocked(removeVideoRecordingCompletionOutbox).mockResolvedValueOnce(false);
   handleVideoSavedToIdb({ primaryRecordingId: 'rec-4', recordingId: 'rec-4' }, sendResponse);
   await flushAsyncRoute();
   expect(openVideoEditorPageMock).not.toHaveBeenCalled();

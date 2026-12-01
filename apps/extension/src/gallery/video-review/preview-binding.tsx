@@ -1,4 +1,7 @@
-import type { ReviewPreviewRendererStatus } from './preview-presentation-state';
+import type {
+  DecodedGpuSurfaceOwnership,
+  ReviewPreviewRendererStatus,
+} from './preview-presentation-state';
 import type { ReviewWatermarkEditingAvailability } from './watermark-overlay';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
 import { startTransition, useLayoutEffect, useRef, type ReactNode } from 'react';
@@ -17,12 +20,20 @@ import { ReviewFeedback } from './feedback';
 import { ReviewPreviewFrame } from './preview-frame';
 import { ReviewStageBinding } from './stage-binding';
 import { reviewStagePickRegions } from './stage-focus';
+import { resolveReviewFocusSampleTime } from './keyframe-markers';
+import { resolveEditableFocusTarget } from './focus-keyframe-panel';
 
 type StageProps = Parameters<typeof ReviewStageBinding>[0];
 type ZoomCommands = Pick<
   ReturnType<typeof useReviewZoomEditor>,
   'selected' | 'previewRegion' | 'preview' | 'previewChanges' | 'change' | 'setSelection'
->;
+> &
+  Partial<
+    Pick<
+      ReturnType<typeof useReviewZoomEditor>,
+      'revision' | 'changeAtRevision' | 'spatialTool' | 'spatialAxis'
+    >
+  >;
 
 /** Composition data changes independently of selection, transport status and inspector navigation. */
 type ReviewPreviewScene = Pick<
@@ -30,13 +41,16 @@ type ReviewPreviewScene = Pick<
   | 'source'
   | 'canvas'
   | 'sourceFilters'
+  | 'sourceStyles'
   | 'windowHeader'
   | 'background'
   | 'zoomRegions'
   | 'comments'
   | 'annotations'
   | 'overlaysVisible'
+  | 'cursorAppearance'
   | 'cursorMotions'
+  | 'recordedCursor'
   | 'annotationEffects'
   | 'captions'
   | 'keyCues'
@@ -58,6 +72,10 @@ interface ReviewPreviewRequest {
   clock: ReviewPlaybackPresentationClock;
   readPosition(): ReviewTransportPosition;
   readTimeMap?: (() => import('./transport').ReviewTransportTimeMapSnapshot) | undefined;
+  onDecodedSurfaceOwnership?:
+    | ((owner: object, state: DecodedGpuSurfaceOwnership | null) => void)
+    | undefined;
+  nativeVisualGated?: { read(): boolean; subscribe(listener: () => void): () => void } | undefined;
   timeMap: ReturnType<typeof createReviewTimeMap>;
   resultDuration: number;
   seekRevision: number;
@@ -221,44 +239,50 @@ function ReviewPreviewContent(props: SurfaceProps) {
               fullscreen={fullscreen}
               focusInteracting={zoom.previewing}
             />
-            {status.history?.failed || status.webcam.failed ? (
-              <div
-                data-ui="gallery.videoReview.previewNotices"
-                className="absolute inset-x-0 top-0 z-40 flex max-h-full flex-col gap-2 overflow-y-auto
-                  border-b border-[var(--sniptale-color-border-soft)]
-                  bg-[var(--sniptale-color-surface-panel-glass)] p-3 text-sm
-                  text-[var(--sniptale-color-text-primary)] shadow-[var(--sniptale-shadow-sm)]
-                  backdrop-blur-[var(--sniptale-glass-blur)]"
-              >
-                {status.history?.failed ? (
-                  <div role="alert" className="flex items-center gap-3">
-                    <span className="min-w-0 flex-1">
-                      {translate('gallery.videoReview.recordingHistoryFailed')}
-                    </span>
-                    <ReviewButton
-                      label={translate('gallery.videoReview.retry')}
-                      onClick={status.history.retry}
-                    />
-                  </div>
-                ) : null}
-                {status.webcam.failed ? (
-                  <div role="alert" className="flex items-center gap-3">
-                    <span className="min-w-0 flex-1">
-                      {translate('gallery.videoReview.webcamFailed')}
-                    </span>
-                    <ReviewButton
-                      label={translate('gallery.videoReview.retry')}
-                      onClick={status.webcam.retry}
-                    />
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
-            <ReviewFeedback
-              message={status.message}
-              originalFeedback={status.originalFeedback}
-              onDismiss={commands.dismissFeedback}
-            />
+            <div
+              data-ui="gallery.videoReview.previewNoticeStack"
+              className="pointer-events-none absolute inset-x-0 top-0 z-40 flex max-h-full flex-col
+                overflow-y-auto"
+            >
+              {status.history?.failed || status.webcam.failed ? (
+                <div
+                  data-ui="gallery.videoReview.previewNotices"
+                  className="pointer-events-auto flex shrink-0 flex-col gap-2 border-b
+                    border-[var(--sniptale-color-border-soft)]
+                    bg-[var(--sniptale-color-surface-panel-glass)] p-3 text-sm
+                    text-[var(--sniptale-color-text-primary)] shadow-[var(--sniptale-shadow-sm)]
+                    backdrop-blur-[var(--sniptale-glass-blur)]"
+                >
+                  {status.history?.failed ? (
+                    <div role="alert" className="flex items-center gap-3">
+                      <span className="min-w-0 flex-1">
+                        {translate('gallery.videoReview.recordingHistoryFailed')}
+                      </span>
+                      <ReviewButton
+                        label={translate('gallery.videoReview.retry')}
+                        onClick={status.history.retry}
+                      />
+                    </div>
+                  ) : null}
+                  {status.webcam.failed ? (
+                    <div role="alert" className="flex items-center gap-3">
+                      <span className="min-w-0 flex-1">
+                        {translate('gallery.videoReview.webcamFailed')}
+                      </span>
+                      <ReviewButton
+                        label={translate('gallery.videoReview.retry')}
+                        onClick={status.webcam.retry}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+              <ReviewFeedback
+                message={status.message}
+                originalFeedback={status.originalFeedback}
+                onDismiss={commands.dismissFeedback}
+              />
+            </div>
           </>
         )}
       </ReviewPreviewFrame>
@@ -277,7 +301,9 @@ function ReviewPreviewStage(
       previewOverlay={props.previewOverlay}
       captions={scene.captions}
       onCaptionSelect={commands.onCaptionSelect}
+      cursorAppearance={scene.cursorAppearance}
       cursorMotions={scene.cursorMotions}
+      recordedCursor={scene.recordedCursor}
       cursorPath={
         sceneEditable &&
         overlays.advanced &&
@@ -314,6 +340,8 @@ function ReviewPreviewStage(
           ? {
               preferences: props.previewPreferences,
               playing: status.playing,
+              onDecodedSurfaceOwnership: request.onDecodedSurfaceOwnership,
+              nativeVisualGated: request.nativeVisualGated,
               onPresentedTime: props.onPresentedTime,
               interacting: props.focusInteracting,
               sourceToResult: request.sourceToResult,
@@ -372,6 +400,7 @@ function ReviewPreviewStage(
       source={scene.source}
       canvas={scene.canvas}
       sourceFilters={scene.sourceFilters}
+      sourceStyles={scene.sourceStyles}
       windowHeader={scene.windowHeader}
       video={request.video}
       drawing={!!overlays.annotation && !status.playing && !status.busy}
@@ -380,6 +409,9 @@ function ReviewPreviewStage(
       background={scene.background}
       outputTime={sample.resultTime}
       zoomOverlay={focusOverlay(props)}
+      selectedFocusKeyId={
+        overlays.selection?.kind === 'zoom' ? overlays.selection.keyId : undefined
+      }
       focusTimeMap={request.timeMap.getSegments()}
       focusPicker={fullscreenFocus(props, props.fullscreen && sceneEditable)}
       comments={scene.comments}
@@ -402,14 +434,63 @@ function ReviewPreviewStage(
 function focusOverlay({ scene, request, overlays, status, commands }: SurfaceProps) {
   const region = scene.zoomTrackVisible ? overlays.zoom.selected(overlays.authoredZoom) : null;
   if (!region || status.busy || status.playing || status.exporting) return undefined;
+  const selectedKeyId = overlays.selection?.kind === 'zoom' ? overlays.selection.keyId : undefined;
+  const segments = request.timeMap.getSegments();
+  const target = resolveEditableFocusTarget(region, selectedKeyId, segments);
+  const previewTarget = resolveEditableFocusTarget(
+    overlays.zoom.previewRegion(region),
+    selectedKeyId,
+    segments
+  );
+  const followCursor =
+    !region.border &&
+    !region.spotlight &&
+    region.effect !== '3d' &&
+    (region.followCursor ?? overlays.cursorFollow);
+  const baseRevision = overlays.zoom.revision?.(region);
+  const gestureRevision =
+    baseRevision === undefined
+      ? undefined
+      : selectedKeyId
+        ? `${baseRevision}::key:${selectedKeyId}`
+        : baseRevision;
+  const staleSelectedKey = Boolean(selectedKeyId) && !target.selectedKey;
   return {
-    region: overlays.zoom.previewRegion(region),
-    onPreview: (patch: Parameters<typeof overlays.zoom.preview>[1]) =>
-      overlays.zoom.preview(region.id, patch),
-    onChange: (patch: Parameters<typeof overlays.zoom.change>[1]) =>
-      overlays.zoom.change(region.id, patch),
+    region: previewTarget.editableRegion,
+    selectedKeyId,
+    unreachable: target.unreachable || target.requiresKeySelection || staleSelectedKey,
+    followCursor,
+    spatialTool: overlays.zoom.spatialTool,
+    spatialAxis: overlays.zoom.spatialAxis,
+    revision: gestureRevision,
+    onPreview: (patch: Parameters<typeof overlays.zoom.preview>[1]) => {
+      if (patch === null) {
+        overlays.zoom.preview(region.id, null);
+        return;
+      }
+      const adapted = target.toRegionPatch(patch);
+      if (adapted) overlays.zoom.preview(region.id, adapted);
+    },
+    onChange: (patch: Parameters<typeof overlays.zoom.change>[1]) => {
+      const adapted = target.toRegionPatch(patch);
+      if (adapted) overlays.zoom.change(region.id, adapted);
+    },
+    onCommit: (revision: string, patch: Parameters<typeof overlays.zoom.change>[1]) => {
+      if (gestureRevision !== undefined && revision !== gestureRevision) return;
+      const adapted = target.toRegionPatch(patch);
+      if (!adapted) return;
+      if (overlays.zoom.changeAtRevision && baseRevision !== undefined)
+        overlays.zoom.changeAtRevision(region.id, baseRevision, adapted);
+      else overlays.zoom.change(region.id, adapted);
+    },
     onInteract: () => {
-      const time = request.timeMap.timelineToSource((region.start + region.end) / 2);
+      if (target.unreachable) return;
+      const sampleTime = resolveReviewFocusSampleTime(region, selectedKeyId, segments);
+      if (commands.seekResult) {
+        commands.seekResult(sampleTime);
+        return;
+      }
+      const time = request.timeMap.timelineToSource(sampleTime);
       if (time !== null) commands.seek(time, false);
     },
   };

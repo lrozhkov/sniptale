@@ -465,17 +465,19 @@ const ReviewTrackHeaderIdentity = memo(function ReviewTrackHeaderIdentity({
           onClick={() => controls.selectTrack?.(track)}
         >
           {icon}
-          <span className="min-w-0 text-[11px]">
+          <span className="review-track-label-slot min-w-0 text-[11px]">
             <span data-track-label className="inline-block whitespace-nowrap">
               {props.label}
             </span>
           </span>
         </button>
-      ) : (
-        icon
-      )}
+      ) : Icon ? (
+        <Icon size={14} className="shrink-0" aria-hidden="true">
+          <title>{props.label}</title>
+        </Icon>
+      ) : null}
       {!controls?.selectTrack ? (
-        <span className="min-w-0 flex-1 text-[11px]" title={props.label}>
+        <span className="review-track-label-slot min-w-0 flex-1 text-[11px]" title={props.label}>
           <span data-track-label className="inline-block whitespace-nowrap">
             {props.label}
           </span>

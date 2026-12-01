@@ -1,13 +1,23 @@
 import type { ReviewCommandPort, ReviewCommandContext } from './command-context';
+import type { ReviewSelectionSeekIntent } from './use-review-selection';
 import type { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import { Info, Layers2 } from 'lucide-react';
 import type { ReviewInspectorSection } from './inspector-sections';
-import { ReviewTrackWorkspace, ReviewTrackWorkspaceHeading } from './track-workspace';
+import {
+  ReviewTrackHeaderSectionSlotContext,
+  ReviewTrackWorkspace,
+  ReviewTrackWorkspaceHeading,
+} from './track-workspace';
 import { ReviewWebcamInspector } from './webcam-inspector';
 import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
 
 import { ReviewCursorMotionInspector } from './cursor-motion-editor';
+import { ReviewCursorAppearanceEditor } from './cursor-appearance-editor';
+import {
+  resolveReviewCursorHistoryCapability,
+  type ReviewCursorHistoryCapability,
+} from '../../features/video/review/advanced/cursor-appearance';
 import { ReviewTimelineCloneScope } from './timeline-clone-action';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import { ReviewTimelineBatchInspector } from './timeline-batch-inspector';
@@ -23,6 +33,10 @@ import {
 } from '../../workflows/media-hub-backup';
 import { ReviewCursorPathEditor, ReviewCursorPathSettings } from './cursor-path-editor';
 import { ReviewAnnotationTextInspector } from './annotation-text-inspector';
+import {
+  createReviewTextTemplateIdentityStore,
+  ReviewTextTemplateIdentityContext,
+} from './annotation-text-templates';
 import { ReviewAnnotationInspector } from './annotation-effects-inspector';
 import { reviewSubtitleMainOffset } from '../../features/video/review/subtitle-export';
 import { ReviewSourceSpeechBinding } from './speech-panel';
@@ -38,6 +52,11 @@ import { ReviewActionHistory } from './action-history';
 import { openVideoEditorPage } from '../../platform/navigation/extension-pages';
 import { ReviewIntervalMap } from './interval-timing';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import {
+  projectQuickEditSourceStyles,
+  resolveQuickEditSourceAppearanceAtTime,
+} from '../../features/video/review/advanced/source-style';
+import type { ReviewSourceStyleEditor } from './use-source-styles';
 import {
   ReviewSelectedProperties,
   ReviewSelectedTextProperties,
@@ -69,7 +88,8 @@ import {
   type ComponentProps,
   type ReactNode,
 } from 'react';
-import { translate } from '../../platform/i18n';
+import { translate, useAppLocale } from '../../platform/i18n';
+import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import type { LoadedReview } from './use-session';
 import type { ReviewAnchor, ReviewSelection } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -111,6 +131,7 @@ type ReviewInspectorModel = {
     'zoomRegions' | 'canvas' | 'background' | 'windowHeader'
   >;
   activeSelection: ReviewSelection;
+  pendingKeyPress?: import('./interaction-editor').ReviewPendingKeyPress | null | undefined;
   selection: ReviewAnchor;
   playbackRange: ReviewPlaybackRange | null;
   selected: ReviewAnnotation | null;
@@ -120,6 +141,12 @@ type ReviewInspectorModel = {
   };
   cursorFocusPath: CursorFocusPath;
   cursorFocusKeys: readonly CursorFocusTimelineKey[];
+  cursorHistory?:
+    | {
+        capability: ReviewCursorHistoryCapability;
+        retry?: (() => void) | undefined;
+      }
+    | undefined;
   segments: readonly ReviewTimeSegment[];
   resultDuration: number;
   busy: boolean;
@@ -142,6 +169,7 @@ type ReviewInspectorEditors = {
   watermark: ReturnType<typeof import('./use-review-watermark').useReviewWatermark>;
   presentation: ReturnType<typeof import('./use-review-presentation').useReviewPresentation>;
   backgroundImport: ReturnType<typeof import('./use-review-background').useReviewBackgroundImport>;
+  sourceStyles?: ReviewSourceStyleEditor | undefined;
   interactionEditor: import('./interaction-editor').ReviewInteractionEditor;
   composer: ReturnType<typeof useReviewComposer>;
 };
@@ -162,6 +190,7 @@ type ReviewInspectorCommands = Pick<
   | 'setSourceFilters'
   | 'setCameraFollowDefaults'
 > & {
+  setCursorAppearance?: AdvancedControls['setCursorAppearance'] | undefined;
   activation: ReviewCommandPort;
   beforeAction: ReviewBeforeAction;
   run(
@@ -172,13 +201,20 @@ type ReviewInspectorCommands = Pick<
   runComposer(action: () => Promise<unknown>): Promise<unknown>;
   canStart(): boolean;
   performAction(action: () => Promise<boolean>): Promise<boolean | undefined>;
-  setActiveSelection(selection: ReviewSelection, context?: ReviewCommandContext): void;
+  setActiveSelection(
+    selection: ReviewSelection,
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
+  ): void;
   selectCursorFocusKey(id: string | undefined, time: number): void;
   setMode(mode: 'basic' | 'advanced'): void;
   setHovered(annotation: ReviewAnnotation | null): void;
   setBusy(value: boolean): void;
   setMessage(value: string | null): void;
-  selectComment(annotation: ReviewAnnotation): void;
+  selectComment(
+    annotation: ReviewAnnotation,
+    options?: { edit?: boolean; seek?: boolean; intent?: ReviewSelectionSeekIntent }
+  ): void;
   add(marker?: ReviewTelemetryMarker): void;
   leaveNewNote(): void;
   retryAdvanced(): Promise<void>;
@@ -264,6 +300,14 @@ type ReviewInspectorBindingProps = {
   onRenameProject?: ((name: string) => Promise<void>) | undefined;
 };
 
+/** Keep Focus and Cursor point switches in the same drawer scope while releasing on any other change. */
+function normalizePresetDrawerSelection(selection: ReviewSelection) {
+  if (selection.kind === 'zoom' || selection.kind === 'cursor-motion') {
+    return { kind: selection.kind, id: selection.id };
+  }
+  return selection;
+}
+
 export function ReviewInspectorBinding({
   onRenameProject,
   inspectorTrack = 'source',
@@ -299,12 +343,56 @@ export function ReviewInspectorBinding({
     session: resource.session,
     toSourceTime: media.toSourceTime,
   };
+  const locale = useAppLocale();
   const { busy } = model;
   const { composer } = editors;
   const { run } = commands;
   const workspaceId = useId();
+  const selectedAnnotationClip =
+    state.model.activeSelection.kind === 'annotation-effect'
+      ? state.editors.annotationEffects.lane?.textClips?.find(
+          (item) =>
+            state.model.activeSelection.kind === 'annotation-effect' &&
+            item.id === state.model.activeSelection.id
+        )
+      : undefined;
+  const selectedAnnotationInstance =
+    state.model.activeSelection.kind === 'annotation-effect' && !selectedAnnotationClip
+      ? state.editors.annotationEffects.lane?.instances.find(
+          (item) =>
+            state.model.activeSelection.kind === 'annotation-effect' &&
+            item.id === state.model.activeSelection.id
+        )
+      : undefined;
+  const selectedAnnotationSnapshot = selectedAnnotationInstance
+    ? state.model.workspace.effectSnapshots?.find(
+        (item) => item.id === selectedAnnotationInstance.snapshotId
+      )
+    : undefined;
+  const selectedAnnotationDocument = useMemo(
+    () =>
+      selectedAnnotationSnapshot?.source
+        ? readReviewAnnotationEffectDocument(
+            selectedAnnotationSnapshot.source,
+            selectedAnnotationSnapshot.sha256
+          )
+        : null,
+    [selectedAnnotationSnapshot?.source, selectedAnnotationSnapshot?.sha256]
+  );
+  const selectedAnnotationMeta =
+    state.model.activeSelection.kind === 'annotation-effect'
+      ? {
+          isTextClip: Boolean(selectedAnnotationClip),
+          documentLabel: selectedAnnotationDocument?.label,
+          locale,
+        }
+      : undefined;
   const [localTrackView] = useState(createReviewInspectorTrackView);
   const trackView = suppliedTrackView ?? localTrackView;
+  const [textTemplateIdentity] = useState(createReviewTextTemplateIdentityStore);
+  const [trackHeaderSectionHost, setTrackHeaderSectionHost] = useState<HTMLSpanElement | null>(
+    null
+  );
   const hasTrackSettings =
     inspectorTrack === 'source' ||
     (state.model.advanced.ui.mode === 'advanced' &&
@@ -327,6 +415,22 @@ export function ReviewInspectorBinding({
 
   const multiSelection = useContext(ReviewTimelineMultiSelectionContext);
   const batch = (multiSelection?.keys.length ?? 0) > 1;
+  const pendingMarker: ReviewTelemetryMarker | undefined =
+    model.pendingKeyPress &&
+    model.activeSelection.kind === 'telemetry' &&
+    model.activeSelection.ref.kind === 'action' &&
+    model.activeSelection.ref.id === model.pendingKeyPress.id
+      ? {
+          timeDomain: 'result',
+          ref: { kind: 'action', id: model.pendingKeyPress.id },
+          eventType: 'KEY',
+          start: model.pendingKeyPress.start,
+          end: model.pendingKeyPress.end,
+        }
+      : undefined;
+  const selectedMarkers = pendingMarker
+    ? [...model.projected.markers, pendingMarker]
+    : model.projected.markers;
   const [historySelection, setHistorySelection] = useState<typeof state.model.activeSelection>();
   const active = useRef(true);
   const live = useRef({ session: state.session, resource });
@@ -363,7 +467,7 @@ export function ReviewInspectorBinding({
           const context = state.commands.activation.capture();
           if (!context) return;
           state.commands.activation.admit(context, (captured) => {
-            state.commands.setActiveSelection(selection, captured);
+            state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
             done();
           });
         },
@@ -371,12 +475,22 @@ export function ReviewInspectorBinding({
         run: state.commands.run,
         flushAnnotations: state.editors.annotationEffects.flush,
         flushAdvanced: state.commands.flushAdvanced,
+        setMessage: state.commands.setMessage,
       }}
       resource={resource}
       audio={audio}
       navigation={navigation}
     />
   );
+  const openHistorySelection = (
+    selection: ReviewInspectorModel['activeSelection'],
+    trigger?: HTMLElement,
+    keyboard = false
+  ) => {
+    setHistorySelection(selection);
+    if (trigger && navigation.openFromList) navigation.openFromList(trigger, { keyboard });
+    else navigation.setSection('selected');
+  };
   const trackList =
     inspectorTrack === 'text' ? (
       reviewInspectorTextDocument(state, canvasComments)
@@ -386,10 +500,7 @@ export function ReviewInspectorBinding({
       <ReviewRecordedHistory
         state={state}
         family={inspectorTrack === 'actions' ? undefined : inspectorTrack}
-        onSelection={(selection) => {
-          setHistorySelection(selection);
-          navigation.setSection('selected');
-        }}
+        onSelection={openHistorySelection}
       />
     ) : (
       renderTrackItems(inspectorTrack)
@@ -456,184 +567,219 @@ export function ReviewInspectorBinding({
   };
   return (
     <ReviewIntervalMap.Provider value={state.model.segments}>
-      <ReviewInspector
-        recording={recording}
-        trackHeader={<ReviewTrackWorkspaceHeading id={workspaceId} track={inspectorTrack} />}
-        trackWorkspace={
-          !hasTrackSettings ? (
-            workspace([])
-          ) : inspectorTrack === 'originalAudio' ? (
-            renderSpeech(workspace)
-          ) : inspectorTrack === 'webcam' ? (
-            state.editors.webcam.camera ? (
-              <ReviewWebcamInspector editor={state.editors.webcam} renderSections={workspace} />
-            ) : (
-              workspace([])
-            )
-          ) : state.model.advanced.ui.mode === 'advanced' ? (
-            <ReviewScenePropertiesBinding
+      <ReviewTextTemplateIdentityContext value={textTemplateIdentity}>
+        <ReviewInspector
+          recording={recording}
+          trackHeader={
+            <ReviewTrackWorkspaceHeading
+              id={workspaceId}
               track={inspectorTrack}
+              onSectionSlot={setTrackHeaderSectionHost}
+            />
+          }
+          trackWorkspace={
+            <ReviewTrackHeaderSectionSlotContext value={trackHeaderSectionHost}>
+              {!hasTrackSettings ? (
+                workspace([])
+              ) : inspectorTrack === 'originalAudio' ? (
+                renderSpeech(workspace)
+              ) : inspectorTrack === 'webcam' ? (
+                state.editors.webcam.camera ? (
+                  <ReviewWebcamInspector editor={state.editors.webcam} renderSections={workspace} />
+                ) : (
+                  workspace([])
+                )
+              ) : state.model.advanced.ui.mode === 'advanced' ? (
+                <ReviewScenePropertiesBinding
+                  track={inspectorTrack}
+                  file={resource.file}
+                  telemetry={resource.telemetry}
+                  state={state}
+                  source={resource.source}
+                  audio={audio}
+                  onJoinPreview={onJoinPreview}
+                  renderSections={workspace}
+                />
+              ) : (
+                workspace([])
+              )}
+            </ReviewTrackHeaderSectionSlotContext>
+          }
+          trackTitle={translate(reviewTrackTitleKeys[inspectorTrack])}
+          historyTitle={
+            inspectorTrack === 'keyboard' || inspectorTrack === 'mouse'
+              ? translate(reviewTrackTitleKeys[inspectorTrack])
+              : undefined
+          }
+          trackItems={
+            inspectorTrack !== 'text' && inspectorTrack !== 'actions'
+              ? renderTrackItems(`${resource.filename}:${inspectorTrack}`)
+              : undefined
+          }
+          onProject={() => {
+            multiSelection?.clear();
+            onProject?.();
+          }}
+          backLabel={backLabel}
+          project={projectInfo}
+          textDocument={reviewInspectorTextDocument(state, canvasComments)}
+          speech={renderSpeech()}
+          preview={preview}
+          editHistory={editHistory}
+          beforeAction={state.commands.beforeAction}
+          fullHeight={fullHeight}
+          resizeHandle={resizeHandle}
+          navigation={navigation}
+          onToggleHeight={onToggleHeight}
+          filename={model.workspace.project?.name ?? resource.filename}
+          onRenameProject={onRenameProject}
+          annotations={model.document.annotations}
+          selectedId={state.model.selected?.id ?? null}
+          busy={busy || state.output.phase !== 'idle'}
+          actions={exportActions}
+          actionHistory={
+            <ReviewRecordedHistory
+              state={state}
+              family={
+                inspectorTrack === 'keyboard' || inspectorTrack === 'mouse'
+                  ? inspectorTrack
+                  : undefined
+              }
+              onSelection={openHistorySelection}
+            />
+          }
+          settingsAvailable={state.model.advanced.ui.mode === 'advanced'}
+          editingId={composer.annotation?.id}
+          composer={
+            composer.annotation ? (
+              <ReviewCommentComposer state={state} annotation={composer.annotation} />
+            ) : null
+          }
+          selectionLabel={
+            batch
+              ? translate('gallery.videoReview.timelineSelectionCount').replace(
+                  '{count}',
+                  String(multiSelection!.keys.length)
+                )
+              : reviewSelectionLabel({
+                  selection: state.model.activeSelection,
+                  markers: selectedMarkers,
+                  advanced: state.model.advanced,
+                  editing: state.editors.editing,
+                  annotation: selectedAnnotationMeta,
+                })
+          }
+          selectionPreferenceScope={
+            state.model.activeSelection.kind === 'annotation-effect' &&
+            selectedAnnotationMeta?.isTextClip
+              ? 'annotation-text'
+              : state.model.activeSelection.kind
+          }
+          listScope={JSON.stringify([resource.url, inspectorTrack])}
+          selectionScopeKey={JSON.stringify([
+            resource.url,
+            inspectorTrack,
+            batch,
+            normalizePresetDrawerSelection(state.model.activeSelection),
+          ])}
+          presetDrawerScope={JSON.stringify([
+            resource.url,
+            state.model.advanced.ui.mode,
+            inspectorTrack,
+            batch,
+            normalizePresetDrawerSelection(state.model.activeSelection),
+            state.editors.sourceStyles?.selected?.id ?? null,
+          ])}
+          selectionIcon={
+            batch
+              ? Layers2
+              : reviewSelectionIcon({
+                  selection: state.model.activeSelection,
+                  markers: selectedMarkers,
+                  advanced: state.model.advanced,
+                  editing: state.editors.editing,
+                  annotation: selectedAnnotationMeta,
+                })
+          }
+          scene={
+            <ReviewScenePropertiesBinding
               file={resource.file}
+              telemetry={resource.telemetry}
               state={state}
               source={resource.source}
               audio={audio}
               onJoinPreview={onJoinPreview}
-              renderSections={workspace}
             />
-          ) : (
-            workspace([])
-          )
-        }
-        trackTitle={translate(reviewTrackTitleKeys[inspectorTrack])}
-        historyTitle={
-          inspectorTrack === 'keyboard' || inspectorTrack === 'mouse'
-            ? translate(reviewTrackTitleKeys[inspectorTrack])
-            : undefined
-        }
-        trackItems={
-          inspectorTrack !== 'text' && inspectorTrack !== 'actions'
-            ? renderTrackItems(`${resource.filename}:${inspectorTrack}`)
-            : undefined
-        }
-        onProject={() => {
-          multiSelection?.clear();
-          onProject?.();
-        }}
-        backLabel={backLabel}
-        project={projectInfo}
-        textDocument={reviewInspectorTextDocument(state, canvasComments)}
-        speech={renderSpeech()}
-        preview={preview}
-        editHistory={editHistory}
-        beforeAction={state.commands.beforeAction}
-        fullHeight={fullHeight}
-        resizeHandle={resizeHandle}
-        navigation={navigation}
-        onToggleHeight={onToggleHeight}
-        filename={model.workspace.project?.name ?? resource.filename}
-        onRenameProject={onRenameProject}
-        annotations={model.document.annotations}
-        selectedId={state.model.selected?.id ?? null}
-        busy={busy || state.output.phase !== 'idle'}
-        actions={exportActions}
-        actionHistory={
-          <ReviewRecordedHistory
-            state={state}
-            family={
-              inspectorTrack === 'keyboard' || inspectorTrack === 'mouse'
-                ? inspectorTrack
-                : undefined
-            }
-            onSelection={(selection) => {
-              setHistorySelection(selection);
-              navigation.setSection('selected');
-            }}
-          />
-        }
-        settingsAvailable={state.model.advanced.ui.mode === 'advanced'}
-        editingId={composer.annotation?.id}
-        composer={
-          composer.annotation ? (
-            <ReviewCommentComposer state={state} annotation={composer.annotation} />
-          ) : null
-        }
-        selectionLabel={
-          batch
-            ? translate('gallery.videoReview.timelineSelectionCount').replace(
-                '{count}',
-                String(multiSelection!.keys.length)
-              )
-            : reviewSelectionLabel({
-                selection: state.model.activeSelection,
-                markers: state.model.projected.markers,
-                advanced: state.model.advanced,
-                editing: state.editors.editing,
-              })
-        }
-        selectionPreferenceScope={state.model.activeSelection.kind}
-        selectionIcon={
-          batch
-            ? Layers2
-            : reviewSelectionIcon({
-                selection: state.model.activeSelection,
-                markers: state.model.projected.markers,
-                advanced: state.model.advanced,
-                editing: state.editors.editing,
-              })
-        }
-        scene={
-          <ReviewScenePropertiesBinding
-            file={resource.file}
-            state={state}
-            source={resource.source}
-            audio={audio}
-            onJoinPreview={onJoinPreview}
-          />
-        }
-        saveStatus={
-          model.save.advancedFailed || model.save.error
-            ? 'failed'
-            : model.save.advancedPending || model.save.pending > 0 || model.save.saving
-              ? 'saving'
-              : 'saved'
-        }
-        onRetry={() => void run(state.commands.retryAdvanced)}
-        message={model.save.error ? reviewErrorMessage(model.save.error) : null}
-        onBack={() => leave(onBack)}
-        onClose={() => leave(onClose)}
-        rangeSelected={!!state.model.playbackRange}
-        onAdd={state.commands.add}
-        onSelect={state.commands.selectComment}
-        onHover={state.commands.setHovered}
-        onOpenVideoEditor={() => {
-          state.media.pause();
-          openReviewInspectorInVideoEditor(
-            inspectorExit(state),
-            canvasComments,
-            isCurrent,
-            resource
-          );
-        }}
-        {...reviewInspectorNoteActions(state, resource)}
-      >
-        <ReviewDeferredSelection
-          selectionKey={JSON.stringify([
-            resource.url,
-            batch ? 'batch' : 'single',
-            state.model.activeSelection.kind,
-          ])}
+          }
+          saveStatus={
+            model.save.advancedFailed || model.save.error
+              ? 'failed'
+              : model.save.advancedPending || model.save.pending > 0 || model.save.saving
+                ? 'saving'
+                : 'saved'
+          }
+          onRetry={() => void run(state.commands.retryAdvanced)}
+          message={model.save.error ? reviewErrorMessage(model.save.error) : null}
+          onBack={() => leave(onBack)}
+          onClose={() => leave(onClose)}
+          rangeSelected={!!state.model.playbackRange}
+          onAdd={state.commands.add}
+          onSelect={(annotation) =>
+            state.commands.selectComment(annotation, { intent: { kind: 'inspector-list' } })
+          }
+          onSeek={(annotation) => state.commands.selectComment(annotation, { seek: true })}
+          onHover={state.commands.setHovered}
+          onOpenVideoEditor={() => {
+            state.media.pause();
+            openReviewInspectorInVideoEditor(
+              inspectorExit(state),
+              canvasComments,
+              isCurrent,
+              resource
+            );
+          }}
+          {...reviewInspectorNoteActions(state, resource)}
         >
-          {batch ? (
-            <ReviewTimelineBatchInspector
-              document={state.model.document}
-              advanced={state.model.advanced}
-              markers={state.model.projected.markers}
-              cursorFocusPath={state.model.cursorFocusPath}
-              cursorFocusKeys={state.model.cursorFocusKeys}
-              {...timelineSelectionProps}
-            />
-          ) : (
-            <ReviewTimelineCloneScope
-              document={state.model.document}
-              advanced={state.model.advanced}
-              selection={state.model.activeSelection}
-              {...timelineSelectionProps}
-            >
-              <ReviewSelectionBinding
-                onBackToHistory={
-                  state.model.activeSelection === historySelection
-                    ? () => navigation.setSection('history')
-                    : undefined
-                }
-                state={state}
-                resource={resource}
-                audio={audio}
-                canvasComments={canvasComments}
+          <ReviewDeferredSelection
+            selectionKey={JSON.stringify([
+              resource.url,
+              batch ? 'batch' : 'single',
+              state.model.activeSelection.kind,
+            ])}
+          >
+            {batch ? (
+              <ReviewTimelineBatchInspector
+                document={state.model.document}
+                advanced={state.model.advanced}
+                markers={state.model.projected.markers}
+                cursorFocusPath={state.model.cursorFocusPath}
+                cursorFocusKeys={state.model.cursorFocusKeys}
+                {...timelineSelectionProps}
               />
-            </ReviewTimelineCloneScope>
-          )}
-        </ReviewDeferredSelection>
-      </ReviewInspector>
+            ) : (
+              <ReviewTimelineCloneScope
+                document={state.model.document}
+                advanced={state.model.advanced}
+                selection={state.model.activeSelection}
+                {...timelineSelectionProps}
+              >
+                <ReviewSelectionBinding
+                  onBackToHistory={
+                    state.model.activeSelection === historySelection
+                      ? () => navigation.setSection('history')
+                      : undefined
+                  }
+                  selectedMarkers={selectedMarkers}
+                  state={state}
+                  resource={resource}
+                  audio={audio}
+                  canvasComments={canvasComments}
+                />
+              </ReviewTimelineCloneScope>
+            )}
+          </ReviewDeferredSelection>
+        </ReviewInspector>
+      </ReviewTextTemplateIdentityContext>
     </ReviewIntervalMap.Provider>
   );
 }
@@ -724,17 +870,42 @@ function ReviewRecordedHistory({
 }: {
   family?: 'keyboard' | 'mouse' | undefined;
   state: ReviewInspectorAccess;
-  onSelection(selection: ReviewInspectorModel['activeSelection']): void;
+  onSelection(
+    selection: ReviewInspectorModel['activeSelection'],
+    trigger?: HTMLElement,
+    keyboard?: boolean
+  ): void;
 }) {
   const latest = useRef({ state, onSelection });
   latest.current = { state, onSelection };
   const commands = useMemo<
     Pick<
       ComponentProps<typeof ReviewActionHistory>,
-      'onAudioChange' | 'onAudition' | 'onStopAudition' | 'onKeyChange' | 'onChange' | 'onSelect'
+      | 'onAudioChange'
+      | 'onAudition'
+      | 'onStopAudition'
+      | 'onKeyChange'
+      | 'onChange'
+      | 'onSelect'
+      | 'onOpenItem'
     >
-  >(
-    () => ({
+  >(() => {
+    const activateMarker = (
+      marker: Parameters<NonNullable<ComponentProps<typeof ReviewActionHistory>['onSelect']>>[0],
+      trigger?: HTMLElement,
+      keyboard?: boolean
+    ) => {
+      const { state, onSelection } = latest.current;
+      const context = state.commands.activation.capture();
+      if (!context) return;
+      state.commands.activation.admit(context, (captured) => {
+        const selection = { kind: 'telemetry' as const, ref: marker.ref };
+        state.commands.setActiveSelection(selection, captured, { kind: 'inspector-list' });
+        if (trigger) onSelection(selection, trigger, keyboard);
+        else onSelection(selection);
+      });
+    };
+    return {
       onAudioChange: (targets, patch) => {
         void changeRecordedActionAudio(recordedPresentation(latest.current.state), targets, patch);
       },
@@ -745,28 +916,23 @@ function ReviewRecordedHistory({
         changeRecordedKeys(recordedPresentation(latest.current.state), ids, patch),
       onChange: (ids, patch) =>
         changeRecordedClicks(recordedPresentation(latest.current.state), ids, patch),
-      onSelect: (marker) => {
-        const { state, onSelection } = latest.current;
-        const context = state.commands.activation.capture();
-        if (!context) return;
-        state.commands.activation.admit(context, (captured) => {
-          const selection = { kind: 'telemetry' as const, ref: marker.ref };
-          state.commands.setActiveSelection(selection, captured);
-          onSelection(selection);
-        });
-      },
-    }),
-    []
+      onSelect: activateMarker,
+      onOpenItem: activateMarker,
+    };
+  }, []);
+  const projectedMarkers = state.model.projected.markers;
+  const markers = useMemo(
+    () =>
+      family
+        ? projectedMarkers.filter((m) => reviewInteractionFamily(m) === family)
+        : projectedMarkers,
+    [family, projectedMarkers]
   );
   return (
     <ReviewActionHistory
       {...commands}
       captureCapabilities={state.model.projected.captureCapabilities}
-      markers={
-        family
-          ? state.model.projected.markers.filter((m) => reviewInteractionFamily(m) === family)
-          : state.model.projected.markers
-      }
+      markers={markers}
       activeRef={
         state.model.activeSelection.kind === 'telemetry'
           ? state.model.activeSelection.ref
@@ -815,17 +981,10 @@ function reviewInspectorNoteActions(
   resource: LoadedReview
 ): Pick<Parameters<typeof ReviewInspector>[0], 'onEdit' | 'onDelete' | 'onReport'> {
   const { busy } = state.model;
-  const { composer } = state.editors;
   const { run } = state.commands;
   const session = state.session;
   return {
-    onEdit: (annotation) =>
-      state.commands.beforeAction(() => {
-        if (state.commands.canStart()) {
-          state.commands.selectComment(annotation);
-          composer.change(annotation, annotation);
-        }
-      }),
+    onEdit: (annotation) => state.commands.selectComment(annotation, { edit: true }),
     onDelete: (annotation) => {
       if (state.commands.canStart())
         void run(() =>
@@ -865,12 +1024,14 @@ function ReviewCommentComposer({
       key={annotation.id}
       annotation={annotation}
       busy={busy || composer.finishing}
+      focusVersion={composer.focusVersion}
+      notice={composer.switchRefusal ? translate('gallery.videoReview.emptyCommentSwitch') : null}
       onLeave={state.commands.leaveNewNote}
       onChange={composer.change}
       onSave={() =>
-        void run(async () => {
-          await composer.save();
-          state.commands.selectComment(annotation);
+        void run(composer.save).then((saved) => {
+          if (saved === true)
+            state.commands.selectComment(annotation, { intent: { kind: 'default' } });
         })
       }
       onDiscard={() => void run(composer.discard)}
@@ -913,6 +1074,7 @@ function focusRecordedAction(
 /** Scene controls share busy admission and the existing scene/audio writers. */
 function ReviewScenePropertiesBinding({
   file,
+  telemetry,
   state,
   source,
   audio,
@@ -923,6 +1085,7 @@ function ReviewScenePropertiesBinding({
   renderSections?: ComponentProps<typeof ReviewSceneProperties>['renderSections'];
   track?: QuickEditTrack;
   file: File;
+  telemetry?: LoadedReview['telemetry'];
   onJoinPreview?: ((slot: 'intro' | 'outro', target?: 'fade' | 'join') => void) | undefined;
   state: ReviewInspectorAccess;
   source: LoadedReview['source'];
@@ -930,12 +1093,25 @@ function ReviewScenePropertiesBinding({
 }) {
   const { busy } = state.model;
   const position = state.media.readPosition();
+  const cursorHistoryCapability =
+    state.model.cursorHistory?.capability ?? resolveReviewCursorHistoryCapability(telemetry);
   return (
     <ReviewSceneProperties
       renderSections={renderSections}
       {...(track ? { track } : {})}
       headerIdentity={state.model.workspace.aggregateId}
       cropPreview={{ file, time: position.sourceTime }}
+      cursorAppearance={
+        state.commands.setCursorAppearance ? (
+          <ReviewCursorAppearanceEditor
+            value={state.model.advanced.cursorAppearance}
+            capability={cursorHistoryCapability}
+            disabled={busy || state.output.phase !== 'idle'}
+            onChange={state.commands.setCursorAppearance}
+            onRetry={state.model.cursorHistory?.retry}
+          />
+        ) : undefined
+      }
       cursorPath={
         <ReviewCursorPathSettings
           path={state.model.cursorFocusPath}
@@ -1005,11 +1181,13 @@ function ReviewScenePropertiesBinding({
 /** Wires selected-object controls to the existing state writers and preview clock. */
 function ReviewSelectionBinding({
   onBackToHistory,
+  selectedMarkers,
   state,
   resource,
   audio,
   canvasComments,
 }: {
+  selectedMarkers: readonly ReviewTelemetryMarker[];
   state: ReviewInspectorAccess;
   resource: LoadedReview;
   audio: ReviewInspectorAudio;
@@ -1060,6 +1238,7 @@ function ReviewSelectionBinding({
           key={`${state.model.workspace.sourceAssetId}:${clip.id}`}
           clip={clip}
           editor={state.editors.annotationEffects}
+          history={state.session.getSnapshot().snapshot.workspace}
           busy={state.model.busy || state.output.phase !== 'idle'}
         />
       );
@@ -1076,6 +1255,8 @@ function ReviewSelectionBinding({
         id={state.model.activeSelection.id}
         source={snapshot?.source}
         sourceDigest={snapshot?.sha256}
+        snapshot={snapshot}
+        history={state.session.getSnapshot().snapshot.workspace}
         duration={
           instance?.timeDomain === 'result' ? state.model.resultDuration : resource.source.duration
         }
@@ -1093,6 +1274,25 @@ function ReviewSelectionBinding({
         voice={reviewTextVoiceAccess(state, canvasComments)}
       />
     );
+  const playbackBaseAppearance = {
+    background: state.model.scene.background,
+    windowHeader: state.model.scene.windowHeader,
+    sourceFilters: state.model.advanced.sourceFilters,
+  };
+  const playbackAppearance =
+    state.model.playing && video.current
+      ? resolveQuickEditSourceAppearanceAtTime(
+          playbackBaseAppearance,
+          projectQuickEditSourceStyles(
+            state.model.advanced.ui.mode === 'advanced'
+              ? state.model.advanced.sourceStyles
+              : undefined,
+            state.model.segments,
+            playbackBaseAppearance
+          ),
+          position.resultTime
+        )
+      : null;
   return (
     <ReviewSelectedProperties
       registerSpeechFlush={state.commands.registerSpeechFlush}
@@ -1103,7 +1303,9 @@ function ReviewSelectionBinding({
         const context = state.commands.activation.capture();
         if (!fragment || !context) return;
         state.commands.activation.admit(context, (captured) => {
-          state.commands.setActiveSelection({ kind: 'text', id }, captured);
+          state.commands.setActiveSelection({ kind: 'text', id }, captured, {
+            kind: 'inspector-list',
+          });
         });
       }}
       webcam={state.editors.webcam}
@@ -1115,6 +1317,7 @@ function ReviewSelectionBinding({
       selection={state.model.activeSelection}
       editing={{ ...state.editors.editing, exporter: state.output }}
       zoom={state.editors.zoom}
+      sourceStyles={state.editors.sourceStyles}
       busy={state.model.busy}
       onKeyAnimation={(ids, patch) => changeRecordedKeys(recordedPresentation(state), ids, patch)}
       onActionAudio={(targets, patch) => {
@@ -1129,7 +1332,7 @@ function ReviewSelectionBinding({
         changeRecordedClicks(recordedPresentation(state), ids, patch)
       }
       {...(onBackToHistory ? { onOpenHistory: onBackToHistory } : {})}
-      markers={state.model.projected.markers}
+      markers={selectedMarkers}
       onFocus={(region) => focusRecordedAction(state, region)}
       onPreviewFrame={(time) => {
         state.media.pause();
@@ -1159,8 +1362,8 @@ function ReviewSelectionBinding({
                 {
                   source: resource.source,
                   canvas: state.model.scene.canvas,
-                  background: state.model.scene.background,
-                  windowHeader: state.model.scene.windowHeader,
+                  background: playbackAppearance?.background ?? state.model.scene.background,
+                  windowHeader: playbackAppearance?.windowHeader,
                 }
               ),
             }

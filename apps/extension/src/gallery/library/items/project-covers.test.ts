@@ -16,6 +16,9 @@ const io = vi.hoisted(() => ({
   getScenarioAsset: vi.fn(),
   getScenarioProjectEntry: vi.fn(),
   getScenarioAssetBlob: vi.fn(),
+  readCommittedScenarioAsset: vi.fn(),
+  readCommittedScenarioCurrentDocument: vi.fn(),
+  readCommittedScenarioAssetBlob: vi.fn(),
 }));
 vi.mock('../../../composition/persistence/projects', () => ({
   getVideoProject: io.getVideoProject,
@@ -28,9 +31,12 @@ vi.mock('../../../composition/persistence/recordings', () => ({ getRecording: io
 vi.mock('../../../composition/persistence/scenario/projects', () => ({
   getScenarioAsset: io.getScenarioAsset,
   getScenarioProjectEntry: io.getScenarioProjectEntry,
+  readCommittedScenarioAsset: io.readCommittedScenarioAsset,
+  readCommittedScenarioCurrentDocument: io.readCommittedScenarioCurrentDocument,
 }));
 vi.mock('../../../composition/persistence/scenario/store/public', () => ({
   getScenarioAssetBlob: io.getScenarioAssetBlob,
+  readCommittedScenarioAssetBlob: io.readCommittedScenarioAssetBlob,
 }));
 
 import { getGalleryProjectCover } from './project-covers';
@@ -82,7 +88,7 @@ function projectWithClips() {
 beforeEach(() => {
   vi.clearAllMocks();
   io.getMediaAssetBlob.mockResolvedValue(undefined);
-  io.getScenarioProjectEntry.mockResolvedValue(undefined);
+  io.readCommittedScenarioCurrentDocument.mockResolvedValue(undefined);
 });
 
 it('selects the earliest visible used visual clip rather than the first asset', () => {
@@ -188,7 +194,7 @@ it('coalesces concurrent reads and tries the next source when the first is missi
 
 it('uses scenario document order and skips an unavailable image', async () => {
   const item = { ...createScenarioItem(), workspaceRevision: 3 };
-  io.getScenarioProjectEntry.mockResolvedValue({
+  io.readCommittedScenarioCurrentDocument.mockResolvedValue({
     workspaceRevision: 3,
     project: {
       items: [
@@ -222,14 +228,34 @@ it('uses scenario document order and skips an unavailable image', async () => {
       ],
     },
   });
-  io.getScenarioAssetBlob.mockResolvedValue(undefined);
+  io.readCommittedScenarioAssetBlob.mockResolvedValue(undefined);
   await expect(getGalleryProjectCover(item)).resolves.toBeUndefined();
-  expect(io.getScenarioAssetBlob.mock.calls.map(([id]) => id)).toEqual(['missing', 'present']);
+  expect(io.readCommittedScenarioAssetBlob.mock.calls.map(([id]) => id)).toEqual([
+    'missing',
+    'present',
+  ]);
+  expect(io.getScenarioProjectEntry).not.toHaveBeenCalled();
+  expect(io.getScenarioAssetBlob).not.toHaveBeenCalled();
+});
+
+it('uses the committed reader for a Scenario image source in a video project', async () => {
+  const project = projectWithClips();
+  project.assets = project.assets.map((asset) =>
+    asset.id === 'used-asset'
+      ? { ...asset, source: { kind: 'scenario-asset', scenarioAssetId: 'scenario-image' } }
+      : asset
+  );
+  io.getVideoProject.mockResolvedValue({ status: 'ready', project, workspaceRevision: 7 });
+  const item = { ...createVideoProjectItem(), workspaceRevision: 7 };
+
+  await expect(getGalleryProjectCover(item)).resolves.toBeUndefined();
+  expect(io.readCommittedScenarioAsset).toHaveBeenCalledExactlyOnceWith('scenario-image');
+  expect(io.getScenarioAsset).not.toHaveBeenCalled();
 });
 
 it('renders the first decodable scenario image with its saved frame, fit, and transform', async () => {
   const item = { ...createScenarioItem(), workspaceRevision: 4 };
-  io.getScenarioProjectEntry.mockResolvedValue({
+  io.readCommittedScenarioCurrentDocument.mockResolvedValue({
     workspaceRevision: 4,
     project: {
       items: [
@@ -253,7 +279,7 @@ it('renders the first decodable scenario image with its saved frame, fit, and tr
       ],
     },
   });
-  io.getScenarioAssetBlob.mockResolvedValue(new Blob(['image'], { type: 'image/png' }));
+  io.readCommittedScenarioAssetBlob.mockResolvedValue(new Blob(['image'], { type: 'image/png' }));
   const drawImage = vi.fn();
   const clip = vi.fn();
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({

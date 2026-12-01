@@ -14,6 +14,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { ReviewEdit, ReviewOperation } from '../../features/video/review/types';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
@@ -926,4 +928,100 @@ it('does not resurrect removed source filters from the persisted baseline', asyn
   act(() => advanced.setCanvas({ width: 640, height: 360 }));
   await act(async () => advanced.flush());
   expect(session.getSnapshot().document.advancedContent.sourceFilters).toBeUndefined();
+});
+
+function requireSourceStyle(args: Parameters<typeof createQuickEditSourceStyle>[0]) {
+  const style = createQuickEditSourceStyle(args);
+  if (!style) throw new Error(`Invalid source style fixture: ${args.id}`);
+  return style;
+}
+
+it('discards baseline sourceStyles when replay omits the field', async () => {
+  const baselineStyle = requireSourceStyle({
+    id: 'baseline-style',
+    placement: {
+      start: 0.5,
+      end: 2,
+      visualAnchor: anchorReviewVisualSource({ start: 0.5, end: 2 }),
+    },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#224466ff',
+        layout: { padding: 12, cornerRadius: 8 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, kind: 'browser', title: 'Baseline' },
+      sourceFilters: { version: 1, filters: [createSourceImageFilter('sepia', 'sepia')] },
+    },
+  });
+  const initial = createQuickEditAdvancedState();
+  initial.sourceStyles = [baselineStyle];
+  const { session, deps, build } = setup(initial);
+  const before = session.getSnapshot().document.advancedContent;
+  const { sourceStyles: _removed, ...after } = before;
+  await act(async () => {
+    await session.commitDurable({
+      id: 'omit-source-styles',
+      at: 2,
+      target: 'advancedContent',
+      before,
+      after,
+    });
+  });
+  expect(advanced.advanced.sourceStyles).toBeUndefined();
+  act(() => advanced.setCanvas({ width: 640, height: 360 }));
+  await act(async () => advanced.flush());
+  expect(advanced.advanced.sourceStyles).toBeUndefined();
+  expect(session.getSnapshot().document.advancedContent.sourceStyles).toBeUndefined();
+  expect(
+    createVideoReviewSession(build(), deps).getSnapshot().document.advancedContent.sourceStyles
+  ).toBeUndefined();
+});
+
+it('persists sourceStyles through reopen, deletes the last style, and undoes/redoes the first style', async () => {
+  const { session, deps, build } = setup();
+  session.setAutosaveEnabled(false);
+  const firstStyle = requireSourceStyle({
+    id: 'style-1',
+    placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#aa3355ff',
+        layout: { padding: 16, cornerRadius: 10 },
+      },
+      windowHeader: { ...DEFAULT_WINDOW_HEADER, kind: 'browser', title: 'Interval 1' },
+      sourceFilters: { version: 1, filters: [createSourceImageFilter('bloom', 'bloom')] },
+    },
+  });
+  act(() => advanced.setSourceStyles(() => [firstStyle], true));
+  await act(async () => {
+    await advanced.flush();
+    await session.saveBuffered();
+  });
+  expect(advanced.advanced.sourceStyles).toEqual([firstStyle]);
+  expect(
+    createVideoReviewSession(build(), deps).getSnapshot().document.advancedContent.sourceStyles
+  ).toEqual([firstStyle]);
+
+  act(() => advanced.setSourceStyles(() => [], true));
+  await act(async () => {
+    await advanced.flush();
+    await session.saveBuffered();
+  });
+  expect(advanced.advanced.sourceStyles).toEqual([]);
+  expect(
+    createVideoReviewSession(build(), deps).getSnapshot().document.advancedContent.sourceStyles
+  ).toEqual([]);
+
+  await act(async () => session.history('undo'));
+  expect(advanced.advanced.sourceStyles).toEqual([firstStyle]);
+
+  await act(async () => session.history('undo'));
+  expect(advanced.advanced.sourceStyles).toBeUndefined();
+
+  await act(async () => session.history('redo'));
+  expect(advanced.advanced.sourceStyles).toEqual([firstStyle]);
 });

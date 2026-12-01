@@ -13,7 +13,8 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import {
   loadVideoReviewSource,
   refreshVideoReviewRecordingHistory,
-  VideoReviewLoadError,
+  toVideoReviewLoadError,
+  type VideoReviewLoadError,
 } from '../../workflows/video-review/source';
 import { subscribeToMediaHubEvents } from '../../features/media-hub/events';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -134,10 +135,7 @@ export function useLoadedReview(aggregateId: string, sourceMediaId?: string) {
       .catch((error: unknown) => {
         void release().catch(() => logger.warn('video-review-resource-cleanup-deferred'));
         if (controller.signal.aborted) return;
-        const failure =
-          error instanceof VideoReviewLoadError
-            ? error
-            : new VideoReviewLoadError(loadedSource ? 'session' : 'source', 'unknown');
+        const failure = toVideoReviewLoadError(error, loadedSource ? 'session' : 'source');
         logger.error('video-review-open-failed', {
           stage: failure.stage,
           reason: failure.reason,
@@ -231,12 +229,19 @@ export function useReviewComposer(session: Session) {
     [session]
   );
   const [finishing, setFinishing] = useState(false);
+  const [switchRefusal, setSwitchRefusal] = useState(false);
+  const [focusVersion, setFocusVersion] = useState(0);
+  const markSwitchRefused = useCallback(() => {
+    setSwitchRefusal(true);
+    setFocusVersion((value) => value + 1);
+  }, []);
   const flush = useCallback(async (): Promise<void> => {
     while (latest.current.dirty) await session.flushAutosave(['draft']);
   }, [session]);
   const change = useCallback(
     (value: ReviewAnnotation | null, previous = latest.current.before) => {
       if (committing.current) return;
+      setSwitchRefusal(false);
       checkpointEdit.current ??= session.beginCheckpointEdit();
       latest.current = {
         annotation: value,
@@ -272,6 +277,7 @@ export function useReviewComposer(session: Session) {
     session.cancelAutosave('draft');
     checkpointEdit.current?.();
     checkpointEdit.current = null;
+    setSwitchRefusal(false);
     latest.current = {
       annotation: null,
       before: null,
@@ -310,6 +316,9 @@ export function useReviewComposer(session: Session) {
     dirty,
     saving,
     finishing,
+    switchRefusal,
+    focusVersion,
+    markSwitchRefused,
     getCurrent: () => latest.current,
     change,
     flush,
@@ -326,6 +335,7 @@ export function useReviewComposer(session: Session) {
         await session.reload();
         checkpointEdit.current?.();
         checkpointEdit.current = null;
+        setSwitchRefusal(false);
         const draft = session.getSnapshot().snapshot.draft;
         latest.current = {
           annotation: draft?.annotation ?? null,
@@ -390,6 +400,20 @@ function createComposerCompletion(args: {
       const current = args.getCurrent();
       if (!current.annotation || current.before) return Promise.resolve();
       return current.annotation.text.trim() ? save(options) : discard(options);
+    },
+    finishForSwitch: (options?: { durable: true }): Promise<'completed' | 'empty-existing'> => {
+      const current = args.getCurrent();
+      if (!current.annotation) return Promise.resolve('completed');
+      if (!current.before) {
+        return (current.annotation.text.trim() ? save(options) : discard(options)).then(
+          () => 'completed'
+        );
+      }
+      if (!current.annotation.text.trim()) return Promise.resolve('empty-existing');
+      if (JSON.stringify(current.annotation) === JSON.stringify(current.before)) {
+        return discard(options).then(() => 'completed');
+      }
+      return save(options).then(() => 'completed');
     },
   };
 }

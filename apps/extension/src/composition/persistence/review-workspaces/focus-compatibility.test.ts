@@ -5,6 +5,7 @@ import {
   createQuickEditAdvancedState,
 } from '../../../features/video/review/advanced/defaults';
 import { createQuickEditZoomRegion } from '../../../features/video/review/advanced/zoom';
+import { DEFAULT_CAMERA_PERSPECTIVE } from '../../../features/video/project/motion/spatial';
 
 import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION } from '../../../features/video/review/advanced/types';
 import {
@@ -39,6 +40,131 @@ function legacyWorkspace(cursor: number) {
 }
 
 describe('Focus payload compatibility through workspace and archive boundaries', () => {
+  it('replays outgoing Zoom motion blur under the new schema and refuses the same key in v40', () => {
+    const zoom = createQuickEditZoomRegion({ id: 'keyed-blur', at: 1, duration: 4 });
+    const keys = [
+      { id: 'start', at: 0, family: 'zoom' as const, transform: zoom.transform },
+      { id: 'end', at: 1, family: 'zoom' as const, transform: zoom.transform },
+    ];
+    const before = {
+      ...createQuickEditAdvancedContent(),
+      schemaVersion: 40,
+      zoom: { enabled: true, regions: [{ ...zoom, keys }] },
+    };
+    const after = {
+      ...before,
+      schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+      zoom: {
+        enabled: true,
+        regions: [
+          {
+            ...zoom,
+            keys: [{ ...keys[0]!, motionBlur: { enabled: true, strength: 0.75 } }, keys[1]!],
+          },
+        ],
+      },
+    };
+    const old = legacyWorkspace(1);
+    const operation = { id: 'blur-key', at: 2, target: 'advancedContent', before, after };
+    const input = {
+      ...old,
+      advanced: { ...old.advanced, ...before },
+      history: [operation],
+    };
+    const admitted = parseVideoWorkspace(input)!;
+    expect(admitted).not.toBeNull();
+    const { sourceAssetId, ...portable } = admitted;
+    const restored = prepareVideoReviewRestore({
+      review: parsePortableVideoReview({ workspace: portable, draft: null }, input.aggregateId),
+      sourceAggregateId: input.aggregateId,
+      targetAggregateId: 'recording:keyed-blur-restore',
+      sourceAssetId,
+    });
+    const workspace = parseVideoWorkspace(restored.workspace)!;
+    const replay = (cursor: number) =>
+      replayReviewHistory(
+        workspace.history,
+        cursor,
+        workspace.source,
+        reviewAdvancedContentBaseline(workspace.advanced)
+      ).advancedContent.zoom.regions;
+    expect(replay(0)).toEqual(before.zoom.regions);
+    expect(replay(1)).toEqual(after.zoom.regions);
+    expect(
+      parseVideoWorkspace({
+        ...input,
+        history: [{ ...operation, after: { ...after, schemaVersion: 40 } }],
+      })
+    ).toBeNull();
+  });
+
+  it('retains separate 3D composition settings through workspace and portable history admission', () => {
+    const region = {
+      ...createQuickEditZoomRegion({ id: 'keyed-3d', at: 1, duration: 4 }),
+      effect: '3d' as const,
+      cursorComposition: { mode: 'right' as const, amount: 0.5, smoothness: 0.6 },
+      keys: [0, 0.5, 1].map((at) => ({
+        id: `3d-${at}`,
+        at,
+        family: '3d' as const,
+        perspective: DEFAULT_CAMERA_PERSPECTIVE,
+      })),
+    };
+    const before = {
+      ...createQuickEditAdvancedContent(),
+      schemaVersion: 39,
+      zoom: { enabled: true, regions: [region] },
+    };
+    const edited = { mode: 'left' as const, amount: 0.7, smoothness: 0.4 };
+    const after = {
+      ...before,
+      schemaVersion: QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+      zoom: {
+        enabled: true,
+        regions: [
+          {
+            ...region,
+            keys: region.keys.map((key) =>
+              key.at === 0.5 ? { ...key, cursorComposition: edited } : key
+            ),
+          },
+        ],
+      },
+    };
+    const old = legacyWorkspace(1);
+    const raw = {
+      ...old,
+      advanced: { ...old.advanced, ...before },
+      history: [{ id: 'composition-edit', at: 2, target: 'advancedContent', before, after }],
+    };
+    const workspace = parseVideoWorkspace(raw)!;
+    expect(workspace).not.toBeNull();
+    const { sourceAssetId, ...portable } = workspace;
+    const restored = prepareVideoReviewRestore({
+      review: parsePortableVideoReview({ workspace: portable, draft: null }, raw.aggregateId),
+      sourceAggregateId: raw.aggregateId,
+      targetAggregateId: 'recording:keyed-3d-restore',
+      sourceAssetId,
+    });
+    const admitted = parseVideoWorkspace(restored.workspace)!;
+    expect(admitted).not.toBeNull();
+    const replay = (cursor: number) =>
+      replayReviewHistory(
+        admitted.history,
+        cursor,
+        admitted.source,
+        reviewAdvancedContentBaseline(admitted.advanced)
+      ).advancedContent.zoom.regions[0];
+    expect(replay(0)).toEqual(region);
+    expect(replay(1)).toEqual(after.zoom.regions[0]);
+    expect(
+      parseVideoWorkspace({
+        ...raw,
+        history: [{ ...raw.history[0], after: { ...after, schemaVersion: 39 } }],
+      })
+    ).toBeNull();
+  });
+
   it.each([0, 1])(
     'normalizes v2 baseline and retained undo/redo content at cursor %i',
     (cursor) => {

@@ -48,6 +48,7 @@ type ShortcutBinding = {
 type LifecycleBinding = {
   deleteCanvas(id: string): void;
   deleteAnnotationEffect(id: string): void;
+  deleteCursorMotionPoint(motionId: string, pointId: string): void;
 };
 
 it('wires selection, flush, history, and shortcut boundaries through one owner', async () => {
@@ -80,6 +81,7 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
   const setActiveSelection = vi.fn();
   const setTimelineSelection = vi.fn();
   const setCutting = vi.fn();
+  const setDrawing = vi.fn();
   const cuts = { cutting: true, setCutting, remove: vi.fn(), toggle: vi.fn() };
   const root = createRoot(document.createElement('div'));
   let result!: ReturnType<typeof useReviewEditorWiring>;
@@ -90,7 +92,7 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     advancedState,
     annotationEffects,
     exporter: { phase: 'idle', index: { boundaries: [0, 1] } },
-    zoom: { remove: vi.fn(), setDrawing: vi.fn(), change: vi.fn() },
+    zoom: { remove: vi.fn(), setDrawing, change: vi.fn() },
     activeSelection: { kind: 'canvas-comment', id: 'canvas-a' } satisfies ReviewSelection,
     setActiveSelection,
     clearAnnotation: vi.fn(),
@@ -187,6 +189,49 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     expect(setPath).toHaveBeenCalledOnce();
     expect(setPath.mock.lastCall![0].segments).toEqual([]);
     const lifecycle = mocks.lifecycle.mock.lastCall?.[0] as LifecycleBinding;
+    const setCursorMotions = vi.fn();
+    Object.assign(advancedState, { setCursorMotions });
+    const targetMotion = {
+      id: 'motion-a',
+      start: 0.5,
+      end: 2.5,
+      enabled: true,
+      shape: 'pointer' as const,
+      size: 32,
+      color: '#ffffff',
+      outline: '#111111',
+      shadow: true,
+      easing: 'smooth' as const,
+      points: [
+        { id: 'pt-start', at: 0, x: 0.1, y: 0.2 },
+        { id: 'pt-mid', at: 0.5, x: 0.5, y: 0.4 },
+        { id: 'pt-end', at: 1, x: 0.9, y: 0.8 },
+      ],
+    };
+    const siblingMotion = {
+      id: 'motion-b',
+      start: 2.6,
+      end: 3.6,
+      enabled: false,
+      shape: 'arrow' as const,
+      size: 24,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: false,
+      easing: 'linear' as const,
+      points: [
+        { id: 'sib-start', at: 0, x: 0.2, y: 0.3 },
+        { id: 'sib-end', at: 1, x: 0.7, y: 0.6 },
+      ],
+    };
+    advanced.cursorMotions = [targetMotion, siblingMotion];
+    lifecycle.deleteCursorMotionPoint('motion-a', 'pt-mid');
+    expect(setCursorMotions).toHaveBeenCalledOnce();
+    expect(setCursorMotions).toHaveBeenCalledWith([
+      { ...targetMotion, points: [targetMotion.points[0], targetMotion.points[2]] },
+      siblingMotion,
+    ]);
+    expect(setCursorMotions.mock.lastCall![0][1]).toBe(siblingMotion);
     lifecycle.deleteAnnotationEffect('visual-a');
     expect(annotationEffects.remove).toHaveBeenCalledWith('visual-a');
     lifecycle.deleteCanvas('missing');
@@ -199,15 +244,20 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     expect(canvas.onDelete).toHaveBeenCalledWith(reviewDocument.canvasComments[0]);
 
     const shortcuts = mocks.shortcuts.mock.lastCall?.[0] as ShortcutBinding;
-    const cancelAnnotationTool = vi.fn();
+    const cancelAnnotationTool = vi.fn(() => false).mockReturnValueOnce(true);
     result.annotationToolCancellation.current = cancelAnnotationTool;
     await shortcuts.undo();
     await shortcuts.redo();
+    const selectionCalls = setTimelineSelection.mock.calls.length;
+    const pointerCalls = setDrawing.mock.calls.length;
+    shortcuts.cancelDrawing();
+    expect(setTimelineSelection).toHaveBeenCalledTimes(selectionCalls);
+    expect(setDrawing).toHaveBeenCalledTimes(pointerCalls);
     shortcuts.cancelDrawing();
     shortcuts.pointTool();
     shortcuts.addComment();
     shortcuts.toggleCut();
-    expect(cancelAnnotationTool).toHaveBeenCalledTimes(3);
+    expect(cancelAnnotationTool).toHaveBeenCalledTimes(4);
     expect(advancedState.flush).toHaveBeenCalledTimes(2);
     expect(canvas.flushTexts).toHaveBeenCalledTimes(2);
     expect(session.flushAutosave).toHaveBeenCalledTimes(2);
@@ -215,8 +265,8 @@ it('wires selection, flush, history, and shortcut boundaries through one owner',
     expect(setTimelineSelection).toHaveBeenCalledWith({ kind: 'point', time: 1 });
     expect(comments.add).toHaveBeenCalledWith();
     expect(cuts.toggle).toHaveBeenCalledWith('cut');
-    expect(args.zoom.setDrawing).toHaveBeenCalledTimes(3);
-    expect(args.zoom.setDrawing).toHaveBeenLastCalledWith(false);
+    expect(setDrawing).toHaveBeenCalledTimes(3);
+    expect(setDrawing).toHaveBeenLastCalledWith(false);
     const initial: VideoWorkspaceSnapshot = {
       workspace: {
         aggregateId: 'recording:r',

@@ -2,6 +2,7 @@ import type { CursorMotion } from '../cursor-motion';
 import type { ReviewInteractionTimeline } from '../../review/interaction-types';
 import type { VideoProjectActionFeedback } from '../action-feedback/types';
 import type { CameraShadowDirection } from '../camera/shadow-direction';
+import type { CameraTransitionPhase } from '../camera/transition-phase';
 import type { ReviewOriginalSpeech } from '../../review/original-speech';
 import type { SourceAudioGainRange } from '../../audio/source-envelope';
 import type { QuickEditAudioClip } from '../../review/advanced/types';
@@ -10,7 +11,7 @@ import type { VideoProjectTextBinding } from '../text/types';
 import type { ReviewSpeechTranscript } from '../../review/speech-transcript';
 import type { CameraHiddenRange } from '../camera/visibility';
 import type { CameraAppearance, CameraCrop } from '../camera/appearance';
-import type { CameraSplitSide, CameraScreenBehavior } from '../camera/split';
+import type { CameraSplitSide, CameraScreenBehavior, CameraSplitFraming } from '../camera/split';
 import type { VideoProjectVoiceTextSnapshot } from '../text/types';
 import type { VideoMediaFitMode } from './media';
 import type {
@@ -78,12 +79,25 @@ interface CameraPosition {
   crop?: CameraCrop;
   cameraSplit?: CameraSplitSide | null;
   cameraScreenBehavior?: CameraScreenBehavior | undefined;
+  cameraSplitFraming?: CameraSplitFraming | undefined;
   id: string;
   /** Source seconds keep the trajectory continuous across trims, splits and rate changes. */
   sourceTime: number;
   transform: VideoProjectTransform;
   fitMode: VideoMediaFitMode;
   transition: { kind: 'instant' | 'smooth' | 'shrink'; duration: number };
+  /** Retained phase and predecessor pose from a Gallery timeline. */
+  phase?: CameraTransitionPhase & {
+    from?: Pick<
+      CameraPosition,
+      | 'transform'
+      | 'fitMode'
+      | 'crop'
+      | 'cameraSplit'
+      | 'cameraScreenBehavior'
+      | 'cameraSplitFraming'
+    >;
+  };
 }
 
 export const VideoProjectAssetType = {
@@ -278,6 +292,7 @@ export interface VideoProjectVideoClip extends VideoProjectBaseClip, VideoProjec
   cameraShadowDirection?: CameraShadowDirection;
   cameraSplit?: CameraSplitSide | undefined;
   cameraScreenBehavior?: CameraScreenBehavior | undefined;
+  cameraSplitFraming?: CameraSplitFraming | undefined;
   /** Camera-native source seconds survive cuts, rates and project moves. */
   cameraHiddenRanges?: CameraHiddenRange[];
   /** Authored camera anchors use main-source seconds; media seconds subtract the offset. */
@@ -444,7 +459,10 @@ export interface VideoProject {
     | 53
     | 54
     | 55
-    | 56;
+    | 56
+    | 57
+    | 58
+    | 59;
   sourceInteractionDocuments?: VideoProjectSourceInteractionDocument[];
   sourceVoiceoverDocuments?: VideoProjectSourceVoiceoverDocument[];
   sourceAudioDocuments?: VideoProjectSourceAudioDocument[];

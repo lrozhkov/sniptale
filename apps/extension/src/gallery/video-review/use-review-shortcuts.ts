@@ -4,10 +4,17 @@ import type { ReviewAnnotation } from '../../features/video/review/types';
 import { reviewCommandSourceTime, type ReviewCommandPort } from './command-context';
 
 import {
+  hasOpenReviewDrawer,
+  isReviewActionButtonEnabled,
+  isReviewDeleteShortcut,
   reviewKeyboardTarget,
   reviewOwnsKeys,
   reviewOwnsNavigation,
   reviewOwnsPlaybackKeys,
+  reviewSelectionActionButton,
+  reviewTimelineShortcutTarget,
+  reviewTrackToolButtons,
+  reviewTrackToolDigit,
 } from './keyboard-context';
 
 function handleBoundaryShortcut(
@@ -36,6 +43,8 @@ function useReviewKeys({
   remove,
   add,
   tool,
+  trackTool,
+  selectionCommand,
 }: {
   step(direction: -1 | 1, large: boolean): void;
   navigation: { start: number; end: number };
@@ -47,6 +56,12 @@ function useReviewKeys({
   remove(): void;
   add(): void;
   tool(key: 'c' | 'v'): void;
+  trackTool(target: HTMLElement, digit: number, repeat: boolean): boolean;
+  selectionCommand(
+    target: HTMLElement,
+    slot: 'duplicate' | 'interval' | 'delete',
+    repeat: boolean
+  ): boolean;
 }) {
   const playbackSpace = useRef(false);
   useEffect(() => {
@@ -79,7 +94,7 @@ function useReviewKeys({
       playbackSpace.current = false;
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) return;
+      if (event.defaultPrevented || event.isComposing || event.key === 'Process') return;
       const target = reviewKeyboardTarget(event);
       if (!target || reviewOwnsKeys(target)) return;
       const key = event.code.startsWith('Key')
@@ -90,25 +105,36 @@ function useReviewKeys({
         if (!event.repeat) cancelDrawing();
         return;
       }
-      if (
-        !event.altKey &&
-        !(event.ctrlKey && event.metaKey) &&
-        (event.ctrlKey || event.metaKey) &&
-        ['z', 'y'].includes(key)
-      ) {
+      const primaryModifier =
+        !event.altKey && !(event.ctrlKey && event.metaKey) && (event.ctrlKey || event.metaKey);
+      if (primaryModifier && ['z', 'y'].includes(key)) {
         event.preventDefault();
         if (event.repeat) return;
         if (key === 'y' || event.shiftKey) redo();
         else undo();
         return;
       }
-      if (event.altKey || event.ctrlKey || event.metaKey) return;
-      if (handleBoundaryShortcut(event, navigation, seek)) return;
-      if (event.key === 'Delete' || event.key === 'Backspace') {
+      if (primaryModifier && !event.shiftKey && (key === 'd' || key === 'i')) {
+        if (selectionCommand(target, key === 'd' ? 'duplicate' : 'interval', event.repeat))
+          event.preventDefault();
+        return;
+      }
+      if (isReviewDeleteShortcut(event)) {
+        if (event.ctrlKey || event.metaKey) {
+          if (selectionCommand(target, 'delete', event.repeat)) event.preventDefault();
+          return;
+        }
         event.preventDefault();
         if (!event.repeat) remove();
         return;
       }
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const digit = reviewTrackToolDigit(event);
+      if (digit !== null) {
+        if (trackTool(target, digit, event.repeat)) event.preventDefault();
+        return;
+      }
+      if (handleBoundaryShortcut(event, navigation, seek)) return;
       if (!event.shiftKey && key === 'm') {
         event.preventDefault();
         if (!event.repeat) add();
@@ -139,7 +165,7 @@ function useReviewKeys({
   });
 }
 
-/** Gates every shortcut behind comment editing and exporter phases. */
+/** Gates every shortcut behind comment editing, pending key draft, and exporter phases. */
 export function useReviewEditorShortcuts(args: {
   commands: ReviewCommandPort;
   time: number;
@@ -147,6 +173,7 @@ export function useReviewEditorShortcuts(args: {
   seek(value: number, snap?: boolean): void;
   play(): void;
   composerAnnotation: ReviewAnnotation | null;
+  pendingKeyPress?: boolean | undefined;
   beforeAction?: ReviewBeforeAction | undefined;
   busy: boolean;
   exporterPhase: 'idle' | 'exporting' | 'publishing';
@@ -163,6 +190,7 @@ export function useReviewEditorShortcuts(args: {
 }) {
   const editingBlocked = !!args.composerAnnotation;
   const exportBlocked = args.exporterPhase !== 'idle';
+  const pendingDraftBlocked = !!args.pendingKeyPress;
   const admit = args.beforeAction ?? ((action: () => void) => action());
   useReviewKeys({
     step: (direction, large) => {
@@ -205,6 +233,27 @@ export function useReviewEditorShortcuts(args: {
         if (key === 'v') admit(args.pointTool);
         else if (args.exporterAvailable) args.toggleCut();
       }
+    },
+    trackTool: (target, digit, repeat) => {
+      if (repeat || editingBlocked || args.busy || exportBlocked || pendingDraftBlocked)
+        return false;
+      const timeline = reviewTimelineShortcutTarget(target);
+      if (!timeline) return false;
+      const editor = target.closest('[data-ui="gallery.videoReview.dialog"]');
+      if (hasOpenReviewDrawer(editor)) return false;
+      const button = reviewTrackToolButtons(timeline)[digit - 1] ?? null;
+      if (!isReviewActionButtonEnabled(button)) return false;
+      button.click();
+      return true;
+    },
+    selectionCommand: (target, slot, repeat) => {
+      if (editingBlocked || args.busy || exportBlocked || pendingDraftBlocked) return false;
+      const editor = target.closest('[data-ui="gallery.videoReview.dialog"]');
+      if (!editor || hasOpenReviewDrawer(editor)) return false;
+      const button = reviewSelectionActionButton(editor, slot);
+      if (!isReviewActionButtonEnabled(button)) return false;
+      if (!repeat) button.click();
+      return true;
     },
   });
 }

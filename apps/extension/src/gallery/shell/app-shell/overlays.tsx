@@ -76,6 +76,9 @@ function GalleryBackupExportOverlay(
     <BackupExportModalContent
       options={props.state.storage.pendingExport.options}
       summary={props.state.storage.pendingExport.summary}
+      {...(props.state.storage.pendingExport.omittedRootCount !== undefined
+        ? { omittedRootCount: props.state.storage.pendingExport.omittedRootCount }
+        : {})}
       {...(props.state.storage.pendingExport.preparation
         ? { preparation: props.state.storage.pendingExport.preparation }
         : {})}
@@ -111,6 +114,7 @@ type GalleryPreviewOverlayProps = Pick<
   | 'onAddTag'
   | 'onFilenameChange'
   | 'onPreviewPresented'
+  | 'onPreviewRetry'
   | 'onPreviewClose'
   | 'onPreviewInspectorToggle'
   | 'onPreviewNavigate'
@@ -198,6 +202,12 @@ function renderPreviewOverlayPanel(
       previewUrl={props.state.preview.session.url}
       previewLoadStatus={props.state.preview.session.loadStatus}
       previewRequestRevision={props.state.preview.session.requestRevision}
+      onRetryPreview={
+        props.onPreviewRetry
+          ? () =>
+              props.onPreviewRetry?.(previewItem.id, props.state.preview.session.requestRevision)
+          : undefined
+      }
       onPresented={props.onPreviewPresented}
       inspectorCollapsed={props.state.preview.session.inspectorCollapsed}
       filenameDraft={props.state.preview.draft.filename}

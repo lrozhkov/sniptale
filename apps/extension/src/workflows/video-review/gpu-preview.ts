@@ -1,10 +1,21 @@
 import { createSceneSpotlightMaterialOwner } from '../../features/video/composition/draw/spotlight-material';
-import { glTransitionUniforms } from '../../features/video/project/transition/gl-catalog';
+import {
+  glTransitionUniforms,
+  type GlTransitionSelection,
+} from '../../features/video/project/transition/gl-catalog';
 import { createPreparedSourceBudget } from '../../features/video/composition/export-enhancement/prepared-source';
 import type { ExportEnhancer } from '../../features/video/composition/export-enhancement/enhancer';
 import { prepareReviewExportSourceSampling } from './export-source-sampling';
 import { reviewSplitRasterAt } from './camera-split-screen';
-import { reviewActiveAnnotationText } from './draw-annotation-text';
+import {
+  drawReviewAnnotationText,
+  reviewActiveAnnotationText,
+  reviewAnnotationLayers,
+} from './draw-annotation-text';
+import type {
+  ReviewAnnotationEffect,
+  ReviewAnnotationTextClip,
+} from '../../features/video/review/annotation-effects/types';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
 import {
   reviewGpuAnnotationLayer,
@@ -39,15 +50,26 @@ import { hasSceneBackgroundMotion } from '../../features/video/project/scene/bac
 import { resolveQuickEditShadow } from '../../features/video/review/advanced/shadow';
 import { drawReviewSceneShadow } from './scene-shadow';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
+import {
+  resolveReviewPreviewBackgroundImage,
+  resolveReviewPreviewHeaderImage,
+  resolveReviewPreviewSceneAtTime,
+  resolveReviewPreviewSceneForSlice,
+  resolveReviewPreviewStyleTransitionAtTime,
+  type ReviewPreviewStyleResources,
+} from './preview-source-style';
 import type { prepareReviewCaptions } from './render-captions';
 import { createReviewBackgroundPainter } from './scene-background';
 import {
   createReviewGpuPrimitives,
+  reviewGpuCameraMaskRole,
   reviewGpuFinishLayers,
   type reviewGpuContentLayers,
   type ReviewGpuCamera,
 } from './gpu-preview-layers';
+import { hasActiveReviewAnnotationEffectAt } from '../../features/video/review/annotation-effects/timing';
 import {
+  reviewCutTransitionResultTimes,
   reviewCutTransitionSides,
   type ReviewTransitionFrames,
   type ReviewTransitionSample,
@@ -60,12 +82,14 @@ interface ReviewGpuRenderInput {
   geometry: ReviewPresentedGeometry;
   frame: VideoFrame;
   exportEnhancer?: ExportEnhancer | undefined;
+  freezeSampleIdentity?: object | undefined;
   sourceSample?: Pick<ReviewTransitionSample, 'timestamp' | 'draw'> | undefined;
   orientation?: VideoCompositionFrameSource['orientation'];
   sourceTime: number;
   context: CanvasRenderingContext2D;
   header: ImageBitmap | null;
   image: ImageBitmap | null;
+  styleResources?: ReviewPreviewStyleResources | undefined;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
   captions: Captions | null;
   signal: AbortSignal;
@@ -76,6 +100,7 @@ interface ReviewGpuRenderInput {
   admit?(bitmaps: readonly { width: number; height: number }[]): void;
   sceneAt?(resultTime: number, sourceTime: number): Promise<PreviewScene>;
   cameraOverride?: QuickEditCameraTransform;
+  allowAnnotatedGlOverlap?: boolean;
   transition?: {
     blend: NonNullable<ReturnType<typeof reviewCutTransitionAt>>;
     frames: ReviewTransitionFrames;
@@ -107,6 +132,19 @@ const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
 type Captions = Awaited<ReturnType<typeof prepareReviewCaptions>>;
 type Dimensions = PreviewSceneDimensions;
 
+function hasReachableMagnifyCue(scene: PreviewScene): boolean {
+  return scene.clicks.some(
+    (cue) =>
+      !cue.gesture &&
+      cue.settings.effect === 'magnify' &&
+      Number.isFinite(cue.start) &&
+      Number.isFinite(cue.end) &&
+      cue.end > cue.start &&
+      Number.isFinite(cue.settings.magnification ?? 1.6) &&
+      (cue.settings.magnification ?? 1.6) > 1
+  );
+}
+
 /** Request-owned artwork permits authored camera and overlay motion between pending frames. */
 export function reviewGpuPreviewConcurrency(
   scene: PreviewScene,
@@ -127,12 +165,59 @@ export function reviewGpuPreviewConcurrency(
     : 2;
 }
 
+/** Live GL preview can overlap only when both endpoint scenes require at most one raster batch. */
+export function canShareReviewGpuGlTransition(args: {
+  scene: PreviewScene;
+  transition: NonNullable<ReviewGpuRenderInput['transition']>;
+  resultTime: number;
+  annotationMaximumInFlight?: 1 | 2;
+  presentation: boolean;
+  playback: boolean;
+  exportEnhancer?: boolean;
+  camera?: boolean;
+  cameraOverride?: boolean;
+  recordingHistory?: boolean;
+  boundary?: boolean;
+}): boolean {
+  if (
+    !args.presentation ||
+    !args.playback ||
+    args.exportEnhancer ||
+    args.camera ||
+    args.cameraOverride ||
+    args.recordingHistory ||
+    args.boundary ||
+    args.transition.blend.plan.type !== 'gl' ||
+    args.transition.blend.plan.scope === 'video' ||
+    args.annotationMaximumInFlight !== 2 ||
+    reviewGpuPreviewConcurrency(args.scene, args.annotationMaximumInFlight) !== 2
+  )
+    return false;
+  const annotations = args.scene.annotationEffects;
+  if (!annotations?.lane.enabled) return false;
+  const times = reviewCutTransitionResultTimes(
+    args.transition.blend,
+    args.resultTime,
+    args.transition.resultOffset
+  );
+  if (!times) return false;
+  let activeEndpoints = 0;
+  for (const time of new Set(times)) {
+    if (hasActiveReviewAnnotationEffectAt(annotations.lane, annotations.segments, time)) {
+      activeEndpoints++;
+      if (activeEndpoints > 1) return false;
+    }
+  }
+  return true;
+}
+
 /** One Gallery preview session owns its GPU resources and failure fallback. */
 export function createReviewGpuPreview(args: {
   resources: RenderResources;
   reserve(bytes: number): { release(): void };
   maximumInFlight?: 1 | 2;
   maximumPresentationSurfaces?: 5;
+  allowEarlyEffectsWarm?: boolean;
 }) {
   let renderer: GpuPreviewRenderer | null = null;
   let initialization: Promise<GpuPreviewRenderer | null> | null = null;
@@ -142,16 +227,62 @@ export function createReviewGpuPreview(args: {
   let active = 0;
   let publicationHolds = 0;
   const failedProviders = new WeakSet<GpuPreviewRenderer>();
+  const warmedEffectsProviders = new WeakSet<GpuPreviewRenderer>();
+  const fixedSampleTokens = new WeakMap<
+    ReviewTransitionSample,
+    WeakMap<NonNullable<PreviewScene['sourceFilters']>, object>
+  >();
+  const fixedSampleToken = (
+    sample: ReviewTransitionSample,
+    filters: NonNullable<PreviewScene['sourceFilters']>
+  ) => {
+    let byFilters = fixedSampleTokens.get(sample);
+    let token = byFilters?.get(filters);
+    if (!token) {
+      if (!byFilters) {
+        byFilters = new WeakMap();
+        fixedSampleTokens.set(sample, byFilters);
+      }
+      token = Object.freeze({});
+      byFilters.set(filters, token);
+    }
+    return token;
+  };
+  const freezeStyleTokens = new WeakMap<
+    object,
+    WeakMap<NonNullable<PreviewScene['sourceFilters']>, object>
+  >();
+  const freezeStyleToken = (
+    identity: object,
+    filters: NonNullable<PreviewScene['sourceFilters']>
+  ) => {
+    let byFilters = freezeStyleTokens.get(identity);
+    let token = byFilters?.get(filters);
+    if (!token) {
+      if (!byFilters) {
+        byFilters = new WeakMap();
+        freezeStyleTokens.set(identity, byFilters);
+      }
+      token = Object.freeze({});
+      byFilters.set(filters, token);
+    }
+    return token;
+  };
   let activeScene: PreviewScene | null = null;
   let activeDimensions: Dimensions | null = null;
   let activePainter: ReturnType<typeof createReviewBackgroundPainter> | null = null;
   let activeHeader: ImageBitmap | null = null;
   let activeImage: ImageBitmap | null = null;
   let activeWatermark: Parameters<typeof reviewGpuFinishLayers>[0]['watermark'] | undefined;
+  let activeAnnotations: ReviewGpuSceneInput['annotations'] = undefined;
   let overlapSafe = false;
   let sceneReleased = false;
   let artworkRevision = 0;
   let coverage = createRetainedRasterMaterialOwner<HTMLCanvasElement>();
+  let cameraCoverage: {
+    key: string;
+    owner: ReturnType<typeof createRetainedRasterMaterialOwner<HTMLCanvasElement>>;
+  } | null = null;
   let spotlightMaterials = createSceneSpotlightMaterialOwner();
   const lifetime = new AbortController();
   let sceneLifetime = new AbortController();
@@ -179,11 +310,16 @@ export function createReviewGpuPreview(args: {
     slot.artwork?.overlay?.release();
     slot.artwork = null;
   };
+  const clearCameraCoverage = () => {
+    cameraCoverage?.owner.dispose();
+    cameraCoverage = null;
+  };
   const clear = () => {
     spotlightMaterials.dispose();
     spotlightMaterials = createSceneSpotlightMaterialOwner();
     coverage.dispose();
     coverage = createRetainedRasterMaterialOwner<HTMLCanvasElement>();
+    clearCameraCoverage();
     for (const slot of slots) clearSlot(slot);
     sceneReleased = false;
   };
@@ -207,17 +343,19 @@ export function createReviewGpuPreview(args: {
         inputs: [input.scene, input.dimensions],
         signal: sceneLifetime.signal,
         densityAt(time) {
-          const future = reviewPresentedGeometry(input.scene, input.dimensions, time);
+          const futureScene = resolveReviewPreviewSceneAtTime(input.scene, time);
+          const future = reviewPresentedGeometry(futureScene, input.dimensions, time);
           return reviewGpuAnnotationDensity(
-            input.scene.source,
+            futureScene.source,
             input.dimensions,
             future.layout.videoTransform
           );
         },
         prepare(entry, time) {
-          const future = reviewPresentedGeometry(input.scene, input.dimensions, time);
+          const futureScene = resolveReviewPreviewSceneAtTime(input.scene, time);
+          const future = reviewPresentedGeometry(futureScene, input.dimensions, time);
           const base = computeQuickEditSceneLayout({
-            ...input.scene,
+            ...futureScene,
             output: input.dimensions.canonical,
             camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
           });
@@ -275,11 +413,24 @@ export function createReviewGpuPreview(args: {
   ): Promise<boolean | ReviewGpuPresentedFrame> {
     if (disabled || disposed) return false;
     const { scene, dimensions, geometry } = input;
+    const styleTransition = !input.transition
+      ? resolveReviewPreviewStyleTransitionAtTime(scene, geometry.resultTime)
+      : null;
+    const styleBlend =
+      styleTransition && styleTransition.transition.type !== 'fade-black' ? styleTransition : null;
     // Caption layout is immutable; each request slot owns its caption canvas and GPU texture.
+    const canShareTransition =
+      (!input.transition && !styleBlend) ||
+      (output.kind === 'presentation' &&
+        (!input.annotations ||
+          (output.playback &&
+            input.allowAnnotatedGlOverlap === true &&
+            input.transition?.blend.plan.type === 'gl' &&
+            !input.exportEnhancer)));
     const safe =
       reviewGpuPreviewConcurrency(scene, input.annotations?.maximumInFlight) === 2 &&
       !input.camera &&
-      (!input.transition || (output.kind === 'presentation' && !input.annotations)) &&
+      canShareTransition &&
       !input.cameraOverride &&
       (!input.annotations || input.annotations.maximumInFlight === 2);
     if (
@@ -293,7 +444,8 @@ export function createReviewGpuPreview(args: {
         activePainter !== input.painter ||
         activeHeader !== input.header ||
         activeImage !== input.image ||
-        activeWatermark !== input.watermark)
+        activeWatermark !== input.watermark ||
+        activeAnnotations !== input.annotations)
     )
       throw new Error('GPU preview overlap is unavailable.');
     if (!active) {
@@ -303,18 +455,35 @@ export function createReviewGpuPreview(args: {
       activeHeader = input.header;
       activeImage = input.image;
       activeWatermark = input.watermark;
+      activeAnnotations = input.annotations;
       overlapSafe = safe;
     }
     const slot = slots.find((candidate) => !candidate.active);
     if (!slot) throw new Error('GPU preview overlap is unavailable.');
+    if (!input.camera || !scene.webcam) clearCameraCoverage();
     slot.active = true;
     const sceneSignal = sceneLifetime.signal;
     const signal = AbortSignal.any([input.signal, lifetime.signal, sceneSignal]);
     active++;
+    const useGpuSpotlightDim =
+      output.kind === 'presentation' && output.playback && !input.exportEnhancer;
     const primitives = createReviewGpuPrimitives(
       args.resources,
-      (role, key, size, paint) =>
-        coverage.borrow(args.resources, JSON.stringify([role, key, size]), () => {
+      (role, key, size, paint) => {
+        const materialKey = JSON.stringify([role, key, size]);
+        let owner = coverage;
+        if (role === reviewGpuCameraMaskRole) {
+          // Camera requests run serially. Return a changed mask before borrowing its replacement.
+          if (cameraCoverage?.key !== materialKey) {
+            clearCameraCoverage();
+            cameraCoverage = {
+              key: materialKey,
+              owner: createRetainedRasterMaterialOwner<HTMLCanvasElement>(),
+            };
+          }
+          owner = cameraCoverage.owner;
+        }
+        return owner.borrow(args.resources, materialKey, () => {
           const raster = args.resources.canvas(role, size);
           try {
             paint(raster.context);
@@ -323,12 +492,16 @@ export function createReviewGpuPreview(args: {
             raster.release();
             throw error;
           }
-        }),
-      spotlightMaterials.acquire
+        });
+      },
+      useGpuSpotlightDim ? spotlightMaterials.acquireGpuDim : spotlightMaterials.acquire
     );
     const ownedFrames: VideoFrame[] = [];
     const endpointOutputs: { bitmap: ImageBitmap; release(): void }[] = [];
     const annotationHolds: { release(): void; independent: boolean }[] = [];
+    let sharedAnnotationBatch:
+      | Awaited<ReturnType<NonNullable<typeof input.annotations>['prepareGpu']>>
+      | undefined;
     let acquiredOutput: PreviewGpuCanvasLease | null = null;
     let preparedEffects: Awaited<ReturnType<typeof prepareEffectRuntimeGpuScene>> | undefined;
     const releaseAnnotations = (start: number) => {
@@ -360,13 +533,33 @@ export function createReviewGpuPreview(args: {
         fallbackReason = 'unavailable';
         return false;
       }
+      const currentScene =
+        styleTransition?.transition.type === 'fade-black'
+          ? resolveReviewPreviewSceneForSlice(
+              scene,
+              styleTransition.beforeMidpoint ? styleTransition.fromSlice : styleTransition.toSlice
+            )
+          : resolveReviewPreviewSceneAtTime(scene, geometry.resultTime);
+      const currentImage = resolveReviewPreviewBackgroundImage(
+        currentScene,
+        scene,
+        input.styleResources,
+        input.image
+      );
+      const currentHeader = resolveReviewPreviewHeaderImage(
+        scene,
+        currentScene,
+        dimensions,
+        input.styleResources,
+        input.header
+      );
       const {
         scale,
         background,
         base,
         decor: decorRect,
-      } = reviewGpuArtworkGeometry(scene, dimensions);
-      const drift = reviewGpuStaticBackgroundDrift(scene.background);
+      } = reviewGpuArtworkGeometry(currentScene, dimensions);
+      const drift = reviewGpuStaticBackgroundDrift(currentScene.background);
       const paintDensity = drift
         ? Math.min(1, 2048 / Math.max(dimensions.backing.width, dimensions.backing.height))
         : 1;
@@ -418,12 +611,14 @@ export function createReviewGpuPreview(args: {
       const art = slot.artwork;
       if (
         art.backgroundRevision === 0 ||
-        art.image !== input.image ||
-        (scene.background.enabled && hasSceneBackgroundMotion(scene.background.motion) && !drift)
+        art.image !== currentImage ||
+        (currentScene.background.enabled &&
+          hasSceneBackgroundMotion(currentScene.background.motion) &&
+          !drift)
       ) {
-        const bgScale = paintSize.width / (scene.canvas?.width ?? scene.source.width);
-        const { motion: _motion, ...basePaint } = scene.background;
-        const backgroundPaint = drift ? basePaint : scene.background;
+        const bgScale = paintSize.width / (currentScene.canvas?.width ?? currentScene.source.width);
+        const { motion: _motion, ...basePaint } = currentScene.background;
+        const backgroundPaint = drift ? basePaint : currentScene.background;
         const paint = backgroundPaint.enabled
           ? {
               ...backgroundPaint,
@@ -436,11 +631,11 @@ export function createReviewGpuPreview(args: {
           : backgroundPaint;
         art.painter.draw(art.background.context, {
           background: paint,
-          image: input.image,
+          image: currentImage,
           ...paintSize,
           currentTime: geometry.resultTime,
         });
-        art.image = input.image;
+        art.image = currentImage;
         art.backgroundRevision = ++artworkRevision;
       }
       const captionKey =
@@ -480,42 +675,86 @@ export function createReviewGpuPreview(args: {
             }
           : undefined;
       const lane = scene.annotationEffects?.lane;
-      const transformMain =
-        input.transition?.blend.plan.type === 'gl' ||
-        reviewSplitRasterAt(
-          scene.webcam,
-          input.sourceTime,
-          !!input.camera,
-          dimensions.backing,
-          geometry.resultTime
-        );
+      const annotationSegments = scene.annotationEffects?.segments;
+      const deferStyleViewportAnnotations = styleTransition !== null;
+      const splitScreen = reviewSplitRasterAt(
+        scene.webcam,
+        input.sourceTime,
+        !!input.camera,
+        dimensions.backing,
+        geometry.resultTime
+      );
+      const transformMain = input.transition?.blend.plan.type === 'gl' || splitScreen;
       const finalAnnotationText =
-        transformMain && lane?.enabled
-          ? reviewActiveAnnotationText(lane.textClips ?? [], geometry.resultTime)
+        !deferStyleViewportAnnotations && transformMain && lane?.enabled
+          ? reviewActiveAnnotationText(
+              lane.textClips ?? [],
+              geometry.resultTime,
+              'viewport',
+              annotationSegments
+            )
           : [];
+      const styleViewportInstances =
+        deferStyleViewportAnnotations && lane?.enabled
+          ? lane.instances.filter(
+              (instance) => instance.enabled && instance.attachment === 'viewport'
+            )
+          : [];
+      const styleContentInstances =
+        deferStyleViewportAnnotations && lane?.enabled
+          ? lane.instances.filter(
+              (instance) => instance.enabled && instance.attachment === 'content'
+            )
+          : [];
+      const stripViewportAnnotationPackages = (target: PreviewScene): PreviewScene => {
+        if (!styleViewportInstances.length || !target.annotationEffects) return target;
+        return {
+          ...target,
+          annotationEffects: {
+            ...target.annotationEffects,
+            lane: {
+              ...target.annotationEffects.lane,
+              instances: styleContentInstances,
+            },
+          },
+        };
+      };
+      let deferredStyleViewportEntries: NonNullable<typeof sharedAnnotationBatch>['entries'] = [];
+      const { annotations } = input;
+      const sceneAnnotations: ReviewGpuSceneInput['annotations'] =
+        output.kind === 'pipelines' && annotations
+          ? {
+              ...annotations,
+              prepareGpu: (time, density, fps, prepareSignal, instances) =>
+                annotations.prepareGpu(time, density, fps, prepareSignal, instances, {
+                  advanceClock: false,
+                }),
+            }
+          : annotations;
       const sceneInputs = {
         dimensions,
         playback: output.kind === 'presentation' && output.playback && !input.exportEnhancer,
         base,
         radius,
-        header: input.header,
+        header: currentHeader,
         artwork: {
           background: art.background.canvas,
           decoration: art.decoration?.canvas ?? null,
           rect: art.rect,
           backgroundRevision: art.backgroundRevision,
           retainedDrift: drift !== null,
-          backgroundSettings: scene.background,
+          backgroundSettings: currentScene.background,
+          backgroundImage: currentImage,
           decorationRevision: art,
         },
         painter: art.painter,
-        image: input.image,
+        image: currentImage,
         resultTime: geometry.resultTime,
-        omitAnnotationText: finalAnnotationText.length > 0,
+        omitAnnotationText: deferStyleViewportAnnotations || finalAnnotationText.length > 0,
         primitives,
         cameraOverride: input.cameraOverride,
         fps: input.fps,
-        annotations: input.annotations,
+        annotations: sceneAnnotations,
         retainAnnotationBatch(
           batch: Awaited<ReturnType<NonNullable<typeof input.annotations>['prepareGpu']>>
         ) {
@@ -525,7 +764,7 @@ export function createReviewGpuPreview(args: {
         signal,
       };
       const moving: Pick<ReviewTransitionSample, 'timestamp' | 'draw' | 'toVideoFrame'> = {
-        timestamp: input.frame.timestamp / 1e6,
+        timestamp: input.sourceSample?.timestamp ?? input.frame.timestamp / 1e6,
         draw(context, x, y, width, height) {
           if (!input.sourceSample) throw new Error('Enhanced GPU source pixels are unavailable.');
           input.sourceSample.draw(context, x, y, width, height);
@@ -563,6 +802,169 @@ export function createReviewGpuPreview(args: {
         if (sampling) primitives.retain({ release: sampling.dispose });
         return buildReviewGpuScene({ ...sceneInput, sampling });
       };
+      const createSharedEndpointAnnotations = (
+        allInstances?: readonly ReviewAnnotationEffect[],
+        splitViewport = false
+      ) => {
+        if (!sceneAnnotations) return undefined;
+        let sharedAnnotationPlans:
+          | ReturnType<NonNullable<typeof sceneAnnotations>['describe']>
+          | undefined;
+        return {
+          ...sceneAnnotations,
+          describe(
+            time: number,
+            density: Parameters<typeof sceneAnnotations.describe>[1],
+            fps: number,
+            instances?: readonly ReviewAnnotationEffect[]
+          ) {
+            sharedAnnotationPlans ??= sceneAnnotations.describe(
+              time,
+              density,
+              fps,
+              allInstances ?? instances
+            );
+            return sharedAnnotationPlans;
+          },
+          async prepareGpu(
+            time: number,
+            density: Parameters<typeof sceneAnnotations.prepareGpu>[1],
+            fps: number,
+            prepareSignal: AbortSignal,
+            instances?: readonly ReviewAnnotationEffect[]
+          ) {
+            if (!sharedAnnotationBatch) {
+              sharedAnnotationBatch = await sceneAnnotations.prepareGpu(
+                time,
+                density,
+                fps,
+                prepareSignal,
+                allInstances ?? instances
+              );
+              if (splitViewport) {
+                deferredStyleViewportEntries = sharedAnnotationBatch.entries.filter(
+                  (entry) => entry.instance.attachment === 'viewport'
+                );
+              }
+            }
+            return {
+              ...sharedAnnotationBatch,
+              ...(splitViewport
+                ? {
+                    entries: sharedAnnotationBatch.entries.filter(
+                      (entry) => entry.instance.attachment === 'content'
+                    ),
+                  }
+                : {}),
+              release() {},
+            };
+          },
+        };
+      };
+      const buildTransitionEndpoint = async (endpointInput: {
+        baseScene: PreviewScene;
+        sideScene: PreviewScene;
+        pose: ReviewPresentedGeometry;
+        frame: VideoFrame;
+        sample: Pick<ReviewTransitionSample, 'timestamp' | 'draw'>;
+        sourceTime: number;
+        orientation: ReviewGpuSceneInput['orientation'];
+        annotations: ReviewGpuSceneInput['annotations'];
+        sourceFilterReuseToken?: object | undefined;
+        sourceFilterReuseMode?: NonNullable<GpuPreviewLayer['imageFilters']>['reuseMode'];
+      }): Promise<GpuPreviewGroup | ImageBitmap> => {
+        const sideImage = resolveReviewPreviewBackgroundImage(
+          endpointInput.sideScene,
+          endpointInput.baseScene,
+          input.styleResources,
+          input.image
+        );
+        const sideHeader = resolveReviewPreviewHeaderImage(
+          endpointInput.baseScene,
+          endpointInput.sideScene,
+          dimensions,
+          input.styleResources,
+          input.header
+        );
+        const sameAppearance =
+          endpointInput.sideScene.background === currentScene.background &&
+          endpointInput.sideScene.windowHeader === currentScene.windowHeader &&
+          sideImage === currentImage;
+        const sideArt = sameAppearance
+          ? { base, scale, background, decor: decorRect }
+          : reviewGpuArtworkGeometry(endpointInput.sideScene, dimensions);
+        const sideRadius = sideArt.background.enabled ? sideArt.background.layout.cornerRadius : 0;
+        const sideDecoration = sameAppearance
+          ? sceneInputs.artwork.decoration
+          : resolveQuickEditShadow(sideArt.background, sideArt.scale)
+            ? primitives.raster('preview-gpu-transition-decoration', sideArt.decor, (ctx) => {
+                ctx.translate(-sideArt.decor.x, -sideArt.decor.y);
+                drawReviewSceneShadow(
+                  ctx,
+                  sideArt.background,
+                  sideArt.base.windowRect,
+                  sideRadius,
+                  sideArt.scale
+                );
+              })
+            : null;
+        const sideArtwork = sameAppearance
+          ? sceneInputs.artwork
+          : {
+              ...sceneInputs.artwork,
+              decoration: sideDecoration,
+              rect: sideArt.decor,
+              decorationRevision: sideDecoration ?? sideArt.decor,
+            };
+        const firstHold = annotationHolds.length;
+        const endpoint = await buildScene(
+          {
+            ...sceneInputs,
+            base: sideArt.base,
+            radius: sideRadius,
+            header: sideHeader,
+            image: sideImage,
+            artwork: sideArtwork,
+            source: endpointInput.frame,
+            scene: endpointInput.sideScene,
+            geometry: endpointInput.pose,
+            annotations: endpointInput.annotations,
+            sourceTime: endpointInput.sourceTime,
+            orientation: endpointInput.orientation,
+            ...(endpointInput.sourceFilterReuseToken
+              ? {
+                  sourceFilterReuseToken: endpointInput.sourceFilterReuseToken,
+                  ...(endpointInput.sourceFilterReuseMode
+                    ? { sourceFilterReuseMode: endpointInput.sourceFilterReuseMode }
+                    : {}),
+                }
+              : {}),
+          },
+          endpointInput.sample
+        );
+        if (annotationHolds.slice(firstHold).every((hold) => hold.independent)) return endpoint;
+        const reservation = args.resources.bytes(
+          'preview-gpu-annotation-endpoint',
+          dimensions.backing.width * dimensions.backing.height * 4
+        );
+        let retained = false;
+        try {
+          const bitmap = await renderer!.render({
+            output: dimensions.backing,
+            logical: dimensions.canonical,
+            layers: endpoint.layers,
+            signal,
+          });
+          endpointOutputs.push({ bitmap, release: () => reservation.release() });
+          retained = true;
+          signal.throwIfAborted();
+          return bitmap;
+        } finally {
+          if (!retained) reservation.release();
+          // Each endpoint fence ends its raw annotation borrow before the next batch admission.
+          releaseAnnotations(firstHold);
+        }
+      };
       let main: GpuPreviewGroup;
       if (input.transition && input.transition.blend.plan.type !== 'fade-black') {
         const transition = input.transition.blend;
@@ -582,59 +984,57 @@ export function createReviewGpuPreview(args: {
           geometry.resultTime,
           input.transition.resultOffset
         );
+        // Identical result clocks and scene geometry sample the same annotation pixels on both sides.
+        // The render owns this batch until both endpoint graphs finish borrowing it.
+        const endpointAnnotations =
+          sceneAnnotations && !input.sceneAt && sides[0].resultTime === sides[1].resultTime
+            ? createSharedEndpointAnnotations()
+            : sceneAnnotations;
+        const allowFixedSourceFilterReuse =
+          output.kind === 'presentation' && !input.exportEnhancer && transition.plan.type === 'gl';
+        const fixedSideIndex = transition.beforeSeam ? 1 : 0;
+        const expectedFixedSample = transition.beforeSeam
+          ? input.transition.frames.right
+          : input.transition.frames.left;
         const sources: Array<GpuPreviewGroup | ImageBitmap> = [];
-        for (const side of sides) {
+        for (const [sideIndex, side] of sides.entries()) {
           const frame = side.sample === moving ? input.frame : side.sample.toVideoFrame?.();
           if (!frame) throw new Error('Transition GPU pixels are unavailable.');
           if (frame !== input.frame) ownedFrames.push(frame);
-          const currentScene =
+          const historyScene =
             (await input.sceneAt?.(side.resultTime, side.sample.timestamp)) ?? scene;
+          const sideScene = resolveReviewPreviewSceneAtTime(historyScene, side.resultTime);
+          const sourceFilterReuseToken =
+            sideScene.sourceFilters &&
+            allowFixedSourceFilterReuse &&
+            sideIndex === fixedSideIndex &&
+            side.sample !== moving &&
+            side.sample === expectedFixedSample &&
+            frame !== input.frame
+              ? fixedSampleToken(expectedFixedSample, sideScene.sourceFilters)
+              : undefined;
           const pose = reviewPresentedGeometry(
-            currentScene,
+            sideScene,
             dimensions,
             side.resultTime,
             input.cameraOverride
           );
-          const firstHold = annotationHolds.length;
-          const endpoint = await buildScene(
-            {
-              ...sceneInputs,
-              source: frame,
-              scene: currentScene,
-              geometry: pose,
+          sources.push(
+            await buildTransitionEndpoint({
+              baseScene: historyScene,
+              sideScene,
+              pose,
+              frame,
+              sample: side.sample,
               sourceTime: side.sample.timestamp,
               orientation:
                 side.sample === moving
                   ? input.orientation
                   : { rotation: side.sample.rotation ?? 0, flip: side.sample.flip ?? false },
-            },
-            side.sample
+              annotations: endpointAnnotations,
+              ...(sourceFilterReuseToken ? { sourceFilterReuseToken } : {}),
+            })
           );
-          if (annotationHolds.slice(firstHold).every((hold) => hold.independent))
-            sources.push(endpoint);
-          else {
-            const reservation = args.resources.bytes(
-              'preview-gpu-annotation-endpoint',
-              dimensions.backing.width * dimensions.backing.height * 4
-            );
-            let retained = false;
-            try {
-              const bitmap = await renderer.render({
-                output: dimensions.backing,
-                logical: dimensions.canonical,
-                layers: endpoint.layers,
-                signal,
-              });
-              endpointOutputs.push({ bitmap, release: () => reservation.release() });
-              retained = true;
-              signal.throwIfAborted();
-              sources.push(bitmap);
-            } finally {
-              if (!retained) reservation.release();
-              // Each endpoint fence ends its raw annotation borrow before the next batch admission.
-              releaseAnnotations(firstHold);
-            }
-          }
         }
         main = {
           kind: 'group',
@@ -654,6 +1054,109 @@ export function createReviewGpuPreview(args: {
             rect: full,
             inverse: identity,
             opacity: transition.plan.type === 'gl' || index === 0 ? 1 : transition.incoming,
+          })),
+        };
+      } else if (styleBlend) {
+        if (
+          styleBlend.transition.type === 'gl' &&
+          !glTransitionUniforms(
+            styleBlend.transition.selection,
+            styleBlend.progress,
+            dimensions.canonical.width / dimensions.canonical.height
+          )
+        )
+          throw new Error('GL transition settings are unavailable.');
+        const sideScenes = [
+          resolveReviewPreviewSceneForSlice(scene, styleBlend.fromSlice),
+          resolveReviewPreviewSceneForSlice(scene, styleBlend.toSlice),
+        ] as const;
+        const sidePoses = [
+          reviewPresentedGeometry(
+            sideScenes[0],
+            dimensions,
+            geometry.resultTime,
+            input.cameraOverride
+          ),
+          reviewPresentedGeometry(
+            sideScenes[1],
+            dimensions,
+            geometry.resultTime,
+            input.cameraOverride
+          ),
+        ] as const;
+        const density0 = reviewGpuAnnotationDensity(
+          sideScenes[0].source,
+          dimensions,
+          sidePoses[0].layout.videoTransform
+        );
+        const density1 = reviewGpuAnnotationDensity(
+          sideScenes[1].source,
+          dimensions,
+          sidePoses[1].layout.videoTransform
+        );
+        const sameDensity =
+          density0.content.width === density1.content.width &&
+          density0.content.height === density1.content.height &&
+          density0.viewport.width === density1.viewport.width &&
+          density0.viewport.height === density1.viewport.height;
+        const endpointAnnotations =
+          styleViewportInstances.length > 0 && styleContentInstances.length === 0
+            ? undefined
+            : sceneAnnotations && sameDensity
+              ? createSharedEndpointAnnotations(
+                  styleViewportInstances.length > 0 ? lane?.instances : undefined,
+                  styleViewportInstances.length > 0
+                )
+              : sceneAnnotations;
+        const sources: Array<GpuPreviewGroup | ImageBitmap> = [];
+        for (const sideIndex of [0, 1] as const) {
+          const sideScene = stripViewportAnnotationPackages(sideScenes[sideIndex]);
+          const freezeReuseToken =
+            output.kind === 'presentation' &&
+            output.playback &&
+            !input.exportEnhancer &&
+            sideScene.sourceFilters &&
+            input.freezeSampleIdentity &&
+            typeof input.freezeSampleIdentity === 'object'
+              ? freezeStyleToken(input.freezeSampleIdentity, sideScene.sourceFilters)
+              : undefined;
+          sources.push(
+            await buildTransitionEndpoint({
+              baseScene: scene,
+              sideScene,
+              pose: sidePoses[sideIndex],
+              frame: input.frame,
+              sample: moving,
+              sourceTime: input.sourceTime,
+              orientation: input.orientation,
+              annotations: endpointAnnotations,
+              ...(freezeReuseToken
+                ? {
+                    sourceFilterReuseToken: freezeReuseToken,
+                    sourceFilterReuseMode: 'static-program' as const,
+                  }
+                : {}),
+            })
+          );
+        }
+        main = {
+          kind: 'group',
+          output: dimensions.backing,
+          logical: dimensions.canonical,
+          ...(styleBlend.transition.type === 'gl'
+            ? {
+                composition: {
+                  kind: 'gl-transition' as const,
+                  selection: styleBlend.transition.selection,
+                  progress: styleBlend.progress,
+                },
+              }
+            : {}),
+          layers: scopeTransitionEndpointCaches(sources).map((source, index) => ({
+            source,
+            rect: full,
+            inverse: identity,
+            opacity: styleBlend.transition.type === 'gl' || index === 0 ? 1 : styleBlend.progress,
           })),
         };
       } else {
@@ -680,17 +1183,156 @@ export function createReviewGpuPreview(args: {
             orientation = { rotation: sample.rotation ?? 0, flip: sample.flip ?? false };
           }
         }
+        const freezeReuseToken =
+          !input.transition &&
+          output.kind === 'presentation' &&
+          output.playback &&
+          !input.exportEnhancer &&
+          currentScene.sourceFilters &&
+          source === input.frame &&
+          input.freezeSampleIdentity &&
+          typeof input.freezeSampleIdentity === 'object'
+            ? scene.sourceStyles?.length
+              ? freezeStyleToken(input.freezeSampleIdentity, currentScene.sourceFilters)
+              : input.freezeSampleIdentity
+            : undefined;
+        const currentGeometry =
+          styleTransition?.transition.type === 'fade-black' &&
+          (geometry.scene.background !== currentScene.background ||
+            geometry.scene.windowHeader !== currentScene.windowHeader)
+            ? reviewPresentedGeometry(
+                currentScene,
+                dimensions,
+                geometry.resultTime,
+                input.cameraOverride
+              )
+            : geometry;
+        const singleSideScene = deferStyleViewportAnnotations
+          ? stripViewportAnnotationPackages(currentScene)
+          : currentScene;
+        const singleSideAnnotations =
+          deferStyleViewportAnnotations && styleViewportInstances.length > 0
+            ? styleContentInstances.length === 0
+              ? undefined
+              : createSharedEndpointAnnotations(lane?.instances, true)
+            : sceneAnnotations;
         main = await buildScene(
           {
             ...sceneInputs,
+            annotations: singleSideAnnotations,
             source,
-            scene,
-            geometry,
+            scene: singleSideScene,
+            geometry: currentGeometry,
             sourceTime,
             orientation,
+            ...(freezeReuseToken
+              ? {
+                  sourceFilterReuseToken: freezeReuseToken,
+                  sourceFilterReuseMode: 'static-program' as const,
+                }
+              : {}),
           },
           selectedSample
         );
+        if (styleTransition?.transition.type === 'fade-black' && styleTransition.fadeOpacity > 0) {
+          const fill = primitives.raster(
+            'preview-gpu-style-fade',
+            { width: 2, height: 2 },
+            (context) => {
+              context.globalAlpha = styleTransition.fadeOpacity;
+              context.fillStyle = styleTransition.transition.color ?? '#000000';
+              context.fillRect(0, 0, 2, 2);
+            }
+          );
+          main = {
+            kind: 'group',
+            output: dimensions.backing,
+            logical: dimensions.canonical,
+            layers: [
+              { source: main, rect: full, inverse: identity },
+              { source: fill, rect: full, inverse: identity },
+            ],
+          };
+        }
+      }
+      if (deferStyleViewportAnnotations && styleViewportInstances.length > 0 && sceneAnnotations) {
+        if (sharedAnnotationBatch) {
+          if (deferredStyleViewportEntries.length) {
+            annotationHolds.push({
+              ...sharedAnnotationBatch.retain(),
+              independent: sharedAnnotationBatch.independent,
+            });
+          }
+        } else {
+          const viewportDensity = reviewGpuAnnotationDensity(
+            currentScene.source,
+            dimensions,
+            geometry.layout.videoTransform
+          );
+          const viewportPlans = sceneAnnotations.describe(
+            geometry.resultTime,
+            viewportDensity,
+            input.fps ?? 30,
+            styleViewportInstances
+          );
+          input.admit?.(viewportPlans.map(({ plan }) => plan.renderDimensions));
+          const batch = await sceneAnnotations.prepareGpu(
+            geometry.resultTime,
+            viewportDensity,
+            input.fps ?? 30,
+            signal,
+            styleViewportInstances
+          );
+          try {
+            if (batch.entries.length) {
+              annotationHolds.push({ ...batch.retain(), independent: batch.independent });
+              deferredStyleViewportEntries = batch.entries;
+            }
+          } finally {
+            batch.release();
+          }
+        }
+      }
+      const styleViewportLayers: GpuPreviewLayer[] = [];
+      if (deferStyleViewportAnnotations && lane?.enabled) {
+        const ordered = reviewAnnotationLayers<(typeof deferredStyleViewportEntries)[number]>(
+          deferredStyleViewportEntries,
+          lane.textClips ?? [],
+          geometry.resultTime,
+          'viewport',
+          annotationSegments
+        );
+        const textRun: ReviewAnnotationTextClip[] = [];
+        const flushText = () => {
+          if (!textRun.length) return;
+          const raster = primitives.raster(
+            'preview-gpu-annotation-text',
+            dimensions.backing,
+            (context) => {
+              for (const clip of textRun)
+                drawReviewAnnotationText(
+                  context,
+                  clip,
+                  geometry.resultTime,
+                  dimensions.canonical,
+                  dimensions.backing,
+                  annotationSegments
+                );
+            }
+          );
+          styleViewportLayers.push({ source: raster, rect: full, inverse: identity });
+          textRun.length = 0;
+        };
+        for (const layer of ordered) {
+          if (layer.kind === 'text') textRun.push(layer.clip);
+          else {
+            flushText();
+            styleViewportLayers.push(
+              reviewGpuAnnotationLayer(layer.frame, full, layer.frame.source)
+            );
+          }
+        }
+        flushText();
       }
       const layers = reviewGpuFinishLayers({
         scene,
@@ -712,6 +1354,9 @@ export function createReviewGpuPreview(args: {
             }
           : {}),
       });
+      if (styleViewportLayers.length) {
+        layers.splice(splitScreen ? 2 : 1, 0, ...styleViewportLayers);
+      }
       preparedEffects = await prepareEffectRuntimeGpuScene({
         layers,
         gpu: renderer,
@@ -730,6 +1375,17 @@ export function createReviewGpuPreview(args: {
         acquiredOutput = lease;
         await lease.surface.present(request);
         signal.throwIfAborted();
+        if (
+          args.allowEarlyEffectsWarm &&
+          !input.exportEnhancer &&
+          !disposed &&
+          !warmedEffectsProviders.has(provider) &&
+          provider.warmRasterEffectsPipeline &&
+          hasReachableMagnifyCue(input.scene)
+        ) {
+          warmedEffectsProviders.add(provider);
+          provider.warmRasterEffectsPipeline();
+        }
         warmUpcoming(input, provider);
         publicationHolds++;
         acquiredOutput = null;
@@ -791,6 +1447,7 @@ export function createReviewGpuPreview(args: {
         acquiredOutput?.release();
       } finally {
         releaseAnnotations(0);
+        sharedAnnotationBatch?.release();
         for (const output of endpointOutputs) {
           output.bitmap.close();
           output.release();
@@ -806,6 +1463,7 @@ export function createReviewGpuPreview(args: {
           activeHeader = null;
           activeImage = null;
           activeWatermark = undefined;
+          activeAnnotations = undefined;
           overlapSafe = false;
           if (disposed || sceneReleased) clear();
         }
@@ -826,6 +1484,18 @@ export function createReviewGpuPreview(args: {
     /** Compile the sampled graph against the live device without acquiring a presentation surface. */
     prepareBoundaryPipelines(input: ReviewGpuSceneInput) {
       return execute(input, { kind: 'pipelines' });
+    },
+    /** Start advisory GL shader compilation on the active GPU device without acquiring a frame slot. */
+    prepareGlTransition(selection: GlTransitionSelection, signal: AbortSignal): boolean {
+      if (disabled || disposed || !renderer?.prepareGlTransition || signal.aborted) return false;
+      const combined = AbortSignal.any([signal, lifetime.signal, sceneLifetime.signal]);
+      if (combined.aborted) return false;
+      try {
+        void renderer.prepareGlTransition(selection, combined).catch(() => {});
+        return true;
+      } catch {
+        return false;
+      }
     },
     /** The caller attaches each nonfront destination before the GPU writes its completed image. */
     renderPresentation(input: ReviewGpuPresentationInput) {

@@ -295,11 +295,20 @@
   isolation: isolate;
 }
 
+.review-pinned-surface,
+[data-review-track-pinned],
+[data-ui='gallery.videoReview.rulerRow'] {
+  background: linear-gradient(
+      var(--sniptale-color-surface-panel),
+      var(--sniptale-color-surface-panel)
+    )
+    var(--sniptale-color-surface-canvas);
+}
+
 [data-review-track-pinned] {
   position: sticky;
   top: var(--review-pinned-track-top, auto);
   z-index: 15;
-  background: var(--sniptale-color-surface-panel);
 }
 
 [data-review-track-pinned]::before {
@@ -310,4 +319,74 @@
   background: inherit;
   content: '';
   pointer-events: none;
+}
+
+/* Compact track list hides visible labels while preserving accessible names, tooltips and targets. */
+[data-review-track-list-compact='true']
+  [data-ui='gallery.videoReview.trackHeader']
+  .review-track-label-slot {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+[data-review-track-list-compact='true'] [data-ui='gallery.videoReview.trackHeader'] {
+  justify-content: space-between;
+}
+
+[data-review-track-list-compact='true']
+  [data-ui='gallery.videoReview.trackHeader']
+  .review-track-select {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: 24px;
+  justify-content: flex-start;
+  padding-inline: 5px;
+  gap: 0;
+}
+
+[data-review-track-list-compact='true']
+  [data-ui='gallery.videoReview.trackHeader']
+  .review-track-select
+  > svg {
+  flex-shrink: 0;
+}
+
+[data-review-track-list-compact='true'] [data-ui='gallery.videoReview.trackControls'] {
+  justify-content: space-between;
+}
+
+.review-transition-split {
+  position: absolute;
+  z-index: 2;
+  inset-block: 0;
+  width: 12px;
+  transform: translateX(-50%);
+  cursor: ew-resize;
+  touch-action: none;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.review-transition-split::before {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 50%;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--sniptale-color-accent-emphasis);
+  content: '';
+}
+
+.review-timeline-item:hover .review-transition-split,
+.review-timeline-item:focus-within .review-transition-split,
+.review-timeline-item[data-drag-edge='split'] .review-transition-split {
+  opacity: 1;
+  pointer-events: auto;
 }

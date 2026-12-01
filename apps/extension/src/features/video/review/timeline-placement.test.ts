@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { evaluateCursorFocusSegment } from '../project/cursor-focus-path/evaluator';
 import type { CursorFocusPath } from '../project/cursor-focus-path/types';
 import { evaluateCursorMotion, type CursorMotion } from '../project/cursor-motion';
-import { createQuickEditWebcam } from './advanced/webcam';
+import { createQuickEditWebcam, getProjectedWebcamPhase } from './advanced/webcam';
 import type { ReviewTimeSegment } from './time-segment';
 import {
   projectReviewCursorMotions,
@@ -179,8 +179,13 @@ it('projects legacy camera transitions and cursor intervals without retaining cu
   camera.hiddenRanges = [{ id: 'outside', start: 20, end: 21 }];
   const projected = projectReviewWebcam(camera, map)!;
   expect(projected.positions).toMatchObject([
-    { id: 'move', time: 3, transition: { duration: 4 } },
+    { id: 'move', time: 3, transition: { duration: 2 } },
     { id: 'instant', time: 9, transition: { duration: 0 } },
+  ]);
+  expect(getProjectedWebcamPhase(projected.positions[0]!)?.slices).toMatchObject([
+    { start: 3, end: 4, offset: 0, rate: 1 },
+    { start: 4, end: 6, offset: expect.closeTo(0.96, 6), rate: 0 },
+    { start: 6, end: 7, offset: 1, rate: 1 },
   ]);
   expect(projected.hiddenRanges).toEqual([]);
   expect(projectReviewWebcam(projected, map)).toBe(projected);
@@ -229,4 +234,29 @@ it('reprojects camera visibility and positions when an inserted video interval c
   const edited = { ...webcam, hiddenRanges: [{ id: 'hidden', start: 1, end: 2 }] };
   expect(projectReviewWebcam(edited, map)?.hiddenRanges[0]).toMatchObject({ start: 1, end: 2 });
   expect(webcam).toEqual(original);
+});
+
+it('preserves Gallery cursor motion inheritance flags across visualAnchor and freeze projection', () => {
+  const map = timeMap(2);
+  const motion = {
+    id: 'inherited',
+    start: 2,
+    end: 6,
+    timeDomain: 'result' as const,
+    enabled: true,
+    inherit: { appearance: true as const, path: true as const },
+    shape: 'arrow' as const,
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+    easing: 'linear' as const,
+    points: [
+      { id: 'a', at: 0, x: 0.2, y: 0.3 },
+      { id: 'b', at: 1, x: 0.8, y: 0.7 },
+    ],
+  };
+  const projected = projectReviewCursorMotions([motion], map);
+  expect(projected?.[0]?.inherit).toEqual({ appearance: true, path: true });
+  expect(projectReviewCursorMotions([motion], map)).toEqual(projected);
 });

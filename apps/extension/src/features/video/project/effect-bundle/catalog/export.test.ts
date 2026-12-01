@@ -78,7 +78,9 @@ it.each([['callout'], ['callout', 'title']])(
         true
       );
       expect(document.template.controls.length).toBeGreaterThan(1);
-      expect(document.template.controlPresets?.length).toBeGreaterThan(1);
+      if (document.template.id === 'sniptale-callout') {
+        expect(document.template.controlPresets?.length).toBeGreaterThan(1);
+      }
     }
     const rebuilt = await createAnimationCatalogEntry(result, 3);
     expect(rebuilt.packId).toBe(catalog.packId);

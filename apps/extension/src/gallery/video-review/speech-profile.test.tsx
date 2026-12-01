@@ -2,23 +2,23 @@
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { translate } from '../../platform/i18n';
 import { SpeechTranscriptionModelField } from './speech-profile';
 
 vi.mock('../../features/ai/model-selector', () => ({
   AIModelSelector: (props: {
+    loading?: boolean;
     selectedModelId: string | null;
     onSelect(id: string | null): void;
   }) => (
-    <>
+    <div data-loading={String(Boolean(props.loading))}>
       <span>{props.selectedModelId}</span>
       <button onClick={() => props.onSelect('model')}>Choose configured model</button>
       <button onClick={() => props.onSelect(null)}>Clear configured model</button>
-    </>
+    </div>
   ),
 }));
 
-it('uses the current transcription selector through loading, selection, clear and controlled value', async () => {
+it('keeps the transcription selector through loading, failure and selection changes', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const host = document.createElement('div');
   document.body.append(host);
@@ -26,6 +26,7 @@ it('uses the current transcription selector through loading, selection, clear an
   const select = vi.fn();
   const speech: ComponentProps<typeof SpeechTranscriptionModelField>['speech'] = {
     catalogs: null,
+    configurationFailed: false,
     modelId: '',
     setModelId: select,
   };
@@ -43,9 +44,11 @@ it('uses the current transcription selector through loading, selection, clear an
     });
   try {
     await render();
-    expect(host.querySelector('[role="status"]')?.textContent).toBe(
-      translate('common.states.loading')
-    );
+    expect(host.querySelector('[data-loading]')?.getAttribute('data-loading')).toBe('true');
+    speech.configurationFailed = true;
+    await render();
+    expect(host.querySelector('[data-loading]')?.getAttribute('data-loading')).toBe('false');
+    speech.configurationFailed = false;
     speech.catalogs = {
       transcription: {
         models: [
@@ -55,6 +58,7 @@ it('uses the current transcription selector through loading, selection, clear an
       },
     };
     await render();
+    expect(host.querySelector('[data-loading]')?.getAttribute('data-loading')).toBe('false');
     await click('Choose configured model');
     expect(select).toHaveBeenLastCalledWith('model');
     await click('Clear configured model');

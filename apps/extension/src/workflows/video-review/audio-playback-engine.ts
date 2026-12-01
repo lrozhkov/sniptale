@@ -84,6 +84,8 @@ export interface ReviewAudioClockSample {
   readonly graphTime: number;
   /** Absent means unsupported; null means the supported output estimate is not ready. */
   readonly outputTime?: number | null;
+  /** True only while original processing is active and the dry media GainNode is at zero. */
+  readonly nativeDryMuted?: boolean;
 }
 export interface ReviewAudioEngine {
   now(): number;
@@ -268,8 +270,10 @@ export function createReviewAudioEngine(
   const readActiveClock = (): ReviewAudioClockSample | null => {
     if (disposed || context.state !== 'running') return null;
     const graphTime = context.currentTime;
+    const nativeDryMuted =
+      originalProcessing && originalDryGate !== null && originalDryGate.gain.value === 0;
     if (typeof context.getOutputTimestamp !== 'function')
-      return { identity: clockIdentity, graphTime };
+      return { identity: clockIdentity, graphTime, nativeDryMuted };
     let outputTime: number | null = null;
     try {
       const { contextTime, performanceTime } = context.getOutputTimestamp();
@@ -290,7 +294,7 @@ export function createReviewAudioEngine(
     } catch {
       // Output estimation is optional; the graph remains available for scheduling.
     }
-    return { identity: clockIdentity, graphTime, outputTime };
+    return { identity: clockIdentity, graphTime, outputTime, nativeDryMuted };
   };
   let originalGain: GainNode | null = null;
   let originalSource: MediaElementAudioSourceNode | null = null;

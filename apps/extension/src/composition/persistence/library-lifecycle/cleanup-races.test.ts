@@ -1,11 +1,13 @@
+import { projectRowReferenceKeys } from '../assets/retention-index-projection';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { restoreStoredItemsFromTrash } from './trash';
-vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../scenario/aggregate-mutations')>()),
-  recoverScenarioAssetPublications: vi.fn().mockResolvedValue(0),
-}));
 import { betaV1Fixture } from '../infrastructure/indexed-db/fixtures/beta-v1';
 import { beforeEach, expect, it, vi } from 'vitest';
+
+vi.mock('../assets/recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../assets/recovery')>()),
+  recoverStandaloneAssetPublicationGroups: vi.fn().mockResolvedValue(0),
+}));
 
 vi.mock('./project-retention', () => ({
   repairTemporaryProjectLifecycles: vi.fn().mockResolvedValue(0),
@@ -16,31 +18,13 @@ import {
 } from '../projects/index.test-support';
 
 const persistenceMocks = vi.hoisted(() => ({
-  listMediaLibrary: vi.fn(),
+  readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
-  listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
-}));
-
-vi.mock('../projects/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverProjectMediaPublications: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../recordings/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverRecordingAssetPublications: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../image-aggregates/mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../image-aggregates/mutations')>()),
-  recoverImageWorkspacePublications: vi.fn().mockResolvedValue(0),
 }));
 
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: persistenceMocks.runWithIndexedDbMutation,
-}));
-vi.mock('./project-recordings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./project-recordings')>()),
-  repairLinkedRecordingLifecycles: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../assets', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../assets')>()),
@@ -54,13 +38,11 @@ vi.mock('../assets', async (importOriginal) => ({
   }),
   completePhysicalDeleteOperation: vi.fn(),
 }));
-vi.mock('../media-library', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../media-library')>()),
-  listMediaLibrary: persistenceMocks.listMediaLibrary,
-}));
-vi.mock('../projects', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../projects')>()),
-  listVideoProjectEntries: persistenceMocks.listVideoProjectEntries,
+vi.mock('./draft-candidates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./draft-candidates')>()),
+  async *readDraftCandidatePages() {
+    yield await persistenceMocks.readMediaCandidates();
+  },
 }));
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
@@ -74,9 +56,8 @@ const day = 24 * 60 * 60 * 1000;
 beforeEach(() => {
   vi.clearAllMocks();
   persistenceMocks.runWithIndexedDbMutation.mockReset();
-  persistenceMocks.listMediaLibrary.mockResolvedValue([]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
 });
 
 it('moves an expired image root to Trash and preserves its sidecars', async () => {
@@ -100,7 +81,7 @@ it('moves an expired image root to Trash and preserves its sidecars', async () =
     updatedAt: 1,
     width: 1,
   };
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   const put = vi.fn();
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
@@ -169,7 +150,7 @@ it.each([
     updatedAt: 1,
     width: null,
   };
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
     effect({
@@ -226,8 +207,7 @@ async function runExpiredVideoProjectCleanup(args: {
     updatedAt: args.mediaUpdatedAt,
     width: 1920,
   };
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([project]);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   const valuesByStore = new Map<string, Map<string, unknown>>([
     ['video_projects', new Map([[project.id, project]])],
@@ -312,8 +292,7 @@ it('retains recording telemetry and project thumbnail with a legacy project grap
     updatedAt: 1,
     width: null,
   };
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([project]);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const deletes = vi.fn();
   const valuesByStore = new Map<string, Map<string, unknown>>([
     ['video_projects', new Map([[project.id, project]])],
@@ -331,7 +310,12 @@ it('retains recording telemetry and project thumbnail with a legacy project grap
           }),
           get: vi.fn(async (id: string) => valuesByStore.get(name)?.get(id)),
           getAll: vi.fn(async () => [...(valuesByStore.get(name)?.values() ?? [])]),
-          index: vi.fn(() => ({ count: vi.fn(async () => 0) })),
+          index: vi.fn(() => ({
+            getAll: async (key: string) =>
+              [...(valuesByStore.get(name)?.values() ?? [])].filter((row) =>
+                projectRowReferenceKeys(name, row).includes(key)
+              ),
+          })),
           put: vi.fn(),
         })),
       })),
@@ -358,42 +342,31 @@ it('retains independently trashed media and its legacy video project', async () 
 });
 
 it('does not start recovery or deletion for cancelled maintenance', async () => {
-  const { recoverRecordingAssetPublications } = await import('../recordings/asset-publication');
+  const { recoverStandaloneAssetPublicationGroups } = await import('../assets/recovery');
   const abort = new AbortController();
   abort.abort();
   await expect(
     cleanupDrafts({ policy: DEFAULT_LOCAL_STORAGE_POLICY, signal: abort.signal })
   ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
-  expect(recoverRecordingAssetPublications).not.toHaveBeenCalled();
+  expect(recoverStandaloneAssetPublicationGroups).not.toHaveBeenCalled();
 });
 
-it.each(['recording', 'project', 'image'] as const)(
-  'cancels after %s recovery without starting retention scans',
-  async (phase) => {
-    const { recoverRecordingAssetPublications } = await import('../recordings/asset-publication');
-    const { recoverProjectMediaPublications } = await import('../projects/asset-publication');
-    const { recoverImageWorkspacePublications } = await import('../image-aggregates/mutations');
-    const abort = new AbortController();
-    const recover =
-      phase === 'recording'
-        ? recoverRecordingAssetPublications
-        : phase === 'project'
-          ? recoverProjectMediaPublications
-          : recoverImageWorkspacePublications;
-    vi.mocked(recover).mockImplementationOnce(async () => {
-      abort.abort();
-      return 0;
-    });
-    await expect(
-      cleanupDrafts({ policy: DEFAULT_LOCAL_STORAGE_POLICY, signal: abort.signal })
-    ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
-    expect(persistenceMocks.listMediaLibrary).not.toHaveBeenCalled();
-  }
-);
+it('cancels after publication recovery without starting retention scans', async () => {
+  const { recoverStandaloneAssetPublicationGroups } = await import('../assets/recovery');
+  const abort = new AbortController();
+  vi.mocked(recoverStandaloneAssetPublicationGroups).mockImplementationOnce(async () => {
+    abort.abort();
+    return 0;
+  });
+  await expect(
+    cleanupDrafts({ policy: DEFAULT_LOCAL_STORAGE_POLICY, signal: abort.signal })
+  ).resolves.toEqual({ movedCount: 0, retainedCount: 0, movedIds: [] });
+  expect(persistenceMocks.readMediaCandidates).not.toHaveBeenCalled();
+});
 
 it('cancels candidate deletion when discovery completes after cancellation', async () => {
   const abort = new AbortController();
-  persistenceMocks.listMediaLibrary.mockImplementationOnce(async () => {
+  persistenceMocks.readMediaCandidates.mockImplementationOnce(async () => {
     abort.abort();
     return [
       {
@@ -440,7 +413,7 @@ it('moves a seven-day unused recording to Trash without source deletion or physi
       ]),
     ],
   ]);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
     effect({
       transaction: () => ({
@@ -499,7 +472,7 @@ it('uses actual Trash admission, preserves duplicate admission and renews expiry
   persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) =>
     operation(fixture.database)
   );
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const expire = (now: number, enabled = true) =>
     cleanupDrafts({
       now,
@@ -547,7 +520,7 @@ it.each(['image', 'review', 'unknown-review', 'write-failure'] as const)(
       fixture.rows.get('video_workspaces')!.set(media.id, { aggregateId: media.id });
     if (state === 'unknown-review')
       fixture.rows.get('video_workspaces')!.set('unknown', { unreadable: true });
-    persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+    persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
     persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) =>
       operation(fixture.database)
     );
@@ -571,7 +544,7 @@ it('starts the full Trash window when delayed admission resumes', async () => {
   };
   fixture.rows.get('media_library')!.set(media.id, media);
   fixture.rows.get('recordings')!.set(recording.id, recording);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   const clock = vi.spyOn(Date, 'now').mockReturnValue(1 + 7 * day);
   persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) => {
     clock.mockReturnValue(1 + 47 * day);
@@ -620,7 +593,7 @@ it('reports committed Trash moves after a later failure and retries without coun
     });
     return media;
   });
-  persistenceMocks.listMediaLibrary.mockResolvedValue(entries);
+  persistenceMocks.readMediaCandidates.mockResolvedValue(entries);
   persistenceMocks.runWithIndexedDbMutation.mockImplementation(async (operation) =>
     operation(fixture.database)
   );

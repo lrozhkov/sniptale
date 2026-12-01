@@ -661,3 +661,39 @@ it('accounts for simultaneous raw and enhanced filter storage without altering t
   expect(plan.maximumManagedBytes - baseline.maximumManagedBytes).toBe(38000);
   expect(plan.maximumCanvases - baseline.maximumCanvases).toBe(2);
 });
+
+it('accounts for legal 40MP style transition endpoints and headers through real resources', () => {
+  const graph = input();
+  graph.assets.extraBackgroundBitmaps = [
+    { width: 8000, height: 5000 },
+    { width: 8000, height: 5000 },
+  ];
+  graph.assets.extraHeaderBitmaps = [{ width: 640, height: 30 }];
+  const plan = calculatePreviewRenderAllocation(graph);
+  const expectedStyleBytes = 2 * 160_000_000 + 640 * 30 * 4;
+  expect(plan.maximumManagedBytes).toBe(1200 + expectedStyleBytes);
+  expect(phase(plan, 'prepare-background').bytes).toBe(400 + 2 * 160_000_000);
+
+  const resources = createPreviewRenderResources(plan);
+  const left = resources.bytes('preview-background-bitmap', 160_000_000);
+  const right = resources.bytes('preview-background-bitmap', 160_000_000);
+  const header = resources.bytes('preview-header-bitmap', 640 * 30 * 4);
+  expect(resources.counters.managedBytes).toBe(expectedStyleBytes);
+  left.release();
+  right.release();
+  header.release();
+  resources.dispose();
+  expect(resources.counters.managedBytes).toBe(0);
+
+  const preparing = calculatePreviewPreparationAllocation({
+    previousFront: size,
+    retainedCamera: null,
+    backgroundBitmap: null,
+    headerBitmap: null,
+    extraBackgroundBitmaps: [{ width: 8000, height: 5000 }],
+    extraHeaderBitmaps: [{ width: 640, height: 30 }],
+    measurement: false,
+    watermark: null,
+  });
+  expect(preparing.maximumManagedBytes).toBe(400 + 160_000_000 + 640 * 30 * 4);
+});

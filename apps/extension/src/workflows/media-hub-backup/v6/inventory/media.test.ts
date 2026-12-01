@@ -987,3 +987,57 @@ it('exports Image past/current/future with portable IDs, shared bitmaps and hist
   );
   expect(inspected.manifest.layout).toBe('library-folders-v6');
 });
+
+it('offers a failed media root for omission and continues with the remaining roots', async () => {
+  const broken = mediaEntry({
+    id: 'a-broken',
+    kind: 'audio',
+    mimeType: 'audio/wav',
+    filename: 'missing.wav',
+    source: { kind: 'stored-asset', assetId: 'missing' },
+  });
+  const healthy = mediaEntry({ id: 'z-healthy' });
+  const rows = new Map([broken, healthy].map((entry) => [entry.id, entry]));
+  const rootFailure = vi.fn(() => true);
+  const input = {
+    db: {
+      get: async (store: string, id: unknown) =>
+        store === 'media_library' && typeof id === 'string' ? rows.get(id) : undefined,
+      transaction: () => ({
+        done: Promise.resolve(),
+        objectStore: () => ({
+          get: async () => undefined,
+          index: () => ({ getAll: async () => [] }),
+        }),
+      }),
+    },
+    items: [item(broken), item(healthy)],
+    paths: createArchivePathAllocator(),
+    options: createMediaHubBackupExportOptions({ scope: 'all' }),
+  };
+  await expect(buildMediaRootInventory(input)).rejects.toThrow('asset reference is missing');
+  const roots = await buildMediaRootInventory({
+    ...input,
+    paths: createArchivePathAllocator(),
+    onRootFailure: rootFailure,
+  });
+  expect(rootFailure).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ id: broken.id }),
+    expect.any(Error)
+  );
+  expect(roots.map((root) => root.descriptor.rootId)).toEqual([healthy.id]);
+
+  const aborted = new DOMException('cancelled', 'AbortError');
+  rootFailure.mockClear();
+  await expect(
+    buildMediaRootInventory({
+      ...input,
+      paths: createArchivePathAllocator(),
+      prepareRoot: async () => {
+        throw aborted;
+      },
+      onRootFailure: rootFailure,
+    })
+  ).rejects.toBe(aborted);
+  expect(rootFailure).not.toHaveBeenCalled();
+});

@@ -16,6 +16,10 @@ import {
 } from './request-boundary.test-support';
 import { createEffectRuntimeDocumentCache } from './cache/documents';
 import { createEffectRuntimeAssetSelectionCache } from './cache/asset-selections';
+import type {
+  EffectRuntimeDocumentVerificationResult,
+  EffectRuntimeDocumentVerifier,
+} from './document-verifier';
 
 beforeEach(() => vi.stubGlobal('ImageBitmap', FakeImageBitmap));
 afterEach(() => vi.unstubAllGlobals());
@@ -277,4 +281,83 @@ it('admits FX density with unchanged logical extent and refuses oversized raster
     height: 720,
   });
   expect(parseRenderDimensions(100000, 100000, { width: 640, height: 360 })).toBeNull();
+});
+
+it('uses an injected verifier only on cold or modified sources and skips it on exact local cache hits', async () => {
+  const cache = createEffectRuntimeDocumentCache();
+  const assets = createEffectRuntimeAssetSelectionCache();
+  const document = createAnimationDocument();
+  const full = await createMessage(document);
+  const verify = vi
+    .fn<EffectRuntimeDocumentVerifier['verify']>()
+    .mockResolvedValueOnce({ document, ok: true })
+    .mockResolvedValueOnce({ code: 'inputRejected', ok: false });
+  const verifier: EffectRuntimeDocumentVerifier = {
+    preload: vi.fn(),
+    reset: vi.fn(),
+    verify,
+  };
+
+  await expect(
+    parseEffectRuntimeRenderRequest(full, cache, assets, { documentVerifier: verifier })
+  ).resolves.toMatchObject({ ok: true });
+  expect(verify).toHaveBeenCalledTimes(1);
+
+  await expect(
+    parseEffectRuntimeRenderRequest(full, cache, assets, { documentVerifier: verifier })
+  ).resolves.toMatchObject({ ok: true });
+  expect(verify).toHaveBeenCalledTimes(1);
+
+  const modified = {
+    ...full,
+    documentRef: {
+      id: full.documentRef.id,
+      source: full.documentRef.source!.replace('safe-effect', 'tampered-effect'),
+    },
+  };
+  await expect(
+    parseEffectRuntimeRenderRequest(modified, cache, assets, { documentVerifier: verifier })
+  ).resolves.toMatchObject({ failure: { code: 'inputRejected' }, ok: false });
+  expect(verify).toHaveBeenCalledTimes(2);
+});
+
+it('returns verifier failure codes and drops cache writes after reset', async () => {
+  const cache = createEffectRuntimeDocumentCache();
+  const assets = createEffectRuntimeAssetSelectionCache();
+  const document = createAnimationDocument();
+  const full = await createMessage(document);
+
+  const failingVerifier: EffectRuntimeDocumentVerifier = {
+    preload: vi.fn(),
+    reset: vi.fn(),
+    verify: vi.fn().mockResolvedValue({
+      code: 'circuitOpen',
+      ok: false,
+      startupFailureCode: 'malformed',
+    }),
+  };
+  await expect(
+    parseEffectRuntimeRenderRequest(full, cache, assets, { documentVerifier: failingVerifier })
+  ).resolves.toMatchObject({
+    failure: { code: 'circuitOpen', startupFailureCode: 'malformed' },
+    ok: false,
+  });
+  expect(cache.snapshot().entries).toBe(0);
+
+  let epoch = 1;
+  const verification = Promise.withResolvers<EffectRuntimeDocumentVerificationResult>();
+  const slowVerifier: EffectRuntimeDocumentVerifier = {
+    preload: vi.fn(),
+    reset: vi.fn(),
+    verify: vi.fn(() => verification.promise),
+  };
+  const pending = parseEffectRuntimeRenderRequest(full, cache, assets, {
+    documentVerifier: slowVerifier,
+    getCacheEpoch: () => epoch,
+  });
+  await vi.waitFor(() => expect(slowVerifier.verify).toHaveBeenCalledOnce());
+  epoch += 1;
+  verification.resolve({ document, ok: true });
+  await expect(pending).resolves.toMatchObject({ failure: { code: 'stale' }, ok: false });
+  expect(cache.snapshot().entries).toBe(0);
 });

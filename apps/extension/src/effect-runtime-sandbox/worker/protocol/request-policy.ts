@@ -19,3 +19,8 @@ export const EFFECT_RUNTIME_WORKER_REQUEST_KEYS = [
   'type',
   'width',
 ] as const;
+
+export const EFFECT_RUNTIME_WORKER_REQUEST_KEYS_WITH_SCENE_SCALE = [
+  ...EFFECT_RUNTIME_WORKER_REQUEST_KEYS,
+  'sceneScale',
+] as const;

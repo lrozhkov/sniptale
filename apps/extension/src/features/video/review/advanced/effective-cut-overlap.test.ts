@@ -159,3 +159,49 @@ it('projects only surviving authored focus frames for playback and export across
     resolveQuickEditExportPlan({ advanced: state, document: { edits: [cut], canvasComments: [] } })
   ).toMatchObject({ kind: 'ready', video: 'copy' });
 });
+
+it('omits cut-covered anchored music from export audio processing and restores it when Cut is removed', () => {
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const state = createQuickEditAdvancedState();
+  state.ui.mode = 'advanced';
+  state.ui.tracks.audio = true;
+  state.background = { enabled: false };
+  state.audio.voiceoverSegments = buildReviewTimeMap(10, [cut]);
+  state.audio.music = [
+    {
+      id: 'music-inside',
+      assetId: 'project-asset:music-inside',
+      timelineStart: 2.5,
+      sourceOffset: 0,
+      duration: 1.2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceAnchor: [{ start: 2.5, end: 3.7, offset: 0, duration: 1.2 }],
+    },
+  ];
+  expect(resolveQuickEditEffectiveState(state).music).toEqual([]);
+  expect(
+    resolveQuickEditExportPlan({ advanced: state, document: { edits: [cut], canvasComments: [] } })
+  ).toEqual({ kind: 'ready', video: 'copy', audio: 'copy', reasons: [] });
+  state.audio.voiceoverSegments = buildReviewTimeMap(10, []);
+  const restoredMusic = resolveQuickEditEffectiveState(state).music;
+  expect(restoredMusic).toHaveLength(1);
+  expect(restoredMusic[0]).toMatchObject({
+    id: 'music-inside',
+    timelineStart: 2.5,
+    sourceOffset: 0,
+  });
+  expect(restoredMusic[0]!.duration).toBeCloseTo(1.2, 9);
+  expect(
+    resolveQuickEditExportPlan({ advanced: state, document: { edits: [], canvasComments: [] } })
+  ).toMatchObject({ kind: 'ready', audio: 'process', reasons: ['music'] });
+});

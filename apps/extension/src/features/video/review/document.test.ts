@@ -3,16 +3,28 @@ import {
   projectReviewAnnotationEffect,
   sampleReviewAnnotationEffect,
 } from './annotation-effects/timing';
-import { projectReviewCursorMotions } from './timeline-placement';
+import { projectReviewCursorMotions, projectReviewWebcam } from './timeline-placement';
+import {
+  createQuickEditWebcam,
+  quickEditWebcamFrameAt,
+  quickEditWebcamPlacementAt,
+} from './advanced/webcam';
 import { evaluateCursorMotion } from '../project/cursor-motion';
 import { createQuickEditZoomRegion } from './advanced/zoom';
 import { createQuickEditWatermark } from '../project/scene/watermark';
 import { reviewAdvancedContentBaseline } from './document';
 import { projectReviewVoiceover } from './voiceover-edits';
-import { buildReviewTimeMap } from './timeline';
+import { buildReviewTimeMap, createReviewDisplayMap } from './timeline';
+import { anchorReviewVisualDisplay } from './visual-anchor';
+import {
+  createQuickEditSourceStyle,
+  projectQuickEditSourceStyles,
+  resolveQuickEditSourceStyleSliceAtTime,
+} from './advanced/source-style';
 import { describe, expect, it, vi } from 'vitest';
 import {
   applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
   createReviewAdvancedContentOperation,
   replayReviewHistory,
   ReviewHistoryError,
@@ -1080,3 +1092,2241 @@ it.each(['source', 'result'] as const)(
     }
   }
 );
+
+it('commits and replays disjoint transitions with the same retained fallback inside a hold', () => {
+  const hold = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 6,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  };
+  const transition = (id: string, start: number) => ({
+    id,
+    kind: 'transition' as const,
+    start,
+    end: start + 1,
+    split: start + 0.5,
+    requestedStart: start,
+    requestedEnd: start + 1,
+    effect: { type: 'dissolve' as const },
+  });
+  const first = transition('a', 1);
+  const second = transition('b', 8);
+  const operations: ReviewOperation[] = [hold, first, second].map((after, index) => ({
+    id: `add-${index}`,
+    at: index + 1,
+    target: 'edit',
+    before: null,
+    after,
+  }));
+  const movedFirst = {
+    ...transition(first.id, 4),
+    freezeStart: { freezeId: hold.id, offset: 0.25 },
+  };
+  const movedSecond = {
+    ...transition(second.id, 4),
+    freezeStart: { freezeId: hold.id, offset: 2.25 },
+  };
+  const moveFirst: ReviewOperation = {
+    id: 'move-1',
+    at: 4,
+    target: 'edit',
+    before: first,
+    after: movedFirst,
+  };
+  const moveSecond: ReviewOperation = {
+    id: 'move-2',
+    at: 5,
+    target: 'edit',
+    before: second,
+    after: movedSecond,
+  };
+  const document = replayReviewHistory([...operations, moveFirst], 4, source);
+  const accepted = applyReviewOperation(document, moveSecond, source);
+  expect(accepted.edits).toContainEqual(movedSecond);
+  expect(replayReviewHistory([...operations, moveFirst, moveSecond], 5, source)).toEqual(accepted);
+  expect(() =>
+    applyReviewOperation(
+      document,
+      {
+        ...moveSecond,
+        after: { ...movedSecond, freezeStart: { freezeId: hold.id, offset: 0.5 } },
+      },
+      source
+    )
+  ).toThrow(/overlap/i);
+  expect(() =>
+    applyReviewOperation(
+      accepted,
+      {
+        id: 'shorten',
+        at: 6,
+        target: 'edit',
+        before: hold,
+        after: { ...hold, duration: 0.2 },
+      },
+      source
+    )
+  ).not.toThrow();
+});
+
+it('replays sourceStyles through baseline and undo/redo without mutating geometry on edits', () => {
+  const display = createReviewDisplayMap(source.duration, []);
+  const style = createQuickEditSourceStyle({
+    id: 'style-1',
+    placement: anchorReviewVisualDisplay({ start: 2, end: 6 }, display),
+    appearance: {
+      background: {
+        enabled: true,
+        type: 'solid',
+        color: '#223344ff',
+        layout: { padding: 16, cornerRadius: 8 },
+      },
+    },
+  })!;
+  const baseline = reviewAdvancedContentBaseline({
+    ...createQuickEditAdvancedContent(),
+    sourceStyles: [style],
+  });
+  expect(baseline.sourceStyles).toEqual([style]);
+
+  const updatedStyle = {
+    ...style,
+    background: { enabled: false as const },
+  };
+  const styleOp = createReviewAdvancedContentOperation({
+    id: 'style-edit',
+    at: 1,
+    before: baseline,
+    after: { ...baseline, sourceStyles: [updatedStyle] },
+  })!;
+  expect(styleOp.target).toBe('advancedContent');
+
+  const cutEdit = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 3,
+    end: 5,
+    requestedStart: 3,
+    requestedEnd: 5,
+  };
+  const speedEdit = {
+    id: 'speed-1',
+    kind: 'speed' as const,
+    start: 5,
+    end: 7,
+    requestedStart: 5,
+    requestedEnd: 7,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const freezeEdit = {
+    id: 'freeze-1',
+    kind: 'freeze' as const,
+    start: 2.5,
+    end: 2.5,
+    requestedStart: 2.5,
+    requestedEnd: 2.5,
+    duration: 1.5,
+    frameTime: 2.45,
+    frameDuration: 0.05,
+  };
+
+  const history: ReviewOperation[] = [
+    styleOp,
+    {
+      id: 'op-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: cutEdit,
+      preserveVisualAnchors: true,
+    },
+    { id: 'op-speed', at: 3, target: 'edit', before: null, after: speedEdit },
+    { id: 'op-freeze', at: 4, target: 'edit', before: null, after: freezeEdit },
+    { id: 'op-uncut', at: 5, target: 'edit', before: cutEdit, after: null },
+  ];
+  const historySnapshot = structuredClone(history);
+  const baselineSnapshot = structuredClone(baseline);
+
+  const at0 = replayReviewHistory(history, 0, source, baseline);
+  const at1 = replayReviewHistory(history, 1, source, baseline);
+  const at4 = replayReviewHistory(history, 4, source, baseline);
+  const at5 = replayReviewHistory(history, 5, source, baseline);
+
+  expect(at0.advancedContent.sourceStyles).toEqual([style]);
+  expect(at1.advancedContent.sourceStyles).toEqual([updatedStyle]);
+  // Cut, speed, and freeze never mutate stored sourceStyles geometry.
+  expect(at4.advancedContent.sourceStyles).toEqual([updatedStyle]);
+  expect(at5.advancedContent.sourceStyles).toEqual([updatedStyle]);
+
+  // With cut active at cursor 4: [2, 2.5) + freeze [2.5, 4) + [4, 4.5) + [4.5, 5) (sped [5,6)@2x)
+  const slicesAt4 = projectQuickEditSourceStyles(
+    at4.advancedContent.sourceStyles,
+    buildReviewTimeMap(source.duration, at4.edits)
+  );
+  expect(resolveQuickEditSourceStyleSliceAtTime(slicesAt4, 3)?.continuity).toBe(true);
+  expect(slicesAt4.some((slice) => slice.sourceStart === 3 && slice.sourceEnd === 5)).toBe(false);
+
+  // Removing cut at cursor 5 restores the previously hidden [3, 5) source span.
+  const slicesAt5 = projectQuickEditSourceStyles(
+    at5.advancedContent.sourceStyles,
+    buildReviewTimeMap(source.duration, at5.edits)
+  );
+  expect(slicesAt5.some((slice) => slice.sourceStart <= 3 && slice.sourceEnd >= 5)).toBe(true);
+
+  expect(history).toEqual(historySnapshot);
+  expect(baseline).toEqual(baselineSnapshot);
+});
+
+it('preserves cursorAppearance and motion inherit with dormant data across baseline, undo/redo, and retiming', () => {
+  const baselineWithoutAppearance = reviewAdvancedContentBaseline(createQuickEditAdvancedContent());
+  expect(baselineWithoutAppearance).not.toHaveProperty('cursorAppearance');
+
+  const appearance = {
+    mode: 'fixed' as const,
+    set: 'apple' as const,
+    shape: 'pointer' as const,
+    size: 52,
+    color: '#112233',
+    outline: '#ffffff',
+    shadow: true,
+  };
+  const motion = {
+    id: 'm-inherit',
+    start: 3,
+    end: 8,
+    timeDomain: 'result' as const,
+    enabled: true,
+    shape: 'grab' as const,
+    size: 40,
+    color: '#223344',
+    outline: '#eeeeee',
+    shadow: false,
+    easing: 'smooth' as const,
+    points: [
+      { id: 'p0', at: 0, x: 0.2, y: 0.25, easing: 'linear' as const },
+      { id: 'p1', at: 1, x: 0.75, y: 0.8 },
+    ],
+    inherit: { appearance: true as const, path: true as const },
+  };
+  const authored = {
+    ...baselineWithoutAppearance,
+    cursorAppearance: appearance,
+    cursorMotions: [motion],
+  };
+  expect(reviewAdvancedContentBaseline(authored)).toEqual(authored);
+
+  const setOp = createReviewAdvancedContentOperation({
+    id: 'set-cursor-appearance',
+    at: 1,
+    before: baselineWithoutAppearance,
+    after: authored,
+  })!;
+  const resetOp = createReviewAdvancedContentOperation({
+    id: 'reset-cursor-appearance',
+    at: 2,
+    before: authored,
+    after: baselineWithoutAppearance,
+  })!;
+  const history: ReviewOperation[] = [setOp, resetOp];
+  expect(
+    replayReviewHistory(history, 0, source, baselineWithoutAppearance).advancedContent
+  ).not.toHaveProperty('cursorAppearance');
+  expect(
+    replayReviewHistory(history, 1, source, baselineWithoutAppearance).advancedContent
+  ).toEqual(authored);
+  expect(
+    replayReviewHistory(history, 2, source, baselineWithoutAppearance).advancedContent
+  ).not.toHaveProperty('cursorAppearance');
+
+  const freeze = {
+    id: 'freeze-cursor',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 3.98,
+    frameDuration: 0.04,
+  };
+  const beforeRetime = {
+    annotations: [],
+    canvasComments: [],
+    edits: [freeze],
+    advancedContent: authored,
+  };
+  const resized = applyReviewOperation(
+    beforeRetime,
+    {
+      id: 'resize-freeze',
+      at: 3,
+      target: 'edit',
+      before: freeze,
+      after: { ...freeze, duration: 3 },
+    },
+    source
+  );
+  expect(resized.advancedContent.cursorAppearance).toEqual(appearance);
+  expect(resized.advancedContent.cursorMotions?.[0]).toEqual({
+    ...motion,
+    start: 3,
+    end: 9,
+  });
+});
+
+it('anchors annotation text clips across cut edits and undo while keeping legacy cut replay unchanged', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
+  const { projectReviewAnnotationTextClip } = await import('./annotation-effects/timing');
+
+  const textA = createReviewAnnotationTextClip('text-a', 'Before/Overlap', 1, 4, 0);
+  const textB = createReviewAnnotationTextClip('text-b', 'Overlap/After', 2, 5, 1);
+  const textC = createReviewAnnotationTextClip('text-c', 'After', 6, 8, 2);
+  const covered = createReviewAnnotationTextClip('text-covered', 'Covered', 2.5, 3.5, 3);
+  const baseline = createQuickEditAdvancedContent();
+  baseline.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [textA, textB, textC, covered],
+  };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  const moved = { ...cut, start: 4, end: 6, requestedStart: 4, requestedEnd: 6 };
+  const flags = { ...CANONICAL_REVIEW_EDIT_FLAGS };
+  expect(flags.preserveAnnotationTextAnchors).toBe(true);
+
+  const history: ReviewOperation[] = [
+    { id: 'add-cut', at: 1, target: 'edit', before: null, after: cut, ...flags },
+    { id: 'move-cut', at: 2, target: 'edit', before: cut, after: moved, ...flags },
+    { id: 'remove-cut', at: 3, target: 'edit', before: moved, after: null, ...flags },
+  ];
+  const admitted = history.map((op) => parseReviewOperation(op, source.duration)!);
+  expect(admitted).toEqual(history);
+
+  const afterCut = replayReviewHistory(admitted, 1, source, baseline);
+  const clipsAfterCut = afterCut.advancedContent.annotationEffects!.textClips!;
+  expect(clipsAfterCut.map((c) => c.visualAnchor)).toEqual([
+    [{ start: 1, end: 4, offset: 0, rate: 1 }],
+    [{ start: 2, end: 5, offset: 0, rate: 1 }],
+    [{ start: 6, end: 8, offset: 0, rate: 1 }],
+    [{ start: 2.5, end: 3.5, offset: 0, rate: 1 }],
+  ]);
+  const cutMap = afterCut.advancedContent.audio.voiceoverSegments!;
+  expect(projectReviewAnnotationTextClip(clipsAfterCut[0]!, cutMap).slices).toMatchObject([
+    { start: 1, end: 2, offset: 0 },
+  ]);
+  expect(projectReviewAnnotationTextClip(clipsAfterCut[1]!, cutMap).slices).toMatchObject([
+    { start: 2, end: 3, offset: 2 },
+  ]);
+  expect(projectReviewAnnotationTextClip(clipsAfterCut[2]!, cutMap).slices).toMatchObject([
+    { start: 4, end: 6, offset: 0 },
+  ]);
+  expect(projectReviewAnnotationTextClip(clipsAfterCut[3]!, cutMap).slices).toEqual([]);
+
+  const afterMove = replayReviewHistory(admitted, 2, source, baseline);
+  expect(afterMove.advancedContent.annotationEffects!.textClips).toEqual(clipsAfterCut);
+  const afterRemove = replayReviewHistory(admitted, 3, source, baseline);
+  expect(afterRemove.advancedContent.annotationEffects!.textClips).toEqual(clipsAfterCut);
+  const undone = replayReviewHistory(admitted, 0, source, baseline);
+  expect(undone.advancedContent.annotationEffects!.textClips).toEqual([
+    textA,
+    textB,
+    textC,
+    covered,
+  ]);
+
+  // Legacy Cut without preserveAnnotationTextAnchors must not mutate textClips, keeping subsequent edits replayable.
+  const legacyCut: ReviewOperation = {
+    id: 'legacy-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: cut,
+    preserveFocusAnchors: true,
+    preserveUnderCuts: true,
+    preserveVisualAnchors: true,
+    preserveVoiceoverAnchors: true,
+    preserveTextAnchors: true,
+    preserveResultText: true,
+    normalizeVoiceoverTempo: true,
+  };
+  const afterLegacyCut = applyReviewOperation(
+    { annotations: [], canvasComments: [], edits: [], advancedContent: baseline },
+    legacyCut,
+    source
+  ).advancedContent;
+  const editedAfterLegacy: QuickEditAdvancedContent = {
+    ...afterLegacyCut,
+    annotationEffects: {
+      ...baseline.annotationEffects,
+      textClips: [{ ...textA, text: 'Edited after legacy cut' }, textB, textC, covered],
+    },
+  };
+  const legacyReplayed = replayReviewHistory(
+    [
+      legacyCut,
+      {
+        id: 'legacy-edit',
+        at: 2,
+        target: 'advancedContent',
+        before: {
+          ...afterLegacyCut,
+          annotationEffects: baseline.annotationEffects,
+        },
+        after: editedAfterLegacy,
+      },
+    ],
+    2,
+    source,
+    baseline
+  );
+  expect(
+    legacyReplayed.advancedContent.annotationEffects!.textClips![0]!.visualAnchor
+  ).toBeUndefined();
+  expect(legacyReplayed.advancedContent.annotationEffects!.textClips![0]!.text).toBe(
+    'Edited after legacy cut'
+  );
+});
+
+it('enforces projected text work on advancedContent, Speed/Freeze/Cut edits, and complete baselines', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const full = 'Д'.repeat(4096);
+  const anchored = (id: string, start: number, end: number, order: number) => ({
+    ...createReviewAnnotationTextClip(id, full, start, end, order),
+    visualAnchor: [{ start, end, offset: 0, rate: 1 }],
+  });
+  const a = anchored('a', 4, 8, 0);
+  const b = createReviewAnnotationTextClip('b', full, 0, 4, 1);
+  const c = createReviewAnnotationTextClip('c', full, 0, 4, 2);
+  const bLater = createReviewAnnotationTextClip('b-later', full, 4, 8, 1);
+  const cLater = createReviewAnnotationTextClip('c-later', full, 4, 8, 2);
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 0,
+    end: 4,
+    requestedStart: 0,
+    requestedEnd: 4,
+  };
+  const base = createQuickEditAdvancedContent();
+
+  // 1. Disjoint projected layout ([0,4) vs [4,8)) with overlapping stored scalars [4,8] is admitted.
+  const withAAndCut = {
+    annotations: [],
+    canvasComments: [],
+    edits: [cut],
+    advancedContent: {
+      ...base,
+      annotationEffects: { enabled: true, instances: [], textClips: [a] },
+    },
+  };
+  const disjointAfter = {
+    ...withAAndCut.advancedContent,
+    annotationEffects: { enabled: true, instances: [], textClips: [a, bLater, cLater] },
+  };
+  expect(
+    applyReviewOperation(
+      withAAndCut,
+      {
+        id: 'add-disjoint',
+        at: 1,
+        target: 'advancedContent',
+        before: withAAndCut.advancedContent,
+        after: disjointAfter,
+      },
+      source
+    ).advancedContent.annotationEffects?.textClips
+  ).toEqual([a, bLater, cLater]);
+
+  // 2. advancedContent adding unanchored clips converging with anchored clip on [0,4) is refused.
+  const convergingAfter = {
+    ...withAAndCut.advancedContent,
+    annotationEffects: { enabled: true, instances: [], textClips: [a, b, c] },
+  };
+  expect(() =>
+    applyReviewOperation(
+      withAAndCut,
+      {
+        id: 'add-over-cap',
+        at: 2,
+        target: 'advancedContent',
+        before: withAAndCut.advancedContent,
+        after: convergingAfter,
+      },
+      source
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // 3. Speed edit shifting anchored source [4,8] onto unanchored [0,4) is refused.
+  const beforeSpeed = {
+    annotations: [],
+    canvasComments: [],
+    edits: [],
+    advancedContent: {
+      ...base,
+      annotationEffects: { enabled: true, instances: [], textClips: [a, b, c] },
+    },
+  };
+  expect(() =>
+    applyReviewOperation(
+      beforeSpeed,
+      {
+        id: 'add-speed',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-1',
+          kind: 'speed',
+          start: 0,
+          end: 8,
+          requestedStart: 0,
+          requestedEnd: 8,
+          rate: 2,
+          audio: 'mute',
+        },
+      },
+      source
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // 4. Freeze edit shifting anchored source [0,4] onto unanchored [4,8) is refused.
+  const beforeFreeze = {
+    annotations: [],
+    canvasComments: [],
+    edits: [],
+    advancedContent: {
+      ...base,
+      annotationEffects: {
+        enabled: true,
+        instances: [],
+        textClips: [anchored('a0', 0, 4, 0), bLater, cLater],
+      },
+    },
+  };
+  expect(() =>
+    applyReviewOperation(
+      beforeFreeze,
+      {
+        id: 'add-freeze',
+        at: 4,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'hold-1',
+          kind: 'freeze',
+          start: 0,
+          end: 0,
+          requestedStart: 0,
+          requestedEnd: 0,
+          duration: 4,
+          frameTime: 0,
+          frameDuration: 0.04,
+        },
+      },
+      source
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // 5. Removing a Cut that reveals 3 hidden anchored clips over budget is refused.
+  const hiddenClips = [anchored('h1', 0, 4, 0), anchored('h2', 0, 4, 1), anchored('h3', 0, 4, 2)];
+  const withHiddenUnderCut = {
+    annotations: [],
+    canvasComments: [],
+    edits: [cut],
+    advancedContent: {
+      ...base,
+      annotationEffects: { enabled: true, instances: [], textClips: hiddenClips },
+    },
+  };
+  expect(() =>
+    applyReviewOperation(
+      withHiddenUnderCut,
+      { id: 'remove-cut', at: 5, target: 'edit', before: cut, after: null },
+      source
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // 6. Raw complete baseline with over-budget projected text work is refused at cursor 0.
+  expect(() =>
+    replayReviewHistory([], 0, source, { ...withAAndCut, advancedContent: convergingAfter })
+  ).toThrow(ReviewHistoryError);
+});
+
+it('bounds generated annotation text anchors during preserveAnnotationTextAnchors cut edits', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
+  const { MAX_TOTAL_TEXT_ANCHOR_SPANS } = await import('./annotation-effects/validation');
+  const longSource: ReviewSource = { ...source, duration: 500 };
+
+  // 100 alternating speed edits produce 200 non-cut segments; 83 disabled clips would generate 16,600 > 16,384 spans.
+  const speedEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 4,
+    end: i * 4 + 2,
+    requestedStart: i * 4,
+    requestedEnd: i * 4 + 2,
+    rate: 2 as const,
+    audio: 'mute' as const,
+  }));
+  const disabledClips = Array.from({ length: 83 }, (_, i) => ({
+    ...createReviewAnnotationTextClip(`t-${i}`, '', 0, 400, i),
+    enabled: false,
+  }));
+  expect(83 * 200).toBeGreaterThan(MAX_TOTAL_TEXT_ANCHOR_SPANS);
+
+  const cut = {
+    id: 'cut-end',
+    kind: 'cut' as const,
+    start: 490,
+    end: 495,
+    requestedStart: 490,
+    requestedEnd: 495,
+  };
+  const cutOp: ReviewOperation = {
+    id: 'op-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: cut,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+
+  expect(() =>
+    applyReviewOperation(
+      {
+        annotations: [],
+        canvasComments: [],
+        edits: speedEdits,
+        advancedContent: {
+          ...createQuickEditAdvancedContent(),
+          annotationEffects: { enabled: true, instances: [], textClips: disabledClips },
+        },
+      },
+      cutOp,
+      longSource
+    )
+  ).toThrow(ReviewHistoryError);
+
+  // Within the aggregate budget (80 * 200 = 16,000 <= 16,384), anchoring succeeds cleanly.
+  const admitted = applyReviewOperation(
+    {
+      annotations: [],
+      canvasComments: [],
+      edits: speedEdits,
+      advancedContent: {
+        ...createQuickEditAdvancedContent(),
+        annotationEffects: { enabled: true, instances: [], textClips: disabledClips.slice(0, 80) },
+      },
+    },
+    cutOp,
+    longSource
+  );
+  expect(admitted.advancedContent.annotationEffects?.textClips?.[0]?.visualAnchor).toHaveLength(
+    200
+  );
+});
+
+it('refuses zero-width generated text anchors while keeping unflagged v42 cut replay', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const priorCut = {
+    id: 'cut-prior',
+    kind: 'cut' as const,
+    start: 0,
+    end: 9,
+    requestedStart: 0,
+    requestedEnd: 9,
+  };
+  const nextCut = {
+    id: 'cut-next',
+    kind: 'cut' as const,
+    start: 9,
+    end: 9.25,
+    requestedStart: 9,
+    requestedEnd: 9.25,
+  };
+  const tinyClip = createReviewAnnotationTextClip('tiny', 'Title', 0.5, 0.5000000000000001, 0);
+  const baseDoc = {
+    annotations: [],
+    canvasComments: [],
+    edits: [priorCut],
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      annotationEffects: { enabled: true, instances: [], textClips: [tinyClip] },
+    },
+  };
+  const flaggedCut: ReviewOperation = {
+    id: 'op-v43-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: nextCut,
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  };
+  expect(() => applyReviewOperation(baseDoc, flaggedCut, source)).toThrow(ReviewHistoryError);
+  try {
+    replayReviewHistory([flaggedCut], 1, source, baseDoc);
+    expect.unreachable();
+  } catch (error) {
+    expect(error).toBeInstanceOf(ReviewHistoryError);
+    expect((error as ReviewHistoryError).reason).toBe('text-invalid');
+  }
+
+  // Legacy unflagged v42 cut replay does not generate text anchors and remains admitted.
+  const unflaggedCut: ReviewOperation = {
+    id: 'op-v42-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: nextCut,
+    preserveVisualAnchors: true,
+  };
+  const legacy = replayReviewHistory([unflaggedCut], 1, source, baseDoc);
+  expect(legacy.advancedContent.annotationEffects?.textClips?.[0]).toEqual(tinyClip);
+});
+
+it('anchors non-hold music and voiceover across Cut apply/move/delete/undo while preserving legacy Cut', async () => {
+  const { CANONICAL_REVIEW_EDIT_FLAGS } = await import('./document');
+  expect(CANONICAL_REVIEW_EDIT_FLAGS.preserveAudioAnchors).toBe(true);
+  const makeClip = (id: string, timelineStart: number, duration: number) => ({
+    id,
+    assetId: `project-asset:${id}`,
+    timelineStart,
+    sourceOffset: 0.25,
+    duration,
+    volume: 0.8,
+    muted: false,
+    fadeIn: 0.2,
+    fadeOut: 0.3,
+    timeDomain: 'result' as const,
+  });
+  const baseline = createQuickEditAdvancedContent();
+  baseline.audio.music = [
+    makeClip('m-inside', 2.5, 1.2),
+    makeClip('m-across', 4.2, 2.0),
+    makeClip('m-after', 8.0, 1.5),
+  ];
+  baseline.audio.voiceover = [
+    makeClip('v-inside', 2.5, 1.2),
+    makeClip('v-across', 4.2, 2.0),
+    makeClip('v-after', 8.0, 1.5),
+  ];
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const movedCut = { ...cut, start: 3.5, end: 6.5, requestedStart: 3.5, requestedEnd: 6.5 };
+  const history: ReviewOperation[] = [
+    {
+      id: 'op-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-move',
+      at: 2,
+      target: 'edit',
+      before: cut,
+      after: movedCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-del',
+      at: 3,
+      target: 'edit',
+      before: movedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+
+  const afterCut = replayReviewHistory(history, 1, source, baseline);
+  const cutMap = afterCut.advancedContent.audio.voiceoverSegments!;
+  for (const lane of ['music', 'voiceover'] as const) {
+    const clips = afterCut.advancedContent.audio[lane];
+    expect(clips.map((c) => c.id)).toEqual(baseline.audio[lane].map((c) => c.id));
+    expect(clips.every((c) => c.timeDomain === undefined && Boolean(c.sourceAnchor?.length))).toBe(
+      true
+    );
+    expect(clips[0]).toMatchObject({ timelineStart: 2.5, duration: 1.2, sourceOffset: 0.25 });
+    expect(clips[1]).toMatchObject({ timelineStart: 4.2, duration: 2.0, sourceOffset: 0.25 });
+    expect(clips[2]).toMatchObject({ timelineStart: 8.0, duration: 1.5, sourceOffset: 0.25 });
+    const projected = projectReviewVoiceover(clips, cutMap, lane === 'music' ? 'fill' : 'continue');
+    // inside [2.5, 3.7] under Cut [2, 5] yields 0 active slices; across yields [2, 3.2] at offset 0.25+0.8.
+    expect(projected).toHaveLength(2);
+    expect(projected[0]).toMatchObject({
+      id: baseline.audio[lane][1]!.id,
+      timelineStart: 2,
+      playbackRate: 1,
+    });
+    expect(projected[0]!.duration).toBeCloseTo(1.2, 9);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(1.05, 9);
+    expect(projected[0]!.fadePhase?.offset).toBeCloseTo(0.8, 9);
+    expect(projected[0]!.fadePhase?.duration).toBeCloseTo(2.0, 9);
+    expect(projected[1]).toMatchObject({
+      id: baseline.audio[lane][2]!.id,
+      timelineStart: 5,
+      duration: 1.5,
+      sourceOffset: 0.25,
+      playbackRate: 1,
+    });
+  }
+
+  const afterMove = replayReviewHistory(history, 2, source, baseline);
+  expect(afterMove.advancedContent.audio.music.map((c) => c.id)).toEqual([
+    'm-inside',
+    'm-across',
+    'm-after',
+  ]);
+  const afterDelete = replayReviewHistory(history, 3, source, baseline);
+  for (const lane of ['music', 'voiceover'] as const) {
+    const restored = projectReviewVoiceover(
+      afterDelete.advancedContent.audio[lane],
+      afterDelete.advancedContent.audio.voiceoverSegments,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(restored.map((c) => c.id)).toEqual(baseline.audio[lane].map((c) => c.id));
+    for (const [index, [start, duration, offset]] of [
+      [2.5, 1.2, 0.25],
+      [4.2, 2.0, 0.25],
+      [8.0, 1.5, 0.25],
+    ].entries()) {
+      expect(restored[index]!.timelineStart).toBeCloseTo(start!, 9);
+      expect(restored[index]!.duration).toBeCloseTo(duration!, 9);
+      expect(restored[index]!.sourceOffset).toBeCloseTo(offset!, 9);
+    }
+  }
+  const undone = replayReviewHistory(history, 0, source, baseline);
+  expect(undone.advancedContent.audio.music).toEqual(baseline.audio.music);
+  expect(undone.advancedContent.audio.voiceover).toEqual(baseline.audio.voiceover);
+
+  // Legacy v43 Cut without preserveAudioAnchors keeps destructive retimeReviewResultRange replay.
+  const legacyCut: ReviewOperation = {
+    id: 'legacy-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: cut,
+    preserveVoiceoverAnchors: true,
+  };
+  const legacyResult = replayReviewHistory([legacyCut], 1, source, baseline);
+  expect(legacyResult.advancedContent.audio.music.map((c) => c.id)).toEqual([
+    'm-across',
+    'm-after',
+  ]);
+  expect(legacyResult.advancedContent.audio.music[0]).toMatchObject({
+    timelineStart: 2,
+    duration: 2,
+    timeDomain: 'result',
+  });
+});
+
+it('preserves sample phase when a flagged Cut overlaps prior or later Speed without retaining stale rate', () => {
+  const speed = {
+    id: 'spd-2x',
+    kind: 'speed' as const,
+    start: 2,
+    end: 6,
+    requestedStart: 2,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+  };
+  const movedCut = { ...cut, start: 3, end: 4, requestedStart: 3, requestedEnd: 4 };
+  const makeClip = (id: string) => ({
+    id,
+    assetId: `project-asset:${id}`,
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 2,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  });
+  const baseWithAudio = createQuickEditAdvancedContent();
+  baseWithAudio.audio.music = [makeClip('m1')];
+  baseWithAudio.audio.voiceover = [makeClip('v1')];
+  const seedDoc = {
+    annotations: [],
+    edits: [speed],
+    canvasComments: [],
+    advancedContent: baseWithAudio,
+  };
+  const history: ReviewOperation[] = [
+    {
+      id: 'op-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-move',
+      at: 2,
+      target: 'edit',
+      before: cut,
+      after: movedCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-del',
+      at: 3,
+      target: 'edit',
+      before: movedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+
+  // 1. Cut [2, 3] over prior Speed [2, 6] 2x retains sample offset 0.5s and duration 1.5s.
+  const afterCut = replayReviewHistory(history, 1, source, seedDoc);
+  const cutMap = afterCut.advancedContent.audio.voiceoverSegments!;
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterCut.advancedContent.audio[lane],
+      cutMap,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(1);
+    expect(projected[0]!.timelineStart).toBeCloseTo(2, 7);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0.5, 7);
+    expect(projected[0]!.duration).toBeCloseTo(1.5, 7);
+    expect(projected[0]!.playbackRate).toBe(1);
+    expect(projected[0]!.fadePhase?.offset).toBeCloseTo(0.5, 7);
+    expect(projected[0]!.fadePhase?.duration).toBeCloseTo(2, 7);
+  }
+
+  // 2. Moving Cut to [3, 4] splits surviving audio at [2, 2.5] (offset 0) and [2.5, 3.5] (offset 1.0).
+  const afterMove = replayReviewHistory(history, 2, source, seedDoc);
+  const moveMap = afterMove.advancedContent.audio.voiceoverSegments!;
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterMove.advancedContent.audio[lane],
+      moveMap,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(2);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0, 7);
+    expect(projected[0]!.duration).toBeCloseTo(0.5, 7);
+    expect(projected[1]!.sourceOffset).toBeCloseTo(1, 7);
+    expect(projected[1]!.duration).toBeCloseTo(1, 7);
+  }
+
+  // 3. Deleting Cut restores full [2, 4] (offset 0, duration 2) and clears cut rate.
+  const afterDelete = replayReviewHistory(history, 3, source, seedDoc);
+  for (const lane of ['music', 'voiceover'] as const) {
+    expect(
+      afterDelete.advancedContent.audio[lane][0]!.sourceAnchor?.some(
+        (span) => span.rate !== undefined
+      )
+    ).toBe(false);
+    const projected = projectReviewVoiceover(
+      afterDelete.advancedContent.audio[lane],
+      afterDelete.advancedContent.audio.voiceoverSegments,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(1);
+    expect(projected[0]!.timelineStart).toBeCloseTo(2, 7);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0, 7);
+    expect(projected[0]!.duration).toBeCloseTo(2, 7);
+  }
+
+  // 4. Undo to cursor 0 restores original unanchored clips.
+  expect(replayReviewHistory(history, 0, source, seedDoc).advancedContent.audio).toEqual(
+    baseWithAudio.audio
+  );
+
+  // 5. Clip already anchored by Cut elsewhere [8, 9], then Speed [2, 6] 2x added, then Cut [2, 3] added.
+  const farCut = {
+    id: 'cut-far',
+    kind: 'cut' as const,
+    start: 8,
+    end: 9,
+    requestedStart: 8,
+    requestedEnd: 9,
+  };
+  const laterSpeedHistory: ReviewOperation[] = [
+    {
+      id: 'c-far',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: farCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'add-spd',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: speed,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'c-on-spd',
+      at: 3,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const afterLaterSpeed = replayReviewHistory(laterSpeedHistory, 3, source, baseWithAudio);
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterLaterSpeed.advancedContent.audio[lane],
+      afterLaterSpeed.advancedContent.audio.voiceoverSegments,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(1);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0.5, 7);
+    expect(projected[0]!.duration).toBeCloseTo(1.5, 7);
+  }
+
+  // 6. Clip anchored during Cut [8, 9] while Speed [2, 6] 2x existed, then Speed deleted (now 1x), then Cut [2, 3].
+  const removedSpeedHistory: ReviewOperation[] = [
+    {
+      id: 'c-far',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: farCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'del-spd',
+      at: 2,
+      target: 'edit',
+      before: speed,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'c-at-1x',
+      at: 3,
+      target: 'edit',
+      before: null,
+      after: cut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const afterRemovedSpeed = replayReviewHistory(removedSpeedHistory, 3, source, seedDoc);
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterRemovedSpeed.advancedContent.audio[lane],
+      afterRemovedSpeed.advancedContent.audio.voiceoverSegments,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(1);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(1, 7);
+    expect(projected[0]!.duration).toBeCloseTo(1, 7);
+  }
+
+  // 7. Own tempo 2x on voiceover with Cut over Speed retains exact phase.
+  const fasterVo = { ...afterCut.advancedContent.audio.voiceover[0]!, tempo: 2 };
+  const fasterProjected = projectReviewVoiceover([fasterVo], cutMap, 'continue');
+  expect(fasterProjected).toHaveLength(1);
+  expect(fasterProjected[0]!.sourceOffset).toBeCloseTo(1, 7);
+  expect(fasterProjected[0]!.duration).toBeCloseTo(0.5, 7);
+  expect(fasterProjected[0]!.playbackRate).toBe(2);
+
+  // 8. Cut [1.5, 3] spanning keep [1, 2] and 2x Speed [2, 6] on clip [1, 4] (duration 3) retains
+  //    exact sample phase across both the mixed cut and a subsequent single unsplit Cut segment.
+  const mixedClip = (id: string) => ({
+    ...makeClip(id),
+    timelineStart: 1,
+    duration: 3,
+  });
+  const mixedBase = createQuickEditAdvancedContent();
+  mixedBase.audio.music = [mixedClip('m-mixed')];
+  mixedBase.audio.voiceover = [mixedClip('v-mixed')];
+  const mixedSeed = {
+    annotations: [],
+    edits: [speed],
+    canvasComments: [],
+    advancedContent: mixedBase,
+  };
+  const spanningCut = {
+    id: 'cut-span',
+    kind: 'cut' as const,
+    start: 1.5,
+    end: 3,
+    requestedStart: 1.5,
+    requestedEnd: 3,
+  };
+  const expandedCut = {
+    ...spanningCut,
+    start: 1.25,
+    end: 3.5,
+    requestedStart: 1.25,
+    requestedEnd: 3.5,
+  };
+  const mixedHistory: ReviewOperation[] = [
+    {
+      id: 'op-span-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: spanningCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-drop-speed',
+      at: 2,
+      target: 'edit',
+      before: speed,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-expand-cut',
+      at: 3,
+      target: 'edit',
+      before: spanningCut,
+      after: expandedCut,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const afterSpanCut = replayReviewHistory(mixedHistory, 1, source, mixedSeed);
+  for (const lane of ['music', 'voiceover'] as const) {
+    const projected = projectReviewVoiceover(
+      afterSpanCut.advancedContent.audio[lane],
+      afterSpanCut.advancedContent.audio.voiceoverSegments!,
+      lane === 'music' ? 'fill' : 'continue'
+    );
+    expect(projected).toHaveLength(2);
+    expect(projected[0]!.timelineStart).toBeCloseTo(1, 7);
+    expect(projected[0]!.sourceOffset).toBeCloseTo(0, 7);
+    expect(projected[0]!.duration).toBeCloseTo(0.5, 7);
+    expect(projected[1]!.timelineStart).toBeCloseTo(1.5, 7);
+    expect(projected[1]!.sourceOffset).toBeCloseTo(1.5, 7);
+    expect(projected[1]!.duration).toBeCloseTo(1.5, 7);
+  }
+  // Deleting Speed leaves a single unsplit Cut [1.5, 3] on music; its unrated [1.5, 2] must not skip rated [2, 3].
+  const afterDropSpeed = replayReviewHistory(mixedHistory, 2, source, mixedSeed);
+  const musicAfterDrop = projectReviewVoiceover(
+    afterDropSpeed.advancedContent.audio.music,
+    afterDropSpeed.advancedContent.audio.voiceoverSegments!,
+    'fill'
+  );
+  expect(musicAfterDrop).toHaveLength(2);
+  expect(musicAfterDrop[0]!.sourceOffset).toBeCloseTo(0, 7);
+  expect(musicAfterDrop[0]!.duration).toBeCloseTo(0.5, 7);
+  expect(musicAfterDrop[1]!.sourceOffset).toBeCloseTo(1.5, 7);
+  expect(musicAfterDrop[1]!.duration).toBeCloseTo(1.5, 7);
+  // Expanding that unsplit Cut to [1.25, 3.5] preserves the inner rated [2, 3] (0.5s)
+  // between 1x [1.25, 2] (0.75s) and [3, 3.5] (0.5s).
+  const afterExpandCut = replayReviewHistory(mixedHistory, 3, source, mixedSeed);
+  const musicAfterExpand = projectReviewVoiceover(
+    afterExpandCut.advancedContent.audio.music,
+    afterExpandCut.advancedContent.audio.voiceoverSegments!,
+    'fill'
+  );
+  expect(musicAfterExpand).toHaveLength(2);
+  expect(musicAfterExpand[0]!.sourceOffset).toBeCloseTo(0, 7);
+  expect(musicAfterExpand[0]!.duration).toBeCloseTo(0.25, 7);
+  expect(musicAfterExpand[1]!.sourceOffset).toBeCloseTo(2, 7);
+  expect(musicAfterExpand[1]!.duration).toBeCloseTo(1, 7);
+});
+
+it('rejects flagged Cut with voiceover-invalid over anchor budget and preserves unflagged replay', () => {
+  // 85 disjoint 2x Speed edits produce 171 segments; 100 clips spanning all segments need 17,100 > 16,384 spans.
+  const longSource = { ...source, duration: 500 };
+  const speeds = Array.from({ length: 85 }, (_, index) => ({
+    id: `spd-${index}`,
+    kind: 'speed' as const,
+    start: index * 2 + 1,
+    end: index * 2 + 2,
+    requestedStart: index * 2 + 1,
+    requestedEnd: index * 2 + 2,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const clips = Array.from({ length: 100 }, (_, index) => ({
+    id: `m-${index}`,
+    assetId: `project-asset:m-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 150,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  }));
+  const baseline = createQuickEditAdvancedContent();
+  baseline.audio.music = clips;
+  const doc = { annotations: [], edits: speeds, canvasComments: [], advancedContent: baseline };
+  const cutOp: ReviewOperation = {
+    id: 'op-over-budget',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: {
+      id: 'cut-tail',
+      kind: 'cut',
+      start: 198,
+      end: 199,
+      requestedStart: 198,
+      requestedEnd: 199,
+    },
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  let caught: unknown;
+  try {
+    applyReviewOperation(doc, cutOp, longSource);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(ReviewHistoryError);
+  expect((caught as ReviewHistoryError).reason).toBe('voiceover-invalid');
+  expect(doc.advancedContent.audio.music[0]).not.toHaveProperty('sourceAnchor');
+
+  // Already-anchored clips exceeding budget during captureReviewAudioCutPhase on Cut-over-Speed also fail atomically.
+  const anchoredClips = Array.from({ length: 100 }, (_, index) => ({
+    id: `a-${index}`,
+    assetId: `project-asset:a-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 150,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    sourceAnchor: [{ start: 0, end: 150, offset: 0, duration: 150 }],
+  }));
+  const anchoredBaseline = createQuickEditAdvancedContent();
+  anchoredBaseline.audio.music = anchoredClips;
+  const anchoredDoc = {
+    annotations: [],
+    edits: speeds,
+    canvasComments: [],
+    advancedContent: anchoredBaseline,
+  };
+  const cutOverSpeedOp: ReviewOperation = {
+    id: 'op-cut-over-speed-budget',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut-on-spd', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 },
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  let phaseCaught: unknown;
+  try {
+    applyReviewOperation(anchoredDoc, cutOverSpeedOp, longSource);
+  } catch (error) {
+    phaseCaught = error;
+  }
+  expect(phaseCaught).toBeInstanceOf(ReviewHistoryError);
+  expect((phaseCaught as ReviewHistoryError).reason).toBe('voiceover-invalid');
+  expect(anchoredDoc.advancedContent.audio.music[0]!.sourceAnchor).toHaveLength(1);
+
+  // Historical unflagged preserveVoiceoverAnchors (without preserveAudioAnchors) still replays >16,384 spans.
+  const legacySpeeds = Array.from({ length: 100 }, (_, index) => ({
+    id: `legacy-spd-${index}`,
+    kind: 'speed' as const,
+    start: index * 4,
+    end: index * 4 + 2,
+    requestedStart: index * 4,
+    requestedEnd: index * 4 + 2,
+    rate: 2 as const,
+    audio: 'mute' as const,
+  }));
+  const legacyContent = createQuickEditAdvancedContent();
+  legacyContent.audio.voiceover = Array.from({ length: 83 }, (_, index) => ({
+    id: `legacy-${index}`,
+    assetId: `project-asset:legacy-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 300,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  }));
+  const legacyBaseline = {
+    ...replayReviewHistory([], 0, longSource, legacyContent),
+    edits: legacySpeeds,
+  };
+  const legacyCut: ReviewOperation = {
+    id: 'historical-cut',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: {
+      id: 'historical',
+      kind: 'cut',
+      start: 499,
+      end: 500,
+      requestedStart: 499,
+      requestedEnd: 500,
+    },
+    preserveVoiceoverAnchors: true,
+    preserveVisualAnchors: true,
+  };
+  const retained = replayReviewHistory([legacyCut], 1, longSource, legacyBaseline).advancedContent
+    .audio.voiceover;
+  expect(retained).toHaveLength(83);
+  expect(retained.reduce((total, clip) => total + clip.sourceAnchor!.length, 0)).toBe(16_600);
+});
+
+it.each(['voiceover', 'music'] as const)(
+  'preserves captured cut phase on hidden Speed removal, later visible Speed, and partial-cut Speed delete in %s',
+  (lane) => {
+    const holdPolicy = lane === 'music' ? 'fill' : 'continue';
+    const project = (doc: ReturnType<typeof replayReviewHistory>) =>
+      projectReviewVoiceover(
+        doc.advancedContent.audio[lane],
+        doc.advancedContent.audio.voiceoverSegments!,
+        holdPolicy
+      ).map(({ timelineStart, sourceOffset, duration }) => [
+        Number(timelineStart.toFixed(6)),
+        Number(sourceOffset.toFixed(6)),
+        Number(duration.toFixed(6)),
+      ]);
+
+    // 1. Delete wholly hidden Speed [2, 3] under Cut [2, 3] + Undo/Redo.
+    const base1 = createQuickEditAdvancedContent();
+    const speed23 = {
+      id: 'spd-2-3',
+      kind: 'speed' as const,
+      start: 2,
+      end: 3,
+      requestedStart: 2,
+      requestedEnd: 3,
+      rate: 2 as const,
+      audio: 'mute' as const,
+    };
+    const cut23 = {
+      id: 'cut-2-3',
+      kind: 'cut' as const,
+      start: 2,
+      end: 3,
+      requestedStart: 2,
+      requestedEnd: 3,
+    };
+    const addSpd23: ReviewOperation = {
+      id: 'op-1',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: speed23,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    };
+    const afterSpd23 = replayReviewHistory([addSpd23], 1, source, base1);
+    const clip3s = {
+      id: 'c-3s',
+      assetId: 'project-asset:test',
+      timelineStart: 2,
+      sourceOffset: 0,
+      duration: 3,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      timeDomain: 'result' as const,
+    };
+    const hist1: ReviewOperation[] = [
+      addSpd23,
+      {
+        id: 'op-2',
+        at: 2,
+        target: 'advancedContent',
+        before: afterSpd23.advancedContent,
+        after: {
+          ...afterSpd23.advancedContent,
+          audio: { ...afterSpd23.advancedContent.audio, [lane]: [clip3s] },
+        },
+      },
+      {
+        id: 'op-3',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: cut23,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      {
+        id: 'op-4',
+        at: 4,
+        target: 'edit',
+        before: speed23,
+        after: null,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+    ];
+    expect(project(replayReviewHistory(hist1, 3, source, base1))).toEqual([[2, 0.5, 2.5]]);
+    expect(project(replayReviewHistory(hist1, 4, source, base1))).toEqual([[2, 0.5, 2.5]]);
+    // Undo & Redo
+    expect(project(replayReviewHistory(hist1, 3, source, base1))).toEqual([[2, 0.5, 2.5]]);
+    expect(project(replayReviewHistory(hist1, 4, source, base1))).toEqual([[2, 0.5, 2.5]]);
+
+    // 2. Add disjoint later visible Speed [5, 6] on a 5s take + Undo/Redo.
+    const clip5s = { ...clip3s, id: 'c-5s', duration: 5 };
+    const laterSpd = {
+      id: 'spd-5-6',
+      kind: 'speed' as const,
+      start: 5,
+      end: 6,
+      requestedStart: 5,
+      requestedEnd: 6,
+      rate: 2 as const,
+      audio: 'mute' as const,
+    };
+    const hist2: ReviewOperation[] = [
+      addSpd23,
+      {
+        id: 'op-2b',
+        at: 2,
+        target: 'advancedContent',
+        before: afterSpd23.advancedContent,
+        after: {
+          ...afterSpd23.advancedContent,
+          audio: { ...afterSpd23.advancedContent.audio, [lane]: [clip5s] },
+        },
+      },
+      {
+        id: 'op-3b',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: cut23,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      {
+        id: 'op-4b',
+        at: 4,
+        target: 'edit',
+        before: null,
+        after: laterSpd,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+    ];
+    expect(project(replayReviewHistory(hist2, 3, source, base1))).toEqual([[2, 0.5, 4.5]]);
+    // Captured Cut [2,3] stays at 0.5s offset while Speed [5,6] applies locally to the visible span.
+    expect(project(replayReviewHistory(hist2, 4, source, base1))).toEqual([[2, 0.5, 4.5]]);
+    const retimedAfterLater = replayReviewHistory(hist2, 4, source, base1).advancedContent.audio[
+      lane
+    ][0]!;
+    expect(
+      retimedAfterLater.sourceAnchor!.some(
+        (span) => span.start === 2 && span.end === 3 && span.rate === 2
+      )
+    ).toBe(true);
+    expect(project(replayReviewHistory(hist2, 3, source, base1))).toEqual([[2, 0.5, 4.5]]);
+
+    // 3. Combination: Speed 2x [2, 4] partially covered by Cut [2, 3], then delete Speed [2, 4].
+    const speed24 = { ...speed23, id: 'spd-2-4', end: 4, requestedEnd: 4 };
+    const addSpd24: ReviewOperation = {
+      id: 'op-1c',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: speed24,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    };
+    const afterSpd24 = replayReviewHistory([addSpd24], 1, source, base1);
+    const clip4s = { ...clip3s, id: 'c-4s', duration: 4 };
+    const hist3: ReviewOperation[] = [
+      addSpd24,
+      {
+        id: 'op-2c',
+        at: 2,
+        target: 'advancedContent',
+        before: afterSpd24.advancedContent,
+        after: {
+          ...afterSpd24.advancedContent,
+          audio: { ...afterSpd24.advancedContent.audio, [lane]: [clip4s] },
+        },
+      },
+      {
+        id: 'op-3c',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: cut23,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      {
+        id: 'op-4c',
+        at: 4,
+        target: 'edit',
+        before: speed24,
+        after: null,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+    ];
+    expect(project(replayReviewHistory(hist3, 3, source, base1))).toEqual([[2, 0.5, 3.5]]);
+    expect(project(replayReviewHistory(hist3, 4, source, base1))).toEqual([[2, 0.5, 3.5]]);
+    const afterDelete = replayReviewHistory(hist3, 4, source, base1).advancedContent.audio[
+      lane
+    ][0]!;
+    expect(afterDelete.sourceAnchor![0]).toMatchObject({
+      start: 2,
+      end: 3,
+      rate: 2,
+      duration: 0.5,
+    });
+    expect(project(replayReviewHistory(hist3, 3, source, base1))).toEqual([[2, 0.5, 3.5]]);
+  }
+);
+
+it('preserves interaction anchors across Cut, Freeze, Speed and Undo/Redo while keeping legacy replay', () => {
+  const source = { duration: 12, width: 1280, height: 720, mimeType: 'video/webm', size: 1024 };
+  const baseline = createQuickEditAdvancedContent();
+  baseline.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        id: 'k-across',
+        family: 'keyboard',
+        start: 4.7,
+        end: 5.6,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        id: 'm-after',
+        family: 'mouse',
+        start: 8.2,
+        end: 9.0,
+        label: 'Click',
+        button: 2,
+        x: 0.7,
+        y: 0.6,
+      },
+    ],
+    overrides: [
+      {
+        timeDomain: 'result',
+        ref: { kind: 'action', id: 'click-1' },
+        start: 3.4,
+        end: 3.6,
+        enabled: true,
+        sourceRange: { start: 1, end: 1.2 },
+      },
+    ],
+  };
+  const cut1 = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const cutMoved = {
+    ...cut1,
+    start: 3.5,
+    end: 6.5,
+    requestedStart: 3.5,
+    requestedEnd: 6.5,
+  };
+  const history: ReviewOperation[] = [
+    {
+      id: 'op-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: cut1,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-move',
+      at: 2,
+      target: 'edit',
+      before: cut1,
+      after: cutMoved,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    {
+      id: 'op-delete',
+      at: 3,
+      target: 'edit',
+      before: cutMoved,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+  ];
+  const afterCut = replayReviewHistory(history, 1, source, baseline);
+  const afterMove = replayReviewHistory(history, 2, source, baseline);
+  const afterDelete = replayReviewHistory(history, 3, source, baseline);
+
+  for (const doc of [afterCut, afterMove, afterDelete]) {
+    expect(
+      doc.advancedContent.interactionTimeline?.presses.map((p) => [p.id, p.start, p.end])
+    ).toEqual([
+      ['k-inside', 2.4, 2.6],
+      ['k-across', 4.7, 5.6],
+      ['m-after', 8.2, 9.0],
+    ]);
+    expect(doc.advancedContent.interactionTimeline?.overrides[0]).toMatchObject({
+      ref: { kind: 'action', id: 'click-1' },
+      start: 3.4,
+      end: 3.6,
+      visualAnchor: [{ start: 3.4, end: 3.6, offset: 0, rate: 1 }],
+    });
+  }
+
+  // Legacy unflagged Cut retains prior retiming behavior.
+  const legacyCut = replayReviewHistory(
+    [{ id: 'legacy', at: 1, target: 'edit', before: null, after: cut1 }],
+    1,
+    source,
+    baseline
+  );
+  expect(
+    legacyCut.advancedContent.interactionTimeline?.presses.map((p) => Number(p.start.toFixed(3)))
+  ).toEqual([2, 2, 5.2]);
+
+  // Freeze-authored press survives unrelated Cut and subsequent Speed edit.
+  const freeze = {
+    id: 'freeze-1',
+    kind: 'freeze' as const,
+    start: 6,
+    end: 6,
+    requestedStart: 6,
+    requestedEnd: 6,
+    duration: 2,
+    frameTime: 6,
+    frameDuration: 1 / 30,
+  };
+  const freezeBase = createQuickEditAdvancedContent();
+  freezeBase.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        id: 'k-freeze',
+        family: 'keyboard',
+        start: 6.5,
+        end: 7.0,
+        label: 'F',
+        keys: ['F'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const speed = {
+    id: 'spd-1',
+    kind: 'speed' as const,
+    start: 0,
+    end: 2,
+    requestedStart: 0,
+    requestedEnd: 2,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const freezeDoc = replayReviewHistory(
+    [
+      {
+        id: 'op-cut-unrelated',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: { id: 'c0', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      {
+        id: 'op-speed',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: speed,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+    ],
+    2,
+    source,
+    { annotations: [], edits: [freeze], canvasComments: [], advancedContent: freezeBase }
+  );
+  expect(freezeDoc.advancedContent.interactionTimeline?.presses[0]).toMatchObject({
+    id: 'k-freeze',
+    start: 6.5,
+    end: 7.0,
+    visualAnchor: [
+      { start: 0.5, end: 1.0, offset: 0, rate: 1, freezeId: 'freeze-1', sourceTime: 6 },
+    ],
+  });
+});
+
+it('rejects over-budget interaction projection in baseline, advancedContent, and edits before allocation', () => {
+  const longSource = { ...source, duration: 200 };
+  const speedEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 2,
+    end: i * 2 + 1,
+    requestedStart: i * 2,
+    requestedEnd: i * 2 + 1,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const anchoredPresses = Array.from({ length: 170 }, (_, i) => ({
+    id: `p-${i}`,
+    family: 'keyboard' as const,
+    timeDomain: 'result' as const,
+    start: 0,
+    end: 200,
+    label: 'K',
+    keys: ['K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+    visualAnchor: [{ start: 0, end: 200, offset: 0, rate: 1 }],
+  }));
+  const heavyContent = {
+    ...createQuickEditAdvancedContent(),
+    interactionTimeline: { presses: anchoredPresses, overrides: [] },
+  };
+  // 1. Raw complete baseline exceeding projected slice budget fails atomically.
+  expect(() =>
+    replayReviewHistory([], 0, longSource, {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: heavyContent,
+    })
+  ).toThrowError(ReviewHistoryError);
+  try {
+    replayReviewHistory([], 0, longSource, {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: heavyContent,
+    });
+  } catch (error) {
+    expect(error).toBeInstanceOf(ReviewHistoryError);
+    expect((error as ReviewHistoryError).reason).toBe('interaction-invalid');
+  }
+
+  // 2. Active advancedContent mutation exceeding budget fails atomically.
+  const emptyDoc = {
+    annotations: [],
+    edits: speedEdits,
+    canvasComments: [],
+    advancedContent: createQuickEditAdvancedContent(),
+  };
+  expect(() =>
+    applyReviewOperation(
+      emptyDoc,
+      {
+        id: 'op-heavy-adv',
+        at: 1,
+        target: 'advancedContent',
+        before: emptyDoc.advancedContent,
+        after: heavyContent,
+      },
+      longSource
+    )
+  ).toThrowError('Interaction placement is invalid.');
+
+  // 3. Zero-emitted-slice walk budget: 350 cut-covered presses x 200 segments > 65_536 walk steps.
+  const cutCoverEdits = [
+    { id: 'c0', kind: 'cut' as const, start: 0, end: 0.5, requestedStart: 0, requestedEnd: 0.5 },
+    ...speedEdits.slice(1),
+  ];
+  const cutCoveredPresses = Array.from({ length: 350 }, (_, i) => ({
+    id: `c-${i}`,
+    family: 'mouse' as const,
+    timeDomain: 'result' as const,
+    start: 0.1,
+    end: 0.2,
+    label: 'Click',
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+    visualAnchor: [{ start: 0.1, end: 0.2, offset: 0, rate: 1 }],
+  }));
+  expect(() =>
+    replayReviewHistory([], 0, longSource, {
+      annotations: [],
+      edits: cutCoverEdits,
+      canvasComments: [],
+      advancedContent: {
+        ...createQuickEditAdvancedContent(),
+        interactionTimeline: { presses: cutCoveredPresses, overrides: [] },
+      },
+    })
+  ).toThrowError('Interaction placement is invalid.');
+
+  // 4. Disabled overrides exclude superseded presses from active work budget.
+  const disabledOverrides = anchoredPresses.map((press) => ({
+    ref: { kind: 'action' as const, id: press.id },
+    start: 0,
+    end: 1,
+    enabled: false,
+  }));
+  expect(() =>
+    replayReviewHistory([], 0, longSource, {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: {
+        ...createQuickEditAdvancedContent(),
+        interactionTimeline: { presses: anchoredPresses, overrides: disabledOverrides },
+      },
+    })
+  ).not.toThrow();
+});
+
+describe('webcam history through Cut', () => {
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  const content = {
+    ...createQuickEditAdvancedContent(),
+    webcam: {
+      ...camera,
+      timeDomain: 'result' as const,
+      positions: [
+        {
+          id: 'inside-1',
+          time: 3.5,
+          placement: camera.placement,
+          transition: { type: 'ease-in-out' as const, duration: 0.5 },
+        },
+        {
+          id: 'inside-2',
+          time: 4.15,
+          placement: { ...camera.placement, x: 0.1 },
+          transition: { type: 'ease-in-out' as const, duration: 1.1 },
+        },
+        {
+          id: 'after',
+          time: 7.5,
+          placement: { ...camera.placement, x: 0.4 },
+          transition: { type: 'none' as const, duration: 0 },
+        },
+      ],
+      hiddenRanges: [
+        { id: 'hidden-inside', start: 2.4, end: 3.3 },
+        { id: 'hidden-across', start: 4.2, end: 7.2 },
+        { id: 'hidden-after', start: 8, end: 9.5 },
+      ],
+    },
+  };
+  const cut = {
+    kind: 'cut' as const,
+    id: 'cut',
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const moved = { ...cut, start: 3.5, end: 6.5, requestedStart: 3.5, requestedEnd: 6.5 };
+
+  function cutOperations(canonical: boolean): ReviewOperation[] {
+    const flags = canonical ? CANONICAL_REVIEW_EDIT_FLAGS : {};
+    return [
+      { target: 'edit', id: 'add', at: 1, before: null, after: cut, ...flags },
+      { target: 'edit', id: 'move', at: 2, before: cut, after: moved, ...flags },
+      { target: 'edit', id: 'remove', at: 3, before: moved, after: null, ...flags },
+    ];
+  }
+
+  it('retains points authored on the source clock when Cut follows Freeze', () => {
+    const { timeDomain: _clock, ...sourceCamera } = content.webcam;
+    const freeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 6,
+      end: 6,
+      requestedStart: 6,
+      requestedEnd: 6,
+      duration: 1,
+      frameTime: 5.99,
+      frameDuration: 0.04,
+    };
+    const addFreeze: ReviewOperation = {
+      id: 'freeze',
+      target: 'edit',
+      at: 1,
+      before: null,
+      after: freeze,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    };
+    const history = [addFreeze, ...cutOperations(true)];
+    const baseline = { ...content, webcam: sourceCamera };
+    const masked = replayReviewHistory(history, 2, source, baseline).advancedContent.webcam!;
+    expect(masked.positions.map((point) => point.pointAnchor)).toEqual([
+      { sourceTime: 3.5 },
+      { sourceTime: 4.15 },
+      { sourceTime: 7.5 },
+    ]);
+    expect(masked.hiddenRanges.map((range) => range.id)).toEqual(
+      sourceCamera.hiddenRanges.map((range) => range.id)
+    );
+    const uncut = replayReviewHistory(history, 4, source, baseline);
+    expect(uncut.advancedContent.webcam?.positions.map((point) => point.id)).toEqual(
+      sourceCamera.positions.map((point) => point.id)
+    );
+  });
+
+  it('replays a legacy Freeze, covering Cut and complete appearance snapshot', () => {
+    const { preserveWebcamAnchors: _newFlag, ...legacy } = CANONICAL_REVIEW_EDIT_FLAGS;
+    const freeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 3,
+      end: 3,
+      requestedStart: 3,
+      requestedEnd: 3,
+      duration: 1,
+      frameTime: 2.99,
+      frameDuration: 0.04,
+    };
+    const baseline = { ...content, webcam: camera };
+    const timing: ReviewOperation[] = [
+      { id: 'freeze', target: 'edit', at: 1, before: null, after: freeze, ...legacy },
+      { id: 'cut', target: 'edit', at: 2, before: null, after: cut, ...legacy },
+    ];
+    const before = replayReviewHistory(timing, 2, source, baseline).advancedContent;
+    const oldSegments = before.audio.voiceoverSegments!.map(
+      ({ coveredFreezes: _new, ...segment }) => segment
+    );
+    expect(oldSegments).toEqual(before.audio.voiceoverSegments);
+    const oldBefore = { ...before, audio: { ...before.audio, voiceoverSegments: oldSegments } };
+    const after = { ...oldBefore, webcam: { ...camera, mirrored: true } };
+    const history = [
+      ...timing,
+      {
+        id: 'appearance',
+        target: 'advancedContent' as const,
+        at: 3,
+        before: oldBefore,
+        after,
+      },
+    ];
+    expect(replayReviewHistory(history, 3, source, baseline).advancedContent).toEqual(after);
+  });
+
+  it.each([2.2, 1.5])('keeps both legacy hides after moving a Freeze from %s', (start) => {
+    const oldFreeze = {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 2,
+      frameTime: 1.98,
+      frameDuration: 0.04,
+    };
+    const moved = { ...oldFreeze, start: 6, end: 6, requestedStart: 6, requestedEnd: 6 };
+    const baseline = {
+      annotations: [],
+      canvasComments: [],
+      edits: [oldFreeze],
+      advancedContent: {
+        ...content,
+        webcam: {
+          ...camera,
+          timeDomain: 'result' as const,
+          hiddenRanges: [
+            { id: 'hold-hide', start, end: start + (start < 2 ? 1 : 0.6) },
+            { id: 'moving-hide', start: 5, end: 5.5 },
+          ],
+        },
+      },
+    };
+    const doc = replayReviewHistory(
+      [{ id: 'move-hold', target: 'edit', at: 1, before: oldFreeze, after: moved }],
+      1,
+      source,
+      baseline
+    );
+    const stored = doc.advancedContent.webcam!;
+    expect(stored.hiddenRanges.map((range) => range.id)).toEqual(['hold-hide', 'moving-hide']);
+    const projected = projectReviewWebcam(stored, buildReviewTimeMap(source.duration, doc.edits))!;
+    expect(quickEditWebcamFrameAt(projected, 1.98, 12, 6.4)).toBeNull();
+    expect(quickEditWebcamFrameAt(projected, 3.25, 12, 3.25)).toBeNull();
+    expect(quickEditWebcamFrameAt(projected, 9, 12, 9)).not.toBeNull();
+    expect(projected.hiddenRanges.map((range) => range.id)).toEqual(['hold-hide', 'moving-hide']);
+  });
+
+  it.each([
+    { action: 'insert', hidden: { start: 1, end: 2 }, frames: [[1.98, 2.75]] },
+    {
+      action: 'move',
+      hidden: { start: 2.5, end: 5 },
+      frames: [
+        [2.25, 2.25],
+        [1.98, 6.75],
+      ],
+    },
+  ])(
+    'retains a result-clock camera hide when a canonical Freeze edit is $action',
+    ({ action, hidden, frames }) => {
+      const hold = {
+        id: 'hold',
+        kind: 'freeze' as const,
+        start: 2,
+        end: 2,
+        requestedStart: 2,
+        requestedEnd: 2,
+        duration: 2,
+        frameTime: 1.98,
+        frameDuration: 0.04,
+      };
+      const moving = action === 'move';
+      const baseline = {
+        annotations: [],
+        canvasComments: [],
+        edits: moving ? [hold] : [],
+        advancedContent: {
+          ...content,
+          webcam: {
+            ...camera,
+            timeDomain: 'result' as const,
+            hiddenRanges: [{ id: 'hide', ...hidden }],
+          },
+        },
+      };
+      const doc = replayReviewHistory(
+        [
+          {
+            id: 'edit-hold',
+            target: 'edit',
+            at: 1,
+            before: moving ? hold : null,
+            after: moving
+              ? { ...hold, start: 6, end: 6, requestedStart: 6, requestedEnd: 6 }
+              : hold,
+            ...CANONICAL_REVIEW_EDIT_FLAGS,
+          },
+        ],
+        1,
+        source,
+        baseline
+      );
+      const stored = doc.advancedContent.webcam!;
+      const projected = projectReviewWebcam(
+        stored,
+        buildReviewTimeMap(source.duration, doc.edits)
+      )!;
+      for (const [sourceTime, resultTime] of frames) {
+        expect(quickEditWebcamFrameAt(projected, sourceTime!, 12, resultTime!)).toBeNull();
+      }
+      expect(quickEditWebcamFrameAt(projected, 9, 12, 11)).not.toBeNull();
+      expect(stored.hiddenRanges.map((range) => range.id)).toEqual(['hide']);
+    }
+  );
+
+  it('reuses camera timing while replaying repeated camera-only operations', () => {
+    const timing = cutOperations(true).slice(0, 1);
+    const alreadyAnchored = replayReviewHistory(timing, 1, source, content);
+    let builds = 0;
+    const edits = new Proxy(alreadyAnchored.edits, {
+      get(values, key, receiver) {
+        if (key === 'filter') builds += 1;
+        return Reflect.get(values, key, receiver);
+      },
+    });
+    const baseline = { ...alreadyAnchored, edits };
+    const first = replayReviewHistory([], 0, source, baseline);
+    const initialReads = builds;
+    expect(initialReads).toBeGreaterThan(0);
+    let before = first.advancedContent;
+    const history: ReviewOperation[] = [];
+    for (let index = 0; index < 40; index += 1) {
+      const next = { ...before, webcam: { ...before.webcam!, mirrored: !before.webcam!.mirrored } };
+      history.push({
+        id: `mirror-${index}`,
+        at: index + 1,
+        target: 'advancedContent',
+        before,
+        after: next,
+      });
+      before = next;
+    }
+    expect(replayReviewHistory(history, history.length, source, baseline).advancedContent).toEqual(
+      before
+    );
+    expect(builds).toBe(initialReads);
+  });
+
+  it('checks the projection budget before admitting a new edit or camera snapshot', () => {
+    const speedEdits = Array.from({ length: 256 }, (_, index) => {
+      const start = (index + 0.25) / 32;
+      const end = (index + 0.75) / 32;
+      return {
+        id: `speed-${index}`,
+        kind: 'speed' as const,
+        start,
+        end,
+        requestedStart: start,
+        requestedEnd: end,
+        rate: 2 as const,
+        audio: 'speed' as const,
+      };
+    });
+    const positions = Array.from({ length: 512 }, (_, index) => {
+      const time = (index + 2) / 1024;
+      return {
+        id: `point-${index}`,
+        time,
+        pointAnchor: { sourceTime: time },
+        placement: camera.placement,
+        transition: { type: 'ease-in-out' as const, duration: 8 },
+        transitionAnchor: [{ start: 0.01, end: 8.01, offset: 0, rate: 1 }],
+        transitionPhaseDuration: 8,
+      };
+    });
+    const webcam = { ...camera, timeDomain: 'result' as const, positions };
+    const original = {
+      annotations: [],
+      edits: speedEdits.slice(0, -1),
+      canvasComments: [],
+      advancedContent: { ...content, webcam },
+    };
+    expect(replayReviewHistory([], 0, source, original)).toBe(original);
+    expect(() =>
+      applyReviewOperation(
+        original,
+        {
+          id: 'cross-budget-edit',
+          target: 'edit',
+          at: 1,
+          before: null,
+          after: speedEdits.at(-1)!,
+        },
+        source
+      )
+    ).toThrow(expect.objectContaining({ reason: 'webcam-invalid' }));
+    const smaller = { ...content, webcam: { ...webcam, positions: positions.slice(0, 510) } };
+    const withExtraEdit = { ...original, edits: speedEdits, advancedContent: smaller };
+    expect(replayReviewHistory([], 0, source, withExtraEdit)).toBe(withExtraEdit);
+    expect(() =>
+      applyReviewOperation(
+        withExtraEdit,
+        {
+          id: 'cross-budget-content',
+          target: 'advancedContent',
+          at: 2,
+          before: smaller,
+          after: { ...smaller, webcam },
+        },
+        source
+      )
+    ).toThrow(expect.objectContaining({ reason: 'webcam-invalid' }));
+  });
+
+  it('keeps canonical camera authorship at each cut cursor and after reopening', () => {
+    const input = structuredClone(content);
+    const operations = cutOperations(true);
+    const reopened = structuredClone(operations);
+    for (const [index, cursor] of [1, 2, 1, 2, 3, 3].entries()) {
+      const history = index === 5 ? reopened : operations;
+      const camera = replayReviewHistory(history, cursor, source, content).advancedContent.webcam;
+      expect
+        .soft(camera?.positions, `positions at cursor ${cursor}`)
+        .toMatchObject(content.webcam.positions);
+      expect
+        .soft(camera?.hiddenRanges, `ranges at cursor ${cursor}`)
+        .toMatchObject(content.webcam.hiddenRanges);
+    }
+    expect(content).toEqual(input);
+  });
+
+  it('replays already-saved legacy retiming without rewriting its meaning', () => {
+    const operations = cutOperations(false);
+    const camera = replayReviewHistory(operations, 3, source, content).advancedContent.webcam!;
+    expect(
+      camera.positions.map(({ id, time, transition }) => [id, time, transition.duration])
+    ).toEqual([
+      ['inside-2', 6.5, 0],
+      ['after', 7.5, 0],
+    ]);
+    expect(camera.hiddenRanges.map(({ id, start }) => [id, start])).toEqual([
+      ['hidden-across', 6.5],
+      ['hidden-after', 8],
+    ]);
+    const legacyMutation: ReviewOperation = {
+      target: 'advancedContent',
+      id: 'appearance',
+      at: 4,
+      before: { ...content, webcam: camera },
+      after: { ...content, webcam: { ...camera, mirrored: true } },
+    };
+    expect(
+      replayReviewHistory([...operations, legacyMutation], 4, source, content).advancedContent
+        .webcam?.mirrored
+    ).toBe(true);
+  });
+
+  it('samples the original transition phase on surviving frames at the right Cut edge', () => {
+    const current = replayReviewHistory(cutOperations(true), 1, source, content);
+    const projected = projectReviewWebcam(
+      current.advancedContent.webcam,
+      buildReviewTimeMap(source.duration, current.edits)
+    )!;
+    for (const sourceTime of [5, 5.08, 5.2, 5.3]) {
+      const resultTime = sourceTime - (cut.end - cut.start);
+      const expected = quickEditWebcamPlacementAt(content.webcam, sourceTime);
+      const actual = quickEditWebcamPlacementAt(projected, resultTime);
+      expect
+        .soft(actual.x, `layout at retained source frame ${sourceTime}`)
+        .toBeCloseTo(expected.x, 6);
+    }
+  });
+
+  it('restores camera visibility for the original hidden span when the Cut is removed', () => {
+    const current = replayReviewHistory(cutOperations(true), 3, source, content);
+    const camera = projectReviewWebcam(
+      current.advancedContent.webcam,
+      buildReviewTimeMap(source.duration, current.edits)
+    )!;
+    expect(quickEditWebcamFrameAt(camera, 3, 12, 3)).toBeNull();
+    expect(quickEditWebcamFrameAt(camera, 3.4, 12, 3.4)).not.toBeNull();
+  });
+});

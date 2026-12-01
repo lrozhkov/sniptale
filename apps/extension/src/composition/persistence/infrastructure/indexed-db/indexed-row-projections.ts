@@ -7,9 +7,12 @@ import {
 } from '../../review-workspaces/index-projection';
 import {
   REFERENCE_INDEX_STORES,
-  stripRowReferenceMetadata,
+  stripRowIndexMetadata,
+  withDraftExpiryMetadata,
   withRowReferenceMetadata,
 } from './row-index-contract';
+import { MEDIA_LIBRARY_STORE } from './core.stores';
+import { sanitizeStoredProvenance } from './maintenance/provenance-fields';
 
 interface Transaction extends WorkspaceIndexTransaction {
   readonly done: Promise<void>;
@@ -33,7 +36,13 @@ const workspaceStores: ReadonlySet<string> = new Set([
 ]);
 
 function cleanMany(value: unknown): unknown {
-  return Array.isArray(value) ? value.map(stripRowReferenceMetadata) : value;
+  return Array.isArray(value) ? value.map(stripRowIndexMetadata) : value;
+}
+
+function projectIndexedRow(name: string, value: unknown): unknown {
+  const sanitized = sanitizeStoredProvenance(name, value);
+  const row = withRowReferenceMetadata(sanitized, projectRowReferenceKeys(name, sanitized));
+  return name === MEDIA_LIBRARY_STORE ? withDraftExpiryMetadata(row) : row;
 }
 
 function boundMember(target: object, key: PropertyKey): unknown {
@@ -46,7 +55,7 @@ function wrapCursor<T extends object>(raw: T, source: object, indexed: boolean):
     get(target, key) {
       if (key === 'source') return source;
       if (key === 'value' && indexed)
-        return stripRowReferenceMetadata(Reflect.get(target, key, target));
+        return stripRowIndexMetadata(Reflect.get(target, key, target));
       if (indexed && (key === 'update' || key === 'delete'))
         return () => {
           throw new Error(
@@ -128,7 +137,7 @@ function wrapRead<T extends object>(reader: T, context: ReaderContext): T {
               ? value
               : key === 'getAll'
                 ? cleanMany(value)
-                : stripRowReferenceMetadata(value);
+                : stripRowIndexMetadata(value);
           });
       if ((key === 'openCursor' || key === 'openKeyCursor') && typeof method === 'function')
         return (...args: unknown[]) =>
@@ -223,13 +232,7 @@ function wrapTransaction(
             const write = source[key];
             if (!write) throw new Error('Indexed source write requires a writable transaction.');
             return afterPending(() =>
-              write.call(
-                source,
-                indexed
-                  ? withRowReferenceMetadata(value, projectRowReferenceKeys(name, value))
-                  : value,
-                rowKey
-              )
+              write.call(source, indexed ? projectIndexedRow(name, value) : value, rowKey)
             );
           };
         if (workspaceStores.has(name) && key === 'delete')
@@ -345,7 +348,7 @@ export function withIndexedRowProjections<T extends ProjectionDatabase>(db: T): 
             if (!indexedStores.has(name)) return value;
             return key === 'getAll' || key === 'getAllFromIndex'
               ? cleanMany(value)
-              : stripRowReferenceMetadata(value);
+              : stripRowIndexMetadata(value);
           };
       }
       return boundMember(target, key);

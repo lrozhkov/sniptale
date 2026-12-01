@@ -71,7 +71,7 @@ function isDiskLikeError(name: string, message: string): boolean {
   return (
     /aborterror/i.test(name) ||
     /unknownerror/i.test(name) ||
-    /io/i.test(name) ||
+    /^io(?:error|exception)$/i.test(name) ||
     /disk/i.test(message) ||
     /i\/o/i.test(message) ||
     /file system/i.test(message)

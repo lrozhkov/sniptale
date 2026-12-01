@@ -17,7 +17,11 @@ import {
   withoutVideoWorkspaceTyping,
   type VideoWorkspaceTypingChange,
 } from '../../composition/persistence/review-workspaces/typing';
-import { replayReviewHistory, reviewDocumentBaseline } from '../../features/video/review/document';
+import {
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  replayReviewHistory,
+  reviewDocumentBaseline,
+} from '../../features/video/review/document';
 import {
   parseVideoWorkspace,
   parseVideoWorkspaceDraft,
@@ -158,15 +162,7 @@ export function applyLocalReviewChange(
     }
     const operation =
       change.operation.target === 'edit'
-        ? {
-            ...change.operation,
-            preserveFocusAnchors: true as const,
-            preserveUnderCuts: true as const,
-            preserveVisualAnchors: true as const,
-            preserveVoiceoverAnchors: true as const,
-            preserveTextAnchors: true as const,
-            normalizeVoiceoverTempo: true as const,
-          }
+        ? { ...change.operation, ...CANONICAL_REVIEW_EDIT_FLAGS }
         : change.operation;
     workspace = {
       ...withoutVideoWorkspaceTyping(workspace),

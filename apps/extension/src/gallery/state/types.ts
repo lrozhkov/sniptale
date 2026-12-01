@@ -4,7 +4,7 @@ import type {
   GalleryToggleSelectionOptions,
 } from '../library/keyboard/selection-range';
 import type { GalleryDeletionRequest } from '../library/deletion/types';
-import type { GalleryPreviewPresentation } from '../library/types';
+import type { GalleryPreviewPresentation, GalleryRefresh } from '../library/types';
 import type { Dispatch, RefObject, SetStateAction } from 'react';
 import type {
   MediaHubBackupExportOptions,
@@ -54,6 +54,7 @@ export interface PendingImportState {
 }
 
 export interface PendingExportState {
+  omittedRootCount?: number;
   options: MediaHubBackupExportOptions;
   summary: MediaHubLocalBackupSummary | null;
   preparation?: RetainedLibraryPlan;
@@ -153,7 +154,7 @@ interface GalleryAppRefs {
 }
 
 interface GalleryAppStorageActions {
-  refresh: () => Promise<void>;
+  refresh: GalleryRefresh;
 }
 
 interface GalleryAppFilterActions {

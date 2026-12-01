@@ -1,3 +1,9 @@
+import type { VideoProjectTransform } from '../types/layout';
+import { getCameraLayoutTime } from '../timeline/rate';
+import { cameraTransitionPhaseProgress, type CameraTransitionPhase } from './transition-phase';
+
+import { isBoundedNumber, isRecord } from '../validation/primitives';
+
 /** A scene-relative split keeps the screen and camera on disjoint panels. */
 export type CameraSplitSide = 'left' | 'right' | 'top' | 'bottom';
 
@@ -15,58 +21,90 @@ export function isCameraSplitSide(value: unknown): value is CameraSplitSide {
   return value === 'left' || value === 'right' || value === 'top' || value === 'bottom';
 }
 
-/** Both editors use the same 2% gutter and equal-size panels. */
-function legacyCameraSplitPanels(side: CameraSplitSide): {
-  screen: CameraPanel;
-  camera: CameraPanel;
-} {
-  const half = 0.49;
-  switch (side) {
-    case 'left':
-      return {
-        camera: { x: 0, y: 0, width: half, height: 1 },
-        screen: { x: 0.51, y: 0, width: half, height: 1 },
-      };
-    case 'right':
-      return {
-        screen: { x: 0, y: 0, width: half, height: 1 },
-        camera: { x: 0.51, y: 0, width: half, height: 1 },
-      };
-    case 'top':
-      return {
-        camera: { x: 0, y: 0, width: 1, height: half },
-        screen: { x: 0, y: 0.51, width: 1, height: half },
-      };
-    case 'bottom':
-      return {
-        screen: { x: 0, y: 0, width: 1, height: half },
-        camera: { x: 0, y: 0.51, width: 1, height: half },
-      };
-  }
+export const CAMERA_SPLIT_RATIOS = ['1/2', '1/3', '1/4'] as const;
+export const CAMERA_SPLIT_FRAMING_PROJECT_VERSION = 59;
+
+export interface CameraSplitFraming {
+  ratio: (typeof CAMERA_SPLIT_RATIOS)[number];
+  /** Normalized source displacement along each axis. Shift uses the active axis. */
+  screenPan: { x: number; y: number };
+}
+
+export const DEFAULT_CAMERA_SPLIT_FRAMING: CameraSplitFraming = {
+  ratio: '1/2',
+  screenPan: { x: 0, y: 0 },
+};
+
+export function isCameraSplitFraming(value: unknown): value is CameraSplitFraming {
+  if (!isRecord(value)) return false;
+  const { ratio, screenPan } = value;
+  return (
+    (ratio === '1/2' || ratio === '1/3' || ratio === '1/4') &&
+    isRecord(screenPan) &&
+    isBoundedNumber(screenPan['x'], -1, 1) &&
+    isBoundedNumber(screenPan['y'], -1, 1)
+  );
+}
+
+/** A retained predecessor can independently require the newer project schema. */
+export function usesCameraSplitFraming(clip: unknown): boolean {
+  if (!isRecord(clip)) return false;
+  return (
+    clip['cameraSplitFraming'] !== undefined ||
+    (Array.isArray(clip['cameraPositions']) &&
+      clip['cameraPositions'].some(
+        (position: unknown) =>
+          isRecord(position) &&
+          (position['cameraSplitFraming'] !== undefined ||
+            (isRecord(position['phase']) &&
+              isRecord(position['phase']['from']) &&
+              position['phase']['from']['cameraSplitFraming'] !== undefined))
+      ))
+  );
+}
+
+function splitPanes(side: CameraSplitSide, ratio: CameraSplitFraming['ratio']) {
+  const gutter = 0.02;
+  const available = 1 - gutter;
+  const divisor = ratio === '1/4' ? 4 : ratio === '1/3' ? 3 : 2;
+  const cameraSpan = available / divisor;
+  const screenSpan = available - cameraSpan;
+  const leading = side === 'left' || side === 'top';
+  const pane = (origin: number, span: number): CameraPanel =>
+    side === 'left' || side === 'right'
+      ? { x: origin, y: 0, width: span, height: 1 }
+      : { x: 0, y: origin, width: 1, height: span };
+  return {
+    camera: pane(leading ? 0 : screenSpan + gutter, cameraSpan),
+    screen: pane(leading ? cameraSpan + gutter : 0, screenSpan),
+  };
 }
 
 /** Absent behavior retains the released split projection. */
 export function cameraSplitPanels(
   side: CameraSplitSide,
-  behavior?: CameraScreenBehavior
+  behavior?: CameraScreenBehavior,
+  framing = DEFAULT_CAMERA_SPLIT_FRAMING
 ): {
   screen: CameraScreenPanel;
   camera: CameraPanel;
 } {
-  const panels = legacyCameraSplitPanels(side);
+  const panels = splitPanes(side, framing.ratio);
   if (!behavior) return panels;
   if (behavior === 'overlay')
     return { ...panels, screen: { ...FULL_CAMERA_PANEL, cameraOverlay: true } };
   const pane = panels.screen;
-  const scale = behavior === 'shift' ? 1 : Math.min(pane.width, pane.height);
+  const shift = behavior === 'shift';
+  const scale = shift ? 1 : Math.min(pane.width, pane.height);
+  const pan = shift ? framing.screenPan : DEFAULT_CAMERA_SPLIT_FRAMING.screenPan;
   return {
     ...panels,
     screen: {
-      x: pane.x + (pane.width - scale) / 2,
-      y: pane.y + (pane.height - scale) / 2,
+      x: pane.x + ((pane.width - scale) * (1 - pan.x)) / 2,
+      y: pane.y + ((pane.height - scale) * (1 - pan.y)) / 2,
       width: scale,
       height: scale,
-      ...(behavior === 'shift' ? { clip: pane } : {}),
+      ...(shift ? { clip: pane } : {}),
     },
   };
 }
@@ -103,10 +141,14 @@ function interpolateCameraPanel(from: CameraPanel, to: CameraPanel, weight: numb
   };
 }
 
-import type { VideoProjectTransform } from '../types/layout';
-import { getCameraLayoutTime } from '../timeline/rate';
-
 type SceneSize = { width: number; height: number };
+
+interface CameraSplitPose {
+  cameraSplit?: CameraSplitSide | null;
+  cameraScreenBehavior?: CameraScreenBehavior | undefined;
+  cameraSplitFraming?: CameraSplitFraming | undefined;
+  transform: VideoProjectTransform;
+}
 
 /** Geometry and source timing needed to project a camera split. */
 interface CameraSplitPresentationInput {
@@ -118,6 +160,7 @@ interface CameraSplitPresentationInput {
   transform: VideoProjectTransform;
   cameraSplit?: CameraSplitSide | undefined;
   cameraScreenBehavior?: CameraScreenBehavior | undefined;
+  cameraSplitFraming?: CameraSplitFraming | undefined;
   cameraTiming?: {
     transitions: 'bounded';
     timeDomain?: 'result';
@@ -125,13 +168,11 @@ interface CameraSplitPresentationInput {
       NonNullable<Parameters<typeof getCameraLayoutTime>[0]['cameraTiming']>['layoutClock']
     >;
   };
-  cameraPositions?: readonly {
+  cameraPositions?: readonly (CameraSplitPose & {
     sourceTime: number;
-    cameraSplit?: CameraSplitSide | null;
-    cameraScreenBehavior?: CameraScreenBehavior | undefined;
-    transform: VideoProjectTransform;
     transition: { kind: 'instant' | 'smooth' | 'shrink'; duration: number };
-  }[];
+    phase?: CameraTransitionPhase & { from?: CameraSplitPose };
+  })[];
 }
 
 /** Evaluate the screen and camera panes from authored destinations, including docked returns. */
@@ -148,8 +189,9 @@ export function resolveCameraSplitPresentation(
   const positions = clip.cameraPositions ?? [];
   const index = positions.findLastIndex((position) => position.sourceTime <= sourceTime);
   const current = positions[index];
-  const previous = positions[index - 1];
-  const fromSide = previous?.cameraSplit ?? (index === 0 ? clip.cameraSplit : null);
+  const previous = current?.phase?.from ?? positions[index - 1];
+  const fromBase = index === 0 && !previous;
+  const fromSide = previous?.cameraSplit ?? (fromBase ? clip.cameraSplit : null);
   const toSide = current?.cameraSplit ?? (current ? null : clip.cameraSplit);
   if (!fromSide && !toSide) return null;
   const fromTransform = previous?.transform ?? clip.transform;
@@ -160,18 +202,14 @@ export function resolveCameraSplitPresentation(
     width: transform.width / scene.width,
     height: transform.height / scene.height,
   });
-  const fromCamera = fromSide ? cameraSplitPanels(fromSide).camera : normalize(fromTransform);
-  const toCamera = toSide ? cameraSplitPanels(toSide).camera : normalize(toTransform);
-  const fromScreen = fromSide
-    ? cameraSplitPanels(
-        fromSide,
-        previous?.cameraScreenBehavior ?? (index === 0 ? clip.cameraScreenBehavior : undefined)
-      ).screen
-    : FULL_CAMERA_PANEL;
-  const toScreen = toSide
-    ? cameraSplitPanels(toSide, current ? current.cameraScreenBehavior : clip.cameraScreenBehavior)
-        .screen
-    : FULL_CAMERA_PANEL;
+  const fromLayout = previous ?? (fromBase ? clip : undefined);
+  const toLayout = current ?? clip;
+  const from = fromSide
+    ? cameraSplitPanels(fromSide, fromLayout?.cameraScreenBehavior, fromLayout?.cameraSplitFraming)
+    : { screen: FULL_CAMERA_PANEL, camera: normalize(fromTransform) };
+  const to = toSide
+    ? cameraSplitPanels(toSide, toLayout.cameraScreenBehavior, toLayout.cameraSplitFraming)
+    : { screen: FULL_CAMERA_PANEL, camera: normalize(toTransform) };
   const duration =
     current && current.transition.kind !== 'instant'
       ? Math.min(
@@ -181,18 +219,19 @@ export function resolveCameraSplitPresentation(
             : Infinity
         )
       : 0;
-  const progress =
-    current && duration > 0
+  const progress = current?.phase
+    ? cameraTransitionPhaseProgress(current.phase, sourceTime)
+    : current && duration > 0
       ? Math.min(1, Math.max(0, (sourceTime - current.sourceTime) / duration))
       : 1;
   const eased = progress * progress * (3 - 2 * progress);
-  const panel = interpolateCameraPanel(fromCamera, toCamera, eased);
+  const panel = interpolateCameraPanel(from.camera, to.camera, eased);
   const scale =
     current?.transition.kind === 'shrink' ? 1 - 0.55 * Math.sin(Math.PI * progress) ** 2 : 1;
   const width = panel.width * scene.width * scale;
   const height = panel.height * scene.height * scale;
   return {
-    screen: interpolateCameraScreen(fromScreen, toScreen, eased),
+    screen: interpolateCameraScreen(from.screen, to.screen, eased),
     camera: {
       x: (panel.x + panel.width / 2) * scene.width - width / 2,
       y: (panel.y + panel.height / 2) * scene.height - height / 2,

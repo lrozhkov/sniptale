@@ -76,6 +76,7 @@ export interface MediaHubLocalBackupSummary {
   recordingCount: number;
   savedViewCount: number;
   scenarioProjectCount: number;
+  omittedRootCount?: number;
   selectedCount: number;
   sourceMetadataCount: number;
   thumbnailCount: number;

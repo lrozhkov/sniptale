@@ -219,7 +219,20 @@ it('restores selected aggregate targets and refreshes the current view', async (
   expect(restoreLibraryTrashItemsMock).toHaveBeenCalledWith([
     { kind: 'scenario-project', id: 'guide' },
   ]);
-  expect(controller.actions.storage.refresh).toHaveBeenCalled();
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith();
+});
+
+it('refreshes only committed media rows when restoring an ordinary attachment', async () => {
+  const { controller } = createController();
+  const restored = await createRestoreTrashAction(controller)(
+    [createMediaItem({ id: 'media' })],
+    runBusyAction
+  );
+  expect(restored).toBe(true);
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith(
+    ['media'],
+    'lifecycle'
+  );
 });
 
 it('restores only the deleted scenario-export catalogue', async () => {

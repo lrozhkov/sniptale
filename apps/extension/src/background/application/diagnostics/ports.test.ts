@@ -145,12 +145,22 @@ it('validates offscreen maintenance codes and metrics without accepting attached
     onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
   };
   f.accept(offscreen);
-  const input = { operation: 'physical-delete', code: 'deleted', counts: { deleted: 2 } };
+  const input = {
+    operation: 'physical-delete',
+    code: 'replay-blocked',
+    counts: { intents: 2, candidates: 3, retained: 3 },
+    lockWaitMs: 10,
+    lockHoldMs: 42,
+    idbMs: 18,
+    opfsMs: 23,
+    invalidReason: 'idb-unknown-references',
+    invalidStore: 'project_assets',
+  };
   const send = offscreen.onMessage.addListener.mock.calls[0]![0];
   send({ kind: 'maintenance', input: { ...input, message: 'private', filename: 'private' } });
   expect(mocks.maintenance).toHaveBeenCalledWith(input);
   expect(mocks.append).not.toHaveBeenCalled();
-  send({ kind: 'maintenance', input: { ...input, code: 'unknown' } });
+  send({ kind: 'maintenance', input: { ...input, invalidStore: 'asset-content-canary' } });
   expect(mocks.maintenance).toHaveBeenCalledOnce();
   expect(offscreen.disconnect).toHaveBeenCalledOnce();
   f.dispose();

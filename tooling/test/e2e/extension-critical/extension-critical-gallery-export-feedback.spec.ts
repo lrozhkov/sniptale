@@ -42,8 +42,39 @@ for (const variant of [
         await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
         await page.locator('[data-ui="gallery.videoReview.enter"]').click();
         await button('gallery.videoReview.advancedEditing').click();
-        await button('gallery.videoReview.scene').click();
-        await button('gallery.videoReview.backgroundSolid').click();
+        await dialog
+          .locator('[data-review-header-track="source"] [data-review-track-select]')
+          .click();
+        await dialog
+          .getByRole('tab', {
+            name: label('videoEditor.sidebar.inspectorGroupStyle'),
+            exact: true,
+          })
+          .click();
+        const style = dialog.locator('[data-ui="gallery.videoReview.sourceStyleInspector"]');
+        const solid = style.getByRole('button', {
+          name: label('gallery.videoReview.backgroundSolid'),
+          exact: true,
+        });
+        if (await solid.count()) await solid.click();
+        else {
+          await style
+            .getByRole('button', { name: label('gallery.videoReview.background'), exact: true })
+            .and(style.locator('[aria-haspopup="listbox"]'))
+            .click();
+          await page
+            .getByRole('option', {
+              name: label('gallery.videoReview.backgroundSolid'),
+              exact: true,
+            })
+            .click();
+        }
+        const back = dialog.locator('[data-ui="gallery.videoReview.inspectorBack"]');
+        const more = dialog.locator('[data-ui="gallery.videoReview.moreActions"]');
+        const basicMode = page.getByRole('menuitem', {
+          name: label('gallery.videoReview.returnBasicMode'),
+          exact: true,
+        });
         await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
         const detailField = dialog.locator('[data-ui="video.exportDetailEnhancement"]');
         const detailChoice = detailField.getByRole('button', {
@@ -51,10 +82,9 @@ for (const variant of [
           exact: true,
         });
         await detailChoice.scrollIntoViewIfNeeded();
-        await expect(detailField).toContainText(
-          label('videoEditor.exportDialog.detailEnhancementHint')
-        );
-        await expect(detailField).toContainText(
+        const title = await detailField.getAttribute('title');
+        expect(title).toContain(label('videoEditor.exportDialog.detailEnhancementHint'));
+        expect(title).toContain(
           label('videoEditor.exportDialog.detailEnhancementWebGpuUnavailable')
         );
         await detailChoice.focus();
@@ -74,14 +104,16 @@ for (const variant of [
         await expect(detailChoice).toContainText(
           label('videoEditor.exportDialog.detailEnhancementBicubic')
         );
-        await detailChoice.click();
+        await expect(page.getByRole('listbox')).toHaveCount(0);
+        await detailChoice.focus();
+        await detailChoice.press('Enter');
         await page
           .getByRole('option', {
             name: label('videoEditor.exportDialog.detailEnhancementOff'),
             exact: true,
           })
           .click();
-        await button('gallery.videoReview.scene').click();
+        await back.click();
 
         // Hold the real encoder flush so every busy state can be inspected deterministically.
         await page.evaluate(() => {
@@ -106,7 +138,7 @@ for (const variant of [
         const video = dialog.locator('video').first();
         for (const outcome of ['complete', 'cancel', 'error'] as const) {
           if (outcome === 'cancel') {
-            await button('gallery.videoReview.scene').click();
+            await back.click();
             await expect(dialog.getByRole('progressbar')).toHaveCount(0);
             const ruler = dialog.locator('[data-ui="gallery.videoReview.ruler"]');
             const box = (await ruler.boundingBox())!;
@@ -114,14 +146,17 @@ for (const variant of [
             await page.mouse.down();
             await page.mouse.move(box.x + box.width * 0.7, box.y + 12, { steps: 8 });
             await page.mouse.up();
-          } else await dialog.locator('[data-ui="gallery.videoReview.openExport"]').click();
+          }
+          const exportOpener = dialog.locator('[data-ui="gallery.videoReview.openExport"]');
+          if ((await exportOpener.getAttribute('aria-pressed')) !== 'true')
+            await exportOpener.click();
           await button('gallery.videoReview.play').click();
           await expect
             .poll(() => video.evaluate((node) => node instanceof HTMLVideoElement && !node.paused))
             .toBe(true);
           const start =
             outcome === 'cancel'
-              ? button('gallery.videoReview.downloadSelection')
+              ? button('gallery.videoReview.exportSelection')
               : button('gallery.videoReview.exportVideo');
           await expect(start).toBeEnabled();
           await start.click();
@@ -131,7 +166,10 @@ for (const variant of [
           await expect(dialog.getByRole('progressbar')).toBeVisible();
           await expect(button('gallery.videoReview.play')).toBeDisabled();
           await expect(button('gallery.videoReview.cutMode')).toBeDisabled();
-          await expect(button('gallery.videoReview.advancedEditing')).toBeDisabled();
+          await more.press('ArrowDown');
+          await expect(basicMode).toBeDisabled();
+          await page.keyboard.press('Escape');
+          await expect(basicMode).toBeHidden();
           await expect
             .poll(() => video.evaluate((node) => node instanceof HTMLVideoElement && node.paused))
             .toBe(true);
@@ -171,14 +209,53 @@ for (const variant of [
             });
           } else await expect(dialog.getByRole('progressbar')).toHaveCount(0);
           await expect(button('gallery.videoReview.play')).toBeEnabled();
-          await expect(button('gallery.videoReview.advancedEditing')).toBeEnabled();
           await expect(button('gallery.videoReview.exportVideo')).toBeEnabled();
-          if (outcome === 'error')
-            await expect(
-              dialog
-                .getByRole('alert')
-                .filter({ hasText: label('gallery.videoReview.exportFailed') })
-            ).toBeVisible();
+          await more.press('ArrowDown');
+          await expect(basicMode).toBeEnabled();
+          await page.keyboard.press('Escape');
+          await expect(basicMode).toBeHidden();
+          if (outcome === 'error') {
+            const alert = dialog
+              .getByRole('alert')
+              .filter({ hasText: label('gallery.videoReview.exportFailed') });
+            await expect(alert).toBeVisible();
+            await alert.scrollIntoViewIfNeeded();
+            const colors = await alert.evaluate((node) => {
+              const probe = document.createElement('span');
+              probe.style.color = 'var(--sniptale-color-danger)';
+              node.append(probe);
+              const colors = [getComputedStyle(node).color, getComputedStyle(probe).color];
+              probe.remove();
+              return colors;
+            });
+            expect.soft(colors[0]).toBe(colors[1]);
+            const fragment = dialog
+              .locator('[data-ui="gallery.videoReview.exportActions"]')
+              .getByRole('button', { name: label('gallery.videoReview.exportSelection') });
+            const caption = fragment.getByText(label('gallery.videoReview.exportSelection'), {
+              exact: true,
+            });
+            await caption.evaluate((node: HTMLElement) => {
+              node.style.fontSize = `${parseFloat(getComputedStyle(node).fontSize) * 1.5}px`;
+            });
+            for (const target of [fragment, caption]) {
+              expect
+                .soft(await target.evaluate((node) => node.scrollWidth - node.clientWidth))
+                .toBeLessThanOrEqual(1);
+            }
+            const buttonBounds = (await fragment.boundingBox())!;
+            const labelBounds = (await caption.boundingBox())!;
+            expect.soft(labelBounds.y).toBeGreaterThanOrEqual(buttonBounds.y - 1);
+            expect
+              .soft(labelBounds.y + labelBounds.height)
+              .toBeLessThanOrEqual(buttonBounds.y + buttonBounds.height + 1);
+            await fragment.scrollIntoViewIfNeeded();
+            await page.screenshot({
+              path: info.outputPath('export-error-and-enlarged-command.png'),
+              fullPage: false,
+              animations: 'disabled',
+            });
+          }
         }
       } finally {
         await new Promise<void>((resolve, reject) =>
@@ -256,6 +333,37 @@ for (const viewport of [
       await fragment.scrollIntoViewIfNeeded();
       await page.screenshot({
         path: info.outputPath('advanced-fragment-export-actions.png'),
+        fullPage: false,
+      });
+      const advancedDownload = page.waitForEvent('download');
+      await fragment.click();
+      expect((await advancedDownload).suggestedFilename()).toContain('fragment-');
+      const progress = dialog.locator('[data-ui="gallery.videoReview.exportProgress"]');
+      await expect(progress.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '100');
+      const scroll = progress.locator(
+        'xpath=ancestor::*[contains(@class,"review-inspector-scroll")][1]'
+      );
+      await scroll.evaluate((node) => {
+        node.scrollTop = 0;
+      });
+      const before = (await progress.boundingBox())!.y;
+      await scroll.hover();
+      await page.mouse.wheel(0, 600);
+      await expect.poll(() => scroll.evaluate((node) => node.scrollTop)).toBeGreaterThan(0);
+      expect((await progress.boundingBox())!.y).toBeCloseTo(before, 0);
+      const backgrounds = await progress.evaluate((node) => {
+        const surface = getComputedStyle(node);
+        const dialog = getComputedStyle(node.closest('dialog')!);
+        return [
+          surface.backgroundColor,
+          surface.backgroundImage,
+          dialog.backgroundColor,
+          dialog.backgroundImage,
+        ];
+      });
+      expect(backgrounds.slice(0, 2)).toEqual(backgrounds.slice(2));
+      await page.screenshot({
+        path: info.outputPath('export-progress-sticky.png'),
         fullPage: false,
       });
     } finally {

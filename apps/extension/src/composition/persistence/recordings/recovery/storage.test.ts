@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const state = vi.hoisted(() => {
   const faults = { strict: true, block: false, forbidScan: false };
+  const permit = {};
+  const beforeMutation = vi.fn();
   const sessions = new Map<string, unknown>();
   const blocks = new Map<string, unknown>();
   const transaction = vi.fn(
@@ -86,7 +88,7 @@ const state = vi.hoisted(() => {
       return [...sessions.values()];
     },
   };
-  return { sessions, blocks, transaction, db, faults };
+  return { sessions, blocks, transaction, db, faults, permit, beforeMutation };
 });
 vi.mock('../../assets', () => ({
   createAssetObjectWriter: vi.fn(async () => ({
@@ -106,6 +108,15 @@ vi.mock('../../infrastructure/indexed-db/core', () => ({
   RECORDING_RECOVERY_SESSIONS_STORE: 'recording_recovery_sessions',
   RECORDING_RECOVERY_BLOCKS_STORE: 'recording_recovery_blocks',
 }));
+vi.mock('../../infrastructure/mutation-barrier', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../infrastructure/mutation-barrier')>()),
+  runWithAtomicPersistenceMutationPermit: async (
+    operation: (permit: typeof state.permit) => Promise<unknown>
+  ) => {
+    await state.beforeMutation();
+    return operation(state.permit);
+  },
+}));
 vi.mock('../../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: async (operation: (db: typeof state.db) => Promise<unknown>) =>
     operation(state.db),
@@ -116,6 +127,7 @@ import { createPreparedRecordingAssetForTest } from '../staging/test-support';
 import { createDurableRecordingWriter } from '../staging/durable-writer';
 import {
   readRecoveryRecording,
+  readRecoverySelection,
   deleteRecoveryRecording,
   listRecoverableRecordings,
   withRecoveryRecording,
@@ -129,6 +141,7 @@ import {
   completeRecoverySession,
   streamRecoveryRecording,
   assertRecoveryIdentity,
+  type RecoveryRecording,
 } from './storage';
 
 async function open(id = 'source') {
@@ -360,6 +373,41 @@ it('explicit deletion refuses stale commands and removes the admitted incarnatio
   expect(state.blocks.size).toBe(0);
   await expect(readRecoveryRecording(entry.id)).rejects.toThrow('unavailable');
   expect(await initializeRecoveryEpoch()).toBe(entry.epoch);
+});
+
+it('checks the current publication under the mutation permit before Gallery discard', async () => {
+  const entry = await open();
+  await commitRecoveryBlock(entry, new Uint8Array([1, 2, 3]).buffer);
+  const current = parseRecoveryRecording(
+    await state.db.get('recording_recovery_sessions', entry.id)
+  );
+  expect(current).not.toBeNull();
+  state.beforeMutation.mockImplementationOnce(() => {
+    state.sessions.set(JSON.stringify(entry.id), { ...current, published: true });
+  });
+  const mayDelete = vi.fn(async (latest: RecoveryRecording) => !latest.published);
+  await deleteRecoveryRecording(entry.id, entry.incarnation, mayDelete);
+  expect(mayDelete).toHaveBeenCalledWith(
+    expect.objectContaining({ id: entry.id, incarnation: entry.incarnation, published: true }),
+    state.permit
+  );
+  expect(await read(entry)).toEqual([1, 2, 3]);
+});
+
+it('distinguishes a settled selection from an active or invalid recovery record', async () => {
+  const entry = await open();
+  await commitRecoveryBlock(entry, new Uint8Array([1, 2, 3]).buffer);
+  await withRecoveryRecording(entry.id, entry.incarnation, async () => {
+    expect(await listRecoverableRecordings()).toEqual([]);
+    expect(await readRecoverySelection(entry.id, entry.incarnation)).toMatchObject({
+      incarnation: entry.incarnation,
+    });
+  });
+  expect(await readRecoverySelection(entry.id, 'older')).toBeNull();
+  await deleteRecoveryRecording(entry.id, entry.incarnation);
+  expect(await readRecoverySelection(entry.id, entry.incarnation)).toBeNull();
+  state.sessions.set(JSON.stringify(entry.id), { invalid: true });
+  await expect(readRecoverySelection(entry.id, entry.incarnation)).rejects.toThrow('invalid');
 });
 
 it('preserves originals and releases recovery access when final output assembly fails', async () => {

@@ -3,7 +3,11 @@ import { createQuickEditBorder, createQuickEditSpotlight } from '../scene/focus-
 import { expect, it } from 'vitest';
 import { createEmptyVideoProject } from '../factories/creation';
 import { getVideoProjectActionPresentation } from '../action-presentation';
-import { isHydratableVideoProject, isExportReadyVideoProject } from './root';
+import {
+  isHydratableVideoProject,
+  isHydratableVideoProjectMetadata,
+  isExportReadyVideoProject,
+} from './root';
 import { createCameraFollowSettings } from '../camera/cursor-policy';
 import { createVideoProjectMotionRegion } from '../motion';
 import { applyVideoProjectMutationPatch } from '../mutation';
@@ -297,6 +301,33 @@ it('fences positional camera crops at schema eleven and keeps inherited data abs
     applyVideoProjectMutationPatch(changed, { clips: [{ ...clip, cameraPositions: [position] }] })
       .version
   ).toBe(11);
+});
+
+it('refuses camera phase and split framing records on non-video clips', async () => {
+  const { createVideoProjectFromRecording } = await import('../factories/creation');
+  const project = createVideoProjectFromRecording({
+    recordingId: 'audio-camera-phase',
+    filename: 'source.webm',
+    width: 160,
+    height: 90,
+    duration: 6,
+    mimeType: 'video/webm',
+    size: 100,
+  });
+  const video = project.clips.find((clip) => clip.type === 'VIDEO')!;
+  const audio = { ...video, type: 'AUDIO' };
+  for (const version of [57, 58, 59]) {
+    expect(isHydratableVideoProject({ ...project, version, clips: [audio] })).toBe(true);
+    for (const position of [{ phase: {} }, { cameraSplitFraming: 'invalid' }]) {
+      const invalid = {
+        ...project,
+        version,
+        clips: [{ ...audio, cameraPositions: [position] }],
+      };
+      expect(isHydratableVideoProject(invalid)).toBe(false);
+      expect(isHydratableVideoProjectMetadata(invalid)).toBe(false);
+    }
+  }
 });
 
 it.each([1, 2.5, 16.5, Number.MAX_SAFE_INTEGER, NaN, Infinity, '12', null, undefined])(
@@ -668,7 +699,7 @@ it('requires schema29 for explicit text duration modes and retains old roots wit
   };
   expect(isHydratableVideoProject({ ...project, version: 29, textDocuments: [entry] })).toBe(true);
   expect(isHydratableVideoProject({ ...project, version: 28, textDocuments: [entry] })).toBe(false);
-  expect(isHydratableVideoProject({ ...project, version: 57, textDocuments: [entry] })).toBe(false);
+  expect(isHydratableVideoProject({ ...project, version: 60, textDocuments: [entry] })).toBe(false);
   expect(
     isHydratableVideoProject({
       ...project,
@@ -708,7 +739,7 @@ it('requires schema30 for explicit audio duration modes', async () => {
     expect(isHydratableVideoProject({ ...changed, version })).toBe(false);
     expect(isHydratableVideoProject({ ...project, version })).toBe(true);
   }
-  expect(isHydratableVideoProject({ ...changed, version: 57 })).toBe(false);
+  expect(isHydratableVideoProject({ ...changed, version: 60 })).toBe(false);
   expect(applyVideoProjectMutationPatch(changed, { clips: [] }).version).toBe(30);
 });
 
@@ -755,7 +786,7 @@ it('admits complete source cursor observations only at schema33 without changing
   expect(isHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).toBe(true);
   for (let version = 2; version < 33; version++)
     expect(isHydratableVideoProject({ ...changed, version })).toBe(false);
-  expect(isHydratableVideoProject({ ...changed, version: 57 })).toBe(false);
+  expect(isHydratableVideoProject({ ...changed, version: 60 })).toBe(false);
   expect(isHydratableVideoProject(project)).toBe(true);
   for (const time of [9, 86400]) {
     const beyondMedia = {
@@ -955,7 +986,7 @@ it('fences explicit effect attachment at schema38 and retains dormant source pla
   expect(isHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).toBe(true);
   for (let version = 2; version < 38; version++)
     expect(isHydratableVideoProject({ ...changed, version })).toBe(false);
-  expect(isHydratableVideoProject({ ...changed, version: 57 })).toBe(false);
+  expect(isHydratableVideoProject({ ...changed, version: 60 })).toBe(false);
   expect(isHydratableVideoProject({ ...changed, clips: [host] })).toBe(true);
   for (const attachment of [
     null,
@@ -1060,7 +1091,7 @@ it('fences retained experimental watermark metadata at schema42 without discardi
   expect(isHydratableVideoProject(project)).toBe(true);
   expect(isHydratableVideoProject(JSON.parse(JSON.stringify(project)))).toBe(true);
   expect(isHydratableVideoProject({ ...project, version: 41 })).toBe(false);
-  expect(isHydratableVideoProject({ ...project, version: 57 })).toBe(false);
+  expect(isHydratableVideoProject({ ...project, version: 60 })).toBe(false);
   expect(
     isHydratableVideoProject({
       ...project,
@@ -1118,7 +1149,7 @@ it('fences known source filters at schema fifty-two and refuses unsupported sour
   expect(changed.version).toBe(52);
   expect(isHydratableVideoProject(JSON.parse(JSON.stringify(changed)))).toBe(true);
   expect(isHydratableVideoProject({ ...changed, version: 51 })).toBe(false);
-  expect(isHydratableVideoProject({ ...changed, version: 57 })).toBe(false);
+  expect(isHydratableVideoProject({ ...changed, version: 60 })).toBe(false);
   for (const sourceFilters of [
     null,
     { ...stack, version: 2 },
@@ -1176,3 +1207,279 @@ it('retains placement audio processing only at schema 53 and preserves the fence
   expect(isHydratableVideoProject(removed)).toBe(true);
   expect(base.clips.every((clip) => !('audioProcessing' in clip))).toBe(true);
 });
+
+it(
+  'fences Montage v57 anchored source-interaction content, rejects Freeze refs and over-budget work, ' +
+    'and keeps v54/v56 unchanged',
+  async () => {
+    const { createVideoProjectFromRecording } = await import('../factories/creation');
+    const { parseHydratableVideoProject } = await import('./root');
+    const base = createVideoProjectFromRecording({
+      recordingId: 'v57-source',
+      filename: 'Source.webm',
+      width: 640,
+      height: 360,
+      duration: 10,
+      mimeType: 'video/webm',
+      size: 100,
+      hasAudio: true,
+    });
+    const clip = base.clips.find((item) => item.type === 'VIDEO')!;
+    if (clip.type !== 'VIDEO' || !clip.sourceInstanceId) throw new Error('Missing video clip');
+    const timedClip = {
+      ...clip,
+      sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 },
+    };
+    const anchoredDoc = {
+      id: 'doc-v57',
+      binding: { assetId: clip.assetId, sourceInstanceId: clip.sourceInstanceId },
+      cursorMotions: [],
+      cursorEnabled: true,
+      keyboardEnabled: true,
+      mouseEnabled: true,
+      timeline: {
+        presses: [
+          {
+            id: 'p1',
+            family: 'mouse' as const,
+            timeDomain: 'result' as const,
+            start: 1.5,
+            end: 2.3,
+            visualAnchor: [{ start: 1.5, end: 2.1, offset: 0.2, rate: 1 }],
+            label: 'Click',
+            button: 0 as const,
+            x: 0.5,
+            y: 0.5,
+          },
+        ],
+        overrides: [],
+      },
+    };
+    const v57 = applyVideoProjectMutationPatch(base, {
+      clips: [timedClip],
+      sourceInteractionDocuments: [anchoredDoc],
+    });
+    expect(v57.version).toBe(57);
+    expect(parseHydratableVideoProject(JSON.parse(JSON.stringify(v57)))).toEqual(v57);
+    expect(isExportReadyVideoProject(v57)).toBe(true);
+    // Reject versions before the field was admitted and a future version.
+    for (const version of [54, 55, 56, 60]) {
+      expect(isHydratableVideoProject({ ...v57, version })).toBe(false);
+    }
+    // Reject Gallery Freeze reference in Montage v57
+    expect(
+      isHydratableVideoProject({
+        ...v57,
+        sourceInteractionDocuments: [
+          {
+            ...anchoredDoc,
+            timeline: {
+              presses: [
+                {
+                  ...anchoredDoc.timeline.presses[0]!,
+                  visualAnchor: [
+                    { start: 0, end: 0.6, offset: 0.2, rate: 1, freezeId: 'f1', sourceTime: 2.0 },
+                  ],
+                },
+              ],
+              overrides: [],
+            },
+          },
+        ],
+      })
+    ).toBe(false);
+    // Reject non-canonical (overlapping) visualAnchor in v57
+    expect(
+      isHydratableVideoProject({
+        ...v57,
+        sourceInteractionDocuments: [
+          {
+            ...anchoredDoc,
+            timeline: {
+              presses: [
+                {
+                  ...anchoredDoc.timeline.presses[0]!,
+                  start: 1,
+                  end: 4,
+                  visualAnchor: [
+                    { start: 1, end: 2.5, offset: 0, rate: 1 },
+                    { start: 2.0, end: 3.0, offset: 1.5, rate: 1 },
+                  ],
+                },
+              ],
+              overrides: [],
+            },
+          },
+        ],
+      })
+    ).toBe(false);
+    // Reject over-budget projection (400 anchored presses x 200 clips > 65_536 walk steps)
+    const manyClips = Array.from({ length: 200 }, (_, i) => ({
+      ...timedClip,
+      id: `clip-${i}`,
+      startTime: i * 0.05,
+      duration: 0.05,
+      sourceStart: i * 0.05,
+      sourceDuration: 0.05,
+      sourceInteractionTiming: { time: i * 0.05, sourceTime: i * 0.05, rate: 1 },
+    }));
+    const manyPresses = Array.from({ length: 400 }, (_, i) => ({
+      ...anchoredDoc.timeline.presses[0]!,
+      id: `p-${i}`,
+      start: 0,
+      end: 10,
+      visualAnchor: [{ start: 0, end: 10, offset: 0, rate: 1 }],
+    }));
+    expect(
+      isHydratableVideoProject({
+        ...v57,
+        clips: manyClips,
+        sourceInteractionDocuments: [
+          { ...anchoredDoc, timeline: { presses: manyPresses, overrides: [] } },
+        ],
+      })
+    ).toBe(false);
+    // Unanchored result-clock stays v56; source-clock stays v54.
+    const { visualAnchor: _anchor, ...unanchoredPress } = anchoredDoc.timeline.presses[0]!;
+    const v56 = applyVideoProjectMutationPatch(base, {
+      clips: [timedClip],
+      sourceInteractionDocuments: [
+        {
+          ...anchoredDoc,
+          timeline: {
+            presses: [unanchoredPress],
+            overrides: [],
+          },
+        },
+      ],
+    });
+    expect(v56.version).toBe(56);
+
+    // Reject raw standalone sourceTime (without freezeId) in Montage v57 before normalization.
+    const rawWithSourceTime = JSON.parse(JSON.stringify(v57));
+    rawWithSourceTime.sourceInteractionDocuments[0].timeline.presses[0].visualAnchor[0].sourceTime = 2.0;
+    expect(parseHydratableVideoProject(rawWithSourceTime)).toBeNull();
+
+    // Enforce shared aggregate work budget across multiple sourceInteractionDocuments (prevents N× multiplication).
+    const multiDocClips = Array.from({ length: 64 }, (_, d) =>
+      Array.from({ length: 24 }, (_, c) => ({
+        ...timedClip,
+        id: `d${d}-c${c}`,
+        sourceInstanceId: `inst-${d}`,
+        startTime: d * 30 + c,
+        duration: 1,
+        sourceStart: c % 2 === 0 ? 200 : 196,
+        sourceDuration: 1,
+        sourceInteractionTiming: {
+          time: c % 2 === 0 ? 200 : 196,
+          sourceTime: c % 2 === 0 ? 200 : 196,
+          rate: 1,
+        },
+      }))
+    ).flat();
+    const multiDocs = Array.from({ length: 64 }, (_, d) => ({
+      ...anchoredDoc,
+      id: `doc-v57-${d}`,
+      binding: { assetId: clip.assetId, sourceInstanceId: `inst-${d}` },
+      timeline: {
+        presses: Array.from({ length: 4 }, (_, p) => ({
+          ...anchoredDoc.timeline.presses[0]!,
+          id: `p-${d}-${p}`,
+          start: 0,
+          end: 200,
+          visualAnchor: Array.from({ length: 32 }, (_, s) => ({
+            start: s * 4,
+            end: s * 4 + 1,
+            offset: s,
+            rate: 1,
+          })),
+        })),
+        overrides: [],
+      },
+    }));
+    // Each individual doc is well under 65_536 steps (~24 * 6 * 4 = 576 steps),
+    // while 64 docs * 16 presses * 24 non-monotonic clips * 6 probes exceeds 65_536 aggregate steps.
+    const heavyMultiDocs = multiDocs.map((doc, d) => ({
+      ...doc,
+      timeline: {
+        presses: Array.from({ length: 20 }, (_, p) => ({
+          ...anchoredDoc.timeline.presses[0]!,
+          id: `p-${d}-${p}`,
+          start: 0,
+          end: 200,
+          visualAnchor: Array.from({ length: 32 }, (_, s) => ({
+            start: s * 4,
+            end: s * 4 + 1,
+            offset: s,
+            rate: 1,
+          })),
+        })),
+        overrides: [],
+      },
+    }));
+    expect(
+      isHydratableVideoProject({
+        ...v57,
+        clips: multiDocClips,
+        sourceInteractionDocuments: heavyMultiDocs,
+      })
+    ).toBe(false);
+
+    // Shape admission enforces instance single-asset and retained clock invariants for anchored docs
+    // before projection, accepts ordinary valid dormant anchored docs, and avoids per-doc clip revalidation.
+    const secondAsset = { ...base.assets[0]!, id: 'asset-second' };
+    const dormant = { ...v57, clips: [] };
+    expect(isHydratableVideoProject(dormant)).toBe(true);
+    expect(isHydratableVideoProjectMetadata(dormant)).toBe(true);
+
+    const mismatchedAsset = {
+      ...v57,
+      assets: [...base.assets, secondAsset],
+      clips: [{ ...timedClip, assetId: secondAsset.id }],
+    };
+    expect(isHydratableVideoProject(mismatchedAsset)).toBe(false);
+    expect(isHydratableVideoProjectMetadata(mismatchedAsset)).toBe(false);
+
+    const missingTiming = {
+      ...v57,
+      clips: [clip],
+    };
+    expect(isHydratableVideoProject(missingTiming)).toBe(false);
+    expect(isHydratableVideoProjectMetadata(missingTiming)).toBe(false);
+
+    const docCount = 8;
+    const normalClips = Array.from({ length: docCount * 2 }, (_, i) => ({
+      ...timedClip,
+      id: `bounded-clip-${i}`,
+      sourceInstanceId: `own-inst-${Math.floor(i / 2)}`,
+      startTime: i,
+      duration: 1,
+      sourceStart: i,
+      sourceDuration: 1,
+      sourceInteractionTiming: { time: i, sourceTime: i, rate: 1 },
+    }));
+    const normalDocs = Array.from({ length: docCount }, (_, d) => ({
+      ...anchoredDoc,
+      id: `own-doc-${d}`,
+      binding: { assetId: clip.assetId, sourceInstanceId: `own-inst-${d}` },
+    }));
+    let cameraPositionsReads = 0;
+    const proxiedNormalClips = normalClips.map(
+      (item) =>
+        new Proxy(item, {
+          get(target, prop, receiver) {
+            if (prop === 'cameraPositions') cameraPositionsReads += 1;
+            return Reflect.get(target, prop, receiver);
+          },
+        })
+    );
+    expect(
+      isHydratableVideoProject({
+        ...v57,
+        clips: proxiedNormalClips,
+        sourceInteractionDocuments: normalDocs,
+      })
+    ).toBe(true);
+    expect(cameraPositionsReads).toBe(normalClips.length);
+  }
+);

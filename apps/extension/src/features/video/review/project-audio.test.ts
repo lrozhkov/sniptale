@@ -822,3 +822,118 @@ it('keeps empty passive original recognition without requiring audio resources',
     originalSpeech: input.audio.originalSpeech,
   });
 });
+
+it.each(['voiceover', 'music'] as const)(
+  'materializes rated cut spans into reference speed segments without rate keys in %s',
+  (lane) => {
+    const input = fixture();
+    const segments = buildReviewTimeMap(10, [
+      {
+        id: 's1',
+        kind: 'speed',
+        start: 1,
+        end: 2,
+        requestedStart: 1,
+        requestedEnd: 2,
+        rate: 2,
+        audio: 'mute',
+      },
+      { id: 'c1', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    ]);
+    input.audio.voiceover = [];
+    input.audio.music = [];
+    input.audio.voiceoverSegments = segments;
+    input.audio[lane] = [
+      {
+        id: 'rated-take',
+        assetId: 'project-asset:gallery-audio',
+        timelineStart: 1,
+        sourceOffset: 0,
+        duration: 4.5,
+        volume: 1,
+        muted: false,
+        fadeIn: 0,
+        fadeOut: 0,
+        sourceAnchor: [
+          { start: 1, end: 2, offset: 0, duration: 0.5 },
+          { start: 2, end: 3, offset: 0.5, duration: 0.5, rate: 2 },
+          { start: 3, end: 4, offset: 1, duration: 1 },
+          { start: 4, end: 6.5, offset: 2, duration: 2.5 },
+        ],
+      },
+    ];
+    const source = {
+      binding: {
+        kind: 'source' as const,
+        assetId: 'source-video',
+        sourceInstanceId: 'source-inst',
+      },
+      reference: segments,
+    };
+    const before = structuredClone(input);
+    const result = planReviewProjectAudio({ ...input, source });
+    expect(result.status).toBe('prepared');
+    if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+    const doc = result.sourceVoiceoverDocuments[0]!;
+    expect(doc.reference.at(-1)!.sourceEnd).toBe(10);
+    // Adjacent speed 2x [1,2] and materialized cut-speed 2x [2,3] merge cleanly into [1,3].
+    expect(doc.reference).toEqual([
+      { kind: 'keep', rate: 1, sourceStart: 0, sourceEnd: 1, resultStart: 0, resultEnd: 1 },
+      { kind: 'speed', rate: 2, sourceStart: 1, sourceEnd: 3, resultStart: 1, resultEnd: 2 },
+      { kind: 'cut', rate: 1, sourceStart: 3, sourceEnd: 4, resultStart: 2, resultEnd: 2 },
+      { kind: 'keep', rate: 1, sourceStart: 4, sourceEnd: 10, resultStart: 2, resultEnd: 8 },
+    ]);
+    expect(doc.take.sourceAnchor!.every((span) => !('rate' in span))).toBe(true);
+    expect(parseVideoProjectSourceVoiceoverDocuments([doc])).toEqual([doc]);
+    expect(input).toEqual(before);
+  }
+);
+
+it('refuses rated cut materialization when result clock or segment count exceeds old bounds', () => {
+  const input = fixture();
+  // Cut [0, 50000] materialized at 0.25x produces resultEnd = 200000 > 172800.
+  const segments = [
+    {
+      kind: 'cut' as const,
+      rate: 1,
+      sourceStart: 0,
+      sourceEnd: 50_000,
+      resultStart: 0,
+      resultEnd: 0,
+    },
+    {
+      kind: 'keep' as const,
+      rate: 1,
+      sourceStart: 50_000,
+      sourceEnd: 50_010,
+      resultStart: 0,
+      resultEnd: 10,
+    },
+  ];
+  input.audio.voiceoverSegments = segments;
+  input.audio.voiceover = [
+    {
+      id: 'over-time',
+      assetId: 'project-asset:gallery-audio',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 10,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceAnchor: [{ start: 0, end: 50_000, offset: 0, duration: 10, rate: 0.25 }],
+    },
+  ];
+  const source = {
+    binding: { kind: 'source' as const, assetId: 'source-video', sourceInstanceId: 'source-inst' },
+    reference: segments,
+  };
+  const before = structuredClone(input);
+  const blocked = planReviewProjectAudio({ ...input, source });
+  expect(blocked).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'audio-input', lane: 'voiceover', clipId: 'over-time' }],
+  });
+  expect(input).toEqual(before);
+});

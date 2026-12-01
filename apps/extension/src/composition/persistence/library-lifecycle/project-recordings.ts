@@ -1,16 +1,7 @@
-import { visitIndexedDbStoreRows } from '../infrastructure/indexed-db/read-primitives';
-import {
-  MEDIA_LIBRARY_STORE,
-  STORE_NAME,
-  VIDEO_PROJECTS_STORE,
-} from '../infrastructure/indexed-db/core';
-import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { createRecordingMediaId } from '../../../features/media-hub/media-id';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
-import { parseVideoProjectEntry } from '../projects/read-guards';
 import { parseRecordingEntry } from '../recordings/index.guards';
 import { promoteLibraryLifecycle } from './contracts';
-import { collectVideoProjectReferences } from './references';
 
 type MutableStore = {
   get(key: string): Promise<unknown>;
@@ -48,35 +39,4 @@ export async function promoteLinkedRecordingLifecycles(args: {
       });
     }
   }
-}
-
-export async function repairLinkedRecordingLifecycles(now = Date.now()): Promise<void> {
-  await runWithIndexedDbMutation(async (db) => {
-    const tx = db.transaction([VIDEO_PROJECTS_STORE, STORE_NAME, MEDIA_LIBRARY_STORE], 'readwrite');
-    const projectStore = tx.objectStore(VIDEO_PROJECTS_STORE);
-    const recordingIds = new Set<string>();
-    try {
-      await visitIndexedDbStoreRows(projectStore, (raw) => {
-        const project = parseVideoProjectEntry(raw);
-        if (!project) return true;
-        for (const id of collectVideoProjectReferences(project).recordingIds) recordingIds.add(id);
-        return true;
-      });
-      await promoteLinkedRecordingLifecycles({
-        mediaStore: tx.objectStore(MEDIA_LIBRARY_STORE),
-        now,
-        recordingIds,
-        recordingStore: tx.objectStore(STORE_NAME),
-      });
-      await tx.done;
-    } catch (error) {
-      try {
-        tx.abort();
-      } catch {
-        // A completed transaction needs no abort.
-      }
-      await tx.done.catch(() => undefined);
-      throw error;
-    }
-  });
 }

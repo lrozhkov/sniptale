@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
+import { verifyRuntimeAnimationSource } from '../../contracts/effect-runtime/animation';
 import { createEffectRuntimeAssetSelectionId } from '../../contracts/effect-runtime/immutable-refs';
 
 import {
@@ -11,16 +12,51 @@ import {
 import { createAnimationDocument } from './request-boundary.test-support';
 import { finishWorkerStartupOnFirstListener } from './worker.test-support';
 
+const entryControl = vi.hoisted(() => ({
+  failVerifierPostMessage: false,
+  verifierConstructed: 0,
+  workerConstructed: 0,
+}));
+
 vi.mock('../worker/index?worker&inline', () => ({
   default: class FakeWorker {
     onerror = null;
     onmessage = null;
     onmessageerror = null;
     constructor() {
+      entryControl.workerConstructed += 1;
       finishWorkerStartupOnFirstListener(this);
     }
     postMessage(): void {
       throw new Error('worker unavailable');
+    }
+    terminate(): void {}
+  },
+}));
+
+vi.mock('../verifier/index?worker&inline', () => ({
+  default: class FakeVerifierWorker {
+    onerror = null;
+    onmessage: ((event: MessageEvent<unknown>) => void) | null = null;
+    onmessageerror = null;
+    constructor() {
+      entryControl.verifierConstructed += 1;
+      finishWorkerStartupOnFirstListener(this);
+    }
+    postMessage(message: { digest: string; job: number; source: string }): void {
+      if (entryControl.failVerifierPostMessage) throw new Error('verifier unavailable');
+      void verifyRuntimeAnimationSource(message.source, message.digest).then((document) => {
+        this.onmessage?.(
+          new MessageEvent('message', {
+            data: {
+              digest: message.digest,
+              document: document ? structuredClone(document) : null,
+              job: message.job,
+              type: 'sniptale:effect-runtime:verifier-response',
+            },
+          })
+        );
+      });
     }
     terminate(): void {}
   },
@@ -34,6 +70,9 @@ type SandboxListener = (event: {
 }) => void;
 
 afterEach(() => {
+  entryControl.failVerifierPostMessage = false;
+  entryControl.verifierConstructed = 0;
+  entryControl.workerConstructed = 0;
   vi.unstubAllGlobals();
 });
 
@@ -58,6 +97,8 @@ it('installs the guarded broker entrypoint on the sandbox window', async () => {
     'SNIPTALE_EFFECT_RUNTIME_API_DENIED:fetch'
   );
   await connectAndExecute(listeners[0]!, parent);
+  expect(entryControl.verifierConstructed).toBe(1);
+  expect(entryControl.workerConstructed).toBe(1);
 });
 
 it('does not attach a broker when the URL capability is absent', async () => {
@@ -79,6 +120,26 @@ it('does not attach a broker when the URL capability is absent', async () => {
   );
   parent.port1.close();
   parent.port2.close();
+});
+
+it('fails closed without broker-thread fallback when the bundled verifier worker refuses postMessage', async () => {
+  vi.resetModules();
+  entryControl.failVerifierPostMessage = true;
+  const parent = new MessageChannel();
+  const listeners: SandboxListener[] = [];
+  const sandboxWindow = {
+    addEventListener: vi.fn((_type, next) => {
+      listeners.push(next);
+    }),
+    location: { hash: `#connectionNonce=${CONNECTION_NONCE}` },
+    parent: parent.port1,
+  };
+  vi.stubGlobal('window', sandboxWindow);
+
+  await import('../index');
+  await connectAndExecute(listeners[0]!, parent);
+  expect(entryControl.verifierConstructed).toBe(1);
+  expect(entryControl.workerConstructed).toBe(0);
 });
 
 async function connectAndExecute(listener: SandboxListener, parent: MessageChannel): Promise<void> {

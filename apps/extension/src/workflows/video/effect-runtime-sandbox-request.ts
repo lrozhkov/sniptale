@@ -92,7 +92,7 @@ export class PendingEffectRuntimeRequest {
       return;
     }
     const result =
-      parseEffectRuntimeFrameResult(event.data) ??
+      parseEffectRuntimeFrameResult(event.data, { allowRendererReset: true }) ??
       parseEffectRuntimeGpuScenePlan(event.data, this.request);
     if (!result) {
       closeEffectRuntimeGpuSceneResources(event.data);

@@ -1,5 +1,8 @@
-import { projectReviewAnnotationEffect } from '../annotation-effects/timing';
-import { hasCursorComposition } from '../../project/motion/spatial';
+import { hasReviewWebcamAnchors } from '../webcam-anchors';
+import {
+  projectReviewAnnotationEffect,
+  projectReviewAnnotationTextClip,
+} from '../annotation-effects/timing';
 import { hasSourceImageFilters } from '../../../image-filters/contract';
 import { withCursorMotionPath } from '../../project/cursor-motion';
 import { reviewTrackEnabled } from './track-controls';
@@ -7,21 +10,28 @@ import { resolveCameraFollowPolicy } from '../../project/camera/cursor-policy';
 import { windowHeaderGeometry } from '@sniptale/runtime-contracts/window-header';
 import {
   deriveReviewCursorFocusPath,
+  hasReviewCursorObservationsInInterval,
   resolveReviewCursorFocusPath,
-  type ReviewCursorFacts,
 } from './cursor-focus-path';
+import {
+  isQuickEditCursorMotionPathInherited,
+  type ReviewCursorRecordedFacts,
+} from './cursor-appearance';
 import { resolvePresentationSettings } from './presentation';
 import { resolveOriginalSourceAudio } from './original-audio-mutes';
 import { projectReviewVoiceover } from '../voiceover-edits';
 import { projectReviewFocus } from '../focus-edits';
+import { projectQuickEditSourceStyles } from './source-style';
 import {
   projectReviewCursorMotions,
   projectReviewCursorPath,
   projectReviewWebcam,
 } from '../timeline-placement';
+import { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS } from '../document';
 import { reviewVisibleEditBoundaries } from '../timeline';
-import type { ReviewDocument } from '../types';
+import type { ReviewDocument, ReviewEdit, ReviewSource } from '../types';
 import type {
+  QuickEditAdvancedContent,
   QuickEditAdvancedState,
   QuickEditAudioClip,
   QuickEditBackgroundSettings,
@@ -113,6 +123,7 @@ export function resolveQuickEditEffectiveFeatures(
  */
 interface QuickEditEffectiveState extends QuickEditEffectiveFeatures {
   sourceFilters?: QuickEditAdvancedState['sourceFilters'];
+  sourceStyles?: QuickEditAdvancedState['sourceStyles'];
   zoomRegions: readonly QuickEditZoomRegion[];
   background: QuickEditBackgroundSettings;
   canvas: QuickEditCanvasSize | undefined;
@@ -123,24 +134,26 @@ interface QuickEditEffectiveState extends QuickEditEffectiveFeatures {
   text: QuickEditAdvancedState['text'];
   presentation: QuickEditAdvancedState['presentation'];
   annotationEffects: QuickEditAdvancedState['annotationEffects'];
+  cursorAppearance?: QuickEditAdvancedState['cursorAppearance'];
   cursorMotions?: QuickEditAdvancedState['cursorMotions'];
+  recordedCursor?: ReviewCursorRecordedFacts | null | undefined;
   originalAudio: QuickEditOriginalAudio;
   voiceover: readonly QuickEditAudioClip[];
   music: readonly QuickEditAudioClip[];
 }
 
 type CursorFactsInput = {
-  facts: ReviewCursorFacts | null;
+  facts: ReviewCursorRecordedFacts | null;
   source: { width: number; height: number; duration: number };
 };
 interface CursorRegionCache {
   key: string;
-  facts: ReviewCursorFacts | null | undefined;
+  facts: ReviewCursorRecordedFacts | null | undefined;
   paths: ReturnType<typeof createCursorPaths>;
   project(region: QuickEditZoomRegion): QuickEditZoomRegion;
 }
 const cursorRegions = new WeakMap<
-  QuickEditAdvancedState | ReviewCursorFacts,
+  QuickEditAdvancedState | ReviewCursorRecordedFacts,
   CursorRegionCache[]
 >();
 
@@ -152,6 +165,9 @@ export function resolveQuickEditEffectiveState(
   const advanced = state.ui.mode === 'advanced';
   const features = resolveQuickEditEffectiveFeatures(state);
   const segments = state.audio.voiceoverSegments;
+  const webcam = state.webcam;
+  const anchoredCamera = webcam && hasReviewWebcamAnchors(webcam);
+  const cameraTimeline = state.cameraTimeline ?? (anchoredCamera ? undefined : segments);
   const resultDuration = segments ? (segments.at(-1)?.resultEnd ?? 0) : Infinity;
   const annotationEffects =
     features.annotationEffectsApplied &&
@@ -163,26 +179,38 @@ export function resolveQuickEditEffectiveState(
           projectReviewAnnotationEffect(instance, segments).slices.length)
     ) ||
       state.annotationEffects?.textClips?.some(
-        (clip) => clip.enabled && clip.start < resultDuration && clip.text.trim()
+        (clip) =>
+          clip.enabled &&
+          clip.text.trim() &&
+          (clip.visualAnchor
+            ? !segments || projectReviewAnnotationTextClip(clip, segments).slices.length > 0
+            : clip.start < resultDuration)
       ))
       ? state.annotationEffects
       : undefined;
+  const cursorTrackActive =
+    advanced && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false;
   return {
     ...features,
     ...(state.sourceFilters ? { sourceFilters: state.sourceFilters } : {}),
-    cursorMotions:
-      advanced && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-        ? usesResultCursorClock(state)
-          ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
-          : state.cursorMotions
-        : undefined,
+    ...(advanced && state.sourceStyles?.length ? { sourceStyles: state.sourceStyles } : {}),
+    ...(cursorTrackActive && state.cursorAppearance
+      ? { cursorAppearance: state.cursorAppearance }
+      : {}),
+    cursorMotions: cursorTrackActive
+      ? usesResultCursorClock(state)
+        ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
+        : state.cursorMotions
+      : undefined,
+    ...(cursorTrackActive && cursorFacts?.facts ? { recordedCursor: cursorFacts.facts } : {}),
     zoomRegions: resolveCursorRegions(state, features, cursorFacts),
     background: advanced ? state.background : { enabled: false },
     canvas: advanced ? state.canvas : undefined,
     windowHeader: advanced ? state.windowHeader : undefined,
-    webcam: features.webcamApplied
-      ? projectReviewWebcam(state.webcam, state.audio.voiceoverSegments)
-      : undefined,
+    webcam:
+      features.webcamApplied && (!anchoredCamera || cameraTimeline)
+        ? projectReviewWebcam(webcam, cameraTimeline)
+        : undefined,
     watermark: features.watermarkApplied ? state.watermark : undefined,
     captions: features.captionsApplied ? state.captions : undefined,
     text: features.captionsApplied ? state.text : undefined,
@@ -240,15 +268,16 @@ function resolveCursorRegions(
     features.zoomApplied &&
     state.zoom.regions.some((region) =>
       region.effect === '3d'
-        ? hasCursorComposition(region.cursorComposition)
+        ? (region.cursorComposition?.mode ?? 'off') !== 'off'
         : (region.followCursor ?? state.cursorFocusPath?.mode === 'follow')
     );
+  const manualCursorMotions =
+    state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
+      ? state.cursorMotions?.filter((motion) => !isQuickEditCursorMotionPathInherited(motion))
+      : undefined;
   const key = JSON.stringify({
     needsCursor,
-    cursorMotions:
-      state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-        ? state.cursorMotions
-        : undefined,
+    cursorMotions: manualCursorMotions,
     defaults: state.cameraFollowDefaults,
     applied: features.zoomApplied,
     path: state.cursorFocusPath,
@@ -284,10 +313,7 @@ function resolveCursorRegions(
     needsCursor,
     source: cursorFacts?.source,
     segments: state.cursorFocusPath?.segments,
-    cursorMotions:
-      state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-        ? state.cursorMotions
-        : undefined,
+    cursorMotions: manualCursorMotions,
   });
   const paths =
     previous?.paths ??
@@ -318,15 +344,20 @@ function createCursorPaths(
       ? resolveReviewCursorFocusPath(cursorFacts.facts, cursorFacts.source, state.cursorFocusPath)
       : state.cursorFocusPath
     : undefined;
+  const resultClock = usesResultCursorClock(state);
+  // Inherited-path Gallery clips follow recorded observations; dormant manual points must not override camera follow.
+  const manualPathMotions =
+    needsCursor && state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
+      ? state.cursorMotions?.filter((motion) => !isQuickEditCursorMotionPathInherited(motion))
+      : undefined;
+  const motions = manualPathMotions
+    ? resultClock
+      ? projectReviewCursorMotions(manualPathMotions, state.audio.voiceoverSegments)
+      : manualPathMotions
+    : undefined;
   const cursorPath = withCursorMotionPath(
-    usesResultCursorClock(state)
-      ? projectReviewCursorPath(basePath, state.audio.voiceoverSegments)
-      : basePath,
-    state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-      ? usesResultCursorClock(state)
-        ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
-        : state.cursorMotions
-      : undefined
+    resultClock ? projectReviewCursorPath(basePath, state.audio.voiceoverSegments) : basePath,
+    motions
   );
   const observed =
     cursorFacts && cursorPath
@@ -336,12 +367,8 @@ function createCursorPaths(
     key,
     cursorPath,
     observed: withCursorMotionPath(
-      usesResultCursorClock(state)
-        ? projectReviewCursorPath(observed, state.audio.voiceoverSegments)
-        : observed,
-      state.cursorMotionEnabled !== false && state.ui.tracks.cursorMotion !== false
-        ? projectReviewCursorMotions(state.cursorMotions, state.audio.voiceoverSegments)
-        : undefined
+      resultClock ? projectReviewCursorPath(observed, state.audio.voiceoverSegments) : observed,
+      motions
     ),
   };
 }
@@ -357,6 +384,20 @@ function createCursorRegionProjection(
     retainedPath && state.cursorFocusPath
       ? { ...state.cursorFocusPath, segments: retainedPath.segments }
       : retainedPath;
+  const timeMap = state.audio.voiceoverSegments
+    ? usesResultCursorClock(state)
+      ? [
+          {
+            kind: 'keep' as const,
+            rate: 1,
+            sourceStart: 0,
+            resultStart: 0,
+            sourceEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
+            resultEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
+          },
+        ]
+      : state.audio.voiceoverSegments
+    : undefined;
   const projected = new Map<string, QuickEditZoomRegion>();
   return (input) => {
     const signature = JSON.stringify(input);
@@ -368,9 +409,19 @@ function createCursorRegionProjection(
     }
     const region = input;
     const result: QuickEditZoomRegion =
+      cursorPath &&
       (region.effect === '3d'
-        ? hasCursorComposition(region.cursorComposition)
-        : (region.followCursor ?? cursorPath?.mode === 'follow')) && cursorPath
+        ? (region.cursorComposition?.mode ?? 'off') !== 'off' &&
+          hasReviewCursorObservationsInInterval(
+            {
+              path: cursorPath,
+              ...(observed ? { observed } : {}),
+              ...(timeMap ? { timeMap } : {}),
+            },
+            region.start,
+            region.end
+          )
+        : (region.followCursor ?? cursorPath.mode === 'follow'))
         ? {
             ...region,
             cursorFocus: {
@@ -402,22 +453,7 @@ function createCursorRegionProjection(
                   }
                 : {}),
               ...(observed ? { observed } : {}),
-              ...(state.audio.voiceoverSegments
-                ? {
-                    timeMap: usesResultCursorClock(state)
-                      ? [
-                          {
-                            kind: 'keep' as const,
-                            rate: 1,
-                            sourceStart: 0,
-                            resultStart: 0,
-                            sourceEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
-                            resultEnd: state.audio.voiceoverSegments.at(-1)?.resultEnd ?? 0,
-                          },
-                        ]
-                      : state.audio.voiceoverSegments,
-                  }
-                : {}),
+              ...(timeMap ? { timeMap } : {}),
             },
           }
         : region;
@@ -429,6 +465,7 @@ function createCursorRegionProjection(
 
 export type QuickEditExportReason =
   | 'source-filters'
+  | 'source-style'
   | 'canvas'
   | 'window-header'
   | 'webcam'
@@ -443,6 +480,7 @@ export type QuickEditExportReason =
   | 'precise-edits'
   | 'freeze-frame'
   | 'cut-transition'
+  | 'source-transition'
   | 'transition-frames'
   | 'zoom'
   | 'background'
@@ -468,6 +506,200 @@ export type QuickEditExportPlan =
       reasons: readonly QuickEditExportReason[];
     };
 
+export type QuickEditSimpleEditConflict =
+  | 'hidden-freeze'
+  | 'hidden-cut-transition'
+  | 'hidden-advanced-item';
+
+/** True when persisted edits include Advanced-only freezes, standalone transitions, or cut transitions. */
+export function hasSuppressedAdvancedEdits(edits: readonly ReviewEdit[] | undefined): boolean {
+  if (!edits?.length) return false;
+  return edits.some(
+    (edit) =>
+      edit.kind === 'freeze' ||
+      edit.kind === 'transition' ||
+      (edit.kind === 'cut' && !!edit.transition)
+  );
+}
+
+/**
+ * Projects persisted edits for the active workspace mode without mutating stored history:
+ * basic mode suppresses freezes, standalone transitions, and cut transitions while preserving
+ * input identity when none are present or when in advanced mode.
+ */
+export function resolveQuickEditEffectiveEdits(
+  edits: readonly ReviewEdit[],
+  mode: 'basic' | 'advanced'
+): readonly ReviewEdit[] {
+  if (mode === 'advanced' || !hasSuppressedAdvancedEdits(edits)) return edits;
+  const projected: ReviewEdit[] = [];
+  for (const edit of edits) {
+    if (edit.kind === 'freeze' || edit.kind === 'transition') continue;
+    if (edit.kind === 'cut' && edit.transition) {
+      const { transition: _transition, ...cut } = edit;
+      projected.push(cut);
+      continue;
+    }
+    projected.push(edit);
+  }
+  return projected;
+}
+
+/**
+ * Refuses only destructive Simple-mode mutations that would silently wipe hidden Advanced edits
+ * or authored result-time Advanced items:
+ * - adding or resizing a cut so it covers a hidden freeze (dropping freeze-anchored items),
+ * - deleting a cut that carries a hidden cut transition, or
+ * - any edit whose canonical replay drops existing authored result-time Advanced items
+ *   or shortens result-domain audio.
+ */
+export function resolveQuickEditSimpleEditConflict(args: {
+  mode: 'basic' | 'advanced';
+  edits: readonly ReviewEdit[];
+  before: ReviewEdit | null;
+  after: ReviewEdit | null;
+  document?: ReviewDocument | undefined;
+  source?: ReviewSource | undefined;
+}): QuickEditSimpleEditConflict | null {
+  if (args.mode === 'advanced') return null;
+  if (args.after === null && args.before?.kind === 'cut' && args.before.transition) {
+    return 'hidden-cut-transition';
+  }
+  if (
+    args.after?.kind === 'cut' &&
+    args.edits.some(
+      (edit) =>
+        edit.kind === 'freeze' && args.after!.start <= edit.start && edit.start < args.after!.end
+    )
+  ) {
+    return 'hidden-freeze';
+  }
+  if (args.document && args.source) {
+    const next = replayProspectiveReviewEdit(args.document, args.before, args.after, args.source);
+    if (next && hasRemovedAuthoredResultItems(args.document.advancedContent, next.advancedContent))
+      return 'hidden-advanced-item';
+  }
+  return null;
+}
+
+/** Validates an ordered multi-edit plan in Simple mode before any commit is issued. */
+export function resolveQuickEditSimpleEditPlanConflict(args: {
+  mode: 'basic' | 'advanced';
+  document: ReviewDocument;
+  source: ReviewSource;
+  operations: readonly { before: ReviewEdit | null; after: ReviewEdit | null }[];
+}): QuickEditSimpleEditConflict | null {
+  if (args.mode === 'advanced') return null;
+  let current = args.document;
+  for (const step of args.operations) {
+    const conflict = resolveQuickEditSimpleEditConflict({
+      mode: args.mode,
+      edits: current.edits,
+      before: step.before,
+      after: step.after,
+      document: current,
+      source: args.source,
+    });
+    if (conflict) return conflict;
+    const next = replayProspectiveReviewEdit(current, step.before, step.after, args.source);
+    if (next) current = next;
+  }
+  return null;
+}
+
+function replayProspectiveReviewEdit(
+  document: ReviewDocument,
+  before: ReviewEdit | null,
+  after: ReviewEdit | null,
+  source: ReviewSource
+): ReviewDocument | null {
+  try {
+    return applyReviewOperation(
+      document,
+      {
+        id: 'prospective-edit',
+        at: 0,
+        target: 'edit',
+        before,
+        after,
+        ...CANONICAL_REVIEW_EDIT_FLAGS,
+      },
+      source
+    );
+  } catch {
+    return null;
+  }
+}
+
+function hasRemovedKey<T>(
+  before: readonly T[] | undefined,
+  after: readonly T[] | undefined,
+  key: (item: T) => string
+): boolean {
+  if (!before?.length) return false;
+  const retained = new Set((after ?? []).map(key));
+  return before.some((item) => !retained.has(key(item)));
+}
+
+const RESULT_AUDIO_DURATION_TOLERANCE = 1e-6;
+
+function hasRemovedOrShortenedResultAudio(
+  before: readonly QuickEditAudioClip[],
+  after: readonly QuickEditAudioClip[]
+): boolean {
+  const resultClips = before.filter((clip) => clip.timeDomain === 'result');
+  if (!resultClips.length) return false;
+  const retained = new Map(after.map((clip) => [clip.id, clip]));
+  return resultClips.some((clip) => {
+    const next = retained.get(clip.id);
+    return !next || next.duration < clip.duration - RESULT_AUDIO_DURATION_TOLERANCE;
+  });
+}
+
+function hasRemovedAuthoredResultItems(
+  before: QuickEditAdvancedContent,
+  after: QuickEditAdvancedContent
+): boolean {
+  return (
+    hasRemovedOrShortenedResultAudio(before.audio.music, after.audio.music) ||
+    hasRemovedOrShortenedResultAudio(before.audio.voiceover, after.audio.voiceover) ||
+    hasRemovedKey(
+      before.annotationEffects?.instances.filter((item) => item.timeDomain === 'result'),
+      after.annotationEffects?.instances,
+      (item) => item.id
+    ) ||
+    hasRemovedKey(
+      before.annotationEffects?.textClips,
+      after.annotationEffects?.textClips,
+      (clip) => clip.id
+    ) ||
+    hasRemovedKey(
+      before.cursorMotions?.filter((motion) => motion.timeDomain === 'result'),
+      after.cursorMotions,
+      (motion) => motion.id
+    ) ||
+    (before.webcam?.timeDomain === 'result' &&
+      (hasRemovedKey(before.webcam.hiddenRanges, after.webcam?.hiddenRanges, (item) => item.id) ||
+        hasRemovedKey(before.webcam.positions, after.webcam?.positions, (item) => item.id))) ||
+    hasRemovedKey(
+      before.interactionTimeline?.presses.filter((item) => item.timeDomain === 'result'),
+      after.interactionTimeline?.presses,
+      (item) => item.id
+    ) ||
+    hasRemovedKey(
+      before.interactionTimeline?.overrides.filter((item) => item.timeDomain === 'result'),
+      after.interactionTimeline?.overrides,
+      (item) => `${item.ref.kind}:${item.ref.id}`
+    ) ||
+    hasRemovedKey(
+      before.text?.fragments.filter((fragment) => fragment.timeDomain === 'result'),
+      after.text?.fragments,
+      (fragment) => fragment.id
+    ) ||
+    hasRemovedKey(before.zoom.regions, after.zoom.regions, (region) => region.id)
+  );
+}
+
 /**
  * Export decisions follow effective track enablement and stored content. Visual
  * changes route to the frame renderer; audio-only changes require audio encoding.
@@ -481,22 +713,26 @@ export function resolveQuickEditExportPlan(args: {
   presentationAudioPresent?: boolean;
   /** Actual retained main-time cues, resolved from immutable normalized telemetry. */
   actionAudioPresent?: boolean;
+  /** True when separable recorded cursor observations are available for track appearance overrides. */
+  recordedCursorAvailable?: boolean;
   videoRenderAvailable?: boolean;
   videoCopyBoundaries?: readonly number[];
 }): QuickEditExportPlan {
+  const effectiveEdits = resolveQuickEditEffectiveEdits(args.document.edits, args.advanced.ui.mode);
   const preciseEdits =
     args.videoCopyBoundaries !== undefined &&
-    reviewVisibleEditBoundaries(args.document.edits).some(
+    reviewVisibleEditBoundaries(effectiveEdits).some(
       (time) => !args.videoCopyBoundaries!.some((boundary) => Math.abs(boundary - time) < 0.000001)
     );
-  const transitions = args.document.edits.some((edit) => edit.kind === 'cut' && edit.transition);
   const visual: QuickEditExportReason[] = preciseEdits ? ['precise-edits'] : [];
-  if (transitions) visual.push('cut-transition');
+  if (effectiveEdits.some((edit) => edit.kind === 'cut' && edit.transition))
+    visual.push('cut-transition');
+  if (effectiveEdits.some((edit) => edit.kind === 'transition')) visual.push('source-transition');
   if (
-    args.document.edits.some(
+    effectiveEdits.some(
       (edit) =>
         edit.kind === 'freeze' &&
-        !args.document.edits.some(
+        !effectiveEdits.some(
           (cut) => cut.kind === 'cut' && cut.start <= edit.start && edit.start < cut.end
         )
     )
@@ -550,12 +786,25 @@ export function resolveQuickEditExportPlan(args: {
     visual.push('key-animations');
   if (effective.sourceFilters && hasSourceImageFilters(effective.sourceFilters))
     visual.push('source-filters');
+  if (
+    effective.sourceStyles?.length &&
+    (!args.advanced.audio.voiceoverSegments ||
+      projectQuickEditSourceStyles(effective.sourceStyles, args.advanced.audio.voiceoverSegments)
+        .length > 0)
+  )
+    visual.push('source-style');
   if (effective.canvas) visual.push('canvas');
   if (effective.windowHeader) visual.push('window-header');
   if (effective.webcam) visual.push('webcam');
   if (features.watermarkApplied) visual.push('watermark');
   if (features.captionsApplied) visual.push('captions');
-  if (effective.cursorMotions?.some((m) => m.enabled)) visual.push('cursor-motion');
+  if (
+    effective.cursorMotions?.some((m) => m.enabled) ||
+    (args.recordedCursorAvailable === true &&
+      effective.cursorAppearance !== undefined &&
+      effective.cursorAppearance.mode !== 'inherit')
+  )
+    visual.push('cursor-motion');
   if (effective.annotationEffects) visual.push('annotation-effects');
   if (features.zoomApplied && effective.zoomRegions.length > 0) visual.push('zoom');
   if (features.backgroundApplied) visual.push('background');
@@ -591,15 +840,21 @@ export function resolveQuickEditExportPlan(args: {
 }
 
 /** Non-empty advanced content worth a "saved and temporarily not applied" hint. */
-export function hasSuppressedAdvancedFeatures(state: QuickEditAdvancedState): boolean {
+export function hasSuppressedAdvancedFeatures(
+  state: QuickEditAdvancedState,
+  edits?: readonly ReviewEdit[]
+): boolean {
   return (
+    hasSuppressedAdvancedEdits(edits) ||
     hasPresentationEffects(state) ||
     !!state.keyAnimations?.some((item) => item.enabled) ||
     !!state.clickAnimations?.some((item) => item.effect !== 'off') ||
     !!state.actionAudio?.some((item) => item.enabled && item.presetId && item.volume > 0) ||
     !!state.cursorMotions?.length ||
+    (!!state.cursorAppearance && state.cursorAppearance.mode !== 'inherit') ||
     !!state.canvas ||
     !!state.windowHeader ||
+    !!state.sourceStyles?.length ||
     !!state.webcam?.enabled ||
     !!state.annotationEffects?.instances.length ||
     !!state.annotationEffects?.textClips?.length ||

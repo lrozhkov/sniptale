@@ -11,8 +11,14 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
   const committingField = useRef(false);
   useEffect(() => {
     const node = dialog.current;
+    // The editor close procedure owns dismissal; a native cancel request never closes the modal.
+    const cancel = (event: Event) => event.preventDefault();
+    node?.addEventListener('cancel', cancel);
     node?.showModal();
-    return () => node?.close();
+    return () => {
+      node?.removeEventListener('cancel', cancel);
+      node?.close();
+    };
   }, []);
   return (
     <CommandPressScope.Provider value={true}>
@@ -79,7 +85,6 @@ export function ReviewDialog({ children }: { children: ReactNode }) {
           event.currentTarget.dataset['playbackFocus'] = 'true';
         }}
         aria-label={translate('gallery.videoReview.title')}
-        onCancel={(event) => event.preventDefault()}
         style={{
           backgroundColor: 'var(--sniptale-color-surface-canvas)',
           backgroundImage:

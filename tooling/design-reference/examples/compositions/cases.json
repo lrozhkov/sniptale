@@ -6,6 +6,12 @@
   "excludes": ["full product simulation", "production persistence", "media playback"],
   "cases": [
     {
+      "id": "compositions.gallery-shortcuts",
+      "title": "Галерея · горячие клавиши таймлайна",
+      "states": ["idle", "pointer", "number-key", "keyboard-focus"],
+      "proof": "The five source-video commands show their number in the corner in both themes. Clicks and number keys invoke the same sample command."
+    },
+    {
       "id": "compositions.scene",
       "title": "Быстрый редактор · сцена",
       "states": ["column-menu", "custom", "crop-draft"],

@@ -4,6 +4,8 @@ import {
   AGGREGATE_PRESENTATIONS_STORE,
   IMAGE_WORKSPACES_STORE,
   MEDIA_LIBRARY_STORE,
+  MEDIA_PROJECT_ASSET_SOURCE_INDEX,
+  MEDIA_RECORDING_SOURCE_INDEX,
   PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
   SCENARIO_PROJECTS_STORE,
@@ -13,6 +15,7 @@ import {
   VIDEO_PROJECTS_STORE,
 } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
+import { abortIndexedDbMutation } from '../infrastructure/indexed-db/transaction';
 import { createAggregatePresentationKey } from '../aggregate-presentations/contracts';
 import { parseAggregatePresentationEntry } from '../aggregate-presentations/parser';
 import { parseImageWorkspaceEntry } from '../image-workspaces/parser';
@@ -67,14 +70,16 @@ export type LibraryLifecycleTarget =
   | { kind: 'scenario-project'; id: string }
   | { kind: 'video-project'; id: string };
 
-export async function promoteStoredItem(target: LibraryLifecycleTarget): Promise<void> {
+/** Returns the committed media identities for a newly promoted stored video project. */
+export async function promoteStoredItem(
+  target: LibraryLifecycleTarget
+): Promise<readonly string[] | undefined> {
   if (target.kind === 'media') {
     await promoteMediaAggregate(target.id);
     return;
   }
   if (target.kind === 'video-project') {
-    await promoteVideoProjectGraph(target.id);
-    return;
+    return promoteVideoProjectGraph(target.id);
   }
   await promoteScenarioAggregate(target.id);
 }
@@ -141,8 +146,8 @@ async function promoteScenarioAggregate(projectId: string): Promise<void> {
   });
 }
 
-async function promoteVideoProjectGraph(projectId: string): Promise<void> {
-  await runWithIndexedDbMutation(async (db) => {
+async function promoteVideoProjectGraph(projectId: string): Promise<readonly string[] | undefined> {
+  return runWithIndexedDbMutation(async (db) => {
     const tx = db.transaction(
       [
         VIDEO_PROJECTS_STORE,
@@ -153,75 +158,90 @@ async function promoteVideoProjectGraph(projectId: string): Promise<void> {
       ],
       'readwrite'
     );
-    const projectStore = tx.objectStore(VIDEO_PROJECTS_STORE);
-    const project = parseVideoProjectEntry(await projectStore.get(projectId));
-    if (!project) throw new Error(`Stored video-project ${projectId} was not found.`);
-    const existingLifecycle =
-      project.lifecycle ?? createLibraryLifecycle('library', project.updatedAt);
-    if (existingLifecycle.storageClass === 'library') {
-      await tx.done;
-      return;
-    }
-    assertCurrentPresentation({
-      aggregateId: projectId,
-      aggregateKind: 'video-project',
-      presentation: await tx
-        .objectStore(AGGREGATE_PRESENTATIONS_STORE)
-        .get(createAggregatePresentationKey({ id: projectId, kind: 'video-project' })),
-      workspaceRevision: project.workspaceRevision ?? 0,
-    });
-
-    const promotedAt = Date.now();
-    const { recordingIds, projectAssetIds } = collectVideoProjectReferences(project);
-    const recordingStore = tx.objectStore(STORE_NAME);
-    const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
-    const projectAssetStore = tx.objectStore(PROJECT_ASSETS_STORE);
-    const recordings: NonNullable<ReturnType<typeof parseRecordingEntry>>[] = [];
-    for (const recordingId of recordingIds) {
-      const recording = parseRecordingEntry(await recordingStore.get(recordingId));
-      if (!recording) throw new Error(`Linked recording ${recordingId} was not found.`);
-      recordings.push(recording);
-    }
-    for (const projectAssetId of projectAssetIds) {
-      const projectAsset = parseProjectAssetEntry(await projectAssetStore.get(projectAssetId));
-      if (!projectAsset) throw new Error(`Linked project asset ${projectAssetId} was not found.`);
-    }
-    for (const recording of recordings) {
-      await recordingStore.put({
-        ...recording,
-        lifecycle: promoteLibraryLifecycle(
-          recording.lifecycle ?? createLibraryLifecycle('library', recording.createdAt),
-          promotedAt
-        ),
+    try {
+      const projectStore = tx.objectStore(VIDEO_PROJECTS_STORE);
+      const project = parseVideoProjectEntry(await projectStore.get(projectId));
+      if (!project) throw new Error(`Stored video-project ${projectId} was not found.`);
+      const existingLifecycle =
+        project.lifecycle ?? createLibraryLifecycle('library', project.updatedAt);
+      if (existingLifecycle.storageClass === 'library') {
+        await tx.done;
+        return;
+      }
+      assertCurrentPresentation({
+        aggregateId: projectId,
+        aggregateKind: 'video-project',
+        presentation: await tx
+          .objectStore(AGGREGATE_PRESENTATIONS_STORE)
+          .get(createAggregatePresentationKey({ id: projectId, kind: 'video-project' })),
+        workspaceRevision: project.workspaceRevision ?? 0,
       });
-    }
-    for (const media of (await mediaStore.getAll())
-      .map(parseMediaLibraryEntry)
-      .filter((entry): entry is NonNullable<typeof entry> => entry !== null)) {
-      const linkedRecording =
-        media.source.kind === 'recording' && recordingIds.has(media.source.recordingId);
-      const linkedProjectAsset =
-        media.source.kind === 'project-asset' && projectAssetIds.has(media.source.projectAssetId);
-      if (linkedRecording || linkedProjectAsset) {
-        await mediaStore.put({
-          ...media,
-          ...(media.lifecycle?.storageClass === 'temporary'
-            ? { savedIndependently: media.savedIndependently ?? false }
-            : {}),
+
+      const promotedAt = Date.now();
+      const { recordingIds, projectAssetIds } = collectVideoProjectReferences(project);
+      const recordingStore = tx.objectStore(STORE_NAME);
+      const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
+      const projectAssetStore = tx.objectStore(PROJECT_ASSETS_STORE);
+      const recordings: NonNullable<ReturnType<typeof parseRecordingEntry>>[] = [];
+      for (const recordingId of recordingIds) {
+        const recording = parseRecordingEntry(await recordingStore.get(recordingId));
+        if (!recording) throw new Error(`Linked recording ${recordingId} was not found.`);
+        recordings.push(recording);
+      }
+      for (const projectAssetId of projectAssetIds) {
+        const projectAsset = parseProjectAssetEntry(await projectAssetStore.get(projectAssetId));
+        if (!projectAsset) throw new Error(`Linked project asset ${projectAssetId} was not found.`);
+      }
+      for (const recording of recordings) {
+        await recordingStore.put({
+          ...recording,
           lifecycle: promoteLibraryLifecycle(
-            media.lifecycle ?? createLibraryLifecycle('library', media.updatedAt),
+            recording.lifecycle ?? createLibraryLifecycle('library', recording.createdAt),
             promotedAt
           ),
         });
       }
+      const sources = [
+        [MEDIA_RECORDING_SOURCE_INDEX, 'recording', recordingIds],
+        [MEDIA_PROJECT_ASSET_SOURCE_INDEX, 'project-asset', projectAssetIds],
+      ] as const;
+      const mediaIds: string[] = [];
+      for (const [indexName, kind, ids] of sources) {
+        for (const id of ids) {
+          const aliases: unknown[] = await mediaStore.index(indexName).getAll([kind, id]);
+          for (const raw of aliases) {
+            const media = parseMediaLibraryEntry(raw);
+            if (media?.source.kind !== kind) continue;
+            const sourceId =
+              media.source.kind === 'recording'
+                ? media.source.recordingId
+                : media.source.projectAssetId;
+            if (sourceId !== id) continue;
+            await mediaStore.put({
+              ...media,
+              ...(media.lifecycle?.storageClass === 'temporary'
+                ? { savedIndependently: media.savedIndependently ?? false }
+                : {}),
+              lifecycle: promoteLibraryLifecycle(
+                media.lifecycle ?? createLibraryLifecycle('library', media.updatedAt),
+                promotedAt
+              ),
+            });
+            mediaIds.push(media.id);
+          }
+        }
+      }
+      await projectStore.put(
+        withVideoProjectUsage({
+          ...project,
+          lifecycle: promoteLibraryLifecycle(existingLifecycle, promotedAt),
+        })
+      );
+      await tx.done;
+      return mediaIds;
+    } catch (error) {
+      return abortIndexedDbMutation(tx, error);
     }
-    await projectStore.put(
-      withVideoProjectUsage({
-        ...project,
-        lifecycle: promoteLibraryLifecycle(existingLifecycle, promotedAt),
-      })
-    );
-    await tx.done;
   });
 }
 

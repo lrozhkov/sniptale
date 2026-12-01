@@ -132,6 +132,10 @@ it('maps source-density joined raster and explicit lens phase only while magnifi
   ).toBe(false);
   runtime.assets.headerBitmap = null;
   runtime.resultTime = 1;
+  expect(resolvePreviewRenderAllocation(runtime).scene.windowRaster).toEqual(
+    graph.scene.windowRaster
+  );
+  delete runtime.scene.windowHeader;
   expect(resolvePreviewRenderAllocation(runtime).scene.windowRaster).toBeNull();
 });
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { setImmediate } from 'node:timers/promises';
 import type { MediaLibraryEntry, MediaThumbnailEntry } from './contracts';
 import type { ProjectAssetEntry, ProjectExportEntry } from '../projects/contracts';
 import type { RecordingEntry } from '../recordings/contracts';
@@ -270,7 +271,7 @@ async function verifyListMediaLibraryFlow() {
   dbMocks.getAllMock.mockResolvedValue([olderEntry, newerEntry, retained]);
   dbMocks.getAllKeysMock.mockResolvedValue([createThumbnail('recording:newer').assetId]);
 
-  const { listMediaLibrary } = await importMediaLibraryModule();
+  const { listMediaLibrary, readMediaLibraryCatalog } = await importMediaLibraryModule();
   await expect(listMediaLibrary()).resolves.toEqual([
     expect.objectContaining({ id: 'recording:newer', hasThumbnail: true }),
     expect.objectContaining({ id: 'recording:older', hasThumbnail: false }),
@@ -280,6 +281,16 @@ async function verifyListMediaLibraryFlow() {
     expect.objectContaining({ id: newerEntry.id }),
     expect.objectContaining({ id: olderEntry.id }),
   ]);
+  dbMocks.getAllKeysMock.mockClear();
+  dbMocks.getAllKeysMock.mockResolvedValue([newerEntry.id, 'scenario-export:outside-media']);
+  await expect(readMediaLibraryCatalog()).resolves.toEqual({
+    mediaItems: [
+      expect.objectContaining({ id: newerEntry.id, hasThumbnail: true }),
+      expect.objectContaining({ id: olderEntry.id, hasThumbnail: false }),
+    ],
+    thumbnailIds: new Set([newerEntry.id, 'scenario-export:outside-media']),
+  });
+  expect(dbMocks.getAllKeysMock).toHaveBeenCalledExactlyOnceWith('thumbnails');
   [
     dbMocks.listRecordingsMock,
     dbMocks.listAllProjectExportsMock,
@@ -359,4 +370,66 @@ const mediaLibraryDbCases = [
 describe('media-library-db.library', () => {
   beforeEach(resetMediaLibraryDbMocks);
   mediaLibraryDbCases.forEach(([title, testCase]) => it(title, testCase));
+
+  it('forwards diagnostic reads to recording, export and project asset source owners', async () => {
+    const { getMediaAssetBlob } = await importMediaLibraryModule();
+    dbMocks.getMock
+      .mockResolvedValueOnce(createMediaEntry({ source: { kind: 'recording', recordingId: 'r' } }))
+      .mockResolvedValueOnce(
+        createMediaEntry({ source: { kind: 'project-export', exportId: 'e', projectId: 'p' } })
+      )
+      .mockResolvedValueOnce(
+        createMediaEntry({ source: { kind: 'project-asset', projectAssetId: 'a' } })
+      );
+    const failure = new Error('Object size mismatch');
+    dbMocks.getRecordingMock.mockRejectedValueOnce(failure);
+    dbMocks.getProjectExportMock.mockRejectedValueOnce(failure);
+    dbMocks.getProjectAssetMock.mockRejectedValueOnce(failure);
+    const diagnostics = { throwOnUnreadable: true };
+
+    await expect(getMediaAssetBlob('recording', diagnostics)).rejects.toBe(failure);
+    await expect(getMediaAssetBlob('export', diagnostics)).rejects.toBe(failure);
+    await expect(getMediaAssetBlob('project-asset', diagnostics)).rejects.toBe(failure);
+    expect(dbMocks.getRecordingMock).toHaveBeenCalledWith('r', diagnostics);
+    expect(dbMocks.getProjectExportMock).toHaveBeenCalledWith('e', diagnostics);
+    expect(dbMocks.getProjectAssetMock).toHaveBeenCalledWith('a', diagnostics);
+  });
+
+  it('diagnoses an invalid selected media row while treating an absent row as missing', async () => {
+    const { getMediaAssetBlob } = await importMediaLibraryModule();
+    const options = { throwOnUnreadable: true };
+    dbMocks.getMock.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ id: 'image' });
+    await expect(getMediaAssetBlob('image', options)).resolves.toBeUndefined();
+    await expect(getMediaAssetBlob('image', options)).rejects.toThrow('Media metadata is invalid.');
+  });
+
+  it('does not classify an invalid stored asset reference as missing in a diagnostic read', async () => {
+    const { getMediaAssetBlob } = await importMediaLibraryModule();
+    dbMocks.getMock
+      .mockResolvedValueOnce(createMediaEntry({ source: { kind: 'stored-asset', assetId: 'png' } }))
+      .mockResolvedValueOnce({ assetId: 'png' });
+    await expect(getMediaAssetBlob('image', { throwOnUnreadable: true })).rejects.toThrow(
+      'Media asset reference is invalid.'
+    );
+  });
+
+  it('waits for the thumbnail key request after the media request fails', async () => {
+    const { readMediaLibraryCatalog } = await importMediaLibraryModule();
+    const thumbnails = Promise.withResolvers<string[]>();
+    const error = new Error('Media read failed');
+    dbMocks.getAllMock.mockRejectedValueOnce(error);
+    dbMocks.getAllKeysMock.mockReturnValueOnce(thumbnails.promise);
+
+    const failed = vi.fn();
+    const result = readMediaLibraryCatalog().catch(failed);
+    await setImmediate();
+    try {
+      expect(dbMocks.getAllKeysMock).toHaveBeenCalled();
+      expect(failed).not.toHaveBeenCalled();
+    } finally {
+      thumbnails.resolve([]);
+      await result;
+    }
+    expect(failed).toHaveBeenCalledExactlyOnceWith(error);
+  });
 });

@@ -24,10 +24,11 @@ import {
   projectReviewAnnotationEffect,
   sampleReviewAnnotationEffect,
 } from '../../features/video/review/annotation-effects/timing';
-import { projectQuickEditPoint } from '../../features/video/composition/motion/spatial-geometry';
 import { deferReviewGesture, type ReviewBeforeAction } from './note-transitions';
 import {
+  reviewAnnotationCanonicalPointer,
   reviewAnnotationBodyGeometry,
+  reviewAnnotationClipPolygons,
   setReviewAnnotationBodyBounds,
   reviewAnnotationBodyMeasurementKey,
   previewReviewAnnotationDrag,
@@ -73,19 +74,6 @@ type Drag = {
   targets: ReturnType<typeof reviewAnnotationMagnetTargets>;
   locks: AnnotationMagnetLocks;
 };
-
-function canonicalPointer(
-  node: SVGSVGElement,
-  geometry: ReviewAnnotationGeometry,
-  event: Pick<PointerEvent, 'clientX' | 'clientY'>
-): Point | null {
-  const bounds = node.getBoundingClientRect();
-  if (!(bounds.width > 0 && bounds.height > 0)) return null;
-  return {
-    x: ((event.clientX - bounds.left) * geometry.viewport.width) / bounds.width,
-    y: ((event.clientY - bounds.top) * geometry.viewport.height) / bounds.height,
-  };
-}
 
 /** Only interaction geometry is SVG; the existing prepared compositor owns effect pixels. */
 export function ReviewAnnotationOverlay({
@@ -282,7 +270,7 @@ export function ReviewAnnotationOverlay({
   ) => {
     if (event.button !== 0 || binding.busy || binding.editor.pending || drag.current) return;
     const node = event.currentTarget.ownerSVGElement;
-    const canonical = node && canonicalPointer(node, geometry, event);
+    const canonical = node && reviewAnnotationCanonicalPointer(node, geometry, event);
     const start = canonical && reviewAnnotationPlanePoint(geometry, instance.attachment, canonical);
     if (!node || !start) return;
     event.preventDefault();
@@ -408,43 +396,12 @@ export function ReviewAnnotationOverlay({
       void latest.current.editor.commitGesture();
     });
   };
-  const clip = useMemo(() => {
-    const { rect, radius, projection } = geometry.clip;
-    const r = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2));
-    const points: Point[] = [];
-    for (const [x, y, start] of [
-      [rect.x + rect.width - r, rect.y + r, -Math.PI / 2],
-      [rect.x + rect.width - r, rect.y + rect.height - r, 0],
-      [rect.x + r, rect.y + rect.height - r, Math.PI / 2],
-      [rect.x + r, rect.y + r, Math.PI],
-    ]) {
-      if (x === undefined || y === undefined || start === undefined) continue;
-      for (let index = 0; index <= 12; index++) {
-        const angle = start + (index * Math.PI) / 24;
-        const point = projectQuickEditPoint(projection, {
-          x: x + r * Math.cos(angle),
-          y: y + r * Math.sin(angle),
-        });
-        if (point) points.push(point);
-      }
-    }
-    return points.map((point) => `${point.x},${point.y}`).join(' ');
-  }, [geometry]);
+  const { window: clip, crop: cropClip } = useMemo(
+    () => reviewAnnotationClipPolygons(geometry),
+    [geometry]
+  );
   const rx = (5 * geometry.viewport.width) / Math.max(1, size.width),
     ry = (5 * geometry.viewport.height) / Math.max(1, size.height);
-  const crop = geometry.clip.crop;
-  const cropClip = crop
-    ? [
-        { x: crop.x, y: crop.y },
-        { x: crop.x + crop.width, y: crop.y },
-        { x: crop.x + crop.width, y: crop.y + crop.height },
-        { x: crop.x, y: crop.y + crop.height },
-      ]
-        .map((point) => projectQuickEditPoint(geometry.clip.projection, point))
-        .filter((point) => point !== null)
-        .map((point) => `${point.x},${point.y}`)
-        .join(' ')
-    : null;
   return (
     <svg
       data-ui="gallery.videoReview.annotationOverlay"
@@ -454,7 +411,7 @@ export function ReviewAnnotationOverlay({
       onPointerMove={(event) => {
         const current = drag.current;
         if (!current || current.ended || current.pointerId !== event.pointerId) return;
-        const canonical = canonicalPointer(current.node, current.geometry, event);
+        const canonical = reviewAnnotationCanonicalPointer(current.node, current.geometry, event);
         const point =
           canonical &&
           reviewAnnotationPlanePoint(current.geometry, current.instance.attachment, canonical);

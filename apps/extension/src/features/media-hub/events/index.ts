@@ -7,6 +7,7 @@ type MediaHubLibraryChangeReason = 'create' | 'update' | 'delete' | 'import' | '
 interface MediaHubLibraryChangedEvent {
   type: 'library-changed';
   reason: MediaHubLibraryChangeReason;
+  scope?: 'media-metadata' | 'media-lifecycle';
   assetIds: string[];
   timestamp: number;
 }
@@ -131,12 +132,14 @@ const defaultMediaHubPublisher = createLazyDefaultOwner(createMediaHubPublisher)
 
 export function publishMediaHubLibraryChanged(
   reason: MediaHubLibraryChangeReason,
-  assetIds: string[]
+  assetIds: string[],
+  scope?: MediaHubLibraryChangedEvent['scope']
 ): void {
   defaultMediaHubPublisher.getOwner().publish({
     type: 'library-changed',
     reason,
     assetIds,
+    ...(scope === undefined ? {} : { scope }),
     timestamp: Date.now(),
   });
 }

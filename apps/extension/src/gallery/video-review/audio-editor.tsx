@@ -1,5 +1,5 @@
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
-import { AudioPresetControls } from '../../ui/audio/preset-controls';
+import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import {
   AudioTakeLevelFields,
   AudioTakeFadeFields,
@@ -33,7 +33,6 @@ export function ReviewAudioClipEditor(props: {
   clip: QuickEditAudioClip;
   busy: boolean;
   lane?: 'voiceover' | 'music';
-  cutSuppressed?: boolean;
   recognition?: ReviewInspectorSection;
   onPatch(patch: Partial<Omit<QuickEditAudioClip, 'id' | 'assetId'>>): void;
   onDelete(): void;
@@ -41,6 +40,8 @@ export function ReviewAudioClipEditor(props: {
   const ownerKey = JSON.stringify(['gallery-take', props.clip.id, props.clip.assetId]);
   const presets = useAudioPresets(ownerKey, props.clip.audioProcessing);
   const map = useContext(ReviewIntervalMap);
+  const { assetId, sourceOffset, duration } = props.clip;
+  const audition = { asset: assetId, start: () => sourceOffset, end: sourceOffset + duration };
   const sections = [
     {
       id: 'audio',
@@ -72,10 +73,14 @@ export function ReviewAudioClipEditor(props: {
             disabled={props.busy}
             onPatch={props.onPatch}
             createDefaultProcessing={presets.createDefaultProcessing}
+            renderAdd={(controls) =>
+              renderReviewAudioEffectAdd(controls, audition, props.clip.audioProcessing)
+            }
             presetControls={
-              <AudioPresetControls
+              <ReviewAudioPresetControls
                 key={ownerKey}
                 {...presets}
+                audition={audition}
                 hasValue={!!props.clip.audioProcessing}
                 disabled={props.busy}
                 onApply={(audioProcessing) => props.onPatch({ audioProcessing })}
@@ -131,11 +136,6 @@ export function ReviewAudioClipEditor(props: {
         start={reviewVoiceoverRange(props.clip).start}
         end={reviewVoiceoverRange(props.clip).end}
       />
-      {props.cutSuppressed ? (
-        <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
-          {translate('gallery.videoReview.voiceoverCut')}
-        </p>
-      ) : null}
       <ReviewInspectorSections
         sections={[...sections, ...(props.recognition ? [props.recognition] : []), actions]}
       />
@@ -156,7 +156,6 @@ export function ReviewAudioInspectorSection(props: {
       {...(props.recognition ? { recognition: props.recognition } : {})}
       clip={selected.clip}
       lane={selected.lane}
-      cutSuppressed={selected.cutSuppressed}
       busy={props.busy}
       onPatch={(patch) => void props.audio.patchClip(selected.lane, selected.clip.id, patch)}
       onDelete={() => void props.audio.removeClip(selected.lane, selected.clip.id)}

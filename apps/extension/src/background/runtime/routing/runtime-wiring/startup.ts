@@ -1,10 +1,7 @@
 import { prepareTranslations } from '../../../../platform/i18n';
 import { ensurePersistentStorage } from '../../../../composition/persistence/infrastructure/indexed-db/core';
-import { cleanupDrafts } from '../../../../composition/persistence/library-lifecycle';
-import {
-  loadSettings,
-  removeRetiredSynchronizedSettings,
-} from '../../../../composition/persistence/settings';
+import { removeRetiredSynchronizedSettings } from '../../../../composition/persistence/settings';
+import { startDraftMaintenance } from './draft-maintenance';
 import {
   initializeAiStorageAccess,
   readAiStorageReadiness,
@@ -53,11 +50,9 @@ export function runStartupMaintenance(
     logger.warn('Failed to request persistent storage', error);
   });
 
-  loadSettings()
-    .then((settings) => cleanupDrafts({ policy: settings.localStoragePolicy }))
-    .catch((error) => {
-      logger.warn('Project retention or draft cleanup failed', error);
-    });
+  void startDraftMaintenance(logger).catch((error: unknown) => {
+    logger.warn('Draft maintenance scheduling failed', error);
+  });
 
   cleanupExpiredProjectExportInputs().catch((error) => {
     logger.warn('Project export input cleanup failed (non-critical)', error);

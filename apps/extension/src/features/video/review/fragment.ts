@@ -1,4 +1,4 @@
-import { snapReviewRange } from './cuts';
+import { planReviewCutTransitions, snapReviewRange } from './cuts';
 import { buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
 import type { ReviewAnchor, ReviewEdit } from './types';
 
@@ -114,9 +114,10 @@ export function createReviewFragment(args: {
         ? [{ ...edit }]
         : [];
     }
-    return start < end && edit.start < end && edit.end > start
-      ? [{ ...edit, start: Math.max(start, edit.start), end: Math.min(end, edit.end) }]
-      : [];
+    if (!(start < end && edit.start < end && edit.end > start)) return [];
+    // Preserve the authored phase and split for a partial transition.
+    if (edit.kind === 'transition') return [edit];
+    return [{ ...edit, start: Math.max(start, edit.start), end: Math.min(end, edit.end) }];
   });
 
   const ids = new Set(args.edits.map((edit) => edit.id));
@@ -134,9 +135,32 @@ export function createReviewFragment(args: {
   const length = buildReviewTimeMap(duration, edits).at(-1)?.resultEnd ?? 0;
   if (length <= 0) return null;
   const offset = exactResult?.start ?? sourceFragmentOffset(fullMap, start);
+  const result = exactResult ?? { start: offset, end: offset + length };
+  // A transition can render on a borrowed cut shore or an inserted frame with no source width.
+  const projectedTransitions = new Set(
+    args.edits.some((edit) => edit.kind === 'transition')
+      ? planReviewCutTransitions(duration, args.edits)
+          .filter(
+            (plan) =>
+              (plan.standaloneSplice || plan.sourceSplit !== undefined) &&
+              plan.seam - plan.before < result.end &&
+              plan.seam + plan.after > result.start
+          )
+          .map((plan) => plan.id)
+      : []
+  );
+  for (const edit of args.edits) {
+    if (
+      edit.kind === 'transition' &&
+      projectedTransitions.has(edit.id) &&
+      !edits.some((entry) => entry.id === edit.id)
+    )
+      edits.push(edit);
+  }
+  if (projectedTransitions.size) edits.sort((left, right) => left.start - right.start);
   return {
     ...(exactResult ?? { start, end }),
-    result: exactResult ?? { start: offset, end: offset + length },
+    result,
     edits,
   };
 }

@@ -10,20 +10,20 @@
     {
       "id": "sniptale-lower-third",
       "path": "animations/lower-third.sniptale-animation.json",
-      "byteLength": 1125768,
-      "sha256": "4b25c244870d368632e9390c9c33dad1a619f448920d59857a15fce60803aab1"
+      "byteLength": 1130751,
+      "sha256": "b17b459cf113a64724ffe4eda1dfb8c8b5c2c7a5595dde6bafff81244d6b96bb"
     },
     {
       "id": "sniptale-chapters",
       "path": "animations/chapters.sniptale-animation.json",
-      "byteLength": 1204450,
-      "sha256": "a3e0a09b9f3b8480f1ffbe292996bb6d834dce7b6de8405049511b864414cea7"
+      "byteLength": 1193145,
+      "sha256": "5dd4bdd697fa9448c61c29a2644991ba4206932f7b20ab7871fcaf900ba5f156"
     },
     {
       "id": "sniptale-title",
       "path": "animations/title.sniptale-animation.json",
-      "byteLength": 1114026,
-      "sha256": "ef5c2089af74d188e9d723ff043f0409b07db7218ad9c88452b9ff3ac0f09d40"
+      "byteLength": 1123105,
+      "sha256": "b36c7f557c72d4d2329f85b86a91ce0d959a1432476a0f64b20377104636e3d5"
     },
     {
       "id": "sniptale-frame",
@@ -40,8 +40,8 @@
     {
       "id": "sniptale-arrow",
       "path": "animations/arrow.sniptale-animation.json",
-      "byteLength": 1835178,
-      "sha256": "8d7662b65baa97e0407219b121691e793a72dcb7b98d07fb38c08eded2cd13cd"
+      "byteLength": 562026,
+      "sha256": "79f181cc9688ba40a2c8f909ce676cf20720083d42dedc5879819b33367b4ed0"
     },
     {
       "id": "interview-tag",
@@ -64,8 +64,8 @@
     {
       "id": "sniptale-leader-labels",
       "path": "animations/leader-labels.sniptale-animation.json",
-      "byteLength": 526208,
-      "sha256": "d36fbf97defb0bcf8b9a560355228dcd6db4afbb3fa0d5277811da65e75f71eb"
+      "byteLength": 1210697,
+      "sha256": "d0dce7cc72a7200002e8f1e707228af11e5f8062fb42bd17e80769a0e50073c1"
     }
   ],
   "notices": [
@@ -107,7 +107,7 @@
     },
     {
       "path": "notices/opus-motion-reference-adaptations-identity.json",
-      "sha256": "c89b641a89acdbfef9355392558db7fe0b783ed98617ae2b1fcbdf82eb04ce98"
+      "sha256": "863886c4b03b013d12d5727ab04663e88a4e0b7eeac6b90b3fb80ae8c0b456ea"
     },
     {
       "path": "notices/opus-motion-caveat-NOTICE.txt",

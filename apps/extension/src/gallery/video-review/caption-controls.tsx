@@ -54,12 +54,18 @@ export function ReviewCaptionSceneControls(props: {
         label={translate('gallery.videoReview.captionsEnabled')}
         onChange={(enabled) => props.onChange({ ...settings, enabled })}
       />
-      {settings.enabled && (
-        <ReviewCaptionStyleControls
-          style={settings.style}
-          disabled={!!props.disabled}
-          onChange={(style) => props.onChange({ ...settings, style })}
-        />
+      {settings.enabled ? (
+        <div className="review-caption-dependent">
+          <ReviewCaptionStyleControls
+            style={settings.style}
+            disabled={!!props.disabled}
+            onChange={(style) => props.onChange({ ...settings, style })}
+          />
+        </div>
+      ) : (
+        <p className="review-caption-disabled-hint">
+          {translate('gallery.videoReview.captionsDisabledHint')}
+        </p>
       )}
     </div>
   );
@@ -87,11 +93,13 @@ export function ReviewFragmentCaptionControls(props: {
         }
       />
       {fragment.style && (
-        <ReviewCaptionStyleControls
-          style={fragment.style}
-          disabled={props.disabled}
-          onChange={(style) => props.onChange({ style })}
-        />
+        <div className="review-caption-dependent">
+          <ReviewCaptionStyleControls
+            style={fragment.style}
+            disabled={props.disabled}
+            onChange={(style) => props.onChange({ style })}
+          />
+        </div>
       )}
     </>
   );

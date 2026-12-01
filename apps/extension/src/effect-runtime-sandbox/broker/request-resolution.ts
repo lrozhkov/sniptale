@@ -1,6 +1,12 @@
-import { parseRuntimeAnimationFrame } from '../../contracts/effect-runtime/animation';
-import type { AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
+import {
+  ANIMATION_TEMPLATE_LIMITS,
+  type AnimationTemplate,
+} from '@sniptale/runtime-contracts/animation-template';
 
+import {
+  parseRuntimeAnimationFrame,
+  verifyRuntimeAnimationSource,
+} from '../../contracts/effect-runtime/animation';
 import { createEffectRuntimeAssetSelectionId } from '../../contracts/effect-runtime/immutable-refs';
 import {
   createEffectRuntimeFailure,
@@ -10,13 +16,15 @@ import {
 import {
   EFFECT_RUNTIME_PROTOCOL_VERSION,
   type EffectRuntimeCacheMissFailure,
+  type EffectRuntimeErrorCode,
   type EffectRuntimeFrameFailure,
   type EffectRuntimeFrameInputs,
   type EffectRuntimeRenderRequest,
+  type EffectRuntimeStartupFailureCode,
 } from '../../contracts/effect-runtime/types';
 import type { EffectRuntimeAssetSelectionCache } from './cache/asset-selections';
 import type { EffectRuntimeDocumentCache } from './cache/documents';
-import { verifyRuntimeAnimationSource } from '../../contracts/effect-runtime/animation';
+import type { EffectRuntimeDocumentVerifier } from './document-verifier';
 import { parseRenderDimensions } from './request-fields';
 
 export type EffectRuntimeRequestParseResult =
@@ -28,12 +36,31 @@ interface ResolveEffectRuntimeRequestPayloadParams {
   assetSelectionRef: { assets?: unknown; id: string };
   documentCache: EffectRuntimeDocumentCache;
   documentRef: { id: string; source?: string };
+  documentVerifier?: EffectRuntimeDocumentVerifier;
+  getCacheEpoch?: () => number;
   identity: ReturnType<typeof parseEffectRuntimeIdentity> & {};
   value: Record<string, unknown>;
 }
 
-function reject(value: unknown): EffectRuntimeRequestParseResult {
-  return { failure: createEffectRuntimeFailure(value, 'inputRejected'), ok: false };
+type DocumentResolution =
+  | { document: AnimationTemplate; ok: true }
+  | { code: 'cacheMiss'; ok: false }
+  | {
+      code: Exclude<EffectRuntimeErrorCode, 'cacheMiss'>;
+      ok: false;
+      startupFailureCode?: EffectRuntimeStartupFailureCode;
+    };
+
+function reject(
+  value: unknown,
+  code: Exclude<EffectRuntimeErrorCode, 'cacheMiss'> = 'inputRejected',
+  startupFailureCode?: EffectRuntimeStartupFailureCode
+): EffectRuntimeRequestParseResult {
+  const failure = createEffectRuntimeFailure(value, code);
+  return {
+    failure: startupFailureCode ? { ...failure, startupFailureCode } : failure,
+    ok: false,
+  };
 }
 
 function createCacheMiss(
@@ -45,20 +72,44 @@ function createCacheMiss(
 
 async function resolveDocument(
   ref: { id: string; source?: string },
-  cache: EffectRuntimeDocumentCache
-): Promise<{ document: AnimationTemplate } | 'cacheMiss' | null> {
+  cache: EffectRuntimeDocumentCache,
+  verifier: EffectRuntimeDocumentVerifier | undefined,
+  getCacheEpoch: (() => number) | undefined,
+  epoch: number | undefined
+): Promise<DocumentResolution> {
   if (ref.source === undefined) {
     const cached = cache.get(ref.id);
-    return cached ? { document: cached.document } : 'cacheMiss';
+    return cached ? { document: cached.document, ok: true } : { code: 'cacheMiss', ok: false };
   }
-  const document = await verifyRuntimeAnimationSource(ref.source, ref.id);
-  if (!document || !cache.set({ document, id: ref.id, source: ref.source })) return null;
-  return { document };
+  const existing = cache.get(ref.id);
+  if (existing?.source === ref.source) {
+    return { document: existing.document, ok: true };
+  }
+  if (ref.source.length > ANIMATION_TEMPLATE_LIMITS.jsonBytes) {
+    return { code: 'inputRejected', ok: false };
+  }
+  let document: AnimationTemplate | null;
+  if (verifier) {
+    const verified = await verifier.verify(ref.source, ref.id);
+    if (!verified.ok) return verified;
+    document = verified.document;
+  } else {
+    document = await verifyRuntimeAnimationSource(ref.source, ref.id);
+  }
+  if (getCacheEpoch && getCacheEpoch() !== epoch) {
+    return { code: 'stale', ok: false };
+  }
+  if (!document || !cache.set({ document, id: ref.id, source: ref.source })) {
+    return { code: 'inputRejected', ok: false };
+  }
+  return { document, ok: true };
 }
 
 async function resolveAssetSelection(params: {
   cache: EffectRuntimeAssetSelectionCache;
   document: AnimationTemplate;
+  epoch: number | undefined;
+  getCacheEpoch: (() => number) | undefined;
   identity: ResolveEffectRuntimeRequestPayloadParams['identity'];
   ref: { assets?: unknown; id: string };
 }): Promise<
@@ -68,6 +119,9 @@ async function resolveAssetSelection(params: {
   const expectedId = await createEffectRuntimeAssetSelectionId(
     params.document.resources.map(({ path, sha256 }) => ({ id: path, sha256 }))
   );
+  if (params.getCacheEpoch && params.getCacheEpoch() !== params.epoch) {
+    return reject(params.identity, 'stale');
+  }
   if (params.ref.id !== expectedId) return reject(params.identity);
   if (params.ref.assets === undefined && !params.cache.has(params.ref.id)) {
     return { failure: createCacheMiss(params.identity, 'assetSelection'), ok: false };
@@ -95,6 +149,7 @@ function createAcceptedRequest(args: {
   identity: ResolveEffectRuntimeRequestPayloadParams['identity'];
   inputFrames: EffectRuntimeFrameInputs;
   renderDimensions: { height: number; width: number };
+  sceneScale?: EffectRuntimeRenderRequest['sceneScale'];
   kind: EffectRuntimeRenderRequest['kind'];
   timing: Pick<EffectRuntimeRenderRequest, 'duration' | 'fps' | 'frameIndex' | 'progress' | 'time'>;
 }): EffectRuntimeRequestParseResult {
@@ -115,6 +170,7 @@ function createAcceptedRequest(args: {
       protocolVersion: EFFECT_RUNTIME_PROTOCOL_VERSION,
       renderHeight: args.renderDimensions.height,
       renderWidth: args.renderDimensions.width,
+      ...(args.sceneScale ? { sceneScale: args.sceneScale } : {}),
       width: args.dimensions.width,
       ...args.timing,
     },
@@ -135,14 +191,25 @@ function parseResolvedRequestFields(value: Record<string, unknown>, document: An
 export async function resolveEffectRuntimeRequestPayload(
   params: ResolveEffectRuntimeRequestPayloadParams
 ): Promise<EffectRuntimeRequestParseResult> {
-  const resolved = await resolveDocument(params.documentRef, params.documentCache);
-  if (resolved === 'cacheMiss') {
-    return { failure: createCacheMiss(params.identity, 'document'), ok: false };
+  const epoch = params.getCacheEpoch?.();
+  const resolved = await resolveDocument(
+    params.documentRef,
+    params.documentCache,
+    params.documentVerifier,
+    params.getCacheEpoch,
+    epoch
+  );
+  if (!resolved.ok) {
+    if (resolved.code === 'cacheMiss') {
+      return { failure: createCacheMiss(params.identity, 'document'), ok: false };
+    }
+    return reject(params.identity, resolved.code, resolved.startupFailureCode);
   }
-  if (!resolved) return reject(params.identity);
   const selection = await resolveAssetSelection({
     cache: params.assetSelectionCache,
     document: resolved.document,
+    epoch,
+    getCacheEpoch: params.getCacheEpoch,
     identity: params.identity,
     ref: params.assetSelectionRef,
   });

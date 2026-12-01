@@ -322,10 +322,10 @@
     "@iconify/utils"
   ],
   "appWorkspaceDependencies": {
-    "@sniptale/foundation": "0.5.2",
-    "@sniptale/platform": "0.5.2",
-    "@sniptale/runtime-contracts": "0.5.2",
-    "@sniptale/ui": "0.5.2"
+    "@sniptale/foundation": "0.5.3",
+    "@sniptale/platform": "0.5.3",
+    "@sniptale/runtime-contracts": "0.5.3",
+    "@sniptale/ui": "0.5.3"
   },
   "appDevDependencies": [
     "@crxjs/vite-plugin",

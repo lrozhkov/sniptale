@@ -6,7 +6,10 @@ import {
 import { createReviewRecordingRenderSource } from '../../workflows/video-review/recording-render';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { computeQuickEditSceneSize } from '../../features/video/review/advanced/scene';
-import { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditEffectiveState,
+} from '../../features/video/review/advanced/effective';
 import { createReviewTimeMap } from '../../features/video/review/timeline';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import {
@@ -150,7 +153,10 @@ export function useReviewLiveSeek(
     setPresented(null);
   }, []);
   const { advanced, snapshot, source, exporter, keyCues, clickCues } = state;
-  const edits = snapshot.document.edits;
+  const edits = useMemo(
+    () => resolveQuickEditEffectiveEdits(snapshot.document.edits, advanced.ui.mode),
+    [snapshot.document.edits, advanced.ui.mode]
+  );
   const map = useMemo(() => createReviewTimeMap(source.duration, edits), [source.duration, edits]);
   const input = useMemo(() => {
     if (!enabled || blocked || !exporter.index || !raster) return null;

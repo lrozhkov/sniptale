@@ -58,6 +58,62 @@ it('uses one stream and transfers exact planned samples without random-access de
   expect(f.samples.every((sample) => vi.mocked(sample.close).mock.calls.length === 1)).toBe(true);
 });
 
+it('bounds eager decoder requests and closes each stream before it opens the next', async () => {
+  const f = fixture();
+  const batches: number[][] = [];
+  f.sink.samplesAtTimestamps.mockImplementation(async function* (times) {
+    expect(f.closed).toHaveBeenCalledTimes(batches.length);
+    const requested: number[] = [];
+    for await (const time of times) requested.push(time);
+    batches.push(requested);
+    try {
+      for (const _time of requested) yield f.make(0);
+    } finally {
+      f.closed();
+    }
+  });
+  const plan = Array.from({ length: 7 }, (_, tick) => ({ tick, time: tick / 10 }));
+  const reader = createPresentationDecoder(f.sink, () => plan, f.controller.signal, {
+    maxSamplesPerStream: 3,
+  });
+  for (const entry of plan) {
+    const sample = await reader.read(entry.tick, entry.time);
+    expect(sample?.timestamp).toBe(0);
+    sample?.close();
+  }
+  await reader.dispose();
+  expect(batches).toEqual([[0, 0.1, 0.2], [0.3, 0.4, 0.5], [0.6]]);
+  expect(f.closed).toHaveBeenCalledTimes(3);
+  expect(f.sink.getSample).not.toHaveBeenCalled();
+});
+
+it('does not open another stream when cancellation arrives during window release', async () => {
+  const f = fixture();
+  const entered = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  f.sink.samplesAtTimestamps.mockImplementation(async function* (times) {
+    try {
+      for await (const time of times) yield f.make(time);
+    } finally {
+      entered.resolve();
+      await release.promise;
+      f.closed();
+    }
+  });
+  const reader = createPresentationDecoder(f.sink, () => f.plan, f.controller.signal, {
+    maxSamplesPerStream: 1,
+  });
+  (await reader.read(1, 0.1))?.close();
+  const result = expect(reader.read(2, 0.2)).rejects.toThrow();
+  await entered.promise;
+  f.controller.abort();
+  await reader.dispose();
+  release.resolve();
+  await result;
+  expect(f.sink.samplesAtTimestamps).toHaveBeenCalledOnce();
+  expect(f.closed).toHaveBeenCalledOnce();
+});
+
 it('releases skipped planned frames and preserves backward endpoint reads', async () => {
   const f = fixture();
   const reader = f.open();

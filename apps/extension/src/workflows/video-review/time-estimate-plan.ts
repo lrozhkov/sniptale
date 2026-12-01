@@ -1,6 +1,7 @@
 import {
   hasQuickEditMotionBlur,
   quickEditMotionBlurCameras,
+  quickEditMotionBlurKeyRanges,
 } from '../../features/video/review/advanced/motion-blur';
 import type { VideoProjectExportTimeEstimate } from '../../features/video/project/types/export';
 import {
@@ -23,10 +24,15 @@ export function planReviewExportTime(args: {
   for (const region of args.zoomRegions) {
     boundaries.push(
       region.start - args.fragmentOffset,
-      region.end - args.fragmentOffset,
       region.start + region.enter.duration - args.fragmentOffset,
-      region.end - region.exit.duration - args.fragmentOffset
+      region.end - region.exit.duration - args.fragmentOffset,
+      region.end - args.fragmentOffset
     );
+  }
+  if (blurEnabled) {
+    for (const range of quickEditMotionBlurKeyRanges(args.zoomRegions)) {
+      boundaries.push(range.start - args.fragmentOffset, range.end - args.fragmentOffset);
+    }
   }
   for (const transition of args.transitions)
     boundaries.push(transition.seam - transition.before, transition.seam + transition.after);

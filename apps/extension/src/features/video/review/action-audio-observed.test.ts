@@ -300,3 +300,102 @@ it('plays only observed repeats for an unknown keyboard onset and keeps anonymou
   expect(cues.map((cue) => cue.start)).toEqual([1.000001, 1.000101]);
   expect(cues.every((cue) => cue.ref.id === 'unknown')).toBe(true);
 });
+
+it('preserves recorded typing cadence and keyboard repeats on anchored slices without synthetic fallback', async () => {
+  const { attachReviewMarkerVisualAnchor } = await import('./interaction-timeline');
+  const typingMarker = attachReviewMarkerVisualAnchor(
+    {
+      ref: { kind: 'signal' as const, id: 'typing-anchored' },
+      eventType: 'typing',
+      timeDomain: 'result' as const,
+      start: 1,
+      end: 6,
+      observed: true,
+      recordingCadence: {
+        onsets: [
+          encodeRecordingEventCadence(
+            'exact',
+            [1_100_000, 1_500_000, 2_500_000, 3_500_000, 5_200_000]
+          ),
+        ],
+        repeats: [],
+      },
+    },
+    [{ start: 1, end: 6, offset: 0, rate: 1 }]
+  );
+  // Cut [2, 4] removes 2.5 and 3.5; 2s Freeze at source 5 leaves silent gap [3, 5] and shifts 5.2 -> 5.2.
+  const segments = buildReviewTimeMap(10, [
+    { id: 'c1', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    {
+      id: 'f1',
+      kind: 'freeze',
+      start: 5,
+      end: 5,
+      requestedStart: 5,
+      requestedEnd: 5,
+      duration: 2,
+      frameTime: 4.98,
+      frameDuration: 0.04,
+    },
+  ]);
+  const typingPlan = buildReviewActionAudioPlan({
+    markers: [typingMarker],
+    applied: true,
+    settings: [
+      {
+        ref: { kind: 'signal', id: 'typing-anchored' },
+        enabled: true,
+        presetId: 'typing-recorded-v2',
+        volume: 0.5,
+        offset: 0,
+      },
+    ],
+    segments,
+  });
+  const typingCues = [
+    ...iterateReviewActionAudioCues(typingPlan, { start: 0, end: typingPlan.duration }),
+  ].flat();
+  expect(typingCues.map((cue) => Number(cue.start.toFixed(3)))).toEqual([1.1, 1.5, 5.2]);
+  // Must use recorded cue identity, never synthetic typing-natural-v1.
+  expect(typingCues.every((cue) => cue.id.includes('typing-recorded-v2'))).toBe(true);
+
+  const keyMarker = attachReviewMarkerVisualAnchor(
+    {
+      ref: { kind: 'action' as const, id: 'key-anchored' },
+      eventType: 'KEY',
+      target: 'A',
+      timeDomain: 'result' as const,
+      start: 1,
+      end: 5,
+      observed: true,
+      keyboardAttack: { id: 'key-anchored:down', time: 1.1 },
+      recordingCadence: {
+        onsets: [],
+        repeats: [encodeRecordingEventCadence('rep', [1_400_000, 2_500_000, 4_300_000])],
+      },
+    },
+    [{ start: 1, end: 5, offset: 0, rate: 1 }]
+  );
+  const keyPlan = buildReviewActionAudioPlan({
+    markers: [keyMarker],
+    applied: true,
+    settings: [
+      {
+        ref: { kind: 'action', id: 'key-anchored' },
+        enabled: true,
+        presetId: 'keyboard-recorded-v2',
+        includeRepeats: true,
+        volume: 0.5,
+        offset: 0,
+      },
+    ],
+    segments: buildReviewTimeMap(10, [
+      { id: 'c1', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+    ]),
+  });
+  const keyCues = [
+    ...iterateReviewActionAudioCues(keyPlan, { start: 0, end: keyPlan.duration }),
+  ].flat();
+  // Attack 1.1, repeat 1.4, and repeat 4.3 (-> 2.3) survive; cut repeat 2.5 is omitted.
+  expect(keyCues.map((cue) => Number(cue.start.toFixed(3)))).toEqual([1.1, 1.4, 2.3]);
+});

@@ -1,7 +1,11 @@
 import { expect, test } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
-import { addReviewFocus, seedReviewVideo } from '../support/quick-editor-media-fixture';
+import {
+  addReviewFocus,
+  seedReviewVideo,
+  seedReviewWebcamBundle,
+} from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
 for (const variant of [
@@ -162,4 +166,112 @@ for (const variant of [
       }
     }
   );
+}
+
+for (const { locale, theme, width, height } of [
+  { locale: 'en', theme: 'dark', width: 1280, height: 560 },
+  { locale: 'ru', theme: 'light', width: 1280, height: 560 },
+  { locale: 'en', theme: 'light', width: 1920, height: 900 },
+] as const) {
+  test(`camera Retry and playback Dismiss stay reachable at ${width}x${height} ${locale}`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width, height });
+    const host = await startHostServer();
+    const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': locale, 'sniptale-theme-preference': theme },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewWebcamBundle(page);
+      const cameraBytes = await page.evaluate(async () => {
+        const root = await navigator.storage.getDirectory();
+        const assets = await root.getDirectoryHandle('sniptale-assets');
+        const objects = await assets.getDirectoryHandle('objects');
+        const camera = await objects.getFileHandle('webcam-clock-asset');
+        const bytes = new Uint8Array(await (await camera.getFile()).arrayBuffer());
+        await objects.removeEntry('webcam-clock-asset');
+        return [...bytes];
+      });
+      await page.reload();
+      await page
+        .getByRole('button', { name: /: Screen$/u })
+        .first()
+        .click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
+        .click();
+      const recovery = dialog.locator('[data-ui="gallery.videoReview.previewNotices"]');
+      const feedback = dialog.locator('[data-ui="gallery.videoReview.feedback"]');
+      await expect(recovery).toContainText(label('gallery.videoReview.webcamFailed'));
+      const video = dialog.locator('[data-ui="gallery.videoReview.stage"] video').first();
+      await video.evaluate((node: HTMLVideoElement) => {
+        const load = node.load.bind(node);
+        node.load = () => {
+          node.dataset['proofReloaded'] = 'true';
+        };
+        Object.defineProperty(node, 'error', { configurable: true, value: { code: 3 } });
+        node.addEventListener(
+          'proof-restore-native-video',
+          () => {
+            node.load = load;
+            Reflect.deleteProperty(node, 'error');
+          },
+          { once: true }
+        );
+        node.dispatchEvent(new Event('error'));
+      });
+      await expect(video).toHaveAttribute('data-proof-reloaded', 'true');
+      await video.dispatchEvent('error');
+      await expect(feedback).toContainText(label('gallery.videoReview.playbackFailed'));
+      const retry = recovery.getByRole('button', {
+        name: label('gallery.videoReview.retry'),
+        exact: true,
+      });
+      const dismiss = feedback.getByRole('button', {
+        name: label('gallery.videoReview.dismissFeedback'),
+        exact: true,
+      });
+      const hit = (button: typeof retry) =>
+        button.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          return node.contains(
+            document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+          );
+        });
+      const retryBox = (await recovery.boundingBox())!;
+      const dismissBox = (await feedback.boundingBox())!;
+      expect.soft(dismissBox.y).toBeGreaterThanOrEqual(retryBox.y + retryBox.height - 1);
+      expect(await hit(retry)).toBe(true);
+      expect(await hit(dismiss)).toBe(true);
+      await page.screenshot({
+        path: info.outputPath('camera-and-playback-notices.png'),
+        fullPage: false,
+      });
+      await dismiss.click();
+      await expect(feedback).toHaveCount(0);
+      await expect(retry).toBeVisible();
+      await page.evaluate(async (bytes) => {
+        const root = await navigator.storage.getDirectory();
+        const assets = await root.getDirectoryHandle('sniptale-assets');
+        const objects = await assets.getDirectoryHandle('objects');
+        const camera = await objects.getFileHandle('webcam-clock-asset', { create: true });
+        const writer = await camera.createWritable();
+        await writer.write(Uint8Array.from(bytes));
+        await writer.close();
+      }, cameraBytes);
+      await retry.click();
+      await expect(recovery).toHaveCount(0);
+      await video.dispatchEvent('proof-restore-native-video');
+      await expect(dialog.locator('[data-ui="gallery.videoReview.previewSettings"]')).toBeEnabled();
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
 }

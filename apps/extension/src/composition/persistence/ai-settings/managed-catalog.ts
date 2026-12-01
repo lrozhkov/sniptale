@@ -21,6 +21,8 @@ import { reconcileManagedCatalog, type CatalogModelObservation } from './catalog
 
 const REFRESH_PERIOD_MS = 24 * 60 * 60 * 1000;
 const FAILED_REFRESH_COOLDOWN_MS = 5 * 60 * 1000;
+// Advance after a parser change that can make previously cached facts unusable.
+const CATALOG_REFRESH_VERSION = 1;
 
 export interface AICatalogRefreshToken {
   providerId: string;
@@ -71,12 +73,13 @@ export async function admitCatalogRefresh(
   const state = await readCatalogState();
   const provider = state.providers.find((entry) => entry.id === providerId);
   if (!state.ready || !provider?.incarnation || provider.enabled === false) return null;
-  if (
-    !explicit &&
-    (provider.management !== 'automatic' ||
-      now - (provider.catalogUpdatedAt ?? -Infinity) < REFRESH_PERIOD_MS ||
-      now - (provider.lastRefreshAttemptAt ?? -Infinity) < FAILED_REFRESH_COOLDOWN_MS)
-  )
+  const recentlyRefreshed =
+    provider.catalogSuccessVersion === CATALOG_REFRESH_VERSION &&
+    now - (provider.catalogUpdatedAt ?? -Infinity) < REFRESH_PERIOD_MS;
+  const recentlyAttempted =
+    provider.catalogAttemptVersion === CATALOG_REFRESH_VERSION &&
+    now - (provider.lastRefreshAttemptAt ?? -Infinity) < FAILED_REFRESH_COOLDOWN_MS;
+  if (!explicit && (provider.management !== 'automatic' || recentlyRefreshed || recentlyAttempted))
     return null;
   const generation = crypto.randomUUID();
   const token: AICatalogRefreshToken = {
@@ -87,7 +90,12 @@ export async function admitCatalogRefresh(
     generation,
     scope: await createAIProviderDestinationBinding(provider),
   };
-  const next = { ...provider, lastRefreshAttemptAt: now, refreshGeneration: generation };
+  const next = {
+    ...provider,
+    catalogAttemptVersion: CATALOG_REFRESH_VERSION,
+    lastRefreshAttemptAt: now,
+    refreshGeneration: generation,
+  };
   await browserStorage.local.set(
     {
       [AI_PROVIDERS_KEY]: state.providers.map((entry) => (entry.id === providerId ? next : entry)),
@@ -207,7 +215,9 @@ export async function commitCatalogRefresh(
     ...provider,
     refreshGeneration: undefined,
     observation,
-    ...(outcome.kind === 'catalog' && outcome.complete ? { catalogUpdatedAt: now } : {}),
+    ...(outcome.kind === 'catalog' && outcome.complete
+      ? { catalogUpdatedAt: now, catalogSuccessVersion: provider.catalogAttemptVersion }
+      : {}),
   };
   await browserStorage.local.set(
     {

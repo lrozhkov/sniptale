@@ -1,5 +1,5 @@
 import { browserRuntime } from '@sniptale/platform/browser/runtime';
-import { createMaintenanceLogEntry } from './maintenance-log-model';
+import { createMaintenanceLogEntry, maintenanceLogJsonl } from './maintenance-log-model';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createMaintenanceLog, MAINTENANCE_LOG_STORAGE_KEY as KEY } from './maintenance-log';
@@ -36,6 +36,33 @@ it('persists a bounded event, reads without writes and reloads inside the cross-
   expect(await f.log.read()).toHaveLength(2);
   expect(f.area.set).toHaveBeenCalledTimes(2);
   expect(JSON.stringify(await f.log.read())).not.toContain('undefined');
+});
+it('retains bounded replay measurements and distinguishes two reasons with the same counts', async () => {
+  const f = fixture();
+  const input = {
+    operation: 'physical-delete',
+    code: 'replay-blocked',
+    counts: { intents: 3, candidates: 2, retained: 2 },
+    lockWaitMs: 4,
+    lockHoldMs: 13,
+    idbMs: 6,
+    opfsMs: 7,
+  } as const;
+  const idb = {
+    ...input,
+    invalidReason: 'idb-invalid-row',
+    invalidStore: 'asset_refs',
+  } as const;
+  const opfs = { ...input, invalidReason: 'opfs-inconsistent-ready-claim' } as const;
+  await expect(f.log.append(idb)).resolves.toBe(true);
+  await expect(f.log.append(opfs)).resolves.toBe(true);
+  await expect(f.log.append({ ...idb, idbMs: -1 })).resolves.toBe(false);
+  await expect(f.log.append({ ...idb, operation: 'trash' })).resolves.toBe(false);
+  const rows = await f.log.read();
+  expect(rows).toMatchObject([idb, opfs]);
+  const exportText = maintenanceLogJsonl(rows);
+  expect(exportText).toContain('"invalidStore":"asset_refs"');
+  expect(exportText).toContain('"opfsMs":7');
 });
 it('does not turn storage failure or erasure refusal into maintenance failure', async () => {
   const f = fixture();

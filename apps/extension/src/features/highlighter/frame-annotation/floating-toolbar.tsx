@@ -27,7 +27,7 @@ function commandLabels() {
 export function FrameAnnotationToolbarEffectButton(props: {
   effectMode: EffectMode;
   label?: string | undefined;
-  anchorRef?: React.RefObject<HTMLButtonElement | null>;
+  anchorRef?: React.Ref<HTMLButtonElement>;
   onClick: (event: React.MouseEvent) => void;
   onMouseDown: (event: React.MouseEvent) => void;
   onSelect: (mode: EffectMode, event: React.MouseEvent) => void;

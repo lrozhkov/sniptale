@@ -142,6 +142,7 @@ export function TourNarrationAI({
       )}
       <NarrationVoiceParameters
         catalog={catalog}
+        loading={!catalog && !selection.configurationFailed}
         profile={profile}
         disabled={busy || disabled}
         busy={busy}
@@ -162,11 +163,6 @@ export function TourNarrationAI({
         }}
         t={t}
       />
-      {!catalog && !selection.configurationFailed && (
-        <p role="status" className="sr-only">
-          {t('scenario.editor.loading')}
-        </p>
-      )}
       {selection.configurationFailed && (
         <p role="alert" className="guide-inspector-hint">
           {t('scenario.editor.guideAiConfigurationFailed')}
@@ -305,6 +301,7 @@ export function TourNarrationAI({
 /** Voice parameter presentation reuses the configured selector without owning catalog or attempt lifetime. */
 function NarrationVoiceParameters({
   catalog,
+  loading,
   profile,
   disabled,
   busy,
@@ -314,6 +311,7 @@ function NarrationVoiceParameters({
   t,
 }: {
   catalog: AIModelCatalogPayload | null;
+  loading: boolean;
   profile: Profile | null;
   disabled: boolean;
   busy: boolean;
@@ -328,16 +326,15 @@ function NarrationVoiceParameters({
   return (
     <fieldset disabled={disabled} className="min-w-0 space-y-2">
       <InspectorParameterRow stacked label={t('gallery.videoReview.speechSynthesisModel')}>
-        {catalog && (
-          <AIModelSelector
-            models={catalog.models}
-            providers={catalog.providers}
-            selectedModelId={profile?.modelId ?? null}
-            onSelect={onSelectModel}
-            onOpen={onOpenModels}
-            disabled={disabled}
-          />
-        )}
+        <AIModelSelector
+          loading={loading}
+          models={catalog?.models ?? []}
+          providers={catalog?.providers ?? []}
+          selectedModelId={profile?.modelId ?? null}
+          onSelect={onSelectModel}
+          onOpen={onOpenModels}
+          disabled={disabled}
+        />
       </InspectorParameterRow>
       {profile && (
         <>

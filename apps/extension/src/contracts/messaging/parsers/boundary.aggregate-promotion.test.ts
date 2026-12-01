@@ -20,6 +20,29 @@ it('parses strict aggregate promotion requests and responses', () => {
   ).toEqual({ result: 'promoted', success: true });
 });
 
+it.each([{ ids: [] }, { ids: ['recording-alias', 'asset-alias'] }])(
+  'accepts a scoped promotion result %#',
+  ({ ids }) => {
+    const response = { promotedMediaIds: ids, result: 'promoted', success: true };
+    expect(
+      parseRuntimeResponseForMessage(MessageType.PROMOTE_AGGREGATE_TO_LIBRARY, response)
+    ).toEqual(response);
+  }
+);
+
+it.each([{ ids: null }, { ids: 'recording-alias' }, { ids: [null] }, { ids: [123] }])(
+  'rejects invalid promotion result %#',
+  ({ ids }) => {
+    expect(() =>
+      parseRuntimeResponseForMessage(MessageType.PROMOTE_AGGREGATE_TO_LIBRARY, {
+        promotedMediaIds: ids,
+        result: 'promoted',
+        success: true,
+      })
+    ).toThrow();
+  }
+);
+
 it.each([
   { aggregate: { id: '', kind: 'image' }, type: MessageType.PROMOTE_AGGREGATE_TO_LIBRARY },
   {

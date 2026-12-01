@@ -848,3 +848,199 @@ it('uses prepared archived cursor points for the recorded drag path instead of a
     expect.arrayContaining([expect.objectContaining({ time: 0.5, x: 0.9, y: 0.2 })])
   );
 });
+
+it('preserves visualAnchor phase, gaps and recorded cadence in Montage v57 audio and gesture feedback', async () => {
+  const { applyVideoProjectMutationPatch } = await import('../project/mutation');
+  const { iterateReviewActionAudioCues } = await import('./action-audio');
+  const { encodeRecordingEventCadence } = await import('../project/recording-events/records');
+  const { attachRecordingEventGroups } = await import('../project/recording-events/project-facts');
+  const base = createVideoProjectFromRecording({
+    recordingId: 'rec-v57',
+    filename: 'rec.webm',
+    width: 1280,
+    height: 720,
+    duration: 10,
+    mimeType: 'video/webm',
+    size: 1024,
+    recordingSignals: [
+      {
+        id: 'typing-1',
+        kind: 'typing',
+        startTime: 1,
+        endTime: 3,
+        point: null,
+        data: {},
+      },
+    ],
+    sourceNormalizedActionEvents: [],
+  });
+  const clip = base.clips.find((item) => item.type === 'VIDEO')!;
+  if (clip.type !== 'VIDEO' || !clip.sourceInstanceId) throw new Error('Missing video clip');
+  const { default: eventsFixture } = await import('../project/recording-events/fixtures.json');
+  const { isRecordingEventsDescriptor } = await import('../project/recording-events/records');
+  if (!isRecordingEventsDescriptor(eventsFixture.descriptor))
+    throw new Error('Invalid recording events fixture.');
+  const descriptor = eventsFixture.descriptor;
+  const v57 = applyVideoProjectMutationPatch(base, {
+    clips: [{ ...clip, sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 } }],
+    actionFeedback: [
+      {
+        ...base.actionFeedback![0]!,
+        events: descriptor,
+        settings: [
+          {
+            ref: { kind: 'signal', id: 'typing-1' },
+            enabled: true,
+            presetId: 'typing-recorded-v2',
+            volume: 0.5,
+            offset: 0,
+          },
+        ],
+      },
+    ],
+    sourceInteractionDocuments: [
+      {
+        id: 'doc-v57',
+        binding: { assetId: clip.assetId, sourceInstanceId: clip.sourceInstanceId },
+        cursorMotions: [],
+        cursorEnabled: true,
+        keyboardEnabled: true,
+        mouseEnabled: true,
+        timeline: {
+          presses: [],
+          overrides: [
+            {
+              ref: { kind: 'signal', id: 'typing-1' },
+              timeDomain: 'result',
+              start: 1.0,
+              end: 3.0,
+              enabled: true,
+              sourceRange: { start: 1.0, end: 3.0 },
+              // Scenario E: rate 1 on [1, 2] (phase 0..1), rate 2 -> 0.5x phase on [2, 4] (phase 1..2).
+              visualAnchor: [
+                { start: 1.0, end: 2.0, offset: 0, rate: 1 },
+                { start: 2.0, end: 4.0, offset: 1.0, rate: 2 },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  });
+  const prepared = attachRecordingEventGroups(v57, { start: 0, end: 10 }, [
+    {
+      recordingId: 'rec-v57',
+      sourceInstanceId: clip.sourceInstanceId,
+      eventStreamId: descriptor.eventStreamId,
+      descriptor,
+      writerGeneration: 'gen-1',
+      actions: [],
+      signals: [
+        {
+          id: 'typing-1',
+          kind: 'typing',
+          startTime: 1,
+          endTime: 3,
+          point: null,
+          data: {},
+        },
+      ],
+      cadence: new Map([
+        [
+          JSON.stringify(['signal', 'typing-1']),
+          {
+            onsets: [encodeRecordingEventCadence('typing-1', [1_200_000, 2_500_000])],
+            repeats: [],
+          },
+        ],
+      ]),
+    },
+  ]);
+  const plan = buildProjectActionAudioPlan(prepared);
+  const cues = [...iterateReviewActionAudioCues(plan, { start: 0, end: 10 })].flat();
+  // Attack at 1.2s (phase 0.2) -> result 1.2s; attack at 2.5s (phase 1.5) -> 2.0 + (1.5 - 1.0) * 2 = 3.0s.
+  expect(cues.map((cue) => Number(cue.start.toFixed(3)))).toEqual([1.2, 3.0]);
+});
+
+it('uses binary search over sorted run clips in evaluateProjectGestureFeedback and skips inactive styles', () => {
+  const project = fixture();
+  const baseClip = project.clips.find((clip) => clip.type === 'VIDEO')!;
+  if (baseClip.type !== 'VIDEO') throw new Error('Missing video clip');
+  const clipCount = 24;
+  const rawClips = Array.from({ length: clipCount }, (_, i) => ({
+    ...baseClip,
+    id: `g-clip-${i}`,
+    startTime: i,
+    duration: 1,
+    sourceStart: i,
+    sourceDuration: 1,
+    sourceInteractionTiming: { time: i, sourceTime: i, rate: 1 },
+  }));
+  project.duration = clipCount;
+  project.sourceInteractionDocuments = [
+    {
+      id: 'doc-gesture',
+      binding: { assetId: baseClip.assetId, sourceInstanceId: baseClip.sourceInstanceId! },
+      cursorMotions: [],
+      cursorEnabled: false,
+      keyboardEnabled: true,
+      mouseEnabled: true,
+      feedback: {
+        settings: [],
+        gestureStyles: [
+          { ...patchReviewClicks([], ['c-late'], { effect: 'ripple', before: 0, after: 0.5 })[0]! },
+        ],
+      },
+      timeline: {
+        presses: [
+          {
+            id: 'c-late',
+            family: 'mouse',
+            timeDomain: 'result',
+            start: 22.1,
+            end: 22.5,
+            visualAnchor: [{ start: 22.1, end: 22.5, offset: 0, rate: 1 }],
+            label: 'Click',
+            button: 0,
+            x: 0.5,
+            y: 0.5,
+          },
+        ],
+        overrides: [],
+      },
+    },
+  ];
+  project.actionFeedback = [];
+  let clipStartReads = 0;
+  project.clips = rawClips.map(
+    (clip) =>
+      new Proxy(clip, {
+        get(target, prop, receiver) {
+          if (prop === 'startTime') clipStartReads += 1;
+          return Reflect.get(target, prop, receiver);
+        },
+      })
+  );
+  // Prime cached plan, then verify per-frame lookup is O(log clips), not O(clips).
+  expect(evaluateProjectGestureFeedback(project, 22.2)).toHaveLength(1);
+  clipStartReads = 0;
+  expect(evaluateProjectGestureFeedback(project, 22.2)).toHaveLength(1);
+  expect(clipStartReads).toBeLessThan(15);
+
+  // When all gesture styles are off, preparation skips feedback run scans.
+  const inactiveProject = {
+    ...project,
+    sourceInteractionDocuments: [
+      {
+        ...project.sourceInteractionDocuments[0]!,
+        feedback: {
+          settings: [],
+          gestureStyles: [{ ...patchReviewClicks([], ['c-late'], { effect: 'off' })[0]! }],
+        },
+      },
+    ],
+  };
+  clipStartReads = 0;
+  expect(evaluateProjectGestureFeedback(inactiveProject, 22.2)).toEqual([]);
+  expect(clipStartReads).toBe(0);
+});

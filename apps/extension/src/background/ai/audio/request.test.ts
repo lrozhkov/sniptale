@@ -414,6 +414,29 @@ it('sends explicit PCM once and wraps the exact 24 kHz mono payload in WAV', asy
   expect(new DataView(bytes.buffer).getUint32(24, true)).toBe(24_000);
 });
 
+it('stages only the samples when an admitted PCM response already contains a WAV', async () => {
+  const samples = Uint8Array.of(68, 0, 0, 0, 6, 0);
+  const wav = new Uint8Array(await wrapPcmWav(samples).arrayBuffer());
+  const payload = new Uint8Array(wav.length + 12);
+  payload.set(wav);
+  payload.set(new TextEncoder().encode('C2PA'), wav.length);
+  payload.set([255, 127, 255, 127], wav.length + 8);
+  const view = new DataView(payload.buffer);
+  view.setUint32(4, payload.length - 8, true);
+  view.setUint32(wav.length + 4, 4, true);
+  const fetchMock = vi.fn<typeof fetch>(
+    async () => new Response(payload, { headers: { 'Content-Type': 'audio/pcm' } })
+  );
+  vi.stubGlobal('fetch', fetchMock);
+
+  const result = await run(pcmRequest, pcmConfig);
+
+  expect(fetchMock).toHaveBeenCalledOnce();
+  if (result.kind !== 'audio') throw new Error('Expected WAV');
+  expect(result.blob.type).toBe('audio/wav');
+  expect(new Uint8Array(await result.blob.arrayBuffer())).toEqual(wav);
+});
+
 it.each([
   '',
   'application/json',

@@ -36,7 +36,9 @@ const item: MediaLibraryItem = {
 };
 let root: ReturnType<typeof createRoot>;
 let host: HTMLDivElement;
-let select: ReturnType<typeof vi.fn<(selection: AudioLibrarySelectionValue) => Promise<void>>>;
+let select: ReturnType<
+  typeof vi.fn<(selection: AudioLibrarySelectionValue) => Promise<void> | undefined>
+>;
 let beforePreview: ReturnType<typeof vi.fn<() => void>>;
 let close: ReturnType<typeof vi.fn<() => void>>;
 beforeEach(() => {
@@ -136,6 +138,19 @@ it('keeps the picker and selected file available after preparation refusal', asy
   );
   await click('gallery.videoReview.musicAdd: Original.wav');
   expect(select).toHaveBeenLastCalledWith({ kind: 'library', id: 'selected' });
+  expect(document.querySelector('dialog')).toBeNull();
+});
+
+it('allows retry when the running operation refuses a selection without starting', async () => {
+  await mount();
+  select.mockReturnValueOnce(undefined);
+  await click('gallery.videoReview.musicAdd: Original.wav');
+  expect(document.querySelector('dialog')).not.toBeNull();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    'gallery.videoReview.musicFailed'
+  );
+  await click('gallery.videoReview.musicAdd: Original.wav');
+  expect(select).toHaveBeenCalledTimes(2);
   expect(document.querySelector('dialog')).toBeNull();
 });
 

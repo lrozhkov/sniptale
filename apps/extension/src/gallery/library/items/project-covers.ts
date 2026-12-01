@@ -2,10 +2,10 @@ import { getVideoProject, getProjectAsset } from '../../../composition/persisten
 import { getMediaAssetBlob } from '../../../composition/persistence/media-library';
 import { getRecording } from '../../../composition/persistence/recordings';
 import {
-  getScenarioAsset,
-  getScenarioProjectEntry,
+  readCommittedScenarioAsset,
+  readCommittedScenarioCurrentDocument,
 } from '../../../composition/persistence/scenario/projects';
-import { getScenarioAssetBlob } from '../../../composition/persistence/scenario/store/public';
+import { readCommittedScenarioAssetBlob } from '../../../composition/persistence/scenario/store/public';
 import { createProjectCoverService } from '../../../workflows/project-covers';
 import type { GalleryItem } from './types';
 
@@ -14,9 +14,9 @@ const covers = createProjectCoverService({
   getProjectAsset,
   getMediaAssetBlob,
   getRecording,
-  getScenarioAsset,
-  getScenarioProjectEntry,
-  getScenarioAssetBlob,
+  getScenarioAsset: readCommittedScenarioAsset,
+  getScenarioProjectEntry: readCommittedScenarioCurrentDocument,
+  getScenarioAssetBlob: readCommittedScenarioAssetBlob,
 });
 
 /** Maps Gallery availability and revision to a disposable project cover request. */

@@ -5,6 +5,7 @@ import { createVideoReviewSession } from './session';
 import type { ReviewOperation } from '../../features/video/review/types';
 import { saveReviewSpeechTranscript } from './speech-publication';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
+import { parseReviewOperation } from '../../features/video/review/validation';
 
 const annotation = { id: 'a', text: 'Comment', anchor: { kind: 'point' as const, time: 1 } };
 it('reads an exact retained operation across Undo without writes; unavailable storage is not absence', async () => {
@@ -51,6 +52,74 @@ function initial(): VideoWorkspaceSnapshot {
     draft: null,
   };
 }
+
+it('keeps only admitted same-duration operations through the initial session clone and first edit', async () => {
+  const snapshot = initial();
+  const duration = snapshot.workspace.source.duration;
+  const note = (id: string) => ({
+    id,
+    at: 1,
+    target: 'annotation' as const,
+    before: null,
+    after: { ...annotation, id },
+  });
+  const admitted = parseReviewOperation(note('admitted'), duration)!;
+  const otherDuration = parseReviewOperation(note('other-duration'), duration + 1)!;
+  const external = Object.freeze(note('external'));
+  const raw = note('raw');
+  snapshot.workspace.history = [admitted, otherDuration, external, raw];
+  snapshot.workspace.cursor = snapshot.workspace.history.length;
+  snapshot.draft = {
+    aggregateId: snapshot.workspace.aggregateId,
+    revision: 1,
+    annotation: { ...annotation, id: 'draft' },
+    before: null,
+    updatedAt: 2,
+  };
+  const write = vi.fn(async () => snapshot);
+  const session = createVideoReviewSession(snapshot, {
+    readVideoWorkspace: write,
+    commitVideoWorkspace: write,
+    moveVideoWorkspaceHistory: write,
+    saveVideoWorkspaceAdvanced: write,
+    saveVideoWorkspaceDraft: write,
+    saveVideoWorkspaceSnapshot: write,
+  });
+  try {
+    const opened = session.getSnapshot().snapshot;
+    expect(opened.workspace.history).not.toBe(snapshot.workspace.history);
+    expect(opened.workspace.history[0]).toBe(admitted);
+    for (const [index, operation] of [otherDuration, external, raw].entries()) {
+      expect(opened.workspace.history[index + 1]).toEqual(operation);
+      expect(opened.workspace.history[index + 1]).not.toBe(operation);
+    }
+    snapshot.workspace.source.width = 800;
+    snapshot.draft.annotation.text = 'Changed after opening';
+    raw.after.text = 'Changed after opening';
+    expect(opened.workspace.source.width).toBe(640);
+    expect(opened.draft?.annotation.text).toBe(annotation.text);
+    expect(opened.workspace.history[3]).toMatchObject({ after: { text: annotation.text } });
+
+    session.setAutosaveEnabled(false);
+    const firstEdit: ReviewOperation = {
+      id: 'local-audio',
+      at: 2,
+      target: 'sourceAudio',
+      before: { muted: false, volume: 1 },
+      after: { muted: true, volume: 1 },
+    };
+    await session.commit(firstEdit);
+    const edited = session.getSnapshot();
+    expect(edited).toMatchObject({ dirty: true, error: null });
+    expect(edited.snapshot.workspace.cursor).toBe(5);
+    expect(edited.snapshot.workspace.history[0]).toBe(admitted);
+    expect(edited.snapshot.workspace.history.at(-1)).toEqual(firstEdit);
+    expect(edited.document.advancedContent.audio.original).toEqual(firstEdit.after);
+    expect(write).not.toHaveBeenCalled();
+  } finally {
+    await session.dispose();
+  }
+});
 
 it('consumes a local draft in the same history buffer and publishes one coherent snapshot', async () => {
   const snapshot = initial();

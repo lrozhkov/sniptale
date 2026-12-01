@@ -75,9 +75,15 @@ it.each(['sniptale-title', 'sniptale-leader-labels'])(
     const entry = manifest.documents.find((entry) => entry.id === id)!;
     const source = readFileSync(`apps/extension/public/video-effects/${entry.path}`, 'utf8');
     const document = readEffectPresentationDocument(source).document!;
-    // The shared UI supplies labels and icons for these semantic root groups.
-    for (const control of document.controls) expect(EFFECT_CONTROL_GROUPS).toContain(control.group);
-    expect(document.controlGroups ?? []).toEqual([]);
-    expect(document.controlGroups?.[0]?.icon).toBeUndefined();
+    const groups = document.controlGroups ?? [];
+    expect(groups.map(({ id }) => id)).toEqual(
+      id === 'sniptale-leader-labels' ? ['connector', 'tip', 'label'] : []
+    );
+    for (const group of groups) {
+      expect(group.parentId).toBe('geometry');
+      expect(group.icon).toBeUndefined();
+    }
+    const groupIds = [...EFFECT_CONTROL_GROUPS, ...groups.map(({ id }) => id)];
+    for (const control of document.controls) expect(groupIds).toContain(control.group);
   }
 );

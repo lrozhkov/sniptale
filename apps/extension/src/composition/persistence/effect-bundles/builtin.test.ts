@@ -114,7 +114,10 @@ it('retains embedded resources in project snapshots independently of the install
   });
   const retained = JSON.stringify(project);
   expect(retained).toContain('builtin:');
-  expect(retained).toContain('929b0c4c13cffa9fff0a42cc5f014eb0c051a1cb8e212ca88b356d44c09ecb31');
+  const { document } = await readVerifiedCatalogDocument(catalog, 'sniptale-leader-labels');
+  const fonts = document.resources.filter(({ mimeType }) => mimeType === 'font/ttf');
+  expect(fonts.length).toBeGreaterThan(0);
+  for (const font of fonts) expect(retained).toContain(font.sha256);
   expect(project.effectSnapshots![0]!.assets).toEqual([]);
   available = false;
   expect(JSON.stringify(project)).toBe(retained);
@@ -132,8 +135,8 @@ it('projects full imported metadata and rejects unknown lazy document requests',
   const document = parseAnimationTemplateSource(source).template!;
   expect(readCatalogPresentation({ source })).toMatchObject({ label: document.label });
   expect(readCatalogPresentation({})).toBeUndefined();
-  expect(projectCatalogPresentation(document).controlPresets).toHaveLength(
-    document.controlPresets!.length
+  expect(projectCatalogPresentation(document).controlPresets?.map(({ id }) => id)).toEqual(
+    document.controlPresets?.map(({ id }) => id)
   );
   const resources = createBuiltinEffectResources(async () =>
     new TextEncoder().encode(JSON.stringify(index))

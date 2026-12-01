@@ -3,8 +3,26 @@ import { createLogger } from '@sniptale/platform/observability/logger';
 import { canCoalescePresentationInteraction } from './preview-presentation-state';
 import type { VideoPreviewRenderer } from '../../features/video/preview/preferences';
 import { prepareReviewCameraPlans } from '../../features/video/review/advanced/camera-plan-preparation';
+import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import { quickEditMotionBlurCameras } from '../../features/video/review/advanced/motion-blur';
+import type { QuickEditCameraTransform } from '../../features/video/review/advanced/types';
 import { createEffectRuntimeSandboxExecutor } from '../../workflows/video/effect-runtime-sandbox';
 import { createReviewPreviewRenderer } from '../../workflows/video-review/render-preview';
+import { createReviewRecordedCursorHistoryCache } from '../../workflows/video-review/recording-render';
+import {
+  hasActiveReviewRecordedCursorOverlay,
+  hasUsableRecordedCursorTrack,
+  isQuickEditCursorMotionPathInherited,
+} from '../../features/video/review/advanced/cursor-appearance';
+import type { ReviewPreviewRecordingHistorySource } from './use-recording-history';
+import {
+  isRecordedCameraPathRefresh,
+  sameReviewPreviewSceneKey,
+} from '../../workflows/video-review/preview-scene';
+import {
+  hasReviewPreviewSourceFilters,
+  resolveReviewPreviewSceneAtTime,
+} from '../../workflows/video-review/preview-source-style';
 import type { RenderResources } from '../../features/video/composition/canvas/render-resources';
 import {
   quickEditWebcamFrameAt,
@@ -14,6 +32,7 @@ import {
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
+  ReviewObsoletePresentation,
 } from './preview-presentation';
 import type { useReviewCutTransitionProvider } from './cut-transition-preview';
 import { createReviewWebcamPreviewSource } from './webcam-preview';
@@ -43,6 +62,7 @@ import {
   reviewExportPhase,
 } from '../../workflows/video-review/export-diagnostics';
 import type {
+  DecodedGpuSurfaceOwnership,
   PresentationInput,
   PresentationCameraState,
   Description,
@@ -64,16 +84,22 @@ type PreparedSourcePosition = {
   boundary: Boundaries[number];
   provider: PreviewSourceProvider;
   controller: AbortController;
+  sourceIdentity: string;
+  file: File;
+  demand: PreviewSourceDemand;
   mapRevision: number;
   epoch: number;
   seekRevision: number | undefined;
   ready: boolean;
+  retainedAcrossRefresh: boolean;
 };
 const SOURCE_PREPARATION_LEAD = 1;
 const SOURCE_HANDOFF_WINDOW = 0.25;
 const CUT_DEADLINE_WINDOW = 0.9;
 const CUT_RENDER_LEAD = 0.126;
 const TRANSITION_RENDER_LEAD = 0.175;
+const DEFOCUS_SEAM_PRIORITY_WINDOW = 0.09;
+const DEFOCUS_SEAM_LEAD_EPSILON = 1e-6;
 // Millisecond-quantized PTS can round 30 FPS source times up by half a tick.
 const SOURCE_TIMESTAMP_TOLERANCE = 0.0005;
 type CameraSource = ReturnType<typeof createReviewWebcamPreviewSource>;
@@ -87,7 +113,15 @@ type Publication = {
   completed: PresentedFrame;
   prepared: Prepared;
   position?: ReturnType<NonNullable<PresentationInput['readPosition']>> | undefined;
+  decodedGpuSource: boolean;
   retain(): void;
+};
+type RequestCaptureReceipt = {
+  readonly description: Description;
+  readonly resultTime: number;
+  readonly epoch: number;
+  readonly mapRevision: number;
+  readonly segmentId: string;
 };
 
 export function createManualPresentationOwner(
@@ -101,10 +135,12 @@ export function createManualPresentationOwner(
 
 /** One mounted lifetime owns renderer, publication, camera and scheduler teardown. */
 class ManualPresentationSession {
+  private readonly decodedSourceFrames = new WeakSet<RenderFrame>();
   private readonly requestPositions = new WeakMap<
     object,
     ReturnType<NonNullable<PresentationInput['readPosition']>>
   >();
+  private readonly requestReceipts = new WeakMap<object, RequestCaptureReceipt>();
   private readonly cameraCaptionScenes = new WeakMap<Description['scene'], Description['scene']>();
   private requestGeneration = 0;
   private movementBase: Description | null = null;
@@ -120,12 +156,24 @@ class ManualPresentationSession {
   private cameraDescription: Description | null = null;
   private resultTime = 0;
   private front: PresentedFrame | null = null;
+  private cursorHistory: {
+    sourceIdentity: string;
+    project: ReviewPreviewRecordingHistorySource['project'];
+    telemetry: ReviewPreviewRecordingHistorySource['telemetry'];
+    cache: ReturnType<typeof createReviewRecordedCursorHistoryCache>;
+  } | null = null;
   private cameraSource: CameraSource | null = null;
   private cameraEvidence = 0;
   private cameraState: PresentationCameraState = { phase: 'loading', duration: 0, ready: false };
   private readonly publications: number[] = [];
   private readonly video: HTMLVideoElement | null;
   private readonly sourceIdentity: string;
+  private readonly surfaceOwner = {};
+  private decodedSurface: {
+    epoch: number;
+    mapRevision: number;
+    callback: NonNullable<PresentationInput['onDecodedSurfaceOwnership']>;
+  } | null = null;
   private clockActive = false;
   private readonly admission: ReturnType<typeof createPresentationAdmission>;
   private contextLost = false;
@@ -181,6 +229,7 @@ class ManualPresentationSession {
       ...createReviewPresentationPaintClock(),
       allowPreparedPlayingFrames: true,
       canCoalesceInteraction: canCoalescePresentationInteraction,
+      canAdoptPlayingScene: this.canAdoptPlayingScene,
       maximumInFlight: (description) =>
         description.renderer === 'legacy' ? 1 : this.maximumInFlight(description.scene),
       now: () => performance.now(),
@@ -191,7 +240,7 @@ class ManualPresentationSession {
       prepare: this.prepare,
       capture: this.capture,
       render: this.render,
-      publish: this.publish,
+      publish: (value, _request, fromPreviousScene) => this.publish(value, fromPreviousScene),
       onError: this.onError,
     });
     this.connectSources();
@@ -203,7 +252,34 @@ class ManualPresentationSession {
     this.latest().input.onPresentationActive?.(this.sourceIdentity, active);
   }
 
+  private reportDecodedSurface(
+    position: Pick<DecodedGpuSurfaceOwnership, 'epoch' | 'mapRevision'> | null
+  ) {
+    const previous = this.decodedSurface;
+    const callback = position ? this.latest().input.onDecodedSurfaceOwnership : undefined;
+    if (previous && callback !== previous.callback) {
+      this.decodedSurface = null;
+      previous.callback(this.surfaceOwner, null);
+    }
+    if (!position || !callback) return;
+    const { epoch, mapRevision } = position;
+    if (
+      previous?.callback === callback &&
+      previous.epoch === epoch &&
+      previous.mapRevision === mapRevision
+    )
+      return;
+    this.decodedSurface = { epoch, mapRevision, callback };
+    callback(this.surfaceOwner, {
+      owner: this.surfaceOwner,
+      sourceIdentity: this.sourceIdentity,
+      epoch,
+      mapRevision,
+    });
+  }
+
   private clearFront() {
+    this.reportDecodedSurface(null);
     this.front?.canvas.parentElement?.replaceChildren();
     this.front?.release();
     this.front = null;
@@ -282,8 +358,9 @@ class ManualPresentationSession {
         ? {
             annotationWarmExecutor: (primary, canAdopt) =>
               this.playing
-                ? (primary?.createWarmExecutor?.(canAdopt) ??
-                  createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene-plan' }))
+                ? primary?.createWarmExecutor
+                  ? primary.createWarmExecutor(canAdopt)
+                  : createEffectRuntimeSandboxExecutor({ compositionBackend: 'gpu-scene-plan' })
                 : undefined,
           }
         : {}),
@@ -296,6 +373,8 @@ class ManualPresentationSession {
           this.diagnostics.reportFailure(error, 'compose');
           this.diagnosed = true;
           this.contextLost = true;
+          this.releasePreparedSource();
+          this.reportDecodedSurface(null);
           this.reportClock(false);
           this.scheduler.invalidate();
           this.status('failed');
@@ -364,6 +443,80 @@ class ManualPresentationSession {
     if (cut) return cut.kind === 'cut' ? 3 : 4;
   };
 
+  private prioritizeDefocusSeam(
+    plan: NonNullable<ManualPresentationSession['boundaryPlan']>,
+    cut: Boundaries[number],
+    live: Position,
+    proposedTime: number,
+    fps: number,
+    validLast: number | null
+  ) {
+    const resultTime = live.resultTime;
+    if (
+      cut.kind !== 'gl' ||
+      resultTime === null ||
+      !Number.isFinite(fps) ||
+      fps <= 0 ||
+      resultTime >= cut.time ||
+      proposedTime >= cut.time ||
+      cut.time - resultTime > DEFOCUS_SEAM_PRIORITY_WINDOW ||
+      proposedTime - resultTime > 1 / fps + DEFOCUS_SEAM_LEAD_EPSILON ||
+      (validLast !== null && validLast >= cut.time)
+    )
+      return null;
+    const snapshot = this.latest();
+    const input = snapshot.input;
+    if (
+      !this.playing ||
+      !input.playing ||
+      this.interacting ||
+      input.interacting ||
+      !this.sourceReady ||
+      (this.current ? hasReviewPreviewSourceFilters(this.current.scene) : false) ||
+      hasReviewPreviewSourceFilters(input.scene)
+    )
+      return null;
+    const targetSegmentId = cut.incoming?.segmentId;
+    const incoming = this.preparedSource;
+    if (
+      !targetSegmentId ||
+      live.source?.segmentId === targetSegmentId ||
+      !incoming?.ready ||
+      incoming.boundary.time !== cut.time ||
+      incoming.boundary.incoming?.segmentId !== targetSegmentId ||
+      !this.matchesPreparation(incoming, live)
+    )
+      return null;
+    if (
+      !plan.transitions.some(
+        (transition) =>
+          transition.type === 'gl' &&
+          transition.seam === cut.time &&
+          transition.selection.name === 'DefocusBlur'
+      )
+    )
+      return null;
+    const seamIndex = plan.segments.findIndex(
+      (segment) =>
+        segment.kind !== 'cut' && segment.resultStart <= cut.time && cut.time < segment.resultEnd
+    );
+    const seamSegment = plan.segments[seamIndex];
+    if (!seamSegment || seamSegment.kind === 'freeze' || `video:${seamIndex}` !== targetSegmentId)
+      return null;
+    const seamBlend = snapshot.cut.read(cut.time, false);
+    if (
+      !seamBlend ||
+      seamBlend.failed ||
+      !seamBlend.frames ||
+      !seamBlend.lease?.active ||
+      seamBlend.blend.plan.type !== 'gl' ||
+      seamBlend.blend.plan.seam !== cut.time ||
+      seamBlend.blend.plan.selection.name !== 'DefocusBlur'
+    )
+      return null;
+    return { time: cut.time, index: seamIndex, blend: seamBlend };
+  }
+
   private sampleCutDeadline(request: object, live: Position, resultTime: number): Position {
     const last = this.deadlineSample;
     const validLast =
@@ -374,17 +527,30 @@ class ManualPresentationSession {
       this.deadlineRequests.add(request);
       const fps = this.current?.fps ?? 30;
       const lead = cut.kind === 'cut' ? CUT_RENDER_LEAD : TRANSITION_RENDER_LEAD;
-      const time = nextReviewCutDeadline(resultTime, cut.time, fps, lead, validLast);
-      if (time === null) {
+      const proposedTime = nextReviewCutDeadline(resultTime, cut.time, fps, lead, validLast);
+      if (proposedTime === null) {
         this.skippedRequests.add(request);
         return live;
       }
-      const index = plan.segments.findIndex(
+      const proposedIndex = plan.segments.findIndex(
         (segment) =>
-          segment.kind !== 'cut' && segment.resultStart <= time && time < segment.resultEnd
+          segment.kind !== 'cut' &&
+          segment.resultStart <= proposedTime &&
+          proposedTime < segment.resultEnd
       );
+      const proposedSegment = plan.segments[proposedIndex];
+      const promoted =
+        proposedSegment &&
+        proposedSegment.kind !== 'freeze' &&
+        proposedSegment.resultEnd === cut.time &&
+        live.source?.kind === 'video' &&
+        live.source.segmentId === `video:${proposedIndex}`
+          ? this.prioritizeDefocusSeam(plan, cut, live, proposedTime, fps, validLast)
+          : null;
+      const time = promoted?.time ?? proposedTime;
+      const index = promoted?.index ?? proposedIndex;
       const segment = plan.segments[index];
-      const blend = this.latest().cut.read(time, false);
+      const blend = promoted?.blend ?? this.latest().cut.read(time, false);
       if (segment && segment.kind !== 'freeze' && (!blend || blend.frames)) {
         const segmentId = `video:${index}`;
         if (
@@ -495,9 +661,86 @@ class ManualPresentationSession {
     return { value: prepared, release: () => prepared.release() };
   };
 
-  private capture = (prepared: Prepared, time: number, signal: AbortSignal) => {
+  private canAdoptPlayingScene = (
+    previous: Description,
+    next: Description,
+    active: readonly { scene: Description; generation: string; time: number }[]
+  ): boolean => {
+    const { input, cut } = this.latest();
+    if (
+      this.disposed ||
+      this.contextLost ||
+      this.waiting ||
+      this.diagnosed ||
+      !this.playing ||
+      !input.playing ||
+      this.interacting ||
+      input.interacting ||
+      !!input.annotationGesture ||
+      input.webcam !== undefined ||
+      previous.scene.webcam?.enabled ||
+      next.scene.webcam?.enabled ||
+      input.backgroundPending ||
+      this.rendererPreference !== 'gpu' ||
+      (previous.renderer ?? 'gpu') !== 'gpu' ||
+      (next.renderer ?? 'gpu') !== 'gpu' ||
+      !this.canDecodeSource() ||
+      !this.sourceReady ||
+      this.sourceUnsupported ||
+      this.front?.outputKind !== 'gpu-surface' ||
+      !!previous.cameraTransform ||
+      !!next.cameraTransform ||
+      previous.dimensions.backing.width !== next.dimensions.backing.width ||
+      previous.dimensions.backing.height !== next.dimensions.backing.height ||
+      !previous.sceneKey ||
+      !next.sceneKey ||
+      !isRecordedCameraPathRefresh(previous.sceneKey, next.sceneKey)
+    )
+      return false;
+    if (
+      next.scene.captions?.settings?.enabled &&
+      next.scene.comments.some((comment) => comment.renderToVideo)
+    )
+      return false;
+    const live = input.readPosition?.();
+    if (
+      !live ||
+      live.source?.kind !== 'video' ||
+      live.resultTime === null ||
+      !Number.isFinite(live.resultTime) ||
+      !Number.isFinite(live.epoch) ||
+      !Number.isFinite(live.mapRevision)
+    )
+      return false;
+    if (cut.read(live.resultTime, false)) return false;
+    for (const request of active) {
+      const receipt = this.requestReceipts.get(request);
+      if (
+        !receipt ||
+        receipt.description !== request.scene ||
+        receipt.epoch !== live.epoch ||
+        receipt.mapRevision !== live.mapRevision ||
+        receipt.segmentId !== live.source.segmentId ||
+        !receipt.description.sceneKey ||
+        !(
+          sameReviewPreviewSceneKey(receipt.description.sceneKey, next.sceneKey) ||
+          isRecordedCameraPathRefresh(receipt.description.sceneKey, next.sceneKey)
+        ) ||
+        !sameExactCameraPoseAtTime(receipt.description, next, receipt.resultTime)
+      )
+        return false;
+    }
+    return true;
+  };
+
+  private capture = (
+    prepared: Prepared,
+    time: number,
+    signal: AbortSignal,
+    request?: { scene: Description; generation: string; time: number }
+  ) => {
     const video = this.video;
-    const description = this.current;
+    const description = request?.scene ?? this.current;
     if (
       !description ||
       !video ||
@@ -513,6 +756,41 @@ class ManualPresentationSession {
     if (transition?.failed) throw new Error('Transition preview unavailable');
     if (transition && (!transition.frames || !transition.lease?.active))
       throw new PendingPresentation();
+    if (request) {
+      const input = this.latest().input;
+      const sampled = this.requestPositions.get(request);
+      if (
+        !transition &&
+        !this.deadlineRequests.has(request) &&
+        !description.cameraTransform &&
+        this.playing &&
+        input.playing &&
+        !this.interacting &&
+        !input.interacting &&
+        this.rendererPreference === 'gpu' &&
+        (description.renderer ?? 'gpu') === 'gpu' &&
+        this.canDecodeSource() &&
+        this.sourceReady &&
+        !this.sourceUnsupported &&
+        this.front?.outputKind === 'gpu-surface' &&
+        Number.isFinite(time) &&
+        sampled?.source?.kind === 'video' &&
+        sampled.resultTime === time &&
+        Number.isFinite(sampled.epoch) &&
+        Number.isFinite(sampled.mapRevision) &&
+        typeof sampled.source.segmentId === 'string'
+      ) {
+        this.requestReceipts.set(request, {
+          description,
+          resultTime: time,
+          epoch: sampled.epoch,
+          mapRevision: sampled.mapRevision,
+          segmentId: sampled.source.segmentId,
+        });
+      } else {
+        this.requestReceipts.delete(request);
+      }
+    }
     const borrow = transition?.lease?.retain();
     if (!borrow) return this.captureFrame(description, video, prepared, time, transition, signal);
     const attach = (frame: { value: RenderFrame; release(): void }) => ({
@@ -539,6 +817,52 @@ class ManualPresentationSession {
     }
   };
 
+  private disposeCursorHistory() {
+    this.cursorHistory?.cache.dispose();
+    this.cursorHistory = null;
+  }
+
+  private transitionRecordedCursorAt(
+    description: Description,
+    transition: Parameters<typeof captureReviewPreviewFrame>[0]['transition']
+  ): RenderFrame['recordedCursorAt'] {
+    if (!needsTransitionRecordedCursor(description.scene, transition)) return undefined;
+    const source = this.latest().input.recordingHistory;
+    if (!source || source.sourceIdentity !== this.sourceIdentity) {
+      this.disposeCursorHistory();
+      return undefined;
+    }
+    if (
+      !this.cursorHistory ||
+      this.cursorHistory.sourceIdentity !== source.sourceIdentity ||
+      this.cursorHistory.project !== source.project ||
+      this.cursorHistory.telemetry !== source.telemetry
+    ) {
+      this.disposeCursorHistory();
+      this.cursorHistory = {
+        sourceIdentity: source.sourceIdentity,
+        project: source.project,
+        telemetry: source.telemetry,
+        cache: createReviewRecordedCursorHistoryCache({
+          project: source.project,
+          telemetry: source.telemetry,
+          sourceDuration: source.sourceDuration,
+        }),
+      };
+    }
+    const active = this.cursorHistory;
+    return async (sourceTime, signal) => {
+      signal.throwIfAborted();
+      if (this.disposed || this.cursorHistory !== active) return null;
+      try {
+        return await active.cache.read(sourceTime, signal);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return null;
+      }
+    };
+  }
+
   private captureFrame(
     description: Description,
     video: HTMLVideoElement,
@@ -555,12 +879,14 @@ class ManualPresentationSession {
     const snapshot = this.latest();
     const cameraSource = this.cameraSource;
     const cameraState = this.cameraState;
+    const recordedCursorAt = this.transitionRecordedCursorAt(description, transition);
     const args = {
       video,
       description,
       sequence: this.sequence,
       time,
       transition,
+      ...(recordedCursorAt ? { recordedCursorAt } : {}),
       sourceTime: () => sourceTime,
       reserveSource: (bytes: number) =>
         this.admission.reserveSource(bytes, prepared.allocationAssets),
@@ -624,11 +950,18 @@ class ManualPresentationSession {
     })();
   }
 
-  private releasePreparedSource() {
+  private releasePreparedSource(disposal: 'cancel' | 'drain' = 'cancel') {
     const prepared = this.preparedSource;
     this.preparedSource = null;
     prepared?.controller.abort();
-    prepared?.provider.dispose();
+    if (!prepared) return;
+    if (disposal === 'drain') this.retireSourceProvider(prepared.provider);
+    else prepared.provider.dispose();
+  }
+
+  private retireSourceProvider(provider: PreviewSourceProvider) {
+    if (this.borrowedSources.has(provider)) this.retiringSources.add(provider);
+    else provider.dispose();
   }
 
   private matchesPreparation(prepared: PreparedSourcePosition, position: Position) {
@@ -639,13 +972,103 @@ class ManualPresentationSession {
     );
   }
 
+  private matchesPreparedSource(
+    prepared: PreparedSourcePosition,
+    input: PresentationInput,
+    binding: NonNullable<PresentationInput['cut']>,
+    segments: Readonly<ReturnType<typeof buildReviewTimeMap>>
+  ): boolean {
+    if (
+      input.sourceIdentity !== this.sourceIdentity ||
+      prepared.sourceIdentity !== this.sourceIdentity ||
+      binding.file !== prepared.file
+    )
+      return false;
+    const incoming = prepared.boundary.incoming;
+    if (!incoming || !incoming.segmentId.startsWith('video:')) return false;
+    const index = Number(incoming.segmentId.slice(6));
+    if (!Number.isInteger(index) || index < 1 || `video:${index}` !== incoming.segmentId)
+      return false;
+    const previous = segments[index - 1];
+    const next = segments[index];
+    if (
+      previous?.kind !== 'cut' ||
+      !next ||
+      next.kind === 'cut' ||
+      next.kind === 'freeze' ||
+      !Object.is(next.resultStart, prepared.boundary.time) ||
+      !Object.is(next.sourceStart, incoming.time)
+    )
+      return false;
+    return samePreviewSourceDemand(prepared.demand, this.sourceDemand(incoming.time));
+  }
+
+  private retainReadyPreparedSource(
+    description: Description,
+    input: PresentationInput,
+    active: boolean,
+    interacting: boolean
+  ): boolean {
+    const prepared = this.preparedSource;
+    if (
+      !prepared?.ready ||
+      this.disposed ||
+      this.contextLost ||
+      !this.playing ||
+      !active ||
+      !input.playing ||
+      this.interacting ||
+      interacting ||
+      this.rendererPreference !== 'gpu' ||
+      (description.renderer ?? 'gpu') !== 'gpu' ||
+      this.front?.outputKind !== 'gpu-surface' ||
+      this.front.renderer?.backend !== 'gpu' ||
+      !this.canDecodeSource() ||
+      !this.sourceReady ||
+      this.sourceUnsupported
+    )
+      return false;
+    const position = input.readPosition?.();
+    const now = position?.resultTime;
+    if (
+      !position?.source ||
+      now === null ||
+      now === undefined ||
+      !Number.isFinite(now) ||
+      !this.matchesPreparation(prepared, position) ||
+      now < prepared.boundary.time - SOURCE_PREPARATION_LEAD ||
+      now > prepared.boundary.time + SOURCE_HANDOFF_WINDOW
+    )
+      return false;
+    const binding = input.cut;
+    if (!binding) return false;
+    const acceptedMap = binding.readTimeMap?.();
+    if (acceptedMap && acceptedMap.mapRevision !== position.mapRevision) return false;
+    const edits = acceptedMap?.edits ?? binding.edits;
+    const duration = acceptedMap?.duration ?? binding.duration;
+    const segments =
+      acceptedMap?.segments ??
+      (this.boundaryPlan &&
+      this.boundaryPlan.mapRevision === position.mapRevision &&
+      this.boundaryPlan.edits === edits &&
+      this.boundaryPlan.duration === duration
+        ? this.boundaryPlan.segments
+        : buildReviewTimeMap(duration, edits));
+    if (!this.matchesPreparedSource(prepared, input, binding, segments)) return false;
+    prepared.retainedAcrossRefresh = true;
+    return true;
+  }
+
   private prepareIncomingSource(position: Position) {
     const { input, cut } = this.latest();
     const binding = input.cut;
     const now = position.resultTime;
     if (
+      this.disposed ||
+      this.contextLost ||
       !input.playing ||
       !binding ||
+      input.sourceIdentity !== this.sourceIdentity ||
       now === null ||
       !this.sourceReady ||
       this.sourceUnsupported ||
@@ -684,7 +1107,9 @@ class ManualPresentationSession {
     const prepared = this.preparedSource;
     if (
       prepared &&
+      this.boundaryPlan &&
       this.matchesPreparation(prepared, position) &&
+      this.matchesPreparedSource(prepared, input, binding, this.boundaryPlan.segments) &&
       now <= prepared.boundary.time + SOURCE_HANDOFF_WINDOW
     )
       return;
@@ -693,27 +1118,30 @@ class ManualPresentationSession {
       (item) => item.incoming && item.time > now && item.time <= now + SOURCE_PREPARATION_LEAD
     );
     if (!boundary?.incoming) return;
+    const demand = this.sourceDemand(boundary.incoming.time);
     const owner: PreparedSourcePosition = {
       boundary,
       provider: createPreviewSourceProvider(),
       controller: new AbortController(),
+      sourceIdentity: input.sourceIdentity,
+      file: binding.file,
+      demand,
       mapRevision: position.mapRevision,
       epoch: position.epoch,
       seekRevision: input.seekRevision,
       ready: false,
+      retainedAcrossRefresh: false,
     };
     this.preparedSource = owner;
-    void owner.provider
-      .acquire([this.sourceDemand(boundary.incoming.time)], owner.controller.signal)
-      .then(
-        (lease) => {
-          if (this.preparedSource === owner) owner.ready = lease !== null;
-          lease?.release();
-        },
-        () => {
-          // A speculative decoder failure leaves the current decoder responsible for capture.
-        }
-      );
+    void owner.provider.acquire([demand], owner.controller.signal).then(
+      (lease) => {
+        if (this.preparedSource === owner) owner.ready = lease !== null;
+        lease?.release();
+      },
+      () => {
+        // A speculative decoder failure leaves the current decoder responsible for capture.
+      }
+    );
   }
 
   private promotePreparedSource(time: number) {
@@ -739,8 +1167,7 @@ class ManualPresentationSession {
     const previous = this.sourceProvider;
     this.sourceProvider = prepared.provider;
     this.sourceDiscontinuity = false;
-    if (previous && this.borrowedSources.has(previous)) this.retiringSources.add(previous);
-    else previous?.dispose();
+    if (previous) this.retireSourceProvider(previous);
   }
 
   private canDecodeSource() {
@@ -748,6 +1175,7 @@ class ManualPresentationSession {
   }
 
   private resetSource() {
+    this.reportDecodedSurface(null);
     this.releasePreparedSource();
     this.warmedBoundaries = new WeakSet();
     this.sourceProvider?.dispose();
@@ -808,6 +1236,18 @@ class ManualPresentationSession {
     }
   }
 
+  private canReuseFreezeSource() {
+    const input = this.latest().input;
+    return (
+      !this.sourceUnsupported &&
+      this.playing &&
+      input.playing &&
+      !this.interacting &&
+      !input.interacting &&
+      this.rendererPreference === 'gpu'
+    );
+  }
+
   private async captureDecoded(
     args: Parameters<typeof captureReviewPreviewFrame>[0],
     sourceTime: number,
@@ -843,11 +1283,23 @@ class ManualPresentationSession {
       // The provider replaces queued interest. Give each admitted frame its turn to decode.
       if (predecessor) await predecessor;
       signal.throwIfAborted();
-      if (this.sourceUnsupported) {
+      const usingCompatibilitySource = this.sourceUnsupported;
+      const freezeCandidate =
+        !usingCompatibilitySource &&
+        !args.transition &&
+        sampled?.source?.kind === 'freeze' &&
+        sampled.source.mediaTime === sourceTime &&
+        sampled.resultTime === args.time &&
+        this.canReuseFreezeSource();
+      if (usingCompatibilitySource) {
         if (!html) throw new PendingPresentation();
         lease = await html.acquire([this.sourceDemand(sourceTime)], signal);
       } else
-        lease = await provider.acquire([this.sourceDemand(sourceTime)], signal, { discontinuity });
+        lease = await provider.acquire(
+          [this.sourceDemand(sourceTime)],
+          signal,
+          freezeCandidate ? { discontinuity, sampleIdentity: true } : { discontinuity }
+        );
       signal.throwIfAborted();
       if (
         this.disposed ||
@@ -859,14 +1311,24 @@ class ManualPresentationSession {
         throw new PendingPresentation();
       const binding = lease?.bindings.get('source');
       if (!binding || !lease) throw new Error('Preview source frame is unavailable.');
+      const freezeSampleIdentity =
+        freezeCandidate &&
+        this.canReuseFreezeSource() &&
+        'sampleIdentity' in binding &&
+        typeof binding.sampleIdentity === 'object' &&
+        binding.sampleIdentity !== null
+          ? binding.sampleIdentity
+          : undefined;
       const ownedSource = lease;
       lease = null;
       const captured = captureDecodedReviewPreviewFrame({
         ...args,
         binding,
+        ...(freezeSampleIdentity ? { freezeSampleIdentity } : {}),
         releaseSource: () => ownedSource.release(),
         captureCamera: () => undefined,
       });
+      if (!usingCompatibilitySource) this.decodedSourceFrames.add(captured.value);
       this.cancelSourceFrameCallback();
       return captured;
     } finally {
@@ -902,7 +1364,8 @@ class ManualPresentationSession {
     const resultTime = candidate.time + period / 2;
     const transition = this.latest().cut.read(resultTime, false);
     if (transition && (!transition.frames || !transition.lease?.active)) return;
-    this.warmedBoundaries.add(candidate);
+    const claims = this.warmedBoundaries;
+    claims.add(candidate);
     return {
       value: {
         resultTime,
@@ -910,7 +1373,52 @@ class ManualPresentationSession {
           ? { transition: { blend: transition.blend, frames: transition.frames } }
           : {}),
       },
+      releaseClaim: () => claims.delete(candidate),
       release: transition?.lease?.retain(),
+    };
+  }
+
+  private upcomingAnnotatedGlTransition(frame: RenderFrame) {
+    if (!this.playing || !this.boundaryPlan || !this.current?.scene.annotationEffects?.lane.enabled)
+      return;
+    const period = 1 / (frame.fps ?? 30);
+    for (const candidate of this.boundaryPlan.boundaries) {
+      if (
+        candidate.kind !== 'gl' ||
+        candidate.time < frame.resultTime + period * 2 ||
+        candidate.time > frame.resultTime + SOURCE_PREPARATION_LEAD ||
+        this.warmedBoundaries.has(candidate)
+      )
+        continue;
+      const plan = this.boundaryPlan.transitions.find(
+        (entry) => entry.type === 'gl' && candidate.time === entry.seam - entry.before
+      );
+      if (plan?.type === 'gl') return { boundary: candidate, selection: plan.selection };
+    }
+    return undefined;
+  }
+
+  private beforePresentationDraw(
+    request: object,
+    releaseWarmupClaim?: () => void
+  ): (() => void) | undefined {
+    if (!this.playing || this.interacting || this.rendererPreference !== 'gpu') return undefined;
+    if (!this.deadlineRequests.has(request)) return undefined;
+    const sampled = this.requestPositions.get(request);
+    const sampledSegment = sampled?.source?.segmentId;
+    const sampledResultTime = sampled?.resultTime;
+    if (!sampled || !sampledSegment || sampledResultTime == null) return undefined;
+    return () => {
+      if (!this.playing || this.interacting || this.rendererPreference !== 'gpu') return;
+      const live = this.latest().input.readPosition?.();
+      const liveSegment = live?.source?.segmentId;
+      if (!live || !liveSegment || live.resultTime === null) return;
+      if (live.epoch !== sampled.epoch || live.mapRevision !== sampled.mapRevision) return;
+      if (sampledSegment === liveSegment) return;
+      if (sampledResultTime < live.resultTime) {
+        releaseWarmupClaim?.();
+        throw new ReviewObsoletePresentation();
+      }
     };
   }
 
@@ -921,11 +1429,13 @@ class ManualPresentationSession {
     signal: AbortSignal
   ) => {
     const boundary = this.upcomingGpuBoundary(frame);
+    const beforePresentationDraw = this.beforePresentationDraw(request, boundary?.releaseClaim);
     const presentationFrame = {
       ...frame,
       playback: this.playing,
       ...(request.deadlineSlots ? { deadlineSlots: request.deadlineSlots } : {}),
       ...(boundary ? { boundary: boundary.value } : {}),
+      ...(beforePresentationDraw ? { beforePresentationDraw } : {}),
     };
     const completed = await reviewExportPhase(signal, 'compose', () =>
       this.renderer.renderPresentation(prepared, presentationFrame, signal, (size, backend) => {
@@ -943,12 +1453,21 @@ class ManualPresentationSession {
         }
       })
     ).finally(() => boundary?.release?.());
+    if (completed.outputKind === 'gpu-surface' && !signal.aborted && !this.disposed) {
+      const glTransition = this.upcomingAnnotatedGlTransition(frame);
+      if (
+        glTransition &&
+        this.renderer.prepareGlTransition?.(prepared, glTransition.selection, signal)
+      )
+        this.warmedBoundaries.add(glTransition.boundary);
+    }
     let transferred = false;
     return {
       value: {
         completed,
         prepared,
         position: this.requestPositions.get(request),
+        decodedGpuSource: this.decodedSourceFrames.has(frame),
         retain() {
           transferred = true;
         },
@@ -996,7 +1515,10 @@ class ManualPresentationSession {
     previous?.release();
   }
 
-  private publish = (value: Publication) => {
+  private publish(value: Publication, fromPreviousScene = false) {
+    const gpuSurface =
+      value.completed.outputKind === 'gpu-surface' && value.completed.renderer?.backend === 'gpu';
+    if (fromPreviousScene && (!value.decodedGpuSource || !gpuSurface)) return false as const;
     const position = this.latest().input.readPosition?.();
     if (
       value.position &&
@@ -1016,11 +1538,30 @@ class ManualPresentationSession {
     if (!host) throw new PendingPresentation();
     this.publishCanvas(host, value);
     this.waiting = false;
+    if (!gpuSurface && this.preparedSource?.retainedAcrossRefresh)
+      this.releasePreparedSource('drain');
     if (this.diagnosed) {
       this.diagnostics = createReviewExportDiagnostics({ destination: 'preview', route: 'render' });
       this.diagnosed = false;
     }
     const input = this.latest().input;
+    if (
+      input.onDecodedSurfaceOwnership &&
+      !this.disposed &&
+      this.playing &&
+      input.playing &&
+      this.rendererPreference === 'gpu' &&
+      this.sourceReady &&
+      !this.sourceUnsupported &&
+      !this.contextLost &&
+      value.decodedGpuSource &&
+      gpuSurface &&
+      !this.current?.scene?.webcam?.enabled &&
+      !input.scene?.webcam?.enabled &&
+      value.position?.source != null
+    )
+      this.reportDecodedSurface(value.position);
+    else this.reportDecodedSurface(null);
     const cadenceRequested = input.preferences.showFrameRate || input.onStatistics !== undefined;
     if (this.playing && cadenceRequested) this.publications.push(performance.now());
     if (!cadenceRequested) this.publications.length = 0;
@@ -1034,12 +1575,14 @@ class ManualPresentationSession {
     );
     this.reportBounds(value.prepared.watermarkBounds);
     this.status('ready');
-  };
+  }
 
   private onError = (error: unknown) => {
     this.waiting = error instanceof PendingPresentation;
+    this.reportDecodedSurface(null);
     this.reportClock(false);
     if (!this.waiting) {
+      this.releasePreparedSource();
       this.reportFailureContext(error);
       this.diagnostics.reportFailure(error);
       this.diagnosed = true;
@@ -1083,20 +1626,53 @@ class ManualPresentationSession {
     }
   };
 
+  private isFreezeEntryNativeSeek(position: Position) {
+    const plan = this.boundaryPlan;
+    const resultTime = position.resultTime;
+    const nativeTime = this.video?.currentTime;
+    if (
+      !plan ||
+      plan.mapRevision !== position.mapRevision ||
+      resultTime === null ||
+      !Number.isFinite(resultTime) ||
+      nativeTime === undefined ||
+      !Number.isFinite(nativeTime)
+    )
+      return false;
+    return plan.segments.some((segment) => {
+      if (segment.kind !== 'freeze') return false;
+      const { frameTime, frameDuration, resultStart, resultEnd } = segment;
+      if (frameTime === undefined || frameDuration === undefined) return false;
+      if (
+        ![frameTime, frameDuration, resultStart, resultEnd].every(Number.isFinite) ||
+        frameTime < 0 ||
+        frameDuration <= 0 ||
+        resultEnd <= resultStart
+      )
+        return false;
+      return (
+        Math.abs(nativeTime - frameTime) <= SOURCE_TIMESTAMP_TOLERANCE &&
+        resultTime >= resultStart - frameDuration &&
+        resultTime < resultEnd
+      );
+    });
+  }
+
   private seeking = () => {
-    const position = this.latest().input.readPosition?.();
+    const input = this.latest().input;
+    const position = input.readPosition?.();
     const captured = this.clockSample?.position;
     // The decoded preview follows the transport. Correcting its native audio element cannot
     // invalidate a frame request from the same transport command and map.
     if (
       this.playing &&
       this.rendererPreference === 'gpu' &&
-      !this.video?.paused &&
       this.sourceReady &&
       !this.sourceUnsupported &&
       position?.source &&
       captured?.epoch === position.epoch &&
-      captured.mapRevision === position.mapRevision
+      captured.mapRevision === position.mapRevision &&
+      (!this.video?.paused || (input.playing && this.isFreezeEntryNativeSeek(position)))
     )
       return;
     if (
@@ -1108,6 +1684,7 @@ class ManualPresentationSession {
     this.renderer.cancelWarmAnnotations?.();
     this.publications.length = 0;
     this.waiting = true;
+    this.reportDecodedSurface(null);
     this.reportClock(false);
     this.scheduler.invalidate();
     this.status('pending');
@@ -1243,13 +1820,6 @@ class ManualPresentationSession {
         this.movementInstance = null;
       }
     }
-    if (
-      this.current !== description ||
-      this.sequence !== generation ||
-      !active ||
-      !this.latest().input.playing
-    )
-      this.renderer.cancelWarmAnnotations?.();
     const input = this.latest().input;
     const coalescing =
       active &&
@@ -1258,34 +1828,8 @@ class ManualPresentationSession {
       this.interacting &&
       this.current &&
       canCoalescePresentationInteraction(this.current, description);
-    if (!coalescing) {
-      if (this.current !== description) {
-        this.releasePreparedSource();
-        this.boundaryPlan = null;
-        this.deadlineSample = null;
-      }
-      this.current = description;
-      this.sequence = generation;
-    }
-    this.interacting = interacting;
     const deferFrames = !input.playing && !!input.deferFrames;
-    if (this.playing !== input.playing || !active) this.publications.length = 0;
-    this.playing = active && input.playing;
-    if (!this.playing) {
-      this.warmedBoundaries = new WeakSet();
-      this.deadlineSample = null;
-    }
-    const position = this.preparedSource && input.readPosition?.();
-    if (
-      this.preparedSource &&
-      (!this.playing ||
-        description.renderer === 'legacy' ||
-        !position ||
-        !this.matchesPreparation(this.preparedSource, position))
-    )
-      this.releasePreparedSource();
-    this.reportClock(this.playing && !this.waiting && !this.diagnosed && !this.contextLost);
-    this.scheduler.update({
+    const adopted = this.scheduler.update({
       scene: description,
       generation: String(generation),
       visible: active && !deferFrames,
@@ -1296,8 +1840,51 @@ class ManualPresentationSession {
       detailedPaused: input.preferences.pausedQuality === 'detailed',
       pausedTime: input.pausedResultTime,
     });
+    if (this.current !== description || this.sequence !== generation || !active || !input.playing)
+      this.renderer.cancelWarmAnnotations?.();
+    if (!coalescing && !adopted) {
+      if (this.current !== description) {
+        if (!this.retainReadyPreparedSource(description, input, active, interacting))
+          this.releasePreparedSource();
+        this.boundaryPlan = null;
+        this.deadlineSample = null;
+      }
+      this.current = description;
+      this.sequence = generation;
+    }
+    this.interacting = interacting;
+    if (this.playing !== input.playing || !active) this.publications.length = 0;
+    this.playing = active && input.playing;
+    if (!this.playing) {
+      this.warmedBoundaries = new WeakSet();
+      this.deadlineSample = null;
+    }
+    const position = this.preparedSource && input.readPosition?.();
+    if (
+      this.preparedSource &&
+      (!this.playing ||
+        this.contextLost ||
+        (description.renderer ?? 'gpu') !== 'gpu' ||
+        !position ||
+        !this.matchesPreparation(this.preparedSource, position))
+    )
+      this.releasePreparedSource();
+    if (
+      !active ||
+      !this.playing ||
+      (description.renderer ?? 'gpu') !== 'gpu' ||
+      this.rendererPreference !== 'gpu' ||
+      description.scene?.webcam?.enabled ||
+      input.scene?.webcam?.enabled ||
+      !this.sourceReady ||
+      this.sourceUnsupported ||
+      this.contextLost
+    )
+      this.reportDecodedSurface(null);
+    this.reportClock(this.playing && !this.waiting && !this.diagnosed && !this.contextLost);
     if (!active) {
       this.clearFront();
+      this.disposeCursorHistory();
       this.cancelSourceFrameCallback();
       this.cameraSource?.dispose();
       this.cameraSource = null;
@@ -1305,7 +1892,9 @@ class ManualPresentationSession {
     } else if (!this.cameraSource) {
       this.connectCamera();
     }
-    this.status(active ? (deferFrames && this.front ? 'ready' : 'pending') : 'inactive');
+    this.status(
+      active ? ((deferFrames || adopted) && this.front ? 'ready' : 'pending') : 'inactive'
+    );
   }
 
   retry() {
@@ -1314,6 +1903,7 @@ class ManualPresentationSession {
     this.cancelSourceFrameCallback();
     this.waiting = false;
     this.scheduler.invalidate();
+    this.disposeCursorHistory();
     this.renderer.dispose();
     this.resetSource();
     this.renderer = this.createRenderer();
@@ -1326,9 +1916,11 @@ class ManualPresentationSession {
   dispose() {
     if (this.disposed) return;
     this.disposed = true;
+    this.reportDecodedSurface(null);
     this.reportClock(false);
     this.cancelSourceFrameCallback();
     this.scheduler.dispose();
+    this.disposeCursorHistory();
     this.resetSource();
     for (const event of ['loadedmetadata', 'loadeddata', 'seeked', 'timeupdate'])
       this.video?.removeEventListener(event, this.ready);
@@ -1338,6 +1930,157 @@ class ManualPresentationSession {
     this.renderer.dispose();
     this.admission.resources.dispose();
   }
+}
+
+function needsTransitionRecordedCursor(
+  scene: Description['scene'],
+  transition: Parameters<typeof captureReviewPreviewFrame>[0]['transition']
+): boolean {
+  if (
+    !transition?.frames ||
+    transition.blend.plan.scope === 'video' ||
+    transition.blend.plan.type === 'fade-black'
+  )
+    return false;
+  if (hasActiveReviewRecordedCursorOverlay(scene.cursorAppearance, scene.recordedCursor))
+    return true;
+  return (
+    hasUsableRecordedCursorTrack(scene.recordedCursor) &&
+    Boolean(
+      scene.cursorMotions?.some(
+        (motion) => motion.enabled && isQuickEditCursorMotionPathInherited(motion)
+      )
+    )
+  );
+}
+
+function samePreviewSourceDemand(left: PreviewSourceDemand, right: PreviewSourceDemand): boolean {
+  return (
+    left.id === right.id &&
+    left.url === right.url &&
+    Object.is(left.time, right.time) &&
+    Object.is(left.rangeStart, right.rangeStart) &&
+    Object.is(left.rangeEnd, right.rangeEnd) &&
+    left.holdEnd === right.holdEnd &&
+    left.endpoint === right.endpoint &&
+    left.holdSourceEnd === right.holdSourceEnd
+  );
+}
+
+/** Strict render-value equality without numeric tolerances. */
+function exactSameSpatialFrame(
+  left: QuickEditCameraTransform['spatial'],
+  right: QuickEditCameraTransform['spatial']
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    Object.is(left.perspective, right.perspective) &&
+    Object.is(left.windowMotion, right.windowMotion) &&
+    left.lockBackground === right.lockBackground &&
+    left.rotation.length === right.rotation.length &&
+    left.rotation.every((value, index) => Object.is(value, right.rotation[index])) &&
+    left.focus.length === right.focus.length &&
+    left.focus.every((entry, index) => {
+      const other = right.focus[index];
+      return (
+        !!other &&
+        Object.is(entry.weight, other.weight) &&
+        entry.settings.enabled === other.settings.enabled &&
+        entry.settings.mode === other.settings.mode &&
+        Object.is(entry.settings.x, other.settings.x) &&
+        Object.is(entry.settings.y, other.settings.y) &&
+        Object.is(entry.settings.width, other.settings.width) &&
+        Object.is(entry.settings.softness, other.settings.softness) &&
+        Object.is(entry.settings.strength, other.settings.strength)
+      );
+    })
+  );
+}
+
+function exactSameCameraTransform(
+  left: QuickEditCameraTransform,
+  right: QuickEditCameraTransform
+): boolean {
+  return (
+    Object.is(left.scale, right.scale) &&
+    Object.is(left.centerX, right.centerX) &&
+    Object.is(left.centerY, right.centerY) &&
+    exactSameSpatialFrame(left.spatial, right.spatial)
+  );
+}
+
+function exactSameMotionBlurCameras(
+  left: ReturnType<typeof quickEditMotionBlurCameras>,
+  right: ReturnType<typeof quickEditMotionBlurCameras>
+): boolean {
+  return (
+    left.length === right.length &&
+    left.every((sample, index) => {
+      const other = right[index];
+      return (
+        !!other &&
+        Object.is(sample.alpha, other.alpha) &&
+        exactSameCameraTransform(sample.camera, other.camera)
+      );
+    })
+  );
+}
+
+function sameExactCameraPoseAtTime(
+  previous: Description,
+  next: Description,
+  resultTime: number
+): boolean {
+  // A cursor-following magnifier also samples the path outside the camera transform.
+  const previousPaths = previous.sceneKey?.camera.paths;
+  const nextPaths = next.sceneKey?.camera.paths;
+  if (
+    next.scene.zoomRegions.some(
+      (region, index) =>
+        region.spotlight?.effect === 'magnify' &&
+        (region.followCursor ?? region.cursorFocus?.path.mode === 'follow') &&
+        previousPaths?.[index]?.path.segments !== nextPaths?.[index]?.path.segments
+    )
+  )
+    return false;
+  const canonicalPrevious = {
+    ...resolveReviewPreviewSceneAtTime(previous.scene, resultTime),
+    output: previous.dimensions.canonical,
+  };
+  const canonicalNext = {
+    ...resolveReviewPreviewSceneAtTime(next.scene, resultTime),
+    output: next.dimensions.canonical,
+  };
+  if (
+    !exactSameCameraTransform(
+      evaluateQuickEditCameraAtTime(previous.scene.zoomRegions, resultTime, canonicalPrevious),
+      evaluateQuickEditCameraAtTime(next.scene.zoomRegions, resultTime, canonicalNext)
+    )
+  )
+    return false;
+  if (
+    !exactSameMotionBlurCameras(
+      quickEditMotionBlurCameras(previous.scene.zoomRegions, resultTime, canonicalPrevious),
+      quickEditMotionBlurCameras(next.scene.zoomRegions, resultTime, canonicalNext)
+    )
+  )
+    return false;
+  if (
+    previous.dimensions.backing.width !== previous.dimensions.canonical.width ||
+    previous.dimensions.backing.height !== previous.dimensions.canonical.height
+  ) {
+    const backingPrevious = { ...previous.scene, output: previous.dimensions.backing };
+    const backingNext = { ...next.scene, output: next.dimensions.backing };
+    if (
+      !exactSameCameraTransform(
+        evaluateQuickEditCameraAtTime(previous.scene.zoomRegions, resultTime, backingPrevious),
+        evaluateQuickEditCameraAtTime(next.scene.zoomRegions, resultTime, backingNext)
+      )
+    )
+      return false;
+  }
+  return true;
 }
 
 /** Only closed cause codes and operation names can leave the presentation owner. */

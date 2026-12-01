@@ -40,6 +40,7 @@ vi.mock('../../assets', async (original) => ({
 import {
   deleteScenarioExport,
   listScenarioExports,
+  listScenarioExportsByProject,
   renameScenarioHtmlExport,
   saveScenarioExport,
 } from './exports';
@@ -95,6 +96,77 @@ it('stores and deletes scenario export audit entries', async () => {
   ]);
   await deleteScenarioExport('export-1');
   expect(dbDeleteMock).toHaveBeenCalledWith('scenario_exports', 'export-1');
+});
+
+it('reads one catalogue snapshot and keeps only valid exports for admitted parents', async () => {
+  const record = createExportRecord();
+  const pdf = { ...record, id: 'pdf-export', projectId: 'project-2', format: 'pdf' };
+  const getAll = vi.fn(async () => [
+    record,
+    pdf,
+    { ...record, id: 'orphan', projectId: 'missing' },
+    { ...record, id: 'malformed', size: Number.NaN },
+  ]);
+  const index = vi.fn();
+  const transaction = vi.fn(() => ({
+    objectStore: () => ({ getAll, index }),
+    done: Promise.resolve(),
+  }));
+  initDBMock.mockResolvedValue({ transaction });
+
+  const result = await listScenarioExportsByProject(['project-2', 'project-1', 'empty']);
+  expect([...result]).toEqual([
+    ['project-2', [pdf]],
+    ['project-1', [record]],
+    ['empty', []],
+  ]);
+  expect(transaction).toHaveBeenCalledExactlyOnceWith('scenario_exports', 'readonly');
+  expect(getAll).toHaveBeenCalledTimes(1);
+  expect(index).not.toHaveBeenCalled();
+});
+
+it('skips an empty catalogue and reads one admitted parent through its index', async () => {
+  await expect(listScenarioExportsByProject([])).resolves.toEqual(new Map());
+  expect(initDBMock).not.toHaveBeenCalled();
+
+  const record = createExportRecord();
+  const getAllFromIndex = vi.fn(async () => [record]);
+  const index = vi.fn(() => ({ getAll: getAllFromIndex }));
+  const getAll = vi.fn();
+  const transaction = vi.fn(() => ({
+    objectStore: () => ({ getAll, index }),
+    done: Promise.resolve(),
+  }));
+  initDBMock.mockResolvedValue({ transaction });
+
+  await expect(listScenarioExportsByProject(['project-1'])).resolves.toEqual(
+    new Map([['project-1', [record]]])
+  );
+  expect(index).toHaveBeenCalledExactlyOnceWith('projectId');
+  expect(getAllFromIndex).toHaveBeenCalledExactlyOnceWith('project-1');
+  expect(getAll).not.toHaveBeenCalled();
+});
+
+it('preserves the catalogue request error after native abort completes', async () => {
+  const request = Promise.withResolvers<unknown[]>();
+  const done = Promise.withResolvers<void>();
+  const getAll = vi.fn(() => request.promise);
+  const tx = Object.assign(new EventTarget(), {
+    done: done.promise,
+    objectStore: () => ({ getAll }),
+  });
+  initDBMock.mockResolvedValue({ transaction: () => tx });
+  const settled = vi.fn();
+  const outcome = listScenarioExportsByProject(['project-1', 'project-2']).catch(settled);
+  await vi.waitFor(() => expect(getAll).toHaveBeenCalledTimes(1));
+  const failure = new DOMException('Catalogue read failed', 'UnknownError');
+  request.reject(failure);
+  done.reject(new DOMException('Native abort', 'AbortError'));
+  await Promise.allSettled([request.promise, done.promise]);
+  expect(settled).not.toHaveBeenCalled();
+  tx.dispatchEvent(new Event('abort'));
+  await outcome;
+  expect(settled).toHaveBeenCalledExactlyOnceWith(failure);
 });
 
 it('renames only the selected authoritative HTML row and retains siblings and lifecycle', async () => {

@@ -43,6 +43,9 @@ export async function prepareEffectRuntimeWorkerRequest(
     renderHeight: request.renderHeight,
     renderWidth: request.renderWidth,
     requestId: request.requestId,
+    ...(request.sceneScale
+      ? { sceneScale: { x: request.sceneScale.x, y: request.sceneScale.y } }
+      : {}),
     sequenceId: request.sequenceId,
     snapshotId: request.snapshotId,
     time: request.time,

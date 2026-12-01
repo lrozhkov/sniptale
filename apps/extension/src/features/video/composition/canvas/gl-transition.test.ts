@@ -346,3 +346,35 @@ it('uploads pinned GPU texture resources once and frees them only when the owner
   await gpu.dispose();
   expect(release).toHaveBeenCalledOnce();
 });
+
+it('validates GL shaders once, evicts rejected attempts, and uploads textures only on render', async () => {
+  const f = graphics();
+  const writeTexture = vi.fn();
+  Object.assign(f.queue, { writeTexture });
+  const device = await (await navigator.gpu.requestAdapter())!.requestDevice();
+  const release = vi.fn();
+  const reserve = vi.fn(() => ({ release }));
+  const loadAsset = vi.fn(load).mockRejectedValueOnce(new Error('transient asset read failure'));
+  const gpu = createGlTransitionGpu({ device, format: 'rgba8unorm', load: loadAsset, reserve });
+  const descriptor = GL_TRANSITIONS.find((item) => item.textures.length > 0)!;
+  const selection = createGlTransitionSelection(descriptor.name)!;
+  await expect(gpu.prepare(selection)).rejects.toThrow('transient asset read failure');
+  expect(loadAsset.mock.calls).toEqual([[descriptor.implementation.wgsl.path]]);
+  expect(writeTexture).not.toHaveBeenCalled();
+  expect(f.device.createShaderModule).not.toHaveBeenCalled();
+  f.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid shader' });
+  await expect(gpu.prepareProgram(selection)).rejects.toThrow('invalid shader');
+  expect(f.device.createShaderModule).toHaveBeenCalledOnce();
+  const pipeline = await gpu.prepareProgram(selection);
+  expect(f.device.createShaderModule).toHaveBeenCalledTimes(2);
+  expect(f.device.createRenderPipelineAsync).toHaveBeenCalledTimes(2);
+  expect(f.device.createTexture).not.toHaveBeenCalled();
+  expect(writeTexture).not.toHaveBeenCalled();
+  expect(reserve).not.toHaveBeenCalled();
+  const prepared = await gpu.prepare(selection);
+  expect(prepared.pipeline).toBe(pipeline);
+  expect(f.device.createShaderModule).toHaveBeenCalledTimes(2);
+  expect(writeTexture).toHaveBeenCalledTimes(descriptor.textures.length);
+  await gpu.dispose();
+  expect(release).toHaveBeenCalledTimes(descriptor.textures.length);
+});

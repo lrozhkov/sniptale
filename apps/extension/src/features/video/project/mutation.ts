@@ -1,5 +1,11 @@
-import { hasResultSourceInteractionContent } from './source-interaction-documents';
+import { CAMERA_SPLIT_FRAMING_PROJECT_VERSION, usesCameraSplitFraming } from './camera/split';
+import { MAX_CAMERA_HIDDEN_RANGES } from './camera/visibility';
+import {
+  hasAnchoredSourceInteractionContent,
+  hasResultSourceInteractionContent,
+} from './source-interaction-documents';
 import { requiresExtendedBorderSchema } from './scene/focus-appearance';
+import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from './camera/transition-phase';
 import type { VideoProject } from './types/index';
 
 /**
@@ -69,6 +75,17 @@ function motionSchemaRequirement(regions: VideoProject['motionRegions']): VideoP
 }
 
 function clipSchemaRequirement(clips: VideoProject['clips']): VideoProject['version'] {
+  if (clips.some(usesCameraSplitFraming)) return CAMERA_SPLIT_FRAMING_PROJECT_VERSION;
+  if (
+    clips.some(
+      (clip) =>
+        clip.type === 'VIDEO' &&
+        clip.cameraTiming?.timeDomain === 'result' &&
+        ((clip.cameraHiddenRanges?.length ?? 0) > MAX_CAMERA_HIDDEN_RANGES ||
+          clip.cameraPositions?.some((position) => position.phase !== undefined))
+    )
+  )
+    return CAMERA_PHASE_PROJECT_SCHEMA_VERSION;
   if (
     clips.some(
       (clip) =>
@@ -170,6 +187,9 @@ function projectSchemaRequirement(
   project: VideoProject,
   patch: MutationPatch
 ): VideoProject['version'] {
+  const sourceInteractions = patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments;
+  if (sourceInteractions?.some(hasAnchoredSourceInteractionContent)) return 57;
+  if (sourceInteractions?.some(hasResultSourceInteractionContent)) return 56;
   if (
     (patch.actionEvents ?? project.actionEvents).some((event) => event.anchor.kind === 'source') ||
     (patch.cursorFocusPath ?? project.cursorFocusPath)?.segments.some(
@@ -177,14 +197,7 @@ function projectSchemaRequirement(
     )
   )
     return 54;
-  if (
-    (patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments)?.some(
-      hasResultSourceInteractionContent
-    )
-  )
-    return 56;
-  if ((patch.sourceInteractionDocuments ?? project.sourceInteractionDocuments) !== undefined)
-    return 54;
+  if (sourceInteractions !== undefined) return 54;
   if (
     (patch.sourceVoiceoverDocuments ?? project.sourceVoiceoverDocuments)?.some(
       (document) => document.take.audioProcessing !== undefined

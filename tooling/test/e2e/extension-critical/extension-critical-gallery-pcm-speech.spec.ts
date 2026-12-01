@@ -66,24 +66,29 @@ async function setup(
     dialog.getByRole('button', { name: label(key), exact: true });
   await expect(button('gallery.videoReview.advancedEditing')).toBeVisible();
   await activate(button('gallery.videoReview.advancedEditing'));
-  await activate(button('gallery.videoReview.textTrackOpen'));
+  await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
   const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
-  await activate(
-    document.getByRole('button', {
-      name: label('gallery.videoReview.textFragmentAdd'),
-      exact: true,
-    })
-  );
-  await document
+  await activate(document.locator('[data-text-add-trigger]'));
+  const detail = dialog.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+  await detail
     .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
     .fill('PCM first');
   await expect
     .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.text)
     .toBe('PCM first');
+  await dialog
+    .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+    .click();
   await activate(
-    document.getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
+    document.getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
   );
-  return { label, dialog, button, document };
+  const openPhraseVoice = async () => {
+    if (!(await detail.isVisible())) await document.locator('[data-text-open]').first().click();
+    await activate(
+      detail.getByRole('button', { name: label('gallery.videoReview.speechGenerate'), exact: true })
+    );
+  };
+  return { label, dialog, button, document, openPhraseVoice };
 }
 
 async function inspectAcceptedWav(page: Page, reference: string) {
@@ -146,7 +151,7 @@ for (const variant of [
   }, info) => {
     const host = await startHostServer();
     try {
-      const { label, dialog, document } = await setup(
+      const { label, dialog, openPhraseVoice } = await setup(
         page,
         host.origin,
         variant.locale,
@@ -198,14 +203,7 @@ for (const variant of [
         });
       }, catalog);
       const before = await persistedReviewContent(page);
-      const open = () =>
-        activate(
-          document.getByRole('button', {
-            name: label('gallery.videoReview.speechGenerate'),
-            exact: true,
-          })
-        );
-      await open();
+      await openPhraseVoice();
       const voice = dialog.locator('[data-ui="gallery.videoReview.textVoice"]');
       const selector = voice.locator('.sniptale-ai-model-selector-trigger');
       await activate(selector);
@@ -221,9 +219,12 @@ for (const variant of [
         fullPage: false,
       });
       await activate(
-        voice.getByRole('button', { name: label('gallery.videoReview.textVoiceBack'), exact: true })
+        dialog.getByRole('button', {
+          name: label('gallery.videoReview.textVoiceBack'),
+          exact: true,
+        })
       );
-      await open();
+      await openPhraseVoice();
       await expect(selector).toContainText('Alternate speech');
       expect(await persistedReviewContent(page)).toEqual(before);
       if (variant.width === 1280) {
@@ -256,19 +257,14 @@ for (const variant of [
     test.setTimeout(120_000);
     const host = await startHostServer();
     try {
-      const { label, dialog, button, document } = await setup(
+      const { label, dialog, button, openPhraseVoice } = await setup(
         page,
         host.origin,
         variant.locale,
         variant.width,
         variant.height
       );
-      await activate(
-        document.getByRole('button', {
-          name: label('gallery.videoReview.speechGenerate'),
-          exact: true,
-        })
-      );
+      await openPhraseVoice();
       const voice = dialog.locator('[data-ui="gallery.videoReview.textVoice"]');
       const formats = voice.getByRole('group', {
         name: label('gallery.videoReview.speechFormat'),
@@ -281,7 +277,7 @@ for (const variant of [
       await expect(format).toHaveAttribute('aria-pressed', 'true');
       await activate(format);
       await expect(format).toBeFocused();
-      const generate = voice.getByRole('button', {
+      const generate = dialog.getByRole('button', {
         name: label('gallery.videoReview.speechGenerate'),
         exact: true,
       });
@@ -414,15 +410,14 @@ for (const variant of [
         variant.width,
         variant.height
       );
-      await activate(
-        document.getByRole('button', {
-          name: label('gallery.videoReview.textFragmentAdd'),
-          exact: true,
-        })
-      );
-      await document
+      await activate(document.locator('[data-text-add-trigger]'));
+      await dialog
+        .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
         .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
         .fill('PCM second');
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+        .click();
       await expect
         .poll(async () => (await persistedReviewContent(page))?.text?.fragments[1]?.text)
         .toBe('PCM second');
@@ -445,7 +440,7 @@ for (const variant of [
         })
       );
       const voice = dialog.locator('[data-ui="gallery.videoReview.textVoice"]');
-      const generate = voice.getByRole('button', {
+      const generate = dialog.getByRole('button', {
         name: label('gallery.videoReview.speechGenerateSelected'),
         exact: true,
       });
@@ -485,7 +480,7 @@ for (const variant of [
       await activate(generate);
       await expect(voice.locator('audio')).toHaveCount(2);
       await activate(
-        voice.getByRole('button', {
+        dialog.getByRole('button', {
           name: label('gallery.videoReview.speechApplySelected'),
           exact: true,
         })

@@ -1,11 +1,65 @@
 import { expect, it } from 'vitest';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import {
+  createGlTransitionSelection,
+  GL_TRANSITIONS,
+} from '../../features/video/project/transition/gl-catalog';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { cloneReviewTimelineSelection } from './timeline-clone';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
+import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { projectReviewWebcam } from '../../features/video/review/timeline-placement';
+import { anchorReviewWebcam } from '../../features/video/review/webcam-anchors';
 import type { ReviewSelection } from '../../features/video/review/types';
+
+it('copies a covered camera point and interval to free authored time under the same Cut', () => {
+  const content = createQuickEditAdvancedContent();
+  const size = { width: 160, height: 90 };
+  const camera = createQuickEditWebcam('project-asset:camera', size, size);
+  content.webcam = anchorReviewWebcam(
+    {
+      ...camera,
+      timeDomain: 'result',
+      positions: [
+        {
+          id: 'point',
+          time: 3,
+          placement: camera.placement,
+          transition: { type: 'none', duration: 0 },
+        },
+      ],
+      hiddenRanges: [{ id: 'hidden', start: 2.5, end: 3.5 }],
+    },
+    buildReviewTimeMap(12, [])
+  )!;
+  const ids = ['point-copy', 'hidden-copy'];
+  const clone = cloneReviewTimelineSelection({
+    content,
+    edits: [{ id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 }],
+    selections: [
+      { kind: 'webcam-position', id: 'point' },
+      { kind: 'webcam-hidden', id: 'hidden' },
+    ],
+    duration: 12,
+    id: () => ids.shift()!,
+  });
+  const restored = projectReviewWebcam(clone?.content.webcam, buildReviewTimeMap(12, []))!;
+  expect(restored.positions.map(({ id, time }) => [id, time])).toEqual([
+    ['point', 3],
+    ['point-copy', 3.001],
+  ]);
+  expect(restored.hiddenRanges).toEqual([
+    { id: 'hidden', start: 2.5, end: 3.5 },
+    { id: 'hidden-copy', start: 3.5, end: 4.5 },
+  ]);
+  expect(content.webcam.positions).toHaveLength(1);
+  expect(restored.assetId).toBe(camera.assetId);
+});
 
 it('clones a mixed group without mutating originals or duplicating immutable assets', () => {
   const content = createQuickEditAdvancedContent();
@@ -259,4 +313,75 @@ it('does not create a second insertion when a freeze is included in copy selecti
     })
   ).toBeNull();
   expect(edits).toHaveLength(1);
+});
+
+it('clones source styles preserving inheritance, custom Off, and enter/exit transitions', () => {
+  const glSelection = createGlTransitionSelection(GL_TRANSITIONS[0]!.name)!;
+  const blurFilters = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'blur-1')],
+  };
+  const allInherit = createQuickEditSourceStyle({
+    id: 'style-inherit',
+    placement: { start: 0, end: 2, visualAnchor: anchorReviewVisualSource({ start: 0, end: 2 }) },
+    inherit: { background: true, windowHeader: true, sourceFilters: true },
+    enter: { type: 'dissolve', duration: 0.4 },
+    exit: { type: 'fade-black', duration: 0.6, color: '#112233ff' },
+  })!;
+  const partialCustom = createQuickEditSourceStyle({
+    id: 'style-partial',
+    placement: { start: 3, end: 5, visualAnchor: anchorReviewVisualSource({ start: 3, end: 5 }) },
+    inherit: { background: true },
+    appearance: { sourceFilters: blurFilters },
+    enter: { type: 'gl', duration: 0.5, selection: glSelection, easing: 'EASE_IN_OUT' },
+  })!;
+  const content = createQuickEditAdvancedContent();
+  content.sourceStyles = [allInherit, partialCustom];
+  const before = structuredClone(content);
+  let counter = 0;
+  const plan = cloneReviewTimelineSelection({
+    content,
+    edits: [],
+    selections: [
+      { kind: 'source-style', id: 'style-inherit' },
+      { kind: 'source-style', id: 'style-partial' },
+    ],
+    duration: 12,
+    id: () => `style-copy-${++counter}`,
+  });
+  expect(plan).not.toBeNull();
+  expect(content).toEqual(before);
+  const styles = plan!.content.sourceStyles!;
+  expect(styles).toHaveLength(4);
+  const inheritCopy = styles.find((item) => item.id === 'style-copy-1')!;
+  const partialCopy = styles.find((item) => item.id === 'style-copy-2')!;
+  expect(inheritCopy.inherit).toEqual({
+    background: true,
+    windowHeader: true,
+    sourceFilters: true,
+  });
+  expect(inheritCopy.background).toBeUndefined();
+  expect(inheritCopy.windowHeader).toBeUndefined();
+  expect(inheritCopy.sourceFilters).toBeUndefined();
+  expect(inheritCopy.enter).toEqual(allInherit.enter);
+  expect(inheritCopy.exit).toEqual(allInherit.exit);
+  expect(inheritCopy.enter).not.toBe(allInherit.enter);
+
+  expect(partialCopy.inherit).toEqual({ background: true });
+  expect(partialCopy.background).toBeUndefined();
+  expect(partialCopy.windowHeader).toBeUndefined();
+  expect(partialCopy.sourceFilters).toEqual(blurFilters);
+  expect(partialCopy.enter).toEqual(partialCustom.enter);
+  expect(partialCopy.exit).toBeUndefined();
+  expect(loadQuickEditAdvancedContentState(plan!.content)).not.toBeNull();
+
+  expect(
+    cloneReviewTimelineSelection({
+      content,
+      edits: [],
+      selections: [{ kind: 'source-style', id: 'style-inherit' }],
+      duration: 5,
+    })
+  ).toBeNull();
+  expect(content).toEqual(before);
 });

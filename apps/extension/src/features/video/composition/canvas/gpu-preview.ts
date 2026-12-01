@@ -1,10 +1,14 @@
+import type { GlTransitionSelection } from '../../project/transition/gl-catalog';
+import { createSourceImageFilterGpuPrograms } from '../../../image-filters/gpu';
 import { createGlTransitionGpu, loadLocalGlTransitionAsset } from './gl-transition';
 import { GpuPreviewDeviceError, GpuPreviewValidationError } from './gpu-preview-device-error';
 export { GpuPreviewDeviceError } from './gpu-preview-device-error';
 import { createGpuPreviewSlot } from './gpu-preview-slot';
+import { createSpotlightCoveragePipeline } from './gpu-preview-spotlight';
 import { createGpuPreviewPresentationOwner } from './gpu-preview-presentation';
 import {
   MAX_TEXTURE_BYTES,
+  previewPipelineKey,
   validateGpuPreviewFrame,
   omitLeadingGroupCopies,
   type PreviewPipelineVariant,
@@ -20,9 +24,20 @@ export type {
   GpuPreviewPresentationSurface,
 } from './gpu-preview-types';
 type Reservation = { release(): void };
+const RASTER_EFFECTS_VARIANT: PreviewPipelineVariant = {
+  blend: 0,
+  external: false,
+  effects: true,
+  masked: false,
+  clip: false,
+  tint: false,
+};
+const RASTER_EFFECTS_KEY = previewPipelineKey(RASTER_EFFECTS_VARIANT);
+const RASTER_EFFECTS_VARIANTS = [[RASTER_EFFECTS_KEY, RASTER_EFFECTS_VARIANT]] as const;
 function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat) {
+  type Entry = { advisory: boolean; promise: Promise<GPURenderPipeline> };
   const modules = new Map<string, GPUShaderModule>();
-  const pipelines = new Map<string, Promise<GPURenderPipeline>>();
+  const pipelines = new Map<string, Entry>();
   const components: GPUBlendComponent[] = [
     { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' },
     { srcFactor: 'one', dstFactor: 'one' },
@@ -40,47 +55,71 @@ function createPreviewPipelineCache(device: GPUDevice, format: GPUTextureFormat)
       alpha: { srcFactor: 'dst-alpha', dstFactor: 'one-minus-src-alpha' },
     },
   ];
-  return async (variants: ReadonlyMap<string, PreviewPipelineVariant>) => {
-    const required = [...variants].map(async ([key, variant]) => {
-      let pipeline = pipelines.get(key);
-      if (!pipeline) {
-        const { blend: _blend, ...shader } = variant;
-        const shaderKey = JSON.stringify(shader);
-        let module = modules.get(shaderKey);
-        if (!module) {
-          module = device.createShaderModule({
-            code: gpuPreviewShader(variant.external, variant.effects, variant.masked, {
-              clip: variant.clip,
-              tint: variant.tint,
-            }),
+  const createEntry = (key: string, variant: PreviewPipelineVariant, advisory: boolean): Entry => {
+    const { blend: _blend, ...shader } = variant;
+    const shaderKey = JSON.stringify(shader);
+    let module = modules.get(shaderKey);
+    if (!module) {
+      module = device.createShaderModule({
+        code: gpuPreviewShader(variant.external, variant.effects, variant.masked, {
+          clip: variant.clip,
+          tint: variant.tint,
+        }),
+      });
+      modules.set(shaderKey, module);
+    }
+    const blend = blends[variant.blend];
+    if (!blend) throw new Error('GPU preview blend is unavailable.');
+    let entry!: Entry;
+    const promise = device
+      .createRenderPipelineAsync({
+        layout: 'auto',
+        vertex: { module, entryPoint: 'vertex' },
+        fragment: { module, entryPoint: 'fragment', targets: [{ format, blend }] },
+        primitive: { topology: 'triangle-list' },
+      })
+      .catch((error: unknown) => {
+        if (pipelines.get(key) === entry) pipelines.delete(key);
+        if (
+          typeof GPUPipelineError !== 'undefined' &&
+          error instanceof GPUPipelineError &&
+          error.reason === 'internal'
+        )
+          throw new GpuPreviewDeviceError('GPU preview pipeline device failure.', {
+            cause: error,
           });
-          modules.set(shaderKey, module);
-        }
-        const blend = blends[variant.blend];
-        if (!blend) throw new Error('GPU preview blend is unavailable.');
-        pipeline = device
-          .createRenderPipelineAsync({
-            layout: 'auto',
-            vertex: { module, entryPoint: 'vertex' },
-            fragment: { module, entryPoint: 'fragment', targets: [{ format, blend }] },
-            primitive: { topology: 'triangle-list' },
-          })
-          .catch((error: unknown) => {
-            if (
-              typeof GPUPipelineError !== 'undefined' &&
-              error instanceof GPUPipelineError &&
-              error.reason === 'internal'
-            )
-              throw new GpuPreviewDeviceError('GPU preview pipeline device failure.', {
-                cause: error,
-              });
-            throw error;
-          });
-        pipelines.set(key, pipeline);
+        throw error;
+      });
+    entry = { advisory, promise };
+    pipelines.set(key, entry);
+    return entry;
+  };
+  return {
+    has: (key: string) => pipelines.has(key),
+    prepare: async (
+      variants: Iterable<readonly [string, PreviewPipelineVariant]>,
+      options?: { advisory?: boolean; retryAdvisory?: () => void }
+    ) => {
+      let settled = false;
+      try {
+        const required = [...variants].map(async ([key, variant]) => {
+          let entry = pipelines.get(key);
+          if (!entry) entry = createEntry(key, variant, options?.advisory ?? false);
+          try {
+            return [key, await entry.promise] as const;
+          } catch (error) {
+            if (settled || !entry.advisory || !options?.retryAdvisory) throw error;
+            options.retryAdvisory();
+            let retry = pipelines.get(key);
+            if (!retry) retry = createEntry(key, variant, false);
+            return [key, await retry.promise] as const;
+          }
+        });
+        return new Map(await Promise.all(required));
+      } finally {
+        settled = true;
       }
-      return pipeline.then((value) => [key, value] as const);
-    });
-    return new Map(await Promise.all(required));
+    },
   };
 }
 
@@ -119,16 +158,23 @@ export async function createGpuPreviewRenderer(
   assertPresentationLimits(args);
   if (!navigator.gpu) return null;
   let device: GPUDevice;
+  let fuseBloom: boolean;
   try {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) return null;
+    const info = adapter.info;
+    // Fusion replaces the intermediate linear lookup with a half-float value at the texel center.
+    // Intel Gen9 preserves that value in validation. Other adapters keep the separate passes.
+    fuseBloom =
+      info?.vendor === 'intel' && info.architecture === 'gen-9' && info.isFallbackAdapter === false;
     device = await adapter.requestDevice();
   } catch (error) {
     throw new GpuPreviewDeviceError('GPU preview device is unavailable.', { cause: error });
   }
   try {
     const format = navigator.gpu.getPreferredCanvasFormat();
-    const preparePipelines = createPreviewPipelineCache(device, format);
+    const pipelineCache = createPreviewPipelineCache(device, format);
+    const preparePipelines = pipelineCache.prepare;
     const sampler = device.createSampler({
       minFilter: 'linear',
       magFilter: 'linear',
@@ -141,6 +187,8 @@ export async function createGpuPreviewRenderer(
     let presentation: ReturnType<typeof createGpuPreviewPresentationOwner> | null = null;
     let encodingTail: Promise<void> | null = null;
     let pendingPreparations = 0;
+    let rasterEffectsWarmRequested = false;
+    let rasterEffectsWarmTimer: ReturnType<typeof setTimeout> | null = null;
     type Slot = Awaited<ReturnType<typeof createSlot>>;
     const slots: { busy: boolean; value?: Slot }[] = [{ busy: false }];
     const cleanAll = () => {
@@ -196,38 +244,74 @@ export async function createGpuPreviewRenderer(
       if (disposed) throw new Error('GPU preview is disposed.');
       if (failure) throw failure;
     };
-    const compilePreparedVariants = async (
-      variants: ReadonlyMap<string, PreviewPipelineVariant>,
-      signal: AbortSignal
-    ) => {
+    const prepareGlProgram = async (selection: GlTransitionSelection, signal: AbortSignal) => {
       pendingPreparations++;
-      const encoding = enterEncoding();
       try {
-        if (encoding.wait) await encoding.wait;
-        check(signal);
-        device.pushErrorScope('validation');
-        let compiling: ReturnType<typeof preparePipelines>;
-        let validation: Promise<GPUError | null>;
         try {
-          compiling = preparePipelines(variants);
-        } finally {
-          try {
-            validation = device.popErrorScope();
-          } catch (error) {
-            validation = Promise.reject(error);
-          } finally {
-            // Only the synchronous launch uses the device error-scope stack.
-            encoding.release();
-          }
+          await glTransitions.prepareProgram(selection, signal);
+        } catch (error) {
+          check(signal);
+          throw error;
         }
-        const [programs, checked] = await Promise.allSettled([compiling, validation]);
-        if (programs.status === 'rejected') throw programs.reason;
-        if (checked.status === 'rejected') throw checked.reason;
-        if (checked.value)
-          throw new GpuPreviewValidationError(checked.value.message, { cause: checked.value });
         check(signal);
       } finally {
-        encoding.release();
+        pendingPreparations--;
+        cleanAll();
+      }
+    };
+    const compilePreparedVariants = async (
+      variants: ReadonlyMap<string, PreviewPipelineVariant>,
+      transitions: readonly GlTransitionSelection[],
+      signal: AbortSignal,
+      includeSpotlightCoverage = false
+    ) => {
+      pendingPreparations++;
+      try {
+        const ordinary = async () => {
+          if (!variants.size) return;
+          const encoding = enterEncoding();
+          try {
+            if (encoding.wait) await encoding.wait;
+            check(signal);
+            device.pushErrorScope('validation');
+            let compiling: ReturnType<typeof preparePipelines>;
+            let validation: Promise<GPUError | null>;
+            try {
+              compiling = preparePipelines(variants);
+            } finally {
+              try {
+                validation = device.popErrorScope();
+              } catch (error) {
+                validation = Promise.reject(error);
+              } finally {
+                // Only the synchronous launch uses the device error-scope stack.
+                encoding.release();
+              }
+            }
+            const [programs, checked] = await Promise.allSettled([compiling, validation]);
+            if (programs.status === 'rejected') throw programs.reason;
+            if (checked.status === 'rejected') throw checked.reason;
+            if (checked.value)
+              throw new GpuPreviewValidationError(checked.value.message, { cause: checked.value });
+            check(signal);
+          } finally {
+            encoding.release();
+          }
+        };
+        const results = await Promise.allSettled([
+          ordinary(),
+          ...(includeSpotlightCoverage
+            ? [
+                (async () => {
+                  await prepareSpotlightCoveragePipeline();
+                  check(signal);
+                })(),
+              ]
+            : []),
+          ...transitions.map((selection) => prepareGlProgram(selection, signal)),
+        ]);
+        for (const result of results) if (result.status === 'rejected') throw result.reason;
+      } finally {
         pendingPreparations--;
         cleanAll();
       }
@@ -258,7 +342,24 @@ export async function createGpuPreviewRenderer(
       format,
       load: loadLocalGlTransitionAsset,
       reserve,
+      deviceFailure: () => (disposed ? new Error('GPU preview is disposed.') : failure),
     });
+    const imageFilterPrograms = createSourceImageFilterGpuPrograms(
+      device,
+      (error) => new GpuPreviewValidationError(error.message, { cause: error })
+    );
+    let spotlightCoveragePipelinePromise: Promise<GPURenderPipeline | null> | null = null;
+    const prepareSpotlightCoveragePipeline = (): Promise<GPURenderPipeline | null> => {
+      if (!spotlightCoveragePipelinePromise) {
+        spotlightCoveragePipelinePromise = createSpotlightCoveragePipeline(device).catch(
+          (error: unknown) => {
+            spotlightCoveragePipelinePromise = null;
+            throw error;
+          }
+        );
+      }
+      return spotlightCoveragePipelinePromise;
+    };
     const createSlot = () =>
       createGpuPreviewSlot({
         device,
@@ -267,8 +368,12 @@ export async function createGpuPreviewRenderer(
         reserve,
         check,
         drain,
-        preparePipelines,
+        preparePipelines: (variants, signal) =>
+          preparePipelines(variants, { retryAdvisory: () => check(signal) }),
+        prepareSpotlightCoveragePipeline,
         glTransitions,
+        imageFilterPrograms,
+        fuseBloom,
       });
     slots[0]!.value = await createSlot();
     const execute = async (request: GpuPreviewRequest, outputTexture?: () => GPUTexture) => {
@@ -313,11 +418,49 @@ export async function createGpuPreviewRenderer(
       },
       preparePipelines(request) {
         check(request.signal);
-        let plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D);
+        let plan = validateGpuPreviewFrame(request, device.limits.maxTextureDimension2D, fuseBloom);
         const normalized = omitLeadingGroupCopies(request);
         if (normalized !== request)
-          plan = validateGpuPreviewFrame(normalized, device.limits.maxTextureDimension2D);
-        return compilePreparedVariants(plan.pipelines, request.signal);
+          plan = validateGpuPreviewFrame(
+            normalized,
+            device.limits.maxTextureDimension2D,
+            fuseBloom
+          );
+        const transitions = new Map<string, GlTransitionSelection>();
+        for (const composition of plan.glTransitions.values())
+          if (!transitions.has(composition.selection.name))
+            transitions.set(composition.selection.name, composition.selection);
+        return compilePreparedVariants(
+          plan.pipelines,
+          [...transitions.values()],
+          request.signal,
+          plan.hasSpotlightDim
+        );
+      },
+      prepareGlTransition(selection, signal) {
+        check(signal);
+        return prepareGlProgram(selection, signal);
+      },
+      warmRasterEffectsPipeline() {
+        if (
+          disposed ||
+          failure ||
+          rasterEffectsWarmRequested ||
+          pipelineCache.has(RASTER_EFFECTS_KEY)
+        )
+          return;
+        rasterEffectsWarmRequested = true;
+        rasterEffectsWarmTimer = setTimeout(() => {
+          rasterEffectsWarmTimer = null;
+          if (disposed || failure || pipelineCache.has(RASTER_EFFECTS_KEY)) return;
+          pendingPreparations++;
+          void preparePipelines(RASTER_EFFECTS_VARIANTS, { advisory: true })
+            .catch(() => {})
+            .finally(() => {
+              pendingPreparations--;
+              cleanAll();
+            });
+        }, 0);
       },
       createSurface: (canvas, options) => presentationOwner.create(canvas, options),
       async render(request) {
@@ -328,6 +471,10 @@ export async function createGpuPreviewRenderer(
       dispose() {
         if (disposed) return;
         disposed = true;
+        if (rasterEffectsWarmTimer !== null) {
+          clearTimeout(rasterEffectsWarmTimer);
+          rasterEffectsWarmTimer = null;
+        }
         presentationOwner.dispose();
         cleanAll();
       },

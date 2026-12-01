@@ -1,4 +1,4 @@
-import { isGalleryRemoteItem, type GalleryItem } from '../items';
+import { isGalleryMediaItem, isGalleryRemoteItem, type GalleryItem } from '../items';
 import type { GalleryPreviewController } from './controller-types';
 import {
   getPreviewMetadataValues,
@@ -19,11 +19,11 @@ export interface PreviewNavigationCoordinator {
     sourceItem: GalleryItem;
     tags: string[];
   } | null;
-  refreshDue: boolean;
+  refreshDue: Set<string> | null | undefined;
 }
 
 export function createPreviewNavigationCoordinator(): PreviewNavigationCoordinator {
-  return { revision: 0, pendingSave: null, lastPersisted: null, refreshDue: false };
+  return { revision: 0, pendingSave: null, lastPersisted: null, refreshDue: undefined };
 }
 
 export function previewDraftKey(draft: PreviewDraft): string {
@@ -82,7 +82,14 @@ function startPreviewSave(
   pending.promise = persistPreviewMetadata(controller, { item: source, draft, baseline })
     .then((changed) => {
       coordinator.lastPersisted = { ...values, sourceId: source.id, sourceItem: source };
-      if (changed) coordinator.refreshDue = true;
+      if (changed && coordinator.refreshDue !== null) {
+        if (isGalleryMediaItem(source)) {
+          coordinator.refreshDue ??= new Set();
+          coordinator.refreshDue.add(source.entityId ?? source.id);
+        } else {
+          coordinator.refreshDue = null;
+        }
+      }
       return changed;
     })
     .finally(() => {
@@ -140,6 +147,20 @@ export async function savePreviewDraftBeforeDownload(
   return canContinue() ? changed : null;
 }
 
+export async function flushPreviewMetadataRefresh(
+  controller: GalleryPreviewController,
+  coordinator: PreviewNavigationCoordinator
+) {
+  const request = coordinator.refreshDue;
+  if (request === undefined) return;
+  coordinator.refreshDue = undefined;
+  if (request === null) {
+    await controller.actions.storage.refresh();
+  } else {
+    await controller.actions.storage.refresh([...request]);
+  }
+}
+
 export function createNavigatePreviewAction(
   controller: GalleryPreviewController,
   coordinator = createPreviewNavigationCoordinator(),
@@ -163,10 +184,7 @@ export function createNavigatePreviewAction(
 
     if (!coordinator.pendingSave && !needsPreviewNavigationSave(coordinator, source, draft)) {
       commitTarget();
-      if (coordinator.refreshDue) {
-        await controller.actions.storage.refresh();
-        coordinator.refreshDue = false;
-      }
+      await flushPreviewMetadataRefresh(controller, coordinator);
       return;
     }
 
@@ -192,10 +210,7 @@ export function createNavigatePreviewAction(
         return;
       }
       commitTarget();
-      if (coordinator.refreshDue) {
-        await controller.actions.storage.refresh();
-        coordinator.refreshDue = false;
-      }
+      await flushPreviewMetadataRefresh(controller, coordinator);
     });
   };
 }

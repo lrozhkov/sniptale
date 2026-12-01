@@ -9,6 +9,7 @@ import {
 } from './selection-actions';
 import { InspectorDisclosurePreferences } from '../../composition/inspector-disclosures/state';
 import {
+  Fragment,
   createContext,
   useCallback,
   useContext,
@@ -20,15 +21,24 @@ import {
   type ReactNode,
 } from 'react';
 import { EllipsisVertical, Layers2, Info, type LucideIcon } from 'lucide-react';
-import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
+import {
+  ReviewInspectorSectionNavigation,
+  ReviewInspectorSectionNavigationVariantContext,
+} from './inspector-section-navigation';
 import { ReviewDetails } from './controls';
+import { InspectorDisclosureView } from '../../ui/compact-inspector-controls/disclosure';
 import { translate } from '../../platform/i18n';
+
+const NestedInspectorSectionsContext = createContext(false);
 
 const PresentationContext = createContext<{
   value: 'all' | 'sections';
   remembered?: string | undefined;
   remember?: ((id: string) => void) | undefined;
   registerSectionCount?: ((owner: object, count: number | null) => void) | undefined;
+  headerSectionSlot?: HTMLElement | null | undefined;
+  breadcrumbOwner?: object | null | undefined;
+  registerBreadcrumbCandidate?: ((owner: object, eligible: boolean) => void) | undefined;
 }>({ value: 'sections' });
 
 /** Presentation stays outside the video document; disclosure choices survive editor sessions. */
@@ -47,6 +57,7 @@ export function ReviewInspectorPresentation(props: {
     | 'text';
   selectionScope?: string | undefined;
   onSectionCountChange?: ((count: number) => void) | undefined;
+  headerSectionSlot?: HTMLElement | null | undefined;
   children: ReactNode;
 }) {
   const family =
@@ -64,6 +75,14 @@ export function ReviewInspectorPresentation(props: {
     },
     [onSectionCountChange]
   );
+  const breadcrumbCandidates = useRef(new Set<object>());
+  const [breadcrumbOwner, setBreadcrumbOwner] = useState<object | null>(null);
+  const registerBreadcrumbCandidate = useCallback((owner: object, eligible: boolean) => {
+    if (eligible) breadcrumbCandidates.current.add(owner);
+    else breadcrumbCandidates.current.delete(owner);
+    const nextOwner = breadcrumbCandidates.current.values().next().value ?? null;
+    setBreadcrumbOwner((current) => (current === nextOwner ? current : nextOwner));
+  }, []);
   const remembered = choices[family];
   const remember = useCallback(
     (id: string) => setChoices((current) => ({ ...current, [family]: id })),
@@ -75,8 +94,19 @@ export function ReviewInspectorPresentation(props: {
       remembered,
       remember,
       registerSectionCount,
+      headerSectionSlot: props.headerSectionSlot,
+      breadcrumbOwner,
+      registerBreadcrumbCandidate,
     }),
-    [props.value, remembered, remember, registerSectionCount]
+    [
+      props.value,
+      remembered,
+      remember,
+      registerSectionCount,
+      props.headerSectionSlot,
+      breadcrumbOwner,
+      registerBreadcrumbCandidate,
+    ]
   );
   return (
     <InspectorDisclosurePreferences scope={`gallery:${family}`}>
@@ -93,6 +123,8 @@ export type ReviewInspectorSection = {
   /** Null omits a secondary disclosure icon; category navigation retains its meaningful icon. */
   disclosureIcon?: LucideIcon | null;
   content: ReactNode;
+  /** Optional standalone rendering in all-settings view when the section owns its own top-level disclosures. */
+  allContent?: ReactNode | undefined;
 };
 
 export const ReviewInspectorCloneContext = createContext<ReactNode>(null);
@@ -137,13 +169,31 @@ export function ReviewInspectorActionTray({ children }: { children: ReactNode })
   return host ? createPortal(tray, host) : tray;
 }
 
+function TransientReviewDetails(props: { label: string; children: ReactNode }) {
+  const [open, setOpen] = useState(true);
+  return (
+    <InspectorDisclosureView
+      level="section"
+      label={props.label}
+      open={open}
+      onOpenChange={setOpen}
+      dataUi="gallery.videoReview.disclosure"
+      bodyClassName="review-inspector-section-body"
+    >
+      {props.children}
+    </InspectorDisclosureView>
+  );
+}
+
 /** The same row navigates all item parameters; a single group needs no grouping chrome. */
 export function ReviewInspectorSections({
   sections: suppliedSections,
   rememberSection = true,
+  rememberDisclosures = true,
 }: {
   sections: readonly ReviewInspectorSection[];
   rememberSection?: boolean;
+  rememberDisclosures?: boolean;
 }) {
   const actionTarget = useContext(ReviewSelectionActionsContext);
   const selectionCount = useContext(ReviewTimelineMultiSelectionContext)?.keys.length ?? 0;
@@ -177,38 +227,82 @@ export function ReviewInspectorSections({
         )
       : null;
   const context = useContext(PresentationContext);
+  const isTrack = useContext(ReviewInspectorSectionNavigationVariantContext) === 'track';
+  const isNested = useContext(NestedInspectorSectionsContext);
   const registerSectionCount = context.registerSectionCount;
+  const registerBreadcrumbCandidate = context.registerBreadcrumbCandidate;
   const sectionOwner = useRef({});
+  const showTabs = context.value !== 'all' && sections.length > 1;
+  const breadcrumbEligible = !isNested && showTabs && isTrack;
   useLayoutEffect(() => {
     const owner = sectionOwner.current;
     registerSectionCount?.(owner, sections.length);
     return () => registerSectionCount?.(owner, null);
   }, [registerSectionCount, sections.length]);
+  useLayoutEffect(() => {
+    const owner = sectionOwner.current;
+    registerBreadcrumbCandidate?.(owner, breadcrumbEligible);
+    return () => registerBreadcrumbCandidate?.(owner, false);
+  }, [registerBreadcrumbCandidate, breadcrumbEligible]);
   const [local, setLocal] = useState<string>();
+  const [activeLabelClipped, setActiveLabelClipped] = useState(false);
   const id = useId();
   const remembered = rememberSection ? (context.remembered ?? local) : local;
   const remember = (rememberSection ? context.remember : undefined) ?? setLocal;
   const current = sections.find((section) => section.id === remembered) ?? sections[0];
+  const headerBreadcrumb =
+    breadcrumbEligible &&
+    context.breadcrumbOwner === sectionOwner.current &&
+    context.headerSectionSlot &&
+    current &&
+    activeLabelClipped
+      ? createPortal(
+          <>
+            <span className="review-track-heading-sep" aria-hidden="true">
+              /
+            </span>
+            <span
+              className="review-track-heading-section truncate"
+              title={current.label}
+              data-ui="gallery.videoReview.selectedHeadingSection"
+            >
+              {current.label}
+            </span>
+          </>,
+          context.headerSectionSlot
+        )
+      : null;
   return (
     <>
       {actionPanel}
+      {headerBreadcrumb}
       <div
         data-ui="gallery.videoReview.inspectorSections"
         data-presentation={context.value === 'all' ? 'all' : 'tabs'}
         className="flex min-w-0 max-w-full flex-col"
       >
         {context.value === 'all' && sections.length > 1 ? (
-          sections.map((section) => (
-            <ReviewDetails
-              key={section.id}
-              level="section"
-              label={section.label}
-              preferenceId={`group:${section.id}`}
-              initiallyOpen
-            >
-              <div data-section={section.id}>{section.content}</div>
-            </ReviewDetails>
-          ))
+          <NestedInspectorSectionsContext value={true}>
+            {sections.map((section) =>
+              section.allContent !== undefined ? (
+                <Fragment key={section.id}>{section.allContent}</Fragment>
+              ) : rememberDisclosures ? (
+                <ReviewDetails
+                  key={section.id}
+                  level="section"
+                  label={section.label}
+                  preferenceId={`group:${section.id}`}
+                  initiallyOpen
+                >
+                  <div data-section={section.id}>{section.content}</div>
+                </ReviewDetails>
+              ) : (
+                <TransientReviewDetails key={section.id} label={section.label}>
+                  <div data-section={section.id}>{section.content}</div>
+                </TransientReviewDetails>
+              )
+            )}
+          </NestedInspectorSectionsContext>
         ) : current ? (
           <>
             <ReviewInspectorSectionNavigation
@@ -217,6 +311,7 @@ export function ReviewInspectorSections({
               items={sections}
               onChange={remember}
               label={translate('scenario.editor.inspectorShowSections')}
+              onActiveLabelClippedChange={isTrack ? setActiveLabelClipped : undefined}
             />
             <div
               key={current.id}
@@ -227,7 +322,9 @@ export function ReviewInspectorSections({
               aria-label={current.label}
               aria-labelledby={sections.length > 1 ? `${id}-${current.id}-tab` : undefined}
             >
-              {current.content}
+              <NestedInspectorSectionsContext value={true}>
+                {current.content}
+              </NestedInspectorSectionsContext>
             </div>
           </>
         ) : null}

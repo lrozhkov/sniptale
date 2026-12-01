@@ -1,19 +1,11 @@
 import { useSyncExternalStore } from 'react';
 import { normalizeColor } from '@sniptale/foundation/color';
-
-const keys = {
-  compact: 'sniptale.design-reference.picker-compact',
-  catalogMode: 'sniptale.design-reference.picker-catalog',
-};
-type Flag = keyof typeof keys;
-
-function readFlag(flag: Flag) {
-  try {
-    return window.localStorage.getItem(keys[flag]) === 'true';
-  } catch {
-    return false;
-  }
-}
+import {
+  readReferencePickerFlag as readFlag,
+  referencePickerKeys as keys,
+  writeReferencePickerFlag,
+  type ReferencePickerFlag,
+} from './reference-picker-storage';
 
 let snapshot = {
   compact: readFlag('compact'),
@@ -47,13 +39,9 @@ function subscribe(listener: () => void) {
   };
 }
 
-function setFlag(flag: Flag, value: boolean) {
+function setFlag(flag: ReferencePickerFlag, value: boolean) {
   update({ [flag]: value });
-  try {
-    window.localStorage.setItem(keys[flag], String(value));
-  } catch {
-    /* The current page retains the selected mode. */
-  }
+  writeReferencePickerFlag(flag, value);
 }
 
 function rememberColor(value: string) {

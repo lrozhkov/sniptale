@@ -1,4 +1,7 @@
-import { resolveQuickEditEffectiveFeatures } from '../../features/video/review/advanced/effective';
+import {
+  resolveQuickEditEffectiveFeatures,
+  type QuickEditSimpleEditConflict,
+} from '../../features/video/review/advanced/effective';
 import { reviewCursorFocusTimelineKeys } from '../../features/video/project/cursor-focus-path/timeline';
 import {
   deriveReviewCursorFocusPath,
@@ -36,9 +39,13 @@ import { useReviewAudio } from './use-review-audio';
 import type { useReviewEdits } from './use-edits';
 import { useReviewEditorShortcuts } from './use-review-shortcuts';
 import { reviewTimelineNavigationBounds } from './track-projection';
-import { useReviewSelectionLifecycle } from './use-review-selection';
+import {
+  useReviewSelectionLifecycle,
+  type ReviewSelectionSeekIntent,
+} from './use-review-selection';
 import type { useReviewZoomEditor } from './zoom-editor';
 import { removeReviewWebcamItem } from './webcam-editor';
+import { deleteReviewCursorMotionPoint } from './cursor-motion-editor';
 import { useReviewText } from './use-review-text';
 import {
   reviewCommandSourceTime,
@@ -80,8 +87,11 @@ export function useReviewEditorWiring(args: {
   activeSelection: ReviewSelection;
   setActiveSelection(
     next: SetStateAction<ReviewSelection>,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    intent?: ReviewSelectionSeekIntent
   ): void | boolean;
+  pendingKeyPressId?: string | null | undefined;
+  discardPendingKeyPress?: (() => void) | undefined;
   clearAnnotation: Dispatch<SetStateAction<ReviewAnnotation | null>>;
   time: number;
   resultTime?: number | undefined;
@@ -104,10 +114,11 @@ export function useReviewEditorWiring(args: {
   actionsVisible: boolean;
   play(): void;
   timelineSelection: ReviewAnchor;
+  onEditConflict?: ((conflict: QuickEditSimpleEditConflict) => void) | undefined;
   cuts: Pick<ReturnType<typeof useReviewEdits>, 'cutting' | 'setCutting' | 'remove' | 'toggle'>;
 }) {
-  const annotationToolCancellation = useRef<(() => void) | null>(null);
-  const cancelAnnotationTool = () => annotationToolCancellation.current?.();
+  const annotationToolCancellation = useRef<(() => boolean) | null>(null);
+  const cancelAnnotationTool = () => annotationToolCancellation.current?.() ?? false;
   const projected = useMemo(
     () => projectHistory(args.telemetry, args.sourceDuration, args.advanced.interactionTimeline),
     [args.telemetry, args.sourceDuration, args.advanced.interactionTimeline]
@@ -203,6 +214,15 @@ export function useReviewEditorWiring(args: {
       args.advancedState.setCursorMotions(
         (args.advanced.cursorMotions ?? []).filter((m) => m.id !== id)
       ),
+    deleteCursorMotionPoint: (motionId, pointId) =>
+      deleteReviewCursorMotionPoint({
+        commands: args.commands,
+        motionId,
+        pointId,
+        onChange: args.advancedState.setCursorMotions,
+        select: args.setActiveSelection,
+        canStart: args.canStart,
+      }),
     deleteCursorFocus: (id) =>
       args.advancedState.setCursorFocusPath(deleteCursorFocusKey(cursorFocusPath, id)),
     setSelection: args.setActiveSelection,
@@ -231,9 +251,14 @@ export function useReviewEditorWiring(args: {
       }));
       args.setActiveSelection({ kind: 'none' });
     },
+    pendingKeyPressId: args.pendingKeyPressId,
+    discardPendingKeyPress: args.discardPendingKeyPress,
     deleteAnnotationEffect: args.annotationEffects.remove,
+    deleteSourceStyle: (id) =>
+      args.advancedState.setSourceStyles((styles) => styles.filter((item) => item.id !== id), true),
     deleteText: (id) => text.remove([id]),
     deleteZoom: args.zoom.remove,
+    deleteZoomKey: args.zoom.deleteKey,
     deleteZoomLink: (id) => args.zoom.change(id, { linkTo: null }),
     deleteAudio: audio.removeClip,
     deleteOriginalAudio: audio.removeOriginal,
@@ -241,6 +266,18 @@ export function useReviewEditorWiring(args: {
       args.advancedState.setWebcam((camera) =>
         camera ? removeReviewWebcamItem(camera, selection) : camera
       ),
+    onEditConflict: args.onEditConflict,
+    prepareEditRemoval: async () => {
+      const context = args.commands.capture();
+      await args.advancedState.flush();
+      if (context && !args.commands.isCurrent(context, 'temporal')) return null;
+      const snapshot = args.session.getSnapshot();
+      return {
+        document: snapshot.document,
+        mode: args.advancedState.readCurrent().ui.mode,
+        source: snapshot.snapshot.workspace.source,
+      };
+    },
     clearAnnotation: () => args.clearAnnotation(null),
   });
   const history = createReviewHistoryActions({
@@ -264,7 +301,10 @@ export function useReviewEditorWiring(args: {
     cursorFocusPath,
     cursorFocusKeys,
     flushPendingContent: history.flush,
-    moveHistory: history.run,
+    moveHistory: (direction: Parameters<typeof history.run>[0]) => {
+      args.discardPendingKeyPress?.();
+      return history.run(direction);
+    },
     removeSelection,
     exporter: prepareReviewExporter(args.exporter, args.run, history.flush, () =>
       (args.pause ?? (() => args.video.current?.pause()))()
@@ -279,7 +319,7 @@ function useWiredReviewShortcuts(
   comments: ReturnType<typeof useReviewCommentActions>,
   history: ReturnType<typeof createReviewHistoryActions>,
   removeSelection: () => void,
-  cancelAnnotationTool: () => void
+  cancelAnnotationTool: () => boolean
 ) {
   useReviewEditorShortcuts({
     commands: args.commands,
@@ -288,6 +328,7 @@ function useWiredReviewShortcuts(
     seek: args.seek,
     play: args.play,
     composerAnnotation: args.composer.before,
+    pendingKeyPress: !!args.pendingKeyPressId,
     beforeAction: args.beforeAction,
     busy: args.busy,
     exporterPhase: args.exporter.phase,
@@ -295,13 +336,23 @@ function useWiredReviewShortcuts(
     boundaries:
       args.cuts.cutting && args.exporter.index ? args.exporter.index.boundaries : undefined,
     run: args.run,
-    undo: () => history.move('undo'),
-    redo: () => history.move('redo'),
+    undo: () => {
+      args.discardPendingKeyPress?.();
+      return history.move('undo');
+    },
+    redo: () => {
+      args.discardPendingKeyPress?.();
+      return history.move('redo');
+    },
     cancelDrawing: () => {
-      selectReviewPointer(args, audio, cancelAnnotationTool);
+      if (cancelAnnotationTool()) return;
+      selectReviewPointer(args, audio);
       args.setTimelineSelection({ kind: 'point', time: args.time });
     },
-    pointTool: () => selectReviewPointer(args, audio, cancelAnnotationTool),
+    pointTool: () => {
+      cancelAnnotationTool();
+      selectReviewPointer(args, audio);
+    },
     remove: removeSelection,
     addComment: () => comments.add(),
     toggleCut: () => {
@@ -315,13 +366,11 @@ function useWiredReviewShortcuts(
   });
 }
 
-/** Pointer selection and Escape reset every mounted disposable drawing tool. */
+/** Return the timeline's remaining drawing tools to pointer interaction. */
 function selectReviewPointer(
   { cuts, zoom }: Pick<Parameters<typeof useReviewEditorWiring>[0], 'cuts' | 'zoom'>,
-  audio: Pick<ReturnType<typeof useReviewAudio>, 'setOriginalTool'>,
-  cancelAnnotationTool: () => void
+  audio: Pick<ReturnType<typeof useReviewAudio>, 'setOriginalTool'>
 ): void {
-  cancelAnnotationTool();
   zoom.setDrawing(false);
   cuts.setCutting(false);
   audio.setOriginalTool(false);
@@ -351,7 +400,9 @@ async function resetReviewEditor(
   await canvasComments.flushTexts();
   await args.session.reset();
   args.advancedState.reset();
-  selectReviewPointer(args, audio, cancelAnnotationTool);
+  args.discardPendingKeyPress?.();
+  cancelAnnotationTool();
+  selectReviewPointer(args, audio);
   args.setActiveSelection({ kind: 'none' });
   args.clearAnnotation(null);
   args.setTimelineSelection({ kind: 'point', time: 0 });

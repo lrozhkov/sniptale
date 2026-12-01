@@ -30,6 +30,27 @@ type ReviewInspectorNavigationInput = {
   exportRequest?: number;
 };
 
+type ReviewInspectorListOpen = {
+  trigger: HTMLElement;
+  scrollContainer: HTMLElement | null;
+  scrollTop: number;
+  keyboard: boolean;
+  seq: number;
+};
+
+const TRACK_WORKSPACE_LIST_PANEL_SELECTOR =
+  '[data-ui="gallery.videoReview.trackWorkspace"] > [role="tabpanel"]';
+
+function findListScrollContainer(trigger: HTMLElement): HTMLElement | null {
+  return trigger.closest<HTMLElement>(
+    `.review-history-results, ${TRACK_WORKSPACE_LIST_PANEL_SELECTOR}, .review-track-items-host`
+  );
+}
+
+function isTrackWorkspaceListTrigger(trigger: HTMLElement): boolean {
+  return trigger.closest<HTMLElement>(TRACK_WORKSPACE_LIST_PANEL_SELECTOR) !== null;
+}
+
 /** Owns transient inspector navigation and the scroll reset for each explicit view change. */
 export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInput) {
   const [recordingShown, showRecording] = useState(true);
@@ -51,6 +72,8 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     props.selectionLabel ? contextSection : 'project'
   );
   const explicitSection = useRef<Section | null>(null);
+  const listOpenRef = useRef<ReviewInspectorListOpen | null>(null);
+  const listOpenSeq = useRef(0);
   const previewReturn = useRef<{
     section: Section;
     context: typeof context;
@@ -71,7 +94,18 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     updateContext(previous.context);
     if (previous.trigger?.isConnected) previous.trigger.focus({ preventScroll: true });
   };
-  const setSection = (value: Section) => {
+  const shown =
+    section === 'selected' && !props.selectionLabel
+      ? props.settingsAvailable
+        ? 'track'
+        : 'project'
+      : (section === 'scene' || section === 'text') && !props.settingsAvailable
+        ? 'comments'
+        : section;
+  const setSectionWithOrigin = (
+    value: Section,
+    listOpen?: { trigger: HTMLElement; keyboard?: boolean }
+  ) => {
     if (value === 'preview') {
       openPreview();
       return;
@@ -79,6 +113,25 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
     (props.beforeAction ?? ((action) => action()))(() => {
       previewReturn.current = null;
       if (props.recordingAvailable) showRecording(false);
+      if (
+        value === 'selected' &&
+        listOpen?.trigger &&
+        (shown === 'track' ||
+          shown === 'history' ||
+          shown === 'speech' ||
+          (shown === 'project' && isTrackWorkspaceListTrigger(listOpen.trigger)))
+      ) {
+        const scrollContainer = findListScrollContainer(listOpen.trigger);
+        listOpenRef.current = {
+          trigger: listOpen.trigger,
+          scrollContainer,
+          scrollTop: scrollContainer?.scrollTop ?? 0,
+          keyboard: !!listOpen.keyboard,
+          seq: ++listOpenSeq.current,
+        };
+      } else {
+        listOpenRef.current = null;
+      }
       explicitSection.current = value === section ? null : value;
       if (value === 'project' || value === 'track' || value === 'editHistory') updateContext(null);
       else if (
@@ -100,9 +153,22 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
       updateSection(value);
     });
   };
+  const setSection = (value: Section) => setSectionWithOrigin(value);
+  const openFromList = (trigger: HTMLElement, options?: { keyboard?: boolean }) =>
+    setSectionWithOrigin('selected', { trigger, keyboard: !!options?.keyboard });
+  const consumeListOpen = () => {
+    const current = listOpenRef.current;
+    listOpenRef.current = null;
+    return current;
+  };
   const scroll = useRef<HTMLDivElement>(null);
+  const previousScrollSection = useRef<Section>(section);
   useEffect(() => {
-    if (scroll.current) scroll.current.scrollTop = 0;
+    const sectionChanged = previousScrollSection.current !== section;
+    previousScrollSection.current = section;
+    if (scroll.current && (sectionChanged || section !== 'comments')) {
+      scroll.current.scrollTop = 0;
+    }
   }, [contextKey, section]);
   const previousSettings = useRef(props.settingsAvailable);
   const previousContextKey = useRef(contextKey);
@@ -161,20 +227,14 @@ export function useReviewInspectorNavigation(props: ReviewInspectorNavigationInp
   useEffect(() => {
     explicitSection.current = null;
   });
-  const shown =
-    section === 'selected' && !props.selectionLabel
-      ? props.settingsAvailable
-        ? 'track'
-        : 'project'
-      : (section === 'scene' || section === 'text') && !props.settingsAvailable
-        ? 'comments'
-        : section;
   return {
     recordingShown,
     openRecording: () => showRecording(true),
     shown,
     context,
     setSection,
+    openFromList,
+    consumeListOpen,
     openPreview,
     closePreview,
     scroll,

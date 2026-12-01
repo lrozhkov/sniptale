@@ -1,4 +1,8 @@
-import { getScenarioStoredProject, getAllScenarioStoredProjects } from '../storage';
+import {
+  getScenarioStoredProject,
+  getAllScenarioStoredProjects,
+  getScenarioStoredCurrentDocument,
+} from '../storage';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import { parseDbEntries } from '../../infrastructure/indexed-db/read-primitives';
 import { parseScenarioProjectEntry, parseScenarioProjectSummary } from '../read-guards';
@@ -58,12 +62,34 @@ export async function getScenarioProjectEntry(
   id: string
 ): Promise<ScenarioProjectEntry | undefined> {
   await recoverScenarioAssetPublications();
+  return readCommittedScenarioProjectEntry(id);
+}
+
+/** Reads the committed document and revision without starting publication recovery. */
+export async function readCommittedScenarioProjectEntry(
+  id: string
+): Promise<ScenarioProjectEntry | undefined> {
   const db = await initDB();
   return parseScenarioProjectEntry(await getScenarioStoredProject(db, id)) ?? undefined;
 }
 
-export async function listScenarioProjects(): Promise<ScenarioProjectSummary[]> {
-  await recoverScenarioAssetPublications();
+/** Reads the current saved document for presentation without starting recovery. */
+export async function readCommittedScenarioCurrentDocument(
+  id: string
+): Promise<Pick<ScenarioProjectEntry, 'project' | 'lifecycle' | 'workspaceRevision'> | undefined> {
+  const db = await initDB();
+  return parseScenarioProjectEntry(await getScenarioStoredCurrentDocument(db, id)) ?? undefined;
+}
+
+export interface ScenarioProjectListOptions {
+  /** Committed catalogue reads leave journal replay to the existing recovery owners. */
+  recoverPublications?: boolean;
+}
+
+export async function listScenarioProjects(
+  options: ScenarioProjectListOptions = {}
+): Promise<ScenarioProjectSummary[]> {
+  if (options.recoverPublications !== false) await recoverScenarioAssetPublications();
   const db = await initDB();
   return parseDbEntries(await getAllScenarioStoredProjects(db), parseScenarioProjectSummary).sort(
     (a, b) => b.updatedAt - a.updatedAt

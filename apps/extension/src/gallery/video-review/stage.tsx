@@ -105,7 +105,9 @@ type ReviewStageCommentBinding = {
 
 type ReviewStageProps = {
   previewOverlay?: ReactNode;
-  cursorMotions?: import('../../features/video/project/cursor-motion').CursorMotion[] | undefined;
+  cursorAppearance?: Parameters<typeof useStagePresentation>[0]['cursorAppearance'];
+  cursorMotions?: Parameters<typeof useStagePresentation>[0]['cursorMotions'];
+  recordedCursor?: Parameters<typeof useStagePresentation>[0]['recordedCursor'];
   cursorPath?: Omit<Parameters<typeof ReviewCursorPathOverlay>[0], 'width' | 'height'> | undefined;
   annotationEditing?: ReviewAnnotationEditing | undefined;
   onAnnotationGeometry?: ReviewAnnotationEditing['editor']['setGeometry'] | undefined;
@@ -118,6 +120,12 @@ type ReviewStageProps = {
         preferences: QuickPreviewPreferences;
         playing: boolean;
         onPresentationActive?: (sourceIdentity: string, active: boolean) => void;
+        onDecodedSurfaceOwnership?: NonNullable<
+          Parameters<typeof useStagePresentation>[0]['preview']
+        >['onDecodedSurfaceOwnership'];
+        nativeVisualGated?:
+          | { read(): boolean; subscribe(listener: () => void): () => void }
+          | undefined;
         onPresentedTime?: ((sourceIdentity: string, resultTime: number) => void) | undefined;
         interacting?: boolean;
         sourceToResult(time: number): number | null;
@@ -401,10 +409,15 @@ export function ReviewStage(props: ReviewStageProps) {
   );
   const sourceToResult = props.preview?.sourceToResult;
   const readPosition = props.preview?.readPosition;
+  const nativeVisualGated = useSyncExternalStore(
+    props.preview?.nativeVisualGated?.subscribe ?? noNativeVisualGatedSubscription,
+    props.preview?.nativeVisualGated?.read ?? noNativeVisualGatedSnapshot
+  );
   const nativeComments = !presentation.active && (props.comments?.items.length ?? 0) > 0;
   useEffect(() => {
     const video = props.video.current;
-    if (presentation.active || !video || (!onPresentedTime && !nativeComments)) return;
+    if (presentation.active || nativeVisualGated || !video || (!onPresentedTime && !nativeComments))
+      return;
     let disposed = false;
     let frame: number | null = null;
     let paint: number | null = null;
@@ -494,6 +507,7 @@ export function ReviewStage(props: ReviewStageProps) {
     };
   }, [
     presentation.active,
+    nativeVisualGated,
     props.video,
     props.url,
     props.preview?.playing,
@@ -517,6 +531,7 @@ export function ReviewStage(props: ReviewStageProps) {
       props={representedProps}
       geometry={{ sceneLayout, size, backgroundPaint, spotlight, overlayClip }}
       manual={manual}
+      nativeGated={nativeVisualGated}
       header={header}
       motion={motion}
       projection={projection}
@@ -564,6 +579,7 @@ export function ReviewStage(props: ReviewStageProps) {
           source={geometrySource}
           viewport={viewport}
           manual={manual}
+          nativeGated={nativeVisualGated}
           header={header}
           drawingHandlers={drawingHandlers}
           frame={frame}
@@ -613,6 +629,7 @@ export function ReviewStage(props: ReviewStageProps) {
       <ReviewStagePresentationFeedback
         presentation={presentation}
         waitingReason={props.preview?.waitingReason}
+        nativeWaiting={!manual && nativeVisualGated}
         showFrameRate={props.preview?.preferences.showFrameRate ?? false}
         captions={props.captions}
         onCaptionSelect={props.onCaptionSelect}
@@ -627,6 +644,7 @@ function ReviewStageGeometryLayers({
   source,
   viewport,
   manual,
+  nativeGated,
   header,
   drawingHandlers,
   frame,
@@ -641,6 +659,7 @@ function ReviewStageGeometryLayers({
   source: StageGeometrySource;
   viewport: { width: number; height: number };
   manual: boolean;
+  nativeGated: boolean;
   header: ReturnType<typeof useReviewWindowHeader>;
   drawingHandlers: RefObject<StageDrawingHandlers | null>;
   frame: ReactNode;
@@ -710,6 +729,7 @@ function ReviewStageGeometryLayers({
           props={representedProps}
           geometry={{ sceneLayout, size, backgroundPaint, spotlight, overlayClip }}
           manual={manual}
+          nativeGated={nativeGated}
           header={header}
           motion={motion}
           projection={projection}
@@ -756,8 +776,8 @@ function ReviewStageGeometryLayers({
           />
           <ReviewAnnotationTextOverlay
             binding={props.annotationEditing}
+            geometry={annotationGeometry}
             size={size}
-            plane={annotationGeometry.viewport}
           />
         </>
       )}
@@ -793,6 +813,7 @@ function ReviewStageFrame({
   props,
   geometry,
   manual,
+  nativeGated,
   header,
   motion,
   projection,
@@ -807,6 +828,7 @@ function ReviewStageFrame({
     'sceneLayout' | 'size' | 'backgroundPaint' | 'spotlight' | 'overlayClip'
   >;
   manual: boolean;
+  nativeGated: boolean;
   header: ReturnType<typeof useReviewWindowHeader>;
   motion: ReturnType<typeof useStageInteractionGeometry>['motion'];
   projection: ReturnType<typeof useStageInteractionGeometry>['projection'];
@@ -816,9 +838,10 @@ function ReviewStageFrame({
   getFrame(): CanvasImageSource | null;
 }) {
   const { sceneLayout, size, backgroundPaint, spotlight, overlayClip } = geometry;
+  const hideNative = manual || nativeGated;
   return (
     <>
-      {!manual ? (
+      {!hideNative ? (
         <ReviewStageBackground
           {...reviewBackgroundPlaneProps(props)}
           motion={motion}
@@ -826,7 +849,7 @@ function ReviewStageFrame({
         />
       ) : null}
       <ReviewSceneVideo
-        manual={manual}
+        manual={hideNative}
         url={props.url}
         cutPreview={props.cutPreview}
         onCutRaster={onCutRaster}
@@ -844,7 +867,7 @@ function ReviewStageFrame({
         onEnded={props.onEnded}
         onError={props.onError}
       />
-      {!manual ? (
+      {!hideNative ? (
         <ReviewStageNativeEffects
           props={props}
           geometry={{ sceneLayout, size, spotlight, overlayClip }}
@@ -941,16 +964,21 @@ function ReviewStageContent({
     sceneLayout && props.scene && overlayClip
       ? resolveReviewClickRaster(sceneLayout, props.scene.background, overlayClip)
       : undefined;
-  const windowFocus = !!props.zoom && !props.zoom.region.spotlight && !props.zoom.region.border;
+  const spatialFocus =
+    !!props.zoom && props.zoom.region.effect === '3d' && !!props.zoom.selectedKeyId;
+  const windowFocus =
+    !!props.zoom && !props.zoom.region.spotlight && !props.zoom.region.border && !spatialFocus;
+  const focusLayout = spatialFocus ? (sceneLayout ?? zoomLayout) : zoomLayout;
   const focus =
-    props.zoom && zoomLayout ? (
+    props.zoom && focusLayout ? (
       <ReviewStageFocusControl
         scene={props.scene ? { ...props.scene, source: props.source } : undefined}
+        camera={props.scene?.camera}
         projection={windowFocus ? windowProjection : projection}
-        key={props.zoom.region.id}
+        key={`${props.zoom.region.id}:${props.zoom.selectedKeyId ?? ''}`}
         focus={props.zoom}
         behindTargets={!!props.focusPicker}
-        layout={zoomLayout}
+        layout={focusLayout}
         output={size}
       />
     ) : null;
@@ -1042,7 +1070,7 @@ function ReviewStageContent({
             />
           </div>
         ) : null}
-        {windowFocus ? null : focus}
+        {windowFocus || spatialFocus ? null : focus}
       </div>
       {props.cursorPath?.authoredMotion && sceneLayout ? (
         <ReviewCursorMotionOverlay
@@ -1064,6 +1092,7 @@ function ReviewStageContent({
           {focus}
         </div>
       ) : null}
+      {spatialFocus ? focus : null}
     </>
   );
 }
@@ -1123,3 +1152,5 @@ function reviewBackgroundPlaneProps(props: ReviewStageProps) {
 
 const noStageGeometrySubscription = () => () => {};
 const noStageGeometrySnapshot = () => null;
+const noNativeVisualGatedSubscription = () => () => {};
+const noNativeVisualGatedSnapshot = () => false;

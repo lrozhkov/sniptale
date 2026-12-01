@@ -43,7 +43,8 @@ function mount(
   archive?: Pick<TransportInput, 'interactionTimeline' | 'interactionEnabled' | 'actionAudio'> & {
     project: NonNullable<TransportInput['resource']['historyProject']>;
   },
-  edits: TransportInput['edits'] = []
+  edits: TransportInput['edits'] = [],
+  initialMode: 'basic' | 'advanced' = 'advanced'
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   bridge.preparePlayback.mockResolvedValue(true);
@@ -78,9 +79,11 @@ function mount(
   const session = createVideoReviewSession(snapshot);
   const root = createRoot(document.createElement('div'));
   const failure = vi.fn();
+  let mode: 'basic' | 'advanced' = initialMode;
   let hook!: ReturnType<typeof useReviewTransport>;
   function Probe() {
     hook = useReviewTransport({
+      mode,
       resource: {
         source: workspace.source,
         file: new File([], 'source.webm'),
@@ -122,7 +125,18 @@ function mount(
     act(() => root.unmount());
     await session.dispose();
   };
-  return { get: () => hook, failure, session };
+  return {
+    get: () => hook,
+    failure,
+    session,
+    setMode(next: 'basic' | 'advanced') {
+      mode = next;
+      act(() => root.render(<Probe />));
+    },
+    rerender() {
+      act(() => root.render(<Probe />));
+    },
+  };
 }
 
 it('wires a graph scheduling projection separately from the output position', async () => {
@@ -335,4 +349,118 @@ it('publishes pending audio preparation and clears it when Play is canceled', as
     release(false);
     await pending;
   }
+});
+
+it('seeks to the source and shortens the timeline when Simple hides a freeze', async () => {
+  const mounted = mount(
+    false,
+    undefined,
+    [
+      {
+        id: 'hold',
+        kind: 'freeze',
+        start: 1,
+        end: 1,
+        requestedStart: 1,
+        requestedEnd: 1,
+        duration: 2,
+        frameTime: 0.98,
+        frameDuration: 0.04,
+      },
+    ],
+    'advanced'
+  );
+  const fullDuration = workspace.source.duration;
+  expect(mounted.get().timeline.resultDuration).toBeCloseTo(fullDuration + 2, 5);
+
+  await act(async () => mounted.get().seekResult(2));
+  expect(mounted.get().readPosition().source?.kind).toBe('freeze');
+  expect(mounted.get().readPosition().resultTime).toBeCloseTo(2, 5);
+
+  mounted.setMode('basic');
+  expect(mounted.get().timeline.resultDuration).toBeCloseTo(fullDuration, 5);
+  expect(mounted.get().readPosition().source?.kind).not.toBe('freeze');
+  expect(mounted.get().time).toBeCloseTo(1, 5);
+
+  mounted.setMode('advanced');
+  expect(mounted.get().timeline.resultDuration).toBeCloseTo(fullDuration + 2, 5);
+});
+
+it('keeps the Simple time map stable when a stored freeze is hidden', async () => {
+  const freeze = {
+    id: 'hold',
+    kind: 'freeze' as const,
+    start: 1,
+    end: 1,
+    requestedStart: 1,
+    requestedEnd: 1,
+    duration: 2,
+    frameTime: 0.98,
+    frameDuration: 0.04,
+  };
+  const mounted = mount(false, undefined, [freeze], 'basic');
+  const fullDuration = workspace.source.duration;
+  const initialTimeMap = mounted.get().timeline.timeMap;
+  const initialAcceptedEdits = bridge.options?.originalSource?.edits;
+  const initialControllerMap = mounted.get().transport.getTimeMapSnapshot();
+
+  expect(initialAcceptedEdits).toEqual([]);
+  expect(mounted.get().timeline.resultDuration).toBeCloseTo(fullDuration, 5);
+
+  const configureSpy = vi.spyOn(mounted.get().transport, 'configure');
+
+  // Repeated renders with unchanged raw edits and mode must not reallocate or reconfigure.
+  mounted.rerender();
+  mounted.rerender();
+  expect(configureSpy).not.toHaveBeenCalled();
+  expect(mounted.get().timeline.timeMap).toBe(initialTimeMap);
+  expect(bridge.options?.originalSource?.edits).toBe(initialAcceptedEdits);
+  expect(mounted.get().transport.getTimeMapSnapshot()).toBe(initialControllerMap);
+
+  mounted.session.setAutosaveEnabled(false);
+  expect(configureSpy).not.toHaveBeenCalled();
+  expect(mounted.get().transport.getTimeMapSnapshot()).toBe(initialControllerMap);
+
+  mounted.rerender();
+  expect(configureSpy).not.toHaveBeenCalled();
+  expect(mounted.get().timeline.timeMap).toBe(initialTimeMap);
+  expect(bridge.options?.originalSource?.edits).toBe(initialAcceptedEdits);
+
+  // Committing a supported cut in basic mode updates synchronously while still suppressing the hidden freeze.
+  await act(async () => {
+    await mounted.session.commit({
+      id: 'insert-cut',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'cut-1',
+        kind: 'cut',
+        start: 0.5,
+        end: 0.75,
+        requestedStart: 0.5,
+        requestedEnd: 0.75,
+      },
+    });
+  });
+  expect(configureSpy).toHaveBeenCalledOnce();
+  const afterCutControllerMap = mounted.get().transport.getTimeMapSnapshot();
+  expect(afterCutControllerMap).not.toBe(initialControllerMap);
+  expect(afterCutControllerMap.mapRevision).toBe(initialControllerMap.mapRevision + 1);
+  expect(afterCutControllerMap.edits.map((edit) => edit.id)).toEqual(['cut-1']);
+
+  mounted.rerender();
+  const afterCutTimeMap = mounted.get().timeline.timeMap;
+  const afterCutAcceptedEdits = bridge.options?.originalSource?.edits;
+  expect(afterCutTimeMap).not.toBe(initialTimeMap);
+  expect(afterCutAcceptedEdits).toBe(afterCutControllerMap.edits);
+  expect(mounted.get().timeline.resultDuration).toBeCloseTo(fullDuration - 0.25, 5);
+
+  // Switching to advanced mode exposes the retained freeze and updates both transport and timeMap.
+  configureSpy.mockClear();
+  mounted.setMode('advanced');
+  expect(configureSpy).toHaveBeenCalledOnce();
+  expect(mounted.get().timeline.timeMap).not.toBe(afterCutTimeMap);
+  expect(bridge.options?.originalSource?.edits?.map((edit) => edit.id)).toEqual(['cut-1', 'hold']);
+  expect(mounted.get().timeline.resultDuration).toBeCloseTo(fullDuration + 1.75, 5);
 });

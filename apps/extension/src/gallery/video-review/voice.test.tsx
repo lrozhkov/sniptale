@@ -12,6 +12,7 @@ const harness = vi.hoisted(() => ({
   stop: vi.fn(),
   cancel: vi.fn(),
   pending: false,
+  errorCode: null as 'runtime' | null,
   start: vi.fn(),
 }));
 vi.mock('../../composition/persistence/settings', () => ({
@@ -26,7 +27,7 @@ vi.mock('../../composition/voice-input/session', () => ({
         active: false,
         pending: harness.pending,
         phase: 'idle',
-        errorCode: null,
+        errorCode: harness.errorCode,
         audioLevel: 0,
       },
       actions: { start: harness.start, stop: harness.stop, cancel: harness.cancel },
@@ -229,6 +230,105 @@ it('preserves a pending review insertion after Stop and drops it on Cancel', () 
   } finally {
     harness.pending = false;
     act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps a failed dictation draft editable and applies only deliberate shortcuts', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const draft: ReviewAnnotation = {
+    id: 'note',
+    text: 'Keep my note',
+    anchor: { kind: 'range', start: 1, end: 2 },
+    region: { x: 0.1, y: 0.1, width: 0.4, height: 0.4 },
+  };
+  const onSave = vi.fn();
+  const onDiscard = vi.fn();
+  const onChange = vi.fn();
+  const onLeave = vi.fn();
+  const render = (annotation = draft, busy = false) =>
+    act(async () =>
+      root.render(
+        <InspectorLayout>
+          <ReviewComposer
+            annotation={annotation}
+            busy={busy}
+            focusVersion={1}
+            notice="Previous action refused"
+            onSave={onSave}
+            onDiscard={onDiscard}
+            onChange={onChange}
+            onLeave={onLeave}
+          />
+        </InspectorLayout>
+      )
+    );
+  const key = (init: KeyboardEventInit) =>
+    act(() =>
+      host
+        .querySelector('textarea')!
+        .dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init }))
+    );
+  harness.errorCode = 'runtime';
+  try {
+    await render();
+    const field = host.querySelector('textarea')!;
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe(draft.text);
+    expect(host.querySelector('[role="alert"]')?.className).toContain(
+      'text-[var(--sniptale-color-danger)]'
+    );
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('Previous action refused');
+    act(() =>
+      host
+        .querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.removeRegion"]')!
+        .click()
+    );
+    expect(onChange.mock.lastCall?.[0]).not.toHaveProperty('region');
+
+    await render(draft, true);
+    key({ key: 'Escape' });
+    key({ key: 'Enter', ctrlKey: true });
+    expect(onSave).not.toHaveBeenCalled();
+    expect(onDiscard).not.toHaveBeenCalled();
+
+    harness.errorCode = null;
+    await render({ ...draft, text: '' });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    key({ key: 'Enter', ctrlKey: true });
+    expect(onSave).not.toHaveBeenCalled();
+
+    await render();
+    key({ key: 'Escape', shiftKey: true });
+    key({ key: 'Escape', isComposing: true });
+    key({ key: 'Escape', repeat: true });
+    key({ key: 'Process' });
+    expect(onDiscard).not.toHaveBeenCalled();
+    key({ key: 'Enter' });
+    key({ key: 'Enter', metaKey: true, shiftKey: true });
+    expect(onSave).not.toHaveBeenCalled();
+    key({ key: 'Enter', metaKey: true });
+    key({ key: 'Escape' });
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(onDiscard).toHaveBeenCalledOnce();
+
+    const stage = document.createElement('button');
+    stage.dataset['ui'] = 'gallery.videoReview.stage';
+    const outside = document.createElement('button');
+    host.append(stage, outside);
+    act(() => field.focus());
+    act(() => stage.focus());
+    expect(onLeave).not.toHaveBeenCalled();
+    act(() => field.focus());
+    act(() => outside.focus());
+    expect(onLeave).toHaveBeenCalledOnce();
+  } finally {
+    harness.errorCode = null;
+    act(() => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

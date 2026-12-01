@@ -53,7 +53,7 @@ let advanced: ReturnType<typeof useReviewAdvanced>;
 let session: ReturnType<typeof createVideoReviewSession>;
 let blocked = false;
 let holdFlush: (() => Promise<void>) | null = null;
-function setup(inspect = false, withCommands = false) {
+function setup(inspect = false, withCommands = false, retainedSnapshot = snapshot) {
   const renders = vi.fn();
   const initial = createQuickEditAdvancedState();
   initial.ui.mode = 'advanced';
@@ -68,7 +68,7 @@ function setup(inspect = false, withCommands = false) {
       cursor: 0,
       history: [],
       advanced: initial,
-      effectSnapshots: [snapshot],
+      effectSnapshots: [retainedSnapshot],
       createdAt: 1,
       updatedAt: 1,
     },
@@ -116,7 +116,7 @@ function setup(inspect = false, withCommands = false) {
     const id = args.instanceId ?? crypto.randomUUID();
     await args.session.applyAnnotationEffect({
       expectedSourceAssetId: 'source',
-      snapshot,
+      snapshot: retainedSnapshot,
       instance: { ...structuredClone(instance), id, start: args.start, end: args.end ?? 4 },
       resources: [],
       signal: args.signal,
@@ -134,6 +134,8 @@ function setup(inspect = false, withCommands = false) {
         lane: content.advanced.annotationEffects,
         readLane: () => content.readCurrentContent().annotationEffects,
         setLane: content.setAnnotationEffects,
+        readContentCapture: content.readContentCapture,
+        readPendingContentCaptures: content.readPendingContentCaptures,
         flush: async () => {
           await holdFlush?.();
           await content.flush();
@@ -149,7 +151,7 @@ function setup(inspect = false, withCommands = false) {
       <ReviewAnnotationInspector
         editor={editor}
         id="first"
-        source={source}
+        source={retainedSnapshot.source}
         duration={4}
         busy={false}
       />
@@ -862,12 +864,36 @@ it('commits exact inspector edits once, restores Undo/Redo and cancels without h
 });
 
 it('derives preset presentation through canonical history, rejected edits and persisted reopen', async () => {
-  const { save, render } = setup(true);
+  const theme = { id: 'midnight', label: { en: 'Midnight' } };
+  const preset = {
+    id: 'blue',
+    label: { en: 'Blue' },
+    theme,
+    style: { id: 'blue', label: { en: 'Blue' } },
+    values: { accent: '#73acff' },
+  };
+  const presetSource = JSON.stringify({
+    ...readReviewAnnotationEffectDocument(source),
+    controlPresets: [
+      {
+        id: 'amber',
+        label: { en: 'Amber' },
+        theme,
+        style: { id: 'amber', label: { en: 'Amber' } },
+        values: { accent: '#F2B705' },
+      },
+      preset,
+    ],
+    defaultControlPresetId: 'amber',
+  });
+  const { save, render } = setup(true, false, {
+    ...snapshot,
+    source: presetSource,
+    retainedByteLength: new TextEncoder().encode(presetSource).byteLength,
+  });
   act(() =>
     host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-sdk:appearance"]')!.click()
   );
-  const document = readReviewAnnotationEffectDocument(source)!;
-  const preset = document.controlPresets![1]!;
   const label = () =>
     host.querySelector<HTMLButtonElement>(
       `button[aria-label="${translate('gallery.videoReview.annotationPresets')}"]`
@@ -1337,6 +1363,7 @@ it('keeps an editable text clip with its identity after refusal and saves it onc
     editor.changeText(title.id, (clip) => ({
       ...clip,
       text: 'After refusal',
+      attachment: 'content',
       exit: { ...clip.exit, preset: 'blur' },
     }))
   );
@@ -1345,7 +1372,7 @@ it('keeps an editable text clip with its identity after refusal and saves it onc
     expect(saved.workspace.history).toHaveLength(2);
   });
   expect(editor.lane?.textClips).toMatchObject([
-    { id: title.id, text: 'After refusal', exit: { preset: 'blur' } },
+    { id: title.id, text: 'After refusal', attachment: 'content', exit: { preset: 'blur' } },
   ]);
   expect(editor.lane?.instances).toEqual([instance]);
 });
@@ -1425,4 +1452,57 @@ it('retries a staged native placement after refusal without keeping a stale gest
     expect(editor.beginGesture(title.id)).toBe(true);
     editor.cancelGesture();
   });
+});
+
+it('forwards owner capture receipts on admitted text mutations and equality no-ops, never on refusal', async () => {
+  setup();
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const title = createReviewAnnotationTextClip('title', 'Receipt', 0, 2, 1);
+  await act(async () => {
+    advanced.setAnnotationEffects((lane) => lane && { ...lane, textClips: [title] }, true);
+    await advanced.flush();
+  });
+  const baseOpId = session.getSnapshot().snapshot.workspace.history[0]?.id;
+  expect(baseOpId).toBeTruthy();
+
+  // Refused when not allowed: onAdmitted must not be invoked.
+  const refusedAdmit = vi.fn();
+  blocked = true;
+  await settle(() =>
+    editor.changeText(title.id, (clip) => ({ ...clip, text: 'Blocked' }), refusedAdmit)
+  );
+  expect(refusedAdmit).not.toHaveBeenCalled();
+  blocked = false;
+
+  // Equality no-op on committed state: invokes onAdmitted with already-accepted checkpoint, no new op.
+  const noopAdmit = vi.fn();
+  await settle(() => editor.changeText(title.id, (clip) => ({ ...clip }), noopAdmit));
+  expect(noopAdmit).toHaveBeenCalledTimes(1);
+  expect(noopAdmit.mock.calls[0]?.[0]?.readOutcome()).toEqual({
+    status: 'accepted',
+    checkpoint: baseOpId,
+  });
+  expect(session.getSnapshot().snapshot.workspace.history).toHaveLength(1);
+
+  // Held mutation + equality no-op share the exact same pending receipt, which settles on publish.
+  const gate = Promise.withResolvers<void>();
+  holdFlush = () => gate.promise;
+  const stagedAdmit = vi.fn();
+  const heldNoopAdmit = vi.fn();
+  act(() => {
+    editor.changeText(title.id, (clip) => ({ ...clip, text: 'Updated' }), stagedAdmit);
+    editor.changeText(title.id, (clip) => ({ ...clip }), heldNoopAdmit);
+  });
+  expect(stagedAdmit).toHaveBeenCalledTimes(1);
+  expect(heldNoopAdmit).toHaveBeenCalledTimes(1);
+  const receipt = stagedAdmit.mock.calls[0]?.[0];
+  expect(heldNoopAdmit.mock.calls[0]?.[0]).toBe(receipt);
+  expect(receipt?.readOutcome()).toBeNull();
+
+  holdFlush = null;
+  await settle(() => gate.resolve());
+  const secondOpId = session.getSnapshot().snapshot.workspace.history[1]?.id;
+  expect(secondOpId).toBeTruthy();
+  expect(receipt?.readOutcome()).toEqual({ status: 'accepted', checkpoint: secondOpId });
 });

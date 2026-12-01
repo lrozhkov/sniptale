@@ -105,14 +105,18 @@ it.each(['close', 'replace', 'dispose'] as const)(
     expect(await second).toBe('cancelled');
   }
 );
-it('fails closed on loading, unavailable and legacy unknown participation, then retries', async () => {
+it('waits for the current load and fails closed on unavailable or unknown participation', async () => {
   const response = deferred<SecretProtectionStatus>();
   const runtime = client();
   runtime.readStatus.mockReturnValueOnce(response.promise);
   await mount(runtime);
   expect(state.isLoading).toBe(true);
-  await expect(state.ensureUnlocked('ai')).rejects.toThrow();
+  const pending = state.ensureUnlocked('ai').then(
+    () => 'admitted',
+    () => 'refused'
+  );
   await act(async () => response.reject(new Error('offline')));
+  expect(await pending).toBe('refused');
   expect(state.error).not.toBeNull();
   runtime.readStatus.mockResolvedValue({ isEnabled: true, isUnlocked: true, mode: 'passphrase' });
   await act(async () => state.reloadStatus());
@@ -120,6 +124,20 @@ it('fails closed on loading, unavailable and legacy unknown participation, then 
   runtime.readStatus.mockResolvedValue(status(false, true));
   await act(async () => state.reloadStatus());
   await expect(state.ensureUnlocked('ai')).resolves.toBeUndefined();
+});
+it('does not admit a save waiting on a superseded status load', async () => {
+  const stale = deferred<SecretProtectionStatus>();
+  const runtime = client(status(true, false));
+  runtime.readStatus.mockReturnValueOnce(stale.promise);
+  await mount(runtime);
+  const received = state.ensureUnlocked('ai').then(
+    () => 'admitted',
+    () => 'refused'
+  );
+  await act(async () => state.reloadStatus());
+  await act(async () => stale.resolve(status(false, false)));
+  expect(await received).toBe('refused');
+  expect(state.dialog).toBeNull();
 });
 it.each([false, true])(
   'enrolls into existing profile without creating another phrase (unlocked=%s)',

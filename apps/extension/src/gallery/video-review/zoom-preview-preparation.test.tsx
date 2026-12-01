@@ -87,6 +87,56 @@ function renderPreview(args: {
   return { onChange, loadFrame, section, canvas };
 }
 
+it('keeps one loading delay across camera preparation and frame decoding', async () => {
+  vi.useFakeTimers();
+  const ticks = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    ticks.set(++id, callback);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (key: number) => ticks.delete(key));
+  vi.spyOn(scenePlans, 'resolveReviewSceneCameraPlan').mockReturnValue(null);
+  const authored = region({
+    cursorFocus: {
+      path: {
+        version: 1,
+        mode: 'follow',
+        smoothing: 0.5,
+        sensitivity: 0.5,
+        gapPolicy: 'hold',
+        segments: [],
+      },
+    },
+  });
+  const request = Promise.withResolvers<ZoomPreviewFrame>();
+  const view = renderPreview({
+    region: authored,
+    focus: { regions: [authored], time: 3 },
+    loadFrame: () => request.promise,
+  });
+  const preview = view.section();
+  const spinner = () =>
+    preview.querySelector('[data-ui="gallery.videoReview.previewLoadingOverlay"]');
+  await act(async () => vi.advanceTimersByTimeAsync(150));
+  expect(view.loadFrame).not.toHaveBeenCalled();
+  expect(spinner()).toBeNull();
+  await act(async () => {
+    const current = [...ticks.values()];
+    ticks.clear();
+    current.forEach((callback) => callback(150));
+    await vi.advanceTimersByTimeAsync(99);
+  });
+  expect(view.loadFrame).toHaveBeenCalledOnce();
+  expect(view.section()).toBe(preview);
+  expect(spinner()).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(1));
+  expect(spinner()).not.toBeNull();
+  await act(async () => request.resolve(frame));
+  expect(preview.dataset['status']).toBe('ready');
+  expect(spinner()).toBeNull();
+});
+
 it('admits only the latest follow-camera plan after the inspector has a paint opportunity', async () => {
   vi.useFakeTimers();
   const ticks = new Map<number, FrameRequestCallback>();
@@ -524,4 +574,114 @@ it('keeps a manual zoom draft interactive beside an automatic 3D camera', async 
   expect(current!.pending).toBe(false);
   expect(current!.value?.snapshot.region).toBe(edited);
   expect(current!.value?.camera.centerX).toBeCloseTo(0.7);
+});
+
+it('uses the selected Zoom pose for paused preview and preserves live playback', async () => {
+  vi.useFakeTimers();
+  const ticks = new Map<number, FrameRequestCallback>();
+  let id = 0;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    ticks.set(++id, callback);
+    return id;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (key: number) => ticks.delete(key));
+  const loadFrame = vi.fn(async () => frame);
+  let current: ReturnType<typeof usePreparedZoomCamera>;
+  function Probe(props: ZoomPreviewProps) {
+    current = usePreparedZoomCamera(props);
+    return null;
+  }
+  const keyedRegion = (
+    k2Transform: QuickEditZoomRegion['transform'],
+    materializedTransform?: QuickEditZoomRegion['transform']
+  ): QuickEditZoomRegion =>
+    region({
+      transform: materializedTransform ?? { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+      keys: [
+        {
+          id: 'k1',
+          at: 0.25,
+          family: 'zoom',
+          transition: 'linear',
+          transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+        },
+        {
+          id: 'k2',
+          at: 0.75,
+          family: 'zoom',
+          transform: k2Transform,
+        },
+      ],
+    });
+  const show = (args: {
+    selected: QuickEditZoomRegion;
+    effective: QuickEditZoomRegion;
+    selectedKeyId?: string | undefined;
+    time: number;
+    playback?: ZoomPreviewProps['playback'];
+  }) =>
+    act(() =>
+      root.render(
+        <Probe
+          region={args.selected}
+          selectedKeyId={args.selectedKeyId}
+          focus={{ regions: [args.effective], time: args.time }}
+          playback={args.playback}
+          background={background}
+          source={{ width: 640, height: 360 }}
+          sourceTime={args.time}
+          loadFrame={loadFrame}
+          onChange={vi.fn()}
+        />
+      )
+    );
+  const baselineEffective = keyedRegion({ scale: 1.5, centerX: 0.5, centerY: 0.5 });
+  const draftPose = { scale: 2.4, centerX: 0.35, centerY: 0.45 };
+  const draftSelected = keyedRegion(draftPose, draftPose);
+  show({
+    selected: draftSelected,
+    effective: baselineEffective,
+    selectedKeyId: 'k2',
+    time: 2.5,
+  });
+  act(() => {
+    const callbacks = [...ticks.values()];
+    ticks.clear();
+    callbacks.forEach((callback) => callback(0));
+  });
+  await act(async () => vi.runOnlyPendingTimersAsync());
+  expect(current!.pending).toBe(false);
+  expect(current!.value?.camera).toMatchObject(draftPose);
+
+  const committedPose = { scale: 2.2, centerX: 0.3, centerY: 0.4 };
+  const committedEffective = keyedRegion(committedPose);
+  const committedSelected = keyedRegion(committedPose, committedPose);
+  show({
+    selected: committedSelected,
+    effective: committedEffective,
+    selectedKeyId: 'k2',
+    time: 2.5,
+  });
+  expect(current!.pending).toBe(false);
+  expect(current!.value?.camera).toMatchObject(committedPose);
+
+  show({
+    selected: committedEffective,
+    effective: committedEffective,
+    selectedKeyId: undefined,
+    time: 3,
+  });
+  expect(current!.pending).toBe(false);
+  expect(current!.value?.camera.scale).toBeCloseTo(1.85);
+  expect(current!.value?.camera.centerX).toBeCloseTo((0.25 + 0.16) / 2 / 1.85 + 0.5 / 1.85);
+
+  const playbackCamera = { scale: 1.9, centerX: 0.6, centerY: 0.4 };
+  show({
+    selected: committedSelected,
+    effective: committedEffective,
+    selectedKeyId: 'k2',
+    time: 2.5,
+    playback: { video: document.createElement('video'), camera: playbackCamera },
+  });
+  expect(current!.value?.camera).toEqual(playbackCamera);
 });

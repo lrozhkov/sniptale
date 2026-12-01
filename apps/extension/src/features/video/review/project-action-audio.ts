@@ -1,4 +1,8 @@
-import { resolveReviewInteractions } from './interaction-timeline';
+import {
+  attachReviewMarkerVisualAnchor,
+  resolveReviewInteractions,
+  reviewMarkerVisualAnchor,
+} from './interaction-timeline';
 import { recordingIdForProjectAsset } from '../project/source-interactions';
 import { preparedCursorTrajectorySourceWindow } from '../project/cursor-trajectory/project-window';
 import {
@@ -9,18 +13,23 @@ import {
 } from '../project/recording-events/project-facts';
 import { getVideoClipPresentationTime } from '../project/timeline/rate';
 import { REVIEW_CLICK_DEFAULT } from '../project/action-feedback/validation';
-import { getVideoProjectActionPresentation } from '../project/action-presentation';
+import {
+  firstClipEndingAfter,
+  getVideoProjectActionPresentation,
+} from '../project/action-presentation';
 import type {
   VideoProject,
   RecordingActionEvent,
   VideoProjectCursorSample,
   VideoProjectActionEvent,
+  VideoProjectVideoClip,
 } from '../project/types';
 import type {
   VideoProjectActionFeedback,
   ReviewActionAudioTarget,
   ReviewActionAudioStyle,
   ReviewClickStyle,
+  ReviewClickAnimation,
 } from '../project/action-feedback/types';
 import { buildReviewActionAudioPlan, type ReviewActionAudioPlan } from './action-audio';
 import { scheduleReviewClicks, evaluateReviewClicks } from './click-animation';
@@ -203,15 +212,14 @@ export function buildProjectActionAudioPlan(
     ),
   ];
   for (const input of inputs) {
-    for (const timeDomain of [undefined, 'result'] as const) {
-      const markers = input.markers
-        .filter((marker) => marker.timeDomain === timeDomain)
-        .map(({ timeDomain: _domain, ...marker }) => marker);
-      if (!markers.length) continue;
+    for (const { markers, timeDomain, respectCutBoundaries } of projectFeedbackMarkerGroups(
+      input.markers
+    )) {
       for (const { clips, segments } of getVideoProjectFeedbackRuns(
         project,
         input.binding,
-        timeDomain
+        timeDomain,
+        { respectCutBoundaries }
       )) {
         const plan = buildReviewActionAudioPlan({
           markers,
@@ -286,6 +294,13 @@ export function getProjectGestureFeedbackDefaults(project: VideoProject): Review
   };
 }
 
+function findClipAtTime(clips: readonly VideoProjectVideoClip[], time: number) {
+  const candidate = clips[firstClipEndingAfter(clips, time)];
+  return candidate && time >= candidate.startTime && time < candidate.startTime + candidate.duration
+    ? candidate
+    : undefined;
+}
+
 const gesturePlans = new WeakMap<VideoProject, ReturnType<typeof prepareProjectGestureFeedback>>();
 
 /** Both surfaces query one source/run plan per immutable project revision. */
@@ -297,9 +312,7 @@ export function evaluateProjectGestureFeedback(project: VideoProject, time: numb
     gesturePlans.set(project, plan);
   }
   return plan.flatMap(({ clips, cues, resultClock }) => {
-    const clip = clips.find(
-      (item) => time >= item.startTime && time < item.startTime + item.duration
-    );
+    const clip = findClipAtTime(clips, time);
     if (!clip) return [];
     return cues.flatMap((cue) =>
       evaluateReviewClicks(
@@ -312,6 +325,51 @@ export function evaluateProjectGestureFeedback(project: VideoProject, time: numb
       }))
     );
   });
+}
+
+function projectFeedbackMarkerGroups(facts: readonly ReviewTelemetryMarker[]) {
+  return [undefined, 'result' as const].flatMap((timeDomain) => {
+    const markers = facts
+      .filter((marker) => marker.timeDomain === timeDomain)
+      .map((item) => {
+        const { timeDomain: _domain, ...marker } = item;
+        return attachReviewMarkerVisualAnchor(marker, reviewMarkerVisualAnchor(item));
+      });
+    const groups =
+      timeDomain === 'result'
+        ? [
+            {
+              markers: markers.filter((marker) => !reviewMarkerVisualAnchor(marker)),
+              respectCutBoundaries: false,
+            },
+            {
+              markers: markers.filter((marker) => Boolean(reviewMarkerVisualAnchor(marker))),
+              respectCutBoundaries: true,
+            },
+          ]
+        : [{ markers, respectCutBoundaries: false }];
+    return groups
+      .filter((group) => group.markers.length)
+      .map((group) => ({ ...group, timeDomain }));
+  });
+}
+
+function prepareGestureFeedbackRuns(
+  project: VideoProject,
+  binding: Parameters<typeof getVideoProjectFeedbackRuns>[1],
+  facts: readonly ReviewTelemetryMarker[],
+  styles: readonly ReviewClickAnimation[]
+) {
+  return projectFeedbackMarkerGroups(facts).flatMap(
+    ({ markers, respectCutBoundaries, timeDomain }) =>
+      getVideoProjectFeedbackRuns(project, binding, timeDomain, { respectCutBoundaries }).map(
+        ({ clips, visualSegments }) => ({
+          clips,
+          resultClock: timeDomain === 'result',
+          cues: scheduleReviewClicks(markers, styles, visualSegments),
+        })
+      )
+  );
 }
 
 /** Source facts and timing are prepared together; random seeks retain no playback state. */
@@ -343,41 +401,17 @@ function prepareProjectGestureFeedback(project: VideoProject) {
         },
       ];
     });
-    return [undefined, 'result' as const].flatMap((timeDomain) => {
-      const markers = facts
-        .filter((marker) => marker.timeDomain === timeDomain)
-        .map(({ timeDomain: _domain, ...marker }) => marker);
-      return getVideoProjectFeedbackRuns(project, group, timeDomain).map(
-        ({ clips, visualSegments }) => ({
-          clips,
-          resultClock: timeDomain === 'result',
-          cues: scheduleReviewClicks(markers, styles, visualSegments),
-        })
-      );
-    });
+    if (!styles.some((style) => style.effect !== 'off')) return [];
+    return prepareGestureFeedbackRuns(project, group, facts, styles);
   });
   const authored = (project.sourceInteractionDocuments ?? []).flatMap((document) => {
-    if (!document.feedback) return [];
+    const styles = document.feedback?.gestureStyles ?? [];
+    if (!document.feedback || !styles.some((style) => style.effect !== 'off')) return [];
     const facts = resolveReviewInteractions([], document.timeline, {
       keyboard: document.keyboardEnabled,
       mouse: document.mouseEnabled,
     });
-    return [undefined, 'result' as const].flatMap((timeDomain) => {
-      const markers = facts
-        .filter((marker) => marker.timeDomain === timeDomain)
-        .map(({ timeDomain: _domain, ...marker }) => marker);
-      return getVideoProjectFeedbackRuns(project, document.binding, timeDomain).map(
-        ({ clips, visualSegments }) => ({
-          clips,
-          resultClock: timeDomain === 'result',
-          cues: scheduleReviewClicks(
-            markers,
-            document.feedback?.gestureStyles ?? [],
-            visualSegments
-          ),
-        })
-      );
-    });
+    return prepareGestureFeedbackRuns(project, document.binding, facts, styles);
   });
   return [...recorded, ...authored];
 }

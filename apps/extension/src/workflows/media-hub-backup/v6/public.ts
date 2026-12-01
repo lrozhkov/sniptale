@@ -15,7 +15,6 @@ import {
   VIDEO_WORKSPACES_STORE,
 } from '../../../composition/persistence/infrastructure/indexed-db/core';
 import type { ArchiveRestoreStrategy } from '../../../composition/persistence/assets';
-import { recoverAssetPublications } from '../../../composition/persistence/asset-publication-recovery';
 import { translate } from '../../../platform/i18n';
 import { createMediaHubBackupExportOptions } from './options';
 import type {
@@ -88,12 +87,15 @@ export interface MediaHubImportResultV6 {
 export async function inspectLocalMediaHubBackup(
   rawOptions: Partial<MediaHubBackupExportOptions> = {}
 ): Promise<MediaHubLocalBackupSummary> {
-  await recoverAssetPublications();
-  await backfillScenarioLibraryAssets();
+  // Match archive export: inventory committed roots without replaying unrelated journals.
+  await backfillScenarioLibraryAssets({ validateBorrowedSources: false });
   const options = createMediaHubBackupExportOptions(rawOptions);
   const prepareRoot = productBackupPreparation();
   const plan = await runWithScenarioResourceRead(() =>
-    buildMediaHubBackupExportPlanFromLibraryV6(options, { prepareRoot })
+    buildMediaHubBackupExportPlanFromLibraryV6(options, {
+      prepareRoot,
+      allowPartialLibraryBackup: true,
+    })
   );
   const summary = plan.roots.reduce(
     (total, root) => ({
@@ -134,6 +136,7 @@ export async function inspectLocalMediaHubBackup(
     recordingCount: summary.recordingCount,
     savedViewCount,
     scenarioProjectCount: rootsByProfile.scenarioProjects,
+    ...(plan.omittedRootCount > 0 ? { omittedRootCount: plan.omittedRootCount } : {}),
     selectedCount:
       options.scope === 'selected'
         ? (options.selected?.mediaAssetIds.length ?? 0) +
@@ -155,11 +158,16 @@ export async function exportMediaHubBackup(
     requirePreparedNative?: boolean;
     filename?: string;
     onProgress?: (progress: ArchiveTransferProgress) => void;
+    onOmittedRoots?: (count: number) => void;
     signal?: AbortSignal;
   } = {}
 ): Promise<void> {
   const options = createMediaHubBackupExportOptions(rawOptions);
-  await backfillScenarioLibraryAssets();
+  const allowPartialLibraryBackup =
+    runtime.onOmittedRoots !== undefined &&
+    !runtime.requirePreparedNative &&
+    !runtime.requireSelected;
+  await backfillScenarioLibraryAssets({ validateBorrowedSources: !allowPartialLibraryBackup });
   await runWithScenarioResourceRead(async () => {
     const sink = await createDirectFileSink({
       description: translate('gallery.backupExportModal.archiveDescription'),
@@ -178,6 +186,7 @@ export async function exportMediaHubBackup(
       const plan = await buildMediaHubBackupExportPlanFromLibraryV6(options, {
         ...runtime,
         prepareRoot,
+        allowPartialLibraryBackup,
       });
       await exportMediaHubBackupV6({
         plan,
@@ -185,6 +194,7 @@ export async function exportMediaHubBackup(
         ...(runtime.onProgress ? { onProgress: runtime.onProgress } : {}),
         ...(runtime.signal ? { signal: runtime.signal } : {}),
       });
+      if (plan.omittedRootCount > 0) runtime.onOmittedRoots?.(plan.omittedRootCount);
     } catch (error) {
       await sink.abort(error).catch(() => undefined);
       throw error;
@@ -207,7 +217,7 @@ export function exportVideoProjectPackage(
       scope: 'selected',
       selected: { mediaAssetIds: [], scenarioProjectIds: [], videoProjectIds: [projectId] },
     },
-    runtime
+    { ...runtime, requireSelected: true }
   );
 }
 
@@ -215,6 +225,7 @@ export function exportScenarioProjectPackage(
   projectId: string,
   runtime: PortablePackageRuntime = {}
 ): Promise<void> {
+  const { onOmittedRoots: _onOmittedRoots, ...strictRuntime } = runtime;
   return exportMediaHubBackup(
     {
       includeSourceMetadata: true,
@@ -224,7 +235,7 @@ export function exportScenarioProjectPackage(
       scope: 'selected',
       selected: { mediaAssetIds: [], scenarioProjectIds: [projectId], videoProjectIds: [] },
     },
-    runtime
+    strictRuntime
   );
 }
 

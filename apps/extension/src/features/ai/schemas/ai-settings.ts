@@ -53,6 +53,8 @@ export const AIProviderSchema = z.object({
   revision: z.number().int().nonnegative().optional(),
   credentialRevision: z.number().int().nonnegative().optional(),
   observation: z.custom<AIConnectionObservation>(isAIConnectionObservation).optional(),
+  catalogAttemptVersion: z.number().int().positive().optional(),
+  catalogSuccessVersion: z.number().int().positive().optional(),
   catalogUpdatedAt: z.number().nonnegative().optional(),
   lastRefreshAttemptAt: z.number().nonnegative().optional(),
   refreshGeneration: z.string().min(1).max(200).optional(),

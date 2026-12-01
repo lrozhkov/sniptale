@@ -530,3 +530,59 @@ it('isolates editing controls while the voiceover tab is open and restores them 
     await fixture.cleanup();
   }
 });
+
+it('keeps toolbar controls enabled through a quick split edit', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'add-join',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'join',
+          kind: 'transition',
+          start: 1,
+          split: 1.5,
+          end: 3,
+          requestedStart: 1,
+          requestedEnd: 3,
+          effect: { type: 'dissolve' },
+        },
+      },
+    ],
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: 'opus',
+    processedAudioCodec: 'opus',
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    const speed = fixture.button('speedMode');
+    const split = fixture.host.querySelector<HTMLButtonElement>('button[data-edge="split"]')!;
+    const fieldset = speed.closest('fieldset')!;
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    observer.observe(fieldset, { attributeFilter: ['disabled'], attributeOldValue: true });
+    try {
+      await act(async () => {
+        split.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+      });
+      expect(Number(split.getAttribute('aria-valuenow'))).toBeCloseTo(1.5 + 1 / 30);
+      expect(speed.matches(':disabled')).toBe(false);
+      expect([...changes, ...observer.takeRecords()]).toEqual([]);
+    } finally {
+      observer.disconnect();
+    }
+  } finally {
+    await fixture.cleanup();
+  }
+});

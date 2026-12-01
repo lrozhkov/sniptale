@@ -5,6 +5,7 @@ import { translate, useAppLocale } from '../../platform/i18n';
 import { resolveReviewAssetBytes } from '../../workflows/video-review/asset-bytes';
 import { createReviewPresentationMedia } from '../../workflows/video-review/presentation-media';
 import { ReviewButton } from './controls';
+import { PreviewLoadingOverlay } from './preview-loading-overlay';
 import { PreviewNumericRow as ReviewPreviewNumberRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { ReviewPreviewRendererContext } from './use-preview-preferences';
 import {
@@ -211,14 +212,10 @@ export function ReviewPresentationMediaPreview(props: MediaPreviewProps) {
             className="pointer-events-none absolute inset-0"
           />
         </div>
-        {status === 'loading' && (
-          <span
-            role="status"
-            className="absolute text-xs text-[var(--sniptale-color-text-secondary)]"
-          >
-            {translate('gallery.videoReview.presentationPreviewLoading')}
-          </span>
-        )}
+        <PreviewLoadingOverlay
+          active={status === 'loading'}
+          label={translate('gallery.videoReview.presentationPreviewLoading')}
+        />
         {status === 'error' && (
           <div className="absolute px-2 text-center text-xs">
             <p role="alert">{translate('gallery.videoReview.presentationMediaPreviewFailed')}</p>

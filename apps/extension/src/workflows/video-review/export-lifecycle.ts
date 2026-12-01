@@ -44,6 +44,10 @@ import {
   releaseAssetReadyProtection,
 } from '../../composition/persistence/assets';
 import { initDB } from '../../composition/persistence/infrastructure/indexed-db/core';
+import {
+  runWithPersistenceMutationTransition,
+  type PersistenceMutationTransitionPermit,
+} from '../../composition/persistence/infrastructure/mutation-barrier';
 import type {
   VideoWorkspaceOpening,
   VideoWorkspaceSnapshot,
@@ -53,7 +57,7 @@ import {
   createReviewFragment,
   type ReviewFragmentSelection,
 } from '../../features/video/review/fragment';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { buildReviewCameraTimeMap, buildReviewTimeMap } from '../../features/video/review/timeline';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import {
   buildQuickEditAudioPlan,
@@ -64,9 +68,11 @@ import {
 import type { ReviewExportClipPlan } from './audio-render';
 import { resolveOverlayComments } from '../../features/video/review/comments';
 import {
+  resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveState,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
+import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
 import { saveRecordingsBatchSafely } from '../media-hub/store';
 import { resolveReviewAssetBytes } from './asset-bytes';
 import { loadVideoReviewSource } from './source';
@@ -112,6 +118,10 @@ const persistence = {
       fetch: (url, init) => fetch(url, init),
       decode: decodeReviewAudioClipBuffer,
     }),
+};
+
+type ReviewExportDependencies = typeof persistence & {
+  runWithPersistenceMutationTransition?: typeof runWithPersistenceMutationTransition;
 };
 
 /**
@@ -167,15 +177,18 @@ export async function buildReviewExportClipPlan(
     for (const source of buffers.values()) if ('dispose' in source) source.dispose();
   };
   try {
+    args.signal.throwIfAborted();
     if ((args.action || args.recordingAction) && args.window !== null) {
       const admission = args.recordingAction
         ? await args.recordingAction.source.admit(args.signal)
         : await admitReviewActionAudioPlan(args.action!.plan, args.signal);
+      args.signal.throwIfAborted();
       if (args.recordingAction)
         recordingAction = { ...args.recordingAction, busGain: admission.busGain };
       else action = { ...args.action!, busGain: admission.busGain };
       actionSource = (deps.createActionSource ?? persistence.createActionSource)(args.signal);
       for (const sampleId of admission.sampleIds) {
+        args.signal.throwIfAborted();
         const buffer = await actionSource.read(sampleId);
         args.signal.throwIfAborted();
         buffers.set(quickEditAudioSourceKey({ kind: 'bundled', sampleId }), buffer);
@@ -184,17 +197,22 @@ export async function buildReviewExportClipPlan(
     for (const source of new Map(
       entries.map((entry) => [quickEditAudioSourceKey(entry.source), entry.source])
     ).values()) {
+      args.signal.throwIfAborted();
       if (source.kind !== 'project')
         throw new Error('Bundled source requires action audio admission.');
       const assetId = source.assetId;
       const blob = await args.readProjectAsset(assetId);
       args.signal.throwIfAborted();
       if (!blob) throw new QuickEditExportUnavailable(['asset-missing']);
+      let opened: ReviewAudioClipInput;
       try {
-        buffers.set(quickEditAudioSourceKey(source), await deps.openAudioSource(blob, args.signal));
+        opened = await deps.openAudioSource(blob, args.signal);
       } catch {
+        args.signal.throwIfAborted();
         throw new QuickEditExportUnavailable(['asset-missing']);
       }
+      buffers.set(quickEditAudioSourceKey(source), opened);
+      args.signal.throwIfAborted();
     }
     args.signal.throwIfAborted();
     return {
@@ -277,7 +295,7 @@ type ReviewExportInput = {
   renderSettings?: ReviewRenderSettings;
   index: ReviewMediaIndex;
   signal: AbortSignal;
-  destination?: 'gallery' | 'download';
+  destination?: 'gallery' | 'download' | 'preview';
   diagnostics?: ReviewExportDiagnostics;
   selection?: ReviewFragmentSelection;
   onProgress?(fraction: number): void;
@@ -293,6 +311,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const original = args.pendingOriginal
     ? await deps.loadVideoReviewSource(workspace.aggregateId, signal, args.pendingOriginal.mediaId)
     : await deps.loadVideoReviewSource(workspace.aggregateId, signal);
+  signal.throwIfAborted();
   if (
     original.snapshot.workspace.sourceAssetId !== workspace.sourceAssetId ||
     original.snapshot.workspace.revision !== workspace.revision ||
@@ -313,22 +332,29 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const advanced = {
     ui: workspace.advanced.ui,
     ...document.advancedContent,
+    ...(document.advancedContent.webcam
+      ? { cameraTimeline: buildReviewCameraTimeMap(index.duration, document.edits) }
+      : {}),
   };
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
   const fragment = args.selection
     ? createReviewFragment({
         selection: args.selection,
         duration: index.duration,
         boundaries: index.boundaries,
         snapToKeyframes: advanced.ui.mode !== 'advanced',
-        edits: document.edits,
+        edits: effectiveEdits,
       })
     : null;
-  if (args.selection && (!fragment || args.destination !== 'download'))
-    throw new Error('A nonempty fragment requires a temporary download.');
+  if (
+    (args.selection || args.destination === 'preview') &&
+    (!fragment || (args.destination !== 'download' && args.destination !== 'preview'))
+  )
+    throw new Error('A nonempty fragment requires a temporary download or preview.');
   const includeBookends = !fragment;
-  const edits = fragment?.edits ?? document.edits;
+  const edits = [...(fragment?.edits ?? effectiveEdits)];
   const renderSettings = advanced.ui.mode === 'advanced' ? args.renderSettings : undefined;
-  const fullMap = buildReviewTimeMap(index.duration, document.edits);
+  const fullMap = buildReviewTimeMap(index.duration, effectiveEdits);
   const actionPlan = buildReviewActionAudioPlan({
     markers: projectReviewTelemetry(
       original.telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
@@ -362,7 +388,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
       ? {
           project: original.historyProject,
           source: original.source,
-          edits: document.edits,
+          edits: effectiveEdits,
           settings: advanced.actionAudio,
           applied: true,
           interactionTimeline: advanced.interactionTimeline,
@@ -381,6 +407,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
   const plan = configuredReviewExportPlan({
     includeBookends,
     recordingHistory: !!original.historyProject,
+    recordedCursorAvailable: hasUsableRecordedCursorTrack(original.telemetry),
     index,
     renderSettings,
     document: { ...document, edits },
@@ -426,6 +453,7 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
     advanced,
     fragment,
     includeBookends,
+    effectiveEdits,
     edits,
     renderSettings,
     outputProfile,
@@ -441,7 +469,10 @@ async function prepareReviewExport(args: ReviewExportInput, deps: typeof persist
 type PreparedReviewExport = Awaited<ReturnType<typeof prepareReviewExport>>;
 
 /** Owns acquired external audio through preparation, staging and final publication. */
-export async function exportReviewedVideo(args: ReviewExportInput, deps = persistence) {
+export async function exportReviewedVideo(
+  args: ReviewExportInput,
+  deps: ReviewExportDependencies = persistence
+) {
   const diagnostics =
     args.diagnostics ??
     createReviewExportDiagnostics({
@@ -449,8 +480,9 @@ export async function exportReviewedVideo(args: ReviewExportInput, deps = persis
       signal: args.signal,
     });
   try {
-    return await runWithAssetResourceRead(() =>
-      exportWithRetainedResources(args, deps, diagnostics)
+    return await runWithAssetResourceRead(
+      () => exportWithRetainedResources(args, deps, diagnostics),
+      args.destination === 'preview' ? { notifyOnRelease: false } : undefined
     );
   } catch (error) {
     diagnostics.reportFailure(error);
@@ -460,10 +492,11 @@ export async function exportReviewedVideo(args: ReviewExportInput, deps = persis
 
 async function exportWithRetainedResources(
   args: ReviewExportInput,
-  deps: typeof persistence,
+  deps: ReviewExportDependencies,
   diagnostics: ReviewExportDiagnostics
 ) {
   const prepared = await diagnostics.phase('prepare', () => prepareReviewExport(args, deps));
+  args.signal.throwIfAborted();
   const { plan, advanced, fragmentOffset } = prepared;
   diagnostics.setRoute(
     plan.video === 'copy'
@@ -499,7 +532,7 @@ async function exportWithRetainedResources(
         telemetry: prepared.original.telemetry,
         source: prepared.original.source,
         advanced,
-        edits: prepared.document.edits,
+        edits: prepared.effectiveEdits,
       });
     if (prepared.recordingAudioRequest)
       recordingActionSource = createReviewRecordingActionAudioSource(
@@ -548,7 +581,7 @@ async function writePreparedReviewExport(
   args: ReviewExportInput,
   prepared: PreparedReviewExport,
   exportAudio: ReviewExportClipPlan | undefined,
-  deps: typeof persistence,
+  deps: ReviewExportDependencies,
   diagnostics: ReviewExportDiagnostics,
   recordingHistory: ReviewRecordingRenderSource | null
 ) {
@@ -584,6 +617,7 @@ async function writePreparedReviewExport(
       suffix,
     })
   );
+  signal.throwIfAborted();
   await diagnostics.phase('prepare', () =>
     deps.assertAssetWriteAdmission(original.file.size + 1024 * 1024)
   );
@@ -591,102 +625,209 @@ async function writePreparedReviewExport(
   // Cold database admission reserves the exclusive transition gate; it must settle
   // before the export writer holds a shared transition lease through publication.
   await diagnostics.phase('prepare', () => deps.initDB());
-  const writer = await diagnostics.phase('prepare', () =>
-    deps.createSeekableAssetObjectWriter({
-      mimeType: `video/${outputProfile.format}`,
-    })
-  );
-  const timing = createReviewExportTiming(
-    outputProfile,
-    index,
-    advanced,
-    renderSettings,
-    plan.video === 'render',
-    signal,
-    args.onTimeEstimate
-  );
-  let publishing = false;
-  try {
-    const packetReceipt = await diagnostics.phase(
-      plan.video === 'copy' ? 'encode' : 'compose',
-      () =>
-        renderPreparedReviewExport(
-          args,
-          prepared,
-          { writer, timing, provenance, exportAudio, recordingHistory },
-          deps
-        )
+  signal.throwIfAborted();
+  const runStagedExport = async (
+    persistenceTransitionPermit?: PersistenceMutationTransitionPermit
+  ) => {
+    const writer = await diagnostics.phase('prepare', () =>
+      persistenceTransitionPermit
+        ? deps.createSeekableAssetObjectWriter(
+            { mimeType: `video/${outputProfile.format}` },
+            { persistenceTransitionPermit }
+          )
+        : deps.createSeekableAssetObjectWriter({
+            mimeType: `video/${outputProfile.format}`,
+          })
     );
-    if (plan.video === 'render')
-      diagnostics.setMetrics({ completedFrames: packetReceipt.videoPackets });
-    signal.throwIfAborted();
-    timing.finish();
-    args.onTimeEstimate?.(null);
-    const stagedAsset = await diagnostics.phase('staging-finalize', () => writer.finalize());
-    diagnostics.setMetrics({ bytes: stagedAsset.ref.size });
-    const file = await diagnostics.phase('staging-read', () =>
-      deps.readAssetFile(stagedAsset.ref, filename)
+    const timing = createReviewExportTiming(
+      outputProfile,
+      index,
+      advanced,
+      renderSettings,
+      plan.video === 'render',
+      signal,
+      args.onTimeEstimate
     );
-    signal.throwIfAborted();
-    if (args.destination === 'download') {
+    let publishing = false;
+    let released = false;
+    try {
+      const packetReceipt = await diagnostics.phase(
+        plan.video === 'copy' ? 'encode' : 'compose',
+        () =>
+          renderPreparedReviewExport(
+            args,
+            prepared,
+            { writer, timing, provenance, exportAudio, recordingHistory },
+            deps
+          )
+      );
+      if (plan.video === 'render')
+        diagnostics.setMetrics({ completedFrames: packetReceipt.videoPackets });
+      signal.throwIfAborted();
+      timing.finish();
+      args.onTimeEstimate?.(null);
+      const stagedAsset = await diagnostics.phase('staging-finalize', () => writer.finalize());
+      diagnostics.setMetrics({ bytes: stagedAsset.ref.size });
+      const file = await diagnostics.phase('staging-read', () =>
+        deps.readAssetFile(stagedAsset.ref, filename)
+      );
+      signal.throwIfAborted();
+      if (args.destination === 'preview') {
+        const previewFile = await diagnostics.phase('staging-read', () =>
+          snapshotPreviewFile(file, filename, `video/${outputProfile.format}`, signal)
+        );
+        released = true;
+        await diagnostics.phase('cleanup', () => writer.abort());
+        signal.throwIfAborted();
+        const receipt: ReviewExportReceipt = {
+          ...packetReceipt,
+          revision: workspace.revision,
+          mediaId: null,
+          filename,
+          createdAt,
+        };
+        // Advisory display hint from the already admitted profile; decoded media remains authoritative.
+        const outputDimensions = { width: outputProfile.width, height: outputProfile.height };
+        return { file: previewFile, receipt, outputDimensions };
+      }
+      if (args.destination === 'download') {
+        const receipt: ReviewExportReceipt = {
+          ...packetReceipt,
+          revision: workspace.revision,
+          mediaId: null,
+          filename,
+          createdAt,
+        };
+        return {
+          file,
+          receipt,
+          release: async () => {
+            try {
+              await diagnostics.phase('download-release', () => writer.abort());
+            } catch (error) {
+              diagnostics.reportFailure(error, 'download-release', 'download-release-failed');
+              throw error;
+            }
+          },
+        };
+      }
+      args.onPublishing?.();
+      publishing = true;
+      const outputSize = plan.video === 'render' ? outputProfile : workspace.source;
+      await diagnostics.phase('publish', () =>
+        deps.saveRecordingsBatchSafely([
+          {
+            id,
+            filename,
+            preparedAsset: stagedAsset,
+            ...reviewRecordingMetadata(original),
+            mediaMetadata: {
+              kind: 'video',
+              width: outputSize.width,
+              height: outputSize.height,
+              duration: packetReceipt.resultDuration,
+            },
+          },
+        ])
+      );
+      await diagnostics.phase('release-protection', () =>
+        deps.releaseAssetReadyProtection([writer.assetId])
+      );
       const receipt: ReviewExportReceipt = {
         ...packetReceipt,
         revision: workspace.revision,
-        mediaId: null,
+        mediaId: `recording:${id}`,
         filename,
         createdAt,
       };
-      return {
-        file,
-        receipt,
-        release: async () => {
-          try {
-            await diagnostics.phase('download-release', () => writer.abort());
-          } catch (error) {
-            diagnostics.reportFailure(error, 'download-release', 'download-release-failed');
-            throw error;
-          }
-        },
-      };
+      return { file, receipt };
+    } catch (error) {
+      return await cleanupReviewExportFailure(error, async () => {
+        // Publication owns any ready journal from this point; abort must not delete referenced media.
+        if (publishing) await deps.releaseAssetReadyProtection([writer.assetId]);
+        else if (!released) await writer.abort();
+      });
+    } finally {
+      args.onTimeEstimate?.(null);
     }
-    args.onPublishing?.();
-    publishing = true;
-    const outputSize = plan.video === 'render' ? outputProfile : workspace.source;
-    await diagnostics.phase('publish', () =>
-      deps.saveRecordingsBatchSafely([
-        {
-          id,
-          filename,
-          preparedAsset: stagedAsset,
-          ...reviewRecordingMetadata(original),
-          mediaMetadata: {
-            kind: 'video',
-            width: outputSize.width,
-            height: outputSize.height,
-            duration: packetReceipt.resultDuration,
-          },
-        },
-      ])
-    );
-    await diagnostics.phase('release-protection', () =>
-      deps.releaseAssetReadyProtection([writer.assetId])
-    );
-    const receipt: ReviewExportReceipt = {
-      ...packetReceipt,
-      revision: workspace.revision,
-      mediaId: `recording:${id}`,
-      filename,
-      createdAt,
-    };
-    return { file, receipt };
-  } catch (error) {
-    return await cleanupReviewExportFailure(error, async () => {
-      // Publication owns any ready journal from this point; abort must not delete referenced media.
-      if (publishing) await deps.releaseAssetReadyProtection([writer.assetId]);
-      else await writer.abort();
+  };
+  if (args.destination === 'preview') {
+    const runWithTransition =
+      deps.runWithPersistenceMutationTransition ?? runWithPersistenceMutationTransition;
+    return runWithTransition((persistenceTransitionPermit) => {
+      // Recheck cancellation after admission so an erased preview never creates OPFS roots.
+      signal.throwIfAborted();
+      return runStagedExport(persistenceTransitionPermit);
     });
+  }
+  return runStagedExport();
+}
+
+/** Materializes a browser-managed Blob from the staged OPFS stream so OPFS locks release before display. */
+async function snapshotPreviewFile(
+  source: File,
+  filename: string,
+  mimeType: string,
+  signal: AbortSignal
+): Promise<File> {
+  signal.throwIfAborted();
+  const reader = source.stream().getReader();
+  let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const abortError = (): unknown =>
+    (signal.reason as unknown) ?? new DOMException('Preview aborted.', 'AbortError');
+  const onAbort = () => {
+    const reason = abortError();
+    try {
+      streamController?.error(reason);
+    } catch {
+      /* Stream may already be closed or errored. */
+    }
+    void reader.cancel(reason).catch(() => undefined);
+  };
+  signal.addEventListener('abort', onAbort, { once: true });
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      streamController = controller;
+      if (signal.aborted) onAbort();
+    },
+    async pull(controller) {
+      if (signal.aborted) {
+        const reason = abortError();
+        controller.error(reason);
+        await reader.cancel(reason).catch(() => undefined);
+        return;
+      }
+      const chunk = await reader.read();
+      if (signal.aborted) {
+        const reason = abortError();
+        controller.error(reason);
+        await reader.cancel(reason).catch(() => undefined);
+        return;
+      }
+      if (chunk.done) controller.close();
+      else controller.enqueue(chunk.value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason).catch(() => undefined);
+    },
+  });
+  try {
+    const blob = await new Response(stream).blob();
+    signal.throwIfAborted();
+    return new File([blob], filename, {
+      type: source.type || mimeType,
+      lastModified: source.lastModified,
+    });
+  } catch (error) {
+    if (signal.aborted) throw abortError();
+    throw error;
   } finally {
-    args.onTimeEstimate?.(null);
+    signal.removeEventListener('abort', onAbort);
+    try {
+      reader.releaseLock();
+    } catch {
+      /* Reader lock may already be released. */
+    }
   }
 }
 
@@ -724,11 +865,19 @@ async function renderPreparedReviewExport(
         advanced,
         cursorFacts: { facts: original.telemetry, source: original.source },
         ...(output.recordingHistory ? { recordingHistory: output.recordingHistory } : {}),
-        captionTimeMap: buildReviewTimeMap(index.duration, document.edits),
+        ...(prepared.fragment && edits.some((edit) => edit.kind === 'transition')
+          ? { transitionFragment: { edits: prepared.effectiveEdits, offset: fragmentOffset } }
+          : {}),
+        captionTimeMap: buildReviewTimeMap(index.duration, prepared.effectiveEdits),
         ...(prepared.workspace.effectSnapshots
           ? { effectSnapshots: prepared.workspace.effectSnapshots }
           : {}),
-        ...reviewExportPresentations(original.telemetry, advanced, index.duration, document.edits),
+        ...reviewExportPresentations(
+          original.telemetry,
+          advanced,
+          index.duration,
+          prepared.effectiveEdits
+        ),
         comments: resolveQuickEditEffectiveFeatures(advanced).overlaysVisible
           ? resolveOverlayComments(document)
           : [],

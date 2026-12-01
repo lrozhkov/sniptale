@@ -184,6 +184,7 @@ function VoiceSourceControls({
       <fieldset disabled={locked || op.selectionPending} className="min-w-0">
         <SpeechSynthesisProfileFields
           catalog={op.catalog}
+          loading={!op.catalog && !op.configurationFailed}
           profile={op.profile}
           onChange={op.changeProfile}
           onSelectModel={op.chooseModel}

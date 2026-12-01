@@ -42,6 +42,7 @@ vi.mock('./media', () => ({
 }));
 
 vi.mock('./sidebar-sections', () => ({
+  PreviewReadFailure: () => null,
   PreviewActions: (props: Pick<PreviewPanelProps, 'trashMode' | 'onRestoreTrash'>) =>
     props.trashMode ? (
       <section data-ui="preview.actions">
@@ -430,6 +431,22 @@ it('keeps keyboard focus within a Trash preview with the inspector open', () => 
       new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true })
     )
   );
+  expect(document.activeElement).toBe(close);
+});
+
+it('wraps reverse Tab from the failed preview inspector in Trash', () => {
+  render(createProps({ trashMode: true, previewLoadStatus: 'missing', previewUrl: null }));
+  const inspector = container?.querySelector<HTMLElement>('[data-ui="gallery.preview.inspector"]');
+  const close = container?.querySelector('button[aria-label="common.actions.close"]');
+  inspector?.focus();
+  const tab = new KeyboardEvent('keydown', {
+    key: 'Tab',
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => inspector?.dispatchEvent(tab));
+  expect(tab.defaultPrevented).toBe(true);
   expect(document.activeElement).toBe(close);
 });
 

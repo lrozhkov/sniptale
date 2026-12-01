@@ -9,6 +9,13 @@ import {
 } from './row-index-contract';
 import type { DatabaseMigrationSource, UpgradeTransaction } from './upgrade/types';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
+import { PROJECT_EXPORT_INPUTS_STORE, VIDEO_PROJECTS_STORE } from './core.stores';
+import { visitIndexedDbStoreRows } from './read-primitives';
+
+export const VIDEO_REFERENCE_BACKFILL_STORES = [
+  VIDEO_PROJECTS_STORE,
+  PROJECT_EXPORT_INPUTS_STORE,
+] as const;
 
 const activeBackfills = new WeakMap<UpgradeTransaction, Promise<void>>();
 
@@ -71,13 +78,59 @@ async function backfill(transaction: UpgradeTransaction): Promise<void> {
   }
 }
 
+/** Rebuild derived keys before the upgraded database admits absence checks. */
+export function rebuildVideoDeletionReferences(transaction: UpgradeTransaction): undefined {
+  // An older step can already backfill both stores with the current projection.
+  if (readPendingDeletionReferenceBackfill(transaction)) return undefined;
+  void backfillVideoReferences(transaction).catch(() => {
+    try {
+      transaction.abort();
+    } catch {
+      /* A native request can already have aborted the upgrade. */
+    }
+  });
+  return undefined;
+}
+
+async function backfillVideoReferences(transaction: UpgradeTransaction): Promise<void> {
+  for (const name of VIDEO_REFERENCE_BACKFILL_STORES) {
+    const store = transaction.objectStore(name);
+    await visitIndexedDbStoreRows(
+      {
+        async getAll(query, count) {
+          const rows: unknown = await store.getAll(query, count);
+          if (!Array.isArray(rows)) throw new Error('Video reference rows are unavailable.');
+          const records: unknown[] = rows;
+          return records;
+        },
+        getAllKeys(query, count) {
+          if (!store.getAllKeys) throw new Error('Video reference keys are unavailable.');
+          return store.getAllKeys(query, count);
+        },
+      },
+      async (row) => {
+        const keys = projectRowReferenceKeys(name, row);
+        const previous = isRecord(row) ? row[ROW_REFERENCE_FIELD] : undefined;
+        if (
+          !Array.isArray(previous) ||
+          previous.length !== keys.length ||
+          keys.some((key, index) => previous[index] !== key)
+        )
+          await store.put(withRowReferenceMetadata(row, keys));
+        return true;
+      }
+    );
+  }
+}
+
 /** Quota admission accounts for the added row metadata and native index key copies. */
 export async function estimateDeletionReferenceIndexBytes(
-  source?: DatabaseMigrationSource
+  source?: DatabaseMigrationSource,
+  stores: readonly string[] = REFERENCE_INDEX_STORES
 ): Promise<number> {
   if (!source) throw new Error('Deletion reference migration requires source quota inspection.');
   let bytes = 64 * 1024;
-  for (const name of REFERENCE_INDEX_STORES) {
+  for (const name of stores) {
     let cursor = await source.transaction(name, 'readonly').store.openCursor();
     while (cursor) {
       const keys = projectRowReferenceKeys(name, cursor.value);

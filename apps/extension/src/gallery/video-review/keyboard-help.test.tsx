@@ -76,6 +76,13 @@ it('opens help through More as a native modal and restores the utility trigger a
   expect(show).toHaveBeenCalledOnce();
   const dialog = host.querySelector('dialog')!;
   expect(dialog.textContent).toContain('F6');
+  expect(dialog.textContent).toContain('1–9');
+  expect(dialog.textContent).toContain(translate('gallery.videoReview.keyboardTrackTools'));
+  expect(dialog.textContent).toContain(translate('gallery.videoReview.keyboardDuplicate'));
+  expect(dialog.textContent).toContain(translate('gallery.videoReview.keyboardInterval'));
+  expect(dialog.textContent).toMatch(/Ctrl\+D|⌘D/);
+  expect(dialog.textContent).toMatch(/Ctrl\+I|⌘I/);
+  expect(dialog.textContent).toMatch(/Delete \/ Backspace \/ (Ctrl\+Backspace|⌘Backspace)/);
   expect(dialog.textContent).not.toContain('Enter / Space');
   act(() =>
     dialog.dispatchEvent(

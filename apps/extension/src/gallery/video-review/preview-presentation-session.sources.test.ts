@@ -1,10 +1,16 @@
 // @vitest-environment jsdom
+import type { useReviewCutTransitionProvider } from './cut-transition-preview';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
+import { reviewCutTransitionAt } from '../../features/video/review/cuts';
+import { createGlTransitionSelection } from '../../features/video/project/transition/gl-catalog';
+import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import { reviewPreviewSceneKey } from '../../workflows/video-review/preview-scene';
 import * as cameraSources from './webcam-preview';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import { afterEach, expect, it, vi } from 'vitest';
 import { VideoSample } from 'mediabunny';
 import { createManualPresentationOwner } from './preview-presentation-session';
+import { ReviewObsoletePresentation } from './preview-presentation';
 import type {
   PresentationInput,
   Description,
@@ -29,8 +35,11 @@ const io = vi.hoisted(() => ({
   scheduler: vi.fn<typeof import('./preview-presentation').createReviewPreviewPresentation>(),
   decoded: vi.fn<typeof import('./preview-presentation-frame').captureDecodedReviewPreviewFrame>(),
   legacy: vi.fn<typeof import('./preview-presentation-frame').captureReviewPreviewFrame>(),
+  contextLost: vi.fn<(callback: (() => void) | undefined) => void>(),
   disposeRenderer: vi.fn(),
   prepareRenderer: vi.fn<(scene: Description['scene']) => void>(),
+  prepareGlTransition: vi.fn(),
+  renderPresentation: vi.fn(),
 }));
 vi.mock('../../workflows/video/preview-source', async (original) => ({
   ...(await original<typeof import('../../workflows/video/preview-source')>()),
@@ -39,7 +48,8 @@ vi.mock('../../workflows/video/preview-source', async (original) => ({
 vi.mock('../../workflows/video/preview-html-source', () => ({
   createPreviewHtmlSourceProvider: io.htmlProvider,
 }));
-vi.mock('./preview-presentation', () => ({
+vi.mock('./preview-presentation', async (original) => ({
+  ...(await original<typeof import('./preview-presentation')>()),
   createReviewPresentationPaintClock: () => ({}),
   createReviewPreviewPresentation: io.scheduler,
 }));
@@ -49,24 +59,29 @@ vi.mock('./preview-presentation-frame', async (original) => ({
   captureDecodedReviewPreviewFrame: io.decoded,
 }));
 vi.mock('../../workflows/video-review/render-preview', () => ({
-  createReviewPreviewRenderer: () => ({
-    maximumInFlight: () => 2,
-    dispose: io.disposeRenderer,
-    prepare: async (scene: Description['scene']) => {
-      io.prepareRenderer(scene);
-      return {
-        generation: 1,
-        watermarkBounds: null,
-        allocationAssets: {
-          headerBitmap: null,
-          backgroundBitmap: null,
-          watermark: null,
-          previousWatermarkCache: null,
-        },
-        release: vi.fn(),
-      };
-    },
-  }),
+  createReviewPreviewRenderer: (options: { onContextLost?: () => void }) => {
+    io.contextLost(options.onContextLost);
+    return {
+      maximumInFlight: () => 2,
+      dispose: io.disposeRenderer,
+      prepareGlTransition: io.prepareGlTransition,
+      renderPresentation: io.renderPresentation,
+      prepare: async (scene: Description['scene']) => {
+        io.prepareRenderer(scene);
+        return {
+          generation: 1,
+          watermarkBounds: null,
+          allocationAssets: {
+            headerBitmap: null,
+            backgroundBitmap: null,
+            watermark: null,
+            previousWatermarkCache: null,
+          },
+          release: vi.fn(),
+        };
+      },
+    };
+  },
 }));
 
 const cleanups: Array<() => void> = [];
@@ -153,11 +168,18 @@ function sourceSession(
     cameraTransform: undefined,
     sourceTime: 1.25,
   };
+  const cut: ReturnType<typeof useReviewCutTransitionProvider> = {
+    plans: [],
+    blend: null,
+    read: () => null,
+    retry: vi.fn(),
+    current: null,
+  };
   const report = vi.fn<(status: ReviewPreviewPresentationStatus) => void>();
   const session = createManualPresentationOwner(
     () => ({
       input,
-      cut: { plans: [], blend: null, read: () => null, retry: vi.fn(), current: null },
+      cut,
       placement: null,
     }),
     report,
@@ -171,6 +193,7 @@ function sourceSession(
     hooks.prepare({ scene: description, generation: '1', quality: 'selected', time: 1 }, signal);
   return {
     session,
+    cut,
     report,
     hooks,
     input,
@@ -968,5 +991,1355 @@ it('keeps the admitted description and sequence while a compatible drag replaces
   expect(io.decoded.mock.calls.at(-1)![0]).toMatchObject({ description: first, sequence: 1 });
   expect(io.decoded.mock.calls.at(-1)![0].description).toBe(first);
   captured.release();
+  prepared.release();
+});
+
+it('starts shader-only GL warmup for annotated scenes without endpoint assets or blocking frames', async () => {
+  const f = sourceSession();
+  f.input.scene = {
+    ...f.input.scene,
+    zoomRegions: [createQuickEditZoomRegion({ id: 'zoom', at: 5.2, duration: 1, endMax: 20 })],
+    annotationEffects: {
+      lane: { enabled: true, instances: [] },
+      snapshots: [],
+      segments: [],
+    },
+  };
+  f.description.scene = f.input.scene;
+  const glPlan = {
+    id: 'gl-cut',
+    type: 'gl' as const,
+    easing: 'LINEAR' as const,
+    selection: createGlTransitionSelection('DefocusBlur')!,
+    seam: 6,
+    before: 0.5,
+    after: 0.5,
+    left: { start: 0, end: 6 },
+    right: { start: 10, end: 20 },
+  };
+  f.cut.plans = [glPlan];
+  const readCut = vi.fn(() => null);
+  f.cut.read = readCut;
+  f.input.cut = {
+    file: new File([], 'clip.webm'),
+    duration: 20,
+    edits: [{ kind: 'cut', id: 'skip', start: 6, end: 10, requestedStart: 6, requestedEnd: 10 }],
+    time: 5,
+  };
+  f.input.readPosition = () => ({
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 5,
+    source: { kind: 'video', sourceTime: 5, mediaTime: 5, segmentId: 'video:0' },
+    media: null,
+  });
+  io.renderPresentation.mockImplementation(async () => ({
+    canvas: document.createElement('canvas'),
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  }));
+  const warmGate = Promise.withResolvers<void>();
+  let warmSettled = false;
+  io.prepareGlTransition.mockReturnValueOnce(false).mockImplementation(() => {
+    void warmGate.promise.then(() => {
+      warmSettled = true;
+    });
+    return true;
+  });
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  f.hooks.sampleTime();
+  readCut.mockClear();
+  const unready = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5, sourceTime: 5 },
+    { scene: f.description, generation: '1', quality: 'selected', time: 5 },
+    f.signal
+  );
+  unready.release();
+  expect(io.renderPresentation.mock.calls[0]![1].boundary).toBeUndefined();
+  expect(io.prepareGlTransition).toHaveBeenCalledTimes(1);
+  expect(io.prepareGlTransition).toHaveBeenCalledWith(prepared.value, glPlan.selection, f.signal);
+
+  const admitted = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5.02, sourceTime: 5.02 },
+    { scene: f.description, generation: '1', quality: 'selected', time: 5.02 },
+    f.signal
+  );
+  admitted.release();
+  expect(warmSettled).toBe(false);
+  expect(io.renderPresentation.mock.calls[1]![1].boundary).toBeUndefined();
+  expect(io.prepareGlTransition).toHaveBeenCalledTimes(2);
+
+  const next = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5.05, sourceTime: 5.05 },
+    { scene: f.description, generation: '1', quality: 'selected', time: 5.05 },
+    f.signal
+  );
+  next.release();
+  expect(warmSettled).toBe(false);
+  expect(io.renderPresentation.mock.calls[2]![1].boundary).toBeUndefined();
+  expect(io.prepareGlTransition).toHaveBeenCalledTimes(2);
+  expect(readCut).not.toHaveBeenCalled();
+
+  f.cut.plans = [
+    {
+      id: 'dissolve-cut',
+      type: 'dissolve',
+      seam: 6,
+      before: 0.5,
+      after: 0.5,
+      left: { start: 0, end: 6 },
+      right: { start: 10, end: 20 },
+    },
+  ];
+  f.hooks.sampleTime();
+  const nonGl = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5, sourceTime: 5 },
+    { scene: f.description, generation: '1', quality: 'selected', time: 5 },
+    f.signal
+  );
+  nonGl.release();
+  expect(io.renderPresentation.mock.calls[3]![1].boundary).toBeUndefined();
+  expect(io.prepareGlTransition).toHaveBeenCalledTimes(2);
+  warmGate.resolve();
+  prepared.release();
+});
+
+it('gates only older cross-segment GPU deadline frames before draw', async () => {
+  const f = sourceSession();
+  const zoom = createQuickEditZoomRegion({ id: 'after-cut', at: 6.94, duration: 1, endMax: 20 });
+  f.input.scene = { ...f.input.scene, zoomRegions: [zoom] };
+  f.description.scene = f.input.scene;
+  const incoming = {
+    acquire: vi.fn<PreviewSourceProvider['acquire']>().mockResolvedValue(f.lease),
+    dispose: vi.fn(),
+    retainSources: vi.fn(),
+  };
+  io.provider.mockReturnValueOnce(f.provider).mockReturnValueOnce(incoming);
+  f.description.fps = 30;
+  f.input.cut = {
+    file: new File([], 'clip.webm'),
+    duration: 20,
+    edits: [{ kind: 'cut', id: 'skip', start: 6, end: 10, requestedStart: 6, requestedEnd: 10 }],
+    time: 5.9,
+  };
+  let live = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 5.9,
+    source: { kind: 'video' as const, sourceTime: 5.9, mediaTime: 5.9, segmentId: 'video:0' },
+    media: null,
+  };
+  f.input.readPosition = () => live;
+  const rendered = vi.fn();
+  io.renderPresentation.mockImplementation(
+    async (_prepared: unknown, frame: { beforePresentationDraw?: () => void }) => {
+      frame.beforePresentationDraw?.();
+      rendered();
+      return {
+        canvas: document.createElement('canvas'),
+        outputKind: 'gpu-surface',
+        renderer: { backend: 'gpu' },
+        release: vi.fn(),
+      };
+    }
+  );
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const initialRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.9,
+  };
+  f.hooks.sampleTime(initialRequest);
+  await vi.waitFor(() => expect(incoming.acquire).toHaveBeenCalledOnce());
+  await Promise.resolve();
+  await Promise.resolve();
+  const initial = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5.9, sourceTime: 5.9 },
+    initialRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.calls[0]![1].beforePresentationDraw).toBeUndefined();
+  f.hooks.publish(initial.value, initialRequest);
+  initial.release();
+
+  const outgoingRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.9,
+  };
+  const midRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.9,
+  };
+  const futureRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.9,
+  };
+  const outgoingTime = f.hooks.sampleTime(outgoingRequest);
+  const midTime = f.hooks.sampleTime(midRequest);
+  const futureTime = f.hooks.sampleTime(futureRequest);
+  expect(outgoingTime).toBeLessThan(6);
+  expect(midTime).toBeGreaterThan(outgoingTime);
+  expect(futureTime).toBe(6);
+
+  live = {
+    ...live,
+    resultTime: 5.98,
+    source: { kind: 'video', sourceTime: 5.98, mediaTime: 5.98, segmentId: 'video:0' },
+  };
+  const sameSegment = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: outgoingTime, sourceTime: outgoingTime },
+    outgoingRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.lastCall![1].beforePresentationDraw).toEqual(
+    expect.any(Function)
+  );
+  sameSegment.release();
+
+  const execution = Promise.withResolvers<void>();
+  io.renderPresentation.mockImplementationOnce(
+    async (_prepared: unknown, frame: { beforePresentationDraw?: () => void }) => {
+      await execution.promise;
+      frame.beforePresentationDraw?.();
+      throw new Error('The obsolete frame reached draw.');
+    }
+  );
+  const obsolete = Promise.resolve(
+    f.hooks.render(
+      prepared.value,
+      { ...f.captured.value, fps: 30, resultTime: midTime, sourceTime: midTime },
+      midRequest,
+      f.signal
+    )
+  ).catch((error: unknown) => error);
+  const warmTime = zoom.start + 1 / 60;
+  expect(io.renderPresentation.mock.lastCall![1].boundary?.resultTime).toBe(warmTime);
+
+  const projectedIncoming = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: futureTime, sourceTime: 10 },
+    futureRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.lastCall![1].beforePresentationDraw).toEqual(
+    expect.any(Function)
+  );
+  expect(io.renderPresentation.mock.lastCall![1].boundary).toBeUndefined();
+  projectedIncoming.release();
+
+  live = {
+    ...live,
+    resultTime: 6.02,
+    source: { kind: 'video', sourceTime: 10.02, mediaTime: 10.02, segmentId: 'video:2' },
+  };
+  rendered.mockClear();
+  execution.resolve();
+  const rejection = await obsolete;
+  expect(rejection).toBeInstanceOf(ReviewObsoletePresentation);
+  expect(rejection).toMatchObject({ name: 'AbortError' });
+  expect(rendered).not.toHaveBeenCalled();
+
+  const successor = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: futureTime, sourceTime: 10 },
+    futureRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.lastCall![1].boundary?.resultTime).toBe(warmTime);
+  successor.release();
+  rendered.mockClear();
+
+  live = { ...live, epoch: 3 };
+  const afterSeek = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: outgoingTime, sourceTime: outgoingTime },
+    outgoingRequest,
+    f.signal
+  );
+  expect(rendered).toHaveBeenCalledOnce();
+  afterSeek.release();
+
+  live = { ...live, epoch: 2, mapRevision: 4 };
+  const afterMapChange = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: outgoingTime, sourceTime: outgoingTime },
+    outgoingRequest,
+    f.signal
+  );
+  expect(rendered).toHaveBeenCalledTimes(2);
+  afterMapChange.release();
+
+  live = { ...live, epoch: 2 };
+  f.input.playing = false;
+  f.session.update(f.description, 2, false);
+  const paused = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: outgoingTime, sourceTime: outgoingTime },
+    outgoingRequest,
+    f.signal
+  );
+  expect(io.renderPresentation.mock.lastCall![1].beforePresentationDraw).toBeUndefined();
+  paused.release();
+  prepared.release();
+});
+
+it('preserves decoded playback on paused freeze-entry seek', async () => {
+  const f = sourceSession();
+  const freeze = {
+    kind: 'freeze' as const,
+    id: 'hold',
+    requestedStart: 28.986226,
+    requestedEnd: 28.986226,
+    start: 28.986226,
+    end: 28.986226,
+    duration: 2,
+    frameTime: 28.983333,
+    frameDuration: 1 / 30,
+  };
+  f.input.cut = { file: new File([], 'clip.webm'), duration: 40, edits: [freeze], time: 28.96 };
+  let position: ReturnType<NonNullable<PresentationInput['readPosition']>> = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 28.96,
+    source: { kind: 'video', sourceTime: 28.96, mediaTime: 28.96, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 28.96 },
+  };
+  f.input.readPosition = () => position;
+  Object.defineProperty(f.video, 'paused', { configurable: true, value: false });
+  f.video.currentTime = 28.96;
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const initial = await f.hooks.capture(prepared.value, f.hooks.sampleTime(), f.signal);
+  initial.release();
+  const invalidate = io.scheduler.mock.results[0]!.value.invalidate;
+  vi.mocked(invalidate).mockClear();
+  f.report.mockClear();
+
+  Object.defineProperty(f.video, 'paused', { configurable: true, value: true });
+  f.video.currentTime = freeze.frameTime;
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(f.report).not.toHaveBeenCalled();
+  const kept = await f.hooks.capture(prepared.value, f.hooks.sampleTime(), f.signal);
+  expect(f.acquire.mock.lastCall?.[2]).toEqual({ discontinuity: false });
+  kept.release();
+
+  position = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 29.5,
+    source: {
+      kind: 'freeze',
+      sourceTime: freeze.frameTime,
+      mediaTime: freeze.frameTime,
+      segmentId: 'hold',
+    },
+    media: { sourceId: f.input.sourceIdentity, time: freeze.frameTime },
+  };
+  f.video.currentTime = freeze.frameTime + 0.0004;
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).not.toHaveBeenCalled();
+  expect(f.report).not.toHaveBeenCalled();
+
+  position = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 28.96,
+    source: { kind: 'video', sourceTime: 28.96, mediaTime: 28.96, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 28.96 },
+  };
+  f.video.currentTime = 28.985;
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).toHaveBeenCalledOnce();
+  expect(f.report).toHaveBeenCalledWith(expect.objectContaining({ phase: 'pending' }));
+
+  vi.mocked(invalidate).mockClear();
+  position = {
+    ...position,
+    resultTime: 28.94,
+    source: { kind: 'video', sourceTime: 28.94, mediaTime: 28.94, segmentId: 'video:0' },
+  };
+  f.video.currentTime = freeze.frameTime;
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).toHaveBeenCalledOnce();
+
+  vi.mocked(invalidate).mockClear();
+  position = {
+    epoch: 3,
+    mapRevision: 3,
+    resultTime: 28.96,
+    source: { kind: 'video', sourceTime: 28.96, mediaTime: 28.96, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 28.96 },
+  };
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).toHaveBeenCalledOnce();
+
+  vi.mocked(invalidate).mockClear();
+  position = { ...position, epoch: 2, mapRevision: 4 };
+  f.video.dispatchEvent(new Event('seeking'));
+  expect(invalidate).toHaveBeenCalledOnce();
+
+  position = { ...position, epoch: 2, mapRevision: 3 };
+  const reset = await f.hooks.capture(prepared.value, f.hooks.sampleTime(), f.signal);
+  expect(f.acquire.mock.lastCall?.[2]).toEqual({ discontinuity: true });
+  reset.release();
+  prepared.release();
+});
+
+it.each(['paused', 'legacy', 'unsupported', 'missing-map', 'invalid-map'] as const)(
+  'invalidates paused freeze-entry seek when %s',
+  async (mode) => {
+    const f = sourceSession();
+    const freeze = {
+      kind: 'freeze' as const,
+      id: 'hold',
+      requestedStart: 28.986226,
+      requestedEnd: 28.986226,
+      start: 28.986226,
+      end: 28.986226,
+      duration: 2,
+      frameTime: 28.983333,
+      frameDuration: 1 / 30,
+    };
+    if (mode === 'legacy') {
+      f.input.preferences = { ...f.input.preferences, renderer: 'legacy' };
+      f.description.renderer = 'legacy';
+    }
+    if (mode === 'unsupported') f.acquire.mockResolvedValue(null);
+    if (mode !== 'missing-map')
+      f.input.cut = {
+        file: new File([], 'clip.webm'),
+        duration: 40,
+        edits: [freeze],
+        time: 28.96,
+        ...(mode === 'invalid-map'
+          ? {
+              readTimeMap: () => ({
+                mapRevision: 3,
+                duration: 40,
+                edits: [freeze],
+                segments: [
+                  {
+                    sourceStart: freeze.start,
+                    sourceEnd: freeze.end,
+                    resultStart: freeze.start,
+                    resultEnd: freeze.start + freeze.duration,
+                    kind: 'freeze' as const,
+                    rate: 0,
+                    freezeId: freeze.id,
+                    frameTime: freeze.frameTime,
+                    frameDuration: 0,
+                  },
+                ],
+              }),
+            }
+          : {}),
+      };
+    f.input.readPosition = () => ({
+      epoch: 2,
+      mapRevision: 3,
+      resultTime: 28.96,
+      source: { kind: 'video', sourceTime: 28.96, mediaTime: 28.96, segmentId: 'video:0' },
+      media: { sourceId: f.input.sourceIdentity, time: 28.96 },
+    });
+    Object.defineProperty(f.video, 'paused', { configurable: true, value: false });
+    f.video.currentTime = 28.96;
+    f.session.update(f.description, 1, false);
+    const prepared = await f.prepare();
+    f.hooks.sampleTime();
+    if (mode === 'paused') {
+      f.input.playing = false;
+      f.session.update(f.description, 2, false);
+    }
+    const invalidate = io.scheduler.mock.results[0]!.value.invalidate;
+    vi.mocked(invalidate).mockClear();
+    Object.defineProperty(f.video, 'paused', { configurable: true, value: true });
+    f.video.currentTime = freeze.frameTime;
+    f.video.dispatchEvent(new Event('seeking'));
+    expect(invalidate).toHaveBeenCalledOnce();
+    prepared.release();
+  }
+);
+
+async function defocusSeamFixture(options?: {
+  transitionName?: 'DefocusBlur' | 'Crumple';
+  sourceFilters?: Description['scene']['sourceFilters'];
+  incomingAcquire?: PreviewSourceProvider['acquire'];
+  framesReady?: boolean;
+  leaseActive?: boolean;
+  outgoingHoldDuration?: number;
+  initialBackend?: 'legacy';
+}) {
+  const f = sourceSession();
+  if (options?.sourceFilters) {
+    f.input.scene = { ...f.input.scene, sourceFilters: options.sourceFilters };
+    f.description.scene = f.input.scene;
+  }
+  f.description.fps = 30;
+  f.input.seekRevision = 1;
+  const incoming = {
+    acquire: vi.fn<PreviewSourceProvider['acquire']>(
+      options?.incomingAcquire ?? (() => Promise.resolve(f.lease))
+    ),
+    dispose: vi.fn(),
+    retainSources: vi.fn(),
+  };
+  io.provider.mockReturnValueOnce(f.provider).mockReturnValueOnce(incoming);
+  const holdDuration = options?.outgoingHoldDuration ?? 0;
+  const cutStart = 6 - holdDuration;
+  const heldFrame = cutStart - 0.04;
+  const glPlan = {
+    id: 'gl-cut',
+    type: 'gl' as const,
+    easing: 'LINEAR' as const,
+    selection: createGlTransitionSelection(options?.transitionName ?? 'DefocusBlur')!,
+    seam: 6,
+    before: holdDuration || 0.5,
+    after: 0.5,
+    left: holdDuration
+      ? { start: heldFrame, end: cutStart, frameTime: heldFrame }
+      : { start: 0, end: cutStart },
+    right: { start: 10, end: 20 },
+  };
+  f.cut.plans = [glPlan];
+  const sample = (timestamp: number) => ({ timestamp, draw: vi.fn(), close: vi.fn() });
+  const frames = { left: sample(heldFrame), right: sample(10) };
+  const releaseLease = vi.fn();
+  const lease = {
+    active: options?.leaseActive ?? true,
+    retain: vi.fn(() => (lease.active ? releaseLease : undefined)),
+  };
+  const readCut = vi.fn((time: number) => {
+    const blend = reviewCutTransitionAt(time, f.cut.plans);
+    if (!blend) return null;
+    return {
+      blend,
+      allocationBytes: [16, 16] as readonly [number, number],
+      frames: (options?.framesReady ?? true) ? frames : null,
+      lease,
+      failed: false,
+    };
+  });
+  f.cut.read = readCut;
+  f.input.cut = {
+    file: new File([], 'clip.webm'),
+    duration: 20,
+    edits: [
+      {
+        kind: 'cut',
+        id: 'skip',
+        start: cutStart,
+        end: 10,
+        requestedStart: cutStart,
+        requestedEnd: 10,
+      },
+      ...(holdDuration
+        ? [
+            {
+              kind: 'freeze' as const,
+              id: 'hold',
+              start: cutStart,
+              end: cutStart,
+              requestedStart: cutStart,
+              requestedEnd: cutStart,
+              duration: holdDuration,
+              frameTime: heldFrame,
+              frameDuration: 0.04,
+            },
+          ]
+        : []),
+    ],
+    time: 5.05,
+  };
+  let live: ReturnType<NonNullable<PresentationInput['readPosition']>> = {
+    epoch: 2,
+    mapRevision: 3,
+    resultTime: 5.05,
+    source: { kind: 'video', sourceTime: 5.05, mediaTime: 5.05, segmentId: 'video:0' },
+    media: null,
+  };
+  f.input.readPosition = () => live;
+  const initialCanvas = document.createElement('canvas');
+  io.renderPresentation.mockImplementationOnce(async () => ({
+    canvas: initialCanvas,
+    outputKind: options?.initialBackend === 'legacy' ? 'canvas' : 'gpu-surface',
+    renderer: { backend: options?.initialBackend ?? 'gpu' },
+    release: vi.fn(),
+  }));
+  io.renderPresentation.mockImplementation(async () => ({
+    canvas: document.createElement('canvas'),
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  }));
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const initialRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.05,
+  };
+  f.hooks.sampleTime(initialRequest);
+  await vi.waitFor(() => expect(incoming.acquire).toHaveBeenCalledOnce());
+  await Promise.resolve();
+  await Promise.resolve();
+  const initial = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: 5.05, sourceTime: 5.05 },
+    initialRequest,
+    f.signal
+  );
+  f.hooks.publish(initial.value, initialRequest);
+  initial.release();
+  readCut.mockClear();
+  const setLive = (resultTime: number) => {
+    const incomingSegment = resultTime >= 6;
+    const sourceTime = incomingSegment ? resultTime + 4 : resultTime;
+    const held = holdDuration > 0 && resultTime >= cutStart && !incomingSegment;
+    live = {
+      ...live,
+      resultTime,
+      source: held
+        ? { kind: 'freeze', sourceTime: cutStart, mediaTime: heldFrame, segmentId: 'freeze:hold' }
+        : {
+            kind: 'video',
+            sourceTime,
+            mediaTime: sourceTime,
+            segmentId: incomingSegment ? (holdDuration ? 'video:3' : 'video:2') : 'video:0',
+          },
+    };
+  };
+  return { f, incoming, prepared, initialCanvas, readCut, lease, setLive, heldFrame };
+}
+
+it('prioritizes late Defocus seam once and preserves publication gating and grid', async () => {
+  const { f, incoming, prepared, initialCanvas, readCut, setLive } = await defocusSeamFixture();
+  setLive(5.93);
+  const seamRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  const seamTime = f.hooks.sampleTime(seamRequest);
+  expect(seamTime).toBe(6);
+  expect(readCut).toHaveBeenCalledTimes(1);
+  expect(readCut).toHaveBeenCalledWith(6, false);
+
+  seamRequest.time = seamTime;
+  const captured = await f.hooks.capture(prepared.value, seamTime, f.signal);
+  expect(incoming.acquire).toHaveBeenCalledTimes(2);
+  expect(incoming.acquire.mock.lastCall?.[0][0]?.time).toBeCloseTo(10.0005, 6);
+  const rendered = await f.hooks.render(
+    prepared.value,
+    { ...f.captured.value, fps: 30, resultTime: seamTime, sourceTime: 10 },
+    seamRequest,
+    f.signal
+  );
+
+  expect(f.hooks.publicationReady?.(seamRequest)).toBe(false);
+  expect(f.hooks.publish(rendered.value, seamRequest)).toBe(false);
+  expect(initialCanvas.dataset['previewFront']).toBe('true');
+
+  const nextRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  expect(f.hooks.sampleTime(nextRequest)).toBeCloseTo(6 + 1 / 30, 10);
+
+  setLive(6);
+  expect(f.hooks.publicationReady?.(seamRequest)).toBe(true);
+  expect(f.hooks.publish(rendered.value, seamRequest)).toBeUndefined();
+  expect(f.input.host.current?.querySelector('canvas[data-preview-front="true"]')).toBeInstanceOf(
+    HTMLCanvasElement
+  );
+  expect(initialCanvas.dataset['previewFront']).toBe('false');
+  rendered.release();
+  captured.release();
+  prepared.release();
+});
+
+it.each([
+  { duration: 0.25, time: 5.92, beforeHold: false },
+  { duration: 0.04, time: 5.975, beforeHold: true },
+])(
+  'keeps publishing the live Defocus transition during a $duration second hold',
+  async ({ duration, time, beforeHold }) => {
+    const { f, incoming, prepared, initialCanvas, setLive, heldFrame } = await defocusSeamFixture({
+      outgoingHoldDuration: duration,
+    });
+    const request = { scene: f.description, generation: '1', quality: 'selected' as const, time };
+    if (beforeHold) {
+      setLive(5.92);
+      expect(f.hooks.sampleTime({ ...request, time: 5.92 })).toBeCloseTo(6 - 2 / 30, 10);
+    }
+    setLive(time);
+    expect(f.hooks.sampleTime(request)).toBe(time);
+    const captured = await f.hooks.capture(prepared.value, time, f.signal);
+    expect(incoming.acquire).toHaveBeenCalledOnce();
+    const rendered = await f.hooks.render(
+      prepared.value,
+      { ...f.captured.value, fps: 30, resultTime: time, sourceTime: heldFrame },
+      request,
+      f.signal
+    );
+    expect(f.hooks.publicationReady?.(request)).toBe(true);
+    expect(f.hooks.publish(rendered.value, request)).toBeUndefined();
+    expect(initialCanvas.dataset['previewFront']).toBe('false');
+    rendered.release();
+    captured.release();
+    prepared.release();
+  }
+);
+
+it('keeps warm Defocus deadlines on the original cadence grid', async () => {
+  const warm = await defocusSeamFixture();
+  warm.setLive(5.88);
+  const first = {
+    scene: warm.f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.88,
+  };
+  expect(warm.f.hooks.sampleTime(first)).toBeCloseTo(5.9, 10);
+  warm.setLive(5.9);
+  const second = { ...first, time: 5.9 };
+  expect(warm.f.hooks.sampleTime(second)).toBeCloseTo(6 - 2 / 30, 10);
+  warm.setLive(5.93);
+  const third = { ...first, time: 5.93 };
+  expect(warm.f.hooks.sampleTime(third)).toBeCloseTo(6 - 1 / 30, 10);
+  const fourth = { ...first, time: 5.93 };
+  expect(warm.f.hooks.sampleTime(fourth)).toBeCloseTo(6, 10);
+  const fifth = { ...first, time: 5.93 };
+  expect(warm.f.hooks.sampleTime(fifth)).toBeCloseTo(6 + 1 / 30, 10);
+  warm.prepared.release();
+});
+
+it('keeps non-Defocus GL seams on the original deadline cadence', async () => {
+  const crumple = await defocusSeamFixture({ transitionName: 'Crumple' });
+  crumple.setLive(5.93);
+  const lateCrumple = {
+    scene: crumple.f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  expect(crumple.f.hooks.sampleTime(lateCrumple)).toBeCloseTo(6 - 2 / 30, 10);
+  crumple.prepared.release();
+});
+
+it('bypasses Defocus seam priority when any source video filter is enabled', async () => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    sourceFilters: { version: 1, filters: [createSourceImageFilter('sharpen', 'sharpen-1')] },
+  });
+  setLive(5.93);
+  const request = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  const sampled = f.hooks.sampleTime(request);
+  expect(sampled).toBeCloseTo(6 - 2 / 30, 10);
+  const captured = await f.hooks.capture(prepared.value, sampled, f.signal);
+  expect(incoming.acquire).toHaveBeenCalledOnce();
+  captured.release();
+  prepared.release();
+});
+
+it.each([
+  'unready-source',
+  'stale-seek',
+  'missing-frames',
+  'inactive-lease',
+  'interacting',
+] as const)('falls back to the original Defocus deadline when %s', async (mode) => {
+  const pendingGate = Promise.withResolvers<PreviewSourceLease | null>();
+  const pendingAcquire = vi
+    .fn<PreviewSourceProvider['acquire']>()
+    .mockReturnValue(pendingGate.promise);
+  const { f, prepared, initialCanvas, setLive } = await defocusSeamFixture({
+    ...(mode === 'unready-source' ? { incomingAcquire: pendingAcquire } : {}),
+    ...(mode === 'missing-frames' ? { framesReady: false } : {}),
+    ...(mode === 'inactive-lease' ? { leaseActive: false } : {}),
+  });
+  if (mode === 'stale-seek') {
+    io.provider.mockReturnValueOnce({
+      acquire: pendingAcquire,
+      dispose: vi.fn(),
+      retainSources: vi.fn(),
+    });
+    f.input.seekRevision = 2;
+  }
+  if (mode === 'interacting') f.session.update(f.description, 2, true);
+  setLive(5.93);
+  const request = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 5.93,
+  };
+  const sampled = f.hooks.sampleTime(request);
+  if (mode === 'missing-frames') expect(sampled).toBe(5.93);
+  else expect(sampled).toBeCloseTo(6 - 2 / 30, 10);
+  expect(sampled).toBeLessThan(6);
+  expect(initialCanvas.dataset['previewFront']).toBe('true');
+  pendingGate.resolve(null);
+  prepared.release();
+});
+
+it('grants decoded GPU ownership after live publication and revokes it on loss', async () => {
+  const f = sourceSession();
+  const onDecodedSurfaceOwnership = vi.fn();
+  f.input.onDecodedSurfaceOwnership = onDecodedSurfaceOwnership;
+  const live: ReturnType<NonNullable<PresentationInput['readPosition']>> = {
+    epoch: 4,
+    mapRevision: 2,
+    resultTime: 1,
+    source: { kind: 'video', sourceTime: 1, mediaTime: 1, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 1 },
+  };
+  f.input.readPosition = () => live;
+  io.renderPresentation.mockImplementation(async () => ({
+    canvas: document.createElement('canvas'),
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  }));
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const request = { scene: f.description, generation: '1', quality: 'selected' as const, time: 1 };
+  const render = async (request: {
+    scene: Description;
+    generation: string;
+    quality: 'selected';
+    time: number;
+  }) => {
+    const time = f.hooks.sampleTime(request);
+    const frame = await f.hooks.capture(prepared.value, time, f.signal);
+    try {
+      return await f.hooks.render(prepared.value, frame.value, request, f.signal);
+    } finally {
+      frame.release();
+    }
+  };
+  const rendered = await render(request);
+  expect(onDecodedSurfaceOwnership).not.toHaveBeenCalled();
+  f.hooks.publish(rendered.value, request);
+  rendered.release();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(1);
+  const [ownerToken, lease] = onDecodedSurfaceOwnership.mock.calls[0]!;
+  expect(lease).toEqual({
+    owner: ownerToken,
+    sourceIdentity: f.input.sourceIdentity,
+    epoch: 4,
+    mapRevision: 2,
+  });
+
+  // Repeated publish on the same source+epoch+mapRevision does not re-emit per tick.
+  const secondRequest = {
+    scene: f.description,
+    generation: '1',
+    quality: 'selected' as const,
+    time: 1.03,
+  };
+  const second = await render(secondRequest);
+  f.hooks.publish(second.value, secondRequest);
+  second.release();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(1);
+
+  // Switching to legacy revokes synchronously with the same owner token.
+  f.session.update({ ...f.description, renderer: 'legacy' }, 2, false);
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(2);
+  expect(onDecodedSurfaceOwnership).toHaveBeenLastCalledWith(ownerToken, null);
+
+  // Re-grant on GPU, then verify non-gpu-surface output and webcam refuse grant.
+  f.session.update(f.description, 3, false);
+  const thirdRequest = {
+    scene: f.description,
+    generation: '3',
+    quality: 'selected' as const,
+    time: 1.06,
+  };
+  io.renderPresentation.mockResolvedValueOnce({
+    canvas: document.createElement('canvas'),
+    outputKind: 'canvas',
+    renderer: { backend: 'legacy' },
+    release: vi.fn(),
+  });
+  const canvasFrame = await render(thirdRequest);
+  f.hooks.publish(canvasFrame.value, thirdRequest);
+  canvasFrame.release();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(2);
+
+  // Real GPU publish re-grants, then dispose revokes synchronously.
+  const fourthRequest = {
+    scene: f.description,
+    generation: '3',
+    quality: 'selected' as const,
+    time: 1.1,
+  };
+  const fourth = await render(fourthRequest);
+  f.hooks.publish(fourth.value, fourthRequest);
+  fourth.release();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(3);
+  expect(onDecodedSurfaceOwnership).toHaveBeenLastCalledWith(ownerToken, {
+    owner: ownerToken,
+    sourceIdentity: f.input.sourceIdentity,
+    epoch: 4,
+    mapRevision: 2,
+  });
+  f.session.dispose();
+  expect(onDecodedSurfaceOwnership).toHaveBeenCalledTimes(4);
+  expect(onDecodedSurfaceOwnership).toHaveBeenLastCalledWith(ownerToken, null);
+  prepared.release();
+});
+
+it('refuses decoded GPU surface lease when source falls back to HTML or webcam is enabled', async () => {
+  const f = sourceSession();
+  const onDecodedSurfaceOwnership = vi.fn();
+  f.input.onDecodedSurfaceOwnership = onDecodedSurfaceOwnership;
+  f.input.readPosition = () => ({
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 1,
+    source: { kind: 'video', sourceTime: 1, mediaTime: 1, segmentId: 'video:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 1 },
+  });
+  f.acquire.mockResolvedValue(null);
+  io.renderPresentation.mockResolvedValue({
+    canvas: document.createElement('canvas'),
+    outputKind: 'gpu-surface',
+    renderer: { backend: 'gpu' },
+    release: vi.fn(),
+  });
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const request = { scene: f.description, generation: '1', quality: 'selected' as const, time: 1 };
+  const time = f.hooks.sampleTime(request);
+  const frame = await f.hooks.capture(prepared.value, time, f.signal);
+  const rendered = await f.hooks.render(prepared.value, frame.value, request, f.signal);
+  frame.release();
+  f.hooks.publish(rendered.value, request);
+  rendered.release();
+  expect(onDecodedSurfaceOwnership).not.toHaveBeenCalled();
+  prepared.release();
+  f.session.dispose();
+});
+
+it('forwards freezeSampleIdentity only during live GPU freeze without transitions or fallback', async () => {
+  const f = sourceSession();
+  const token = Object.freeze({});
+  const identityLease = {
+    ...f.lease,
+    bindings: new Map([['source', { ...f.binding, sampleIdentity: token }]]),
+  };
+  f.acquire.mockResolvedValue(identityLease);
+  let position: ReturnType<NonNullable<PresentationInput['readPosition']>> = {
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 1,
+    source: { kind: 'freeze', sourceTime: 1.25, mediaTime: 1.25, segmentId: 'freeze:0' },
+    media: { sourceId: f.input.sourceIdentity, time: 1.25 },
+  };
+  f.input.readPosition = () => position;
+  f.session.update(f.description, 1, false);
+  const prepared = await f.prepare();
+  const captureOnce = async () => {
+    io.decoded.mockClear();
+    const request = {
+      scene: f.description,
+      generation: '1',
+      quality: 'selected' as const,
+      time: position.resultTime ?? 1,
+    };
+    const time = f.hooks.sampleTime(request);
+    const frame = await f.hooks.capture(prepared.value, time, f.signal);
+    frame.release();
+    return io.decoded.mock.calls[0]?.[0]?.freezeSampleIdentity;
+  };
+
+  expect(await captureOnce()).toBe(token);
+  expect(f.acquire.mock.lastCall?.[2]).toMatchObject({ sampleIdentity: true });
+
+  // Eligibility recheck after await drops freezeSampleIdentity if interaction starts mid-acquire.
+  let releasePending!: () => void;
+  const pendingAcquire = new Promise<PreviewSourceLease | null>((resolve) => {
+    releasePending = () => resolve(identityLease);
+  });
+  const capturesBeforePending = f.acquire.mock.calls.length;
+  f.acquire.mockReturnValueOnce(pendingAcquire);
+  const inFlight = captureOnce();
+  await vi.waitFor(() => expect(f.acquire.mock.calls).toHaveLength(capturesBeforePending + 1));
+  expect(f.acquire.mock.lastCall?.[2]).toEqual({ discontinuity: false, sampleIdentity: true });
+  f.input.interacting = true;
+  releasePending();
+  expect(await inFlight).toBeUndefined();
+  f.input.interacting = false;
+
+  position = {
+    ...position,
+    source: { kind: 'video', sourceTime: 1.25, mediaTime: 1.25, segmentId: 'video:0' },
+  };
+  expect(await captureOnce()).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]).toEqual({ discontinuity: false });
+
+  position = {
+    ...position,
+    source: { kind: 'freeze', sourceTime: 1.25, mediaTime: 1.25, segmentId: 'freeze:0' },
+  };
+  const originalRead = f.cut.read;
+  const blend = reviewCutTransitionAt(1, [
+    {
+      id: 'cut-after-freeze',
+      type: 'dissolve',
+      seam: 1,
+      before: 0.25,
+      after: 0.25,
+      left: { start: 0, end: 1.25 },
+      right: { start: 2, end: 3 },
+    },
+  ])!;
+  f.cut.read = () => ({
+    blend,
+    allocationBytes: null,
+    frames: {
+      left: { timestamp: 1.25, draw: vi.fn(), close: vi.fn() },
+      right: { timestamp: 2, draw: vi.fn(), close: vi.fn() },
+    },
+    lease: { active: true, retain: () => () => {} },
+    failed: false,
+  });
+  expect(await captureOnce()).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
+  f.cut.read = originalRead;
+
+  f.input.interacting = true;
+  expect(await captureOnce()).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
+  f.input.interacting = false;
+
+  f.input.playing = false;
+  f.session.update(f.description, 2, false);
+  expect(await captureOnce()).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
+  f.input.playing = true;
+  f.session.update(f.description, 3, false);
+
+  f.session.update({ ...f.description, renderer: 'legacy' }, 4, false);
+  const legacyPrepared = await f.hooks.prepare(
+    {
+      scene: { ...f.description, renderer: 'legacy' },
+      generation: '4',
+      quality: 'selected',
+      time: 1,
+    },
+    f.signal
+  );
+  io.decoded.mockClear();
+  const legacyTime = f.hooks.sampleTime({
+    scene: { ...f.description, renderer: 'legacy' },
+    generation: '4',
+    quality: 'selected',
+    time: 1,
+  });
+  const legacyFrame = await f.hooks.capture(legacyPrepared.value, legacyTime, f.signal);
+  legacyFrame.release();
+  expect(io.decoded.mock.calls[0]?.[0]?.freezeSampleIdentity).toBeUndefined();
+  expect(f.acquire.mock.lastCall?.[2]?.sampleIdentity).toBeUndefined();
+  legacyPrepared.release();
+
+  f.session.update(f.description, 5, false);
+  f.acquire.mockResolvedValue(null);
+  const htmlPrepared = await f.prepare();
+  io.decoded.mockClear();
+  const htmlTime = f.hooks.sampleTime({
+    scene: f.description,
+    generation: '5',
+    quality: 'selected',
+    time: 1,
+  });
+  const htmlFrame = await f.hooks.capture(htmlPrepared.value, htmlTime, f.signal);
+  htmlFrame.release();
+  expect(io.decoded.mock.calls[0]?.[0]?.freezeSampleIdentity).toBeUndefined();
+  htmlPrepared.release();
+  prepared.release();
+});
+
+it('retains ready incoming decoder across render-only playing refresh', async () => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    transitionName: 'Crumple',
+  });
+  setLive(5.77);
+  const resized = {
+    ...f.description,
+    dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+  };
+  f.session.update(resized, 2, false);
+  expect(incoming.dispose).not.toHaveBeenCalled();
+  expect(incoming.acquire.mock.calls[0]![1].aborted).toBe(false);
+  expect(vi.mocked(io.scheduler.mock.results[0]!.value.update)).toHaveBeenLastCalledWith(
+    expect.objectContaining({ scene: resized, generation: '2', playing: true })
+  );
+
+  const again = {
+    ...resized,
+    dimensions: { ...resized.dimensions, backing: { width: 140, height: 70 } },
+  };
+  f.session.update(again, 3, false);
+  expect(incoming.dispose).not.toHaveBeenCalled();
+  const request = { scene: again, generation: '3', quality: 'selected' as const, time: 5.77 };
+  const nextPrepared = await f.hooks.prepare(request, f.signal);
+  f.hooks.sampleTime(request);
+  expect(io.provider).toHaveBeenCalledTimes(2);
+  expect(incoming.acquire).toHaveBeenCalledOnce();
+
+  setLive(6);
+  const seamRequest = { ...request, time: 6 };
+  const seamTime = f.hooks.sampleTime(seamRequest);
+  expect(seamTime).toBe(6);
+  const captured = await f.hooks.capture(nextPrepared.value, seamTime, f.signal);
+  expect(incoming.acquire).toHaveBeenCalledTimes(2);
+  expect(incoming.acquire.mock.lastCall?.[0][0]?.time).toBeCloseTo(10.0005, 6);
+  expect(incoming.dispose).not.toHaveBeenCalled();
+  expect(f.provider.dispose).toHaveBeenCalledOnce();
+  expect(io.provider).toHaveBeenCalledTimes(2);
+  captured.release();
+  nextPrepared.release();
+  prepared.release();
+});
+
+it.each([
+  'source-identity',
+  'file',
+  'map-revision',
+  'edits',
+  'freeze',
+  'demand',
+  'before-preparation-window',
+  'handoff-window',
+  'seek-revision',
+  'renderer',
+  'canvas-fallback',
+  'interaction',
+  'pause',
+  'inactive',
+] as const)('releases ready incoming decoder on refresh mismatch (%s)', async (mode) => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    transitionName: 'Crumple',
+    ...(mode === 'canvas-fallback' ? { initialBackend: 'legacy' } : {}),
+  });
+  if (mode === 'before-preparation-window') setLive(4.9);
+  else if (mode === 'handoff-window') setLive(6.3);
+  else setLive(5.77);
+  let next: Description = {
+    ...f.description,
+    dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+  };
+  if (mode === 'source-identity') f.input.sourceIdentity = 'blob:other-source';
+  if (mode === 'file') f.input.cut = { ...f.input.cut!, file: new File([], 'other.webm') };
+  if (mode === 'map-revision')
+    f.input.cut = {
+      ...f.input.cut!,
+      readTimeMap: () => ({
+        mapRevision: 99,
+        duration: 20,
+        edits: f.input.cut!.edits,
+        segments: [],
+      }),
+    };
+  if (mode === 'edits')
+    f.input.cut = {
+      ...f.input.cut!,
+      edits: [{ kind: 'cut', id: 'skip', start: 6, end: 11, requestedStart: 6, requestedEnd: 11 }],
+    };
+  if (mode === 'freeze')
+    f.input.cut = {
+      ...f.input.cut!,
+      edits: [
+        ...f.input.cut!.edits,
+        {
+          kind: 'freeze',
+          id: 'hold',
+          start: 10,
+          end: 10,
+          requestedStart: 10,
+          requestedEnd: 10,
+          duration: 1,
+          frameTime: 10,
+          frameDuration: 0.04,
+        },
+      ],
+    };
+  if (mode === 'demand')
+    Object.defineProperty(f.video, 'duration', { configurable: true, value: 20 });
+  if (mode === 'seek-revision') f.input.seekRevision = 2;
+  if (mode === 'renderer') next = { ...next, renderer: 'legacy' };
+  if (mode === 'pause') f.input.playing = false;
+
+  f.session.update(next, 2, mode === 'interaction', mode !== 'inactive');
+  expect(incoming.acquire.mock.calls[0]![1].aborted).toBe(true);
+  expect(incoming.dispose).toHaveBeenCalledOnce();
+  expect(f.provider.dispose).not.toHaveBeenCalled();
+  prepared.release();
+});
+
+it.each(['context-loss', 'terminal-render-error'] as const)(
+  'releases the retained decoder on %s without a new refresh',
+  async (failure) => {
+    const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+      transitionName: 'Crumple',
+    });
+    setLive(5.77);
+    f.session.update(
+      {
+        ...f.description,
+        dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+      },
+      2,
+      false
+    );
+    const signal = incoming.acquire.mock.calls[0]![1];
+    expect(signal.aborted).toBe(false);
+    expect(incoming.dispose).not.toHaveBeenCalled();
+
+    if (failure === 'context-loss') io.contextLost.mock.lastCall![0]!();
+    else f.hooks.onError(new Error('GPU device lost'));
+
+    expect(signal.aborted).toBe(true);
+    expect(incoming.dispose).toHaveBeenCalledOnce();
+    expect(f.provider.dispose).not.toHaveBeenCalled();
+    prepared.release();
+  }
+);
+
+it('releases a retained decoder when the refreshed preview publishes Canvas', async () => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    transitionName: 'Crumple',
+  });
+  setLive(5.77);
+  const resized = {
+    ...f.description,
+    dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+  };
+  f.session.update(resized, 2, false);
+  expect(incoming.dispose).not.toHaveBeenCalled();
+
+  const canvas = document.createElement('canvas');
+  io.renderPresentation.mockResolvedValueOnce({
+    canvas,
+    outputKind: 'canvas',
+    renderer: { backend: 'legacy' },
+    release: vi.fn(),
+  });
+  const request = { scene: resized, generation: '2', quality: 'selected' as const, time: 5.77 };
+  const nextPrepared = await f.hooks.prepare(request, f.signal);
+  const time = f.hooks.sampleTime(request);
+  const captured = await f.hooks.capture(nextPrepared.value, time, f.signal, request);
+  const rendered = await f.hooks.render(nextPrepared.value, captured.value, request, f.signal);
+  f.hooks.publish(rendered.value, request);
+
+  expect(canvas.dataset['previewFront']).toBe('true');
+  expect(incoming.acquire.mock.calls[0]![1].aborted).toBe(true);
+  expect(incoming.dispose).toHaveBeenCalledOnce();
+  expect(f.provider.dispose).not.toHaveBeenCalled();
+  rendered.release();
+  captured.release();
+  nextPrepared.release();
+  prepared.release();
+});
+
+it('drains an admitted incoming read after the refreshed preview falls back to Canvas', async () => {
+  const { f, incoming, prepared, setLive } = await defocusSeamFixture({
+    transitionName: 'Crumple',
+  });
+  setLive(5.77);
+  const resized = {
+    ...f.description,
+    dimensions: { ...f.description.dimensions, backing: { width: 120, height: 60 } },
+  };
+  f.session.update(resized, 2, false);
+  const request = { scene: resized, generation: '2', quality: 'selected' as const, time: 5.77 };
+  const nextPrepared = await f.hooks.prepare(request, f.signal);
+  request.time = f.hooks.sampleTime(request);
+  const gpuCapture = await f.hooks.capture(nextPrepared.value, request.time, f.signal, request);
+  const gpuFrame = await f.hooks.render(nextPrepared.value, gpuCapture.value, request, f.signal);
+  setLive(5.93);
+  f.hooks.publish(gpuFrame.value, request);
+
+  const outgoingRequest = { ...request };
+  outgoingRequest.time = f.hooks.sampleTime(outgoingRequest);
+  expect(outgoingRequest.time).toBeLessThan(6);
+  const outgoing = await f.hooks.capture(
+    nextPrepared.value,
+    outgoingRequest.time,
+    f.signal,
+    outgoingRequest
+  );
+  const canvas = document.createElement('canvas');
+  io.renderPresentation.mockResolvedValueOnce({
+    canvas,
+    outputKind: 'canvas',
+    renderer: { backend: 'legacy' },
+    release: vi.fn(),
+  });
+  const canvasFrame = await f.hooks.render(
+    nextPrepared.value,
+    outgoing.value,
+    outgoingRequest,
+    f.signal
+  );
+
+  setLive(5.99);
+  const incomingRequest = { ...request };
+  incomingRequest.time = f.hooks.sampleTime(incomingRequest);
+  expect(incomingRequest.time).toBe(6);
+  const entered = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<PreviewSourceLease | null>();
+  incoming.acquire.mockImplementationOnce(() => {
+    entered.resolve();
+    return gate.promise;
+  });
+  incoming.dispose.mockImplementation(() =>
+    gate.reject(new DOMException('Disposed', 'AbortError'))
+  );
+  const incomingCapture = Promise.resolve(
+    f.hooks.capture(nextPrepared.value, incomingRequest.time, f.signal, incomingRequest)
+  );
+  void incomingCapture.catch(() => {});
+  await entered.promise;
+  f.hooks.publish(canvasFrame.value, outgoingRequest);
+
+  expect(canvas.dataset['previewFront']).toBe('true');
+  expect(incoming.dispose).not.toHaveBeenCalled();
+  expect(f.signal.aborted).toBe(false);
+  gate.resolve(f.lease);
+  (await incomingCapture).release();
+  expect(incoming.dispose).toHaveBeenCalledOnce();
+  expect(f.provider.dispose).not.toHaveBeenCalled();
+  canvasFrame.release();
+  outgoing.release();
+  gpuFrame.release();
+  gpuCapture.release();
+  nextPrepared.release();
   prepared.release();
 });

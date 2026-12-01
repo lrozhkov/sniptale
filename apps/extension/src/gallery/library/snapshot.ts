@@ -3,12 +3,9 @@ import { createRemoteRootGalleryItem } from './items';
 import { listVideoWorkspaceSummaries } from '../../composition/persistence/review-workspaces/summaries';
 import { listImageWorkspaceProjectSummaries } from '../../composition/persistence/image-workspaces/read';
 import { runStorageStartupPhase } from '../../composition/persistence/infrastructure/startup-diagnostics';
-import {
-  listMediaThumbnailIds,
-  listMediaLibrary,
-} from '../../composition/persistence/media-library/index.library.ts';
+import { readMediaLibraryCatalog } from '../../composition/persistence/media-library/index.library.ts';
 import { listVideoProjects } from '../../composition/persistence/projects/index';
-import { listScenarioExportRecords } from '../../composition/persistence/scenario/store/project-records/exports';
+import { listScenarioExportRecordsByProject } from '../../composition/persistence/scenario/store/project-records/exports';
 import { listScenarioProjectSummaries } from '../../composition/persistence/scenario/store/project-records/index';
 import {
   getStorageEstimateInfo,
@@ -23,13 +20,33 @@ import {
   getDraftRetentionMs,
 } from '../../composition/persistence/library-lifecycle';
 import { listAggregatePresentations } from '../../composition/persistence/aggregate-presentations';
+import type { LocalStoragePolicy } from '../../contracts/settings';
 
-async function loadScenarioExports(projectId: string) {
-  return [projectId, await listScenarioExportRecords(projectId)] as const;
+type GalleryLibrarySnapshotOptions = { includeRemote?: boolean; signal?: AbortSignal };
+let snapshotTail = Promise.resolve();
+
+export function applyGalleryDraftExpiry<T extends GalleryItem>(
+  item: T,
+  policy: LocalStoragePolicy
+): T {
+  if (item.lifecycle?.storageClass !== 'temporary' || item.lifecycle.trashedAt !== undefined)
+    return item;
+  const retention = getDraftRetentionMs(
+    policy,
+    (isGalleryMediaItem(item) && item.source.kind === 'recording') ||
+      (isGalleryVideoProjectItem(item) && item.project.retentionKind === 'video')
+      ? 'video'
+      : 'ordinary'
+  );
+  const expiresAt = retention === null ? null : item.lifecycle.updatedAt + retention;
+  return item.expiresAt === expiresAt ? item : { ...item, expiresAt };
 }
 
-async function loadScenarioExportsByProject(projectIds: string[]) {
-  return Promise.all(projectIds.map((projectId) => loadScenarioExports(projectId)));
+function readCatalogBranches<T extends readonly unknown[]>(reads: T) {
+  return Promise.all(reads).catch(async (error: unknown) => {
+    await Promise.allSettled(reads);
+    throw error;
+  });
 }
 
 async function loadRemoteGalleryItems() {
@@ -40,9 +57,20 @@ async function loadRemoteGalleryItems() {
   };
 }
 
-export async function loadGalleryLibrarySnapshot(
-  options: { includeRemote?: boolean } = {}
-): Promise<{
+export function loadGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions = {}) {
+  // Both the mounted Gallery and direct local-only callers use this read queue.
+  const snapshot = snapshotTail.then(() => {
+    options.signal?.throwIfAborted();
+    return readGalleryLibrarySnapshot(options);
+  });
+  snapshotTail = snapshot.then(
+    () => undefined,
+    () => undefined
+  );
+  return snapshot;
+}
+
+async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions): Promise<{
   estimate: Promise<StorageEstimateInfo | null>;
   nextItems: GalleryItem[];
   remoteUnavailable?: boolean;
@@ -50,20 +78,20 @@ export async function loadGalleryLibrarySnapshot(
   const settings = await loadSettings().catch(() => null);
   const policy = settings?.localStoragePolicy ?? DEFAULT_LOCAL_STORAGE_POLICY;
   const [
-    mediaItems,
+    { mediaItems, thumbnailIds },
     scenarioProjects,
-    thumbnailIds,
     videoProjects,
     presentations,
     imageProjects,
     quickEditProjects,
     remote,
-  ] = await Promise.all([
+  ] = await readCatalogBranches([
     runStorageStartupPhase('gallery-media-list', () =>
-      listMediaLibrary({ includeProjectRetained: true })
+      readMediaLibraryCatalog({ includeProjectRetained: true })
     ),
-    runStorageStartupPhase('gallery-scenario-list', listScenarioProjectSummaries),
-    runStorageStartupPhase('gallery-thumbnail-list', listMediaThumbnailIds),
+    runStorageStartupPhase('gallery-scenario-list', () =>
+      listScenarioProjectSummaries({ recoverPublications: false })
+    ),
     runStorageStartupPhase('gallery-video-project-list', listVideoProjects),
     runStorageStartupPhase('gallery-presentations', listAggregatePresentations),
     runStorageStartupPhase('gallery-image-project-list', listImageWorkspaceProjectSummaries),
@@ -71,9 +99,9 @@ export async function loadGalleryLibrarySnapshot(
     options.includeRemote === false
       ? { items: [], unavailable: false }
       : loadRemoteGalleryItems().catch(() => ({ items: [], unavailable: true })),
-  ]);
+  ] as const);
   const scenarioExportsByProject = await runStorageStartupPhase('gallery-scenario-exports', () =>
-    loadScenarioExportsByProject(scenarioProjects.map((project) => project.id))
+    listScenarioExportRecordsByProject(scenarioProjects.map((project) => project.id))
   );
 
   const localItems = createGalleryItems({
@@ -81,25 +109,11 @@ export async function loadGalleryLibrarySnapshot(
     imageProjects,
     quickEditProjects,
     presentations,
-    scenarioExportsByProjectId: new Map(scenarioExportsByProject),
+    scenarioExportsByProjectId: scenarioExportsByProject,
     scenarioProjects,
-    thumbnailIds: new Set(thumbnailIds),
+    thumbnailIds,
     videoProjects,
-  }).map((item) => {
-    if (item.lifecycle?.storageClass !== 'temporary' || item.lifecycle.trashedAt !== undefined)
-      return item;
-    const retention = getDraftRetentionMs(
-      policy,
-      (isGalleryMediaItem(item) && item.source.kind === 'recording') ||
-        (isGalleryVideoProjectItem(item) && item.project.retentionKind === 'video')
-        ? 'video'
-        : 'ordinary'
-    );
-    return {
-      ...item,
-      expiresAt: retention === null ? null : item.lifecycle.updatedAt + retention,
-    };
-  });
+  }).map((item) => applyGalleryDraftExpiry(item, policy));
   const localRoots = new Set(
     localItems.flatMap((item) => {
       const kind =

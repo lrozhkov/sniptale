@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, useRef, useLayoutEffect } from 'react';
-import { ArrowUpRight, Trash2, X } from 'lucide-react';
+import { ChevronRight, Trash2, X } from 'lucide-react';
 import { translate, useAppLocale } from '../../platform/i18n';
 import type { QuickEditTrack } from '../../features/video/review/advanced/types';
 import type { LoadedReview } from './use-session';
@@ -9,6 +9,8 @@ import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review
 import type { useReviewAudio } from './use-review-audio';
 import { HistoryCheckbox } from './action-history-list';
 import { ReviewButton, reviewDeleteButtonClassName, reviewTimeLabel } from './controls';
+import { resolveQuickEditSimpleEditPlanConflict } from '../../features/video/review/advanced/effective';
+import { simpleEditConflictMessageKey } from './use-edits';
 import { reviewTrackItems, removeReviewTrackItems, type ReviewTrackItem } from './track-items';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { ReviewSearchField } from './search-field';
@@ -22,6 +24,7 @@ type CollectionCommands = {
   run(action: () => Promise<unknown>): Promise<unknown>;
   flushAnnotations(): Promise<void>;
   flushAdvanced(): Promise<void>;
+  setMessage?: ((message: string | null) => void) | undefined;
 };
 
 /** Track collections share History row/checkbox styling and keep batch choice separate from opening. */
@@ -92,9 +95,11 @@ export function ReviewTrackItemsInspector(props: {
     if (navigation.shown !== 'track' && navigation.shown !== 'speech') return;
     list.current?.querySelector<HTMLElement>('[data-active]')?.scrollIntoView({ block: 'nearest' });
   }, [navigation.shown]);
-  const open = (row: ReviewTrackItem) =>
+  const open = (row: ReviewTrackItem, trigger: HTMLElement, keyboard: boolean) => {
+    if (row.selection.kind === 'none') return;
     commands.open(row.selection, () => {
-      navigation.setSection(row.selection.kind === 'none' ? 'track' : 'selected');
+      if (navigation.openFromList) navigation.openFromList(trigger, { keyboard });
+      else navigation.setSection('selected');
       // Selection renders before the scroll target is inspected; no synthetic click mutates the item.
       requestAnimationFrame(() => {
         if (!row.timelineKey) return;
@@ -107,11 +112,16 @@ export function ReviewTrackItemsInspector(props: {
         target?.scrollIntoView({ block: 'nearest', inline: 'center' });
       });
     });
+  };
   const openCommand = useRef(open);
   useLayoutEffect(() => {
     openCommand.current = open;
   });
-  const openRow = useCallback((row: ReviewTrackItem) => openCommand.current(row), []);
+  const openRow = useCallback(
+    (row: ReviewTrackItem, trigger: HTMLElement, keyboard: boolean) =>
+      openCommand.current(row, trigger, keyboard),
+    []
+  );
   const toggleRow = useCallback((id: string, value: boolean) => {
     setSelected((current) =>
       value ? [...new Set([...current, id])] : current.filter((key) => key !== id)
@@ -126,6 +136,24 @@ export function ReviewTrackItemsInspector(props: {
         await commands.flushAnnotations();
         await commands.flushAdvanced();
         if (track === 'source') {
+          const snapshot = commands.session.getSnapshot();
+          const currentDocument = snapshot.document;
+          const activeMode = snapshot.snapshot?.workspace?.advanced?.ui?.mode ?? advanced.ui.mode;
+          const source = snapshot.snapshot?.workspace?.source ?? resource.source;
+          const operations = checked
+            .map((id) => currentDocument.edits.find((item) => item.id === id))
+            .filter((item): item is NonNullable<typeof item> => !!item)
+            .map((before) => ({ before, after: null }));
+          const conflict = resolveQuickEditSimpleEditPlanConflict({
+            mode: activeMode,
+            document: currentDocument,
+            source,
+            operations,
+          });
+          if (conflict) {
+            commands.setMessage?.(translate(simpleEditConflictMessageKey(conflict)));
+            return;
+          }
           for (const id of ids) {
             const before = commands.session
               .getSnapshot()
@@ -159,28 +187,10 @@ export function ReviewTrackItemsInspector(props: {
   const activeSelection = selection;
   const itemRows = useMemo(
     () =>
-      filtered.slice(0, limit).map((row) => (
-        <li
-          key={row.id}
-          className="review-history-row"
-          data-active={
-            (row.selection.kind !== 'none' &&
-              JSON.stringify(row.selection) === JSON.stringify(activeSelection)) ||
-            undefined
-          }
-          data-selected={checked.includes(row.id) || undefined}
-          data-track-item={row.id}
-        >
-          {row.removable ? (
-            <HistoryCheckbox
-              label={[selectLabel, row.label, reviewTimeLabel(row.start)].join(' ')}
-              checked={checked.includes(row.id)}
-              onChange={(value) => toggleRow(row.id, value)}
-            />
-          ) : (
-            <span className="w-4 shrink-0" aria-hidden="true" />
-          )}
-          <button type="button" className="review-track-items-open" onClick={() => openRow(row)}>
+      filtered.slice(0, limit).map((row) => {
+        const actionable = row.selection.kind !== 'none';
+        const content = (
+          <span className="review-track-items-body">
             <span className="review-history-target block truncate" title={row.label}>
               {row.label}
             </span>
@@ -194,20 +204,50 @@ export function ReviewTrackItemsInspector(props: {
                   {row.detail}
                 </span>
               ) : null}
+              {row.inactive ? (
+                <span className="review-track-items-status shrink-0">
+                  · {translate('gallery.videoReview.trackItemInactive')}
+                </span>
+              ) : null}
             </span>
-            {row.inactive ? (
-              <span className="text-xs text-[var(--sniptale-color-text-secondary)]">
-                {translate('gallery.videoReview.trackItemInactive')}
-              </span>
-            ) : null}
-          </button>
-          <ArrowUpRight
-            size={13}
-            aria-hidden="true"
-            className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
-          />
-        </li>
-      )),
+          </span>
+        );
+        return (
+          <li
+            key={row.id}
+            className="review-history-row"
+            data-static={!actionable || undefined}
+            data-active={
+              (actionable && JSON.stringify(row.selection) === JSON.stringify(activeSelection)) ||
+              undefined
+            }
+            data-selected={checked.includes(row.id) || undefined}
+            data-track-item={row.id}
+          >
+            {row.removable ? (
+              <HistoryCheckbox
+                label={[selectLabel, row.label, reviewTimeLabel(row.start)].join(' ')}
+                checked={checked.includes(row.id)}
+                onChange={(value) => toggleRow(row.id, value)}
+              />
+            ) : (
+              <span className="w-4 shrink-0" aria-hidden="true" />
+            )}
+            {actionable ? (
+              <button
+                type="button"
+                className="review-track-items-open"
+                onClick={(event) => openRow(row, event.currentTarget, event.detail === 0)}
+              >
+                {content}
+                <ChevronRight size={16} aria-hidden="true" className="review-list-row-chevron" />
+              </button>
+            ) : (
+              <div className="review-track-items-static">{content}</div>
+            )}
+          </li>
+        );
+      }),
     [filtered, limit, checked, activeSelection, selectLabel, openRow, toggleRow]
   );
   return (

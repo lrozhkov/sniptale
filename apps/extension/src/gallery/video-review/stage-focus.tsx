@@ -1,4 +1,6 @@
+import { useRef } from 'react';
 import { resolveQuickEditLensArea } from '../../features/video/project/scene/focus-appearance';
+import { hasCursorComposition } from '../../features/video/project/motion/spatial';
 import type { QuickEditHomography } from '../../features/video/composition/motion/spatial-geometry';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
@@ -8,18 +10,31 @@ import {
   computeQuickEditSceneCamera,
   quickEditCropCamera,
 } from '../../features/video/review/advanced/scene';
-import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditCameraTransform,
+  QuickEditZoomRegion,
+} from '../../features/video/review/advanced/types';
 import type { QuickEditZoomRegionPatch } from '../../features/video/review/advanced/zoom';
 import { translate } from '../../platform/i18n';
 import { ReviewRegionFocusArea } from './region-focus-area';
+import { ReviewSpatialControls } from './spatial-controls';
+import type { SpatialAxis, SpatialTool } from './spatial-gesture';
 import { useReviewCameraGesture } from './camera-gesture';
+import { resolveSpatialControlGeometry } from './zoom-preview';
 import type { ZoomPreviewLayout } from './zoom-preview-paint';
 
 /** Disposable preview and committed change stay separate on both editing surfaces. */
 export type ReviewStageFocus = {
   region: QuickEditZoomRegion;
+  selectedKeyId?: string | undefined;
+  unreachable?: boolean | undefined;
+  followCursor?: boolean | undefined;
+  spatialTool?: SpatialTool | undefined;
+  spatialAxis?: SpatialAxis | undefined;
+  revision?: string | undefined;
   onPreview(patch: QuickEditZoomRegionPatch | null): void;
   onChange(patch: QuickEditZoomRegionPatch): void;
+  onCommit?(revision: string, patch: QuickEditZoomRegionPatch): void;
   onInteract(): void;
 };
 
@@ -28,6 +43,7 @@ export function ReviewStageFocusControl(props: {
   scene?:
     | import('../../features/video/review/advanced/types').QuickEditCameraSceneInput
     | undefined;
+  camera?: QuickEditCameraTransform | undefined;
   projection?: QuickEditHomography | undefined;
   focus: ReviewStageFocus;
   layout: ZoomPreviewLayout;
@@ -35,6 +51,7 @@ export function ReviewStageFocusControl(props: {
   behindTargets?: boolean;
 }) {
   const { focus, layout, output } = props;
+  const spatialBounds = useRef<HTMLDivElement>(null);
   const camera = quickEditCropCamera(focus.region.transform, props.scene);
   const authored = (patch: QuickEditZoomRegionPatch) => {
     const mapped = quickEditCropCamera({ ...camera, ...patch }, props.scene, true);
@@ -50,6 +67,53 @@ export function ReviewStageFocusControl(props: {
     onPreview: (patch) => focus.onPreview(patch ? authored(patch) : null),
     onInteract: focus.onInteract,
   });
+  if (focus.unreachable) return null;
+  if (focus.region.effect === '3d' && focus.selectedKeyId) {
+    if (hasCursorComposition(focus.region.cursorComposition)) return null;
+    const background = props.scene?.background ?? { enabled: false };
+    const tool: SpatialTool =
+      focus.spatialTool && focus.spatialTool !== 'position' ? focus.spatialTool : 'tilt';
+    const axis: SpatialAxis = focus.spatialAxis ?? 'both';
+    const geometry = resolveSpatialControlGeometry(
+      focus.region,
+      props.camera ?? focus.region.transform,
+      layout,
+      background
+    );
+    const revision =
+      focus.revision ??
+      JSON.stringify([
+        focus.region.id,
+        focus.selectedKeyId,
+        focus.region.perspective,
+        focus.region.depthOfField,
+        focus.region.keys,
+      ]);
+    return (
+      <div
+        ref={spatialBounds}
+        data-ui="gallery.videoReview.stageSpatialTarget"
+        className={`pointer-events-none absolute inset-0 ${props.behindTargets ? 'z-[8]' : 'z-10'}`}
+      >
+        <ReviewSpatialControls
+          region={focus.region}
+          renderedRegion={focus.region}
+          revision={revision}
+          tool={tool}
+          axis={axis}
+          geometry={geometry}
+          output={output}
+          bounds={spatialBounds}
+          enabled
+          onPreview={focus.onPreview}
+          onCommit={(committedRevision, patch) =>
+            focus.onCommit ? focus.onCommit(committedRevision, patch) : focus.onChange(patch)
+          }
+          onInteract={focus.onInteract}
+        />
+      </div>
+    );
+  }
   const clip = layout.sourceCrop
     ? computeQuickEditSceneCamera(layout, props.scene?.background ?? { enabled: false }).windowClip
     : undefined;
@@ -71,6 +135,26 @@ export function ReviewStageFocusControl(props: {
         />
       </div>
     );
+  if (focus.followCursor) {
+    if (!focus.selectedKeyId) return null;
+    const ghostX = layout.windowRect.x + camera.centerX * layout.windowRect.width;
+    const ghostY = layout.windowRect.y + camera.centerY * layout.windowRect.height;
+    return (
+      <div
+        className={`pointer-events-none absolute inset-0 ${props.behindTargets ? 'z-[8]' : 'z-10'}`}
+      >
+        <div
+          data-ui="gallery.videoReview.manualKeyGhost"
+          aria-label={translate('gallery.videoReview.focusManualGhost')}
+          title={translate('gallery.videoReview.focusManualGhost')}
+          className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full
+            border border-dashed border-[var(--sniptale-color-accent)]
+            bg-[color-mix(in_srgb,var(--sniptale-color-accent)_18%,transparent)]"
+          style={{ left: ghostX, top: ghostY }}
+        />
+      </div>
+    );
+  }
   return (
     <div
       className={`pointer-events-none absolute inset-0 ${props.behindTargets ? 'z-[8]' : 'z-10'}`}

@@ -1,8 +1,16 @@
+import {
+  CAMERA_SPLIT_FRAMING_PROJECT_VERSION,
+  usesCameraSplitFraming,
+} from '../project/camera/split';
+import { projectReviewInteractionTimeline } from './interaction-timeline';
 import { reviewTrackEnabled } from './advanced/track-controls';
 import {
+  hasAnchoredSourceInteractionContent,
   hasResultSourceInteractionContent,
   type VideoProjectSourceInteractionDocument,
 } from '../project/source-interaction-documents';
+import { CAMERA_PHASE_PROJECT_SCHEMA_VERSION } from '../project/camera/transition-phase';
+import { MAX_CAMERA_HIDDEN_RANGES } from '../project/camera/visibility';
 import {
   planReviewProjectPresentation,
   type ReviewProjectBookendResource,
@@ -10,6 +18,7 @@ import {
 import type { VideoProjectCompositionJoin } from '../project/scene/joins-types';
 import { planReviewProjectAnnotations } from './project-annotations';
 import type { VideoProjectEffectSnapshot } from '../project/effect-instance/types';
+import { hasCursorMotionPointEasing } from '../project/cursor-motion';
 import { planReviewProjectMotion } from './project-motion';
 import { materializeVideoProjectCursorSourceObservations } from '../project/cursor-source-observations';
 import { planReviewProjectCursor } from './project-cursor';
@@ -17,7 +26,7 @@ import { applyRecordingReviewInteractions } from './standalone-interactions';
 import { planReviewProjectScene, type ReviewProjectSceneImageResource } from './project-scene';
 import { loadQuickEditAdvancedState } from './advanced/validation';
 import { resolveQuickEditEffectiveFeatures } from './advanced/effective';
-import { buildReviewTimeMap } from './timeline';
+import { buildReviewCameraTimeMap, buildReviewTimeMap } from './timeline';
 import type {
   VideoProject,
   VideoProjectAudioClip,
@@ -130,7 +139,7 @@ export function planReviewProjectConversion(args: {
   const advanced = loadQuickEditAdvancedState({ ...document.advancedContent, ui: args.ui });
   if (!advanced) return blocked({ kind: 'invalid-document', field: 'ui' });
   const application = resolveQuickEditEffectiveFeatures(advanced);
-  const pending = pendingContent();
+  const pending = pendingContent(document.advancedContent);
   const scene = planReviewProjectScene({
     content: document.advancedContent,
     ui: args.ui,
@@ -198,6 +207,13 @@ export function planReviewProjectConversion(args: {
       });
     throw error;
   }
+  if (
+    document.edits.some(
+      (edit) =>
+        edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition?.scope === 'video')
+    )
+  )
+    return blocked({ kind: 'unmapped-content', field: 'presentation-joins' });
   const authoredCutTransitions = timeline.cuts.filter((cut) => cut.edit.transition !== undefined);
   const compositionJoins: VideoProjectCompositionJoin[] = authoredCutTransitions.length
     ? timeline.cuts.map((cut) => {
@@ -258,6 +274,7 @@ export function planReviewProjectConversion(args: {
     )
   )
     return blocked({ kind: 'scene-resources', field: 'identity' });
+  const segments = buildReviewTimeMap(args.source.duration, document.edits);
   const camera = planReviewProjectCamera({
     operationId: args.seed.id,
     webcam: document.advancedContent.webcam,
@@ -265,6 +282,9 @@ export function planReviewProjectConversion(args: {
     applied: application.webcamApplied,
     scene: scene.scene,
     timeline,
+    segments: document.advancedContent.webcam
+      ? buildReviewCameraTimeMap(args.source.duration, document.edits)
+      : segments,
   });
   if (!camera) return blocked({ kind: 'camera-resources' });
   const seedTracks = args.seed.tracks.filter((track) => track.role !== 'CAMERA');
@@ -295,7 +315,7 @@ export function planReviewProjectConversion(args: {
     operationId: args.seed.id,
     annotations: document.advancedContent.annotationEffects,
     snapshots: args.annotationSnapshots ?? [],
-    segments: buildReviewTimeMap(args.source.duration, document.edits),
+    segments,
     source: { ...args.source, assetId: asset.id, sourceInstanceId: timeline.sourceInstanceId },
     scene: { width: scene.scene.width, height: scene.scene.height },
     visible: args.ui.mode === 'advanced' && args.ui.tracks.annotationEffects !== false,
@@ -303,6 +323,11 @@ export function planReviewProjectConversion(args: {
   });
   if (!annotations) return blocked({ kind: 'unmapped-content', field: 'annotationEffects' });
   const authored = document.advancedContent;
+  const projectedInteractionTimeline = authored.interactionTimeline
+    ? projectReviewInteractionTimeline(authored.interactionTimeline, segments)
+    : { presses: [], overrides: [] };
+  if (projectedInteractionTimeline === null)
+    return blocked({ kind: 'unmapped-content', field: 'interactionTimeline' });
   const sourceInteractionDocuments: VideoProjectSourceInteractionDocument[] =
     authored.cursorMotions !== undefined ||
     authored.cursorMotionEnabled !== undefined ||
@@ -328,19 +353,14 @@ export function planReviewProjectConversion(args: {
             cursorMotions: structuredClone(
               (document.edits.some((edit) => edit.kind === 'freeze') ||
               authored.cursorMotions?.some((motion) => motion.visualAnchor)
-                ? projectReviewCursorMotions(
-                    authored.cursorMotions,
-                    buildReviewTimeMap(args.source.duration, document.edits)
-                  )
+                ? projectReviewCursorMotions(authored.cursorMotions, segments)
                 : authored.cursorMotions) ?? []
             ),
             cursorEnabled:
               args.ui.mode === 'advanced' &&
               authored.cursorMotionEnabled !== false &&
               args.ui.tracks.cursorMotion !== false,
-            timeline: structuredClone(
-              authored.interactionTimeline ?? { presses: [], overrides: [] }
-            ),
+            timeline: structuredClone(projectedInteractionTimeline),
             keyboardEnabled: args.ui.mode === 'advanced' && reviewTrackEnabled(args.ui, 'keyboard'),
             mouseEnabled: args.ui.mode === 'advanced' && reviewTrackEnabled(args.ui, 'mouse'),
           },
@@ -379,49 +399,67 @@ export function planReviewProjectConversion(args: {
     externalAudio.sourceVoiceoverDocuments.some(
       (document) => document.take.audioProcessing !== undefined
     );
-  const contentVersion =
-    hasResultInteractions || camera.clips.some((clip) => clip.cameraTiming?.timeDomain === 'result')
-      ? 56
-      : sourceInteractionDocuments.length
-        ? 54
-        : hasAudioProcessing
-          ? 53
-          : camera.clips.some((clip) => clip.cameraShadowDirection !== undefined)
-            ? 47
-            : camera.clips.some(
-                  (clip) =>
-                    clip.cameraScreenBehavior !== undefined ||
-                    clip.cameraPositions?.some(
-                      (position) => position.cameraScreenBehavior !== undefined
-                    )
-                )
-              ? 46
-              : externalAudio.clips.some((clip) => clip.transcript !== undefined)
-                ? 44
-                : compositionJoins.length
-                  ? 40
-                  : annotations.clips.length
-                    ? 38
-                    : cursor?.sourceObservations
-                      ? 33
-                      : camera.clips.length
-                        ? 32
-                        : externalAudio.sourceVoiceoverDocuments.length ||
-                            externalAudio.originalSpeech !== undefined
-                          ? 31
-                          : externalAudio.clips.length
-                            ? 30
-                            : documents.textDocuments.some(
-                                  (entry) => entry.durationMode !== undefined
-                                )
-                              ? 29
-                              : original.ranges?.length || sourceMutes.length
-                                ? 28
-                                : timeline.videoClips.some((clip) => (clip.playbackRate ?? 1) < 0.1)
-                                  ? 27
-                                  : 26;
+  const hasAnchoredInteractions = sourceInteractionDocuments.some(
+    hasAnchoredSourceInteractionContent
+  );
+  const hasRetainedCameraData = camera.clips.some(
+    (clip) =>
+      (clip.cameraHiddenRanges?.length ?? 0) > MAX_CAMERA_HIDDEN_RANGES ||
+      clip.cameraPositions?.some((position) => position.phase)
+  );
+  const contentVersion = hasRetainedCameraData
+    ? CAMERA_PHASE_PROJECT_SCHEMA_VERSION
+    : hasAnchoredInteractions
+      ? 57
+      : hasResultInteractions ||
+          camera.clips.some((clip) => clip.cameraTiming?.timeDomain === 'result')
+        ? 56
+        : sourceInteractionDocuments.length
+          ? 54
+          : hasAudioProcessing
+            ? 53
+            : camera.clips.some((clip) => clip.cameraShadowDirection !== undefined)
+              ? 47
+              : camera.clips.some(
+                    (clip) =>
+                      clip.cameraScreenBehavior !== undefined ||
+                      clip.cameraPositions?.some(
+                        (position) => position.cameraScreenBehavior !== undefined
+                      )
+                  )
+                ? 46
+                : externalAudio.clips.some((clip) => clip.transcript !== undefined)
+                  ? 44
+                  : compositionJoins.length
+                    ? 40
+                    : annotations.clips.length
+                      ? 38
+                      : cursor?.sourceObservations
+                        ? 33
+                        : camera.clips.length
+                          ? 32
+                          : externalAudio.sourceVoiceoverDocuments.length ||
+                              externalAudio.originalSpeech !== undefined
+                            ? 31
+                            : externalAudio.clips.length
+                              ? 30
+                              : documents.textDocuments.some(
+                                    (entry) => entry.durationMode !== undefined
+                                  )
+                                ? 29
+                                : original.ranges?.length || sourceMutes.length
+                                  ? 28
+                                  : timeline.videoClips.some(
+                                        (clip) => (clip.playbackRate ?? 1) < 0.1
+                                      )
+                                    ? 27
+                                    : 26;
+  const versionWithSplitFraming = camera.clips.some(usesCameraSplitFraming)
+    ? CAMERA_SPLIT_FRAMING_PROJECT_VERSION
+    : contentVersion;
   const sceneVersion = minimumConvertedSceneSchemaVersion(scene);
-  const compositionVersion = sceneVersion > contentVersion ? sceneVersion : contentVersion;
+  const compositionVersion =
+    sceneVersion > versionWithSplitFraming ? sceneVersion : versionWithSplitFraming;
   const minimumVersion =
     timeline.videoClips.some((clip) => clip.playbackWindow) && compositionVersion < 43
       ? 43
@@ -657,7 +695,7 @@ function sourceTemplates(seed: VideoProject): {
   return { video, cursorTrack: cursor.track, ...(audio[0] ? { audio: audio[0] } : {}) };
 }
 
-function pendingContent(): ReviewProjectConversionIssue[] {
+function pendingContent(content: QuickEditAdvancedContent): ReviewProjectConversionIssue[] {
   // Every source field requires a deliberate mapping or a neutral-state check during implementation.
   const pending: Record<keyof QuickEditAdvancedContent, boolean> = {
     schemaVersion: false,
@@ -665,10 +703,11 @@ function pendingContent(): ReviewProjectConversionIssue[] {
     captions: false,
     actionsEnabled: false,
     interactionTimeline: false,
-    zoom: false,
+    zoom: content.zoom.regions.some((region) => Boolean(region.keys?.length)),
     background: false,
     audio: false,
     sourceFilters: false,
+    sourceStyles: Boolean(content.sourceStyles?.length),
     canvas: false,
     windowHeader: false,
     webcam: false,
@@ -677,7 +716,10 @@ function pendingContent(): ReviewProjectConversionIssue[] {
     presentation: false,
     cameraFollowDefaults: false,
     cursorFocusPath: false,
-    cursorMotions: false,
+    cursorAppearance: content.cursorAppearance !== undefined,
+    cursorMotions:
+      hasCursorMotionPointEasing(content.cursorMotions) ||
+      Boolean(content.cursorMotions?.some((motion) => motion.inherit !== undefined)),
     cursorMotionEnabled: false,
 
     actionAudio: false,

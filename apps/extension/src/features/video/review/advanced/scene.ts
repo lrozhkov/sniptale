@@ -1,6 +1,10 @@
 import { resolveQuickEditActiveFocusRegions } from './focus-layout';
-import { cameraSpatialMotionPose } from '../../project/motion/spatial';
-import { reviewCursorSpatialSettings } from './cursor-focus-path';
+import {
+  cameraTranslation,
+  evaluateQuickEditFocusPhase,
+  evaluateQuickEditZoomKeyAtPhase,
+  interpolateZoomCamera,
+} from './focus-keyframes';
 import { cameraTransitionProgress } from '../../project/motion/transitions';
 import { insetMediaCanvas } from '../../project/window-geometry';
 import { uncropMediaSourceRect } from '../../project/media-crop';
@@ -28,7 +32,7 @@ import type {
 import type { WorkingZoneCameraGeometry } from '../../composition/motion/follow-cursor';
 import type { WorkingZoneCameraPlan } from '../../composition/motion/follow-cursor';
 import { resolveCameraFollowPolicy } from '../../project/camera/cursor-policy';
-import { applyReviewCameraSpatial } from './spatial';
+import { applyReviewCameraSpatial, resolveQuickEditSpatialPose } from './spatial';
 import { hasCameraPerspective as hasQuickEditPerspective } from '../../project/motion/spatial';
 import { quickEditFocusType, resolveQuickEditFocusLink } from './focus-layout';
 import { fitQuickEditZoomTransitions } from './zoom';
@@ -83,14 +87,28 @@ export type QuickEditCameraLinkPlan = {
   fit?: WindowCameraLinkFit;
 } & ({ status: 'ready' } | ({ status: 'conflict' } & QuickEditCameraConflict));
 
-function cameraPerspectiveValues(region: QuickEditZoomRegion, time = region.start) {
-  region = reviewCursorSpatialSettings(region, time);
-  return hasQuickEditPerspective(region.perspective)
+function zoomCameraAtPhase(region: QuickEditZoomRegion, phase: number): QuickEditCameraTransform {
+  return region.keys?.length ? evaluateQuickEditZoomKeyAtPhase(region, phase) : region.transform;
+}
+
+function zoomCameraAtTime(region: QuickEditZoomRegion, time: number): QuickEditCameraTransform {
+  return region.keys?.length
+    ? evaluateQuickEditZoomKeyAtPhase(region, evaluateQuickEditFocusPhase(region, time))
+    : region.transform;
+}
+
+function cameraPerspectiveValues(
+  region: QuickEditZoomRegion,
+  time = region.start,
+  fixedPhase?: number
+) {
+  const { region: resolved } = resolveQuickEditSpatialPose(region, time, fixedPhase);
+  return hasQuickEditPerspective(resolved.perspective)
     ? [
-        region.perspective!.rotateX,
-        region.perspective!.rotateY,
-        ((region.perspective!.rotateZ + 540) % 360) - 180,
-        region.perspective!.strength,
+        resolved.perspective!.rotateX,
+        resolved.perspective!.rotateY,
+        ((resolved.perspective!.rotateZ + 540) % 360) - 180,
+        resolved.perspective!.strength,
       ]
     : [0, 0, 0, 0];
 }
@@ -106,10 +124,14 @@ function compatibleReviewCameraPhases(left: QuickEditZoomRegion, right: QuickEdi
     enter.type === 'ease-in-out' &&
     exit.duration > 0 &&
     exit.duration === enter.duration;
-  if ((!held && !matchedEase) || left.transform.scale !== right.transform.scale) return false;
   if (
-    JSON.stringify(cameraPerspectiveValues(left, left.end)) !==
-    JSON.stringify(cameraPerspectiveValues(right))
+    (!held && !matchedEase) ||
+    zoomCameraAtPhase(left, 1).scale !== zoomCameraAtPhase(right, 0).scale
+  )
+    return false;
+  if (
+    JSON.stringify(cameraPerspectiveValues(left, left.end, 1)) !==
+    JSON.stringify(cameraPerspectiveValues(right, right.start, 0))
   )
     return false;
   return true;
@@ -229,16 +251,28 @@ export function resolveReviewCameraLinkPlan(
   target: QuickEditZoomRegion,
   scene?: QuickEditCameraSceneInput
 ): QuickEditCameraLinkPlan {
-  const from = evaluateReviewSceneFollow(regions, source, source.end, source.transform, scene);
-  const to = evaluateReviewSceneFollow(regions, target, target.start, target.transform, scene);
+  const from = evaluateReviewSceneFollow(
+    regions,
+    source,
+    source.end,
+    zoomCameraAtPhase(source, 1),
+    scene
+  );
+  const to = evaluateReviewSceneFollow(
+    regions,
+    target,
+    target.start,
+    zoomCameraAtPhase(target, 0),
+    scene
+  );
   const a = cameraTranslation(from),
     b = cameraTranslation(to);
   const changed =
     from.scale !== to.scale ||
     a.x !== b.x ||
     a.y !== b.y ||
-    JSON.stringify(cameraPerspectiveValues(source, source.end)) !==
-      JSON.stringify(cameraPerspectiveValues(target));
+    JSON.stringify(cameraPerspectiveValues(source, source.end, 1)) !==
+      JSON.stringify(cameraPerspectiveValues(target, target.start, 0));
   const discontinuities = changed
     ? [source.end, target.start].map((time) => ({ time, reason: 'nominal' as const }))
     : [];
@@ -334,8 +368,20 @@ function reviewCameraLinkConflict(
   if (!context || !input) return { conflict: conflict('unproven') };
   const endpointFailure = reviewCameraLinkEndpointFailure(regions, source, target, input);
   if (endpointFailure) return { conflict: conflict(endpointFailure.reason, endpointFailure.time) };
-  const from = evaluateReviewSceneFollow(regions, source, source.end, source.transform, input);
-  const to = evaluateReviewSceneFollow(regions, target, target.start, target.transform, input);
+  const from = evaluateReviewSceneFollow(
+    regions,
+    source,
+    source.end,
+    zoomCameraAtPhase(source, 1),
+    input
+  );
+  const to = evaluateReviewSceneFollow(
+    regions,
+    target,
+    target.start,
+    zoomCameraAtPhase(target, 0),
+    input
+  );
   const { output, layout, policy } = reviewCameraGeometryInputs(input, context);
   const key = reviewCameraGapSignature({ source, target, from, to, scene: input, policy });
   let cached = linkProofs.get(context);
@@ -608,31 +654,6 @@ function cameraProgress(
 
 const lerp = (from: number, to: number, progress: number) => from + (to - from) * progress;
 
-/** Translation in units of the unscaled camera window; clamping prevents empty camera edges. */
-function cameraTranslation(camera: QuickEditCameraTransform) {
-  const offset = (center: number) =>
-    Math.max(0, Math.min(camera.scale - 1, center * camera.scale - 0.5));
-  return { x: offset(camera.centerX), y: offset(camera.centerY) };
-}
-
-function interpolateCamera(
-  from: QuickEditCameraTransform,
-  to: QuickEditCameraTransform,
-  progress: number
-): QuickEditCameraTransform {
-  if (progress <= 0) return from;
-  if (progress >= 1) return to;
-  const scale = lerp(from.scale, to.scale, progress);
-  const start = cameraTranslation(from);
-  const end = cameraTranslation(to);
-  // Interpolate rendered translation first, then recover a window-space center.
-  return {
-    scale,
-    centerX: (lerp(start.x, end.x, progress) + 0.5) / scale,
-    centerY: (lerp(start.y, end.y, progress) + 0.5) / scale,
-  };
-}
-
 /**
  * Camera at a timeline time over validated (ascending, non-overlapping) zoom regions.
  * Regions are half-open [start, end): adjacent regions hand over exactly at the boundary.
@@ -707,7 +728,9 @@ function evaluateQuickEditZoomCameraAtTime(
       regions,
       sample.to,
       sample.phase === 'link' ? sample.to.start : timelineTime,
-      sample.to.transform,
+      sample.phase === 'link'
+        ? zoomCameraAtPhase(sample.to, 0)
+        : zoomCameraAtTime(sample.to, timelineTime),
       scene
     );
   const from =
@@ -717,7 +740,9 @@ function evaluateQuickEditZoomCameraAtTime(
           regions,
           sample.from,
           sample.phase === 'link' ? sample.from.end : timelineTime,
-          sample.from.transform,
+          sample.phase === 'link'
+            ? zoomCameraAtPhase(sample.from, 1)
+            : zoomCameraAtTime(sample.from, timelineTime),
           scene
         )
       : QUICK_EDIT_IDENTITY_CAMERA);
@@ -732,7 +757,7 @@ function evaluateQuickEditZoomCameraAtTime(
           centerX: (fitted.pan.x / linkPlan!.fit!.window.width + 0.5) / fitted.scale,
           centerY: (fitted.pan.y / linkPlan!.fit!.window.height + 0.5) / fitted.scale,
         }
-      : interpolateCamera(from, target, sample.progress);
+      : interpolateZoomCamera(from, target, sample.progress);
   return applyReviewCameraSpatial(regions, timelineTime, sample, camera);
 }
 
@@ -881,24 +906,5 @@ export function evaluateQuickEditCameraAtTime(
     timelineTime,
     active
   );
-  if (!sample) return camera;
-  const pose = (r: QuickEditZoomRegion, time: number) =>
-    cameraSpatialMotionPose(
-      r,
-      r.spatialClock
-        ? (r.spatialClock.offset + (time - r.start) * r.spatialClock.rate) / r.spatialClock.duration
-        : (time - r.start) / (r.end - r.start)
-    );
-  return applyReviewCameraSpatial(
-    active,
-    timelineTime,
-    {
-      ...sample,
-      from: sample.from
-        ? pose(sample.from, sample.phase === 'link' ? sample.from.end : timelineTime)
-        : null,
-      to: pose(sample.to, sample.phase === 'link' ? sample.to.start : timelineTime),
-    },
-    camera
-  );
+  return sample ? applyReviewCameraSpatial(active, timelineTime, sample, camera) : camera;
 }

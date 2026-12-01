@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
-import { appleCursorDataUrl, cursorMotionArtwork } from './paint';
+import { appleCursorDataUrl, cursorMotionArtwork, projectCursorArtwork } from './paint';
 import { CURSOR_MOTION_SHAPES, type CursorMotion } from './index';
 
 const motion: CursorMotion = {
@@ -82,4 +82,29 @@ it('bounds appearance cache and refuses an unavailable drawing context', () => {
   expect(() => appleCursorDataUrl('arrow', '#abcdef', '#123123', false)).toThrow(
     'Cursor artwork context unavailable'
   );
+});
+
+it('projects a pre-evaluated cursor candidate onto shifted rects while reusing cached artwork', () => {
+  vi.stubGlobal('Path2D', class {});
+  const acquire = vi
+    .spyOn(HTMLCanvasElement.prototype, 'getContext')
+    .mockReturnValue({ fill: vi.fn(), stroke: vi.fn() } as unknown as CanvasRenderingContext2D);
+  const candidate = {
+    x: 0.5,
+    y: 0.5,
+    style: {
+      shape: 'pointer' as const,
+      size: 48,
+      color: '#223344',
+      outline: '#ffffff',
+      shadow: true,
+    },
+  };
+  const base = projectCursorArtwork(candidate, { x: 0, y: 0, width: 640, height: 360 }, 720)!;
+  const shifted = projectCursorArtwork(candidate, { x: 40, y: 20, width: 640, height: 360 }, 720)!;
+  expect(shifted.canvas).toBe(base.canvas);
+  expect(shifted.rect.x - base.rect.x).toBe(40);
+  expect(shifted.rect.y - base.rect.y).toBe(20);
+  expect(acquire).toHaveBeenCalledTimes(1);
+  expect(projectCursorArtwork(null, { x: 0, y: 0, width: 640, height: 360 }, 720)).toBeNull();
 });

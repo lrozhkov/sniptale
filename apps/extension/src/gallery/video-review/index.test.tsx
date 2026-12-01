@@ -5,13 +5,20 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
+import { createSourceImageFilter } from '../../features/image-filters/contract';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
+import type {
+  QuickEditBackgroundSettings,
+  QuickEditWindowHeader,
+} from '../../features/video/review/advanced/types';
+import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { LoadedReview } from './use-session';
 import type { useReviewEditorState } from './use-editor-state';
 import type { ReviewHistoryControls } from './timeline-chrome';
 import type { ReviewTimelineBinding } from './timeline-binding';
-import { VideoReview } from './index';
+import { useReviewPreviewInputs, VideoReview } from './index';
 import { translate } from '../../platform/i18n';
 import { inspectReviewMedia } from '../../workflows/video-review/media-index';
 import type { usePresentationPreview } from './use-presentation-preview';
@@ -20,6 +27,9 @@ import * as audioEngine from '../../workflows/video-review/audio-playback-engine
 const observed: {
   preview: Parameters<typeof usePresentationPreview>[0];
   previewPause: (() => void) | null;
+  previewScene:
+    | ComponentProps<typeof import('./preview-binding').ReviewPreviewBinding>['scene']
+    | null;
   loaded: LoadedReview | null;
   state: ReturnType<typeof useReviewEditorState> | null;
   history: ComponentProps<typeof ReviewHistoryControls> | null;
@@ -28,6 +38,7 @@ const observed: {
 } = vi.hoisted(() => ({
   preview: null,
   previewPause: null,
+  previewScene: null,
   loaded: null,
   state: null,
   history: null,
@@ -74,8 +85,10 @@ vi.mock('./preview-binding', () => ({
   ReviewPreviewBinding: ({
     onPreviewRaster,
     previewOverlay,
+    scene,
   }: ComponentProps<typeof import('./preview-binding').ReviewPreviewBinding>) => {
     observed.renders.preview++;
+    observed.previewScene = scene;
     useEffect(() => {
       onPreviewRaster?.({ width: 640, height: 360 });
     }, [onPreviewRaster]);
@@ -252,8 +265,18 @@ it('keeps first lane settings and local subsection navigation inside the actual 
   await act(async () => tab('canvas').click());
   expect(tab('canvas').getAttribute('aria-selected')).toBe('true');
   expect(observed.renders).toEqual(before);
-  await act(async () => tab('source-filters').click());
-  expect(tab('source-filters').getAttribute('aria-selected')).toBe('true');
+  await act(async () => tab('style').click());
+  expect(tab('style').getAttribute('aria-selected')).toBe('true');
+  expect(observed.renders).toEqual(before);
+  const styleTab = (id: 'background' | 'header' | 'filter') =>
+    host.querySelector<HTMLButtonElement>(
+      `[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-${id}"]`
+    )!;
+  expect(styleTab('background').getAttribute('aria-selected')).toBe('true');
+  await act(async () => styleTab('header').click());
+  expect(styleTab('header').getAttribute('aria-selected')).toBe('true');
+  await act(async () => styleTab('filter').click());
+  expect(styleTab('filter').getAttribute('aria-selected')).toBe('true');
   expect(observed.renders).toEqual(before);
   await act(async () => tab('list').click());
   expect(tab('list').getAttribute('aria-selected')).toBe('true');
@@ -276,6 +299,7 @@ afterEach(async () => {
   host.remove();
   await loaded.session.dispose();
   observed.preview = null;
+  observed.previewScene = null;
   observed.loaded = null;
   observed.state = null;
   observed.history = null;
@@ -597,3 +621,140 @@ it.each(['exit', 'join-preview'])(
     expect(wasPlaying).toBe(false);
   }
 );
+
+it('projects live track appearance onto inherited styles and discards stale local drafts', async () => {
+  setup();
+  const baseBg: QuickEditBackgroundSettings = {
+    enabled: true,
+    type: 'solid',
+    color: '#112233ff',
+    layout: { padding: 12, cornerRadius: 8 },
+  };
+  const customBg: QuickEditBackgroundSettings = {
+    enabled: true,
+    type: 'solid',
+    color: '#445566ff',
+    layout: { padding: 16, cornerRadius: 4 },
+  };
+  const liveGlobalPreviewBg: QuickEditBackgroundSettings = {
+    enabled: true,
+    type: 'solid',
+    color: '#778899ff',
+    layout: { padding: 20, cornerRadius: 10 },
+  };
+  const staleLocalDraftBg: QuickEditBackgroundSettings = {
+    enabled: true,
+    type: 'solid',
+    color: '#ff0000ff',
+    layout: { padding: 4, cornerRadius: 2 },
+  };
+  const baseHeader: QuickEditWindowHeader = {
+    kind: 'application',
+    style: 'macos',
+    theme: 'dark',
+    title: 'Global Header',
+    url: '',
+    faviconEnabled: false,
+  };
+  const baseFilters = {
+    version: 1 as const,
+    filters: [createSourceImageFilter('blur', 'blur-1')],
+  };
+  const inheriting = createQuickEditSourceStyle({
+    id: 'style-inherit',
+    placement: {
+      start: 0,
+      end: 1.5,
+      visualAnchor: anchorReviewVisualSource({ start: 0, end: 1.5 }),
+    },
+    inherit: { background: true, windowHeader: true, sourceFilters: true },
+  })!;
+  const customOff = createQuickEditSourceStyle({
+    id: 'style-custom-off',
+    placement: {
+      start: 2,
+      end: 3.5,
+      visualAnchor: anchorReviewVisualSource({ start: 2, end: 3.5 }),
+    },
+    appearance: { background: customBg },
+  })!;
+  await act(async () => root.render(<VideoReview aggregateId="recording:r" onBack={vi.fn()} />));
+  await act(async () => {
+    state().setBackground(() => baseBg);
+    state().setWindowHeader(baseHeader);
+    state().setSourceFilters(baseFilters);
+    state().setSourceStyles(() => [inheriting, customOff], true);
+  });
+
+  const initialSlices = observed.previewScene?.sourceStyles;
+  expect(initialSlices).toHaveLength(2);
+  expect(initialSlices?.[0]?.appearance).toEqual({
+    background: baseBg,
+    windowHeader: baseHeader,
+    sourceFilters: baseFilters,
+  });
+  expect(initialSlices?.[1]?.appearance).toEqual({
+    background: customBg,
+  });
+
+  // Live global background preview updates inheriting slice only; clearing restores committed base.
+  await act(async () => state().previewBackground(liveGlobalPreviewBg));
+  const previewedSlices = observed.previewScene?.sourceStyles;
+  expect(previewedSlices?.[0]?.appearance.background).toBe(liveGlobalPreviewBg);
+  expect(previewedSlices?.[1]?.appearance.background).toEqual(customBg);
+
+  await act(async () => state().previewBackground(null));
+  const restoredSlices = observed.previewScene?.sourceStyles;
+  expect(restoredSlices?.[0]?.appearance.background).toEqual(baseBg);
+
+  // Unrelated changes preserve stable projected slice identities.
+  await act(async () => {
+    state().audio.setOriginal({ volume: 1.25 });
+    state().setMessage('hint');
+  });
+  expect(observed.previewScene?.sourceStyles).toBe(restoredSlices);
+
+  // Switching a custom style with an active local background draft to inherit clears draft and reflects live base.
+  await act(async () => {
+    state().setActiveSelection({ kind: 'source-style', id: 'style-custom-off' });
+  });
+  await act(async () => {
+    state().sourceStyles.previewBackground('style-custom-off', { color: '#abcdef00' });
+  });
+  expect(
+    observed.previewScene?.sourceStyles?.find((slice) => slice.styleId === 'style-custom-off')
+      ?.appearance.background
+  ).toMatchObject({ color: '#abcdef00' });
+  await act(async () => {
+    expect(state().sourceStyles.setFamilyInherited('style-custom-off', 'background', true)).toBe(
+      true
+    );
+  });
+  expect(state().sourceStyles.backgroundPreview).toBeNull();
+  expect(
+    observed.previewScene?.sourceStyles?.find((slice) => slice.styleId === 'style-custom-off')
+      ?.appearance.background
+  ).toEqual(baseBg);
+
+  // Direct projection guard: even a stale local background draft targeting an inheriting style cannot override it.
+  const currentState = state();
+  let directInputs!: ReturnType<typeof useReviewPreviewInputs>;
+  function StaleDraftProbe() {
+    directInputs = useReviewPreviewInputs(loaded, {
+      ...currentState,
+      sourceStyles: {
+        backgroundPreview: { styleId: 'style-inherit', value: staleLocalDraftBg },
+      },
+    });
+    return null;
+  }
+  const probeHost = document.createElement('div');
+  const probeRoot = createRoot(probeHost);
+  await act(async () => probeRoot.render(<StaleDraftProbe />));
+  const inheritSlice = directInputs.scene.sourceStyles?.find(
+    (slice) => slice.styleId === 'style-inherit'
+  );
+  expect(inheritSlice?.appearance.background).toEqual(baseBg);
+  expect(inheritSlice?.style.background).toBeUndefined();
+  await act(async () => probeRoot.unmount());
+});

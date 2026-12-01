@@ -467,3 +467,23 @@ it.each(['metadata', 'seeking'] as const)('keeps absent-API RGB pending during %
   expect(f.reserveSource).not.toHaveBeenCalled();
   expect(captureCamera).not.toHaveBeenCalled();
 });
+
+it('attaches freezeSampleIdentity only on decoded capture when provided and omits it on HTML capture', () => {
+  const token = Object.freeze({});
+  const html = setup();
+  expect(html.captured.value.source.freezeSampleIdentity).toBeUndefined();
+  html.captured.release();
+
+  const withTokenFixture = decodedFixture();
+  const withToken = captures.captureDecodedReviewPreviewFrame({
+    ...withTokenFixture.args,
+    freezeSampleIdentity: token,
+  });
+  expect(withToken.value.source.freezeSampleIdentity).toBe(token);
+  withToken.release();
+
+  const withoutTokenFixture = decodedFixture();
+  const withoutToken = captures.captureDecodedReviewPreviewFrame(withoutTokenFixture.args);
+  expect(withoutToken.value.source.freezeSampleIdentity).toBeUndefined();
+  withoutToken.release();
+});

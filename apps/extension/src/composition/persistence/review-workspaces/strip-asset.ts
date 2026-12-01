@@ -125,6 +125,17 @@ function stripContent<T extends QuickEditAdvancedContent | QuickEditAdvancedStat
         }
       : {}),
     background: stripBackground(content.background, assetId),
+    ...(content.sourceStyles
+      ? {
+          sourceStyles: content.sourceStyles.map((style) => {
+            if (!style.background) return style;
+            const nextBackground = stripBackground(style.background, assetId);
+            return nextBackground === style.background
+              ? style
+              : { ...style, background: nextBackground };
+          }),
+        }
+      : {}),
     ...(content.presentation
       ? { presentation: stripPresentation(content.presentation, assetId) }
       : {}),
@@ -195,6 +206,17 @@ function stripRecovery(value: string | undefined, assetId: string): string | und
       ...content,
       ...(nextAudio === undefined ? {} : { audio: nextAudio }),
       background: stripBackground(background, assetId),
+      ...(Array.isArray(content['sourceStyles'])
+        ? {
+            sourceStyles: content['sourceStyles'].map((style: unknown) => {
+              if (!isRecord(style) || !isRecord(style['background'])) return style;
+              const nextBackground = stripBackground(style['background'], assetId);
+              return nextBackground === style['background']
+                ? style
+                : { ...style, background: nextBackground };
+            }),
+          }
+        : {}),
       ...(content['presentation'] === undefined
         ? {}
         : { presentation: stripPresentation(content['presentation'], assetId) }),

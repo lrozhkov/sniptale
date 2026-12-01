@@ -839,3 +839,93 @@ it('preserves old subtitle settings and voiceover and keeps native titles out of
     if (exported.ok) expect(exported.text).not.toContain(title.text);
   }
 });
+
+it('refuses to transfer a standalone Gallery transition that Native cannot represent', () => {
+  const input = fixture();
+  input.document.edits.push({
+    id: 'join',
+    kind: 'transition',
+    start: 2,
+    split: 3,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    effect: { type: 'dissolve' },
+  });
+  expect(planReviewProjectConversion(input)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'presentation-joins' }],
+  });
+});
+
+it('refuses Native transfer of a cut with a video-only transition', () => {
+  const input = fixture();
+  const cut = input.document.edits.find((edit) => edit.kind === 'cut')!;
+  cut.transition = { type: 'dissolve', before: 0.2, after: 0.2, scope: 'video' };
+  expect(planReviewProjectConversion(input)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'presentation-joins' }],
+  });
+});
+
+it('projects anchored interactionTimeline onto retained slices and strips visualAnchor on export', () => {
+  const input = fixture();
+  input.document.edits = [
+    { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  ];
+  input.document.advancedContent.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 4.7, end: 5.6, offset: 0, rate: 1 }],
+        id: 'across',
+        family: 'keyboard',
+        start: 4.7,
+        end: 5.6,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 6.2, end: 7.0, offset: 0, rate: 1 }],
+        id: 'after',
+        family: 'mouse',
+        start: 6.2,
+        end: 7.0,
+        label: 'Click',
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const result = planReviewProjectConversion(input);
+  if (result.status !== 'prepared') throw new Error(JSON.stringify(result));
+  expect(isExportReadyVideoProject(result.project)).toBe(true);
+  const timeline = result.project.sourceInteractionDocuments?.[0]?.timeline;
+  expect(
+    timeline?.presses.map((p) => [p.id, Number(p.start.toFixed(3)), Number(p.end.toFixed(3))])
+  ).toEqual([
+    ['across', 4.7, 5.6],
+    ['after', 6.2, 7],
+  ]);
+  expect(timeline?.presses.every((p) => p.timeDomain === undefined)).toBe(true);
+  expect(timeline?.presses.every((p) => p.visualAnchor === undefined)).toBe(true);
+});

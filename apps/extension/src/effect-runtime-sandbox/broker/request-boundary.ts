@@ -15,20 +15,34 @@ import {
   createEffectRuntimeAssetSelectionCache,
   type EffectRuntimeAssetSelectionCache,
 } from './cache/asset-selections';
-import { EFFECT_RUNTIME_MESSAGE_KEYS } from './request-policy';
+import type { EffectRuntimeDocumentVerifier } from './document-verifier';
+import {
+  EFFECT_RUNTIME_MESSAGE_KEYS,
+  EFFECT_RUNTIME_MESSAGE_KEYS_WITH_SCENE_SCALE,
+} from './request-policy';
 import {
   resolveEffectRuntimeRequestPayload,
   type EffectRuntimeRequestParseResult,
 } from './request-resolution';
 
+interface ParseEffectRuntimeRenderRequestOptions {
+  documentVerifier?: EffectRuntimeDocumentVerifier;
+  getCacheEpoch?: () => number;
+}
+
 export async function parseEffectRuntimeRenderRequest(
   value: unknown,
   documentCache: EffectRuntimeDocumentCache = createEffectRuntimeDocumentCache(),
-  assetSelectionCache: EffectRuntimeAssetSelectionCache = createEffectRuntimeAssetSelectionCache()
+  assetSelectionCache: EffectRuntimeAssetSelectionCache = createEffectRuntimeAssetSelectionCache(),
+  options?: ParseEffectRuntimeRenderRequestOptions
 ): Promise<EffectRuntimeRequestParseResult> {
   const identity = getEffectRuntimeIdentity(value);
   try {
-    if (!isRecord(value) || !hasExactKeys(value, EFFECT_RUNTIME_MESSAGE_KEYS)) {
+    if (
+      !isRecord(value) ||
+      (!hasExactKeys(value, EFFECT_RUNTIME_MESSAGE_KEYS) &&
+        !hasExactKeys(value, EFFECT_RUNTIME_MESSAGE_KEYS_WITH_SCENE_SCALE))
+    ) {
       return reject(value, 'malformed');
     }
     const parsedIdentity = parseEffectRuntimeIdentity(value);
@@ -46,6 +60,8 @@ export async function parseEffectRuntimeRenderRequest(
       assetSelectionRef,
       documentCache,
       documentRef,
+      ...(options?.documentVerifier ? { documentVerifier: options.documentVerifier } : {}),
+      ...(options?.getCacheEpoch ? { getCacheEpoch: options.getCacheEpoch } : {}),
       identity: parsedIdentity,
       value,
     });

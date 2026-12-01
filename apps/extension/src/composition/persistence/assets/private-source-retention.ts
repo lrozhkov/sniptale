@@ -90,7 +90,8 @@ export async function releaseExpiredPrivateSources(
       }
       const pending: NonNullable<PhysicalDeleteAssetOperation['privateSources']> = [];
       const assetIds = new Set(current.assetIds);
-      for (const candidate of current.privateSources ?? []) {
+      const privateSources = current.privateSources ?? [];
+      for (const candidate of privateSources) {
         const { projectAssetId, expectedAssetId } = candidate;
         const assets = tx.objectStore(PROJECT_ASSETS_STORE);
         const raw: unknown = await assets.get(projectAssetId);
@@ -116,6 +117,10 @@ export async function releaseExpiredPrivateSources(
           await tx.objectStore(ASSET_REFS_STORE).delete(expectedAssetId);
           assetIds.add(expectedAssetId);
         }
+      }
+      if (pending.length === privateSources.length) {
+        await tx.done;
+        return current;
       }
       const next = {
         ...current,

@@ -384,6 +384,120 @@ describe('shared db core privacy erasure', () => {
     await expect(module.verifySniptaleDatabaseAbsentAfterPrivacyErasure()).resolves.toBe(true);
   });
 
+  it('notifies deletion listeners synchronously before closing a blocking cross-tab connection', async () => {
+    stubPersistentStorage();
+    const events: string[] = [];
+    const completeDb = createCompleteDb();
+    completeDb.close.mockImplementation(() => {
+      events.push('close');
+    });
+    dbMocks.openDB.mockResolvedValueOnce(completeDb);
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const module = await importDbModule();
+    const deletionListener = vi.fn(() => {
+      events.push('delete');
+    });
+    const unsubscribedListener = vi.fn();
+    const terminationListener = vi.fn();
+    module.subscribeToDbDeletion(() => {
+      throw new Error('deletion listener failed');
+    });
+    const unsubscribe = module.subscribeToDbDeletion(deletionListener);
+    const unsubscribeRemoved = module.subscribeToDbDeletion(unsubscribedListener);
+    const unsubscribeTermination = module.subscribeToDbTermination(terminationListener);
+    unsubscribeRemoved();
+
+    await module.initDB();
+    const firstOpenOptions = dbMocks.openDB.mock.calls[0]?.[2];
+    firstOpenOptions.blocking(1, null);
+
+    expect(events).toEqual(['delete', 'close']);
+    expect(deletionListener).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        dbName: 'sniptale-db',
+        dbVersion: expect.any(Number),
+      })
+    );
+    expect(unsubscribedListener).not.toHaveBeenCalled();
+    expect(terminationListener).not.toHaveBeenCalled();
+    expect(module.capturePreparedDatabase()).toBeNull();
+    expect(warnSpy).toHaveBeenCalledWith(
+      '[SharedDbCore]',
+      'Database deletion listener threw',
+      expect.any(Error)
+    );
+
+    unsubscribe();
+    unsubscribeTermination();
+    warnSpy.mockRestore();
+  });
+
+  it('keeps version upgrades and unrelated termination separate from deletion notifications', async () => {
+    stubPersistentStorage();
+    const firstDb = createCompleteDb();
+    const secondDb = createCompleteDb();
+    dbMocks.openDB.mockResolvedValueOnce(firstDb).mockResolvedValueOnce(secondDb);
+
+    const module = await importDbModule();
+    const deletionListener = vi.fn();
+    const terminationListener = vi.fn();
+    const unsubscribeDeletion = module.subscribeToDbDeletion(deletionListener);
+    const unsubscribeTermination = module.subscribeToDbTermination(terminationListener);
+
+    await module.initDB();
+    const firstOpenOptions = dbMocks.openDB.mock.calls[0]?.[2];
+    firstOpenOptions.blocking(1, 2);
+    expect(firstDb.close).toHaveBeenCalledOnce();
+    expect(deletionListener).not.toHaveBeenCalled();
+    expect(terminationListener).not.toHaveBeenCalled();
+    expect(module.capturePreparedDatabase()).toBeNull();
+
+    await module.initDB();
+    const secondOpenOptions = dbMocks.openDB.mock.calls[1]?.[2];
+    secondOpenOptions.terminated();
+    expect(terminationListener).toHaveBeenCalledOnce();
+    expect(deletionListener).not.toHaveBeenCalled();
+
+    unsubscribeDeletion();
+    unsubscribeTermination();
+  });
+
+  it('notifies deletion listeners before same-context privacy erasure closes or deletes the DB', async () => {
+    stubPersistentStorage();
+    const events: string[] = [];
+    const completeDb = createCompleteDb();
+    completeDb.close.mockImplementation(() => {
+      events.push('close');
+    });
+    dbMocks.openDB.mockResolvedValueOnce(completeDb);
+    const deleteDatabase = vi.fn((name: string) => {
+      events.push(`delete-db:${name}`);
+      const request = {} as IDBOpenDBRequest;
+      queueMicrotask(() => request.onsuccess?.call(request, new Event('success')));
+      return request;
+    });
+    vi.stubGlobal('indexedDB', {
+      databases: vi.fn().mockResolvedValue([]),
+      deleteDatabase,
+    });
+
+    const module = await importDbModule();
+    const unsubscribe = module.subscribeToDbDeletion(() => {
+      events.push('delete-signal');
+    });
+    await module.initDB();
+    await module.eraseSniptaleDatabaseForPrivacyErasure();
+
+    expect(events).toEqual([
+      'delete-signal',
+      'close',
+      'delete-db:sniptale-db',
+      'delete-db:sniptale-video-db',
+    ]);
+    unsubscribe();
+  });
+
   it('reports unverifiable storage APIs and detects owned databases without rejecting unnamed rows', async () => {
     const module = await importDbModule();
     vi.stubGlobal('indexedDB', undefined);

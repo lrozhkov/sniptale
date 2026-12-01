@@ -103,3 +103,81 @@ it('selects Cmd and Win through search, keyboard navigation and removal', async 
     vi.unstubAllGlobals();
   }
 });
+
+it('focuses the unassigned picker, ignores composition, and distinguishes Escape and cancel', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const previousScroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+    configurable: true,
+    value: vi.fn(),
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const change = vi.fn();
+  const cancel = vi.fn();
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewKeyboardChord label="" keys={[]} autoFocus onChange={change} onCancel={cancel} />
+      )
+    );
+    const chord = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.keyboardChord"]')!;
+    expect(chord.dataset['pending']).toBe('true');
+    const input = host.querySelector<HTMLInputElement>(
+      '[aria-label="gallery.videoReview.chooseChordKey"]'
+    )!;
+    expect(input).not.toBeNull();
+    expect(input.value).toBe('');
+    expect(document.activeElement).toBe(input);
+    expect(host.querySelector('[aria-label="gallery.videoReview.addChordKey"]')).toBeNull();
+    expect(host.querySelector('[aria-label="gallery.videoReview.removeChordKey"]')).toBeNull();
+
+    // IME composition keys must not trigger open/select/cancel.
+    for (const key of ['Enter', 'Escape']) {
+      const composing = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      Object.defineProperty(composing, 'isComposing', { value: true });
+      await act(async () => input.dispatchEvent(composing));
+    }
+    expect(cancel).not.toHaveBeenCalled();
+    expect(change).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+
+    // Escape closes the open listbox without cancelling the draft.
+    await act(async () => input.click());
+    expect(document.querySelector('[role="listbox"]')).not.toBeNull();
+    await act(async () =>
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    expect(document.querySelector('[role="listbox"]')).toBeNull();
+    expect(cancel).not.toHaveBeenCalled();
+
+    // Escape with the listbox closed cancels the pending draft.
+    await act(async () =>
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+
+    // Selecting the first key commits it without any placeholder label.
+    await act(async () => input.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((item) =>
+      item.textContent?.startsWith('K')
+    )!;
+    await act(async () => option.querySelector<HTMLButtonElement>('button')!.click());
+    expect(change).toHaveBeenCalledExactlyOnceWith('K', ['K']);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    if (previousScroll)
+      Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', previousScroll);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+    vi.unstubAllGlobals();
+  }
+});

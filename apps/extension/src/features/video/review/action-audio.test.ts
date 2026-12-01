@@ -1,5 +1,6 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { buildReviewTimeMap } from './timeline';
+import type { ReviewTimeSegment } from './time-segment';
 import type { ReviewTelemetryMarker } from './telemetry';
 import type { ReviewActionAudioSetting, ReviewActionAudioPreset } from './advanced/action-audio';
 import {
@@ -7,6 +8,7 @@ import {
   iterateReviewActionAudioCues,
   reviewActionAudioAdmission,
 } from './action-audio';
+import { attachReviewMarkerVisualAnchor, resolveReviewInteractions } from './interaction-timeline';
 
 const marker = (
   id: string,
@@ -195,5 +197,143 @@ it('admits exact full-axis overlap independently of query order and never trunca
     });
     if (count === 64) expect(admission(crowded)).toMatchObject({ maxVoices: 64, busGain: 1 / 64 });
     else expect(() => admission(crowded)).toThrow('voice-limit');
+  }
+});
+
+it('omits cut-covered anchored presses and schedules retained anchored presses at projected result time', () => {
+  const segments = buildReviewTimeMap(12, [
+    { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  ]);
+  const markers = resolveReviewInteractions([], {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'inside',
+        family: 'mouse',
+        start: 2.4,
+        end: 2.6,
+        label: 'Click',
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.2, end: 9.0, offset: 0, rate: 1 }],
+        id: 'after',
+        family: 'mouse',
+        start: 8.2,
+        end: 9.0,
+        label: 'Click',
+        button: 2,
+        x: 0.7,
+        y: 0.6,
+      },
+    ],
+    overrides: [],
+  });
+  const plan = buildReviewActionAudioPlan({
+    markers,
+    settings: markers.map((entry) => settings(entry, 'mouse-classic-v1')),
+    segments,
+    applied: true,
+  });
+  const cues = collect(plan);
+  expect(cues).toHaveLength(1);
+  expect(cues[0]!.ref).toEqual({ kind: 'action', id: 'after' });
+  expect(cues[0]!.start).toBeCloseTo(5.2, 6);
+});
+
+it('defers segment reads for inert audio plans and uses indexed run/slice lookups for active anchored audio', () => {
+  const keptCount = 32;
+  const segments: ReviewTimeSegment[] = [];
+  for (let i = 0; i < keptCount; i += 1) {
+    segments.push({
+      kind: 'keep',
+      sourceStart: i * 2,
+      sourceEnd: i * 2 + 1,
+      resultStart: i,
+      resultEnd: i + 1,
+      rate: 1,
+    });
+    if (i + 1 < keptCount) {
+      segments.push({
+        kind: 'cut',
+        sourceStart: i * 2 + 1,
+        sourceEnd: i * 2 + 2,
+        resultStart: i + 1,
+        resultEnd: i + 1,
+        rate: 1,
+      });
+    }
+  }
+  const visualAnchor = Array.from({ length: keptCount }, (_, i) => ({
+    start: i * 2 + 0.1,
+    end: i * 2 + 0.5,
+    offset: i,
+    rate: 1,
+  }));
+  const typingMarker = attachReviewMarkerVisualAnchor(
+    marker('sig-typing', 0, 'typing', keptCount),
+    visualAnchor
+  );
+  const sampleMarker = attachReviewMarkerVisualAnchor(
+    marker('click-anchored', 0, 'mouse', keptCount),
+    visualAnchor
+  );
+
+  // Disabled settings trigger zero segment reads.
+  let inertReads = 0;
+  const proxiedSegments = new Proxy(segments, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) inertReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const inertPlan = buildReviewActionAudioPlan({
+    markers: [typingMarker, sampleMarker],
+    settings: [{ ...settings(typingMarker, 'typing-natural-v1'), enabled: false }],
+    segments: proxiedSegments,
+    applied: true,
+  });
+  expect(inertPlan.descriptors).toEqual([]);
+  expect(inertReads).toBe(0);
+
+  // Active anchored typing and sample plans avoid linear Array.prototype.find/findIndex scans.
+  let linearCalls = 0;
+  const origFind = Array.prototype.find;
+  const origFindIndex = Array.prototype.findIndex;
+  const spyFind = vi.spyOn(Array.prototype, 'find').mockImplementation(function (
+    this: unknown[],
+    predicate: (value: unknown, index: number, obj: unknown[]) => unknown,
+    thisArg?: unknown
+  ) {
+    linearCalls += 1;
+    return origFind.call(this, predicate, thisArg);
+  });
+  const spyFindIndex = vi.spyOn(Array.prototype, 'findIndex').mockImplementation(function (
+    this: unknown[],
+    predicate: (value: unknown, index: number, obj: unknown[]) => unknown,
+    thisArg?: unknown
+  ) {
+    linearCalls += 1;
+    return origFindIndex.call(this, predicate, thisArg);
+  });
+  try {
+    const activePlan = buildReviewActionAudioPlan({
+      markers: [typingMarker, sampleMarker],
+      settings: [
+        settings(typingMarker, 'typing-natural-v1'),
+        settings(sampleMarker, 'mouse-classic-v1'),
+      ],
+      segments,
+      applied: true,
+    });
+    expect(activePlan.descriptors).toHaveLength(keptCount + 1);
+    expect(linearCalls).toBe(0);
+  } finally {
+    spyFind.mockRestore();
+    spyFindIndex.mockRestore();
   }
 });

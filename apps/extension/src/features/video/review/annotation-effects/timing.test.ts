@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { buildReviewTimeMap } from '../timeline';
+import { anchorReviewVisual } from '../visual-anchor';
 import {
+  hasActiveReviewAnnotationEffectAt,
   projectReviewAnnotationEffect,
+  projectReviewAnnotationTextClip,
+  resolveReviewAnnotationTextTime,
   sampleReviewAnnotationEffect,
   resolveUpcomingReviewAnnotationEffectSlice,
 } from './timing';
+import { createReviewAnnotationTextClip, sampleReviewAnnotationText } from './text-animation';
 
 describe('annotation clock over the complete result video', () => {
   it('keeps phase across a removed middle interval and half-open slice boundaries', () => {
@@ -115,4 +120,224 @@ it('allows a bounded two-second preparation window without changing the default 
   expect(resolveUpcomingReviewAnnotationEffectSlice(instances, segments, 2, 2)?.start).toBe(4);
   expect(resolveUpcomingReviewAnnotationEffectSlice(instances, segments, 1.9, 2)).toBeNull();
   expect(resolveUpcomingReviewAnnotationEffectSlice(instances, segments, 2, Infinity)).toBeNull();
+});
+
+it('detects active raster annotations on half-open projected slices including freeze and visualAnchor', () => {
+  const original = buildReviewTimeMap(10, []);
+  const segments = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 4, end: 6, requestedStart: 4, requestedEnd: 6 },
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 2,
+      end: 2,
+      requestedStart: 2,
+      requestedEnd: 2,
+      duration: 1,
+      frameTime: 2,
+      frameDuration: 0.04,
+    },
+  ]);
+  const anchored = anchorReviewVisual(
+    { start: 6, end: 8, timeDomain: 'result' as const },
+    original
+  );
+  const lane = {
+    enabled: true,
+    instances: [
+      { enabled: true, start: 1, end: 3 },
+      { enabled: true, ...anchored },
+      { enabled: false, start: 0, end: 10 },
+      { enabled: true, start: 4.5, end: 5.5 },
+    ],
+  };
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, 2.5)).toBe(true);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, 4)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, 5)).toBe(true);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, 7)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt({ ...lane, enabled: false }, segments, 2.5)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt(undefined, segments, 2.5)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, Number.NaN)).toBe(false);
+  expect(hasActiveReviewAnnotationEffectAt(lane, segments, Infinity)).toBe(false);
+});
+
+it('projects anchored text clips across cuts and preserves animation phase without restarting', () => {
+  const original = buildReviewTimeMap(10, []);
+  const cutSegments = buildReviewTimeMap(10, [
+    { id: 'cut', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+  ]);
+  const makeClip = (id: string, start: number, end: number) => ({
+    ...anchorReviewVisual(createReviewAnnotationTextClip(id, id, start, end, 0), original),
+    entrance: {
+      preset: 'fade' as const,
+      duration: 3,
+      direction: 'up' as const,
+      distance: 0.15,
+      stagger: 0.6,
+    },
+  });
+  const textA = makeClip('text-a', 1, 4);
+  const textB = makeClip('text-b', 2, 5);
+  const textC = makeClip('text-c', 6, 8);
+  const covered = makeClip('covered', 2.5, 3.5);
+
+  expect(projectReviewAnnotationTextClip(covered, cutSegments).slices).toEqual([]);
+  expect(sampleReviewAnnotationText(covered, 2, cutSegments)).toBeNull();
+
+  // At result t=1.5 (source 1.5): textA is active at elapsed 0.5/3; textB and textC are inactive.
+  expect(resolveReviewAnnotationTextTime(textA, 1.5, cutSegments)).toEqual({
+    elapsed: 0.5,
+    duration: 3,
+  });
+  expect(sampleReviewAnnotationText(textA, 1.5, cutSegments)?.motion.opacity).toBeCloseTo(
+    0.5 / 3,
+    9
+  );
+  expect(sampleReviewAnnotationText(textB, 1.5, cutSegments)).toBeNull();
+  expect(sampleReviewAnnotationText(textC, 1.5, cutSegments)).toBeNull();
+
+  // At result t=2.5 (source 4.5, right after cut seam): textA is excluded, textB resumes at elapsed 2.5/3.
+  expect(sampleReviewAnnotationText(textA, 2.5, cutSegments)).toBeNull();
+  expect(resolveReviewAnnotationTextTime(textB, 2.5, cutSegments)).toEqual({
+    elapsed: 2.5,
+    duration: 3,
+  });
+  expect(sampleReviewAnnotationText(textB, 2.5, cutSegments)?.motion.opacity).toBeCloseTo(
+    2.5 / 3,
+    9
+  );
+
+  // At result t=4.5 (source 6.5): textC is active at elapsed 0.5/2; at t=6.5 (source 8.5) it is inactive.
+  expect(resolveReviewAnnotationTextTime(textC, 4.5, cutSegments)).toEqual({
+    elapsed: 0.5,
+    duration: 2,
+  });
+  expect(sampleReviewAnnotationText(textC, 6.5, cutSegments)).toBeNull();
+
+  // Without segments (e.g. preset preview), sampling falls back to authored result coordinates.
+  expect(sampleReviewAnnotationText(textC, 6.5)?.motion.opacity).toBeCloseTo(0.5 / 2, 9);
+});
+
+it('resolves anchored text elapsed time identically to projected slices across Cut, Speed, and Freeze', () => {
+  const speed = {
+    id: 'speed-1',
+    kind: 'speed' as const,
+    start: 0,
+    end: 4,
+    requestedStart: 0,
+    requestedEnd: 4,
+    rate: 2 as const,
+    audio: 'mute' as const,
+  };
+  const freeze = {
+    id: 'hold-1',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 3,
+    end: 5,
+    requestedStart: 3,
+    requestedEnd: 5,
+  };
+  const authoredSegments = buildReviewTimeMap(10, [speed, freeze]);
+  const clip = anchorReviewVisual(
+    createReviewAnnotationTextClip('multi', 'Multi', 1, 5, 0),
+    authoredSegments
+  );
+  for (const rawSegments of [
+    authoredSegments,
+    buildReviewTimeMap(10, [
+      speed,
+      freeze,
+      cut,
+      {
+        id: 'end-cut',
+        kind: 'cut' as const,
+        start: 9.5,
+        end: 10,
+        requestedStart: 9.5,
+        requestedEnd: 10,
+      },
+    ]),
+  ]) {
+    const projected = projectReviewAnnotationTextClip(clip, rawSegments);
+    const endResult = rawSegments.at(-1)!.resultEnd;
+    for (const t of [0, 0.99, 1, 1.25, 1.5, 2, 3, 4, 4.5, 5, endResult - 1e-6, endResult]) {
+      const slice = projected.slices.find((part) => t >= part.start && t < part.end);
+      const sliceRate = slice && 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
+      const expected = slice
+        ? { elapsed: slice.offset + (t - slice.start) * sliceRate, duration: 4 }
+        : null;
+      expect(resolveReviewAnnotationTextTime(clip, t, rawSegments)).toEqual(expected);
+    }
+  }
+
+  // Live text sampling uses bounded lower-bound reads on finely partitioned timelines without materializing slices.
+  const partitionEdits = Array.from({ length: 500 }, (_, i) => ({
+    id: `cut-${i}`,
+    kind: 'cut' as const,
+    start: i * 2 + 0.5,
+    end: i * 2 + 1,
+    requestedStart: i * 2 + 0.5,
+    requestedEnd: i * 2 + 1,
+  }));
+  const rawDenseSegments = buildReviewTimeMap(1000, [
+    ...partitionEdits,
+    {
+      id: 'dense-speed',
+      kind: 'speed' as const,
+      start: 20,
+      end: 30,
+      requestedStart: 20,
+      requestedEnd: 30,
+      rate: 2,
+      audio: 'mute' as const,
+    },
+    {
+      id: 'dense-freeze',
+      kind: 'freeze' as const,
+      start: 40,
+      end: 40,
+      requestedStart: 40,
+      requestedEnd: 40,
+      duration: 2,
+      frameTime: 40,
+      frameDuration: 0.04,
+    },
+  ]);
+  expect(rawDenseSegments.length).toBeGreaterThan(1000);
+  const maxReadsPerLookup = Math.ceil(Math.log2(rawDenseSegments.length + 1)) + 1;
+  let segmentReads = 0;
+  const denseSegments = new Proxy(rawDenseSegments, {
+    get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/u.test(prop)) segmentReads += 1;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+  const baseMap = buildReviewTimeMap(1000, []);
+  const denseClip = anchorReviewVisual(
+    createReviewAnnotationTextClip('dense', 'Dense', 10, 500, 0),
+    baseMap
+  );
+  const expectedDense = projectReviewAnnotationTextClip(denseClip, rawDenseSegments);
+  for (const t of [0, 7.5, 15, 20, 31, 150, 375, rawDenseSegments.at(-1)!.resultEnd]) {
+    const readsBefore = segmentReads;
+    const actual = resolveReviewAnnotationTextTime(denseClip, t, denseSegments);
+    const slice = expectedDense.slices.find((part) => t >= part.start && t < part.end);
+    const sliceRate = slice && 'rate' in slice && typeof slice.rate === 'number' ? slice.rate : 1;
+    const expected = slice
+      ? { elapsed: slice.offset + (t - slice.start) * sliceRate, duration: 490 }
+      : null;
+    expect(actual).toEqual(expected);
+    expect(segmentReads - readsBefore).toBeLessThanOrEqual(maxReadsPerLookup);
+  }
 });

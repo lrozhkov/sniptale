@@ -48,7 +48,14 @@ it('offers a fragment only for a retained range and blocks it during pending edi
     act(() => root.render(<ReviewFragmentAction {...props} showLabel />));
     expect(host.textContent).toBe(translate('gallery.videoReview.exportSelection'));
     act(() => host.querySelector('button')!.click());
-    expect(onDownload).toHaveBeenCalledWith(selection);
+    expect(onDownload).toHaveBeenCalledWith(selection, host.querySelector('button'), {
+      start: 2,
+      end: 4,
+    });
+    act(() => root.render(<ReviewFragmentAction {...props} mode="preview" iconOnly />));
+    expect(host.querySelector('button')?.getAttribute('aria-label')).toBe(
+      translate('gallery.videoReview.quickPreviewSelection')
+    );
     act(() => root.render(<ReviewFragmentAction {...props} busy />));
     expect(host.querySelector('button')?.disabled).toBe(true);
     act(() =>
@@ -429,6 +436,7 @@ it('applies export frame rate and quality options without adding section divider
     timeEstimate: null,
     checkingCodecs: false,
     phase: 'idle',
+    previewActive: false,
     progress: 0,
     failed: false,
     failureDetail: null,
@@ -448,6 +456,19 @@ it('applies export frame rate and quality options without adding section divider
     start: vi.fn(async () => {}),
     retryAssetAvailability: vi.fn(),
     downloadSelection: vi.fn(async () => {}),
+    renderSelectionPreview: vi.fn(async () => ({
+      file: new File(['preview'], 'preview.webm'),
+      receipt: {
+        videoPackets: 0,
+        audioPackets: 0,
+        resultDuration: 0,
+        audioRanges: [],
+        revision: 1,
+        mediaId: null,
+        filename: 'preview.webm',
+        createdAt: 1,
+      },
+    })),
     cancel: vi.fn(),
     download: vi.fn(async () => {}),
   };
@@ -567,7 +588,11 @@ it('plans and downloads the retained fragment inside the mounted export controls
     )!;
     expect(fragment.disabled).toBe(false);
     await act(async () => fragment.click());
-    expect(downloadSelection).toHaveBeenCalledWith(selection);
+    expect(downloadSelection).toHaveBeenCalledWith(selection, fragment, { start: 2, end: 4 });
+    exporter.previewActive = true;
+    await act(async () => render());
+    expect(fragment.disabled).toBe(true);
+    exporter.previewActive = false;
     exporter.phase = 'exporting';
     await act(async () => render());
     expect(fragment.disabled).toBe(true);

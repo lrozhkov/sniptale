@@ -5,6 +5,7 @@ import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type InputAudioTrack }
 import type { PresentationCandidate } from '../../features/video/review/presentation-sequence';
 import type { ReviewEdit } from '../../features/video/review/types';
 import { buildReviewTimeMap, reviewSegmentSourceTime } from '../../features/video/review/timeline';
+import { projectQuickEditSourceStyles } from '../../features/video/review/advanced/source-style';
 import type { resolveQuickEditEffectiveState } from '../../features/video/review/advanced/effective';
 import type { CanvasCommentExport } from '../../features/video/review/comments';
 import type { ReviewClickCue } from '../../features/video/review/click-animation';
@@ -40,11 +41,15 @@ export interface ReviewPresentationMainInput {
   file: Blob;
   index: ReviewMediaIndex;
   edits: readonly ReviewEdit[];
+  /** Full source edits keep standalone transition timing across temporary fragment cuts. */
+  transitionFragment?: { edits: readonly ReviewEdit[]; offset: number };
   captionTimeMap?: readonly ReviewTimeSegment[];
   effectSnapshots?: readonly ReviewAnnotationEffectSnapshot[];
   fps?: number;
   /** Repeatable export/preview lattice; sparse probes supply only their selected candidates. */
   plannedCandidates?: () => Iterable<PresentationCandidate>;
+  /** Cached presentation joins replace these whole main compositions with endpoints. */
+  skipCameraSchedule?: (candidate: PresentationCandidate) => boolean;
   /** Repeatable ordinary-export output times, before the fragment offset; not source PTS. */
   plannedMainTimes?: () => Iterable<number>;
   effective: ReturnType<typeof resolveQuickEditEffectiveState>;
@@ -119,7 +124,11 @@ class PresentationMain {
     );
     if (!this.segments.length || !Number.isFinite(args.fragmentOffset) || args.fragmentOffset < 0)
       throw new Error('Invalid main presentation range');
-    this.transitions = planReviewCutTransitions(args.index.duration, args.edits);
+    this.transitions = planReviewCutTransitions(
+      args.index.duration,
+      args.edits,
+      args.transitionFragment
+    );
     this.input = new Input({ source: new BlobSource(args.file), formats: ALL_FORMATS });
     this.renderer = createReviewPreviewRenderer({
       resources: this.resources,
@@ -179,20 +188,30 @@ class PresentationMain {
       this.args.captionTimeMap ?? buildReviewTimeMap(this.args.index.duration, this.args.edits);
     if (
       this.args.fragmentOffset > 0 &&
-      (effective.captions || effective.annotationEffects) &&
+      (effective.captions || effective.annotationEffects || effective.sourceStyles?.length) &&
       !this.args.captionTimeMap
     )
       throw new Error('Fragment overlays require the full document time map.');
+    const sourceStyles = effective.sourceStyles?.length
+      ? projectQuickEditSourceStyles(effective.sourceStyles, documentSegments, {
+          background: effective.background,
+          ...(effective.windowHeader ? { windowHeader: effective.windowHeader } : {}),
+          ...(effective.sourceFilters ? { sourceFilters: effective.sourceFilters } : {}),
+        })
+      : undefined;
     this.scene = {
       ...(this.args.outerFadePlan ? { outerFadePlan: this.args.outerFadePlan } : {}),
       source,
       sourceFilters: effective.sourceFilters,
+      ...(sourceStyles?.length ? { sourceStyles } : {}),
       ...(effective.canvas ? { canvas: effective.canvas } : {}),
       background: effective.background,
       windowHeader: effective.windowHeader,
       watermark: effective.watermark,
       webcam: effective.webcam,
+      cursorAppearance: effective.cursorAppearance,
       cursorMotions: effective.cursorMotions,
+      recordedCursor: effective.recordedCursor,
       zoomRegions: effective.zoomRegions,
       comments: (this.args.comments ?? []).filter((comment) => comment.renderToVideo),
       keys: this.args.keyCues ?? [],
@@ -233,7 +252,8 @@ class PresentationMain {
       const camera = await createReviewWebcamRenderer(
         effective.webcam,
         this.args.readAsset,
-        signal
+        signal,
+        this.decoder ? () => this.plannedPositions(true) : undefined
       );
       if (signal.aborted) {
         camera.dispose();
@@ -254,6 +274,7 @@ class PresentationMain {
         zoomRegions: history.effective.zoomRegions,
         keys: history.keyCues,
         clicks: history.clickCues,
+        recordedCursor: history.effective.recordedCursor,
       };
     }
     if (effective.captions) {
@@ -262,12 +283,9 @@ class PresentationMain {
         throw new Error('Fragment captions require the full document time map.');
       const prepared = await this.renderer.prepare(this.scene, this.args.dimensions, signal);
       try {
+        // Caption layout conflicts are advisory in Gallery export/preview;
+        // font and asset errors still throw from prepare().
         this.assets = prepared.allocationAssets;
-        const end = this.args.fragmentOffset + this.segments.at(-1)!.resultEnd;
-        const conflicts = prepared.captionConflicts.filter(
-          (entry) => entry.start < end && this.args.fragmentOffset < entry.end
-        );
-        if (conflicts.length) throw new QuickEditExportUnavailable(['caption-layout'], conflicts);
       } finally {
         prepared.release();
       }
@@ -275,20 +293,26 @@ class PresentationMain {
   }
 
   private *plannedSourceTimes() {
+    for (const position of this.plannedPositions())
+      yield { tick: position.tick, time: position.sampleTime };
+  }
+
+  private *plannedPositions(forCamera = false) {
     if (this.args.plannedMainTimes) {
       let tick = 0;
       for (const time of this.args.plannedMainTimes())
-        yield { tick: tick++, time: this.mapTime(time).sampleTime };
+        yield { ...this.mapTime(time), tick: tick++ };
       return;
     }
     for (const candidate of this.args.plannedCandidates?.() ?? []) {
       if (
         candidate.segment !== 'main' ||
         candidate.mapping.kind !== 'main' ||
-        candidate.mapping.holdLast
+        candidate.mapping.holdLast ||
+        (forCamera && this.args.skipCameraSchedule?.(candidate))
       )
         continue;
-      yield { tick: candidate.tick, time: this.map(candidate, undefined).sampleTime };
+      yield { ...this.map(candidate, undefined), tick: candidate.tick };
     }
   }
 
@@ -349,11 +373,15 @@ class PresentationMain {
    * Caller releases the output before another candidate; decoder samples close after paint.
    * A held candidate requires the last non-held main clock from the frozen output lattice.
    */
-  async render(candidate: PresentationCandidate, options: { heldMainLocalTime?: number } = {}) {
+  async render(
+    candidate: PresentationCandidate,
+    options: { heldMainLocalTime?: number; cameraEndpoint?: true } = {}
+  ) {
     return this.renderFrame(
       this.map(candidate, options.heldMainLocalTime),
       candidate.tick,
-      candidate.tick
+      candidate.tick,
+      !options.cameraEndpoint && candidate.mapping.kind === 'main' && !candidate.mapping.holdLast
     );
   }
 
@@ -370,7 +398,8 @@ class PresentationMain {
   private async renderFrame(
     mapped: ReturnType<PresentationMain['mapTime']>,
     generation: number,
-    plannedTick?: number
+    plannedTick?: number,
+    useCameraSchedule = true
   ) {
     if (this.disposed || this.busy || this.front)
       throw new Error('Main presentation frame is unavailable');
@@ -385,9 +414,10 @@ class PresentationMain {
       this.transitionFrames = createReviewTransitionFrames(this.transitionSink!, signal);
       this.transitionPlan = blend.plan;
     }
-    const cameraFrames = this.camera?.sourceFrames([this.sourceTime], [this.resultTime]);
+    let camera: Awaited<ReturnType<Camera['readFrame']>> = null;
     let source: Awaited<ReturnType<SampleSink['getSample']>> = null;
     let raw: VideoFrame | undefined;
+    let cameraRaw: VideoFrame | undefined;
     let prepared: Awaited<ReturnType<Renderer['prepare']>> | undefined;
     try {
       signal.throwIfAborted();
@@ -403,6 +433,7 @@ class PresentationMain {
           zoomRegions: history.effective.zoomRegions,
           keys: history.keyCues,
           clicks: history.clickCues,
+          recordedCursor: history.effective.recordedCursor,
         };
       }
       prepared = await this.renderer.prepare(this.scene!, this.args.dimensions, signal);
@@ -416,16 +447,22 @@ class PresentationMain {
       const endpoints = blend ? await this.transitionFrames!.load(blend.plan) : null;
       signal.throwIfAborted();
       if (blend && !endpoints) throw new QuickEditExportUnavailable(['transition-frames']);
-      const cameraResult = await cameraFrames?.next();
-      const camera = cameraResult && !cameraResult.done ? cameraResult.value : null;
+      camera =
+        (await this.camera?.readFrame(
+          this.sourceTime,
+          this.resultTime,
+          useCameraSchedule ? plannedTick : undefined
+        )) ?? null;
       signal.throwIfAborted();
       this.sourceBytes = source.allocationSize();
       this.cameraBytes = camera?.allocationBytes() ?? null;
       this.transitionBytes = endpoints
         ? [endpoints.left.allocationSize!(), endpoints.right.allocationSize!()]
         : null;
-      if (this.args.renderer === 'gpu' && typeof VideoFrame !== 'undefined')
+      if (this.args.renderer === 'gpu' && typeof VideoFrame !== 'undefined') {
         raw = source.toVideoFrame();
+        if (camera?.toVideoFrame) cameraRaw = camera.toVideoFrame();
+      }
       const frame: Frame = {
         ...(this.args.exportEnhancer ? { exportEnhancer: this.args.exportEnhancer } : {}),
         ...(this.args.recordingHistory ? { recordingHistory: this.args.recordingHistory } : {}),
@@ -452,7 +489,13 @@ class PresentationMain {
                 source: camera.source,
                 placement: camera.placement,
                 ...(camera.crop ? { crop: camera.crop } : {}),
-                drawable: camera.drawable,
+                drawable: cameraRaw
+                  ? {
+                      draw: camera.drawable.draw.bind(camera.drawable),
+                      videoFrame: () => cameraRaw!,
+                      ...(camera.orientation ? { orientation: camera.orientation } : {}),
+                    }
+                  : camera.drawable,
               },
             }
           : {}),
@@ -485,11 +528,12 @@ class PresentationMain {
       this.releaseTransition();
       throw error;
     } finally {
+      cameraRaw?.close();
       raw?.close();
       source?.close();
       if (this.args.transitionFrameRetention !== 'transition') this.releaseTransition();
       try {
-        await cameraFrames?.return(undefined);
+        camera?.release();
       } finally {
         for (const lease of leases) lease.release();
         prepared?.release();

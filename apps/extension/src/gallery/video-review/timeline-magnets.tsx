@@ -31,7 +31,11 @@ type Snapshot = {
   bypass: boolean;
   distance?: number | undefined;
 };
-type Clock = { output(time: number): number; fromDisplay?(time: number): number };
+type Clock = {
+  output?(time: number): number;
+  fromDisplay?(time: number): number;
+  fromSource?(time: number, edge?: 'start' | 'end'): number;
+};
 const Context = createContext<{ current: Snapshot | null } | null>(null);
 
 /** Within one pixel of the closest endpoint, prefer the nearest row, then the upper row. */
@@ -103,6 +107,7 @@ export function ReviewTimelineMagnets({
       const snapshot = current.current;
       if (event.key !== 'Alt' || !snapshot) return;
       snapshot.bypass = event.type === 'keydown';
+      snapshot.distance = undefined;
       if (snapshot.bypass) showTarget(snapshot, null);
     };
     const cancel = () => {
@@ -215,9 +220,12 @@ export function useReviewTimelineSnap(clock?: Clock): ReviewTimelineSnap {
           time:
             target.displayTime !== undefined && clock?.fromDisplay
               ? clock.fromDisplay(target.displayTime)
-              : clock
-                ? clock.output(target.time)
-                : target.time,
+              : (clock?.fromSource?.(
+                  target.time,
+                  target.edge === 'point' ? undefined : target.edge
+                ) ??
+                clock?.output?.(target.time) ??
+                target.time),
         }))
         .filter((target) => !bounds || (target.time >= bounds.start && target.time <= bounds.end));
       const target = snapshot.bypass

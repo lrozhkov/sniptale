@@ -22,6 +22,7 @@ export function planReviewProjectMotion(
   segments?: readonly ReviewTimeSegment[]
 ): VideoProject | null {
   if (!content.zoom.regions.length) return project;
+  if (content.zoom.regions.some((region) => region.keys?.length)) return null;
   if (project.version < 55 && content.zoom.regions.some((r) => r.effect === '3d'))
     project = { ...project, version: 55 };
   if (content.zoom.regions.some((region) => region.border && region.spotlight)) return null;

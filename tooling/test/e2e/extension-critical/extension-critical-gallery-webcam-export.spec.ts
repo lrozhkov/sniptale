@@ -181,7 +181,7 @@ test('webcam source clock and topmost composition agree in preview, full export 
     await page.mouse.move(bounds.x + (bounds.width * 5.5) / duration, bounds.y + 12, { steps: 8 });
     await page.mouse.up();
     const fragmentDownload = page.waitForEvent('download');
-    await button('gallery.videoReview.downloadSelection').click();
+    await clickReviewExport(button, 'gallery.videoReview.exportSelection');
     const fragment = await fragmentDownload;
     const fragmentPath = info.outputPath('webcam-fragment.webm');
     await fragment.saveAs(fragmentPath);
@@ -231,7 +231,7 @@ test('webcam source clock and topmost composition agree in preview, full export 
     );
     await page.mouse.up();
     const negativeDownloading = page.waitForEvent('download');
-    await button('gallery.videoReview.downloadSelection').click();
+    await clickReviewExport(button, 'gallery.videoReview.exportSelection');
     const negativeDownload = await negativeDownloading;
     const negativePath = info.outputPath('webcam-negative-offset.webm');
     await negativeDownload.saveAs(negativePath);

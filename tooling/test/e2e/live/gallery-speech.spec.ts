@@ -46,21 +46,21 @@ async function prepareSpeechDocument(page: Page, extensionId: string) {
   await review
     .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
     .click();
-  await review
-    .getByRole('button', { name: label('gallery.videoReview.textTrackOpen'), exact: true })
-    .click();
+  await review.locator('[data-review-header-track="text"] [data-review-track-select]').click();
   const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
-  await document
-    .getByRole('button', { name: label('gallery.videoReview.textFragmentAdd'), exact: true })
-    .click();
-  await document
+  await document.locator('[data-text-add-trigger]').click();
+  await review
+    .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
     .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
     .fill(sourceText);
   await expect
     .poll(async () => (await persistedReviewContent(page))?.text?.fragments[0]?.text)
     .toBe(sourceText);
+  await review
+    .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+    .click();
   await document
-    .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
+    .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
     .click();
   return review;
 }
@@ -86,8 +86,9 @@ async function contextualSelections(page: Page) {
 }
 
 async function openSpeechPanel(review: Locator) {
-  await review
-    .locator('[data-ui="gallery.videoReview.textDocument"]')
+  const detail = review.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
+  if (!(await detail.isVisible())) await review.locator('[data-text-open]').first().click();
+  await detail
     .getByRole('button', { name: label('gallery.videoReview.speechGenerate'), exact: true })
     .click();
   const voice = review.locator('[data-ui="gallery.videoReview.textVoice"]');
@@ -143,14 +144,11 @@ async function applySpeechPreview(page: Page, voice: Locator) {
 }
 
 async function reopenSpeechPanel(review: Locator, connection: LiveConnection) {
-  await review
-    .getByRole('button', { name: label('gallery.videoReview.textTrackOpen'), exact: true })
-    .click();
+  await review.locator('[data-review-header-track="text"] [data-review-track-select]').click();
   const document = review.locator('[data-ui="gallery.videoReview.textDocument"]');
   await document
-    .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
+    .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
     .click();
-  await document.locator('[data-text-id] button[aria-expanded="false"]').first().click();
   const voice = await openSpeechPanel(review);
   await expect(voice.locator('.sniptale-ai-model-selector-trigger')).toContainText(
     connection.displayName
@@ -182,7 +180,9 @@ async function proveDisabledProviderRecovery(
       voice.getByText(label('aiModal.modelSelectionUnavailable'), { exact: false })
     ).toBeVisible();
     await expect(
-      voice.getByRole('button', { name: label('gallery.videoReview.speechGenerate'), exact: true })
+      voice
+        .locator('xpath=ancestor::section[@data-ui="gallery.videoReview.textOperationDrawer"]')
+        .getByRole('button', { name: label('gallery.videoReview.speechGenerate'), exact: true })
     ).toBeDisabled();
     await expect(draft).toHaveValue('retained after disable');
     await voice

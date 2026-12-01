@@ -16,6 +16,7 @@ import type { VideoProjectClip, VideoProjectVideoClip, VideoProject } from '../t
 import type { VideoProjectTransform } from '../types/layout';
 import type { VideoMediaFitMode } from '../types/media';
 import { resolveCameraSplitPresentation, type CameraScreenBehavior } from './split';
+import { cameraTransitionPhaseProgress } from './transition-phase';
 
 type CameraPosition = NonNullable<VideoProjectVideoClip['cameraPositions']>[number];
 
@@ -70,12 +71,14 @@ export function resolveCameraClip(
   const sourceTime = cameraSourceTime(clip, time);
   const positions = clip.cameraPositions ?? [];
   const appearance = clip.cameraAppearance ?? DEFAULT_CAMERA_APPEARANCE;
-  const hasCrop = positions.some((position) => position.crop !== undefined);
+  const hasCrop = positions.some(
+    (position) => position.crop !== undefined || position.phase?.from?.crop !== undefined
+  );
   if (clip.cameraTiming?.transitions === 'bounded') {
     const index = positions.findLastIndex((position) => position.sourceTime <= sourceTime);
     const position = positions[index];
     if (!position) return clip;
-    const previous = positions[index - 1];
+    const previous = position.phase?.from ?? positions[index - 1];
     const from = previous
       ? {
           ...clip,
@@ -120,8 +123,7 @@ function interpolateCameraPosition(
   const duration =
     effectiveDuration ??
     (position.transition.kind === 'instant' ? 0 : position.transition.duration);
-  const progress =
-    duration > 0 ? Math.min(1, Math.max(0, (sourceTime - position.sourceTime) / duration)) : 1;
+  const progress = cameraPositionProgress(position, sourceTime, duration);
   if (progress === 0) return clip;
   const eased = progress * progress * (3 - 2 * progress);
   const appearance = baseAppearance
@@ -161,6 +163,11 @@ function interpolateCameraPosition(
       opacity: mix(from.opacity, position.transform.opacity),
     },
   };
+}
+
+function cameraPositionProgress(position: CameraPosition, time: number, duration: number) {
+  if (position.phase) return cameraTransitionPhaseProgress(position.phase, time);
+  return duration > 0 ? Math.min(1, Math.max(0, (time - position.sourceTime) / duration)) : 1;
 }
 
 export function resolveCameraVisualClip(
@@ -271,10 +278,7 @@ export function resolveCameraDestinationTransform(
   const desired = { ...visual, ...transform };
   if (!position) return desired;
   const duration = effectiveCameraTransitionDuration(clip, position);
-  const progress =
-    duration > 0
-      ? Math.min(1, Math.max(0, (cameraSourceTime(clip, time) - position.sourceTime) / duration))
-      : 1;
+  const progress = cameraPositionProgress(position, cameraSourceTime(clip, time), duration);
   if (progress >= 1) return desired;
   const weight = progress * progress * (3 - 2 * progress);
   // At the exact transition start the destination has no influence on the displayed frame.

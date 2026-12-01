@@ -22,25 +22,30 @@
   padding: 0;
   list-style: none;
 }
-.review-track-items-open {
+
+.review-track-items-static {
   flex: 1;
   min-width: 0;
-  text-align: left;
-  font-size: 12px;
+  padding: 2px 0;
+  text-align: start;
+}
+.review-track-items-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
 }
 .review-track-items-meta {
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   color: var(--sniptale-color-text-secondary);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 16px;
 }
-.review-track-items .review-history-row[data-active] {
-  border-color: var(--sniptale-color-accent);
-}
-.review-track-items .review-history-row:hover {
-  background-color: var(--sniptale-color-surface-hover);
+.review-track-items-status {
+  color: var(--sniptale-color-text-secondary);
 }
 .review-track-items-host:not([hidden]) {
   display: flex;

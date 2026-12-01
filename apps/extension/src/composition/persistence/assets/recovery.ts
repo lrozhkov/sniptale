@@ -8,7 +8,7 @@ import {
 import type { AssetPublicationAdapter, AssetReadyJournal } from './contracts';
 import {
   deleteReadyJournal,
-  listReadyJournals,
+  prepareReadyJournalReplay,
   readAssetReadyPublicationClaims,
 } from './opfs-store';
 import { initDB } from '../infrastructure/indexed-db/core';
@@ -19,26 +19,60 @@ import {
   type DurableAssetLifecyclePermit,
 } from '../infrastructure/mutation-barrier';
 
-export async function recoverStandaloneAssetPublications(
+export function recoverStandaloneAssetPublications(
   adapters: readonly AssetPublicationAdapter[],
-  transitionPermit?: PersistenceMutationTransitionPermit
+  transitionPermit?: PersistenceMutationTransitionPermit,
+  signal?: AbortSignal
+): Promise<number> {
+  return recoverStandaloneAssetPublicationGroups([adapters], transitionPermit, signal);
+}
+
+/** Replay ordered groups from one ready snapshot under the same lifecycle permit. */
+export async function recoverStandaloneAssetPublicationGroups(
+  groups: readonly (readonly AssetPublicationAdapter[])[],
+  transitionPermit?: PersistenceMutationTransitionPermit,
+  signal?: AbortSignal
 ): Promise<number> {
   // Cold database admission reserves the exclusive transition gate; it must settle before
   // this recovery holds the shared transition gate and the durable asset lifecycle lock,
   // or journal replay would queue the exclusive request behind its own shared hold.
   await initDB();
-  return runWithPersistenceMutationTransitionRecovery(transitionPermit, (activeTransition) =>
-    runWithDurableAssetLifecycleLock(async (permit) =>
-      recoverStandaloneJournals(adapters, await listReadyJournals(), permit, activeTransition)
-    )
-  );
+  const notifications = new Set<() => void>();
+  try {
+    return await runWithPersistenceMutationTransitionRecovery(
+      transitionPermit,
+      (activeTransition) => {
+        if (signal?.aborted) return 0;
+        return runWithDurableAssetLifecycleLock(async (permit) => {
+          if (signal?.aborted) return 0;
+          const journals = await prepareReadyJournalReplay(permit);
+          let recovered = 0;
+          for (const adapters of groups) {
+            if (signal?.aborted) break;
+            recovered += await recoverStandaloneJournals(
+              adapters,
+              journals,
+              permit,
+              activeTransition,
+              notifications
+            );
+          }
+          return recovered;
+        });
+      }
+    );
+  } finally {
+    // A later failure cannot undo an earlier publication.
+    for (const notify of notifications) notify();
+  }
 }
 
 async function recoverStandaloneJournals(
   adapters: readonly AssetPublicationAdapter[],
   journals: readonly AssetReadyJournal[],
   lifecyclePermit: DurableAssetLifecyclePermit,
-  transitionPermit: PersistenceMutationTransitionPermit
+  transitionPermit: PersistenceMutationTransitionPermit,
+  notifications?: Set<() => void>
 ): Promise<number> {
   const byDomain = new Map(adapters.map((adapter) => [adapter.domain, adapter]));
   let recovered = 0;
@@ -46,7 +80,7 @@ async function recoverStandaloneJournals(
     if (journal.operationId) continue;
     const adapter = byDomain.get(journal.domain);
     if (!adapter) continue;
-    let result: void | 'defer';
+    let result: Awaited<ReturnType<AssetPublicationAdapter['publish']>>;
     try {
       result = await adapter.publish(journal, lifecyclePermit, transitionPermit);
     } catch (error) {
@@ -57,6 +91,7 @@ async function recoverStandaloneJournals(
       continue;
     }
     if (result === 'defer') continue;
+    if (result !== 'discarded' && adapter.onRecovered) notifications?.add(adapter.onRecovered);
     await deleteReadyJournal(journal.journalId);
     recovered += 1;
   }

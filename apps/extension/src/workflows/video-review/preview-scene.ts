@@ -1,8 +1,14 @@
 import type { PresentationSequencePlan } from '../../features/video/review/presentation-sequence';
 import type {
+  QuickEditSourceAppearance,
+  QuickEditSourceStyleSlice,
+} from '../../features/video/review/advanced/source-style';
+import type {
   QuickEditAdvancedState,
+  QuickEditSourceStyle,
   QuickEditZoomRegion,
 } from '../../features/video/review/advanced/types';
+import type { ReviewCursorRecordedFacts } from '../../features/video/review/advanced/cursor-appearance';
 import type { CanvasCommentExport } from '../../features/video/review/comments';
 import type { ReviewClickCue } from '../../features/video/review/click-animation';
 import type { ReviewKeyCue } from '../../features/video/review/key-animation';
@@ -13,7 +19,10 @@ type Size = { width: number; height: number };
 
 export type PreviewSceneDimensions = { canonical: Size; backing: Size };
 export type PreviewScene = {
+  cursorAppearance?: QuickEditAdvancedState['cursorAppearance'];
   cursorMotions?: QuickEditAdvancedState['cursorMotions'];
+  /** Bounded recorded cursor window; identity-tracked without serializing raw samples. */
+  recordedCursor?: ReviewCursorRecordedFacts | null | undefined;
   annotationEffects?: Omit<ReviewAnnotationScene, 'planes'> | undefined;
   captions?:
     | {
@@ -27,6 +36,7 @@ export type PreviewScene = {
   canvas?: Size;
   background: QuickEditAdvancedState['background'];
   sourceFilters?: QuickEditAdvancedState['sourceFilters'];
+  sourceStyles?: readonly QuickEditSourceStyleSlice[] | undefined;
   windowHeader?: QuickEditAdvancedState['windowHeader'];
   watermark?: QuickEditAdvancedState['watermark'];
   webcam?: QuickEditAdvancedState['webcam'];
@@ -66,13 +76,17 @@ export function createReviewPreviewSceneCapture(): (scene: PreviewScene) => Prev
     }
     return captured;
   };
-  return (scene) => ({
-    ...structuredClone({ ...scene, zoomRegions: [] }),
-    zoomRegions: scene.zoomRegions.map(({ cursorFocus, ...region }) => ({
-      ...structuredClone(region),
-      ...(cursorFocus ? { cursorFocus: captureContext(cursorFocus) } : {}),
-    })),
-  });
+  return (scene) => {
+    const { zoomRegions, recordedCursor, ...rest } = scene;
+    return {
+      ...structuredClone(rest),
+      ...(recordedCursor !== undefined ? { recordedCursor } : {}),
+      zoomRegions: zoomRegions.map(({ cursorFocus, ...region }) => ({
+        ...structuredClone(region),
+        ...(cursorFocus ? { cursorFocus: captureContext(cursorFocus) } : {}),
+      })),
+    };
+  };
 }
 
 type PathKey = { metadata: string; segments: string };
@@ -116,12 +130,146 @@ function orderedSceneValue(_key: string, value: unknown): unknown {
     : value;
 }
 
+type CompactSourceStyleSlice =
+  | readonly [
+      styleIndex: number,
+      appearanceIndex: number,
+      start: number,
+      end: number,
+      sourceStart: number,
+      sourceEnd: number,
+    ]
+  | readonly [
+      styleIndex: number,
+      appearanceIndex: number,
+      start: number,
+      end: number,
+      sourceStart: number,
+      sourceEnd: number,
+      freezeIndex: number | null,
+      continuity: 0 | 1,
+    ];
+
+type CompactSourceStyleEdgeConfig = {
+  enter?: QuickEditSourceStyle['enter'];
+  exit?: QuickEditSourceStyle['exit'];
+  inheritBackground?: true;
+  inheritSourceFilters?: true;
+};
+
+type CompactSourceStyles = {
+  appearances: readonly QuickEditSourceAppearance[];
+  edges?: readonly (CompactSourceStyleEdgeConfig | null)[];
+  freezeIds?: readonly string[];
+  slices: readonly CompactSourceStyleSlice[];
+  styleIds: readonly string[];
+};
+
+function internCompactString(
+  values: string[],
+  indices: Map<string, number>,
+  value: string
+): number {
+  let index = indices.get(value);
+  if (index === undefined) {
+    index = values.length;
+    values.push(value);
+    indices.set(value, index);
+  }
+  return index;
+}
+
+/**
+ * Encode rendered slice geometry, scope, order, deduplicated appearance values, and
+ * edge transition / inheritance-routing metadata. Excludes raw `visualAnchor` payloads.
+ */
+function compactSourceStyles(
+  slices: readonly QuickEditSourceStyleSlice[] | undefined
+): CompactSourceStyles | undefined {
+  if (!slices?.length) return undefined;
+  const appearances: QuickEditSourceAppearance[] = [];
+  const appearanceIndexByObject = new Map<QuickEditSourceAppearance, number>();
+  const appearanceIndexByKey = new Map<string, number>();
+  const styleIds: string[] = [];
+  const styleIdIndices = new Map<string, number>();
+  const edges: (CompactSourceStyleEdgeConfig | null)[] = [];
+  let hasAnyEdgeConfig = false;
+  const freezeIds: string[] = [];
+  const freezeIdIndices = new Map<string, number>();
+  const compactSlices: CompactSourceStyleSlice[] = [];
+
+  for (const slice of slices) {
+    const styleIndex = internCompactString(styleIds, styleIdIndices, slice.styleId);
+    if (styleIndex === edges.length) {
+      const { enter, exit, inherit } = slice.style;
+      const inheritBackground = inherit?.background === true;
+      const inheritSourceFilters = inherit?.sourceFilters === true;
+      if (enter !== undefined || exit !== undefined || inheritBackground || inheritSourceFilters) {
+        hasAnyEdgeConfig = true;
+        edges.push({
+          ...(enter !== undefined ? { enter } : {}),
+          ...(exit !== undefined ? { exit } : {}),
+          ...(inheritBackground ? { inheritBackground: true } : {}),
+          ...(inheritSourceFilters ? { inheritSourceFilters: true } : {}),
+        });
+      } else {
+        edges.push(null);
+      }
+    }
+    let appearanceIndex = appearanceIndexByObject.get(slice.appearance);
+    if (appearanceIndex === undefined) {
+      const appearanceKey = JSON.stringify(slice.appearance, orderedSceneValue);
+      appearanceIndex = appearanceIndexByKey.get(appearanceKey);
+      if (appearanceIndex === undefined) {
+        appearanceIndex = appearances.length;
+        appearances.push(slice.appearance);
+        appearanceIndexByKey.set(appearanceKey, appearanceIndex);
+      }
+      appearanceIndexByObject.set(slice.appearance, appearanceIndex);
+    }
+    if (slice.freezeId === undefined && !slice.continuity) {
+      compactSlices.push([
+        styleIndex,
+        appearanceIndex,
+        slice.start,
+        slice.end,
+        slice.sourceStart,
+        slice.sourceEnd,
+      ]);
+    } else {
+      const freezeIndex =
+        slice.freezeId !== undefined
+          ? internCompactString(freezeIds, freezeIdIndices, slice.freezeId)
+          : null;
+      compactSlices.push([
+        styleIndex,
+        appearanceIndex,
+        slice.start,
+        slice.end,
+        slice.sourceStart,
+        slice.sourceEnd,
+        freezeIndex,
+        slice.continuity ? 1 : 0,
+      ]);
+    }
+  }
+
+  return {
+    appearances,
+    ...(hasAnyEdgeConfig ? { edges } : {}),
+    ...(freezeIds.length ? { freezeIds } : {}),
+    slices: compactSlices,
+    styleIds,
+  };
+}
+
 /** Camera projection emits immutable region arrays; replacement invalidates their retained key. */
 export type PreviewSceneKey = {
   content: string;
   camera: CameraKey;
   context: string;
   annotationSources: readonly string[];
+  recordedCursor: ReviewCursorRecordedFacts | null;
 };
 
 export function reviewPreviewSceneKey(scene: PreviewScene, context?: unknown): PreviewSceneKey {
@@ -156,6 +304,8 @@ export function reviewPreviewSceneKey(scene: PreviewScene, context?: unknown): P
       {
         ...scene,
         zoomRegions: undefined,
+        recordedCursor: undefined,
+        sourceStyles: compactSourceStyles(scene.sourceStyles),
         ...(annotations
           ? {
               annotationEffects: {
@@ -173,6 +323,7 @@ export function reviewPreviewSceneKey(scene: PreviewScene, context?: unknown): P
     annotationSources: annotations?.snapshots.map((snapshot) => snapshot.source) ?? [],
     camera: cameraKey,
     context: JSON.stringify(context, orderedSceneValue) ?? '',
+    recordedCursor: scene.recordedCursor ?? null,
   };
 }
 
@@ -182,9 +333,41 @@ export function sameReviewPreviewSceneKey(left: PreviewSceneKey, right: PreviewS
     sameCameraKey(left.camera, right.camera) &&
     left.content === right.content &&
     left.context === right.context &&
+    left.recordedCursor === right.recordedCursor &&
     left.annotationSources.length === right.annotationSources.length &&
     left.annotationSources.every((source, index) => source === right.annotationSources[index])
   );
+}
+
+/** Admit recorder refreshes only when the path delta carries a changed observation. */
+export function isRecordedCameraPathRefresh(
+  left: PreviewSceneKey,
+  right: PreviewSceneKey
+): boolean {
+  if (
+    left.content !== right.content ||
+    left.context !== right.context ||
+    left.camera.value !== right.camera.value ||
+    left.camera.paths.length !== right.camera.paths.length ||
+    left.annotationSources.length !== right.annotationSources.length ||
+    !left.annotationSources.every((source, index) => source === right.annotationSources[index])
+  )
+    return false;
+  let observationsChanged = left.recordedCursor !== right.recordedCursor;
+  for (let index = 0; index < left.camera.paths.length; index++) {
+    const previous = left.camera.paths[index];
+    const next = right.camera.paths[index];
+    if (previous === next) continue;
+    if (!previous || !next) return false;
+    if (previous.path.metadata !== next.path.metadata) return false;
+    if ((previous.observed === undefined) !== (next.observed === undefined)) return false;
+    if (previous.observed && next.observed && previous.observed.metadata !== next.observed.metadata)
+      return false;
+    const observedChanged = previous.observed?.segments !== next.observed?.segments;
+    if (previous.path.segments !== next.path.segments && !observedChanged) return false;
+    if (observedChanged) observationsChanged = true;
+  }
+  return observationsChanged;
 }
 
 /** Disabled annotation instances do not participate in preparation or scene identity. */
@@ -215,7 +398,36 @@ export function activeReviewPreviewScene(source: PreviewScene): PreviewScene {
   };
 }
 
-/** Camera poses and annotation geometry refresh the scene without replacing unchanged preparation. */
+/** Compare authored source-filter stacks using the scene key's canonical object ordering. */
+function sameReviewPreviewSourceFilters(
+  left: PreviewScene['sourceFilters'],
+  right: PreviewScene['sourceFilters']
+): boolean {
+  return (
+    left === right ||
+    JSON.stringify(left ?? null, orderedSceneValue) ===
+      JSON.stringify(right ?? null, orderedSceneValue)
+  );
+}
+
+/** Compare base and interval source-filter stacks without re-preparing unchanged bitmaps. */
+export function sameReviewPreviewSceneSourceFilters(
+  left: Pick<PreviewScene, 'sourceFilters' | 'sourceStyles'>,
+  right: Pick<PreviewScene, 'sourceFilters' | 'sourceStyles'>
+): boolean {
+  if (!sameReviewPreviewSourceFilters(left.sourceFilters, right.sourceFilters)) return false;
+  const leftSlices = left.sourceStyles ?? [];
+  const rightSlices = right.sourceStyles ?? [];
+  if (leftSlices.length !== rightSlices.length) return false;
+  return leftSlices.every((slice, index) =>
+    sameReviewPreviewSourceFilters(
+      slice.appearance.sourceFilters,
+      rightSlices[index]?.appearance.sourceFilters
+    )
+  );
+}
+
+/** Scene edits can keep the prepared base assets and annotation runtime. */
 export function reviewPreviewPreparationKey(
   scene: PreviewScene,
   dimensions: PreviewSceneDimensions,
@@ -226,6 +438,9 @@ export function reviewPreviewPreparationKey(
     [
       {
         ...scene,
+        sourceFilters: undefined,
+        sourceStyles: undefined,
+        recordedCursor: undefined,
         zoomRegions: [],
         ...(annotationEffects
           ? {

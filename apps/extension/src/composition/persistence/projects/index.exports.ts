@@ -103,16 +103,28 @@ export async function commitProjectExport(input: SaveProjectExportInput): Promis
 }
 
 export async function getProjectExport(
-  id: string
+  id: string,
+  options?: { throwOnUnreadable?: boolean }
 ): Promise<HydratedProjectExportEntry | undefined> {
   const db = await initDB();
-  const entry = parseProjectExportEntry(await db.get(PROJECT_EXPORTS_STORE, id));
-  if (!entry) return undefined;
-  const ref = parseAssetRef(await db.get(ASSET_REFS_STORE, entry.assetId));
-  if (!ref) return undefined;
+  const rawEntry: unknown = await db.get(PROJECT_EXPORTS_STORE, id);
+  const entry = parseProjectExportEntry(rawEntry);
+  if (!entry) {
+    if (options?.throwOnUnreadable && rawEntry !== undefined)
+      throw new Error('Project export metadata is invalid.');
+    return undefined;
+  }
+  const rawRef: unknown = await db.get(ASSET_REFS_STORE, entry.assetId);
+  const ref = parseAssetRef(rawRef);
+  if (!ref) {
+    if (options?.throwOnUnreadable && rawRef !== undefined)
+      throw new Error('Project export asset reference is invalid.');
+    return undefined;
+  }
   try {
     return { ...entry, file: await readAssetFile(ref, entry.filename) };
-  } catch {
+  } catch (error) {
+    if (options?.throwOnUnreadable) throw error;
     return undefined;
   }
 }

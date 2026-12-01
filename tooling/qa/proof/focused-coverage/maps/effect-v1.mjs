@@ -147,6 +147,17 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
     ],
   },
   {
+    exclusive: true,
+    owner: 'gallery-transition-preset-fields',
+    productionFile: 'apps/extension/src/gallery/video-review/transition-preset-fields.tsx',
+    reason:
+      'Mounted Cut and Style inspectors exercise the shared transition catalog and selection.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/selected-properties.test.tsx',
+      'apps/extension/src/gallery/video-review/source-style-inspector.test.tsx',
+    ],
+  },
+  {
     owner: 'gl-presentation-join-field-slots',
     productionFile: 'apps/extension/src/ui/presentation-join-fields.tsx',
     reason: 'Presentation join forwards the GL action slot without changing timing or easing.',
@@ -162,6 +173,17 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
     reason:
       'The bounded central-directory parser has direct collision, ZIP64, range, and local-header proof.',
     testFiles: ['packages/platform/src/data/zip-profile/central-directory.test.ts'],
+  },
+  {
+    allowCrossOwner: true,
+    exclusive: true,
+    owner: 'animation-template-connector-layout',
+    productionFile: 'packages/runtime-contracts/src/animation-template/layout.ts',
+    reason: 'Package geometry and Lottie worker tests prove connector layout, sides, and refusal.',
+    testFiles: [
+      'packages/runtime-contracts/src/animation-template/animation-template.test.ts',
+      'apps/extension/src/effect-runtime-sandbox/worker/lottie.test.ts',
+    ],
   },
   {
     allowCrossOwner: true,
@@ -377,6 +399,8 @@ export const EFFECT_V1_OWNER_MAPPINGS = [
       'apps/extension/src/effect-runtime-sandbox/broker/runtime.test.ts',
       'apps/extension/src/effect-runtime-sandbox/broker/session.test.ts',
       'apps/extension/src/effect-runtime-sandbox/broker/index-entry.test.ts',
+      'apps/extension/src/effect-runtime-sandbox/broker/document-verifier.test.ts',
+      'apps/extension/src/effect-runtime-sandbox/verifier/index.test.ts',
       'apps/extension/src/effect-runtime-sandbox/worker/execute.test.ts',
       'apps/extension/src/effect-runtime-sandbox/worker/index.test.ts',
       'apps/extension/src/effect-runtime-sandbox/worker/protocol/request.test.ts',

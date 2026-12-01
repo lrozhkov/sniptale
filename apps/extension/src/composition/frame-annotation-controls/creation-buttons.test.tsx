@@ -53,6 +53,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -77,6 +78,83 @@ it('updates content creation chevrons from their popover resolver after viewport
   act(() => window.dispatchEvent(new Event('resize')));
   for (const trigger of triggers()) expect(trigger.getAttribute('data-menu-side')).toBe('left');
   expect(resolveMenuDirection.mock.calls.length).toBeGreaterThanOrEqual(6);
+});
+
+it('keeps creation menu observers attached across rerenders and rebinds a replaced trigger', () => {
+  const observers: CreationMenuResizeObserver[] = [];
+  class CreationMenuResizeObserver {
+    observe = vi.fn();
+    unobserve = vi.fn();
+    disconnect = vi.fn();
+
+    constructor(private callback: ResizeObserverCallback) {
+      observers.push(this);
+    }
+
+    notify() {
+      this.callback([], this);
+    }
+  }
+  vi.stubGlobal('ResizeObserver', CreationMenuResizeObserver);
+  const animation = vi.spyOn(window, 'requestAnimationFrame');
+  animation.mockReturnValueOnce(101).mockReturnValueOnce(102);
+  const cancel = vi.spyOn(window, 'cancelAnimationFrame');
+  const frameRef = createRef<HTMLButtonElement>();
+  let side: 'right' | 'left' = 'right';
+  const resolveMenuDirection = vi.fn(() => side);
+  const renderControl = (key: string) => (control: React.ReactNode) => (
+    <div key={key} className="sniptale-toolbar">
+      {control}
+    </div>
+  );
+  const settings = createSettings();
+  const renderFrame = (key: string, frameActive: boolean) => (
+    <FrameStyleCreationButton
+      activeMenu={null}
+      contentContext
+      frameActive={frameActive}
+      frameRef={frameRef}
+      onToggleFrame={vi.fn()}
+      renderControl={renderControl(key)}
+      resolveMenuDirection={resolveMenuDirection}
+      settings={settings}
+      toggle={vi.fn()}
+    />
+  );
+
+  act(() => root.render(renderFrame('first', true)));
+  const first = frameRef.current!;
+  expect(observers).toHaveLength(1);
+  expect(observers[0]?.observe.mock.calls).toEqual([[first], [first.closest('.sniptale-toolbar')]]);
+
+  side = 'left';
+  act(() => root.render(renderFrame('first', false)));
+  expect(frameRef.current).toBe(first);
+  expect(first.getAttribute('data-menu-side')).toBe('left');
+  expect(observers).toHaveLength(1);
+  expect(observers[0]?.disconnect).not.toHaveBeenCalled();
+
+  side = 'right';
+  act(() => {
+    observers[0]?.notify();
+    observers[0]?.notify();
+  });
+  expect(animation).toHaveBeenCalledOnce();
+  expect(first.getAttribute('data-menu-side')).toBe('left');
+  act(() => animation.mock.calls[0]![0](0));
+  expect(first.getAttribute('data-menu-side')).toBe('right');
+
+  act(() => observers[0]?.notify());
+  act(() => root.render(renderFrame('second', false)));
+  const second = frameRef.current!;
+  expect(second).not.toBe(first);
+  expect(observers).toHaveLength(2);
+  expect(observers[0]?.disconnect).toHaveBeenCalledOnce();
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(102);
+  expect(observers[1]?.observe.mock.calls).toEqual([
+    [second],
+    [second.closest('.sniptale-toolbar')],
+  ]);
 });
 
 it('binds frame activity independently from its menu and covers optional annotation buttons', () => {

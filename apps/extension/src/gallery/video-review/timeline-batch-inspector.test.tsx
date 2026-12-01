@@ -10,6 +10,7 @@ import {
   createQuickEditAdvancedState,
   createQuickEditAdvancedContent,
 } from '../../features/video/review/advanced/defaults';
+import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
 type FixtureState = ReturnType<typeof import('./use-editor-state').useReviewEditorState>;
 function ReviewTimelineBatchInspector(props: { state: FixtureState; duration: number }) {
@@ -153,6 +154,7 @@ it.each(['cut', 'freeze'] as const)(
     document.body.append(host);
     const root = createRoot(host);
     const advanced = createQuickEditAdvancedState();
+    if (kind === 'freeze') advanced.ui.mode = 'advanced';
     const documentState = {
       advancedContent: createQuickEditAdvancedContent(),
       edits: [
@@ -204,25 +206,31 @@ it.each(['cut', 'freeze'] as const)(
         )
       );
     try {
+      const clear = () =>
+        host.querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionClear"]'
+        )!;
       render();
       if (kind === 'freeze')
         expect(
           host.querySelector('[aria-label="gallery.videoReview.timelineSelectionClone"]')
         ).toBeNull();
       expect(group.deleteAction.current).not.toBeNull();
+      state.busy = true;
+      render();
+      expect(clear().disabled).toBe(true);
+      await act(async () => clear().click());
+      expect(group.clear).not.toHaveBeenCalled();
+      state.busy = false;
+      render();
+      expect(clear().disabled).toBe(false);
       await act(async () => group.deleteAction.current!());
       expect(documentState.edits).toEqual([]);
       expect(group.clear).toHaveBeenCalledOnce();
       group.keys = ['edit:missing', 'edit:also-missing'];
       render();
       expect(group.deleteAction.current).toBeNull();
-      await act(async () =>
-        host
-          .querySelector<HTMLButtonElement>(
-            '[aria-label="gallery.videoReview.timelineSelectionClear"]'
-          )!
-          .click()
-      );
+      await act(async () => clear().click());
       expect(group.clear).toHaveBeenCalledTimes(2);
     } finally {
       act(() => root.unmount());
@@ -232,6 +240,75 @@ it.each(['cut', 'freeze'] as const)(
     }
   }
 );
+
+it('restores sound to selected clips without changing the rest of either audio lane', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  const content = createQuickEditAdvancedContent();
+  const clip = (id: string, volume: number, muted: boolean) => ({
+    ...createQuickEditAudioClip({
+      id,
+      assetId: `asset:${id}`,
+      timelineStart: 0,
+      duration: 1,
+      endMax: 4,
+    }),
+    volume,
+    muted,
+  });
+  const otherVoice = clip('other-voice', 0.4, false);
+  const otherMusic = clip('other-music', 0.7, true);
+  content.audio.voiceover = [clip('voice', 0, false), otherVoice];
+  content.audio.music = [clip('music', 0.5, true), otherMusic];
+  advanced.audio = content.audio;
+  const documentState = { advancedContent: content, edits: [] };
+  const commit = vi.fn();
+  const clear = vi.fn();
+  const state = {
+    advanced,
+    snapshot: { document: documentState },
+    projected: { markers: [] },
+    cursorFocusKeys: [],
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: () => true,
+    flushAdvanced: vi.fn(),
+    run: async (action: () => Promise<void>) => action(),
+    session: { getSnapshot: () => ({ document: documentState }), commit },
+    setMessage: vi.fn(),
+  } as unknown as Parameters<typeof ReviewTimelineBatchInspector>[0]['state'];
+  try {
+    await act(async () =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext
+          value={{
+            keys: ['audio:voice', 'audio:music'],
+            clear,
+            captureModified: () => false,
+            deleteAction: { current: null },
+          }}
+        >
+          <ReviewTimelineBatchInspector state={state} duration={4} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+    const unmute = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.timelineSelectionUnmute"]'
+    )!;
+    await act(async () => unmute.click());
+    expect(commit).toHaveBeenCalledOnce();
+    expect(commit.mock.lastCall?.[0].after.audio).toMatchObject({
+      voiceover: [{ id: 'voice', volume: 1, muted: false }, otherVoice],
+      music: [{ id: 'music', volume: 0.5, muted: false }, otherMusic],
+    });
+    expect(clear).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it('copies cursor groups and preserves the accepted document when space is unavailable', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -308,6 +385,366 @@ it('copies cursor groups and preserves the accepted document when space is unava
     expect(documentState.advancedContent.cursorMotions).toHaveLength(4);
     expect(advanced.cursorMotions).toHaveLength(2);
     expect(group.clear).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('protects hidden cut transitions during batch delete and clone', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'basic';
+  const cutWithTransition: ReviewEdit = {
+    id: 'cut-join',
+    kind: 'cut',
+    start: 0,
+    end: 1,
+    requestedStart: 0,
+    requestedEnd: 1,
+    transition: { type: 'dissolve', before: 0.25, after: 0.25 },
+  };
+  const speedEdit: ReviewEdit = {
+    id: 'speed-1',
+    kind: 'speed',
+    start: 2,
+    end: 3,
+    requestedStart: 2,
+    requestedEnd: 3,
+    rate: 2,
+    audio: 'speed',
+  };
+  const documentState = {
+    advancedContent: createQuickEditAdvancedContent(),
+    edits: [cutWithTransition, speedEdit] as ReviewEdit[],
+  };
+  const commit = vi.fn(async (operation) => {
+    if (operation.target === 'edit') {
+      if (operation.after === null)
+        documentState.edits = documentState.edits.filter((edit) => edit.id !== operation.before.id);
+      else documentState.edits = [...documentState.edits, operation.after];
+    }
+  });
+  const message = vi.fn();
+  const group = {
+    keys: ['edit:cut-join', 'edit:speed-1'],
+    clear: vi.fn(),
+    captureModified: () => false,
+    deleteAction: { current: null as (() => void) | null },
+  };
+  const state = {
+    advanced,
+    snapshot: { document: documentState },
+    projected: { markers: [] },
+    cursorFocusKeys: [],
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: () => true,
+    flushAdvanced: vi.fn(),
+    run: async (action: () => Promise<void>) => action(),
+    session: { getSnapshot: () => ({ document: documentState }), commit },
+    setMessage: message,
+  } as unknown as Parameters<typeof ReviewTimelineBatchInspector>[0]['state'];
+  const render = () =>
+    act(() =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext value={group}>
+          <ReviewTimelineBatchInspector state={state} duration={6} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+  const clickClone = () =>
+    act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionClone"]'
+        )!
+        .click()
+    );
+  try {
+    render();
+    // 1. Batch delete refuses entire batch before any session mutation in Simple mode.
+    await act(async () => group.deleteAction.current!());
+    expect(commit).not.toHaveBeenCalled();
+    expect(documentState.edits).toHaveLength(2);
+    expect(group.clear).not.toHaveBeenCalled();
+    expect(message).toHaveBeenCalledExactlyOnceWith(
+      'gallery.videoReview.simpleConflictHiddenCutTransition'
+    );
+
+    // 2. Simple batch clone uses projected edit data so the cloned cut has no hidden transition.
+    message.mockClear();
+    await clickClone();
+    expect(commit).toHaveBeenCalledTimes(2);
+    const clonedCut = documentState.edits.find(
+      (edit) => edit.kind === 'cut' && edit.id !== 'cut-join'
+    );
+    expect(clonedCut).toMatchObject({ kind: 'cut', start: 1, end: 2 });
+    expect(
+      clonedCut && 'transition' in clonedCut ? clonedCut.transition : undefined
+    ).toBeUndefined();
+    expect(cutWithTransition.transition).toEqual({ type: 'dissolve', before: 0.25, after: 0.25 });
+
+    // 3. Simple batch clone refuses before any commit when the new cut would cover a hidden freeze.
+    commit.mockClear();
+    message.mockClear();
+    const hiddenFreeze: ReviewEdit = {
+      id: 'freeze-1',
+      kind: 'freeze',
+      start: 2.5,
+      end: 2.5,
+      requestedStart: 2.5,
+      requestedEnd: 2.5,
+      duration: 1,
+      frameTime: 2.46,
+      frameDuration: 0.04,
+    };
+    documentState.edits = [cutWithTransition, clonedCut!, speedEdit, hiddenFreeze];
+    render();
+    await clickClone();
+    expect(commit).not.toHaveBeenCalled();
+    expect(message).toHaveBeenCalledExactlyOnceWith(
+      'gallery.videoReview.simpleConflictHiddenFreeze'
+    );
+
+    // 4. Advanced mode preserves cut transitions on clone and permits batch deletion.
+    commit.mockClear();
+    message.mockClear();
+    advanced.ui.mode = 'advanced';
+    documentState.edits = [cutWithTransition, speedEdit];
+    render();
+    await clickClone();
+    const advancedClonedCut = documentState.edits.find(
+      (edit) => edit.kind === 'cut' && edit.id !== 'cut-join'
+    );
+    expect(advancedClonedCut).toMatchObject({
+      kind: 'cut',
+      start: 1,
+      end: 2,
+      transition: { type: 'dissolve', before: 0.25, after: 0.25 },
+    });
+    commit.mockClear();
+    await act(async () => group.deleteAction.current!());
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(documentState.edits.some((edit) => edit.id === 'cut-join')).toBe(false);
+    expect(documentState.edits.some((edit) => edit.id === 'speed-1')).toBe(false);
+    expect(group.clear).toHaveBeenCalledOnce();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('refuses Simple clone plans that shorten held result-domain music and allows non-hold music', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'basic';
+  // Freeze hold 0.5 (duration 1s), cut 1..2, and 2x speed 4..5 produce a 5.5s result timeline:
+  // 0..0.5 src, 0.5..1.5 hold, 1.5..2 src(0.5..1), 2..4 src(2..4), 4..4.5 speed(4..5), 4.5..5.5 src(5..6).
+  // Cloning cut 1..2 places a cut at 2..3 (not covering hold 0.5), shrinking the result to 4.5s.
+  const holdEdit: ReviewEdit = {
+    id: 'hold-1',
+    kind: 'freeze',
+    start: 0.5,
+    end: 0.5,
+    requestedStart: 0.5,
+    requestedEnd: 0.5,
+    duration: 1,
+    frameTime: 0.46,
+    frameDuration: 0.04,
+  };
+  const cutEdit: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speedEdit: ReviewEdit = {
+    id: 'speed-1',
+    kind: 'speed',
+    start: 4,
+    end: 5,
+    requestedStart: 4,
+    requestedEnd: 5,
+    rate: 2,
+    audio: 'speed',
+  };
+  // Overlaps hold 0.5..1.5 and runs to 5.5s, so it stays opaque result-domain audio and would be
+  // shortened from 4.5s to 3.5s when cut 1..2 is cloned to 2..3.
+  const heldMusicClip = {
+    id: 'music-held',
+    assetId: 'asset-music',
+    timelineStart: 1,
+    sourceOffset: 0,
+    duration: 4.5,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  };
+  // Non-hold result-domain music is safely anchored onto the source clock by canonical Cut replay.
+  const nonHoldMusicClip = {
+    id: 'music-free',
+    assetId: 'asset-music-free',
+    timelineStart: 0.5,
+    sourceOffset: 0,
+    duration: 1,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  };
+  const documentState = {
+    annotations: [],
+    canvasComments: [],
+    advancedContent: {
+      ...createQuickEditAdvancedContent(),
+      audio: {
+        ...createQuickEditAdvancedContent().audio,
+        music: [heldMusicClip],
+      },
+    },
+    edits: [holdEdit, cutEdit, speedEdit] as ReviewEdit[],
+  };
+  const commit = vi.fn(async (operation) => {
+    if (operation.target === 'edit' && operation.after)
+      documentState.edits = [...documentState.edits, operation.after];
+  });
+  const message = vi.fn();
+  const group = {
+    keys: ['edit:cut-1', 'edit:speed-1'],
+    clear: vi.fn(),
+    captureModified: () => false,
+    deleteAction: { current: null as (() => void) | null },
+  };
+  const state = {
+    activeSelection: { kind: 'edit', id: 'cut-1' } as ReviewSelection,
+    advanced,
+    snapshot: { document: documentState },
+    projected: { markers: [] },
+    cursorFocusKeys: [],
+    busy: false,
+    editing: { exporter: { phase: 'idle' } },
+    canStart: () => true,
+    flushAdvanced: vi.fn(),
+    run: async (action: () => Promise<void>) => action(),
+    session: { getSnapshot: () => ({ document: documentState }), commit },
+    setMessage: message,
+  } as unknown as Parameters<typeof ReviewTimelineBatchInspector>[0]['state'];
+  function CloneButton() {
+    return useContext(ReviewInspectorCloneContext);
+  }
+  try {
+    // 1. Single clone in Simple mode refuses before any session write.
+    act(() =>
+      root.render(
+        <ReviewTimelineCloneScope state={state} duration={6}>
+          <CloneButton />
+        </ReviewTimelineCloneScope>
+      )
+    );
+    await act(async () => host.querySelector<HTMLButtonElement>('button')!.click());
+    expect(commit).not.toHaveBeenCalled();
+    expect(documentState.edits).toHaveLength(3);
+    expect(message).toHaveBeenCalledExactlyOnceWith(
+      'gallery.videoReview.simpleConflictHiddenAdvancedItem'
+    );
+
+    // 2. Batch clone in Simple mode refuses entire plan before any session write (including speed copy).
+    message.mockClear();
+    act(() =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext value={group}>
+          <ReviewTimelineBatchInspector state={state} duration={6} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionClone"]'
+        )!
+        .click()
+    );
+    expect(commit).not.toHaveBeenCalled();
+    expect(documentState.edits).toHaveLength(3);
+    expect(message).toHaveBeenCalledExactlyOnceWith(
+      'gallery.videoReview.simpleConflictHiddenAdvancedItem'
+    );
+
+    // 3. Simple batch clone succeeds when only non-hold result-domain music is present.
+    message.mockClear();
+    documentState.edits = [cutEdit, speedEdit];
+    documentState.advancedContent = {
+      ...documentState.advancedContent,
+      audio: {
+        ...documentState.advancedContent.audio,
+        music: [nonHoldMusicClip],
+      },
+    };
+    act(() =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext value={group}>
+          <ReviewTimelineBatchInspector state={state} duration={6} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionClone"]'
+        )!
+        .click()
+    );
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(message).not.toHaveBeenCalled();
+    expect(documentState.edits).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'cut', start: 2, end: 3 }),
+        expect.objectContaining({ kind: 'speed', start: 5, end: 6 }),
+      ])
+    );
+
+    // 4. Advanced mode retains existing clone behavior even with hold-overlapping result music.
+    commit.mockClear();
+    message.mockClear();
+    advanced.ui.mode = 'advanced';
+    documentState.edits = [holdEdit, cutEdit, speedEdit];
+    documentState.advancedContent = {
+      ...documentState.advancedContent,
+      audio: {
+        ...documentState.advancedContent.audio,
+        music: [heldMusicClip],
+      },
+    };
+    act(() =>
+      root.render(
+        <ReviewTimelineMultiSelectionContext value={group}>
+          <ReviewTimelineBatchInspector state={state} duration={6} />
+        </ReviewTimelineMultiSelectionContext>
+      )
+    );
+    await act(async () =>
+      host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.timelineSelectionClone"]'
+        )!
+        .click()
+    );
+    expect(commit).toHaveBeenCalledTimes(2);
+    expect(message).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     host.remove();

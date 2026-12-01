@@ -1,5 +1,5 @@
 import { useAudioPresets } from '../../composition/audio-preset-resources/use-audio-presets';
-import { AudioPresetControls } from '../../ui/audio/preset-controls';
+import { ReviewAudioPresetControls, renderReviewAudioEffectAdd } from './audio-preset-drawer';
 import { AudioProcessingFields } from '../../ui/audio/processing-fields';
 import type { AudioProcessing } from '@sniptale/runtime-contracts/audio-effects';
 import type { QuickEditOriginalAudio } from '../../features/video/review/advanced/types';
@@ -52,6 +52,7 @@ export function ReviewOriginalSpeechPanel(
     onMasterVolumeChange(volume: number): void;
     masterDisabled: boolean;
     recognitionEnabled?: boolean;
+    readAuditionPosition?: (() => number) | undefined;
   }
 ) {
   const {
@@ -60,10 +61,17 @@ export function ReviewOriginalSpeechPanel(
     onMasterVolumeChange,
     masterDisabled,
     recognitionEnabled = true,
+    readAuditionPosition,
     ...speech
   } = props;
   const ownerKey = JSON.stringify(['gallery-original', props.original?.sourceAssetId]);
   const presets = useAudioPresets(ownerKey, masterAudio.audioProcessing);
+  const audition = props.original && {
+    asset: props.original.file,
+    start: () =>
+      props.selection?.start ?? readAuditionPosition?.() ?? props.mainVideo?.currentTime ?? 0,
+    ...(props.selection ? { end: props.selection.end } : {}),
+  };
   const volume = (applying: boolean) => (
     <NumericRow
       appearance="plain"
@@ -99,9 +107,10 @@ export function ReviewOriginalSpeechPanel(
             icon: SlidersHorizontal,
             content: (
               <>
-                <AudioPresetControls
+                <ReviewAudioPresetControls
                   key={ownerKey}
                   {...presets}
+                  audition={audition}
                   hasValue={!!masterAudio.audioProcessing}
                   disabled={masterDisabled || applying}
                   onApply={onProcessingChange}
@@ -109,6 +118,9 @@ export function ReviewOriginalSpeechPanel(
                 <AudioProcessingFields
                   key={props.original?.sourceAssetId}
                   createDefaultProcessing={presets.createDefaultProcessing}
+                  renderAdd={(controls) =>
+                    renderReviewAudioEffectAdd(controls, audition, masterAudio.audioProcessing)
+                  }
                   value={masterAudio.audioProcessing}
                   disabled={masterDisabled || applying}
                   onChange={onProcessingChange}
@@ -281,6 +293,13 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
     recognition.multimodal ? 'audio-instructions' : 'audio',
   ]);
   const disabled = recognition.running || recognition.selectionPending || !!consenting;
+  const modelError = recognition.configurationFailed
+    ? 'aiModal.modelCatalogFailed'
+    : recognition.selectionFailed
+      ? 'aiModal.modelSelectionSaveFailed'
+      : recognition.modelUnavailable
+        ? 'aiModal.modelSelectionUnavailable'
+        : null;
   const scope = recognitionSourceDisclosure(recognition, access);
   const label = translate(
     recognition.snapshot.autosaveEnabled
@@ -294,6 +313,25 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
           speech={recognition}
           onOpenModels={recognition.reloadModels}
         />
+        {modelError && (
+          <p
+            role="alert"
+            className={
+              recognition.configurationFailed || recognition.selectionFailed
+                ? 'review-text-form-alert'
+                : 'review-text-form-note'
+            }
+          >
+            {recognition.modelUnavailable && recognition.rememberedModelName ? (
+              <>
+                <bdi className="[overflow-wrap:anywhere]">
+                  {recognition.rememberedModelName}
+                </bdi>{' '}
+              </>
+            ) : null}
+            {translate(modelError)}
+          </p>
+        )}
         {!recognition.multimodal && (
           <SelectField
             label={translate('gallery.videoReview.recognitionGrouping')}
@@ -407,23 +445,10 @@ function RecognitionSettings({ recognition, access }: { recognition: Recognition
 }
 
 function RecognitionFeedback({ recognition }: { recognition: Recognition }) {
-  const modelError = recognition.configurationFailed
-    ? 'aiModal.modelCatalogFailed'
-    : recognition.selectionFailed
-      ? 'aiModal.modelSelectionSaveFailed'
-      : recognition.modelUnavailable
-        ? 'aiModal.modelSelectionUnavailable'
-        : null;
+  const hasModelError =
+    recognition.configurationFailed || recognition.selectionFailed || recognition.modelUnavailable;
   return (
     <>
-      {modelError && (
-        <p role="alert" className="text-xs">
-          {translate(modelError)}
-          {recognition.modelUnavailable && recognition.rememberedModelName
-            ? ` ${recognition.rememberedModelName}`
-            : ''}
-        </p>
-      )}
       {recognition.selectionPending && !recognition.running && (
         <p role="status" className="sr-only">
           {translate('common.states.saving')}
@@ -450,8 +475,8 @@ function RecognitionFeedback({ recognition }: { recognition: Recognition }) {
           )}
         </div>
       )}
-      {recognition.error && !modelError && (
-        <p role="alert" className="text-xs">
+      {recognition.error && !hasModelError && (
+        <p role="alert" className="review-text-form-alert">
           {translate(
             getAIProviderFailureKey(recognition.providerFailureReason) ??
               (recognition.error === 'too-large'
@@ -509,7 +534,7 @@ function RecognitionResult({ recognition, access }: { recognition: Recognition; 
         </p>
       )}
       {editor.error && (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="review-text-form-alert">
           {translate('gallery.videoReview.textFragmentInvalid')}
         </p>
       )}
@@ -672,6 +697,7 @@ export function ReviewSourceSpeechBinding({
   onEnableAdvanced?: (() => void) | undefined;
   media: {
     readVideo(): HTMLVideoElement | null;
+    readPosition?(): { sourceTime: number };
     pause(): void;
     seek(time: number, playing?: boolean): void;
   };
@@ -683,6 +709,9 @@ export function ReviewSourceSpeechBinding({
     <ReviewOriginalSpeechPanel
       renderInspectorSections={renderInspectorSections}
       recognitionEnabled={recognitionEnabled}
+      readAuditionPosition={() =>
+        media.readPosition?.().sourceTime ?? media.readVideo()?.currentTime ?? 0
+      }
       mainVideo={media.readVideo() ?? undefined}
       masterAudio={originalAudio}
       masterDisabled={disabled}

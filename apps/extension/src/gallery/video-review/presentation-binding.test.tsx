@@ -180,3 +180,36 @@ it('shows effective timing without committing opposite or dormant authored durat
   expect(changed.introControl!.media).toEqual(before.introControl!.media);
   expect(changed.introControl!.plain).toEqual({ ...before.introControl!.plain, audioFade: true });
 });
+
+it('keeps Beginning as the default and routes Ending commands only after its tab is selected', async () => {
+  editor.settings.outroControl = {
+    mode: 'media',
+    plain: editor.settings.fadeOut,
+    media: editor.settings.fadeOut,
+  };
+  const before = structuredClone(editor.settings);
+  await render();
+  const tab = (name: string) =>
+    host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.inspectorSectionNavigation"][data-variant="segmented"] ' +
+        `[role="tab"][aria-label="${name}"]`
+    )!;
+  expect(tab('Beginning').getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelector('section[aria-label="Beginning"]')).not.toBeNull();
+  expect(host.querySelector('section[aria-label="Ending"]')).toBeNull();
+  act(() => tab('Ending').click());
+  expect(tab('Ending').getAttribute('aria-selected')).toBe('true');
+  expect(host.querySelector('section[aria-label="Beginning"]')).toBeNull();
+  expect(editor.change).not.toHaveBeenCalled();
+  expect(editor.mode).not.toHaveBeenCalled();
+  expect(editor.choose).not.toHaveBeenCalled();
+  expect(editor.preview).not.toHaveBeenCalled();
+  act(() => button('From computer').click());
+  expect(editor.choose).toHaveBeenCalledExactlyOnceWith('outro', 'media', 'computer');
+  await act(async () => button('No effect').click());
+  const changed = vi.mocked(editor.change).mock.calls[0]![0];
+  if (!changed) throw new Error('Expected settings commit');
+  expect(changed.outroControl?.mode).toBe('none');
+  expect(changed.introControl).toEqual(before.introControl);
+  expect(changed.intro).toEqual(before.intro);
+});

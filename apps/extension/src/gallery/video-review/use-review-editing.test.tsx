@@ -31,6 +31,7 @@ function mount() {
   let args = {
     advancedState: {
       advanced: { ui: { mode: 'advanced' } },
+      readCurrent: () => ({ ui: { mode: 'advanced' } }),
       setZoom: vi.fn(),
       flush: vi.fn(async () => {}),
     },

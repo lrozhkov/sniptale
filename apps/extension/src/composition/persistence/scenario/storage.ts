@@ -6,10 +6,16 @@ import {
   SCENARIO_PROJECT_UNITS_STORE,
 } from '../infrastructure/indexed-db/core.stores';
 import type { ScenarioProjectEntry } from './contracts';
+import {
+  readUntilIndexedDbTransactionEnds,
+  type IndexedDbReadCompletion,
+} from '../infrastructure/indexed-db/transaction';
 import { parseScenarioProjectEntry } from './read-guards';
 import {
   encodeScenarioUnitStorage,
+  materializeScenarioCurrentUnits,
   materializeScenarioUnitStorage,
+  scenarioCurrentUnitKeys,
   sameScenarioStoredValue,
 } from './storage-units';
 
@@ -55,6 +61,27 @@ export async function readAllScenarioStorage(tx: {
     tx.objectStore(SCENARIO_PROJECT_HISTORY_STORE).getAll(),
     tx.objectStore(SCENARIO_PROJECT_UNITS_STORE).getAll(),
   ]);
+  return materializeScenarioRows(heads, rows, units);
+}
+
+/** Materialize selected heads with history from the same native transaction. */
+export async function materializeScenarioPage(
+  tx: {
+    objectStore(name: string): {
+      index(name: string): { getAll(range: IDBKeyRange): Promise<unknown[]> };
+    };
+  },
+  heads: unknown[],
+  range: IDBKeyRange
+): Promise<unknown[]> {
+  const [rows, units] = await Promise.all([
+    tx.objectStore(SCENARIO_PROJECT_HISTORY_STORE).index('projectId').getAll(range),
+    tx.objectStore(SCENARIO_PROJECT_UNITS_STORE).index('projectId').getAll(range),
+  ]);
+  return materializeScenarioRows(heads, rows, units);
+}
+
+function materializeScenarioRows(heads: unknown[], rows: unknown[], units: unknown[]): unknown[] {
   const grouped = new Map<string, unknown[]>();
   const groupedUnits = new Map<string, unknown[]>();
   const invalid: unknown[] = [];
@@ -187,21 +214,59 @@ export async function getScenarioStoredProject(
   return logical;
 }
 
+/**
+ * Reads the current unit-backed document for presentation. Legacy documents retain exact
+ * admission. This projection does not establish that the saved or editing history is intact.
+ */
+export async function getScenarioStoredCurrentDocument(
+  db: Parameters<typeof getScenarioStoredProject>[0],
+  id: string
+): Promise<unknown> {
+  const tx = db.transaction(
+    [SCENARIO_PROJECTS_STORE, SCENARIO_PROJECT_HISTORY_STORE, SCENARIO_PROJECT_UNITS_STORE],
+    'readonly'
+  );
+  return readUntilIndexedDbTransactionEnds(tx, async () => {
+    const head = await tx.objectStore(SCENARIO_PROJECTS_STORE).get(id);
+    if (!isRecord(head) || head['id'] !== id) return undefined;
+    const format = head['historyFormatVersion'];
+    const unitsStore = tx.objectStore(SCENARIO_PROJECT_UNITS_STORE);
+    if (format !== 2 && format !== 3) {
+      if (format !== 1 && Object.hasOwn(head, 'historyFormatVersion')) return undefined;
+      const [rows, units] = await Promise.all([
+        tx.objectStore(SCENARIO_PROJECT_HISTORY_STORE).index('projectId').getAll(id),
+        unitsStore.index('projectId').getAll(id),
+      ]);
+      return materializeScenarioUnitStorage(head, rows, units);
+    }
+    const keys = scenarioCurrentUnitKeys(head['project'], id);
+    if (!keys) return undefined;
+    const units = await Promise.all(keys.map((key) => unitsStore.get(key)));
+    const project = materializeScenarioCurrentUnits(head['project'], units, id);
+    if (!project) return undefined;
+    return {
+      id,
+      project,
+      createdAt: head['createdAt'],
+      updatedAt: head['updatedAt'],
+      lifecycle: head['lifecycle'],
+      workspaceRevision: head['workspaceRevision'],
+    };
+  });
+}
+
 /** Full graph readers retain both physical stores in one readonly snapshot. */
 export async function getAllScenarioStoredProjects(db: {
   transaction(
     stores: string[],
     mode: 'readonly'
-  ): {
+  ): IndexedDbReadCompletion & {
     objectStore(name: string): { getAll(): Promise<unknown[]> };
-    done: Promise<void>;
   };
 }): Promise<unknown[]> {
   const tx = db.transaction(
     [SCENARIO_PROJECTS_STORE, SCENARIO_PROJECT_HISTORY_STORE, SCENARIO_PROJECT_UNITS_STORE],
     'readonly'
   );
-  const logical = await readAllScenarioStorage(tx);
-  await tx.done;
-  return logical;
+  return readUntilIndexedDbTransactionEnds(tx, () => readAllScenarioStorage(tx));
 }

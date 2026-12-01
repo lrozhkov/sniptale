@@ -51,6 +51,7 @@ export function VoiceModelPreferences({
           >
             <div data-ui="settings.voice.transcription-model">
               <AIModelSelector
+                loading={models.loading}
                 models={models.transcription.models}
                 providers={models.transcription.providers}
                 selectedModelId={models.transcriptionSelectionId}
@@ -88,6 +89,7 @@ export function VoiceModelPreferences({
               <SettingsControlRow label={translate('settings.voiceInput.correctionModel')}>
                 <div data-ui="settings.voice.correction-model">
                   <AIModelSelector
+                    loading={models.loading}
                     models={models.correction.models}
                     providers={models.correction.providers}
                     selectedModelId={models.correctionSelectionId}

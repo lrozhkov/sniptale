@@ -31,9 +31,7 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
   const names = new Set<string>(betaV17Fixture.stores);
   const indexes = vi.fn();
   const puts = vi.fn();
-  const getAll = vi.fn(() => {
-    throw new Error('Upgrade must use native cursor backfill');
-  });
+  const getAll = vi.fn().mockResolvedValue([]);
   const openCursor = vi.fn().mockResolvedValue(null);
   const tx = {
     abort: vi.fn(),
@@ -126,10 +124,16 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
     ['kind', 'kind'],
     ['definitionId', 'definitionId'],
     [ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true }],
+    ['recordingSource', ['source.kind', 'source.recordingId']],
+    ['projectAssetSource', ['source.kind', 'source.projectAssetId']],
+    ['draftExpiry', ['__sniptaleDraftExpiryGroup', 'lifecycle.updatedAt', 'id']],
+    ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
+    ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
+    ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
+    ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
+    ['formatVersion', 'formatVersion'],
   ]);
-  await vi.waitFor(() =>
-    expect(openCursor).toHaveBeenCalledTimes(REFERENCE_INDEX_STORES.length + 4)
-  );
+  await vi.waitFor(() => expect(getAll).toHaveBeenCalledExactlyOnceWith(undefined, 128));
   expect(tx.objectStore.mock.calls).toEqual([
     [SYNC_OUTBOX_STORE],
     ...REFERENCE_INDEX_STORES.map((name) => [name]),
@@ -142,19 +146,26 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
     ['recording_events'],
     [VIDEO_ANIMATION_PACKAGES_STORE],
     [VIDEO_VISUAL_PREFERENCES_STORE],
+    ['media_library'],
+    ['media_library'],
+    ['video_projects'],
+    ['media_library'],
+    ['recordings'],
+    ['scenario_projects'],
+    ['video_workspaces'],
     ['schema_contracts'],
     ...REFERENCE_INDEX_STORES.slice(1).map((name) => [name]),
     ['video_workspaces'],
     ['video_workspace_history'],
     ['image_workspaces'],
     ['video_workspaces'],
+    ['media_library'],
   ]);
   expect(openCursor.mock.calls).toEqual(
     REFERENCE_INDEX_STORES.map(() => []).concat([[], [], [], []])
   );
   expect(puts.mock.calls.map(([contract]) => contract)).toEqual(CURRENT_SCHEMA_CONTRACTS);
   expect(db.deleteObjectStore).not.toHaveBeenCalled();
-  expect(getAll).not.toHaveBeenCalled();
   expect(tx.abort).not.toHaveBeenCalled();
 });
 

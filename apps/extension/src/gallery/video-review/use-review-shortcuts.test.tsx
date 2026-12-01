@@ -352,3 +352,191 @@ it('blocks repeats, IME, outside focus and mutations during busy/export states',
     vi.unstubAllGlobals();
   }
 });
+
+it('dispatches focused timeline tools and guards Ctrl/Cmd selection commands', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  host.dataset['ui'] = 'gallery.videoReview.dialog';
+  host.tabIndex = -1;
+  document.body.append(host);
+  const root = createRoot(host);
+  const toolOne = vi.fn();
+  const toolTwo = vi.fn();
+  const toolThree = vi.fn();
+  const duplicate = vi.fn();
+  const interval = vi.fn();
+  const remove = vi.fn();
+  function Harness({
+    pendingKeyPress = false,
+    duplicateAvailable = true,
+    duplicateDisabled = false,
+    intervalDisabled = false,
+    removeAvailable = true,
+    drawerOpen = false,
+  }: {
+    pendingKeyPress?: boolean;
+    duplicateAvailable?: boolean;
+    duplicateDisabled?: boolean;
+    intervalDisabled?: boolean;
+    removeAvailable?: boolean;
+    drawerOpen?: boolean;
+  }) {
+    useReviewEditorShortcuts({
+      commands: createReviewCommandFixture(() => ({ duration: 10, time: 2 })),
+      time: 2,
+      navigation: { start: 0, end: 10 },
+      seek: vi.fn(),
+      play: vi.fn(),
+      composerAnnotation: null,
+      pendingKeyPress,
+      busy: false,
+      exporterPhase: 'idle',
+      exporterAvailable: true,
+      boundaries: undefined,
+      run: async (action) => action(),
+      undo: async () => {},
+      redo: async () => {},
+      cancelDrawing: vi.fn(),
+      pointTool: vi.fn(),
+      remove,
+      addComment: vi.fn(),
+      toggleCut: vi.fn(),
+    });
+    return (
+      <>
+        <section data-ui="gallery.videoReview.timeline">
+          <div data-ui="gallery.videoReview.editingTools">
+            <button data-review-track-tool="" onClick={toolOne}>
+              One
+            </button>
+            <button data-review-track-tool="" disabled onClick={toolTwo}>
+              Two
+            </button>
+            <button data-review-track-tool="" onClick={toolThree}>
+              Three
+            </button>
+          </div>
+          <fieldset data-ui="gallery.videoReview.selectionActions">
+            <span data-selection-slot="interval">
+              <button disabled={intervalDisabled} onClick={interval}>
+                Interval
+              </button>
+            </span>
+            <span data-selection-slot="duplicate">
+              <button disabled className="review-selection-action-fallback">
+                Fallback
+              </button>
+              {duplicateAvailable ? (
+                <button
+                  data-selection-action="duplicate"
+                  disabled={duplicateDisabled}
+                  onClick={duplicate}
+                >
+                  Duplicate
+                </button>
+              ) : null}
+            </span>
+            <span data-selection-slot="delete">
+              {removeAvailable ? (
+                <button data-selection-action="delete" onClick={remove}>
+                  Delete
+                </button>
+              ) : null}
+            </span>
+          </fieldset>
+          <div
+            role="slider"
+            aria-valuenow={2}
+            data-ui="gallery.videoReview.timePlane"
+            tabIndex={0}
+          />
+        </section>
+        <aside data-ui="gallery.videoReview.inspector">
+          <button data-inspector-btn>Inspector</button>
+          <textarea />
+          {drawerOpen ? <section data-ui="gallery.videoReview.presetDrawer" /> : null}
+        </aside>
+      </>
+    );
+  }
+  const send = (target: EventTarget, key: string, options: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...options,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+  try {
+    act(() => root.render(<Harness />));
+    const plane = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timePlane"]')!;
+    const inspectorButton = host.querySelector<HTMLButtonElement>('[data-inspector-btn]')!;
+    const textarea = host.querySelector<HTMLTextAreaElement>('textarea')!;
+
+    // Digits work only in timeline, keep disabled slot position, accept AZERTY Shift+digit and Numpad.
+    expect(send(plane, '1', { code: 'Digit1' }).defaultPrevented).toBe(true);
+    expect(send(plane, '1', { code: 'Numpad1' }).defaultPrevented).toBe(true);
+    expect(send(plane, '1', { code: 'Digit1', shiftKey: true }).defaultPrevented).toBe(true);
+    expect(toolOne).toHaveBeenCalledTimes(3);
+    expect(send(plane, '2', { code: 'Digit2' }).defaultPrevented).toBe(false);
+    expect(toolTwo).not.toHaveBeenCalled();
+    expect(send(plane, '3', { code: 'Digit3' }).defaultPrevented).toBe(true);
+    expect(toolThree).toHaveBeenCalledTimes(1);
+
+    // Shifted punctuation, modifiers, repeat, IME/Process, outside timeline, and open drawer do not fire.
+    expect(send(plane, '!', { code: 'Digit1', shiftKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, '1', { code: 'Digit1', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, '1', { code: 'Digit1', metaKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, '1', { code: 'Digit1', altKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, '1', { code: 'Digit1', repeat: true }).defaultPrevented).toBe(false);
+    expect(send(plane, '1', { code: 'Digit1', isComposing: true }).defaultPrevented).toBe(false);
+    expect(send(plane, 'Process', { code: 'Digit1' }).defaultPrevented).toBe(false);
+    expect(send(inspectorButton, '1', { code: 'Digit1' }).defaultPrevented).toBe(false);
+    expect(toolOne).toHaveBeenCalledTimes(3);
+
+    // Ctrl/Cmd+D, Ctrl/Cmd+I (including non-Latin physical KeyD/KeyI) and Ctrl/Cmd+Backspace.
+    expect(send(inspectorButton, 'в', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(send(plane, 'd', { code: 'KeyD', metaKey: true, repeat: true }).defaultPrevented).toBe(
+      true
+    );
+    expect(duplicate).toHaveBeenCalledTimes(1);
+    expect(send(plane, 'ш', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(interval).toHaveBeenCalledTimes(1);
+    expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(true);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(send(plane, 'Delete', { ctrlKey: true, shiftKey: true }).defaultPrevented).toBe(false);
+    expect(send(textarea, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(send(textarea, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(duplicate).toHaveBeenCalledTimes(1);
+
+    // Absent/disabled slots do not consume browser chords.
+    act(() =>
+      root.render(<Harness duplicateAvailable={false} intervalDisabled removeAvailable={false} />)
+    );
+    expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, 'i', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    act(() => root.render(<Harness duplicateDisabled />));
+    expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+
+    // Pending keyboard draft and open preset drawer block new shortcuts without consuming browser Ctrl+D.
+    act(() => root.render(<Harness pendingKeyPress />));
+    expect(send(plane, '1', { code: 'Digit1' }).defaultPrevented).toBe(false);
+    expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, 'i', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    act(() => root.render(<Harness drawerOpen />));
+    expect(send(plane, '1', { code: 'Digit1' }).defaultPrevented).toBe(false);
+    expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, 'i', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    expect(toolOne).toHaveBeenCalledTimes(3);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});

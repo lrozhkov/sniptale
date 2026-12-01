@@ -47,6 +47,7 @@ const mediaHubStoreMocks = vi.hoisted(() => ({
   saveRecordingTelemetryMock: vi.fn(),
   saveScreenshotMediaAssetMock: vi.fn(),
   saveWebSnapshotMediaAssetMock: vi.fn(),
+  setMediaLibraryOriginalClaimMock: vi.fn(),
   updateMediaLibraryEntryMock: vi.fn(),
   withMediaHubWriteGuardMock: vi.fn(),
 }));
@@ -61,6 +62,7 @@ vi.mock('../../composition/persistence/media-library/index', async (importOrigin
   addMediaLibraryEntryTags: mediaHubStoreMocks.addMediaLibraryEntryTagsMock,
   deleteMediaLibraryAsset: mediaHubStoreMocks.deleteMediaLibraryAssetMock,
   saveScreenshotMediaAsset: mediaHubStoreMocks.saveScreenshotMediaAssetMock,
+  setMediaLibraryOriginalClaim: mediaHubStoreMocks.setMediaLibraryOriginalClaimMock,
   updateMediaLibraryEntry: mediaHubStoreMocks.updateMediaLibraryEntryMock,
 }));
 
@@ -307,6 +309,26 @@ describe('media-hub-store recording and asset save flows', () => {
 });
 
 describe('media-hub-store metadata mutation flows', () => {
+  it('publishes the exact original after a changed claim and skips unchanged or refused claims', async () => {
+    const { setMediaOriginalClaim } = await importMediaHubStoreModule();
+    const witness = { id: 'asset-1', createdAt: 1, lifecycleUpdatedAt: 2, originalSaveId: null };
+    const mutation = mediaHubStoreMocks.setMediaLibraryOriginalClaimMock;
+    mutation
+      .mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false)
+      .mockRejectedValueOnce(new Error('The original changed.'));
+
+    await setMediaOriginalClaim(witness, true);
+    await setMediaOriginalClaim(witness, true);
+    await expect(setMediaOriginalClaim(witness, false)).rejects.toThrow('The original changed.');
+
+    expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).toHaveBeenCalledExactlyOnceWith(
+      'update',
+      [witness.id],
+      'media-metadata'
+    );
+  });
+
   it('updates and deletes media entries, including batched deletes', async () => {
     const { deleteMediaLibraryAssetsBatchSafely, updateMediaLibraryEntrySafely } =
       await importMediaHubStoreModule();
@@ -337,7 +359,8 @@ describe('media-hub-store metadata mutation flows', () => {
     expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).toHaveBeenNthCalledWith(
       1,
       'update',
-      ['asset-1']
+      ['asset-1'],
+      'media-metadata'
     );
     expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).toHaveBeenNthCalledWith(
       2,

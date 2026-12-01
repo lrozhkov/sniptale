@@ -28,6 +28,7 @@ function useTextReplacementModels(active: boolean) {
     models: selection.configuration?.models ?? [],
     providers: selection.configuration?.providers ?? [],
     selectedModelId: selection.modelId,
+    loading: selection.configuration === null && !selection.configurationFailed,
     failed: selection.configurationFailed,
     pending: selection.selectionPending,
     unavailable: selection.selectionUnavailable,

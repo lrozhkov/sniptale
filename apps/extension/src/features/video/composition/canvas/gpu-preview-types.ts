@@ -12,6 +12,23 @@ export type GpuPreviewPaintSource = {
   height: number;
   paint: EffectRuntimeGpuPaint;
 };
+export type GpuPreviewSpotlightDimRegion = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+/** Compositor-only single-spotlight aperture and exact byte coverage table; never an external paint descriptor. */
+export type GpuPreviewSpotlightDimSource = {
+  kind: 'spotlight-dim';
+  width: number;
+  height: number;
+  aperture: HTMLCanvasElement;
+  region: GpuPreviewSpotlightDimRegion;
+  table: Uint32Array;
+  lutBytes: Uint8ClampedArray;
+  outside: number;
+};
 type Request = Parameters<GpuPreviewRenderer['render']>[0];
 
 /** A retained scene description becomes a GPU render target, never a CPU-composited screenshot. */
@@ -26,7 +43,12 @@ export interface GpuPreviewGroup {
 
 /** A layer borrows its source through completion; inverse maps output logical points to its plane. */
 export interface GpuPreviewLayer {
-  source: Raster | VideoFrame | GpuPreviewGroup | GpuPreviewPaintSource;
+  source:
+    | Raster
+    | VideoFrame
+    | GpuPreviewGroup
+    | GpuPreviewPaintSource
+    | GpuPreviewSpotlightDimSource;
   rect: CameraSpatialRect;
   inverse: QuickEditHomography;
   /** Hard rectangles partition adjoining source planes; exterior contours retain antialiasing. */
@@ -56,7 +78,15 @@ export interface GpuPreviewLayer {
   };
   blend?: 'over' | 'add' | 'mask' | 'erase' | 'screen' | 'atop';
   /** Source-plane processing precedes camera, masks, and independent overlay layers. */
-  imageFilters?: { stack: SourceImageFilterStack; logical: Size; projectTime?: number | undefined };
+  imageFilters?: {
+    stack: SourceImageFilterStack;
+    logical: Size;
+    projectTime?: number | undefined;
+    /** Stable identity shared only by clones of the same retained decoded sample. */
+    reuseToken?: object | undefined;
+    /** Narrow reuse scope: default GL endpoint single-Sharpen vs live Freeze static program. */
+    reuseMode?: 'gl-sharpen' | 'static-program' | undefined;
+  };
   cssFilter?: { blur?: number; brightness?: number; saturate?: number };
   tint?: readonly [number, number, number, number];
   /** Coverage of the destination operation, not a mask in the source plane. */
@@ -76,6 +106,16 @@ export interface GpuPreviewRenderer {
    * or drawn, and no frame slot or output surface is acquired.
    */
   preparePipelines?(args: Pick<Request, 'output' | 'logical' | 'layers' | 'signal'>): Promise<void>;
+  /**
+   * Validates, loads, and compiles one packaged GL transition shader without acquiring
+   * a frame slot, uploading lookup textures, or sampling pixels.
+   */
+  prepareGlTransition?(selection: GlTransitionSelection, signal: AbortSignal): Promise<void>;
+  /**
+   * Advisory background warm-up of the ordinary source-over raster effects pipeline on this device.
+   * Defers compilation to a later task without acquiring a frame slot, encoding lock, or surface.
+   */
+  warmRasterEffectsPipeline?(): void;
   /**
    * The caller leases a nonfront canvas and publishes matching geometry after completion.
    * Offscreen mode moves completed GPU images into a fixed-size HTML bitmaprenderer.

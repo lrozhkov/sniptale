@@ -431,3 +431,27 @@ it('forces release of a fading graph on engine disposal and cancels its pending 
     vi.useRealTimers();
   }
 });
+
+it('reports nativeDryMuted on readActiveClock only while original processing holds the dry GainNode at zero', () => {
+  vi.stubGlobal('AudioContext', Context);
+  const engine = createReviewAudioEngine(document.createElement('video'))!;
+  const context = contexts[0]!;
+  context.currentTime = 3;
+  expect(engine.readActiveClock?.()?.nativeDryMuted).toBe(false);
+  engine.setOriginalProcessing!(true);
+  const dryGate = context.gains[2]!;
+  expect(dryGate.gain.value).toBe(0);
+  expect(engine.readActiveClock?.()?.nativeDryMuted).toBe(true);
+  dryGate.gain.value = 0.25;
+  expect(engine.readActiveClock?.()?.nativeDryMuted).toBe(false);
+  dryGate.gain.value = 0;
+  expect(engine.readActiveClock?.()?.nativeDryMuted).toBe(true);
+  engine.setOriginalProcessing!(false);
+  expect(dryGate.gain.value).toBe(1);
+  expect(engine.readActiveClock?.()?.nativeDryMuted).toBe(false);
+  engine.dispose();
+
+  const detached = createReviewAudioEngine(null)!;
+  expect(detached.readActiveClock?.()?.nativeDryMuted).toBe(false);
+  detached.dispose();
+});

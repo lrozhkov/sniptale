@@ -1,3 +1,4 @@
+import { createGlTransitionSelection, GL_TRANSITIONS } from '../../project/transition/gl-catalog';
 import { withReviewTrackEnabled } from './track-controls';
 import { resolveQuickEditEffectiveFeatures } from './effective';
 import { createSourceImageFilter } from '../../../image-filters/contract';
@@ -731,7 +732,9 @@ it('refuses unsupported source filters and declared historical versions without 
   for (const schemaVersion of [1, 2, 29])
     expect(loadQuickEditAdvancedContentState({ ...content, schemaVersion })).toBeNull();
   const older = { ...createQuickEditAdvancedContent(), schemaVersion: 29 };
-  expect(loadQuickEditAdvancedContentState(older)?.schemaVersion).toBe(35);
+  expect(loadQuickEditAdvancedContentState(older)?.schemaVersion).toBe(
+    QUICK_EDIT_ADVANCED_SCHEMA_VERSION
+  );
 });
 
 it.each(['keyboard', 'mouse'] as const)(
@@ -763,4 +766,490 @@ it('does not revive the other explicitly enabled family when restoring a legacy 
   expect(next.actionsEnabled).toBe(true);
   const muted = withReviewTrackEnabled(next, 'keyboard', false);
   expect(resolveQuickEditEffectiveFeatures(muted).actionsApplied).toBe(false);
+});
+
+describe('sourceStyles persistence validation', () => {
+  const validStyle = (id: string, start: number, end: number) => ({
+    id,
+    start,
+    end,
+    visualAnchor: [{ start, end, offset: 0, rate: 1 }],
+    background: {
+      enabled: true as const,
+      type: 'solid' as const,
+      color: '#112233ff',
+      layout: { padding: 24, cornerRadius: 12 },
+      rememberedImage: { assetId: 'project-asset:bg-remembered', imageFit: 'cover' as const },
+    },
+    windowHeader: {
+      kind: 'application' as const,
+      style: 'macos' as const,
+      theme: 'dark' as const,
+      title: 'Clip',
+      url: '',
+      faviconEnabled: false,
+    },
+    sourceFilters: { version: 1 as const, filters: [createSourceImageFilter('blur', 'blur')] },
+  });
+
+  it('round-trips adjacent sourceStyles and keeps legacy documents without fabricated intervals', () => {
+    const legacy = { ...createQuickEditAdvancedContent(), schemaVersion: 36 };
+    const loadedLegacy = loadQuickEditAdvancedContentState(legacy);
+    expect(loadedLegacy?.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+    expect(loadedLegacy?.sourceStyles).toBeUndefined();
+
+    const styleA = validStyle('style-a', 1, 4);
+    const styleB = {
+      id: 'style-b',
+      start: 4,
+      end: 7,
+      visualAnchor: [{ start: 4, end: 7, offset: 0, rate: 1 }],
+      background: { enabled: false as const },
+    };
+    const content = {
+      ...createQuickEditAdvancedContent(),
+      sourceStyles: [styleA, styleB],
+    };
+    const parsed = loadQuickEditAdvancedContentState(JSON.parse(JSON.stringify(content)));
+    expect(parsed).toEqual(content);
+    expect(
+      loadQuickEditAdvancedState({ ...content, ui: createQuickEditAdvancedState().ui })
+        ?.sourceStyles
+    ).toEqual(content.sourceStyles);
+  });
+
+  it('rejects historical schema versions, missing anchors, overlapping spans, and malformed payloads', () => {
+    const base = createQuickEditAdvancedContent();
+    const styleA = validStyle('style-a', 1, 4);
+
+    for (const schemaVersion of [2, 30, 36]) {
+      expect(
+        loadQuickEditAdvancedContentState({ ...base, schemaVersion, sourceStyles: [styleA] })
+      ).toBeNull();
+    }
+
+    const { visualAnchor: _missing, ...unanchored } = styleA;
+    const freezeSpanA = {
+      id: 'f-a',
+      start: 4,
+      end: 5,
+      visualAnchor: [{ start: 0, end: 1, offset: 0, rate: 1, freezeId: 'f1', sourceTime: 4 }],
+      background: { enabled: false },
+    };
+    const freezeSpanOverlap = {
+      id: 'f-b',
+      start: 4.5,
+      end: 5.5,
+      visualAnchor: [{ start: 0.5, end: 1.5, offset: 0, rate: 1, freezeId: 'f1', sourceTime: 4 }],
+      background: { enabled: false },
+    };
+
+    for (const badStyles of [
+      null,
+      'not-an-array',
+      [unanchored],
+      [{ ...styleA, visualAnchor: [] }],
+      [{ ...styleA, id: ' bad ' }],
+      [{ ...styleA, start: -1 }],
+      [{ ...styleA, start: 4, end: 4 }],
+      [{ ...styleA, start: 5, end: 4 }],
+      [
+        {
+          ...styleA,
+          start: 1,
+          end: 7,
+          visualAnchor: [
+            { start: 1, end: 4, offset: 0, rate: 1 },
+            { start: 3, end: 6, offset: 3, rate: 1 },
+          ],
+        },
+      ],
+      [styleA, { ...validStyle('style-a', 5, 6) }],
+      [styleA, validStyle('overlap', 3.5, 6)],
+      [freezeSpanA, freezeSpanOverlap],
+      [{ ...styleA, background: { enabled: true, type: 'invalid' } }],
+      [{ ...styleA, sourceFilters: { version: 2, filters: [] } }],
+    ]) {
+      const raw = { ...base, sourceStyles: badStyles };
+      const before = structuredClone(raw);
+      expect(loadQuickEditAdvancedContentState(raw)).toBeNull();
+      expect(raw).toEqual(before);
+    }
+  });
+
+  it('validates dense 512-style imports, enforces the 512 cap, and catches late or epsilon-bridged conflicts', () => {
+    const base = createQuickEditAdvancedContent();
+    const jitter = 5e-8;
+    const dense = Array.from({ length: 512 }, (_, i) => {
+      let offset = 0;
+      const visualAnchor = Array.from({ length: 8 }, (_, k) => {
+        const slot = k * 512 + i;
+        const start = slot > 0 && k % 2 === 1 ? slot - jitter : slot;
+        const end = slot + 1;
+        const span =
+          k % 4 === 3
+            ? { start, end, offset, rate: 1, freezeId: `f-${k}`, sourceTime: 10 }
+            : { start, end, offset, rate: 1 };
+        offset += end - start;
+        return span;
+      });
+      return {
+        id: `dense-${i}`,
+        start: 0,
+        end: offset,
+        visualAnchor,
+        background: { enabled: false as const },
+      };
+    });
+
+    const parsedDense = loadQuickEditAdvancedContentState({ ...base, sourceStyles: dense });
+    expect(parsedDense?.sourceStyles).toHaveLength(512);
+
+    // 513th non-overlapping style exceeds the collection cap.
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        sourceStyles: [...dense, validStyle('dense-512', 50_000, 50_001)],
+      })
+    ).toBeNull();
+
+    // Late conflict in the final style's last span against the first style.
+    const lateConflict = dense.map((style, index) =>
+      index === 511
+        ? {
+            ...style,
+            visualAnchor: [
+              ...style.visualAnchor.slice(0, -1),
+              {
+                start: 0.25,
+                end: 0.75,
+                offset: style.visualAnchor.at(-1)!.offset,
+                rate: 1,
+              },
+            ],
+          }
+        : style
+    );
+    expect(loadQuickEditAdvancedContentState({ ...base, sourceStyles: lateConflict })).toBeNull();
+
+    // Tiny <= eps interval cannot hide a longer overlap across styles or inside one style.
+    const tiny = 5e-8;
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        sourceStyles: [
+          {
+            id: 'wide',
+            start: 0,
+            end: 10,
+            visualAnchor: [{ start: 0, end: 10, offset: 0, rate: 1 }],
+            background: { enabled: false },
+          },
+          {
+            id: 'sliver',
+            start: 5,
+            end: 5 + tiny,
+            visualAnchor: [{ start: 5, end: 5 + tiny, offset: 0, rate: 1 }],
+            background: { enabled: false },
+          },
+          {
+            id: 'late',
+            start: 5 + tiny,
+            end: 8,
+            visualAnchor: [{ start: 5 + tiny, end: 8, offset: 0, rate: 1 }],
+            background: { enabled: false },
+          },
+        ],
+      })
+    ).toBeNull();
+
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        sourceStyles: [
+          {
+            id: 'internal-bridged',
+            start: 0,
+            end: 13,
+            visualAnchor: [
+              { start: 0, end: 10, offset: 0, rate: 1 },
+              { start: 5, end: 5 + tiny, offset: 10, rate: 1 },
+              { start: 5 + tiny, end: 8, offset: 10 + tiny, rate: 1 },
+            ],
+            background: { enabled: false },
+          },
+        ],
+      })
+    ).toBeNull();
+  });
+});
+
+describe('focus keyframes and cursor-motion per-point easing persistence (v38)', () => {
+  it('round-trips focus keys and per-point cursor easing in v38 and rejects them in v37', () => {
+    const base = createQuickEditAdvancedContent();
+    const zoomWithKeys = {
+      ...zoomRegion('zk', 1, 5),
+      enter: { type: 'ease-in-out' as const, duration: 0.3 },
+      exit: { type: 'ease-in-out' as const, duration: 0.3 },
+      keys: [
+        {
+          id: 'k0',
+          at: 0,
+          family: 'zoom' as const,
+          transition: 'linear' as const,
+          transform: { scale: 1.5, centerX: 0.25, centerY: 0.25 },
+        },
+        {
+          id: 'k1',
+          at: 1,
+          family: 'zoom' as const,
+          transform: { scale: 2.5, centerX: 0.75, centerY: 0.75 },
+        },
+      ],
+    };
+    const cursorMotionWithPointEasing = {
+      id: 'cm-1',
+      start: 1,
+      end: 5,
+      enabled: true,
+      shape: 'arrow' as const,
+      size: 48,
+      color: '#111111',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth' as const,
+      points: [
+        { id: 'p0', at: 0, x: 0.1, y: 0.2, easing: 'hold' as const },
+        { id: 'p1', at: 0.5, x: 0.5, y: 0.5, easing: 'linear' as const },
+        { id: 'p2', at: 1, x: 0.9, y: 0.8 },
+      ],
+    };
+
+    const withKeys = {
+      ...base,
+      zoom: { enabled: true, regions: [zoomWithKeys] },
+      cursorMotions: [cursorMotionWithPointEasing],
+    };
+    expect(loadQuickEditAdvancedContentState(JSON.parse(JSON.stringify(withKeys)))).toEqual(
+      withKeys
+    );
+    expect(
+      loadQuickEditAdvancedState(
+        JSON.parse(JSON.stringify({ ...withKeys, ui: createQuickEditAdvancedState().ui }))
+      )?.zoom.regions[0]?.keys
+    ).toEqual(zoomWithKeys.keys);
+
+    // v37 documents without v38 features load cleanly and upgrade to current schemaVersion.
+    expect(loadQuickEditAdvancedContentState({ ...base, schemaVersion: 37 })?.schemaVersion).toBe(
+      QUICK_EDIT_ADVANCED_SCHEMA_VERSION
+    );
+
+    // v37 documents carrying v38 focus keys or per-point cursor easing are refused.
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        schemaVersion: 37,
+        zoom: { enabled: true, regions: [zoomWithKeys] },
+      })
+    ).toBeNull();
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        schemaVersion: 37,
+        cursorMotions: [cursorMotionWithPointEasing],
+      })
+    ).toBeNull();
+
+    // Rejects simultaneous keys and enabled legacy 3D spatialMotion.
+    expect(
+      loadQuickEditAdvancedContentState({
+        ...base,
+        zoom: {
+          enabled: true,
+          regions: [
+            {
+              ...zoomRegion('d3', 1, 5),
+              effect: '3d' as const,
+              spatialMotion: {
+                enabled: true,
+                easing: 'linear' as const,
+                end: { enabled: true, rotateX: 10, rotateY: 0, rotateZ: 0, strength: 0.5 },
+              },
+              keys: [
+                {
+                  id: 'd0',
+                  at: 0,
+                  family: '3d' as const,
+                  perspective: { enabled: true, rotateX: 5, rotateY: 0, rotateZ: 0, strength: 0.5 },
+                },
+              ],
+            },
+          ],
+        },
+      })
+    ).toBeNull();
+  });
+});
+
+describe('sourceStyles inheritance and Enter/Exit transitions persistence (v39)', () => {
+  const glSelection = createGlTransitionSelection(GL_TRANSITIONS[0]!.name)!;
+  const legacyStyle = {
+    id: 'legacy-style',
+    start: 1,
+    end: 3,
+    visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+    background: { enabled: false as const },
+  };
+
+  it('round-trips v39 inherit flags and Enter/Exit transitions while preserving v37/v38 legacy styles', () => {
+    const base = createQuickEditAdvancedContent();
+    const inheritingWithTransitions = {
+      id: 'inherit-all',
+      start: 0,
+      end: 2,
+      visualAnchor: [{ start: 0, end: 2, offset: 0, rate: 1 }],
+      inherit: {
+        background: true as const,
+        windowHeader: true as const,
+        sourceFilters: true as const,
+      },
+      enter: { type: 'dissolve' as const, duration: 0.35 },
+      exit: { type: 'fade-black' as const, duration: 0.5, color: '#112233ff' },
+    };
+    const partialCustomGl = {
+      id: 'partial-gl',
+      start: 2,
+      end: 5,
+      visualAnchor: [{ start: 2, end: 5, offset: 0, rate: 1 }],
+      inherit: { sourceFilters: true as const },
+      background: { enabled: false as const },
+      enter: {
+        type: 'gl' as const,
+        duration: 0.75,
+        selection: glSelection,
+        easing: 'EASE_IN_OUT' as const,
+      },
+      exit: {
+        type: 'gl' as const,
+        duration: 60,
+        selection: glSelection,
+        easing: 'LINEAR' as const,
+      },
+    };
+    const content = {
+      ...base,
+      sourceStyles: [inheritingWithTransitions, partialCustomGl],
+    };
+    const parsed = loadQuickEditAdvancedContentState(JSON.parse(JSON.stringify(content)));
+    expect(parsed).toEqual(content);
+    expect(
+      loadQuickEditAdvancedState(
+        JSON.parse(JSON.stringify({ ...content, ui: createQuickEditAdvancedState().ui }))
+      )?.sourceStyles
+    ).toEqual(content.sourceStyles);
+
+    // v37 and v38 full-override styles continue to load cleanly and upgrade to v39.
+    for (const schemaVersion of [37, 38]) {
+      const loaded = loadQuickEditAdvancedContentState({
+        ...base,
+        schemaVersion,
+        sourceStyles: [legacyStyle],
+      });
+      expect(loaded?.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+      expect(loaded?.sourceStyles).toEqual([legacyStyle]);
+    }
+  });
+
+  it('rejects v39 sourceStyle fields under pre-v39 schemas and refuses contradictory or invalid payloads', () => {
+    const base = createQuickEditAdvancedContent();
+    const withInherit = {
+      id: 'inh',
+      start: 1,
+      end: 3,
+      visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+      inherit: { background: true as const },
+    };
+    const withEnter = {
+      ...legacyStyle,
+      enter: { type: 'dissolve' as const, duration: 0.4 },
+    };
+    const withExit = {
+      ...legacyStyle,
+      exit: { type: 'fade-black' as const, duration: 0.4, color: '#000000' },
+    };
+
+    for (const schemaVersion of [37, 38]) {
+      for (const style of [withInherit, withEnter, withExit]) {
+        expect(
+          loadQuickEditAdvancedContentState({ ...base, schemaVersion, sourceStyles: [style] })
+        ).toBeNull();
+      }
+    }
+
+    const header = {
+      kind: 'application' as const,
+      style: 'macos' as const,
+      theme: 'dark' as const,
+      title: 'T',
+      url: '',
+      faviconEnabled: false,
+    };
+    const filters = { version: 1 as const, filters: [createSourceImageFilter('blur', 'blur')] };
+
+    for (const badStyle of [
+      // Missing custom background when background is not inherited.
+      { id: 'no-bg', start: 1, end: 3, visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }] },
+      {
+        id: 'no-bg-with-other-inherit',
+        start: 1,
+        end: 3,
+        visualAnchor: [{ start: 1, end: 3, offset: 0, rate: 1 }],
+        inherit: { windowHeader: true },
+      },
+      // Contradictory inherit flag + authored family payload.
+      { ...legacyStyle, inherit: { background: true } },
+      { ...legacyStyle, inherit: { windowHeader: true }, windowHeader: header },
+      { ...legacyStyle, inherit: { sourceFilters: true }, sourceFilters: filters },
+      // Invalid inherit shapes / non-true values / empty / unknown keys.
+      { ...legacyStyle, inherit: {} },
+      { ...legacyStyle, inherit: null },
+      { ...legacyStyle, inherit: { background: false } },
+      { ...legacyStyle, inherit: { windowHeader: 1 } },
+      { ...legacyStyle, inherit: { extra: true } },
+      // Invalid Enter/Exit transitions.
+      { ...legacyStyle, enter: { type: 'dissolve', duration: 0 } },
+      { ...legacyStyle, enter: { type: 'dissolve', duration: -0.5 } },
+      { ...legacyStyle, exit: { type: 'dissolve', duration: 60.01 } },
+      { ...legacyStyle, exit: { type: 'dissolve', duration: Number.NaN } },
+      { ...legacyStyle, enter: { type: 'wipe', duration: 0.5 } },
+      { ...legacyStyle, enter: { type: 'fade-black', duration: 0.5, color: 'red' } },
+      { ...legacyStyle, enter: { type: 'dissolve', duration: 0.5, before: 0.25 } },
+      { ...legacyStyle, enter: { type: 'dissolve', duration: 0.5, extra: true } },
+      {
+        ...legacyStyle,
+        enter: { type: 'gl', duration: 0.5, selection: glSelection, easing: 'EASE_IN' },
+      },
+      {
+        ...legacyStyle,
+        exit: {
+          type: 'gl',
+          duration: 0.5,
+          selection: { ...glSelection, name: 'does_not_exist' },
+          easing: 'LINEAR',
+        },
+      },
+      {
+        ...legacyStyle,
+        exit: {
+          type: 'gl',
+          duration: 0.5,
+          selection: glSelection,
+          easing: 'LINEAR',
+          color: '#000000',
+        },
+      },
+    ]) {
+      expect(loadQuickEditAdvancedContentState({ ...base, sourceStyles: [badStyle] })).toBeNull();
+    }
+  });
 });

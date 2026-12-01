@@ -17,7 +17,7 @@ import {
   useSyncExternalStore,
   type KeyboardEvent,
 } from 'react';
-import { Copy, Move, Trash2 } from 'lucide-react';
+import { AlertTriangle, Copy, Move, RotateCcw, Trash2 } from 'lucide-react';
 import { type AnimationTemplate } from '@sniptale/runtime-contracts/animation-template';
 import {
   applyEffectControlPreset,
@@ -35,7 +35,10 @@ import {
   TextareaField,
   ToggleField,
 } from '../../ui/compact-inspector-controls';
-import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import type {
+  ReviewAnnotationEffect,
+  ReviewAnnotationEffectSnapshot,
+} from '../../features/video/review/annotation-effects/types';
 import { resolveReviewAnnotationEffectControls } from '../../features/video/review/annotation-effects/layout';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
 import {
@@ -56,7 +59,13 @@ import {
 } from './annotation-effects-geometry';
 import type { useReviewAnnotationEffects } from './annotation-effects-editor';
 import { AnnotationNumeric, annotationNumericScrub } from './annotation-effects-numeric';
-import { reviewAnnotationPresetId } from './annotation-effects-presets';
+import {
+  reviewAnnotationHistoryPresetId,
+  reviewAnnotationPresetId,
+} from './annotation-effects-presets';
+import { ReviewPresetField } from './preset-drawer';
+import { ReviewAnnotationAppearancePreview, ReviewAnnotationPresetPreview } from './preset-preview';
+import { EffectCatalogPreviewProvider } from '../../ui/effect-catalog-preview';
 
 type Editor = ReturnType<typeof useReviewAnnotationEffects>;
 type Patch = Partial<Omit<ReviewAnnotationEffect, 'id' | 'snapshotId' | 'order'>>;
@@ -67,10 +76,16 @@ function isOutlineDimension(templateId: string, controlId: string): boolean {
     case 'sniptale-frame':
       return controlId === 'stroke' || controlId === 'radius';
     case 'sniptale-corners':
-    case 'sniptale-arrow':
       return controlId === 'stroke';
+    case 'sniptale-arrow':
+      return controlId === 'stroke' || controlId === 'radius';
     case 'sniptale-leader-labels':
-      return controlId === 'lineWidth';
+      return controlId === 'lineWidth' || controlId === 'radius' || controlId === 'markerSize';
+    case 'sniptale-chapters':
+    case 'sniptale-title':
+      return controlId === 'radius' || controlId === 'accentWidth';
+    case 'sniptale-lower-third':
+      return controlId === 'radius';
     default:
       return false;
   }
@@ -81,6 +96,8 @@ type Props = {
   id: string;
   source: string | undefined;
   sourceDigest?: string | undefined;
+  snapshot?: ReviewAnnotationEffectSnapshot | undefined;
+  history?: Parameters<typeof reviewAnnotationHistoryPresetId>[3];
   duration: number;
   busy: boolean;
 };
@@ -107,8 +124,39 @@ export function ReviewAnnotationInspector(props: Props) {
       ? placement
       : props.editor.previewLane?.instances.find((item) => item.id === props.id);
   if (!instance) return null;
-  if (!document)
-    return <div role="alert">{translate('gallery.videoReview.annotationSourceMissing')}</div>;
+  if (!document) {
+    const disabled = props.busy || props.editor.pending;
+    return (
+      <div data-ui="gallery.videoReview.annotationInspector">
+        <ReviewInspectorSections
+          sections={[
+            {
+              id: 'missing',
+              label: translate('gallery.videoReview.annotationName'),
+              icon: AlertTriangle,
+              content: (
+                <div className="review-inspector-notice" role="alert">
+                  {translate('gallery.videoReview.annotationSourceMissing')}
+                </div>
+              ),
+            },
+            reviewInspectorActions(
+              <ReviewButton
+                selectionAction="delete"
+                label={translate('gallery.videoReview.deleteSelected')}
+                className={reviewDeleteButtonClassName}
+                disabled={disabled}
+                onClick={() => props.editor.remove(instance.id)}
+              >
+                <Trash2 size={16} aria-hidden="true" />
+                <span>{translate('gallery.videoReview.deleteSelected')}</span>
+              </ReviewButton>
+            ),
+          ]}
+        />
+      </div>
+    );
+  }
   return (
     <AnnotationParameters
       {...props}
@@ -205,6 +253,7 @@ function AnnotationParameters(
 
   const sdkSections = annotationSdkSections({
     document,
+    sourceDigest: props.sourceDigest,
     instance,
     values,
     locale,
@@ -222,6 +271,8 @@ function AnnotationParameters(
         editor={editor}
         locale={locale}
         disabled={disabled}
+        history={props.history}
+        snapshot={props.snapshot}
       />
     );
     const appearance = sdkSections.findIndex((section) => section.id === 'sdk:appearance');
@@ -269,6 +320,14 @@ function AnnotationParameters(
       icon: effectControlRootIcon('appearance'),
       content: enabled,
     });
+  const boundControls = new Set(
+    document.objectLayout?.handles?.flatMap((handle) => [handle.xControl, handle.yControl]) ?? []
+  );
+  const appearanceResetControls = document.controls.filter(
+    (control) =>
+      !boundControls.has(control.id) &&
+      resolveEffectControlGroup(control.group, document.controlGroups) === 'appearance'
+  );
   const sections = [
     ...sdkSections.filter((section) => section.id === 'sdk:content'),
     {
@@ -309,7 +368,7 @@ function AnnotationParameters(
             }}
           />
           {!converted && (
-            <div role="status">
+            <div className="review-inspector-notice" role="status">
               {translate('gallery.videoReview.annotationAttachmentUnavailable')}
             </div>
           )}
@@ -364,6 +423,28 @@ function AnnotationParameters(
     ...sdkSections.filter((section) => section.id !== 'sdk:content'),
     reviewInspectorActions(
       <>
+        {appearanceResetControls.length > 0 ? (
+          <ReviewButton
+            selectionAction="reset"
+            label={translate('gallery.videoReview.annotationReset')}
+            className={reviewTextButtonClassName}
+            disabled={disabled}
+            onClick={() => {
+              const defaults = Object.fromEntries(
+                appearanceResetControls.map((control) => [
+                  control.id,
+                  resolveEffectControlDefault(control, locale),
+                ])
+              );
+              editor.change(instance.id, (current) => ({
+                controls: { ...current.controls, ...defaults },
+              }));
+            }}
+          >
+            <RotateCcw size={16} aria-hidden="true" />
+            <span>{translate('gallery.videoReview.annotationReset')}</span>
+          </ReviewButton>
+        ) : null}
         <ReviewButton
           selectionAction="duplicate"
           label={translate('gallery.videoReview.annotationDuplicate')}
@@ -390,7 +471,7 @@ function AnnotationParameters(
   return (
     <div data-ui="gallery.videoReview.annotationInspector">
       {editor.failure && (
-        <div role="alert">
+        <div className="review-inspector-notice" role="alert">
           {translate(
             editor.failure === 'unsupported'
               ? 'gallery.videoReview.annotationEffectsUnsupported'
@@ -413,6 +494,7 @@ function AnnotationParameters(
 
 function annotationSdkSections(props: {
   document: AnimationTemplate;
+  sourceDigest: string | undefined;
   instance: ReviewAnnotationEffect;
   values: Record<string, string | number>;
   locale: string;
@@ -453,7 +535,7 @@ function annotationSdkSections(props: {
     label: label(group),
     icon: effectControlRootIcon(group),
     content: (
-      <div className="flex min-w-0 flex-col gap-2">
+      <div className="flex min-w-0 flex-col gap-1">
         <EffectControlTree
           document={document}
           parentId={group}
@@ -476,6 +558,7 @@ function annotationSdkSections(props: {
               <AnnotationControl
                 key={control.id}
                 document={document}
+                sourceDigest={props.sourceDigest}
                 control={control}
                 instance={instance}
                 value={values[control.id] ?? resolveEffectControlDefault(control, locale)}
@@ -500,41 +583,50 @@ function AnnotationPreset(props: {
   editor: Editor;
   locale: string;
   disabled: boolean;
+  history: Props['history'];
+  snapshot: Props['snapshot'];
 }) {
   const { document, instance, editor, locale, disabled } = props;
+  const matched = reviewAnnotationPresetId(
+    document,
+    editor.lane?.instances.find((item) => item.id === instance.id)?.controls ?? instance.controls,
+    locale
+  );
+  const options = (document.controlPresets ?? []).map((preset) => ({
+    value: preset.id,
+    label: resolveEffectLocaleText(preset.label, locale),
+    categories: [resolveEffectLocaleText(preset.theme.label, locale)],
+  }));
+  const chosen =
+    matched || reviewAnnotationHistoryPresetId(document, instance, locale, props.history) || null;
   return (
-    <SelectField
-      className={reviewSelectFieldClassName}
+    <ReviewPresetField
       label={translate('gallery.videoReview.annotationPresets')}
-      value={reviewAnnotationPresetId(
-        document,
-        editor.lane?.instances.find((item) => item.id === instance.id)?.controls ??
-          instance.controls,
-        locale
-      )}
+      value={chosen}
+      reapply={chosen !== matched}
       disabled={disabled}
-      options={[
-        { value: '', label: translate('gallery.videoReview.annotationCustomPreset') },
-        ...(document.controlPresets ?? []).map((preset) => ({
-          value: preset.id,
-          label: [
-            resolveEffectLocaleText(preset.theme.label, locale),
-            resolveEffectLocaleText(preset.label, locale),
-          ].join(' · '),
-        })),
-      ]}
-      onChange={(id) =>
-        id &&
+      options={options}
+      PreviewProvider={EffectCatalogPreviewProvider}
+      renderPreview={({ value }) => (
+        <ReviewAnnotationAppearancePreview
+          document={document}
+          locale={locale}
+          preset={value}
+          snapshot={props.snapshot}
+        />
+      )}
+      onChange={({ value }) => {
         editor.change(instance.id, (current) => ({
-          controls: applyEffectControlPreset(document, current.controls, id),
-        }))
-      }
+          controls: applyEffectControlPreset(document, current.controls, value),
+        }));
+      }}
     />
   );
 }
 
 type AnnotationControlProps = {
   document: AnimationTemplate;
+  sourceDigest: string | undefined;
   control: ControlDefinition;
   instance: ReviewAnnotationEffect;
   value: string | number;
@@ -573,6 +665,37 @@ function AnnotationControl(props: AnnotationControlProps) {
     const next = patch(value);
     if (next) props.preview(next);
   };
+  if (
+    control.options &&
+    control.options.length > 1 &&
+    resolveEffectControlGroup(control.group, props.document.controlGroups) === 'animation'
+  ) {
+    return (
+      <ReviewPresetField
+        label={label}
+        value={JSON.stringify(props.value)}
+        disabled={disabled}
+        options={control.options.map((option) => ({
+          value: JSON.stringify(option.value),
+          label: resolveEffectLocaleText(option.label, props.locale),
+          controlValue: option.value,
+        }))}
+        renderPreview={({ controlValue }, playing) => (
+          <ReviewAnnotationPresetPreview
+            template={props.document.id}
+            sourceDigest={props.sourceDigest}
+            control={control.id}
+            value={controlValue}
+            playing={playing}
+          />
+        )}
+        onChange={({ controlValue }) => {
+          preview(controlValue);
+          props.commit();
+        }}
+      />
+    );
+  }
   if (control.options?.length)
     return (
       <EffectControlChoices
@@ -595,6 +718,11 @@ function AnnotationControl(props: AnnotationControlProps) {
       control.max !== undefined &&
       !bound;
     const authoredSlider = control.presentation === 'slider' && !outlineDimension;
+    const compactGeometry =
+      !authoredSlider &&
+      resolveEffectControlGroup(control.group, props.document.controlGroups) === 'geometry' &&
+      control.min !== undefined &&
+      control.max !== undefined;
     const range = authoredSlider ? effectControlSliderRange(control, value) : control;
     const layout = props.document.objectLayout;
     const handle = layout?.handles?.find(
@@ -628,7 +756,7 @@ function AnnotationControl(props: AnnotationControlProps) {
             ? 'field'
             : undefined
         }
-        stepperPlacement={outlineDimension ? 'sides' : undefined}
+        stepperPlacement={outlineDimension || compactGeometry ? 'sides' : undefined}
         patch={patch}
         scrub={
           authoredSlider

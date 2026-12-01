@@ -205,6 +205,14 @@ it('budgets ordered native text rasters for both transition endpoints and pendin
   expect(plan.maximumManagedBytes - plain.maximumManagedBytes).toBe(
     dimensions.backing.width * dimensions.backing.height * 4 * 8
   );
+  title.attachment = 'content';
+  const mixed = reviewGpuPreviewAllocation(titled, dimensions, 2);
+  const canonicalBytes = dimensions.canonical.width * dimensions.canonical.height * 4;
+  const backingBytes = dimensions.backing.width * dimensions.backing.height * 4;
+  expect(mixed.maximumCanvases - plan.maximumCanvases).toBe(8);
+  expect(mixed.maximumManagedBytes - plan.maximumManagedBytes).toBe(
+    8 * canonicalBytes + 4 * (canonicalBytes + backingBytes)
+  );
   titled.annotationEffects.lane.enabled = false;
   expect(reviewGpuPreviewAllocation(titled, dimensions, 2)).toEqual(plain);
 });

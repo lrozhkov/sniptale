@@ -1,3 +1,10 @@
+/** Signals that an admitted presentation frame became obsolete before drawing. */
+export class ReviewObsoletePresentation extends DOMException {
+  constructor(message = 'Presentation frame became obsolete before draw.') {
+    super(message, 'AbortError');
+  }
+}
+
 /** A scheduler-owned value. Publication must copy or independently retain its front frame. */
 interface ReviewPresentationLease<T> {
   value: T;
@@ -33,6 +40,12 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
   maximumInFlight?(scene: Scene): 1 | 2 | 3 | 4;
   /** Opt in only when preparation and capture retain one immutable gesture frame packet. */
   canCoalesceInteraction?(previous: Scene, next: Scene): boolean;
+  /** Opt in only when every active playing request is provably unchanged on the next scene. */
+  canAdoptPlayingScene?(
+    previous: Scene,
+    next: Scene,
+    active: readonly ReviewPresentationRequest<Scene>[]
+  ): boolean;
   requestTick(callback: () => void, phase?: ReviewPresentationTickPhase): number;
   cancelTick(id: number): void;
   now(): number;
@@ -48,7 +61,8 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
   capture(
     prepared: Prepared,
     time: number,
-    signal: AbortSignal
+    signal: AbortSignal,
+    request?: ReviewPresentationRequest<Scene>
   ): ReviewPresentationLease<Captured> | Promise<ReviewPresentationLease<Captured>>;
   render(
     prepared: Prepared,
@@ -56,7 +70,11 @@ interface Dependencies<Scene, Prepared, Captured, Completed> {
     request: ReviewPresentationRequest<Scene>,
     signal: AbortSignal
   ): ReviewPresentationLease<Completed> | Promise<ReviewPresentationLease<Completed>>;
-  publish(completed: Completed, request: ReviewPresentationRequest<Scene>): void | false;
+  publish(
+    completed: Completed,
+    request: ReviewPresentationRequest<Scene>,
+    fromPreviousScene?: boolean
+  ): void | false;
   onError(error: unknown): void;
 }
 
@@ -106,16 +124,21 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
 ) {
   let state: ReviewPresentationState<Scene> | null = null;
   let pending: ReviewPresentationState<Scene> | null = null;
-  const active = new Map<AbortController, number>();
+  const active = new Map<
+    AbortController,
+    { epoch: number; sceneVersion: number; request: ReviewPresentationRequest<Scene> }
+  >();
   let publicationTail: Promise<void> | null = null;
   let publication: (() => void) | null = null;
   let tick: number | null = null;
   let epoch = 0;
+  let sceneVersion = 0;
   let disposed = false;
   let failed = false;
   let lastPublished = -Infinity;
   let lastAdmitted = -Infinity;
   let publishedEpoch = -1;
+  let publishedSceneVersion = -1;
   const current = (version: number) => !disposed && !failed && state?.visible && epoch === version;
   // Browser frame clocks can round a 30 FPS interval to 33.3 ms.
   const due = (since: number) =>
@@ -138,10 +161,15 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         // A paused request is one-shot: wait until it can publish before consuming it.
         const admissionClock = state.playing || state.interacting ? lastAdmitted : lastPublished;
         const capacity =
-          state.playing && !state.interacting && publishedEpoch === epoch
+          state.playing &&
+          !state.interacting &&
+          publishedEpoch === epoch &&
+          publishedSceneVersion === sceneVersion
             ? (dependencies.maximumInFlight?.(state.scene) ?? 1)
             : 1;
-        const draining = [...active.values()].some((version) => version !== epoch);
+        const draining = [...active.values()].some(
+          (entry) => entry.epoch !== epoch || entry.sceneVersion !== sceneVersion
+        );
         if (!draining && active.size < capacity && pending) {
           const clocked =
             state.playing && !state.interacting && !!dependencies.fillPlaybackDeadlines?.();
@@ -167,16 +195,8 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
     capacity: 1 | 2 | 3 | 4
   ) => {
     const version = epoch;
+    const admittedSceneVersion = sceneVersion;
     const controller = new AbortController();
-    active.set(controller, version);
-    const predecessor = publicationTail;
-    let finishPublicationOrder!: () => void;
-    const ordering = new Promise<void>((resolve) => {
-      finishPublicationOrder = resolve;
-    });
-    publicationTail = ordering;
-    // Deadline intake can run every display tick. Its cadence must not advance the ordinary phase.
-    lastAdmitted = clocked ? dependencies.now() : advanceClock(lastAdmitted);
     const request: ReviewPresentationRequest<Scene> = {
       scene: description.scene,
       generation: description.generation,
@@ -187,6 +207,15 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
       time: description.pausedTime,
       ...(capacity === 3 || capacity === 4 ? { deadlineSlots: capacity } : {}),
     };
+    active.set(controller, { epoch: version, sceneVersion: admittedSceneVersion, request });
+    const predecessor = publicationTail;
+    let finishPublicationOrder!: () => void;
+    const ordering = new Promise<void>((resolve) => {
+      finishPublicationOrder = resolve;
+    });
+    publicationTail = ordering;
+    // Deadline intake can run every display tick. Its cadence must not advance the ordinary phase.
+    lastAdmitted = clocked ? dependencies.now() : advanceClock(lastAdmitted);
     let prepared: ReviewPresentationLease<Prepared> | undefined;
     let captured: ReviewPresentationLease<Captured> | undefined;
     let completed: ReviewPresentationLease<Completed> | undefined;
@@ -199,7 +228,12 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         : description.pausedTime;
       if (!Number.isFinite(request.time)) throw new Error('Invalid presentation time');
       if (!current(version) || dependencies.canCapture?.(request) === false) return;
-      const capture = dependencies.capture(prepared.value, request.time, controller.signal);
+      const capture = dependencies.capture(
+        prepared.value,
+        request.time,
+        controller.signal,
+        request
+      );
       captured = capture instanceof Promise ? await capture : capture;
       if (!current(version)) return;
       completed = await dependencies.render(
@@ -233,11 +267,16 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         });
         if (!current(version)) return;
       }
-      if (dependencies.publish(completed.value, request) === false) return;
+      if (
+        dependencies.publish(completed.value, request, admittedSceneVersion !== sceneVersion) ===
+        false
+      )
+        return;
       if (current(version)) {
         lastPublished = ready === undefined ? advanceClock(lastPublished) : dependencies.now();
         const firstPublication = publishedEpoch !== version;
         publishedEpoch = version;
+        if (admittedSceneVersion === sceneVersion) publishedSceneVersion = admittedSceneVersion;
         if (
           firstPublication &&
           dependencies.allowPreparedPlayingFrames &&
@@ -247,6 +286,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
           cancelTick();
       }
     } catch (error) {
+      if (error instanceof ReviewObsoletePresentation) return;
       if (current(version)) {
         failed = true;
         for (const request of active.keys()) request.abort();
@@ -281,6 +321,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   const invalidate = () => {
     if (disposed) return;
     epoch++;
+    sceneVersion++;
     failed = false;
     for (const request of active.keys()) request.abort();
     cancelTick();
@@ -289,7 +330,7 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
   };
   return {
     update(next: ReviewPresentationState<Scene>) {
-      if (disposed) return;
+      if (disposed) return false;
       if (next.frameRate !== null && (!Number.isFinite(next.frameRate) || next.frameRate <= 0))
         throw new Error('Invalid presentation frame rate');
       const changed =
@@ -316,19 +357,45 @@ export function createReviewPreviewPresentation<Scene, Prepared, Captured, Compl
         state.detailedPaused === next.detailedPaused &&
         state.pausedTime === next.pausedTime &&
         dependencies.canCoalesceInteraction?.(state.scene, next.scene);
+      const adopting =
+        changed &&
+        !coalescing &&
+        !failed &&
+        !!state &&
+        state.visible &&
+        next.visible &&
+        state.playing &&
+        next.playing &&
+        !state.interacting &&
+        !next.interacting &&
+        state.frameRate === next.frameRate &&
+        state.detailedPaused === next.detailedPaused &&
+        publishedEpoch === epoch &&
+        [...active.values()].every((entry) => entry.epoch === epoch) &&
+        !!dependencies.canAdoptPlayingScene?.(
+          state.scene,
+          next.scene,
+          [...active.values()].map((entry) => entry.request)
+        );
       state = { ...next };
       if (changed) {
         if (coalescing) {
           pending = state;
           schedule();
+        } else if (adopting) {
+          sceneVersion++;
+          pending = state;
+          schedule();
         } else invalidate();
       }
+      return adopting;
     },
     invalidate,
     dispose() {
       if (disposed) return;
       disposed = true;
       epoch++;
+      sceneVersion++;
       for (const request of active.keys()) request.abort();
       pending = null;
       state = null;

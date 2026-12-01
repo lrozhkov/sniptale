@@ -119,6 +119,16 @@ it('rejects MIME-correct corrupt bytes before browser image decode', async () =>
   expect(decoded.createImageBitmap).not.toHaveBeenCalled();
 });
 
+it('refuses a WebP lossless chunk with a bad signature before decoding', async () => {
+  const decoded = stubDecodedImage(640, 480);
+  const bytes = new Uint8Array(await createWebp('VP8L', 640, 480).arrayBuffer());
+  bytes[20] = 0;
+  await expect(
+    validateWebSnapshotScreenshotBlob(new Blob([bytes], { type: 'image/webp' }))
+  ).rejects.toThrow('Web snapshot screenshot is invalid.');
+  expect(decoded.createImageBitmap).not.toHaveBeenCalled();
+});
+
 it('rejects oversized screenshot bytes before browser image decode', async () => {
   const decoded = stubDecodedImage(1, 1);
   const oversized = { size: MAX_SCREENSHOT_BYTES + 1, type: 'image/png' } as Blob;

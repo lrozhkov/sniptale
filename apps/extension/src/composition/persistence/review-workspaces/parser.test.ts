@@ -1,14 +1,20 @@
+import { QUICK_EDIT_ADVANCED_SCHEMA_VERSION } from '../../../features/video/review/advanced/types';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { expect, it } from 'vitest';
 import {
   createQuickEditAdvancedContent,
   createQuickEditAdvancedState,
 } from '../../../features/video/review/advanced/defaults';
-import { inspectVideoWorkspace, parseVideoWorkspace } from './parser';
+import {
+  inspectVideoWorkspace,
+  parseVideoWorkspace,
+  prepareCanonicalVideoWorkspaceAppend,
+} from './parser';
 import {
   replayReviewHistory,
   reviewAdvancedContentBaseline,
 } from '../../../features/video/review/document';
+import { buildReviewTimeMap } from '../../../features/video/review/timeline';
 
 function workspace() {
   return {
@@ -403,4 +409,1245 @@ it('keeps transient history admission equivalent for current, redo and refused g
 it('keeps the compatibility parser usable as a direct array callback', () => {
   const input = workspace();
   expect([input].map(parseVideoWorkspace)).toEqual([inspectVideoWorkspace(input).workspace]);
+});
+
+it.each([2, 3])(
+  'reopens legacy Cut -> edited textClip history at cursor %s including redo tail without before-mismatch',
+  async (cursor) => {
+    const { createReviewAnnotationTextClip } =
+      await import('../../../features/video/review/annotation-effects/text-animation');
+    const { buildReviewTimeMap } = await import('../../../features/video/review/timeline');
+    const base = createQuickEditAdvancedContent();
+    const clip = createReviewAnnotationTextClip('t1', 'Old', 4, 7, 0);
+    const withClip = {
+      ...base,
+      annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+    };
+    const cut = {
+      id: 'legacy-cut',
+      kind: 'cut' as const,
+      start: 1,
+      end: 2,
+      requestedStart: 1,
+      requestedEnd: 2,
+    };
+    const afterCut = {
+      ...withClip,
+      audio: { ...withClip.audio, voiceoverSegments: buildReviewTimeMap(10, [cut]) },
+    };
+    const edited = {
+      ...afterCut,
+      annotationEffects: {
+        ...afterCut.annotationEffects,
+        textClips: [{ ...clip, text: 'Edited' }],
+      },
+    };
+    const raw = {
+      ...workspace(),
+      formatVersion: 3,
+      project: {
+        name: 'Retained project',
+        lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+      },
+      cursor,
+      history: [
+        { id: 'op0', at: 1, target: 'advancedContent', before: base, after: withClip },
+        {
+          id: 'op1',
+          at: 2,
+          target: 'edit',
+          before: null,
+          after: cut,
+          preserveFocusAnchors: true,
+          preserveUnderCuts: true,
+          preserveVisualAnchors: true,
+          preserveVoiceoverAnchors: true,
+          preserveTextAnchors: true,
+          preserveResultText: true,
+          normalizeVoiceoverTempo: true,
+        },
+        { id: 'op2', at: 3, target: 'advancedContent', before: afterCut, after: edited },
+      ],
+    };
+    const original = structuredClone(raw);
+    const result = inspectVideoWorkspace(raw);
+    expect(result.failure).toBeNull();
+    expect(result.workspace).not.toBeNull();
+    expect(result.workspace?.history.map((op) => op.id)).toEqual(['op0', 'op1', 'op2']);
+    const op1 = result.workspace?.history[1];
+    expect(op1?.target).toBe('edit');
+    if (op1?.target === 'edit') expect(op1.preserveAnnotationTextAnchors).toBeUndefined();
+    const reopenedClip = result.document?.advancedContent.annotationEffects?.textClips?.[0];
+    expect(reopenedClip?.visualAnchor).toBeUndefined();
+    expect(reopenedClip && 'visualAnchor' in reopenedClip).toBe(false);
+    expect(reopenedClip?.text).toBe(cursor === 3 ? 'Edited' : 'Old');
+    expect(raw).toEqual(original);
+  }
+);
+
+it('enforces projected text work on portable baselines, redo tails, and disjoint scalar layouts', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../../features/video/review/annotation-effects/text-animation');
+  const full = 'Д'.repeat(4096);
+  const a = {
+    ...createReviewAnnotationTextClip('a', full, 4, 8, 0),
+    visualAnchor: [{ start: 4, end: 8, offset: 0, rate: 1 }],
+  };
+  const b = createReviewAnnotationTextClip('b', full, 0, 4, 1);
+  const c = createReviewAnnotationTextClip('c', full, 0, 4, 2);
+  const bLater = createReviewAnnotationTextClip('b-later', full, 4, 8, 1);
+  const cLater = createReviewAnnotationTextClip('c-later', full, 4, 8, 2);
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 0,
+    end: 4,
+    requestedStart: 0,
+    requestedEnd: 4,
+  };
+  const project = {
+    name: 'Retained project',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const base = createQuickEditAdvancedState();
+  const baseContent = reviewAdvancedContentBaseline(base);
+
+  // 1. Over-budget raw complete baseline (formatVersion 4, empty history) is rejected without leaking text.
+  const overAdvanced = {
+    ...base,
+    annotationEffects: { enabled: true, instances: [], textClips: [a, b, c] },
+  };
+  const overBaseline = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: overAdvanced,
+    baseline: {
+      annotations: [],
+      edits: [cut],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(overAdvanced),
+    },
+    history: [],
+    cursor: 0,
+  });
+  expect(overBaseline.workspace).toBeNull();
+  expect(overBaseline.failure).toMatchObject({ check: 'history-replay', reason: 'text-invalid' });
+  expect(JSON.stringify(overBaseline.failure)).not.toContain('Д');
+
+  // 2. Over-budget operation in inactive redo tail (cursor 1 of 2) is rejected.
+  const withValidClips = {
+    ...baseContent,
+    annotationEffects: { enabled: true, instances: [], textClips: [a, b, c] },
+  };
+  const overRedo = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 3,
+    project,
+    cursor: 1,
+    history: [
+      { id: 'op0', at: 1, target: 'advancedContent', before: baseContent, after: withValidClips },
+      {
+        id: 'op1',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-1',
+          kind: 'speed',
+          start: 0,
+          end: 8,
+          requestedStart: 0,
+          requestedEnd: 8,
+          rate: 2,
+          audio: 'mute',
+        },
+      },
+    ],
+  });
+  expect(overRedo.workspace).toBeNull();
+  expect(overRedo.failure).toMatchObject({
+    check: 'history-replay',
+    reason: 'text-invalid',
+    operationIndex: 1,
+    target: 'edit',
+  });
+
+  // 3. Disjoint projected layout ([0,4) vs [4,8)) with overlapping stored scalars [4,8] is admitted.
+  const disjointAdvanced = {
+    ...base,
+    annotationEffects: { enabled: true, instances: [], textClips: [a, bLater, cLater] },
+  };
+  const admitted = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: disjointAdvanced,
+    baseline: {
+      annotations: [],
+      edits: [cut],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(disjointAdvanced),
+    },
+    history: [],
+    cursor: 0,
+  });
+  expect(admitted.failure).toBeNull();
+  expect(admitted.document?.advancedContent.annotationEffects?.textClips).toEqual([
+    a,
+    bLater,
+    cLater,
+  ]);
+});
+
+it('gates preserveAnnotationTextAnchors and textClip visualAnchor on raw schema v43 envelopes', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../../features/video/review/annotation-effects/text-animation');
+  const project = {
+    name: 'Retained project',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const baseV43 = createQuickEditAdvancedState();
+  const baseV42 = { ...baseV43, schemaVersion: 42 };
+  const baseContentV43 = reviewAdvancedContentBaseline(baseV43);
+  const baseContentV42 = { ...baseContentV43, schemaVersion: 42 };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const flaggedCutOp = {
+    id: 'op-flagged-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+    preserveVisualAnchors: true as const,
+    preserveAnnotationTextAnchors: true as const,
+  };
+  const legacyCutOp = {
+    id: 'op-legacy-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+  };
+  const unanchoredClip = createReviewAnnotationTextClip('t1', 'Legacy', 4, 7, 0);
+  const anchoredClip = {
+    ...unanchoredClip,
+    visualAnchor: [{ start: 4, end: 7, offset: 0, rate: 1 }],
+  };
+
+  // 1. Valid pre-flag v42 workspace (format 4 complete baseline + unapplied redo) loads cleanly.
+  const validV42 = {
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: {
+      ...baseV42,
+      annotationEffects: { enabled: true, instances: [], textClips: [unanchoredClip] },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: {
+        ...baseContentV42,
+        annotationEffects: { enabled: true, instances: [], textClips: [unanchoredClip] },
+      },
+    },
+    history: [legacyCutOp],
+    cursor: 0,
+  };
+  const validV42Copy = structuredClone(validV42);
+  const admittedV42 = inspectVideoWorkspace(validV42);
+  expect(admittedV42.failure).toBeNull();
+  expect(admittedV42.workspace?.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+  expect(admittedV42.workspace?.baseline?.advancedContent.schemaVersion).toBe(
+    QUICK_EDIT_ADVANCED_SCHEMA_VERSION
+  );
+  expect(validV42).toEqual(validV42Copy);
+
+  // 2. Reject preserveAnnotationTextAnchors under raw v42 envelope even with no textClips (active or redo).
+  for (const cursor of [0, 1]) {
+    const oldAdvanced = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseV42,
+      history: [flaggedCutOp],
+      cursor,
+    });
+    expect(oldAdvanced.workspace).toBeNull();
+    expect(oldAdvanced.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+  }
+
+  // 3. Reject preserveAnnotationTextAnchors when raw advanced is omitted (legacy format 1).
+  const { advanced: _omittedAdvanced, ...withoutAdvanced } = workspace();
+  const missingAdvanced = inspectVideoWorkspace({
+    ...withoutAdvanced,
+    formatVersion: 1,
+    history: [flaggedCutOp],
+    cursor: 1,
+  });
+  expect(missingAdvanced.workspace).toBeNull();
+  expect(missingAdvanced.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+
+  // 4. Reject preserveAnnotationTextAnchors when complete baseline raw schemaVersion is 42.
+  const oldBaseline = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: baseV43,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baseContentV42,
+    },
+    history: [flaggedCutOp],
+    cursor: 1,
+  });
+  expect(oldBaseline.workspace).toBeNull();
+  expect(oldBaseline.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+
+  // 5. Reject textClip visualAnchor under raw v42 in advanced or redo history operation.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: {
+        ...baseV42,
+        annotationEffects: { enabled: true, instances: [], textClips: [anchoredClip] },
+      },
+      history: [],
+      cursor: 0,
+    }).workspace
+  ).toBeNull();
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseV43,
+      history: [
+        {
+          id: 'op-old-anchor',
+          at: 1,
+          target: 'advancedContent',
+          before: baseContentV42,
+          after: {
+            ...baseContentV42,
+            annotationEffects: { enabled: true, instances: [], textClips: [anchoredClip] },
+          },
+        },
+      ],
+      cursor: 0,
+    }).workspace
+  ).toBeNull();
+
+  // 6. Admit preserveAnnotationTextAnchors under raw v43 envelope even with zero textClips.
+  const validV43 = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: baseV43,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: baseContentV43,
+    },
+    history: [flaggedCutOp],
+    cursor: 1,
+  });
+  expect(validV43.failure).toBeNull();
+  expect(validV43.workspace?.history[0]).toMatchObject({
+    id: 'op-flagged-cut',
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  });
+});
+
+it('rejects flag-only preserveAnnotationTextAnchors without preserveVisualAnchors as history-operation', () => {
+  const project = {
+    name: 'Retained project',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const baseV43 = createQuickEditAdvancedState();
+  const baseV42 = { ...baseV43, schemaVersion: 42 };
+  const flagOnlyCutOp = {
+    id: 'op-flag-only-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: {
+      id: 'cut-1',
+      kind: 'cut' as const,
+      start: 1,
+      end: 2,
+      requestedStart: 1,
+      requestedEnd: 2,
+    },
+    preserveAnnotationTextAnchors: true as const,
+  };
+  for (const advanced of [baseV43, baseV42]) {
+    const rejected = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced,
+      history: [flagOnlyCutOp],
+      cursor: 1,
+    });
+    expect(rejected.workspace).toBeNull();
+    expect(rejected.failure).toMatchObject({
+      check: 'history-operation',
+      reason: 'invalid',
+      operationIndex: 0,
+    });
+  }
+});
+
+it('refuses non-canonical text anchors and excess projected work across v43 import, replay, and append', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../../features/video/review/annotation-effects/text-animation');
+  const project = {
+    name: 'Bounded projection',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const baseV43 = createQuickEditAdvancedState();
+  const baseContent = reviewAdvancedContentBaseline(baseV43);
+  const full = 'Д'.repeat(4096);
+  const repeatedSpans = [
+    { start: 0, end: 2, offset: 0, rate: 1 },
+    { start: 0, end: 2, offset: 2, rate: 1 },
+  ];
+
+  // 1. Overlapping physical spans are rejected at parser admission even when disabled or blank.
+  for (const clip of [
+    {
+      ...createReviewAnnotationTextClip('dup-on', 'Title', 0, 4, 0),
+      visualAnchor: repeatedSpans,
+    },
+    {
+      ...createReviewAnnotationTextClip('dup-off', '', 0, 4, 0),
+      enabled: false,
+      visualAnchor: repeatedSpans,
+    },
+  ]) {
+    const advanced = {
+      ...baseV43,
+      annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+    };
+    const rejected = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 4,
+      project,
+      advanced,
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      history: [],
+      cursor: 0,
+    });
+    expect(rejected.workspace).toBeNull();
+  }
+
+  // 2. Multi-edit Speed + Freeze + Cut valid v43 workspace is admitted; normal append over budget is refused.
+  const speed = {
+    id: 'spd-1',
+    kind: 'speed' as const,
+    start: 0,
+    end: 4,
+    requestedStart: 0,
+    requestedEnd: 4,
+    rate: 2,
+    audio: 'mute' as const,
+  };
+  const freeze = {
+    id: 'hold-1',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  const clipA = {
+    ...createReviewAnnotationTextClip('a', full, 0, 4, 0),
+    visualAnchor: [
+      { start: 0, end: 4, offset: 0, rate: 2 },
+      { start: 0, end: 2, offset: 2, rate: 1, freezeId: 'hold-1', sourceTime: 4 },
+    ],
+  };
+  const clipB = createReviewAnnotationTextClip('b', full, 0, 4, 1);
+  const validAdvanced = {
+    ...baseV43,
+    annotationEffects: { enabled: true, instances: [], textClips: [clipA, clipB] },
+  };
+  const admitted = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: validAdvanced,
+    baseline: {
+      annotations: [],
+      edits: [speed, freeze],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(validAdvanced),
+    },
+    history: [],
+    cursor: 0,
+  });
+  expect(admitted.failure).toBeNull();
+  expect(admitted.workspace).not.toBeNull();
+
+  const clipC = createReviewAnnotationTextClip('c', 'Extra', 0, 1, 2);
+  const overContent = {
+    ...reviewAdvancedContentBaseline(validAdvanced),
+    annotationEffects: { enabled: true, instances: [], textClips: [clipA, clipB, clipC] },
+  };
+  const overOp = {
+    id: 'op-over',
+    at: 2,
+    target: 'advancedContent' as const,
+    before: baseContent,
+    after: overContent,
+  };
+  expect(
+    prepareCanonicalVideoWorkspaceAppend(admitted.workspace!, overOp, undefined, {
+      ...admitted.document!,
+      advancedContent: overContent,
+    })
+  ).toBeNull();
+});
+
+it('rejects v43 cut replay that generates a zero-width text anchor and admits normal append/reopen', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../../features/video/review/annotation-effects/text-animation');
+  const project = {
+    name: 'Generated anchor guard',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const priorCut = {
+    id: 'cut-prior',
+    kind: 'cut' as const,
+    start: 0,
+    end: 9,
+    requestedStart: 0,
+    requestedEnd: 9,
+  };
+  const nextCut = {
+    id: 'cut-next',
+    kind: 'cut' as const,
+    start: 9,
+    end: 9.25,
+    requestedStart: 9,
+    requestedEnd: 9.25,
+  };
+  const cutOp = {
+    id: 'op-cut-anchor',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: nextCut,
+    preserveVisualAnchors: true as const,
+    preserveAnnotationTextAnchors: true as const,
+  };
+  const makeWorkspace = (start: number, end: number) => {
+    const clip = createReviewAnnotationTextClip('title', 'Title', start, end, 0);
+    const advanced = {
+      ...createQuickEditAdvancedState(),
+      annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+    };
+    return {
+      ...workspace(),
+      formatVersion: 4 as const,
+      project,
+      advanced,
+      baseline: {
+        annotations: [],
+        edits: [priorCut],
+        canvasComments: [],
+        advancedContent: reviewAdvancedContentBaseline(advanced),
+      },
+      history: [cutOp],
+      cursor: 1,
+    };
+  };
+
+  // Unrepresentable tiny title [0.5, 0.5000000000000001] collapses to zero-width span and is refused atomically.
+  const rejected = inspectVideoWorkspace(makeWorkspace(0.5, 0.5000000000000001));
+  expect(rejected.workspace).toBeNull();
+  expect(rejected.failure).toMatchObject({
+    check: 'history-replay',
+    reason: 'text-invalid',
+    operationIndex: 0,
+    target: 'edit',
+  });
+
+  // Legitimate common title [0.25, 0.75] anchors cleanly, appends a follow-up edit, and reopens.
+  const admitted = inspectVideoWorkspace(makeWorkspace(0.25, 0.75));
+  expect(admitted.failure).toBeNull();
+  const anchored = admitted.document!.advancedContent.annotationEffects!.textClips![0]!;
+  expect(anchored.visualAnchor).toEqual([{ start: 9.25, end: 9.75, offset: 0, rate: 1 }]);
+  const editedContent = {
+    ...admitted.document!.advancedContent,
+    annotationEffects: {
+      enabled: true,
+      instances: [],
+      textClips: [{ ...anchored, text: 'Updated' }],
+    },
+  };
+  const editOp = {
+    id: 'op-edit-title',
+    at: 3,
+    target: 'advancedContent' as const,
+    before: admitted.document!.advancedContent,
+    after: editedContent,
+  };
+  const appended = prepareCanonicalVideoWorkspaceAppend(admitted.workspace!, editOp, undefined, {
+    ...admitted.document!,
+    advancedContent: editedContent,
+  });
+  expect(appended).not.toBeNull();
+  const reopened = inspectVideoWorkspace(appended);
+  expect(reopened.failure).toBeNull();
+  expect(reopened.document?.advancedContent.annotationEffects?.textClips?.[0]?.text).toBe(
+    'Updated'
+  );
+});
+
+it('fences preserveAudioAnchors on schema v44 while replaying legacy v43 audio Cuts', () => {
+  const project = {
+    name: 'Audio anchor fence',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const clip = (id: string, timelineStart: number, duration: number) => ({
+    id,
+    assetId: `project-asset:${id}`,
+    timelineStart,
+    sourceOffset: 0,
+    duration,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  });
+  const baseV43 = { ...createQuickEditAdvancedState(), schemaVersion: 43 };
+  const baseContentV43 = {
+    ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+    schemaVersion: 43,
+  };
+  const withAudioV43 = {
+    ...baseContentV43,
+    audio: {
+      ...baseContentV43.audio,
+      music: [clip('m-in', 2.5, 1.2), clip('m-across', 4.2, 2), clip('m-after', 8, 1.5)],
+      voiceover: [clip('v-in', 2.5, 1.2), clip('v-across', 4.2, 2), clip('v-after', 8, 1.5)],
+    },
+  };
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const legacyCutOp = {
+    id: 'op-legacy-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+    preserveVoiceoverAnchors: true as const,
+  };
+  const afterLegacyCut = {
+    ...withAudioV43,
+    audio: {
+      ...withAudioV43.audio,
+      voiceoverSegments: buildReviewTimeMap(10, [cut]),
+      music: [{ ...clip('m-across', 2, 2) }, { ...clip('m-after', 5, 1.5) }],
+      voiceover: [{ ...clip('v-across', 2, 2) }, { ...clip('v-after', 5, 1.5) }],
+    },
+  };
+  const editedAfterLegacy = {
+    ...afterLegacyCut,
+    audio: {
+      ...afterLegacyCut.audio,
+      music: afterLegacyCut.audio.music.map((item) => ({ ...item, volume: 0.7 })),
+    },
+  };
+  // 1. Legacy v43 Cut + redo tail replays without before-mismatch or synthetic sourceAnchor.
+  for (const cursor of [0, 1, 2, 3]) {
+    const legacy = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseV43,
+      history: [
+        {
+          id: 'op0',
+          at: 1,
+          target: 'advancedContent',
+          before: baseContentV43,
+          after: withAudioV43,
+        },
+        legacyCutOp,
+        {
+          id: 'op2',
+          at: 3,
+          target: 'advancedContent',
+          before: afterLegacyCut,
+          after: editedAfterLegacy,
+        },
+      ],
+      cursor,
+    });
+    expect(legacy.failure).toBeNull();
+    expect(legacy.workspace?.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
+    if (cursor >= 2) {
+      expect(legacy.document?.advancedContent.audio.music.map((item) => item.id)).toEqual([
+        'm-across',
+        'm-after',
+      ]);
+      expect(legacy.document?.advancedContent.audio.music[0]?.sourceAnchor).toBeUndefined();
+    }
+  }
+
+  // 2. Reject preserveAudioAnchors under raw v43 envelope (advanced or complete baseline).
+  const flaggedCutOp = { ...legacyCutOp, id: 'op-v44-cut', preserveAudioAnchors: true as const };
+  for (const cursor of [0, 1]) {
+    const oldAdvanced = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseV43,
+      history: [flaggedCutOp],
+      cursor,
+    });
+    expect(oldAdvanced.workspace).toBeNull();
+    expect(oldAdvanced.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+
+    const oldBaseline = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 4,
+      project,
+      advanced: createQuickEditAdvancedState(),
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: baseContentV43,
+      },
+      history: [flaggedCutOp],
+      cursor,
+    });
+    expect(oldBaseline.workspace).toBeNull();
+    expect(oldBaseline.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+  }
+
+  // 3. Admit v44 Cut with preserveAudioAnchors preserving inside/across/after clips.
+  const v44Advanced = {
+    ...createQuickEditAdvancedState(),
+    audio: withAudioV43.audio,
+  };
+  const admittedV44 = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: v44Advanced,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(v44Advanced),
+    },
+    history: [flaggedCutOp],
+    cursor: 1,
+  });
+  expect(admittedV44.failure).toBeNull();
+  expect(admittedV44.document?.advancedContent.audio.music.map((item) => item.id)).toEqual([
+    'm-in',
+    'm-across',
+    'm-after',
+  ]);
+  expect(admittedV44.document?.advancedContent.audio.voiceover.map((item) => item.id)).toEqual([
+    'v-in',
+    'v-across',
+    'v-after',
+  ]);
+  expect(admittedV44.document?.advancedContent.audio.music[0]?.sourceAnchor).toEqual([
+    { start: 2.5, end: 3.7, offset: 0, duration: 1.2 },
+  ]);
+});
+
+it('rejects raw v44 redo Cut exceeding generated audio anchor budget and gates sourceAnchor rate on v44', () => {
+  const project = {
+    name: 'Audio anchor budget & rate gate',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  // 1. Compact raw v44 workspace with over-budget flagged Cut in unapplied redo suffix (cursor 0).
+  const speeds = Array.from({ length: 85 }, (_, index) => ({
+    id: `spd-${index}`,
+    kind: 'speed' as const,
+    start: index * 2 + 1,
+    end: index * 2 + 2,
+    requestedStart: index * 2 + 1,
+    requestedEnd: index * 2 + 2,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const manyClips = Array.from({ length: 100 }, (_, index) => ({
+    id: `m-${index}`,
+    assetId: `project-asset:m-${index}`,
+    timelineStart: 0,
+    sourceOffset: 0,
+    duration: 150,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  }));
+  const overBudgetAdvanced = {
+    ...createQuickEditAdvancedState(),
+    audio: {
+      original: { muted: false, volume: 1 },
+      voiceover: [],
+      music: manyClips,
+    },
+  };
+  const redoOverBudget = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    source: { ...workspace().source, duration: 200 },
+    advanced: overBudgetAdvanced,
+    baseline: {
+      annotations: [],
+      edits: speeds,
+      canvasComments: [],
+      advancedContent: reviewAdvancedContentBaseline(overBudgetAdvanced),
+    },
+    history: [
+      {
+        id: 'redo-cut-over-budget',
+        at: 2,
+        target: 'edit' as const,
+        before: null,
+        after: {
+          id: 'cut-tail',
+          kind: 'cut' as const,
+          start: 198,
+          end: 199,
+          requestedStart: 198,
+          requestedEnd: 199,
+        },
+        preserveVoiceoverAnchors: true as const,
+        preserveAudioAnchors: true as const,
+      },
+    ],
+    cursor: 0,
+  });
+  expect(redoOverBudget.workspace).toBeNull();
+  expect(redoOverBudget.failure).toMatchObject({
+    check: 'history-replay',
+    reason: 'voiceover-invalid',
+    operationIndex: 0,
+    target: 'edit',
+  });
+
+  // 2. sourceAnchor[].rate is rejected under raw v43 in advanced, baseline, and advancedContent ops, admitted on v44.
+  const segments = buildReviewTimeMap(10, [
+    {
+      id: 'spd-2x',
+      kind: 'speed',
+      start: 2,
+      end: 6,
+      requestedStart: 2,
+      requestedEnd: 6,
+      rate: 2,
+      audio: 'speed',
+    },
+    { id: 'cut-1', kind: 'cut', start: 2, end: 3, requestedStart: 2, requestedEnd: 3 },
+  ]);
+  const ratedClip = {
+    id: 'v-rated',
+    assetId: 'project-asset:v-rated',
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 2,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    sourceAnchor: [
+      { start: 2, end: 3, offset: 0, duration: 0.5, rate: 2 },
+      { start: 3, end: 6, offset: 0.5, duration: 1.5 },
+    ],
+  };
+  const ratedAudio = {
+    original: { muted: false, volume: 1 },
+    voiceover: [ratedClip],
+    music: [],
+    voiceoverSegments: segments,
+  };
+  const ratedAdvanced = { ...createQuickEditAdvancedState(), audio: ratedAudio };
+  const ratedContent = reviewAdvancedContentBaseline(ratedAdvanced);
+  const baseV43 = { ...createQuickEditAdvancedState(), schemaVersion: 43 };
+  const baseContentV43 = {
+    ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+    schemaVersion: 43,
+  };
+
+  // Raw v43 advanced state carrying sourceAnchor[].rate is rejected.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: { ...ratedAdvanced, schemaVersion: 43 },
+      history: [],
+      cursor: 0,
+    }).workspace
+  ).toBeNull();
+
+  // Raw v43 baseline.advancedContent carrying sourceAnchor[].rate is rejected.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 4,
+      project,
+      advanced: createQuickEditAdvancedState(),
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: { ...ratedContent, schemaVersion: 43 },
+      },
+      history: [],
+      cursor: 0,
+    }).workspace
+  ).toBeNull();
+
+  // Raw v43 advancedContent history op carrying sourceAnchor[].rate is rejected.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseV43,
+      history: [
+        {
+          id: 'op-rated-v43',
+          at: 1,
+          target: 'advancedContent',
+          before: baseContentV43,
+          after: { ...ratedContent, schemaVersion: 43 },
+        },
+      ],
+      cursor: 1,
+    }).workspace
+  ).toBeNull();
+
+  // Raw v44 workspace carrying sourceAnchor[].rate is admitted cleanly.
+  const admittedRated = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: ratedAdvanced,
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: ratedContent,
+    },
+    history: [],
+    cursor: 0,
+  });
+  expect(admittedRated.failure).toBeNull();
+  expect(admittedRated.document?.advancedContent.audio.voiceover[0]?.sourceAnchor?.[0]?.rate).toBe(
+    2
+  );
+});
+
+it('gates webcam Cut replay on both advanced versions, including the redo branch', () => {
+  const advanced = createQuickEditAdvancedState();
+  const baseline = {
+    annotations: [],
+    edits: [],
+    canvasComments: [],
+    advancedContent: reviewAdvancedContentBaseline(advanced),
+  };
+  const operation = {
+    id: 'op-camera-cut',
+    at: 2,
+    target: 'edit',
+    before: null,
+    after: { id: 'c1', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    preserveVisualAnchors: true,
+    preserveWebcamAnchors: true,
+  };
+  const candidate = {
+    ...workspace(),
+    formatVersion: 4,
+    project: {
+      name: 'Webcam Cut',
+      lifecycle: { storageClass: 'library', savedAt: 1, updatedAt: 2 },
+    },
+    advanced,
+    baseline,
+    history: [operation],
+  };
+  for (const cursor of [0, 1]) {
+    expect(inspectVideoWorkspace({ ...candidate, cursor }).workspace?.history).toEqual([operation]);
+    expect(
+      inspectVideoWorkspace({
+        ...candidate,
+        cursor,
+        advanced: { ...advanced, schemaVersion: 45 },
+      }).workspace
+    ).toBeNull();
+    expect(
+      inspectVideoWorkspace({
+        ...candidate,
+        cursor,
+        baseline: {
+          ...baseline,
+          advancedContent: { ...baseline.advancedContent, schemaVersion: 45 },
+        },
+      }).workspace
+    ).toBeNull();
+  }
+});
+
+it('gates v45 interaction anchors on active history, redo suffix, and complete baseline', () => {
+  const project = {
+    name: 'V45 Gate',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const baseV44 = { ...createQuickEditAdvancedState(), schemaVersion: 44 as const };
+  const baseV45 = { ...createQuickEditAdvancedState(), schemaVersion: 45 as const };
+  const press = {
+    timeDomain: 'result' as const,
+    id: 'k-1',
+    family: 'keyboard' as const,
+    start: 2.4,
+    end: 2.6,
+    label: 'K',
+    keys: ['K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+  };
+  const anchoredPress = {
+    ...press,
+    visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+  };
+  const cutOp = {
+    id: 'op-cut-v45',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: { id: 'c1', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    preserveVisualAnchors: true as const,
+    preserveInteractionAnchors: true as const,
+  };
+  // Reject v44 workspace carrying preserveInteractionAnchors in active history or unapplied redo suffix.
+  for (const cursor of [0, 1]) {
+    expect(
+      inspectVideoWorkspace({
+        ...workspace(),
+        formatVersion: 3,
+        project,
+        advanced: baseV44,
+        history: [cutOp],
+        cursor,
+      }).workspace
+    ).toBeNull();
+  }
+  // Reject v44 complete baseline with v45 advanced carrying preserveInteractionAnchors.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 4,
+      project,
+      advanced: baseV45,
+      baseline: {
+        annotations: [],
+        edits: [],
+        canvasComments: [],
+        advancedContent: {
+          ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+          schemaVersion: 44,
+        },
+      },
+      history: [cutOp],
+      cursor: 1,
+    }).workspace
+  ).toBeNull();
+  // Reject v44 advancedContent carrying interactionTimeline.presses[].visualAnchor.
+  expect(
+    inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: {
+        ...baseV44,
+        interactionTimeline: { presses: [anchoredPress], overrides: [] },
+      },
+      history: [],
+      cursor: 0,
+    }).workspace
+  ).toBeNull();
+  // Admit v45 workspace with preserveInteractionAnchors and anchored interactionTimeline.
+  const admitted = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    project,
+    advanced: {
+      ...baseV45,
+      interactionTimeline: { presses: [press], overrides: [] },
+    },
+    baseline: {
+      annotations: [],
+      edits: [],
+      canvasComments: [],
+      advancedContent: {
+        ...reviewAdvancedContentBaseline(createQuickEditAdvancedState()),
+        schemaVersion: 45,
+        interactionTimeline: { presses: [press], overrides: [] },
+      },
+    },
+    history: [cutOp],
+    cursor: 1,
+  });
+  expect(admitted.failure).toBeNull();
+  expect(admitted.document?.advancedContent.interactionTimeline?.presses[0]?.visualAnchor).toEqual([
+    { start: 2.4, end: 2.6, offset: 0, rate: 1 },
+  ]);
+  // Preserve unflagged legacy v44 replay including unapplied redo suffix.
+  const legacyCut = {
+    id: 'op-cut-legacy',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: { id: 'c1', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  };
+  const legacy = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 3,
+    project,
+    advanced: {
+      ...baseV44,
+      interactionTimeline: { presses: [press], overrides: [] },
+    },
+    history: [legacyCut],
+    cursor: 0,
+  });
+  expect(legacy.failure).toBeNull();
+  expect(legacy.workspace?.history).toHaveLength(1);
+});
+
+it('rejects over-budget v45 interaction projection in raw baseline and unapplied redo suffix', () => {
+  const project = {
+    name: 'Interaction projection budget',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const longSource = { ...workspace().source, duration: 200 };
+  const speedEdits = Array.from({ length: 100 }, (_, i) => ({
+    id: `spd-${i}`,
+    kind: 'speed' as const,
+    start: i * 2,
+    end: i * 2 + 1,
+    requestedStart: i * 2,
+    requestedEnd: i * 2 + 1,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  }));
+  const anchoredPresses = Array.from({ length: 170 }, (_, i) => ({
+    id: `p-${i}`,
+    family: 'keyboard' as const,
+    timeDomain: 'result' as const,
+    start: 0,
+    end: 200,
+    label: 'K',
+    keys: ['K'],
+    button: 0,
+    x: 0.5,
+    y: 0.5,
+    visualAnchor: [{ start: 0, end: 200, offset: 0, rate: 1 }],
+  }));
+  const baseV45 = createQuickEditAdvancedState();
+  const emptyContent = reviewAdvancedContentBaseline(baseV45);
+  const heavyContent = {
+    ...emptyContent,
+    interactionTimeline: { presses: anchoredPresses, overrides: [] },
+  };
+  // 1. Over-budget raw complete baseline rejected with interaction-invalid.
+  const baselineRejected = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    source: longSource,
+    project,
+    advanced: { ...baseV45, interactionTimeline: heavyContent.interactionTimeline },
+    baseline: {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: heavyContent,
+    },
+    history: [],
+    cursor: 0,
+  });
+  expect(baselineRejected.workspace).toBeNull();
+  expect(baselineRejected.failure).toMatchObject({
+    check: 'history-replay',
+    reason: 'interaction-invalid',
+  });
+
+  // 2. Over-budget unapplied redo suffix (cursor 0) rejected with interaction-invalid.
+  const redoRejected = inspectVideoWorkspace({
+    ...workspace(),
+    formatVersion: 4,
+    source: longSource,
+    project,
+    advanced: baseV45,
+    baseline: {
+      annotations: [],
+      edits: speedEdits,
+      canvasComments: [],
+      advancedContent: emptyContent,
+    },
+    history: [
+      {
+        id: 'op-redo-heavy',
+        at: 2,
+        target: 'advancedContent',
+        before: emptyContent,
+        after: heavyContent,
+      },
+    ],
+    cursor: 0,
+  });
+  expect(redoRejected.workspace).toBeNull();
+  expect(redoRejected.failure).toMatchObject({
+    check: 'history-replay',
+    reason: 'interaction-invalid',
+    operationIndex: 0,
+    target: 'advancedContent',
+  });
 });

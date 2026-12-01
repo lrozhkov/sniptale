@@ -1,8 +1,18 @@
 import { ReviewTimelineHints } from './timeline-hints';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
+import { reviewTransitionDisplayRange } from '../../features/video/review/transition-edit';
 import { createReviewDisplayMap } from '../../features/video/review/timeline';
 import { Keyboard, Mouse } from 'lucide-react';
-import { reviewInteractionFamily } from '../../features/video/review/interaction-timeline';
+import {
+  attachReviewMarkerVisualAnchor,
+  reviewInteractionFamily,
+  reviewMarkerVisualAnchor,
+} from '../../features/video/review/interaction-timeline';
+import {
+  anchorReviewVisualDisplay,
+  displayReviewVisualAnchor,
+  reviewVisualAnchorDuration,
+} from '../../features/video/review/visual-anchor';
 
 import { ReviewTrackVisibilityButton } from './track-row';
 import { ReviewTimelinePanes } from './timeline-panes';
@@ -29,13 +39,22 @@ import { Eye, EyeOff } from 'lucide-react';
 import { ReviewTrackRow, ReviewTrackCuts, reviewTrackMetrics } from './track-row';
 import { createTrackProjection } from './track-projection';
 import { ReviewPlayhead, ReviewRulerRow, ReviewToolbar } from './timeline-chrome';
-import { ReviewSourceLane, ReviewEditBlock } from './timeline-selection';
-import type { ReactNode, CSSProperties } from 'react';
+import { ReviewSourceLane, type ReviewSourceLaneContentProps } from './timeline-selection';
+import type { ReactNode, CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
 import { translate, useAppLocale } from '../../platform/i18n';
-import type { ReviewAnchor, ReviewAnnotation, ReviewEdit } from '../../features/video/review/types';
+import type {
+  ReviewAnchor,
+  ReviewAnnotation,
+  ReviewEdit,
+  ReviewTransitionPlacement,
+} from '../../features/video/review/types';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
 import { ReviewTelemetryStrip, type ReviewCursorTimelineInteractions } from './timeline-telemetry';
-import { useReviewTimelinePlaneDrag } from './timeline-drag';
+import { planeTimeFromBounds, useReviewTimelinePlaneDrag } from './timeline-drag';
+import {
+  ReviewTimelinePointerCaptureContext,
+  type ReviewTimelinePointerCapture,
+} from './use-review-selection';
 import { useReviewTimelineHover, type ReviewPlacementHints } from './timeline-hover';
 import {
   useReviewTimelineGeometry,
@@ -45,90 +64,143 @@ import {
 import { reviewTimeLabel } from './controls';
 import { createReviewTimeMap } from '../../features/video/review/timeline';
 
-type TimelineProps = ReviewCursorTimelineInteractions & {
-  onHoverIntent?: ((starting: boolean) => void) | undefined;
-  onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
-  onHistoryRange?: ((range: { start: number; end: number }) => void) | undefined;
-  cursorArchiveAvailable?: boolean | undefined;
-  sourceId?: string | undefined;
-  interactionEditor?: import('./interaction-editor').ReviewInteractionEditor | undefined;
-  keyboardEnabled?: boolean | undefined;
-  mouseEnabled?: boolean | undefined;
-  onToggleFamily?(family: 'keyboard' | 'mouse'): void;
-  actionsEnabled?: boolean | undefined;
-  onToggleActions?: (() => void) | undefined;
-  keyAnimations?:
-    | readonly import('../../features/video/project/action-feedback/key-animation').ReviewKeyAnimation[]
-    | undefined;
-  clickAnimations?: readonly ReviewClickAnimation[] | undefined;
-  fillHeight?: boolean | undefined;
-  sourceCompact?: boolean | undefined;
-  placementHints?: ReviewPlacementHints | undefined;
-  beforeAction?: ReviewBeforeAction | undefined;
-  busy?: boolean;
-  playbackRange?: ReviewPlaybackRange | null | undefined;
-  onPlaybackRange?: ((range: ReviewPlaybackRange | null) => void) | undefined;
-  onPause?: (() => void) | undefined;
-  annotationTool?: boolean;
-  annotationDrawing?: boolean;
-  sourceRangeTool?: boolean;
-  sourceRangeKind?: 'cut' | 'speed' | undefined;
-  duration: number;
-  resultTime?: number | null;
-  resultDuration?: number;
-  onSeekResult?: ((time: number) => void) | undefined;
-  onFreezeDurationChange?: ((edit: ReviewEdit, duration: number) => unknown) | undefined;
-  onFreezeMove?: ((edit: ReviewEdit, time: number) => unknown) | undefined;
-  sourceInsertions?: ReactNode;
-  snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
-  time: number;
-  playing: boolean;
-  navigationRevision?: number | undefined;
-  selection: ReviewAnchor;
-  annotations: readonly ReviewAnnotation[];
-  edits?: readonly ReviewEdit[];
-  selectedEditId?: string | undefined;
-  zoomAnchor?: number | null | undefined;
-  historyControls?: ReactNode;
-  utilityControls?: ReactNode;
-  navigationControls?: ReactNode;
-  modeControl?: ReactNode;
-  inspectorControls?: ReactNode;
-  tools?: ReactNode;
-  trackControls?: ReactNode;
-  expandedTools?: boolean;
-  cursorMotionTrack?: ReactNode;
-  zoomTrack?: ReactNode;
-  webcamTrack?: ReactNode;
-  audioTracks?: Partial<Record<'originalAudio' | 'voiceover' | 'music', ReactNode>>;
-  trackOrder?: readonly QuickEditTrack[];
-  textTrack?: ReactNode;
-  annotationEffectsTrack?: ReactNode;
-  boundaries?: readonly number[];
-  snapTimes?: readonly number[] | undefined;
-  onRangeCommit?(range: ReviewAnchor): void;
-  onTextRangeCommit?: ((range: Extract<ReviewAnchor, { kind: 'range' }>) => void) | undefined;
-  onTrackRangeCommit?: ((range: Extract<ReviewAnchor, { kind: 'range' }>) => void) | undefined;
-  onFocusRangeCommit?: ((range: ReviewAnchor) => void) | undefined;
-  onFocusRangePreview?: ((range: ReviewAnchor | null) => void) | undefined;
-  originalRangeTool?: boolean;
-  snapRangePreview?: boolean;
-  onChangeEdit?(edit: ReviewEdit, range: ReviewAnchor): void | Promise<void>;
-  onEdit?(edit: ReviewEdit): void;
-  markers: readonly ReviewTelemetryMarker[];
-  captureCapabilities?: RecordingTelemetryCapabilities | null | undefined;
-  selectedTelemetryRef?: ReviewTelemetryMarker['ref'];
-  onSeek(time: number, snap?: boolean): void;
-  onClearSelection?(): void;
-  onSelect(value: ReviewAnchor): void;
-  onPlay(): void;
-  onOpenExport?: (() => void) | undefined;
-  exportActive?: boolean | undefined;
+type TimelineProps = ReviewCursorTimelineInteractions &
+  ReviewSourceLaneContentProps & {
+    onHoverIntent?: ((starting: boolean) => void) | undefined;
+    onHoverTime?: ((time: number | null, resultTime?: number) => void) | undefined;
+    onHistoryRange?: ((range: { start: number; end: number }) => void) | undefined;
+    cursorArchiveAvailable?: boolean | undefined;
+    sourceId?: string | undefined;
+    interactionEditor?: import('./interaction-editor').ReviewInteractionEditor | undefined;
+    keyboardEnabled?: boolean | undefined;
+    mouseEnabled?: boolean | undefined;
+    onToggleFamily?(family: 'keyboard' | 'mouse'): void;
+    actionsEnabled?: boolean | undefined;
+    onToggleActions?: (() => void) | undefined;
+    keyAnimations?:
+      | readonly import('../../features/video/project/action-feedback/key-animation').ReviewKeyAnimation[]
+      | undefined;
+    clickAnimations?: readonly ReviewClickAnimation[] | undefined;
+    fillHeight?: boolean | undefined;
+    sourceCompact?: boolean | undefined;
+    compactTrackList?: boolean | undefined;
+    placementHints?: ReviewPlacementHints | undefined;
+    beforeAction?: ReviewBeforeAction | undefined;
+    busy?: boolean;
+    playbackRange?: ReviewPlaybackRange | null | undefined;
+    onPlaybackRange?: ((range: ReviewPlaybackRange | null) => void) | undefined;
+    onPause?: (() => void) | undefined;
+    annotationTool?: boolean;
+    annotationDrawing?: boolean;
+    sourceRangeTool?: boolean;
+    sourceRangeKind?: 'cut' | 'speed' | undefined;
+    duration: number;
+    resultTime?: number | null;
+    resultDuration?: number;
+    onSeekResult?: ((time: number) => void) | undefined;
+    onFreezeDurationChange?: ((edit: ReviewEdit, duration: number) => unknown) | undefined;
+    onFreezeMove?: ((edit: ReviewEdit, time: number) => unknown) | undefined;
+    sourceLaneEdits?: readonly ReviewEdit[];
+    snapClock?: { output(time: number): number; fromDisplay?(time: number): number } | undefined;
+    time: number;
+    playing: boolean;
+    navigationRevision?: number | undefined;
+    zoomAnchor?: number | null | undefined;
+    historyControls?: ReactNode;
+    utilityControls?: ReactNode;
+    navigationControls?: ReactNode;
+    modeControl?: ReactNode;
+    inspectorControls?: ReactNode;
+    tools?: ReactNode;
+    trackControls?: ReactNode;
+    expandedTools?: boolean;
+    cursorMotionTrack?: ReactNode;
+    zoomTrack?: ReactNode;
+    webcamTrack?: ReactNode;
+    audioTracks?: Partial<Record<'originalAudio' | 'voiceover' | 'music', ReactNode>>;
+    trackOrder?: readonly QuickEditTrack[];
+    textTrack?: ReactNode;
+    annotationEffectsTrack?: ReactNode;
+    boundaries?: readonly number[];
+    snapTimes?: readonly number[] | undefined;
+    onRangeCommit?(range: ReviewAnchor): void;
+    onTextRangeCommit?: ((range: Extract<ReviewAnchor, { kind: 'range' }>) => void) | undefined;
+    onTrackRangeCommit?: ((range: Extract<ReviewAnchor, { kind: 'range' }>) => void) | undefined;
+    onFocusRangeCommit?: ((range: ReviewAnchor) => void) | undefined;
+    onFocusRangePreview?: ((range: ReviewAnchor | null) => void) | undefined;
+    originalRangeTool?: boolean;
+    snapRangePreview?: boolean;
+    onChangeEdit?(
+      edit: ReviewEdit,
+      range: ReviewAnchor,
+      placement?: ReviewTransitionPlacement
+    ): void | Promise<void>;
+    onEdit?(edit: ReviewEdit): void;
+    markers: readonly ReviewTelemetryMarker[];
+    captureCapabilities?: RecordingTelemetryCapabilities | null | undefined;
+    selectedTelemetryRef?: ReviewTelemetryMarker['ref'];
+    onSeek(time: number, snap?: boolean): void;
+    onClearSelection?(): void;
+    onSelect(value: ReviewAnchor): void;
+    onPlay(): void;
+    onOpenExport?: (() => void) | undefined;
+    exportActive?: boolean | undefined;
 
-  actionsTrackVisible?: boolean;
-  onMarker(marker: ReviewTelemetryMarker): void;
-  onComment(annotation: ReviewAnnotation): void;
-};
+    actionsTrackVisible?: boolean;
+    onMarker(marker: ReviewTelemetryMarker): void;
+    onComment(annotation: ReviewAnnotation): void;
+  };
+
+const TIMELINE_POINTER_EXCLUDED = [
+  '[data-ui="gallery.videoReview.ruler"]',
+  '[data-ui="gallery.videoReview.trackHeader"]',
+  '[data-playback-range-edge]',
+  '[data-edge]',
+  '[data-audio-edge]',
+  '[data-zoom-edge]',
+  '[data-motion-edge]',
+  '[data-press-edge]',
+  '[data-annotation-effect-edge]',
+  '[data-dragging="true"]',
+].join(',');
+
+const TIMELINE_POINTER_TARGETS = [
+  'button',
+  '[role="button"]',
+  '[data-ui="gallery.videoReview.editBlock"]',
+  '[data-ui="gallery.videoReview.freezeBlock"]',
+  '[data-ui="gallery.videoReview.sourceStyleBlock"]',
+  '[data-audio-id]',
+  '[data-text-id]',
+].join(',');
+
+function captureTimelinePointer(
+  timelinePointer: ReviewTimelinePointerCapture | null,
+  event: ReactPointerEvent<HTMLDivElement>,
+  duration: number,
+  gutter: number
+) {
+  if (!timelinePointer) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (
+    !target ||
+    target.closest(TIMELINE_POINTER_EXCLUDED) !== null ||
+    target.closest(TIMELINE_POINTER_TARGETS) === null
+  ) {
+    timelinePointer.clear();
+    return;
+  }
+  const bounds = event.currentTarget.getBoundingClientRect();
+  if (event.clientX < bounds.left + gutter) {
+    timelinePointer.clear();
+    return;
+  }
+  timelinePointer.capture(
+    event.pointerId,
+    event.clientX,
+    planeTimeFromBounds(bounds, event.clientX, duration, gutter)
+  );
+}
 
 /** One source lane, with an independent ruler/playhead rather than browser slider chrome. */
 function ReviewTimelineSurface(props: TimelineProps) {
@@ -178,6 +250,7 @@ function ReviewTimelineSurface(props: TimelineProps) {
     annotation: !!props.annotationTool,
   });
   const plane = useReviewTimelinePlaneDrag({ ...props, gutter });
+  const timelinePointer = useContext(ReviewTimelinePointerCaptureContext);
   const hover = useReviewTimelineHover({
     onPreview: props.onHoverTime,
     placementHints: props.placementHints,
@@ -193,6 +266,18 @@ function ReviewTimelineSurface(props: TimelineProps) {
     snapRangePreview: !!props.snapRangePreview,
     boundaries: props.boundaries,
   });
+  const hoverIntent = useRef<{ pointerId: number } | null>(null);
+  const startHoverIntent = (pointerId: number) => {
+    if (hoverIntent.current) return;
+    hoverIntent.current = { pointerId };
+    props.onHoverIntent?.(true);
+  };
+  const releaseHoverIntent = (pointerId: number) => {
+    if (!hoverIntent.current || hoverIntent.current.pointerId !== pointerId) return false;
+    hoverIntent.current = null;
+    props.onHoverIntent?.(false);
+    return true;
+  };
   const rows: Partial<Record<QuickEditTrack, ReactNode>> = {
     keyboard: <ReviewTimelineEvents {...props} family="keyboard" width={width} zoom={zoom} />,
     mouse: <ReviewTimelineEvents {...props} family="mouse" width={width} zoom={zoom} />,
@@ -202,6 +287,8 @@ function ReviewTimelineSurface(props: TimelineProps) {
         drawingRange={plane.sourcePreview}
         drawingKind={props.sourceRangeKind}
         rangeEnabled={!props.onFocusRangeCommit && !props.originalRangeTool}
+        freezeRangeEnabled={!props.busy}
+        edits={props.sourceLaneEdits ?? props.edits ?? []}
         snapToKeyframes={!!props.boundaries}
       />
     ),
@@ -235,7 +322,11 @@ function ReviewTimelineSurface(props: TimelineProps) {
         onPlay={() => (props.beforeAction ?? ((action) => action()))(props.onPlay)}
         onZoom={onZoom}
       />
-      <ReviewTimelinePanes viewport={viewport} busy={props.busy}>
+      <ReviewTimelinePanes
+        viewport={viewport}
+        busy={props.busy}
+        compactWidth={props.compactTrackList}
+      >
         <div
           ref={viewport}
           data-ui="gallery.videoReview.timelineViewport"
@@ -273,12 +364,18 @@ function ReviewTimelineSurface(props: TimelineProps) {
             }
             onPointerDownCapture={(event) => {
               if (event.target instanceof Node && event.currentTarget.contains(event.target)) {
-                if (event.button === 0) props.onHoverIntent?.(true);
+                if (event.button === 0) {
+                  startHoverIntent(event.pointerId);
+                  captureTimelinePointer(timelinePointer, event, props.duration, gutter);
+                } else {
+                  timelinePointer?.clear();
+                }
                 hover.clear();
               }
             }}
             onPointerDown={plane.onPointerDown}
             onPointerMoveCapture={(event) => {
+              timelinePointer?.move(event.pointerId, event.clientX);
               if (
                 event.target instanceof Element &&
                 event.target.closest('[data-playback-range-edge]')
@@ -291,6 +388,12 @@ function ReviewTimelineSurface(props: TimelineProps) {
               else hover.clear();
             }}
             onPointerMove={plane.onPointerMove}
+            onKeyDownCapture={() => {
+              timelinePointer?.clear();
+            }}
+            onClick={() => {
+              timelinePointer?.clear();
+            }}
             onBlurCapture={(event) => {
               // A pending commit makes its row inert after pointer release.
               if (
@@ -300,15 +403,29 @@ function ReviewTimelineSurface(props: TimelineProps) {
               )
                 event.currentTarget.focus({ preventScroll: true });
             }}
+            onPointerUpCapture={(event) => {
+              timelinePointer?.release(event.pointerId);
+            }}
             onPointerUp={(event) => {
               plane.onPointerUp(event);
-              props.onHoverIntent?.(false);
+              releaseHoverIntent(event.pointerId);
               hover.clear();
             }}
-            onPointerCancel={() => {
+            onPointerCancelCapture={(event) => {
+              timelinePointer?.clear(event.pointerId);
+            }}
+            onPointerCancel={(event) => {
               plane.onPointerCancel();
-              props.onHoverIntent?.(false);
+              releaseHoverIntent(event.pointerId);
               hover.clear();
+            }}
+            onLostPointerCapture={(event) => {
+              if (
+                event.target instanceof Node &&
+                event.currentTarget.contains(event.target) &&
+                releaseHoverIntent(event.pointerId)
+              )
+                hover.clear();
             }}
             onPointerLeave={hover.clear}
           >
@@ -359,6 +476,11 @@ function ReviewTimelineSurface(props: TimelineProps) {
   );
 }
 
+const REVIEW_TIMELINE_ACTIONS_MAX_HEIGHT =
+  'max-h-[max(var(--timeline-min,0px),var(--review-stacked-timeline-floor,0px),160px,min(42dvh,calc(100dvh-420px)))]';
+const REVIEW_TIMELINE_MAX_HEIGHT =
+  'max-h-[max(var(--timeline-min,0px),var(--review-stacked-timeline-floor,0px),min(42dvh,calc(100dvh-420px)))]';
+
 /** The small viewport budget includes transport, sticky ruler, all history rows and scrollbar. */
 function reviewTimelineHeightClass(
   props: Pick<
@@ -373,8 +495,8 @@ function reviewTimelineHeightClass(
   if (props.fillHeight) return 'h-full';
   return props.actionsTrackVisible !== false &&
     (props.markers.length || props.onAddCursorFocusKey || props.cursorArchiveAvailable)
-    ? 'max-h-[max(var(--review-stacked-timeline-floor,0px),160px,min(42dvh,calc(100dvh-420px)))]'
-    : 'max-h-[max(var(--review-stacked-timeline-floor,0px),min(42dvh,calc(100dvh-420px)))]';
+    ? REVIEW_TIMELINE_ACTIONS_MAX_HEIGHT
+    : REVIEW_TIMELINE_MAX_HEIGHT;
 }
 
 /** Independent semantic rows retain the compact capture-event presentation. */
@@ -531,22 +653,83 @@ export function ReviewTimeline(props: TimelineProps) {
     () => createReviewDisplayMap(props.duration, props.edits ?? []),
     [props.duration, props.edits]
   );
-  // Inserted time changes event geometry only when the edit map or recorded events change.
+  const hasFreeze = display.parts.some((part) => part.segment.kind === 'freeze');
+  const hasCutOrSpeed = display.parts.some(
+    (part) => part.segment.kind === 'cut' || part.segment.rate !== 1
+  );
+  // Inserted time and cut/speed maps change event geometry only when the edit map or recorded events change.
   const mappedMarkers = useMemo(
     () =>
-      props.markers.map((marker) => ({
-        ...marker,
-        start:
-          marker.timeDomain === 'result'
-            ? display.resultToDisplay(marker.start)
-            : display.sourceToDisplay(marker.start),
-        end:
-          marker.timeDomain === 'result'
-            ? display.resultToDisplay(marker.end, 'end')
-            : display.sourceToDisplay(marker.end, 'end'),
-      })),
+      props.markers.map((marker) => {
+        const visualAnchor = reviewMarkerVisualAnchor(marker);
+        if (visualAnchor) {
+          const duration = reviewVisualAnchorDuration(visualAnchor);
+          const placement = { start: marker.start, end: marker.end, visualAnchor };
+          return attachReviewMarkerVisualAnchor(
+            {
+              ...marker,
+              start: displayReviewVisualAnchor(placement, display, 0),
+              end: displayReviewVisualAnchor(placement, display, duration),
+            },
+            visualAnchor
+          );
+        }
+        return {
+          ...marker,
+          start:
+            marker.timeDomain === 'result'
+              ? display.resultToDisplay(marker.start)
+              : display.sourceToDisplay(marker.start),
+          end:
+            marker.timeDomain === 'result'
+              ? display.resultToDisplay(marker.end, 'end')
+              : display.sourceToDisplay(marker.end, 'end'),
+        };
+      }),
     [props.markers, display]
   );
+  const mappedInteractionEditor = useMemo(() => {
+    const editor = props.interactionEditor;
+    if (!editor) return undefined;
+    return {
+      ...editor,
+      update: (marker: ReviewTelemetryMarker, start: number, end: number, enabled?: boolean) => {
+        const rawMarker =
+          props.markers.find(
+            (item) => item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
+          ) ?? marker;
+        const rawAnchor = reviewMarkerVisualAnchor(rawMarker);
+        const useResultAnchor =
+          hasFreeze || rawMarker.timeDomain === 'result' || rawAnchor !== undefined;
+        if (useResultAnchor) {
+          if (enabled !== false && end > start) {
+            const placed = anchorReviewVisualDisplay({ start, end }, display);
+            editor.update(
+              { ...rawMarker, timeDomain: 'result' },
+              placed.start,
+              placed.end,
+              enabled,
+              placed.visualAnchor
+            );
+            return;
+          }
+          editor.update(
+            { ...rawMarker, timeDomain: 'result' },
+            display.displayToResult(start),
+            display.displayToResult(end),
+            enabled
+          );
+          return;
+        }
+        editor.update(
+          rawMarker,
+          display.displayToSource(start),
+          display.displayToSource(end),
+          enabled
+        );
+      },
+    };
+  }, [props.interactionEditor, props.markers, display, hasFreeze]);
   const clock = useContext(ReviewPlaybackPresentationClockContext);
   const mappedClock = useMemo(
     () =>
@@ -596,23 +779,61 @@ export function ReviewTimeline(props: TimelineProps) {
   );
   const mappedEdits = useMemo(
     () =>
-      (props.edits ?? [])
-        .filter((edit) => edit.kind !== 'freeze')
-        .map((edit) => ({
-          ...edit,
-          start: display.sourceToDisplay(edit.start),
-          end: display.sourceToDisplay(edit.end, 'end'),
-        })),
+      (props.edits ?? []).flatMap((edit): ReviewEdit[] => {
+        if (edit.kind === 'transition')
+          return [{ ...edit, ...reviewTransitionDisplayRange(edit, display) }];
+        if (edit.kind === 'freeze') {
+          const hold = display.parts.find((part) => part.segment.freezeId === edit.id);
+          return hold ? [{ ...edit, start: hold.start, end: hold.end }] : [];
+        }
+        return [
+          {
+            ...edit,
+            start: display.sourceToDisplay(edit.start),
+            end: display.sourceToDisplay(edit.end, 'end'),
+          },
+        ];
+      }),
     [props.edits, display]
+  );
+  const mappedSourceEdits = useMemo(
+    () => mappedEdits.filter((edit) => edit.kind !== 'freeze'),
+    [mappedEdits]
   );
   const mappedAnnotations = useMemo(
     () => props.annotations.map((note) => ({ ...note, anchor: range(note.anchor) })),
     [props.annotations, range]
   );
-  if (!display.parts.some((part) => part.segment.kind === 'freeze'))
+  const hasAnchoredMarkers = useMemo(
+    () => props.markers.some((marker) => reviewMarkerVisualAnchor(marker) !== undefined),
+    [props.markers]
+  );
+  const needsMappedMarkers = hasCutOrSpeed || hasAnchoredMarkers;
+  if (!hasFreeze)
     return (
       <ReviewPlaybackPresentationClockContext.Provider value={clock}>
-        <ReviewTimelineSurface {...props} />
+        <ReviewTimelineSurface
+          {...props}
+          sourceDisplay={display}
+          {...(needsMappedMarkers
+            ? {
+                markers: mappedMarkers,
+                interactionEditor: mappedInteractionEditor,
+                ...(props.onMarker
+                  ? {
+                      onMarker: (marker: ReviewTelemetryMarker) => {
+                        const raw =
+                          props.markers.find(
+                            (item) =>
+                              item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
+                          ) ?? marker;
+                        props.onMarker!(raw);
+                      },
+                    }
+                  : {}),
+              }
+            : {})}
+        />
       </ReviewPlaybackPresentationClockContext.Provider>
     );
   const seek = (time: number, snap?: boolean) => {
@@ -627,72 +848,63 @@ export function ReviewTimeline(props: TimelineProps) {
     props.resultTime == null
       ? display.sourceToDisplay(props.time)
       : display.resultToDisplay(props.resultTime);
-  const insertions = display.parts
-    .filter((part) => part.segment.kind === 'freeze')
-    .map((part) => {
-      const edit = props.edits?.find((edit) => edit.id === part.segment.freezeId);
-      if (!edit) return null;
-      return (
-        <ReviewEditBlock
-          key={edit.id}
-          edit={{ ...edit, start: part.start, end: part.end }}
-          edits={mappedEdits}
-          duration={display.duration}
-          time={current}
-          selection={range(props.selection)}
-          annotations={[]}
-          selectedEditId={props.selectedEditId}
-          beforeAction={props.beforeAction}
-          snapClock={{ output: display.sourceToDisplay, fromDisplay: (time) => time }}
-          rangeEnabled={!props.busy}
-          onSnap={() => {}}
-          onEdit={(view) => {
-            props.onEdit?.(originalEdit(view));
-          }}
-          onChangeEdit={async (_view, value) => {
-            if (value.kind !== 'range') return;
-            if (Math.abs(value.start - part.start) > 1e-7) {
-              const withoutHold = createReviewDisplayMap(
-                props.duration,
-                (props.edits ?? []).filter((item) => item.id !== edit.id)
-              );
-              await props.onFreezeMove?.(edit, withoutHold.displayToSource(value.start));
-            } else await props.onFreezeDurationChange?.(edit, value.end - value.start);
-          }}
-          onSeek={seek}
-          onSelect={props.onSelect}
-          onComment={props.onComment}
-        />
-      );
-    });
+  const changeEdit = async (view: ReviewEdit, value: ReviewAnchor) => {
+    const edit = originalEdit(view);
+    if (edit.kind === 'freeze' && value.kind === 'range') {
+      if (Math.abs(value.start - view.start) > 1e-7) {
+        const withoutHold = createReviewDisplayMap(
+          props.duration,
+          (props.edits ?? []).filter((item) => item.id !== edit.id)
+        );
+        await props.onFreezeMove?.(edit, withoutHold.displayToSource(value.start));
+      } else await props.onFreezeDurationChange?.(edit, value.end - value.start);
+      return;
+    }
+    if (view.kind !== 'transition' || edit.kind !== 'transition') {
+      await props.onChangeEdit?.(edit, range(value, true));
+      return;
+    }
+    if (value.kind === 'point') {
+      await props.onChangeEdit?.(edit, {
+        kind: 'point',
+        time: edit.start + value.time - view.start,
+      });
+      return;
+    }
+    const length = value.end - value.start;
+    if (length > props.duration + 1e-7) return;
+    const displaySourceStart = display.displayToSource(value.start);
+    const start = Math.max(0, Math.min(displaySourceStart, props.duration - length));
+    const moving = Math.abs(length - (view.end - view.start)) < 1e-7;
+    const split = start + view.split - (moving ? view.start : value.start);
+    const hold = display.parts.find(
+      (part) =>
+        part.segment.kind === 'freeze' && part.start <= value.start && value.start < part.end
+    );
+    await props.onChangeEdit?.(
+      edit,
+      { kind: 'range', start, end: start + length },
+      {
+        split,
+        ...(hold?.segment.freezeId
+          ? { freezeStart: { freezeId: hold.segment.freezeId, offset: value.start - hold.start } }
+          : displaySourceStart > start + 1e-7
+            ? { displaySourceStart }
+            : {}),
+      }
+    );
+  };
   return (
     <ReviewPlaybackPresentationClockContext.Provider value={mappedClock}>
       <ReviewTimelineSurface
         {...props}
-        interactionEditor={
-          props.interactionEditor
-            ? {
-                ...props.interactionEditor,
-                update: (marker, start, end, enabled) =>
-                  props.interactionEditor!.update(
-                    {
-                      ...(props.markers.find(
-                        (item) => item.ref.kind === marker.ref.kind && item.ref.id === marker.ref.id
-                      ) ?? marker),
-                      timeDomain: 'result',
-                    },
-                    display.displayToResult(start),
-                    display.displayToResult(end),
-                    enabled
-                  ),
-              }
-            : undefined
-        }
+        sourceDisplay={display}
+        interactionEditor={mappedInteractionEditor}
         duration={display.duration}
         snapClock={{ output: display.sourceToDisplay, fromDisplay: (time) => time }}
         time={current}
-        sourceInsertions={insertions}
-        edits={mappedEdits}
+        edits={mappedSourceEdits}
+        sourceLaneEdits={mappedEdits}
         selection={range(props.selection)}
         playbackRange={
           props.playbackRange
@@ -720,12 +932,7 @@ export function ReviewTimeline(props: TimelineProps) {
         {...(props.onEdit
           ? { onEdit: (edit: ReviewEdit) => props.onEdit!(originalEdit(edit)) }
           : {})}
-        {...(props.onChangeEdit
-          ? {
-              onChangeEdit: (edit: ReviewEdit, value: ReviewAnchor) =>
-                props.onChangeEdit!(originalEdit(edit), range(value, true)),
-            }
-          : {})}
+        onChangeEdit={changeEdit}
         {...(props.onRangeCommit
           ? { onRangeCommit: (value: ReviewAnchor) => props.onRangeCommit!(range(value, true)) }
           : {})}

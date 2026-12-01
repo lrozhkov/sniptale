@@ -650,12 +650,24 @@ it.each(['core.stores.ts', 'upgrade/core.ts'])(
   }
 );
 
-it.each([
-  'apps/extension/src/composition/persistence/assets/retention-index.ts',
-  'apps/extension/src/composition/persistence/assets/operations.ts',
-])('selects both Review attachment adapter suites for %s', async (owner) => {
+it('selects the Review attachment adapter suites for the asset retention index', async () => {
   const module = await importOwnerMap();
+  const owner = 'apps/extension/src/composition/persistence/assets/retention-index.ts';
   expect(module.resolveMappedCoverageOwnerTests(owner)).toEqual([
+    'apps/extension/src/workflows/video-review/presentation-attachment.test.ts',
+    'apps/extension/src/workflows/video-review/watermark-image.test.ts',
+  ]);
+});
+
+it('selects the asset operations consumers', async () => {
+  const module = await importOwnerMap();
+  const owner = 'apps/extension/src/composition/persistence/assets/operations.ts';
+  expect(module.resolveMappedCoverageOwnerTests(owner)).toEqual([
+    'apps/extension/src/composition/persistence/asset-publication-recovery/maintenance.integration.test.ts',
+    'apps/extension/src/composition/persistence/assets/private-source-retention.test.ts',
+    'apps/extension/src/composition/persistence/vector-elements/backing.test.ts',
+    'apps/extension/src/composition/persistence/vector-elements/library.test.ts',
+    'apps/extension/src/workflows/sync-transfer/native-residency.test.ts',
     'apps/extension/src/workflows/video-review/presentation-attachment.test.ts',
     'apps/extension/src/workflows/video-review/watermark-image.test.ts',
   ]);
@@ -869,6 +881,59 @@ it('selects all four native publishers when the common editor history budget cha
       'apps/extension/src/composition/persistence/projects/history-publication.test.ts',
       'apps/extension/src/composition/persistence/scenario/aggregate-mutations.identity.test.ts',
       'apps/extension/src/composition/persistence/review-workspaces/store.test.ts',
+    ])
+  );
+});
+
+it('keeps source-style timeline changes on exact mounted gesture and commit proof', async () => {
+  const module = await importOwnerMap();
+  const { resolveLocalFocusedCoverageOwnerTests } =
+    await import('./focused-coverage-owner-tests.mjs');
+  const root = 'apps/extension/src/gallery/video-review';
+  const expected = [`${root}/timeline-selection.test.tsx`, `${root}/use-source-styles.test.tsx`];
+
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/source-style-timeline.tsx`)).toEqual(
+    expected
+  );
+  expect(resolveLocalFocusedCoverageOwnerTests(`${root}/source-style-timeline.tsx`)).toEqual(
+    expected
+  );
+});
+
+it.each([
+  [
+    'focus-keyframe-panel.tsx',
+    ['selected-properties.test.tsx', 'zoom-editor.test.tsx', 'zoom-inspector.test.tsx'],
+  ],
+  [
+    'keyframe-markers.tsx',
+    [
+      'cursor-motion-editor.test.tsx',
+      'review-selection.integration.test.tsx',
+      'use-review-selection.test.ts',
+      'zoom-track.test.tsx',
+    ],
+  ],
+] as const)('selects exact Gallery proof for %s', async (file, tests) => {
+  const { resolveLocalFocusedCoverageOwnerTests } =
+    await import('./focused-coverage-owner-tests.mjs');
+  const root = 'apps/extension/src/gallery/video-review';
+  expect(resolveLocalFocusedCoverageOwnerTests(`${root}/${file}`)).toEqual(
+    tests.map((test) => `${root}/${test}`)
+  );
+});
+
+it('selects source-style retained-byte, retry and future-version admission proof for database migrations', async () => {
+  const module = await importOwnerMap();
+  const root = 'apps/extension/src/composition/persistence/infrastructure/indexed-db';
+
+  expect(module.resolveMappedCoverageOwnerTests(`${root}/database-migrations.ts`)).toEqual(
+    expect.arrayContaining([
+      `${root}/schema-contracts.test.ts`,
+      `${root}/core.stores.fixture.test.ts`,
+      `${root}/source-style-admission.test.ts`,
+      `${root}/upgrade/core.test.ts`,
+      `${root}/upgrade/branch-integration.test.ts`,
     ])
   );
 });

@@ -11,6 +11,7 @@ import {
 } from '../../../composition/archive-transfer';
 import { createArchiveMemorySink } from '../../../composition/archive-transfer/test-support';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+import { createQuickEditWebcam } from '../../../features/video/review/advanced/webcam';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { encodePortableReviewAssetRefs } from '../../../composition/persistence/review-workspaces/asset-refs';
 import {
@@ -596,4 +597,415 @@ it('retains stored 4 crop and every original, color and mask reference through m
   });
   expect(restored).toEqual(document);
   expect(envelope.objects.map(({ objectId }) => objectId)).toEqual(['original']);
+});
+
+const faviconAlt =
+  'data:image/png;base64,' +
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+const altHeader = {
+  ...DEFAULT_WINDOW_HEADER,
+  faviconEnabled: true,
+  faviconSource: 'site' as const,
+  faviconDataUrl: faviconAlt,
+};
+
+function sourceStyle(
+  id: string,
+  start: number,
+  end: number,
+  windowHeader: typeof header | typeof altHeader = header
+) {
+  return {
+    id,
+    start,
+    end,
+    visualAnchor: [{ start, end, offset: 0, rate: 1 }],
+    background: { enabled: false as const },
+    windowHeader,
+  };
+}
+
+it('roundtrips one PNG per Style favicon across advanced, history, and nested reviews', async () => {
+  const base = recordingMetadata();
+  const advanced = {
+    ...createQuickEditAdvancedState(),
+    windowHeader: header,
+    sourceStyles: [sourceStyle('style-1', 0, 1, header), sourceStyle('style-2', 1, 2, altHeader)],
+    webcam: createQuickEditWebcam(
+      'project-asset:nested',
+      { width: 640, height: 360 },
+      { width: 640, height: 360 }
+    ),
+  };
+  const before = reviewAdvancedContentBaseline(advanced);
+  const after = {
+    ...before,
+    sourceStyles: [sourceStyle('style-1', 0, 1, altHeader), sourceStyle('style-2', 1, 2, header)],
+  };
+  const nestedAdvanced = {
+    ...createQuickEditAdvancedState(),
+    sourceStyles: [sourceStyle('nested-1', 0, 1, altHeader)],
+  };
+  const nestedBefore = reviewAdvancedContentBaseline(nestedAdvanced);
+  const nestedAfter = {
+    ...nestedBefore,
+    sourceStyles: [sourceStyle('nested-1', 0, 1, header)],
+  };
+  const nestedBlob = new Blob(['nested'], { type: 'video/webm' });
+  const metadata = {
+    ...base,
+    videoReview: encodePortableReviewAssetRefs({
+      workspace: {
+        ...base.videoReview.workspace,
+        formatVersion: 2 as const,
+        baseline: { annotations: [], edits: [], canvasComments: [], advancedContent: before },
+        history: [{ id: 'style-op', at: 1, target: 'advancedContent' as const, before, after }],
+        cursor: 0,
+        advanced,
+      },
+      draft: null,
+    }),
+    reviewAssets: [
+      {
+        entry: { id: 'nested', mimeType: 'video/webm', createdAt: 1, size: nestedBlob.size },
+        filename: 'nested.webm',
+        objectId: 'nested-video',
+        publishToLibrary: false,
+        videoReview: {
+          workspace: {
+            aggregateId: 'project-asset:nested',
+            formatVersion: 2 as const,
+            baseline: {
+              annotations: [],
+              edits: [],
+              canvasComments: [],
+              advancedContent: nestedBefore,
+            },
+            source: {
+              duration: 2,
+              width: 640,
+              height: 360,
+              size: nestedBlob.size,
+              mimeType: 'video/webm',
+            },
+            revision: 1,
+            cursor: 0,
+            history: [
+              {
+                id: 'nested-op',
+                at: 1,
+                target: 'advancedContent' as const,
+                before: nestedBefore,
+                after: nestedAfter,
+              },
+            ],
+            advanced: nestedAdvanced,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          draft: null,
+        },
+      },
+    ],
+  };
+  const item = inventory(metadata);
+  const load = item.load;
+  item.descriptor = {
+    ...item.descriptor,
+    objectCount: 2,
+    totalBytes: item.descriptor.totalBytes + nestedBlob.size,
+  };
+  item.load = async () => {
+    const loaded = await load();
+    return {
+      ...loaded,
+      objects: [
+        ...loaded.objects,
+        {
+          blob: nestedBlob,
+          ref: {
+            objectId: 'nested-video',
+            path: 'Recordings/nested.webm',
+            filename: 'nested.webm',
+            mimeType: nestedBlob.type,
+            size: nestedBlob.size,
+          },
+        },
+      ],
+    };
+  };
+  const { raw, envelope } = await roundtrip(item);
+  expect(raw.metadata).toMatchObject({
+    faviconObjectIds: [expect.any(String), expect.any(String)],
+  });
+  expect(raw.objects.filter((object) => object.mimeType === 'image/png')).toHaveLength(2);
+  expect(envelope.objects.map((object) => object.objectId)).toEqual(['original', 'nested-video']);
+  const parsed = parsePortableMediaMetadata(envelope.metadata);
+  const review = parsed.videoReview!;
+  expect(review.workspace.advanced.windowHeader?.faviconDataUrl).toBe(favicon);
+  expect(review.workspace.advanced.sourceStyles?.[0]?.windowHeader?.faviconDataUrl).toBe(favicon);
+  expect(review.workspace.advanced.sourceStyles?.[1]?.windowHeader?.faviconDataUrl).toBe(
+    faviconAlt
+  );
+  expect(
+    review.workspace.baseline?.advancedContent.sourceStyles?.[0]?.windowHeader?.faviconDataUrl
+  ).toBe(favicon);
+  expect(
+    review.workspace.baseline?.advancedContent.sourceStyles?.[1]?.windowHeader?.faviconDataUrl
+  ).toBe(faviconAlt);
+  const redo = replayReviewHistory(
+    review.workspace.history,
+    1,
+    review.workspace.source,
+    review.workspace.baseline
+  );
+  expect(redo.advancedContent.sourceStyles?.[0]?.windowHeader?.faviconDataUrl).toBe(faviconAlt);
+  expect(redo.advancedContent.sourceStyles?.[1]?.windowHeader?.faviconDataUrl).toBe(favicon);
+  const nested = parsed.reviewAssets?.[0]?.videoReview;
+  if (!nested) throw new Error('Restored review asset has no Quick Edit.');
+  expect(nested.workspace.advanced.sourceStyles?.[0]?.windowHeader?.faviconDataUrl).toBe(
+    faviconAlt
+  );
+  expect(
+    nested.workspace.baseline?.advancedContent.sourceStyles?.[0]?.windowHeader?.faviconDataUrl
+  ).toBe(faviconAlt);
+  const nestedRedo = replayReviewHistory(
+    nested.workspace.history,
+    1,
+    nested.workspace.source,
+    nested.workspace.baseline
+  );
+  expect(nestedRedo.advancedContent.sourceStyles?.[0]?.windowHeader?.faviconDataUrl).toBe(favicon);
+});
+
+it('roundtrips Style favicons in video project asset and export reviews', async () => {
+  const base = createVideoProjectEntryWithMediaClip({ id: 'p' });
+  const clip = base.project.clips[0]!;
+  const exportBlob = new Blob(['export'], { type: 'video/webm' });
+  const exportAdvanced = {
+    ...createQuickEditAdvancedState(),
+    sourceStyles: [sourceStyle('export-style', 0, 1, altHeader)],
+  };
+  const exportBefore = reviewAdvancedContentBaseline(exportAdvanced);
+  const exportAfter = {
+    ...exportBefore,
+    sourceStyles: [sourceStyle('export-style', 0, 1, header)],
+  };
+  const metadata = {
+    entry: {
+      ...base,
+      id: 'p',
+      project: encodePortableVideoProjectAssetRefs({
+        ...base.project,
+        id: 'p',
+        clips: [{ ...clip, windowHeader: header }],
+      }),
+    },
+    projectAssets: [
+      {
+        entry: { id: 'project-asset-1', mimeType: 'video/webm', createdAt: 1, size: 6 },
+        filename: 'source.webm',
+        objectId: 'original',
+        videoReview: {
+          workspace: {
+            aggregateId: 'project-asset:project-asset-1',
+            formatVersion: 1 as const,
+            source: { duration: 2, width: 640, height: 360, size: 6, mimeType: 'video/webm' },
+            revision: 1,
+            cursor: 0,
+            history: [],
+            advanced: {
+              ...createQuickEditAdvancedState(),
+              sourceStyles: [sourceStyle('asset-style', 0, 1, header)],
+            },
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          draft: null,
+        },
+      },
+    ],
+    projectExports: [
+      {
+        entry: {
+          id: 'export-1',
+          projectId: 'p',
+          filename: 'export.webm',
+          mimeType: 'video/webm',
+          size: exportBlob.size,
+          createdAt: 1,
+          duration: 2,
+        },
+        objectId: 'export-obj',
+        videoReview: {
+          workspace: {
+            aggregateId: 'export:export-1',
+            formatVersion: 2 as const,
+            baseline: {
+              annotations: [],
+              edits: [],
+              canvasComments: [],
+              advancedContent: exportBefore,
+            },
+            source: {
+              duration: 2,
+              width: 640,
+              height: 360,
+              size: exportBlob.size,
+              mimeType: 'video/webm',
+            },
+            revision: 1,
+            cursor: 0,
+            history: [
+              {
+                id: 'export-op',
+                at: 1,
+                target: 'advancedContent' as const,
+                before: exportBefore,
+                after: exportAfter,
+              },
+            ],
+            advanced: exportAdvanced,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+          draft: null,
+        },
+      },
+    ],
+  };
+  const item = inventory(metadata, 'video-project', 'p');
+  const load = item.load;
+  item.descriptor = {
+    ...item.descriptor,
+    objectCount: 2,
+    totalBytes: item.descriptor.totalBytes + exportBlob.size,
+  };
+  item.load = async () => {
+    const loaded = await load();
+    return {
+      ...loaded,
+      objects: [
+        ...loaded.objects,
+        {
+          blob: exportBlob,
+          ref: {
+            objectId: 'export-obj',
+            path: 'Exports/export.webm',
+            filename: 'export.webm',
+            mimeType: exportBlob.type,
+            size: exportBlob.size,
+          },
+        },
+      ],
+    };
+  };
+  const { raw, envelope } = await roundtrip(item);
+  expect(raw.metadata).toMatchObject({
+    faviconObjectIds: [expect.any(String), expect.any(String)],
+  });
+  const parsed = parsePortableVideoProjectMetadata(envelope.metadata);
+  expect(parsed.entry.project.clips[0]).toHaveProperty('windowHeader.faviconDataUrl', favicon);
+  expect(
+    parsed.projectAssets[0]?.videoReview?.workspace.advanced.sourceStyles?.[0]?.windowHeader
+      ?.faviconDataUrl
+  ).toBe(favicon);
+  const exportReview = parsed.projectExports[0]!.videoReview!;
+  expect(
+    exportReview.workspace.baseline?.advancedContent.sourceStyles?.[0]?.windowHeader?.faviconDataUrl
+  ).toBe(faviconAlt);
+  expect(
+    replayReviewHistory(
+      exportReview.workspace.history,
+      1,
+      exportReview.workspace.source,
+      exportReview.workspace.baseline
+    ).advancedContent.sourceStyles?.[0]?.windowHeader?.faviconDataUrl
+  ).toBe(favicon);
+});
+
+it('refuses inline, missing, and unused Style favicon objects on decode', async () => {
+  const base = recordingMetadata();
+  const metadata = {
+    ...base,
+    videoReview: {
+      ...base.videoReview,
+      workspace: {
+        ...base.videoReview.workspace,
+        history: [],
+        advanced: {
+          ...createQuickEditAdvancedState(),
+          sourceStyles: [sourceStyle('style-only', 0, 1, header)],
+        },
+      },
+    },
+  };
+  const encoded = await encodeBackupMetadata(inventory(metadata), 1);
+  const payload = await encoded.item.load();
+  if (
+    typeof payload.metadata !== 'object' ||
+    payload.metadata === null ||
+    Array.isArray(payload.metadata)
+  )
+    throw new Error('Missing fixture transport');
+  const payloadId = payload.metadata['payloadObjectId']!;
+  const faviconIds = payload.metadata['faviconObjectIds']!;
+  const rootIndex = payload.objects.findIndex((item) => item.ref.objectId === payloadId);
+  const rootText = await readArchiveRootObjectSource(payload.objects[rootIndex]!).then((blob) =>
+    blob.text()
+  );
+  expect(rootText).not.toContain('data:');
+  expect(rootText).toContain('faviconObjectId');
+
+  const decodeWithRoot = async (nextRoot: unknown, faviconObjectIds = faviconIds) => {
+    const rootBlob = new Blob([JSON.stringify(nextRoot)], { type: 'application/json' });
+    const objects = payload.objects.map((item, index) =>
+      index === rootIndex ? { blob: rootBlob, ref: { ...item.ref, size: rootBlob.size } } : item
+    );
+    const reader = {
+      entry: (path: string) => {
+        const found = objects.find((item) => item.ref.path === path);
+        return found
+          ? {
+              path,
+              size: found.ref.size,
+              compressedSize: found.ref.size,
+              crc32: 0,
+              directory: false,
+              text: async () => (await readArchiveRootObjectSource(found)).text(),
+              pipeTo: async (destination: WritableStream<Uint8Array>) =>
+                (await readArchiveRootObjectSource(found)).stream().pipeTo(destination),
+            }
+          : null;
+      },
+      entries: () => [],
+      close: async () => {},
+    };
+    return decodeBackupMetadata(reader, {
+      descriptor: encoded.item.descriptor,
+      metadata: { payloadObjectId: payloadId!, faviconObjectIds },
+      objects: objects.map((item) => item.ref),
+    });
+  };
+
+  const inlineRoot = JSON.parse(rootText);
+  inlineRoot.videoReview.workspace.advanced.sourceStyles[0].windowHeader = header;
+  await expect(decodeWithRoot(inlineRoot, [])).rejects.toMatchObject({
+    reason: 'resource-invalid',
+    resourceRole: 'favicon',
+  });
+
+  const missingRoot = JSON.parse(rootText);
+  missingRoot.videoReview.workspace.advanced.sourceStyles[0].windowHeader.faviconObjectId =
+    'missing-icon';
+  await expect(decodeWithRoot(missingRoot)).rejects.toMatchObject({
+    reason: 'resource-invalid',
+    resourceRole: 'favicon',
+  });
+
+  const unusedRoot = JSON.parse(rootText);
+  delete unusedRoot.videoReview.workspace.advanced.sourceStyles[0].windowHeader;
+  await expect(decodeWithRoot(unusedRoot)).rejects.toMatchObject({
+    reason: 'resource-invalid',
+  });
 });

@@ -13,6 +13,8 @@ import {
   type QuickEditWebcam,
 } from '../../features/video/review/advanced/webcam';
 import type { ReviewOperation, ReviewSelection } from '../../features/video/review/types';
+import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
+import { projectReviewWebcam } from '../../features/video/review/timeline-placement';
 import { parseVideoWorkspace } from '../../composition/persistence/review-workspaces/parser';
 import { parseReviewOperation } from '../../features/video/review/validation';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
@@ -44,7 +46,8 @@ function setup(
   mount = true,
   priorCamera = false,
   aggregateId = 'recording:main',
-  sourceMediaId?: string
+  sourceMediaId?: string,
+  initialOperations: ReviewOperation[] = []
 ) {
   const advanced = createQuickEditAdvancedState();
   advanced.ui.mode = automatic ? 'advanced' : 'basic';
@@ -61,8 +64,8 @@ function setup(
           after: { ...advanced, webcam: createQuickEditWebcam('saved', source, source) },
         },
       ]
-    : [];
-  let cursor = 0;
+    : [...initialOperations];
+  let cursor = initialOperations.length;
   let revision = history.length + 1;
   const events: string[] = [];
   let commitGate = Promise.resolve();
@@ -130,13 +133,19 @@ function setup(
   );
   function Harness({ activeSession = session }: { activeSession?: typeof session }) {
     const advanced = useReviewAdvanced(activeSession);
+    const edits = activeSession.getSnapshot().document.edits;
     const [selection, select] = useState<ReviewSelection>({ kind: 'annotation', id: 'note' });
     const [time, seek] = useState(3);
+    const segments = buildReviewTimeMap(source.duration, edits);
+    const underCut = segments.find(
+      (segment) => segment.kind === 'cut' && time >= segment.sourceStart && time < segment.sourceEnd
+    );
+    const resultTime = underCut?.resultStart ?? time;
     editor = useReviewWebcamEditor({
       commands: createReviewCommandFixture(() => ({
         duration: 12,
         time,
-        resultTime: time,
+        resultTime,
         session: activeSession,
         document: activeSession.getSnapshot().document,
         advanced: advanced.readCurrent(),
@@ -152,7 +161,14 @@ function setup(
       },
       sourceDuration: 12,
       scene: source,
-      time,
+      time: advanced.advanced.webcam?.timeDomain === 'result' ? resultTime : time,
+      sourceTime: time,
+      ...(edits.length
+        ? {
+            segments,
+            display: createReviewDisplayMap(source.duration, edits),
+          }
+        : {}),
       selection,
       select,
       seek,
@@ -401,6 +417,222 @@ it('keeps crop local to the selected point and moves that point through the hist
   allowed = false;
   await act(async () => editor.movePosition('p', 6));
   expect(editor.selectedPosition!.time).toBe(4);
+});
+
+it.each([
+  ['position', false],
+  ['hidden', false],
+  ['position', true],
+  ['hidden', true],
+] as const)(
+  'authors a camera %s at the actual cursor within Cut with legacy items %s',
+  async (kind, populated) => {
+    const initial = createQuickEditWebcam('project-asset:camera', source, source);
+    const camera: QuickEditWebcam = {
+      ...initial,
+      timeDomain: 'result',
+      positions: populated
+        ? [
+            {
+              id: 'retained',
+              time: 6,
+              placement: initial.placement,
+              transition: { type: 'none', duration: 0 },
+            },
+          ]
+        : [],
+    };
+    const { session } = setup(
+      camera,
+      undefined,
+      false,
+      false,
+      true,
+      false,
+      'recording:main',
+      undefined,
+      [
+        {
+          id: 'cut-camera',
+          at: 1,
+          target: 'edit',
+          before: null,
+          after: { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+          ...(populated
+            ? {}
+            : {
+                preserveVisualAnchors: true as const,
+                preserveWebcamAnchors: true as const,
+              }),
+        },
+      ]
+    );
+    if (kind === 'position') {
+      await act(async () => editor.addPosition());
+      expect(editor.selectedPosition).toMatchObject({ time: 3, pointAnchor: { sourceTime: 3 } });
+    } else {
+      expect(editor.hideRange).toMatchObject({ start: 3, end: 5 });
+      await act(async () => editor.addHidden());
+      expect(editor.hidden).toMatchObject({ start: 3, end: 5 });
+      await act(async () => session.flushAutosave(['content']));
+      expect(session.getSnapshot().document.advancedContent.webcam?.hiddenRanges[0]).toHaveProperty(
+        'visualAnchor'
+      );
+    }
+    if (populated) {
+      await act(async () => session.flushAutosave(['content']));
+      expect(
+        session
+          .getSnapshot()
+          .document.advancedContent.webcam?.positions.find((point) => point.id === 'retained')
+      ).toMatchObject({ pointAnchor: { sourceTime: 6 } });
+    }
+  }
+);
+
+it('keeps original camera items when editing appearance after Freeze and Cut', async () => {
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  camera.positions = [
+    {
+      id: 'covered',
+      time: 3,
+      placement: camera.placement,
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  camera.hiddenRanges = [{ id: 'hidden', start: 3.5, end: 4.5 }];
+  const operations: ReviewOperation[] = [
+    {
+      id: 'add-freeze',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'hold',
+        kind: 'freeze',
+        start: 6,
+        end: 6,
+        requestedStart: 6,
+        requestedEnd: 6,
+        duration: 1,
+        frameTime: 5.99,
+        frameDuration: 0.04,
+      },
+    },
+    {
+      id: 'cut-camera',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+      preserveVisualAnchors: true,
+      preserveWebcamAnchors: true,
+    },
+  ];
+  const { session } = setup(
+    camera,
+    undefined,
+    false,
+    false,
+    true,
+    false,
+    'recording:main',
+    undefined,
+    operations
+  );
+  await act(async () => editor.patch({ mirrored: true }));
+  await act(async () => session.flushAutosave(['content']));
+  const persisted = session.getSnapshot().document.advancedContent.webcam;
+  expect(persisted?.mirrored).toBe(true);
+  expect(persisted?.positions).toMatchObject([{ id: 'covered', pointAnchor: { sourceTime: 3 } }]);
+  expect(persisted?.hiddenRanges).toMatchObject([{ id: 'hidden', start: 3.5, end: 4.5 }]);
+});
+
+it('edits a covered camera point by identity without publishing its playback projection', async () => {
+  const initial = createQuickEditWebcam('project-asset:camera', source, source);
+  const camera: QuickEditWebcam = {
+    ...initial,
+    timeDomain: 'result',
+    positions: [3, 4].map((time) => ({
+      id: `point-${time}`,
+      time,
+      placement: initial.placement,
+      transition: { type: 'ease-in-out', duration: 0.5 },
+    })),
+    hiddenRanges: [{ id: 'covered', start: 2.5, end: 3.5 }],
+  };
+  const cut: ReviewOperation = {
+    id: 'cut-camera',
+    at: 1,
+    target: 'edit',
+    before: null,
+    after: { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+    preserveVisualAnchors: true,
+    preserveWebcamAnchors: true,
+  };
+  const { session } = setup(
+    camera,
+    undefined,
+    false,
+    false,
+    true,
+    false,
+    'recording:main',
+    undefined,
+    [cut]
+  );
+  const before = session.getSnapshot().document.advancedContent.webcam!;
+  expect(before.positions).toHaveLength(2);
+  await act(async () => editor.navigate('point-3'));
+  expect(editor.selectedPosition?.id).toBe('point-3');
+  await act(async () => editor.setCrop({ zoom: 2, panX: 0.3, panY: -0.2 }));
+  await act(async () => editor.patch({ mirrored: true }));
+  await act(async () =>
+    vi.waitFor(
+      () =>
+        expect(session.getSnapshot().document.advancedContent.webcam).toEqual({
+          ...before,
+          mirrored: true,
+          positions: [
+            { ...before.positions[0], crop: { zoom: 2, panX: 0.3, panY: -0.2 } },
+            before.positions[1],
+          ],
+        }),
+      { timeout: 2500 }
+    )
+  );
+  await act(async () => editor.movePosition('point-3', 3.5));
+  expect(editor.selectedPosition?.time).toBe(3.5);
+  await act(async () =>
+    editor.setPositionTransition('point-3', { type: 'shrink', duration: 0.25 })
+  );
+  await act(async () => {
+    await session.flushAutosave(['content']);
+  });
+  const moved = session.getSnapshot().document.advancedContent.webcam!;
+  expect(moved.positions[0]).toMatchObject({
+    pointAnchor: { sourceTime: 3.5 },
+    transition: { type: 'shrink', duration: 0.25 },
+    transitionAnchor: [{ start: 3.5, end: 3.75, offset: 0, rate: 1 }],
+    transitionPhaseDuration: 0.25,
+  });
+  expect(moved.positions[1]).toEqual(before.positions[1]);
+  expect(moved.hiddenRanges).toEqual(before.hiddenRanges);
+  expect(
+    projectReviewWebcam(moved, buildReviewTimeMap(source.duration, []))?.positions[0]?.time
+  ).toBe(3.5);
+  await act(async () => editor.resizeHidden('covered', { start: 2.6, end: 3.55 }));
+  await act(async () => editor.hide({ start: 4.1, end: 4.4 }));
+  await act(async () => editor.addPosition());
+  await act(async () => session.flushAutosave(['content']));
+  const updated = session.getSnapshot().document.advancedContent.webcam!;
+  const restored = projectReviewWebcam(updated, buildReviewTimeMap(source.duration, []))!;
+  expect(restored.hiddenRanges).toMatchObject([
+    { id: 'covered', start: 2.6, end: 3.55 },
+    { start: 4.1, end: 4.4 },
+  ]);
+  expect(restored.positions.map(({ time }) => time)).toEqual([3, 3.5, 4]);
+  expect(restored.positions.find(({ id }) => id === 'point-3')?.transition.duration).toBe(0.25);
 });
 
 it('reveals a new attachment even when an earlier camera lane preference was hidden', async () => {
@@ -713,4 +945,49 @@ it('merges a stale hidden resize with current camera edits and retries after com
   expect(persisted.document.advancedContent.webcam).toEqual(editor.camera);
   expect(fixture.history).toHaveLength(1);
   expect(editor.duration).toBe(12);
+});
+
+it('saves ratio and screen pan per pose and retains both when switching out of a split', async () => {
+  const camera = createQuickEditWebcam('project-asset:camera', source, source);
+  camera.split = 'left';
+  camera.screenBehavior = 'shift';
+  camera.positions = [
+    {
+      id: 'target',
+      time: 2,
+      placement: camera.placement,
+      split: 'top',
+      screenBehavior: 'shift',
+      transition: { type: 'none', duration: 0 },
+    },
+  ];
+  const fixture = setup(camera);
+  await act(async () => editor.setSplitRatio('1/4'));
+  await act(async () => editor.setScreenPan('x', 0.4));
+  await act(async () => editor.navigate('target'));
+  await act(async () => editor.setSplitRatio('1/3'));
+  await act(async () => editor.setScreenPan('y', -0.6));
+  await act(async () => editor.setSplit(null));
+  await act(async () => editor.setSplit('top'));
+  expect(editor.cropPlacement?.height).toBeCloseTo(0.98 / 3);
+  await act(async () =>
+    vi.waitFor(
+      () => {
+        expect(fixture.session.getSnapshot().document.advancedContent.webcam).toMatchObject({
+          splitFraming: { ratio: '1/4', screenPan: { x: 0.4, y: 0 } },
+          placement: camera.placement,
+          appearance: camera.appearance,
+          positions: [
+            {
+              id: 'target',
+              split: 'top',
+              splitFraming: { ratio: '1/3', screenPan: { x: 0, y: -0.6 } },
+              placement: camera.placement,
+            },
+          ],
+        });
+      },
+      { timeout: 2500 }
+    )
+  );
 });

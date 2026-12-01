@@ -1,4 +1,9 @@
+import { ReviewPresetDrawerHost } from './preset-drawer';
 import { ReviewInspectorActionMenu } from './inspector-action-menu';
+import {
+  ReviewInspectorSectionNavigationVariantContext,
+  ReviewTrackWorkspaceVisibleContext,
+} from './inspector-section-navigation';
 import { ReviewIntervalHintContext, type ReviewIntervalHintOwner } from './interval-timing';
 import type { ReviewInspectorNavigation } from './inspector-navigation';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
@@ -38,10 +43,14 @@ import {
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
+  type AnimationEvent as ReactAnimationEvent,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 import { translate } from '../../platform/i18n';
 import type { ReviewAnnotation } from '../../features/video/review/types';
@@ -97,11 +106,15 @@ export function ReviewInspector(props: {
   selectionLabel?: string | undefined;
   selectionIcon?: LucideIcon | undefined;
   selectionPreferenceScope?: string;
+  listScope?: string | undefined;
+  selectionScopeKey?: string | undefined;
+  presetDrawerScope?: string;
   onBack(): void;
   onClose?(): void;
   rangeSelected?: boolean;
   onAdd(): void;
   onSelect(value: ReviewAnnotation): void;
+  onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
@@ -122,8 +135,22 @@ export function ReviewInspector(props: {
     if (scroll.current) scroll.current.scrollTop = 0;
   }, [presentation, scroll]);
   const previewHost = useRef<HTMLDivElement>(null);
+  const inspectorRef = useRef<HTMLElement>(null);
+  const backButtonRef = useRef<HTMLButtonElement>(null);
   const [actionTrayHost, setActionTrayHost] = useState<HTMLDivElement | null>(null);
+  const [selectedHeaderSectionHost, setSelectedHeaderSectionHost] =
+    useState<HTMLSpanElement | null>(null);
   const selectionScope = props.selectionPreferenceScope ?? props.selectionLabel ?? '';
+  const effectiveSelectionScopeKey =
+    props.selectionScopeKey ?? props.presetDrawerScope ?? selectionScope;
+  const [navTransition, setNavTransition] = useState<'forward' | 'back' | null>(null);
+  const activeListOrigin = useRef<{
+    trigger: HTMLElement;
+    scrollContainer: HTMLElement | null;
+    scrollTop: number;
+    listScope: string | undefined;
+    selectionScopeKey: string;
+  } | null>(null);
   const [sectionCount, setSectionCount] = useState({ scope: selectionScope, count: 0 });
   const onSectionCountChange = useCallback(
     (count: number) => {
@@ -140,20 +167,217 @@ export function ReviewInspector(props: {
     active: null,
   }).current;
   const recordingShown = !!props.recording && props.navigation.recordingShown;
+  const hasTrackWorkspace = !!props.trackWorkspace;
+  const trackWorkspaceVisible =
+    !recordingShown && ['track', 'history', 'speech', 'text', 'project'].includes(shown);
+  const selectedVisible = !recordingShown && shown === 'selected';
+  const previousNav = useRef({
+    shown,
+    recordingShown,
+    listScope: props.listScope,
+    selectionScopeKey: effectiveSelectionScopeKey,
+  });
+  useLayoutEffect(() => {
+    const prev = previousNav.current;
+    previousNav.current = {
+      shown,
+      recordingShown,
+      listScope: props.listScope,
+      selectionScopeKey: effectiveSelectionScopeKey,
+    };
+    const listOpen = props.navigation.consumeListOpen?.() ?? null;
+    if (recordingShown || prev.recordingShown) {
+      if (recordingShown) setNavTransition(null);
+      if (shown === 'preview' || prev.shown === 'preview') activeListOrigin.current = null;
+      return;
+    }
+    const sameListScope = prev.listScope === props.listScope;
+    if (
+      shown === 'selected' &&
+      isListSection(prev.shown, hasTrackWorkspace) &&
+      listOpen &&
+      sameListScope
+    ) {
+      activeListOrigin.current = {
+        trigger: listOpen.trigger,
+        scrollContainer: listOpen.scrollContainer,
+        scrollTop: listOpen.scrollTop,
+        listScope: props.listScope,
+        selectionScopeKey: effectiveSelectionScopeKey,
+      };
+      setNavTransition(prefersReducedMotion() ? null : 'forward');
+      const shouldFocusBack = listOpen.keyboard
+        ? !isFocusOutsideInspector(inspectorRef.current)
+        : shouldFocusBackAfterPointerOpen(inspectorRef.current, listOpen.trigger);
+      if (shouldFocusBack && isControlFocusable(backButtonRef.current)) {
+        backButtonRef.current.focus({ preventScroll: true });
+      }
+      return;
+    }
+    if (shown === 'preview') {
+      const keepOrigin =
+        (prev.shown === 'selected' || prev.shown === 'preview') &&
+        sameListScope &&
+        hasValidListOrigin(activeListOrigin.current, props.listScope, effectiveSelectionScopeKey);
+      if (!keepOrigin) {
+        activeListOrigin.current = null;
+      }
+      setNavTransition(null);
+      return;
+    }
+    if (shown === 'selected') {
+      const keepOrigin =
+        (prev.shown === 'selected' || prev.shown === 'preview') &&
+        sameListScope &&
+        hasValidListOrigin(activeListOrigin.current, props.listScope, effectiveSelectionScopeKey);
+      if (!keepOrigin) {
+        activeListOrigin.current = null;
+        setNavTransition(null);
+      } else if (prev.shown === 'preview') {
+        setNavTransition(null);
+      }
+      return;
+    }
+    if (prev.shown === 'selected' && isListSection(shown, hasTrackWorkspace) && sameListScope) {
+      const origin = activeListOrigin.current;
+      activeListOrigin.current = null;
+      if (hasValidListOrigin(origin, props.listScope, prev.selectionScopeKey)) {
+        setNavTransition(prefersReducedMotion() ? null : 'back');
+        if (origin.scrollContainer?.isConnected) {
+          origin.scrollContainer.scrollTop = origin.scrollTop;
+        }
+        if (!isFocusOutsideInspector(inspectorRef.current)) {
+          if (isControlFocusable(origin.trigger)) {
+            origin.trigger.focus({ preventScroll: true });
+          } else if (inspectorRef.current) {
+            findAvailableListSearch(inspectorRef.current)?.focus({ preventScroll: true });
+          }
+        }
+      } else {
+        setNavTransition(null);
+      }
+      return;
+    }
+    if (!sameListScope || prev.shown !== shown) {
+      activeListOrigin.current = null;
+      setNavTransition(null);
+    }
+  }, [
+    shown,
+    recordingShown,
+    hasTrackWorkspace,
+    props.listScope,
+    effectiveSelectionScopeKey,
+    props.navigation,
+  ]);
+  const clearForwardTransition = useCallback((event: ReactAnimationEvent<HTMLElement>) => {
+    if (event.target === event.currentTarget) {
+      setNavTransition((current) => (current === 'forward' ? null : current));
+    }
+  }, []);
+  const clearBackTransition = useCallback((event: ReactAnimationEvent<HTMLElement>) => {
+    if (event.target === event.currentTarget) {
+      setNavTransition((current) => (current === 'back' ? null : current));
+    }
+  }, []);
+  useEffect(() => {
+    const inspector = inspectorRef.current;
+    if (!inspector) return;
+    const onAnimationCancel = (event: AnimationEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (
+        !target.parentElement?.classList.contains('contents') ||
+        target.parentElement.parentElement !== inspector
+      ) {
+        return;
+      }
+      const direction = target.dataset['navTransition'];
+      if (direction !== 'forward' && direction !== 'back') return;
+      if (event.animationName !== NAV_TRANSITION_BODY_ANIMATIONS[direction]) return;
+      setNavTransition((current) => (current === direction ? null : current));
+    };
+    inspector.addEventListener('animationcancel', onAnimationCancel);
+    return () => {
+      inspector.removeEventListener('animationcancel', onAnimationCancel);
+    };
+  }, []);
   useEffect(() => {
     if (shown === 'preview') previewHost.current?.focus({ preventScroll: true });
   }, [shown]);
+  const previousEditingId = useRef<string | undefined>(props.editingId);
+  const pendingNoteFocusId = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    const prev = previousEditingId.current;
+    previousEditingId.current = props.editingId;
+    if (props.editingId || shown !== 'comments') {
+      pendingNoteFocusId.current = null;
+      return;
+    }
+    if (prev && !props.editingId) {
+      pendingNoteFocusId.current = prev;
+    }
+    if (!pendingNoteFocusId.current || props.busy) return;
+    const inspector = inspectorRef.current;
+    if (!inspector) return;
+    const closedId = pendingNoteFocusId.current;
+    pendingNoteFocusId.current = null;
+    if (!isNeutralFocus(inspector, getActiveElement(inspector))) return;
+    const row = [...inspector.querySelectorAll<HTMLButtonElement>('button[data-note-row]')].find(
+      (button) => button.dataset['noteRow'] === closedId
+    );
+    if (isControlFocusable(row ?? null)) {
+      row!.focus({ preventScroll: true });
+      return;
+    }
+    const feedAdd = inspector.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.feedAddComment"]'
+    );
+    if (isControlFocusable(feedAdd)) {
+      feedAdd.focus({ preventScroll: true });
+    }
+  }, [props.editingId, props.busy, props.annotations, shown]);
   return (
     <ReviewIntervalHintContext value={hintOwner}>
       <InspectorLayout>
         <aside
+          ref={inspectorRef}
           onKeyDownCapture={keepNumericAltInEditor}
           onKeyUpCapture={keepNumericAltInEditor}
           onKeyDown={(event) => {
-            if (shown === 'preview' && event.key === 'Escape' && !event.defaultPrevented) {
+            if (event.nativeEvent.isComposing || event.defaultPrevented || event.repeat) return;
+            if (
+              event.key !== 'Escape' ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey
+            )
+              return;
+            if (shown === 'preview') {
               event.preventDefault();
               event.stopPropagation();
               props.navigation.closePreview();
+              return;
+            }
+            if (
+              shown === 'selected' &&
+              !recordingShown &&
+              !props.busy &&
+              props.onProject &&
+              event.target instanceof Node &&
+              inspectorRef.current?.contains(event.target) &&
+              hasValidListOrigin(
+                activeListOrigin.current,
+                props.listScope,
+                effectiveSelectionScopeKey
+              ) &&
+              !inspectorRef.current.querySelector('.review-preset-host > *') &&
+              !shouldIgnoreEscapeForBack(event.target)
+            ) {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onProject();
             }
           }}
           data-ui="gallery.videoReview.inspector"
@@ -163,153 +387,346 @@ export function ReviewInspector(props: {
         }`}
         >
           {props.resizeHandle}
-          <div>
-            <ReviewInspectorHeader
-              {...props}
-              onBack={props.onBack}
-              actionMenu={
-                <ReviewInspectorActionMenu
-                  onHost={setActionTrayHost}
-                  disabled={props.busy || !!props.recording}
-                  scope={`${shown}:${props.selectionLabel ?? ''}`}
-                />
-              }
-              hintOwner={hintOwner}
-              section={recordingShown ? 'recording' : shown}
-              hasMultipleSections={sectionCount.scope === selectionScope && sectionCount.count > 1}
-              presentation={presentation}
-              onPresentationChange={() =>
-                setPresentation((current) => (current === 'all' ? 'sections' : 'all'))
-              }
-            />
-            <ReviewInspectorStatus {...props} />
-          </div>
-          {props.trackWorkspace ? (
+          <ReviewPresetDrawerHost
+            scope={JSON.stringify([
+              shown,
+              props.presetDrawerScope ?? selectionScope,
+              recordingShown,
+            ])}
+            detailParentTitle={shown === 'selected' ? props.selectionLabel : undefined}
+          >
+            <div>
+              <ReviewInspectorHeader
+                {...props}
+                onBack={props.onBack}
+                backButtonRef={backButtonRef}
+                navTransition={navTransition}
+                actionMenu={
+                  <ReviewInspectorActionMenu
+                    onHost={setActionTrayHost}
+                    disabled={props.busy || !!props.recording}
+                    scope={`${shown}:${props.selectionLabel ?? ''}`}
+                  />
+                }
+                hintOwner={hintOwner}
+                onSelectedSectionSlot={setSelectedHeaderSectionHost}
+                section={recordingShown ? 'recording' : shown}
+                hasMultipleSections={
+                  sectionCount.scope === selectionScope && sectionCount.count > 1
+                }
+                presentation={presentation}
+                onPresentationChange={() =>
+                  setPresentation((current) => (current === 'all' ? 'sections' : 'all'))
+                }
+              />
+              <ReviewInspectorStatus {...props} />
+            </div>
+            {props.trackWorkspace ? (
+              <div
+                inert={!!props.recording}
+                hidden={!trackWorkspaceVisible}
+                style={{ display: trackWorkspaceVisible ? undefined : 'none' }}
+                data-nav-transition={
+                  navTransition === 'back' && isListSection(shown, true) ? 'back' : undefined
+                }
+                onAnimationEnd={clearBackTransition}
+                className="flex min-h-0 flex-1 flex-col"
+              >
+                <ReviewTrackWorkspaceVisibleContext value={trackWorkspaceVisible}>
+                  <ReviewInspectorActionTrayContext
+                    value={trackWorkspaceVisible ? actionTrayHost : null}
+                  >
+                    {props.trackWorkspace}
+                  </ReviewInspectorActionTrayContext>
+                </ReviewTrackWorkspaceVisibleContext>
+              </div>
+            ) : null}
+            {!props.trackWorkspace ? (
+              <div
+                inert={!!props.recording}
+                hidden={recordingShown || shown !== 'history'}
+                data-nav-transition={
+                  navTransition === 'back' && shown === 'history' ? 'back' : undefined
+                }
+                onAnimationEnd={clearBackTransition}
+                className="review-history-host min-h-0 flex-1"
+              >
+                <ReviewInspectorPresentation value={presentation} section="history">
+                  {props.actionHistory}
+                </ReviewInspectorPresentation>
+              </div>
+            ) : null}
+            {!props.trackWorkspace && props.trackItems ? (
+              <div
+                inert={!!props.recording}
+                hidden={recordingShown || (shown !== 'track' && shown !== 'speech')}
+                data-nav-transition={
+                  navTransition === 'back' && (shown === 'track' || shown === 'speech')
+                    ? 'back'
+                    : undefined
+                }
+                onAnimationEnd={clearBackTransition}
+                className="review-track-items-host"
+              >
+                {props.trackItems}
+                {shown === 'speech' ? props.speech : null}
+              </div>
+            ) : null}
             <div
               inert={!!props.recording}
               hidden={
-                recordingShown || !['track', 'history', 'speech', 'text', 'project'].includes(shown)
+                recordingShown ||
+                (!!props.trackWorkspace &&
+                  ['track', 'history', 'speech', 'text', 'project'].includes(shown)) ||
+                shown === 'history' ||
+                (!!props.trackItems && (shown === 'track' || shown === 'speech'))
               }
-              style={{
-                display:
-                  recordingShown ||
-                  !['track', 'history', 'speech', 'text', 'project'].includes(shown)
-                    ? 'none'
-                    : undefined,
-              }}
-              className="flex min-h-0 flex-1 flex-col"
+              data-nav-transition={
+                navTransition === 'forward' && shown === 'selected' ? 'forward' : undefined
+              }
+              onAnimationEnd={clearForwardTransition}
+              ref={scroll}
+              className="review-inspector-scroll min-h-0 flex-1 space-y-3 overflow-y-auto"
             >
               <ReviewInspectorActionTrayContext
                 value={
                   !recordingShown &&
-                  ['track', 'history', 'speech', 'text', 'project'].includes(shown)
+                  (!props.trackWorkspace ||
+                    !['track', 'history', 'speech', 'text', 'project'].includes(shown))
                     ? actionTrayHost
                     : null
                 }
               >
-                {props.trackWorkspace}
+                {shown === 'editHistory' ? (
+                  props.editHistory
+                ) : (
+                  <ReviewInspectorPresentation
+                    value={presentation}
+                    section={shown}
+                    selectionScope={props.selectionPreferenceScope}
+                    onSectionCountChange={shown === 'selected' ? onSectionCountChange : undefined}
+                    headerSectionSlot={selectedVisible ? selectedHeaderSectionHost : null}
+                  >
+                    {shown === 'preview' ? (
+                      <div
+                        ref={previewHost}
+                        tabIndex={-1}
+                        aria-label={translate('gallery.videoReview.previewSection')}
+                        data-ui="gallery.videoReview.previewInspector"
+                      >
+                        {props.preview}
+                      </div>
+                    ) : shown === 'project' ? (
+                      props.project
+                    ) : shown === 'history' ? null : shown === 'export' ? (
+                      <section data-ui="gallery.videoReview.exportSection" className="space-y-3">
+                        {props.actions}
+                        <ReviewProjectActions {...props} />
+                      </section>
+                    ) : shown === 'text' ? (
+                      props.trackWorkspace ? null : (
+                        props.textDocument
+                      )
+                    ) : shown === 'speech' ? (
+                      props.speech
+                    ) : shown === 'scene' ? (
+                      props.scene
+                    ) : shown === 'selected' ? (
+                      <ReviewTrackWorkspaceVisibleContext value={selectedVisible}>
+                        <ReviewInspectorSectionNavigationVariantContext value="track">
+                          {props.children}
+                        </ReviewInspectorSectionNavigationVariantContext>
+                      </ReviewTrackWorkspaceVisibleContext>
+                    ) : (
+                      <ReviewNotes {...props} />
+                    )}
+                  </ReviewInspectorPresentation>
+                )}
               </ReviewInspectorActionTrayContext>
             </div>
-          ) : null}
-          {!props.trackWorkspace ? (
-            <div
-              inert={!!props.recording}
-              hidden={recordingShown || shown !== 'history'}
-              className="review-history-host min-h-0 flex-1"
-            >
-              <ReviewInspectorPresentation value={presentation} section="history">
-                {props.actionHistory}
-              </ReviewInspectorPresentation>
-            </div>
-          ) : null}
-          {!props.trackWorkspace && props.trackItems ? (
-            <div
-              inert={!!props.recording}
-              hidden={recordingShown || (shown !== 'track' && shown !== 'speech')}
-              className="review-track-items-host"
-            >
-              {props.trackItems}
-              {shown === 'speech' ? props.speech : null}
-            </div>
-          ) : null}
-          <div
-            inert={!!props.recording}
-            hidden={
-              recordingShown ||
-              (!!props.trackWorkspace &&
-                ['track', 'history', 'speech', 'text', 'project'].includes(shown)) ||
-              shown === 'history' ||
-              (!!props.trackItems && (shown === 'track' || shown === 'speech'))
-            }
-            ref={scroll}
-            className="review-inspector-scroll min-h-0 flex-1 space-y-3 overflow-y-auto"
-          >
-            <ReviewInspectorActionTrayContext
-              value={
-                !recordingShown &&
-                (!props.trackWorkspace ||
-                  !['track', 'history', 'speech', 'text', 'project'].includes(shown))
-                  ? actionTrayHost
-                  : null
-              }
-            >
-              {shown === 'editHistory' ? (
-                props.editHistory
-              ) : (
-                <ReviewInspectorPresentation
-                  value={presentation}
-                  section={shown}
-                  selectionScope={props.selectionPreferenceScope}
-                  onSectionCountChange={shown === 'selected' ? onSectionCountChange : undefined}
-                >
-                  {shown === 'preview' ? (
-                    <div
-                      ref={previewHost}
-                      tabIndex={-1}
-                      aria-label={translate('gallery.videoReview.previewSection')}
-                      data-ui="gallery.videoReview.previewInspector"
-                    >
-                      {props.preview}
-                    </div>
-                  ) : shown === 'project' ? (
-                    props.project
-                  ) : shown === 'history' ? null : shown === 'export' ? (
-                    <section data-ui="gallery.videoReview.exportSection" className="space-y-3">
-                      {props.actions}
-                      <ReviewProjectActions {...props} />
-                    </section>
-                  ) : shown === 'text' ? (
-                    props.textDocument
-                  ) : shown === 'speech' ? (
-                    props.speech
-                  ) : shown === 'scene' ? (
-                    props.scene
-                  ) : shown === 'selected' ? (
-                    props.children
-                  ) : (
-                    <ReviewNotes {...props} />
+            {!recordingShown && shown === 'comments' ? (
+              <div
+                data-ui="gallery.videoReview.notesFooter"
+                className="shrink-0 border-t border-[var(--sniptale-color-border-soft)] pt-2"
+              >
+                <ReviewButton
+                  label={translate(
+                    props.rangeSelected
+                      ? 'gallery.videoReview.commentRange'
+                      : 'gallery.videoReview.addComment'
                   )}
-                </ReviewInspectorPresentation>
-              )}
-            </ReviewInspectorActionTrayContext>
-          </div>
-          {props.recording ? (
-            <div
-              hidden={!recordingShown}
-              className="min-h-0 flex-1 overflow-y-auto"
-              data-ui="gallery.videoReview.recordingTab"
-            >
-              {props.recording}
-            </div>
-          ) : (
-            <ReviewInspectorActionTrayContext value={shown === 'comments' ? actionTrayHost : null}>
-              <ReviewInspectorFooter {...props} showReports={shown === 'comments'} />
-            </ReviewInspectorActionTrayContext>
-          )}
+                  disabled={props.busy || !!props.recording}
+                  className={`${reviewTextButtonClassName} !w-full justify-center`}
+                  data-ui="gallery.videoReview.feedAddComment"
+                  onPointerDown={(event) => {
+                    if (event.button === 0) event.preventDefault();
+                  }}
+                  onClick={() => props.onAdd()}
+                >
+                  <Plus size={16} aria-hidden="true" />
+                  <span>
+                    {translate(
+                      props.rangeSelected
+                        ? 'gallery.videoReview.commentRange'
+                        : 'gallery.videoReview.addComment'
+                    )}
+                  </span>
+                </ReviewButton>
+              </div>
+            ) : null}
+            {props.recording ? (
+              <div
+                hidden={!recordingShown}
+                className="min-h-0 flex-1 overflow-y-auto"
+                data-ui="gallery.videoReview.recordingTab"
+              >
+                {props.recording}
+              </div>
+            ) : (
+              <ReviewInspectorActionTrayContext
+                value={shown === 'comments' ? actionTrayHost : null}
+              >
+                <ReviewInspectorFooter {...props} showReports={shown === 'comments'} />
+              </ReviewInspectorActionTrayContext>
+            )}
+          </ReviewPresetDrawerHost>
         </aside>
       </InspectorLayout>
     </ReviewIntervalHintContext>
   );
+}
+
+const NAV_TRANSITION_BODY_ANIMATIONS = {
+  forward: 'review-inspector-nav-forward',
+  back: 'review-inspector-nav-back',
+} as const;
+
+type ActiveListOrigin = {
+  trigger: HTMLElement;
+  scrollContainer: HTMLElement | null;
+  scrollTop: number;
+  listScope: string | undefined;
+  selectionScopeKey: string;
+};
+
+function isListSection(
+  section: InspectorSection,
+  hasTrackWorkspace: boolean
+): section is 'track' | 'history' | 'speech' | 'project' {
+  return (
+    section === 'track' ||
+    section === 'history' ||
+    section === 'speech' ||
+    (hasTrackWorkspace && section === 'project')
+  );
+}
+
+function hasValidListOrigin(
+  origin: ActiveListOrigin | null,
+  listScope: string | undefined,
+  selectionScopeKey: string
+): origin is ActiveListOrigin {
+  return (
+    origin !== null &&
+    origin.listScope === listScope &&
+    origin.selectionScopeKey === selectionScopeKey
+  );
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
+function isControlFocusable(element: HTMLElement | null): element is HTMLElement {
+  if (!element || !element.isConnected) return false;
+  if (element.closest('[inert],[hidden],[aria-hidden="true"]')) return false;
+  if (element.closest('fieldset:disabled')) return false;
+  if (
+    (element instanceof HTMLButtonElement ||
+      element instanceof HTMLInputElement ||
+      element instanceof HTMLSelectElement ||
+      element instanceof HTMLTextAreaElement) &&
+    element.disabled
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function getActiveElement(inspector: HTMLElement): Element | null {
+  const doc = inspector.ownerDocument;
+  const root = inspector.getRootNode();
+  return root instanceof ShadowRoot ? root.activeElement : doc.activeElement;
+}
+
+function isNeutralFocus(inspector: HTMLElement, active: Element | null): boolean {
+  const doc = inspector.ownerDocument;
+  return !active || active === doc.body || active === doc.documentElement;
+}
+
+function isFocusOutsideInspector(inspector: HTMLElement | null): boolean {
+  if (!inspector) return false;
+  const active = getActiveElement(inspector);
+  if (isNeutralFocus(inspector, active)) return false;
+  return !inspector.contains(active);
+}
+
+function shouldFocusBackAfterPointerOpen(
+  inspector: HTMLElement | null,
+  trigger: HTMLElement
+): boolean {
+  if (!inspector) return false;
+  const active = getActiveElement(inspector);
+  return isNeutralFocus(inspector, active) || (active !== null && trigger.contains(active));
+}
+
+function findAvailableListSearch(root: HTMLElement): HTMLElement | null {
+  const candidates = root.querySelectorAll<HTMLElement>(
+    [
+      'input[type="search"]',
+      '[data-ui="gallery.videoReview.trackItems"] input:not([type="checkbox"])',
+      '[data-ui="gallery.videoReview.actionHistory"] input:not([type="checkbox"])',
+    ].join(',')
+  );
+  for (const candidate of candidates) {
+    if (isControlFocusable(candidate)) return candidate;
+  }
+  return null;
+}
+
+function shouldIgnoreEscapeForBack(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (
+    target.closest(
+      [
+        'textarea',
+        'select',
+        '[contenteditable]:not([contenteditable="false"])',
+        '[role="dialog"]',
+        '[role="menu"]',
+        '[role="listbox"]',
+        '[role="combobox"]',
+        '[role="textbox"]',
+        '[role="spinbutton"]',
+        '[data-ui="gallery.videoReview.inspectorActionMenu"]',
+        '.review-preset-host',
+        '.review-preset-drawer',
+      ].join(',')
+    ) !== null
+  ) {
+    return true;
+  }
+  if (
+    target instanceof HTMLInputElement &&
+    !['button', 'submit', 'reset', 'checkbox', 'radio', 'range'].includes(target.type)
+  ) {
+    return true;
+  }
+  return target.getAttribute('aria-expanded') === 'true';
 }
 
 // Chromium can treat an unconsumed Alt press as a request to activate its menu.
@@ -338,11 +755,15 @@ function ReviewAnnotationList(props: {
   composer?: ReactNode;
   busy: boolean;
   onSelect(value: ReviewAnnotation): void;
+  onSeek?: ((value: ReviewAnnotation) => void) | undefined;
   onHover(value: ReviewAnnotation | null): void;
   onEdit(value: ReviewAnnotation): void;
   onDelete(value: ReviewAnnotation): void;
 }) {
   const list = useRef<HTMLOListElement>(null);
+  const keepComposerFocusOnPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
+    if (event.button === 0 && props.composer) event.preventDefault();
+  };
   return (
     <ol ref={list} tabIndex={-1} className="review-inspector-list space-y-2">
       {props.annotations.map((annotation) => (
@@ -364,26 +785,43 @@ function ReviewAnnotationList(props: {
             props.composer
           ) : (
             <>
-              <button
-                type="button"
-                className="block w-full text-left"
-                aria-pressed={props.selectedId === annotation.id}
-                onClick={() => props.onSelect(annotation)}
-              >
-                <span className="text-xs tabular-nums text-[var(--sniptale-color-text-muted)]">
+              <div className="min-w-0">
+                <button
+                  type="button"
+                  data-ui="gallery.videoReview.noteTimestamp"
+                  title={translate('gallery.videoReview.seekComment')}
+                  disabled={props.busy}
+                  className="review-note-timestamp text-xs tabular-nums"
+                  onPointerDown={keepComposerFocusOnPointerDown}
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    (props.onSeek ?? props.onSelect)(annotation);
+                  }}
+                >
                   {annotation.anchor.kind === 'point'
                     ? reviewTimeLabel(annotation.anchor.time)
                     : `${reviewTimeLabel(annotation.anchor.start)}–${reviewTimeLabel(annotation.anchor.end)}`}
-                </span>
-                <span className="mt-1 block whitespace-pre-wrap break-words text-sm">
-                  {annotation.text}
-                </span>
-              </button>
+                </button>
+                <button
+                  type="button"
+                  data-note-row={annotation.id}
+                  className="review-note-body mt-1 block w-full text-left"
+                  aria-pressed={props.selectedId === annotation.id}
+                  onPointerDown={keepComposerFocusOnPointerDown}
+                  onClick={() => props.onSelect(annotation)}
+                  onDoubleClick={() => props.onEdit(annotation)}
+                >
+                  <span className="block whitespace-pre-wrap break-words text-sm">
+                    {annotation.text}
+                  </span>
+                </button>
+              </div>
               <div className="review-inspector-row-actions flex justify-end gap-1">
                 <ReviewButton
                   label={translate('gallery.videoReview.editComment')}
                   disabled={props.busy}
                   className={reviewIconButtonClassName}
+                  onPointerDown={keepComposerFocusOnPointerDown}
                   onClick={() => props.onEdit(annotation)}
                 >
                   <Pencil size={16} />
@@ -394,6 +832,7 @@ function ReviewAnnotationList(props: {
                     disabled={props.busy}
                     className={reviewIconButtonClassName}
                     data-note-delete
+                    onPointerDown={keepComposerFocusOnPointerDown}
                     onClick={(event) => {
                       // Busy disables this action before its row disappears.
                       if (event.currentTarget.ownerDocument.activeElement === event.currentTarget)
@@ -468,37 +907,10 @@ function ReviewInspectorFooter(
   );
 }
 
-/** The note feed owns note creation, empty state and row actions. */
+/** The note feed owns empty state, row actions, and bottom new-note composition. */
 function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
   return (
     <>
-      {!props.annotations.some((note) => note.id === props.editingId) ? props.composer : null}
-      {!props.composer ? (
-        <div className="space-y-2">
-          {!props.settingsAvailable && !props.selectionLabel ? (
-            <h3 className="text-sm font-semibold">{translate('gallery.videoReview.comments')}</h3>
-          ) : null}
-          <ReviewButton
-            label={translate(
-              props.rangeSelected
-                ? 'gallery.videoReview.commentRange'
-                : 'gallery.videoReview.addComment'
-            )}
-            disabled={props.busy || !!props.composer}
-            className={`${reviewTextButtonClassName} !w-full justify-center`}
-            onClick={() => props.onAdd()}
-          >
-            <Plus size={16} aria-hidden="true" />
-            <span>
-              {translate(
-                props.rangeSelected
-                  ? 'gallery.videoReview.commentRange'
-                  : 'gallery.videoReview.addComment'
-              )}
-            </span>
-          </ReviewButton>
-        </div>
-      ) : null}
       {!props.annotations.length && !props.composer ? (
         <p className="text-sm text-[var(--sniptale-color-text-muted)]">
           {translate('gallery.videoReview.commentsEmpty')}
@@ -511,10 +923,12 @@ function ReviewNotes(props: Parameters<typeof ReviewInspector>[0]) {
         selectedId={props.selectedId}
         busy={props.busy}
         onSelect={props.onSelect}
+        onSeek={props.onSeek}
         onHover={props.onHover}
         onEdit={props.onEdit}
         onDelete={props.onDelete}
       />
+      {!props.annotations.some((note) => note.id === props.editingId) ? props.composer : null}
     </>
   );
 }
@@ -538,11 +952,14 @@ const inspectorSectionLabels = {
 function ReviewInspectorHeader(
   props: Parameters<typeof ReviewInspector>[0] & {
     hintOwner: ReviewIntervalHintOwner;
+    onSelectedSectionSlot?: ((node: HTMLSpanElement | null) => void) | undefined;
     section: InspectorSection;
     actionMenu: ReactNode;
     hasMultipleSections: boolean;
     presentation: 'all' | 'sections';
     onPresentationChange(): void;
+    backButtonRef: RefObject<HTMLButtonElement | null>;
+    navTransition: 'forward' | 'back' | null;
   }
 ) {
   const SelectionIcon =
@@ -563,52 +980,74 @@ function ReviewInspectorHeader(
         }[props.section];
   return (
     <header className="flex shrink-0 items-center gap-1">
-      {!(
-        ['track', 'speech', 'text', 'history', 'project'].includes(props.section) &&
-        props.trackHeader
-      ) && props.section !== 'project' ? (
-        <ContentToolbarButton
-          type="button"
-          tone="utility"
-          size="compact"
-          title={props.backLabel ?? translate('gallery.videoReview.aboutProject')}
-          aria-label={props.backLabel ?? translate('gallery.videoReview.aboutProject')}
-          disabled={props.busy}
-          onClick={props.onProject}
-        >
-          <ArrowLeft size={16} aria-hidden="true" />
-        </ContentToolbarButton>
-      ) : null}
-      {['track', 'speech', 'text', 'history', 'project'].includes(props.section) &&
-      props.trackHeader ? (
-        <div className="min-w-0 flex-1">{props.trackHeader}</div>
-      ) : (
-        <div className="min-w-0 flex-1">
-          <h2
-            ref={props.hintOwner.title}
-            className="flex min-w-0 items-center gap-2 text-sm font-semibold"
+      <div
+        className="review-inspector-header-lead flex min-w-0 flex-1 items-center gap-1"
+        data-nav-transition={props.navTransition ?? undefined}
+      >
+        {!(
+          ['track', 'speech', 'text', 'history', 'project'].includes(props.section) &&
+          props.trackHeader
+        ) && props.section !== 'project' ? (
+          <ContentToolbarButton
+            ref={props.backButtonRef}
+            type="button"
+            tone="utility"
+            size="compact"
+            dataUi="gallery.videoReview.inspectorBack"
+            title={props.backLabel ?? translate('gallery.videoReview.aboutProject')}
+            aria-label={props.backLabel ?? translate('gallery.videoReview.aboutProject')}
+            disabled={props.busy}
+            onClick={props.onProject}
           >
-            {SelectionIcon ? (
-              <SelectionIcon
-                size={16}
-                aria-hidden="true"
-                className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
-              />
-            ) : null}
-            <span className="truncate">
-              {['track', 'speech', 'text', 'history'].includes(props.section) && props.trackTitle
-                ? props.trackTitle
-                : props.section === 'history' && props.historyTitle
-                  ? props.historyTitle
-                  : props.section === 'track'
-                    ? props.trackTitle
-                    : props.section === 'selected'
-                      ? props.selectionLabel
-                      : translate(inspectorSectionLabels[props.section])}
-            </span>
-          </h2>
-        </div>
-      )}
+            <ArrowLeft size={16} aria-hidden="true" />
+          </ContentToolbarButton>
+        ) : null}
+        {['track', 'speech', 'text', 'history', 'project'].includes(props.section) &&
+        props.trackHeader ? (
+          <div className="min-w-0 flex-1">{props.trackHeader}</div>
+        ) : (
+          <div className="min-w-0 flex-1">
+            <h2
+              ref={props.hintOwner.title}
+              className={
+                props.section === 'selected'
+                  ? 'review-track-heading flex min-w-0 items-center gap-2 text-sm font-semibold'
+                  : 'flex min-w-0 items-center gap-2 text-sm font-semibold'
+              }
+            >
+              {SelectionIcon ? (
+                <SelectionIcon
+                  size={16}
+                  aria-hidden="true"
+                  className="shrink-0 text-[var(--sniptale-color-text-secondary)]"
+                />
+              ) : null}
+              <span
+                className={
+                  props.section === 'selected' ? 'review-track-heading-title truncate' : 'truncate'
+                }
+              >
+                {['track', 'speech', 'text', 'history'].includes(props.section) && props.trackTitle
+                  ? props.trackTitle
+                  : props.section === 'history' && props.historyTitle
+                    ? props.historyTitle
+                    : props.section === 'track'
+                      ? props.trackTitle
+                      : props.section === 'selected'
+                        ? props.selectionLabel
+                        : translate(inspectorSectionLabels[props.section])}
+              </span>
+              {props.section === 'selected' && props.onSelectedSectionSlot ? (
+                <span
+                  ref={props.onSelectedSectionSlot}
+                  className="review-track-heading-slot"
+                  data-ui="gallery.videoReview.selectedHeadingSectionSlot"
+                />
+              ) : null}
+            </h2>
+          </div>
+        )}
+      </div>
 
       {props.section === 'selected' && props.hasMultipleSections ? (
         <ContentToolbarButton

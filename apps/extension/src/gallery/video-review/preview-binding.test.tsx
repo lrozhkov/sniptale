@@ -790,9 +790,11 @@ it('shows a retryable history failure while keeping the existing video transport
   expect(button).toBeDefined();
   await act(async () => button!.click());
   expect(retry).toHaveBeenCalledOnce();
-  const notices = host.querySelector('[data-ui="gallery.videoReview.previewNotices"]');
-  expect(notices?.classList.contains('absolute')).toBe(true);
-  expect(notices?.classList.contains('inset-x-0')).toBe(true);
+  const stack = host.querySelector('[data-ui="gallery.videoReview.previewNoticeStack"]');
+  const notices = stack?.querySelector('[data-ui="gallery.videoReview.previewNotices"]');
+  expect(stack?.classList.contains('absolute')).toBe(true);
+  expect(stack?.classList.contains('inset-x-0')).toBe(true);
+  expect(stack?.classList.contains('overflow-y-auto')).toBe(true);
   expect(notices?.contains(host.querySelector('[role="alert"]'))).toBe(true);
   expect(frame().disabled).toBe(false);
   state.history = { ...state.history, failed: false, pending: true, initialLoading: true };
@@ -1023,4 +1025,25 @@ it('leaves clock subscription to the fullscreen rail and admits explicit seeks i
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('forwards transport decoded-surface lease and native visual gate without destabilizing request ports', async () => {
+  const setDecodedSurfaceOwnership = vi.fn();
+  const isNativeVisualGated = vi.fn(() => false);
+  const subscribeNativeVisualGated = vi.fn(() => () => {});
+  state.transport = {
+    getTimeMapSnapshot: vi.fn(),
+    setDecodedSurfaceOwnership,
+    isNativeVisualGated,
+    subscribeNativeVisualGated,
+  } as unknown as NonNullable<typeof state.transport>;
+  await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+  const first = io.inputs.mock.lastCall![0] as ReviewPreviewInputs;
+  expect(stage().preview?.onDecodedSurfaceOwnership).toBe(setDecodedSurfaceOwnership);
+  expect(stage().preview?.nativeVisualGated?.read).toBe(isNativeVisualGated);
+  expect(stage().preview?.nativeVisualGated?.subscribe).toBe(subscribeNativeVisualGated);
+  state = { ...state, message: 'updated' };
+  await render(true, DEFAULT_QUICK_PREVIEW_PREFERENCES);
+  const next = io.inputs.mock.lastCall![0] as ReviewPreviewInputs;
+  expect(next.request).toBe(first.request);
 });

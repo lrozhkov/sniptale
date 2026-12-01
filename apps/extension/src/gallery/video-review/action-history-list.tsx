@@ -2,7 +2,7 @@ import { isReviewKey } from '../../features/video/review/key-animation';
 import { historySelectableKey } from './action-history-filters';
 import type { ReviewKeyAnimation } from '../../features/video/project/action-feedback/key-animation';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
-import { Check, Minus, Clock3, Sparkles, X } from 'lucide-react';
+import { Check, ChevronRight, Minus, Clock3, Sparkles, X } from 'lucide-react';
 import { useLayoutEffect, useRef, type RefObject } from 'react';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
 import type { ReviewTelemetryMarker } from '../../features/video/review/telemetry';
@@ -20,6 +20,7 @@ export function HistoryCheckbox(props: {
   checked: boolean;
   mixed?: boolean;
   disabled?: boolean;
+  className?: string;
   onChange(checked: boolean): void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -27,7 +28,12 @@ export function HistoryCheckbox(props: {
     if (input.current) input.current.indeterminate = !!props.mixed;
   }, [props.mixed]);
   return (
-    <label className="review-history-checkbox" title={props.label}>
+    <label
+      className={
+        props.className ? `review-history-checkbox ${props.className}` : 'review-history-checkbox'
+      }
+      title={props.label}
+    >
       <input
         ref={input}
         type="checkbox"
@@ -50,7 +56,7 @@ export function ReviewHistoryRow(props: {
   keyStyle?: ReviewKeyAnimation | undefined;
   selected: boolean;
   active: boolean;
-  onSelect(): void;
+  onSelect(trigger: HTMLElement, keyboard: boolean): void;
   onCheck(checked: boolean): void;
 }) {
   const { marker, style } = props;
@@ -59,6 +65,7 @@ export function ReviewHistoryRow(props: {
   return (
     <li
       className="review-history-row"
+      data-history-item={`${marker.ref.kind}:${marker.ref.id}`}
       data-selected={props.selected || undefined}
       data-active={props.active || undefined}
     >
@@ -71,52 +78,64 @@ export function ReviewHistoryRow(props: {
       ) : (
         <span className="w-4 shrink-0" aria-hidden="true" />
       )}
-      <button type="button" className="min-w-0 flex-1 text-left text-xs" onClick={props.onSelect}>
-        <span className="flex min-w-0 items-center gap-2 text-[var(--sniptale-color-text-secondary)]">
-          <span className={marker.target ? 'truncate' : 'review-history-target truncate'}>
-            {reviewEventLabel(marker.eventType)}
+      <button
+        type="button"
+        className="review-history-open"
+        onClick={(event) => props.onSelect(event.currentTarget, event.detail === 0)}
+      >
+        <span className="review-history-body">
+          <span className="review-history-heading">
+            <span
+              className={
+                marker.target
+                  ? 'truncate text-xs text-[var(--sniptale-color-text-secondary)]'
+                  : 'review-history-target truncate'
+              }
+            >
+              {reviewEventLabel(marker.eventType)}
+            </span>
+            <span className="ml-auto shrink-0 text-xs tabular-nums text-[var(--sniptale-color-text-secondary)]">
+              {reviewTimeLabel(marker.start)}
+            </span>
           </span>
-          <span className="ml-auto shrink-0 tabular-nums">{reviewTimeLabel(marker.start)}</span>
+          {marker.target ? (
+            <span className="review-history-target block truncate" title={marker.target}>
+              {marker.target}
+            </span>
+          ) : null}
+          {duration > 0 && !isReviewKey(marker) ? (
+            <span
+              className="review-history-meta-line tabular-nums text-[var(--sniptale-color-text-primary)]"
+              title={translate('gallery.videoReview.sourceInterval')}
+            >
+              <Clock3 size={12} aria-hidden="true" />
+              {translate('gallery.videoReview.intervalSeconds').replace(
+                '{value}',
+                formatNumber(duration, { maximumFractionDigits: 2 }, locale)
+              )}
+            </span>
+          ) : null}
+          {props.keyStyle?.enabled ? (
+            <span className="review-history-meta-line text-[var(--sniptale-color-text-secondary)]">
+              {translate('gallery.videoReview.keyCaption')} ·{' '}
+              {formatNumber(
+                Math.round((props.keyStyle.before + props.keyStyle.after) * 1000),
+                {},
+                locale
+              )}{' '}
+              {translate('gallery.videoReview.clickMilliseconds')}
+            </span>
+          ) : null}
+          {style && style.effect !== 'off' ? (
+            <span className="review-history-meta-line text-[var(--sniptale-color-text-secondary)]">
+              <Sparkles size={12} aria-hidden="true" />
+              {translate(`gallery.videoReview.click_${style.effect}`)} ·{' '}
+              {formatNumber(Math.round((style.before + style.after) * 1000), {}, locale)}{' '}
+              {translate('gallery.videoReview.clickMilliseconds')}
+            </span>
+          ) : null}
         </span>
-        {marker.target ? (
-          <span
-            className="review-history-target block truncate font-medium text-[var(--sniptale-color-text-primary)]"
-            title={marker.target}
-          >
-            {marker.target}
-          </span>
-        ) : null}
-        {duration > 0 && !isReviewKey(marker) ? (
-          <span
-            className="flex items-center gap-1 tabular-nums text-[var(--sniptale-color-text-primary)]"
-            title={translate('gallery.videoReview.sourceInterval')}
-          >
-            <Clock3 size={12} aria-hidden="true" />
-            {translate('gallery.videoReview.intervalSeconds').replace(
-              '{value}',
-              formatNumber(duration, { maximumFractionDigits: 2 }, locale)
-            )}
-          </span>
-        ) : null}
-        {props.keyStyle?.enabled ? (
-          <span className="block text-[var(--sniptale-color-text-secondary)]">
-            {translate('gallery.videoReview.keyCaption')} ·{' '}
-            {formatNumber(
-              Math.round((props.keyStyle.before + props.keyStyle.after) * 1000),
-              {},
-              locale
-            )}{' '}
-            {translate('gallery.videoReview.clickMilliseconds')}
-          </span>
-        ) : null}
-        {style && style.effect !== 'off' ? (
-          <span className="flex items-center gap-1 text-[var(--sniptale-color-text-secondary)]">
-            <Sparkles size={12} aria-hidden="true" />
-            {translate(`gallery.videoReview.click_${style.effect}`)} ·{' '}
-            {formatNumber(Math.round((style.before + style.after) * 1000), {}, locale)}{' '}
-            {translate('gallery.videoReview.clickMilliseconds')}
-          </span>
-        ) : null}
+        <ChevronRight size={16} aria-hidden="true" className="review-list-row-chevron" />
       </button>
     </li>
   );

@@ -118,6 +118,28 @@ describe('storage-errors write guard normalization', () => {
       })
     ).rejects.toBe(ordinaryError);
   });
+
+  it('recognizes explicit I/O errors without mistaking a deletion refusal for disk I/O', async () => {
+    const { withMediaHubWriteGuard } = await importStorageErrorsModule();
+    const refusal = createNamedError(
+      'MediaAssetDeletionBlockedError',
+      'Media deletion is blocked.'
+    );
+    await expect(
+      withMediaHubWriteGuard('delete', async () => {
+        throw refusal;
+      })
+    ).rejects.toBe(refusal);
+    expect(publishMediaHubStorageAlertMock).not.toHaveBeenCalled();
+
+    const diskError = createNamedError('IOError', 'write failed');
+    await expect(
+      withMediaHubWriteGuard('delete', async () => {
+        throw diskError;
+      })
+    ).rejects.toMatchObject({ kind: 'disk', originalName: 'IOError' });
+    expect(publishMediaHubStorageAlertMock).toHaveBeenCalledOnce();
+  });
 });
 
 describe('storage-errors write guard', () => {

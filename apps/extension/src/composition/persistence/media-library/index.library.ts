@@ -85,21 +85,30 @@ export class MediaLibraryDeleteError extends Error {
 export async function listMediaLibrary(
   options: { includeProjectRetained?: boolean } = {}
 ): Promise<MediaLibraryItem[]> {
-  const db = await initDB();
-  const [rawEntries, thumbnails] = await Promise.all([
-    db.getAll(MEDIA_LIBRARY_STORE),
-    listMediaThumbnailIds(),
-  ]);
-  const entries = parseDbEntries(rawEntries, parseMediaLibraryEntry);
-  const thumbnailIds = new Set(thumbnails);
+  return (await readMediaLibraryCatalog(options)).mediaItems;
+}
 
-  return entries
+/** Read media cards and all thumbnail keys, including keys owned by scenario exports. */
+export async function readMediaLibraryCatalog(
+  options: { includeProjectRetained?: boolean } = {}
+): Promise<{ mediaItems: MediaLibraryItem[]; thumbnailIds: Set<string> }> {
+  const db = await initDB();
+  const reads = [db.getAll(MEDIA_LIBRARY_STORE), db.getAllKeys(THUMBNAILS_STORE)] as const;
+  const [rawEntries, thumbnails] = await Promise.all(reads).catch(async (error: unknown) => {
+    await Promise.allSettled(reads);
+    throw error;
+  });
+  const entries = parseDbEntries(rawEntries, parseMediaLibraryEntry);
+  const thumbnailIds = new Set(thumbnails.map(String));
+
+  const mediaItems = entries
     .filter((entry) => options.includeProjectRetained || entry.savedIndependently !== false)
     .map(({ blob: _blob, ...entry }) => ({
       ...entry,
       hasThumbnail: thumbnailIds.has(entry.id),
     }))
     .sort((a, b) => b.createdAt - a.createdAt);
+  return { mediaItems, thumbnailIds };
 }
 
 /** Discover recovery candidates without loading thumbnails or project documents. */
@@ -127,15 +136,15 @@ export async function listCollectableProjectOriginalIds(signal: AbortSignal): Pr
   return ids;
 }
 
-export async function listMediaThumbnailIds(): Promise<string[]> {
+export async function getMediaLibraryEntry(
+  id: string,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<MediaLibraryEntry | undefined> {
   const db = await initDB();
-  const thumbnails = (await db.getAllKeys(THUMBNAILS_STORE)) as IDBValidKey[];
-  return thumbnails.map((key) => String(key));
-}
-
-export async function getMediaLibraryEntry(id: string): Promise<MediaLibraryEntry | undefined> {
-  const db = await initDB();
-  const entry = parseMediaLibraryEntry(await db.get(MEDIA_LIBRARY_STORE, id));
+  const raw: unknown = await db.get(MEDIA_LIBRARY_STORE, id);
+  const entry = parseMediaLibraryEntry(raw);
+  if (options?.throwOnUnreadable && !entry && raw !== undefined)
+    throw new Error('Media metadata is invalid.');
   return entry ?? undefined;
 }
 
@@ -153,8 +162,11 @@ export async function deleteMediaThumbnail(assetId: string): Promise<void> {
   await runWithIndexedDbMutation((db) => db.delete(THUMBNAILS_STORE, assetId));
 }
 
-export async function getMediaAssetBlob(assetId: string): Promise<Blob | undefined> {
-  const entry = await getMediaLibraryEntry(assetId);
+export async function getMediaAssetBlob(
+  assetId: string,
+  options?: { throwOnUnreadable?: boolean }
+): Promise<Blob | undefined> {
+  const entry = await getMediaLibraryEntry(assetId, options);
   if (!entry) {
     return undefined;
   }
@@ -165,17 +177,20 @@ export async function getMediaAssetBlob(assetId: string): Promise<Blob | undefin
 
   if (entry.source.kind === 'stored-asset') {
     const db = await initDB();
-    const ref = parseAssetRef(await db.get(ASSET_REFS_STORE, entry.source.assetId));
+    const rawRef: unknown = await db.get(ASSET_REFS_STORE, entry.source.assetId);
+    const ref = parseAssetRef(rawRef);
+    if (options?.throwOnUnreadable && !ref && rawRef !== undefined)
+      throw new Error('Media asset reference is invalid.');
     return ref ? readAssetFile(ref, entry.filename) : undefined;
   }
 
   if (entry.source.kind === 'recording') {
-    const recording = await getRecording(entry.source.recordingId);
+    const recording = await getRecording(entry.source.recordingId, options);
     return recording?.file;
   }
 
   if (entry.source.kind === 'project-export') {
-    const projectExport = await getProjectExport(entry.source.exportId);
+    const projectExport = await getProjectExport(entry.source.exportId, options);
     return projectExport?.file;
   }
 
@@ -183,7 +198,7 @@ export async function getMediaAssetBlob(assetId: string): Promise<Blob | undefin
     return getWebSnapshotPackageFile(entry.source.snapshotId);
   }
 
-  const projectAsset = await getProjectAsset(entry.source.projectAssetId);
+  const projectAsset = await getProjectAsset(entry.source.projectAssetId, options);
   if (projectAsset.status === 'ready') return projectAsset.entry.file;
   if (projectAsset.status === 'not-found') return undefined;
   throw new Error(`Project asset ${entry.source.projectAssetId} ${projectAsset.status}.`);
@@ -325,8 +340,12 @@ export async function deleteMediaLibraryAsset(
           throw new Error('The media asset is still used by projects.');
         if (options.projectRetainedOnly) {
           await deleteMediaAssetWithProjectCascade(assetId, [], permit, true);
+        } else if (options.expectedUsage) {
+          await deleteMediaAssetWithProjectCascade(assetId, options.expectedUsage, permit, false, {
+            confirmedLibraryDeletion: true,
+          });
         } else {
-          await deleteMediaAssetWithProjectCascade(assetId, options.expectedUsage ?? [], permit);
+          await deleteMediaAssetWithProjectCascade(assetId, [], permit);
         }
       })
     );

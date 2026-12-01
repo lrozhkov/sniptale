@@ -37,6 +37,7 @@ let container: HTMLDivElement | null = null;
 let root: Root | null = null;
 
 type TestLayoutProps = {
+  onPreviewRetry: (itemId: string, requestRevision: number | undefined) => void;
   onPreviewPresented: (
     presentation: import('../../library/types').GalleryPreviewPresentation
   ) => void;
@@ -69,6 +70,7 @@ type TestLayoutProps = {
   onProjectOpen: (item: unknown) => void;
   onPreviewNavigate: (item: unknown) => void;
   onPreviewPromote: (item: unknown) => Promise<void>;
+  onPreviewRemoveFromOriginals: (item: unknown) => Promise<void>;
   onPreviewRestoreTrash: (item: unknown) => Promise<boolean>;
   onPreviewResetChanges: () => void;
   onRemoveTag: (tag: string) => void;
@@ -327,7 +329,26 @@ it('saves the original directly while a project retains it', async () => {
     true
   );
   expect(sendRuntimeMessageMock).not.toHaveBeenCalled();
-  expect(controller.actions.storage.refresh).toHaveBeenCalledOnce();
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith(['original']);
+});
+
+it('refreshes only the original after removing its independent claim', async () => {
+  const { controller, layoutProps } = renderBindings();
+  const item = {
+    ...createMediaItem({ id: 'original' }),
+    originalSaveId: '1803c9b9-7ea5-4435-9167-8c30f20b7541',
+  };
+  await act(async () => layoutProps.onPreviewRemoveFromOriginals(item));
+  expect(setOriginalClaimMock).toHaveBeenCalledExactlyOnceWith(
+    {
+      id: item.id,
+      createdAt: item.createdAt,
+      lifecycleUpdatedAt: item.lifecycle?.updatedAt ?? item.updatedAt,
+      originalSaveId: item.originalSaveId,
+    },
+    false
+  );
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith([item.id]);
 });
 
 it('promotes each supported gallery owner and refreshes the active scope', async () => {
@@ -367,6 +388,26 @@ it('promotes each supported gallery owner and refreshes the active scope', async
   });
   expect(sendRuntimeMessageMock).toHaveBeenCalledTimes(4);
   expect(controller.actions.storage.refresh).toHaveBeenCalledTimes(4);
+});
+
+it('refreshes a stored Montage response even when it has no media aliases', async () => {
+  const { controller, layoutProps } = renderBindings();
+  sendRuntimeMessageMock.mockResolvedValue({
+    promotedMediaIds: [],
+    result: 'promoted',
+    success: true,
+  });
+
+  await act(async () =>
+    layoutProps.onPreviewPromote({
+      entityId: 'video-1',
+      id: 'video-project:video-1',
+      type: 'video-project',
+    })
+  );
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith([], {
+    promotedVideoProjectId: 'video-1',
+  });
 });
 
 it('opens active projects but preserves the Trash navigation restriction', () => {
@@ -432,6 +473,33 @@ it('forwards presentation acknowledgements to the resource owner without rewriti
   const presentation = { requestRevision: 4, url: null, outcome: 'terminal' as const };
   layoutProps.onPreviewPresented(presentation);
   expect(acknowledgePresented).toHaveBeenCalledExactlyOnceWith(presentation);
+});
+
+it('retries only the failed preview revision and preserves its draft and inspector state', () => {
+  const { controller, getState, layoutProps } = renderBindings();
+  const item = createMediaItem({ id: 'current' });
+  controller.actions.preview.setPreview({
+    item,
+    url: null,
+    inspectorCollapsed: true,
+    requestRevision: 4,
+    loadStatus: 'missing',
+  });
+  controller.actions.preview.setFilenameDraft('draft name');
+  const preview = getState().preview;
+
+  layoutProps.onPreviewRetry('old-item', 4);
+  layoutProps.onPreviewRetry(item.id, 3);
+  expect(getState().preview.session).toEqual(preview.session);
+
+  layoutProps.onPreviewRetry(item.id, 4);
+  layoutProps.onPreviewRetry(item.id, 5);
+  expect(getState().preview.session).toEqual({
+    ...preview.session,
+    requestRevision: 5,
+    loadStatus: 'loading',
+  });
+  expect(getState().preview.draft).toEqual(preview.draft);
 });
 
 it('keeps the active preview open when saving it to the library', async () => {

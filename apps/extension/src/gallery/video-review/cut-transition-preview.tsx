@@ -18,12 +18,14 @@ import {
 import type { ReviewEdit } from '../../features/video/review/types';
 import {
   createReviewTransitionFrames,
+  reviewTransitionFrameKey,
   isReviewTransitionFrame,
   paintReviewCutTransition,
   type ReviewTransitionFrames,
 } from '../../workflows/video-review/cut-transition-frames';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
+import { PreviewLoadingOverlay } from './preview-loading-overlay';
 
 /** Preview-only media input; persistent edits and the native playback clock remain caller-owned. */
 export interface ReviewCutPreviewBinding {
@@ -174,22 +176,27 @@ export function ReviewCutTransitionPreview(props: {
         style={props.style}
       />
       {!current?.frames ? (
-        <div
-          role={current?.failed ? 'alert' : 'status'}
-          className={`absolute inset-0 flex flex-col items-center justify-center gap-2
-            bg-black p-2 text-center text-xs text-white`}
-        >
-          <span>
-            {translate(
-              current?.failed
-                ? 'gallery.videoReview.cutTransitionFramesUnavailable'
-                : 'gallery.videoReview.zoomPreviewLoading'
-            )}
-          </span>
-          {current?.failed ? (
+        current?.failed ? (
+          <div
+            role="alert"
+            className={`absolute inset-0 flex flex-col items-center justify-center gap-2
+              bg-black p-2 text-center text-xs text-white`}
+          >
+            <span>{translate('gallery.videoReview.cutTransitionFramesUnavailable')}</span>
             <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
-          ) : null}
-        </div>
+          </div>
+        ) : (
+          <div
+            role="status"
+            aria-label={translate('gallery.videoReview.zoomPreviewLoading')}
+            className="pointer-events-none absolute inset-0 bg-black"
+          >
+            <PreviewLoadingOverlay
+              active
+              label={translate('gallery.videoReview.zoomPreviewLoading')}
+            />
+          </div>
+        )
       ) : null}
     </>
   );
@@ -203,7 +210,7 @@ export function useReviewCutTransitionProvider(
   managed = false,
   admit?: (bytes: readonly [number, number]) => { release(): void }
 ) {
-  const { plans, blend } = useReviewCutTransitionProjection(binding);
+  const { plans, blend } = useReviewCutTransitionProjection(binding, managed);
   const [requested, setRequested] = useState<{
     plans: readonly ReviewCutTransitionPlan[];
     bindingTime: number | undefined;
@@ -231,7 +238,7 @@ export function useReviewCutTransitionProvider(
         setRequested({ plans: value.plans, bindingTime: value.bindingTime, next });
       }
       if (!sampled) return null;
-      const key = JSON.stringify([sampled.plan.left, sampled.plan.right]);
+      const key = reviewTransitionFrameKey(sampled.plan);
       const admitted =
         value.current?.lease.active && value.current.key === key ? value.current : null;
       return {
@@ -257,7 +264,9 @@ function useTransitionEndpoints(
   managed: boolean,
   admit: ((bytes: readonly [number, number]) => { release(): void }) | undefined
 ) {
-  const key = next ? JSON.stringify([next.left, next.right]) : '';
+  const key = next ? reviewTransitionFrameKey(next) : '';
+  const latest = useRef(next);
+  latest.current = next;
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<{
     file: File;
@@ -268,7 +277,8 @@ function useTransitionEndpoints(
     lease: TransitionEndpointLease;
   } | null>(null);
   useEffect(() => {
-    if (!file || !next) return;
+    const next = latest.current;
+    if (!file || !next || reviewTransitionFrameKey(next) !== key) return;
     const controller = new AbortController();
     const input = new Input({ source: new BlobSource(file), formats: ALL_FORMATS });
     let owner: ReturnType<typeof createReviewTransitionFrames> | null = null;
@@ -329,7 +339,7 @@ function useTransitionEndpoints(
       controller.abort();
       disposeRetired();
     };
-  }, [file, next, key, attempt, managed, admit]);
+  }, [file, key, attempt, managed, admit]);
   const current =
     loaded?.lease.active && loaded.file === file && loaded.key === key ? loaded : null;
   return { current, retry: () => setAttempt((value) => value + 1) };
@@ -361,13 +371,22 @@ export function ReviewCutBlackout({ binding }: { binding: ReviewCutPreviewBindin
   ) : null;
 }
 
-function useReviewCutTransitionProjection(binding: ReviewCutPreviewBinding | undefined) {
+function useReviewCutTransitionProjection(
+  binding: ReviewCutPreviewBinding | undefined,
+  includeStandalone = false
+) {
   const duration = binding?.duration;
   const edits = binding?.edits;
-  const plans = useMemo(
-    () => (duration !== undefined && edits ? planReviewCutTransitions(duration, edits) : []),
-    [duration, edits]
-  );
+  const plans = useMemo(() => {
+    if (duration === undefined || !edits) return [];
+    const plans = planReviewCutTransitions(duration, edits);
+    return includeStandalone
+      ? plans
+      : plans.filter(
+          (plan) =>
+            plan.sourceSplit === undefined && !plan.standaloneSplice && plan.scope !== 'video'
+        );
+  }, [duration, edits, includeStandalone]);
   const blend = reviewCutTransitionAt(binding?.time ?? 0, plans);
   return { plans, blend };
 }

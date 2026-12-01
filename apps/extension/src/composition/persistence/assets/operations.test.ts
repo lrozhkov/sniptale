@@ -40,6 +40,14 @@ vi.mock('./opfs-store', async (importOriginal) => ({
 }));
 
 import { readyJournalClaimsAsset } from './retention-claims';
+import { createPhysicalDeleteReplayDiagnostics } from './physical-delete-diagnostics';
+import { createHarness } from './opfs-store.test-support';
+import {
+  beginReadyClaimPublication,
+  finishReadyClaimPublication,
+  prepareReadyClaimIndex,
+  readTargetReadyClaims,
+} from './ready-claim-index';
 
 import {
   releasePublishedOperationPins,
@@ -461,25 +469,156 @@ it('reads retention once for an entire physical-delete operation', async () => {
   expect(mocks.deleteObject).toHaveBeenCalledTimes(32);
 });
 
-it('retains the failing and unprocessed intents after a partial replay batch', async () => {
+it('continues with healthy files and later intents after one physical delete refuses', async () => {
   const { db } = installMutationHarness();
-  const intents = ['a', 'b', 'c'].map((id) => ({
-    ...buildPhysicalDeleteOperation([id]),
-    operationId: `delete-${id}`,
+  const intents = [['a'], ['b', 'c'], ['d']].map((assetIds) => ({
+    ...buildPhysicalDeleteOperation(assetIds),
+    operationId: `delete-${assetIds[0]}`,
   }));
   mocks.deleteObject.mockImplementation(async (id: string) => {
     if (id === 'b') throw new Error('storage failure');
   });
-  await expect(completePhysicalDeleteOperations(intents)).rejects.toThrow('storage failure');
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(performance.now());
+  diagnostics.inventory(intents);
+  await expect(completePhysicalDeleteOperations(intents, undefined, diagnostics)).rejects.toThrow(
+    'storage failure'
+  );
+  diagnostics.appendDetails(mocks.log);
+  expect(mocks.log).toHaveBeenCalledWith(
+    expect.objectContaining({ code: 'delete-failed', counts: { deleted: 1, failed: 1 } })
+  );
+  expect(db.getAll).not.toHaveBeenCalled();
+  expect(db.delete.mock.calls).toEqual([
+    ['asset_operations', 'delete-a'],
+    ['asset_operations', 'delete-d'],
+  ]);
+  expect(mocks.deleteObject.mock.calls).toEqual([['a'], ['b'], ['c'], ['d']]);
+  expect(diagnostics.summary(true)).toMatchObject({
+    code: 'failed',
+    counts: { intents: 3, candidates: 4, deleted: 3, retained: 0, absent: 0, failed: 1 },
+  });
+
+  mocks.deleteObject.mockResolvedValue(undefined);
+  await expect(completePhysicalDeleteOperations([intents[1]!])).resolves.toBe('checked');
+  expect(db.delete).toHaveBeenLastCalledWith('asset_operations', 'delete-b');
+});
+
+it('reports one outcome per candidate when two physical-delete intents share retained bytes', async () => {
+  const { db } = installMutationHarness();
+  const intents = ['first', 'second'].map((operationId) => ({
+    ...buildPhysicalDeleteOperation(['shared']),
+    operationId,
+  }));
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(performance.now());
+  expect(diagnostics.summary(false)).toBeUndefined();
+  diagnostics.inventory(intents);
+  mocks.ready.mockResolvedValue({
+    valid: false,
+    assetIds: new Set(),
+    journals: [],
+    invalidReason: 'opfs-incomplete-ready-index',
+  });
+
+  await completePhysicalDeleteOperations(intents, undefined, diagnostics);
+
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(db.delete).not.toHaveBeenCalled();
+  expect(diagnostics.summary(false)).toMatchObject({
+    code: 'replay-blocked',
+    invalidReason: 'opfs-incomplete-ready-index',
+    counts: { intents: 2, candidates: 1, deleted: 0, retained: 1, absent: 0, failed: 0 },
+  });
+});
+
+it('preserves a completed shared deletion in the summary when a later intent fails', async () => {
+  const { db } = installMutationHarness();
+  const intents = ['first', 'second'].map((operationId) => ({
+    ...buildPhysicalDeleteOperation(['shared']),
+    operationId,
+  }));
+  mocks.deleteObject.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('I/O error'));
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(performance.now());
+  diagnostics.inventory(intents);
+
+  await expect(completePhysicalDeleteOperations(intents, undefined, diagnostics)).rejects.toThrow(
+    'I/O error'
+  );
+  expect(db.delete.mock.calls).toEqual([['asset_operations', 'first']]);
+  expect(diagnostics.summary(true)).toMatchObject({
+    code: 'failed',
+    counts: { intents: 2, candidates: 1, deleted: 1 },
+  });
+  diagnostics.appendDetails(mocks.log);
   expect(mocks.log).toHaveBeenCalledWith(
     expect.objectContaining({ code: 'delete-failed', counts: { deleted: 0, failed: 1 } })
   );
-  expect(mocks.log).toHaveBeenCalledWith(
-    expect.objectContaining({ code: 'deleted', counts: { deleted: 1 } })
+});
+
+it('reports a corrupt selected OPFS manifest and preserves the original refusal and intent', async () => {
+  const { db } = installMutationHarness();
+  const opfs = createHarness();
+  const origin = await opfs.options.getOriginRoot();
+  const root = await origin.getDirectoryHandle('sniptale-assets', { create: true });
+  const ready = await root.getDirectoryHandle('ready', { create: true });
+  await prepareReadyClaimIndex(root, ready);
+  await beginReadyClaimPublication(
+    root,
+    {
+      journalId: 'prepared',
+      domain: 'image-workspace',
+      createdAt: 1,
+      assetRefs: [],
+      payload: { refs: [{ assetId: 'shared' }] },
+    },
+    false
   );
-  expect(db.getAll).not.toHaveBeenCalled();
-  expect(db.delete.mock.calls).toEqual([['asset_operations', 'delete-a']]);
-  expect(mocks.deleteObject.mock.calls).toEqual([['a'], ['b']]);
+  await finishReadyClaimPublication(root);
+  const index = await root.getDirectoryHandle('ready-claims-v1');
+  const manifests = await index.getDirectoryHandle('journals');
+  for await (const [, handle] of manifests.entries()) {
+    const writer = await (handle as FileSystemFileHandle).createWritable();
+    await writer.write('{}');
+    await writer.close();
+  }
+  mocks.ready.mockImplementation((ids: Iterable<string>) =>
+    readTargetReadyClaims(root, ready, ids)
+  );
+  const intent = buildPhysicalDeleteOperation(['shared']);
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(performance.now());
+  diagnostics.inventory([intent]);
+
+  await expect(completePhysicalDeleteOperations([intent], undefined, diagnostics)).rejects.toThrow(
+    'Invalid ready claim manifest binding.'
+  );
+  expect(diagnostics.summary(true)).toMatchObject({
+    code: 'failed',
+    invalidReason: 'opfs-inconsistent-ready-claim',
+  });
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(db.delete).not.toHaveBeenCalled();
+});
+
+it('keeps the first IndexedDB issue when the subsequent OPFS read fails', async () => {
+  const { db, sourceRows } = installMutationHarness();
+  sourceRows.mockImplementation(async (store) =>
+    store === 'recording_events' ? [{ snapshotAssetId: 'shared' }] : []
+  );
+  const failure = new Error('OPFS unavailable');
+  mocks.ready.mockRejectedValueOnce(failure);
+  const intent = buildPhysicalDeleteOperation(['shared']);
+  const diagnostics = createPhysicalDeleteReplayDiagnostics(performance.now());
+  diagnostics.inventory([intent]);
+
+  await expect(completePhysicalDeleteOperations([intent], undefined, diagnostics)).rejects.toBe(
+    failure
+  );
+  expect(diagnostics.summary(true)).toMatchObject({
+    code: 'failed',
+    invalidReason: 'idb-invalid-row',
+    invalidStore: 'recording_events',
+  });
+  expect(db.delete).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
 });
 
 it('does not scan for an empty replay batch', async () => {
@@ -912,4 +1051,38 @@ it('refuses uncertain native retention authority before any remote verification 
   expect(verify).not.toHaveBeenCalled();
   expect(mocks.deleteObject).not.toHaveBeenCalled();
   expect(f.rows).toEqual(before);
+});
+
+it('refuses fresh global retention uncertainty before OPFS commit checks', async () => {
+  const f = ownedOriginalAndPreviewFixture();
+  const unknown = { id: 'unknown-reference', assetId: f.preview.ref.assetId };
+  const verify = vi.fn(async () => {
+    f.table('project_assets').set(unknown.id, unknown);
+  });
+  mocks.ready.mockRejectedValue(new Error('OPFS unavailable'));
+
+  await expect(
+    releasePublishedOperationPins(f.publication, f.authorization, verify)
+  ).rejects.toThrow('Invalid asset retention authority.');
+  expect(verify).toHaveBeenCalledExactlyOnceWith(f.preview);
+  expect(mocks.ready).not.toHaveBeenCalled();
+  expect(mocks.writing).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(f.table('asset_operations').size).toBe(0);
+  expect(f.table('sync_capture').get(f.publication.key)).toEqual(f.publication);
+});
+
+it('does not inspect orphan writing markers after global retention refusal', async () => {
+  const { db, sourceRows } = installMutationHarness();
+  sourceRows.mockImplementation(async (store) =>
+    store === 'recordings' ? [{ id: 'uncertain', invalid: true }] : []
+  );
+  mocks.writing.mockRejectedValue(new Error('OPFS unavailable'));
+  await runWithDurableAssetLifecycleLock((permit) =>
+    deleteOrphanAssetObjectBatch(['orphan'], new AbortController().signal, permit)
+  );
+  expect(mocks.writing).not.toHaveBeenCalled();
+  expect(mocks.deleteObject).not.toHaveBeenCalled();
+  expect(db.transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Array), 'readonly');
+  expect(mocks.runMutation).toHaveBeenCalledOnce();
 });

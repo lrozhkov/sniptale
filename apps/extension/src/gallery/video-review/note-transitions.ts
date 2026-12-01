@@ -2,6 +2,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 export type ReviewBeforeAction = (action: () => void) => void;
 
+export type ReviewNoteSwitchOptions =
+  | { targetId: string; mode: 'select'; upgrade(): void }
+  | { targetId: string; mode: 'edit' };
+
 /** Audio presentation commands read the most recently committed receivers. */
 export function useCommittedReviewAudioCommands<
   T extends { beforeAction: ReviewBeforeAction | undefined },
@@ -25,14 +29,18 @@ export function runReviewBeforeAction(
 export function createReviewNoteTransitions(args: {
   isNew(): boolean;
   finishNew(): Promise<void>;
+  hasDraft?(): boolean;
+  finishForSwitch?(): Promise<'completed' | 'empty-existing'>;
   isActive?(): boolean;
   blocked?(): boolean;
   leaveAllowed?(): boolean;
   onPending(value: boolean): void;
+  onEmptyExisting?(): void;
   onFailure(): void;
 }) {
   let pending = false;
   let failed = false;
+  let pendingSwitch: { targetId: string; upgrade(): void } | null = null;
   const leave = () => {
     if (
       pending ||
@@ -74,10 +82,61 @@ export function createReviewNoteTransitions(args: {
       }
     );
   };
+  const performNoteSwitch = <T>(
+    action: () => T,
+    options?: ReviewNoteSwitchOptions
+  ): T | Promise<T | undefined> | undefined => {
+    if (
+      pending &&
+      pendingSwitch &&
+      options?.mode === 'edit' &&
+      options.targetId === pendingSwitch.targetId &&
+      !args.blocked?.() &&
+      args.isActive?.() !== false
+    ) {
+      const upgrade = pendingSwitch.upgrade;
+      pendingSwitch = null;
+      upgrade();
+      return;
+    }
+    if (pending || args.blocked?.() || args.isActive?.() === false) return;
+    if (!args.finishForSwitch) return perform(action);
+    if (args.hasDraft ? !args.hasDraft() : !args.isNew()) {
+      failed = false;
+      return action();
+    }
+    pending = true;
+    failed = false;
+    pendingSwitch =
+      options?.mode === 'select' ? { targetId: options.targetId, upgrade: options.upgrade } : null;
+    args.onPending(true);
+    return args.finishForSwitch().then(
+      (outcome) => {
+        pending = false;
+        pendingSwitch = null;
+        if (args.isActive?.() === false) return;
+        args.onPending(false);
+        if (outcome === 'empty-existing') {
+          args.onEmptyExisting?.();
+          return undefined;
+        }
+        return action();
+      },
+      () => {
+        pending = false;
+        pendingSwitch = null;
+        failed = true;
+        if (args.isActive?.() === false) return undefined;
+        args.onPending(false);
+        args.onFailure();
+        return undefined;
+      }
+    );
+  };
   const beforeAction: ReviewBeforeAction = (action) => {
     void perform(action);
   };
-  return { leave, beforeAction, perform };
+  return { leave, beforeAction, perform, performNoteSwitch };
 }
 
 /** Keep admission identity stable while its composer and status callbacks stay current. */
@@ -97,11 +156,17 @@ export function useReviewNoteTransitions(
   const owner = useRef<ReturnType<typeof createReviewNoteTransitions> | null>(null);
   owner.current ??= createReviewNoteTransitions({
     isNew: () => latest.current.isNew(),
+    hasDraft: () => latest.current.hasDraft?.() ?? latest.current.isNew(),
     isActive: () => active.current,
     blocked: () => latest.current.blocked?.() ?? false,
     leaveAllowed: () => latest.current.leaveAllowed?.() ?? true,
     finishNew: () => latest.current.finishNew(),
+    finishForSwitch: () =>
+      latest.current.finishForSwitch
+        ? latest.current.finishForSwitch()
+        : latest.current.finishNew().then(() => 'completed' as const),
     onPending: setPending,
+    onEmptyExisting: () => latest.current.onEmptyExisting?.(),
     onFailure: () => latest.current.onFailure(),
   });
   return { ...owner.current, pending };

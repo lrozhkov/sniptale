@@ -1,4 +1,8 @@
-import { cursorMotionArtwork } from '../../features/video/project/cursor-motion/paint';
+import { projectCursorArtwork } from '../../features/video/project/cursor-motion/paint';
+import {
+  resolveReviewCursorFrame,
+  type ReviewCursorRecordedFacts,
+} from '../../features/video/review/advanced/cursor-appearance';
 import { isCanvasCommentVisibleAt } from '../../features/video/review/comments';
 import { quickEditPlaneProjection } from '../../features/video/composition/motion/spatial-geometry';
 import {
@@ -7,7 +11,11 @@ import {
 } from '../../features/video/review/click-animation';
 import { evaluateQuickEditBordersAtTime } from '../../features/video/review/advanced/border';
 import { evaluateQuickEditSpotlightsAtTime } from '../../features/video/review/advanced/focus';
-import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
+import type {
+  QuickEditCursorAppearance,
+  QuickEditCursorMotion,
+  QuickEditZoomRegion,
+} from '../../features/video/review/advanced/types';
 import {
   computeQuickEditSceneCamera,
   computeQuickEditSpatialWindow,
@@ -22,8 +30,9 @@ import {
   spatialReviewCommentSpace,
 } from './scene-frame';
 import { drawReviewAnnotationFrame } from './annotation-renderer';
-import { drawReviewAnnotationText, reviewViewportAnnotationLayers } from './draw-annotation-text';
+import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import { drawReviewClicks } from './render-click-animation';
 import { reviewSpatialOverlayBounds } from './spatial-overlay-bounds';
 import { drawSceneBorders } from '../../features/video/composition/draw/border';
@@ -35,7 +44,9 @@ import type { ReviewExportSamplingFrame } from './export-source-sampling';
 /** Sharp content annotations project together; viewport comments remain in output space. */
 export function drawReviewSceneOverlays(args: {
   scene: Parameters<typeof drawReviewSceneComments>[1] & {
-    cursorMotions?: import('../../features/video/project/cursor-motion').CursorMotion[] | undefined;
+    cursorAppearance?: QuickEditCursorAppearance | undefined;
+    cursorMotions?: QuickEditCursorMotion[] | undefined;
+    recordedCursor?: ReviewCursorRecordedFacts | null | undefined;
     layout: ReturnType<
       typeof import('../../features/video/review/advanced/scene').computeQuickEditSceneLayout
     >;
@@ -53,8 +64,11 @@ export function drawReviewSceneOverlays(args: {
   annotationFrames?: readonly Parameters<typeof drawReviewAnnotationFrame>[1][];
   annotationText?: {
     clips: readonly ReviewAnnotationTextClip[];
-    plane: { width: number; height: number };
+    viewport: { width: number; height: number };
+    content: { width: number; height: number };
     resultTime: number;
+    includeViewport: boolean;
+    segments?: readonly ReviewTimeSegment[];
   };
   exportSampling?: ReviewExportSamplingFrame;
   sharpPaint?: (
@@ -124,12 +138,17 @@ export function drawReviewSceneOverlays(args: {
   const clicks =
     args.exportSampling?.plan.clickFrames ??
     evaluateReviewClicks(args.clicks ?? [], args.globalResultTime);
-  const cursor = cursorMotionArtwork(
-    scene.cursorMotions,
-    scene.sourceTime ?? 0,
+  const resolvedCursor = resolveReviewCursorFrame({
+    cursorMotions: scene.cursorMotions,
+    cursorAppearance: scene.cursorAppearance,
+    recordedFacts: scene.recordedCursor,
+    sourceTime: scene.sourceTime,
+    resultTime: args.globalResultTime,
+  });
+  const cursor = projectCursorArtwork(
+    resolvedCursor,
     overlayLayout.videoTransform,
-    (args.sourceWidth * overlayLayout.videoTransform.height) / overlayLayout.videoTransform.width,
-    args.globalResultTime
+    (args.sourceWidth * overlayLayout.videoTransform.height) / overlayLayout.videoTransform.width
   );
   const hasContentComment = burned.some(
     (comment) =>
@@ -138,11 +157,21 @@ export function drawReviewSceneOverlays(args: {
       (scene.sourceTime === undefined || isCanvasCommentVisibleAt(comment, scene.sourceTime))
   );
   const annotationFrames = args.annotationFrames ?? [];
+  const text = args.annotationText;
+  const contentLayers = reviewAnnotationLayers(
+    annotationFrames.filter((frame) => frame.instance.attachment === 'content'),
+    text?.clips ?? [],
+    text?.resultTime ?? args.globalResultTime,
+    'content',
+    text?.segments
+  );
   const paintViewport = () => {
-    const layers = reviewViewportAnnotationLayers(
+    const layers = reviewAnnotationLayers(
       annotationFrames.filter((frame) => frame.instance.attachment === 'viewport'),
-      args.annotationText?.clips ?? [],
-      args.annotationText?.resultTime ?? args.globalResultTime
+      text?.includeViewport ? text.clips : [],
+      text?.resultTime ?? args.globalResultTime,
+      'viewport',
+      text?.segments
     );
     for (const layer of layers) {
       if (layer.kind === 'package')
@@ -152,13 +181,14 @@ export function drawReviewSceneOverlays(args: {
           width: canvas.width,
           height: canvas.height,
         });
-      else if (args.annotationText)
+      else if (text)
         drawReviewAnnotationText(
           context,
           layer.clip,
-          args.annotationText.resultTime,
-          args.annotationText.plane,
-          canvas
+          text.resultTime,
+          text.viewport,
+          canvas,
+          text.segments
         );
     }
   };
@@ -168,7 +198,7 @@ export function drawReviewSceneOverlays(args: {
     !clicks.length &&
     !hasContentComment &&
     !cursor &&
-    !annotationFrames.some((frame) => frame.instance.attachment === 'content')
+    !contentLayers.length
   ) {
     drawReviewSceneComments(context, {
       ...scene,
@@ -274,15 +304,23 @@ export function drawReviewSceneOverlays(args: {
         overlayContext.restore();
       }
     }
-    const contentFrames = annotationFrames.filter(
-      (frame) => frame.instance.attachment === 'content'
-    );
-    if (contentFrames.length) {
+    if (contentLayers.length) {
       overlayContext.save();
       try {
         clipReviewSceneContent(overlayContext, overlayLayout, overlayBackground);
-        for (const frame of contentFrames)
-          drawReviewAnnotationFrame(overlayContext, frame, overlayLayout.videoTransform);
+        for (const layer of contentLayers) {
+          if (layer.kind === 'package')
+            drawReviewAnnotationFrame(overlayContext, layer.frame, overlayLayout.videoTransform);
+          else if (text)
+            drawReviewAnnotationText(
+              overlayContext,
+              layer.clip,
+              text.resultTime,
+              text.content,
+              overlayLayout.videoTransform,
+              text.segments
+            );
+        }
       } finally {
         overlayContext.restore();
       }

@@ -319,14 +319,22 @@ async function migrateQuickEdit(tx: UpgradeTransaction, head: unknown): Promise<
   await workspaces.delete(id);
 }
 
+const activeMigrations = new WeakMap<UpgradeTransaction, Promise<void>>();
+
+export function readPendingLegacyLibraryProjectMigration(tx: UpgradeTransaction) {
+  return activeMigrations.get(tx);
+}
+
 /** Queue only native requests so failure rolls the source data and schema back together. */
 export function installLegacyLibraryProjectMigration(tx: UpgradeTransaction): undefined {
-  void (async () => {
+  const pending = (async () => {
     const backfill = readPendingDeletionReferenceBackfill(tx);
     if (backfill) await backfill;
     await visit(tx.objectStore(IMAGE_WORKSPACES_STORE), (row) => migrateImage(tx, row));
     await visit(tx.objectStore(VIDEO_WORKSPACES_STORE), (row) => migrateQuickEdit(tx, row));
-  })().catch(() => {
+  })();
+  activeMigrations.set(tx, pending);
+  void pending.catch(() => {
     try {
       tx.abort();
     } catch {

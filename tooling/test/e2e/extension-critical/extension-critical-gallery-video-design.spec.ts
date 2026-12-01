@@ -763,7 +763,7 @@ for (const [theme, viewport] of [
       await page.locator('[data-ui="gallery.videoReview.enter"]').click();
       const items = page.locator('[data-ui="gallery.videoReview.trackItems"]:visible');
       const search = items.getByRole('searchbox');
-      const rows = items.getByRole('button', { name: /beta-v1\.webm/ });
+      const rows = items.locator('[data-track-item="source"]');
       await expect(rows).toHaveCount(1);
       const bounds = await search.boundingBox();
       await search.fill('missing-source');
@@ -778,7 +778,8 @@ for (const [theme, viewport] of [
       expect(await search.boundingBox()).toEqual(bounds);
       await noMatches.click();
       expect(await clear.isVisible()).toBe(false);
-      await items.locator('.review-search-field > svg').hover();
+      const glyph = (await items.locator('.sniptale-inspector-search > svg').boundingBox())!;
+      await page.mouse.move(glyph.x + glyph.width / 2, glyph.y + glyph.height / 2);
       expect(await clear.isVisible()).toBe(false);
       await search.hover();
       await expect(clear).toBeVisible();

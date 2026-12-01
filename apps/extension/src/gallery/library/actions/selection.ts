@@ -61,10 +61,20 @@ function trashTarget(item: GalleryItem): LibraryTrashTarget {
   return { kind: 'media', id: item.entityId ?? item.id };
 }
 
-async function finishTrashAction(controller: GallerySelectionController) {
+async function finishTrashAction(
+  controller: GallerySelectionController,
+  targets?: readonly LibraryTrashTarget[]
+) {
   controller.actions.selection.setSelectedIds(new Set());
   controller.actions.preview.setPreview({ inspectorCollapsed: false, item: null, url: null });
-  await controller.actions.storage.refresh();
+  if (targets?.length && targets.every((target) => target.kind === 'media')) {
+    await controller.actions.storage.refresh(
+      targets.map((target) => target.id),
+      'lifecycle'
+    );
+  } else {
+    await controller.actions.storage.refresh();
+  }
 }
 
 export function createRestoreTrashAction(controller: GallerySelectionController) {
@@ -84,7 +94,7 @@ export function createRestoreTrashAction(controller: GallerySelectionController)
     await withBusy(async () => {
       await restoreLibraryTrashItems(restoreTargets);
       restored = true;
-      await finishTrashAction(controller);
+      await finishTrashAction(controller, restoreTargets);
     });
     return restored;
   };
@@ -234,9 +244,10 @@ export function createDeleteManyAction(
             if (!isCurrent()) return false;
             let moved = false;
             await withBusy(async () => {
-              await moveLibraryItemsToTrash(selectable.map(trashTarget));
+              const targets = selectable.map(trashTarget);
+              await moveLibraryItemsToTrash(targets);
               moved = true;
-              await finishTrashAction(controller);
+              await finishTrashAction(controller, targets);
             });
             return moved;
           }

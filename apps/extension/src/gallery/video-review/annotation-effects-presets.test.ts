@@ -1,7 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
-import { reviewAnnotationPresetId } from './annotation-effects-presets';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import {
+  reviewAnnotationHistoryPresetId,
+  reviewAnnotationPresetId,
+} from './annotation-effects-presets';
 
 const document = readReviewAnnotationEffectDocument(
   readFileSync(
@@ -51,4 +56,33 @@ it('uses exact numeric values and refuses ambiguous partial presets without choo
   };
   expect(reviewAnnotationPresetId(duplicate, preset.values, 'en')).toBe('');
   expect(reviewAnnotationPresetId({ ...document, controlPresets: [] }, {}, 'en')).toBe('');
+});
+
+it('keeps the newly applied preset when independent preset controls still match', () => {
+  const width = { ...preset, id: 'font-size', values: { fontSize: 44 } };
+  const template = { ...document, controlPresets: [preset, width] };
+  const annotation: ReviewAnnotationEffect = {
+    id: 'callout',
+    snapshotId: 'source',
+    enabled: true,
+    start: 0,
+    end: 2,
+    attachment: 'viewport',
+    transform: { x: 0, y: 0, width: 1, height: 1, rotation: 0 },
+    controls: { ...preset.values, fontSize: 24 },
+    order: 0,
+  };
+  const before = {
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: { enabled: true, instances: [annotation] },
+  };
+  const applied = { ...annotation, controls: { ...annotation.controls, ...width.values } };
+  const after = { ...before, annotationEffects: { enabled: true, instances: [applied] } };
+  expect(reviewAnnotationPresetId(template, applied.controls, 'en')).toBe('');
+  expect(
+    reviewAnnotationHistoryPresetId(template, annotation, 'en', {
+      cursor: 1,
+      history: [{ id: 'apply-size', at: 0, target: 'advancedContent', before, after }],
+    })
+  ).toBe(width.id);
 });

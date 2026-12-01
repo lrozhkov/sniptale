@@ -33,6 +33,8 @@ export interface PreviewSourceBinding {
   readonly heldAtEnd?: true;
   /** The source interval covers the strict left-hand limit of the requested retained end. */
   readonly heldAtRetainedEnd?: true;
+  /** Opaque identity shared only by clones borrowed from the same retained decoded sample. */
+  readonly sampleIdentity?: object;
   readonly url: string;
 }
 
@@ -56,6 +58,8 @@ export interface PreviewSourceStream {
 /** Explicit paused or seek intent; ordinary live frames keep their sequential decoder. */
 export interface PreviewSourceAcquireOptions {
   readonly discontinuity?: boolean;
+  /** Opts in to an opaque retained-sample identity token for held-frame consumers. */
+  readonly sampleIdentity?: boolean;
 }
 
 /** Source storage outlives individual requests and retires only removed physical URLs. */
@@ -71,6 +75,7 @@ export interface PreviewSourceProvider {
 
 type OpenSource = (url: string, signal: AbortSignal) => Promise<PreviewSourceStream | null>;
 type SampleEntry = {
+  identity?: object;
   sample: VideoSample;
   nextTimestamp: number | null;
   bytes: number;
@@ -90,6 +95,7 @@ type SourceState = {
 type Acquisition = {
   demands: readonly PreviewSourceDemand[];
   discontinuity: boolean;
+  sampleIdentity: boolean;
   signal: AbortSignal;
   settled: boolean;
   abort: () => void;
@@ -351,6 +357,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
       const request: Acquisition = {
         demands: demands.map((demand) => ({ ...demand })),
         discontinuity: options.discontinuity === true,
+        sampleIdentity: options.sampleIdentity === true,
         signal,
         resolve,
         reject,
@@ -707,6 +714,11 @@ class PreviewSourceOwner implements PreviewSourceProvider {
         this.check(request, state);
         const borrower = this.borrow(entry);
         borrowers.push(borrower);
+        let sampleIdentity: object | undefined;
+        if (request.sampleIdentity) {
+          entry.identity ??= Object.freeze({});
+          sampleIdentity = entry.identity;
+        }
         bindings.set(
           demand.id,
           Object.freeze({
@@ -717,6 +729,7 @@ class PreviewSourceOwner implements PreviewSourceProvider {
             ...(sampleTime === undefined ? {} : { sampleTime }),
             ...(terminalTime === undefined ? {} : { heldAtEnd: true as const }),
             ...(retainedEnd === undefined ? {} : { heldAtRetainedEnd: true as const }),
+            ...(sampleIdentity ? { sampleIdentity } : {}),
             url: demand.url,
           })
         );

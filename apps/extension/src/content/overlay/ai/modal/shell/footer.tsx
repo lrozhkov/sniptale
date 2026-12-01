@@ -49,6 +49,8 @@ export function AIModalFooter({
           onSelect={onSelectModel}
           onOpen={() => void modelSelection.retryConfiguration()}
           disabled={isLoading || modelSelection.selectionPending}
+          loading={modelSelection.configuration === null && !modelSelection.configurationFailed}
+          configurationFailed={modelSelection.configurationFailed}
         />
         <ProductActionButton
           tone="secondary"

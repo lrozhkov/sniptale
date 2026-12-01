@@ -130,6 +130,9 @@ it('includes extension-page trace localStorage in the page-local erasure invento
   expect(LOCAL_EXTENSION_PAGE_STORAGE_KEYS).toContain('sniptale:trace:namespaces');
   expect(LOCAL_EXTENSION_PAGE_STORAGE_KEYS).toContain('sniptale.gallery.filters');
   expect(LOCAL_EXTENSION_PAGE_STORAGE_KEYS).toContain('sniptale.gallery.facet-disclosures');
+  expect(LOCAL_EXTENSION_PAGE_STORAGE_KEYS).toContain(
+    'sniptale.gallery.caption-conflict-dismissed'
+  );
 });
 
 it('erases quick preview preferences only when preferences are not preserved', () => {

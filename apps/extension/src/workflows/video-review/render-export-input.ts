@@ -2,6 +2,7 @@ import type { ReviewRecordingRenderSource } from './recording-render';
 import type { VideoSample } from 'mediabunny';
 import type { SeekableAssetObjectWriter } from '../../composition/persistence/assets';
 import type { VideoProjectExportTimeEstimate } from '../../features/video/project/types/export';
+import type { VideoExportSampleWindow } from '../../features/video/project/export/size-estimate';
 import type { ReviewEdit } from '../../features/video/review/types';
 import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
@@ -25,11 +26,16 @@ export interface ReviewFrameExportInput {
   clickCues?: readonly ReviewClickCue[];
   renderSettings?: ReviewRenderSettings | undefined;
   /** Read-only bounded probe sink; bypasses muxing, audio rendering and writer use. */
-  frameProbe?: { add(sample: VideoSample): Promise<void> };
+  frameProbe?: {
+    windows?: readonly VideoExportSampleWindow[];
+    add(sample: VideoSample): Promise<void>;
+  };
   file: Blob;
   index: ReviewMediaIndex;
   /** Fragment-local edits; `fragmentOffset` maps local time back to global output time. */
   edits: readonly ReviewEdit[];
+  /** Full source edits keep standalone transition timing across temporary fragment cuts. */
+  transitionFragment?: { edits: readonly ReviewEdit[]; offset: number };
   /** Full document clocks preserve caption slots and annotation phase in fragments. */
   captionTimeMap?: readonly ReviewTimeSegment[];
   /** Immutable sources outside history; rendering never rereads the effect catalog. */
@@ -47,6 +53,22 @@ export interface ReviewFrameExportInput {
   readProjectAsset(assetId: string): Promise<Blob | null>;
   onProgress?(fraction: number): void;
   onTimeEstimate?(estimate: VideoProjectExportTimeEstimate | null): void;
+}
+
+/** Adapts the shared export source and decorations to the main composition owner. */
+export function reviewPresentationMainInput(args: ReviewFrameExportInput) {
+  return {
+    file: args.file,
+    index: args.index,
+    edits: args.edits,
+    ...(args.transitionFragment ? { transitionFragment: args.transitionFragment } : {}),
+    ...(args.captionTimeMap ? { captionTimeMap: args.captionTimeMap } : {}),
+    ...(args.effectSnapshots ? { effectSnapshots: args.effectSnapshots } : {}),
+    fragmentOffset: args.fragmentOffset,
+    readAsset: args.readProjectAsset,
+    signal: args.signal,
+    ...reviewFrameDecorations(args),
+  };
 }
 
 export function reviewFrameDecorations(

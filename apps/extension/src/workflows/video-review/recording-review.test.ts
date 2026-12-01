@@ -20,6 +20,8 @@ import {
   reviewRecordingWindow,
 } from '../../features/video/review/telemetry';
 import { deriveReviewCursorFocusPath } from '../../features/video/review/advanced/cursor-focus-path';
+import { resolveDynamicCursorShape } from '../../features/video/review/advanced/cursor-appearance';
+import { normalizeVideoProjectCursorSkin } from '../../features/video/project/cursor';
 import {
   buildReviewActionAudioPlan,
   iterateReviewActionAudioCues,
@@ -463,6 +465,146 @@ it('renders a relocated archived key from original bounded facts without persist
     ]);
     expect(JSON.stringify(project)).toBe(before);
     expect(JSON.stringify(advanced.interactionTimeline)).not.toContain('ticks');
+  } finally {
+    reader.dispose();
+  }
+});
+
+it('projects archived short drag upPoint into dynamic grab without false grab on ordinary click', async () => {
+  const recordingId = 'short-drag-recording';
+  const eventStreamId = 'e'.repeat(32);
+  const packer = createRecordingEventsBlockPacker(recordingId, eventStreamId);
+  const blocks = [
+    ...packer.append({
+      kind: 'segment',
+      recordSeq: 0,
+      segmentId: 0,
+      activeTimeUs: 0,
+      reason: 'start',
+      clock: {
+        source: 'dom-event-time',
+        timestampQuantumUs: null,
+        resolutionBoundUs: null,
+        mappingUncertaintyUs: null,
+      },
+    }),
+    ...packer.append({
+      kind: 'action',
+      recordSeq: 1,
+      segmentId: 0,
+      activeTimeUs: 1_000_000,
+      action: {
+        id: 'short-drag',
+        kind: 'CLICK',
+        timeUs: 1_000_000,
+        durationUs: 0,
+        point: { x: 0.2, y: 0.3 },
+        label: 'Click',
+        preset: 'NONE',
+        data: {
+          button: 0,
+          gestureId: 'short-drag',
+          downTimeUs: 1_000_000,
+          upTimeUs: 1_100_000,
+          pressDurationUs: 100_000,
+          lastObservedTimeUs: 1_100_000,
+          semanticEndTimeUs: null,
+          dragStartTimeUs: 1_020_000,
+          clickCount: 1,
+          gestureType: 'drag',
+          completion: 'released',
+          pointerCancelled: false,
+          dropObserved: false,
+          upPoint: { x: 0.25, y: 0.3 },
+          ctrlKey: false,
+          altKey: false,
+          shiftKey: false,
+          metaKey: false,
+        },
+      },
+    }),
+    ...packer.append({
+      kind: 'action',
+      recordSeq: 2,
+      segmentId: 0,
+      activeTimeUs: 2_000_000,
+      action: {
+        id: 'ordinary-click',
+        kind: 'CLICK',
+        timeUs: 2_000_000,
+        durationUs: 0,
+        point: { x: 0.6, y: 0.6 },
+        label: 'Click',
+        preset: 'NONE',
+        data: {
+          button: 0,
+          gestureId: 'ordinary-click',
+          downTimeUs: 2_000_000,
+          upTimeUs: 2_060_000,
+          pressDurationUs: 60_000,
+          lastObservedTimeUs: 2_060_000,
+          semanticEndTimeUs: null,
+          dragStartTimeUs: null,
+          clickCount: 1,
+          gestureType: 'click',
+          completion: 'released',
+          pointerCancelled: false,
+          dropObserved: false,
+          upPoint: { x: 0.602, y: 0.601 },
+          ctrlKey: false,
+          altKey: false,
+          shiftKey: false,
+          metaKey: false,
+        },
+      },
+    }),
+    ...packer.append({
+      kind: 'boundary',
+      recordSeq: 3,
+      segmentId: 0,
+      activeTimeUs: 4_000_000,
+      reason: 'stop',
+    }),
+    ...packer.finish(),
+  ];
+  const descriptor = {
+    format: 'recording-events-v1' as const,
+    formatVersion: 1 as const,
+    algorithm: 'lossless-v1' as const,
+    encoding: 'json-utf8-v1' as const,
+    eventStreamId,
+    state: 'complete' as const,
+    finalized: true,
+    ...packer.summary(),
+  };
+  const store = createRecordingEventsStore(dependencies);
+  const writer = await store.begin({ recordingId, eventStreamId });
+  for (const block of blocks) await store.append(writer, block);
+  await store.finalize(writer, descriptor);
+  const telemetry: RecordingTelemetryEntry = {
+    recordingId,
+    createdAt: 1,
+    updatedAt: 2,
+    captureMode: 'TAB',
+    viewport: null,
+    cursorTrack: {
+      captureMode: 'separate',
+      skin: normalizeVideoProjectCursorSkin(undefined),
+      samples: [],
+    },
+    actionEvents: [],
+    signals: [],
+    recordingEvents: descriptor,
+  };
+  const project = createReviewRecordingHistoryProject(telemetry, source, 'short-drag.webm');
+  if (!project) throw new Error('Expected recording history project.');
+  const reader = createReviewRecordingHistorySource(project, telemetry, dependencies);
+  try {
+    const result = await reader.read(1.5, { start: 0, end: 4 });
+    expect(resolveDynamicCursorShape(result.telemetry, 0.95)).toBe('arrow');
+    expect(resolveDynamicCursorShape(result.telemetry, 1.05)).toBe('grab');
+    expect(resolveDynamicCursorShape(result.telemetry, 1.15)).toBe('arrow');
+    expect(resolveDynamicCursorShape(result.telemetry, 2.03)).toBe('arrow');
   } finally {
     reader.dispose();
   }

@@ -1,7 +1,24 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react';
 import type { LucideIcon } from 'lucide-react';
 import { ReviewButton } from './controls';
 import { translate } from '../../platform/i18n';
+
+type ReviewInspectorSectionNavigationVariant = 'default' | 'track' | 'segmented';
+
+export const ReviewInspectorSectionNavigationVariantContext = createContext<
+  ReviewInspectorSectionNavigationVariant | undefined
+>(undefined);
+export const ReviewTrackWorkspaceVisibleContext = createContext(true);
+
+type TrackTabLayout = 'icons' | 'labels' | 'labels-equal';
 
 type TabMove = { animation: Animation; delta: number };
 type TabMotion = {
@@ -26,6 +43,28 @@ function tabBasePositions(element: HTMLElement, moves: TabMotion['animations']) 
   );
 }
 
+/** Reports whether the selected track tab hides its caption or clips it in the rendered DOM. */
+function measureTrackActiveLabelClipped(
+  element: HTMLElement,
+  id: string,
+  value: string,
+  items: readonly { id: string }[],
+  layout: TrackTabLayout,
+  fallbackClipped: readonly boolean[] | null
+): boolean {
+  if (layout === 'icons') return true;
+  const activeIndex = items.findIndex((item) => item.id === value);
+  if (activeIndex < 0) return false;
+  const activeButton = [...element.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(
+    (button) => button.id === `${id}-${value}-tab`
+  );
+  const labelNode = activeButton?.querySelector<HTMLElement>('.review-inspector-tab-label');
+  if (labelNode && (labelNode.scrollWidth > 0 || labelNode.clientWidth > 0)) {
+    return labelNode.clientWidth === 0 || labelNode.scrollWidth > labelNode.clientWidth;
+  }
+  return fallbackClipped?.[activeIndex] ?? true;
+}
+
 /** One gallery-owned row for lane and item sections; the active surface never translates. */
 export function ReviewInspectorSectionNavigation({
   id,
@@ -33,35 +72,65 @@ export function ReviewInspectorSectionNavigation({
   items,
   onChange,
   label = translate('gallery.videoReview.trackSections'),
+  variant,
+  onActiveLabelClippedChange,
 }: {
   id: string;
   value: string;
   items: readonly { id: string; label: string; icon: LucideIcon }[];
   onChange(value: string): void;
   label?: string;
+  variant?: ReviewInspectorSectionNavigationVariant | undefined;
+  onActiveLabelClippedChange?: ((clipped: boolean) => void) | undefined;
 }) {
+  const inheritedVariant = useContext(ReviewInspectorSectionNavigationVariantContext);
+  const resolvedVariant: ReviewInspectorSectionNavigationVariant =
+    variant ?? inheritedVariant ?? 'default';
+  const isDefault = resolvedVariant === 'default';
+  const isTrack = resolvedVariant === 'track';
+  const isSegmented = resolvedVariant === 'segmented';
+  const trackWorkspaceVisible = useContext(ReviewTrackWorkspaceVisibleContext);
   const navigation = useRef<HTMLDivElement>(null);
   const [expandedLabels, setExpandedLabels] = useState(false);
+  const [trackLayout, setTrackLayout] = useState<TrackTabLayout>(() =>
+    items.length <= 3 ? 'labels-equal' : 'icons'
+  );
   const [focusRevision, setFocusRevision] = useState(0);
   const pendingFocus = useRef<string | null>(null);
   const motion = useRef<TabMotion>({ base: new Map(), before: null, animations: new Map() });
+  const trackFitClipped = useRef<boolean[] | null>(null);
+  const activeTrackState = useRef({
+    id,
+    value,
+    items,
+    onActiveLabelClippedChange,
+  });
+  useLayoutEffect(() => {
+    activeTrackState.current = {
+      id,
+      value,
+      items,
+      onActiveLabelClippedChange,
+    };
+  });
   const itemsKey = JSON.stringify(items.map((item) => item.id));
   const labelsKey = JSON.stringify(items.map((item) => item.label));
+
   useLayoutEffect(() => {
     const element = navigation.current;
-    if (!element) return;
-    const fit = () => {
+    if (!element || isSegmented || (isTrack && !trackWorkspaceVisible)) return;
+    const fitDefault = () => {
       const canvas = document.createElement('canvas').getContext('2d');
       if (!canvas) return;
       const availableWidth = element.clientWidth;
       if (!availableWidth) return;
-      const label = element.querySelector('.review-inspector-tab-label');
-      if (!label) return;
-      canvas.font = getComputedStyle(label).font;
+      const sampleLabel = element.querySelector('.review-inspector-tab-label');
+      if (!sampleLabel) return;
+      canvas.font = getComputedStyle(sampleLabel).font;
       const labels: unknown = JSON.parse(labelsKey);
       if (
         !Array.isArray(labels) ||
-        !labels.every((value): value is string => typeof value === 'string')
+        !labels.every((entry): entry is string => typeof entry === 'string')
       )
         return;
       const widths = labels.map((text) =>
@@ -75,10 +144,128 @@ export function ReviewInspectorSectionNavigation({
         widths.reduce((sum, width) => sum + width, 0) + (widths.length - 1) * 2 <= availableWidth
       );
     };
+    const fitTrack = () => {
+      const labels: unknown = JSON.parse(labelsKey);
+      if (
+        !Array.isArray(labels) ||
+        !labels.every((entry): entry is string => typeof entry === 'string')
+      )
+        return;
+      const count = labels.length;
+      if (count === 0) return;
+      const slots = element.querySelectorAll<HTMLElement>('[data-inspector-tab-motion]');
+      const availableWidth = element.clientWidth;
+      if (!availableWidth) return;
+      const commitTrackFit = (nextLayout: TrackTabLayout, fallbackClipped: boolean[] | null) => {
+        trackFitClipped.current = fallbackClipped;
+        setTrackLayout(nextLayout);
+        const {
+          id: currentId,
+          value: currentValue,
+          items: currentItems,
+          onActiveLabelClippedChange: reportClipped,
+        } = activeTrackState.current;
+        if (reportClipped) {
+          reportClipped(
+            measureTrackActiveLabelClipped(
+              element,
+              currentId,
+              currentValue,
+              currentItems,
+              nextLayout,
+              fallbackClipped
+            )
+          );
+        }
+      };
+      // Recessed band chrome: 2px padding + 1px border on each side = 6px, plus 2px gaps between items.
+      const innerWidth = availableWidth - 6 - Math.max(0, count - 1) * 2;
+      const canvas = document.createElement('canvas').getContext('2d');
+      const sampleLabel = element.querySelector('.review-inspector-tab-label');
+      const labelStyle = sampleLabel ? getComputedStyle(sampleLabel) : null;
+      if (canvas) {
+        canvas.font = labelStyle
+          ? `500 ${labelStyle.fontSize} ${labelStyle.fontFamily}`
+          : '500 12px sans-serif';
+      }
+      // 14px icon + 4px gap + 14px horizontal padding + 2px subpixel buffer = 34px chrome.
+      const tabChrome = 34;
+      const naturalWidths = labels.map((text) => {
+        const textWidth = canvas ? canvas.measureText(text).width : text.length * 7;
+        return Math.ceil(textWidth) + tabChrome;
+      });
+      const minReadableWidth = 68;
+      const minRequired = naturalWidths.reduce(
+        (sum, width) => sum + Math.min(width, minReadableWidth),
+        0
+      );
+      if (innerWidth < minRequired) {
+        slots.forEach((slot) => slot.style.removeProperty('--review-tab-width'));
+        commitTrackFit(
+          'icons',
+          labels.map(() => true)
+        );
+        return;
+      }
+      const totalNatural = naturalWidths.reduce((sum, width) => sum + width, 0);
+      if (totalNatural <= innerWidth) {
+        if (count === 2 && availableWidth < 400) {
+          slots.forEach((slot) => slot.style.removeProperty('--review-tab-width'));
+          const equalWidth = innerWidth / count;
+          commitTrackFit(
+            'labels-equal',
+            naturalWidths.map((natural) => natural > equalWidth)
+          );
+          return;
+        }
+        slots.forEach((slot, index) =>
+          slot.style.setProperty('--review-tab-width', `${naturalWidths[index]}px`)
+        );
+        commitTrackFit(
+          'labels',
+          labels.map(() => false)
+        );
+        return;
+      }
+      // Short labels keep their full natural width; longer labels share the remaining width equally.
+      const assigned = new Array<number>(count).fill(0);
+      const remainingIndices = new Set<number>(naturalWidths.map((_, index) => index));
+      let remainingWidth = innerWidth;
+      let settled = false;
+      while (!settled && remainingIndices.size > 0) {
+        settled = true;
+        const share = remainingWidth / remainingIndices.size;
+        for (const index of [...remainingIndices]) {
+          if (naturalWidths[index]! <= share) {
+            assigned[index] = naturalWidths[index]!;
+            remainingWidth -= assigned[index]!;
+            remainingIndices.delete(index);
+            settled = false;
+          }
+        }
+      }
+      if (remainingIndices.size > 0) {
+        const countLeft = remainingIndices.size;
+        const baseShare = Math.floor(remainingWidth / countLeft);
+        let extra = Math.max(0, Math.floor(remainingWidth) - baseShare * countLeft);
+        for (const index of remainingIndices) {
+          assigned[index] = baseShare + (extra > 0 ? 1 : 0);
+          if (extra > 0) extra -= 1;
+        }
+      }
+      slots.forEach((slot, index) =>
+        slot.style.setProperty('--review-tab-width', `${assigned[index]}px`)
+      );
+      commitTrackFit(
+        'labels',
+        naturalWidths.map((natural, index) => assigned[index]! < natural)
+      );
+    };
+    const fit = isTrack ? fitTrack : fitDefault;
     fit();
     const refresh = () => {
       fit();
-      motion.current.base = tabBasePositions(element, motion.current.animations);
+      if (isDefault) motion.current.base = tabBasePositions(element, motion.current.animations);
     };
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(refresh);
     observer?.observe(element);
@@ -90,8 +277,37 @@ export function ReviewInspectorSectionNavigation({
       disposed = true;
       observer?.disconnect();
     };
-  }, [labelsKey, itemsKey]);
+  }, [
+    resolvedVariant,
+    isDefault,
+    isTrack,
+    isSegmented,
+    trackWorkspaceVisible,
+    labelsKey,
+    itemsKey,
+  ]);
+
   useLayoutEffect(() => {
+    if (!isTrack || !trackWorkspaceVisible) return;
+    const element = navigation.current;
+    if (!element) return;
+    const { items: currentItems, onActiveLabelClippedChange: reportClipped } =
+      activeTrackState.current;
+    if (!reportClipped) return;
+    reportClipped(
+      measureTrackActiveLabelClipped(
+        element,
+        id,
+        value,
+        currentItems,
+        trackLayout,
+        trackFitClipped.current
+      )
+    );
+  }, [isTrack, trackWorkspaceVisible, trackLayout, value, itemsKey, labelsKey, id]);
+
+  useLayoutEffect(() => {
+    if (!isDefault) return;
     const before = motion.current.before;
     motion.current.before = null;
     const element = navigation.current;
@@ -121,7 +337,8 @@ export function ReviewInspectorSectionNavigation({
       );
       motion.current.animations.set(node, { animation, delta });
     }
-  }, [value, items.length, itemsKey, labelsKey, expandedLabels]);
+  }, [isDefault, value, items.length, itemsKey, labelsKey, expandedLabels]);
+
   useLayoutEffect(() => {
     const target = pendingFocus.current;
     pendingFocus.current = null;
@@ -132,6 +349,7 @@ export function ReviewInspectorSectionNavigation({
     if (button && button.ownerDocument.activeElement !== button)
       button.focus({ preventScroll: true });
   }, [value, itemsKey, id, focusRevision]);
+
   useEffect(
     () => () => {
       for (const { animation } of motion.current.animations.values()) animation.cancel();
@@ -142,33 +360,47 @@ export function ReviewInspectorSectionNavigation({
     },
     []
   );
+
   const choose = (next: string) => {
     if (next === value) return;
-    // Native progress includes the owned easing; command capture needs no layout read.
-    motion.current.before = new Map(
-      [...motion.current.base].map(([node, left]) => [
-        node,
-        left + tabMoveOffset(motion.current.animations.get(node)),
-      ])
-    );
-    for (const { animation } of motion.current.animations.values()) animation.cancel();
-    motion.current.animations.clear();
+    if (isDefault) {
+      // Native progress includes the owned easing; command capture needs no layout read.
+      motion.current.before = new Map(
+        [...motion.current.base].map(([node, left]) => [
+          node,
+          left + tabMoveOffset(motion.current.animations.get(node)),
+        ])
+      );
+      for (const { animation } of motion.current.animations.values()) animation.cancel();
+      motion.current.animations.clear();
+    }
     onChange(next);
   };
+
   if (items.length <= 1) return null;
+  const tabCountStyle =
+    isTrack || isSegmented ? ({ '--review-tab-count': items.length } as CSSProperties) : undefined;
   return (
     <div
-      className={`mb-2 min-w-0 max-w-full shrink-0 overflow-x-clip
-        border-b border-[var(--sniptale-color-border-soft)] pb-2`}
+      className={
+        isSegmented
+          ? 'mb-2 min-w-0 max-w-full shrink-0'
+          : `mb-2 min-w-0 max-w-full shrink-0 overflow-x-clip
+        border-b border-[var(--sniptale-color-border-soft)] pb-2`
+      }
       data-ui="gallery.videoReview.inspectorSectionNavigation"
+      data-variant={resolvedVariant}
     >
       <div
         ref={navigation}
         role="tablist"
         aria-label={label}
         className="review-inspector-tabs"
-        data-expanded-labels={expandedLabels ? 'true' : undefined}
-        data-multirow={items.length > 8 ? 'true' : undefined}
+        style={tabCountStyle}
+        data-variant={resolvedVariant}
+        data-track-layout={isTrack ? trackLayout : undefined}
+        data-expanded-labels={isDefault && expandedLabels ? 'true' : undefined}
+        data-multirow={isDefault && items.length > 8 ? 'true' : undefined}
         onKeyDown={(event) => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
@@ -207,7 +439,10 @@ export function ReviewInspectorSectionNavigation({
               onClick={() => choose(sectionId)}
               className="review-inspector-tab"
             >
-              <Glyph size={15} aria-hidden="true" />
+              <Glyph
+                size={isDefault || (isTrack && trackLayout === 'icons') ? 15 : 14}
+                aria-hidden="true"
+              />
               <span aria-hidden="true" className="review-inspector-tab-label">
                 {label}
               </span>

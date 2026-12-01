@@ -294,6 +294,105 @@ it('projects a native Review root with nested private resources', async () => {
   );
 });
 
+it('admits a saved Review with an image background mirrored in the Library', async () => {
+  const f = fixture();
+  const original = f.asset('original', 'video/webm');
+  const background = f.asset('background');
+  const backgroundId = `project-asset:${background.id}`;
+  f.seed(
+    'media_library',
+    backgroundId,
+    createMediaLibraryEntry({
+      id: backgroundId,
+      kind: 'image',
+      source: { kind: 'project-asset', projectAssetId: background.id },
+      mimeType: background.mimeType,
+      size: background.size,
+    })
+  );
+  const rootId = f.publish(original);
+  f.review(original, background);
+  const resources = await collectNativeEditingResources(f.tx(), {
+    rootKind: 'video-review',
+    rootId,
+  });
+  expect(resources.refs.map((ref) => ref.assetId).sort()).toEqual(
+    [original.assetId, background.assetId].sort()
+  );
+});
+
+it.each(['video-review', 'media'] as const)(
+  'preserves bounded saved Review diagnostics during %s resource admission',
+  async (rootKind) => {
+    const f = fixture();
+    const original = f.asset('original', 'video/webm');
+    const rootId = f.publish(original);
+    const workspace = f.review(original);
+    const content = reviewAdvancedContentBaseline(workspace.advanced);
+    const corrupt = {
+      ...workspace,
+      history: [
+        {
+          id: 'private-operation-name',
+          at: 1,
+          target: 'advancedContent',
+          before: content,
+          after: content,
+        },
+      ],
+    };
+    f.seed('video_workspaces', rootId, corrupt);
+
+    await expect(collectNativeEditingResources(f.tx(), { rootKind, rootId })).rejects.toMatchObject(
+      {
+        name: 'VideoWorkspaceError',
+        code: 'invalid',
+        diagnostic: {
+          check: 'history-replay',
+          reason: 'no-change',
+          operationIndex: 0,
+          target: 'advancedContent',
+          cursor: 0,
+          historyLength: 1,
+        },
+      }
+    );
+    expect(f.rows.get('video_workspaces')!.get(rootId)).toEqual(corrupt);
+    f.seed('video_workspaces', rootId, workspace);
+    await expect(
+      collectNativeEditingResources(f.tx(), { rootKind, rootId })
+    ).resolves.toMatchObject({
+      refs: [expect.objectContaining({ assetId: original.assetId })],
+    });
+  }
+);
+
+it('distinguishes invalid Review identity and draft from a resource binding mismatch', async () => {
+  const f = fixture();
+  const original = f.asset('original', 'video/webm');
+  const rootId = f.publish(original);
+  const workspace = f.review(original);
+  const admit = () => collectNativeEditingResources(f.tx(), { rootKind: 'video-review', rootId });
+  f.seed('video_workspaces', rootId, { ...workspace, aggregateId: 'project-asset:other' });
+  await expect(admit()).rejects.toMatchObject({
+    name: 'VideoWorkspaceError',
+    code: 'invalid',
+    diagnostic: { check: 'workspace-identity', reason: 'invalid' },
+  });
+
+  f.seed('video_workspaces', rootId, workspace);
+  f.seed('video_workspace_drafts', rootId, { aggregateId: rootId, invalid: true });
+  await expect(admit()).rejects.toMatchObject({
+    name: 'VideoWorkspaceError',
+    code: 'invalid',
+    diagnostic: { check: 'draft', reason: 'invalid' },
+  });
+
+  f.rows.get('video_workspace_drafts')!.delete(rootId);
+  f.seed('video_workspaces', rootId, { ...workspace, sourceAssetId: 'different-source' });
+  await expect(admit()).rejects.toThrow('Native editing resources are unavailable.');
+});
+
 it('opens the selected archived Review without downloading another Review on the same original', async () => {
   const f = fixture();
   const original = f.asset('original', 'video/webm');

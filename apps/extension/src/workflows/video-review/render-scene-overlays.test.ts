@@ -5,6 +5,7 @@ import { drawReviewSceneOverlays } from './render-scene-overlays';
 import { drawSceneSpotlights } from '../../features/video/composition/draw/spotlight';
 import {
   computeQuickEditSceneLayout,
+  computeQuickEditSpatialRasterLayout,
   computeQuickEditSpatialWindow,
 } from '../../features/video/review/advanced/scene';
 import { quickEditSpatialTargetCamera } from '../../features/video/review/advanced/spatial';
@@ -12,6 +13,9 @@ import { DEFAULT_CAMERA_PERSPECTIVE as DEFAULT_QUICK_EDIT_PERSPECTIVE } from '..
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import type { ReviewSpatialRenderer } from '../../features/video/composition/canvas/spatial-renderer';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
+import * as annotationText from './draw-annotation-text';
+import * as cursorPaint from '../../features/video/project/cursor-motion/paint';
 vi.mock('../../features/video/composition/draw/spotlight', () => ({
   drawSceneSpotlights: vi.fn(),
 }));
@@ -109,6 +113,74 @@ it.each([false, true])(
     expect(renderer.draw).toHaveBeenCalledTimes(spatial ? 1 : 0);
   }
 );
+
+it('paints result-time content text inside the scene projection when viewport text is deferred', () => {
+  const events: string[] = [];
+  const context = {
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(() => events.push('clip')),
+    translate: vi.fn(),
+  } as unknown as CanvasRenderingContext2D;
+  const main = {} as CanvasRenderingContext2D;
+  const canvas = { width: 640, height: 480 } as HTMLCanvasElement;
+  const source = { width: 640, height: 360 };
+  const background = { enabled: false as const };
+  const region = {
+    ...createQuickEditZoomRegion({ id: 'text-zoom', at: 0 }),
+    transform: { scale: 2, centerX: 0.4, centerY: 0.5 },
+    perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateY: 30 },
+  };
+  const layout = computeQuickEditSceneLayout({
+    output: canvas,
+    source,
+    background,
+    camera: quickEditSpatialTargetCamera(region),
+  });
+  const viewport = createReviewAnnotationTextClip('fixed', 'Fixed', 2, 4, 0);
+  const content = { ...viewport, id: 'attached', order: 1, attachment: 'content' as const };
+  const paint = vi.spyOn(annotationText, 'drawReviewAnnotationText').mockImplementation(() => {
+    events.push('text');
+  });
+  try {
+    drawReviewSceneOverlays({
+      scene: { canvas, layout, background, image: null, sample: { draw: vi.fn() } },
+      renderer: {
+        validateSizes: vi.fn(),
+        surface: vi.fn(() => ({ canvas, context })),
+        draw: vi.fn(() => events.push('projection')),
+        dispose: vi.fn(),
+      },
+      context: main,
+      canvas,
+      spotlightScratch: null,
+      regions: [region],
+      globalResultTime: 0.5,
+      cameraScale: 2,
+      sourceWidth: source.width,
+      annotationText: {
+        clips: [viewport, content],
+        viewport: canvas,
+        content: source,
+        resultTime: 3,
+        includeViewport: false,
+      },
+    });
+    expect(events).toEqual(['clip', 'text', 'projection']);
+    expect(paint).toHaveBeenCalledExactlyOnceWith(
+      context,
+      content,
+      3,
+      source,
+      computeQuickEditSpatialRasterLayout(layout, background).videoTransform,
+      undefined
+    );
+  } finally {
+    paint.mockRestore();
+  }
+});
 
 it.each([false, true])(
   'clips spotlight corners to the same decorated window with perspective=%s',
@@ -371,4 +443,180 @@ it('keeps magnifier artwork outside canonical bounds until the final spatial pro
   expect(request.sourceRect.width).toBeGreaterThan(canvas.width);
   expect(request.sourceRect.height).toBeGreaterThan(canvas.height);
   expect(context.translate).toHaveBeenCalledWith(-request.sourceRect.x, -request.sourceRect.y);
+});
+
+it('draws active recorded track cursor overlays and replaces them with authored clips without double cursors', () => {
+  const fakeCanvas = { width: 256, height: 256 } as HTMLCanvasElement;
+  const projectSpy = vi
+    .spyOn(cursorPaint, 'projectCursorArtwork')
+    .mockImplementation((evaluated, video) =>
+      evaluated
+        ? {
+            canvas: fakeCanvas,
+            hotspot: [0, 0],
+            rect: {
+              x: video.x + evaluated.x * video.width,
+              y: video.y + evaluated.y * video.height,
+              width: evaluated.style.size,
+              height: evaluated.style.size,
+            },
+          }
+        : null
+    );
+  try {
+    const context = {
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      rect: vi.fn(),
+      roundRect: vi.fn(),
+      clip: vi.fn(),
+      drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+    const canvas = { width: 800, height: 450 } as HTMLCanvasElement;
+    const background = { enabled: false as const };
+    const layout = computeQuickEditSceneLayout({
+      output: canvas,
+      source: canvas,
+      background,
+      camera: { scale: 1, centerX: 0.5, centerY: 0.5 },
+    });
+    const recordedCursor = {
+      cursorTrack: {
+        captureMode: 'separate' as const,
+        skin: {
+          animationPreset: 'NONE' as const,
+          color: '#000000',
+          hidden: false,
+          preset: 'ARROW' as const,
+          scale: 1,
+          shadow: true,
+        },
+        samples: [
+          {
+            id: 's1',
+            time: 0,
+            x: 200,
+            y: 112.5,
+            visible: true,
+            recordingPoint: { x: 0.25, y: 0.25 },
+            captureSegment: 1,
+            observation: 'observed' as const,
+          },
+          {
+            id: 's2',
+            time: 2,
+            x: 600,
+            y: 337.5,
+            visible: true,
+            recordingPoint: { x: 0.75, y: 0.75 },
+            captureSegment: 1,
+            observation: 'observed' as const,
+          },
+        ],
+      },
+      actionEvents: [],
+      signals: [],
+    };
+    const appearance = {
+      mode: 'fixed' as const,
+      set: 'apple' as const,
+      shape: 'pointer' as const,
+      size: 40,
+      color: '#111111',
+      outline: '#ffffff',
+      shadow: true,
+    };
+
+    // Inherit mode renders no cursor overlay.
+    drawReviewSceneOverlays({
+      scene: {
+        canvas,
+        layout,
+        background,
+        image: null,
+        sample: { draw: vi.fn() },
+        sourceTime: 1,
+        cursorAppearance: { ...appearance, mode: 'inherit' },
+        recordedCursor,
+      },
+      context,
+      canvas,
+      spotlightScratch: null,
+      regions: [],
+      globalResultTime: 1,
+      cameraScale: 1,
+      sourceWidth: 800,
+    });
+    expect(context.drawImage).not.toHaveBeenCalled();
+
+    // Fixed mode draws recorded cursor at interpolated source coordinates.
+    drawReviewSceneOverlays({
+      scene: {
+        canvas,
+        layout,
+        background,
+        image: null,
+        sample: { draw: vi.fn() },
+        sourceTime: 1,
+        cursorAppearance: appearance,
+        recordedCursor,
+      },
+      context,
+      canvas,
+      spotlightScratch: null,
+      regions: [],
+      globalResultTime: 1,
+      cameraScale: 1,
+      sourceWidth: 800,
+    });
+    expect(context.drawImage).toHaveBeenCalledTimes(1);
+    expect(context.drawImage).toHaveBeenLastCalledWith(fakeCanvas, 400, 225, 40, 40);
+
+    // Active authored clip replaces the recorded overlay (still a single drawImage call).
+    vi.mocked(context.drawImage).mockClear();
+    drawReviewSceneOverlays({
+      scene: {
+        canvas,
+        layout,
+        background,
+        image: null,
+        sample: { draw: vi.fn() },
+        sourceTime: 1,
+        cursorAppearance: appearance,
+        recordedCursor,
+        cursorMotions: [
+          {
+            id: 'authored',
+            start: 0,
+            end: 2,
+            timeDomain: 'result',
+            enabled: true,
+            inherit: { appearance: true },
+            shape: 'arrow',
+            size: 64,
+            color: '#000000',
+            outline: '#ffffff',
+            shadow: false,
+            easing: 'linear',
+            points: [
+              { id: 'a', at: 0, x: 0.1, y: 0.2 },
+              { id: 'b', at: 1, x: 0.1, y: 0.2 },
+            ],
+          },
+        ],
+      },
+      context,
+      canvas,
+      spotlightScratch: null,
+      regions: [],
+      globalResultTime: 1,
+      cameraScale: 1,
+      sourceWidth: 800,
+    });
+    expect(context.drawImage).toHaveBeenCalledTimes(1);
+    expect(context.drawImage).toHaveBeenLastCalledWith(fakeCanvas, 80, 90, 40, 40);
+  } finally {
+    projectSpy.mockRestore();
+  }
 });

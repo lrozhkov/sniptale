@@ -7,6 +7,7 @@ import {
   addReviewFocus,
   seedReviewVideo,
   persistedFocus,
+  reopenFixtureReview,
 } from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
@@ -81,8 +82,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
         await page.mouse.up();
         await expect.poll(async () => (await persistedFocus(page))?.transform).toEqual(saved);
       }
-      await button('common.actions.close').click();
-      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      await reopenFixtureReview(page, 'en');
       await dialog
         .locator('[data-ui="gallery.videoReview.zoomLane"] [role="button"]')
         .first()

@@ -4,11 +4,12 @@ import { Copy } from 'lucide-react';
 import { translate } from '../../platform/i18n';
 import type { ReviewDocument } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
+import { resolveQuickEditEffectiveEdits } from '../../features/video/review/advanced/effective';
 import type { LoadedReview } from './use-session';
 import { ReviewButton, reviewTextButtonClassName } from './controls';
 import { ReviewInspectorCloneContext } from './inspector-sections';
-import { canCloneReviewSelection, cloneReviewTimelineSelection } from './timeline-clone';
-import { commitReviewTimelineClonePlan } from './timeline-clone-commit';
+import { canCloneReviewSelection } from './timeline-clone';
+import { tryCloneReviewTimelineSelection } from './timeline-clone-commit';
 
 type MutationCommands = {
   session: LoadedReview['session'];
@@ -37,12 +38,13 @@ export function ReviewTimelineCloneScope({
   children: ReactNode;
 }) {
   const [pending, setPending] = useState(false);
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
   // These inspectors already expose a copy command through their own authoring owner.
   const available =
     selection.kind !== 'cursor-motion' &&
     selection.kind !== 'zoom' &&
     selection.kind !== 'annotation-effect' &&
-    canCloneReviewSelection(selection, advanced, [selection], document.edits);
+    canCloneReviewSelection(selection, advanced, [selection], effectiveEdits);
   const disabled = pending || busy;
   const copy = async () => {
     if (!available || disabled || !commands.canStart()) return;
@@ -50,23 +52,7 @@ export function ReviewTimelineCloneScope({
     try {
       await commands.run(async () => {
         await commands.flushAdvanced();
-        const document = commands.session.getSnapshot().document;
-        const plan = cloneReviewTimelineSelection({
-          content: document.advancedContent,
-          edits: document.edits,
-          selections: [selection],
-          duration,
-        });
-        if (!plan) {
-          commands.setMessage(translate('gallery.videoReview.timelineSelectionCloneUnavailable'));
-          return;
-        }
-        await commitReviewTimelineClonePlan(
-          commands.session,
-          document,
-          plan,
-          selection.kind !== 'edit'
-        );
+        await tryCloneReviewTimelineSelection(commands, [selection], advanced.ui.mode, duration);
       });
     } finally {
       setPending(false);

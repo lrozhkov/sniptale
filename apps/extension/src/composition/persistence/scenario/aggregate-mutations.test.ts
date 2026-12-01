@@ -468,7 +468,7 @@ it('retires a superseded ready journal so later scenario mutations can proceed',
   });
   expect(assetMocks.deleteAssetObject).not.toHaveBeenCalledWith('opfs-loser');
   getStore('asset_refs').delete('opfs-loser');
-  await expect(scenarioAssetPublicationAdapter.publish(journal!)).resolves.toBeUndefined();
+  await expect(scenarioAssetPublicationAdapter.publish(journal!)).resolves.toBe('discarded');
   expect(assetMocks.cancelAssetPublication).toHaveBeenCalledWith(
     expect.objectContaining({
       assetRefs: expect.arrayContaining([expect.objectContaining({ assetId: 'opfs-loser' })]),
@@ -648,7 +648,7 @@ it.each([2, 3])(
     const before = structuredClone(stores);
     await expect(
       scenarioAssetPublicationAdapter.publish({ ...journal, payload: { project: { version } } })
-    ).resolves.toBeUndefined();
+    ).resolves.toBe('discarded');
     expect(stores).toEqual(before);
     expect(assetMocks.deleteAssetObject).not.toHaveBeenCalled();
     expect(assetMocks.discardPreparedAsset).not.toHaveBeenCalled();

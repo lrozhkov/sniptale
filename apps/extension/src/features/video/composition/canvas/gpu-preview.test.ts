@@ -1,5 +1,12 @@
 // @vitest-environment jsdom
+import {
+  createGlTransitionSelection,
+  GL_TRANSITIONS,
+  GL_TRANSITION_RESOURCES,
+  resolveGlTransition,
+} from '../../project/transition/gl-catalog';
 import { createSourceImageFilter } from '../../../image-filters/contract';
+import { SOURCE_IMAGE_FILTER_SHADER } from '../../../image-filters/shader';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   createGpuPreviewRenderer,
@@ -9,8 +16,11 @@ import {
   type GpuPreviewLayer,
   type GpuPreviewRenderer,
 } from './gpu-preview';
+import * as glTransition from './gl-transition';
 import { deferred, graphics } from './gpu-preview.test-support';
 import { gpuPreviewShader } from './gpu-preview-shaders';
+import { buildSpotlightCoverageTable } from './gpu-preview-spotlight';
+import type { GpuPreviewSpotlightDimSource } from './gpu-preview-types';
 
 const owners: GpuPreviewRenderer[] = [];
 afterEach(() => {
@@ -2774,6 +2784,44 @@ it.each(['encode', 'validation', 'cancel'] as const)(
   }
 );
 
+it.each([
+  {
+    scenario: 'verified Intel Gen9',
+    info: { vendor: 'intel', architecture: 'gen-9', isFallbackAdapter: false },
+    fused: true,
+  },
+  {
+    scenario: 'fallback with the same adapter identity',
+    info: { vendor: 'intel', architecture: 'gen-9', isFallbackAdapter: true },
+    fused: false,
+  },
+  {
+    scenario: 'another hardware architecture',
+    info: { vendor: 'intel', architecture: 'gen-12', isFallbackAdapter: false },
+    fused: false,
+  },
+  { scenario: 'adapter without identity', info: undefined, fused: false },
+])('selects the exact Bloom plan for $scenario', async ({ info, fused }) => {
+  const g = graphics();
+  const adapter = await g.gpu.requestAdapter();
+  if (info && adapter) Object.assign(adapter, { info });
+  const renderer = await owner();
+  const input: GpuPreviewLayer = {
+    ...layer(),
+    imageFilters: {
+      stack: { version: 1, filters: [createSourceImageFilter('bloom', 'bloom')] },
+      logical: { width: 64, height: 36 },
+    },
+  };
+
+  (await renderer.render(request([input]))).close();
+  const pipelines = g.device.createRenderPipelineAsync.mock.calls.map(
+    ([descriptor]) => descriptor.fragment?.entryPoint
+  );
+  expect(pipelines.includes('fragmentKawaseBloom')).toBe(fused);
+  renderer.dispose();
+});
+
 it.each(['css', 'image'] as const)(
   'regenerates mips after changing an outer %s filter on a static group',
   async (kind) => {
@@ -2798,3 +2846,1976 @@ it.each(['css', 'image'] as const)(
     expect(g.pass.draw.mock.calls.length - first).toBe(first);
   }
 );
+
+function glTransitionFixture(g: ReturnType<typeof graphics>) {
+  const writeTexture = vi.fn();
+  Object.assign(g.queue, { writeTexture });
+  const descriptor = GL_TRANSITIONS.find((item) => item.textures.length > 0)!;
+  const selection = createGlTransitionSelection(descriptor.name)!;
+  const wgsl = new TextEncoder().encode(`// gl-transition:${descriptor.name}\n`);
+  const hex = (sha: string) =>
+    Uint8Array.from(sha.match(/../gu)!.map((byte) => Number.parseInt(byte, 16))).buffer;
+  const digests = new Map<number, string>([
+    [wgsl.byteLength, descriptor.implementation.wgsl.sha256],
+  ]);
+  const assets = new Map<string, Uint8Array<ArrayBuffer>>([
+    [descriptor.implementation.wgsl.path, wgsl],
+  ]);
+  for (const name of descriptor.textures) {
+    const resource = GL_TRANSITION_RESOURCES.find((entry) => entry.name === name)!;
+    const pixels = new Uint8Array(resource.width * resource.height * 4);
+    assets.set(resource.path, pixels);
+    digests.set(pixels.byteLength, resource.sha256);
+  }
+  const digest = vi.fn(async (_algorithm: AlgorithmIdentifier, data: BufferSource) => {
+    const length = data.byteLength;
+    const expected = digests.get(length);
+    if (!expected) throw new Error('Unexpected GL asset digest.');
+    return hex(expected);
+  });
+  vi.stubGlobal('crypto', { subtle: { digest } });
+  const fetcher = vi.fn(async (input: URL | RequestInfo) => {
+    const path = new URL(String(input)).pathname.slice(1);
+    const bytes = assets.get(path);
+    if (!bytes) return new Response(null, { status: 404 });
+    return new Response(bytes);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const transitionGroup = (source = raster()): GpuPreviewGroup => ({
+    kind: 'group',
+    output: { width: 64, height: 36 },
+    logical: { width: 64, height: 36 },
+    layers: [layer(source), layer(source)],
+    composition: { kind: 'gl-transition', selection, progress: 0.5 },
+  });
+  const glShaderCalls = () =>
+    g.device.createShaderModule.mock.calls.filter(([descriptor]) =>
+      descriptor.code.includes(`// gl-transition:${resolveGlTransition(selection)!.name}`)
+    );
+  return { descriptor, selection, wgsl, writeTexture, fetcher, transitionGroup, glShaderCalls };
+}
+
+it('warms GL shaders without retaining sources or uploading lookup textures', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner({ reserve: g.reserve });
+  const source = raster();
+  const pending = prepareOnly(renderer, request([layer(gl.transitionGroup(source))]));
+  Object.defineProperty(source, 'width', {
+    get: () => {
+      throw new Error('source released');
+    },
+  });
+  await pending;
+  expect(gl.glShaderCalls()).toHaveLength(1);
+  expect(g.device.createTexture).not.toHaveBeenCalled();
+  expect(gl.writeTexture).not.toHaveBeenCalled();
+  expect(g.device.createBuffer).not.toHaveBeenCalled();
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  expect(g.reserve).not.toHaveBeenCalled();
+  await renderer.render(request([layer(gl.transitionGroup())]));
+  expect(gl.glShaderCalls()).toHaveLength(1);
+  expect(gl.writeTexture).toHaveBeenCalledTimes(gl.descriptor.textures.length);
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+});
+
+it('renders unrelated frames during pending GL asset loads and compilation', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner();
+  const fetchGate = deferred<Response>();
+  const compileGate = deferred<void>();
+  gl.fetcher.mockImplementationOnce(() => fetchGate.promise);
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code.includes(`// gl-transition:${gl.descriptor.name}`)) await compileGate.promise;
+    return originalCompile(descriptor);
+  });
+  const pending = renderer.prepareGlTransition!(gl.selection, new AbortController().signal);
+  await vi.waitFor(() => expect(gl.fetcher).toHaveBeenCalledOnce());
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+  await renderer.render(request());
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+  fetchGate.resolve(new Response(gl.wgsl));
+  await vi.waitFor(() => expect(gl.glShaderCalls()).toHaveLength(1));
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+  await renderer.render(request());
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+  compileGate.resolve();
+  await pending;
+});
+
+it('shares in-flight advisory GL assets with foreground rendering', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner();
+  const fetchGate = deferred<Response>();
+  const defaultFetch = gl.fetcher.getMockImplementation()!;
+  gl.fetcher.mockImplementation((input) => {
+    const path = new URL(String(input)).pathname.slice(1);
+    return path === gl.descriptor.implementation.wgsl.path
+      ? fetchGate.promise
+      : defaultFetch(input);
+  });
+  const advisory = renderer.prepareGlTransition!(gl.selection, new AbortController().signal);
+  await vi.waitFor(() => expect(gl.fetcher).toHaveBeenCalledOnce());
+  const foreground = renderer.render(request([layer(gl.transitionGroup())]));
+  await Promise.resolve();
+  fetchGate.resolve(new Response(gl.wgsl));
+  await Promise.all([foreground, advisory]);
+  const wgslFetches = gl.fetcher.mock.calls.filter(
+    ([input]) => new URL(String(input)).pathname.slice(1) === gl.descriptor.implementation.wgsl.path
+  );
+  expect(wgslFetches).toHaveLength(1);
+  expect(gl.glShaderCalls()).toHaveLength(1);
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+});
+
+it('blocks same-program foreground until GL validation settles and retries after rejection', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const foregroundJoined = deferred<void>();
+  const createTransitionGpu = glTransition.createGlTransitionGpu;
+  vi.spyOn(glTransition, 'createGlTransitionGpu').mockImplementation((args) => {
+    const backend = createTransitionGpu(args);
+    return {
+      ...backend,
+      prepare(selection) {
+        const prepared = backend.prepare(selection);
+        foregroundJoined.resolve();
+        return prepared;
+      },
+    };
+  });
+  const renderer = await owner();
+  const scope = deferred<{ message: string } | null>();
+  g.device.popErrorScope.mockReturnValueOnce(scope.promise);
+  const advisory = renderer.prepareGlTransition!(gl.selection, new AbortController().signal);
+  await vi.waitFor(() => expect(g.device.popErrorScope).toHaveBeenCalledOnce());
+  const foreground = renderer.render(request([layer(gl.transitionGroup())]));
+  await foregroundJoined.promise;
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  expect(gl.fetcher).toHaveBeenCalledTimes(1);
+  const advisoryError = expect(advisory).rejects.toMatchObject({
+    name: 'GpuPreviewValidationError',
+    message: 'invalid GL shader',
+  });
+  const foregroundError = expect(foreground).rejects.toMatchObject({
+    name: 'GpuPreviewValidationError',
+    message: 'invalid GL shader',
+  });
+  scope.resolve({ message: 'invalid GL shader' });
+  await Promise.all([advisoryError, foregroundError]);
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  await renderer.render(request());
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+  await renderer.render(request([layer(gl.transitionGroup())]));
+  expect(gl.glShaderCalls()).toHaveLength(2);
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+});
+
+it('preserves the original GL compiler rejection and retries on the same GPU', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  class PipelineFailure extends Error {
+    readonly reason = 'internal';
+  }
+  vi.stubGlobal('GPUPipelineError', PipelineFailure);
+  const renderer = await owner();
+  const failure = new PipelineFailure('transition compilation failed');
+  const original = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  let rejectGl = true;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    if (rejectGl && descriptor.fragment?.entryPoint === 'main') {
+      rejectGl = false;
+      throw failure;
+    }
+    return original(descriptor);
+  });
+
+  const transition = request([layer(gl.transitionGroup())]);
+  await expect(renderer.render(transition)).rejects.toBe(failure);
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  (await renderer.render(request())).close();
+  (await renderer.render(transition)).close();
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+});
+
+it('preserves typed device loss while a foreground GL shader is loading', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner();
+  const fetchGate = deferred<Response>();
+  gl.fetcher.mockImplementationOnce(() => fetchGate.promise);
+  const pending = renderer.render(request([layer(gl.transitionGroup())]));
+  await vi.waitFor(() => expect(gl.fetcher).toHaveBeenCalledOnce());
+  g.lost.resolve({ message: 'device removed' });
+  await g.lost.promise;
+  fetchGate.resolve(new Response(gl.wgsl));
+
+  await expect(pending).rejects.toMatchObject({
+    name: 'GpuPreviewDeviceError',
+    message: 'device removed',
+  });
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  expect(gl.glShaderCalls()).toHaveLength(0);
+});
+
+it('coordinates device disposal with pending advisory GL asset load without compiling after disposal', async () => {
+  const g = graphics();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner();
+  const fetchGate = deferred<Response>();
+  gl.fetcher.mockImplementationOnce(() => fetchGate.promise);
+  const pending = renderer.prepareGlTransition!(gl.selection, new AbortController().signal);
+  const rejected = expect(pending).rejects.toThrow('GPU preview is disposed.');
+  await vi.waitFor(() => expect(gl.fetcher).toHaveBeenCalledOnce());
+  renderer.dispose();
+  expect(g.device.destroy).not.toHaveBeenCalled();
+  fetchGate.resolve(new Response(gl.wgsl));
+  await rejected;
+  expect(gl.glShaderCalls()).toHaveLength(0);
+  expect(g.device.destroy).toHaveBeenCalledOnce();
+});
+
+function filterShaderCalls(g: ReturnType<typeof graphics>) {
+  return g.device.createShaderModule.mock.calls.filter(
+    ([descriptor]) => descriptor.code === SOURCE_IMAGE_FILTER_SHADER
+  );
+}
+
+function filterPipelineCalls(g: ReturnType<typeof graphics>) {
+  return g.device.createRenderPipelineAsync.mock.calls.filter(([descriptor]) => {
+    const index = g.device.createShaderModule.mock.results.findIndex(
+      (result) => result.type === 'return' && result.value === descriptor.vertex.module
+    );
+    return (
+      index >= 0 &&
+      g.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER
+    );
+  });
+}
+
+function filterLayer(
+  filters: NonNullable<GpuPreviewLayer['imageFilters']>['stack']['filters']
+): GpuPreviewLayer {
+  return {
+    ...layer(),
+    imageFilters: {
+      stack: { version: 1, filters },
+      logical: { width: 64, height: 36 },
+    },
+  };
+}
+
+async function enableGen9Adapter(g: ReturnType<typeof graphics>) {
+  const adapter = await g.gpu.requestAdapter();
+  if (!adapter) throw new Error('Expected adapter.');
+  Object.assign(adapter, {
+    info: { vendor: 'intel', architecture: 'gen-9', isFallbackAdapter: false },
+  });
+}
+
+it('shares source-filter programs across slots and keeps scratch ownership separate', async () => {
+  const g = graphics();
+  await enableGen9Adapter(g);
+  const fences = [deferred<void>(), deferred<void>()];
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(fences[0]!.promise)
+    .mockReturnValueOnce(fences[1]!.promise);
+  const renderer = await owner({ maximumInFlight: 2, reserve: g.reserve });
+  const scratchTextures = () =>
+    g.device.createTexture.mock.calls.flatMap(([descriptor], index) => {
+      if (descriptor.format !== 'rgba16float') return [];
+      const result = g.device.createTexture.mock.results[index];
+      return result?.type === 'return' ? [result.value] : [];
+    });
+  const first = renderer.render(
+    request([filterLayer([createSourceImageFilter('bloom', 'slot-a')])])
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledOnce());
+  const firstScratch = scratchTextures();
+  expect(firstScratch.length).toBeGreaterThan(0);
+
+  const second = renderer.render(
+    request([filterLayer([createSourceImageFilter('bloom', 'slot-b')])])
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(2));
+  const secondScratch = scratchTextures().slice(firstScratch.length);
+  expect(secondScratch.length).toBe(firstScratch.length);
+  expect(filterShaderCalls(g)).toHaveLength(1);
+  expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+    'fragment',
+    'fragmentKawaseBloom',
+  ]);
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+
+  fences[1]!.resolve();
+  expect(await second).toBe(g.bitmaps[1]);
+  // Reuse the completed second slot for a plain frame while the first slot stays in flight.
+  expect(await renderer.render(request())).toBe(g.bitmaps[1]);
+  for (const texture of secondScratch) expect(texture.destroy).toHaveBeenCalledOnce();
+  for (const texture of firstScratch) expect(texture.destroy).not.toHaveBeenCalled();
+
+  fences[0]!.resolve();
+  expect(await first).toBe(g.bitmap);
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+  for (const texture of [...firstScratch, ...secondScratch])
+    expect(texture.destroy).toHaveBeenCalledOnce();
+  for (const admission of g.reserve.mock.results)
+    expect(admission.value.release).toHaveBeenCalledOnce();
+});
+
+it('compiles source-filter programs only when an active pass needs them', async () => {
+  const g = graphics();
+  await enableGen9Adapter(g);
+  const renderer = await owner({ maximumInFlight: 2 });
+  const disabled = createSourceImageFilter('blur', 'off');
+  disabled.enabled = false;
+  (await renderer.render(request())).close();
+  (await renderer.render(request([filterLayer([disabled])]))).close();
+  expect(filterShaderCalls(g)).toHaveLength(0);
+  expect(filterPipelineCalls(g)).toHaveLength(0);
+
+  const fences = [deferred<void>(), deferred<void>()];
+  g.queue.onSubmittedWorkDone
+    .mockReturnValueOnce(fences[0]!.promise)
+    .mockReturnValueOnce(fences[1]!.promise);
+  const first = renderer.render(
+    request([filterLayer([createSourceImageFilter('blur', 'plain-a')])])
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(3));
+  const second = renderer.render(
+    request([filterLayer([createSourceImageFilter('blur', 'plain-b')])])
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(4));
+  fences[0]!.resolve();
+  fences[1]!.resolve();
+  await Promise.all([first, second]);
+  expect(filterShaderCalls(g)).toHaveLength(1);
+  expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+    'fragment',
+  ]);
+});
+
+it.each(['compile', 'validation'] as const)(
+  'retries a source-filter %s failure and retains the validated base shader',
+  async (mode) => {
+    const g = graphics();
+    await enableGen9Adapter(g);
+    const renderer = await owner({ maximumInFlight: 2 });
+    const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+    const originalPop = g.device.popErrorScope.getMockImplementation()!;
+    let failBase = true;
+    let failFused = false;
+    let pendingValidationError: { message: string } | null = null;
+    g.device.createRenderPipelineAsync.mockImplementation((descriptor) => {
+      const index = g.device.createShaderModule.mock.results.findIndex(
+        (result) => result.type === 'return' && result.value === descriptor.vertex.module
+      );
+      const isFilter =
+        index >= 0 &&
+        g.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER;
+      if (isFilter && failBase && descriptor.fragment?.entryPoint === 'fragment') {
+        failBase = false;
+        if (mode === 'compile') return Promise.reject(new Error('base filter compile failed'));
+        pendingValidationError = { message: 'base filter validation failed' };
+      }
+      if (isFilter && failFused && descriptor.fragment?.entryPoint === 'fragmentKawaseBloom') {
+        failFused = false;
+        if (mode === 'compile') return Promise.reject(new Error('fused filter compile failed'));
+        pendingValidationError = { message: 'fused filter validation failed' };
+      }
+      return originalCompile(descriptor);
+    });
+    g.device.popErrorScope.mockImplementation(() => {
+      if (pendingValidationError) {
+        const error = pendingValidationError;
+        pendingValidationError = null;
+        return Promise.resolve(error);
+      }
+      return originalPop();
+    });
+
+    const baseAttempt = renderer.render(
+      request([filterLayer([createSourceImageFilter('blur', 'b1')])])
+    );
+    await expect(baseAttempt).rejects.toThrow(
+      mode === 'compile' ? 'base filter compile failed' : 'base filter validation failed'
+    );
+    if (mode === 'validation') {
+      await expect(baseAttempt).rejects.toHaveProperty('name', 'GpuPreviewValidationError');
+      await expect(baseAttempt).rejects.not.toBeInstanceOf(GpuPreviewDeviceError);
+    }
+    expect(g.queue.submit).not.toHaveBeenCalled();
+
+    (
+      await renderer.render(request([filterLayer([createSourceImageFilter('blur', 'b2')])]))
+    ).close();
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+    expect(filterShaderCalls(g)).toHaveLength(2);
+    expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+      'fragment',
+      'fragment',
+    ]);
+
+    failFused = true;
+    const fusedAttempt = renderer.render(
+      request([filterLayer([createSourceImageFilter('bloom', 'f1')])])
+    );
+    await expect(fusedAttempt).rejects.toThrow(
+      mode === 'compile' ? 'fused filter compile failed' : 'fused filter validation failed'
+    );
+    if (mode === 'validation') {
+      await expect(fusedAttempt).rejects.toHaveProperty('name', 'GpuPreviewValidationError');
+      await expect(fusedAttempt).rejects.not.toBeInstanceOf(GpuPreviewDeviceError);
+    }
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+
+    // Already validated base remains reusable without recompiling after a fused-only failure.
+    (
+      await renderer.render(request([filterLayer([createSourceImageFilter('blur', 'b3')])]))
+    ).close();
+    expect(g.queue.submit).toHaveBeenCalledTimes(2);
+    expect(filterShaderCalls(g)).toHaveLength(2);
+    expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+      'fragment',
+      'fragment',
+      'fragmentKawaseBloom',
+    ]);
+
+    (
+      await renderer.render(request([filterLayer([createSourceImageFilter('bloom', 'f2')])]))
+    ).close();
+    expect(g.queue.submit).toHaveBeenCalledTimes(3);
+    expect(filterShaderCalls(g)).toHaveLength(2);
+    expect(filterPipelineCalls(g).map(([descriptor]) => descriptor.fragment?.entryPoint)).toEqual([
+      'fragment',
+      'fragment',
+      'fragmentKawaseBloom',
+      'fragmentKawaseBloom',
+    ]);
+    expect(g.device.pushErrorScope.mock.calls.length).toBe(
+      g.device.popErrorScope.mock.calls.length
+    );
+  }
+);
+
+it('reports a device failure for an internal source-filter compile error', async () => {
+  const g = graphics();
+  class PipelineFailure extends Error {
+    readonly reason = 'internal';
+  }
+  vi.stubGlobal('GPUPipelineError', PipelineFailure);
+  const renderer = await owner({ maximumInFlight: 2 });
+  const failure = new PipelineFailure('filter device pipeline failed');
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  g.device.createRenderPipelineAsync.mockImplementation((descriptor) => {
+    const index = g.device.createShaderModule.mock.results.findIndex(
+      (result) => result.type === 'return' && result.value === descriptor.vertex.module
+    );
+    const isFilter =
+      index >= 0 &&
+      g.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER;
+    if (isFilter && descriptor.fragment?.entryPoint === 'fragment') return Promise.reject(failure);
+    return originalCompile(descriptor);
+  });
+  const pending = renderer.render(request([filterLayer([createSourceImageFilter('blur', 'b')])]));
+  await expect(pending).rejects.toBeInstanceOf(GpuPreviewDeviceError);
+  await expect(pending).rejects.toMatchObject({ cause: failure });
+  expect(g.queue.submit).not.toHaveBeenCalled();
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+});
+
+it('coordinates abort and disposal while shared source-filter compilation is pending', async () => {
+  const g1 = graphics();
+  const renderer1 = await owner({ maximumInFlight: 2, reserve: g1.reserve });
+  const gate1 = deferred<void>();
+  const originalCompile1 = g1.device.createRenderPipelineAsync.getMockImplementation()!;
+  g1.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const index = g1.device.createShaderModule.mock.results.findIndex(
+      (result) => result.type === 'return' && result.value === descriptor.vertex.module
+    );
+    const isFilter =
+      index >= 0 &&
+      g1.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER;
+    if (isFilter && descriptor.fragment?.entryPoint === 'fragment') await gate1.promise;
+    return originalCompile1(descriptor);
+  });
+  const controller = new AbortController();
+  const aborted = renderer1.render(
+    request([filterLayer([createSourceImageFilter('blur', 'aborted')])], controller.signal)
+  );
+  await vi.waitFor(() => expect(filterPipelineCalls(g1)).toHaveLength(1));
+  controller.abort();
+  gate1.resolve();
+  await expect(aborted).rejects.toMatchObject({ name: 'AbortError' });
+  expect(g1.queue.submit).not.toHaveBeenCalled();
+  expect(g1.transfer).not.toHaveBeenCalled();
+  expect(renderer1.allocatedBytes).toBe(0);
+  (
+    await renderer1.render(request([filterLayer([createSourceImageFilter('blur', 'recovered')])]))
+  ).close();
+  expect(filterShaderCalls(g1)).toHaveLength(1);
+  expect(filterPipelineCalls(g1)).toHaveLength(1);
+  expect(g1.queue.submit).toHaveBeenCalledOnce();
+  renderer1.dispose();
+
+  const g2 = graphics();
+  const renderer2 = await owner({ maximumInFlight: 2, reserve: g2.reserve });
+  const gate2 = deferred<void>();
+  const originalCompile2 = g2.device.createRenderPipelineAsync.getMockImplementation()!;
+  g2.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const index = g2.device.createShaderModule.mock.results.findIndex(
+      (result) => result.type === 'return' && result.value === descriptor.vertex.module
+    );
+    const isFilter =
+      index >= 0 &&
+      g2.device.createShaderModule.mock.calls[index]?.[0].code === SOURCE_IMAGE_FILTER_SHADER;
+    if (isFilter && descriptor.fragment?.entryPoint === 'fragment') await gate2.promise;
+    return originalCompile2(descriptor);
+  });
+  const disposedRender = renderer2.render(
+    request([filterLayer([createSourceImageFilter('blur', 'disposed')])])
+  );
+  const rejected = expect(disposedRender).rejects.toThrow('disposed');
+  await vi.waitFor(() => expect(filterPipelineCalls(g2)).toHaveLength(1));
+  renderer2.dispose();
+  expect(g2.device.destroy).not.toHaveBeenCalled();
+  gate2.resolve();
+  await rejected;
+  expect(g2.queue.submit).not.toHaveBeenCalled();
+  expect(renderer2.allocatedBytes).toBe(0);
+  expect(g2.device.destroy).toHaveBeenCalledOnce();
+});
+
+function fixedSharpenGlRequest(
+  selection: NonNullable<ReturnType<typeof createGlTransitionSelection>>,
+  options: {
+    reuseToken?: object;
+    fixedFilters?: NonNullable<GpuPreviewLayer['imageFilters']>['stack']['filters'];
+    progress?: number;
+    alphaMask?: GpuPreviewLayer['alphaMask'];
+    gl?: boolean;
+    signal?: AbortSignal;
+  } = {}
+) {
+  const movingFilters = [createSourceImageFilter('sharpen', 'moving')];
+  const fixedFilters = options.fixedFilters ?? [createSourceImageFilter('sharpen', 'fixed')];
+  const movingLayer: GpuPreviewLayer = {
+    ...layer(new VideoFrame(raster())),
+    imageFilters: {
+      stack: { version: 1, filters: movingFilters },
+      logical: { width: 32, height: 18 },
+    },
+  };
+  const fixedLayer: GpuPreviewLayer = {
+    ...layer(new VideoFrame(raster())),
+    imageFilters: {
+      stack: { version: 1, filters: fixedFilters },
+      logical: { width: 32, height: 18 },
+      ...(options.reuseToken ? { reuseToken: options.reuseToken } : {}),
+    },
+    ...(options.alphaMask ? { alphaMask: options.alphaMask } : {}),
+  };
+  const compositionGroup: GpuPreviewGroup = {
+    kind: 'group',
+    output: { width: 64, height: 36 },
+    logical: { width: 64, height: 36 },
+    layers: [movingLayer, fixedLayer],
+    ...(options.gl === false
+      ? {}
+      : {
+          composition: {
+            kind: 'gl-transition' as const,
+            selection,
+            progress: options.progress ?? 0.4,
+          },
+        }),
+  };
+  return request([layer(compositionGroup)], options.signal);
+}
+
+it('reuses a fixed plane only for a single Sharpen on GL presentation', async () => {
+  const g = graphics();
+  nativeFrames();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner({ reserve: g.reserve });
+  const surface = renderer.createSurface!(presentationCanvas().canvas);
+  const token = Object.freeze({});
+
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token, progress: 0.3 }));
+  const firstDraws = g.pass.draw.mock.calls.length;
+  const firstWrites = g.queue.writeBuffer.mock.calls.length;
+  const allocations = g.device.createTexture.mock.calls.length;
+
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token, progress: 0.6 }));
+  expect(g.pass.draw.mock.calls.length - firstDraws).toBe(firstDraws - 1);
+  expect(g.queue.writeBuffer.mock.calls.length - firstWrites).toBe(firstWrites - 1);
+  expect(g.device.createTexture).toHaveBeenCalledTimes(allocations);
+
+  // Downstream mask change still reuses the fixed source-plane Sharpen pass.
+  const beforeMask = g.pass.draw.mock.calls.length;
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, {
+      reuseToken: token,
+      progress: 0.7,
+      alphaMask: { source: raster(), rect: { x: 0, y: 0, width: 32, height: 18 } },
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeMask).toBe(firstDraws - 1);
+
+  // Changed Sharpen strength or any grain entry in the stack recomputes.
+  const stronger = createSourceImageFilter('sharpen', 'fixed');
+  if (stronger.kind !== 'sharpen') throw new Error('Expected Sharpen.');
+  stronger.parameters.strength = 0.9;
+  const beforeStrength = g.pass.draw.mock.calls.length;
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, { reuseToken: token, fixedFilters: [stronger] })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeStrength).toBe(firstDraws);
+
+  const neutralSepia = { ...createSourceImageFilter('sepia', 'neutral'), intensity: 0 };
+  const beforeSecond = g.pass.draw.mock.calls.length;
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, {
+      reuseToken: token,
+      fixedFilters: [stronger, neutralSepia],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeSecond).toBe(firstDraws);
+
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, { reuseToken: token, fixedFilters: [stronger] })
+  );
+  const disabledGrain = createSourceImageFilter('grain', 'grain');
+  disabledGrain.enabled = false;
+  const beforeGrain = g.pass.draw.mock.calls.length;
+  await surface.present(
+    fixedSharpenGlRequest(gl.selection, {
+      reuseToken: token,
+      fixedFilters: [stronger, disabledGrain],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeGrain).toBe(firstDraws);
+
+  // Re-warm on presentation, then verify bitmap render() and non-GL groups never reuse.
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+  const beforeBitmap = g.pass.draw.mock.calls.length;
+  (await renderer.render(fixedSharpenGlRequest(gl.selection, { reuseToken: token }))).close();
+  expect(g.pass.draw.mock.calls.length - beforeBitmap).toBe(firstDraws);
+
+  const beforeNonGl1 = g.pass.draw.mock.calls.length;
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token, gl: false }));
+  const nonGlDraws = g.pass.draw.mock.calls.length - beforeNonGl1;
+  const beforeNonGl2 = g.pass.draw.mock.calls.length;
+  await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token, gl: false }));
+  expect(g.pass.draw.mock.calls.length - beforeNonGl2).toBe(nonGlDraws);
+});
+
+it('keeps fixed-side single-Sharpen reuse isolated across concurrent slots', async () => {
+  const g = graphics();
+  nativeFrames();
+  const gl = glTransitionFixture(g);
+  const renderer = await owner({ maximumInFlight: 2, reserve: g.reserve });
+  const surfaces = [
+    renderer.createSurface!(presentationCanvas().canvas),
+    renderer.createSurface!(presentationCanvas().canvas),
+  ];
+  const token = Object.freeze({});
+  const slot0Fence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(slot0Fence.promise);
+
+  const slot0Warm = surfaces[0]!.present(
+    fixedSharpenGlRequest(gl.selection, { reuseToken: token })
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledOnce());
+  const coldDraws = g.pass.draw.mock.calls.length;
+
+  // Slot 1 warms independently while Slot 0 is in flight, then hits on its own second frame.
+  await surfaces[1]!.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - coldDraws).toBe(coldDraws);
+  const beforeSlot1Hit = g.pass.draw.mock.calls.length;
+  await surfaces[1]!.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - beforeSlot1Hit).toBe(coldDraws - 1);
+
+  slot0Fence.resolve();
+  await slot0Warm;
+  const beforeSlot0Hit = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - beforeSlot0Hit).toBe(coldDraws - 1);
+});
+
+it.each(['encode', 'validation', 'cancel'] as const)(
+  'invalidates fixed-side single-Sharpen reuse after %s failure',
+  async (failure) => {
+    const g = graphics();
+    nativeFrames();
+    const gl = glTransitionFixture(g);
+    const renderer = await owner();
+    const surface = renderer.createSurface!(presentationCanvas().canvas);
+    const token = Object.freeze({});
+
+    await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+    const coldDraws = g.pass.draw.mock.calls.length;
+
+    const controller = new AbortController();
+    const fence = deferred<void>();
+    if (failure === 'encode') {
+      let count = 0;
+      g.pass.draw.mockImplementation(() => {
+        if (++count === 3) throw new Error('partial sharpen encode');
+      });
+    } else if (failure === 'validation') {
+      g.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid sharpen output' });
+    } else {
+      g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+    }
+
+    const failed = surface.present(
+      fixedSharpenGlRequest(gl.selection, { reuseToken: token, signal: controller.signal })
+    );
+    const rejected = expect(failed).rejects.toThrow(
+      failure === 'cancel'
+        ? /abort/i
+        : failure === 'encode'
+          ? 'partial sharpen encode'
+          : 'invalid sharpen output'
+    );
+    if (failure === 'cancel') {
+      await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(2));
+      controller.abort();
+      fence.resolve();
+    }
+    await rejected;
+    g.pass.draw.mockImplementation(() => {});
+
+    const beforeRecovery = g.pass.draw.mock.calls.length;
+    await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+    expect(g.pass.draw.mock.calls.length - beforeRecovery).toBe(coldDraws);
+
+    const beforeHit = g.pass.draw.mock.calls.length;
+    await surface.present(fixedSharpenGlRequest(gl.selection, { reuseToken: token }));
+    expect(g.pass.draw.mock.calls.length - beforeHit).toBe(coldDraws - 1);
+  }
+);
+
+function staticFreezeRequest(
+  filters: NonNullable<GpuPreviewLayer['imageFilters']>['stack']['filters'],
+  options: {
+    reuseToken?: object;
+    frame?: VideoFrame;
+    projectTime?: number;
+    alphaMask?: GpuPreviewLayer['alphaMask'];
+    extraLayers?: readonly GpuPreviewLayer[];
+    signal?: AbortSignal;
+  } = {}
+) {
+  const frame = options.frame ?? new VideoFrame(raster());
+  const mainLayer: GpuPreviewLayer = {
+    ...layer(frame),
+    imageFilters: {
+      stack: { version: 1, filters },
+      logical: { width: 32, height: 18 },
+      ...(options.projectTime === undefined ? {} : { projectTime: options.projectTime }),
+      ...(options.reuseToken
+        ? { reuseToken: options.reuseToken, reuseMode: 'static-program' as const }
+        : {}),
+    },
+    ...(options.alphaMask ? { alphaMask: options.alphaMask } : {}),
+  };
+  return request([mainLayer, ...(options.extraLayers ?? [])], options.signal);
+}
+
+it('reuses static source filter programs across single and multistep passes on both slots', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ maximumInFlight: 2, reserve: g.reserve });
+  const surfaces = [
+    renderer.createSurface!(presentationCanvas().canvas),
+    renderer.createSurface!(presentationCanvas().canvas),
+  ];
+  const token = Object.freeze({});
+  const blurBloom = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const slot0Fence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(slot0Fence.promise);
+
+  const slot0Warm = surfaces[0]!.present(
+    staticFreezeRequest(blurBloom, { reuseToken: token, projectTime: 1 })
+  );
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledOnce());
+  const coldDraws = g.pass.draw.mock.calls.length;
+  expect(coldDraws).toBeGreaterThan(3);
+
+  await surfaces[1]!.present(staticFreezeRequest(blurBloom, { reuseToken: token, projectTime: 1 }));
+  expect(g.pass.draw.mock.calls.length - coldDraws).toBe(coldDraws);
+  const allocations = g.device.createTexture.mock.calls.length;
+  const bytes = renderer.allocatedBytes;
+
+  // Slot 1 hits with only the final composite draw (0 native copy draws, 0 filter draws).
+  const beforeSlot1Hit = g.pass.draw.mock.calls.length;
+  await surfaces[1]!.present(
+    staticFreezeRequest(blurBloom, {
+      reuseToken: token,
+      projectTime: 2,
+      alphaMask: { source: raster(), rect: { x: 0, y: 0, width: 32, height: 18 } },
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeSlot1Hit).toBe(1);
+  expect(renderer.allocatedBytes).toBeGreaterThanOrEqual(bytes);
+
+  slot0Fence.resolve();
+  await slot0Warm;
+  const beforeSlot0Hit = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(staticFreezeRequest(blurBloom, { reuseToken: token, projectTime: 2 }));
+  expect(g.pass.draw.mock.calls.length - beforeSlot0Hit).toBe(1);
+  expect(g.device.createTexture.mock.calls.length).toBeLessThanOrEqual(allocations + 1);
+
+  // Disabled grain preserves static reuse when the effective compiled program is identical.
+  const disabledGrain = createSourceImageFilter('grain', 'g');
+  disabledGrain.enabled = false;
+  const beforeDisabledGrain = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(
+    staticFreezeRequest([...blurBloom, disabledGrain], { reuseToken: token, projectTime: 3 })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDisabledGrain).toBe(1);
+
+  // Active grain never reuses and always executes native copy + filter passes.
+  const activeGrain = createSourceImageFilter('grain', 'g-on');
+  const beforeGrain1 = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(
+    staticFreezeRequest([...blurBloom, activeGrain], { reuseToken: token, projectTime: 4 })
+  );
+  const grainDraws = g.pass.draw.mock.calls.length - beforeGrain1;
+  const beforeGrain2 = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(
+    staticFreezeRequest([...blurBloom, activeGrain], { reuseToken: token, projectTime: 4.1 })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeGrain2).toBe(grainDraws);
+
+  // Single-pass Sharpen warms and hits, then misses on changed duration or token.
+  const sharpen = [createSourceImageFilter('sharpen', 's')];
+  const beforeSharpenWarm = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+  const sharpenCold = g.pass.draw.mock.calls.length - beforeSharpenWarm;
+  const beforeSharpenHit = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - beforeSharpenHit).toBe(1);
+
+  const differentDuration = new VideoFrame(raster());
+  Object.assign(differentDuration, { duration: 16_667 });
+  const beforeDurationMiss = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(
+    staticFreezeRequest(sharpen, { reuseToken: token, frame: differentDuration })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDurationMiss).toBe(sharpenCold);
+
+  const beforeTokenMiss = g.pass.draw.mock.calls.length;
+  await surfaces[0]!.present(staticFreezeRequest(sharpen, { reuseToken: Object.freeze({}) }));
+  expect(g.pass.draw.mock.calls.length - beforeTokenMiss).toBe(sharpenCold);
+});
+
+it('skips cropped NV12 native copy only for sole non-GL static-program consumers', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const surface = renderer.createSurface!(presentationCanvas().canvas);
+  const token = Object.freeze({});
+  const sharpen = [createSourceImageFilter('sharpen', 's')];
+
+  // Sole cropped NV12 consumer: warm = native(1) + sharpen(1) + final(1) = 3; hit = final(1).
+  await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+  expect(g.pass.draw).toHaveBeenCalledTimes(3);
+  const beforeSoleHit = g.pass.draw.mock.calls.length;
+  await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+  expect(g.pass.draw.mock.calls.length - beforeSoleHit).toBe(1);
+
+  // Aliased cropped NV12 (filtered + unfiltered layer): native(1) must still run, sharpen skipped.
+  const aliasedToken = Object.freeze({});
+  const sharedFrame = new VideoFrame(raster());
+  const beforeAliasedWarm = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, {
+      reuseToken: aliasedToken,
+      frame: sharedFrame,
+      extraLayers: [layer(sharedFrame)],
+    })
+  );
+  const aliasedWarmDraws = g.pass.draw.mock.calls.length - beforeAliasedWarm;
+  expect(aliasedWarmDraws).toBe(4);
+  const beforeAliasedHit = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, {
+      reuseToken: aliasedToken,
+      frame: sharedFrame,
+      extraLayers: [layer(sharedFrame)],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeAliasedHit).toBe(3);
+
+  // Shared GpuPreviewGroup referencing one VideoFrame twice deduplicates as count === 1.
+  const sharedGroupToken = Object.freeze({});
+  const wrapped = group([
+    {
+      ...layer(new VideoFrame(raster())),
+      imageFilters: {
+        stack: { version: 1, filters: sharpen },
+        logical: { width: 32, height: 18 },
+        reuseToken: sharedGroupToken,
+        reuseMode: 'static-program',
+      },
+    },
+  ]);
+  const sharedGroupReq = () => request([layer(wrapped), { ...layer(wrapped), opacity: 0.5 }]);
+  const beforeSharedGroupWarm = g.pass.draw.mock.calls.length;
+  await surface.present(sharedGroupReq());
+  const sharedGroupWarmDraws = g.pass.draw.mock.calls.length - beforeSharedGroupWarm;
+  const beforeSharedGroupHit = g.pass.draw.mock.calls.length;
+  await surface.present(sharedGroupReq());
+  expect(g.pass.draw.mock.calls.length - beforeSharedGroupHit).toBe(sharedGroupWarmDraws - 2);
+
+  // Conservative alias behavior on direct non-native VideoFrame (needsNativeRgbSource === false):
+  // sole consumer skips decoded copy + sharpen; aliased consumer keeps decoded copy and reuses sharpen.
+  const directFrame = () => Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const directToken = Object.freeze({});
+  const beforeDirectWarm = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, { reuseToken: directToken, frame: directFrame() })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDirectWarm).toBe(3);
+  const beforeDirectHit = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, { reuseToken: directToken, frame: directFrame() })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDirectHit).toBe(1);
+
+  const aliasedDirectToken = Object.freeze({});
+  const sharedDirect = directFrame();
+  const beforeAliasedDirectWarm = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, {
+      reuseToken: aliasedDirectToken,
+      frame: sharedDirect,
+      extraLayers: [layer(sharedDirect)],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeAliasedDirectWarm).toBe(4);
+  const beforeAliasedDirectHit = g.pass.draw.mock.calls.length;
+  await surface.present(
+    staticFreezeRequest(sharpen, {
+      reuseToken: aliasedDirectToken,
+      frame: sharedDirect,
+      extraLayers: [layer(sharedDirect)],
+    })
+  );
+  expect(g.pass.draw.mock.calls.length - beforeAliasedDirectHit).toBe(3);
+});
+
+it.each(['encode', 'validation', 'cancel'] as const)(
+  'invalidates static-program reuse after %s failure and clears on disposal',
+  async (failure) => {
+    const g = graphics();
+    nativeFrames();
+    const renderer = await owner({ reserve: g.reserve });
+    const surface = renderer.createSurface!(presentationCanvas().canvas);
+    const token = Object.freeze({});
+    const sharpen = [createSourceImageFilter('sharpen', 's')];
+
+    await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+    const coldDraws = g.pass.draw.mock.calls.length;
+
+    const controller = new AbortController();
+    const fence = deferred<void>();
+    if (failure === 'encode') {
+      g.pass.draw.mockImplementationOnce(() => {
+        throw new Error('static filter encode failed');
+      });
+    } else if (failure === 'validation') {
+      g.device.popErrorScope.mockResolvedValueOnce({ message: 'invalid static filter output' });
+    } else {
+      g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+    }
+
+    const failed = surface.present(
+      staticFreezeRequest(sharpen, { reuseToken: token, signal: controller.signal })
+    );
+    const rejected = expect(failed).rejects.toThrow(
+      failure === 'cancel'
+        ? /abort/i
+        : failure === 'encode'
+          ? 'static filter encode failed'
+          : 'invalid static filter output'
+    );
+    if (failure === 'cancel') {
+      await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledTimes(2));
+      controller.abort();
+      fence.resolve();
+    }
+    await rejected;
+    g.pass.draw.mockImplementation(() => {});
+
+    const beforeRecovery = g.pass.draw.mock.calls.length;
+    await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+    expect(g.pass.draw.mock.calls.length - beforeRecovery).toBe(coldDraws);
+
+    const beforeHit = g.pass.draw.mock.calls.length;
+    await surface.present(staticFreezeRequest(sharpen, { reuseToken: token }));
+    expect(g.pass.draw.mock.calls.length - beforeHit).toBe(1);
+
+    renderer.dispose();
+    expect(renderer.allocatedBytes).toBe(0);
+  }
+);
+
+it('defers advisory raster-effects warm-up to the next task, shares in-flight compile, and runs once', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  expect(renderer.warmRasterEffectsPipeline).toBeTypeOf('function');
+  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
+  const effectsGate = deferred<void>();
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  let effectsCompiles = 0;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      effectsCompiles++;
+      await effectsGate.promise;
+    }
+    return originalCompile(descriptor);
+  });
+
+  renderer.warmRasterEffectsPipeline!();
+  renderer.warmRasterEffectsPipeline!();
+  expect(effectsCompiles).toBe(0);
+  expect(g.device.pushErrorScope).not.toHaveBeenCalled();
+
+  await vi.waitFor(() => expect(effectsCompiles).toBe(1));
+  expect(g.device.pushErrorScope).not.toHaveBeenCalled();
+  expect(g.device.popErrorScope).not.toHaveBeenCalled();
+
+  await renderer.render(request());
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+
+  const lensLayer: GpuPreviewLayer = {
+    ...layer(),
+    lens: {
+      bounds: { x: 0, y: 0, width: 32, height: 18 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  };
+  const foregroundLens = renderer.render(request([lensLayer]));
+  await Promise.resolve();
+  expect(effectsCompiles).toBe(1);
+
+  effectsGate.resolve();
+  await foregroundLens;
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+
+  renderer.warmRasterEffectsPipeline!();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await renderer.render(request([lensLayer]));
+  expect(effectsCompiles).toBe(1);
+});
+
+it('evicts only a rejected advisory raster-effects entry for foreground retry and disposes safely', async () => {
+  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
+  const lensLayer = (): GpuPreviewLayer => ({
+    ...layer(),
+    lens: {
+      bounds: { x: 0, y: 0, width: 32, height: 18 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  });
+
+  // 1. Rejected advisory compile evicts only its own entry; ordinary cache stays intact and foreground retries.
+  const g1 = graphics();
+  const renderer1 = await owner();
+  await renderer1.render(request());
+  const ordinaryCompilesBefore = g1.device.createRenderPipelineAsync.mock.calls.length;
+  const originalCompile1 = g1.device.createRenderPipelineAsync.getMockImplementation()!;
+  let effectsAttempts = 0;
+  g1.device.createRenderPipelineAsync.mockImplementation((descriptor) => {
+    const module = g1.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g1.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      effectsAttempts++;
+      if (effectsAttempts === 1) return Promise.reject(new Error('transient advisory failure'));
+    }
+    return originalCompile1(descriptor);
+  });
+  renderer1.warmRasterEffectsPipeline!();
+  await vi.waitFor(() => expect(effectsAttempts).toBe(1));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await renderer1.render(request());
+  expect(g1.device.createRenderPipelineAsync).toHaveBeenCalledTimes(ordinaryCompilesBefore + 1);
+  await renderer1.render(request([lensLayer()]));
+  expect(effectsAttempts).toBe(2);
+  renderer1.dispose();
+
+  // 2. Disposal before the scheduled task fires destroys immediately without compiling.
+  const g2 = graphics();
+  const renderer2 = await owner();
+  const compilesBefore2 = g2.device.createRenderPipelineAsync.mock.calls.length;
+  renderer2.warmRasterEffectsPipeline!();
+  renderer2.dispose();
+  expect(g2.device.destroy).toHaveBeenCalledOnce();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(g2.device.createRenderPipelineAsync).toHaveBeenCalledTimes(compilesBefore2);
+
+  // 3. Disposal while advisory compile is in flight waits for settlement before destroying the device.
+  const g3 = graphics();
+  const renderer3 = await owner();
+  const inFlightGate = deferred<void>();
+  const originalCompile3 = g3.device.createRenderPipelineAsync.getMockImplementation()!;
+  let started3 = false;
+  g3.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g3.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g3.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      started3 = true;
+      await inFlightGate.promise;
+    }
+    return originalCompile3(descriptor);
+  });
+  renderer3.warmRasterEffectsPipeline!();
+  await vi.waitFor(() => expect(started3).toBe(true));
+  renderer3.dispose();
+  expect(g3.device.destroy).not.toHaveBeenCalled();
+  inFlightGate.reject(new Error('cancelled during dispose'));
+  await vi.waitFor(() => expect(g3.device.destroy).toHaveBeenCalledOnce());
+});
+
+it('retries once on foreground when a joined advisory raster-effects compile rejects', async () => {
+  const g = graphics();
+  class PipelineFailure extends Error {
+    constructor(readonly reason: GPUPipelineErrorReason) {
+      super(`Pipeline ${reason} failure`);
+    }
+  }
+  vi.stubGlobal('GPUPipelineError', PipelineFailure);
+  const renderer = await owner();
+  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
+  const advisoryGate = deferred<void>();
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  let effectsAttempts = 0;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      effectsAttempts++;
+      if (effectsAttempts === 1) await advisoryGate.promise;
+    }
+    return originalCompile(descriptor);
+  });
+  const lensLayer = (): GpuPreviewLayer => ({
+    ...layer(),
+    lens: {
+      bounds: { x: 0, y: 0, width: 32, height: 18 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  });
+
+  renderer.warmRasterEffectsPipeline!();
+  await vi.waitFor(() => expect(effectsAttempts).toBe(1));
+
+  const foreground = renderer.render(request([lensLayer()]));
+  await Promise.resolve();
+  expect(effectsAttempts).toBe(1);
+  expect(g.queue.submit).not.toHaveBeenCalled();
+
+  advisoryGate.reject(new PipelineFailure('internal'));
+  await foreground;
+  expect(effectsAttempts).toBe(2);
+  expect(g.queue.submit).toHaveBeenCalledOnce();
+
+  await renderer.render(request([lensLayer()]));
+  expect(effectsAttempts).toBe(2);
+  expect(g.queue.submit).toHaveBeenCalledTimes(2);
+});
+
+it('does not retry a joined advisory raster-effects compile after foreground abort', async () => {
+  const g = graphics();
+  const renderer = await owner();
+  const effectsCode = gpuPreviewShader(false, true, false, { clip: false, tint: false });
+  const advisoryGate = deferred<void>();
+  const originalCompile = g.device.createRenderPipelineAsync.getMockImplementation()!;
+  let effectsAttempts = 0;
+  g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+    const module = g.device.createShaderModule.mock.calls.find(
+      (_, index) =>
+        g.device.createShaderModule.mock.results[index]!.value === descriptor.vertex.module
+    )?.[0];
+    if (module?.code === effectsCode) {
+      effectsAttempts++;
+      if (effectsAttempts === 1) await advisoryGate.promise;
+    }
+    return originalCompile(descriptor);
+  });
+  const lensLayer: GpuPreviewLayer = {
+    ...layer(),
+    lens: {
+      bounds: { x: 0, y: 0, width: 32, height: 18 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  };
+
+  renderer.warmRasterEffectsPipeline!();
+  await vi.waitFor(() => expect(effectsAttempts).toBe(1));
+
+  const controller = new AbortController();
+  const foreground = renderer.render(request([lensLayer], controller.signal));
+  const settled = expect(foreground).rejects.toThrow(/abort/i);
+  await Promise.resolve();
+  expect(effectsAttempts).toBe(1);
+
+  controller.abort();
+  advisoryGate.reject(new Error('transient advisory failure'));
+  await settled;
+  expect(effectsAttempts).toBe(1);
+  expect(g.queue.submit).not.toHaveBeenCalled();
+});
+
+it('shares source filters across placements of the same prepared frame', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const filters = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const frame = new VideoFrame(raster());
+  const sharedDescriptor: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+
+  // Measure single-layer filter graph draws on one prepared native VideoFrame.
+  const beforeBaseline = g.pass.draw.mock.calls.length;
+  await renderer.render(request([{ ...layer(frame), imageFilters: sharedDescriptor }]));
+  const singleFilterDraws = g.pass.draw.mock.calls.length - beforeBaseline - 2;
+  expect(singleFilterDraws).toBeGreaterThan(3);
+
+  // Two path-distinct placements (main projected + lens original group) sharing exact frame & descriptor.
+  const projectedMain: GpuPreviewLayer = {
+    ...layer(frame),
+    rect: { x: 4, y: 2, width: 48, height: 27 },
+    inverse: [0.75, 0, 2, 0, 0.75, 1, 0, 0, 1],
+    imageFilters: sharedDescriptor,
+  };
+  const originalGroup = group([
+    {
+      ...layer(frame),
+      rect: { x: 0, y: 0, width: 32, height: 18 },
+      imageFilters: sharedDescriptor,
+    },
+  ]);
+  const lensOverlay: GpuPreviewLayer = {
+    ...layer(originalGroup),
+    rect: { x: 8, y: 4, width: 24, height: 14 },
+    lens: {
+      bounds: { x: 8, y: 4, width: 24, height: 14 },
+      scale: 1.6,
+      optics: 'flat',
+      edgeWidth: 0,
+      corner: 'circle',
+    },
+  };
+
+  const beforeShared = g.pass.draw.mock.calls.length;
+  const beforeImports = g.device.importExternalTexture.mock.calls.length;
+  const beforeBindGroups = g.device.createBindGroup.mock.calls.length;
+  const beforeWrites = g.queue.writeBuffer.mock.calls.length;
+  await renderer.render(request([projectedMain, lensOverlay]));
+  const sharedDraws = g.pass.draw.mock.calls.length - beforeShared;
+  expect(g.device.importExternalTexture.mock.calls.length - beforeImports).toBe(1);
+  // 1 native copy + 1x filter graph + 1 original group draw + 2 final placement draws (main + lens).
+  expect(sharedDraws).toBe(singleFilterDraws + 4);
+
+  // Both filtered placements bind the exact same filtered texture view while keeping distinct geometry uniforms.
+  const filterTextureIds = new Set(
+    g.device.createTexture.mock.calls
+      .map(([desc], index) =>
+        desc.format === 'rgba16float'
+          ? (g.device.createTexture.mock.results[index]?.value as { textureId: number } | undefined)
+              ?.textureId
+          : undefined
+      )
+      .filter((id): id is number => id !== undefined)
+  );
+  const sampledFilteredTextureIds = g.device.createBindGroup.mock.calls
+    .slice(beforeBindGroups)
+    .map(([desc]) => {
+      const entries = Array.from(desc.entries);
+      // Preview layer bind groups have sampler at binding 1 and source view at binding 2.
+      const sourceEntry = entries.find((entry) => entry.binding === 2);
+      const resource = sourceEntry?.resource as { textureId?: number } | undefined;
+      return entries.length === 3 &&
+        resource?.textureId !== undefined &&
+        filterTextureIds.has(resource.textureId)
+        ? resource.textureId
+        : undefined;
+    })
+    .filter((id): id is number => id !== undefined);
+  expect(sampledFilteredTextureIds).toHaveLength(2);
+  expect(sampledFilteredTextureIds[0]).toBe(sampledFilteredTextureIds[1]);
+
+  // Distinct layer uniforms written for original group placement vs projected main placement.
+  const previewWrites = g.queue.writeBuffer.mock.calls
+    .slice(beforeWrites)
+    .map(([, , data]) => data)
+    .filter((data): data is Float32Array => data instanceof Float32Array);
+  expect(previewWrites.length).toBeGreaterThanOrEqual(4);
+  expect(
+    previewWrites.some((values) => values[0] === 0.75 && values[16] === 4 && values[18] === 48)
+  ).toBe(true);
+  expect(
+    previewWrites.some((values) => values[0] === 1 && values[16] === 0 && values[18] === 32)
+  ).toBe(true);
+
+  // Next frame does not reuse across requests (no inter-frame memo retention).
+  const beforeNextFrame = g.pass.draw.mock.calls.length;
+  await renderer.render(request([projectedMain, lensOverlay]));
+  expect(g.pass.draw.mock.calls.length - beforeNextFrame).toBe(singleFilterDraws + 4);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+});
+
+it('shares decoded copy and source filters across placements of the same direct VideoFrame', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const filters = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const directFrame = Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const sharedDescriptor: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+
+  // Measure single-layer filter graph draws on one unprepared direct VideoFrame.
+  const beforeBaseline = g.pass.draw.mock.calls.length;
+  await renderer.render(request([{ ...layer(directFrame), imageFilters: sharedDescriptor }]));
+  const singleFilterDraws = g.pass.draw.mock.calls.length - beforeBaseline - 2;
+  expect(singleFilterDraws).toBeGreaterThan(3);
+
+  const placementA: GpuPreviewLayer = {
+    ...layer(directFrame),
+    rect: { x: 4, y: 2, width: 48, height: 27 },
+    inverse: [0.75, 0, 2, 0, 0.75, 1, 0, 0, 1],
+    opacity: 0.75,
+    imageFilters: sharedDescriptor,
+  };
+  const placementB: GpuPreviewLayer = {
+    ...layer(directFrame),
+    rect: { x: 8, y: 4, width: 24, height: 14 },
+    inverse: [1, 0, 0, 0, 1, 0, 0, 0, 1],
+    opacity: 0.5,
+    imageFilters: sharedDescriptor,
+  };
+
+  const beforeShared = g.pass.draw.mock.calls.length;
+  const beforeImports = g.device.importExternalTexture.mock.calls.length;
+  const beforeBindGroups = g.device.createBindGroup.mock.calls.length;
+  const beforeWrites = g.queue.writeBuffer.mock.calls.length;
+  await renderer.render(request([placementA, placementB]));
+  // 1 decoded copy + 1x filter graph + 2 final placement draws.
+  expect(g.device.importExternalTexture.mock.calls.length - beforeImports).toBe(1);
+  expect(g.pass.draw.mock.calls.length - beforeShared).toBe(1 + singleFilterDraws + 2);
+
+  // Both placements bind the exact same filtered texture view while keeping distinct layer uniforms.
+  const filterTextureIds = new Set(
+    g.device.createTexture.mock.calls
+      .map(([desc], index) =>
+        desc.format === 'rgba16float'
+          ? (g.device.createTexture.mock.results[index]?.value as { textureId: number } | undefined)
+              ?.textureId
+          : undefined
+      )
+      .filter((id): id is number => id !== undefined)
+  );
+  const sampledFilteredTextureIds = g.device.createBindGroup.mock.calls
+    .slice(beforeBindGroups)
+    .map(([desc]) => {
+      const entries = Array.from(desc.entries);
+      const sourceEntry = entries.find((entry) => entry.binding === 2);
+      const resource = sourceEntry?.resource as { textureId?: number } | undefined;
+      return entries.length === 3 &&
+        resource?.textureId !== undefined &&
+        filterTextureIds.has(resource.textureId)
+        ? resource.textureId
+        : undefined;
+    })
+    .filter((id): id is number => id !== undefined);
+  expect(sampledFilteredTextureIds).toHaveLength(2);
+  expect(sampledFilteredTextureIds[0]).toBe(sampledFilteredTextureIds[1]);
+
+  const previewWrites = g.queue.writeBuffer.mock.calls
+    .slice(beforeWrites)
+    .map(([, , data]) => data)
+    .filter((data): data is Float32Array => data instanceof Float32Array);
+  expect(
+    previewWrites.some(
+      (values) => values[0] === 0.75 && values[16] === 4 && values[18] === 48 && values[25] === 0.75
+    )
+  ).toBe(true);
+  expect(
+    previewWrites.some(
+      (values) => values[0] === 1 && values[16] === 8 && values[18] === 24 && values[25] === 0.5
+    )
+  ).toBe(true);
+
+  // Next frame encodes independently (no cross-frame retention).
+  const beforeNextFrame = g.pass.draw.mock.calls.length;
+  const beforeNextImports = g.device.importExternalTexture.mock.calls.length;
+  await renderer.render(request([placementA, placementB]));
+  expect(g.device.importExternalTexture.mock.calls.length - beforeNextImports).toBe(1);
+  expect(g.pass.draw.mock.calls.length - beforeNextFrame).toBe(1 + singleFilterDraws + 2);
+
+  // Mixed filtered + unfiltered placements of the same direct VideoFrame:
+  // filtered placements share 1 decoded copy + 1 filter graph, while unfiltered retains external texture pipeline.
+  const unfilteredPlacement: GpuPreviewLayer = {
+    ...layer(directFrame),
+    rect: { x: 12, y: 6, width: 16, height: 9 },
+  };
+  const beforeMixedDraws = g.pass.draw.mock.calls.length;
+  const beforeMixedImports = g.device.importExternalTexture.mock.calls.length;
+  const beforeMixedWrites = g.queue.writeBuffer.mock.calls.length;
+  await renderer.render(request([placementA, placementB, unfilteredPlacement]));
+  // 2 external imports: 1 for the shared decoded copy + 1 for the unfiltered external placement.
+  expect(g.device.importExternalTexture.mock.calls.length - beforeMixedImports).toBe(2);
+  // 1 decoded copy + 1x filter graph + 3 final placement draws.
+  expect(g.pass.draw.mock.calls.length - beforeMixedDraws).toBe(1 + singleFilterDraws + 3);
+
+  const pipelineForShader = async (code: string) => {
+    const index = g.device.createRenderPipelineAsync.mock.calls.findIndex(([desc]) => {
+      const module = g.device.createShaderModule.mock.calls.find(
+        (_, modIndex) =>
+          g.device.createShaderModule.mock.results[modIndex]?.value === desc.vertex.module
+      )?.[0];
+      return module?.code === code;
+    });
+    expect(index).toBeGreaterThanOrEqual(0);
+    return await g.device.createRenderPipelineAsync.mock.results[index]!.value;
+  };
+  const sampled2dPipeline = await pipelineForShader(
+    gpuPreviewShader(false, false, false, { clip: false, tint: false })
+  );
+  const externalPipeline = await pipelineForShader(
+    gpuPreviewShader(true, false, false, { clip: false, tint: false })
+  );
+  const finalPipelines = g.pass.setPipeline.mock.calls.slice(-3).map(([pipeline]) => pipeline);
+  expect(finalPipelines).toEqual([sampled2dPipeline, sampled2dPipeline, externalPipeline]);
+
+  // Unfiltered direct placement must not inherit preparedFrames edge clamping (flags === 0).
+  const mixedWrites = g.queue.writeBuffer.mock.calls
+    .slice(beforeMixedWrites)
+    .map(([, , data]) => data)
+    .filter((data): data is Float32Array => data instanceof Float32Array);
+  const unfilteredUniform = mixedWrites.find(
+    (values) => values[16] === 12 && values[17] === 6 && values[18] === 16 && values[19] === 9
+  );
+  expect(unfilteredUniform).toBeDefined();
+  expect(unfilteredUniform![71]).toBe(0);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+});
+
+it('keeps frame-local filters separate for distinct inputs and descriptors', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const filters = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const frameA = new VideoFrame(raster());
+  const frameB = new VideoFrame(raster());
+  const descriptorA: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+  const descriptorB: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+
+  const beforeBaseline = g.pass.draw.mock.calls.length;
+  await renderer.render(request([{ ...layer(frameA), imageFilters: descriptorA }]));
+  const singleFilterDraws = g.pass.draw.mock.calls.length - beforeBaseline - 2;
+  expect(singleFilterDraws).toBeGreaterThan(3);
+
+  // Same VideoFrame + same clocks/stack, but distinct descriptor objects -> 2x filter graphs.
+  const beforeDistinctDescriptors = g.pass.draw.mock.calls.length;
+  await renderer.render(
+    request([
+      { ...layer(frameA), imageFilters: descriptorA },
+      { ...layer(frameA), rect: { x: 4, y: 2, width: 32, height: 18 }, imageFilters: descriptorB },
+    ])
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDistinctDescriptors).toBe(
+    1 + singleFilterDraws * 2 + 2
+  );
+
+  // Distinct prepared VideoFrames + same shared descriptor & clocks -> 2x native copies + 2x filter graphs.
+  const beforeDistinctFrames = g.pass.draw.mock.calls.length;
+  await renderer.render(
+    request([
+      { ...layer(frameA), imageFilters: descriptorA },
+      { ...layer(frameB), rect: { x: 4, y: 2, width: 32, height: 18 }, imageFilters: descriptorA },
+    ])
+  );
+  expect(g.pass.draw.mock.calls.length - beforeDistinctFrames).toBe(2 + singleFilterDraws * 2 + 2);
+
+  // Same direct VideoFrame + distinct descriptors -> 2x decoded copies + 2x filter graphs.
+  const directA = Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const directB = Object.assign(new VideoFrame(raster()), { format: 'RGBA' as const });
+  const beforeDirectDescriptors = g.pass.draw.mock.calls.length;
+  const beforeDirectDescriptorImports = g.device.importExternalTexture.mock.calls.length;
+  await renderer.render(
+    request([
+      { ...layer(directA), imageFilters: descriptorA },
+      {
+        ...layer(directA),
+        rect: { x: 4, y: 2, width: 32, height: 18 },
+        imageFilters: descriptorB,
+      },
+    ])
+  );
+  expect(g.device.importExternalTexture.mock.calls.length - beforeDirectDescriptorImports).toBe(2);
+  expect(g.pass.draw.mock.calls.length - beforeDirectDescriptors).toBe(
+    2 + singleFilterDraws * 2 + 2
+  );
+
+  // Distinct direct VideoFrames + same shared descriptor -> 2x decoded copies + 2x filter graphs.
+  const beforeDirectFrames = g.pass.draw.mock.calls.length;
+  const beforeDirectFrameImports = g.device.importExternalTexture.mock.calls.length;
+  await renderer.render(
+    request([
+      { ...layer(directA), imageFilters: descriptorA },
+      {
+        ...layer(directB),
+        rect: { x: 4, y: 2, width: 32, height: 18 },
+        imageFilters: descriptorA,
+      },
+    ])
+  );
+  expect(g.device.importExternalTexture.mock.calls.length - beforeDirectFrameImports).toBe(2);
+  expect(g.pass.draw.mock.calls.length - beforeDirectFrames).toBe(2 + singleFilterDraws * 2 + 2);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+});
+
+it('preserves failure cleanup and recovers after encode failure with shared frame-local source filters', async () => {
+  const g = graphics();
+  nativeFrames();
+  const renderer = await owner({ reserve: g.reserve });
+  const filters = [createSourceImageFilter('blur', 'b'), createSourceImageFilter('bloom', 'bl')];
+  const frame = new VideoFrame(raster());
+  const sharedDescriptor: NonNullable<GpuPreviewLayer['imageFilters']> = {
+    stack: { version: 1, filters },
+    logical: { width: 32, height: 18 },
+    projectTime: 7.538,
+  };
+  const sharedScene = () =>
+    request([
+      { ...layer(frame), imageFilters: sharedDescriptor },
+      {
+        ...layer(frame),
+        rect: { x: 6, y: 3, width: 24, height: 14 },
+        imageFilters: sharedDescriptor,
+      },
+    ]);
+
+  const beforeBaseline = g.pass.draw.mock.calls.length;
+  await renderer.render(request([{ ...layer(frame), imageFilters: sharedDescriptor }]));
+  const singleFilterDraws = g.pass.draw.mock.calls.length - beforeBaseline - 2;
+
+  // Fail during the final placement draw after the shared filter graph has encoded and memoized.
+  const pushesBeforeFailure = g.device.pushErrorScope.mock.calls.length;
+  const popsBeforeFailure = g.device.popErrorScope.mock.calls.length;
+  let drawsInFailedFrame = 0;
+  g.pass.draw.mockImplementation(() => {
+    drawsInFailedFrame++;
+    if (drawsInFailedFrame === singleFilterDraws + 3) {
+      throw new Error('composite draw failed after memoized filter');
+    }
+  });
+  await expect(renderer.render(sharedScene())).rejects.toThrow(
+    'composite draw failed after memoized filter'
+  );
+  g.pass.draw.mockImplementation(() => {});
+  expect(g.device.pushErrorScope.mock.calls.length - pushesBeforeFailure).toBe(1);
+  expect(g.device.popErrorScope.mock.calls.length - popsBeforeFailure).toBe(1);
+  expect(g.device.pushErrorScope.mock.calls.length).toBe(g.device.popErrorScope.mock.calls.length);
+
+  // Subsequent frame recovers cleanly with 1 native copy + 1x filter graph + 2 placement draws.
+  const beforeRecovery = g.pass.draw.mock.calls.length;
+  await renderer.render(sharedScene());
+  expect(g.pass.draw.mock.calls.length - beforeRecovery).toBe(singleFilterDraws + 3);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+  for (const admission of g.reserve.mock.results) {
+    expect(admission.value.release).toHaveBeenCalledOnce();
+  }
+});
+
+it('uploads compact spotlight-dim apertures with independent coverage tables in one submit', async () => {
+  const g = graphics();
+  const renderer = await owner({ reserve: g.reserve });
+  const makeAperture = (width: number, height: number) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    return canvas;
+  };
+  const makeSpotlightSource = (
+    region: { x: number; y: number; width: number; height: number },
+    dim: number
+  ): GpuPreviewSpotlightDimSource => ({
+    kind: 'spotlight-dim',
+    width: 64,
+    height: 36,
+    aperture: makeAperture(64, 36),
+    region,
+    ...buildSpotlightCoverageTable(dim, 1, region),
+  });
+  const first = makeSpotlightSource({ x: 8, y: 6, width: 16, height: 12 }, 0.6);
+  const second = makeSpotlightSource({ x: 30, y: 10, width: 14, height: 10 }, 0.4);
+  const fence = deferred<void>();
+  g.queue.onSubmittedWorkDone.mockReturnValue(fence.promise);
+  const pending = renderer.render(request([layer(first), layer(second)]));
+  await vi.waitFor(() => expect(g.queue.submit).toHaveBeenCalledOnce());
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledTimes(2);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenNthCalledWith(
+    1,
+    { source: first.aperture, origin: [8, 6] },
+    expect.objectContaining({ premultipliedAlpha: true }),
+    [16, 12]
+  );
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenNthCalledWith(
+    2,
+    { source: second.aperture, origin: [30, 10] },
+    expect.objectContaining({ premultipliedAlpha: true }),
+    [14, 10]
+  );
+  const tableWrites = g.queue.writeBuffer.mock.calls.filter(
+    ([, , , , byteLength]) => byteLength === 272
+  );
+  expect(tableWrites).toHaveLength(2);
+  expect(tableWrites[0]![0]).not.toBe(tableWrites[1]![0]);
+  expect(g.pass.setScissorRect).toHaveBeenCalledWith(8, 6, 16, 12);
+  expect(g.pass.setScissorRect).toHaveBeenCalledWith(30, 10, 14, 10);
+  const inputTextures = g.device.createTexture.mock.results
+    .map((entry) => entry.value)
+    .filter(
+      (tex) => (tex.width === 16 && tex.height === 12) || (tex.width === 14 && tex.height === 10)
+    );
+  expect(inputTextures).toHaveLength(2);
+  for (const tex of inputTextures) expect(tex.destroy).not.toHaveBeenCalled();
+  fence.resolve(undefined);
+  await pending;
+  for (const tex of inputTextures) expect(tex.destroy).toHaveBeenCalledOnce();
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+});
+
+it('falls back to materialized stock dim instead of raw aperture on pipeline or admission refusal', async () => {
+  const createMockCanvasContext = () => {
+    const putImageData = vi.fn();
+    const fillRect = vi.fn();
+    const mockCtx = {
+      globalCompositeOperation: 'source-over',
+      fillStyle: '',
+      fillRect,
+      getImageData: vi.fn(() => ({
+        data: new Uint8ClampedArray(4 * 4 * 4).fill(255),
+        width: 4,
+        height: 4,
+      })),
+      createImageData: vi.fn((w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+        width: w,
+        height: h,
+      })),
+      putImageData,
+    };
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+      mockCtx as unknown as CanvasRenderingContext2D
+    );
+    return { mockCtx, putImageData, fillRect };
+  };
+  const makePositiveReserve = (
+    baseReserve: ReturnType<typeof graphics>['reserve'],
+    refuseBytes?: number
+  ) =>
+    vi.fn((bytes: number) => {
+      if (!Number.isSafeInteger(bytes) || bytes <= 0)
+        throw new Error(`Expected positive integer bytes, got ${bytes}.`);
+      if (refuseBytes !== undefined && bytes === refuseBytes)
+        throw new Error(`Refused reservation for ${bytes} bytes.`);
+      return baseReserve(bytes);
+    });
+  const makeSpotlightSource = (region: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  }): { aperture: HTMLCanvasElement; source: GpuPreviewSpotlightDimSource } => {
+    const aperture = document.createElement('canvas');
+    aperture.width = 16;
+    aperture.height = 12;
+    return {
+      aperture,
+      source: {
+        kind: 'spotlight-dim',
+        width: 16,
+        height: 12,
+        aperture,
+        region,
+        ...buildSpotlightCoverageTable(0.5, 1, region),
+      },
+    };
+  };
+
+  // 1. Pipeline refusal with positive region: reserves full output and positive scratch.
+  {
+    const g = graphics();
+    const positiveReserve = makePositiveReserve(g.reserve);
+    const baseCreatePipeline = g.device.createRenderPipelineAsync.getMockImplementation()!;
+    g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+      if (descriptor.vertex.entryPoint === 'vs') throw new Error('coverage shader unsupported');
+      return baseCreatePipeline(descriptor);
+    });
+    const renderer = await owner({ reserve: positiveReserve });
+    const { aperture, source } = makeSpotlightSource({ x: 2, y: 2, width: 4, height: 4 });
+    const { putImageData } = createMockCanvasContext();
+    await renderer.render(request([layer(source)]));
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
+    const uploaded = g.queue.copyExternalImageToTexture.mock.calls[0]![0].source;
+    expect(uploaded).not.toBe(aperture);
+    expect(putImageData).toHaveBeenCalledOnce();
+    const writtenPixels = putImageData.mock.calls[0]![0].data as Uint8ClampedArray;
+    expect(writtenPixels[3]).toBe(0);
+    expect(positiveReserve).toHaveBeenCalledWith(16 * 12 * 4);
+    expect(positiveReserve).toHaveBeenCalledWith(4 * 4 * 8);
+    renderer.dispose();
+    expect(renderer.allocatedBytes).toBe(0);
+    for (const admission of g.reserve.mock.results)
+      expect(admission.value.release).toHaveBeenCalledOnce();
+  }
+
+  // 2. Pipeline refusal with empty region: skips zero scratch admission under positive-bytes allocator.
+  {
+    const g = graphics();
+    const positiveReserve = makePositiveReserve(g.reserve);
+    const baseCreatePipeline = g.device.createRenderPipelineAsync.getMockImplementation()!;
+    g.device.createRenderPipelineAsync.mockImplementation(async (descriptor) => {
+      if (descriptor.vertex.entryPoint === 'vs') throw new Error('coverage shader unsupported');
+      return baseCreatePipeline(descriptor);
+    });
+    const renderer = await owner({ reserve: positiveReserve });
+    const { aperture, source } = makeSpotlightSource({ x: 0, y: 0, width: 0, height: 0 });
+    const { putImageData, fillRect } = createMockCanvasContext();
+    await renderer.render(request([layer(source)]));
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
+    const uploaded = g.queue.copyExternalImageToTexture.mock.calls[0]![0].source;
+    expect(uploaded).not.toBe(aperture);
+    expect(fillRect).toHaveBeenCalledWith(0, 0, 16, 12);
+    expect(putImageData).not.toHaveBeenCalled();
+    expect(positiveReserve).not.toHaveBeenCalledWith(0);
+    expect(
+      positiveReserve.mock.calls.filter(([bytes]) => bytes === 16 * 12 * 4).length
+    ).toBeGreaterThanOrEqual(2);
+    renderer.dispose();
+    expect(renderer.allocatedBytes).toBe(0);
+    for (const admission of g.reserve.mock.results)
+      expect(admission.value.release).toHaveBeenCalledOnce();
+  }
+
+  // 3. Compact GPU input reserve refusal for positive region: falls back to CPU dim without raw aperture.
+  {
+    const g = graphics();
+    const compactInputBytes = 4 * 4 * 4;
+    const positiveReserve = makePositiveReserve(g.reserve, compactInputBytes);
+    const renderer = await owner({ reserve: positiveReserve });
+    const { aperture, source } = makeSpotlightSource({ x: 2, y: 2, width: 4, height: 4 });
+    const { putImageData } = createMockCanvasContext();
+    await renderer.render(request([layer(source)]));
+    expect(
+      g.device.createRenderPipelineAsync.mock.calls.some(
+        ([descriptor]) => descriptor.vertex.entryPoint === 'vs'
+      )
+    ).toBe(true);
+    expect(positiveReserve).toHaveBeenCalledWith(compactInputBytes);
+    expect(positiveReserve).toHaveBeenCalledWith(4 * 4 * 8);
+    expect(g.queue.submit).toHaveBeenCalledOnce();
+    expect(g.queue.copyExternalImageToTexture).toHaveBeenCalledOnce();
+    const uploaded = g.queue.copyExternalImageToTexture.mock.calls[0]![0].source;
+    expect(uploaded).not.toBe(aperture);
+    expect(putImageData).toHaveBeenCalledOnce();
+    const writtenPixels = putImageData.mock.calls[0]![0].data as Uint8ClampedArray;
+    expect(writtenPixels[3]).toBe(0);
+    renderer.dispose();
+    expect(renderer.allocatedBytes).toBe(0);
+    for (const admission of g.reserve.mock.results)
+      expect(admission.value.release).toHaveBeenCalledOnce();
+  }
+});
+
+it('drains Spotlight input before releasing on encode failure and skips unrelated compilation', async () => {
+  const g = graphics();
+  const renderer = await owner({ reserve: g.reserve });
+  await renderer.render(request([layer()]));
+  expect(
+    g.device.createRenderPipelineAsync.mock.calls.some(
+      ([descriptor]) => descriptor.vertex.entryPoint === 'vs'
+    )
+  ).toBe(false);
+
+  const aperture = document.createElement('canvas');
+  aperture.width = 64;
+  aperture.height = 36;
+  const region = { x: 4, y: 4, width: 12, height: 10 };
+  const source: GpuPreviewSpotlightDimSource = {
+    kind: 'spotlight-dim',
+    width: 64,
+    height: 36,
+    aperture,
+    region,
+    ...buildSpotlightCoverageTable(0.6, 1, region),
+  };
+  const cachedSpotlight: GpuPreviewLayer = {
+    ...layer(source),
+    cache: { key: 'spotlight-mask', revision: 1 },
+  };
+  const fence = deferred<void>();
+  const scope = deferred<{ message: string } | null>();
+  g.queue.onSubmittedWorkDone.mockReturnValueOnce(fence.promise);
+  g.device.popErrorScope.mockReturnValueOnce(scope.promise);
+  let copyCount = 0;
+  g.queue.copyExternalImageToTexture.mockImplementation(() => {
+    copyCount++;
+    if (copyCount === 2) throw new Error('second upload failed');
+  });
+  const pending = renderer.render(request([cachedSpotlight, layer(raster())]));
+  await vi.waitFor(() => expect(g.queue.onSubmittedWorkDone).toHaveBeenCalledTimes(2));
+  const inputTexture = g.device.createTexture.mock.results
+    .map((entry) => entry.value)
+    .find((tex) => tex.width === 12 && tex.height === 10);
+  const failedResultTexture = g.device.createTexture.mock.results
+    .map((entry) => entry.value)
+    .find((tex) => tex.width === 64 && tex.height === 36);
+  expect(inputTexture).toBeDefined();
+  expect(failedResultTexture).toBeDefined();
+  expect(inputTexture!.destroy).not.toHaveBeenCalled();
+  expect(failedResultTexture!.destroy).not.toHaveBeenCalled();
+  fence.resolve(undefined);
+  await vi.waitFor(() => expect(g.device.popErrorScope).toHaveBeenCalledTimes(2));
+  expect(inputTexture!.destroy).not.toHaveBeenCalled();
+  expect(failedResultTexture!.destroy).not.toHaveBeenCalled();
+  scope.resolve(null);
+  await expect(pending).rejects.toThrow('second upload failed');
+  expect(inputTexture!.destroy).toHaveBeenCalledOnce();
+  expect(failedResultTexture!.destroy).toHaveBeenCalledOnce();
+
+  // Retry same key/source/revision re-encodes mask once (preserving within-encode dedup), then reuses cache.
+  g.queue.copyExternalImageToTexture.mockImplementation(() => {});
+  const copiesBeforeRetry = g.queue.copyExternalImageToTexture.mock.calls.length;
+  const scissorsBeforeRetry = g.pass.setScissorRect.mock.calls.length;
+  const texturesBeforeRetry = g.device.createTexture.mock.results.length;
+  await renderer.render(request([cachedSpotlight, cachedSpotlight]));
+  expect(g.queue.copyExternalImageToTexture.mock.calls.length - copiesBeforeRetry).toBe(1);
+  expect(g.queue.copyExternalImageToTexture).toHaveBeenLastCalledWith(
+    { source: aperture, origin: [4, 4] },
+    expect.objectContaining({ premultipliedAlpha: true }),
+    [12, 10]
+  );
+  expect(
+    g.pass.setScissorRect.mock.calls
+      .slice(scissorsBeforeRetry)
+      .filter(([x, y, w, h]) => x === 4 && y === 4 && w === 12 && h === 10)
+  ).toHaveLength(1);
+  const validResultTexture = g.device.createTexture.mock.results
+    .slice(texturesBeforeRetry)
+    .map((entry) => entry.value)
+    .find((tex) => tex.width === 64 && tex.height === 36);
+  expect(validResultTexture).toBeDefined();
+  expect(validResultTexture!.destroy).not.toHaveBeenCalled();
+
+  // Valid cache reuse on next frame avoids re-uploading or re-encoding coverage.
+  const copiesBeforeReuse = g.queue.copyExternalImageToTexture.mock.calls.length;
+  const scissorsBeforeReuse = g.pass.setScissorRect.mock.calls.length;
+  await renderer.render(request([cachedSpotlight]));
+  expect(g.queue.copyExternalImageToTexture.mock.calls.length).toBe(copiesBeforeReuse);
+  expect(
+    g.pass.setScissorRect.mock.calls
+      .slice(scissorsBeforeReuse)
+      .filter(([x, y, w, h]) => x === 4 && y === 4 && w === 12 && h === 10)
+  ).toHaveLength(0);
+
+  // Unrelated failure must not invalidate an older valid cached Spotlight mask.
+  g.queue.copyExternalImageToTexture.mockImplementationOnce(() => {
+    throw new Error('unrelated later upload failed');
+  });
+  await expect(renderer.render(request([cachedSpotlight, layer(raster())]))).rejects.toThrow(
+    'unrelated later upload failed'
+  );
+  expect(validResultTexture!.destroy).not.toHaveBeenCalled();
+  const copiesAfterUnrelatedFailure = g.queue.copyExternalImageToTexture.mock.calls.length;
+  await renderer.render(request([cachedSpotlight]));
+  expect(g.queue.copyExternalImageToTexture.mock.calls.length).toBe(copiesAfterUnrelatedFailure);
+
+  // Validation error invalidates a newly GPU-generated revision so identical retry re-encodes it.
+  const rev2Spotlight: GpuPreviewLayer = {
+    ...layer(source),
+    cache: { key: 'spotlight-mask', revision: 2 },
+  };
+  const texturesBeforeRev2 = g.device.createTexture.mock.results.length;
+  g.device.popErrorScope.mockResolvedValueOnce({ message: 'coverage validation failed' });
+  await expect(renderer.render(request([rev2Spotlight]))).rejects.toThrow(
+    'coverage validation failed'
+  );
+  const failedRev2Texture = g.device.createTexture.mock.results
+    .slice(texturesBeforeRev2)
+    .map((entry) => entry.value)
+    .find((tex) => tex.width === 64 && tex.height === 36);
+  expect(failedRev2Texture).toBeDefined();
+  expect(failedRev2Texture!.destroy).toHaveBeenCalledOnce();
+  const copiesBeforeRev2Retry = g.queue.copyExternalImageToTexture.mock.calls.length;
+  await renderer.render(request([rev2Spotlight]));
+  expect(g.queue.copyExternalImageToTexture.mock.calls.length - copiesBeforeRev2Retry).toBe(1);
+
+  renderer.dispose();
+  expect(renderer.allocatedBytes).toBe(0);
+  for (const admission of g.reserve.mock.results)
+    expect(admission.value.release).toHaveBeenCalledOnce();
+});

@@ -26,6 +26,7 @@ function reviewPreviewRenderFrame(
     sequence: number;
     time: number;
     transition: ReturnType<ReturnType<typeof useReviewCutTransitionProvider>['read']>;
+    recordedCursorAt?: RenderFrame['recordedCursorAt'];
   },
   sourceTime: number,
   source: RenderFrame['source'],
@@ -44,6 +45,7 @@ function reviewPreviewRenderFrame(
     ...(args.transition?.frames
       ? { transition: { blend: args.transition.blend, frames: args.transition.frames } }
       : {}),
+    ...(args.recordedCursorAt ? { recordedCursorAt: args.recordedCursorAt } : {}),
   };
 }
 
@@ -100,6 +102,7 @@ export function captureReviewPreviewFrame(args: {
   sequence: number;
   time: number;
   transition: ReturnType<ReturnType<typeof useReviewCutTransitionProvider>['read']>;
+  recordedCursorAt?: RenderFrame['recordedCursorAt'];
   sourceTime(): number;
   reserveSource(bytes: number): { release(): void };
   captureCamera(): ReviewWebcamFrameLease | undefined;
@@ -187,11 +190,13 @@ export function captureReviewPreviewFrame(args: {
 /** Takes ownership of a decoded source lease, including every failed capture attempt. */
 export function captureDecodedReviewPreviewFrame(args: {
   binding: Pick<PreviewSourceBinding, 'source' | 'target' | 'timestamp'>;
+  freezeSampleIdentity?: object | undefined;
   releaseSource(): void;
   description: Description;
   sequence: number;
   time: number;
   transition: ReturnType<ReturnType<typeof useReviewCutTransitionProvider>['read']>;
+  recordedCursorAt?: RenderFrame['recordedCursorAt'];
   reserveSource(bytes: number): { release(): void };
   captureCamera(): ReviewWebcamFrameLease | undefined;
 }) {
@@ -231,6 +236,7 @@ export function captureDecodedReviewPreviewFrame(args: {
       args.binding.target,
       {
         timestamp: args.binding.timestamp,
+        ...(args.freezeSampleIdentity ? { freezeSampleIdentity: args.freezeSampleIdentity } : {}),
         ...(args.binding.source.orientation
           ? { orientation: args.binding.source.orientation }
           : {}),

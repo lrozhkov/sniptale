@@ -5,6 +5,7 @@
 }
 .review-voiceover-transport {
   justify-content: space-between;
+  min-inline-size: 0;
   margin-inline: 8px;
   padding-block-start: 8px;
   border-block-start: 1px solid var(--sniptale-color-field-border);
@@ -19,29 +20,42 @@
 }
 .review-voiceover-inspector [data-ui='audio-recording.setup'] > div:last-child > span {
   width: 100%;
+  min-width: 0;
   min-height: 32px;
   flex-direction: row-reverse;
+  align-items: center;
   justify-content: space-between;
 }
 .review-voiceover-inspector [data-ui='audio-recording.setup'] > div:last-child > span > span {
   min-width: 0;
   flex: 1;
+  overflow-wrap: anywhere;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
   color: var(--sniptale-color-text-secondary);
 }
 .review-voiceover-inspector [data-ui='audio-recording.duration-options'] > div:first-child {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px auto 40px;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  align-items: center;
   column-gap: 6px;
   min-height: 32px;
 }
+.review-voiceover-inspector
+  [data-ui='audio-recording.duration-options']
+  > div:first-child:has(input) {
+  grid-template-columns: minmax(0, 1fr) 64px auto 40px;
+}
 .review-voiceover-inspector [data-ui='audio-recording.duration-limit'] {
-  grid-column: 4;
+  grid-column: -2 / -1;
   grid-row: 1;
   justify-self: end;
 }
 .review-voiceover-inspector [data-ui='audio-recording.duration-options'] span[id] {
   grid-column: 1;
   grid-row: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
   color: var(--sniptale-color-text-secondary);
 }
 .review-voiceover-inspector [data-ui='audio-recording.duration-options'] input {
@@ -50,12 +64,43 @@
   min-width: 0;
   min-height: 32px;
   padding-inline: 6px;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
 }
 .review-voiceover-inspector [data-ui='audio-recording.duration-options'] input + span {
   grid-column: 3;
   grid-row: 1;
+  white-space: nowrap;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
+  color: var(--sniptale-color-text-secondary);
 }
+.review-voiceover-meter-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-inline-size: 0;
+  min-block-size: 32px;
+  margin-inline: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-surface-input);
+}
+
+.review-voiceover-meter-strip .review-voiceover-transport {
+  margin-inline: 0;
+  padding-block-start: 0;
+  border-block-start: 0;
+  flex: none;
+}
+
+.review-voiceover-meter-strip [data-ui='audio-recording.level'] {
+  flex: 1 1 auto;
+  min-inline-size: 48px;
+  margin-inline: 0;
+}
+
 .review-voiceover-inspector [data-ui='audio-recording.level'] {
+  margin-inline: 8px;
   flex-wrap: wrap;
   border: 0;
   background: transparent;
@@ -66,6 +111,44 @@
 }
 .review-voiceover-inspector [data-ui='audio-recording.level'] [role='meter'] {
   flex: 1;
+}
+.review-voiceover-inspector [data-ui='video-editor.audio-recording.trim-panel'] {
+  min-inline-size: 0;
+  padding-inline: 8px;
+}
+.review-text-voice-recording [data-ui='video-editor.audio-recording.trim-panel'] {
+  margin-inline: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-surface-input);
+}
+.review-text-voice-recording [data-source-ruler='true'] {
+  overflow: visible;
+}
+.review-text-voice-recording [data-source-ruler='true'] > span:not(:first-child):last-child > span {
+  left: auto;
+  right: 2px;
+}
+.review-text-voice-recording .sniptale-product-toggle {
+  margin-inline-end: -4px;
+}
+.review-text-voice-recording [data-ui='video-editor.audio-recording.trim-panel'] canvas,
+.review-text-voice-recording [data-ui='video-editor.audio-recording.trim-panel'] [role='slider'] {
+  max-inline-size: 100%;
+}
+.review-voiceover-inspector [data-ui='video-editor.audio-recording.trim-panel'] + footer {
+  margin-inline: 8px;
+}
+
+.review-voiceover-footer-download {
+  margin-inline-end: auto;
+}
+
+.review-preset-footer .review-voiceover-footer-download > button {
+  inline-size: 32px;
+  min-inline-size: 32px;
+  padding-inline: 0;
 }
 
 /* The utility layer owns ProductInput's explicit important width. */
@@ -79,4 +162,237 @@
   [data-ui='audio-recording.duration-options']
   input[aria-invalid='true'] {
   border-color: var(--sniptale-color-danger);
+}
+
+/* Text voice, rewrite, and subtitle forms share one canonical column and 8px parameter inset. */
+.review-text-form {
+  inline-size: min(100%, var(--review-inspector-form-width, 100%));
+  min-inline-size: 0;
+}
+.review-text-form-header {
+  padding: 2px 8px 8px;
+  margin-block-end: 4px;
+}
+@media (max-height: 620px) {
+  .review-text-form-header {
+    padding: 0 8px 6px;
+  }
+}
+.review-text-form-note,
+.review-text-form-alert,
+.review-text-form-status {
+  margin: 0;
+  padding-inline: 8px;
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.review-text-form [data-text-rewrite-window-heading] {
+  padding-inline: 8px;
+}
+.review-text-form-note,
+.review-text-form-status {
+  color: var(--sniptale-color-text-secondary);
+}
+.review-text-form-alert,
+[data-ui='gallery.videoReview.textRewrite'] p[role='alert'] {
+  color: var(--sniptale-color-danger);
+}
+.review-text-form-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.review-text-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px;
+  min-inline-size: 0;
+  margin-inline: 8px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--sniptale-color-border-soft);
+}
+.review-text-voice-divider {
+  margin: 4px 8px;
+  border: 0;
+  border-block-start: 1px solid var(--sniptale-color-border-soft);
+}
+@layer utilities {
+  .sniptale-compact-workspace
+    [data-ui='gallery.videoReview.inspector']
+    [data-ui='gallery.videoReview.textVoice']
+    .sniptale-parameter-row.sniptale-boolean-parameter {
+    grid-template-columns: minmax(0, 1fr) 40px !important;
+  }
+}
+[data-ui='gallery.videoReview.textVoice']
+  .sniptale-parameter-row.sniptale-boolean-parameter
+  > .sniptale-parameter-name
+  > span:first-child {
+  white-space: normal;
+}
+.review-text-form .sniptale-boolean-parameter > .sniptale-parameter-value {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.review-text-form .sniptale-glass-switch {
+  margin-inline-end: -4px;
+}
+[data-ui='gallery.videoReview.textSubtitles']
+  .sniptale-parameter-row[data-layout='stacked']
+  > .sniptale-parameter-value
+  > span {
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
+}
+.review-text-form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  min-inline-size: 0;
+}
+.review-text-form-primary,
+.review-text-form-secondary {
+  min-inline-size: 0;
+}
+.review-text-recording-setup-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  min-inline-size: 0;
+}
+.review-text-voice-gallery {
+  min-inline-size: 0;
+  padding-inline: 8px;
+}
+.review-text-voice-gallery-trigger {
+  min-block-size: 40px;
+  padding: 6px 8px;
+  gap: 8px;
+}
+.review-text-voice-gallery-caption {
+  display: grid;
+  gap: 1px;
+  flex: 1;
+  min-inline-size: 0;
+}
+.review-text-voice-gallery-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sniptale-color-text-primary);
+  font-size: 13px;
+  line-height: 18px;
+}
+.review-text-voice-gallery-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sniptale-color-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+.review-text-voice-takes {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+  padding-inline: 8px;
+}
+.review-text-voice-take {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  padding: 8px;
+  border: 1px solid var(--sniptale-color-border-soft);
+  border-radius: var(--sniptale-radius-sm);
+  background: var(--sniptale-color-surface-input);
+  font-size: 12px;
+  line-height: 16px;
+}
+.review-text-voice-take-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.review-text-voice-take-title {
+  margin: 0;
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sniptale-color-text-primary);
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: var(--sniptale-font-weight-interface-emphasis, 500);
+}
+.review-text-voice-take-meta {
+  margin: 0;
+  flex: none;
+  white-space: nowrap;
+  color: var(--sniptale-color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.review-text-voice-audio {
+  display: block;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  min-inline-size: 0;
+  block-size: 32px;
+}
+.review-text-voice-take-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-inline-size: 0;
+}
+.review-text-voice-accepted {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  color: var(--sniptale-color-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.review-detail-drawer .review-text-form {
+  --review-inspector-form-width: 100%;
+  --sniptale-parameter-value-width: 100%;
+  inline-size: 100%;
+  max-inline-size: 100%;
+}
+
+.review-detail-drawer
+  .review-text-form
+  :is(
+    .sniptale-parameter-row[data-layout='stacked'] > .sniptale-parameter-value,
+    [data-ui='gallery.videoReview.disclosure'] > summary,
+    .review-inspector-section-body
+  ) {
+  max-inline-size: 100%;
+}
+
+@container review-detail-drawer (min-width: 524px) {
+  .review-detail-drawer .review-text-form-grid:has(> .review-text-form-secondary) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+    align-items: start;
+  }
+
+  .review-detail-drawer .review-text-recording-setup-grid {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    gap: 12px;
+    align-items: start;
+  }
 }

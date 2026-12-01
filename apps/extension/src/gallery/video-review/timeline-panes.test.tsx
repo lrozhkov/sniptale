@@ -136,3 +136,74 @@ it('does not remeasure track geometry when only playback text changes inside a l
   expect(measure).not.toHaveBeenCalled();
   measure.mockRestore();
 });
+
+it('applies the 157px + controls floor transiently without contaminating normal label width', async () => {
+  const trackControls = (withAdd: boolean) => (
+    <div data-ui="gallery.videoReview.trackControls">
+      <button type="button" data-ui="gallery.videoReview.trackListWidth">
+        Width
+      </button>
+      <button type="button" data-ui="gallery.videoReview.trackSettings">
+        Settings
+      </button>
+      {withAdd ? (
+        <button type="button" data-ui="gallery.videoReview.trackControlsAdd">
+          Add
+        </button>
+      ) : null}
+    </div>
+  );
+  const { host } = renderTimeline({ trackControls: trackControls(false) });
+  const panes = () =>
+    host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.timelinePanes"]')!;
+  expect(panes().style.getPropertyValue('--review-label-width')).toBe('129px');
+
+  // Same mounted pane: add +, remove +, re-add +, remove + returns to the 129px base floor.
+  renderTimeline({ trackControls: trackControls(true) });
+  await act(async () => {});
+  expect(panes().style.getPropertyValue('--review-label-width')).toBe('157px');
+
+  renderTimeline({ trackControls: trackControls(false) });
+  await act(async () => {});
+  expect(panes().style.getPropertyValue('--review-label-width')).toBe('129px');
+
+  renderTimeline({ trackControls: trackControls(true) });
+  await act(async () => {});
+  expect(panes().style.getPropertyValue('--review-label-width')).toBe('157px');
+
+  renderTimeline({ trackControls: trackControls(false) });
+  await act(async () => {});
+  expect(panes().style.getPropertyValue('--review-label-width')).toBe('129px');
+
+  // When actual label content exceeds 129px (142px < 157px), high-water stays 142px after + unmounts.
+  let labelWidth = 98;
+  const scrollWidthSpy = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute('data-track-label') ? labelWidth : 0;
+    });
+  try {
+    const label = host.querySelector<HTMLElement>('[data-track-label]')!;
+    await act(async () => {
+      label.textContent = 'Longer source label';
+    });
+    expect(panes().style.getPropertyValue('--review-label-width')).toBe('142px');
+
+    renderTimeline({ trackControls: trackControls(true) });
+    await act(async () => {});
+    expect(panes().style.getPropertyValue('--review-label-width')).toBe('157px');
+
+    renderTimeline({ trackControls: trackControls(false) });
+    await act(async () => {});
+    expect(panes().style.getPropertyValue('--review-label-width')).toBe('142px');
+
+    // Persistent high-water for actual label content remains 142px if label text later shortens.
+    labelWidth = 40;
+    await act(async () => {
+      label.textContent = 'Short';
+    });
+    expect(panes().style.getPropertyValue('--review-label-width')).toBe('142px');
+  } finally {
+    scrollWidthSpy.mockRestore();
+  }
+});

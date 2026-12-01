@@ -26,7 +26,33 @@ const io = vi.hoisted(() => ({
   camera: vi.fn(),
   cameraPlans: vi.fn(),
   hookRender: vi.fn(),
+  sourceProvider: vi.fn(),
+  decodedFrame: vi.fn(),
 }));
+vi.mock('../../workflows/video/preview-source', async (original) => {
+  const actual = await original<typeof import('../../workflows/video/preview-source')>();
+  return {
+    ...actual,
+    createPreviewSourceProvider: (
+      ...args: Parameters<typeof actual.createPreviewSourceProvider>
+    ) =>
+      io.sourceProvider.getMockImplementation()
+        ? io.sourceProvider(...args)
+        : actual.createPreviewSourceProvider(...args),
+  };
+});
+vi.mock('./preview-presentation-frame', async (original) => {
+  const actual = await original<typeof import('./preview-presentation-frame')>();
+  return {
+    ...actual,
+    captureDecodedReviewPreviewFrame: (
+      ...args: Parameters<typeof actual.captureDecodedReviewPreviewFrame>
+    ) =>
+      io.decodedFrame.getMockImplementation()
+        ? io.decodedFrame(...args)
+        : actual.captureDecodedReviewPreviewFrame(...args),
+  };
+});
 vi.mock('../../features/video/review/advanced/camera-plan-preparation', async (original) => {
   const actual =
     await original<typeof import('../../features/video/review/advanced/camera-plan-preparation')>();
@@ -612,4 +638,260 @@ it('keeps the GPU session when a scene enters or leaves overlap eligibility', as
   await render();
   await step(80);
   expect(io.factory).toHaveBeenCalledOnce();
+});
+
+it('publishes the active GPU frame before using the latest recorded camera path', async () => {
+  vi.stubGlobal('VideoDecoder', class {});
+  io.sourceProvider.mockImplementation(() => ({
+    acquire: vi.fn(async () => ({
+      bindings: new Map([['source', { target: 35.8, timestamp: 35.8, source: {} }]]),
+      release: vi.fn(),
+    })),
+    dispose: vi.fn(),
+  }));
+  io.decodedFrame.mockImplementation((args) => ({
+    value: {
+      generation: args.sequence,
+      fps: 30,
+      sourceTime: args.time,
+      resultTime: args.time,
+      source: { backing: { width: 720, height: 360 }, draw: vi.fn() },
+    },
+    release: args.releaseSource,
+  }));
+
+  const makeFollowRegion = (id: string, at: number, endX: number) => {
+    const path = {
+      version: 1 as const,
+      mode: 'follow' as const,
+      smoothing: 0,
+      sensitivity: 1,
+      gapPolicy: 'hold' as const,
+      segments: [
+        {
+          id: `${id}-seg`,
+          start: at,
+          end: at + 5,
+          binding: { kind: 'project' as const },
+          keys: [
+            {
+              id: `${id}-a`,
+              time: at,
+              x: 0.2,
+              y: 0.5,
+              anchor: 'movement' as const,
+              interpolation: 'linear' as const,
+            },
+            {
+              id: `${id}-b`,
+              time: at + 5,
+              x: endX,
+              y: 0.5,
+              anchor: 'movement' as const,
+              interpolation: 'linear' as const,
+            },
+          ],
+        },
+      ],
+    };
+    return {
+      ...createQuickEditZoomRegion({ id, at, duration: 5, endMax: 60 }),
+      transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      enter: { type: 'none' as const, duration: 0 },
+      exit: { type: 'none' as const, duration: 0 },
+      followCursor: true,
+      cursorFocus: { path, observed: path },
+    };
+  };
+
+  let livePosition = {
+    epoch: 1,
+    mapRevision: 1,
+    resultTime: 35.8,
+    source: { kind: 'video' as const, sourceTime: 35.8, mediaTime: 35.8, segmentId: 'video:0' },
+    media: { sourceId: 'source', time: 35.8 },
+  };
+  const gpuOutput = (frame: { generation: number; sourceTime: number }) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 720;
+    canvas.height = 360;
+    const release = vi.fn();
+    releases.push(release);
+    return {
+      canvas,
+      context: { save: vi.fn(), restore: vi.fn(), setTransform: vi.fn(), drawImage: vi.fn() },
+      release,
+      outputKind: 'gpu-surface' as const,
+      retainedProviderBytes: () => 400,
+      isRetiredProvider: () => false,
+      generation: frame.generation,
+      sourceTime: frame.sourceTime,
+      renderer: { backend: 'gpu' as const },
+    };
+  };
+  io.render.mockImplementation((_prepared, frame) => gpuOutput(frame));
+
+  Object.defineProperty(props.video.current!, 'duration', { configurable: true, value: 60 });
+  props = {
+    ...props,
+    playing: true,
+    readPosition: () => livePosition,
+    scene: {
+      ...props.scene,
+      zoomRegions: [makeFollowRegion('past', 15, 0.4), makeFollowRegion('future', 45, 0.6)],
+    },
+  };
+
+  const frameOnly = async (value: number) => {
+    time = value;
+    await act(async () => {
+      const callbacks = [...ticks.values()];
+      ticks.clear();
+      callbacks.forEach((callback) => callback(time));
+      for (let turn = 0; turn < 10; turn++) await Promise.resolve();
+    });
+  };
+
+  // Publish initial GPU surface to enter prepared-playing-frame cadence.
+  await render();
+  await step(0);
+  expect(io.render).toHaveBeenCalledOnce();
+  expect(result.status.phase).toBe('ready');
+
+  // Hold the next ordinary GPU presentation in flight before publish.
+  let resolveInFlight!: (value: ReturnType<typeof gpuOutput>) => void;
+  let inFlightFrame!: { generation: number; sourceTime: number };
+  io.render.mockImplementationOnce((_prepared, frame) => {
+    inFlightFrame = frame;
+    return new Promise((resolve) => {
+      resolveInFlight = resolve;
+    });
+  });
+  await frameOnly(40);
+  expect(io.render).toHaveBeenCalledTimes(2);
+  const inFlightSignal = io.render.mock.calls[1]![2] as AbortSignal;
+  expect(inFlightSignal.aborted).toBe(false);
+
+  // Issue a camera-path-segments-only refresh while the GPU frame is mid-render.
+  props = {
+    ...props,
+    scene: {
+      ...props.scene,
+      zoomRegions: [makeFollowRegion('past', 15, 0.9), makeFollowRegion('future', 45, 0.95)],
+    },
+  };
+  await render();
+
+  // Control baseline would abort the in-flight frame here; candidate drains it intact.
+  expect(inFlightSignal.aborted).toBe(false);
+  expect(result.status.phase).toBe('ready');
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+
+  // Resolving the held frame publishes once without abort; next RAF tick adopts the new window.
+  await act(async () => {
+    resolveInFlight(gpuOutput(inFlightFrame));
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(releases[0]).toHaveBeenCalledOnce();
+
+  // Advance into the future region on prepared-playing-frame (no setTimeout task needed).
+  livePosition = {
+    ...livePosition,
+    resultTime: 47.5,
+    source: { kind: 'video', sourceTime: 47.5, mediaTime: 47.5, segmentId: 'video:0' },
+  };
+  await frameOnly(80);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(io.prepare).toHaveBeenCalledTimes(3);
+  expect(io.prepare.mock.lastCall![0].zoomRegions[1].cursorFocus.path.segments[0].keys[1].x).toBe(
+    0.95
+  );
+  expect(io.render).toHaveBeenCalledTimes(3);
+
+  // Hard backward seek while another frame is draining immediately aborts it without leaking.
+  let resolveSeeked!: (value: ReturnType<typeof gpuOutput>) => void;
+  let seekedFrame!: { generation: number; sourceTime: number };
+  io.render.mockImplementationOnce((_prepared, frame) => {
+    seekedFrame = frame;
+    return new Promise((resolve) => {
+      resolveSeeked = resolve;
+    });
+  });
+  await frameOnly(120);
+  const seekedSignal = io.render.mock.calls[3]![2] as AbortSignal;
+  props = {
+    ...props,
+    scene: {
+      ...props.scene,
+      zoomRegions: [makeFollowRegion('past', 15, 0.7), makeFollowRegion('future', 45, 0.95)],
+    },
+  };
+  await render();
+  expect(seekedSignal.aborted).toBe(false);
+  livePosition = {
+    epoch: 2,
+    mapRevision: 2,
+    resultTime: 18,
+    source: { kind: 'video', sourceTime: 18, mediaTime: 18, segmentId: 'video:0' },
+    media: { sourceId: 'source', time: 18 },
+  };
+  props = { ...props, seekRevision: 1 };
+  await render();
+  expect(seekedSignal.aborted).toBe(true);
+  await act(async () => {
+    resolveSeeked(gpuOutput(seekedFrame));
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(releases.at(-1)).toHaveBeenCalledOnce();
+  await step(160);
+  expect(io.prepare.mock.lastCall![0].zoomRegions[0].cursorFocus.path.segments[0].keys[1].x).toBe(
+    0.7
+  );
+  expect(io.render.mock.lastCall![1].resultTime).toBe(18);
+
+  const visibleGpu = props.host.current!.querySelector('canvas[data-preview-front="true"]');
+  const fallbackOutput = (frame: { generation: number; sourceTime: number }) => ({
+    ...gpuOutput(frame),
+    outputKind: 'canvas2d' as const,
+    renderer: { backend: 'legacy' as const, fallbackReason: 'gpu-device' },
+  });
+  let fallbackFrame!: { generation: number; sourceTime: number };
+  let resolveFallback!: (value: ReturnType<typeof fallbackOutput>) => void;
+  io.render.mockImplementationOnce((_prepared, frame) => {
+    fallbackFrame = frame;
+    return new Promise((resolve) => {
+      resolveFallback = resolve;
+    });
+  });
+  await frameOnly(200);
+  const fallbackSignal = io.render.mock.lastCall![2] as AbortSignal;
+  props = {
+    ...props,
+    scene: {
+      ...props.scene,
+      zoomRegions: [makeFollowRegion('past', 15, 0.7), makeFollowRegion('future', 45, 0.85)],
+    },
+  };
+  await render();
+  expect(fallbackSignal.aborted).toBe(false);
+  const previousFallback = fallbackOutput(fallbackFrame);
+  await act(async () => {
+    resolveFallback(previousFallback);
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+  expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(visibleGpu);
+  expect(previousFallback.release).toHaveBeenCalledOnce();
+  io.render.mockImplementation((_prepared, frame) => fallbackOutput(frame));
+  await frameOnly(240);
+  expect(io.prepare.mock.lastCall![0].zoomRegions[1].cursorFocus.path.segments[0].keys[1].x).toBe(
+    0.85
+  );
+  const latestFallback = io.render.mock.results.at(-1)?.value;
+  expect(props.host.current!.querySelector('canvas[data-preview-front="true"]')).toBe(
+    latestFallback.canvas
+  );
 });

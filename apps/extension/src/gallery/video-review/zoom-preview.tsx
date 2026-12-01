@@ -29,7 +29,18 @@ import type { SceneSpotlightLayer } from '../../features/video/composition/draw/
 import { useReviewWindowHeader } from './use-window-header';
 import { ZoomPreviewCanvas } from './zoom-preview-canvas';
 import { ReviewSpotlightPreview } from './spotlight-preview';
-import { useCallback, useContext, useMemo, useRef, useState, type RefObject } from 'react';
+import {
+  useCallback,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from 'react';
+import { PreviewLoadingOverlay } from './preview-loading-overlay';
 import {
   usePreparedZoomCamera,
   type PreparedZoomCamera,
@@ -79,20 +90,37 @@ function resolvePreviewInteraction(
   props: ZoomPreviewProps,
   status: ReturnType<typeof useZoomPreviewFrame>['status']
 ) {
-  const positionInteractive =
-    !props.disabled &&
-    !props.playback &&
-    status === 'ready' &&
-    !props.cursorFollowing &&
-    !(props.region.effect === '3d' && hasCursorComposition(props.region.cursorComposition));
+  const automatic3d =
+    props.region.effect === '3d' && hasCursorComposition(props.region.cursorComposition);
+  const baseInteractive =
+    !props.disabled && !props.playback && status === 'ready' && !props.cursorFollowing;
+  const spatialAdmitted =
+    baseInteractive && props.spatialEdit?.enabled !== false && !props.spatialEdit?.region.dormant;
   return {
-    positionInteractive,
-    spatialInteractive:
-      positionInteractive &&
-      props.spatialEdit?.enabled !== false &&
-      !props.spatialEdit?.region.dormant,
+    positionInteractive: baseInteractive && !automatic3d,
+    spatialInteractive: spatialAdmitted && !automatic3d,
+    spatialToolsInteractive: spatialAdmitted && (!automatic3d || Boolean(props.selectedKeyId)),
   };
 }
+
+const EMPTY_ADMISSION: PreparedZoomCamera['admission'] = {
+  followPlan: null,
+  cameraConflicts: [],
+};
+
+type ZoomPreviewSurfaceState = {
+  status: ReturnType<typeof useZoomPreviewFrame>['status'];
+  imageFailed: boolean;
+  positionInteractive: boolean;
+  spatialToolsInteractive: boolean;
+};
+
+const INITIAL_SURFACE_STATE: ZoomPreviewSurfaceState = {
+  status: 'loading',
+  imageFailed: false,
+  positionInteractive: false,
+  spatialToolsInteractive: false,
+};
 
 /**
  * Selected-region framing preview: the real source frame at the region midpoint, the
@@ -101,45 +129,106 @@ function resolvePreviewInteraction(
  */
 export function ReviewZoomPreview(props: ZoomPreviewProps) {
   const prepared = usePreparedZoomCamera(props);
-  if (!prepared.value)
-    return (
-      <section
-        data-ui="gallery.videoReview.zoomPreview"
-        data-status={prepared.failed ? 'failed' : 'loading'}
-        aria-label={translate('gallery.videoReview.zoomPreview')}
-      >
-        <ZoomPreviewFeedback
-          status={prepared.failed ? 'failed' : 'loading'}
-          imageFailed={false}
-          onRetry={prepared.retry}
-        />
-      </section>
-    );
-  const snapshot = prepared.value.snapshot;
+  const activeSnapshot = prepared.value?.snapshot;
+  const activeProps: ZoomPreviewProps = activeSnapshot
+    ? {
+        ...activeSnapshot,
+        disabled: props.disabled || prepared.pending,
+        ...(props.selectedKeyId === undefined ? {} : { selectedKeyId: props.selectedKeyId }),
+        ...(props.cursorFollowing === undefined ? {} : { cursorFollowing: props.cursorFollowing }),
+        onChange: props.onChange,
+        onPreview: props.onPreview,
+        onInteract: props.onInteract,
+        ...(props.spatialEdit ? { spatialEdit: props.spatialEdit } : {}),
+      }
+    : props;
+  const controls = usePreviewToolSelection(activeProps);
+  const output = useZoomPreviewOutput(activeProps);
+  const bounds = useRef<HTMLDivElement>(null);
+  const retrySurface = useRef<() => void>(() => {});
+  const [surface, setSurface] = useState<ZoomPreviewSurfaceState>(INITIAL_SURFACE_STATE);
+  useLayoutEffect(() => {
+    if (!prepared.value) {
+      setSurface(INITIAL_SURFACE_STATE);
+      retrySurface.current = () => {};
+    }
+  }, [prepared.value]);
+  const previewStatus = prepared.failed ? 'failed' : prepared.value ? surface.status : 'loading';
+  const imageFailed = prepared.value ? surface.imageFailed : false;
+  const positionInteractive = prepared.value ? surface.positionInteractive : false;
+  const spatialToolsInteractive = prepared.value ? surface.spatialToolsInteractive : false;
   return (
-    <PreparedZoomPreview
-      {...snapshot}
-      disabled={props.disabled || prepared.pending}
-      {...(props.cursorFollowing === undefined ? {} : { cursorFollowing: props.cursorFollowing })}
-      onChange={props.onChange}
-      onPreview={props.onPreview}
-      onInteract={props.onInteract}
-      {...(props.spatialEdit ? { spatialEdit: props.spatialEdit } : {})}
-      preparationFailed={prepared.failed}
-      retryPreparation={prepared.retry}
-      prepared={prepared.value}
-    />
+    <section
+      data-ui="gallery.videoReview.zoomPreview"
+      data-view={prepared.value ? controls.view : undefined}
+      data-status={previewStatus}
+      data-playing={prepared.value ? !!activeProps.playback : undefined}
+      aria-label={translate('gallery.videoReview.zoomPreview')}
+      className="space-y-2"
+    >
+      {prepared.value || !prepared.failed ? (
+        <ZoomPreviewNavigation
+          region={activeProps.region}
+          selectedKeyId={activeProps.selectedKeyId}
+          cursorFollowing={activeProps.cursorFollowing}
+          edit={activeProps.spatialEdit}
+          controls={controls}
+          interactive={spatialToolsInteractive}
+          admission={prepared.value?.admission ?? EMPTY_ADMISSION}
+        />
+      ) : null}
+      <div
+        ref={bounds}
+        {...previewInteractionHandlers(
+          positionInteractive && controls.tool === 'position',
+          activeProps.sourceTime,
+          props.onInteract
+        )}
+        className="relative mx-2 overflow-hidden rounded-[var(--sniptale-radius-sm)]"
+        style={{
+          background: controls.overlay ? previewBackgroundPaint(activeProps.background) : '#000000',
+          ...(prepared.value ? undefined : { aspectRatio: `${output.width} / ${output.height}` }),
+        }}
+      >
+        {prepared.value ? (
+          <PreparedZoomPreview
+            {...activeProps}
+            controls={controls}
+            bounds={bounds}
+            preparationFailed={prepared.failed}
+            prepared={prepared.value}
+            retryRef={retrySurface}
+            onSurfaceState={setSurface}
+          />
+        ) : null}
+        <PreviewLoadingOverlay
+          active={previewStatus === 'loading'}
+          label={translate('gallery.videoReview.zoomPreviewLoading')}
+        />
+      </div>
+      <ZoomPreviewFeedback
+        status={previewStatus}
+        imageFailed={imageFailed}
+        onRetry={() => {
+          retrySurface.current();
+          prepared.retry();
+        }}
+      />
+    </section>
   );
 }
 
 function PreparedZoomPreview(
   props: ZoomPreviewProps & {
+    controls: ReturnType<typeof usePreviewToolSelection>;
+    bounds: RefObject<HTMLDivElement | null>;
     prepared: PreparedZoomCamera;
     preparationFailed: boolean;
-    retryPreparation(): void;
+    retryRef: RefObject<() => void>;
+    onSurfaceState: Dispatch<SetStateAction<ZoomPreviewSurfaceState>>;
   }
 ) {
-  const { loadFrame, region, sourceTime } = props;
+  const { loadFrame, region, sourceTime, controls, bounds, retryRef, onSurfaceState } = props;
   const backend = useContext(ReviewPreviewRendererContext);
   const [gpuActive, setGpuActive] = useState(
     () => backend === 'gpu' && typeof navigator !== 'undefined' && !!navigator.gpu
@@ -148,9 +237,7 @@ function PreparedZoomPreview(
   const presented = lastPresented?.region?.id === region.id ? lastPresented : null;
   const image = useReviewBackgroundImage(props.background);
   const header = useReviewWindowHeader(props.windowHeader, props.source.width, props.source.height);
-  const controls = usePreviewToolSelection(props);
   const { tool, overlay, view } = controls;
-  const bounds = useRef<HTMLDivElement>(null);
   const { frame, status, retry } = useZoomPreviewFrame(loadFrame, sourceTime);
   const playback = props.playback;
   const camera = props.prepared.camera;
@@ -198,6 +285,35 @@ function PreparedZoomPreview(
   const admittedInteraction = resolvePreviewInteraction(props, status);
   const positionInteractive = admittedInteraction.positionInteractive && ready;
   const spatialInteractive = admittedInteraction.spatialInteractive && ready;
+  const imageFailed = image.failed || header.failed;
+  useLayoutEffect(() => {
+    retryRef.current = () => {
+      image.retry();
+      header.retry();
+      retry();
+    };
+  }, [retryRef, image, header, retry]);
+  useLayoutEffect(() => {
+    onSurfaceState((previous) =>
+      previous.status === previewStatus &&
+      previous.imageFailed === imageFailed &&
+      previous.positionInteractive === positionInteractive &&
+      previous.spatialToolsInteractive === admittedInteraction.spatialToolsInteractive
+        ? previous
+        : {
+            status: previewStatus,
+            imageFailed,
+            positionInteractive,
+            spatialToolsInteractive: admittedInteraction.spatialToolsInteractive,
+          }
+    );
+  }, [
+    onSurfaceState,
+    previewStatus,
+    imageFailed,
+    positionInteractive,
+    admittedInteraction.spatialToolsInteractive,
+  ]);
   const background = props.background;
   const resultOverlays = resolveZoomResultOverlays({
     region,
@@ -231,6 +347,7 @@ function PreparedZoomPreview(
     region.motionBlur,
     region.spotlight,
     region.border,
+    region.keys,
     props.spatialEdit?.revision,
     props.sourceFilters,
   ]);
@@ -274,94 +391,59 @@ function PreparedZoomPreview(
     region,
   };
   return (
-    <section
-      data-ui="gallery.videoReview.zoomPreview"
-      data-view={view}
-      data-status={previewStatus}
-      data-playing={!!playback}
-      aria-label={translate('gallery.videoReview.zoomPreview')}
-      className="space-y-2"
-    >
-      <ZoomPreviewNavigation
-        region={region}
-        cursorFollowing={props.cursorFollowing}
-        edit={props.spatialEdit}
-        controls={controls}
-        interactive={admittedInteraction.spatialInteractive}
-        admission={props.prepared.admission}
-      />
-      <div
-        ref={bounds}
-        {...previewInteractionHandlers(
-          positionInteractive && tool === 'position',
-          sourceTime,
-          props.onInteract
-        )}
-        className="relative mx-2 overflow-hidden rounded-[var(--sniptale-radius-sm)]"
-        style={{ background: overlay ? previewBackgroundPaint(background) : '#000000' }}
-      >
-        {overlay ? (
-          <ReviewSpotlightPreview
-            {...surface}
-            presented={presented}
-            key={region.id}
-            region={region}
-            focus={props.focus}
-            view="area"
-            scale={previewScale}
-            onChange={props.onChange}
-          />
-        ) : (
-          <ZoomPreviewCanvas
-            {...surface}
-            key={region.id}
-            previewScale={previewScale}
-            view={view}
-            onCenter={(patch) => props.onChange(authoredCenter(patch))}
-            onPreview={(patch) => props.onPreview?.(patch ? authoredCenter(patch) : null)}
-          />
-        )}
-        <ZoomPreviewResultLayers
-          scene={props}
-          view={view}
-          overlay={overlay}
-          camera={camera}
-          geometry={{ output, layout, previewScale, cornerRadius }}
-          imageUrl={image.url}
-          headerImage={header.image}
-          frame={frame}
+    <>
+      {overlay ? (
+        <ReviewSpotlightPreview
+          {...surface}
           presented={presented}
-          result={resultOverlays}
-          gpuActive={gpuActive}
+          key={`${region.id}:${props.selectedKeyId ?? ''}`}
+          region={region}
+          focus={props.focus}
+          view="area"
+          scale={previewScale}
+          onChange={props.onChange}
         />
-        {!overlay && props.spatialEdit && tool !== 'position' ? (
-          <ZoomSpatialEditor
-            edit={props.spatialEdit}
-            region={presented?.view === view ? (presented.region ?? region) : region}
-            camera={presented?.view === view ? presented.camera : camera}
-            layout={presented?.view === view ? presented.layout : layout}
-            background={presented?.view === view ? presented.background : background}
-            output={output}
-            sourceTime={sourceTime}
-            controls={controls}
-            bounds={bounds}
-            enabled={spatialInteractive}
-            onPreview={props.onPreview}
-            onInteract={props.onInteract}
-          />
-        ) : null}
-      </div>
-      <ZoomPreviewFeedback
-        status={previewStatus}
-        imageFailed={image.failed || header.failed}
-        onRetry={() => {
-          image.retry();
-          header.retry();
-          retry();
-          props.retryPreparation();
-        }}
+      ) : (
+        <ZoomPreviewCanvas
+          {...surface}
+          key={`${region.id}:${props.selectedKeyId ?? ''}`}
+          previewScale={previewScale}
+          view={view}
+          onCenter={(patch) => props.onChange(authoredCenter(patch))}
+          onPreview={(patch) => props.onPreview?.(patch ? authoredCenter(patch) : null)}
+        />
+      )}
+      <ZoomPreviewResultLayers
+        scene={props}
+        view={view}
+        overlay={overlay}
+        camera={camera}
+        geometry={{ output, layout, previewScale, cornerRadius }}
+        imageUrl={image.url}
+        headerImage={header.image}
+        frame={frame}
+        presented={presented}
+        result={resultOverlays}
+        gpuActive={gpuActive}
       />
-    </section>
+      {!overlay && props.spatialEdit && tool !== 'position' ? (
+        <ZoomSpatialEditor
+          edit={props.spatialEdit}
+          region={presented?.view === view ? (presented.region ?? region) : region}
+          selectedKeyId={props.selectedKeyId}
+          camera={presented?.view === view ? presented.camera : camera}
+          layout={presented?.view === view ? presented.layout : layout}
+          background={presented?.view === view ? presented.background : background}
+          output={output}
+          sourceTime={sourceTime}
+          controls={controls}
+          bounds={bounds}
+          enabled={spatialInteractive}
+          onPreview={props.onPreview}
+          onInteract={props.onInteract}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -428,6 +510,7 @@ function ZoomPreviewResultLayers(props: {
 /** Tool navigation follows accepted availability without changing the canvas lifecycle. */
 function ZoomPreviewNavigation(props: {
   region: QuickEditZoomRegion;
+  selectedKeyId?: string | undefined;
   cursorFollowing: ZoomPreviewProps['cursorFollowing'];
   edit: ZoomPreviewProps['spatialEdit'];
   controls: ReturnType<typeof usePreviewToolSelection>;
@@ -445,6 +528,7 @@ function ZoomPreviewNavigation(props: {
         <ZoomPreviewTools
           controls={props.controls}
           edit={props.edit}
+          selectedKeyId={props.selectedKeyId}
           interactive={props.interactive}
         />
       ) : null}
@@ -456,14 +540,21 @@ function ZoomPreviewNavigation(props: {
 function ZoomPreviewTools({
   controls,
   edit,
+  selectedKeyId,
   interactive,
 }: {
   controls: ReturnType<typeof usePreviewToolSelection>;
   edit: NonNullable<ZoomPreviewProps['spatialEdit']>;
+  selectedKeyId?: string | undefined;
   interactive: boolean;
 }) {
-  if (edit.region.effect === '3d' && hasCursorComposition(edit.region.cursorComposition))
+  if (
+    !selectedKeyId &&
+    edit.region.effect === '3d' &&
+    hasCursorComposition(edit.region.cursorComposition)
+  )
     return null;
+  if (controls.fixedKeyedZoomArea && controls.resetTarget === null) return null;
   return (
     <ReviewSpatialToolbar
       effect={edit.region.effect}
@@ -492,19 +583,22 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
   const [navigation, setNavigation] = useState(defaults);
   // Reset disposable navigation before committing a new region, while retaining its DOM.
   if (navigation.regionId !== props.region.id) setNavigation(defaults);
-  const { zoomView, followView, localTool, axis } = navigation;
+  const { zoomView, followView, localTool, axis: localAxis } = navigation;
   const setZoomView = (zoomView: 'area' | 'result') =>
     setNavigation((current) => ({ ...current, zoomView }));
   const setFollowView = (followView: 'area' | 'result') =>
     setNavigation((current) => ({ ...current, followView }));
   const setLocalTool = (localTool: SpatialTool) =>
     setNavigation((current) => ({ ...current, localTool }));
-  const setAxis = (axis: SpatialAxis) => setNavigation((current) => ({ ...current, axis }));
+  const setLocalAxis = (axis: SpatialAxis) => setNavigation((current) => ({ ...current, axis }));
   const shared = useContext(ReviewSpatialToolContext);
   const selectedTool = shared?.tool ?? localTool;
   const setTool = shared?.onTool ?? setLocalTool;
+  const axis = props.spatialEdit?.axis ?? localAxis;
+  const setAxis = props.spatialEdit?.onAxis ?? setLocalAxis;
   const { region } = props;
   const overlay = !!(region.spotlight || region.border);
+  const fixedKeyedZoomArea = Boolean(props.selectedKeyId) && !overlay && region.effect !== '3d';
   const unavailable = !props.spatialEdit || overlay || props.cursorFollowing;
   const tool: SpatialTool = unavailable
     ? 'position'
@@ -516,7 +610,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
   const view =
     region.effect === '3d' && hasCursorComposition(region.cursorComposition)
       ? 'result'
-      : overlay
+      : overlay || fixedKeyedZoomArea
         ? 'area'
         : props.cursorFollowing
           ? followView
@@ -527,6 +621,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
     tool,
     axis,
     overlay,
+    fixedKeyedZoomArea,
     view,
     setTool,
     setAxis,
@@ -539,6 +634,7 @@ function usePreviewToolSelection(props: ZoomPreviewProps) {
 function ZoomSpatialEditor(props: {
   edit: NonNullable<ZoomPreviewProps['spatialEdit']>;
   region: QuickEditZoomRegion;
+  selectedKeyId?: string | undefined;
   camera: QuickEditZoomRegion['transform'];
   layout: ReturnType<typeof computeQuickEditSceneLayout>;
   background: QuickEditBackgroundSettings;
@@ -554,6 +650,7 @@ function ZoomSpatialEditor(props: {
   const geometry = resolveSpatialControlGeometry(region, camera, layout, background);
   const sceneKey = JSON.stringify([
     region.id,
+    props.selectedKeyId ?? null,
     sourceTime,
     output,
     layout.windowRect,
@@ -582,7 +679,7 @@ function ZoomSpatialEditor(props: {
 }
 
 /** The controls project from the same decorated source plane as the renderer. */
-function resolveSpatialControlGeometry(
+export function resolveSpatialControlGeometry(
   region: QuickEditZoomRegion,
   camera: QuickEditZoomRegion['transform'],
   layout: ReturnType<typeof computeQuickEditSceneLayout>,
@@ -646,7 +743,8 @@ function ZoomPreviewContext(props: {
   disabled: boolean;
 }) {
   const { controls, edit, disabled } = props;
-  if (controls.tool === 'position')
+  if (controls.tool === 'position') {
+    if (controls.fixedKeyedZoomArea) return null;
     return (
       <div data-ui="gallery.videoReview.previewMode">
         <SegmentedRow<'area' | 'result'>
@@ -665,6 +763,7 @@ function ZoomPreviewContext(props: {
         />
       </div>
     );
+  }
   if (controls.tool !== 'focus') return null;
   const depth = edit.region.depthOfField ?? DEFAULT_QUICK_EDIT_DEPTH;
   return (
@@ -695,6 +794,7 @@ function ZoomPreviewHeading(props: {
   controls: ReturnType<typeof usePreviewToolSelection>;
 }) {
   const { controls } = props;
+  if (controls.fixedKeyedZoomArea) return null;
   return (
     <div className="min-w-0 sniptale-parameter-stack">
       {!controls.overlay && controls.tool === 'position' && (
@@ -815,13 +915,9 @@ function ZoomPreviewFeedback(props: {
 }) {
   return (
     <>
-      {props.status === 'unavailable' || props.status === 'loading' ? (
+      {props.status === 'unavailable' ? (
         <p role="status" className="text-xs text-[var(--sniptale-color-text-muted)]">
-          {translate(
-            props.status === 'unavailable'
-              ? 'gallery.videoReview.zoomPreviewUnavailable'
-              : 'gallery.videoReview.zoomPreviewLoading'
-          )}
+          {translate('gallery.videoReview.zoomPreviewUnavailable')}
         </p>
       ) : null}
       {props.status === 'failed' || props.imageFailed ? (
@@ -841,17 +937,28 @@ function ZoomPreviewFeedback(props: {
   );
 }
 
+function useZoomPreviewOutput({
+  source,
+  canvas,
+  background,
+  windowHeader,
+}: Parameters<typeof computeQuickEditSceneSize>[0]) {
+  return useMemo(() => {
+    const size = computeQuickEditSceneSize({ source, canvas, background, windowHeader });
+    const width = Math.max(1, Math.min(PREVIEW_WIDTH_PX, Math.round(size.width) || 1));
+    const height = Math.max(1, Math.round((width * (size.height || 1)) / Math.max(1, size.width)));
+    return { width, height };
+  }, [source, canvas, background, windowHeader]);
+}
+
 /** Memoizes the inspector viewport and source/window projection as one consistent scene. */
 function useZoomPreviewGeometry(
   { source, canvas, background, windowHeader }: Parameters<typeof computeQuickEditSceneSize>[0],
   camera: QuickEditZoomRegion['transform']
 ) {
+  const output = useZoomPreviewOutput({ source, canvas, background, windowHeader });
   return useMemo(() => {
-    const size = computeQuickEditSceneSize({ source, canvas, background, windowHeader });
-    const width = Math.max(1, Math.min(PREVIEW_WIDTH_PX, Math.round(size.width) || 1));
-    const height = Math.max(1, Math.round((width * (size.height || 1)) / Math.max(1, size.width)));
-    const output = { width, height };
-    const previewScale = width / Math.max(1, canvas?.width ?? source.width);
+    const previewScale = output.width / Math.max(1, canvas?.width ?? source.width);
     return {
       output,
       previewScale,
@@ -865,5 +972,5 @@ function useZoomPreviewGeometry(
         camera,
       }),
     };
-  }, [source, canvas, background, windowHeader, camera]);
+  }, [source, canvas, background, windowHeader, camera, output]);
 }

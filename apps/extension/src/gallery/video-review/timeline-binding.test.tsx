@@ -6,11 +6,12 @@ import {
 } from '../../features/video/review/document';
 import { withReviewTrackEnabled } from '../../features/video/review/advanced/track-controls';
 import { createHash } from 'node:crypto';
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { VideoWorkspaceSnapshot } from '../../composition/persistence/review-workspaces/contracts';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
 import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
 import { createVideoReviewSession } from '../../workflows/video-review/session';
 import type { LoadedReview } from './use-session';
@@ -24,6 +25,11 @@ import {
 } from './playback-presentation-clock';
 import { translate, getCurrentLocale } from '../../platform/i18n';
 import type { EffectBundleCatalogEntry } from '../../features/video/project/effect-bundle/catalog';
+
+vi.mock('../../ui/effect-catalog-preview', () => ({
+  EffectCatalogPreview: () => null,
+  EffectCatalogPreviewProvider: ({ children }: { children: ReactNode }) => children,
+}));
 
 const catalogFixture = await vi.hoisted(async (): Promise<EffectBundleCatalogEntry> => {
   const { createHash } = await import('node:crypto');
@@ -81,11 +87,16 @@ const catalogFixture = await vi.hoisted(async (): Promise<EffectBundleCatalogEnt
     ],
   };
 });
+const catalogState = vi.hoisted(() => ({
+  items: [] as Array<{ status: 'ready'; entry: EffectBundleCatalogEntry }>,
+  reload: vi.fn(),
+}));
+catalogState.items = [{ status: 'ready', entry: catalogFixture }];
 vi.mock('./use-annotation-effects-catalog', () => ({
   useReviewAnnotationCatalog: () => ({
-    items: [{ status: 'ready', entry: catalogFixture }],
+    items: catalogState.items,
     phase: 'ready',
-    reload: vi.fn(),
+    reload: catalogState.reload,
   }),
 }));
 
@@ -93,6 +104,7 @@ vi.mock('./use-annotation-effects-catalog', () => ({
 vi.mock('./timeline', () => ({
   ReviewTimeline: (props: Parameters<typeof import('./timeline').ReviewTimeline>[0]) => (
     <>
+      {props.trackControls}
       {props.tools}
       {(['keyboard', 'mouse'] as const).map((family) => (
         <button
@@ -199,6 +211,7 @@ function BindingHarness({
   beforeAction,
   onState,
   onAdd,
+  onAddText,
   failure,
   clock,
   commands,
@@ -207,6 +220,7 @@ function BindingHarness({
   beforeAction?: (action: () => void) => void;
   onState(state: ReturnType<typeof useReviewEditorState>): void;
   onAdd?: ReturnType<typeof useReviewEditorState>['annotationEffects']['add'];
+  onAddText?: ReturnType<typeof useReviewEditorState>['annotationEffects']['addText'];
   failure?: ReturnType<typeof useReviewEditorState>['annotationEffects']['failure'];
   clock?: ReviewPlaybackPresentationClock;
   commands?: ReviewCommandPort;
@@ -218,10 +232,11 @@ function BindingHarness({
       <ReviewTimelineBinding
         commands={commands ?? state.commands}
         annotationEffects={
-          onAdd
+          onAdd || onAddText
             ? {
                 ...state.annotationEffects,
-                add: onAdd,
+                ...(onAdd ? { add: onAdd } : {}),
+                ...(onAddText ? { addText: onAddText } : {}),
                 failure: failure ?? state.annotationEffects.failure,
               }
             : state.annotationEffects
@@ -322,10 +337,11 @@ it('captures annotation insertion from the live result clock after the toolbar r
         )!
         .click()
     );
-    const option = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+    const option = [...dialog.querySelectorAll<HTMLButtonElement>('[data-preset-value]')].find(
       (node) => node.textContent === catalogFixture.label[getCurrentLocale()]
     )!;
-    await act(async () => option.click());
+    resultTime = 7;
+    await act(async () => option.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
     expect(add).toHaveBeenCalledWith(
       expect.objectContaining({ start: 3.5, timeDomain: 'result' }),
       expect.objectContaining({ position: expect.objectContaining({ resultTime: 3.5 }) })
@@ -379,11 +395,11 @@ it('inserts annotations immediately, retries refusal and ignores a replaced sour
       );
     const choose = async () => {
       await act(async () => trigger().click());
-      const choice = [...dialog.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+      const choice = [...dialog.querySelectorAll<HTMLButtonElement>('[data-preset-value]')].find(
         (node) => node.textContent === catalogFixture.label[getCurrentLocale()]
       )!;
       expect(choice).not.toBeNull();
-      await act(async () => choice.click());
+      await act(async () => choice.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
     };
     await render();
     await act(async () =>
@@ -394,7 +410,7 @@ it('inserts annotations immediately, retries refusal and ignores a replaced sour
         .click()
     );
     await act(async () => current?.setSelection({ kind: 'range', start: 2, end: 3 }));
-    expect(trigger().getAttribute('aria-haspopup')).toBe('listbox');
+    expect(trigger().getAttribute('aria-expanded')).toBe('false');
     await choose();
     expect(add).toHaveBeenCalledTimes(1);
     expect(loaded.session.getSnapshot().snapshot.workspace.history).toHaveLength(0);
@@ -751,11 +767,11 @@ it('admits track changes and falls back after disabling or replacing the source'
     expect(annotation()).toBeNull();
     await act(async () => select('annotationEffects').click());
     await act(async () => annotation()!.click());
-    expect(annotation()?.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(annotation()?.getAttribute('aria-expanded')).toBe('true');
     hold = true;
     await act(async () => select('zoom').click());
     expect(select('annotationEffects').getAttribute('aria-pressed')).toBe('true');
-    expect(annotation()?.getAttribute('aria-haspopup')).toBe('listbox');
+    expect(annotation()?.getAttribute('aria-expanded')).toBe('true');
     await act(async () => continuation?.());
     expect(select('zoom').getAttribute('aria-pressed')).toBe('true');
     expect(annotation()).toBeNull();
@@ -882,6 +898,861 @@ it('keeps newer navigation when an attachment publishes its captured selection',
   } finally {
     await act(async () => root.unmount());
     await loaded.session.dispose();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('filters Gallery picker choices and routes imported add, Add text, and catalog reload', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const baseDoc = catalogFixture.documents[0]!;
+  const makeDoc = (id: string, label: string, enabled?: boolean) => ({
+    ...baseDoc,
+    id,
+    ...(enabled === undefined ? {} : { enabled }),
+    presentation: { label: { en: label, ru: label }, duration: 3 },
+  });
+  const previous = catalogState.items;
+  catalogState.reload.mockClear();
+  catalogState.items = [
+    {
+      status: 'ready',
+      entry: {
+        ...catalogFixture,
+        source: 'builtin',
+        documents: [
+          makeDoc('sniptale-leader-labels', 'Callout'),
+          makeDoc('sniptale-arrow', 'Arrow'),
+          makeDoc('sniptale-chapters', 'Chapter'),
+          makeDoc('sniptale-title', 'Title'),
+          makeDoc('sniptale-lower-third', 'Name and role'),
+          makeDoc('sniptale-frame', 'Hidden Frame'),
+          makeDoc('sniptale-corners', 'Hidden Corners'),
+        ],
+      },
+    },
+    {
+      status: 'ready',
+      entry: {
+        ...catalogFixture,
+        packId: 'imported-pack',
+        source: 'sniptale-animation',
+        documents: [
+          makeDoc('custom-imported-badge', 'Imported Badge', true),
+          makeDoc('disabled-imported-badge', 'Disabled Imported', false),
+        ],
+      },
+    },
+  ];
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = resource('picker-filter');
+  const add = vi
+    .fn<ReturnType<typeof useReviewEditorState>['annotationEffects']['add']>()
+    .mockResolvedValue(null);
+  const addText = vi.fn<ReturnType<typeof useReviewEditorState>['annotationEffects']['addText']>();
+  const render = () =>
+    act(async () =>
+      root.render(
+        <BindingHarness loaded={loaded} onState={() => {}} onAdd={add} onAddText={addText} />
+      )
+    );
+  try {
+    await render();
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          '[data-review-header-track="annotationEffects"] [data-review-track-select]'
+        )!
+        .click()
+    );
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.annotationEffectsAdd')}"]`
+        )!
+        .click()
+    );
+    const options = [...dialog.querySelectorAll<HTMLButtonElement>('[data-preset-value]')];
+    const labels = options.map((node) => node.textContent);
+    expect(labels).toEqual([
+      'Callout',
+      'Arrow',
+      'Chapter',
+      'Title',
+      'Name and role',
+      'Imported Badge',
+    ]);
+    await act(async () =>
+      options
+        .find((node) => node.textContent === 'Imported Badge')!
+        .dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    );
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({
+        catalog: expect.objectContaining({
+          packId: 'imported-pack',
+          source: 'sniptale-animation',
+        }),
+        documentId: 'custom-imported-badge',
+      }),
+      expect.anything()
+    );
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.annotationTextAdd')}"]`
+        )!
+        .click()
+    );
+    expect(addText).toHaveBeenCalledWith(
+      { kind: 'range', start: 0, end: 3 },
+      translate('gallery.videoReview.annotationTextStarter'),
+      expect.anything()
+    );
+    catalogState.items = [
+      {
+        status: 'ready',
+        entry: {
+          ...catalogFixture,
+          source: 'builtin',
+          documents: [makeDoc('sniptale-frame', 'Hidden Frame')],
+        },
+      },
+    ];
+    await render();
+    await act(async () =>
+      dialog
+        .querySelector<HTMLButtonElement>(
+          `[aria-label="${translate('gallery.videoReview.retry')}"]`
+        )!
+        .click()
+    );
+    expect(catalogState.reload).toHaveBeenCalledTimes(1);
+  } finally {
+    catalogState.items = previous;
+    catalogState.reload.mockClear();
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('gates excluded-track + menu items by availability, preserves order, and re-enables tracks', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = resource('excluded-tracks-gating');
+  let current: ReturnType<typeof useReviewEditorState> | undefined;
+  const setTrackVisibility = vi.fn();
+  const webcamToggle = vi.fn();
+
+  function GatingHarness(options: {
+    hasWebcamAttached: boolean;
+    webcamAvailable: boolean;
+    hasAudioCodec: boolean;
+    hasCursorMotion: boolean;
+    hasAnnotationEffects: boolean;
+    hasText: boolean;
+  }) {
+    const state = useReviewEditorState(loaded);
+    current = state;
+    const { webcam: _unusedWebcam, ...baseAdvanced } = state.advanced;
+    const attachedWebcam = createQuickEditWebcam(
+      'project-asset:cam',
+      { width: 160, height: 90 },
+      { width: 640, height: 360 }
+    );
+    const effectiveAdvanced = {
+      ...baseAdvanced,
+      ui: {
+        ...state.advanced.ui,
+        tracks: {
+          actions: false,
+          audio: false,
+          keyboard: false,
+          mouse: false,
+          webcam: false,
+          zoom: false,
+          cursorMotion: false,
+          originalAudio: false,
+          annotationEffects: false,
+          text: false,
+          voiceover: false,
+          music: false,
+        },
+      },
+      ...(options.hasWebcamAttached ? { webcam: attachedWebcam } : {}),
+    };
+    return (
+      <ReviewTimelineBinding
+        commands={state.commands}
+        annotationSourceId={state.snapshot.snapshot.workspace.sourceAssetId}
+        annotationToolCancellation={state.annotationToolCancellation}
+        effectSnapshots={[]}
+        {...(options.hasCursorMotion ? { cursorMotion: {} as never } : {})}
+        {...(options.hasAnnotationEffects ? { annotationEffects: state.annotationEffects } : {})}
+        {...(options.hasText
+          ? { text: {} as never, onOpenText: vi.fn(), onSelectText: vi.fn() }
+          : {})}
+        webcam={
+          {
+            available: options.webcamAvailable,
+            camera: options.hasWebcamAttached ? effectiveAdvanced.webcam : null,
+            toggle: webcamToggle,
+          } as never
+        }
+        editing={{
+          ...state.editing,
+          exporter: {
+            ...state.editing.exporter,
+            index: {
+              duration: 4,
+              boundaries: [],
+              audioCodec: options.hasAudioCodec ? 'opus' : null,
+            } as never,
+          },
+        }}
+        edits={state.snapshot.document.edits}
+        annotations={state.snapshot.document.annotations}
+        source={state.source}
+        busy={false}
+        composerBusy={false}
+        selection={state.selection}
+        setSelection={state.setSelection}
+        advanced={effectiveAdvanced}
+        resultDuration={state.timeline.resultDuration}
+        outputTime={state.timeline.outputTime}
+        toOutputTime={state.timeline.toOutputTime}
+        onCutPlacement={vi.fn()}
+        setTrackVisibility={setTrackVisibility}
+        setMode={state.setMode}
+        telemetryAvailable={false}
+        time={state.time}
+        playing={state.playing}
+        markers={[]}
+        selectedTelemetryRef={undefined}
+        zoom={state.zoom}
+        audio={state.audio}
+        audioState={state.advanced.audio}
+        onImportAudioFile={vi.fn()}
+        onPrepareImportAudioFile={vi.fn()}
+        onRecordVoiceover={vi.fn()}
+        onMarker={vi.fn()}
+        onClearSelection={vi.fn()}
+        selectedObject={false}
+        onComment={vi.fn()}
+        onSeek={state.seek}
+        onPlay={state.play}
+        onPause={state.pause}
+        onOpenExport={vi.fn()}
+      />
+    );
+  }
+
+  const plus = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]')!;
+  const menuLabels = () =>
+    Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
+      )
+    ).map((node) => node.textContent);
+
+  try {
+    // Minimal availability: no attached webcam, no audioCodec, no cursorMotion, no annotationEffects, no text.
+    await act(async () =>
+      root.render(
+        <GatingHarness
+          hasWebcamAttached={false}
+          webcamAvailable
+          hasAudioCodec={false}
+          hasCursorMotion={false}
+          hasAnnotationEffects={false}
+          hasText={false}
+        />
+      )
+    );
+    await act(async () => plus().click());
+    expect(menuLabels()).toEqual([
+      translate('gallery.videoReview.historyKeyboard'),
+      translate('gallery.videoReview.historyMouse'),
+      translate('gallery.videoReview.zoomTrack'),
+      translate('gallery.videoReview.audioVoiceover'),
+      translate('gallery.videoReview.audioMusic'),
+    ]);
+    // Close before re-render.
+    await act(async () => plus().click());
+
+    // Full availability: all excluded available tracks listed in REVIEW_TRACK_ORDER (never source).
+    await act(async () =>
+      root.render(
+        <GatingHarness
+          hasWebcamAttached
+          webcamAvailable
+          hasAudioCodec
+          hasCursorMotion
+          hasAnnotationEffects
+          hasText
+        />
+      )
+    );
+    await act(async () => plus().click());
+    expect(menuLabels()).toEqual([
+      translate('gallery.videoReview.historyKeyboard'),
+      translate('gallery.videoReview.historyMouse'),
+      translate('gallery.videoReview.webcam'),
+      translate('gallery.videoReview.zoomTrack'),
+      translate('gallery.videoReview.cursorMotionTrack'),
+      translate('gallery.videoReview.audioOriginal'),
+      translate('gallery.videoReview.annotationEffects'),
+      translate('gallery.videoReview.textTrack'),
+      translate('gallery.videoReview.audioVoiceover'),
+      translate('gallery.videoReview.audioMusic'),
+    ]);
+
+    // Selecting Webcam calls setTrackVisibility('webcam', true) without invoking webcam.toggle().
+    const webcamItem = Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
+      )
+    ).find((node) => node.textContent === translate('gallery.videoReview.webcam'))!;
+    await act(async () => webcamItem.click());
+    expect(setTrackVisibility).toHaveBeenCalledExactlyOnceWith('webcam', true);
+    expect(webcamToggle).not.toHaveBeenCalled();
+    expect(current).toBeDefined();
+  } finally {
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+async function createTwoExcludedReview(id: string) {
+  const loaded = resource(id, false);
+  await loaded.session.setTrackControl('audio', { enabled: true });
+  await loaded.session.setTrackControl('annotationEffects', { enabled: false });
+  return loaded;
+}
+
+function holdTrackControls(loaded: LoadedReview) {
+  const gates: Array<() => void> = [];
+  const original = loaded.session.setTrackControl;
+  vi.spyOn(loaded.session, 'setTrackControl').mockImplementation(async (...args) => {
+    await new Promise<void>((resolve) => {
+      gates.push(resolve);
+    });
+    return original(...args);
+  });
+  return {
+    releaseNext: () => {
+      const next = gates.shift();
+      if (!next) throw new Error('Expected a held track control write.');
+      next();
+    },
+    releaseAll: () => {
+      while (gates.length > 0) gates.shift()?.();
+    },
+  };
+}
+
+it('preserves sibling trackSettings focus when a held + visibility write completes 2->1', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = await createTwoExcludedReview('sibling-focus-held');
+  const barrier = holdTrackControls(loaded);
+  const plus = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menuItems = () =>
+    Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
+      )
+    );
+  try {
+    await act(async () => root.render(<BindingHarness loaded={loaded} onState={() => {}} />));
+    expect(plus()).not.toBeNull();
+    await act(async () => plus()!.click());
+    expect(menuItems()).toHaveLength(2);
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    // Simulate Shift+Tab from + to adjacent Track Settings while the visibility write is held.
+    settings().focus();
+    expect(document.activeElement).toBe(settings());
+
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true)
+      );
+    });
+    expect(plus()).not.toBeNull();
+    expect(document.activeElement).toBe(settings());
+  } finally {
+    barrier.releaseAll();
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hands off focus to trackSettings after queued + visibility writes settle in 2->1->0 order', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = await createTwoExcludedReview('queued-two-to-zero');
+  const barrier = holdTrackControls(loaded);
+  const plus = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menuItems = () =>
+    Array.from(
+      dialog.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.trackControlsAddMenu"] [role="menuitem"]'
+      )
+    );
+  try {
+    await act(async () => root.render(<BindingHarness loaded={loaded} onState={() => {}} />));
+    expect(plus()).not.toBeNull();
+    await act(async () => plus()!.click());
+    expect(menuItems()).toHaveLength(2);
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    // Reopen + while the first write is held and queue the second excluded track.
+    await act(async () => plus()!.click());
+    expect(menuItems()).toHaveLength(2);
+    await act(async () => menuItems()[1]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true)
+      );
+    });
+    expect(plus()).not.toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(
+          loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.annotationEffects
+        ).toBe(true)
+      );
+    });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(settings());
+  } finally {
+    barrier.releaseAll();
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps surviving excluded track keyboard reachable when held A settles while + menu is reopened', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = await createTwoExcludedReview('held-reopen-open-menu');
+  const barrier = holdTrackControls(loaded);
+  const plus = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const menu = () =>
+    dialog.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackControlsAddMenu"]');
+  const menuItems = () =>
+    Array.from(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  const key = (target: HTMLElement, value: string) =>
+    act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true }));
+    });
+  try {
+    await act(async () => root.render(<BindingHarness loaded={loaded} onState={() => {}} />));
+    expect(plus()).not.toBeNull();
+    await key(plus()!, 'ArrowDown');
+    expect(menuItems()).toHaveLength(2);
+    await act(async () => menuItems()[0]!.click());
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    // Reopen + via keyboard while A's visibility write is held pending; focus is on A.
+    await key(plus()!, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    expect(menuItems()).toHaveLength(2);
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    // Settle A without choosing B: surviving item B owns focus instead of old settlement focusing +.
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true)
+      );
+    });
+    expect(menu()).not.toBeNull();
+    expect(menuItems()).toHaveLength(1);
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    // Escape dismisses cleanly to + and ArrowDown reopens reliably onto B.
+    await key(menuItems()[0]!, 'Escape');
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+    await key(plus()!, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menuItems()[0]);
+  } finally {
+    barrier.releaseAll();
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps focus on body after blank outside dismissal of + menu with held 2->1 and 1->0 writes', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const blank = document.createElement('div');
+  document.body.append(blank);
+  const root = createRoot(dialog);
+  const loaded = await createTwoExcludedReview('blank-outside-dismiss-held');
+  const barrier = holdTrackControls(loaded);
+  const plus = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const menu = () =>
+    dialog.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackControlsAddMenu"]');
+  const menuItems = () =>
+    Array.from(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  try {
+    await act(async () => root.render(<BindingHarness loaded={loaded} onState={() => {}} />));
+    expect(plus()).not.toBeNull();
+
+    // 2 -> 1: activate first track, reopen +, click blank non-focusable element outside menu, then settle.
+    await act(async () => plus()!.click());
+    expect(menuItems()).toHaveLength(2);
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => plus()!.click());
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    expect(blank.isConnected).toBe(true);
+    await act(async () => {
+      blank.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true)
+      );
+    });
+    expect(plus()).not.toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    // 1 -> 0: next activation still works; reopen +, click blank element outside menu, then settle final track.
+    await act(async () => plus()!.click());
+    expect(menuItems()).toHaveLength(1);
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => plus()!.click());
+    expect(menu()).not.toBeNull();
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    expect(blank.isConnected).toBe(true);
+    await act(async () => {
+      blank.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(
+          loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.annotationEffects
+        ).toBe(true)
+      );
+    });
+    expect(plus()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  } finally {
+    barrier.releaseAll();
+    blank.remove();
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('reacquires trackSettings focus on + ArrowDown reopen unless re-dismissed', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const blank = document.createElement('div');
+  document.body.append(blank);
+  const root = createRoot(dialog);
+  const loaded = await createTwoExcludedReview('reenter-intent-held');
+  const barrier = holdTrackControls(loaded);
+  const plus = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menu = () =>
+    dialog.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackControlsAddMenu"]');
+  const menuItems = () =>
+    Array.from(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  const key = (target: HTMLElement, value: string) =>
+    act(async () => {
+      target.dispatchEvent(new KeyboardEvent('keydown', { key: value, bubbles: true }));
+    });
+  try {
+    await act(async () => root.render(<BindingHarness loaded={loaded} onState={() => {}} />));
+    expect(plus()).not.toBeNull();
+
+    // 2 -> 1: dismiss outside, reopen + via ArrowDown, then dismiss outside again before settlement.
+    await act(async () => plus()!.click());
+    expect(menuItems()).toHaveLength(2);
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    expect(blank.isConnected).toBe(true);
+    await act(async () => {
+      blank.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      plus()?.blur();
+    });
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => plus()!.focus());
+    await key(plus()!, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    expect(menuItems()).toHaveLength(2);
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    await act(async () => {
+      blank.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true)
+      );
+    });
+    expect(plus()).not.toBeNull();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+
+    // 1 -> 0: dismiss outside, reopen + via ArrowDown onto last item, then settle to Track settings.
+    await act(async () => plus()!.click());
+    expect(menuItems()).toHaveLength(1);
+    await act(async () => menuItems()[0]!.click());
+    expect(document.activeElement).toBe(plus());
+
+    expect(blank.isConnected).toBe(true);
+    await act(async () => {
+      blank.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }));
+      plus()?.blur();
+    });
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => plus()!.focus());
+    await key(plus()!, 'ArrowDown');
+    expect(menu()).not.toBeNull();
+    expect(menuItems()).toHaveLength(1);
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(
+          loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.annotationEffects
+        ).toBe(true)
+      );
+    });
+    expect(plus()).toBeNull();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(settings());
+  } finally {
+    barrier.releaseAll();
+    blank.remove();
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hands off to trackSettings after Tab dismiss and return to closed + during held final write', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  const dialog = document.createElement('dialog');
+  dialog.open = true;
+  dialog.dataset['ui'] = 'gallery.videoReview.dialog';
+  document.body.append(dialog);
+  const root = createRoot(dialog);
+  const loaded = resource('tab-reenter-closed-plus-held', false);
+  await loaded.session.setTrackControl('audio', { enabled: true });
+  const barrier = holdTrackControls(loaded);
+  const plus = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackControlsAdd"]');
+  const settings = () =>
+    dialog.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.trackSettings"]')!;
+  const menu = () =>
+    dialog.querySelector<HTMLElement>('[data-ui="gallery.videoReview.trackControlsAddMenu"]');
+  const menuItems = () =>
+    Array.from(menu()?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []);
+  try {
+    await act(async () => root.render(<BindingHarness loaded={loaded} onState={() => {}} />));
+    expect(plus()).not.toBeNull();
+
+    // Hold final track re-enable (1 -> 0) and reopen + menu.
+    await act(async () => plus()!.click());
+    expect(menuItems()).toHaveLength(1);
+    await act(async () => menuItems()[0]!.click());
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => plus()!.click());
+    expect(menu()).not.toBeNull();
+    expect(menuItems()).toHaveLength(1);
+    expect(document.activeElement).toBe(menuItems()[0]);
+
+    // Dismiss via Shift+Tab, model native traversal to Track settings then back to closed +.
+    await act(async () => {
+      menuItems()[0]!.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true })
+      );
+    });
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => settings().focus());
+    expect(document.activeElement).toBe(settings());
+
+    await act(async () => plus()!.focus());
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(plus());
+
+    await act(async () => {
+      barrier.releaseNext();
+      await vi.waitFor(() =>
+        expect(loaded.session.getSnapshot().snapshot.workspace.advanced.ui.tracks.zoom).toBe(true)
+      );
+    });
+    expect(plus()).toBeNull();
+    expect(menu()).toBeNull();
+    expect(document.activeElement).toBe(settings());
+  } finally {
+    barrier.releaseAll();
+    await act(async () => root.unmount());
+    await loaded.session.dispose();
+    dialog.remove();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }

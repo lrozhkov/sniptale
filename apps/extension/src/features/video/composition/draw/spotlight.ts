@@ -6,6 +6,8 @@ import {
   type SceneSpotlightFrame,
 } from '../scene-spotlight';
 import type { RenderCanvasLease, RenderResources } from '../canvas/render-resources';
+import { buildSpotlightCoverageTable } from '../canvas/gpu-preview-spotlight';
+import type { GpuPreviewSpotlightDimSource } from '../canvas/gpu-preview-types';
 import { projectQuickEditPoint, type QuickEditHomography } from '../motion/spatial-geometry';
 import { drawEdgePaddedBlur } from '../canvas/edge-padded-blur';
 import { drawSceneLens } from './scene-lens';
@@ -122,7 +124,7 @@ function maskCanvas(
   };
 }
 
-type SceneSpotlightMasks = {
+export type SceneSpotlightMasks = {
   dim: HTMLCanvasElement;
   blur: HTMLCanvasElement;
   radius: number;
@@ -133,6 +135,78 @@ type SceneSpotlightMasks = {
     blur: { key: string; revision: object };
   };
 };
+
+/** Compositor-only single radius-zero dim aperture material without a blur alias. */
+export type SceneSpotlightGpuDimMask = {
+  kind: 'gpu-dim';
+  dim: GpuPreviewSpotlightDimSource;
+  radius: 0;
+  dispose(): void;
+  cache?: {
+    dim: { key: string; revision: object };
+  };
+};
+
+export type SceneSpotlightMaterial = SceneSpotlightMasks | SceneSpotlightGpuDimMask;
+
+/** Produces a typed GPU dim aperture for a single radius-zero dim spotlight; other modes stay stock. */
+export function createSceneSpotlightGpuDimMaterial(
+  output: { width: number; height: number },
+  frames: readonly SceneSpotlightLayer[],
+  resources?: RenderResources
+): SceneSpotlightMaterial {
+  const single = frames.length === 1 ? frames[0] : undefined;
+  const radius = Math.max(0, ...frames.map((frame) => frame.blur));
+  if (!single || single.dim <= 0 || radius !== 0)
+    return createSceneSpotlightMasks(output, frames, resources);
+  const aperture = maskCanvas(output, 'spotlight.hole', resources);
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    aperture.release();
+  };
+  try {
+    rasterizeMaskOpening(
+      aperture,
+      single.opening,
+      single.radius,
+      sceneSpotlightOpeningClip(single, single.clip),
+      sceneSpotlightNeedsClip(single, single.clip),
+      single.projection
+    );
+    const width = aperture.canvas.width;
+    const height = aperture.canvas.height;
+    const bounds = maskOpeningBounds(single, width, height);
+    const region =
+      bounds && (!bounds.width || !bounds.height)
+        ? { x: 0, y: 0, width: 0, height: 0 }
+        : (bounds ?? { x: 0, y: 0, width, height });
+    const { table, lutBytes, outside } = buildSpotlightCoverageTable(
+      single.dim,
+      single.blend?.weight ?? 1,
+      region
+    );
+    return {
+      kind: 'gpu-dim',
+      dim: {
+        kind: 'spotlight-dim',
+        width,
+        height,
+        aperture: aperture.canvas,
+        region,
+        table,
+        lutBytes,
+        outside,
+      },
+      radius: 0,
+      dispose,
+    };
+  } catch (error) {
+    dispose();
+    throw error;
+  }
+}
 
 /** Rasterizes union coverage in bounded tiles; callers dispose both returned masks. */
 export function createSceneSpotlightMasks(
@@ -196,6 +270,7 @@ export function createSceneSpotlightMasks(
           single.projection
         );
       const openingBounds = single ? maskOpeningBounds(single, width, height) : null;
+      if (single && radius === 0) fillMaskAlpha(blur.context, width, height, 0);
       if (single && openingBounds) {
         const weight = single.blend?.weight ?? 1;
         fillMaskAlpha(
@@ -204,12 +279,13 @@ export function createSceneSpotlightMasks(
           height,
           Math.round(255 * Math.max(0, single.dim * weight))
         );
-        fillMaskAlpha(
-          blur.context,
-          width,
-          height,
-          radius ? Math.round((255 * Math.max(0, single.blur * weight)) / radius) : 0
-        );
+        if (radius !== 0)
+          fillMaskAlpha(
+            blur.context,
+            width,
+            height,
+            radius ? Math.round((255 * Math.max(0, single.blur * weight)) / radius) : 0
+          );
       }
       for (let y = 0; y < height; y += tileHeight)
         for (let x = 0; x < width; x += tileWidth) {
@@ -221,8 +297,10 @@ export function createSceneSpotlightMasks(
           };
           if (single) {
             const region = openingBounds ? intersectMaskTile(tile, openingBounds) : tile;
-            if (region.width && region.height)
-              paintSingleMaskTile(dim.context, blur.context, hole, single, radius, region);
+            if (region.width && region.height) {
+              if (radius === 0) paintSingleDimMaskTile(dim.context, hole, single, region);
+              else paintSingleMaskTile(dim.context, blur.context, hole, single, radius, region);
+            }
           } else if (prefix)
             paintMaskTile(dim.context, blur.context, hole, frames, groups, prefix, radius, tile);
         }
@@ -313,6 +391,23 @@ function paintSingleMaskTile(
     writeSpotlightCoverage(dimPixels, blurPixels, pixel, dimCoverage, blurCoverage, radius);
   }
   publishSpotlightPixels(dim, blur, dimPixels, blurPixels, tile);
+}
+
+function paintSingleDimMaskTile(
+  dim: CanvasRenderingContext2D,
+  hole: RenderCanvasLease,
+  frame: SceneSpotlightLayer,
+  tile: SceneSpotlightRect
+) {
+  const opening = hole.context.getImageData(tile.x, tile.y, tile.width, tile.height).data;
+  const dimPixels = dim.createImageData(tile.width, tile.height);
+  const pixels = dimPixels.data;
+  for (let pixel = 3; pixel < pixels.length; pixel += 4) {
+    const outside = 1 - opening[pixel]! / 255;
+    const dimCoverage = Math.max(0, frame.dim * (frame.blend?.weight ?? 1) * outside);
+    pixels[pixel] = Math.round(255 * dimCoverage);
+  }
+  dim.putImageData(dimPixels, tile.x, tile.y);
 }
 
 function rasterizeMaskOpening(

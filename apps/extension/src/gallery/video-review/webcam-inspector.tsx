@@ -2,6 +2,11 @@ import type { ReactNode } from 'react';
 import type { ReviewInspectorSection } from './inspector-sections';
 import { isCameraShadowDirection } from '../../features/video/project/camera/shadow-direction';
 import { ReviewWebcamCropPreview } from './webcam-crop-preview';
+import { ReviewWebcamShiftPreview } from './webcam-shift-preview';
+import {
+  CAMERA_SPLIT_RATIOS,
+  type CameraSplitSide,
+} from '../../features/video/project/camera/split';
 import {
   Palette,
   Clock3,
@@ -64,6 +69,8 @@ export function ReviewWebcamInspector({
 }) {
   const camera = editor.camera;
   if (!camera) return null;
+  const hideRange = editor.hideRange ?? (editor.authoredHiddenRanges ? null : range);
+  const positionTime = editor.addPositionTime;
   const actions = reviewInspectorActions(
     <>
       {!editor.hidden ? (
@@ -72,9 +79,9 @@ export function ReviewWebcamInspector({
             label={translate('gallery.videoReview.webcamAddPosition')}
             className={`${reviewTextButtonClassName} !w-full justify-start`}
             disabled={
-              editor.time < 0.001 ||
-              editor.time >= editor.duration ||
-              camera.positions.length >= 512
+              positionTime < 0.001 ||
+              positionTime >= (editor.authoredPositionDuration ?? editor.duration) ||
+              (editor.authoredPositions ?? camera.positions).length >= 512
             }
             onClick={editor.addPosition}
           >
@@ -84,16 +91,17 @@ export function ReviewWebcamInspector({
           <ReviewButton
             label={translate('gallery.videoReview.webcamHideRange')}
             className={`${reviewTextButtonClassName} !w-full justify-start`}
-            disabled={!range || !editor.canHide(range)}
+            disabled={!hideRange || !editor.canHide(hideRange)}
             title={
-              !range
+              !hideRange
                 ? translate('gallery.videoReview.webcamSelectRange')
-                : !editor.canHide(range)
+                : !editor.canHide(hideRange)
                   ? translate('gallery.videoReview.webcamHideConflict')
                   : undefined
             }
             onClick={() => {
-              if (range) editor.hide(range);
+              if (editor.hideRange) editor.addHidden();
+              else if (hideRange) editor.hide(hideRange);
             }}
           >
             <EyeOff size={15} aria-hidden="true" />
@@ -205,7 +213,7 @@ function WebcamLayout({ editor }: { editor: Editor }) {
         value={position?.id ?? 'base'}
         options={[
           { value: 'base', label: translate('gallery.videoReview.webcamBasePosition') },
-          ...camera.positions.map((item, i) => ({
+          ...(editor.authoredPositions ?? camera.positions).map((item, i) => ({
             value: item.id,
             label: `${i + 1} · ${formatPreciseTime(item.time)}`,
           })),
@@ -232,6 +240,16 @@ function WebcamLayout({ editor }: { editor: Editor }) {
             editor.setSplit(side === 'docked' ? null : side);
         }}
       />
+      {editor.split ? (
+        <SegmentedRow
+          label={translate('gallery.videoReview.webcamSplitRatio')}
+          ariaLabel={translate('gallery.videoReview.webcamSplitRatio')}
+          columns={3}
+          value={editor.splitFraming.ratio}
+          options={CAMERA_SPLIT_RATIOS.map((ratio) => ({ value: ratio, label: ratio }))}
+          onChange={editor.setSplitRatio}
+        />
+      ) : null}
       {editor.split ? (
         <SelectField
           className={reviewSelectFieldClassName}
@@ -269,15 +287,9 @@ function WebcamLayout({ editor }: { editor: Editor }) {
 function WebcamTiming({ editor }: { editor: Editor }) {
   const camera = editor.camera!;
   const position = editor.selectedPosition;
-  const index = position ? camera.positions.findIndex((item) => item.id === position.id) : -1;
-  const updatePosition = (patch: Partial<NonNullable<Editor['selectedPosition']>>) => {
-    if (position)
-      editor.patch({
-        positions: camera.positions.map((item) =>
-          item.id === position.id ? { ...item, ...patch } : item
-        ),
-      });
-  };
+  const positions = editor.authoredPositions ?? camera.positions;
+  const duration = editor.authoredPositionDuration ?? editor.duration;
+  const index = position ? positions.findIndex((item) => item.id === position.id) : -1;
   return (
     <div className="sniptale-parameter-stack">
       <div title={translate('gallery.videoReview.webcamOffsetHint')}>
@@ -300,8 +312,8 @@ function WebcamTiming({ editor }: { editor: Editor }) {
           <ReviewNumberRow
             label={translate('gallery.videoReview.webcamPositionTime')}
             value={position.time}
-            min={(camera.positions[index - 1]?.time ?? 0) + 0.001}
-            max={(camera.positions[index + 1]?.time ?? editor.duration) - 0.001}
+            min={(positions[index - 1]?.time ?? 0) + 0.001}
+            max={(positions[index + 1]?.time ?? duration) - 0.001}
             step={0.01}
             precision={3}
             unit="s"
@@ -318,7 +330,7 @@ function WebcamTiming({ editor }: { editor: Editor }) {
             ]}
             onChange={(type) => {
               if (type === 'none' || type === 'ease-in-out' || type === 'shrink')
-                updatePosition({ transition: { ...position.transition, type } });
+                editor.setPositionTransition(position.id, { ...position.transition, type });
             }}
           />
           {position.transition.type !== 'none' ? (
@@ -326,15 +338,16 @@ function WebcamTiming({ editor }: { editor: Editor }) {
               label={translate('gallery.videoReview.webcamTransitionDuration')}
               value={position.transition.duration}
               min={0}
-              max={Math.min(
-                60,
-                (camera.positions[index + 1]?.time ?? editor.duration) - position.time
-              )}
+              max={
+                editor.authoredPositions
+                  ? 60
+                  : Math.min(60, (positions[index + 1]?.time ?? duration) - position.time)
+              }
               step={0.05}
               precision={2}
               unit="s"
               onChange={(duration) =>
-                updatePosition({ transition: { ...position.transition, duration } })
+                editor.setPositionTransition(position.id, { ...position.transition, duration })
               }
             />
           ) : null}
@@ -539,20 +552,42 @@ function WebcamCrop({ editor }: { editor: Editor }) {
   const camera = editor.camera!,
     crop = editor.crop!,
     placement = editor.cropPlacement!;
+  const cropPreview = (time: number, paneSide?: CameraSplitSide) => (
+    <ReviewWebcamCropPreview
+      camera={
+        editor.split
+          ? { ...camera, appearance: { ...camera.appearance, shape: 'rounded', roundness: 0 } }
+          : camera
+      }
+      crop={crop}
+      time={time}
+      paneSide={paneSide}
+      width={placement.width * editor.scene.width}
+      height={placement.height * editor.scene.height}
+      onChange={editor.setCrop}
+    />
+  );
   return (
     <div className="sniptale-parameter-stack">
-      <ReviewWebcamCropPreview
-        camera={
-          editor.split
-            ? { ...camera, appearance: { ...camera.appearance, shape: 'rounded', roundness: 0 } }
-            : camera
-        }
-        crop={crop}
-        time={editor.selectedPosition?.time ?? Math.max(0, camera.offsetSeconds)}
-        width={placement.width * editor.scene.width}
-        height={placement.height * editor.scene.height}
-        onChange={editor.setCrop}
-      />
+      {editor.split && editor.screenBehavior === 'shift' && editor.previewSource ? (
+        <ReviewWebcamShiftPreview
+          key={editor.selectedPosition?.id ?? 'base'}
+          file={editor.previewSource.file}
+          time={editor.previewSource.time}
+          sourceLayout={editor.previewSource.layout}
+          resultTime={editor.previewSource.resultTime}
+          sourceStyles={editor.previewSource.styles}
+          segments={editor.previewSource.segments}
+          playing={editor.playing}
+          scene={editor.scene}
+          side={editor.split}
+          framing={editor.splitFraming}
+          camera={(time) => cropPreview(time, editor.split ?? undefined)}
+          onPan={editor.setScreenPan}
+        />
+      ) : (
+        cropPreview(editor.selectedPosition?.time ?? Math.max(0, camera.offsetSeconds))
+      )}
       <ReviewNumberRow
         label={translate('videoEditor.sidebar.cameraCropZoom')}
         rangePresentation="field"

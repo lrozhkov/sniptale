@@ -324,3 +324,72 @@ it('keeps schema version constant in stored advanced state', async () => {
   });
   expect(saved.workspace.advanced.schemaVersion).toBe(QUICK_EDIT_ADVANCED_SCHEMA_VERSION);
 });
+
+it('commits cursorAppearance and motion inherit as fixed-point history and rejects v41 declarations', async () => {
+  const opened = await openVideoWorkspace(id, source);
+  const before = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  expect(before).not.toHaveProperty('cursorAppearance');
+
+  const cursorAppearance = {
+    mode: 'dynamic' as const,
+    set: 'apple' as const,
+    shape: 'arrow' as const,
+    size: 56,
+    color: '#112233',
+    outline: '#ffffff',
+    shadow: true,
+  };
+  const cursorMotions = [
+    {
+      id: 'cursor-1',
+      start: 1,
+      end: 3,
+      timeDomain: 'result' as const,
+      enabled: true,
+      shape: 'pointer' as const,
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth' as const,
+      points: [
+        { id: 'p0', at: 0, x: 0.2, y: 0.2 },
+        { id: 'p1', at: 1, x: 0.8, y: 0.8 },
+      ],
+      inherit: { appearance: true as const, path: true as const },
+    },
+  ];
+  const after = { ...before, cursorAppearance, cursorMotions };
+
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedSourceAssetId: 'beta-v1-recording-asset',
+      expectedRevision: opened.workspace.revision,
+      operation: {
+        id: 'legacy-cursor-appearance',
+        at: 1,
+        target: 'advancedContent',
+        before,
+        after: { ...after, schemaVersion: 41 as typeof QUICK_EDIT_ADVANCED_SCHEMA_VERSION },
+      },
+    })
+  ).rejects.toMatchObject({ code: 'invalid' });
+  expect((await readVideoWorkspace(id))?.workspace).toEqual(opened.workspace);
+
+  const committed = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedSourceAssetId: 'beta-v1-recording-asset',
+    expectedRevision: opened.workspace.revision,
+    operation: {
+      id: 'cursor-appearance-1',
+      at: 2,
+      target: 'advancedContent',
+      before,
+      after,
+    },
+  });
+  expect(committed.workspace.history[0]?.after).toEqual(after);
+  expect(parseVideoWorkspace(committed.workspace)).toEqual(committed.workspace);
+  expect((await openVideoWorkspace(id, source)).workspace).toEqual(committed.workspace);
+});

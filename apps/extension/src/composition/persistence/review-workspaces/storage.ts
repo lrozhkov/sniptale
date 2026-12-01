@@ -275,6 +275,10 @@ export async function readAllWorkspaceStorage(
     tx.objectStore(VIDEO_WORKSPACES_STORE).getAll(),
     tx.objectStore(VIDEO_WORKSPACE_HISTORY_STORE).getAll(),
   ]);
+  return materializeWorkspaceRows(heads, rows);
+}
+
+function materializeWorkspaceRows(heads: unknown[], rows: unknown[]): unknown[] {
   const grouped = new Map<string, unknown[]>();
   const invalidRows: unknown[] = [];
   for (const row of rows) {

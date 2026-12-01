@@ -1,5 +1,5 @@
 import type { ReviewInteractionTimeline } from '../../features/video/review/interaction-types';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createReviewRecordingHistorySource } from '../../workflows/video-review/recording-review';
 import {
   attachReviewRecordingWindow,
@@ -16,6 +16,16 @@ import {
 } from '../../features/video/project/cursor-trajectory/project-window';
 
 type Resource = Pick<LoadedReview, 'historyProject' | 'telemetry' | 'source'>;
+
+export interface ReviewPreviewRecordingHistorySource {
+  sourceIdentity: string;
+  project: NonNullable<LoadedReview['historyProject']>;
+  telemetry: NonNullable<LoadedReview['telemetry']>;
+  sourceDuration: number;
+}
+
+export const ReviewRecordingHistoryContext =
+  createContext<ReviewPreviewRecordingHistorySource | null>(null);
 type Range = { start: number; end: number };
 type Request = { time: number; range?: Range; explicit: boolean; reach: number };
 type Prepared = Awaited<ReturnType<ReturnType<typeof createReviewRecordingHistorySource>['read']>>;
@@ -285,6 +295,8 @@ export function useReviewRecordingHistory(
   ]);
   return {
     telemetry,
+    // Keep camera facts on the admitted prepared window while public telemetry drops unproved events.
+    cameraTelemetry: prepared?.telemetry ?? retainedCursor ?? telemetry,
     pending: !!owner && !prepared && !owner.failed,
     initialLoading: !!owner && !owner.failed && !(view?.owner === owner && view.prepared),
     failed: !!owner && view?.owner === owner && view.failed,

@@ -72,6 +72,16 @@ Explicit media backup v6 excludes pending recordings and retained safety copies.
 
 ## Admission and migration
 
+Gallery advanced schema 46 admits authored camera point and interval anchors. The workspace parser checks the preservation flag in active and redo history. Operations without the flag keep their legacy replay behavior.
+
+Montage schema 58 retains the camera transition phase after transfer. It preserves the predecessor pose when Cut covers that point. The camera and the main video pane use the same phase in preview and export.
+
+Database version 89 advances mediaLibrary from 60 to 61 and videoProjects from 18 to 19. The additive migration preserves existing workspace rows, history, drafts, stores, indexes, and immutable objects. Earlier writers refuse the newer database.
+
+Gallery advanced schema 47 and Montage schema 59 admit camera split framing. The optional setting stores the ratio and source pan for a camera pose. An absent setting keeps the default half split and centered source. Earlier schemas refuse the setting.
+
+Database version 90 advances mediaLibrary from 61 to 62 and videoProjects from 19 to 20. The migration keeps existing rows and files. Earlier writers refuse the new database.
+
 Quick-edit projects can share one source video. The original workspace can use the source media ID. Other projects have their own workspace ID and an explicit `sourceMediaId`. Source lookup, usage, retention, authorization, and transfer resolve that reference. History and draft writes use the workspace ID.
 
 One transaction creates the new project and increases the revision of the previous project. The previous project keeps its ID, content, history, and recovery draft. A retry with the same command ID returns the project that the command created. After permanent deletion of that project, the previous revision cannot authorize its creation again. If the transaction fails, the previous project and its revision remain available for retry.
@@ -106,7 +116,9 @@ Internal document-buffer dirty state continues to select existing persistence pa
 
 Run readiness under the exclusive persistent-data transition barrier before admitting ordinary mutations. Readiness checks the database version, stores, indexes, and domain contracts. Return a typed recovery result when admission fails. Gallery owns interactive recovery. Cold admission does not scan existing media or workspace provenance.
 
-Parsers sanitize legacy provenance on read, and Gallery schedules cancellable rewriting after rendering. Discovery holds no mutation permit. Each current-row rewrite acquires its own permit and preserves newer data.
+Parsers sanitize provenance URLs on read. The database applies the same filter when it writes media and image workspace records.
+
+Gallery starts a cancellable repair of older records after rendering. Each batch reads and repairs current rows under one mutation permit. One transaction commits the row changes and any update to the progress record. Gallery uses the last recorded position after an interruption. Only opaque record identifiers can mark a saved position. After completion, Gallery reads only the progress records for this repair.
 
 Retain a browser fixture and a contiguous migration descriptor for every released beta source version. Each descriptor identifies source and target versions, changed domains and stores, risk, backup coverage, and required free-space estimation. Refuse missing paths, future versions, malformed contracts, unknown required space, or insufficient quota before opening the target version.
 
@@ -274,7 +286,7 @@ Guides/tours admit image and audio resources, not direct video, Web or HTML sour
 
 ## Dependencies and deletion
 
-Explicit maintenance recovers accepted publication journals before project retention repair and expiry. Repair retains primary Image and quick-edit sources and recording mirrors. It materializes missing quick-edit project metadata through the existing workspace storage adapter. This admission advances the workspace revision once and preserves source identity, content history, recovery and Trash. Repeated repair preserves the admitted workspace. Missing source roots remain missing.
+Explicit maintenance recovers accepted publication journals before project retention repair and expiry. Repair retains primary Image and quick-edit sources and recording mirrors. It materializes missing quick-edit project metadata through the existing workspace storage adapter. This admission advances the workspace revision once and preserves source identity, content history, recovery and Trash. Repeated repair preserves the admitted workspace. Missing source roots remain missing. The repair admits each root page in a separate transaction. It reads only the Scenario and quick-edit history in that page range. A failed page rolls back its writes and leaves committed pages intact. Expiry starts after successful repair.
 
 Expiry moves an unused temporary Library root to Trash at the actual admission time. It preserves source rows, sidecars, owners, references and bytes. It creates no physical-delete intent. The existing Trash and durable lifecycle locks serialize admission with restore and source mutation. The transaction checks fresh lifecycle values and authoritative project dependencies. Unknown review evidence and any retained primary workspace prevent expiry.
 
@@ -297,6 +309,14 @@ Project documents and resource children own links. `media-library/dependencies.t
 Physical version 48 adds `retentionReferenceKeys` to each store that can retain an asset or a media identity. Each source row stores these private keys in `__sniptaleRetentionIndexV1`. The admitted database adapter derives these keys on every native source write. It removes imported key values before derivation. The read adapter removes only that reserved field from portable documents.
 
 Versionchange populates every existing row before it publishes the new schema. Unknown reference envelopes receive explicit keys that prevent affected destructive operations. Selected-source queries use exact identity keys and include unknown evidence. Scenario locators include parent origins and child identities. Parent removal selects both. Child replacement selects only the affected children. They do not enumerate unrelated source documents or count complete stores. Explicit migration, inventory and recovery can enumerate stores. Recording recovery removal uses the native `recoveryId` index for related session headers.
+
+Database version 85 rebuilds the reference keys for video projects and detached export inputs. It keeps project contents and replaces derived keys in the versionchange transaction. The projection uses the supported Montage metadata contract and includes recording observations. It keeps the unknown marker for unreadable reference envelopes. Draft expiry checks current keys in the Trash admission transaction. It also checks older project asset mirrors whose Library key identifies the source. A draft with a pending Web Snapshot publication stays active while unrelated drafts can move.
+
+Database version 86 indexes the existing lifecycle fields of Montage projects, recordings, and Library media. Montage repair uses the temporary range, including sources in Trash. It finds consumers by current reference keys, private origins, Scenario origins, and recording aliases. Source promotion reads the current graph in the same transaction. Opaque dependencies retain their conservative repair path. A source that appears later enters selection on the next pass if it is temporary.
+
+Database version 87 adds the lifecycle index to Scenario heads. Scenario repair selects temporary heads and looks up surviving parents of children linked to temporary sources. It reads history and units by exact project ID. Image repair selects implicit origins by workspace ID and explicit origins by reference key. Both repairs check the current source and parent inside the write transaction. Source discovery includes permanent Library aliases of temporary recordings.
+
+Database version 88 indexes the stored Quick Edit format. Repair selects old formats that lack project metadata, including workspaces with permanent sources. It also selects current and retained source matches by reference key. It includes unknown head and history evidence when temporary sources exist. Discovery keeps only workspace IDs. Each write transaction reads current heads and history for its selected IDs in primary key order.
 
 A native index can prove absence only with the admitted schema and complete coverage of canonical writers. The destructive owner admits source hits and immutable bindings in its own transaction. A failed migration preserves the previous schema and source rows. A failed source write cannot commit a separate index update.
 
@@ -547,7 +567,9 @@ Crop values follow source time and the existing position transition. Cuts and ra
 
 Video-project schema 12 admits optional `cameraHiddenRanges` on VIDEO clips. Versions 2–11 refuse this field, including an empty list. Readers refuse future versions. Mutations retain schema 12 after removal. Opening does not write defaults.
 
-Each clip retains at most 512 ordered intervals with unique IDs. Source times are finite seconds from 0 to 86400. The start is less than the end. Intervals can touch but cannot overlap. Visibility includes the start and excludes the end.
+Schema 12 permits up to 512 ordered intervals with unique IDs on each clip. Source times are finite seconds from 0 to 86400. The start is less than the end. Intervals can touch but cannot overlap. Visibility includes the start and excludes the end.
+
+Schema 58 allows up to 1024 intervals on a result-clock clip after conversion. Lists above 512 share a project budget of 262144 entries with camera phases. Split and Duplicate check this budget before they change the project, selection, or history.
 
 Only CAMERA tracks apply these intervals. Other VIDEO clips retain dormant intervals. Montage uses camera source time. Gallery uses main source time before its camera offset. Both editors share interval validation and membership. Conversion must adapt these clocks.
 

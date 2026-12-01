@@ -16,6 +16,7 @@ import {
   resolveReviewAnnotationEffectControls,
 } from '../../features/video/review/annotation-effects/layout';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
 import {
   createReviewAnnotationGeometry,
   reviewAnnotationBodyMeasurementKey,
@@ -116,7 +117,8 @@ function fixture(name: string) {
 function render(
   value: ReturnType<typeof fixture>,
   source: string | undefined = value.source,
-  busy = false
+  busy = false,
+  history?: React.ComponentProps<typeof ReviewAnnotationInspector>['history']
 ) {
   act(() =>
     root.render(
@@ -124,6 +126,7 @@ function render(
         editor={value.editor}
         id="selected"
         source={source}
+        history={history}
         duration={4}
         busy={busy}
       />
@@ -181,8 +184,11 @@ afterEach(() => {
 const outlineDimensions: Record<string, readonly string[]> = {
   frame: ['stroke', 'radius'],
   corners: ['stroke'],
-  arrow: ['stroke'],
-  'leader-labels': ['lineWidth'],
+  arrow: ['stroke', 'radius'],
+  'leader-labels': ['lineWidth', 'radius', 'markerSize'],
+  chapters: ['radius', 'accentWidth'],
+  title: ['radius', 'accentWidth'],
+  'lower-third': ['radius'],
 };
 
 it.each([
@@ -262,9 +268,15 @@ it('applies an SDK visual preset without changing text, geometry or fixed anchor
     trigger.click();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-  const option = document.body.querySelectorAll<HTMLButtonElement>('[role="option"]')[1];
+  const option = host.querySelector<HTMLButtonElement>('.review-preset-card[aria-pressed="false"]');
   if (!option) throw new Error('Missing preset option');
   await act(async () => option.click());
+  expect(value.editor.change).not.toHaveBeenCalled();
+  await act(async () => option.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })));
+  const selected = value.document.controlPresets?.find(
+    (preset) => preset.id === option.dataset['presetValue']
+  );
+  expect(selected).toBeDefined();
   const edit = vi.mocked(value.editor.change).mock.lastCall?.[1];
   const current = {
     ...value.instance,
@@ -272,7 +284,7 @@ it('applies an SDK visual preset without changing text, geometry or fixed anchor
   };
   const patch = typeof edit === 'function' ? edit(current) : edit;
   expect(patch?.controls?.['title']).toBe('Latest title');
-  expect(patch?.controls?.['accent']).toBe(value.document.controlPresets?.[0]?.values['accent']);
+  expect(patch?.controls?.['accent']).toBe(selected?.values['accent']);
   expect(patch?.transform).toBeUndefined();
   expect(patch?.anchors).toBeUndefined();
 });
@@ -331,8 +343,28 @@ it('shows unavailable immutable source and disables pending controls without rep
       />
     )
   );
-  expect(host.querySelector('[role="alert"]')?.textContent).toBe(
-    translate('gallery.videoReview.annotationSourceMissing')
+  expect(host.querySelector('[data-ui="gallery.videoReview.annotationInspector"]')).not.toBeNull();
+  expect(host.querySelector('[data-ui="gallery.videoReview.inspectorSections"]')).not.toBeNull();
+  const missingAlert = host.querySelector('.review-inspector-notice[role="alert"]');
+  expect(missingAlert?.textContent).toBe(translate('gallery.videoReview.annotationSourceMissing'));
+  const deleteMissing = host.querySelector<HTMLButtonElement>('[data-selection-action="delete"]');
+  expect(deleteMissing).not.toBeNull();
+  expect(deleteMissing?.disabled).toBe(false);
+  act(() => deleteMissing!.click());
+  expect(value.editor.remove).toHaveBeenCalledWith(value.instance.id);
+  act(() =>
+    root.render(
+      <ReviewAnnotationInspector
+        editor={value.editor}
+        id="selected"
+        source={undefined}
+        duration={4}
+        busy={true}
+      />
+    )
+  );
+  expect(host.querySelector<HTMLButtonElement>('[data-selection-action="delete"]')?.disabled).toBe(
+    true
   );
   expect(value.editor.change).not.toHaveBeenCalled();
   render(value, value.source, true);
@@ -349,7 +381,7 @@ it('disables reflected attachment conversion and restores it when valid geometry
     viewportToContent: [-0.5, 0.125, 0, 0, 0.5, 0, 0, 0, 1],
   });
   render(value);
-  expect(host.textContent).toContain(
+  expect(host.querySelector('.review-inspector-notice[role="status"]')?.textContent).toContain(
     translate('gallery.videoReview.annotationAttachmentUnavailable')
   );
   const open = async () => {
@@ -500,7 +532,7 @@ it('explains unsupported acquisition without offering edit recovery', () => {
   const value = fixture('title');
   value.editor.failure = 'unsupported';
   render(value);
-  const alert = host.querySelector('[role="alert"]');
+  const alert = host.querySelector('.review-inspector-notice[role="alert"]');
   expect(alert?.textContent).toBe(translate('gallery.videoReview.annotationEffectsUnsupported'));
   expect(alert?.querySelector('button')).toBeNull();
 });
@@ -623,7 +655,7 @@ it.each(['Escape', 'Undo', 'pointercancel', 'blur', 'unmount', 'boundary'])(
   }
 );
 
-it('derives the preset label from accepted controls across rerender and reopening the menu', async () => {
+it('keeps the selected visual preset after editing one of its settings', async () => {
   const value = fixture('callout');
   const preset = value.document.controlPresets![0]!;
   value.instance.controls = { ...value.instance.controls, ...preset.values };
@@ -633,9 +665,25 @@ it('derives the preset label from accepted controls across rerender and reopenin
     (node) => node.getAttribute('aria-label') === translate('gallery.videoReview.annotationPresets')
   )!;
   expect(trigger.textContent).toContain(resolveEffectLocaleText(preset.label, getCurrentLocale()));
+  const before = {
+    ...createQuickEditAdvancedContent(),
+    annotationEffects: { enabled: true, instances: [structuredClone(value.instance)] },
+  };
   value.instance.controls['title'] = 'Changed text';
+  value.instance.controls['accent'] = '#123456';
   value.instance.transform.x = 0.2;
-  render(value);
+  render(value, value.source, false, {
+    cursor: 1,
+    history: [
+      {
+        target: 'advancedContent',
+        id: 'edit-appearance',
+        at: 0,
+        before,
+        after: { ...before, annotationEffects: { enabled: true, instances: [value.instance] } },
+      },
+    ],
+  });
   openSection('sdk:appearance');
   trigger = host.querySelector<HTMLButtonElement>(
     'button:not([role="tab"])[aria-label="gallery.videoReview.annotationPresets"]'
@@ -645,9 +693,9 @@ it('derives the preset label from accepted controls across rerender and reopenin
     trigger.click();
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
   });
-  expect(
-    document.body.querySelector('[role="option"][aria-selected="true"]')?.textContent
-  ).toContain(resolveEffectLocaleText(preset.label, getCurrentLocale()));
+  expect(host.querySelector('.review-preset-card[aria-pressed="true"]')?.textContent).toContain(
+    resolveEffectLocaleText(preset.label, getCurrentLocale())
+  );
   expect(value.editor.change).not.toHaveBeenCalled();
 });
 
@@ -696,30 +744,60 @@ it('uses the shared exact pixel stepper for both stored Frame dimensions', () =>
   }
 });
 
-it('preserves the published Arrow geometry scales in the inspector layout', () => {
-  const value = fixture('arrow');
-  act(() =>
-    root.render(
-      <InspectorLayout>
-        <ReviewAnnotationInspector
-          editor={value.editor}
-          id="selected"
-          source={value.source}
-          duration={4}
-          busy={false}
-        />
-      </InspectorLayout>
-    )
-  );
-  const authored = value.document.controls.filter(
-    (control) =>
-      control.kind === 'number' && control.presentation === 'slider' && control.group === 'geometry'
-  );
-  expect(authored.length).toBeGreaterThan(0);
-  for (const control of authored) {
-    const label = resolveEffectLocaleText(control.label, getCurrentLocale());
-    const slider = input(`${label} range`);
-    expect(slider.type).toBe('range');
+it('renders grouped compact endpoint steppers for Arrow and Callout geometry', () => {
+  for (const [name, expectedGroups] of [
+    ['arrow', ['start', 'end']],
+    ['leader-labels', ['connector', 'tip', 'label']],
+  ] as const) {
+    const value = fixture(name);
+    act(() =>
+      root.render(
+        <InspectorLayout>
+          <ReviewAnnotationInspector
+            editor={value.editor}
+            id="selected"
+            source={value.source}
+            duration={4}
+            busy={false}
+          />
+        </InspectorLayout>
+      )
+    );
+    openSection('sdk:geometry');
+    const rootGroup = host.querySelector<HTMLElement>('[data-effect-control-group="geometry"]');
+    expect(rootGroup).not.toBeNull();
+    const renderedGroups = [
+      ...rootGroup!.querySelectorAll<HTMLElement>('[data-effect-control-group]'),
+    ].map((node) => node.getAttribute('data-effect-control-group'));
+    expect(renderedGroups).toEqual(expectedGroups);
+    if (name === 'leader-labels') {
+      const groups = new Map(
+        (value.document.controlGroups ?? []).map((group) => [group.id, group])
+      );
+      expect(groups.get('connector')?.collapsed).not.toBe(true);
+      expect(groups.get('tip')?.collapsed).toBe(true);
+      expect(groups.get('label')?.collapsed).toBe(true);
+      const bend = value.document.controls.find((control) => control.id === 'bend');
+      expect(bend).toMatchObject({ kind: 'number', min: 0, max: 100, unit: 'percent' });
+      const marker = value.document.controls.find((control) => control.id === 'markerSize');
+      expect(marker).toMatchObject({ kind: 'number', min: 0, max: 24, unit: 'px' });
+      for (const trigger of rootGroup!.querySelectorAll<HTMLElement>(
+        'button[aria-expanded="false"], details:not([open]) > summary'
+      )) {
+        act(() => trigger.click());
+      }
+    }
+    const geometryNumbers = value.document.controls.filter(
+      (control) =>
+        control.kind === 'number' &&
+        resolveEffectControlGroup(control.group, value.document.controlGroups) === 'geometry'
+    );
+    expect(geometryNumbers.length).toBeGreaterThan(0);
+    for (const control of geometryNumbers) {
+      const label = resolveEffectLocaleText(control.label, getCurrentLocale());
+      expect(input(label).closest('[data-stepper-placement="sides"]')).not.toBeNull();
+      expect(host.querySelector(`input[aria-label="${label} range"]`)).toBeNull();
+    }
   }
 });
 
@@ -845,4 +923,93 @@ it('starts with SDK text and omits identity, timing, and proportional-scale hint
   expect(enabled).not.toBeNull();
   act(() => enabled.click());
   expect(value.editor.change).toHaveBeenCalledWith(value.instance.id, { enabled: false });
+});
+
+it('renders multiline textareas for Callout title and subtitle and exposes motion choice', () => {
+  const value = fixture('leader-labels');
+  render(value);
+  openSection('sdk:content');
+  for (const id of ['title', 'subtitle']) {
+    const control = value.document.controls.find((item) => item.id === id)!;
+    const label = resolveEffectLocaleText(control.label, getCurrentLocale());
+    expect(host.querySelector(`textarea[aria-label="${label}"]`)).not.toBeNull();
+  }
+  openSection('sdk:animation');
+  expect(host.querySelector('[data-section="sdk:animation"]')).not.toBeNull();
+});
+
+it('resets only appearance SDK controls while preserving content, geometry, and motion overrides', () => {
+  const frame = fixture('frame');
+  frame.instance.controls = {
+    ...frame.instance.controls,
+    accent: '#123456',
+    stroke: 14,
+    radius: 30,
+    title: 'Authored Frame Text',
+  };
+  render(frame);
+  const frameReset = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]');
+  expect(frameReset).not.toBeNull();
+  act(() => frameReset!.click());
+  expect(frame.editor.change).toHaveBeenCalledOnce();
+  const [frameId, framePatch] = vi.mocked(frame.editor.change).mock.lastCall ?? [];
+  expect(frameId).toBe(frame.instance.id);
+  const frameResolved = typeof framePatch === 'function' ? framePatch(frame.instance) : framePatch;
+  expect(frameResolved?.controls?.['stroke']).toBe(
+    resolveEffectControlDefault(
+      frame.document.controls.find((item) => item.id === 'stroke')!,
+      getCurrentLocale()
+    )
+  );
+  expect(frameResolved?.controls?.['accent']).toBe(
+    resolveEffectControlDefault(
+      frame.document.controls.find((item) => item.id === 'accent')!,
+      getCurrentLocale()
+    )
+  );
+  expect(frameResolved?.controls?.['title']).toBe('Authored Frame Text');
+  expect(frameResolved?.transform).toBeUndefined();
+  expect(frameResolved?.anchors).toBeUndefined();
+
+  const callout = fixture('leader-labels');
+  callout.instance.controls = {
+    ...callout.instance.controls,
+    accent: '#123456',
+    lineWidth: 6,
+    radius: 20,
+    textColor: '#abcdef',
+    title: 'Authored Callout Title',
+    subtitle: 'Authored Callout Subtitle',
+    side: 'right',
+    bend: 80,
+    motionStyle: 'fade',
+  };
+  render(callout);
+  const calloutReset = host.querySelector<HTMLButtonElement>('[data-selection-action="reset"]');
+  expect(calloutReset).not.toBeNull();
+  act(() => calloutReset!.click());
+  expect(callout.editor.change).toHaveBeenCalledOnce();
+  const [calloutId, calloutPatch] = vi.mocked(callout.editor.change).mock.lastCall ?? [];
+  expect(calloutId).toBe(callout.instance.id);
+  const calloutResolved =
+    typeof calloutPatch === 'function' ? calloutPatch(callout.instance) : calloutPatch;
+  expect(calloutResolved?.controls?.['accent']).toBe(
+    resolveEffectControlDefault(
+      callout.document.controls.find((item) => item.id === 'accent')!,
+      getCurrentLocale()
+    )
+  );
+  expect(calloutResolved?.controls?.['lineWidth']).toBe(
+    resolveEffectControlDefault(
+      callout.document.controls.find((item) => item.id === 'lineWidth')!,
+      getCurrentLocale()
+    )
+  );
+  expect(calloutResolved?.controls?.['title']).toBe('Authored Callout Title');
+  expect(calloutResolved?.controls?.['subtitle']).toBe('Authored Callout Subtitle');
+  expect(calloutResolved?.controls?.['side']).toBe('right');
+  expect(calloutResolved?.controls?.['bend']).toBe(80);
+  expect(calloutResolved?.controls?.['motionStyle']).toBe('fade');
+  expect(calloutResolved?.transform).toBeUndefined();
+  expect(calloutResolved?.anchors).toBeUndefined();
 });

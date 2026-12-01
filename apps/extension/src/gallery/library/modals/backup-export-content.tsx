@@ -1,12 +1,12 @@
 import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { Download, ShieldCheck } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState, type KeyboardEvent } from 'react';
 import {
   SUPPORT_MEDIA_HUB_BACKUP_EXPORT_OPTIONS,
   createMediaHubBackupExportOptions,
   type MediaHubBackupExportOptions,
 } from '../../../workflows/media-hub-backup/index';
-import { translate } from '../../../platform/i18n';
+import { formatNumber, getCurrentLocale, translate } from '../../../platform/i18n';
 import { formatBytes } from '../../../platform/i18n/format-bytes';
 import { GalleryModalFrame } from './frame';
 import type { BackupExportModalProps } from './types';
@@ -275,6 +275,60 @@ function useBackupExportDraft({
   return { currentSummary, draftOptions, setDraftOptions };
 }
 
+function BackupExportCompletion(props: {
+  message: string;
+  onClose: () => void;
+  focusReturn: HTMLElement | null;
+}) {
+  const titleId = useId();
+  const close = () => {
+    const focusedDialog = document.activeElement?.closest('[role="dialog"]');
+    props.onClose();
+    if (
+      focusedDialog?.getAttribute('aria-labelledby') === titleId &&
+      props.focusReturn?.isConnected
+    )
+      props.focusReturn.focus({ preventScroll: true });
+  };
+  const keepFocusInDialog = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+    const buttons =
+      event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)');
+    const start = event.shiftKey ? buttons[0] : buttons[buttons.length - 1];
+    const end = event.shiftKey ? buttons[buttons.length - 1] : buttons[0];
+    if (event.target === start && end) {
+      event.preventDefault();
+      end.focus();
+    }
+  };
+  return (
+    <GalleryModalFrame
+      title={
+        <span id={titleId} role="heading" aria-level={2}>
+          {translate('gallery.backupExportModal.completed')}
+        </span>
+      }
+      description={props.message}
+      maxWidthClassName="max-w-md"
+      labelledBy={titleId}
+      onKeyDown={keepFocusInDialog}
+      onClose={close}
+    >
+      <div className="mt-4 flex justify-end">
+        <ProductActionButton compact type="button" autoFocus onClick={close}>
+          {translate('common.actions.close')}
+        </ProductActionButton>
+      </div>
+    </GalleryModalFrame>
+  );
+}
+
 export function BackupExportModalContent({
   options,
   onInspect,
@@ -282,12 +336,38 @@ export function BackupExportModalContent({
   preparation,
   onClose,
   onExport,
+  omittedRootCount,
 }: BackupExportModalProps) {
+  const [focusReturn] = useState(() => {
+    const opener = document.activeElement;
+    if (
+      opener instanceof HTMLElement &&
+      opener !== document.body &&
+      !opener.closest('[role="menu"]')
+    )
+      return opener;
+    return document.querySelector<HTMLElement>('[data-ui="gallery.header.storage"] > button');
+  });
   const { currentSummary, draftOptions, setDraftOptions } = useBackupExportDraft({
     onInspect,
     options,
     summary,
   });
+  const omitted = omittedRootCount ?? currentSummary?.omittedRootCount ?? 0;
+  const omittedMessage = translate('gallery.backupExportModal.omittedRoots').replace(
+    '{count}',
+    formatNumber(omitted, undefined, getCurrentLocale())
+  );
+
+  if (omittedRootCount !== undefined) {
+    return (
+      <BackupExportCompletion
+        message={omittedMessage}
+        onClose={onClose}
+        focusReturn={focusReturn}
+      />
+    );
+  }
 
   return (
     <GalleryModalFrame
@@ -299,6 +379,14 @@ export function BackupExportModalContent({
       {currentSummary ? (
         <>
           <BackupExportSummaryGrid options={draftOptions} summary={currentSummary} />
+          {omitted > 0 ? (
+            <p
+              role="status"
+              className="mt-3 text-sm leading-5 text-[var(--sniptale-color-text-secondary)]"
+            >
+              {omittedMessage}
+            </p>
+          ) : null}
           <BackupDataClassesPanel summary={currentSummary} />
         </>
       ) : preparation ? (

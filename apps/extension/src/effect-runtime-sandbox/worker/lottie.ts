@@ -4,10 +4,14 @@ import wasmUrl from '@lottiefiles/dotlottie-web/dotlottie-player.wasm?url&inline
 import { parseColor } from '@sniptale/foundation/color';
 import { parseEffectControlValues } from '@sniptale/runtime-contracts/effect-controls';
 import {
+  ANIMATION_TEMPLATE_LIMITS,
   layoutAnimationText,
   verifyAnimationResource,
   layoutAnimationPointer,
   layoutAnimationArrow,
+  layoutAnimationConnector,
+  resolveAnimationPathProgress,
+  resolveAnimationConnectorProgress,
   resolveAnimationObjectRenderBounds,
   type AnimationTemplate,
 } from '@sniptale/runtime-contracts/animation-template';
@@ -270,6 +274,7 @@ export async function createLottieFrameRenderer(template: AnimationTemplate) {
       width: number;
       height: number;
       values: unknown;
+      sceneScale?: { x: number; y: number } | undefined;
       signal: AbortSignal;
     }): Promise<ImageBitmap> {
       if (disposed) throw new Error('Lottie model is disposed.');
@@ -277,10 +282,37 @@ export async function createLottieFrameRenderer(template: AnimationTemplate) {
       signal.throwIfAborted();
       assertEffectRasterDimensions(request.width, request.height);
       if (!Number.isFinite(request.time)) throw new Error('Lottie frame time is invalid.');
+      let checkedSceneScale: { x: number; y: number } | null = null;
+      if (request.sceneScale !== undefined) {
+        const sceneScaleMax = ANIMATION_TEMPLATE_LIMITS.dimension;
+        const sceneScaleMin = 1 / sceneScaleMax;
+        if (
+          !isPlainRecord(request.sceneScale) ||
+          typeof request.sceneScale['x'] !== 'number' ||
+          typeof request.sceneScale['y'] !== 'number' ||
+          !Number.isFinite(request.sceneScale['x']) ||
+          !Number.isFinite(request.sceneScale['y']) ||
+          request.sceneScale['x'] < sceneScaleMin ||
+          request.sceneScale['x'] > sceneScaleMax ||
+          request.sceneScale['y'] < sceneScaleMin ||
+          request.sceneScale['y'] > sceneScaleMax
+        )
+          throw new Error('Lottie scene scale is invalid.');
+        checkedSceneScale = {
+          x: request.sceneScale['x'],
+          y: request.sceneScale['y'],
+        };
+      }
       const values = parseEffectControlValues(template, request.values);
       if (!values) throw new Error('Lottie control values are invalid.');
-      const bounds = resolveAnimationObjectRenderBounds(template, values);
-      const nextRevision = JSON.stringify([bounds, values]);
+      const bounds = resolveAnimationObjectRenderBounds(
+        template,
+        values,
+        checkedSceneScale ?? undefined
+      );
+      const usesScenePx = template.objectLayout?.arrow?.widthSpace === 'scene-px';
+      const effectiveSceneScale = usesScenePx ? (checkedSceneScale ?? { x: 1, y: 1 }) : null;
+      const nextRevision = JSON.stringify([bounds, values, effectiveSceneScale]);
       if (revision !== nextRevision) {
         const slotValues = new Map<string, Record<string, unknown>>();
         const colorAlpha = new Map<string, number>();
@@ -292,6 +324,51 @@ export async function createLottieFrameRenderer(template: AnimationTemplate) {
           }
         const setVector = (slot: string, value: number[]) => {
           slotValues.set(slot, { a: 0, k: value });
+        };
+        const setAnimatedVector = (
+          slot: string,
+          frames: readonly number[],
+          valueAt: (frame: number) => [number, number]
+        ) => {
+          const keyframes: Record<string, unknown>[] = [];
+          for (let index = 0; index < frames.length; index++) {
+            const t = frames[index]!;
+            const s = valueAt(t);
+            if (index === frames.length - 1) {
+              keyframes.push({ t, s });
+            } else {
+              const e = valueAt(frames[index + 1]!);
+              keyframes.push({ t, s, e, o: { x: 0, y: 0 }, i: { x: 1, y: 1 } });
+            }
+          }
+          slotValues.set(slot, { a: 1, k: keyframes });
+        };
+        const motionFrames = (motion: {
+          enterStart: number;
+          enterEnd: number;
+          exitStart: number;
+          exitEnd: number;
+        }) => {
+          const frames = new Set<number>([ip, op]);
+          const enterFrom = Math.max(ip, Math.floor(motion.enterStart));
+          const enterTo = Math.min(op, Math.ceil(motion.enterEnd));
+          const exitFrom = Math.max(ip, Math.floor(motion.exitStart));
+          const exitTo = Math.min(op, Math.ceil(motion.exitEnd));
+          const enterSteps = enterFrom <= enterTo ? Math.floor(enterTo - enterFrom) : -1;
+          const exitSteps = exitFrom <= exitTo ? Math.floor(exitTo - exitFrom) : -1;
+          if (
+            ip < 0 ||
+            op > Number.MAX_SAFE_INTEGER ||
+            ![motion.enterStart, motion.enterEnd, motion.exitStart, motion.exitEnd].every(
+              (f) => Number.isFinite(f) && f >= 0 && f <= Number.MAX_SAFE_INTEGER
+            ) ||
+            Math.max(0, enterSteps) + Math.max(0, exitSteps) >
+              ANIMATION_TEMPLATE_LIMITS.arrowMotionPhaseFrames
+          )
+            throw new Error('Lottie arrow motion exceeds the supported frame budget.');
+          for (let step = 0; step <= enterSteps; step++) frames.add(enterFrom + step);
+          for (let step = 0; step <= exitSteps; step++) frames.add(exitFrom + step);
+          return [...frames].sort((a, b) => a - b);
         };
         const setText = (slot: string, value: TextDocument) => {
           slotValues.set(slot, { a: 0, k: [{ t: 0, s: value }] });
@@ -353,12 +430,181 @@ export async function createLottieFrameRenderer(template: AnimationTemplate) {
             typeof stroke !== 'number'
           )
             throw new Error('Lottie arrow controls are invalid.');
-          const geometry = layoutAnimationArrow({ x: sx, y: sy }, { x: ex, y: ey }, stroke);
-          setVector(arrow.positionSlot, [geometry.position.x, geometry.position.y]);
-          setScalar(arrow.rotationSlot, geometry.rotation);
-          setVector(arrow.shaftScaleSlot, [geometry.shaftScale.x, geometry.shaftScale.y]);
-          setVector(arrow.headPositionSlot, [geometry.headPosition.x, geometry.headPosition.y]);
-          setVector(arrow.headScaleSlot, [geometry.headScale.x, geometry.headScale.y]);
+          const motion = arrow.motion;
+          let motionStyle: 'draw' | 'fade' | null = null;
+          if (motion) {
+            if (motion.styleControl) {
+              const rawStyle = values[motion.styleControl];
+              if (rawStyle !== 'draw' && rawStyle !== 'fade')
+                throw new Error('Lottie arrow motion style control is invalid.');
+              motionStyle = rawStyle;
+            } else {
+              motionStyle = 'draw';
+            }
+          }
+          let markerSize: number | null = null;
+          if (arrow.marker) {
+            const rawMarkerSize = values[arrow.marker.sizeControl];
+            if (
+              typeof rawMarkerSize !== 'number' ||
+              !Number.isFinite(rawMarkerSize) ||
+              rawMarkerSize < 0 ||
+              rawMarkerSize > 128
+            )
+              throw new Error('Lottie arrow marker control is invalid.');
+            markerSize = rawMarkerSize;
+          }
+          if (arrow.connector) {
+            const side = values[arrow.connector.sideControl],
+              bend = values[arrow.connector.bendControl];
+            if (
+              (side !== 'left' && side !== 'right' && side !== 'top' && side !== 'bottom') ||
+              typeof bend !== 'number'
+            )
+              throw new Error('Lottie connector controls are invalid.');
+            const geometry = layoutAnimationConnector({
+              tip: { x: sx, y: sy },
+              boxCenter: { x: ex, y: ey },
+              box: { width: arrow.connector.boxWidth, height: arrow.connector.boxHeight },
+              width: stroke,
+              side,
+              bend,
+              ...(effectiveSceneScale ? { sceneScale: effectiveSceneScale } : {}),
+              ...(markerSize !== null && markerSize > 0 ? { markerRadius: markerSize * 0.4 } : {}),
+            });
+            setVector(arrow.positionSlot, [geometry.position.x, geometry.position.y]);
+            setScalar(arrow.rotationSlot, geometry.rotation);
+            setVector(arrow.headPositionSlot, [geometry.headPosition.x, geometry.headPosition.y]);
+            setVector(arrow.connector.segment2PositionSlot, [
+              geometry.segment2Position.x,
+              geometry.segment2Position.y,
+            ]);
+            setScalar(arrow.connector.segment2RotationSlot, geometry.segment2Rotation);
+            const extras = arrow.connector.extraSegments ?? [];
+            const resolvedExtras = extras.map((_, index) => {
+              return (
+                geometry.extraSegments[index] ?? {
+                  position: geometry.position,
+                  rotation: 0,
+                  scale: { x: 0, y: 0 },
+                  joinPosition: geometry.position,
+                  joinScale: { x: 0, y: 0 },
+                }
+              );
+            });
+            for (const [index, extra] of extras.entries()) {
+              const segment = resolvedExtras[index]!;
+              setVector(extra.positionSlot, [segment.position.x, segment.position.y]);
+              setScalar(extra.rotationSlot, segment.rotation);
+              if (extra.joinPositionSlot && extra.joinScaleSlot)
+                setVector(extra.joinPositionSlot, [segment.joinPosition.x, segment.joinPosition.y]);
+            }
+            if (motion && motionStyle === 'draw') {
+              const segmentEntries = [
+                { slot: arrow.shaftScaleSlot, scale: geometry.shaftScale },
+                { slot: arrow.connector.segment2ScaleSlot, scale: geometry.segment2Scale },
+                ...extras.map((extra, index) => ({
+                  slot: extra.scaleSlot,
+                  scale: resolvedExtras[index]!.scale,
+                })),
+              ];
+              const joinEntries: Array<{
+                slot: string | undefined;
+                scale: { x: number; y: number };
+              }> = [
+                { slot: arrow.headScaleSlot, scale: geometry.headScale },
+                ...extras.map((extra, index) => ({
+                  slot: extra.joinScaleSlot,
+                  scale: resolvedExtras[index]!.joinScale,
+                })),
+              ];
+              const progression = resolveAnimationConnectorProgress(
+                segmentEntries.map((entry) => entry.scale.y / 100)
+              );
+              const frames = motionFrames(motion);
+              const sampled = new Map(
+                frames.map((frame) => [
+                  frame,
+                  progression.sample(resolveAnimationPathProgress(frame, motion)),
+                ])
+              );
+              for (const [index, entry] of segmentEntries.entries()) {
+                if (progression.totalLength > 0 && entry.scale.y > 0) {
+                  setAnimatedVector(entry.slot, frames, (frame) => {
+                    const local = sampled.get(frame)!.segments[index]!;
+                    return local > 0 ? [entry.scale.x, entry.scale.y * local] : [0, 0];
+                  });
+                } else {
+                  setVector(entry.slot, [0, 0]);
+                }
+              }
+              for (const [index, entry] of joinEntries.entries()) {
+                if (!entry.slot) continue;
+                if (progression.totalLength > 0 && entry.scale.y > 0) {
+                  setAnimatedVector(entry.slot, frames, (frame) =>
+                    sampled.get(frame)!.joins[index] ? [entry.scale.x, entry.scale.y] : [0, 0]
+                  );
+                } else {
+                  setVector(entry.slot, [0, 0]);
+                }
+              }
+            } else {
+              setVector(arrow.shaftScaleSlot, [geometry.shaftScale.x, geometry.shaftScale.y]);
+              setVector(arrow.headScaleSlot, [geometry.headScale.x, geometry.headScale.y]);
+              setVector(arrow.connector.segment2ScaleSlot, [
+                geometry.segment2Scale.x,
+                geometry.segment2Scale.y,
+              ]);
+              for (const [index, extra] of extras.entries()) {
+                const segment = resolvedExtras[index]!;
+                setVector(extra.scaleSlot, [segment.scale.x, segment.scale.y]);
+                if (extra.joinPositionSlot && extra.joinScaleSlot)
+                  setVector(extra.joinScaleSlot, [segment.joinScale.x, segment.joinScale.y]);
+              }
+            }
+          } else {
+            const geometry = layoutAnimationArrow(
+              { x: sx, y: sy },
+              { x: ex, y: ey },
+              stroke,
+              effectiveSceneScale ?? undefined
+            );
+            setVector(arrow.positionSlot, [geometry.position.x, geometry.position.y]);
+            setScalar(arrow.rotationSlot, geometry.rotation);
+            if (motion && motionStyle === 'draw' && geometry.headScale.y > 0) {
+              const frames = motionFrames(motion);
+              const shaftLen = geometry.shaftScale.y / 100;
+              setAnimatedVector(arrow.shaftScaleSlot, frames, (frame) => {
+                const g = resolveAnimationPathProgress(frame, motion);
+                return g > 0 && shaftLen > 0
+                  ? [geometry.shaftScale.x, geometry.shaftScale.y * g]
+                  : [0, 0];
+              });
+              setAnimatedVector(arrow.headPositionSlot, frames, (frame) => {
+                const g = resolveAnimationPathProgress(frame, motion);
+                return [0, shaftLen * g];
+              });
+              setAnimatedVector(arrow.headScaleSlot, frames, (frame) => {
+                const g = resolveAnimationPathProgress(frame, motion);
+                const headFactor = g <= 0 ? 0 : Math.min(1, g * 3);
+                return headFactor > 0
+                  ? [geometry.headScale.x * headFactor, geometry.headScale.y * headFactor]
+                  : [0, 0];
+              });
+            } else {
+              setVector(arrow.shaftScaleSlot, [geometry.shaftScale.x, geometry.shaftScale.y]);
+              setVector(arrow.headPositionSlot, [geometry.headPosition.x, geometry.headPosition.y]);
+              setVector(arrow.headScaleSlot, [geometry.headScale.x, geometry.headScale.y]);
+            }
+          }
+          if (arrow.marker && markerSize !== null) {
+            const scaleX = effectiveSceneScale?.x ?? 1;
+            const scaleY = effectiveSceneScale?.y ?? 1;
+            setVector(
+              arrow.marker.scaleSlot,
+              markerSize === 0 ? [0, 0] : [(markerSize / scaleX) * 100, (markerSize / scaleY) * 100]
+            );
+          }
         }
         const reflow = template.objectLayout?.reflow;
         if (reflow) {
@@ -422,11 +668,19 @@ export async function createLottieFrameRenderer(template: AnimationTemplate) {
             setScalar(reflow.pointer.rotationSlot, pointer.rotation);
           }
         }
+        const checkKeyframeBudget = Boolean(arrow?.motion);
+        const keyframeCount = (record: Record<string, unknown>) =>
+          Array.isArray(record['k']) && isPlainRecord(record['k'][0]) && 't' in record['k'][0]
+            ? record['k'].length
+            : 0;
         const source = animationViewport(animation, bounds);
         // Resolve only declared Lottie slots. ThorVG accepts some layer slots without applying them.
         // Static overrides are materialized once per parameter revision, never once per video frame.
         const pending: unknown[] = [source];
         const paints: Array<{ paint: Record<string, unknown>; alpha: number }> = [];
+        const targets: Array<{ node: Record<string, unknown>; override: Record<string, unknown> }> =
+          [];
+        let totalKeyframes = 0;
         while (pending.length) {
           const node = pending.pop();
           if (Array.isArray(node)) {
@@ -445,11 +699,20 @@ export async function createLottieFrameRenderer(template: AnimationTemplate) {
             const override =
               typeof node['sid'] === 'string' ? slotValues.get(node['sid']) : undefined;
             if (override) {
-              Object.assign(node, structuredClone(override));
-              delete node['sid'];
+              if (checkKeyframeBudget) totalKeyframes += keyframeCount(override);
+              targets.push({ node, override });
+              for (const [key, child] of Object.entries(node)) if (key !== 'k') pending.push(child);
+            } else {
+              if (checkKeyframeBudget) totalKeyframes += keyframeCount(node);
+              pending.push(...Object.values(node));
             }
-            pending.push(...Object.values(node));
+            if (checkKeyframeBudget && totalKeyframes > ANIMATION_TEMPLATE_LIMITS.keyframes)
+              throw new Error('Lottie animation exceeds the supported keyframe budget.');
           }
+        }
+        for (const { node, override } of targets) {
+          Object.assign(node, structuredClone(override));
+          delete node['sid'];
         }
         for (const { paint, alpha } of paints) multiplyPaintOpacity(paint, alpha);
         player?.destroy();

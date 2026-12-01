@@ -102,6 +102,7 @@ vi.mock('./asset-publication', async (original) => ({
 vi.mock('../assets/opfs-store', async (original) => ({
   ...(await original<typeof import('../assets/opfs-store')>()),
   listReadyJournals: async () => [...io.journals.values()],
+  prepareReadyJournalReplay: async () => [...io.journals.values()],
   deleteReadyJournal: async (id: string) => {
     io.journals.delete(id);
   },

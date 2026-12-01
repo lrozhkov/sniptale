@@ -306,7 +306,10 @@ it('keeps proved archive cursor and auto3D while only the event window refresh i
   await act(async () => root.render(<Probe input={fixture.input} />));
   expect(current.pending).toBe(false);
   expect(current.telemetry!.signals.length).toBeGreaterThan(0);
-  const expected = pose(current.telemetry!);
+  const initialCamera = current.cameraTelemetry;
+  expect(initialCamera).toBe(fixture.prepared.telemetry);
+  const initialPath = deriveReviewCursorFocusPath(initialCamera!, source, true);
+  const expected = pose(initialCamera!);
   expect(Math.abs(expected.spatial?.rotation?.[1] ?? 0)).toBeGreaterThan(0.01);
   expect(expected).not.toEqual(
     pose({ ...current.telemetry!, cursorTrack: null, actionEvents: [], signals: [] })
@@ -320,6 +323,13 @@ it('keeps proved archive cursor and auto3D while only the event window refresh i
   expect(current.failed).toBe(false);
   expect(current.telemetry!.actionEvents).toEqual([]);
   expect(current.telemetry!.signals).toEqual([]);
+  expect(reviewRecordingWindow(current.telemetry!)?.markers ?? []).toEqual([]);
+  expect(current.cameraTelemetry).toBe(initialCamera);
+  expect(current.cameraTelemetry!.signals).toEqual(fixture.prepared.telemetry.signals);
+  expect(current.cameraTelemetry!.actionEvents).toEqual(fixture.prepared.telemetry.actionEvents);
+  expect(deriveReviewCursorFocusPath(current.cameraTelemetry!, source, true)).toEqual(initialPath);
+  expect(reviewRecordingWindow(current.cameraTelemetry!)?.cursorEndSeconds).toBe(end);
+  expect(pose(current.cameraTelemetry!)).toEqual(expected);
   expect(pose(current.telemetry!)).toEqual(expected);
   expect(current.telemetry!.cursorTrack?.samples).toEqual(
     fixture.prepared.telemetry.cursorTrack!.samples
@@ -334,7 +344,10 @@ it('keeps proved archive cursor and auto3D while only the event window refresh i
   const completed = await fixture.reader.read(11.1);
   await act(async () => refresh.resolve(completed));
   expect(current.pending).toBe(false);
+  expect(current.cameraTelemetry).toBe(completed.telemetry);
+  expect(current.cameraTelemetry).not.toBe(initialCamera);
   expect(current.telemetry!.actionEvents.some((event) => event.id === 'click')).toBe(true);
+  expect(pose(current.cameraTelemetry!)).toEqual(expected);
   expect(pose(current.telemetry!)).toEqual(expected);
   expect(JSON.stringify(fixture.input.historyProject)).toBe(serialized);
 });
@@ -344,17 +357,24 @@ it('retains adjacent canonical cursor facts while the active cursor window refre
   const refresh = Promise.withResolvers<typeof fixture.prepared>();
   fixture.read.mockReturnValueOnce(refresh.promise);
   await act(async () => root.render(<Probe input={fixture.input} time={0} />));
-  const expected = pose(current.telemetry!, 9.1);
+  const initialCamera = current.cameraTelemetry;
+  const initialPath = deriveReviewCursorFocusPath(initialCamera!, source, true);
+  const expected = pose(initialCamera!, 9.1);
   const retained = current.telemetry!.cursorTrack!.samples;
   expect(cursorTrajectoryProjectCoversTime(fixture.prepared.project, 9.1)).toBe(false);
   await act(async () => root.render(<Probe input={fixture.input} time={9.1} />));
   expect(current.pending).toBe(true);
   expect(current.failed).toBe(false);
+  expect(current.cameraTelemetry).toBe(initialCamera);
+  expect(deriveReviewCursorFocusPath(current.cameraTelemetry!, source, true)).toEqual(initialPath);
   expect(current.telemetry!.cursorTrack?.samples).toEqual(retained);
+  expect(pose(current.cameraTelemetry!, 9.1)).toEqual(expected);
   expect(pose(current.telemetry!, 9.1)).toEqual(expected);
   const completed = await fixture.reader.read(9.1);
   await act(async () => refresh.resolve(completed));
   expect(current.pending).toBe(false);
+  expect(current.cameraTelemetry).toBe(completed.telemetry);
+  expect(pose(current.cameraTelemetry!, 9.1)).toEqual(expected);
   expect(pose(current.telemetry!, 9.1)).toEqual(expected);
 });
 
@@ -364,7 +384,8 @@ it('retains the camera across a covered cursor gap while the event read is pendi
   const refresh = Promise.withResolvers<typeof fixture.prepared>();
   fixture.read.mockReturnValueOnce(refresh.promise);
   await act(async () => root.render(<Probe input={fixture.input} />));
-  const expected = pose(current.telemetry!, time, 19);
+  const initialCamera = current.cameraTelemetry;
+  const expected = pose(initialCamera!, time, 19);
   const retained = current.telemetry!.cursorTrack!.samples;
   const end = reviewRecordingWindow(current.telemetry!)?.cursorEndSeconds;
   expect(expected).not.toEqual(
@@ -377,8 +398,11 @@ it('retains the camera across a covered cursor gap while the event read is pendi
   ).toBeNull();
   await act(async () => root.render(<Probe input={fixture.input} time={time} />));
   expect(current.pending).toBe(true);
+  expect(current.cameraTelemetry).toBe(initialCamera);
+  expect(reviewRecordingWindow(current.cameraTelemetry!)?.cursorEndSeconds).toBe(end);
   expect(current.telemetry!.cursorTrack?.samples).toEqual(retained);
   expect(reviewRecordingWindow(current.telemetry!)?.cursorEndSeconds).toBe(end);
+  expect(pose(current.cameraTelemetry!, time, 19)).toEqual(expected);
   expect(pose(current.telemetry!, time, 19)).toEqual(expected);
   expect(
     evaluateReviewCursorFocus(deriveReviewCursorFocusPath(current.telemetry!, source, true), time)
@@ -386,6 +410,8 @@ it('retains the camera across a covered cursor gap while the event read is pendi
   const completed = await fixture.reader.read(time);
   await act(async () => refresh.resolve(completed));
   expect(current.pending).toBe(false);
+  expect(current.cameraTelemetry).toBe(completed.telemetry);
+  expect(pose(current.cameraTelemetry!, time, 19)).toEqual(expected);
   expect(pose(current.telemetry!, time, 19)).toEqual(expected);
   expect(
     evaluateReviewCursorFocus(deriveReviewCursorFocusPath(current.telemetry!, source, true), time)
@@ -397,6 +423,7 @@ it.each(['source', 'includeCursor'] as const)(
   async (change) => {
     const fixture = await archive();
     await act(async () => root.render(<Probe input={fixture.input} />));
+    const initialCamera = current.cameraTelemetry;
     expect(current.telemetry!.cursorTrack?.samples.length).toBeGreaterThan(0);
     const next = Promise.withResolvers<typeof fixture.prepared>();
     io.create.mockReturnValue({
@@ -418,6 +445,11 @@ it.each(['source', 'includeCursor'] as const)(
       )
     );
     expect(current.pending).toBe(true);
+    expect(current.cameraTelemetry).not.toBe(initialCamera);
+    expect(current.cameraTelemetry!.cursorTrack?.samples ?? []).toEqual([]);
+    expect(current.cameraTelemetry!.actionEvents).toEqual([]);
+    expect(current.cameraTelemetry!.signals).toEqual([]);
+    expect(reviewRecordingWindow(current.cameraTelemetry!)?.cursorEndSeconds).toBeUndefined();
     expect(current.telemetry!.cursorTrack?.samples ?? []).toEqual([]);
     expect(reviewRecordingWindow(current.telemetry!)?.cursorEndSeconds).toBeUndefined();
   }
@@ -428,16 +460,23 @@ it('clears cursor facts on a failed event read and recovers only from the retrie
   const refresh = Promise.withResolvers<typeof fixture.prepared>();
   fixture.read.mockReturnValueOnce(refresh.promise);
   await act(async () => root.render(<Probe input={fixture.input} />));
+  const initialCamera = current.cameraTelemetry;
   await act(async () => root.render(<Probe input={fixture.input} time={11.1} />));
+  expect(current.cameraTelemetry).toBe(initialCamera);
   expect(current.telemetry!.cursorTrack?.samples.length).toBeGreaterThan(0);
   await act(async () => refresh.reject(new Error('Read failed')));
   expect(current.failed).toBe(true);
   expect(current.pending).toBe(false);
+  expect(current.cameraTelemetry).not.toBe(initialCamera);
+  expect(current.cameraTelemetry!.cursorTrack?.samples ?? []).toEqual([]);
+  expect(current.cameraTelemetry!.actionEvents).toEqual([]);
+  expect(current.cameraTelemetry!.signals).toEqual([]);
   expect(current.telemetry!.cursorTrack?.samples ?? []).toEqual([]);
   const completed = await fixture.reader.read(11.1);
   fixture.read.mockResolvedValueOnce(completed);
   await act(async () => current.retry());
   expect(current.failed).toBe(false);
   expect(current.pending).toBe(false);
+  expect(current.cameraTelemetry).toBe(completed.telemetry);
   expect(current.telemetry!.cursorTrack?.samples).toEqual(completed.telemetry.cursorTrack!.samples);
 });

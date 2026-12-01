@@ -102,6 +102,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
   return (
     <>
       <ToggleField
+        showStatus
         label={label('gallery.videoReview.annotationEnabled')}
         value={clip.enabled}
         disabled={disabled}
@@ -192,7 +193,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
       <ReviewDetails
         label={label('gallery.videoReview.annotationTextBackground')}
         preferenceId="text-background"
-        initiallyOpen
+        initiallyOpen={style.background.mode !== 'none'}
       >
         <SelectField
           className={reviewSelectFieldClassName}
@@ -207,7 +208,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
           onChange={(mode) => background({ mode })}
         />
         {style.background.mode !== 'none' && (
-          <>
+          <div className="review-annotation-dependent">
             <TextColor
               label={label('gallery.videoReview.annotationTextBackgroundColor')}
               value={style.background.color}
@@ -243,22 +244,23 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
                 200,
                 (radius) => background({ radius })
               )}
-          </>
+          </div>
         )}
       </ReviewDetails>
       <ReviewDetails
         label={label('gallery.videoReview.annotationTextEffects')}
         preferenceId="text-effects"
-        initiallyOpen
+        initiallyOpen={style.outline.enabled || style.shadow.enabled}
       >
         <ToggleField
+          showStatus
           label={label('gallery.videoReview.annotationTextOutline')}
           value={style.outline.enabled}
           disabled={disabled}
           onChange={(enabled) => outline({ enabled })}
         />
         {style.outline.enabled && (
-          <>
+          <div className="review-annotation-dependent">
             {number(
               'gallery.videoReview.annotationTextOutlineWidth',
               style.outline.width,
@@ -279,16 +281,17 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
               100,
               (opacity) => outline({ opacity })
             )}
-          </>
+          </div>
         )}
         <ToggleField
+          showStatus
           label={label('gallery.videoReview.annotationTextShadow')}
           value={style.shadow.enabled}
           disabled={disabled}
           onChange={(enabled) => shadow({ enabled })}
         />
         {style.shadow.enabled && (
-          <>
+          <div className="review-annotation-dependent">
             {number(
               'gallery.videoReview.annotationTextShadowOpacity',
               style.shadow.opacity,
@@ -320,7 +323,7 @@ export function ReviewAnnotationTextAppearance({ clip, disabled, change }: Props
                 shadow({ y })
               )}
             </ReviewDetails>
-          </>
+          </div>
         )}
       </ReviewDetails>
     </>

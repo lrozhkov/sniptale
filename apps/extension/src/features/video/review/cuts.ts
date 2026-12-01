@@ -1,11 +1,21 @@
 import {
   evaluateCompositionJoin,
   fitCompositionJoinPortions,
-  type CompositionJoinSettings,
 } from '../project/scene/composition-join';
-import { buildReviewTimeMap, type ReviewTimeSegment } from './timeline';
+import {
+  buildReviewTimeMap,
+  createReviewDisplayMap,
+  sourceToReviewResult,
+  type ReviewTimeSegment,
+} from './timeline';
+import { reviewTransitionDisplayRange } from './transition-edit';
 import { isReviewSpeedRate } from './speed';
-import type { ReviewAnchor, ReviewEdit } from './types';
+import type {
+  ReviewAnchor,
+  ReviewEdit,
+  ReviewTransitionEdit,
+  ReviewTransitionSettings,
+} from './types';
 
 /** The supplied index, not a nominal GOP interval, owns selectable cut boundaries. */
 export function nearestReviewBoundary(time: number, boundaries: readonly number[]): number {
@@ -120,17 +130,34 @@ export function reviewPlaybackTime(time: number, edits: readonly ReviewEdit[]): 
 /** Effective result-time window plus admitted source intervals.
  * A freeze side admits its authored physical frame, including a frame inside removed source time.
  */
-export type ReviewCutTransitionPlan = CompositionJoinSettings & {
+export type ReviewCutTransitionPlan = ReviewTransitionSettings & {
   id: string;
   seam: number;
+  /** A standalone transition samples the continuous source on both sides of this point. */
+  sourceSplit?: number;
+  /** A standalone split that resolves to an existing cut uses its physical seam. */
+  standaloneSplice?: true;
+  /** Inserted result time admits the selected physical frame during its visible interval. */
+  holds?: readonly { start: number; end: number; frameTime: number }[];
+  /** Moving footage admitted around a split that uses a fixed freeze frame on both sides. */
+  movingRange?: { start: number; end: number };
+
   left: { start: number; end: number; frameTime?: number };
   right: { start: number; end: number; frameTime?: number };
 };
 
+/** Returns the selected PTS when a standalone transition admits the same hold on both sides. */
+export function reviewStandaloneHeldFrameTime(plan: ReviewCutTransitionPlan) {
+  if (plan.sourceSplit !== undefined && plan.left.frameTime === plan.right.frameTime)
+    return plan.left.frameTime;
+  return undefined;
+}
+
 /** Fits authored portions to retained islands without changing any timeline coordinate. */
 export function planReviewCutTransitions(
   duration: number,
-  edits: readonly ReviewEdit[]
+  edits: readonly ReviewEdit[],
+  fragment?: { edits: readonly ReviewEdit[]; offset: number }
 ): ReviewCutTransitionPlan[] {
   const segments = buildReviewTimeMap(duration, edits);
   const cuts = edits.filter((edit) => edit.kind === 'cut').sort((a, b) => a.start - b.start);
@@ -195,7 +222,332 @@ export function planReviewCutTransitions(
       current.before = Math.min(current.before, fitted.incoming);
     }
   }
-  return plans;
+  const standalone = fragment
+    ? planReviewStandaloneTransitions(
+        duration,
+        fragment.edits,
+        buildReviewTimeMap(duration, fragment.edits)
+      )
+        .filter((plan) => edits.some((edit) => edit.kind === 'transition' && edit.id === plan.id))
+        .flatMap((plan) => clipReviewTransitionFrames(plan, segments, fragment.offset))
+    : planReviewStandaloneTransitions(duration, edits, segments);
+  if (!standalone.length) return plans;
+  for (const cut of plans) {
+    for (const plan of standalone) {
+      const start = plan.seam - plan.before;
+      const end = plan.seam + plan.after;
+      if (plan.seam === cut.seam) {
+        cut.before = 0;
+        cut.after = 0;
+      }
+      if (end <= cut.seam + 1e-9) cut.before = Math.min(cut.before, Math.max(0, cut.seam - end));
+      if (start >= cut.seam - 1e-9) cut.after = Math.min(cut.after, Math.max(0, start - cut.seam));
+    }
+  }
+  return [...plans.filter((plan) => plan.before + plan.after > 0), ...standalone].sort(
+    (a, b) => a.seam - a.before - (b.seam - b.before)
+  );
+}
+
+function clipReviewTransitionRange(
+  range: ReviewCutTransitionPlan['left'],
+  segments: readonly ReviewTimeSegment[]
+): ReviewCutTransitionPlan['left'] | undefined {
+  if (range.frameTime !== undefined)
+    return segments.some((part) => part.kind === 'freeze' && part.frameTime === range.frameTime)
+      ? range
+      : undefined;
+  const retained = segments.filter(
+    (part) =>
+      part.kind !== 'cut' &&
+      part.kind !== 'freeze' &&
+      part.sourceEnd > range.start &&
+      part.sourceStart < range.end
+  );
+  const first = retained[0];
+  const last = retained.at(-1);
+  if (first && last)
+    return {
+      start: Math.max(range.start, first.sourceStart),
+      end: Math.min(range.end, last.sourceEnd),
+    };
+  return undefined;
+}
+
+function clipReviewTransitionHold(
+  plan: ReviewCutTransitionPlan,
+  segments: readonly ReviewTimeSegment[]
+): ReviewCutTransitionPlan['left'] | undefined {
+  const selectedHold = segments.find(
+    (part) =>
+      part.kind === 'freeze' &&
+      part.resultStart < plan.seam + plan.after &&
+      part.resultEnd > plan.seam - plan.before &&
+      plan.holds?.some(
+        (hold) =>
+          hold.frameTime === part.frameTime &&
+          hold.start < part.resultEnd &&
+          hold.end > part.resultStart
+      )
+  );
+  return transitionFreezeEndpoint(selectedHold)?.range;
+}
+
+/** A fragment retains the full blend clock while restricting source frames to its own video. */
+function clipReviewTransitionFrames(
+  plan: ReviewCutTransitionPlan,
+  segments: readonly ReviewTimeSegment[],
+  offset: number
+): ReviewCutTransitionPlan[] {
+  const local = {
+    ...plan,
+    seam: plan.seam - offset,
+    ...(plan.holds
+      ? {
+          holds: plan.holds.map((hold) => ({
+            ...hold,
+            start: hold.start - offset,
+            end: hold.end - offset,
+          })),
+        }
+      : {}),
+  };
+  if (
+    local.seam + local.after <= 0 ||
+    local.seam - local.before >= (segments.at(-1)?.resultEnd ?? 0)
+  )
+    return [];
+  if (plan.movingRange) {
+    const { movingRange: _original, ...pinned } = local;
+    const movingRange = clipReviewTransitionRange(plan.movingRange, segments);
+    const held = clipReviewTransitionRange(plan.left, segments);
+    if (held) return [{ ...pinned, ...(movingRange ? { movingRange } : {}) }];
+    if (!movingRange) {
+      const held = clipReviewTransitionHold(local, segments);
+      return held ? [{ ...pinned, left: held, right: held }] : [];
+    }
+    const split = Math.max(movingRange.start, Math.min(movingRange.end, plan.sourceSplit!));
+    return [
+      {
+        ...pinned,
+        left: { start: movingRange.start, end: split },
+        right: { start: split, end: movingRange.end },
+      },
+    ];
+  }
+  if (plan.sourceSplit === undefined || reviewStandaloneHeldFrameTime(plan) !== undefined) {
+    const left = clipReviewTransitionRange(plan.left, segments);
+    const right = clipReviewTransitionRange(plan.right, segments);
+    const held = left ?? right ?? clipReviewTransitionHold(local, segments);
+    return held ? [{ ...local, left: left ?? held, right: right ?? held }] : [];
+  }
+  const retained = clipReviewTransitionRange(
+    { start: plan.left.start, end: plan.right.end },
+    segments
+  );
+  if (!retained) {
+    const held = segments.find(
+      (part) =>
+        part.kind === 'freeze' &&
+        part.sourceStart >= plan.left.start &&
+        part.sourceStart <= plan.right.end
+    );
+    const frozen = transitionFreezeEndpoint(held);
+    return frozen ? [{ ...local, left: frozen.range, right: frozen.range }] : [];
+  }
+  const { start, end } = retained;
+  const split = Math.max(start, Math.min(end, plan.left.end));
+  return [{ ...local, left: { start, end: split }, right: { start: split, end } }];
+}
+
+function planReviewStandaloneTransitions(
+  duration: number,
+  edits: readonly ReviewEdit[],
+  segments: readonly ReviewTimeSegment[]
+): ReviewCutTransitionPlan[] {
+  const cuts: { start: number; end: number }[] = [];
+  for (const segment of segments) {
+    if (segment.kind !== 'cut') continue;
+    const previous = cuts.at(-1);
+    if (
+      previous?.end === segment.sourceStart &&
+      !segments.some((part) => part.kind === 'freeze' && part.sourceStart === segment.sourceStart)
+    )
+      previous.end = segment.sourceEnd;
+    else cuts.push({ start: segment.sourceStart, end: segment.sourceEnd });
+  }
+  const display = segments.some((part) => part.kind === 'freeze')
+    ? createReviewDisplayMap(duration, edits)
+    : undefined;
+  const plans: ReviewCutTransitionPlan[] = [];
+  for (const authored of edits.filter((entry) => entry.kind === 'transition')) {
+    let edit = authored;
+    if (display) {
+      const view = reviewTransitionDisplayRange(authored, display);
+      const onHold = planStandaloneWithFreeze(authored, display, view);
+      if (onHold) {
+        plans.push(onHold);
+        continue;
+      }
+      edit = {
+        ...authored,
+        start: display.displayToSource(view.start),
+        split: display.displayToSource(view.split),
+        end: display.displayToSource(view.end),
+      };
+    }
+    const cut = cuts.find((entry) => entry.start <= edit.split && edit.split <= entry.end);
+    const priorCut = cuts.findLast((entry) => entry.end <= (cut?.start ?? edit.split));
+    const nextCut = cuts.find((entry) => entry.start >= (cut?.end ?? edit.split));
+    const leftStart = priorCut?.end ?? 0;
+    const rightEnd = nextCut?.start ?? duration;
+    if (cut) {
+      const splice = planStandaloneSplice(edit, cut, { start: leftStart, end: rightEnd }, segments);
+      if (splice && !plans.some((plan) => plan.seam === splice.seam)) plans.push(splice);
+      continue;
+    }
+    const start = sourceToReviewResult(Math.max(leftStart, edit.start), segments);
+    const seam = sourceToReviewResult(edit.split, segments);
+    const end = standaloneResultEnd(Math.min(rightEnd, edit.end), segments);
+    if (start === null || seam === null || end === null) continue;
+    plans.push({
+      ...edit.effect,
+      id: edit.id,
+      seam,
+      before: seam - start,
+      after: end - seam,
+      sourceSplit: edit.split,
+      left: { start: leftStart, end: edit.split },
+      right: { start: edit.split, end: rightEnd },
+    });
+  }
+  plans.sort((left, right) => left.seam - right.seam);
+  for (let index = 1; index < plans.length; index++) {
+    const previous = plans[index - 1]!;
+    const current = plans[index]!;
+    const available = current.seam - previous.seam;
+    if (previous.after + current.before <= available) continue;
+    // Borrowed cut footage yields to the portion already placed on that retained interval.
+    if (previous.standaloneSplice && !current.standaloneSplice)
+      previous.after = Math.max(0, available - current.before);
+    else if (current.standaloneSplice && !previous.standaloneSplice)
+      current.before = Math.max(0, available - previous.after);
+    else {
+      const fitted = fitCompositionJoinPortions(previous.after, current.before, available);
+      previous.after = fitted.outgoing;
+      current.before = fitted.incoming;
+    }
+  }
+  return plans.filter((plan) => plan.before + plan.after > 0);
+}
+
+/** Project one contiguous transition through the actual visible hold and moving intervals. */
+function planStandaloneWithFreeze(
+  edit: ReviewTransitionEdit,
+  display: ReturnType<typeof createReviewDisplayMap>,
+  view: ReturnType<typeof reviewTransitionDisplayRange>
+): ReviewCutTransitionPlan | null {
+  const part = display.parts.find((entry) => entry.start <= view.split && view.split < entry.end);
+  if (!part || part.segment.kind === 'cut') return null;
+  const leftCut = display.parts.findLast(
+    (entry) => entry.segment.kind === 'cut' && entry.end <= view.split
+  );
+  const rightCut = display.parts.find(
+    (entry) => entry.segment.kind === 'cut' && entry.start >= view.split
+  );
+  const start = Math.max(view.start, leftCut?.end ?? 0);
+  const end = Math.min(view.end, rightCut?.start ?? display.duration);
+  const visible = display.parts.filter((entry) => entry.start < end && entry.end > start);
+  const holds = visible.flatMap(({ segment }) =>
+    segment.kind === 'freeze' && segment.resultEnd > segment.resultStart
+      ? [{ start: segment.resultStart, end: segment.resultEnd, frameTime: segment.frameTime! }]
+      : []
+  );
+  if (!holds.length) return null;
+  const seam = display.displayToResult(view.split);
+  const before = seam - display.displayToResult(start);
+  const after = display.displayToResult(end) - seam;
+  const split = display.displayToSource(view.split);
+  const left = { start: leftCut?.segment.sourceEnd ?? 0, end: split };
+  const right = {
+    start: split,
+    end: rightCut?.segment.sourceStart ?? display.displayToSource(display.duration),
+  };
+  const held = transitionFreezeEndpoint(part.segment);
+  const movingRange =
+    held && visible.some(({ segment }) => segment.kind !== 'freeze' && segment.kind !== 'cut')
+      ? { start: left.start, end: right.end }
+      : undefined;
+  return {
+    ...edit.effect,
+    id: edit.id,
+    seam,
+    before,
+    after,
+    sourceSplit: split,
+    left: held?.range ?? left,
+    right: held?.range ?? right,
+    holds,
+    ...(movingRange ? { movingRange } : {}),
+  };
+}
+
+/** A split inside removed source borrows only from the two adjacent retained intervals. */
+function planStandaloneSplice(
+  edit: ReviewTransitionEdit,
+  cut: { start: number; end: number },
+  bounds: { start: number; end: number },
+  segments: readonly ReviewTimeSegment[]
+): ReviewCutTransitionPlan | null {
+  const startIndex = segments.findIndex(
+    (part) => part.kind === 'cut' && part.sourceStart === cut.start
+  );
+  const endIndex = segments.findIndex((part) => part.kind === 'cut' && part.sourceEnd === cut.end);
+  const leftFreeze = transitionFreezeEndpoint(segments[startIndex - 1]);
+  const rightFreeze = transitionFreezeEndpoint(segments[endIndex + 1]);
+  const seam = segments[startIndex]?.resultStart;
+  if (seam === undefined) return null;
+  const hasLeft = !!leftFreeze || bounds.start < cut.start;
+  const hasRight = !!rightFreeze || cut.end < bounds.end;
+  if (!hasLeft && !hasRight) return null;
+  const soleFreeze = (!hasLeft ? rightFreeze : !hasRight ? leftFreeze : null)?.range;
+  const start = sourceToReviewResult(
+    Math.max(bounds.start, Math.min(cut.start, edit.start)),
+    segments
+  );
+  const end = standaloneResultEnd(Math.min(bounds.end, Math.max(cut.end, edit.end)), segments);
+  const leftLimit = sourceToReviewResult(bounds.start, segments) ?? seam;
+  const rightLimit = standaloneResultEnd(bounds.end, segments) ?? seam;
+  return {
+    ...edit.effect,
+    id: edit.id,
+    seam,
+    standaloneSplice: true,
+    before: Math.min(
+      (start === null ? 0 : seam - start) || edit.split - edit.start,
+      leftFreeze?.duration ?? seam - leftLimit
+    ),
+    after: Math.min(
+      (end === null ? 0 : end - seam) || edit.end - edit.split,
+      rightFreeze?.duration ?? rightLimit - seam
+    ),
+    ...(!hasLeft || !hasRight ? { sourceSplit: hasLeft ? cut.start : cut.end } : {}),
+    left:
+      soleFreeze ??
+      leftFreeze?.range ??
+      (hasLeft ? { start: bounds.start, end: cut.start } : { start: cut.end, end: cut.end }),
+    right:
+      soleFreeze ??
+      rightFreeze?.range ??
+      (hasRight ? { start: cut.end, end: bounds.end } : { start: cut.start, end: cut.start }),
+  };
+}
+
+function standaloneResultEnd(time: number, segments: readonly ReviewTimeSegment[]) {
+  const part = segments.find((part) => part.sourceStart < time && time <= part.sourceEnd);
+  return part
+    ? part.resultStart + (part.kind === 'cut' ? 0 : (time - part.sourceStart) / part.rate)
+    : null;
 }
 
 function transitionFreezeEndpoint(segment: ReviewTimeSegment | undefined) {
@@ -210,6 +562,7 @@ function transitionFreezeEndpoint(segment: ReviewTimeSegment | undefined) {
 /** Shared blend evaluation; outside a transition the native frame remains unchanged. */
 export function reviewCutTransitionAt(time: number, plans: readonly ReviewCutTransitionPlan[]) {
   for (const plan of plans) {
+    if (time < plan.seam - plan.before || time >= plan.seam + plan.after) continue;
     const blend = evaluateCompositionJoin(
       time,
       plan.seam,
@@ -217,7 +570,10 @@ export function reviewCutTransitionAt(time: number, plans: readonly ReviewCutTra
       plan.after,
       plan.type === 'gl' ? plan.easing : 'LINEAR'
     );
-    if (blend) return { plan, ...blend };
+    if (blend) {
+      const held = plan.holds?.find((hold) => hold.start <= time && time < hold.end);
+      return { plan, ...blend, ...(held ? { heldFrameTime: held.frameTime } : {}) };
+    }
   }
   return null;
 }

@@ -2,12 +2,14 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { VideoWorkspaceError } from '../../composition/persistence/review-workspaces/store';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { VideoReviewLoadError } from '../../workflows/video-review/source';
 import { useLoadedReview } from './use-session';
 
 const mocks = vi.hoisted(() => ({
   load: vi.fn(),
+  admit: vi.fn(),
   refresh: vi.fn(),
   error: vi.fn(),
   warn: vi.fn(),
@@ -72,6 +74,8 @@ beforeEach(() => {
   mocks.error.mockClear();
   mocks.warn.mockClear();
   mocks.load.mockReset();
+  mocks.admit.mockReset();
+  mocks.admit.mockResolvedValue(undefined);
   mocks.refresh.mockReset();
   mocks.load.mockResolvedValue(loaded());
   vi.stubGlobal('URL', { createObjectURL: vi.fn(() => 'blob:private'), revokeObjectURL: vi.fn() });
@@ -111,6 +115,51 @@ it('logs only fixed workspace fields, then clears failure on retry', async () =>
   expect(state.failed).toBeNull();
   expect(state.resource?.url).toBe('blob:private');
 });
+it('keeps a saved-workspace diagnostic from native admission and retries the same root', async () => {
+  const diagnostic = {
+    check: 'history-replay',
+    reason: 'no-change',
+    operationIndex: 0,
+    target: 'advancedContent',
+    cursor: 0,
+    historyLength: 1,
+  } as const;
+  mocks.admit.mockRejectedValueOnce(new VideoWorkspaceError('invalid', diagnostic));
+  await act(async () => root.render(<Harness />));
+  expect(mocks.load).not.toHaveBeenCalled();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+  expect(state.failed).toMatchObject({ stage: 'workspace', reason: 'invalid', diagnostic });
+  expect(mocks.error).toHaveBeenCalledExactlyOnceWith('video-review-open-failed', {
+    stage: 'workspace',
+    reason: 'invalid',
+    validation: diagnostic,
+  });
+  await act(async () => state.retry());
+  expect(mocks.admit.mock.calls).toEqual([
+    [{ rootKind: 'video-review', rootId: 'private-record' }],
+    [{ rootKind: 'video-review', rootId: 'private-record' }],
+  ]);
+  expect(mocks.load).toHaveBeenCalledOnce();
+  expect(state.failed).toBeNull();
+  expect(state.resource?.url).toBe('blob:private');
+});
+
+it('does not publish a workspace diagnostic from a canceled native admission', async () => {
+  let rejectAdmission!: (error: Error) => void;
+  mocks.admit.mockReturnValueOnce(
+    new Promise((_resolve, reject) => {
+      rejectAdmission = reject;
+    })
+  );
+  await act(async () => root.render(<Harness />));
+  expect(mocks.admit).toHaveBeenCalledOnce();
+  await act(async () => root.render(null));
+  await act(async () => rejectAdmission(new VideoWorkspaceError('invalid')));
+  expect(mocks.load).not.toHaveBeenCalled();
+  expect(mocks.error).not.toHaveBeenCalled();
+  expect(URL.createObjectURL).not.toHaveBeenCalled();
+});
+
 it('does not report a late failed load after unmount', async () => {
   let reject!: (value: unknown) => void;
   mocks.load.mockReturnValueOnce(
@@ -167,7 +216,7 @@ it('reports cleanup failure using a fixed content-free summary', async () => {
 });
 
 vi.mock('../../workflows/sync-transfer/editing-admission', () => ({
-  ensureNativeEditingRootAvailable: vi.fn(async () => undefined),
+  ensureNativeEditingRootAvailable: mocks.admit,
 }));
 
 it('refreshes late history without replacing the session, media URL, or pending edits', async () => {

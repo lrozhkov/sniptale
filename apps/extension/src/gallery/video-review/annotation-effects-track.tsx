@@ -1,6 +1,7 @@
 import {
   anchorReviewVisualDisplay,
   displayReviewVisualAnchor,
+  moveReviewVisualDisplayRange,
 } from '../../features/video/review/visual-anchor';
 import { reviewTimelineHint } from './timeline-hints';
 import { ReviewPlaybackPresentationClockContext } from './playback-presentation-clock';
@@ -31,7 +32,7 @@ import type { ReviewTrackProjection } from './track-projection';
 
 type Range = Pick<ReviewAnnotationEffect, 'start' | 'end' | 'timeDomain' | 'visualAnchor'>;
 type ResultRange = Pick<Range, 'start' | 'end'>;
-type TrackRange = Range & { result?: ResultRange };
+type TrackRange = Range & { result?: ResultRange; isText?: boolean; authoredDuration?: number };
 type TimelineClip = TrackRange & {
   id: string;
   enabled: boolean;
@@ -108,10 +109,27 @@ function proposeAnnotationRange(
   displayDuration: number,
   projection: ReviewTrackProjection | undefined,
   moveAnchor: 'start' | 'end' = 'start'
-): TrackRange {
+): TrackRange | null {
   const boundary = edge === 'move' ? moveAnchor : edge;
-  if (!before.result || !projection)
-    return boundedRange(before, edge, target - before[boundary], displayDuration);
+  if (edge === 'move' && before.isText && before.authoredDuration !== undefined && projection) {
+    const moved = moveReviewVisualDisplayRange(
+      projection.display,
+      before.authoredDuration,
+      target,
+      moveAnchor
+    );
+    if (
+      !moved ||
+      (target > before[boundary] && moved[boundary] < before[boundary] - 1e-9) ||
+      (target < before[boundary] && moved[boundary] > before[boundary] + 1e-9)
+    )
+      return null;
+    return { ...moved, isText: true, authoredDuration: before.authoredDuration };
+  }
+  if (!before.result || !projection) {
+    const next = boundedRange(before, edge, target - before[boundary], displayDuration);
+    return before.isText ? { ...next, isText: true } : next;
+  }
   const { resultDuration, display } = projection;
   const original = before.result;
   const span = original.end - original.start;
@@ -136,6 +154,7 @@ function proposeAnnotationRange(
   }
   return {
     result,
+    isText: true,
     start: display.resultToDisplay(result.start),
     end: display.resultToDisplay(Math.min(result.end, resultDuration), 'end'),
   };
@@ -164,7 +183,24 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
             }
           : item
       ),
-      ...(incoming.textClips ?? []).flatMap((clip) => {
+      ...(incoming.textClips ?? []).flatMap<TimelineClip>((clip) => {
+        if (clip.visualAnchor) {
+          return [
+            {
+              id: clip.id,
+              enabled: clip.enabled,
+              order: clip.order,
+              text: clip.text,
+              isText: true,
+              visualAnchor: clip.visualAnchor,
+              authoredDuration: clip.end - clip.start,
+              start: display ? displayReviewVisualAnchor(clip, display) : clip.start,
+              end: display
+                ? displayReviewVisualAnchor(clip, display, clip.end - clip.start)
+                : clip.end,
+            },
+          ];
+        }
         if (clip.start >= duration) return [];
         const end = Math.min(duration, clip.end);
         return [
@@ -173,6 +209,7 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
             enabled: clip.enabled,
             order: clip.order,
             text: clip.text,
+            isText: true,
             ...(display ? { result: { start: clip.start, end: clip.end } } : {}),
             start: display?.resultToDisplay(clip.start) ?? clip.start,
             end: display?.resultToDisplay(end, 'end') ?? end,
@@ -226,8 +263,11 @@ export function ReviewAnnotationEffectsTrack(incoming: TrackProps) {
         current.onPreview(
           range.result ??
             (current.display
-              ? { ...anchorReviewVisualDisplay(range, current.display), timeDomain: 'result' }
-              : range)
+              ? {
+                  ...anchorReviewVisualDisplay(range, current.display),
+                  ...(range.isText ? {} : { timeDomain: 'result' }),
+                }
+              : { start: range.start, end: range.end })
         );
       },
       onPlace: (range, anchor) => {
@@ -626,15 +666,20 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 event.stopPropagation();
                 (props.beforeAction ?? ((action) => action()))(() => {
                   props.onSelect(instance.id);
-                  if (!props.onBegin(instance.id)) return;
                   const edge = event.shiftKey ? 'end' : 'move';
                   const target =
                     (edge === 'end' ? instance.end : instance.start) +
                     (event.key === 'ArrowLeft' ? -1 : 1) *
                       (event.ctrlKey || event.metaKey ? 1 : 0.1);
-                  props.onPreview(
-                    proposeAnnotationRange(instance, edge, target, props.duration, props.projection)
+                  const next = proposeAnnotationRange(
+                    instance,
+                    edge,
+                    target,
+                    props.duration,
+                    props.projection
                   );
+                  if (!next || !props.onBegin(instance.id)) return;
+                  props.onPreview(next);
                   props.onCommit();
                 });
               }}
@@ -642,7 +687,11 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 event.stopPropagation();
                 if (props.busy || event.button !== 0) return;
                 const pending = drag.current;
-                if (pending && (!pending.ended || !pending.before.result)) return;
+                if (
+                  pending &&
+                  (!pending.ended || !(pending.before.result || pending.before.isText))
+                )
+                  return;
                 pending?.admission?.cancel();
                 const edge =
                   event.target instanceof Element
@@ -650,18 +699,19 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                         .closest('[data-annotation-effect-edge]')
                         ?.getAttribute('data-annotation-effect-edge')
                     : null;
+                const timing: Drag['before'] = {
+                  start: instance.start,
+                  end: instance.end,
+                  ...(instance.isText ? { isText: true } : {}),
+                  ...(instance.authoredDuration !== undefined
+                    ? { authoredDuration: instance.authoredDuration }
+                    : {}),
+                  ...(instance.result ? { result: instance.result } : {}),
+                };
                 const current: Drag = {
                   id: instance.id,
-                  before: {
-                    start: instance.start,
-                    end: instance.end,
-                    ...(instance.result ? { result: instance.result } : {}),
-                  },
-                  after: {
-                    start: instance.start,
-                    end: instance.end,
-                    ...(instance.result ? { result: instance.result } : {}),
-                  },
+                  before: timing,
+                  after: { ...timing },
                   edge: edge === 'start' || edge === 'end' ? edge : 'move',
                   x: event.clientX,
                   width: Math.max(
@@ -676,7 +726,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 drag.current = current;
                 current.admission = deferReviewGesture(props.beforeAction, () => {
                   current.ready = props.onBegin(instance.id);
-                  if (current.ready) {
+                  if (current.ready && current.moved) {
                     props.onPreview(current.after);
                     if (!current.ended) setPreview({ id: instance.id, ...current.after });
                   }
@@ -694,8 +744,7 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                 )
                   return;
                 event.stopPropagation();
-                current.moved ||= Math.abs(event.clientX - current.x) > 3;
-                if (!current.moved) return;
+                if (!current.moved && Math.abs(event.clientX - current.x) <= 3) return;
                 const boundary = current.edge === 'end' ? 'end' : 'start';
                 const target =
                   current.before[boundary] +
@@ -707,6 +756,16 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                   props.duration,
                   props.projection
                 );
+                if (!next) {
+                  if (current.moved) {
+                    current.moved = false;
+                    current.after = current.before;
+                    setPreview(null);
+                    setGuide(null);
+                  }
+                  return;
+                }
+                current.moved = true;
                 const candidates = event.altKey
                   ? []
                   : [
@@ -751,7 +810,17 @@ const AnnotationTrackPresentation = memo(function AnnotationTrackPresentation(
                     props.projection,
                     anchor
                   );
-                  if (!current.before.result || Math.abs(snapped[anchor] - snap.time) <= 0.000001)
+                  const strictAnchor = Boolean(
+                    current.before.result ||
+                    (current.edge === 'move' &&
+                      current.before.isText &&
+                      current.before.authoredDuration !== undefined &&
+                      props.projection)
+                  );
+                  if (
+                    snapped &&
+                    (!strictAnchor || Math.abs(snapped[anchor] - snap.time) <= 0.000001)
+                  )
                     next = snapped;
                   else guide = null;
                 }

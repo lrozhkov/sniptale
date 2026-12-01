@@ -5,8 +5,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createScenarioExportItem, createScenarioItem } from '../actions/test-support/index';
 
-const { listScenarioPreviewStepsMock } = vi.hoisted(() => ({
-  listScenarioPreviewStepsMock: vi.fn(),
+const { readCommittedScenarioPreviewStepsMock } = vi.hoisted(() => ({
+  readCommittedScenarioPreviewStepsMock: vi.fn(),
 }));
 
 vi.mock('../../../platform/i18n', async (importOriginal) => ({
@@ -20,7 +20,7 @@ vi.mock(
     ...(await importOriginal<
       typeof import('../../../composition/persistence/scenario/store/project-steps/project-step-queries')
     >()),
-    listScenarioPreviewSteps: listScenarioPreviewStepsMock,
+    readCommittedScenarioPreviewSteps: readCommittedScenarioPreviewStepsMock,
   })
 );
 
@@ -55,7 +55,7 @@ afterEach(() => {
 });
 
 it('renders an empty scenario preview when no recent steps are available', async () => {
-  listScenarioPreviewStepsMock.mockResolvedValue([]);
+  readCommittedScenarioPreviewStepsMock.mockResolvedValue([]);
 
   act(() => {
     root?.render(<PreviewScenarioStage item={createScenarioItem()} />);
@@ -67,7 +67,7 @@ it('renders an empty scenario preview when no recent steps are available', async
 });
 
 it('renders recent steps for scenario exports', async () => {
-  listScenarioPreviewStepsMock.mockResolvedValue(
+  readCommittedScenarioPreviewStepsMock.mockResolvedValue(
     Array.from({ length: 8 }, (_, index) => ({
       id: `step-${index}`,
       position: index,
@@ -104,11 +104,44 @@ it('renders recent steps for scenario exports', async () => {
 });
 
 it('shows Trash scenario steps without guide or tour navigation links', async () => {
-  listScenarioPreviewStepsMock.mockResolvedValue([
+  readCommittedScenarioPreviewStepsMock.mockResolvedValue([
     { id: 'step-1', position: 0, numberLabel: '1', images: [], title: 'Deleted step' },
   ]);
   act(() => root?.render(<PreviewScenarioStage item={createScenarioItem()} trashMode />));
   await flushEffects();
   expect(container?.textContent).toContain('Deleted step');
   expect(container?.querySelector('a[href]')).toBeNull();
+});
+
+it('keeps the active preview when a previous revision finishes reading later', async () => {
+  const item = createScenarioItem();
+  const oldStep = { id: 'step-1', position: 0, numberLabel: '1', images: [], title: 'Old step' };
+  const oldRead = Promise.withResolvers<(typeof oldStep)[]>();
+  readCommittedScenarioPreviewStepsMock
+    .mockReturnValueOnce(oldRead.promise)
+    .mockResolvedValueOnce([{ ...oldStep, title: 'Current step' }]);
+
+  act(() => {
+    root?.render(
+      <PreviewScenarioStage
+        item={{ ...item, project: { ...item.project, workspaceRevision: 1 } }}
+      />
+    );
+  });
+  await act(async () => {
+    root?.render(
+      <PreviewScenarioStage
+        item={{ ...item, project: { ...item.project, workspaceRevision: 2 } }}
+      />
+    );
+  });
+  expect(readCommittedScenarioPreviewStepsMock).toHaveBeenNthCalledWith(1, item.project.id, 1);
+  expect(readCommittedScenarioPreviewStepsMock).toHaveBeenNthCalledWith(2, item.project.id, 2);
+  expect(container?.textContent).toContain('Current step');
+
+  await act(async () => {
+    oldRead.resolve([oldStep]);
+  });
+  expect(container?.textContent).toContain('Current step');
+  expect(container?.textContent).not.toContain('Old step');
 });

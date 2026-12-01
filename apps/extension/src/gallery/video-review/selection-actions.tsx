@@ -12,10 +12,17 @@ import {
 import type { ReviewSelection } from '../../features/video/review/types';
 import { translate } from '../../platform/i18n';
 import './selection-actions.css';
-import { Copy, Download, RotateCcw, Trash2 } from 'lucide-react';
+import { Copy, MonitorPlay, RotateCcw, Trash2 } from 'lucide-react';
 import { Icon } from '@iconify/react';
 import containerIcon from '@iconify-icons/tabler/container';
 import { ReviewButton } from './controls';
+import {
+  hasOpenReviewDrawer,
+  isReviewDeleteShortcut,
+  reviewKeyboardTarget,
+  reviewOwnsKeys,
+  reviewPrimaryModifierAriaKey,
+} from './keyboard-context';
 import {
   type ReviewSelectionCommand,
   type ReviewSelectionCommandSlots,
@@ -53,6 +60,8 @@ function reviewTimelineSelectionKey(selection: ReviewSelection): string | null {
   switch (selection.kind) {
     case 'edit':
       return `edit:${selection.id}`;
+    case 'source-style':
+      return `source-style:${selection.id}`;
     case 'zoom':
       return `focus:${selection.id}`;
     case 'annotation-effect':
@@ -104,9 +113,9 @@ export function useReviewSelectionActions(
   const deleteAction = useRef<(() => void) | null>(null);
   const multi = keys.length > 1;
   useLayoutEffect(() => {
+    if (!multi) return;
     const nodes = document.querySelectorAll<HTMLElement>('[data-review-multi-selected]');
     for (const node of nodes) delete node.dataset['reviewMultiSelected'];
-    if (!multi) return;
     for (const node of document.querySelectorAll<HTMLElement>(
       '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
     ))
@@ -154,7 +163,8 @@ export function useReviewSelectionActions(
       disabled ||
       event.button !== 0 ||
       !(event.ctrlKey || event.metaKey || event.shiftKey) ||
-      !(event.target instanceof Element)
+      !(event.target instanceof Element) ||
+      event.target.closest('[data-focus-key],[data-motion-point]')
     )
       return false;
     const element = event.target.closest<HTMLElement>(
@@ -321,6 +331,7 @@ export function ReviewSelectionActionsToolbar() {
   const target = useContext(ReviewSelectionActionsContext);
   const host = useContext(ReviewSelectionActionsHostContext);
   if (!host) return null;
+  const intervalDisabled = !host.selectInterval || (target?.disabled ?? true);
   return (
     <fieldset
       role="toolbar"
@@ -337,10 +348,12 @@ export function ReviewSelectionActionsToolbar() {
         }
       }}
     >
+      <fieldset ref={host.setHost} className="review-selection-specific-actions" />
       <span className="review-selection-action-slot" data-selection-slot="interval">
         <ReviewButton
           label={translate('gallery.videoReview.selectionInterval')}
-          disabled={!host.selectInterval || (target?.disabled ?? true)}
+          aria-keyshortcuts={intervalDisabled ? undefined : reviewPrimaryModifierAriaKey('I')}
+          disabled={intervalDisabled}
           onClick={host.selectInterval}
         >
           <Icon icon={containerIcon} width={16} height={16} aria-hidden="true" />
@@ -348,15 +361,14 @@ export function ReviewSelectionActionsToolbar() {
       </span>
       <span className="review-selection-action-slot" data-selection-slot="fragment">
         {host.fragment ?? (
-          <ReviewButton label={translate('gallery.videoReview.downloadSelection')} disabled>
-            <Download size={16} />
+          <ReviewButton label={translate('gallery.videoReview.quickPreviewSelection')} disabled>
+            <MonitorPlay size={16} aria-hidden="true" />
           </ReviewButton>
         )}
       </span>
       {(['duplicate', 'reset', 'delete'] as const).map((action) => (
         <ReviewSelectionActionSlot key={action} action={action} setSlot={host.setSlot} />
       ))}
-      <fieldset ref={host.setHost} className="review-selection-specific-actions" />
     </fieldset>
   );
 }
@@ -367,6 +379,7 @@ export function ReviewSelectionActionsSurface(props: {
   visible: boolean;
   disabled: boolean;
   onSelectKey?: ((key: string | null) => void) | undefined;
+  canSelectInterval?: ((keys: readonly string[]) => boolean) | undefined;
   onSelectInterval?: ((keys: readonly string[]) => void) | undefined;
   fragmentAction?: ((keys: readonly string[]) => ReactNode) | undefined;
   children: ReactNode;
@@ -377,21 +390,34 @@ export function ReviewSelectionActionsSurface(props: {
     props.disabled,
     props.onSelectKey
   );
-  const { onSelectInterval, fragmentAction, disabled } = props;
+  const { canSelectInterval, onSelectInterval, fragmentAction, disabled } = props;
+  const hasIntervalAction = !!onSelectInterval;
+  const targetActive = !!actions.target && !actions.target.disabled;
+  const intervalAvailable = useMemo(
+    () =>
+      targetActive && hasIntervalAction
+        ? canSelectInterval
+          ? canSelectInterval(actions.multiSelection.keys)
+          : true
+        : false,
+    [targetActive, hasIntervalAction, canSelectInterval, actions.multiSelection.keys]
+  );
   const hosts = useMemo(
     () => ({
       setHost: actions.setHost,
       setSlot: actions.setSlot,
       fragment: fragmentAction?.(actions.multiSelection.keys),
       disabled,
-      selectInterval: onSelectInterval
-        ? () => onSelectInterval(actions.multiSelection.keys)
-        : undefined,
+      selectInterval:
+        intervalAvailable && onSelectInterval
+          ? () => onSelectInterval(actions.multiSelection.keys)
+          : undefined,
     }),
     [
       actions.setHost,
       actions.setSlot,
       actions.multiSelection.keys,
+      intervalAvailable,
       onSelectInterval,
       fragmentAction,
       disabled,
@@ -438,6 +464,7 @@ export function ReviewSelectionActionsSurface(props: {
               if (
                 (event.ctrlKey || event.metaKey || event.shiftKey) &&
                 event.target instanceof Element &&
+                !event.target.closest('[data-focus-key],[data-motion-point]') &&
                 event.target.closest(
                   '[data-review-removal-key],[data-review-action-key],[data-cursor-focus-key]'
                 )
@@ -455,16 +482,32 @@ export function ReviewSelectionActionsSurface(props: {
                 delete event.currentTarget.dataset['reviewPointerSelection'];
               if (
                 actions.multiSelection.keys.length > 1 &&
-                (event.key === 'Delete' || event.key === 'Backspace') &&
-                event.target instanceof Element &&
-                !event.target.closest('input,textarea,[contenteditable="true"]')
+                isReviewDeleteShortcut(event.nativeEvent)
               ) {
-                event.preventDefault();
-                event.stopPropagation();
-                actions.multiSelection.deleteAction.current?.();
-                return;
+                const target = reviewKeyboardTarget(event.nativeEvent);
+                if (target && !reviewOwnsKeys(target)) {
+                  const modified = event.ctrlKey || event.metaKey;
+                  const editor = target.closest('[data-ui="gallery.videoReview.dialog"]');
+                  const canDelete =
+                    !props.disabled &&
+                    !!actions.multiSelection.deleteAction.current &&
+                    (!modified || !hasOpenReviewDrawer(editor));
+                  if (canDelete || !modified) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    if (canDelete && !event.repeat) actions.multiSelection.deleteAction.current?.();
+                    return;
+                  }
+                }
               }
-              if (event.key === 'Escape' && actions.multiSelection.keys.length > 1) {
+              if (
+                event.key === 'Escape' &&
+                !event.nativeEvent.isComposing &&
+                !event.altKey &&
+                !event.ctrlKey &&
+                !event.metaKey &&
+                actions.multiSelection.keys.length > 1
+              ) {
                 event.preventDefault();
                 event.stopPropagation();
                 actions.multiSelection.clear();

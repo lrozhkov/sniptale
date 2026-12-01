@@ -16,6 +16,7 @@ import {
   resolveQuickEditActiveFocusRegions,
   resolveQuickEditFocusLink,
 } from './focus-layout';
+import { parseQuickEditFocusKeys, type QuickEditFocusKey } from './focus-keyframes';
 import type {
   QuickEditZoomLinkEasing,
   QuickEditZoomRegion,
@@ -111,6 +112,7 @@ export type QuickEditZoomRegionPatch = {
   exit?: QuickEditZoomTransition;
   linkTo?: string | null;
   linkEasing?: QuickEditZoomLinkEasing;
+  keys?: QuickEditFocusKey[] | null;
 };
 
 /** Inspector edits clamp into the persisted contract; timing fields never reorder regions. */
@@ -126,6 +128,7 @@ export function updateQuickEditZoomRegion(
     parseQuickEditDepth(patch.depthOfField) === null
   )
     return [...regions];
+  let rejected = false;
   const changesPhases = Boolean(patch.enter || patch.exit);
   const changesTiming = changesPhases || patch.start !== undefined || patch.end !== undefined;
   const updated = regions.map((region) => {
@@ -138,29 +141,54 @@ export function updateQuickEditZoomRegion(
       spotlight: previousSpotlight,
       border: previousBorder,
       cameraFollow: previousCameraFollow,
+      keys: previousKeys,
       ...rest
     } = timing;
+    const effect = patch.effect === undefined ? previousEffect : (patch.effect ?? undefined);
     const spotlight = patch.border
       ? undefined
       : patch.spotlight === undefined
         ? previousSpotlight
-        : patch.spotlight;
+        : (patch.spotlight ?? undefined);
     const border = patch.spotlight
       ? undefined
       : patch.border === undefined
         ? previousBorder
-        : patch.border;
+        : (patch.border ?? undefined);
+    const nextFamily = quickEditFocusType({
+      ...(effect ? { effect } : {}),
+      ...(spotlight ? { spotlight } : {}),
+      ...(border ? { border } : {}),
+    });
+    const keys =
+      patch.keys === null
+        ? undefined
+        : patch.keys !== undefined
+          ? parseQuickEditFocusKeys(patch.keys, nextFamily)
+          : previousKeys && previousKeys.every((item) => item.family === nextFamily)
+            ? previousKeys
+            : undefined;
+    if (keys === null) {
+      rejected = true;
+      return region;
+    }
+    const spatialMotion =
+      patch.spatialMotion === undefined
+        ? keys && previousMotion?.enabled
+          ? undefined
+          : previousMotion
+        : (patch.spatialMotion ?? undefined);
+    if (keys && spatialMotion?.enabled) {
+      rejected = true;
+      return region;
+    }
     const linkTo = patch.linkTo === undefined ? previousLink : patch.linkTo;
     const cameraFollow =
       patch.cameraFollow === undefined ? previousCameraFollow : patch.cameraFollow;
     const updated = {
       ...rest,
-      ...((patch.effect === undefined ? previousEffect : patch.effect)
-        ? { effect: '3d' as const }
-        : {}),
-      ...((patch.spatialMotion === undefined ? previousMotion : patch.spatialMotion)
-        ? { spatialMotion: patch.spatialMotion ?? previousMotion! }
-        : {}),
+      ...(effect ? { effect: '3d' as const } : {}),
+      ...(spatialMotion ? { spatialMotion } : {}),
       ...(cameraFollow ? { cameraFollow } : {}),
       ...(patch.followCursor === undefined ? {} : { followCursor: patch.followCursor }),
       ...(patch.cursorComposition ? { cursorComposition: patch.cursorComposition } : {}),
@@ -169,6 +197,7 @@ export function updateQuickEditZoomRegion(
       ...(patch.motionBlur ? { motionBlur: normalizeMotionBlur(patch.motionBlur) } : {}),
       ...(spotlight ? { spotlight } : {}),
       ...(border ? { border } : {}),
+      ...(keys ? { keys } : {}),
       ...(linkTo ? { linkTo } : {}),
       ...(patch.start === undefined ? {} : { start: Math.max(0, patch.start) }),
       ...(patch.end === undefined ? {} : { end: Math.max(0, patch.end) }),
@@ -186,6 +215,7 @@ export function updateQuickEditZoomRegion(
     };
     return changesTiming ? fitZoomTimingPatch(updated, patch) : updated;
   });
+  if (rejected) return [...regions];
   const candidate = updated.find((region) => region.id === id);
   if (candidate && quickEditFocusConflicts(updated, candidate)) return [...regions];
   if (patch.linkTo && !resolveQuickEditFocusLink(updated, id, { sourceTime: true }))

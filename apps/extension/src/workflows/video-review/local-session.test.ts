@@ -573,3 +573,161 @@ it('roundtrips per-cut transition edits through workspace history without shifti
   snapshot = applyLocalReviewChange(snapshot, { kind: 'history', direction: 'redo' });
   expect(document(snapshot).edits).toEqual([edited]);
 });
+
+it('attaches preserveAudioAnchors on buffered Cut add/move/delete/undo/redo and survives reopen', () => {
+  let snapshot = initial();
+  const base = document(snapshot).advancedContent;
+  const clip = (id: string, timelineStart: number, duration: number) => ({
+    id,
+    assetId: `asset:${id}`,
+    timelineStart,
+    sourceOffset: 0,
+    duration,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    timeDomain: 'result' as const,
+  });
+  snapshot = commit(snapshot, {
+    id: 'add-audio',
+    at: 1,
+    target: 'advancedContent',
+    before: base,
+    after: {
+      ...base,
+      audio: {
+        ...base.audio,
+        music: [clip('m-in', 2.5, 1.2), clip('m-across', 4.2, 2)],
+        voiceover: [clip('v-in', 2.5, 1.2), clip('v-across', 4.2, 2)],
+      },
+    },
+  });
+  const cut: ReviewEdit = {
+    id: 'cut',
+    kind: 'cut',
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const moved: ReviewEdit = {
+    ...cut,
+    start: 3.5,
+    end: 6.5,
+    requestedStart: 3.5,
+    requestedEnd: 6.5,
+  };
+  snapshot = commit(snapshot, { id: 'add-cut', at: 2, target: 'edit', before: null, after: cut });
+  expect(snapshot.workspace.history[1]).toMatchObject({ preserveAudioAnchors: true });
+  expect(document(snapshot).advancedContent.audio.music.map((c) => c.id)).toEqual([
+    'm-in',
+    'm-across',
+  ]);
+  expect(document(snapshot).advancedContent.audio.voiceover.map((c) => c.id)).toEqual([
+    'v-in',
+    'v-across',
+  ]);
+  snapshot = commit(snapshot, { id: 'move-cut', at: 3, target: 'edit', before: cut, after: moved });
+  snapshot = commit(snapshot, { id: 'del-cut', at: 4, target: 'edit', before: moved, after: null });
+  const reopened = parseVideoWorkspace(JSON.parse(JSON.stringify(snapshot.workspace)));
+  expect(reopened).toEqual(snapshot.workspace);
+  snapshot = applyLocalReviewChange(snapshot, { kind: 'history', direction: 'undo' });
+  expect(document(snapshot).edits).toEqual([moved]);
+  snapshot = applyLocalReviewChange(snapshot, { kind: 'history', direction: 'redo' });
+  expect(document(snapshot).edits).toEqual([]);
+  expect(document(snapshot).advancedContent.audio.music.map((c) => c.id)).toEqual([
+    'm-in',
+    'm-across',
+  ]);
+});
+
+it('preserves keyboard, mouse and override placement across Cut, Undo/Redo and reopen locally', () => {
+  let snapshot = initial();
+  const before = document(snapshot).advancedContent;
+  snapshot = commit(snapshot, {
+    id: 'add-interactions',
+    at: 1,
+    target: 'advancedContent',
+    before,
+    after: {
+      ...before,
+      interactionTimeline: {
+        presses: [
+          {
+            timeDomain: 'result',
+            id: 'k-in',
+            family: 'keyboard',
+            start: 2.4,
+            end: 2.6,
+            label: 'K',
+            keys: ['K'],
+            button: 0,
+            x: 0.5,
+            y: 0.5,
+          },
+          {
+            timeDomain: 'result',
+            id: 'm-after',
+            family: 'mouse',
+            start: 8.2,
+            end: 9.0,
+            label: 'Click',
+            button: 0,
+            x: 0.5,
+            y: 0.5,
+          },
+        ],
+        overrides: [
+          {
+            timeDomain: 'result',
+            ref: { kind: 'action', id: 'click-1' },
+            start: 3.4,
+            end: 3.6,
+            enabled: true,
+            sourceRange: { start: 1, end: 1.2 },
+          },
+        ],
+      },
+    },
+  });
+  const cut: ReviewEdit = {
+    id: 'cut-1',
+    kind: 'cut',
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const moved: ReviewEdit = {
+    ...cut,
+    start: 3.5,
+    end: 6.5,
+    requestedStart: 3.5,
+    requestedEnd: 6.5,
+  };
+  snapshot = commit(snapshot, { id: 'add-cut', at: 2, target: 'edit', before: null, after: cut });
+  snapshot = commit(snapshot, { id: 'move-cut', at: 3, target: 'edit', before: cut, after: moved });
+  snapshot = commit(snapshot, { id: 'del-cut', at: 4, target: 'edit', before: moved, after: null });
+  const reopened = parseVideoWorkspace(JSON.parse(JSON.stringify(snapshot.workspace)));
+  expect(reopened).toEqual(snapshot.workspace);
+  expect(
+    document(snapshot).advancedContent.interactionTimeline?.presses.map((p) => [
+      p.id,
+      p.start,
+      p.end,
+    ])
+  ).toEqual([
+    ['k-in', 2.4, 2.6],
+    ['m-after', 8.2, 9.0],
+  ]);
+  snapshot = applyLocalReviewChange(snapshot, { kind: 'history', direction: 'undo' });
+  expect(document(snapshot).edits).toEqual([moved]);
+  snapshot = applyLocalReviewChange(snapshot, { kind: 'history', direction: 'redo' });
+  expect(document(snapshot).edits).toEqual([]);
+  expect(document(snapshot).advancedContent.interactionTimeline?.overrides[0]).toMatchObject({
+    ref: { kind: 'action', id: 'click-1' },
+    start: 3.4,
+    end: 3.6,
+  });
+});

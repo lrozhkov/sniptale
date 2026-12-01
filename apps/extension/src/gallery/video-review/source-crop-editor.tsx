@@ -7,6 +7,7 @@ import type {
 } from '../../features/video/review/advanced/types';
 import { translate } from '../../platform/i18n';
 import { ReviewButton } from './controls';
+import { PreviewLoadingOverlay } from './preview-loading-overlay';
 import { PreviewNumericRow } from '../../ui/compact-inspector-controls/numeric-preview';
 import { useZoomPreviewFrame, useZoomPreviewSource } from './use-zoom-preview-source';
 
@@ -106,98 +107,102 @@ export function ReviewSourceCropEditor(props: {
       data-ui="gallery.videoReview.sourceCropEditor"
     >
       <div className="review-source-crop-preview">
-        <canvas
-          ref={canvas}
-          width={480}
-          height={Math.max(1, Math.round((480 * props.source.height) / props.source.width))}
-          className="mx-auto block w-full touch-none rounded"
+        <div
+          className="relative mx-auto w-full overflow-hidden rounded"
           style={{ maxWidth: (240 * props.source.width) / props.source.height }}
-          role="application"
-          tabIndex={0}
-          aria-label={translate('gallery.videoReview.sourceCropArea')}
-          onKeyDown={(event) => {
-            const dx = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
-            const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
-            if (!dx && !dy) return;
-            event.preventDefault();
-            const step = event.shiftKey ? 10 : 1;
-            setDraft((current) => ({
-              ...current,
-              x: Math.max(
-                0,
-                Math.min(1 - current.width, current.x + (dx * step) / props.source.width)
-              ),
-              y: Math.max(
-                0,
-                Math.min(1 - current.height, current.y + (dy * step) / props.source.height)
-              ),
-            }));
-          }}
-          onPointerDown={(event) => {
-            if (event.button !== 0 || !frame || drag.current) return;
-            const at = point(event),
-              bounds = event.currentTarget.getBoundingClientRect();
-            const resizing =
-              Math.abs(at.x - draft.x - draft.width) * bounds.width < 12 &&
-              Math.abs(at.y - draft.y - draft.height) * bounds.height < 12;
-            if (
-              !resizing &&
-              (at.x < draft.x ||
-                at.x > draft.x + draft.width ||
-                at.y < draft.y ||
-                at.y > draft.y + draft.height)
-            )
-              return;
-            event.preventDefault();
-            event.currentTarget.focus();
-            drag.current = { ...at, id: event.pointerId, crop: draft, resize: resizing };
-            event.currentTarget.setPointerCapture(event.pointerId);
-          }}
-          onPointerMove={(event) => {
-            const active = drag.current;
-            if (!active || active.id !== event.pointerId) return;
-            const at = point(event),
-              crop = active.crop;
-            if (active.resize) {
-              const ratio = crop.width / crop.height;
-              const width = Math.max(
-                maximum.width * minimum,
-                Math.min(1 - crop.x, (1 - crop.y) * ratio, crop.width + at.x - active.x)
-              );
-              setDraft({ ...crop, width, height: width / ratio });
-            } else
-              setDraft({
-                ...crop,
-                x: Math.max(0, Math.min(1 - crop.width, crop.x + at.x - active.x)),
-                y: Math.max(0, Math.min(1 - crop.height, crop.y + at.y - active.y)),
-              });
-          }}
-          onPointerUp={(event) => {
-            if (drag.current?.id !== event.pointerId) return;
-            drag.current = null;
-            if (event.currentTarget.hasPointerCapture(event.pointerId))
-              event.currentTarget.releasePointerCapture(event.pointerId);
-          }}
-          onLostPointerCapture={() => {
-            if (drag.current) setDraft(drag.current.crop);
-            drag.current = null;
-          }}
-          onPointerCancel={() => {
-            if (drag.current) setDraft(drag.current.crop);
-            drag.current = null;
-          }}
-        />
-        {status !== 'ready' ? (
-          <p role="status" className="text-xs">
-            {translate(
-              status === 'failed'
-                ? 'gallery.videoReview.previewFailed'
-                : 'gallery.videoReview.previewLoading'
-            )}
-          </p>
-        ) : null}
+        >
+          <canvas
+            ref={canvas}
+            width={480}
+            height={Math.max(1, Math.round((480 * props.source.height) / props.source.width))}
+            className="block w-full touch-none rounded"
+            role="application"
+            tabIndex={0}
+            aria-label={translate('gallery.videoReview.sourceCropArea')}
+            onKeyDown={(event) => {
+              const dx = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0;
+              const dy = event.key === 'ArrowUp' ? -1 : event.key === 'ArrowDown' ? 1 : 0;
+              if (!dx && !dy) return;
+              event.preventDefault();
+              const step = event.shiftKey ? 10 : 1;
+              setDraft((current) => ({
+                ...current,
+                x: Math.max(
+                  0,
+                  Math.min(1 - current.width, current.x + (dx * step) / props.source.width)
+                ),
+                y: Math.max(
+                  0,
+                  Math.min(1 - current.height, current.y + (dy * step) / props.source.height)
+                ),
+              }));
+            }}
+            onPointerDown={(event) => {
+              if (event.button !== 0 || !frame || drag.current) return;
+              const at = point(event),
+                bounds = event.currentTarget.getBoundingClientRect();
+              const resizing =
+                Math.abs(at.x - draft.x - draft.width) * bounds.width < 12 &&
+                Math.abs(at.y - draft.y - draft.height) * bounds.height < 12;
+              if (
+                !resizing &&
+                (at.x < draft.x ||
+                  at.x > draft.x + draft.width ||
+                  at.y < draft.y ||
+                  at.y > draft.y + draft.height)
+              )
+                return;
+              event.preventDefault();
+              event.currentTarget.focus();
+              drag.current = { ...at, id: event.pointerId, crop: draft, resize: resizing };
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={(event) => {
+              const active = drag.current;
+              if (!active || active.id !== event.pointerId) return;
+              const at = point(event),
+                crop = active.crop;
+              if (active.resize) {
+                const ratio = crop.width / crop.height;
+                const width = Math.max(
+                  maximum.width * minimum,
+                  Math.min(1 - crop.x, (1 - crop.y) * ratio, crop.width + at.x - active.x)
+                );
+                setDraft({ ...crop, width, height: width / ratio });
+              } else
+                setDraft({
+                  ...crop,
+                  x: Math.max(0, Math.min(1 - crop.width, crop.x + at.x - active.x)),
+                  y: Math.max(0, Math.min(1 - crop.height, crop.y + at.y - active.y)),
+                });
+            }}
+            onPointerUp={(event) => {
+              if (drag.current?.id !== event.pointerId) return;
+              drag.current = null;
+              if (event.currentTarget.hasPointerCapture(event.pointerId))
+                event.currentTarget.releasePointerCapture(event.pointerId);
+            }}
+            onLostPointerCapture={() => {
+              if (drag.current) setDraft(drag.current.crop);
+              drag.current = null;
+            }}
+            onPointerCancel={() => {
+              if (drag.current) setDraft(drag.current.crop);
+              drag.current = null;
+            }}
+          />
+          <PreviewLoadingOverlay
+            active={status === 'loading'}
+            label={translate('gallery.videoReview.previewLoading')}
+          />
+        </div>
         {status === 'failed' ? (
-          <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+          <>
+            <p role="status" className="text-xs">
+              {translate('gallery.videoReview.previewFailed')}
+            </p>
+            <ReviewButton label={translate('gallery.videoReview.retry')} onClick={retry} />
+          </>
         ) : null}
       </div>
       <PreviewNumericRow

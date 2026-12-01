@@ -1,21 +1,10 @@
-import { SourceImageFilterFields } from '../../ui/source-image-filter-fields';
 import { resolveQuickEditActiveFocusRegions } from '../../features/video/review/advanced/focus-layout';
 import type { CursorFocusPath } from '../../features/video/project/cursor-focus-path/types';
 import { ReviewButton, ReviewDetails } from './controls';
 import { ReviewPresentationBinding } from './presentation-binding';
 import { WatermarkInspector } from '../../ui/watermark/inspector';
 import type { ComponentProps } from 'react';
-import {
-  Crop,
-  SlidersHorizontal,
-  Wallpaper,
-  Stamp,
-  AudioLines,
-  PanelTop,
-  Clapperboard,
-  Captions,
-  Navigation,
-} from 'lucide-react';
+import { Crop, Palette, Stamp, AudioLines, Clapperboard, Captions, Navigation } from 'lucide-react';
 import { ReviewCaptionSceneControls } from './caption-controls';
 import { ReviewInspectorSections, type ReviewInspectorSection } from './inspector-sections';
 import type { ReactNode } from 'react';
@@ -28,12 +17,8 @@ import type { QuickEditZoomRegionPatch } from '../../features/video/review/advan
 import { updateQuickEditBackground } from '../../features/video/review/advanced/background';
 import { resolveQuickEditZoomLink } from '../../features/video/review/advanced/zoom';
 import { useReviewZoomPreview, type useReviewZoomEditor } from './zoom-editor';
-import {
-  ReviewCanvasSettings,
-  ReviewSceneAudio,
-  ReviewWindowHeaderSettings,
-} from './scene-inspector';
-import { ReviewBackgroundInspector } from './background-inspector';
+import { ReviewCanvasSettings, ReviewSceneAudio } from './scene-inspector';
+import { ReviewSourceStyleInspector } from './source-style-inspector';
 import { ReviewZoomInspector, ReviewZoomLinkInspector } from './zoom-inspector';
 
 type ReviewAdvancedPanelsProps = {
@@ -41,6 +26,8 @@ type ReviewAdvancedPanelsProps = {
   cursorPath?: CursorFocusPath;
   cursorAvailable?: boolean | undefined;
   cursorPending?: boolean | undefined;
+  focusTime?: number | undefined;
+  busy?: boolean | undefined;
   zoom: ReturnType<typeof useReviewZoomEditor>;
   /** Optional framing preview mounted inside the selected region inspector. */
   zoomPreview?(region: QuickEditZoomRegion, previewing?: boolean): ReactNode;
@@ -86,6 +73,29 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
       ) : zoomRegion ? (
         <ReviewZoomInspector
           region={zoomRegion}
+          selectedKeyId={args.zoom.selectedKeyId}
+          busy={args.busy}
+          canAddKey={args.zoom.canAddKeyAtResultTime(zoomRegion.id, args.focusTime ?? null)}
+          onSelectKey={(keyId) => args.zoom.selectKey(zoomRegion.id, keyId)}
+          onClearKey={() => args.zoom.selectKey(zoomRegion.id)}
+          onAddKey={() => {
+            if (args.focusTime !== undefined)
+              args.zoom.addKeyAtResultTime(zoomRegion.id, args.focusTime);
+            else args.zoom.addKeyAtPlayhead();
+          }}
+          onAddKeyAtPhase={(phase) => args.zoom.addKeyAtPhase(zoomRegion.id, phase)}
+          onDeleteKey={(keyId) => args.zoom.deleteKey(zoomRegion.id, keyId)}
+          onRecoverKey={(keyId) => {
+            args.zoom.recoverKey(zoomRegion.id, keyId);
+          }}
+          onChangeKeyTransition={(keyId, transition) =>
+            args.zoom.updateKeyAnimation(zoomRegion.id, keyId, { transition })
+          }
+          onChangeKeyMotionBlur={(keyId, motionBlur) =>
+            args.zoom.updateKeyAnimation(zoomRegion.id, keyId, { motionBlur })
+          }
+          spatialTool={args.zoom.spatialTool}
+          onSpatialToolChange={args.zoom.setSpatialTool}
           conflictSuppressed={
             !zoomRegion.dormant &&
             !resolveQuickEditActiveFocusRegions(args.advanced.zoom.regions).some(
@@ -98,15 +108,6 @@ export function ReviewAdvancedPanels(input: ReviewAdvancedPanelsProps) {
           cursorPending={args.cursorPending}
           spatialPreview={args.zoom.previewRegion(zoomRegion)}
           onPreview={(patch) => args.zoom.preview(zoomRegion.id, patch)}
-          cutSuppressed={
-            !!zoomRegion.sourceAnchor &&
-            !!args.advanced.audio.voiceoverSegments?.some(
-              (part) =>
-                part.kind === 'cut' &&
-                part.sourceStart < zoomRegion.sourceAnchor!.end &&
-                part.sourceEnd > zoomRegion.sourceAnchor!.start
-            )
-          }
           preview={args.zoomPreview?.(zoomRegion, zoom.previewing)}
           onChange={applyZoomRegionPatch.bind(null, args, zoomRegion.id)}
           onReset={resetZoomRegion.bind(null, args, zoomRegion.id)}
@@ -123,6 +124,7 @@ export function ReviewSceneProperties(props: {
   renderSections?: ((sections: readonly ReviewInspectorSection[]) => ReactNode) | undefined;
   track?: import('../../features/video/review/advanced/types').QuickEditTrack;
   cropPreview?: { file: File; time: number } | undefined;
+  cursorAppearance?: ReactNode;
   cursorPath?: ReactNode;
   focus?: { advanced: QuickEditAdvancedState; time: number } | undefined;
   background: QuickEditAdvancedState['background'];
@@ -189,51 +191,29 @@ export function ReviewSceneProperties(props: {
                 />
               ),
             },
-            ...(props.onSourceFilters
-              ? [
-                  {
-                    id: 'source-filters',
-                    label: translate('videoEditor.sidebar.sourceFiltersTitle'),
-                    icon: SlidersHorizontal,
-                    content: (
-                      <SourceImageFilterFields
-                        value={props.sourceFilters}
-                        disabled={props.busy}
-                        onChange={props.onSourceFilters}
-                      />
-                    ),
-                  },
-                ]
-              : []),
             {
-              id: 'window-header',
-              label: translate('gallery.videoReview.windowHeader'),
-              icon: PanelTop,
+              id: 'style',
+              label: translate('videoEditor.sidebar.inspectorGroupStyle'),
+              icon: Palette,
               content: (
-                <ReviewWindowHeaderSettings
-                  identity={props.headerIdentity}
-                  header={props.windowHeader}
-                  onChange={props.onWindowHeader}
-                />
-              ),
-            },
-            {
-              id: 'background',
-              label: translate('gallery.videoReview.background'),
-              icon: Wallpaper,
-              content: (
-                <ReviewBackgroundInspector
+                <ReviewSourceStyleInspector
                   background={props.background}
+                  windowHeader={props.windowHeader}
+                  headerIdentity={props.headerIdentity}
+                  sourceFilters={props.sourceFilters}
+                  disabled={props.busy}
                   pending={props.pending}
-                  onImportImage={props.onImportImage}
-                  onPreview={(patch) =>
+                  onImportBackgroundImage={props.onImportImage}
+                  onBackgroundPreview={(patch) =>
                     props.onPreviewBackground?.(
                       patch ? updateQuickEditBackground(props.background, patch) : null
                     )
                   }
-                  onChange={(patch) =>
+                  onBackgroundChange={(patch) =>
                     props.setBackground((current) => updateQuickEditBackground(current, patch))
                   }
+                  onWindowHeaderChange={props.onWindowHeader}
+                  onSourceFiltersChange={props.onSourceFilters}
                 />
               ),
             },
@@ -303,6 +283,16 @@ export function ReviewSceneProperties(props: {
                   },
                 ]
               : []),
+            ...(props.cursorAppearance
+              ? [
+                  {
+                    id: 'cursor-appearance',
+                    label: translate('gallery.videoReview.cursorAppearanceTitle'),
+                    icon: Palette,
+                    content: props.cursorAppearance,
+                  },
+                ]
+              : []),
             ...(props.cursorPath
               ? [
                   {
@@ -317,16 +307,9 @@ export function ReviewSceneProperties(props: {
             (section) =>
               !props.track ||
               (props.track === 'source'
-                ? [
-                    'source-filters',
-                    'canvas',
-                    'window-header',
-                    'background',
-                    'presentation',
-                    'watermark',
-                  ]
+                ? ['canvas', 'style', 'presentation', 'watermark']
                 : props.track === 'cursorMotion'
-                  ? ['cursor-path']
+                  ? ['cursor-appearance', 'cursor-path']
                   : props.track === 'text'
                     ? ['captions']
                     : props.track === 'voiceover' ||

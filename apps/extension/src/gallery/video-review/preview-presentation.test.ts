@@ -2,6 +2,7 @@ import { expect, it, vi } from 'vitest';
 import {
   createReviewPreviewPresentation,
   createReviewPresentationPaintClock,
+  ReviewObsoletePresentation,
   type ReviewPresentationState,
 } from './preview-presentation';
 
@@ -24,7 +25,12 @@ function fixture(
   coalesce = false,
   publicationReady?: () => boolean,
   fillPlaybackDeadlines?: () => boolean,
-  canCapture?: (request: { time: number }) => boolean
+  canCapture?: (request: { time: number }) => boolean,
+  canAdoptPlayingScene?: (
+    previous: string,
+    next: string,
+    active: readonly { scene: string; generation: string; time: number }[]
+  ) => boolean
 ) {
   let time = 0;
   let id = 0;
@@ -47,6 +53,7 @@ function fixture(
             left.startsWith('drag:') && right.startsWith('drag:'),
         }
       : {}),
+    ...(canAdoptPlayingScene ? { canAdoptPlayingScene } : {}),
     allowPreparedPlayingFrames,
     ...(publicationReady ? { publicationReady } : {}),
     ...(fillPlaybackDeadlines ? { fillPlaybackDeadlines } : {}),
@@ -496,7 +503,14 @@ it('admits browser preparation after paint and cancels both callback phases', ()
   }
 });
 
-function browserClockFixture(allowPreparedPlayingFrames: boolean) {
+function browserClockFixture(
+  allowPreparedPlayingFrames: boolean,
+  canAdoptPlayingScene?: (
+    previous: string,
+    next: string,
+    active: readonly { scene: string; generation: string; time: number }[]
+  ) => boolean
+) {
   vi.useFakeTimers();
   const frames = new Map<number, FrameRequestCallback>();
   let id = 0;
@@ -506,7 +520,15 @@ function browserClockFixture(allowPreparedPlayingFrames: boolean) {
     return id;
   });
   vi.stubGlobal('cancelAnimationFrame', (key: number) => frames.delete(key));
-  const f = fixture(allowPreparedPlayingFrames);
+  const f = fixture(
+    allowPreparedPlayingFrames,
+    1,
+    false,
+    undefined,
+    undefined,
+    undefined,
+    canAdoptPlayingScene
+  );
   Object.assign(f.dependencies, createReviewPresentationPaintClock());
   return {
     ...f,
@@ -868,5 +890,255 @@ it('retains publication order when an intake tick skips a frame between two read
   for (let turn = 0; turn < 12; turn++) await flush();
   expect(f.dependencies.render).toHaveBeenCalledTimes(4);
   expect(f.dependencies.publish).toHaveBeenCalledTimes(4);
+  f.scheduler.dispose();
+});
+
+it('skips obsolete presentation without failing siblings or breaking publication order', async () => {
+  const f = fixture(
+    true,
+    3,
+    false,
+    () => true,
+    () => true
+  );
+  f.scheduler.update({ ...f.state, frameRate: 60 });
+  await f.step(0);
+  expect(f.dependencies.publish).toHaveBeenCalledOnce();
+  f.dependencies.prepare.mockClear();
+  f.dependencies.capture.mockClear();
+  f.dependencies.render.mockClear();
+  f.dependencies.publish.mockClear();
+  const prepared1 = f.lease('prepared-1');
+  const prepared2 = f.lease('prepared-2');
+  const prepared3 = f.lease('prepared-3');
+  const captured1 = f.lease('captured-1');
+  const captured2 = f.lease('captured-2');
+  const captured3 = f.lease('captured-3');
+  const completed1 = f.lease('one');
+  const completed3 = f.lease('three');
+  const one = deferred<typeof f.completed>();
+  const two = deferred<typeof f.completed>();
+  const three = deferred<typeof f.completed>();
+  f.dependencies.prepare
+    .mockResolvedValueOnce(prepared1)
+    .mockResolvedValueOnce(prepared2)
+    .mockResolvedValueOnce(prepared3);
+  f.dependencies.capture
+    .mockReturnValueOnce(captured1)
+    .mockReturnValueOnce(captured2)
+    .mockReturnValueOnce(captured3);
+  f.dependencies.render
+    .mockReturnValueOnce(one.promise)
+    .mockReturnValueOnce(two.promise)
+    .mockReturnValueOnce(three.promise);
+  await f.step(16);
+  await f.step(32);
+  await f.step(48);
+  expect(f.dependencies.render).toHaveBeenCalledTimes(3);
+  const signal1 = f.dependencies.render.mock.calls[0]![3];
+  const signal3 = f.dependencies.render.mock.calls[2]![3];
+  three.resolve(completed3);
+  await flush();
+  expect(f.dependencies.publish).not.toHaveBeenCalled();
+  two.reject(new ReviewObsoletePresentation());
+  await flush();
+  await flush();
+  expect(f.dependencies.onError).not.toHaveBeenCalled();
+  expect(signal1.aborted).toBe(false);
+  expect(signal3.aborted).toBe(false);
+  expect(prepared2.release).toHaveBeenCalledOnce();
+  expect(captured2.release).toHaveBeenCalledOnce();
+  expect(f.dependencies.publish).not.toHaveBeenCalled();
+  one.resolve(completed1);
+  for (let turn = 0; turn < 8; turn++) await flush();
+  expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['one', 'three']);
+  expect(completed1.release).toHaveBeenCalledOnce();
+  expect(captured1.release).toHaveBeenCalledOnce();
+  expect(prepared1.release).toHaveBeenCalledOnce();
+  expect(completed3.release).toHaveBeenCalledOnce();
+  expect(captured3.release).toHaveBeenCalledOnce();
+  expect(prepared3.release).toHaveBeenCalledOnce();
+  const realAbort = new DOMException('Render aborted.', 'AbortError');
+  f.dependencies.render.mockRejectedValueOnce(realAbort);
+  await f.step(64);
+  expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(realAbort);
+  f.scheduler.dispose();
+});
+
+it('keeps prepared-playing cadence while an adopted scene drains the active frame', async () => {
+  const adopt = vi.fn(
+    (
+      _previous: string,
+      next: string,
+      _active: readonly { scene: string; generation: string; time: number }[]
+    ) => next.startsWith('window:')
+  );
+  const f = browserClockFixture(true, adopt);
+  try {
+    f.scheduler.update({ ...f.state, scene: 'window:1', generation: '1' });
+    await f.frame(0);
+    await f.task();
+    expect(f.dependencies.publish).toHaveBeenCalledOnce();
+
+    const inFlight = deferred<typeof f.completed>();
+    const activeCompleted = f.lease('in-flight');
+    f.dependencies.render.mockReturnValueOnce(inFlight.promise);
+    await f.frame(40);
+    expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+    const signal = f.dependencies.render.mock.calls[1]![3];
+
+    f.scheduler.update({ ...f.state, scene: 'window:2', generation: '2' });
+    expect(adopt).toHaveBeenCalledOnce();
+    expect(adopt.mock.calls[0]![2]).toEqual([
+      expect.objectContaining({ scene: 'window:1', generation: '1' }),
+    ]);
+    expect(signal.aborted).toBe(false);
+
+    // While draining, the next scene must not prepare early.
+    await f.frame(80);
+    expect(f.dependencies.prepare).toHaveBeenCalledTimes(2);
+
+    inFlight.resolve(activeCompleted);
+    await flush();
+    await flush();
+    expect(f.dependencies.publish).toHaveBeenCalledTimes(2);
+    expect(activeCompleted.release).toHaveBeenCalledOnce();
+
+    // After drain, the new scene prepares and publishes directly on prepared-playing-frame (no timer task).
+    await f.frame(120);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(f.dependencies.prepare).toHaveBeenCalledTimes(3);
+    expect(f.dependencies.prepare.mock.lastCall![0]).toMatchObject({
+      scene: 'window:2',
+      generation: '2',
+    });
+    expect(f.dependencies.publish).toHaveBeenCalledTimes(3);
+  } finally {
+    f.dispose();
+  }
+});
+
+it('drains two requests across repeated adoptions and aborts both on a hard update', async () => {
+  const adopt = vi.fn(
+    (
+      _previous: string,
+      next: string,
+      _active: readonly { scene: string; generation: string; time: number }[]
+    ) => next.startsWith('window:')
+  );
+  const f = fixture(true, 2, false, undefined, undefined, undefined, adopt);
+  f.scheduler.update({ ...f.state, scene: 'window:1', generation: '1', frameRate: 60 });
+  await f.step(0);
+  expect(f.dependencies.publish).toHaveBeenCalledOnce();
+  f.dependencies.prepare.mockClear();
+  f.dependencies.render.mockClear();
+  f.dependencies.publish.mockClear();
+
+  const first = deferred<typeof f.completed>();
+  const second = deferred<typeof f.completed>();
+  const one = f.lease('one');
+  const two = f.lease('two');
+  f.dependencies.render.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+
+  await f.step(17);
+  await f.step(34);
+  expect(f.dependencies.render).toHaveBeenCalledTimes(2);
+  const signal1 = f.dependencies.render.mock.calls[0]![3];
+  const signal2 = f.dependencies.render.mock.calls[1]![3];
+
+  // Repeated soft updates must both inspect the two actual active requests on window:1.
+  f.scheduler.update({ ...f.state, scene: 'window:2', generation: '2', frameRate: 60 });
+  f.scheduler.update({ ...f.state, scene: 'window:3', generation: '3', frameRate: 60 });
+  expect(adopt).toHaveBeenCalledTimes(2);
+  expect(adopt.mock.calls[1]![2].map((entry) => entry.scene)).toEqual(['window:1', 'window:1']);
+  expect(signal1.aborted).toBe(false);
+  expect(signal2.aborted).toBe(false);
+
+  // Neither soft update may prepare while either old request is still active.
+  await f.step(51);
+  expect(f.dependencies.prepare).toHaveBeenCalledTimes(2);
+
+  first.resolve(one);
+  await flush();
+  await flush();
+  expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['one']);
+  await f.step(68);
+  expect(f.dependencies.prepare).toHaveBeenCalledTimes(2);
+
+  second.resolve(two);
+  await flush();
+  await flush();
+  expect(f.dependencies.publish.mock.calls.map(([value]) => value)).toEqual(['one', 'two']);
+  expect(one.release).toHaveBeenCalledOnce();
+  expect(two.release).toHaveBeenCalledOnce();
+
+  // After both settle, only the newest pending scene (window:3) prepares.
+  await f.step(85);
+  expect(f.dependencies.prepare).toHaveBeenCalledTimes(3);
+  expect(f.dependencies.prepare.mock.lastCall![0]).toMatchObject({
+    scene: 'window:3',
+    generation: '3',
+  });
+  expect(f.dependencies.publish).toHaveBeenCalledTimes(3);
+
+  // Two-slot capacity resumes after window:3 publishes; a hard update while draining aborts both.
+  const third = deferred<typeof f.completed>();
+  const fourth = deferred<typeof f.completed>();
+  const three = f.lease('three');
+  const four = f.lease('four');
+  f.dependencies.render.mockReturnValueOnce(third.promise).mockReturnValueOnce(fourth.promise);
+  await f.step(119);
+  await f.step(136);
+  expect(f.dependencies.render).toHaveBeenCalledTimes(5);
+  const signal3 = f.dependencies.render.mock.calls[3]![3];
+  const signal4 = f.dependencies.render.mock.calls[4]![3];
+
+  f.scheduler.update({ ...f.state, scene: 'window:4', generation: '4', frameRate: 60 });
+  expect(signal3.aborted).toBe(false);
+  expect(signal4.aborted).toBe(false);
+
+  f.scheduler.update({ ...f.state, scene: 'hard:5', generation: '5', frameRate: 60 });
+  expect(signal3.aborted).toBe(true);
+  expect(signal4.aborted).toBe(true);
+
+  third.resolve(three);
+  fourth.resolve(four);
+  await flush();
+  await flush();
+  expect(three.release).toHaveBeenCalledOnce();
+  expect(four.release).toHaveBeenCalledOnce();
+  expect(f.dependencies.publish).toHaveBeenCalledTimes(3);
+
+  await f.step(153);
+  expect(f.dependencies.prepare.mock.lastCall![0]).toMatchObject({
+    scene: 'hard:5',
+    generation: '5',
+  });
+  f.scheduler.dispose();
+});
+
+it('propagates render failure from a draining adopted frame and aborts its sibling', async () => {
+  const f = fixture(true, 2, false, undefined, undefined, undefined, () => true);
+  f.scheduler.update({ ...f.state, scene: 'window:1', generation: '1', frameRate: 60 });
+  await f.step(0);
+  f.dependencies.publish.mockClear();
+  const one = deferred<typeof f.completed>();
+  const two = deferred<typeof f.completed>();
+  f.dependencies.render.mockReturnValueOnce(one.promise).mockReturnValueOnce(two.promise);
+  await f.step(17);
+  await f.step(34);
+  const siblingSignal = f.dependencies.render.mock.calls.at(-1)![3];
+  f.scheduler.update({ ...f.state, scene: 'window:2', generation: '2', frameRate: 60 });
+  expect(siblingSignal.aborted).toBe(false);
+
+  const failure = new Error('draining render failed');
+  one.reject(failure);
+  await flush();
+  expect(f.dependencies.onError).toHaveBeenCalledExactlyOnceWith(failure);
+  expect(siblingSignal.aborted).toBe(true);
+  two.resolve(f.completed);
+  await flush();
+  await flush();
+  expect(f.dependencies.publish).not.toHaveBeenCalled();
   f.scheduler.dispose();
 });

@@ -7,6 +7,7 @@ import {
   invertQuickEditProjection,
   type QuickEditHomography,
 } from '../../features/video/composition/motion/spatial-geometry';
+import { resolveCursorMotionPointName } from './keyframe-markers';
 
 /** Handles use the same presented plane and inverse projection as content editing. */
 export function ReviewCursorMotionOverlay(props: {
@@ -99,6 +100,7 @@ export function ReviewCursorMotionOverlay(props: {
       />
       {segment.keys.map((key, index) => {
         const p = point(key);
+        const { boundary, label } = resolveCursorMotionPointName(index, segment.keys.length);
         return (
           <g key={key.id}>
             <circle
@@ -112,10 +114,7 @@ export function ReviewCursorMotionOverlay(props: {
               strokeWidth={2}
               role="button"
               tabIndex={0}
-              aria-label={translate('gallery.videoReview.cursorMotionPoint').replace(
-                '{number}',
-                String(index + 1)
-              )}
+              aria-label={label}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.stopPropagation();
@@ -135,16 +134,40 @@ export function ReviewCursorMotionOverlay(props: {
                 };
                 e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId);
               }}
-            />
-            <text
-              x={p.x}
-              y={p.y + 3.5}
-              fontSize={10}
-              textAnchor="middle"
-              fill="var(--sniptale-color-text-primary)"
             >
-              {index + 1}
-            </text>
+              <title>{label}</title>
+            </circle>
+            {boundary === 'start' ? (
+              <polygon
+                points={`${p.x - 2.5},${p.y - 3.5} ${p.x - 2.5},${p.y + 3.5} ${p.x + 3.5},${p.y}`}
+                fill="var(--sniptale-color-text-primary)"
+                aria-hidden="true"
+                className="pointer-events-none"
+              />
+            ) : boundary === 'end' ? (
+              <rect
+                x={p.x - 3}
+                y={p.y - 3}
+                width={6}
+                height={6}
+                rx={1}
+                fill="var(--sniptale-color-text-primary)"
+                aria-hidden="true"
+                className="pointer-events-none"
+              />
+            ) : (
+              <text
+                x={p.x}
+                y={p.y + 3.5}
+                fontSize={10}
+                textAnchor="middle"
+                fill="var(--sniptale-color-text-primary)"
+                aria-hidden="true"
+                className="pointer-events-none select-none"
+              >
+                {index}
+              </text>
+            )}
           </g>
         );
       })}

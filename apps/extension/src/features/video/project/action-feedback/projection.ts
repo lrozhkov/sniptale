@@ -123,9 +123,36 @@ function sourceClips(
     })
     .sort((a, b) => a.startTime - b.startTime || a.id.localeCompare(b.id));
 }
+function areVideoClipsPhysicallyContinuous(
+  left: VideoProjectVideoClip,
+  right: VideoProjectVideoClip
+): boolean {
+  const eps = 1e-6;
+  const leftFreeze = left.playbackWindow?.holdAt !== undefined;
+  const rightFreeze = right.playbackWindow?.holdAt !== undefined;
+  const leftEnd = left.sourceStart + left.sourceDuration;
+  if (!leftFreeze && !rightFreeze) {
+    return Math.abs(leftEnd - right.sourceStart) <= eps;
+  }
+  if (!leftFreeze && rightFreeze) {
+    return (
+      leftEnd >= right.sourceStart - eps &&
+      leftEnd <= right.sourceStart + right.sourceDuration + eps
+    );
+  }
+  if (leftFreeze && !rightFreeze) {
+    return right.sourceStart >= left.sourceStart - eps && right.sourceStart <= leftEnd + eps;
+  }
+  return (
+    Math.max(left.sourceStart, right.sourceStart) <=
+    Math.min(leftEnd, right.sourceStart + right.sourceDuration) + eps
+  );
+}
+
 function clipRuns(
   clips: readonly VideoProjectVideoClip[],
-  resultClock = false
+  resultClock = false,
+  respectCutBoundaries = false
 ): VideoProjectVideoClip[][] {
   const runs: VideoProjectVideoClip[][] = [];
   for (const clip of clips) {
@@ -135,7 +162,8 @@ function clipRuns(
       previous &&
       Math.abs(previous.startTime + previous.duration - clip.startTime) < 1e-6 &&
       (resultClock
-        ? areVideoClipInteractionClocksContinuous(previous, clip)
+        ? areVideoClipInteractionClocksContinuous(previous, clip) &&
+          (!respectCutBoundaries || areVideoClipsPhysicallyContinuous(previous, clip))
         : areVideoClipSourceClocksContinuous(previous, clip))
     )
       run!.push(clip);
@@ -219,13 +247,18 @@ export function getVideoProjectFeedbackRuns(
   identity:
     | Pick<VideoProjectActionFeedback, 'recordingId' | 'sourceInstanceId'>
     | { assetId: string; sourceInstanceId: string },
-  timeDomain?: 'result'
+  timeDomain?: 'result',
+  options?: { respectCutBoundaries?: boolean }
 ): readonly {
   clips: readonly VideoProjectVideoClip[];
   segments: readonly ReviewTimeSegment[];
   visualSegments: readonly ReviewTimeSegment[];
 }[] {
-  return clipRuns(sourceClips(project, identity), timeDomain === 'result').map((clips) => {
+  return clipRuns(
+    sourceClips(project, identity),
+    timeDomain === 'result',
+    options?.respectCutBoundaries === true
+  ).map((clips) => {
     if (timeDomain === 'result') {
       const retained: ReviewTimeSegment[] = clips.map((clip) => ({
         sourceStart: getVideoClipInteractionTime(clip, clip.startTime),

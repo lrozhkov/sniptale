@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { quickEditMotionBlurCameras } from './motion-blur';
+import { hasQuickEditMotionBlur, quickEditMotionBlurCameras } from './motion-blur';
 import { evaluateQuickEditCameraAtTime } from './scene';
 import type { QuickEditZoomRegion } from './types';
 
@@ -51,6 +51,105 @@ it('does not smear hard jumps, dormant regions, static camera holds or another f
   expect(
     quickEditMotionBlurCameras([{ ...first, dormant: true, motionBlur: all }], 1.5)
   ).toHaveLength(1);
+});
+
+it('samples only the enabled outgoing key segment and clips exposure at the next point', () => {
+  const keyed: QuickEditZoomRegion = {
+    ...first,
+    keys: [
+      { id: 'start', at: 0, family: 'zoom', transform: first.transform },
+      {
+        id: 'middle',
+        at: 0.5,
+        family: 'zoom',
+        transition: 'linear',
+        motionBlur: enabled,
+        transform: { ...first.transform, scale: 2 },
+      },
+      { id: 'end', at: 1, family: 'zoom', transform: { ...first.transform, scale: 3 } },
+    ],
+  };
+  expect(hasQuickEditMotionBlur([keyed])).toBe(true);
+  for (const time of [1.5, 2.5, 4.5, 5])
+    expect(quickEditMotionBlurCameras([keyed], time)).toHaveLength(1);
+  const passes = quickEditMotionBlurCameras([keyed], 3);
+  expect(passes).toHaveLength(5);
+  expect(passes.every((pass) => pass.camera.scale >= 2)).toBe(true);
+  expect(passes.some((pass) => pass.camera.scale > 2)).toBe(true);
+  const held = {
+    ...keyed,
+    keys: keyed.keys!.map((key) =>
+      key.id === 'middle' ? { ...key, transition: 'hold' as const } : key
+    ),
+  };
+  expect(quickEditMotionBlurCameras([held], 3.5)).toHaveLength(1);
+  expect(hasQuickEditMotionBlur([held])).toBe(false);
+});
+
+it('uses the authored key clock after cut or speed projection', () => {
+  const region: QuickEditZoomRegion = {
+    ...first,
+    start: 10,
+    end: 11,
+    enter: { type: 'none', duration: 0 },
+    exit: { type: 'none', duration: 0 },
+    phaseClock: {
+      offset: 1.5,
+      rate: 2,
+      duration: 4,
+      enter: { type: 'none', duration: 0 },
+      exit: { type: 'none', duration: 0 },
+    },
+    keys: [
+      { id: 'start', at: 0, family: 'zoom', transform: first.transform },
+      {
+        id: 'middle',
+        at: 0.5,
+        family: 'zoom',
+        transition: 'linear',
+        motionBlur: enabled,
+        transform: { ...first.transform, scale: 2 },
+      },
+      { id: 'end', at: 1, family: 'zoom', transform: { ...first.transform, scale: 3 } },
+    ],
+  };
+  expect(quickEditMotionBlurCameras([region], 10.24)).toHaveLength(1);
+  expect(quickEditMotionBlurCameras([region], 10.25)).toHaveLength(5);
+  expect(quickEditMotionBlurCameras([region], 10.98)).toHaveLength(5);
+  expect(quickEditMotionBlurCameras([region], 11)).toHaveLength(1);
+});
+
+it('uses the authored exposure when an incoming link or a projected slice bypasses Zoom entrance', () => {
+  const target: QuickEditZoomRegion = {
+    ...second,
+    motionBlur: { enter: { enabled: true, strength: 0.1 } },
+    keys: [
+      {
+        id: 'start',
+        at: 0,
+        family: 'zoom',
+        transform: second.transform,
+        transition: 'linear',
+        motionBlur: { enabled: true, strength: 1 },
+      },
+      { id: 'end', at: 1, family: 'zoom', transform: { ...second.transform, scale: 2.15 } },
+    ],
+  };
+  const slice: QuickEditZoomRegion = {
+    ...target,
+    start: 20,
+    end: 21,
+    phaseClock: { duration: 4, offset: 1.5, rate: 1, enter: target.enter, exit: target.exit },
+  };
+  for (const [regions, time] of [
+    [[{ ...first, linkTo: target.id }, target], 8.2],
+    [[slice], 20.2],
+  ] as const) {
+    const passes = quickEditMotionBlurCameras(regions, time);
+    expect(passes).toHaveLength(5);
+    expect(passes[0]?.camera).toEqual(evaluateQuickEditCameraAtTime(regions, time - 1 / 60));
+    expect(passes.at(-1)?.camera).toEqual(evaluateQuickEditCameraAtTime(regions, time + 1 / 60));
+  }
 });
 
 it('samples centered zoom-out links monotonically at 30 FPS with exact center and bounded endpoints', () => {

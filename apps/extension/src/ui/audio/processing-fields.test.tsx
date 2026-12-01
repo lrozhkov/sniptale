@@ -195,3 +195,18 @@ it('keeps deliberate master bypass when disabling a retained local effect', () =
   expect(onChange.mock.calls[0]![0].bypassed).toBe(true);
   expect(onChange.mock.calls[0]![0].effects[0].enabled).toBe(false);
 });
+
+it('keeps Add above effect disclosures and exposes commands while their parameters are collapsed', () => {
+  const { host } = render({ version: 1, bypassed: false, effects: [first] });
+  const add = host.querySelector('[aria-label="audioProcessing.addEffect"]')!;
+  const stage = host.querySelector('[data-audio-effect]')!;
+  expect(add.compareDocumentPosition(stage) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const disclosure = stage.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+  const body = document.getElementById(disclosure.getAttribute('aria-controls')!);
+  expect(body?.hidden).toBe(true);
+  expect(
+    stage.querySelector('[aria-label="audioProcessing.remove"]')?.closest('[hidden]')
+  ).toBeNull();
+  act(() => disclosure.click());
+  expect(body?.hidden).toBe(false);
+});

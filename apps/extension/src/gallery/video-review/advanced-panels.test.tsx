@@ -179,8 +179,11 @@ it('edits the background paint and the selected zoom region through the panel ca
   act(() => root.render(<Harness />));
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).toBeNull();
   await act(async () => button('toggleMode').click());
+  expect(host.querySelector('[role="tab"][aria-controls$="-background"]')).toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-window-header"]')).toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
   await act(async () =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-background"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-style"]')!.click()
   );
   expect(host.querySelector('[data-ui="gallery.videoReview.backgroundInspector"]')).not.toBeNull();
   expect(host.querySelector('[data-ui="gallery.videoReview.zoomInspector"]')).toBeNull();
@@ -360,7 +363,7 @@ it('duplicates the selected overlay through the panel binding and selects its in
     '[aria-label="gallery.videoReview.focusDuplicate"]'
   )!;
   expect(copy.disabled).toBe(false);
-  expect(host.textContent).toContain('gallery.videoReview.cutOverlapHint');
+  expect(host.textContent).not.toContain('gallery.videoReview.cutOverlapHint');
   act(() => copy.click());
   expect(state.zoom.regions).toHaveLength(2);
   expect(selected).not.toBe('original');
@@ -631,23 +634,148 @@ it('dispatches shared source filter controls through the Gallery content adapter
     )
   );
   expect(host.querySelector('[data-section="canvas"]')).not.toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-source-filters"]')).toBeNull();
   act(() =>
-    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-source-filters"]')!.click()
+    host.querySelector<HTMLButtonElement>('[role="tab"][aria-controls$="-style"]')!.click()
+  );
+  act(() =>
+    host
+      .querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-filter"]'
+      )!
+      .click()
   );
   const add = [...host.querySelectorAll('button')].find(
     (item) => item.getAttribute('aria-label') === translate('videoEditor.sidebar.sourceFiltersAdd')
   );
   if (!add) throw new Error('Missing shared source filter controls');
   act(() => add.click());
-  const bloom = [...document.querySelectorAll<HTMLButtonElement>('button[role="option"]')].find(
+  const bloom = [...document.querySelectorAll<HTMLButtonElement>('button[data-preset-value]')].find(
     (item) => item.textContent === translate('videoEditor.sidebar.sourceFiltersAddBloom')
   );
   if (!bloom) throw new Error('Missing Bloom option');
-  await act(async () => {
-    bloom.click();
-  });
+  await act(async () => bloom.click());
+  expect(onSourceFilters).not.toHaveBeenCalled();
+  const back = host.querySelector<HTMLButtonElement>('.review-preset-apply')!;
+  await act(async () => back.click());
   expect(onSourceFilters).toHaveBeenCalledWith({
     version: 1,
     filters: [expect.objectContaining({ kind: 'bloom', enabled: true, intensity: 1 })],
   });
+  expect(
+    host
+      .querySelector(
+        '[data-ui="gallery.videoReview.sourceStyleInspector"] [role="tab"][aria-controls$="-filter"]'
+      )
+      ?.getAttribute('aria-selected')
+  ).toBe('true');
+});
+
+it('selects, adds at explicit result time, and deletes a Focus point through ReviewAdvancedPanels', () => {
+  const initial = createQuickEditAdvancedState();
+  initial.ui.mode = 'advanced';
+  const focusRegion = {
+    ...createQuickEditZoomRegion({ id: 'focus', at: 1, duration: 4, endMax: 10 }),
+    keys: [
+      {
+        id: 'key-a',
+        family: 'zoom' as const,
+        at: 0.2,
+        transform: { scale: 2, centerX: 0.4, centerY: 0.4 },
+      },
+      {
+        id: 'key-b',
+        family: 'zoom' as const,
+        at: 0.8,
+        transform: { scale: 3, centerX: 0.6, centerY: 0.6 },
+      },
+    ],
+  };
+  initial.zoom.regions = [focusRegion];
+  let authored = initial;
+  function PointsHarness() {
+    const [advanced, setAdvanced] = useState(initial);
+    const [selectedKeyId, setSelectedKeyId] = useState<string | null>(null);
+    const zoom = useReviewZoomEditor({
+      zoom: advanced.zoom,
+      setZoom: (update) => setAdvanced((current) => ({ ...current, zoom: update(current.zoom) })),
+      timelineDuration: 10,
+      selection: focusRegion.id,
+      selectedKeyId,
+      onSelectKey: (_id, keyId) => setSelectedKeyId(keyId ?? null),
+    });
+    authored = advanced;
+    return <ReviewAdvancedPanels advanced={advanced} zoom={zoom} focusTime={3} />;
+  }
+  act(() => root.render(<PointsHarness />));
+
+  const keyARow = host.querySelector<HTMLButtonElement>('[data-focus-key-row="key-a"]')!;
+  const drawer = () => host.querySelector('[data-ui="gallery.videoReview.pointDrawer"]');
+  const deleteButton = () =>
+    drawer()?.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.focusInspectorDeleteKey"]'
+    );
+  expect(drawer()).toBeNull();
+  act(() => keyARow.click());
+  expect(keyARow.getAttribute('aria-pressed')).toBe('true');
+  expect(deleteButton()?.disabled).toBe(false);
+  act(() => drawer()?.querySelector<HTMLButtonElement>('header button')?.click());
+  expect(drawer()).toBeNull();
+
+  const addButton = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.focusInspectorAddKey"]'
+  )!;
+  expect(addButton.disabled).toBe(false);
+  act(() => addButton.click());
+  const keysAfterAdd = authored.zoom.regions[0]!.keys!;
+  expect(keysAfterAdd.map((item) => item.at)).toEqual([0.2, 0.5, 0.8]);
+  const addedKey = keysAfterAdd[1]!;
+  expect(
+    host.querySelector(`[data-focus-key-row="${addedKey.id}"]`)?.getAttribute('aria-pressed')
+  ).toBe('true');
+  expect(addButton.disabled).toBe(true);
+
+  act(() => deleteButton()?.click());
+  expect(authored.zoom.regions).toHaveLength(1);
+  expect(authored.zoom.regions[0]).toMatchObject({ id: 'focus', start: 1, end: 5 });
+  expect(authored.zoom.regions[0]!.keys).toEqual(focusRegion.keys);
+  expect(addButton.disabled).toBe(false);
+});
+
+it('renders separate Appearance and Trajectory sections for the Cursor track without source controls', () => {
+  const advanced = createQuickEditAdvancedState();
+  act(() =>
+    root.render(
+      <ReviewSceneProperties
+        track="cursorMotion"
+        cursorAppearance={<div data-testid="cursor-appearance-slot">appearance</div>}
+        cursorPath={<div data-testid="cursor-path-slot">path</div>}
+        background={advanced.background}
+        canvas={advanced.canvas}
+        source={{ width: 320, height: 180 }}
+        audio={advanced.audio}
+        hasOriginalAudio={false}
+        onCanvas={vi.fn()}
+        onOriginalVolume={vi.fn()}
+        onLaneVolume={vi.fn()}
+        busy={false}
+        pending={false}
+        failed={false}
+        onImportImage={vi.fn()}
+        setBackground={vi.fn()}
+      />
+    )
+  );
+  const appearanceTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-controls$="-cursor-appearance"]'
+  );
+  const pathTab = host.querySelector<HTMLButtonElement>(
+    '[role="tab"][aria-controls$="-cursor-path"]'
+  );
+  expect(appearanceTab).not.toBeNull();
+  expect(pathTab).not.toBeNull();
+  expect(host.querySelector('[role="tab"][aria-controls$="-canvas"]')).toBeNull();
+  expect(host.querySelector('[data-testid="cursor-appearance-slot"]')).not.toBeNull();
+  act(() => pathTab!.click());
+  expect(host.querySelector('[data-testid="cursor-path-slot"]')).not.toBeNull();
 });

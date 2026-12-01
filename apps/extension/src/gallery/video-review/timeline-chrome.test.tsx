@@ -108,6 +108,8 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
   const onPlay = vi.fn();
   const onNavigate = vi.fn();
   const onZoom = vi.fn();
+  const onOpenExport = vi.fn();
+  const onClearPlaybackRange = vi.fn();
   const props: Parameters<typeof ReviewToolbar>[0] = {
     duration: 10,
     time: 0,
@@ -168,6 +170,9 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
           time={3}
           resultDuration={8}
           playbackRange={{ start: 1, end: 2 }}
+          onClearPlaybackRange={onClearPlaybackRange}
+          onOpenExport={onOpenExport}
+          inspectorControls={<button type="button">Notes</button>}
         />
       )
     );
@@ -176,6 +181,35 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
     );
     expect(host.querySelector('[data-toolbar-transport]')?.textContent).not.toContain('0:03.00');
     expect(host.querySelector('[title="gallery.videoReview.resultDuration"]')).toBeNull();
+    const clear = host.querySelector<HTMLButtonElement>(
+      '[aria-label="gallery.videoReview.clearPlaybackRange"]'
+    )!;
+    const exporter = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.openExport"]'
+    )!;
+    expect(exporter.dataset['toolbarPriority']).toBe('4');
+    expect(exporter.getAttribute('aria-pressed')).toBe('false');
+    expect(host.querySelector('[data-toolbar-utilities]')?.textContent).toContain('Notes');
+    act(() => clear.click());
+    act(() => exporter.click());
+    expect(onClearPlaybackRange).toHaveBeenCalledOnce();
+    expect(onOpenExport).toHaveBeenCalledOnce();
+    act(() =>
+      root.render(
+        <ReviewToolbar
+          {...props}
+          busy
+          exportActive
+          onOpenExport={onOpenExport}
+          playbackRange={{ start: 1, end: 2 }}
+          onClearPlaybackRange={onClearPlaybackRange}
+        />
+      )
+    );
+    expect(clear.disabled).toBe(true);
+    expect(exporter.getAttribute('aria-pressed')).toBe('true');
+    act(() => clear.click());
+    expect(onClearPlaybackRange).toHaveBeenCalledOnce();
     act(() =>
       root.render(<ReviewToolbar {...props} utilityControls={<button>Project utilities</button>} />)
     );
@@ -186,6 +220,172 @@ it('keeps compact toolbar transport and zoom actions usable in playing and stopp
   } finally {
     act(() => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps folded viewport controls available when destination captions are compacted', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+  vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.matches('.review-timeline-toolbar:not([data-viewport-folded])') ? 600 : 500;
+  });
+  const onZoom = vi.fn();
+  try {
+    act(() =>
+      root.render(
+        <ReviewToolbar
+          duration={10}
+          time={0}
+          playing={false}
+          navigation={{ start: 0, end: 10 }}
+          onNavigate={vi.fn()}
+          onPlay={vi.fn()}
+          zoom={2}
+          onZoom={onZoom}
+          onOpenExport={vi.fn()}
+        />
+      )
+    );
+    const trigger = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+    )!;
+    expect(host.firstElementChild?.getAttribute('data-viewport-folded')).toBe('true');
+    act(() =>
+      trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
+    );
+    const popover = document.querySelector('[data-ui="gallery.videoReview.viewportPopover"]')!;
+    expect(document.activeElement).toBe(popover.querySelector('input'));
+    act(() =>
+      popover.querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.fit"]')!.click()
+    );
+    expect(onZoom).toHaveBeenCalledExactlyOnceWith(1);
+    act(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+    expect(popover.isConnected).toBe(false);
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('exposes responsive zoom slider tokens and presentation in inline and folded menu modes', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  );
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const onZoom = vi.fn();
+  const expectSliderTokens = (slider: HTMLInputElement, presentation: 'inline' | 'menu') => {
+    expect(slider.classList.contains('review-zoom-slider')).toBe(true);
+    expect(slider.dataset['zoomPresentation']).toBe(presentation);
+    expect(slider.style.width).toBe('');
+    expect(slider.style.minWidth).toBe('');
+    expect(slider.style.flex).toBe('');
+    expect(slider.style.getPropertyValue('--sniptale-range-shell-height')).toBe(
+      'var(--review-zoom-shell-height, 32px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-range-track-height')).toBe(
+      'var(--review-zoom-track-height, 3px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-range-thumb-size')).toBe(
+      'var(--review-zoom-thumb-size, 14px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-range-thumb-inner-inset')).toBe(
+      'var(--review-zoom-thumb-inner-inset, 3px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-range-thumb-hover-inset')).toBe(
+      'var(--review-zoom-thumb-hover-inset, 2px)'
+    );
+    expect(slider.style.getPropertyValue('--sniptale-color-accent')).toBe(
+      'var(--sniptale-color-text-dim)'
+    );
+  };
+  try {
+    act(() =>
+      root.render(
+        <ReviewToolbar
+          duration={10}
+          time={0}
+          playing={false}
+          navigation={{ start: 0, end: 10 }}
+          onNavigate={vi.fn()}
+          onPlay={vi.fn()}
+          zoom={2}
+          onZoom={onZoom}
+        />
+      )
+    );
+    const viewport = host.querySelector<HTMLElement>('[data-toolbar-viewport]')!;
+    expect(viewport.classList.contains('min-w-0')).toBe(true);
+    expect(viewport.classList.contains('shrink-0')).toBe(false);
+    const inlineSlider = viewport.querySelector<HTMLInputElement>('input[type="range"]')!;
+    expectSliderTokens(inlineSlider, 'inline');
+
+    const wheel = new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true });
+    act(() => inlineSlider.dispatchEvent(wheel));
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(onZoom).toHaveBeenCalledTimes(1);
+
+    // Folded popover presentation: remount under narrow viewport mocks so layout folds on mount.
+    act(() => root.unmount());
+    const foldedRoot = createRoot(host);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(500);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (
+      this: HTMLElement
+    ) {
+      return this.matches('.review-timeline-toolbar:not([data-viewport-folded])') ? 600 : 500;
+    });
+    try {
+      act(() =>
+        foldedRoot.render(
+          <ReviewToolbar
+            duration={10}
+            time={0}
+            playing={false}
+            navigation={{ start: 0, end: 10 }}
+            onNavigate={vi.fn()}
+            onPlay={vi.fn()}
+            zoom={2}
+            onZoom={onZoom}
+            onOpenExport={vi.fn()}
+          />
+        )
+      );
+      const trigger = host.querySelector<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.viewportMenuTrigger"]'
+      )!;
+      act(() => trigger.click());
+      const popover = document.querySelector('[data-ui="gallery.videoReview.viewportPopover"]')!;
+      const menuSlider = popover.querySelector<HTMLInputElement>('input[type="range"]')!;
+      expectSliderTokens(menuSlider, 'menu');
+    } finally {
+      act(() => foldedRoot.unmount());
+    }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
 });

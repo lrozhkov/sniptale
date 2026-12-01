@@ -1,299 +1,277 @@
-import { describe, expect, it, vi } from 'vitest';
+import '../fake-indexed-db.test-support';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { deleteDB, openDB, type IDBPDatabase } from 'idb';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { withIndexedRowProjections } from '../indexed-row-projections';
 import { runProvenanceUrlMaintenance } from './provenance';
 
-describe('db provenance URL maintenance', () => {
-  it('sanitizes persisted media and workspace provenance URLs in owned transactions', async () => {
-    const { mediaCursor, workspaceCursor } = createProvenanceCursors();
+const name = 'provenance-fixture';
+const media = 'media_library';
+const image = 'image_workspaces';
+const state = 'state_manager';
+const old = 'https://user:pass@example.com/reset/password?token=secret#hash';
+const safe = 'https://example.com/';
+const checkpoint = ['maintenance', `provenance-v1:${media}`];
 
-    await runProvenanceUrlMaintenance(
-      createMaintenanceDb({
-        image_workspaces: [workspaceCursor],
-        media_library: [mediaCursor],
-      })
-    );
+let raw: IDBPDatabase;
+let db: IDBPDatabase;
 
-    expect(mediaCursor.put).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sourceFavicon: 'https://example.com/favicon.ico',
-        sourceUrl: 'https://example.com/',
-      })
-    );
-    expect(workspaceCursor.put).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sourceUrl: 'https://example.com/docs/readme',
-      })
-    );
-  });
-});
-
-describe('db media provenance URL maintenance', () => {
-  it('patches media provenance without overwriting a newer media blob', async () => {
-    const mediaRecord = {
-      blob: new Blob(['old']),
-      id: 'asset-1',
-      sourceFavicon: 'https://user:pass@example.com/favicon.ico?token=secret#hash',
-      sourceUrl: 'https://user:pass@example.com/reset/password?token=secret#hash',
-    };
-    const mediaCursor = createCursor(mediaRecord);
-    const newerBlob = new Blob(['new']);
-    mediaCursor.currentValue = { ...mediaRecord, blob: newerBlob };
-
-    await runProvenanceUrlMaintenance(createMaintenanceDb({ media_library: [mediaCursor] }));
-
-    expect(mediaCursor.put).toHaveBeenCalledWith(
-      expect.objectContaining({
-        blob: newerBlob,
-        sourceFavicon: 'https://example.com/favicon.ico',
-        sourceUrl: 'https://example.com/',
-      })
-    );
-  });
-});
-
-describe('db media provenance current-row maintenance', () => {
-  it('does not replay scan-time media provenance over a newer current row', async () => {
-    const mediaRecord = createSensitiveMediaRecord();
-    const mediaCursor = createCursor(mediaRecord);
-    const newerBlob = new Blob(['new']);
-    mediaCursor.currentValue = {
-      ...mediaRecord,
-      blob: newerBlob,
-      sourceFavicon: null,
-      sourceUrl: null,
-    };
-
-    await runProvenanceUrlMaintenance(createMaintenanceDb({ media_library: [mediaCursor] }));
-
-    expect(mediaCursor.put).toHaveBeenCalledWith(
-      expect.objectContaining({
-        blob: newerBlob,
-        sourceFavicon: null,
-        sourceUrl: null,
-      })
-    );
-  });
-
-  it('sanitizes current media provenance instead of stale cursor provenance', async () => {
-    const mediaCursor = createCursor(createSensitiveMediaRecord());
-    mediaCursor.currentValue = {
-      id: 'asset-1',
-      sourceFavicon: 'https://new.example/favicon.ico?api_key=current#hash',
-      sourceUrl: 'https://new.example/invite/abc?token=current#hash',
-    };
-
-    await runProvenanceUrlMaintenance(createMaintenanceDb({ media_library: [mediaCursor] }));
-
-    expect(mediaCursor.put).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sourceFavicon: 'https://new.example/favicon.ico',
-        sourceUrl: 'https://new.example/',
-      })
-    );
-  });
-});
-
-describe('db image workspace provenance URL maintenance', () => {
-  it('sanitizes current workspace provenance instead of stale cursor provenance', async () => {
-    const workspaceCursor = createCursor({
-      aggregateId: 'image-1',
-      sourceUrl: 'https://old.example/reset?token=old#hash',
-    });
-    workspaceCursor.currentValue = {
-      aggregateId: 'image-1',
-      sourceUrl: 'https://new.example/invite/abc?token=current#hash',
-    };
-
-    await runProvenanceUrlMaintenance(createMaintenanceDb({ image_workspaces: [workspaceCursor] }));
-
-    expect(workspaceCursor.put).toHaveBeenCalledWith(
-      expect.objectContaining({
-        sourceUrl: 'https://new.example/',
-      })
-    );
-  });
-});
-
-describe('db provenance maintenance malformed records', () => {
-  it('skips malformed persisted provenance records without writing repairs', async () => {
-    const mediaCursor = createCursor('not a record');
-    const workspaceCursor = createCursor(null);
-    const snapshotCursor = createCursor({ id: 'snapshot-1', manifest: {} });
-
-    await runProvenanceUrlMaintenance(
-      createMaintenanceDb({
-        image_workspaces: [workspaceCursor],
-        media_library: [mediaCursor],
-        web_snapshots: [snapshotCursor],
-      })
-    );
-
-    expect(mediaCursor.put).not.toHaveBeenCalled();
-    expect(workspaceCursor.put).not.toHaveBeenCalled();
-    expect(snapshotCursor.put).not.toHaveBeenCalled();
-  });
-});
-
-function createProvenanceCursors() {
-  const mediaCursor = createCursor({
-    id: 'asset-1',
-    sourceFavicon: 'https://user:pass@example.com/favicon.ico?token=secret#hash',
-    sourceUrl: 'https://user:pass@example.com/reset/password?token=secret#access_token=abc',
-  });
-  const workspaceCursor = createCursor({
-    aggregateId: 'image-1',
-    sourceUrl: 'https://example.com/docs/readme?session=secret#fragment',
-  });
-  const snapshotCursor = createCursor({
-    id: 'snapshot-1',
-    manifest: {
-      source: {
-        faviconUrl: 'https://user:pass@example.com/favicon.ico?token=secret',
-        url: 'https://user:pass@example.com/invite/abc?token=secret#hash',
-      },
+async function open() {
+  raw = await openDB(name, 1, {
+    upgrade(database) {
+      database.createObjectStore(media, { keyPath: 'id' });
+      database.createObjectStore(image, { keyPath: 'aggregateId' });
+      database.createObjectStore(state, { keyPath: ['domain', 'key'] });
+      database.createObjectStore('web_snapshots', { keyPath: 'id' });
     },
   });
-
-  return { mediaCursor, snapshotCursor, workspaceCursor };
+  db = withIndexedRowProjections(raw);
 }
 
-function createSensitiveMediaRecord() {
-  return {
-    blob: new Blob(['old']),
-    id: 'asset-1',
-    sourceFavicon: 'https://user:pass@example.com/favicon.ico?token=secret#hash',
-    sourceUrl: 'https://user:pass@example.com/reset/password?token=secret#hash',
-  };
-}
-
-function createCursor(value: unknown) {
-  return {
-    currentValue: value,
-    key: getRecordKey(value),
-    value,
-    continue: vi.fn(async () => null),
-    put: vi.fn(async (_value: unknown) => undefined),
-  };
-}
-
-function getRecordKey(value: unknown): IDBValidKey | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-
-  const candidate = value['id'] ?? value['aggregateId'];
-  return isIdbValidKey(candidate) ? candidate : undefined;
-}
-
-function isIdbValidKey(value: unknown): value is IDBValidKey {
-  return typeof value === 'string' || typeof value === 'number' || value instanceof Date;
-}
-
-function createMaintenanceDb(
-  cursorsByStore: Record<string, Array<ReturnType<typeof createCursor>>>
-) {
-  return {
-    transaction: vi.fn((storeName: string, mode: 'readonly' | 'readwrite' = 'readonly') =>
-      createTransaction(storeName, mode, cursorsByStore)
-    ),
-  };
-}
-
-function createTransaction(
-  storeName: string,
-  mode: 'readonly' | 'readwrite',
-  cursorsByStore: Record<string, Array<ReturnType<typeof createCursor>>>
-) {
-  const cursor = cursorsByStore[storeName]?.[0];
-  return {
-    done: Promise.resolve(),
-    objectStore: vi.fn(() => ({
-      get: vi.fn(async () => cursor?.currentValue),
-      openCursor: vi.fn(async () => (mode === 'readonly' ? createReadableCursor(cursor) : null)),
-      put: vi.fn(async (value: unknown) => {
-        if (cursor) {
-          cursor.currentValue = value;
-          await cursor.put(value);
-        }
-      }),
-    })),
-  };
-}
-
-function createReadableCursor(cursor: ReturnType<typeof createCursor> | undefined) {
-  if (!cursor) {
-    return null;
-  }
-
-  return {
-    continue: cursor.continue,
-    primaryKey: cursor.key,
-    value: cursor.value,
-  };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-it('does not reserve a mutation permit for scanning already sanitized records', async () => {
-  const mutate = vi.fn();
-  const cursor = createCursor({ id: 'safe', sourceUrl: null, sourceFavicon: null });
-  await runProvenanceUrlMaintenance(createMaintenanceDb({ media_library: [cursor] }), { mutate });
-  expect(mutate).not.toHaveBeenCalled();
+beforeEach(async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  await open();
 });
 
-it('cancels a deferred patch before opening its write transaction', async () => {
+afterEach(() => {
+  raw.close();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+function readScans(spy: { mock: { contexts: unknown[] } }) {
+  return spy.mock.contexts.map((store) => (store instanceof IDBObjectStore ? store.name : null));
+}
+
+function legacyId(index: number) {
+  return `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+}
+
+async function seed(count: number) {
+  const tx = raw.transaction(media, 'readwrite');
+  await Promise.all(
+    Array.from({ length: count }, (_, index) =>
+      tx.store.put({
+        id: legacyId(index),
+        sourceUrl: old,
+        sourceFavicon: null,
+      })
+    )
+  );
+  await tx.done;
+}
+
+it('keeps URL-shaped archive keys out of durable progress after a full page', async () => {
+  await seed(127);
+  const urlId = 'https://user:pass@example.test/invitation/fixture';
+  await raw.put(media, { id: urlId, sourceUrl: old, sourceFavicon: null });
+  await raw.put(media, { id: 'zz-later', sourceUrl: old, sourceFavicon: null });
   const abort = new AbortController();
-  const cursor = createCursor(createSensitiveMediaRecord());
-  const db = createMaintenanceDb({ media_library: [cursor] });
   await runProvenanceUrlMaintenance(db, {
     signal: abort.signal,
-    mutate: async (operation) => {
+    async mutate(step) {
+      const result = await step();
       abort.abort();
-      await operation(db);
+      return result;
     },
   });
-  expect(cursor.put).not.toHaveBeenCalled();
+  await db.delete(media, urlId);
+  await expect(raw.get(state, checkpoint)).resolves.toMatchObject({
+    value: { after: legacyId(126) },
+  });
+  await runProvenanceUrlMaintenance(db);
+  await expect(raw.get(media, 'zz-later')).resolves.toMatchObject({ sourceUrl: safe });
 });
 
-it('does not serialize unrelated image documents when checking provenance', async () => {
-  const cursor = createCursor({
-    aggregateId: 'large-workspace',
+it('uses volatile bookmarks to finish a run whose keys cannot be persisted', async () => {
+  const ids = Array.from(
+    { length: 130 },
+    (_, index) => `recording:https://example.test/legacy/${legacyId(index)}`
+  );
+  const tx = raw.transaction(media, 'readwrite');
+  await Promise.all(ids.map((id) => tx.store.put({ id, sourceUrl: old, sourceFavicon: null })));
+  await tx.done;
+  const scan = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+  let pages = 0;
+
+  await runProvenanceUrlMaintenance(db, {
+    async mutate(step) {
+      const result = await step();
+      if (++pages === 1) expect(await raw.get(state, checkpoint)).toBeUndefined();
+      return result;
+    },
+  });
+
+  expect(readScans(scan)).toEqual([media, media, image]);
+  await expect(raw.get(media, ids[129]!)).resolves.toMatchObject({ sourceUrl: safe });
+  await expect(raw.get(state, checkpoint)).resolves.toMatchObject({ value: { complete: true } });
+});
+
+it('repairs legacy media and workspace provenance and preserves payloads and other stores', async () => {
+  const blob = new Blob(['original']);
+  const record = { id: 'legacy', blob, sourceUrl: old, sourceFavicon: 'file:///local' };
+  const workspace = {
+    aggregateId: 'image-1',
+    sourceUrl: 'https://example.com/docs/readme?session=secret',
+    document: { payload: ['unchanged'] },
+  };
+  const snapshot = { id: 'web', manifest: { source: { url: old } } };
+  await raw.put(media, record);
+  await raw.put(image, workspace);
+  await raw.put('web_snapshots', snapshot);
+  await raw.put(media, { id: 'missing', payload: 'keep' });
+
+  await runProvenanceUrlMaintenance(db);
+
+  const stored = await raw.get(media, record.id);
+  expect(stored).toMatchObject({ sourceUrl: safe, sourceFavicon: null });
+  expect(await stored.blob.text()).toBe('original');
+  await expect(raw.get(image, workspace.aggregateId)).resolves.toMatchObject({
+    ...workspace,
+    sourceUrl: 'https://example.com/docs/readme',
+  });
+  await expect(raw.get('web_snapshots', snapshot.id)).resolves.toEqual(snapshot);
+  await expect(raw.get(media, 'missing')).resolves.toMatchObject({
+    payload: 'keep',
     sourceUrl: null,
-    document: {
-      toJSON: () => {
-        throw new Error('Unrelated canvas serialization');
-      },
-    },
+    sourceFavicon: null,
   });
-  await expect(
-    runProvenanceUrlMaintenance(createMaintenanceDb({ image_workspaces: [cursor] }))
-  ).resolves.toBeUndefined();
-  expect(cursor.put).not.toHaveBeenCalled();
 });
 
-it('bounds scheduling overhead for a thousand already sanitized records', async () => {
-  vi.useFakeTimers();
-  const timer = vi.spyOn(globalThis, 'setTimeout');
-  let index = 0;
-  const cursor = {
-    value: { sourceUrl: null, sourceFavicon: null },
-    continue: async () => (++index < 1000 ? cursor : null),
+it('does not scan media and workspace rows again after completed provenance maintenance', async () => {
+  await seed(130);
+  await raw.put(image, { aggregateId: 'image-1', sourceUrl: old });
+  await runProvenanceUrlMaintenance(db);
+  raw.close();
+  await open();
+  const scan = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+  const mutate = vi.fn();
+
+  await runProvenanceUrlMaintenance(db, { mutate });
+
+  expect(readScans(scan)).toEqual([]);
+  expect(mutate).not.toHaveBeenCalled();
+  await expect(raw.get(state, checkpoint)).resolves.toMatchObject({ value: { complete: true } });
+});
+
+it('resumes a committed page and sanitizes new and recreated rows behind its cursor', async () => {
+  await seed(130);
+  const abort = new AbortController();
+  await runProvenanceUrlMaintenance(db, {
+    signal: abort.signal,
+    async mutate(step) {
+      const complete = await step();
+      abort.abort();
+      return complete;
+    },
+  });
+  await expect(raw.get(state, checkpoint)).resolves.toMatchObject({
+    value: { after: legacyId(127) },
+  });
+  await expect(raw.get(media, legacyId(0))).resolves.toMatchObject({ sourceUrl: safe });
+  await expect(raw.get(media, legacyId(128))).resolves.toMatchObject({ sourceUrl: old });
+
+  const edit = {
+    id: legacyId(129),
+    sourceUrl: 'https://new.example/docs?token=new',
+    payload: 'newer',
   };
-  const db = {
-    transaction: (store: string) => ({
-      done: Promise.resolve(),
-      objectStore: () => ({ openCursor: async () => (store === 'media_library' ? cursor : null) }),
-    }),
-  };
+  await db.put(media, edit);
+  await db.delete(media, legacyId(0));
+  await db.add(media, { id: legacyId(0), sourceUrl: old, payload: 'recreated' });
+  const tx = db.transaction(image, 'readwrite');
+  await tx.store.put({ aggregateId: 'new-workspace', sourceUrl: old, document: 'restored' });
+  await tx.done;
+  const scan = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+
+  await runProvenanceUrlMaintenance(db);
+
+  expect(readScans(scan)).toEqual([media, image]);
+  expect(scan.mock.calls[0]?.[0]).toMatchObject({ lower: legacyId(127), lowerOpen: true });
+  await expect(raw.get(media, legacyId(128))).resolves.toMatchObject({ sourceUrl: safe });
+  await expect(raw.get(media, edit.id)).resolves.toMatchObject({
+    ...edit,
+    sourceUrl: 'https://new.example/docs',
+  });
+  await expect(raw.get(media, legacyId(0))).resolves.toMatchObject({
+    sourceUrl: safe,
+    payload: 'recreated',
+  });
+  await expect(raw.get(image, 'new-workspace')).resolves.toMatchObject({
+    sourceUrl: safe,
+    document: 'restored',
+  });
+});
+
+it('rolls back a failed checkpoint write and retries the same rows', async () => {
+  await seed(1);
+  const put = IDBObjectStore.prototype.put;
+  const fail = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?
+  ) {
+    if (this.name === state) throw new Error('checkpoint unavailable');
+    return put.call(this, value, key);
+  });
+
+  await expect(runProvenanceUrlMaintenance(db)).rejects.toThrow('checkpoint unavailable');
+  fail.mockRestore();
+  await expect(raw.get(state, checkpoint)).resolves.toBeUndefined();
+  await expect(raw.get(media, legacyId(0))).resolves.toMatchObject({ sourceUrl: old });
+
+  await runProvenanceUrlMaintenance(db);
+
+  await expect(raw.get(media, legacyId(0))).resolves.toMatchObject({ sourceUrl: safe });
+  await expect(raw.get(state, checkpoint)).resolves.toMatchObject({ value: { complete: true } });
+});
+
+it('serializes concurrent maintenance runners and gives each store one scan', async () => {
+  await seed(2);
+  const second = withIndexedRowProjections(await openDB(name));
+  const scan = vi.spyOn(IDBObjectStore.prototype, 'getAll');
   try {
-    const pending = runProvenanceUrlMaintenance(db, { signal: new AbortController().signal });
-    await vi.runAllTimersAsync();
-    await pending;
-    expect(timer.mock.calls.length).toBeLessThanOrEqual(32);
-    expect(timer.mock.calls.length).toBeGreaterThan(0);
+    await Promise.all([runProvenanceUrlMaintenance(db), runProvenanceUrlMaintenance(second)]);
   } finally {
-    timer.mockRestore();
-    vi.useRealTimers();
+    second.close();
   }
+  expect(readScans(scan)).toEqual([media, image]);
+});
+
+it('does not touch rows or progress when cancelled before the batch gets a permit', async () => {
+  await seed(1);
+  const abort = new AbortController();
+  const scan = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+  await runProvenanceUrlMaintenance(db, {
+    signal: abort.signal,
+    mutate(step) {
+      abort.abort();
+      return step();
+    },
+  });
+  expect(readScans(scan)).toEqual([]);
+  await expect(raw.get(state, checkpoint)).resolves.toBeUndefined();
+  await expect(raw.get(media, legacyId(0))).resolves.toMatchObject({ sourceUrl: old });
+});
+
+it('cannot resume an old admitted pass on a fresh database after erasure', async () => {
+  await seed(130);
+  const stale = db;
+  let batches = 0;
+  await expect(
+    runProvenanceUrlMaintenance(stale, {
+      async mutate(step) {
+        if (++batches === 2) {
+          raw.close();
+          await deleteDB(name);
+          await open();
+          await db.add(media, { id: 'fresh', sourceUrl: old });
+        }
+        return step();
+      },
+    })
+  ).rejects.toThrow();
+  expect(batches).toBe(2);
+  await expect(raw.get(state, checkpoint)).resolves.toBeUndefined();
+  await expect(raw.get(media, 'fresh')).resolves.toMatchObject({ sourceUrl: safe });
 });

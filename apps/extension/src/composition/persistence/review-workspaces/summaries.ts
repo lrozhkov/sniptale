@@ -170,10 +170,11 @@ export async function listVideoWorkspaceSummaries(): Promise<VideoWorkspaceSumma
     ],
     'readonly'
   );
-  const heads = await tx.objectStore(VIDEO_WORKSPACES_STORE).getAll();
-  const summaries = await Promise.all(heads.map((head) => summarizeHead(tx, head)));
-  await tx.done;
-  return summaries.filter((summary) => summary !== null);
+  return readUntilIndexedDbTransactionEnds(tx, async () => {
+    const heads = await tx.objectStore(VIDEO_WORKSPACES_STORE).getAll();
+    const summaries = await Promise.all(heads.map((head) => summarizeHead(tx, head)));
+    return summaries.filter((summary) => summary !== null);
+  });
 }
 
 /** Finds saved, active projects whose main source is the original selected in Gallery. */
@@ -214,3 +215,4 @@ export async function listVideoProjectsForEditing(
     )
     .sort((first, second) => second.updatedAt - first.updatedAt);
 }
+import { readUntilIndexedDbTransactionEnds } from '../infrastructure/indexed-db/transaction';

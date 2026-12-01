@@ -1,4 +1,5 @@
 import { prepareReviewCameraPlans } from '../../features/video/review/advanced/camera-plan-preparation';
+import { resolveQuickEditFocusKeyPresentedTime } from '../../features/video/review/advanced/focus-keyframes';
 import { projectReviewFocus } from '../../features/video/review/focus-edits';
 import type { ReviewTimeSegment } from '../../features/video/review/timeline';
 import type { ReviewCutPreviewBinding } from './cut-transition-preview';
@@ -9,6 +10,11 @@ import {
   createReviewPresentationPaintClock,
 } from './preview-presentation';
 import { evaluateQuickEditCameraAtTime } from '../../features/video/review/advanced/scene';
+import {
+  isQuickEditSourceStyleFamilyInherited,
+  resolveQuickEditSourceStyleSliceAtTime,
+  type QuickEditSourceStyleSlice,
+} from '../../features/video/review/advanced/source-style';
 import type {
   QuickEditBackgroundSettings,
   QuickEditCameraTransform,
@@ -35,7 +41,9 @@ import type { ReviewWebcamStageBinding } from './webcam-overlay';
  */
 type ReviewStageBindingProps = {
   previewOverlay?: ReactNode;
-  cursorMotions?: import('../../features/video/project/cursor-motion').CursorMotion[] | undefined;
+  cursorAppearance?: Parameters<typeof ReviewStage>[0]['cursorAppearance'];
+  cursorMotions?: Parameters<typeof ReviewStage>[0]['cursorMotions'];
+  recordedCursor?: Parameters<typeof ReviewStage>[0]['recordedCursor'];
   cursorPath?: Parameters<typeof ReviewStage>[0]['cursorPath'];
   captions?: Parameters<typeof ReviewStage>[0]['captions'];
   annotationEffects?: Parameters<typeof ReviewStage>[0]['annotationEffects'];
@@ -57,6 +65,7 @@ type ReviewStageBindingProps = {
   source: ReviewSource;
   canvas?: { width: number; height: number } | undefined;
   sourceFilters?: import('../../features/video/review/advanced/types').QuickEditAdvancedState['sourceFilters'];
+  sourceStyles?: readonly QuickEditSourceStyleSlice[] | undefined;
   windowHeader?:
     | import('../../features/video/review/advanced/types').QuickEditWindowHeader
     | undefined;
@@ -67,6 +76,7 @@ type ReviewStageBindingProps = {
   background: QuickEditBackgroundSettings;
   outputTime: number;
   zoomOverlay: ReviewStageFocus | undefined;
+  selectedFocusKeyId?: string | undefined;
   focusPicker?: ReviewStageFocusPicker | undefined;
   focusTimeMap?: readonly ReviewTimeSegment[] | undefined;
   comments: readonly CanvasComment[];
@@ -94,6 +104,7 @@ function useReviewStageCamera(
     | 'url'
     | 'onError'
     | 'zoomOverlay'
+    | 'selectedFocusKeyId'
     | 'focusTimeMap'
     | 'outputTime'
     | 'preview'
@@ -102,6 +113,7 @@ function useReviewStageCamera(
     | 'canvas'
     | 'background'
     | 'windowHeader'
+    | 'sourceStyles'
   >
 ) {
   const selected = props.zoomOverlay?.region;
@@ -109,9 +121,23 @@ function useReviewStageCamera(
     () => (selected ? projectReviewFocus([selected], props.focusTimeMap) : []),
     [selected, props.focusTimeMap]
   );
+  const hasKeys = Boolean(selected?.keys?.length);
+  const selectedKey = props.selectedFocusKeyId
+    ? selected?.keys?.find((key) => key.id === props.selectedFocusKeyId)
+    : undefined;
+  const keyPresentedTime =
+    selected && selectedKey
+      ? resolveQuickEditFocusKeyPresentedTime(selected, selectedKey.at, props.focusTimeMap)
+      : null;
+  const framingTargetTime = hasKeys
+    ? keyPresentedTime
+    : projected.length > 0
+      ? (projected[0]!.start + projected.at(-1)!.end) / 2
+      : null;
   const framing =
-    projected.length > 0 &&
-    Math.abs(props.outputTime - (projected[0]!.start + projected.at(-1)!.end) / 2) < 0.05;
+    framingTargetTime !== null &&
+    !(hasKeys && props.preview?.playing) &&
+    Math.abs(props.outputTime - framingTargetTime) < 0.05;
   const manualCamera =
     framing &&
     !props.preview?.playing &&
@@ -124,7 +150,11 @@ function useReviewStageCamera(
         props.zoomRegions.find((region) => region.id === target.id)?.cursorFocus?.path.mode !==
         'follow'
     )
-      ? selected.transform
+      ? selectedKey?.family === 'zoom'
+        ? selectedKey.transform
+        : selected.keys?.length
+          ? undefined
+          : selected.transform
       : undefined;
   const regions = useMemo(
     () =>
@@ -141,10 +171,21 @@ function useReviewStageCamera(
               ...(manualCamera ? { transform: region.transform } : {}),
             };
             if (!framing) return updated;
+            const pausedKeyFraming = !props.preview?.playing && Boolean(selectedKey);
             return {
               ...updated,
+              ...(pausedKeyFraming && selectedKey ? { keys: [selectedKey] } : {}),
               enter: { type: 'none' as const, duration: 0 },
               exit: { type: 'none' as const, duration: 0 },
+              ...(pausedKeyFraming && target.phaseClock
+                ? {
+                    phaseClock: {
+                      ...target.phaseClock,
+                      enter: { type: 'none' as const, duration: 0 },
+                      exit: { type: 'none' as const, duration: 0 },
+                    },
+                  }
+                : {}),
               ...(target.borderClock
                 ? {
                     borderClock: {
@@ -156,18 +197,42 @@ function useReviewStageCamera(
                 : {}),
             };
           }),
-    [projected, props.zoomRegions, manualCamera, framing]
+    [projected, props.zoomRegions, manualCamera, framing, props.preview?.playing, selectedKey]
   );
+  const activeSlice = props.sourceStyles?.length
+    ? resolveQuickEditSourceStyleSliceAtTime(props.sourceStyles, props.outputTime)
+    : null;
+  const resolvedBackground = activeSlice ? activeSlice.appearance.background : props.background;
+  const resolvedWindowHeader = activeSlice
+    ? activeSlice.appearance.windowHeader
+    : props.windowHeader;
+  const hasCustomBackground = (slice: QuickEditSourceStyleSlice) =>
+    !isQuickEditSourceStyleFamilyInherited(slice.style, 'background');
+  const verifyBackgroundRaster =
+    (activeSlice !== null && hasCustomBackground(activeSlice)) ||
+    (resolvedBackground.enabled &&
+      resolvedBackground.type === 'image' &&
+      (props.sourceStyles?.some(
+        (slice) =>
+          hasCustomBackground(slice) &&
+          slice.appearance.background.enabled &&
+          slice.appearance.background.type === 'image' &&
+          slice.appearance.background.assetId === resolvedBackground.assetId
+      ) ??
+        false));
   const cameraScene = useMemo(() => {
     const input = {
       source: props.source,
       canvas: props.canvas,
-      background: props.background,
-      windowHeader: props.windowHeader,
+      background: resolvedBackground,
+      windowHeader: resolvedWindowHeader,
     };
     return input;
-  }, [props.source, props.canvas, props.background, props.windowHeader]);
-  const request = useMemo(() => ({ regions, input: cameraScene }), [regions, cameraScene]);
+  }, [props.source, props.canvas, resolvedBackground, resolvedWindowHeader]);
+  const request = useMemo(
+    () => ({ regions, input: cameraScene, verifyBackgroundRaster }),
+    [regions, cameraScene, verifyBackgroundRaster]
+  );
   const needsPlan = regions.some((region) => region.cursorFocus?.path.mode === 'follow');
   const [completed, setCompleted] = useState<{ owner: object; request: typeof request } | null>(
     null
@@ -236,12 +301,19 @@ function useReviewStageCamera(
       : { scale: 1, centerX: 0.5, centerY: 0.5 };
   if (ready) lastCamera.current = { owner: owner.identity, camera };
   const retained = !ready && completed?.owner === owner.identity ? completed.request : request;
-  return { camera, regions: retained.regions, sceneInput: retained.input };
+  return {
+    camera,
+    regions: retained.regions,
+    sceneInput: retained.input,
+    verifyBackgroundRaster: retained.verifyBackgroundRaster,
+  };
 }
 
 export function ReviewStageBinding(props: ReviewStageBindingProps) {
-  const { camera, regions, sceneInput } = useReviewStageCamera(props);
-  const image = useReviewBackgroundImage(sceneInput.background, props.backgroundPending);
+  const { camera, regions, sceneInput, verifyBackgroundRaster } = useReviewStageCamera(props);
+  const image = useReviewBackgroundImage(sceneInput.background, props.backgroundPending, {
+    verifyRaster: verifyBackgroundRaster,
+  });
   const geometryRef = useRef<{
     output: { width: number; height: number };
     projection?:
@@ -298,7 +370,9 @@ export function ReviewStageBinding(props: ReviewStageBindingProps) {
         webcam={props.webcam}
         focusPicker={props.focusPicker}
         cursorPath={props.cursorPath}
+        cursorAppearance={props.cursorAppearance}
         cursorMotions={props.cursorMotions}
+        recordedCursor={props.recordedCursor}
         backgroundImageUrl={image.url}
         backgroundPending={props.backgroundPending}
         cutPreview={props.cutPreview}
@@ -309,10 +383,11 @@ export function ReviewStageBinding(props: ReviewStageBindingProps) {
         region={props.region}
         scene={{
           sourceFilters: props.sourceFilters,
-          background: sceneInput.background,
+          ...(props.sourceStyles?.length ? { sourceStyles: props.sourceStyles } : {}),
+          background: props.background,
           camera,
           canvas: sceneInput.canvas,
-          windowHeader: sceneInput.windowHeader,
+          windowHeader: props.windowHeader,
           focus: { regions, time: props.outputTime },
         }}
         {...(props.zoomOverlay ? { zoom: props.zoomOverlay } : {})}

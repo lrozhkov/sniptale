@@ -7,9 +7,13 @@ import {
   ASSET_OWNERS_STORE,
   ASSET_OPERATIONS_STORE,
 } from '../../infrastructure/indexed-db/core';
-import { abortIndexedDbMutation } from '../../infrastructure/indexed-db/transaction';
+import {
+  abortIndexedDbMutation,
+  readUntilIndexedDbTransactionEnds,
+} from '../../infrastructure/indexed-db/transaction';
 import { runWithIndexedDbMutation } from '../../infrastructure/indexed-db/mutation';
 import { parseDbEntries } from '../../infrastructure/indexed-db/read-primitives';
+import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseScenarioExportEntry } from '../read-guards';
 import type { ScenarioExportEntry } from '../contracts';
 import { normalizeHtmlExportFilename } from '../../../../features/file-naming/rules';
@@ -63,6 +67,32 @@ export async function listScenarioExports(projectId: string): Promise<ScenarioEx
     await db.getAllFromIndex(SCENARIO_EXPORTS_STORE, 'projectId', projectId),
     parseScenarioExportEntry
   );
+}
+
+/** Read one export snapshot for the parent IDs admitted by a catalogue listing. */
+export async function listScenarioExportsByProject(
+  projectIds: readonly string[]
+): Promise<Map<string, ScenarioExportEntry[]>> {
+  const byProject = new Map<string, ScenarioExportEntry[]>(projectIds.map((id) => [id, []]));
+  if (!byProject.size) return byProject;
+
+  const db = await initDB();
+  const tx = db.transaction(SCENARIO_EXPORTS_STORE, 'readonly');
+  const store = tx.objectStore(SCENARIO_EXPORTS_STORE);
+  const firstProject = projectIds[0];
+  const rows: unknown[] = await readUntilIndexedDbTransactionEnds(tx, () =>
+    byProject.size === 1 && firstProject !== undefined
+      ? store.index('projectId').getAll(firstProject)
+      : store.getAll()
+  );
+  for (const row of rows) {
+    if (!isRecord(row) || typeof row['projectId'] !== 'string') continue;
+    const group = byProject.get(row['projectId']);
+    if (!group) continue;
+    const entry = parseScenarioExportEntry(row);
+    if (entry) group.push(entry);
+  }
+  return byProject;
 }
 
 export async function deleteScenarioExport(id: string): Promise<void> {

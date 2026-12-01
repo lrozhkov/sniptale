@@ -1,7 +1,16 @@
+import '../infrastructure/indexed-db/fake-indexed-db.test-support';
+import { openDB } from 'idb';
+import { workspaceStorageHead, workspaceStorageRows } from './storage-format';
 import { expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
 import { createReviewWorkspaceStoreFixture } from './store.test-support';
-import { createVideoWorkspaceStore, readWorkspaceStorage, writeWorkspaceStorage } from './storage';
+import {
+  createVideoWorkspaceStore,
+  materializeWorkspaceHead,
+  readAllWorkspaceStorage,
+  readWorkspaceStorage,
+  writeWorkspaceStorage,
+} from './storage';
 import { reviewAdvancedContentBaseline } from '../../../features/video/review/document';
 import type { ReviewOperation } from '../../../features/video/review/types';
 import { parseVideoWorkspace } from './parser';
@@ -65,6 +74,47 @@ it('enumerates orphan evidence and refuses replacement without rewriting it', as
   tx.abort();
   await tx.done.catch(() => undefined);
   expect(fixture.rows).toEqual(before);
+});
+
+it('reads exact workspace history and keeps orphan evidence in the full graph', async () => {
+  const db = await openDB('review-repair-window', 1, {
+    upgrade(database) {
+      database.createObjectStore('video_workspaces', { keyPath: 'aggregateId' });
+      database
+        .createObjectStore('video_workspace_history', { keyPath: ['aggregateId', 'ordinal'] })
+        .createIndex('aggregateId', 'aggregateId');
+    },
+  });
+  try {
+    const tx = db.transaction(stores, 'readwrite');
+    const heads = tx.objectStore('video_workspaces');
+    const history = tx.objectStore('video_workspace_history');
+    const selected = { ...workspace, aggregateId: 'a-selected' };
+    const unavailable = { ...workspace, aggregateId: 'c-unavailable' };
+    const inRangeOrphan = { aggregateId: 'b-orphan', ordinal: 0, advanced: null };
+    const outsideOrphan = { aggregateId: 'z-orphan', ordinal: 0, advanced: null };
+    await heads.put(workspaceStorageHead(selected, []));
+    await heads.put(workspaceStorageHead(unavailable, []));
+    await history.put(workspaceStorageRows(selected)[0]);
+    await history.put(inRangeOrphan);
+    await history.put(outsideOrphan);
+    await tx.done;
+
+    const reader = db.transaction(stores);
+    const headStore = reader.objectStore('video_workspaces');
+    const selectedHead = await headStore.get(selected.aggregateId);
+    expect(parseVideoWorkspace(await materializeWorkspaceHead(reader, selectedHead))).toEqual(
+      selected
+    );
+    const unavailableHead = await headStore.get(unavailable.aggregateId);
+    expect(parseVideoWorkspace(await materializeWorkspaceHead(reader, unavailableHead))).toBeNull();
+    const full = await readAllWorkspaceStorage(reader);
+    expect(full).toHaveLength(4);
+    expect(full[3]).toMatchObject({ aggregateId: 'z-orphan', historyEvidence: [outsideOrphan] });
+    await reader.done;
+  } finally {
+    db.close();
+  }
 });
 
 it.each(

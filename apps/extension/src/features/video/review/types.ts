@@ -43,19 +43,43 @@ interface ReviewEditRange {
   end: number;
 }
 
-export type ReviewEdit = ReviewEditRange &
-  (
-    | { kind: 'cut'; transition?: CompositionJoinSettings }
-    | { kind: 'speed'; rate: ReviewSpeedRate; audio: 'speed' | 'mute' }
-    | {
-        kind: 'freeze';
-        /** Added project seconds; the original source interval stays empty. */
-        duration: number;
-        /** Exact original decoded frame interval, independent of preview raster size. */
-        frameTime: number;
-        frameDuration: number;
-      }
-  );
+/** Gallery joins default to the scene; an explicit override limits the effect to source pixels. */
+export type ReviewTransitionSettings = CompositionJoinSettings & { scope?: 'video' };
+
+/** Display-clock seconds from the start of an inserted freeze. */
+export type ReviewTransitionFreezeStart = { freezeId: string; offset: number };
+
+/** Authored split and optional start independent of the source interval used as a fallback. */
+export type ReviewTransitionPlacement = {
+  split: number;
+  freezeStart?: ReviewTransitionFreezeStart;
+  displaySourceStart?: number;
+};
+
+/** A visual effect on retained source time with an independently authored internal seam. */
+export type ReviewTransitionEdit = ReviewEditRange &
+  ReviewTransitionPlacement & {
+    kind: 'transition';
+    effect:
+      | Omit<Extract<ReviewTransitionSettings, { type: 'gl' }>, 'before' | 'after'>
+      | Omit<Exclude<ReviewTransitionSettings, { type: 'gl' }>, 'before' | 'after'>;
+  };
+
+export type ReviewEdit =
+  | ReviewTransitionEdit
+  | (ReviewEditRange &
+      (
+        | { kind: 'cut'; transition?: ReviewTransitionSettings }
+        | { kind: 'speed'; rate: ReviewSpeedRate; audio: 'speed' | 'mute' }
+        | {
+            kind: 'freeze';
+            /** Added project seconds; the original source interval stays empty. */
+            duration: number;
+            /** Exact original decoded frame interval, independent of preview raster size. */
+            frameTime: number;
+            frameDuration: number;
+          }
+      ));
 
 export interface ReviewDocument {
   annotations: ReviewAnnotation[];
@@ -108,8 +132,16 @@ export type ReviewOperation = { id: string; at: number } & (
       preserveUnderCuts?: true;
       /** Retains the authored visual intervals when CUT changes. */
       preserveVisualAnchors?: true;
+      /** Retains authored annotation text intervals when CUT changes; absent on legacy history. */
+      preserveAnnotationTextAnchors?: true;
+      /** Retains authored keyboard/mouse intervals when CUT changes; absent on legacy history. */
+      preserveInteractionAnchors?: true;
+      /** Retains authored camera points and visibility when Cut changes. */
+      preserveWebcamAnchors?: true;
       /** Preserves whole voiceover records in source coordinates; playback alone is projected. */
       preserveVoiceoverAnchors?: true;
+      /** Anchors non-hold music and imported voiceover clips across CUT changes; absent on legacy history. */
+      preserveAudioAnchors?: true;
       /** Text follows native voiceover timing only for operations that record this policy. */
       preserveTextAnchors?: true;
       /** Result-time text keeps offsets inside inserted holds; absent on legacy history. */
@@ -142,7 +174,7 @@ export type ReviewOperation = { id: string; at: number } & (
  * through the same owner, so a stale edit never hides behind a newer selection.
  */
 export type ReviewSelection =
-  | { kind: 'cursor-motion'; id: string }
+  | { kind: 'cursor-motion'; id: string; pointId?: string }
   | { kind: 'cursor-focus'; id: string; time: number }
   | { kind: 'none' }
   | { kind: 'webcam' }
@@ -150,11 +182,12 @@ export type ReviewSelection =
   | { kind: 'webcam-hidden'; id: string }
   | { kind: 'telemetry'; ref: NonNullable<ReviewAnnotation['telemetryRef']> }
   | { kind: 'edit'; id: string }
+  | { kind: 'source-style'; id: string }
   | { kind: 'annotation'; id: string }
   | { kind: 'annotation-effect'; id: string }
   | { kind: 'canvas-comment'; id: string }
   | { kind: 'text'; id: string }
   | { kind: 'original-audio'; id: string }
-  | { kind: 'zoom'; id: string }
+  | { kind: 'zoom'; id: string; keyId?: string }
   | { kind: 'zoom-link'; id: string }
   | { kind: 'audio'; lane: 'voiceover' | 'music'; id: string };

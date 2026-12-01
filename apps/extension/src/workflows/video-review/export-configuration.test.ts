@@ -1,6 +1,13 @@
+import { normalizeVideoProjectCursorSkin } from '../../features/video/project/cursor';
+import { isCursorTrajectoryDescriptor } from '../../features/video/project/cursor-trajectory/records';
 import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
 import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header';
 import { expect, it } from 'vitest';
+import {
+  DEFAULT_QUICK_EDIT_CURSOR_STYLE,
+  hasUsableRecordedCursorTrack,
+  type ReviewCursorRecordedFacts,
+} from '../../features/video/review/advanced/cursor-appearance';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import type { ReviewMediaIndex } from './media-index';
 import { configuredReviewExportPlan } from './export-configuration';
@@ -445,3 +452,111 @@ it.each(['bicubic-sharpen', 'clark-x2'] as const)(
     ).toMatchObject({ kind: 'ready', video: 'copy' });
   }
 );
+
+it('routes cursorAppearance overrides to video render only with separable recorded cursor and enabled track', () => {
+  const base = fixture();
+  const args = {
+    advanced: base.advanced,
+    index: base.index,
+    document: base.document,
+  };
+  args.advanced.cursorAppearance = {
+    mode: 'dynamic',
+    set: 'apple',
+    shape: 'arrow',
+    size: 48,
+    color: '#000000',
+    outline: '#ffffff',
+    shadow: true,
+  };
+
+  // Without separable recorded cursor (imported video or embedded-fallback), stays lossless copy.
+  expect(configuredReviewExportPlan({ ...args, recordedCursorAvailable: false })).toMatchObject({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+  });
+
+  // With separable recorded cursor in advanced mode + enabled track, routes to render.
+  expect(configuredReviewExportPlan({ ...args, recordedCursorAvailable: true })).toMatchObject({
+    kind: 'ready',
+    video: 'render',
+    audio: 'copy',
+    reasons: ['cursor-motion'],
+  });
+
+  // Inherit mode stays lossless copy.
+  args.advanced.cursorAppearance = { ...args.advanced.cursorAppearance, mode: 'inherit' };
+  expect(configuredReviewExportPlan({ ...args, recordedCursorAvailable: true })).toMatchObject({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+  });
+
+  // Disabled cursor track or basic mode stays lossless copy.
+  args.advanced.cursorAppearance = { ...args.advanced.cursorAppearance, mode: 'fixed' };
+  args.advanced.ui.tracks.cursorMotion = false;
+  expect(configuredReviewExportPlan({ ...args, recordedCursorAvailable: true })).toMatchObject({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+  });
+  args.advanced.ui.tracks.cursorMotion = true;
+  args.advanced.ui.mode = 'basic';
+  expect(configuredReviewExportPlan({ ...args, recordedCursorAvailable: true })).toMatchObject({
+    kind: 'ready',
+    video: 'copy',
+    audio: 'copy',
+  });
+});
+
+it('keeps lossless copy for gap-only archive and renders positive or inline cursor history', () => {
+  const { renderSettings: _settings, ...args } = fixture();
+  const { advanced } = args;
+  advanced.cursorAppearance = { mode: 'dynamic', set: 'apple', ...DEFAULT_QUICK_EDIT_CURSOR_STYLE };
+  const skin = normalizeVideoProjectCursorSkin(undefined);
+  const gap: NonNullable<ReviewCursorRecordedFacts['cursorTrajectory']> = {
+    format: 'cursor-trajectory-v1',
+    formatVersion: 1,
+    algorithm: 'sed-window-v1',
+    encoding: 'json-ascii-int-v1',
+    trajectoryId: 'c'.repeat(32),
+    state: 'incomplete',
+    finalized: true,
+    totalBlocks: 1,
+    totalRecords: 2,
+    totalSamples: 0,
+    totalBytes: 64,
+    streamSha256: 'c'.repeat(64),
+  };
+  expect(isCursorTrajectoryDescriptor(gap)).toBe(true);
+  const plan = (
+    samples: NonNullable<ReviewCursorRecordedFacts['cursorTrack']>['samples'],
+    cursorTrajectory?: ReviewCursorRecordedFacts['cursorTrajectory']
+  ) =>
+    configuredReviewExportPlan({
+      ...args,
+      recordedCursorAvailable: hasUsableRecordedCursorTrack({
+        cursorTrack: { captureMode: 'separate', skin, samples },
+        actionEvents: [],
+        signals: [],
+        ...(cursorTrajectory ? { cursorTrajectory } : {}),
+      }),
+    });
+  const rendered = { kind: 'ready', video: 'render', audio: 'copy', reasons: ['cursor-motion'] };
+  expect(plan([], gap)).toMatchObject({ kind: 'ready', video: 'copy', audio: 'copy' });
+  expect(plan([], { ...gap, totalRecords: 3, totalSamples: 1 })).toMatchObject(rendered);
+  expect(
+    plan([
+      {
+        id: 's1',
+        time: 0.5,
+        x: 400,
+        y: 300,
+        visible: true,
+        recordingPoint: { x: 0.4, y: 0.6 },
+        observation: 'observed',
+      },
+    ])
+  ).toMatchObject(rendered);
+});

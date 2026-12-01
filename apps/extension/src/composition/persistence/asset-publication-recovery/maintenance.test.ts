@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   lifecycle: vi.fn(),
   objectLock: vi.fn(),
   keys: vi.fn(),
+  quarantineKey: vi.fn(),
   batch: vi.fn(),
 }));
 vi.mock('../library-lifecycle/maintenance-log', () => ({
@@ -20,7 +21,7 @@ vi.mock('../assets/operations', async (original) => ({
 }));
 vi.mock('../infrastructure/indexed-db/core', async (original) => ({
   ...(await original<typeof import('../infrastructure/indexed-db/core')>()),
-  initDB: async () => ({ getAllKeys: mocks.keys }),
+  initDB: async () => ({ getAllKeys: mocks.keys, getKeyFromIndex: mocks.quarantineKey }),
 }));
 vi.mock('../infrastructure/mutation-barrier', async (original) => ({
   ...(await original<typeof import('../infrastructure/mutation-barrier')>()),
@@ -38,6 +39,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   mocks.objects.mockResolvedValue(['orphan']);
   mocks.keys.mockResolvedValue([]);
+  mocks.quarantineKey.mockResolvedValue(undefined);
   mocks.journals.mockResolvedValue([]);
   mocks.writing.mockResolvedValue([]);
   mocks.lifecycle.mockImplementation(async (effect) => effect('permit'));

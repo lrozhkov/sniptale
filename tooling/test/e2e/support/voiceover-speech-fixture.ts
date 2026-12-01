@@ -1,4 +1,4 @@
-import { readNativeReviewWorkspace } from './native-review-workspace';
+import { readFixtureReviewWorkspace } from './quick-editor-media-fixture';
 import type { Page } from '@playwright/test';
 import { aiSettingsQueryResponseSchema } from '../../../../apps/extension/src/contracts/messaging/contracts/ai-settings-schemas';
 import type {
@@ -7,7 +7,6 @@ import type {
   AudioJobStart,
 } from '../../../../apps/extension/src/contracts/ai/audio';
 import { AUDIO_JOB_PORT_NAME } from '../../../../apps/extension/src/contracts/ai/audio';
-import { betaV1Fixture } from '../../../../apps/extension/src/composition/persistence/infrastructure/indexed-db/fixtures/beta-v1';
 import {
   replayReviewHistory,
   reviewDocumentBaseline,
@@ -237,10 +236,7 @@ export async function installSpeechPortFixture(page: Page, phraseCount?: number)
 }
 
 async function persistedReviewState(page: Page) {
-  const workspace = await readNativeReviewWorkspace(
-    page,
-    `recording:${betaV1Fixture.records.recordings[0].id}`
-  );
+  const workspace = await readFixtureReviewWorkspace(page);
   if (!workspace) return null;
   const document = replayReviewHistory(
     workspace.history,

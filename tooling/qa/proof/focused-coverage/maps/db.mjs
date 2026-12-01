@@ -88,10 +88,11 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/database-migrations.ts',
     exclusive: true,
     reason:
-      'Migration fixtures and branch integration prove admission, retained records and malformed prototype refusal.',
+      'Branch and Style migration tests prove retained bytes, retry, and future-version and invalid-prototype refusal.',
     testFiles: [
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/schema-contracts.test.ts',
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/core.stores.fixture.test.ts',
+      'apps/extension/src/composition/persistence/infrastructure/indexed-db/source-style-admission.test.ts',
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/upgrade/core.test.ts',
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/upgrade/branch-integration.test.ts',
     ],
@@ -132,9 +133,13 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     owner: 'review-attachment-physical-cleanup-consumers',
     productionFile: 'apps/extension/src/composition/persistence/assets/operations.ts',
     allowCrossOwner: true,
-    reason:
-      'Review attachment cancellation uses checked physical cleanup and targeted ready claims.',
+    reason: 'Attachment cancellation, recovery and source retirement use checked physical cleanup.',
     testFiles: [
+      'apps/extension/src/composition/persistence/asset-publication-recovery/maintenance.integration.test.ts',
+      'apps/extension/src/composition/persistence/assets/private-source-retention.test.ts',
+      'apps/extension/src/composition/persistence/vector-elements/backing.test.ts',
+      'apps/extension/src/composition/persistence/vector-elements/library.test.ts',
+      'apps/extension/src/workflows/sync-transfer/native-residency.test.ts',
       'apps/extension/src/workflows/video-review/presentation-attachment.test.ts',
       'apps/extension/src/workflows/video-review/watermark-image.test.ts',
     ],
@@ -289,6 +294,37 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
       'apps/extension/src/composition/persistence/media-library/delete-cascade.test.ts',
       'apps/extension/src/composition/persistence/media-library/delete-cascade.sources.test.ts',
       'apps/extension/src/composition/persistence/media-library/delete-cascade.scenario.test.ts',
+    ],
+  },
+  {
+    owner: 'shared-db-review-workspace-storage',
+    productionFile: 'apps/extension/src/composition/persistence/review-workspaces/storage.ts',
+    reason:
+      'Physical review storage serves editor deltas, retained snapshots, exact deletion reads, ' +
+      'and paged Library maintenance. These suites check those shared consumers.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/review-workspaces/storage.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store-advanced.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store-performance.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store-history-retention.test.ts',
+      'apps/extension/src/composition/persistence/review-workspaces/store-annotation-retention.test.ts',
+      'apps/extension/src/composition/persistence/media-library/deletion-index.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/project-retention.test.ts',
+    ],
+  },
+  {
+    owner: 'shared-db-draft-candidate-selection',
+    productionFile: 'apps/extension/src/composition/persistence/library-lifecycle/cleanup.ts',
+    reason:
+      'Draft selection and the transactional recheck retain current references and restored or recreated roots.',
+    testFiles: [
+      'apps/extension/src/composition/persistence/library-lifecycle/draft-candidates.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-batching.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-linked-recording.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-orphans.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-races.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/cleanup-transaction.test.ts',
     ],
   },
   {
@@ -482,10 +518,15 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
   {
     owner: 'shared-db-scenario-aggregate-mutations',
     productionFile: 'apps/extension/src/composition/persistence/scenario/aggregate-mutations.ts',
-    reason: 'Scenario suites cover aggregate CAS, rollback, and graph deletion.',
+    reason:
+      'Scenario suites cover aggregate CAS, rollback, graph deletion, competing writers, ' +
+      'and publication replay after shared-source removal or same-ID recreation.',
     testFiles: [
       'apps/extension/src/composition/persistence/scenario/store/project-records/delete.test.ts',
       'apps/extension/src/composition/persistence/scenario/aggregate-mutations.test.ts',
+      'apps/extension/src/composition/persistence/scenario/aggregate-mutations.identity.test.ts',
+      'apps/extension/src/composition/persistence/scenario/aggregate-mutations.shared-source.test.ts',
+      'apps/extension/src/composition/persistence/scenario/aggregate-checkpoint-write.test.ts',
       'apps/extension/src/composition/persistence/scenario/store/capture-step/artifact-persistence.test.ts',
     ],
   },

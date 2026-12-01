@@ -73,7 +73,10 @@ export function PreviewSourceField({
           ) : null}
         </dl>
         {isGalleryScenarioExportItem(item) &&
-        (item.project.availability !== 'available' || item.lifecycle?.trashedAt !== undefined) ? (
+        (item.project.availability === 'invalid' ||
+          item.project.availability === 'unsupported' ||
+          item.project.lifecycle?.trashedAt !== undefined ||
+          item.lifecycle?.trashedAt !== undefined) ? (
           <p role="status">{translate('gallery.preview.exportSourceUnavailable')}</p>
         ) : null}
         {title ? <p className="break-words">{title}</p> : null}

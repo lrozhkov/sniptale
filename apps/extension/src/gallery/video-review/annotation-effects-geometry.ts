@@ -16,7 +16,10 @@ import {
   quickEditPlaneProjection,
   type QuickEditHomography,
 } from '../../features/video/composition/motion/spatial-geometry';
-import type { ReviewAnnotationEffect } from '../../features/video/review/annotation-effects/types';
+import type {
+  ReviewAnnotationEffect,
+  ReviewAnnotationTextClip,
+} from '../../features/video/review/annotation-effects/types';
 import {
   resolveReviewAnnotationEffectBox,
   resolveReviewAnnotationEffectControls,
@@ -131,6 +134,44 @@ export function createReviewAnnotationGeometry(
   };
 }
 
+/** Clip canvas selection to the projected window and its optional source crop. */
+export function reviewAnnotationClipPolygons({ clip }: ReviewAnnotationGeometry) {
+  const { rect, radius, projection } = clip;
+  const r = Math.max(0, Math.min(radius, rect.width / 2, rect.height / 2));
+  const points: Point[] = [];
+  for (const [x, y, start] of [
+    [rect.x + rect.width - r, rect.y + r, -Math.PI / 2],
+    [rect.x + rect.width - r, rect.y + rect.height - r, 0],
+    [rect.x + r, rect.y + rect.height - r, Math.PI / 2],
+    [rect.x + r, rect.y + r, Math.PI],
+  ]) {
+    if (x === undefined || y === undefined || start === undefined) continue;
+    for (let index = 0; index <= 12; index++) {
+      const angle = start + (index * Math.PI) / 24;
+      const point = projectQuickEditPoint(projection, {
+        x: x + r * Math.cos(angle),
+        y: y + r * Math.sin(angle),
+      });
+      if (point) points.push(point);
+    }
+  }
+  const window = points.map((point) => `${point.x},${point.y}`).join(' ');
+  const crop = clip.crop;
+  const cropClip = crop
+    ? [
+        { x: crop.x, y: crop.y },
+        { x: crop.x + crop.width, y: crop.y },
+        { x: crop.x + crop.width, y: crop.y + crop.height },
+        { x: crop.x, y: crop.y + crop.height },
+      ]
+        .map((point) => projectQuickEditPoint(projection, point))
+        .filter((point) => point !== null)
+        .map((point) => `${point.x},${point.y}`)
+        .join(' ')
+    : null;
+  return { window, crop: cropClip };
+}
+
 /** Convert a canonical output pointer through the exact inverse of the painted content. */
 export function reviewAnnotationPlanePoint(
   geometry: ReviewAnnotationGeometry,
@@ -141,6 +182,28 @@ export function reviewAnnotationPlanePoint(
     attachment === 'content' ? geometry.viewportToContent : identity,
     point
   );
+}
+
+export function reviewAnnotationCanonicalPointer(
+  svg: SVGSVGElement,
+  geometry: ReviewAnnotationGeometry,
+  event: Pick<PointerEvent, 'clientX' | 'clientY'>
+): Point | null {
+  const bounds = svg.getBoundingClientRect();
+  if (!(bounds.width > 0 && bounds.height > 0)) return null;
+  return {
+    x: ((event.clientX - bounds.left) * geometry.viewport.width) / bounds.width,
+    y: ((event.clientY - bounds.top) * geometry.viewport.height) / bounds.height,
+  };
+}
+
+function mapBodyCorners<T>(bounds: BodyBounds, corner: (x: number, y: number) => T): T[] {
+  return [
+    corner(bounds.x, bounds.y),
+    corner(bounds.x + bounds.width, bounds.y),
+    corner(bounds.x + bounds.width, bounds.y + bounds.height),
+    corner(bounds.x, bounds.y + bounds.height),
+  ];
 }
 
 /** Shared visible body corners and fixed scene handles for canvas hit/contour interaction. */
@@ -160,12 +223,7 @@ export function reviewAnnotationBodyGeometry(
   };
   const corner = (x: number, y: number) =>
     projectQuickEditPoint(matrix, mapAnimationObjectPoint(document, box, { x, y }));
-  const corners = [
-    corner(bounds.x, bounds.y),
-    corner(bounds.x + bounds.width, bounds.y),
-    corner(bounds.x + bounds.width, bounds.y + bounds.height),
-    corner(bounds.x, bounds.y + bounds.height),
-  ];
+  const corners = mapBodyCorners(bounds, corner);
   if (corners.some((point) => !point)) return null;
   const effectiveControls = document.objectLayout?.handles?.every(
     (handle) => instance.anchors?.[handle.id]
@@ -304,6 +362,54 @@ export function convertReviewAnnotationAttachment(
     anchors[id] = normalized;
   }
   return { ...instance, attachment, transform, ...(instance.anchors ? { anchors } : {}) };
+}
+
+/** Legacy text clips omit attachment and live on the canonical viewport plane. */
+export function reviewAnnotationTextAttachment(
+  clip: Pick<ReviewAnnotationTextClip, 'attachment'>
+): ReviewAnnotationEffect['attachment'] {
+  return clip.attachment ?? 'viewport';
+}
+
+/** Preserve center, apparent size and font scale when switching a text clip between planes. */
+export function convertReviewAnnotationTextAttachment(
+  clip: ReviewAnnotationTextClip,
+  attachment: ReviewAnnotationEffect['attachment'],
+  geometry: ReviewAnnotationGeometry
+): ReviewAnnotationTextClip | null {
+  const current = reviewAnnotationTextAttachment(clip);
+  if (attachment === current) return clip;
+  const matrix = current === 'content' ? geometry.contentToViewport : geometry.viewportToContent;
+  const from = geometry[current],
+    to = geometry[attachment];
+  const transform = transformReviewAnnotationEffectAttachment(clip.transform, from, to, matrix);
+  if (!transform || !Number.isFinite(clip.transform.height) || clip.transform.height <= 0)
+    return null;
+  const fontSize = clip.fontSize * (transform.height / clip.transform.height);
+  if (!Number.isFinite(fontSize) || fontSize < 0.005 || fontSize > 0.5) return null;
+  return { ...clip, attachment, transform, fontSize };
+}
+
+/** Projected corners of a measured text selection box on the canonical viewport plane. */
+export function reviewAnnotationTextSelectionCorners(
+  transform: ReviewAnnotationTextClip['transform'],
+  bounds: BodyBounds,
+  attachment: ReviewAnnotationEffect['attachment'],
+  geometry: ReviewAnnotationGeometry
+): Point[] | null {
+  const plane = geometry[attachment];
+  const matrix = attachment === 'content' ? geometry.contentToViewport : identity;
+  const centerX = (transform.x + transform.width / 2) * plane.width;
+  const centerY = (transform.y + transform.height / 2) * plane.height;
+  const cos = Math.cos(transform.rotation);
+  const sin = Math.sin(transform.rotation);
+  const corner = (x: number, y: number) =>
+    projectQuickEditPoint(matrix, {
+      x: centerX + x * cos - y * sin,
+      y: centerY + x * sin + y * cos,
+    });
+  const corners = mapBodyCorners(bounds, corner);
+  return corners.every((point): point is Point => point !== null) ? corners : null;
 }
 
 /** Keep the persisted scene handle and the sandbox's declared local controls equivalent. */

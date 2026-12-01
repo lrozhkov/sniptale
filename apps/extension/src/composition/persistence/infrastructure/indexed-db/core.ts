@@ -36,6 +36,13 @@ export type IndexedDbWriteTransaction = IDBPTransaction<unknown, string[], 'read
 
 const logger = createLogger({ namespace: 'SharedDbCore' });
 
+interface DbDeletionEvent {
+  dbName: string;
+  dbVersion: number;
+}
+
+type DbDeletionListener = (event: DbDeletionEvent) => void;
+
 interface DbTerminationEvent {
   dbName: string;
   dbVersion: number;
@@ -52,6 +59,7 @@ function createDbCoreState() {
   return {
     databaseReady: false,
     preparedDatabase: null as IDBPDatabase | null,
+    dbDeletionListeners: new Set<DbDeletionListener>(),
     dbTerminationListeners: new Set<DbTerminationListener>(),
     preparationPromise: null as Promise<void> | null,
   };
@@ -145,6 +153,22 @@ function createIndexMismatchError(db: IDBPDatabase) {
   );
 }
 
+function notifyDbDeletionListeners() {
+  const state = getDbCoreState();
+  const event: DbDeletionEvent = {
+    dbName: DB_NAME,
+    dbVersion: DB_VERSION,
+  };
+
+  for (const listener of [...state.dbDeletionListeners]) {
+    try {
+      listener(event);
+    } catch (error) {
+      logger.warn('Database deletion listener threw', error);
+    }
+  }
+}
+
 function notifyDbTerminationListeners() {
   const state = getDbCoreState();
   const event: DbTerminationEvent = {
@@ -210,8 +234,13 @@ async function openStoresWithMaintenance(): Promise<IDBPDatabase> {
         })
       );
     },
-    blocking() {
-      logger.warn('This tab is blocking a database upgrade');
+    blocking(_currentVersion, blockedVersion) {
+      if (blockedVersion === null) {
+        logger.warn('This tab is blocking a database deletion');
+        notifyDbDeletionListeners();
+      } else {
+        logger.warn('This tab is blocking a database upgrade');
+      }
       openedDb?.close();
       getDbCoreState().databaseReady = false;
       getDbCoreState().preparedDatabase = null;
@@ -399,6 +428,7 @@ async function closeDbAuthority(): Promise<void> {
 }
 
 export async function eraseSniptaleDatabaseForPrivacyErasure(): Promise<void> {
+  notifyDbDeletionListeners();
   await closeDbAuthority();
   for (const name of [DB_NAME, ...LEGACY_ALPHA_DB_NAMES]) await deleteDatabase(name);
 }
@@ -419,6 +449,16 @@ export async function resetDatabaseFromRecovery(): Promise<DatabaseAdmissionStat
     await runRecoveryPersistenceReset();
   });
   return prepareDatabaseForRecovery();
+}
+
+/** Subscribes to canonical database deletion signals before connections close or deletion starts. */
+export function subscribeToDbDeletion(listener: DbDeletionListener): () => void {
+  const state = getDbCoreState();
+  state.dbDeletionListeners.add(listener);
+
+  return () => {
+    state.dbDeletionListeners.delete(listener);
+  };
 }
 
 export function subscribeToDbTermination(listener: DbTerminationListener): () => void {

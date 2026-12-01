@@ -1,9 +1,28 @@
+import { createReviewTransition } from '../../features/video/review/transition-edit';
 import { prepareReviewAnnotationAppend } from '../../features/video/review/annotation-effects/types';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
-import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
+import {
+  QUICK_EDIT_ADVANCED_SCHEMA_VERSION,
+  type QuickEditAdvancedContent,
+} from '../../features/video/review/advanced/types';
+import {
+  admitQuickEditSourceStyle,
+  createQuickEditSourceStyle,
+} from '../../features/video/review/advanced/source-style';
+import { createReviewDisplayMap } from '../../features/video/review/timeline';
+import { anchorReviewVisualDisplay } from '../../features/video/review/visual-anchor';
+import {
+  addAnchoredReviewWebcamPosition,
+  hasReviewWebcamAnchors,
+  reviewWebcamDisplayHiddenRanges,
+  reviewWebcamDisplayPositions,
+  setReviewWebcamDisplayHiddenRange,
+} from '../../features/video/review/webcam-anchors';
 import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { originalAudioRangeViews } from '../../features/video/review/advanced/original-audio-mutes';
 import { createReviewCut, createReviewSpeed } from '../../features/video/review/cuts';
+import { cloneQuickEditFocusKeys } from '../../features/video/review/advanced/focus-keyframes';
+import { sourceStyleDisplayRange, sourceStyleOccupiedDisplaySpans } from './use-source-styles';
 
 /** Find a complete free interval. Never shorten a copied item or overwrite existing content. */
 function vacant(
@@ -95,7 +114,13 @@ export function cloneReviewTimelineSelection(args: {
         const copy =
           source.kind === 'cut'
             ? createReviewCut(base)
-            : createReviewSpeed({ ...base, rate: source.rate, audio: source.audio });
+            : source.kind === 'speed'
+              ? createReviewSpeed({ ...base, rate: source.rate, audio: source.audio })
+              : createReviewTransition({
+                  ...base,
+                  split: range.start + (source.split - source.start),
+                  effect: structuredClone(source.effect),
+                });
         if (!copy) return null;
         if (copy.kind === 'cut' && source.kind === 'cut' && source.transition)
           copy.transition = structuredClone(source.transition);
@@ -103,14 +128,43 @@ export function cloneReviewTimelineSelection(args: {
         edits.push(copy);
         break;
       }
+      case 'source-style': {
+        const source = next.sourceStyles?.find((item) => item.id === selection.id);
+        if (!source) return null;
+        const display = createReviewDisplayMap(duration, edits);
+        const sourceRange = sourceStyleDisplayRange(source, display);
+        if (!sourceRange) return null;
+        const occupied = sourceStyleOccupiedDisplaySpans(next.sourceStyles ?? [], display);
+        const range = vacant(
+          sourceRange.start,
+          sourceRange.end - sourceRange.start,
+          occupied,
+          display.duration
+        );
+        if (!range) return null;
+        const placement = anchorReviewVisualDisplay(range, display);
+        const copy = createQuickEditSourceStyle({
+          id: id(),
+          placement,
+          appearance: source,
+        });
+        if (!copy) return null;
+        const admitted = admitQuickEditSourceStyle(next.sourceStyles, copy);
+        if (!admitted) return null;
+        next.schemaVersion = QUICK_EDIT_ADVANCED_SCHEMA_VERSION;
+        next.sourceStyles = admitted;
+        break;
+      }
       case 'zoom': {
         const source = args.content.zoom.regions.find((item) => item.id === selection.id);
         if (!source) return null;
         const { linkTo, linkEasing, borderClock: _clock, ...retained } = source;
         const target = linkTo ? zoomIds.get(linkTo) : undefined;
+        const clonedKeys = cloneQuickEditFocusKeys(source.keys, id);
         next.zoom.regions.push({
           ...structuredClone(retained),
           id: zoomIds.get(source.id)!,
+          ...(clonedKeys ? { keys: clonedKeys } : {}),
           ...(!source.border && !source.spotlight ? { overlapPolicy: 'suppress' as const } : {}),
           ...(target ? { linkTo: target, ...(linkEasing ? { linkEasing } : {}) } : {}),
         });
@@ -159,6 +213,27 @@ export function cloneReviewTimelineSelection(args: {
         break;
       }
       case 'webcam-position': {
+        if (next.webcam && hasReviewWebcamAnchors(next.webcam)) {
+          const display = createReviewDisplayMap(duration, edits);
+          const positions = reviewWebcamDisplayPositions(next.webcam, display);
+          const source = positions.find((item) => item.id === selection.id);
+          if (!source) return null;
+          const range = vacant(
+            source.time,
+            0.001,
+            positions.map((item) => ({ start: item.time, end: item.time + 0.001 })),
+            display.duration
+          );
+          if (!range || range.start < 0.001) return null;
+          const camera = addAnchoredReviewWebcamPosition(next.webcam, display, {
+            ...source,
+            id: id(),
+            time: range.start,
+          });
+          if (camera === next.webcam) return null;
+          next.webcam = camera;
+          break;
+        }
         const source = next.webcam?.positions.find((item) => item.id === selection.id);
         if (!source || !next.webcam) return null;
         const range = vacant(
@@ -173,6 +248,18 @@ export function cloneReviewTimelineSelection(args: {
         break;
       }
       case 'webcam-hidden': {
+        if (next.webcam && hasReviewWebcamAnchors(next.webcam)) {
+          const display = createReviewDisplayMap(duration, edits);
+          const ranges = reviewWebcamDisplayHiddenRanges(next.webcam, display);
+          const source = ranges.find((item) => item.id === selection.id);
+          if (!source || source.end <= source.start) return null;
+          const range = vacant(source.start, source.end - source.start, ranges, display.duration);
+          if (!range) return null;
+          const camera = setReviewWebcamDisplayHiddenRange(next.webcam, display, id(), range);
+          if (camera === next.webcam) return null;
+          next.webcam = camera;
+          break;
+        }
         const source = next.webcam?.hiddenRanges.find((item) => item.id === selection.id);
         if (!source || !next.webcam) return null;
         const range = vacant(

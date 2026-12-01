@@ -1,4 +1,9 @@
-import { parseCompositionJoinSettings } from '../project/scene/composition-join';
+import {
+  parseReviewTransitionEffect,
+  parseReviewTransitionFreezeStart,
+  parseReviewTransitionSettings,
+  validReviewTransitionSplit,
+} from './transition-edit';
 import { parsePaint } from '@sniptale/foundation/paint';
 import { isReviewSpeedRate } from './speed';
 import { CANVAS_COMMENT_LIMITS } from './comments';
@@ -236,8 +241,26 @@ function parseEdit(value: unknown, duration: number): ReviewEdit | null {
   if (range.start >= range.end || range.requestedStart >= range.requestedEnd) return null;
   if (value['kind'] === 'cut') {
     if (value['transition'] === undefined) return { ...range, kind: 'cut' };
-    const transition = parseCompositionJoinSettings(value['transition']);
+    const transition = parseReviewTransitionSettings(value['transition']);
     return transition ? { ...range, kind: 'cut', transition } : null;
+  }
+  if (value['kind'] === 'transition') {
+    const split = value['split'];
+    const effect = parseReviewTransitionEffect(value['effect']);
+    if (!finite(split) || !validReviewTransitionSplit(range.start, split, range.end) || !effect)
+      return null;
+    const frozen = value['freezeStart'];
+    const displaySourceStart = value['displaySourceStart'];
+    if (displaySourceStart !== undefined)
+      return frozen === undefined &&
+        finite(displaySourceStart) &&
+        displaySourceStart >= range.start &&
+        displaySourceStart <= range.end
+        ? { ...range, kind: 'transition', split, effect, displaySourceStart }
+        : null;
+    if (frozen === undefined) return { ...range, kind: 'transition', split, effect };
+    const freezeStart = parseReviewTransitionFreezeStart(frozen);
+    return freezeStart ? { ...range, kind: 'transition', split, effect, freezeStart } : null;
   }
   const rate = value['rate'];
   const audio = value['audio'];
@@ -339,17 +362,25 @@ function freezeOperationValue(value: unknown): void {
   Object.freeze(value);
 }
 
+/** Finds a detached immutable operation already admitted for this exact source duration. */
+export function getAdmittedReviewOperation(
+  value: unknown,
+  duration: number
+): ReviewOperation | null {
+  if (!isRecord(value)) return null;
+  // Only this parser's outputs enter the memo. External frozen objects are not admitted.
+  const admitted = admittedOperations.get(value);
+  return admitted?.duration === duration ? admitted.operation : null;
+}
+
 /** Reuses only detached immutable outputs admitted for the same source duration. */
 export function parseReviewOperation(
   value: unknown,
   duration: number,
   lifetime: ReviewOperationLifetime = 'retained'
 ): ReviewOperation | null {
-  if (isRecord(value)) {
-    // Only this parser's outputs enter the memo; external frozen objects are not trusted.
-    const admitted = admittedOperations.get(value);
-    if (admitted?.duration === duration) return admitted.operation;
-  }
+  const admitted = getAdmittedReviewOperation(value, duration);
+  if (admitted) return admitted;
   const parsed = parseReviewOperationValue(value, duration);
   if (!parsed || lifetime === 'transient') return parsed;
   const detached = structuredClone(parsed);
@@ -397,12 +428,34 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       return null;
     if (value['preserveVisualAnchors'] !== undefined && value['preserveVisualAnchors'] !== true)
       return null;
+    if (
+      (value['preserveAnnotationTextAnchors'] !== undefined &&
+        value['preserveAnnotationTextAnchors'] !== true) ||
+      (value['preserveAnnotationTextAnchors'] === true && value['preserveVisualAnchors'] !== true)
+    )
+      return null;
+    if (
+      (value['preserveInteractionAnchors'] !== undefined &&
+        value['preserveInteractionAnchors'] !== true) ||
+      (value['preserveInteractionAnchors'] === true && value['preserveVisualAnchors'] !== true)
+    )
+      return null;
+    if (
+      value['preserveWebcamAnchors'] !== undefined &&
+      (value['preserveWebcamAnchors'] !== true || value['preserveVisualAnchors'] !== true)
+    )
+      return null;
     if (value['preserveUnderCuts'] !== undefined && value['preserveUnderCuts'] !== true)
       return null;
     if (value['preserveUnderCuts'] === true && value['preserveFocusAnchors'] !== true) return null;
     if (
       value['preserveVoiceoverAnchors'] !== undefined &&
       value['preserveVoiceoverAnchors'] !== true
+    )
+      return null;
+    if (
+      (value['preserveAudioAnchors'] !== undefined && value['preserveAudioAnchors'] !== true) ||
+      (value['preserveAudioAnchors'] === true && value['preserveVoiceoverAnchors'] !== true)
     )
       return null;
     if (value['preserveTextAnchors'] !== undefined && value['preserveTextAnchors'] !== true)
@@ -425,10 +478,18 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       after,
       ...(value['preserveFocusAnchors'] === true ? { preserveFocusAnchors: true as const } : {}),
       ...(value['preserveVisualAnchors'] === true ? { preserveVisualAnchors: true as const } : {}),
+      ...(value['preserveAnnotationTextAnchors'] === true
+        ? { preserveAnnotationTextAnchors: true as const }
+        : {}),
+      ...(value['preserveInteractionAnchors'] === true
+        ? { preserveInteractionAnchors: true as const }
+        : {}),
+      ...(value['preserveWebcamAnchors'] === true ? { preserveWebcamAnchors: true as const } : {}),
       ...(value['preserveUnderCuts'] === true ? { preserveUnderCuts: true as const } : {}),
       ...(value['preserveVoiceoverAnchors'] === true
         ? { preserveVoiceoverAnchors: true as const }
         : {}),
+      ...(value['preserveAudioAnchors'] === true ? { preserveAudioAnchors: true as const } : {}),
       ...(value['preserveTextAnchors'] === true ? { preserveTextAnchors: true as const } : {}),
       ...(value['preserveResultText'] === true ? { preserveResultText: true as const } : {}),
       ...(value['normalizeVoiceoverTempo'] === true

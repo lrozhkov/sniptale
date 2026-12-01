@@ -181,12 +181,16 @@ for (const viewport of [
         dialog.getByRole('button', { name: label(key), exact: true });
       await button('gallery.videoReview.advancedEditing').click();
       await expect.poll(async () => (await persistedReviewContent(page))?.zoom.enabled).toBe(true);
-      await button('gallery.videoReview.scene').click();
+      await dialog
+        .locator('[data-review-header-track="source"] [data-review-track-select]')
+        .click();
+      await dialog.locator('[data-inspector-tab-motion="presentation"] [role="tab"]').click();
       const presentation = dialog.locator('[data-ui="gallery.videoReview.presentationInspector"]');
       for (const key of [
         'gallery.videoReview.presentationIntro',
         'gallery.videoReview.presentationOutro',
       ] as const) {
+        await presentation.getByRole('tab', { name: label(key), exact: true }).click();
         await presentation
           .locator(`section[aria-label="${label(key)}"]`)
           .getByRole('button', {

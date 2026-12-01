@@ -1,13 +1,15 @@
 import { InspectorParameterRow } from '../../ui/compact-inspector-controls/layout';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { ToggleField, SelectField } from '../../ui/compact-inspector-controls';
 import { exportReviewSubtitles } from '../../features/video/review/subtitle-export';
 import type { ReviewTextDocument } from '../../features/video/review/text-types';
 import { downloadGalleryBlob } from '../shared/download';
 import { ReviewIntervalMap } from './interval-timing';
-import { ReviewButton, ReviewDetails, reviewTextButtonClassName } from './controls';
+import { ReviewButton, ReviewDetails } from './controls';
 import { translate } from '../../platform/i18n';
+import { ReviewDetailDrawerFooter } from './preset-drawer';
+import { ReviewTextInspectorForm } from './text-inspector-form';
 
 type SubtitlesProps = {
   document: ReviewTextDocument;
@@ -16,6 +18,7 @@ type SubtitlesProps = {
   mainOffset: number | null;
   disabled: boolean;
   onClose(): void;
+  embeddedHeader?: boolean | undefined;
 };
 
 /** One local file attempt owns projection, options and mounted download feedback. */
@@ -107,66 +110,64 @@ export function ReviewTextSubtitlesForm(props: SubtitlesProps) {
   const file = useReviewSubtitleFile(props);
   const { ids, result, download } = file;
   return (
-    <section
-      data-ui="gallery.videoReview.textSubtitles"
-      className="min-w-0 sniptale-parameter-stack"
-      onKeyDown={(event) => event.stopPropagation()}
+    <ReviewTextInspectorForm
+      dataUi="gallery.videoReview.textSubtitles"
+      title={translate('gallery.videoReview.subtitlesTitle')}
+      onBack={props.onClose}
+      embeddedHeader={props.embeddedHeader}
     >
-      <div className="flex items-center gap-2">
-        <ReviewButton
-          autoFocus
-          label={translate('gallery.videoReview.textVoiceBack')}
-          className={reviewTextButtonClassName}
-          onClick={props.onClose}
-        >
-          <ArrowLeft size={14} />
-        </ReviewButton>
-        <span className="text-xs font-medium">
-          {translate('gallery.videoReview.subtitlesTitle')}
-        </span>
+      <div className="review-text-form-grid">
+        <div className="review-text-form-primary sniptale-parameter-stack min-w-0">
+          {props.wholeDocument || ids.length > 1 ? (
+            <InspectorParameterRow stacked label={translate('gallery.videoReview.subtitlesScope')}>
+              <span className="text-xs">
+                {translate(
+                  props.wholeDocument
+                    ? 'gallery.videoReview.textRewriteAllScope'
+                    : 'gallery.videoReview.textRewriteSelectedScope'
+                ).replace('{count}', String(ids.length))}
+              </span>
+            </InspectorParameterRow>
+          ) : null}
+          <fieldset
+            disabled={props.disabled || download === 'started'}
+            className="sniptale-parameter-stack min-w-0"
+          >
+            <SubtitleFileSettings file={file} />
+          </fieldset>
+          {download === 'failed' && (
+            <p role="alert" className="review-text-form-alert">
+              {translate('gallery.videoReview.subtitlesDownloadFailed')}
+            </p>
+          )}
+          {download === 'started' && (
+            <p role="status" className="review-text-form-note">
+              {translate('gallery.videoReview.subtitlesDownloadStarted')}
+            </p>
+          )}
+          {download === 'complete' && (
+            <p role="status" className="review-text-form-note">
+              {translate('gallery.videoReview.subtitlesDownloaded')}
+            </p>
+          )}
+        </div>
+        <div className="review-text-form-secondary sniptale-parameter-stack min-w-0">
+          <SubtitleFilePreview result={result} format={file.format} />
+        </div>
       </div>
-      {props.wholeDocument || ids.length > 1 ? (
-        <InspectorParameterRow stacked label={translate('gallery.videoReview.subtitlesScope')}>
-          <span className="text-xs">
-            {translate(
-              props.wholeDocument
-                ? 'gallery.videoReview.textRewriteAllScope'
-                : 'gallery.videoReview.textRewriteSelectedScope'
-            ).replace('{count}', String(ids.length))}
-          </span>
-        </InspectorParameterRow>
-      ) : null}
-      <fieldset
-        disabled={props.disabled || download === 'started'}
-        className="min-w-0 sniptale-parameter-stack"
-      >
-        <SubtitleFileSettings file={file} />
-      </fieldset>
-      <SubtitleFilePreview result={result} format={file.format} />
-      {download === 'failed' && (
-        <p role="alert" className="text-xs">
-          {translate('gallery.videoReview.subtitlesDownloadFailed')}
-        </p>
-      )}
-      {download === 'started' && (
-        <p role="status" className="text-xs">
-          {translate('gallery.videoReview.subtitlesDownloadStarted')}
-        </p>
-      )}
-      {download === 'complete' && (
-        <p role="status" className="text-xs">
-          {translate('gallery.videoReview.subtitlesDownloaded')}
-        </p>
-      )}
-      <ReviewButton
-        label={translate('gallery.videoReview.subtitlesDownload')}
-        className={reviewTextButtonClassName}
-        disabled={props.disabled || !result?.ok || !result.count || download === 'started'}
-        onClick={file.start}
-      >
-        <Download size={14} /> {translate('gallery.videoReview.subtitlesDownload')}
-      </ReviewButton>
-    </section>
+      <ReviewDetailDrawerFooter>
+        <ReviewButton
+          primary
+          label={translate('gallery.videoReview.subtitlesDownload')}
+          className="!h-auto min-h-8! whitespace-normal text-left"
+          disabled={props.disabled || !result?.ok || !result.count || download === 'started'}
+          onClick={file.start}
+        >
+          <Download size={14} aria-hidden="true" />{' '}
+          {translate('gallery.videoReview.subtitlesDownload')}
+        </ReviewButton>
+      </ReviewDetailDrawerFooter>
+    </ReviewTextInspectorForm>
   );
 }
 
@@ -233,22 +234,24 @@ function SubtitleFilePreview({
   return (
     <>
       {!result || !result.ok ? (
-        <p role="alert" className="text-xs">
+        <p role="alert" className="review-text-form-alert">
           {translate('gallery.videoReview.subtitlesUnavailable')}
         </p>
       ) : (
         <>
-          <p role="status" className="text-xs">
+          <p role="status" className="review-text-form-note">
             {translate('gallery.videoReview.subtitlesCount').replace(
               '{count}',
               String(result.count)
             )}
           </p>
           {!!result.approximate && (
-            <p className="text-xs">{translate('gallery.videoReview.recognitionApproximate')}</p>
+            <p className="review-text-form-note">
+              {translate('gallery.videoReview.recognitionApproximate')}
+            </p>
           )}
           {result.overlaps && (
-            <p className="text-xs">
+            <p className="review-text-form-note">
               {translate(
                 result.normalized
                   ? 'gallery.videoReview.subtitlesNormalized'
@@ -259,21 +262,29 @@ function SubtitleFilePreview({
             </p>
           )}
           {!!result.excluded && (
-            <p className="text-xs">{translate('gallery.videoReview.subtitlesExcluded')}</p>
+            <p className="review-text-form-note">
+              {translate('gallery.videoReview.subtitlesExcluded')}
+            </p>
           )}
           {result.blankLines && (
-            <p className="text-xs">{translate('gallery.videoReview.subtitlesBlankLines')}</p>
+            <p className="review-text-form-note">
+              {translate('gallery.videoReview.subtitlesBlankLines')}
+            </p>
           )}
           <ReviewDetails
             preferenceId="text-subtitles-preview"
             label={translate('gallery.videoReview.subtitlesPreview')}
           >
-            <p className="text-xs">{translate('gallery.videoReview.subtitlesClock')}</p>
-            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words text-xs">
+            <p className="review-text-form-note">
+              {translate('gallery.videoReview.subtitlesClock')}
+            </p>
+            <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words px-2 text-xs">
               {result.text.slice(0, 4000)}
             </pre>
             {result.text.length > 4000 && (
-              <p className="text-xs">{translate('gallery.videoReview.subtitlesPreviewLimited')}</p>
+              <p className="review-text-form-note">
+                {translate('gallery.videoReview.subtitlesPreviewLimited')}
+              </p>
             )}
           </ReviewDetails>
         </>

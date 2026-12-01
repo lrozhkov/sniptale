@@ -74,6 +74,9 @@ async function createRenderMessage(
     renderHeight: command.renderHeight,
     renderWidth: command.renderWidth,
     requestId: command.requestId,
+    ...(command.sceneScale
+      ? { sceneScale: { x: command.sceneScale.x, y: command.sceneScale.y } }
+      : {}),
     sequenceId: command.sequenceId,
     snapshotId: command.snapshotId,
     time: command.time,
@@ -195,6 +198,8 @@ function acceptRenderResult(
       result.acknowledged.assetSelectionId,
       64
     );
+  } else if (result.code !== 'cacheMiss' && result.rendererReset === true) {
+    return result;
   } else if (['crashed', 'malformed', 'stale'].includes(result.code)) {
     authority.clearSession(current);
   } else if (result.code === 'timeout' || result.code === 'outputRejected') {

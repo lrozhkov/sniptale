@@ -10,6 +10,7 @@ export function SpeechTranscriptionModelField({
   onOpenModels?: (() => void) | undefined;
   speech: {
     catalogs: { transcription: AIModelCatalogPayload } | null;
+    configurationFailed?: boolean | undefined;
     modelId: string;
     setModelId(id: string): void;
   };
@@ -19,17 +20,14 @@ export function SpeechTranscriptionModelField({
       stacked
       label={translate('gallery.videoReview.speechTranscriptionModel')}
     >
-      {speech.catalogs ? (
-        <AIModelSelector
-          models={speech.catalogs.transcription.models}
-          providers={speech.catalogs.transcription.providers}
-          onOpen={onOpenModels}
-          selectedModelId={speech.modelId || null}
-          onSelect={(id) => speech.setModelId(id ?? '')}
-        />
-      ) : (
-        <p role="status">{translate('common.states.loading')}</p>
-      )}
+      <AIModelSelector
+        loading={!speech.catalogs && !speech.configurationFailed}
+        models={speech.catalogs?.transcription.models ?? []}
+        providers={speech.catalogs?.transcription.providers ?? []}
+        onOpen={onOpenModels}
+        selectedModelId={speech.modelId || null}
+        onSelect={(id) => speech.setModelId(id ?? '')}
+      />
     </InspectorParameterRow>
   );
 }

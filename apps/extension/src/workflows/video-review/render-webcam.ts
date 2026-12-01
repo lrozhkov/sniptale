@@ -1,6 +1,6 @@
 import { resolveCameraShadowVector } from '../../features/video/project/camera/shadow-direction';
 import { bindReviewMediaInput } from './media-input-lifetime';
-import { ALL_FORMATS, BlobSource, Input, VideoSampleSink } from 'mediabunny';
+import { ALL_FORMATS, BlobSource, Input, VideoSampleSink, type VideoSample } from 'mediabunny';
 import { cameraContentFrame } from '../../features/video/project/camera/appearance';
 import {
   drawMediaFrameShadow,
@@ -13,10 +13,14 @@ import {
   type QuickEditWebcamPlacement,
 } from '../../features/video/review/advanced/webcam';
 import { createReviewDecodedSampleSink } from './decoded-video-sample';
+import { createPresentationDecoder } from './presentation-decoder';
 import { QuickEditExportUnavailable } from './export-unavailable';
 import { readPreviewSourceLeadingSampleTime } from '../video/preview-source';
 
 type Size = { width: number; height: number };
+// Sparse tracks can resolve many requested times to one packet. Each request may
+// queue a separate SDK frame reference before its packet is yielded.
+const CAMERA_STREAM_REQUEST_LIMIT = 64;
 type WebcamDrawable = {
   draw(
     context: CanvasRenderingContext2D,
@@ -117,6 +121,8 @@ interface ReviewWebcamSourceFrame {
   placement: QuickEditWebcamPlacement;
   crop?: Pick<QuickEditWebcam['appearance'], 'zoom' | 'panX' | 'panY'>;
   drawable: WebcamDrawable;
+  toVideoFrame?(): VideoFrame;
+  orientation?: { rotation: VideoSample['rotation']; flip: VideoSample['flip'] };
   release(): void;
 }
 
@@ -131,7 +137,8 @@ interface ReviewWebcamRenderFrame {
 export async function createReviewWebcamRenderer(
   webcam: QuickEditWebcam,
   readAsset: (assetId: string) => Promise<Blob | null>,
-  signal: AbortSignal
+  signal: AbortSignal,
+  plannedFrames?: () => Iterable<{ tick: number; sourceTime: number; resultTime: number }>
 ) {
   signal.throwIfAborted();
   const blob = await readAsset(webcam.assetId);
@@ -139,9 +146,14 @@ export async function createReviewWebcamRenderer(
   if (!blob) throw new QuickEditExportUnavailable(['asset-missing']);
   const input = new Input({ source: new BlobSource(blob), formats: ALL_FORMATS });
   const leases = new Set<ReviewWebcamSourceFrame>();
+  let decoder: ReturnType<typeof createPresentationDecoder> | undefined;
+  let disposed = false;
   const dispose = () => {
+    if (disposed) return;
+    disposed = true;
     for (const lease of leases) lease.release();
     input.dispose();
+    void decoder?.dispose().catch(() => undefined);
   };
   signal.addEventListener('abort', dispose, { once: true });
   const release = () => {
@@ -174,6 +186,46 @@ export async function createReviewWebcamRenderer(
       signal,
       await track.getDecoderConfig()
     );
+    const lastTick = (Math.ceil(duration * resolution) - 1) / resolution;
+    const sampleTime = (time: number) =>
+      Math.max(
+        leadingSampleTime ?? 0,
+        Math.min(lastTick, Math.round(time * resolution) / resolution)
+      );
+    const missingFrame = () => new QuickEditExportUnavailable(['asset-missing']);
+    const retainSample = (
+      sample: VideoSample | null,
+      frame: NonNullable<ReturnType<typeof quickEditWebcamFrameAt>>
+    ): ReviewWebcamSourceFrame => {
+      if (!sample) throw missingFrame();
+      if (disposed || signal.aborted) {
+        sample.close();
+        signal.throwIfAborted();
+        throw missingFrame();
+      }
+      const lease: ReviewWebcamSourceFrame = {
+        allocationBytes: () => sample.allocationSize(),
+        representedMediaTime: sample.timestamp,
+        source,
+        placement: frame.placement,
+        ...(frame.crop ? { crop: frame.crop } : {}),
+        drawable: sample,
+        toVideoFrame: () => sample.toVideoFrame(),
+        orientation: { rotation: sample.rotation, flip: sample.flip },
+        release() {
+          if (leases.delete(lease)) sample.close();
+        },
+      };
+      leases.add(lease);
+      return lease;
+    };
+    function* visibleSchedule() {
+      for (const { tick, sourceTime, resultTime } of plannedFrames?.() ?? []) {
+        const frame = quickEditWebcamFrameAt(webcam, sourceTime, duration, resultTime);
+        if (frame) yield { tick, time: sampleTime(frame.time) };
+      }
+    }
+
     async function* sourceFrames(
       sourceTimes: readonly number[],
       resultTimes?: readonly number[]
@@ -181,17 +233,7 @@ export async function createReviewWebcamRenderer(
       const frames = sourceTimes.map((time, index) =>
         quickEditWebcamFrameAt(webcam, time, duration, resultTimes?.[index])
       );
-      const lastTick = (Math.ceil(duration * resolution) - 1) / resolution;
-      const timestamps = frames.flatMap((frame) =>
-        frame
-          ? [
-              Math.max(
-                leadingSampleTime ?? 0,
-                Math.min(lastTick, Math.round(frame.time * resolution) / resolution)
-              ),
-            ]
-          : []
-      );
+      const timestamps = frames.flatMap((frame) => (frame ? [sampleTime(frame.time)] : []));
       const decoded = sink.samplesAtTimestamps(timestamps);
       try {
         for (const frame of frames) {
@@ -201,24 +243,8 @@ export async function createReviewWebcamRenderer(
             continue;
           }
           const next = await decoded.next();
-          const sample = next.value;
-          if (!sample) throw new QuickEditExportUnavailable(['asset-missing']);
-          let closed = false;
-          const lease: ReviewWebcamSourceFrame = {
-            allocationBytes: () => sample.allocationSize(),
-            representedMediaTime: sample.timestamp,
-            source,
-            placement: frame.placement,
-            ...(frame.crop ? { crop: frame.crop } : {}),
-            drawable: sample,
-            release() {
-              if (closed) return;
-              closed = true;
-              leases.delete(lease);
-              sample.close();
-            },
-          };
-          leases.add(lease);
+          if (next.done) throw missingFrame();
+          const lease = retainSample(next.value, frame);
           try {
             signal.throwIfAborted();
             yield lease;
@@ -233,6 +259,23 @@ export async function createReviewWebcamRenderer(
     return {
       duration,
       dispose: release,
+      async readFrame(sourceTime: number, resultTime: number, tick?: number) {
+        signal.throwIfAborted();
+        if (disposed) throw missingFrame();
+        const frame = quickEditWebcamFrameAt(webcam, sourceTime, duration, resultTime);
+        if (!frame) return null;
+        if (plannedFrames && tick !== undefined)
+          decoder ??= createPresentationDecoder(sink, visibleSchedule, signal, {
+            unavailable: missingFrame,
+            maxSamplesPerStream: CAMERA_STREAM_REQUEST_LIMIT,
+          });
+        const time = sampleTime(frame.time);
+        const sample =
+          tick !== undefined && decoder
+            ? await decoder.read(tick, time)
+            : await sink.getSample(time);
+        return retainSample(sample, frame);
+      },
       sourceFrames,
       async *frames(
         sourceTimes: readonly number[]

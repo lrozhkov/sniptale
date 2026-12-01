@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { cameraSplitPanels, FULL_CAMERA_PANEL } from './split';
+import { CAMERA_SPLIT_RATIOS, cameraSplitPanels, FULL_CAMERA_PANEL } from './split';
 
 it.each(['left', 'right', 'top', 'bottom'] as const)(
   'keeps camera and screen separate within the frame for %s split',
@@ -38,5 +38,29 @@ it.each(['left', 'right', 'top', 'bottom'] as const)(
     expect(shift.height).toBe(1);
     expect(shift.clip).toEqual(cameraSplitPanels(side).screen);
     expect(cameraSplitPanels(side, 'overlay').screen).toMatchObject(FULL_CAMERA_PANEL);
+  }
+);
+
+it.each(['left', 'right', 'top', 'bottom'] as const)(
+  'keeps Shift covered at each supported proportion and both drag extremes for %s',
+  (side) => {
+    const horizontal = side === 'left' || side === 'right';
+    for (const [index, ratio] of CAMERA_SPLIT_RATIOS.entries()) {
+      const area = 0.98 / (index + 2);
+      for (const position of [-1, 1]) {
+        const { camera, screen } = cameraSplitPanels(side, 'shift', {
+          ratio,
+          screenPan: { x: position, y: position },
+        });
+        const clip = screen.clip!;
+        expect(camera.width * camera.height).toBeCloseTo(area, 10);
+        expect(clip.width * clip.height).toBeCloseTo(0.98 - area, 10);
+        const start = horizontal ? clip.x : clip.y;
+        const span = horizontal ? clip.width : clip.height;
+        const sourceStart = horizontal ? screen.x : screen.y;
+        expect(sourceStart).toBeCloseTo(position < 0 ? start + span - 1 : start, 10);
+        expect(screen).toMatchObject({ width: 1, height: 1 });
+      }
+    }
   }
 );

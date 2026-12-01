@@ -15,7 +15,7 @@ import {
 } from '../infrastructure/indexed-db/core';
 import type { IDBPTransaction } from 'idb';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
-import { parseAssetRef } from '../assets';
+import { parseAssetRef, type AssetRef } from '../assets';
 import { scenarioChildUsesMedia } from '../media-library/dependencies';
 import { createLibraryLifecycle } from '../library-lifecycle/contracts';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
@@ -29,6 +29,9 @@ const SCENARIO_LIBRARY_OWNER_KIND = 'media-library';
 const SCENARIO_LIBRARY_ASSET_ROLE = 'source';
 
 type ScenarioLibraryTransaction = IDBPTransaction<unknown, string[], 'readwrite'>;
+type ScenarioLibraryRead = {
+  objectStore(name: string): { get(key: string): Promise<unknown> };
+};
 
 export class UnavailableBorrowedScenarioSourceError extends Error {
   constructor(message = 'Borrowed scenario source is unavailable.') {
@@ -60,9 +63,17 @@ export function scenarioAssetOriginalId(asset: ScenarioAssetEntry): string {
 
 /** Existing borrowed children keep their original bytes when the Library presentation is edited. */
 export async function assertBorrowedScenarioAssetSource(
-  tx: ScenarioLibraryTransaction,
+  tx: ScenarioLibraryRead,
   asset: ScenarioAssetEntry
 ): Promise<MediaLibraryEntry> {
+  return (await readBorrowedScenarioAssetBinding(tx, asset)).media;
+}
+
+/** Read the Library identity and immutable object reference from the same native transaction. */
+export async function readBorrowedScenarioAssetBinding(
+  tx: ScenarioLibraryRead,
+  asset: ScenarioAssetEntry
+): Promise<{ media: MediaLibraryEntry; ref: AssetRef }> {
   const mediaId = asset.borrowedMediaId;
   if (!mediaId)
     throw new UnavailableBorrowedScenarioSourceError(
@@ -91,9 +102,14 @@ export async function assertBorrowedScenarioAssetSource(
   if (sourceAssetId !== asset.assetId)
     throw new UnavailableBorrowedScenarioSourceError('Borrowed scenario source has changed.');
   const ref = parseAssetRef(await tx.objectStore(ASSET_REFS_STORE).get(asset.assetId));
-  if (!ref || ref.size !== asset.size || ref.mimeType !== asset.mimeType)
+  if (
+    !ref ||
+    ref.assetId !== asset.assetId ||
+    ref.size !== asset.size ||
+    ref.mimeType !== asset.mimeType
+  )
     throw new UnavailableBorrowedScenarioSourceError('Borrowed scenario object is unavailable.');
-  return media;
+  return { media, ref };
 }
 
 /** Creation still requires a pristine Library presentation. */
@@ -187,7 +203,9 @@ export async function publishScenarioAssetToLibrary(
 }
 
 /** Explicit, idempotent maintenance for scenario children saved before library publication. */
-export async function backfillScenarioLibraryAssets(): Promise<number> {
+export async function backfillScenarioLibraryAssets(
+  options: { validateBorrowedSources?: boolean } = {}
+): Promise<number> {
   return runWithIndexedDbMutation(async (db) => {
     const tx = db.transaction(
       [
@@ -209,7 +227,8 @@ export async function backfillScenarioLibraryAssets(): Promise<number> {
         const asset = parseScenarioAssetEntry(raw);
         if (!asset) continue;
         if (asset.borrowedMediaId) {
-          await assertBorrowedScenarioAssetSource(tx, asset);
+          if (options.validateBorrowedSources !== false)
+            await assertBorrowedScenarioAssetSource(tx, asset);
           continue;
         }
         const ref = parseAssetRef(await tx.objectStore(ASSET_REFS_STORE).get(asset.assetId));

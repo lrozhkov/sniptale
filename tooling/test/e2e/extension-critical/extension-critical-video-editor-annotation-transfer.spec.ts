@@ -572,15 +572,14 @@ async function createGallerySpeechForTransfer(
   await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
   const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
   await document
-    .getByRole('group', { name: label('gallery.videoReview.textView'), exact: true })
-    .getByRole('button', { name: label('gallery.videoReview.textViewCards'), exact: true })
+    .getByRole('button', { name: label('gallery.videoReview.textViewList'), exact: true })
     .click();
-  const phrase = document.locator('[data-ui="gallery.videoReview.textPhrase"]');
+  await document.locator('[data-text-open]').click();
+  const phrase = dialog.locator('[data-ui="gallery.videoReview.textPhraseDrawer"]');
   const text = phrase.getByRole('textbox', {
     name: label('gallery.videoReview.speechText'),
     exact: true,
   });
-  if (!(await text.isVisible())) await phrase.locator('button[aria-expanded]').click();
   await text.fill('Corrected recognition for the shared editor journey.');
   await text.press('Tab');
   await expect
@@ -628,7 +627,8 @@ async function createGallerySpeechForTransfer(
   await command('gallery.videoReview.speechGenerate').click();
   const voice = dialog.locator('[data-ui="gallery.videoReview.textVoice"]');
   await chooseInspectorValue(page, voice, label('gallery.videoReview.speechFormat'), 'WAV');
-  await voice
+  await dialog
+    .locator('[data-ui="gallery.videoReview.textOperationDrawer"]')
     .getByRole('button', { name: label('gallery.videoReview.speechGenerate'), exact: true })
     .click();
   await voice

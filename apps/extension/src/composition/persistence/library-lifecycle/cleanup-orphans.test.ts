@@ -1,8 +1,9 @@
-vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../scenario/aggregate-mutations')>()),
-  recoverScenarioAssetPublications: vi.fn().mockResolvedValue(0),
-}));
 import { beforeEach, expect, it, vi } from 'vitest';
+
+vi.mock('../assets/recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../assets/recovery')>()),
+  recoverStandaloneAssetPublicationGroups: vi.fn().mockResolvedValue(0),
+}));
 
 vi.mock('../assets', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../assets')>()),
@@ -14,39 +15,19 @@ vi.mock('./project-retention', () => ({
 }));
 
 const persistenceMocks = vi.hoisted(() => ({
-  listMediaLibrary: vi.fn(),
+  readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
-  listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
-}));
-
-vi.mock('../projects/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverProjectMediaPublications: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../recordings/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverRecordingAssetPublications: vi.fn().mockResolvedValue(0),
-}));
-vi.mock('../image-aggregates/mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../image-aggregates/mutations')>()),
-  recoverImageWorkspacePublications: vi.fn().mockResolvedValue(0),
 }));
 
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: persistenceMocks.runWithIndexedDbMutation,
 }));
-vi.mock('./project-recordings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./project-recordings')>()),
-  repairLinkedRecordingLifecycles: vi.fn().mockResolvedValue(undefined),
-}));
-vi.mock('../media-library', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../media-library')>()),
-  listMediaLibrary: persistenceMocks.listMediaLibrary,
-}));
-vi.mock('../projects', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../projects')>()),
-  listVideoProjectEntries: persistenceMocks.listVideoProjectEntries,
+vi.mock('./draft-candidates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./draft-candidates')>()),
+  async *readDraftCandidatePages() {
+    yield await persistenceMocks.readMediaCandidates();
+  },
 }));
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
@@ -58,7 +39,6 @@ import { cleanupDrafts, createLibraryLifecycle, DEFAULT_LOCAL_STORAGE_POLICY } f
 beforeEach(() => {
   vi.clearAllMocks();
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
 });
 
 it('retains expired project-asset bytes in Trash and never schedules a library asset', async () => {
@@ -82,7 +62,7 @@ it('retains expired project-asset bytes in Trash and never schedules a library a
     width: 1,
   };
   const deletes = vi.fn();
-  persistenceMocks.listMediaLibrary.mockResolvedValue([temporary]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([temporary]);
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (effect) =>
     effect({
       transaction: vi.fn(() => ({
@@ -123,7 +103,7 @@ it('retains expired project-asset bytes in Trash and never schedules a library a
   });
   expect(deletes).not.toHaveBeenCalled();
 
-  persistenceMocks.listMediaLibrary.mockResolvedValue([
+  persistenceMocks.readMediaCandidates.mockResolvedValue([
     { ...temporary, lifecycle: createLibraryLifecycle('library', 1) },
   ]);
   await expect(
@@ -133,7 +113,7 @@ it('retains expired project-asset bytes in Trash and never schedules a library a
 });
 
 it('does not schedule one timer per permanent material during draft discovery', async () => {
-  persistenceMocks.listMediaLibrary.mockResolvedValue(
+  persistenceMocks.readMediaCandidates.mockResolvedValue(
     Array.from({ length: 1000 }, (_, index) => ({
       id: `saved-${index}`,
       lifecycle: createLibraryLifecycle('library', 1),

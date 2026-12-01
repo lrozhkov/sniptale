@@ -9,6 +9,12 @@ import type {
 } from '../../features/video/review/types';
 import type { ReviewAnnotationEffectSnapshot } from '../../features/video/review/annotation-effects/types';
 import { readReviewAnnotationEffectDocument } from '../../features/video/review/annotation-effects/validation';
+import { reviewVisualAnchorSourceRange } from '../../features/video/review/visual-anchor';
+import {
+  hasReviewWebcamAnchors,
+  reviewWebcamDisplayHiddenRanges,
+  reviewWebcamDisplayPositions,
+} from '../../features/video/review/webcam-anchors';
 import {
   resolveQuickEditActiveFocusRegions,
   quickEditFocusType,
@@ -18,6 +24,15 @@ import {
   changeOriginalAudioMute,
 } from '../../features/video/review/advanced/original-audio-mutes';
 import { reviewVoiceoverRange } from '../../features/video/review/voiceover-edits';
+import {
+  DEFAULT_QUICK_EDIT_CURSOR_STYLE,
+  isQuickEditCursorMotionAppearanceInherited,
+  isQuickEditCursorMotionPathInherited,
+} from '../../features/video/review/advanced/cursor-appearance';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditSimpleEditConflict,
+} from '../../features/video/review/advanced/effective';
 import { createTrackProjection } from './track-projection';
 import { translate, formatNumber, type AppLocale } from '../../platform/i18n';
 import type { ReviewAudioAsset } from './use-review-audio';
@@ -61,6 +76,7 @@ export type ReviewTrackItem = {
 export function reviewTrackItems(args: {
   track: QuickEditTrack;
   document: ReviewDocument;
+  mode?: 'basic' | 'advanced';
   source: ReviewSource;
   filename: string;
   assets: ReadonlyMap<string, ReviewAudioAsset>;
@@ -69,7 +85,12 @@ export function reviewTrackItems(args: {
 }): ReviewTrackItem[] {
   const { track, document, source } = args;
   const content = document.advancedContent;
-  const axis = createTrackProjection(source.duration, document.edits);
+  const mode =
+    args.mode ??
+    (content as { ui?: { mode?: 'basic' | 'advanced' } } | undefined)?.ui?.mode ??
+    'advanced';
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, mode);
+  const axis = createTrackProjection(source.duration, effectiveEdits);
   const number = (value: number) => formatNumber(value, { maximumFractionDigits: 2 }, args.locale);
   const title = translate(reviewTrackTitleKeys[track]);
   const base = (selection: ReviewSelection): ReviewTrackItem => ({
@@ -85,43 +106,110 @@ export function reviewTrackItems(args: {
   if (track === 'source')
     rows = [
       base({ kind: 'none' }),
-      ...document.edits.map((edit) => ({
-        id: edit.id,
-        start: edit.start,
-        end: edit.end,
-        label: translate(
-          edit.kind === 'freeze'
-            ? 'gallery.videoReview.freezeFrame'
-            : edit.kind === 'cut'
-              ? 'gallery.videoReview.cutLabel'
-              : 'gallery.videoReview.speedMode'
-        ),
-        detail:
-          edit.kind === 'freeze'
-            ? formatNumber(
-                edit.duration,
-                { style: 'unit', unit: 'second', unitDisplay: 'short', maximumFractionDigits: 2 },
-                args.locale
-              )
-            : edit.kind === 'speed'
-              ? `${number(edit.rate)}×`
-              : '',
-        selection: { kind: 'edit' as const, id: edit.id },
-        timelineKey: `edit:${edit.id}`,
-        removable: true,
-      })),
+      ...effectiveEdits.map((edit) => {
+        const rawEdit = document.edits.find((item) => item.id === edit.id) ?? edit;
+        return {
+          id: edit.id,
+          start: edit.start,
+          end: edit.end,
+          label: translate(
+            edit.kind === 'freeze'
+              ? 'gallery.videoReview.freezeFrame'
+              : edit.kind === 'cut'
+                ? 'gallery.videoReview.cutLabel'
+                : edit.kind === 'transition'
+                  ? 'gallery.videoReview.transitionMode'
+                  : 'gallery.videoReview.speedMode'
+          ),
+          detail:
+            edit.kind === 'freeze'
+              ? formatNumber(
+                  edit.duration,
+                  {
+                    style: 'unit',
+                    unit: 'second',
+                    unitDisplay: 'short',
+                    maximumFractionDigits: 2,
+                  },
+                  args.locale
+                )
+              : edit.kind === 'speed'
+                ? `${number(edit.rate)}×`
+                : '',
+          selection: { kind: 'edit' as const, id: edit.id },
+          timelineKey: `edit:${edit.id}`,
+          removable:
+            resolveQuickEditSimpleEditConflict({
+              mode,
+              edits: document.edits,
+              before: rawEdit,
+              after: null,
+            }) === null,
+        };
+      }),
     ];
+  if (track === 'keyboard' || track === 'mouse') {
+    const overrides = new Map(
+      (content.interactionTimeline?.overrides ?? [])
+        .filter((item) => item.ref.kind === 'action')
+        .map((item) => [item.ref.id, item])
+    );
+    rows = (content.interactionTimeline?.presses ?? []).flatMap((press) => {
+      if (press.family !== track) return [];
+      const override = overrides.get(press.id);
+      if (override && !override.enabled) return [];
+      const active = override ?? press;
+      const range = active.visualAnchor
+        ? reviewVisualAnchorSourceRange(active.visualAnchor)
+        : active.timeDomain === 'result'
+          ? { start: axis.source(active.start), end: axis.source(active.end, 'end') }
+          : { start: active.start, end: active.end };
+      return [
+        {
+          id: press.id,
+          start: range.start,
+          end: range.end,
+          label: press.label,
+          detail: '',
+          selection: { kind: 'telemetry' as const, ref: { kind: 'action' as const, id: press.id } },
+          timelineKey: `telemetry:action:${press.id}`,
+          removable: true,
+        },
+      ];
+    });
+  }
   if (track === 'cursorMotion')
-    rows = (content.cursorMotions ?? []).map((m) => ({
-      id: m.id,
-      start: m.start,
-      end: m.end,
-      label: translate(reviewCursorMotionShapeTitleKeys[m.shape]),
-      detail: `${m.points.length} · ${m.size}px`,
-      selection: { kind: 'cursor-motion' as const, id: m.id },
-      timelineKey: `cursor-motion:${m.id}`,
-      removable: true,
-    }));
+    rows = (content.cursorMotions ?? []).map((m) => {
+      const appearanceInherited = isQuickEditCursorMotionAppearanceInherited(m);
+      const pathInherited = isQuickEditCursorMotionPathInherited(m);
+      const trackAppearance = content.cursorAppearance;
+      const size = appearanceInherited
+        ? (trackAppearance?.size ?? DEFAULT_QUICK_EDIT_CURSOR_STYLE.size)
+        : m.size;
+      const label =
+        appearanceInherited && trackAppearance?.mode === 'dynamic'
+          ? translate('gallery.videoReview.cursorAppearanceDynamic')
+          : translate(
+              reviewCursorMotionShapeTitleKeys[
+                appearanceInherited
+                  ? (trackAppearance?.shape ?? DEFAULT_QUICK_EDIT_CURSOR_STYLE.shape)
+                  : m.shape
+              ]
+            );
+      const pathDetail = pathInherited
+        ? translate('gallery.videoReview.cursorPathRecorded')
+        : String(m.points.length);
+      return {
+        id: m.id,
+        start: m.start,
+        end: m.end,
+        label,
+        detail: `${pathDetail} · ${size}px`,
+        selection: { kind: 'cursor-motion' as const, id: m.id },
+        timelineKey: `cursor-motion:${m.id}`,
+        removable: true,
+      };
+    });
   if (track === 'zoom') {
     const active = new Set(
       resolveQuickEditActiveFocusRegions(content.zoom.regions).map((item) => item.id)
@@ -157,10 +245,15 @@ export function reviewTrackItems(args: {
       const definition = snapshot
         ? readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256)
         : null;
+      const range = item.visualAnchor
+        ? reviewVisualAnchorSourceRange(item.visualAnchor)
+        : item.timeDomain === 'result'
+          ? { start: axis.source(item.start), end: axis.source(item.end, 'end') }
+          : { start: item.start, end: item.end };
       return {
         id: item.id,
-        start: item.start,
-        end: item.end,
+        start: range.start,
+        end: range.end,
         label: definition?.label[args.locale] ?? definition?.label.en ?? title,
         detail: '',
         selection: { kind: 'annotation-effect' as const, id: item.id },
@@ -170,28 +263,32 @@ export function reviewTrackItems(args: {
       };
     });
     rows.push(
-      ...(content.annotationEffects?.textClips ?? []).map((clip) => ({
-        id: clip.id,
-        start: axis.source(clip.start),
-        end: axis.source(clip.end, 'end'),
-        label: clip.text.trim() || translate('gallery.videoReview.annotationText'),
-        detail: '',
-        selection: { kind: 'annotation-effect' as const, id: clip.id },
-        timelineKey: `annotation:${clip.id}`,
-        removable: true,
-        inactive: !clip.enabled || clip.start >= axis.resultDuration,
-      }))
+      ...(content.annotationEffects?.textClips ?? []).map((clip) => {
+        const range = clip.visualAnchor
+          ? reviewVisualAnchorSourceRange(clip.visualAnchor)
+          : { start: axis.source(clip.start), end: axis.source(clip.end, 'end') };
+        return {
+          id: clip.id,
+          start: range.start,
+          end: range.end,
+          label: clip.text.trim() || translate('gallery.videoReview.annotationText'),
+          detail: '',
+          selection: { kind: 'annotation-effect' as const, id: clip.id },
+          timelineKey: `annotation:${clip.id}`,
+          removable: true,
+          inactive: !clip.enabled || (!clip.visualAnchor && clip.start >= axis.resultDuration),
+        };
+      })
     );
   }
   if (track === 'voiceover' || track === 'music')
     rows = content.audio[track].map((clip) => {
-      const range =
-        track === 'voiceover' && clip.sourceAnchor
-          ? reviewVoiceoverRange(clip)
-          : {
-              start: axis.source(clip.timelineStart),
-              end: axis.source(clip.timelineStart + clip.duration / (clip.tempo ?? 1), 'end'),
-            };
+      const range = clip.sourceAnchor
+        ? reviewVoiceoverRange(clip)
+        : {
+            start: axis.source(clip.timelineStart),
+            end: axis.source(clip.timelineStart + clip.duration / (clip.tempo ?? 1), 'end'),
+          };
       return {
         id: clip.id,
         ...range,
@@ -219,10 +316,18 @@ export function reviewTrackItems(args: {
         removable: true,
       })),
     ];
-  if (track === 'webcam' && content.webcam)
+  if (track === 'webcam' && content.webcam) {
+    const camera = content.webcam;
+    const anchored = hasReviewWebcamAnchors(camera);
+    const positions = anchored
+      ? reviewWebcamDisplayPositions(camera, axis.display)
+      : camera.positions;
+    const hiddenRanges = anchored
+      ? reviewWebcamDisplayHiddenRanges(camera, axis.display)
+      : camera.hiddenRanges;
     rows = [
       { ...base({ kind: 'webcam' }), label: title },
-      ...content.webcam.positions.map((position) => ({
+      ...positions.map((position) => ({
         id: position.id,
         start: position.time,
         end: position.time,
@@ -232,7 +337,7 @@ export function reviewTrackItems(args: {
         timelineKey: `webcam-position:${position.id}`,
         removable: true,
       })),
-      ...content.webcam.hiddenRanges.map((range) => ({
+      ...hiddenRanges.map((range) => ({
         id: range.id,
         start: range.start,
         end: range.end,
@@ -243,6 +348,7 @@ export function reviewTrackItems(args: {
         removable: true,
       })),
     ];
+  }
   return rows.toSorted(
     (a, b) =>
       Number(b.id === 'source') - Number(a.id === 'source') || a.start - b.start || a.end - b.end
@@ -256,6 +362,29 @@ export function removeReviewTrackItems(
   ids: ReadonlySet<string>,
   duration: number
 ): QuickEditAdvancedContent {
+  if ((track === 'keyboard' || track === 'mouse') && content.interactionTimeline) {
+    const presses = content.interactionTimeline.presses;
+    const removed = presses.filter((press) => press.family === track && ids.has(press.id));
+    if (!removed.length) return content;
+    const removedIds = new Set(removed.map((press) => press.id));
+    return {
+      ...content,
+      interactionTimeline: {
+        ...content.interactionTimeline,
+        overrides: [
+          ...content.interactionTimeline.overrides.filter(
+            (override) => override.ref.kind !== 'action' || !removedIds.has(override.ref.id)
+          ),
+          ...removed.map((press) => ({
+            ref: { kind: 'action' as const, id: press.id },
+            start: press.start,
+            end: press.end,
+            enabled: false,
+          })),
+        ],
+      },
+    };
+  }
   if (track === 'cursorMotion')
     return {
       ...content,

@@ -1,5 +1,12 @@
 import { createCameraFollowSettings } from '../../../features/video/project/camera/cursor-policy';
 import { expect, it } from 'vitest';
+import { projectRowReferenceKeys } from '../assets/retention-index-projection';
+import {
+  rowReferenceKey,
+  UNKNOWN_MEDIA_REFERENCES,
+} from '../infrastructure/indexed-db/row-index-contract';
+import { parseVideoProjectEntry } from '../projects/read-guards';
+import { VideoProjectAssetType } from '../../../features/video/project/types';
 import {
   parseVideoDependencyEnvelope,
   scenarioChildUsesMedia,
@@ -87,7 +94,7 @@ it.each([3, 4, 5] as const)(
     };
     expect(videoEntryIsUnrelated(related, targets.recording, new Set())).toBe(false);
     expect(
-      parseVideoDependencyEnvelope({ ...entry, project: { ...entry.project, version: 6 } })
+      parseVideoDependencyEnvelope({ ...entry, project: { ...entry.project, version: 999 } })
     ).toBeNull();
     expect(
       videoEntryIsUnrelated(
@@ -169,13 +176,17 @@ it('retains canonical scenario identity after its published root bytes are repla
   ).toBe(true);
 });
 
-it('retains dormant background sources and refuses schema fourteen deletion shortcuts', () => {
+it('retains a dormant background source in a schema fourteen project', () => {
   const entry = createVideoProjectEntryWithMediaClip();
   const retained = {
     ...entry,
     project: {
       ...entry.project,
       version: 14,
+      assets: entry.project.assets.map((asset) => ({
+        ...asset,
+        source: { kind: 'library-asset' as const, mediaId: 'image' },
+      })),
       sceneBackground: {
         kind: 'solid',
         color: '#123456',
@@ -185,9 +196,32 @@ it('retains dormant background sources and refuses schema fourteen deletion shor
       },
     },
   };
-  expect(videoEntryIsUnrelated(retained, targets.recording, new Set())).toBe(false);
+  expect(parseVideoProjectEntry(retained)).not.toBeNull();
+  expect(videoEntryIsUnrelated(retained, targets.recording, new Set())).toBe(true);
   expect(videoEntryIsUnrelated(retained, targets.screenshot, new Set())).toBe(false);
   expect(
     videoSourceUsesMedia({ kind: 'recording', recordingId: 'record' }, targets.recording, new Set())
   ).toBe(true);
 });
+
+it('indexes an accepted current-version project without opaque media evidence', () => {
+  const entry = createVideoProjectEntryWithMediaClip({ version: 57 });
+  expect(parseVideoProjectEntry(entry)).not.toBeNull();
+  expect(videoEntryIsUnrelated(entry, targets.screenshot, new Set())).toBe(true);
+  expect(projectRowReferenceKeys('video_projects', entry)).not.toContain(UNKNOWN_MEDIA_REFERENCES);
+});
+
+it.each([5, 57] as const)(
+  'retains a recording named only by an asset recording part in v%s',
+  (version) => {
+    const entry = createVideoProjectEntryWithMediaClip({ version });
+    const asset = entry.project.assets[0]!;
+    asset.type = VideoProjectAssetType.RECORDING;
+    asset.recordingPart = { recordingId: 'record', role: 'camera' };
+    expect(parseVideoProjectEntry(entry)).not.toBeNull();
+    expect(projectRowReferenceKeys('video_projects', entry)).toContain(
+      rowReferenceKey('recording', 'record')
+    );
+    expect(videoEntryIsUnrelated(entry, targets.recording, new Set())).toBe(false);
+  }
+);

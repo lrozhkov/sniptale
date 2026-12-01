@@ -1,6 +1,12 @@
+import { projectRowReferenceKeys } from '../assets/retention-index-projection';
 import { createReviewWorkspaceStoreFixture } from '../review-workspaces/store.test-support';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createQuickEditAdvancedState } from '../../../features/video/review/advanced/defaults';
+
+vi.mock('../assets/recovery', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../assets/recovery')>()),
+  recoverStandaloneAssetPublicationGroups: persistenceMocks.recoverPublications,
+}));
 
 vi.mock('./project-retention', () => ({
   repairTemporaryProjectLifecycles: vi.fn().mockResolvedValue(0),
@@ -13,40 +19,15 @@ import { createEditorDocumentFixture } from '../../../editor/document/page-sessi
 import { createGuideProject } from '../../../features/scenario/project/factories';
 
 const persistenceMocks = vi.hoisted(() => ({
-  listMediaLibrary: vi.fn(),
+  readMediaCandidates: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
-  listVideoProjectEntries: vi.fn(),
   runWithIndexedDbMutation: vi.fn(),
-  recoverProjectMediaPublications: vi.fn(),
-  recoverImageWorkspacePublications: vi.fn(),
-  recoverRecordingAssetPublications: vi.fn(),
-  recoverScenarioAssetPublications: vi.fn(),
   completePhysicalDeleteOperation: vi.fn(),
-}));
-
-vi.mock('../projects/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverProjectMediaPublications: persistenceMocks.recoverProjectMediaPublications,
-}));
-vi.mock('../recordings/asset-publication', async (importOriginal) => ({
-  ...(await importOriginal()),
-  recoverRecordingAssetPublications: persistenceMocks.recoverRecordingAssetPublications,
-}));
-vi.mock('../image-aggregates/mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../image-aggregates/mutations')>()),
-  recoverImageWorkspacePublications: persistenceMocks.recoverImageWorkspacePublications,
-}));
-vi.mock('../scenario/aggregate-mutations', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../scenario/aggregate-mutations')>()),
-  recoverScenarioAssetPublications: persistenceMocks.recoverScenarioAssetPublications,
+  recoverPublications: vi.fn(),
 }));
 
 vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: persistenceMocks.runWithIndexedDbMutation,
-}));
-vi.mock('./project-recordings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./project-recordings')>()),
-  repairLinkedRecordingLifecycles: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('../assets', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../assets')>()),
@@ -60,13 +41,11 @@ vi.mock('../assets', async (importOriginal) => ({
   }),
   completePhysicalDeleteOperation: persistenceMocks.completePhysicalDeleteOperation,
 }));
-vi.mock('../media-library', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../media-library')>()),
-  listMediaLibrary: persistenceMocks.listMediaLibrary,
-}));
-vi.mock('../projects', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../projects')>()),
-  listVideoProjectEntries: persistenceMocks.listVideoProjectEntries,
+vi.mock('./draft-candidates', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./draft-candidates')>()),
+  async *readDraftCandidatePages() {
+    yield await persistenceMocks.readMediaCandidates();
+  },
 }));
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
@@ -77,18 +56,14 @@ import { cleanupDrafts, createLibraryLifecycle, DEFAULT_LOCAL_STORAGE_POLICY } f
 
 beforeEach(() => {
   vi.clearAllMocks();
-  persistenceMocks.listMediaLibrary.mockResolvedValue([]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([]);
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([]);
-  persistenceMocks.recoverProjectMediaPublications.mockResolvedValue(0);
-  persistenceMocks.recoverImageWorkspacePublications.mockResolvedValue(0);
-  persistenceMocks.recoverRecordingAssetPublications.mockResolvedValue(0);
-  persistenceMocks.recoverScenarioAssetPublications.mockResolvedValue(0);
+  persistenceMocks.recoverPublications.mockResolvedValue(0);
   persistenceMocks.completePhysicalDeleteOperation.mockResolvedValue(undefined);
 });
 
-it('does not begin lifecycle cleanup while retained project journals cannot drain', async () => {
-  persistenceMocks.recoverProjectMediaPublications.mockRejectedValueOnce(
+it('does not begin lifecycle cleanup while standalone journals cannot drain', async () => {
+  persistenceMocks.recoverPublications.mockRejectedValueOnce(
     new Error('ready journal replay failed')
   );
 
@@ -96,20 +71,7 @@ it('does not begin lifecycle cleanup while retained project journals cannot drai
     cleanupDrafts({ includeUnexpired: true, now: 2, policy: DEFAULT_LOCAL_STORAGE_POLICY })
   ).rejects.toThrow('ready journal replay failed');
 
-  expect(persistenceMocks.listMediaLibrary).not.toHaveBeenCalled();
-  expect(persistenceMocks.runWithIndexedDbMutation).not.toHaveBeenCalled();
-});
-
-it('does not begin lifecycle cleanup while retained image workspace journals cannot drain', async () => {
-  persistenceMocks.recoverImageWorkspacePublications.mockRejectedValueOnce(
-    new Error('image workspace journal replay failed')
-  );
-
-  await expect(
-    cleanupDrafts({ includeUnexpired: true, now: 2, policy: DEFAULT_LOCAL_STORAGE_POLICY })
-  ).rejects.toThrow('image workspace journal replay failed');
-
-  expect(persistenceMocks.listMediaLibrary).not.toHaveBeenCalled();
+  expect(persistenceMocks.readMediaCandidates).not.toHaveBeenCalled();
   expect(persistenceMocks.runWithIndexedDbMutation).not.toHaveBeenCalled();
 });
 
@@ -156,7 +118,7 @@ it('moves standalone media to Trash without deleting dependency graphs or sideca
     mimeType: 'video/webm',
     size: 5,
   };
-  persistenceMocks.listMediaLibrary.mockResolvedValue([recordingMedia, projectAssetMedia]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([recordingMedia, projectAssetMedia]);
 
   const deletes = vi.fn();
   const valuesByStore = new Map<string, Map<string, unknown>>([
@@ -297,8 +259,10 @@ it('retains legacy project graphs and linked media when clearing drafts', async 
     projectId: scenario.id,
     stepId: 'scenario-step-malformed',
   };
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([project]);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([projectAssetMedia, sharedProjectAssetMedia]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([
+    projectAssetMedia,
+    sharedProjectAssetMedia,
+  ]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([scenario]);
   const deletes = vi.fn();
   const valuesByStore = new Map<string, Map<string, unknown>>([
@@ -392,7 +356,10 @@ it('retains legacy project graphs and linked media when clearing drafts', async 
           getAll: vi.fn(async () => [...(valuesByStore.get(name)?.values() ?? [])]),
           index: vi.fn(() => ({
             count: vi.fn(async () => 0),
-            getAll: async () => [],
+            getAll: async (key: string) =>
+              name === 'video_projects' && projectRowReferenceKeys(name, project).includes(key)
+                ? [project]
+                : [],
             getAllKeys: async () => [],
           })),
           put: vi.fn(async (value: { operationId?: string }) => {
@@ -421,10 +388,7 @@ it('retains legacy project graphs and linked media when clearing drafts', async 
 
 it('preserves trashed roots even when explicitly clearing every draft', async () => {
   const lifecycle = { ...createLibraryLifecycle('temporary', 1), trashedAt: 2 };
-  persistenceMocks.listMediaLibrary.mockResolvedValue([{ id: 'image-1', lifecycle }]);
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([
-    { ...createVideoProjectEntryWithMediaClip(), lifecycle },
-  ]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([{ id: 'image-1', lifecycle }]);
   persistenceMocks.listScenarioProjectEntries.mockResolvedValue([{ id: 'scenario-1', lifecycle }]);
   await expect(
     cleanupDrafts({
@@ -442,7 +406,6 @@ it('rechecks a draft project trashed after the candidate snapshot before deletin
     ...createVideoProjectEntryWithMediaClip(),
     lifecycle: createLibraryLifecycle('temporary', 1),
   };
-  persistenceMocks.listVideoProjectEntries.mockResolvedValue([entry]);
   const remove = vi.fn();
   persistenceMocks.runWithIndexedDbMutation.mockImplementationOnce(async (operation) =>
     operation({
@@ -488,7 +451,7 @@ it.each(['scenario-snapshot', 'video-snapshot', 'review-audio'] as const)(
       tags: [],
       lifecycle: createLibraryLifecycle('temporary', 1),
     };
-    persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+    persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
     const video = createVideoProjectEntryWithMediaClip();
     video.project.assets[0]!.source = {
       kind: 'project-asset',
@@ -600,7 +563,7 @@ it('retains the primary review root and its private auxiliary bytes during expir
     ],
     ['asset_refs', new Map([['private-body', { assetId: 'private-body' }]])],
   ]);
-  persistenceMocks.listMediaLibrary.mockResolvedValue([media]);
+  persistenceMocks.readMediaCandidates.mockResolvedValue([media]);
   persistenceMocks.runWithIndexedDbMutation.mockReset().mockImplementation(async (operation) =>
     operation({
       transaction: () => ({

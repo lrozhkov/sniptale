@@ -14,6 +14,148 @@ import {
 } from '../support/voiceover-speech-fixture';
 
 const label = (key: Parameters<typeof translate>[0]) => translate(key, 'ru');
+
+for (const { width, height, theme } of [
+  { width: 1280, height: 560, theme: 'light' },
+  { width: 1920, height: 900, theme: 'dark' },
+  { width: 1024, height: 560, theme: 'dark' },
+] as const) {
+  test(`selected item tabs keep their positions at ${width}×${height}`, async ({ page }, info) => {
+    const host = await startHostServer();
+    try {
+      await page.setViewportSize({ width, height });
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': 'ru', 'sniptale-theme-preference': theme },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(
+        page,
+        'review-vp8-opus.webm',
+        { width: 160, height: 90, duration: 12 },
+        false,
+        false,
+        undefined,
+        undefined,
+        { modeChoice: 'advanced' }
+      );
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
+        .click();
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.annotationTextAdd'), exact: true })
+        .click();
+      await expect(
+        dialog.locator('[data-ui="gallery.videoReview.annotationTextInspector"]')
+      ).toBeVisible();
+
+      const inspector = page.locator('[data-ui="gallery.videoReview.inspector"]');
+      const scroll = inspector.locator('.review-inspector-scroll');
+      const sections = scroll.locator('[data-ui="gallery.videoReview.inspectorSections"]').first();
+      const row = sections.getByRole('tablist').first();
+      const toggle = inspector.locator('[data-ui="gallery.videoReview.inspectorPresentation"]');
+      const breadcrumb = inspector.locator(
+        '[data-ui="gallery.videoReview.selectedHeadingSection"]'
+      );
+      if ((await toggle.getAttribute('aria-pressed')) === 'true') await toggle.click();
+      await expect(sections).toHaveAttribute('data-presentation', 'tabs');
+      const contentWidth = () =>
+        scroll.evaluate((node) => {
+          const style = getComputedStyle(node);
+          return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        });
+      const resizeTo = async (target: number) => {
+        const change = target - (await contentWidth());
+        const handle = (await inspector
+          .locator('[data-ui="gallery.videoReview.resizeInspector"]')
+          .boundingBox())!;
+        await page.mouse.move(handle.x + 2, handle.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(handle.x + 2 - change, handle.y + 12);
+        await page.mouse.up();
+        await expect.poll(contentWidth).toBe(target);
+      };
+      const first = row.getByRole('tab').first();
+      const last = row.getByRole('tab').last();
+      await expect(row.getByRole('tab')).toHaveCount(4);
+      const sampleSelection = async (byKey: boolean) => {
+        const target = byKey ? first : last;
+        await row.evaluate(
+          (node, eventName) => {
+            const capture = () =>
+              [...node.querySelectorAll('[role="tab"]')].flatMap((tab) => {
+                const { x, y, width, height } = tab.getBoundingClientRect();
+                return [x, y, width, height];
+              });
+            const baseline = capture();
+            node.removeAttribute('data-proof-tab-movement');
+            node.addEventListener(
+              eventName,
+              () => {
+                let frame = 0;
+                let movement = 0;
+                const sample = () => {
+                  capture().forEach((value, index) => {
+                    movement = Math.max(movement, Math.abs(value - baseline[index]!));
+                  });
+                  if (++frame < 12) requestAnimationFrame(sample);
+                  else node.setAttribute('data-proof-tab-movement', String(movement));
+                };
+                requestAnimationFrame(sample);
+              },
+              { once: true, capture: true }
+            );
+          },
+          byKey ? 'keydown' : 'click'
+        );
+        if (byKey) await last.press('Home');
+        else await last.click();
+        await expect(target).toHaveAttribute('aria-selected', 'true');
+        await expect(target).toBeFocused();
+        await expect(row).toHaveAttribute('data-proof-tab-movement', /.+/);
+        expect(Number(await row.getAttribute('data-proof-tab-movement'))).toBeLessThanOrEqual(1);
+        const caption = target.locator('.review-inspector-tab-label');
+        const clipped = await caption.evaluate(
+          (node) => node.clientWidth === 0 || node.scrollWidth > node.clientWidth
+        );
+        if (clipped)
+          await expect(breadcrumb).toHaveText((await target.getAttribute('aria-label'))!);
+        else await expect(breadcrumb).toHaveCount(0);
+      };
+      await expect(first).toHaveAttribute('aria-selected', 'true');
+      if (width === 1920) {
+        for (const target of [523, 524, 525]) {
+          await resizeTo(target);
+          await sampleSelection(false);
+          await sampleSelection(true);
+        }
+      } else {
+        await sampleSelection(false);
+        await sampleSelection(true);
+      }
+      await page.mouse.move(0, 0);
+      await page.screenshot({ path: info.outputPath('item-tabs.png'), fullPage: false });
+      await toggle.click();
+      await expect(sections).toHaveAttribute('data-presentation', 'all');
+      await expect(row).toHaveCount(0);
+      await expect(breadcrumb).toHaveCount(0);
+      await toggle.click();
+      await expect(first).toHaveAttribute('aria-selected', 'true');
+      await expect
+        .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+        .toBe(width);
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const viewport of [
     { width: 1280, height: 560 },

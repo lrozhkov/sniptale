@@ -19,3 +19,8 @@ export const EFFECT_RUNTIME_MESSAGE_KEYS = [
   'time',
   'width',
 ] as const;
+
+export const EFFECT_RUNTIME_MESSAGE_KEYS_WITH_SCENE_SCALE = [
+  ...EFFECT_RUNTIME_MESSAGE_KEYS,
+  'sceneScale',
+] as const;

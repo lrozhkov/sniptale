@@ -187,6 +187,38 @@ it('retries configuration failure and reports request failure without discarding
   expect(document.querySelector('[role="alert"]')).not.toBeNull();
   expect(document.querySelector('textarea')!.value).toBe(instruction);
 });
+
+it('distinguishes a pending model catalog from an empty catalog before requesting suggestions', async () => {
+  const emptyCatalog = {
+    scenario: 'scenario-edit',
+    providers: [],
+    models: [],
+    remembered: null,
+    resolution: { status: 'initial', modelId: null, previousSelection: null, reason: null },
+  };
+  let finishCatalog!: (catalog: typeof emptyCatalog) => void;
+  io.configuration.mockReturnValueOnce(
+    new Promise<typeof emptyCatalog>((resolve) => {
+      finishCatalog = resolve;
+    })
+  );
+
+  await open();
+  const dialog = document.querySelector('[role="dialog"]');
+  const modelField = dialog?.querySelector<HTMLButtonElement>('button[data-state="loading"]');
+  expect(modelField?.disabled).toBe(true);
+  expect(dialog?.textContent).not.toContain('Add a provider model');
+  expect(dialog?.textContent).not.toContain('Could not load models.');
+
+  await act(async () => finishCatalog(emptyCatalog));
+  expect(modelField?.getAttribute('data-state')).toBe('empty');
+  expect(modelField?.textContent).toContain('No available models');
+  expect(dialog?.textContent).toContain('Add a provider model');
+  expect(button('Get suggestions').disabled).toBe(true);
+  expect(io.request).not.toHaveBeenCalled();
+  expect(io.remember).not.toHaveBeenCalled();
+});
+
 it('selects steps explicitly, keeps an empty selection unsendable, and edits the request after preview', async () => {
   await open();
   await act(async () => button('Choose steps').click());
@@ -512,20 +544,18 @@ it('explains a refused model preference write and preserves the previous visible
   );
   await open();
   io.remember.mockRejectedValue(new Error('Storage refused'));
-  await act(async () =>
-    document.querySelector<HTMLButtonElement>('.sniptale-ai-model-selector-trigger')!.click()
+  const selector = document.querySelector<HTMLButtonElement>('button[data-state="selected"]')!;
+  await act(async () => selector.click());
+  const menu = document.getElementById(selector.getAttribute('aria-controls')!);
+  const modelOption = [...(menu?.querySelectorAll('button') ?? [])].find(
+    (option) => option.textContent === 'Model'
   );
-  await act(async () =>
-    document
-      .querySelector<HTMLButtonElement>('button[title="Model"]')!
-      .dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
-  );
+  expect(modelOption).toBeDefined();
+  await act(async () => modelOption?.click());
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(
     'Could not save the model selection'
   );
-  expect(document.querySelector('.sniptale-ai-model-selector-trigger')?.textContent).toContain(
-    'Model'
-  );
+  expect(selector.textContent).toContain('Model');
   expect(io.request).not.toHaveBeenCalled();
 });
 

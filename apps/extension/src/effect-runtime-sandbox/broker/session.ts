@@ -5,7 +5,9 @@ import {
   getEffectRuntimeIdentity,
 } from '../../contracts/effect-runtime/identity';
 import type {
+  EffectRuntimeFrameFailure,
   EffectRuntimeFrameResult,
+  EffectRuntimeRendererResetCode,
   EffectRuntimeSceneResult,
   EffectRuntimeRenderRequest,
   EffectRuntimeWorkerMessage,
@@ -14,7 +16,10 @@ import { EFFECT_RUNTIME_RESOURCE_LIMITS } from '../../features/video/composition
 import { EffectRuntimePreparationError, prepareEffectRuntimeWorkerRequest } from './prepare-frame';
 import { createEffectRuntimeDocumentCache } from './cache/documents';
 import { createEffectRuntimeAssetSelectionCache } from './cache/asset-selections';
+import { createEffectRuntimeDocumentVerifier } from './document-verifier';
 import { parseEffectRuntimeRenderRequest } from './request-boundary';
+import type { EffectRuntimeRequestParseResult } from './request-resolution';
+import { closeEffectRuntimeWorkerRequestBitmaps } from './worker-message-boundary';
 import { createEffectRuntimeWorkerSession } from './worker-request';
 import type { EffectRuntimeWorkerLike } from './worker-startup';
 
@@ -26,22 +31,51 @@ export interface EffectRuntimeBrokerSession {
 interface SessionDependencies {
   compositionBackend?: 'gpu-scene' | 'gpu-scene-plan';
   prepare?(request: EffectRuntimeRenderRequest): Promise<EffectRuntimeWorkerMessage>;
+  verifierWorkerFactory?(): EffectRuntimeWorkerLike;
   workerFactory(): EffectRuntimeWorkerLike;
+}
+
+interface SessionEpoch {
+  readonly generation: number;
+  hasFailureReporter: boolean;
+  resetCause?: EffectRuntimeRendererResetCode;
 }
 
 interface SessionState {
   activeRequests: number;
   consecutiveFailures: number;
+  epoch: SessionEpoch;
+  startupFailureEpoch: SessionEpoch | null;
 }
+
+type SessionRenderer = Pick<
+  ReturnType<typeof createEffectRuntimeWorkerSession>,
+  'execute' | 'takeUnavailableFailure'
+>;
 
 export function createEffectRuntimeBrokerSession(
   dependencies: SessionDependencies
 ): EffectRuntimeBrokerSession {
-  const state: SessionState = { activeRequests: 0, consecutiveFailures: 0 };
+  const state: SessionState = {
+    activeRequests: 0,
+    consecutiveFailures: 0,
+    epoch: { generation: 0, hasFailureReporter: false },
+    startupFailureEpoch: null,
+  };
   const documentCache = createEffectRuntimeDocumentCache();
   const assetSelectionCache = createEffectRuntimeAssetSelectionCache();
+  const documentVerifier = dependencies.verifierWorkerFactory
+    ? createEffectRuntimeDocumentVerifier({
+        workerFactory: dependencies.verifierWorkerFactory,
+      })
+    : undefined;
   const workerSession = createEffectRuntimeWorkerSession({
-    onReset: () => {
+    onReset: (cause, unavailable) => {
+      const retired = state.epoch;
+      retired.resetCause = cause;
+      if (unavailable && !retired.hasFailureReporter) state.startupFailureEpoch = retired;
+      state.epoch = { generation: retired.generation + 1, hasFailureReporter: false };
+      documentVerifier?.reset();
       documentCache.clear();
       assetSelectionCache.clear();
     },
@@ -50,22 +84,32 @@ export function createEffectRuntimeBrokerSession(
   if (
     dependencies.compositionBackend === 'gpu-scene' ||
     dependencies.compositionBackend === 'gpu-scene-plan'
-  )
+  ) {
     workerSession.preload();
+    documentVerifier?.preload();
+  }
+  const parseRequest = (value: unknown) =>
+    parseEffectRuntimeRenderRequest(value, documentCache, assetSelectionCache, {
+      ...(documentVerifier ? { documentVerifier } : {}),
+      getCacheEpoch: () => state.epoch.generation,
+    });
+  const renderer: SessionRenderer = {
+    execute: workerSession.execute,
+    takeUnavailableFailure(value) {
+      if (state.startupFailureEpoch) {
+        state.startupFailureEpoch.hasFailureReporter = true;
+        state.startupFailureEpoch = null;
+      }
+      return workerSession.takeUnavailableFailure(value);
+    },
+  };
   return {
     execute: (value) => {
       if (workerSession.unavailable) {
         closeEffectRuntimeBitmaps(value);
-        return Promise.resolve(workerSession.takeUnavailableFailure(value));
+        return Promise.resolve(renderer.takeUnavailableFailure(value));
       }
-      return executeSessionRequest(
-        value,
-        dependencies,
-        state,
-        workerSession.execute,
-        documentCache,
-        assetSelectionCache
-      );
+      return executeSessionRequest(value, dependencies, state, renderer, parseRequest);
     },
     snapshot: () => ({
       activeRequests: state.activeRequests,
@@ -81,12 +125,8 @@ async function executeSessionRequest(
   value: unknown,
   dependencies: SessionDependencies,
   state: SessionState,
-  executeWorker: {
-    (request: EffectRuntimeWorkerMessage): Promise<EffectRuntimeFrameResult>;
-    (request: EffectRuntimeWorkerMessage, output: 'gpu-scene'): Promise<EffectRuntimeSceneResult>;
-  },
-  documentCache: ReturnType<typeof createEffectRuntimeDocumentCache>,
-  assetSelectionCache: ReturnType<typeof createEffectRuntimeAssetSelectionCache>
+  renderer: SessionRenderer,
+  parseRequest: (value: unknown) => Promise<EffectRuntimeRequestParseResult>
 ): Promise<EffectRuntimeSceneResult> {
   if (
     typeof value === 'object' &&
@@ -103,29 +143,58 @@ async function executeSessionRequest(
   const unavailable = rejectUnavailableRequest(value, state);
   if (unavailable) return unavailable;
   state.activeRequests += 1;
+  const epoch = state.epoch;
+  const resetFailure = (identity: unknown): EffectRuntimeFrameFailure => {
+    if (state.startupFailureEpoch === epoch) return renderer.takeUnavailableFailure(identity);
+    const failure = createEffectRuntimeFailure(identity, epoch.resetCause ?? 'stale');
+    if (epoch.resetCause === undefined) return failure;
+    if (epoch.hasFailureReporter) return { ...failure, rendererReset: true };
+    epoch.hasFailureReporter = true;
+    return failure;
+  };
   let request: EffectRuntimeRenderRequest | null = null;
   try {
-    const parsed = await parseEffectRuntimeRenderRequest(value, documentCache, assetSelectionCache);
+    const parsed = await parseRequest(value);
+    if (state.epoch !== epoch) {
+      closeEffectRuntimeBitmaps(value);
+      return resetFailure(value);
+    }
     if (!parsed.ok) {
       if (parsed.failure.code === 'cacheMiss')
         return returnEffectRuntimeRetryInputs(value, parsed.failure.missingRef);
       closeEffectRuntimeBitmaps(value);
-      recordFailure(state);
+      if (parsed.failure.code !== 'circuitOpen' && parsed.failure.code !== 'stale')
+        recordFailure(state);
       return parsed.failure;
     }
     request = parsed.request;
-    const workerRequest = await prepareSessionWorkerRequest(request, dependencies, state);
-    if ('kind' in workerRequest) return workerRequest;
+    const workerRequest = await prepareSessionWorkerRequest(request, dependencies);
+    if (state.epoch !== epoch) {
+      if (!('kind' in workerRequest)) closeEffectRuntimeWorkerRequestBitmaps(workerRequest);
+      return resetFailure(request);
+    }
+    if ('kind' in workerRequest) {
+      recordFailure(state);
+      return workerRequest;
+    }
+    let admitted = false;
+    const admit = () => {
+      admitted = state.epoch === epoch;
+      if (admitted) epoch.hasFailureReporter = true;
+      return admitted;
+    };
     const result =
       request.kind === 'prepareGpuFrame'
-        ? await executeWorker(workerRequest, 'gpu-scene')
-        : await executeWorker(workerRequest);
+        ? await renderer.execute(workerRequest, 'gpu-scene', admit)
+        : await renderer.execute(workerRequest, 'bitmap', admit);
+    if (!admitted) return resetFailure(request);
     if (result.kind !== 'error') state.consecutiveFailures = 0;
     else if (result.code !== 'cacheMiss') recordFailure(state);
     return result;
   } catch {
     if (request) closeEffectRuntimeBitmaps(request.inputFrames);
     else closeEffectRuntimeBitmaps(value);
+    if (state.epoch !== epoch) return resetFailure(request ?? value);
     recordFailure(state);
     return createEffectRuntimeFailure(request ?? getEffectRuntimeIdentity(value), 'crashed');
   } finally {
@@ -149,14 +218,12 @@ function rejectUnavailableRequest(
 
 async function prepareSessionWorkerRequest(
   request: EffectRuntimeRenderRequest,
-  dependencies: SessionDependencies,
-  state: SessionState
+  dependencies: SessionDependencies
 ): Promise<EffectRuntimeWorkerMessage | EffectRuntimeFrameResult> {
   try {
     return await (dependencies.prepare ?? prepareEffectRuntimeWorkerRequest)(request);
   } catch (error) {
     closeEffectRuntimeBitmaps(request.inputFrames);
-    recordFailure(state);
     return createEffectRuntimeFailure(
       request,
       error instanceof EffectRuntimePreparationError ? error.code : 'inputRejected'

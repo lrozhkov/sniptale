@@ -839,6 +839,7 @@ export async function buildMediaRootInventory(args: {
   paths: ArchivePathAllocator;
   prepareRoot?: MediaHubBackupRootPreparation;
   deferredAssets?: DeferredInventoryAssets;
+  onRootFailure?(item: MediaLibraryItem, error: unknown): boolean;
 }): Promise<MediaHubBackupRootInventoryItem[]> {
   const roots: MediaHubBackupRootInventoryItem[] = [];
   const items = args.items
@@ -853,8 +854,17 @@ export async function buildMediaRootInventory(args: {
     )
     .sort((a, b) => a.id.localeCompare(b.id));
   for (const [rootIndex, item] of items.entries()) {
-    roots.push(await buildMediaRoot({ ...args, item, rootIndex }));
+    try {
+      roots.push(await buildMediaRoot({ ...args, item, rootIndex }));
+    } catch (error) {
+      if (
+        (error instanceof Error && error.name === 'AbortError') ||
+        !args.onRootFailure?.(item, error)
+      )
+        throw error;
+    }
   }
+  let rootIndex = items.length;
   const byId = new Map(args.items.map((item) => [item.id, item]));
   for (const image of args.imageProjects ?? []) {
     const sourceMediaId = image.sourceMediaId;
@@ -867,7 +877,7 @@ export async function buildMediaRootInventory(args: {
         item: { ...original, id: image.aggregateId, lifecycle: image.lifecycle },
         sourceMediaId,
         linkedImage: image,
-        rootIndex: roots.length,
+        rootIndex: rootIndex++,
       })
     );
   }
@@ -907,7 +917,7 @@ export async function buildMediaRootInventory(args: {
           args.expectedReview?.workspace.aggregateId === archived.workspace.aggregateId
             ? args.expectedReview
             : archived,
-        rootIndex: roots.length,
+        rootIndex: rootIndex++,
       })
     );
   }

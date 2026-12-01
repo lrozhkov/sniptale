@@ -4,17 +4,12 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const {
-  getScenarioProjectRecordMock,
-  listScenarioPreviewStepsMock,
-  openScenarioEditorPageMock,
-  translateMock,
-} = vi.hoisted(() => ({
-  getScenarioProjectRecordMock: vi.fn(),
-  listScenarioPreviewStepsMock: vi.fn(),
-  openScenarioEditorPageMock: vi.fn(),
-  translateMock: vi.fn((key: string) => key),
-}));
+const { readCommittedScenarioPreviewStepsMock, openScenarioEditorPageMock, translateMock } =
+  vi.hoisted(() => ({
+    readCommittedScenarioPreviewStepsMock: vi.fn(),
+    openScenarioEditorPageMock: vi.fn(),
+    translateMock: vi.fn((key: string) => key),
+  }));
 
 vi.mock('../../../platform/i18n', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../platform/i18n')>();
@@ -36,17 +31,7 @@ vi.mock(
     ...(await importOriginal<
       typeof import('../../../composition/persistence/scenario/store/project-steps/project-step-queries')
     >()),
-    listScenarioPreviewSteps: listScenarioPreviewStepsMock,
-  })
-);
-
-vi.mock(
-  '../../../composition/persistence/scenario/store/project-records/index',
-  async (importOriginal) => ({
-    ...(await importOriginal<
-      typeof import('../../../composition/persistence/scenario/store/project-records/index')
-    >()),
-    getScenarioProjectRecord: getScenarioProjectRecordMock,
+    readCommittedScenarioPreviewSteps: readCommittedScenarioPreviewStepsMock,
   })
 );
 
@@ -61,7 +46,7 @@ beforeEach(() => {
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
-  listScenarioPreviewStepsMock.mockResolvedValue([
+  readCommittedScenarioPreviewStepsMock.mockResolvedValue([
     {
       id: 'step-1',
       position: 0,
@@ -70,11 +55,6 @@ beforeEach(() => {
       title: 'Intro',
     },
   ]);
-  getScenarioProjectRecordMock.mockResolvedValue({
-    id: 'project-1',
-    name: 'Scenario',
-    items: [{ kind: 'step', id: 'step-1' }],
-  });
 });
 
 afterEach(() => {
@@ -89,7 +69,7 @@ afterEach(() => {
 
 it('loads recent scenario steps and opens the scenario editor from preview', async () => {
   const onClose = vi.fn();
-  listScenarioPreviewStepsMock.mockResolvedValue(
+  readCommittedScenarioPreviewStepsMock.mockResolvedValue(
     Array.from({ length: 8 }, (_, index) => ({
       id: `step-${index}`,
       title: index === 0 ? 'Intro' : `Title ${index}`,
@@ -133,8 +113,7 @@ it('loads recent scenario steps and opens the scenario editor from preview', asy
     closeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   });
 
-  expect(listScenarioPreviewStepsMock).toHaveBeenCalledWith('project-1');
-  expect(getScenarioProjectRecordMock).toHaveBeenCalledWith('project-1');
+  expect(readCommittedScenarioPreviewStepsMock).toHaveBeenCalledWith('project-1', undefined);
   expect(openScenarioEditorPageMock).toHaveBeenCalledWith('project-1');
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(container?.textContent).toContain('Intro');
@@ -155,8 +134,7 @@ it.each(['unsupported', 'invalid'] as const)(
     expect(container?.textContent).toContain('Retained guide');
     expect(container?.textContent).toContain('gallery.preview.unavailableGuide');
     expect(container?.textContent).not.toContain('gallery.app.scenarioPreviewEmpty');
-    expect(getScenarioProjectRecordMock).not.toHaveBeenCalled();
-    expect(listScenarioPreviewStepsMock).not.toHaveBeenCalled();
+    expect(readCommittedScenarioPreviewStepsMock).not.toHaveBeenCalled();
     const button = [...(container?.querySelectorAll('button') ?? [])].find((node) =>
       node.textContent?.includes('gallery.preview.openInEditor')
     );
@@ -165,7 +143,7 @@ it.each(['unsupported', 'invalid'] as const)(
 );
 
 it('shows a read failure as unavailable instead of reporting an empty guide', async () => {
-  getScenarioProjectRecordMock.mockRejectedValue(new Error('storage unavailable'));
+  readCommittedScenarioPreviewStepsMock.mockRejectedValueOnce(new Error('storage unavailable'));
   await act(async () => {
     root?.render(
       <GalleryScenarioPreviewPanel

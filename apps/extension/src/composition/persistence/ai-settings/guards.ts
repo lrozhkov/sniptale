@@ -41,6 +41,13 @@ function isAIProvider(value: unknown): value is AIProvider {
     (value['operationGeneration'] === undefined ||
       (typeof value['operationGeneration'] === 'string' &&
         value['operationGeneration'].length <= 200)) &&
+    ['catalogAttemptVersion', 'catalogSuccessVersion'].every((key) => {
+      const version = value[key];
+      return (
+        version === undefined ||
+        (typeof version === 'number' && Number.isSafeInteger(version) && version > 0)
+      );
+    }) &&
     ['revision', 'credentialRevision', 'catalogUpdatedAt', 'lastRefreshAttemptAt'].every(
       (key) =>
         value[key] === undefined ||

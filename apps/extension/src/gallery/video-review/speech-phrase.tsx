@@ -1,14 +1,6 @@
+import { HistoryCheckbox } from './action-history-list';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import {
-  Check,
-  ChevronDown,
-  LocateFixed,
-  Merge,
-  Palette,
-  Scissors,
-  Trash2,
-  Type,
-} from 'lucide-react';
+import { ChevronDown, LocateFixed, Merge, Palette, Scissors, Trash2, Type } from 'lucide-react';
 import { TextareaField } from '../../ui/compact-inspector-controls';
 import type { ReviewSpeechPhrase } from '../../features/video/review/speech-transcript';
 import {
@@ -93,18 +85,11 @@ function PhraseSummary({
       ].join(' ')}
     >
       {batch && (
-        <label
-          className="review-history-checkbox"
-          title={translate('gallery.videoReview.speechSelectPhrase')}
-        >
-          <input
-            type="checkbox"
-            aria-label={translate('gallery.videoReview.speechSelectPhrase')}
-            checked={selected}
-            onChange={onSelect}
-          />
-          <span aria-hidden="true">{selected && <Check size={12} />}</span>
-        </label>
+        <HistoryCheckbox
+          label={translate('gallery.videoReview.speechSelectPhrase')}
+          checked={selected}
+          onChange={onSelect}
+        />
       )}
       {onToggle ? (
         <button
@@ -142,6 +127,11 @@ function PhraseSummary({
   );
 }
 
+export type ReviewTextSelection = {
+  start: number;
+  end: number;
+};
+
 /** Standalone text uses the same phrase row and form controls without an audio controller. */
 export function ReviewTextPhrase(props: {
   fragment: ReviewTextFragment;
@@ -167,16 +157,38 @@ export function ReviewTextPhrase(props: {
   index?: number;
   busy: boolean;
   limit: number;
-  focus?: boolean;
-  focusRevision?: number;
+  focus?: boolean | undefined;
+  focusRevision?: number | undefined;
+  textSelection?: ReviewTextSelection | undefined;
+  onTextSelectionChange?: ((selection: ReviewTextSelection) => void) | undefined;
   onToggle?(): void;
   onSelect?(): void;
   onJump(): void;
   actions?: React.ReactNode;
+  operations?: React.ReactNode;
 }) {
   const textarea = useRef<HTMLTextAreaElement>(null);
-  const [caret, setCaret] = useState(0);
+  const [localCaret, setLocalCaret] = useState(0);
   const fragment = props.fragment;
+  const controlledSelection = props.onTextSelectionChange !== undefined;
+  useEffect(() => {
+    if (!controlledSelection) setLocalCaret(0);
+  }, [controlledSelection, fragment.id]);
+  const rawCaret = controlledSelection ? (props.textSelection?.start ?? 0) : localCaret;
+  const caret = Math.min(Math.max(0, rawCaret), fragment.text.length);
+  const initialSelection = useRef(props.textSelection);
+  useLayoutEffect(() => {
+    const field = textarea.current;
+    const saved = initialSelection.current;
+    if (!field || !saved || !props.expanded) return;
+    initialSelection.current = undefined;
+    const max = field.value.length;
+    const start = Math.min(Math.max(0, saved.start), max);
+    const end = Math.min(Math.max(start, saved.end), max);
+    if (field.selectionStart !== start || field.selectionEnd !== end) {
+      field.setSelectionRange(start, end);
+    }
+  }, [props.expanded]);
   const playhead = props.editor.playhead(fragment);
   const boundary = reviewTextSplitBoundary(fragment, caret);
   const canSplit =
@@ -221,6 +233,7 @@ export function ReviewTextPhrase(props: {
     };
   }, [props.expanded, props.documentView, fragment.id, fragment.text]);
   if (props.visible === false && !props.expanded) return null;
+  const interval = `${formatSpeechTime(fragment.start)}–${formatSpeechTime(fragment.end)}`;
   const text = (
     <>
       <TextareaField
@@ -235,9 +248,17 @@ export function ReviewTextPhrase(props: {
         onKeyDown={(event) => {
           if (event.key === 'Enter') props.editor.endTyping();
         }}
-        onSelect={() => setCaret(textarea.current?.selectionStart ?? 0)}
+        onSelect={() => {
+          const start = textarea.current?.selectionStart ?? 0;
+          const end = textarea.current?.selectionEnd ?? start;
+          if (props.onTextSelectionChange) {
+            props.onTextSelectionChange({ start, end });
+          } else {
+            setLocalCaret(start);
+          }
+        }}
       />
-      <div className="flex items-center gap-1">
+      <div className="review-text-phrase-toolbar">
         <ReviewButton
           label={translate('gallery.videoReview.textFragmentSplit')}
           className={`${reviewTextButtonClassName} !w-8 !px-0`}
@@ -267,6 +288,19 @@ export function ReviewTextPhrase(props: {
             <Merge size={14} />
           </ReviewButton>
         )}
+        {props.documentView && !props.inspector && (
+          <ReviewButton
+            label={translate('gallery.videoReview.speechJump')}
+            aria-description={interval}
+            title={`${translate('gallery.videoReview.speechJump')} · ${interval}`}
+            className={`${reviewTextButtonClassName} !px-1.5 gap-1 tabular-nums`}
+            disabled={props.busy}
+            onClick={props.onJump}
+          >
+            <LocateFixed size={13} aria-hidden="true" />
+            <span>{interval}</span>
+          </ReviewButton>
+        )}
         {props.actions}
         <ReviewButton
           label={translate('gallery.videoReview.textFragmentDelete')}
@@ -277,6 +311,7 @@ export function ReviewTextPhrase(props: {
           <Trash2 size={14} />
         </ReviewButton>
       </div>
+      {props.operations}
     </>
   );
   const appearance = (

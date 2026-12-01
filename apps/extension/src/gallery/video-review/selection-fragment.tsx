@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { ReviewFragmentSelection } from '../../features/video/review/fragment';
 import { ReviewFragmentAction } from './edit-actions';
 import { reviewTimelineSelectionInterval } from './use-review-selection';
 import type { useReviewEditorState } from './use-editor-state';
@@ -22,17 +23,21 @@ type State = Pick<
   | 'pause'
 >;
 
-/** A retained interval wins; selected-item geometry is only the fallback for fragment download. */
+/** A retained interval wins; selected-item geometry is only the fallback for quick preview. */
 export function ReviewTimelineFragment({
   state,
   keys,
   onSelectInterval,
-  onOpenExport,
+  onPreview,
 }: {
   state: State;
   keys: readonly string[];
   onSelectInterval(range: ReviewPlaybackRange): void;
-  onOpenExport(): void;
+  onPreview(
+    selection: ReviewFragmentSelection,
+    anchor: HTMLButtonElement | null,
+    displayRange: { start: number; end: number }
+  ): void;
 }) {
   const {
     playbackRange,
@@ -85,6 +90,7 @@ export function ReviewTimelineFragment({
   const exporter = state.editing.exporter;
   return (
     <ReviewFragmentAction
+      mode="preview"
       persistent
       iconOnly
       selection={exportSelection}
@@ -95,15 +101,19 @@ export function ReviewTimelineFragment({
         state.busy ||
         !!state.composer.before ||
         exporter.checkingCodecs ||
-        exporter.phase !== 'idle'
+        exporter.phase !== 'idle' ||
+        exporter.previewActive
       }
-      onDownload={() =>
+      onDownload={(_selection, anchor, displayRange) =>
         state.beforeAction(() => {
           if (!range) return;
           state.pause();
           if (!existing) onSelectInterval(range);
-          onOpenExport();
-          void exporter.downloadSelection({ kind: 'range', ...range });
+          onPreview(
+            { kind: 'range', ...range },
+            anchor ?? null,
+            displayRange ?? { start: range.start, end: range.end }
+          );
         })
       }
     />

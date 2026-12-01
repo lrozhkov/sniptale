@@ -6,6 +6,12 @@ import { DEFAULT_WINDOW_HEADER } from '@sniptale/runtime-contracts/window-header
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  installPersistenceLockManagerForTests,
+  runWithExclusivePersistenceMutationPermit,
+} from '../../composition/persistence/infrastructure/mutation-barrier';
+import { reviewOwnsPlaybackKeys } from './keyboard-context';
+import { useReviewEditorShortcuts } from './use-review-shortcuts';
 import type { ReviewStageFocus } from './stage-focus';
 import { ReviewStage } from './stage';
 import {
@@ -83,6 +89,7 @@ let root: Root;
 let host: HTMLDivElement;
 
 beforeEach(() => {
+  window.localStorage.clear();
   presentation.active = false;
   presentation.ready = true;
   presentation.phase = 'ready';
@@ -106,6 +113,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
+  installPersistenceLockManagerForTests(null);
   vi.restoreAllMocks();
   Reflect.deleteProperty(HTMLVideoElement.prototype, 'requestVideoFrameCallback');
   Reflect.deleteProperty(HTMLVideoElement.prototype, 'cancelVideoFrameCallback');
@@ -307,6 +315,282 @@ it('keeps caption conflict pointer navigation out of scene gesture preparation',
   await stage.event(button, 'pointerup', 5, 5);
   act(() => button.click());
   expect(onCaptionSelect).toHaveBeenCalledExactlyOnceWith('phrase');
+});
+
+it('dismisses the advisory caption-conflict notice across subsequent edits and reopen until cleared', async () => {
+  presentation.active = true;
+  presentation.conflicts = [{ fragmentId: 'phrase', start: 0, end: 2, reason: 'space' }];
+  renderStage({});
+  const alert = () => host.querySelector('[data-ui="gallery.videoReview.captionConflicts"]');
+  expect(alert()).not.toBeNull();
+  const dismiss = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.captionConflictsDismiss"]'
+  )!;
+  expect(dismiss).not.toBeNull();
+  expect(dismiss.getAttribute('aria-label')).toBe('gallery.videoReview.dismissFeedback');
+
+  act(() => dismiss.click());
+  await vi.waitFor(() =>
+    expect(window.localStorage.getItem('sniptale.gallery.caption-conflict-dismissed')).toBe('1')
+  );
+  expect(alert()).toBeNull();
+
+  // Subsequent conflict edits keep the notice hidden.
+  presentation.conflicts = [{ fragmentId: 'second', start: 2, end: 4, reason: 'overlay' }];
+  renderStage({});
+  expect(alert()).toBeNull();
+
+  // Unmount and remount (editor reopen) keeps the notice hidden.
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  renderStage({});
+  expect(alert()).toBeNull();
+
+  // Clearing the preference (e.g. privacy erasure) allows the notice to show again.
+  window.localStorage.removeItem('sniptale.gallery.caption-conflict-dismissed');
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  renderStage({});
+  expect(alert()).not.toBeNull();
+});
+
+it('dismisses the advisory caption-conflict notice safely when storage is unavailable', async () => {
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+    throw new Error('storage-unavailable');
+  });
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('storage-unavailable');
+  });
+  presentation.active = true;
+  presentation.conflicts = [{ fragmentId: 'phrase', start: 0, end: 2, reason: 'space' }];
+  renderStage({});
+  const alert = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.captionConflicts"]');
+  expect(alert).not.toBeNull();
+  act(() => {
+    alert!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(host.querySelector('[data-ui="gallery.videoReview.captionConflicts"]')).toBeNull();
+});
+
+const refusalTitle =
+  'refuses to queue caption-conflict dismissal behind an exclusive persistence permit';
+it(refusalTitle, async () => {
+  presentation.active = true;
+  presentation.conflicts = [{ fragmentId: 'phrase', start: 0, end: 2, reason: 'space' }];
+  renderStage({});
+  const alert = () => host.querySelector('[data-ui="gallery.videoReview.captionConflicts"]');
+  const dismiss = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.captionConflictsDismiss"]'
+  )!;
+  expect(alert()).not.toBeNull();
+
+  let entered!: () => void;
+  let release!: () => void;
+  const permitHeld = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const exclusive = runWithExclusivePersistenceMutationPermit(async () => {
+    entered();
+    await gate;
+  });
+  await permitHeld;
+
+  act(() => dismiss.click());
+  expect(alert()).toBeNull();
+
+  release();
+  await exclusive;
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(window.localStorage.getItem('sniptale.gallery.caption-conflict-dismissed')).toBeNull();
+
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  renderStage({});
+  expect(alert()).not.toBeNull();
+});
+
+const asyncFailureTitle =
+  'dismisses the advisory caption-conflict notice when the persistence lock rejects asynchronously';
+it(asyncFailureTitle, async () => {
+  const rejections: unknown[] = [];
+  const onRejection = (reason: unknown) => {
+    rejections.push(reason);
+  };
+  process.on('unhandledRejection', onRejection);
+  try {
+    installPersistenceLockManagerForTests({
+      request: () => Promise.reject(new Error('lock-unavailable')),
+    });
+    presentation.active = true;
+    presentation.conflicts = [{ fragmentId: 'phrase', start: 0, end: 2, reason: 'space' }];
+    renderStage({});
+    const dismiss = host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.captionConflictsDismiss"]'
+    )!;
+    act(() => dismiss.click());
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.querySelector('[data-ui="gallery.videoReview.captionConflicts"]')).toBeNull();
+    expect(rejections).toEqual([]);
+  } finally {
+    process.off('unhandledRejection', onRejection);
+  }
+});
+
+const spaceAndFocusTitle =
+  'keeps Space local on caption-conflict dismiss and restores focus only when notice had focus';
+it(spaceAndFocusTitle, async () => {
+  presentation.active = true;
+  presentation.conflicts = [{ fragmentId: 'phrase', start: 0, end: 2, reason: 'space' }];
+  const play = vi.fn();
+  const noop = () => undefined;
+  const noopAsync = async () => undefined;
+
+  function EditorShortcutHarness({ includePrior }: { includePrior: boolean }) {
+    useReviewEditorShortcuts({
+      commands: { capture: () => null, isCurrent: () => false, admit: () => false },
+      time: 0,
+      navigation: { start: 0, end: 4 },
+      seek: noop,
+      play,
+      composerAnnotation: null,
+      busy: false,
+      exporterPhase: 'idle',
+      exporterAvailable: false,
+      boundaries: undefined,
+      run: noopAsync,
+      undo: noopAsync,
+      redo: noopAsync,
+      cancelDrawing: noop,
+      pointTool: noop,
+      remove: noop,
+      addComment: noop,
+      toggleCut: noop,
+    });
+    return (
+      <div data-ui="gallery.videoReview.dialog">
+        {includePrior ? (
+          <button type="button" data-ui="test-prior-control">
+            Prior
+          </button>
+        ) : null}
+        <div data-ui="gallery.videoReview.previewFrame">
+          <ReviewStage
+            url="blob:review"
+            source={source}
+            video={{ current: null }}
+            drawing={false}
+            region={undefined}
+            onRegion={noop}
+            onReady={noop}
+            onTime={noop}
+            onPlaying={noop}
+            onError={noop}
+          />
+          <button type="button" data-ui="gallery.videoReview.previewSettings">
+            Preview settings
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // 1. Space on focused dismiss button stays local (no playback) and restores surviving prior focus.
+  act(() => root.render(<EditorShortcutHarness includePrior />));
+  const prior = host.querySelector<HTMLButtonElement>('[data-ui="test-prior-control"]')!;
+  const dismiss = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.captionConflictsDismiss"]'
+  )!;
+  expect(dismiss.getAttribute('data-local-space-activation')).toBe('true');
+  expect(reviewOwnsPlaybackKeys(dismiss)).toBe(true);
+  act(() => {
+    prior.focus();
+    dismiss.focus();
+  });
+  const spaceDown = new KeyboardEvent('keydown', {
+    key: ' ',
+    code: 'Space',
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => {
+    dismiss.dispatchEvent(spaceDown);
+  });
+  expect(spaceDown.defaultPrevented).toBe(false);
+  expect(play).not.toHaveBeenCalled();
+  act(() => dismiss.click());
+  expect(host.querySelector('[data-ui="gallery.videoReview.captionConflicts"]')).toBeNull();
+  expect(document.activeElement).toBe(prior);
+  await vi.waitFor(() =>
+    expect(window.localStorage.getItem('sniptale.gallery.caption-conflict-dismissed')).toBe('1')
+  );
+
+  // 2. Escape when prior focus is gone falls back to a sensible preview control.
+  window.localStorage.removeItem('sniptale.gallery.caption-conflict-dismissed');
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  act(() => root.render(<EditorShortcutHarness includePrior />));
+  const ephemeral = host.querySelector<HTMLButtonElement>('[data-ui="test-prior-control"]')!;
+  const dismiss2 = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.captionConflictsDismiss"]'
+  )!;
+  act(() => {
+    ephemeral.focus();
+    dismiss2.focus();
+  });
+  act(() => root.render(<EditorShortcutHarness includePrior={false} />));
+  act(() => {
+    dismiss2.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+  });
+  expect(host.querySelector('[data-ui="gallery.videoReview.captionConflicts"]')).toBeNull();
+  expect(document.activeElement).toBe(
+    host.querySelector('[data-ui="gallery.videoReview.previewSettings"]')
+  );
+  await vi.waitFor(() =>
+    expect(window.localStorage.getItem('sniptale.gallery.caption-conflict-dismissed')).toBe('1')
+  );
+
+  // 3. External Escape and unfocused pointer click never steal focus from another control.
+  window.localStorage.removeItem('sniptale.gallery.caption-conflict-dismissed');
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  act(() => root.render(<EditorShortcutHarness includePrior />));
+  const outside = host.querySelector<HTMLButtonElement>('[data-ui="test-prior-control"]')!;
+  const alert3 = host.querySelector<HTMLElement>(
+    '[data-ui="gallery.videoReview.captionConflicts"]'
+  )!;
+  act(() => outside.focus());
+  act(() => {
+    alert3.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    );
+  });
+  expect(host.querySelector('[data-ui="gallery.videoReview.captionConflicts"]')).toBeNull();
+  expect(document.activeElement).toBe(outside);
+  await vi.waitFor(() =>
+    expect(window.localStorage.getItem('sniptale.gallery.caption-conflict-dismissed')).toBe('1')
+  );
+
+  window.localStorage.removeItem('sniptale.gallery.caption-conflict-dismissed');
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  act(() => root.render(<EditorShortcutHarness includePrior />));
+  const outsideClick = host.querySelector<HTMLButtonElement>('[data-ui="test-prior-control"]')!;
+  const dismiss4 = host.querySelector<HTMLButtonElement>(
+    '[data-ui="gallery.videoReview.captionConflictsDismiss"]'
+  )!;
+  act(() => outsideClick.focus());
+  act(() => dismiss4.click());
+  expect(host.querySelector('[data-ui="gallery.videoReview.captionConflicts"]')).toBeNull();
+  expect(document.activeElement).toBe(outsideClick);
+  await vi.waitFor(() =>
+    expect(window.localStorage.getItem('sniptale.gallery.caption-conflict-dismissed')).toBe('1')
+  );
 });
 
 it('applies the scene camera transform to the video element (R05)', async () => {

@@ -1,3 +1,4 @@
+import EffectRuntimeVerifierWorker from './verifier/index?worker&inline';
 import EffectRuntimeWorker from './worker/index?worker&inline';
 
 import {
@@ -15,6 +16,7 @@ if (connectionNonce && compositionBackend) {
   attachEffectRuntimeSandbox(
     window,
     createEffectRuntimeBrokerSession({
+      verifierWorkerFactory: () => new EffectRuntimeVerifierWorker(),
       workerFactory: () => new EffectRuntimeWorker(),
       ...(compositionBackend === 'gpu-scene' || compositionBackend === 'gpu-scene-plan'
         ? { compositionBackend }

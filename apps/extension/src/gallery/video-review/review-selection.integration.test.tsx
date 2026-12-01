@@ -29,6 +29,9 @@ const integration = vi.hoisted(() => ({
   inspectorRender: vi.fn(),
   laneRender: vi.fn(),
   useSilentMediaFixture: false,
+  registerSpeechFlush: undefined as
+    | ((owner: { hasPending(): boolean; flush(): Promise<void | false> }) => () => void)
+    | undefined,
 }));
 vi.mock('./use-review-audio-runtime', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./use-review-audio-runtime')>();
@@ -50,7 +53,9 @@ vi.mock('./use-editor-state', async (importOriginal) => {
     ...actual,
     useReviewEditorState: (...args: Parameters<typeof actual.useReviewEditorState>) => {
       integration.editorRender();
-      return actual.useReviewEditorState(...args);
+      const state = actual.useReviewEditorState(...args);
+      integration.registerSpeechFlush = state.registerSpeechFlush;
+      return state;
     },
   };
 });
@@ -228,13 +233,14 @@ it('advances the real Gallery playhead without rendering the editor, inspector o
     expect(integration.editorRender).not.toHaveBeenCalled();
     expect(integration.inspectorRender).not.toHaveBeenCalled();
     expect(integration.laneRender).not.toHaveBeenCalled();
+    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.previewWaiting"]')).toBeNull();
   } finally {
     await fixture.cleanup();
     integration.useSilentMediaFixture = false;
   }
 });
 
-it('preserves an inside playhead when opening properties and seeks to the start only from outside', async () => {
+it('seeks to midpoint from inspector list and preserves inside playhead on timeline click', async () => {
   const scrollIntoView = Element.prototype.scrollIntoView;
   Element.prototype.scrollIntoView = vi.fn();
   const fixture = createEditorFixture(integration, {
@@ -281,10 +287,11 @@ it('preserves an inside playhead when opening properties and seeks to the start 
       }
       expect(video.currentTime).toBe(time);
     };
+    // Inspector list selection always seeks to the midpoint (2), whether inside (1.4) or outside (0.5, 3).
     for (const [time, expected] of [
-      [2, 2],
-      [0.5, 1],
-      [3, 1],
+      [1.4, 2],
+      [0.5, 2],
+      [3, 2],
     ]) {
       await seek(time!);
       await act(async () =>
@@ -963,10 +970,19 @@ it.each(['keyboard', 'mouse'] as const)(
           .click()
       );
       await fixture.click(family === 'keyboard' ? 'addKeyPress' : 'addMousePress');
-      if (family === 'keyboard')
+      if (family === 'keyboard') {
+        expect(plates()).toHaveLength(0);
+        const keyInput = inspector().querySelector<HTMLInputElement>(
+          '[aria-label="gallery.videoReview.chooseChordKey"]'
+        )!;
+        expect(keyInput).not.toBeNull();
+        expect(keyInput.value).toBe('');
+        expect(document.activeElement).toBe(keyInput);
+        await act(async () => keyInput.click());
         await act(async () =>
-          document.querySelector<HTMLButtonElement>('[role="option"]')!.click()
+          document.querySelector<HTMLButtonElement>('[role="option"] button')!.click()
         );
+      }
       expect(plates()).toHaveLength(1);
       expect(
         inspector().querySelector('[data-ui="gallery.videoReview.interactionProperties"]')
@@ -1000,3 +1016,1425 @@ it.each(['keyboard', 'mouse'] as const)(
     }
   }
 );
+
+it('opens a focused key draft after a timeline group selection', async () => {
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const seeded = createQuickEditAdvancedContent();
+  seeded.interactionTimeline = {
+    presses: ['A', 'B'].map((key, index) => ({
+      timeDomain: 'result',
+      id: `authored-press:${key}`,
+      family: 'keyboard',
+      start: index + 0.5,
+      end: index + 0.7,
+      label: key,
+      keys: [key],
+      button: 0,
+      x: 0.5,
+      y: 0.5,
+    })),
+    overrides: [],
+  };
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seed-two-keys',
+        at: 0,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: seeded,
+      },
+    ],
+  });
+  const batch = '[data-ui="gallery.videoReview.timelineBatchInspector"]';
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    const markers = fixture.host.querySelectorAll<HTMLElement>(
+      '[data-review-track="keyboard"] [data-review-action-key]'
+    );
+    expect(markers).toHaveLength(2);
+    for (const marker of markers)
+      Object.assign(marker, { getClientRects: () => [new DOMRect(0, 0, 100, 30)] });
+    for (const marker of markers)
+      await act(async () =>
+        marker.dispatchEvent(
+          new MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })
+        )
+      );
+    expect(fixture.host.querySelector(batch)).not.toBeNull();
+
+    // Telemetry groups cannot be removed. Delete must not fall back to the active marker.
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    await act(async () => {
+      plane.focus();
+      plane.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    });
+    expect(fixture.host.querySelector(batch)).not.toBeNull();
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.interactionTimeline?.overrides
+    ).toEqual([]);
+    expect(
+      fixture.host.querySelectorAll('[data-review-track="keyboard"] [data-review-action-key]')
+    ).toHaveLength(2);
+
+    const add = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.toolbar"] button[aria-label="gallery.videoReview.addKeyPress"]'
+    );
+    expect(add).not.toBeNull();
+    await act(async () => add!.click());
+
+    expect(fixture.host.querySelector(batch)).toBeNull();
+    const keyInput = fixture.host.querySelector<HTMLInputElement>(
+      '[aria-label="gallery.videoReview.chooseChordKey"]'
+    );
+    expect(keyInput?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput);
+  } finally {
+    await fixture.cleanup();
+  }
+}, 30000);
+
+it('assigns keys from both lanes and keeps the old keys and empty draft history intact', async () => {
+  vi.useFakeTimers();
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const seeded = createQuickEditAdvancedContent();
+  seeded.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        id: 'authored-press:saved-1',
+        family: 'keyboard',
+        start: 1,
+        end: 1.2,
+        label: 'Ctrl+S',
+        keys: ['Ctrl', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seed-saved-key',
+        at: 0,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: seeded,
+      },
+    ],
+  });
+  const inspector = () => fixture.host.querySelector('[data-ui="gallery.videoReview.inspector"]')!;
+  const keyPlates = () => [
+    ...fixture.host.querySelectorAll<HTMLElement>(
+      '[data-review-track="keyboard"] [data-review-action-key]'
+    ),
+  ];
+  const selectTrack = async (track: 'keyboard' | 'cursorMotion') =>
+    act(async () =>
+      fixture.host
+        .querySelector<HTMLButtonElement>(
+          `[data-review-header-track="${track}"] [data-review-track-select]`
+        )!
+        .click()
+    );
+  const addKeyButton = () =>
+    fixture.host.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.toolbar"] button[aria-label="gallery.videoReview.addKeyPress"]'
+    );
+  const keyInput = () =>
+    inspector().querySelector<HTMLInputElement>(
+      '[aria-label="gallery.videoReview.chooseChordKey"]'
+    );
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    expect(keyPlates()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    const baselineHistory = fixture.snapshot.workspace.history.length;
+
+    // Existing saved authored key press stays selectable and editable.
+    await act(async () => keyPlates()[0]!.click());
+    expect(keyInput()?.value).toBe('Ctrl');
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.createCopy"]')!
+        .disabled
+    ).toBe(false);
+
+    // Entry 1: Keyboard lane button is a regular ReviewButton (no toolbar catalog select).
+    await selectTrack('keyboard');
+    expect(addKeyButton()).not.toBeNull();
+    expect(addKeyButton()?.hasAttribute('aria-haspopup')).toBe(false);
+    await act(async () => addKeyButton()!.click());
+    expect(keyPlates()).toHaveLength(1);
+    expect(fixture.snapshot.workspace.history).toHaveLength(baselineHistory);
+    expect(keyInput()?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput());
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.createCopy"]')!
+        .disabled
+    ).toBe(true);
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.keyReset"]')!
+        .disabled
+    ).toBe(true);
+    expect(
+      inspector().querySelector<HTMLFieldSetElement>(
+        '[data-ui="shared.ui.keyboard-feedback.display"]'
+      )!.disabled
+    ).toBe(true);
+    await fixture.section('action-audio');
+    expect(
+      inspector().querySelector<HTMLFieldSetElement>(
+        '[data-ui="gallery.videoReview.actionAudioFields"]'
+      )!.disabled
+    ).toBe(true);
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="common.actions.delete"]')!.disabled
+    ).toBe(false);
+
+    // Repeated add returns from a secondary panel to the empty field without writing history.
+    await act(async () => addKeyButton()!.click());
+    expect(keyPlates()).toHaveLength(1);
+    expect(fixture.snapshot.workspace.history).toHaveLength(baselineHistory);
+    expect(keyInput()?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput());
+
+    // Escape cancels the pending draft with no durable write.
+    await act(async () =>
+      keyInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    expect(keyInput()).toBeNull();
+    expect(keyPlates()).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(fixture.snapshot.workspace.history).toHaveLength(baselineHistory);
+
+    // Entry 2: Cursor lane opens the same pending draft and commits press + animation in one Undo step.
+    await selectTrack('cursorMotion');
+    await fixture.selectRulerRange(2.4, 2.8);
+    expect(addKeyButton()).not.toBeNull();
+    await act(async () => addKeyButton()!.click());
+    expect(keyPlates()).toHaveLength(1);
+    expect(keyInput()?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput());
+    await act(async () => keyInput()!.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (item) => item.textContent?.trim() === 'K'
+    )!;
+    await act(async () => option.querySelector<HTMLButtonElement>('button')!.click());
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(keyPlates()).toHaveLength(2);
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.createCopy"]')!
+        .disabled
+    ).toBe(false);
+    expect(
+      inspector().querySelector<HTMLButtonElement>('[aria-label="gallery.videoReview.keyReset"]')!
+        .disabled
+    ).toBe(false);
+    expect(
+      inspector().querySelector<HTMLFieldSetElement>(
+        '[data-ui="shared.ui.keyboard-feedback.display"]'
+      )!.disabled
+    ).toBe(false);
+    expect(fixture.snapshot.workspace.history).toHaveLength(baselineHistory + 1);
+    const committedContent = committedEditorFixtureProjection(fixture.snapshot).document
+      .advancedContent;
+    const addedPress = committedContent.interactionTimeline?.presses.find(
+      (press) => press.id !== 'authored-press:saved-1'
+    );
+    expect(addedPress).toMatchObject({ family: 'keyboard', label: 'K', keys: ['K'] });
+    expect(committedContent.keyAnimations).toContainEqual(
+      expect.objectContaining({ id: addedPress!.id, enabled: true })
+    );
+
+    // One Undo removes both the committed press and its key animation.
+    await fixture.click('undo');
+    expect(keyPlates()).toHaveLength(1);
+    const undoneContent = committedEditorFixtureProjection(fixture.snapshot).document
+      .advancedContent;
+    expect(undoneContent.interactionTimeline?.presses).toHaveLength(1);
+    expect(undoneContent.keyAnimations ?? []).toHaveLength(0);
+  } finally {
+    await fixture.cleanup();
+    vi.useRealTimers();
+  }
+});
+
+it('dismisses the effect draft and aborts audition when switching between two music clips', async () => {
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const { createQuickEditAudioClip } = await import('../../features/video/review/advanced/audio');
+  const content = createQuickEditAdvancedContent();
+  content.audio.music = ['a', 'b'].map((id, index) =>
+    createQuickEditAudioClip({
+      id,
+      assetId: `asset:${id}`,
+      timelineStart: index * 1.5,
+      duration: 1,
+      endMax: 4,
+    })
+  );
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seed',
+        at: 0,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  const record = (id: string) =>
+    fixture.host.querySelector<HTMLElement>(`[data-audio-id="${id}"]`)!;
+  const select = (id: string) =>
+    act(async () =>
+      record(id).dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    );
+  const button = (label: string) =>
+    fixture.host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const drawer = () => fixture.host.querySelector('[data-ui="gallery.videoReview.presetDrawer"]');
+  let audition: AbortSignal | null | undefined;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await select('a');
+    await fixture.section('audio-effects');
+    await act(async () => button('audioProcessing.addEffect').click());
+    const result = drawer()!.querySelector<HTMLButtonElement>('[data-preset-value="delay"]')!;
+    await act(async () => result.click());
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        async resume() {}
+        async close() {}
+      }
+    );
+    const assets = await import('../../workflows/video-review/asset-bytes');
+    vi.spyOn(assets, 'resolveReviewAssetBytes').mockResolvedValue(new Blob());
+    const decoder = await import('../../workflows/video-review/audio-clip-source');
+    vi.spyOn(decoder, 'openReviewAudioClipSource').mockImplementation((_blob, signal) => {
+      audition = signal;
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+      );
+    });
+    const listen = result.parentElement!.querySelector<HTMLButtonElement>('.review-preset-listen')!;
+    await act(async () => listen.click());
+    expect(audition).toBeDefined();
+    expect(audition?.aborted).toBe(false);
+    const processing = () =>
+      fixture.liveSession
+        .getSnapshot()
+        .document.advancedContent.audio.music.map(({ id, audioProcessing }) => ({
+          id,
+          audioProcessing,
+        }));
+    const before = processing();
+    const historyMoves = integration.history.mock.calls.length;
+    await act(async () => {
+      result.focus();
+      result.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Delete', bubbles: true, cancelable: true })
+      );
+      result.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'z',
+          code: 'KeyZ',
+          ctrlKey: true,
+          bubbles: true,
+          cancelable: true,
+        })
+      );
+    });
+    expect(record('a').getAttribute('aria-pressed')).toBe('true');
+    expect(processing()).toEqual(before);
+    expect(integration.history.mock.calls).toHaveLength(historyMoves);
+    await select('b');
+    expect(record('b').getAttribute('aria-pressed')).toBe('true');
+    expect(drawer()).toBeNull();
+    expect(audition?.aborted).toBe(true);
+    expect(processing()).toEqual(before);
+    expect(integration.history.mock.calls).toHaveLength(historyMoves);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('dispatches active-lane tools and single or batch Ctrl commands from the timeline', async () => {
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const { createQuickEditAudioClip } = await import('../../features/video/review/advanced/audio');
+  const content = createQuickEditAdvancedContent();
+  content.audio.music = ['a', 'b'].map((id, index) =>
+    createQuickEditAudioClip({
+      id,
+      assetId: `asset:${id}`,
+      timelineStart: index * 1.1,
+      duration: 0.8,
+      endMax: 4,
+    })
+  );
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'seed-music',
+        at: 0,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = vi.fn();
+  const send = (target: Element, key: string, options: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', {
+      key,
+      bubbles: true,
+      cancelable: true,
+      ...options,
+    });
+    target.dispatchEvent(event);
+    return event;
+  };
+  const clipCount = () =>
+    fixture.liveSession.getSnapshot().document.advancedContent.audio.music.length;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const inspector = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.inspector"]'
+    )!;
+    const tools = Array.from(
+      fixture.host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.editingTools"] button[data-review-track-tool]'
+      )
+    );
+    expect(tools.map((button) => button.getAttribute('aria-keyshortcuts'))).toEqual([
+      '1',
+      '2',
+      '3',
+      '4',
+      '5',
+    ]);
+
+    // Switch to keyboard lane: digit 1 activates Add Key only when focus is inside the timeline.
+    await act(async () => {
+      fixture.host
+        .querySelector<HTMLButtonElement>(
+          '[data-review-header-track="keyboard"] [data-review-track-select]'
+        )!
+        .click();
+    });
+    const keyboardTools = Array.from(
+      fixture.host.querySelectorAll<HTMLButtonElement>(
+        '[data-ui="gallery.videoReview.editingTools"] button[data-review-track-tool]'
+      )
+    );
+    expect(keyboardTools[0]?.getAttribute('aria-label')).toBe('gallery.videoReview.addKeyPress');
+    expect(keyboardTools[0]?.getAttribute('aria-keyshortcuts')).toBe('1');
+    const keyInput = () =>
+      fixture.host.querySelector<HTMLInputElement>(
+        '[aria-label="gallery.videoReview.chooseChordKey"]'
+      );
+    await act(async () => {
+      inspector.tabIndex = -1;
+      inspector.focus();
+      expect(send(inspector, '1', { code: 'Digit1' }).defaultPrevented).toBe(false);
+    });
+    expect(keyInput()).toBeNull();
+    await act(async () => {
+      plane.focus();
+      expect(send(plane, '1', { code: 'Digit1' }).defaultPrevented).toBe(true);
+    });
+    expect(keyInput()?.value).toBe('');
+    expect(document.activeElement).toBe(keyInput());
+
+    // Pending keyboard draft blocks new Ctrl/Cmd and digit shortcuts even if focus returns to timeline.
+    await act(async () => {
+      plane.focus();
+      expect(send(plane, '1', { code: 'Digit1' }).defaultPrevented).toBe(false);
+      expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(send(plane, 'i', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    });
+    // Escape cancels the pending draft cleanly.
+    await act(async () => {
+      keyInput()!.focus();
+      keyInput()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(keyInput()).toBeNull();
+
+    // Ctrl+D and Ctrl+Backspace are not consumed when no selection action is active.
+    await act(async () => {
+      plane.focus();
+      expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(false);
+      expect(send(plane, 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(false);
+    });
+
+    // Single selection: Ctrl+D duplicates and Ctrl+I selects interval.
+    const clipA = () => fixture.host.querySelector<HTMLElement>('[data-audio-id="a"]')!;
+    await act(async () => {
+      clipA().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(clipCount()).toBe(2);
+    await act(async () => {
+      plane.focus();
+      expect(send(plane, 'i', { code: 'KeyI', ctrlKey: true }).defaultPrevented).toBe(true);
+    });
+    await act(async () => {
+      expect(send(plane, 'd', { code: 'KeyD', ctrlKey: true }).defaultPrevented).toBe(true);
+    });
+    expect(clipCount()).toBe(3);
+
+    // Multi-selection: Ctrl+Backspace removes the selected group through the batch delete owner.
+    const clipB = () => fixture.host.querySelector<HTMLElement>('[data-audio-id="b"]')!;
+    const batch = '[data-ui="gallery.videoReview.timelineBatchInspector"]';
+    for (const clip of [clipA(), clipB()])
+      Object.assign(clip, { getClientRects: () => [new DOMRect(0, 0, 100, 30)] });
+    await act(async () => {
+      clipA().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    await act(async () => {
+      clipB().dispatchEvent(
+        new MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: true })
+      );
+    });
+    expect(fixture.host.querySelector(batch)).not.toBeNull();
+    await act(async () => {
+      expect(send(clipB(), 'Backspace', { ctrlKey: true }).defaultPrevented).toBe(true);
+    });
+    await act(async () => {});
+    expect(clipCount()).toBe(1);
+    expect(fixture.host.querySelector(batch)).toBeNull();
+  } finally {
+    Element.prototype.scrollIntoView = scrollIntoView;
+    await fixture.cleanup();
+  }
+});
+
+it('opens Quick Preview from the toolbar without downloading, isolates keys, and restores focus', async () => {
+  const fixture = createEditorFixture(integration);
+  const origShowModal = HTMLDialogElement.prototype.showModal;
+  const origClose = HTMLDialogElement.prototype.close;
+  const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:quick-preview-int');
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '');
+  };
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open');
+  };
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  const previewFile = new File(['rendered'], 'clip_fragment-1.000-2.000.webm', {
+    type: 'video/webm',
+  });
+  integration.export.mockResolvedValue({
+    file: previewFile,
+    receipt: {
+      videoPackets: 10,
+      audioPackets: 0,
+      resultDuration: 1,
+      audioRanges: [],
+      revision: 1,
+      mediaId: null,
+      filename: 'clip_fragment-1.000-2.000.webm',
+      createdAt: 1,
+    },
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    await fixture.selectRulerRange(1, 2);
+
+    const trigger = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-selection-slot="fragment"] button'
+    )!;
+    expect(trigger.getAttribute('aria-label')).toBe('gallery.videoReview.quickPreviewSelection');
+    expect(trigger.disabled).toBe(false);
+
+    await act(async () => trigger.click());
+    await vi.waitFor(() =>
+      expect(
+        document.querySelector('[data-ui="gallery.videoReview.quickPreviewVideo"]')
+      ).not.toBeNull()
+    );
+
+    expect(integration.export).toHaveBeenCalledOnce();
+    expect(integration.export).toHaveBeenCalledWith(
+      expect.objectContaining({
+        destination: 'preview',
+        selection: expect.objectContaining({ kind: 'range', start: 1, end: 2 }),
+      })
+    );
+    expect(integration.download).not.toHaveBeenCalled();
+
+    const modal = document.querySelector<HTMLDialogElement>(
+      '[data-ui="gallery.videoReview.quickPreview"]'
+    )!;
+    expect(modal).not.toBeNull();
+    expect(
+      modal.querySelector('[data-ui="gallery.videoReview.quickPreviewVideo"]')?.getAttribute('src')
+    ).toBe('blob:quick-preview-int');
+
+    // Compare after the admitted content flush so the assertion isolates the keyboard action.
+    const historyBeforeShortcut = structuredClone(fixture.snapshot.workspace.history);
+    const cursorBeforeShortcut = fixture.snapshot.workspace.cursor;
+    await act(async () => {
+      modal.dispatchEvent(new KeyboardEvent('keydown', { key: 'z', ctrlKey: true, bubbles: true }));
+    });
+    expect(fixture.snapshot.workspace.history).toEqual(historyBeforeShortcut);
+    expect(fixture.snapshot.workspace.cursor).toBe(cursorBeforeShortcut);
+
+    // Explicit Download uses the exact displayed rendered File.
+    const downloadBtn = modal.querySelector<HTMLButtonElement>(
+      '[data-ui="gallery.videoReview.quickPreviewDownload"]'
+    )!;
+    await act(async () => downloadBtn.click());
+    expect(integration.download).toHaveBeenCalledExactlyOnceWith(
+      previewFile,
+      'clip_fragment-1.000-2.000.webm',
+      undefined,
+      undefined,
+      expect.any(Function)
+    );
+
+    // Escape closes Quick Preview only and restores focus to trigger.
+    await act(async () => {
+      modal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(document.querySelector('[data-ui="gallery.videoReview.quickPreview"]')).toBeNull();
+    expect(revokeUrl).toHaveBeenCalledExactlyOnceWith('blob:quick-preview-int');
+    expect(fixture.back).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+  } finally {
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+    HTMLDialogElement.prototype.showModal = origShowModal;
+    HTMLDialogElement.prototype.close = origClose;
+    await fixture.cleanup();
+  }
+});
+
+it('preserves a hidden cut transition when Delete is pressed in Simple mode', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'op-cut-join',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'cut-join',
+          kind: 'cut',
+          start: 1,
+          end: 2,
+          requestedStart: 1,
+          requestedEnd: 2,
+          transition: { type: 'dissolve', before: 0.25, after: 0.25 },
+        },
+      },
+    ],
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    const cut = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:cut-join"] button'
+    )!;
+    expect(cut).not.toBeNull();
+    const retained = fixture.snapshot.workspace.history;
+    await act(async () => cut.click());
+    expect(fixture.host.querySelector('[data-ui="gallery.videoReview.cutTransition"]')).toBeNull();
+    await act(async () => fixture.key(new KeyboardEvent('keydown', { key: 'Delete' })));
+    expect(fixture.snapshot.workspace.history).toEqual(retained);
+    expect(fixture.host.textContent).toContain(
+      'gallery.videoReview.simpleConflictHiddenCutTransition'
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('refuses Simple keyboard and Source track removal when deleting speed clips result audio', async () => {
+  const speedEdit = {
+    id: 'speed-half',
+    kind: 'speed' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+    rate: 0.5 as const,
+    audio: 'speed' as const,
+  };
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const content = createQuickEditAdvancedContent();
+  content.audio.music = [
+    {
+      id: 'music-result',
+      assetId: 'asset:music',
+      timelineStart: 4,
+      sourceOffset: 0,
+      duration: 2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      timeDomain: 'result',
+    },
+  ];
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'op-speed-half',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: speedEdit,
+      },
+      {
+        id: 'op-music',
+        at: 2,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  integration.index.mockResolvedValue({
+    duration: 4,
+    boundaries: [0, 1, 2, 3, 4],
+    videoCodec: 'vp8',
+    audioCodec: null,
+    container: 'webm',
+    rotation: 0,
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    const speedBlock = fixture.host.querySelector<HTMLButtonElement>(
+      '[data-review-removal-key="edit:speed-half"] button'
+    )!;
+    expect(speedBlock).not.toBeNull();
+    const retainedHistory = structuredClone(fixture.snapshot.workspace.history);
+    const retainedCursor = fixture.snapshot.workspace.cursor;
+
+    // 1. Direct keyboard Delete refuses before any history write and keeps duration intact.
+    await act(async () => speedBlock.click());
+    await act(async () => fixture.key(new KeyboardEvent('keydown', { key: 'Delete' })));
+    await act(async () => {});
+    expect(fixture.snapshot.workspace.history).toEqual(retainedHistory);
+    expect(fixture.snapshot.workspace.cursor).toBe(retainedCursor);
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.audio.music[0]?.duration
+    ).toBe(2);
+    expect(fixture.host.textContent).toContain(
+      'gallery.videoReview.simpleConflictHiddenAdvancedItem'
+    );
+
+    // 2. Source track checked Delete refuses before any history write and preserves checked state.
+    await act(async () => {
+      fixture.host
+        .querySelector<HTMLButtonElement>(
+          '[data-review-header-track="source"] [data-review-track-select]'
+        )!
+        .click();
+    });
+    const speedRow = fixture.host.querySelector<HTMLLIElement>('[data-track-item="speed-half"]')!;
+    expect(speedRow).not.toBeNull();
+    await act(async () =>
+      speedRow.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
+    );
+    expect(speedRow.getAttribute('data-selected')).toBe('true');
+    await act(async () => {
+      fixture.host
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="gallery.videoReview.trackItemsDeleteSelected"]'
+        )!
+        .click();
+    });
+    await act(async () => {});
+    expect(fixture.snapshot.workspace.history).toEqual(retainedHistory);
+    expect(fixture.snapshot.workspace.cursor).toBe(retainedCursor);
+    expect(
+      fixture.liveSession.getSnapshot().document.advancedContent.audio.music[0]?.duration
+    ).toBe(2);
+    expect(speedRow.getAttribute('data-selected')).toBe('true');
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+async function settleAdvancedModeAndCaptureBaseline(
+  fixture: ReturnType<typeof createEditorFixture>
+) {
+  await fixture.click('advancedEditing');
+  await fixture.flush();
+  expect(fixture.snapshot.workspace.advanced.ui.mode).toBe('advanced');
+  expect(fixture.snapshot.workspace.advanced.ui.advancedTracksInitialized).toBe(true);
+  expect(fixture.liveSession.getSnapshot().document.advancedContent.zoom.enabled).toBe(true);
+  expect(fixture.liveSession.getSnapshot().dirty).toBe(false);
+  expect(fixture.liveSession.getSnapshot().pending).toBe(0);
+  const revision = fixture.snapshot.workspace.revision;
+  expect(fixture.persistedSnapshot.workspace.revision).toBe(revision);
+  const commitCalls = integration.commit.mock.calls.length;
+  const advancedCalls = integration.advanced.mock.calls.length;
+  const draftCalls = integration.draft.mock.calls.length;
+  const publicationCalls = fixture.publication.mock.calls.length;
+  return {
+    revision,
+    async expectNoDurableWrites() {
+      await fixture.flush();
+      expect(fixture.snapshot.workspace.revision).toBe(revision);
+      expect(fixture.persistedSnapshot.workspace.revision).toBe(revision);
+      expect(fixture.snapshot.draft).toBeNull();
+      expect(fixture.persistedSnapshot.draft).toBeNull();
+      expect(fixture.liveSession.getSnapshot().dirty).toBe(false);
+      expect(fixture.liveSession.getSnapshot().pending).toBe(0);
+      expect(integration.commit).toHaveBeenCalledTimes(commitCalls);
+      expect(integration.advanced).toHaveBeenCalledTimes(advancedCalls);
+      expect(integration.draft).toHaveBeenCalledTimes(draftCalls);
+      expect(fixture.publication).toHaveBeenCalledTimes(publicationCalls);
+    },
+  };
+}
+
+it('captures one-shot timeline pointer intent without leaking across cancel, drag, or keyboard', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'speed-op',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-1',
+          kind: 'speed',
+          start: 1,
+          end: 3,
+          requestedStart: 1,
+          requestedEnd: 3,
+          rate: 2,
+          audio: 'speed',
+        },
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    const baseline = await settleAdvancedModeAndCaptureBaseline(fixture);
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 120)
+    );
+    Object.assign(plane, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const speedBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="edit:speed-1"]'
+    )!;
+    const speedButton = speedBlock.querySelector<HTMLButtonElement>('button')!;
+    Object.assign(speedBlock, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const seekRuler = async (time: number) => {
+      const ruler = fixture.host.querySelector<HTMLElement>(
+        '[data-ui="gallery.videoReview.ruler"]'
+      )!;
+      vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 28));
+      Object.assign(ruler, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      const clientX = (time / Number(ruler.getAttribute('aria-valuemax'))) * 400;
+      for (const type of ['pointerdown', 'pointerup']) {
+        await act(async () =>
+          ruler.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }))
+        );
+      }
+      expect(video.currentTime).toBeCloseTo(time, 2);
+    };
+    const pointerEvent = (type: string, clientX: number, pointerId = 1) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      return event;
+    };
+
+    // 1. Timeline click outside speed [1, 3] at clientX=250 (t=2.5 on 4s) seeks to 2.5 without durable edits.
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', 250));
+      speedButton.dispatchEvent(pointerEvent('pointerup', 250));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+    expect(fixture.snapshot.workspace.revision).toBe(baseline.revision);
+    expect(fixture.snapshot.draft).toBeNull();
+
+    // 2. Timeline click while already inside [1, 3] preserves playhead at 2.5.
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', 150));
+      speedButton.dispatchEvent(pointerEvent('pointerup', 150));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+
+    // 3. Drag (> 3px) avoids editor rerenders and clears pointer intent before keyboard activation.
+    await seekRuler(0);
+    integration.editorRender.mockClear();
+    await act(async () => {
+      plane.dispatchEvent(pointerEvent('pointerdown', 280, 2));
+      plane.dispatchEvent(pointerEvent('pointermove', 290, 2));
+      plane.dispatchEvent(pointerEvent('pointercancel', 290, 2));
+    });
+    expect(integration.editorRender).not.toHaveBeenCalled();
+
+    // Keyboard Enter/click after cancelled drag must NOT see stale x=280 (2.8s); falls back to default start (1.0s).
+    await act(async () => {
+      speedButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+    await baseline.expectNoDurableWrites();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('routes empty webcam lane clicks through shared timeline plane seek without mutating state', async () => {
+  const { createQuickEditWebcam } = await import('../../features/video/review/advanced/webcam');
+  const { createQuickEditAdvancedContent } =
+    await import('../../features/video/review/advanced/defaults');
+  const content = createQuickEditAdvancedContent();
+  content.webcam = createQuickEditWebcam(
+    'project-asset:camera-asset',
+    { width: 640, height: 480 },
+    { width: 1280, height: 720 }
+  );
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'webcam-op',
+        at: 1,
+        target: 'advancedContent',
+        before: createQuickEditAdvancedContent(),
+        after: content,
+      },
+    ],
+  });
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    const baseline = await settleAdvancedModeAndCaptureBaseline(fixture);
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const webcamTrack = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.webcamTrack"]'
+    )!;
+    expect(webcamTrack).not.toBeNull();
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 120)
+    );
+    Object.assign(plane, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const pointerEvent = (type: string, clientX: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: 7 });
+      return event;
+    };
+    await act(async () => {
+      webcamTrack.dispatchEvent(pointerEvent('pointerdown', 300));
+      plane.dispatchEvent(pointerEvent('pointerup', 300));
+    });
+    expect(video.currentTime).toBeCloseTo(3, 2);
+    await baseline.expectNoDurableWrites();
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+it('retains timeline pointer across async speech guard for Speed and Freeze without leaking on decline', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'speed-speech-op',
+        at: 1,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-speech',
+          kind: 'speed',
+          start: 1,
+          end: 3,
+          requestedStart: 1,
+          requestedEnd: 3,
+          rate: 2,
+          audio: 'speed',
+        },
+      },
+      {
+        id: 'freeze-speech-op',
+        at: 2,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'freeze-speech',
+          kind: 'freeze',
+          start: 3.5,
+          end: 3.5,
+          duration: 2,
+          frameTime: 3.5,
+          frameDuration: 0.04,
+          requestedStart: 3.5,
+          requestedEnd: 3.5,
+        },
+      },
+    ],
+  });
+  let unregisterSpeech: (() => void) | undefined;
+  let resolveSpeech: ((admitted: void | false) => void) | undefined;
+  let speechPending = false;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    expect(integration.registerSpeechFlush).toBeTypeOf('function');
+    unregisterSpeech = integration.registerSpeechFlush!({
+      hasPending: () => speechPending,
+      flush: () =>
+        new Promise<void | false>((resolve) => {
+          resolveSpeech = resolve;
+        }),
+    });
+
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const ruler = fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.ruler"]')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 120)
+    );
+    const speedBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="edit:speed-speech"]'
+    )!;
+    const speedButton = speedBlock.querySelector<HTMLButtonElement>('button')!;
+    const freezeBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="edit:freeze-speech"]'
+    )!;
+    const freezeButton = freezeBlock.querySelector<HTMLButtonElement>('button')!;
+    for (const target of [plane, speedBlock, freezeBlock]) {
+      Object.assign(target, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+    }
+    const totalDuration = Number(ruler.getAttribute('aria-valuemax'));
+    const pointerEvent = (type: string, clientX: number, pointerId = 1) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      return event;
+    };
+    const seekRuler = async (time: number) => {
+      vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 28));
+      Object.assign(ruler, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      const clientX = (time / totalDuration) * 400;
+      for (const type of ['pointerdown', 'pointerup']) {
+        await act(async () =>
+          ruler.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }))
+        );
+      }
+      expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(time, 2);
+    };
+
+    // 1. Confirmed speech guard continuation on Speed bar (display [1, 3] -> source [1, 3]) at 2.5s.
+    const speedX = (2.5 / totalDuration) * 400;
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 1));
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 1));
+      speedButton.click();
+      plane.dispatchEvent(pointerEvent('pointermove', speedX + 12, 1));
+    });
+    expect(video.currentTime).toBeCloseTo(0, 2);
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+
+    // 2. Declined speech guard continuation on Speed bar does not seek and never leaks to later keyboard selection.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 2));
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 2));
+      speedButton.click();
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(false);
+    });
+    expect(video.currentTime).toBeCloseTo(0, 2);
+    await act(async () => {
+      speedButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+
+    // 3. Confirmed speech guard continuation on Freeze bar (display [3.5, 5.5]) at 4.7s seeks to 4.7s.
+    await seekRuler(0);
+    const freezeX = (4.7 / totalDuration) * 400;
+    speechPending = true;
+    await act(async () => {
+      freezeButton.dispatchEvent(pointerEvent('pointerdown', freezeX, 3));
+      freezeButton.dispatchEvent(pointerEvent('pointerup', freezeX, 3));
+      freezeButton.click();
+      plane.dispatchEvent(pointerEvent('pointermove', freezeX + 12, 3));
+    });
+    expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(0, 2);
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(4.7, 2);
+
+    // 4. Declined speech guard continuation on Freeze bar does not seek and never leaks to later keyboard selection.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      freezeButton.dispatchEvent(pointerEvent('pointerdown', freezeX, 4));
+      freezeButton.dispatchEvent(pointerEvent('pointerup', freezeX, 4));
+      freezeButton.click();
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(false);
+    });
+    expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(0, 2);
+    await act(async () => {
+      freezeButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      freezeButton.click();
+    });
+    expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(3.5, 2);
+
+    // 5. Held pointer while speech guard settles: no selection while held, release at 2.5s seeks to 2.5s (not 1s).
+    await seekRuler(0);
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
+    ).toBeNull();
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 5));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    expect(video.currentTime).toBeCloseTo(0, 2);
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
+    ).toBeNull();
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 5));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+    expect(
+      fixture.host.querySelector('aside button[aria-label="gallery.videoReview.speedRate"]')
+    ).not.toBeNull();
+
+    // 6. Drag/cancel after guard settles while held drops intent; later keyboard activation seeks to 1s.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 6));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    await act(async () => {
+      plane.dispatchEvent(pointerEvent('pointermove', speedX + 12, 6));
+      speedButton.dispatchEvent(pointerEvent('pointercancel', speedX + 12, 6));
+    });
+    await act(async () => {
+      speedButton.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+
+    // 7. Newer press under waiting gate supersedes the earlier held gesture without leaking stale 2.5s.
+    await seekRuler(0);
+    const newerX = (1.5 / totalDuration) * 400;
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 7));
+      plane.dispatchEvent(pointerEvent('pointerdown', newerX, 8));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    await act(async () => {
+      plane.dispatchEvent(pointerEvent('pointerup', newerX, 8));
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 7));
+      speedButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(1, 2);
+  } finally {
+    resolveSpeech?.(false);
+    unregisterSpeech?.();
+    integration.registerSpeechFlush = undefined;
+    await fixture.cleanup();
+  }
+});
+
+it('ends abandoned uncaptured timeline pointer on outside release without stale leak', async () => {
+  const fixture = createEditorFixture(integration, {
+    history: [
+      {
+        id: 'note-range-a-op',
+        at: 1,
+        target: 'annotation',
+        before: null,
+        after: {
+          id: 'note-range-a',
+          anchor: { kind: 'range', start: 2.4, end: 3.8 },
+          text: 'Range note A',
+        },
+      },
+      {
+        id: 'note-range-b-op',
+        at: 2,
+        target: 'annotation',
+        before: null,
+        after: {
+          id: 'note-range-b',
+          anchor: { kind: 'range', start: 0.5, end: 1.5 },
+          text: 'Range note B',
+        },
+      },
+      {
+        id: 'speed-outside-op',
+        at: 3,
+        target: 'edit',
+        before: null,
+        after: {
+          id: 'speed-outside',
+          kind: 'speed',
+          start: 1,
+          end: 3,
+          requestedStart: 1,
+          requestedEnd: 3,
+          rate: 2,
+          audio: 'speed',
+        },
+      },
+    ],
+  });
+  let unregisterSpeech: (() => void) | undefined;
+  let resolveSpeech: ((admitted: void | false) => void) | undefined;
+  let speechPending = false;
+  try {
+    await act(async () =>
+      fixture.root.render(<VideoReview aggregateId="recording:r" onBack={fixture.back} />)
+    );
+    await fixture.click('advancedEditing');
+    expect(integration.registerSpeechFlush).toBeTypeOf('function');
+    unregisterSpeech = integration.registerSpeechFlush!({
+      hasPending: () => speechPending,
+      flush: () =>
+        new Promise<void | false>((resolve) => {
+          resolveSpeech = resolve;
+        }),
+    });
+
+    const video = fixture.host.querySelector<HTMLVideoElement>('video')!;
+    const ruler = fixture.host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.ruler"]')!;
+    const plane = fixture.host.querySelector<HTMLElement>(
+      '[data-ui="gallery.videoReview.timePlane"]'
+    )!;
+    const gutter = Number.parseFloat(plane.style.getPropertyValue('--review-track-gutter')) || 0;
+    vi.spyOn(plane, 'getBoundingClientRect').mockReturnValue(
+      new DOMRect(-gutter, 0, gutter + 400, 120)
+    );
+    const noteAButton = fixture.host.querySelector<HTMLButtonElement>(
+      'button[aria-label*="Range note A"]'
+    )!;
+    const noteBButton = fixture.host.querySelector<HTMLButtonElement>(
+      'button[aria-label*="Range note B"]'
+    )!;
+    const speedBlock = fixture.host.querySelector<HTMLElement>(
+      '[data-review-removal-key="edit:speed-outside"]'
+    )!;
+    const speedButton = speedBlock.querySelector<HTMLButtonElement>('button')!;
+    expect(noteAButton).not.toBeNull();
+    expect(noteBButton).not.toBeNull();
+    Object.assign(speedBlock, {
+      setPointerCapture: vi.fn(),
+      hasPointerCapture: () => true,
+      releasePointerCapture: vi.fn(),
+    });
+    const totalDuration = Number(ruler.getAttribute('aria-valuemax'));
+    const pointerEvent = (type: string, clientX: number, pointerId: number) => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX });
+      Object.defineProperty(event, 'pointerId', { value: pointerId });
+      return event;
+    };
+    const seekRuler = async (time: number) => {
+      vi.spyOn(ruler, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 28));
+      Object.assign(ruler, {
+        setPointerCapture: vi.fn(),
+        hasPointerCapture: () => true,
+        releasePointerCapture: vi.fn(),
+      });
+      const clientX = (time / totalDuration) * 400;
+      for (const type of ['pointerdown', 'pointerup']) {
+        await act(async () =>
+          ruler.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, clientX }))
+        );
+      }
+      expect(Number(ruler.getAttribute('aria-valuenow'))).toBeCloseTo(time, 2);
+    };
+
+    const noteAX = (3.4 / totalDuration) * 400;
+    const speedX = (2.5 / totalDuration) * 400;
+
+    // 1. Press off-center on range note A, leave vertically to preview, release outside plane;
+    //    activating range note B without keydown must seek to default start (0.5s), not clamped 1.5s.
+    await seekRuler(0);
+    await act(async () => {
+      noteAButton.dispatchEvent(pointerEvent('pointerdown', noteAX, 11));
+      video.dispatchEvent(pointerEvent('pointermove', noteAX, 11));
+      video.dispatchEvent(pointerEvent('pointerup', noteAX, 11));
+    });
+    await act(async () => {
+      noteBButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(0.5, 2);
+
+    // 2. Unrelated pointer releasing outside plane does not cancel an active timeline pointer.
+    await seekRuler(0);
+    await act(async () => {
+      noteAButton.dispatchEvent(pointerEvent('pointerdown', noteAX, 12));
+      video.dispatchEvent(pointerEvent('pointerup', noteAX, 99));
+      noteAButton.dispatchEvent(pointerEvent('pointerup', noteAX, 12));
+      noteAButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(3.4, 2);
+
+    // 3. Outside pointercancel clears matching abandoned intent so non-pointer activation uses default start.
+    await seekRuler(0);
+    await act(async () => {
+      noteAButton.dispatchEvent(pointerEvent('pointerdown', noteAX, 13));
+      video.dispatchEvent(pointerEvent('pointercancel', noteAX, 13));
+    });
+    await act(async () => {
+      noteBButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(0.5, 2);
+
+    // 4. Accepted command-bound intent survives an outside pointerup while awaiting speech guard.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 14));
+      speedButton.dispatchEvent(pointerEvent('pointerup', speedX, 14));
+      speedButton.click();
+      video.dispatchEvent(pointerEvent('pointerup', speedX, 14));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    expect(video.currentTime).toBeCloseTo(2.5, 2);
+
+    // 5. Held-pointer settlement followed by outside release clears reinserted unclaimed intent.
+    await seekRuler(0);
+    speechPending = true;
+    await act(async () => {
+      speedButton.dispatchEvent(pointerEvent('pointerdown', speedX, 15));
+    });
+    await act(async () => {
+      speechPending = false;
+      resolveSpeech?.(undefined);
+    });
+    await act(async () => {
+      video.dispatchEvent(pointerEvent('pointerup', speedX, 15));
+    });
+    await act(async () => {
+      noteBButton.click();
+    });
+    expect(video.currentTime).toBeCloseTo(0.5, 2);
+  } finally {
+    resolveSpeech?.(false);
+    unregisterSpeech?.();
+    integration.registerSpeechFlush = undefined;
+    await fixture.cleanup();
+  }
+});

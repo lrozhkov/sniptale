@@ -58,7 +58,7 @@ it('closes a preview after a pending navigation save without reopening the targe
   await Promise.all([navigation, close]);
 
   expect(getState().preview.session.item).toBeNull();
-  expect(controller.actions.storage.refresh).toHaveBeenCalledTimes(1);
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith(['asset-1']);
 });
 
 it('restores the original filename before closing after a pending navigation save', async () => {

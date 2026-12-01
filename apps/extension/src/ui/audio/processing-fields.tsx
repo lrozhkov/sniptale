@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ArrowDown, ArrowUp, RotateCcw, Trash2 } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ChevronDown, RotateCcw, Trash2 } from 'lucide-react';
 import { EditorIconButton } from '@sniptale/ui/editor-chrome';
 import {
   AUDIO_PROCESSING_MAX_EFFECTS,
@@ -17,7 +17,8 @@ import {
 import { translate, useAppLocale, type TranslationKey } from '../../platform/i18n';
 import { ToggleField, SelectField } from '../compact-inspector-controls';
 import { DraftNumericRow } from '../compact-inspector-controls/numeric-preview';
-import { InspectorDisclosureView } from '../compact-inspector-controls/disclosure';
+import '../compact-inspector-controls/disclosure.css';
+import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import type { CompactInspectorUnit } from '../compact-inspector-controls/shared';
 
 const effectKinds = [
@@ -63,6 +64,11 @@ export function AudioProcessingFields(props: {
   sourceScope?: boolean;
   createDefaultProcessing?: (() => AudioProcessing | null | undefined) | undefined;
   onChange(value: AudioProcessing | undefined): void;
+  renderAdd?(controls: {
+    options: { value: AudioEffectSettings['kind']; label: string }[];
+    disabled: boolean;
+    add(kind: AudioEffectSettings['kind']): void;
+  }): ReactNode;
 }) {
   useAppLocale();
   const [invalid, setInvalid] = useState(false);
@@ -89,6 +95,16 @@ export function AudioProcessingFields(props: {
     if (target < 0 || target >= effects.length) return;
     [effects[index], effects[target]] = [effects[target]!, effects[index]!];
     commit({ ...value, effects });
+  };
+  const options = effectKinds.map((kind) => ({ value: kind, label: translate(names[kind]) }));
+  const addDisabled = !!props.disabled || value.effects.length >= AUDIO_PROCESSING_MAX_EFFECTS;
+  const add = (kind: AudioEffectSettings['kind']) => {
+    if (addDisabled) return;
+    commit({
+      ...value,
+      bypassed: false,
+      effects: [...value.effects, createAudioEffectInstance(kind, crypto.randomUUID())],
+    });
   };
   return (
     <div className="sniptale-parameter-stack min-w-0" data-ui="audio.processing-fields">
@@ -171,6 +187,18 @@ export function AudioProcessingFields(props: {
           onChange={(semitones) => commit({ ...value, pitch: { ...value.pitch, semitones } })}
         />
       ) : null}
+      {props.renderAdd ? (
+        props.renderAdd({ options, disabled: addDisabled, add })
+      ) : (
+        <SelectField<AudioEffectSettings['kind']>
+          label={translate('audioProcessing.addEffect')}
+          placeholder={translate('audioProcessing.chooseEffect')}
+          value=""
+          options={options}
+          disabled={addDisabled}
+          onChange={add}
+        />
+      )}
       {value.effects.map((effect, index) => (
         <AudioEffectFields
           key={effect.id}
@@ -195,20 +223,6 @@ export function AudioProcessingFields(props: {
           }
         />
       ))}
-      <SelectField<AudioEffectSettings['kind']>
-        label={translate('audioProcessing.addEffect')}
-        placeholder={translate('audioProcessing.chooseEffect')}
-        value=""
-        options={effectKinds.map((kind) => ({ value: kind, label: translate(names[kind]) }))}
-        disabled={props.disabled || value.effects.length >= AUDIO_PROCESSING_MAX_EFFECTS}
-        onChange={(kind) =>
-          commit({
-            ...value,
-            bypassed: false,
-            effects: [...value.effects, createAudioEffectInstance(kind, crypto.randomUUID())],
-          })
-        }
-      />
       {props.value && (!value.bypassed || value.effects.length || value.denoise || value.pitch) ? (
         <div className="flex min-w-0 justify-end">
           <EditorIconButton
@@ -239,97 +253,112 @@ function AudioEffectFields(props: {
   onMove(delta: number): void;
   onRemove(): void;
 }) {
-  const [open, setOpen] = useState(true),
-    effect = props.effect;
+  const [open, setOpen] = useState(false);
+  const bodyId = useId();
+  const { effect } = props;
+  const label = translate(names[effect.kind]);
   const definition = getAudioEffectDefinition(effect.kind);
   return (
     <section
       className="min-w-0 border-t border-[var(--sniptale-color-border-subtle)] pt-2"
       data-audio-effect={effect.id}
     >
-      <ToggleField
-        label={translate(names[effect.kind])}
-        value={effect.enabled}
-        disabled={props.disabled ?? false}
-        onChange={(enabled) => props.onChange({ enabled })}
-      />
-      <div className="flex min-w-0 justify-end gap-1">
-        <EditorIconButton
-          title={translate('audioProcessing.moveUp')}
-          variant="utility"
-          disabled={props.disabled || props.first}
-          onClick={() => props.onMove(-1)}
+      <div className="flex min-w-0 flex-wrap items-center gap-1">
+        <button
+          type="button"
+          className="sniptale-disclosure-trigger basis-24 flex-1"
+          data-local-space-activation="true"
+          aria-expanded={open}
+          aria-controls={bodyId}
+          onClick={() => setOpen(!open)}
         >
-          <ArrowUp size={16} aria-hidden="true" />
-        </EditorIconButton>
-        <EditorIconButton
-          title={translate('audioProcessing.moveDown')}
-          variant="utility"
-          disabled={props.disabled || props.last}
-          onClick={() => props.onMove(1)}
-        >
-          <ArrowDown size={16} aria-hidden="true" />
-        </EditorIconButton>
-        <EditorIconButton
-          title={translate('audioProcessing.reset')}
-          variant="utility"
-          disabled={props.disabled ?? false}
-          onClick={() => props.onChange(createAudioEffectInstance(effect.kind, effect.id))}
-        >
-          <RotateCcw size={16} aria-hidden="true" />
-        </EditorIconButton>
-        <EditorIconButton
-          title={translate('audioProcessing.remove')}
-          variant="utility"
-          danger
-          disabled={props.disabled ?? false}
-          onClick={props.onRemove}
-        >
-          <Trash2 size={16} aria-hidden="true" />
-        </EditorIconButton>
+          <span>{label}</span>
+          <ChevronDown size={14} aria-hidden="true" />
+        </button>
+        <div className="flex shrink-0 items-center gap-1">
+          <ProductGlassSwitch
+            role="switch"
+            aria-label={label}
+            aria-checked={effect.enabled}
+            on={effect.enabled}
+            disabled={props.disabled}
+            onClick={() => props.onChange({ enabled: !effect.enabled })}
+          />
+          <EditorIconButton
+            title={translate('audioProcessing.moveUp')}
+            variant="utility"
+            disabled={props.disabled || props.first}
+            onClick={() => props.onMove(-1)}
+          >
+            <ArrowUp size={16} aria-hidden="true" />
+          </EditorIconButton>
+          <EditorIconButton
+            title={translate('audioProcessing.moveDown')}
+            variant="utility"
+            disabled={props.disabled || props.last}
+            onClick={() => props.onMove(1)}
+          >
+            <ArrowDown size={16} aria-hidden="true" />
+          </EditorIconButton>
+          <EditorIconButton
+            title={translate('audioProcessing.reset')}
+            variant="utility"
+            disabled={props.disabled ?? false}
+            onClick={() => props.onChange(createAudioEffectInstance(effect.kind, effect.id))}
+          >
+            <RotateCcw size={16} aria-hidden="true" />
+          </EditorIconButton>
+          <EditorIconButton
+            title={translate('audioProcessing.remove')}
+            variant="utility"
+            danger
+            disabled={props.disabled ?? false}
+            onClick={props.onRemove}
+          >
+            <Trash2 size={16} aria-hidden="true" />
+          </EditorIconButton>
+        </div>
       </div>
-      <InspectorDisclosureView
-        variant="structural"
-        label={translate('audioProcessing.parameters')}
-        dataUi="audio.effect-parameters"
-        bodyClassName="sniptale-parameter-stack min-w-0"
-        open={open}
-        onOpenChange={setOpen}
-      >
-        <DraftNumericRow
-          label={translate('audioProcessing.wet')}
-          rangePresentation="field"
-          value={effect.wet * 100}
-          min={0}
-          max={100}
-          step={1}
-          unit="%"
-          disabled={props.disabled ?? false}
-          onChange={(wet) => props.onChange({ wet: wet / 100 })}
-        />
-        {definition.parameters.map((parameter) => {
-          const presentation = parameters[parameter.key];
-          if (!presentation) throw new Error('Fixed audio parameter presentation is unavailable.');
-          const raw = Object.entries(effect.parameters).find(([key]) => key === parameter.key)?.[1];
-          if (raw === undefined) throw new Error('Fixed audio parameter value is unavailable.');
-          const scale = presentation.unit === '%' ? 100 : presentation.unit === 'ms' ? 1000 : 1;
-          return (
-            <DraftNumericRow
-              key={parameter.key}
-              scrubEnabled={parameter.key === 'gain'}
-              label={translate(presentation.labelKey)}
-              unit={presentation.unit}
-              value={raw * scale}
-              min={parameter.min * scale}
-              max={parameter.max * scale}
-              step={parameter.step * scale}
-              precision={scale > 1 ? 0 : parameter.step < 0.01 ? 3 : parameter.step < 1 ? 2 : 0}
-              disabled={props.disabled ?? false}
-              onChange={(next) => props.onParameterChange(parameter.key, next / scale)}
-            />
-          );
-        })}
-      </InspectorDisclosureView>
+      <div id={bodyId} className="pt-2" data-ui="audio.effect-parameters" hidden={!open}>
+        <div className="sniptale-parameter-stack min-w-0">
+          <DraftNumericRow
+            label={translate('audioProcessing.wet')}
+            rangePresentation="field"
+            value={effect.wet * 100}
+            min={0}
+            max={100}
+            step={1}
+            unit="%"
+            disabled={props.disabled ?? false}
+            onChange={(wet) => props.onChange({ wet: wet / 100 })}
+          />
+          {definition.parameters.map((parameter) => {
+            const presentation = parameters[parameter.key];
+            if (!presentation)
+              throw new Error('Fixed audio parameter presentation is unavailable.');
+            const raw = Object.entries(effect.parameters).find(
+              ([key]) => key === parameter.key
+            )?.[1];
+            if (raw === undefined) throw new Error('Fixed audio parameter value is unavailable.');
+            const scale = presentation.unit === '%' ? 100 : presentation.unit === 'ms' ? 1000 : 1;
+            return (
+              <DraftNumericRow
+                key={parameter.key}
+                scrubEnabled={parameter.key === 'gain'}
+                label={translate(presentation.labelKey)}
+                unit={presentation.unit}
+                value={raw * scale}
+                min={parameter.min * scale}
+                max={parameter.max * scale}
+                step={parameter.step * scale}
+                precision={scale > 1 ? 0 : parameter.step < 0.01 ? 3 : parameter.step < 1 ? 2 : 0}
+                disabled={props.disabled ?? false}
+                onChange={(next) => props.onParameterChange(parameter.key, next / scale)}
+              />
+            );
+          })}
+        </div>
+      </div>
     </section>
   );
 }

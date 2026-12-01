@@ -83,9 +83,14 @@ import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation'
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import {
   applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
   createReviewAdvancedContentOperation,
 } from '../../../features/video/review/document';
-import { parseReviewOperation, parseReviewSource } from '../../../features/video/review/validation';
+import {
+  parseReviewOperation,
+  parseReviewSource,
+  type ReviewOperationLifetime,
+} from '../../../features/video/review/validation';
 import { loadQuickEditAdvancedState } from '../../../features/video/review/advanced/validation';
 import type {
   ReviewDocument,
@@ -189,13 +194,14 @@ type AdmittedWorkspaceSnapshot = {
 
 async function readSnapshot(
   tx: Transaction,
-  aggregateId: string
+  aggregateId: string,
+  operationLifetime: ReviewOperationLifetime = 'retained'
 ): Promise<AdmittedWorkspaceSnapshot | null> {
   const storage = await readWorkspaceStorage(tx, aggregateId);
   const raw = storage.logical;
   const rawDraft: unknown = await tx.objectStore(VIDEO_WORKSPACE_DRAFTS_STORE).get(aggregateId);
   if (raw === undefined && rawDraft === undefined) return null;
-  const { workspace, document, failure } = inspectVideoWorkspace(raw);
+  const { workspace, document, failure } = inspectVideoWorkspace(raw, operationLifetime);
   if (!workspace || !document) throw new VideoWorkspaceError('invalid', failure ?? undefined);
   if (workspace.aggregateId !== aggregateId)
     throw new VideoWorkspaceError('invalid', { check: 'workspace-identity', reason: 'invalid' });
@@ -266,8 +272,12 @@ async function mutate<T extends object>(
   admitsSources = false,
   effectSnapshots?: readonly ReviewAnnotationEffectSnapshot[],
   shouldCapture: () => boolean = () => true,
-  firstSourceMediaId?: string
+  options: {
+    firstSourceMediaId?: string | undefined;
+    previousOperationLifetime?: ReviewOperationLifetime;
+  } = {}
 ): Promise<T & { readonly checkpointReceipt?: SyncCheckpointReceipt }> {
+  const { firstSourceMediaId, previousOperationLifetime } = options;
   const execute = async (
     prepared: ReviewReadySources,
     lifecyclePermit?: DurableAssetLifecyclePermit
@@ -276,7 +286,7 @@ async function mutate<T extends object>(
     const committed = await runWithIndexedDbMutation(async (db) => {
       const tx = beginWriteTransaction(db);
       try {
-        const current = await readSnapshot(tx, aggregateId);
+        const current = await readSnapshot(tx, aggregateId, previousOperationLifetime);
         const sourceMediaId =
           current?.snapshot.workspace.sourceMediaId ?? firstSourceMediaId ?? aggregateId;
         const media = parseMediaLibraryEntry(
@@ -744,6 +754,8 @@ type CommitVideoWorkspaceArgs = {
   aggregateId: string;
   expectedRevision: number;
   expectedSourceAssetId: string;
+  /** Captured local workspace lifetime for session commits, including legacy absence. */
+  expectedGeneration?: string | undefined;
   operation: unknown;
   consumeDraftRevision?: number;
   /** Snapshot registry and authored operation are admitted by the same durable transaction. */
@@ -759,19 +771,16 @@ function prepareCommittedOperation(
     snapshot: { workspace, draft },
     document,
   } = admitted;
+  if ('expectedGeneration' in args && args.expectedGeneration !== workspace.generation)
+    throw new VideoWorkspaceError('conflict');
   const parsed = parseReviewOperation(args.operation, workspace.source.duration);
   if (!parsed) throw new VideoWorkspaceError('invalid');
   const operation =
     parsed.target === 'edit'
       ? {
           ...parsed,
-          preserveFocusAnchors: true as const,
-          preserveUnderCuts: true as const,
-          preserveVisualAnchors: true as const,
-          preserveVoiceoverAnchors: true as const,
-          preserveTextAnchors: true as const,
+          ...CANONICAL_REVIEW_EDIT_FLAGS,
           preserveResultText: true as const,
-          normalizeVoiceoverTempo: true as const,
         }
       : parsed;
   if (
@@ -1146,6 +1155,10 @@ export async function saveVideoWorkspaceSnapshot(args: {
     true,
     captured.effectSnapshots,
     undefined,
-    args.original?.mediaId
+    {
+      firstSourceMediaId: args.original?.mediaId,
+      // The acknowledged history comes from the separately admitted capture.
+      previousOperationLifetime: 'transient',
+    }
   );
 }

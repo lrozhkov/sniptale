@@ -37,3 +37,35 @@ it('uses command admission pause adapters for point and range comments', () => {
   expect(nativePause).toHaveBeenCalledTimes(2);
   expect(change).toHaveBeenCalledTimes(2);
 });
+
+it('retains a pre-captured command context anchor when adding a note', () => {
+  let time = 2;
+  const pause = vi.fn();
+  const seek = vi.fn();
+  const change = vi.fn();
+  const commands = createReviewCommandFixture(() => ({ duration: 10, time }), { pause });
+  const captured = commands.capture()!;
+  time = 7;
+  const actions = useReviewCommentActions({
+    commands,
+    composer: { change },
+    time,
+    playbackRange: null,
+    video: { current: { pause: vi.fn() } },
+    pause,
+    seek,
+    setSelection: vi.fn(),
+    setSelected: vi.fn(),
+    setCutting: vi.fn(),
+    canStart: () => true,
+    busy: false,
+    exporterPhase: 'idle',
+  } as unknown as Parameters<typeof useReviewCommentActions>[0]);
+  actions.add(undefined, captured);
+  expect(pause).toHaveBeenCalledOnce();
+  expect(seek).toHaveBeenCalledWith(2, false);
+  expect(change).toHaveBeenCalledWith(
+    expect.objectContaining({ anchor: { kind: 'point', time: 2 }, text: '' }),
+    null
+  );
+});

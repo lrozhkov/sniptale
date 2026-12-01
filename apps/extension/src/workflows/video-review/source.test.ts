@@ -280,6 +280,34 @@ it('carries structured workspace validation details without raw errors', async (
   ).rejects.toMatchObject({ stage: 'workspace', reason: 'invalid', diagnostic });
 });
 
+it.each(['selected', 'migrated'] as const)(
+  'classifies an invalid %s workspace read before inspecting video bytes',
+  async (route) => {
+    const diagnostic = { check: 'workspace-envelope', reason: 'invalid' } as const;
+    if (route === 'migrated') mocks.read.mockResolvedValueOnce(null);
+    mocks.read.mockRejectedValueOnce(new VideoWorkspaceError('invalid', diagnostic));
+
+    await expect(
+      loadVideoReviewSource('recording:r', new AbortController().signal)
+    ).rejects.toMatchObject({ stage: 'workspace', reason: 'invalid', diagnostic });
+    expect(mocks.recording).not.toHaveBeenCalled();
+    expect(mocks.open).not.toHaveBeenCalled();
+  }
+);
+
+it.each(['changed-source', 'missing-media'] as const)(
+  'keeps migrated Review resource failure %s on the Library path',
+  async (code) => {
+    mocks.read.mockResolvedValueOnce(null).mockRejectedValueOnce(new VideoWorkspaceError(code));
+
+    await expect(
+      loadVideoReviewSource('recording:r', new AbortController().signal)
+    ).rejects.toMatchObject({ stage: 'library', reason: code });
+    expect(mocks.prepare).not.toHaveBeenCalled();
+    expect(mocks.recording).not.toHaveBeenCalled();
+  }
+);
+
 it('leaves Library notifications to the first save when a read-only opening is cancelled', async () => {
   const abort = new AbortController();
   mocks.open.mockImplementationOnce(async () => {
@@ -371,3 +399,124 @@ it('resumes the migrated Quick Edit project when a legacy link still names its o
   });
   expect(mocks.publish).not.toHaveBeenCalled();
 });
+
+it.each([
+  'workspace',
+  'media',
+  'migrated',
+  'admission',
+  'original',
+  'metadata',
+  'telemetry',
+] as const)(
+  'stops after %s settles when aborted without starting subsequent reads or opens',
+  async (boundary) => {
+    const deferred = <T>() => {
+      let resolve!: (value: T) => void;
+      const promise = new Promise<T>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const sourceMediaId = 'recording:r';
+    const migratedId = legacyQuickEditProjectId({
+      id: sourceMediaId,
+      source: { kind: 'recording', recordingId: 'r' },
+    });
+    const migratedWorkspace = {
+      workspace: { aggregateId: migratedId, sourceMediaId },
+      draft: null,
+    };
+    const mediaEntry = {
+      filename: 'clip.webm',
+      mimeType: 'video/webm',
+      source: { kind: 'recording' as const, recordingId: 'r' },
+    };
+    const originalEntry = {
+      assetId: 'immutable-file',
+      file: new File(['video'], 'clip.webm', { type: 'video/webm' }),
+    };
+
+    const controller = new AbortController();
+    let release!: () => void;
+    let waitForBoundary!: () => Promise<void>;
+
+    if (boundary === 'workspace') {
+      const gate = deferred<null>();
+      mocks.read.mockImplementationOnce(() => gate.promise);
+      waitForBoundary = () => vi.waitFor(() => expect(mocks.read).toHaveBeenCalledOnce());
+      release = () => gate.resolve(null);
+    } else if (boundary === 'media') {
+      const gate = deferred<typeof mediaEntry>();
+      mocks.media.mockImplementationOnce(() => gate.promise);
+      waitForBoundary = () => vi.waitFor(() => expect(mocks.media).toHaveBeenCalledOnce());
+      release = () => gate.resolve(mediaEntry);
+    } else if (boundary === 'migrated') {
+      const gate = deferred<typeof migratedWorkspace>();
+      mocks.read.mockResolvedValueOnce(null).mockImplementationOnce(() => gate.promise);
+      waitForBoundary = () => vi.waitFor(() => expect(mocks.read).toHaveBeenCalledTimes(2));
+      release = () => gate.resolve(migratedWorkspace);
+    } else if (boundary === 'admission') {
+      const gate = deferred<void>();
+      mocks.read.mockResolvedValueOnce(null).mockResolvedValueOnce(migratedWorkspace);
+      mocks.prepare.mockImplementationOnce(() => gate.promise);
+      waitForBoundary = () => vi.waitFor(() => expect(mocks.prepare).toHaveBeenCalledOnce());
+      release = () => gate.resolve(undefined);
+    } else if (boundary === 'original') {
+      const gate = deferred<typeof originalEntry>();
+      mocks.recording.mockImplementationOnce(() => gate.promise);
+      waitForBoundary = () => vi.waitFor(() => expect(mocks.recording).toHaveBeenCalledOnce());
+      release = () => gate.resolve(originalEntry);
+    } else if (boundary === 'metadata') {
+      const gate = deferred<Record<string, never>>();
+      mocks.metadata.mockImplementationOnce(() => gate.promise);
+      waitForBoundary = () => vi.waitFor(() => expect(mocks.metadata).toHaveBeenCalledOnce());
+      release = () => gate.resolve({});
+    } else {
+      const gate = deferred<undefined>();
+      mocks.telemetry.mockImplementationOnce(() => gate.promise);
+      waitForBoundary = () => vi.waitFor(() => expect(mocks.telemetry).toHaveBeenCalledOnce());
+      release = () => gate.resolve(undefined);
+    }
+
+    const pending = loadVideoReviewSource(sourceMediaId, controller.signal);
+    await waitForBoundary();
+    controller.abort(new DOMException('Local data deleted', 'AbortError'));
+    release();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(mocks.open).not.toHaveBeenCalled();
+    if (boundary === 'workspace') {
+      expect(mocks.media).not.toHaveBeenCalled();
+      expect(mocks.prepare).not.toHaveBeenCalled();
+      expect(mocks.recording).not.toHaveBeenCalled();
+      expect(mocks.dispose).not.toHaveBeenCalled();
+      expect(mocks.telemetry).not.toHaveBeenCalled();
+    } else if (boundary === 'media') {
+      expect(mocks.read).toHaveBeenCalledOnce();
+      expect(mocks.prepare).not.toHaveBeenCalled();
+      expect(mocks.recording).not.toHaveBeenCalled();
+      expect(mocks.dispose).not.toHaveBeenCalled();
+      expect(mocks.telemetry).not.toHaveBeenCalled();
+    } else if (boundary === 'migrated') {
+      expect(mocks.prepare).not.toHaveBeenCalled();
+      expect(mocks.recording).not.toHaveBeenCalled();
+      expect(mocks.dispose).not.toHaveBeenCalled();
+      expect(mocks.telemetry).not.toHaveBeenCalled();
+    } else if (boundary === 'admission') {
+      expect(mocks.recording).not.toHaveBeenCalled();
+      expect(mocks.dispose).not.toHaveBeenCalled();
+      expect(mocks.telemetry).not.toHaveBeenCalled();
+    } else if (boundary === 'original') {
+      expect(mocks.metadataDuration).not.toHaveBeenCalled();
+      expect(mocks.duration).not.toHaveBeenCalled();
+      expect(mocks.dispose).not.toHaveBeenCalled();
+      expect(mocks.telemetry).not.toHaveBeenCalled();
+    } else if (boundary === 'metadata') {
+      expect(mocks.dispose).toHaveBeenCalled();
+      expect(mocks.telemetry).not.toHaveBeenCalled();
+    } else {
+      expect(mocks.dispose).toHaveBeenCalledOnce();
+    }
+  }
+);

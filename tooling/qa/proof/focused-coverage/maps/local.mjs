@@ -1,5 +1,27 @@
 export const LOCAL_OWNER_MAPPINGS = [
   {
+    owner: 'audio-library-audition-consumers',
+    productionFile: 'apps/extension/src/composition/audio-library/audition.ts',
+    allowCrossOwner: true,
+    reason: 'Both selection surfaces exercise disposable playback and retained auditioned bytes.',
+    testFiles: [
+      'apps/extension/src/composition/audio-library/selection.test.tsx',
+      'apps/extension/src/gallery/video-review/text-voice-gallery.test.tsx',
+    ],
+  },
+  {
+    owner: 'web-snapshot-raster-header-consumers',
+    productionFile: 'apps/extension/src/features/web-snapshot/screenshot-validation.ts',
+    allowCrossOwner: true,
+    reason:
+      'Snapshot asset, screenshot and background consumers use the same bounded header reader.',
+    testFiles: [
+      'apps/extension/src/features/web-snapshot/asset-validation.test.ts',
+      'apps/extension/src/features/web-snapshot/screenshot-validation.test.ts',
+      'apps/extension/src/workflows/background-images/intake.test.ts',
+    ],
+  },
+  {
     owner: 'editor-native-image-restore',
     productionFile: 'apps/extension/src/editor/document/page-session/index.ts',
     reason:
@@ -136,6 +158,16 @@ export const LOCAL_OWNER_MAPPINGS = [
       'apps/extension/src/gallery/video-review/use-edits.test.tsx',
       'apps/extension/src/workflows/video-review/freeze-frame.test.ts',
       'apps/extension/src/composition/persistence/review-workspaces/store.test.ts',
+    ],
+  },
+  {
+    owner: 'review-selection-lifecycle',
+    productionFile: 'apps/extension/src/gallery/video-review/use-review-selection.ts',
+    reason:
+      'Direct unit and mounted selection integration tests cover selection state and lifecycle.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/use-review-selection.test.ts',
+      'apps/extension/src/gallery/video-review/review-selection.integration.test.tsx',
     ],
   },
   {
@@ -465,6 +497,16 @@ purged-root refusal and recovery validation.`,
       'The mounted text track proves source placement, drag admission, cancellation and explicit timing changes.',
     testFiles: ['apps/extension/src/gallery/video-review/original-speech-track.text.test.tsx'],
   },
+  {
+    owner: 'gallery-source-style-timeline',
+    productionFile: 'apps/extension/src/gallery/video-review/source-style-timeline.tsx',
+    reason:
+      'Mounted source lanes and Style planning prove drag, snap, peer clamping, freeze trims and commit.',
+    testFiles: [
+      'apps/extension/src/gallery/video-review/timeline-selection.test.tsx',
+      'apps/extension/src/gallery/video-review/use-source-styles.test.tsx',
+    ],
+  },
 
   {
     owner: 'sync-captured-root-portable-consumers',
@@ -566,6 +608,14 @@ purged-root refusal and recovery validation.`,
       'apps/extension/src/gallery/video-review/annotation-effects-editor.test.tsx',
       'apps/extension/src/composition/persistence/annotation-text-templates/storage.test.ts',
     ],
+  },
+  {
+    owner: 'gallery-annotation-text-overlay',
+    productionFile: 'apps/extension/src/gallery/video-review/annotation-text-overlay.tsx',
+    exclusive: true,
+    reason:
+      'Mounted title overlay tests cover selection handles, drag gestures, attachment projection and anchored timing.',
+    testFiles: ['apps/extension/src/gallery/video-review/annotation-text-interactions.test.tsx'],
   },
   {
     owner: 'gallery-annotation-text-layout',

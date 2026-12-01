@@ -1,12 +1,17 @@
 import { createRecordingCursorTrajectoryStore } from '../../../../composition/persistence/recordings/cursor-trajectory/store';
+import type { VideoProjectEntry } from '../../../../composition/persistence/projects/contracts';
 import type { VideoWorkspaceSnapshot } from '../../../../composition/persistence/review-workspaces/contracts';
 import { parsePortableVideoProjectMetadata } from '../root-codecs/projects';
 import {
   initDB,
+  ASSET_REFS_STORE,
   IMAGE_WORKSPACES_STORE,
   MEDIA_LIBRARY_STORE,
+  PROJECT_ASSETS_STORE,
+  STORE_NAME,
   VIDEO_WORKSPACES_STORE,
 } from '../../../../composition/persistence/infrastructure/indexed-db/core';
+import { readUntilIndexedDbTransactionEnds } from '../../../../composition/persistence/infrastructure/indexed-db/transaction';
 import { createArchivePathAllocator } from '../../../../composition/archive-transfer';
 import { parseMediaLibraryEntry } from '../../../../composition/persistence/media-library/read-guards';
 import { listGallerySavedViews } from '../../../../composition/persistence/gallery-saved-views';
@@ -16,16 +21,44 @@ import { buildEffectBundleRootInventory } from './effect-bundles';
 import { buildMediaRootInventory } from './media';
 import { buildScenarioProjectRootInventory } from './scenario-projects';
 import { buildVideoProjectRootInventory } from './video-projects';
-import { resolveBackupDependencySelection } from './scenario-dependencies';
+import {
+  assertFailedMediaSourcesAreIndependent,
+  resolveBackupDependencySelection,
+} from './scenario-dependencies';
 import { MEDIA_HUB_BACKUP_SHARED_LAYOUT } from '../layout';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { parseImageWorkspaceEntry } from '../../../../composition/persistence/image-workspaces/parser';
+import {
+  readBorrowedScenarioAssetBinding,
+  UnavailableBorrowedScenarioSourceError,
+} from '../../../../composition/persistence/scenario/library-publication';
+import type { ScenarioAssetEntry } from '../../../../composition/persistence/scenario/contracts';
+import {
+  MissingAssetObjectError,
+  readAssetFile,
+  type AssetRef,
+} from '../../../../composition/persistence/assets';
 
 interface LibraryInventoryAdmission {
   expectedReview?: VideoWorkspaceSnapshot | undefined;
   requireSelected?: boolean;
   prepareRoot?: MediaHubBackupRootPreparation;
   archive?: boolean;
+  allowPartialLibraryBackup?: boolean;
+  signal?: AbortSignal;
+}
+
+async function assertBorrowedObjectExists(ref: AssetRef, filename: string): Promise<void> {
+  try {
+    await readAssetFile(ref, filename);
+  } catch (error) {
+    if (
+      error instanceof MissingAssetObjectError ||
+      (error instanceof DOMException && error.name === 'NotFoundError')
+    )
+      throw new UnavailableBorrowedScenarioSourceError('Borrowed scenario object is missing.');
+    throw error;
+  }
 }
 
 function selectLinkedImageProjects(workspaces: unknown[], selected: ReadonlySet<string> | null) {
@@ -88,12 +121,99 @@ async function collectNativeLibraryRoots(
   if (!admission.archive) assertPortableImageWorkspaceSelection(workspaces, selected);
   const imageProjects = admission.archive ? selectLinkedImageProjects(workspaces, selected) : [];
   const reviewWorkspaceHeads: unknown[] = await db.getAll(VIDEO_WORKSPACES_STORE);
-  const dependencies = await resolveBackupDependencySelection(db, options, {
-    includeAllDependencies: Boolean(
-      admission.archive &&
-      mediaRows.some((raw) => isRecord(raw) && raw['savedIndependently'] === false)
-    ),
-  });
+  const items = mediaRows
+    .map(parseMediaLibraryEntry)
+    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
+    .map((entry) => ({ ...entry, hasThumbnail: false }));
+  const allowPartial = admission.allowPartialLibraryBackup && !admission.requireSelected;
+  const missingScreenshots = new Set<string>();
+  if (allowPartial) {
+    for (const item of items) {
+      if (
+        item.source.kind === 'screenshot' &&
+        !item.blob &&
+        item.imageContentState === 'original' &&
+        item.workspaceRevision === 0 &&
+        (options.includeDrafts || item.lifecycle?.storageClass !== 'temporary') &&
+        (selected?.has(item.id) ?? item.savedIndependently !== false)
+      ) {
+        missingScreenshots.add(item.id);
+      }
+    }
+    for (const workspace of workspaces) {
+      if (isRecord(workspace) && typeof workspace['aggregateId'] === 'string')
+        missingScreenshots.delete(workspace['aggregateId']);
+    }
+  }
+  const paths = createArchivePathAllocator();
+  let omittedVideoProjects = 0;
+  const admittedVideoProjects: VideoProjectEntry[] = [];
+  const buildVideoProjects = (projectOptions: MediaHubBackupExportOptions) =>
+    buildVideoProjectRootInventory({
+      db,
+      options: projectOptions,
+      ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
+      ...(allowPartial
+        ? {
+            onOmittedRoot: () => {
+              omittedVideoProjects++;
+            },
+            onAdmittedProject: (entry: VideoProjectEntry) => {
+              admittedVideoProjects.push(entry);
+            },
+          }
+        : {}),
+      paths,
+    });
+  // An omitted project must not confer access to an implicitly selected source.
+  const partialVideoProjects = allowPartial ? await buildVideoProjects(options) : undefined;
+  const unavailableScenarioIds = new Set<string>();
+  const buildScenarioProjects = (projectOptions: MediaHubBackupExportOptions) =>
+    buildScenarioProjectRootInventory({
+      db,
+      options: projectOptions,
+      ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
+      ...(allowPartial
+        ? {
+            async readBorrowedSource(asset: ScenarioAssetEntry, phase: 'prepare' | 'collect') {
+              admission.signal?.throwIfAborted();
+              const tx = db.transaction(
+                [MEDIA_LIBRARY_STORE, PROJECT_ASSETS_STORE, STORE_NAME, ASSET_REFS_STORE],
+                'readonly'
+              );
+              const { media, ref } = await readUntilIndexedDbTransactionEnds(tx, () =>
+                readBorrowedScenarioAssetBinding(tx, asset)
+              );
+              if (phase === 'prepare') {
+                admission.signal?.throwIfAborted();
+                await assertBorrowedObjectExists(ref, media.filename);
+              }
+              return media;
+            },
+            onUnavailableBorrowedSource(id: string) {
+              admission.signal?.throwIfAborted();
+              unavailableScenarioIds.add(id);
+            },
+          }
+        : {}),
+      paths,
+    });
+  const resolveDependencies = () =>
+    resolveBackupDependencySelection(db, options, {
+      ...(partialVideoProjects ? { admittedVideoProjects } : {}),
+      includeAllDependencies: Boolean(
+        admission.archive &&
+        (missingScreenshots.size > 0 ||
+          mediaRows.some((raw) => isRecord(raw) && raw['savedIndependently'] === false))
+      ),
+      unavailableScenarioIds,
+    });
+  let dependencies = await resolveDependencies();
+  const partialScenarioProjects = allowPartial
+    ? await buildScenarioProjects(withRequiredBackupDependencies(options, dependencies))
+    : undefined;
+  // Re-evaluate implicit media and Montage only when a selected Scenario failed admission.
+  if (unavailableScenarioIds.size) dependencies = await resolveDependencies();
   const linkedOriginalIds = new Set(imageProjects.map((project) => project.sourceMediaId));
   if (admission.archive) {
     for (const row of reviewWorkspaceHeads) {
@@ -112,19 +232,21 @@ async function collectNativeLibraryRoots(
       ];
   }
   const effectiveOptions = withRequiredBackupDependencies(options, dependencies);
-  const items = mediaRows
-    .map(parseMediaLibraryEntry)
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null)
-    .map((entry) => ({ ...entry, hasThumbnail: false }));
-  const paths = createArchivePathAllocator();
-  const videoProjects = await buildVideoProjectRootInventory({
-    db,
-    options: effectiveOptions,
-    ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
-    paths,
-  });
+  const videoProjects = partialVideoProjects
+    ? partialVideoProjects.filter(
+        (root) => !dependencies.omittedVideoProjectIds.has(root.descriptor.rootId)
+      )
+    : await buildVideoProjects(effectiveOptions);
   const coveredProjectMediaIds = await coveredProjectMedia(videoProjects);
   for (const id of linkedOriginalIds) coveredProjectMediaIds.delete(id);
+  for (const id of dependencies.media.required) missingScreenshots.delete(id);
+  for (const id of coveredProjectMediaIds) missingScreenshots.delete(id);
+  const failedStoredMedia = new Map<string, unknown>();
+  const workspaceIds = new Set(
+    [...workspaces, ...reviewWorkspaceHeads].flatMap((row) =>
+      isRecord(row) && typeof row['aggregateId'] === 'string' ? [row['aggregateId']] : []
+    )
+  );
   const media = await buildMediaRootInventory({
     cursorStore: createRecordingCursorTrajectoryStore({
       database: async () => db,
@@ -141,9 +263,27 @@ async function collectNativeLibraryRoots(
         }
       : {}),
     db,
-    items,
+    items: items.filter((item) => !missingScreenshots.has(item.id)),
     options: effectiveOptions,
     ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
+    ...(allowPartial
+      ? {
+          onRootFailure(item: (typeof items)[number], error: unknown) {
+            admission.signal?.throwIfAborted();
+            if (
+              item.source.kind !== 'stored-asset' ||
+              item.savedIndependently === false ||
+              item.imageContentState === 'edited' ||
+              (item.workspaceRevision ?? 0) !== 0 ||
+              workspaceIds.has(item.id) ||
+              dependencies.media.required.has(item.id)
+            )
+              return false;
+            failedStoredMedia.set(item.id, error);
+            return true;
+          },
+        }
+      : {}),
     paths,
   });
   const exportedMediaIds = new Set(media.map((root) => root.descriptor.rootId));
@@ -158,11 +298,20 @@ async function collectNativeLibraryRoots(
       `Selected project requires an excluded draft media item: ${missingDependency}.`
     );
   }
-  const scenarioProjects = await buildScenarioProjectRootInventory({
-    db,
-    options: effectiveOptions,
-    ...(admission.prepareRoot ? { prepareRoot: admission.prepareRoot } : {}),
-    paths,
+  const selectedScenarioIds = new Set(dependencies.scenarios.selected);
+  const scenarioProjects = partialScenarioProjects
+    ? partialScenarioProjects.filter(
+        (root) => options.scope === 'all' || selectedScenarioIds.has(root.descriptor.rootId)
+      )
+    : await buildScenarioProjects(effectiveOptions);
+  await assertFailedMediaSourcesAreIndependent({
+    failures: failedStoredMedia,
+    media,
+    scenarios: scenarioProjects,
+    videos: videoProjects,
+    admittedVideoProjects: admittedVideoProjects.filter(
+      (entry) => !dependencies.omittedVideoProjectIds.has(entry.id)
+    ),
   });
   const exportedScenarioIds = new Set(scenarioProjects.map((root) => root.descriptor.rootId));
   const missingScenarioDependency = [...dependencies.scenarios.required].find(
@@ -189,6 +338,13 @@ async function collectNativeLibraryRoots(
         currentProjects.some(
           (project, index) =>
             imageInventoryIdentity(project) !== imageInventoryIdentity(imageProjects[index]!)
+        ) ||
+        current.some(
+          (workspace) =>
+            isRecord(workspace) &&
+            typeof workspace['aggregateId'] === 'string' &&
+            (missingScreenshots.has(workspace['aggregateId']) ||
+              failedStoredMedia.has(workspace['aggregateId']))
         )
       )
         throw new Error('Image project inventory changed during backup preparation.');
@@ -196,7 +352,19 @@ async function collectNativeLibraryRoots(
       assertPortableImageWorkspaceSelection(current, selected);
     }
   }
-  return { db, paths, media, scenarioProjects, videoProjects };
+  return {
+    db,
+    paths,
+    media,
+    scenarioProjects,
+    videoProjects,
+    omittedRootCount:
+      missingScreenshots.size +
+      failedStoredMedia.size +
+      omittedVideoProjects +
+      unavailableScenarioIds.size +
+      dependencies.omittedVideoProjectIds.size,
+  };
 }
 
 /** Prepare the canonical native graph without browser-storage-only archive settings. */
@@ -211,12 +379,10 @@ export async function buildMediaHubBackupExportPlanFromLibraryV6(
   options: MediaHubBackupExportOptions,
   admission: LibraryInventoryAdmission = {}
 ) {
-  const { db, paths, media, scenarioProjects, videoProjects } = await collectNativeLibraryRoots(
-    options,
-    { ...admission, archive: true }
-  );
+  const { db, paths, media, scenarioProjects, videoProjects, omittedRootCount } =
+    await collectNativeLibraryRoots(options, { ...admission, archive: true });
   const effects = options.scope === 'all' ? await buildEffectBundleRootInventory(db, paths) : [];
-  return buildMediaHubBackupExportPlanV6({
+  const plan = await buildMediaHubBackupExportPlanV6({
     layout: MEDIA_HUB_BACKUP_SHARED_LAYOUT,
     ...(options.scope === 'all' ? { galleryViews: await listGallerySavedViews() } : {}),
     privacy: {
@@ -226,6 +392,7 @@ export async function buildMediaHubBackupExportPlanFromLibraryV6(
     },
     roots: [...media, ...effects, ...scenarioProjects, ...videoProjects],
   });
+  return { ...plan, omittedRootCount };
 }
 
 async function coveredProjectMedia(

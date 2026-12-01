@@ -2,7 +2,7 @@ import { isBoundedNumber, isRecord } from '../validation/primitives';
 
 const MOTION_BLUR_PHASES = ['enter', 'exit', 'link'] as const;
 export type MotionBlurPhase = (typeof MOTION_BLUR_PHASES)[number];
-interface MotionBlurSetting {
+export interface MotionBlurSetting {
   enabled: boolean;
   strength: number;
 }
@@ -14,21 +14,28 @@ export interface MotionBlurPhaseEdit {
   strength?: number;
 }
 
+/** Shared authored admission for one motion blur setting; missing values remain absent. */
+export function parseMotionBlurSetting(value: unknown): MotionBlurSetting | undefined | null {
+  if (value === undefined) return undefined;
+  if (
+    !isRecord(value) ||
+    typeof value['enabled'] !== 'boolean' ||
+    !isBoundedNumber(value['strength'], 0, 1)
+  )
+    return null;
+  return { enabled: value['enabled'], strength: value['strength'] };
+}
+
 /** Shared authored admission; missing settings remain absent and disabled values retain strength. */
 export function parseMotionBlurPhases(value: unknown): MotionBlurPhases | undefined | null {
   if (value === undefined) return undefined;
   if (!isRecord(value)) return null;
   const result: MotionBlurPhases = {};
   for (const phase of MOTION_BLUR_PHASES) {
-    const setting = value[phase];
+    const setting = parseMotionBlurSetting(value[phase]);
     if (setting === undefined) continue;
-    if (
-      !isRecord(setting) ||
-      typeof setting['enabled'] !== 'boolean' ||
-      !isBoundedNumber(setting['strength'], 0, 1)
-    )
-      return null;
-    result[phase] = { enabled: setting['enabled'], strength: setting['strength'] };
+    if (setting === null) return null;
+    result[phase] = setting;
   }
   return result;
 }

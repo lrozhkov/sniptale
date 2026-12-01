@@ -152,7 +152,7 @@ async function verifyPreviewMetadataSaveFlow() {
     tags: ['tag-1'],
   });
   expect(getState().preview.session.item).toEqual(previewItem);
-  expect(controller.actions.storage.refresh).toHaveBeenCalledTimes(1);
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith(['asset-1']);
 }
 
 async function verifyPreviewNavigationFlow() {
@@ -226,7 +226,7 @@ async function verifyNewestDirtyNavigationWins() {
   await Promise.all([toSecond, toThird]);
 
   expect(getState().preview.session.item).toEqual(third);
-  expect(controller.actions.storage.refresh).toHaveBeenCalledTimes(1);
+  expect(controller.actions.storage.refresh).toHaveBeenCalledExactlyOnceWith(['asset-1']);
 }
 
 async function verifyEditedDraftStopsPendingNavigation() {

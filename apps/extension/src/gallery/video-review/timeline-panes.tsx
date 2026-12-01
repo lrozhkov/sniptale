@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from 'react';
 import { observeReviewRemovalMotion } from './timeline-removal-motion';
+import './track-row.css';
 
 type Row = { body: HTMLDivElement; header: HTMLDivElement; ruler: boolean };
 type Registry = { register(row: Row): () => void };
@@ -31,6 +32,7 @@ export function useReviewTrackHeader(visible: boolean, ruler: boolean) {
 export function ReviewTimelinePanes(props: {
   viewport: RefObject<HTMLDivElement | null>;
   busy: boolean | undefined;
+  compactWidth?: boolean | undefined;
   children: ReactNode;
 }) {
   const shell = useRef<HTMLDivElement>(null);
@@ -100,6 +102,9 @@ export function ReviewTimelinePanes(props: {
     };
   }, [props.viewport]);
   useLayoutEffect(() => {
+    refresh.current();
+  }, [props.compactWidth]);
+  useLayoutEffect(() => {
     const node = props.viewport.current;
     if (!node) return;
     const onScroll = () => sync('time');
@@ -111,6 +116,7 @@ export function ReviewTimelinePanes(props: {
       <div
         ref={shell}
         data-ui="gallery.videoReview.timelinePanes"
+        data-review-track-list-compact={props.compactWidth ? 'true' : undefined}
         className="grid min-h-0 min-w-0 flex-1
           grid-cols-[var(--review-label-width,192px)_minmax(0,1fr)] overflow-hidden"
       >
@@ -129,12 +135,12 @@ export function ReviewTimelinePanes(props: {
           >
             <div
               ref={controls}
-              className="sticky top-0 z-40 overflow-hidden bg-[var(--sniptale-color-surface-panel)]"
+              className="review-pinned-surface sticky top-0 z-40 overflow-hidden"
             />
             <div
               ref={pinnedHeaders}
               data-review-track-group="pinned"
-              className="sticky z-30 bg-[var(--sniptale-color-surface-panel)]"
+              className="review-pinned-surface sticky z-30"
             />
             <div ref={content} data-review-track-group="scrolling" className="relative isolate" />
           </div>
@@ -157,9 +163,13 @@ function readPinnedOffsets(rows: readonly Row[]) {
   return { offsets, height };
 }
 
-function measureHeaderWidth(header: HTMLElement) {
-  const label = header.querySelector<HTMLElement>('[data-track-label]');
+function measureHeaderWidth(header: HTMLElement, compactWidth: boolean) {
   const actions = header.querySelector<HTMLElement>('[data-track-controls]');
+  if (compactWidth) {
+    return 24 + 4 + (actions?.scrollWidth ?? 0) + 16;
+  }
+  if (header.querySelector('[data-ui="gallery.videoReview.trackListWidth"]')) return 129;
+  const label = header.querySelector<HTMLElement>('[data-track-label]');
   const settings = header.querySelectorAll<HTMLElement>(
     '[role="switch"], .review-track-reorder, .review-track-pin'
   );
@@ -169,6 +179,24 @@ function measureHeaderWidth(header: HTMLElement) {
     [...settings].reduce((width, control) => width + control.offsetWidth + 4, 0) +
     44
   );
+}
+
+function syncObservedTargets(
+  resize: ResizeObserver,
+  observed: Set<Element>,
+  targets: Iterable<Element>
+) {
+  const next = new Set(targets);
+  for (const node of observed) {
+    if (next.has(node)) continue;
+    resize.unobserve(node);
+    observed.delete(node);
+  }
+  for (const node of next) {
+    if (observed.has(node)) continue;
+    resize.observe(node);
+    observed.add(node);
+  }
 }
 
 /** Measures actual row boxes and scrollbar budgets within one mounted pane lifetime. */
@@ -185,8 +213,9 @@ function observeReviewPaneLayout(
   rows: Set<Row>,
   onClamp: (value: { labels: number; time: number }) => void
 ) {
-  let labelWidth = 0;
+  let normalLabelWidth = 0;
   const measure = () => {
+    const compact = root.hasAttribute('data-review-track-list-compact');
     const ordered = [...rows].sort((a, b) =>
       a.body.compareDocumentPosition(b.body) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1
     );
@@ -202,7 +231,8 @@ function observeReviewPaneLayout(
     // A tall stack can scroll up under the ruler, leaving room to reach the unpinned lanes.
     const stickyTop = Math.min(rulerHeight, right.clientHeight - reserve - stack.height);
     const positions = new Map<HTMLElement, number>();
-    let natural = 120;
+    let natural = compact ? 72 : 120;
+    let hasAddControl = false;
     const placements = ordered.map((row) => {
       const offset = stack.offsets.get(row);
       const parent = row.ruler ? fixed : offset ? pinned : list;
@@ -216,15 +246,23 @@ function observeReviewPaneLayout(
       const top = offset
         ? offset.top + rect.top - row.body.getBoundingClientRect().top
         : rect.top - planeRect.top - rulerHeight - stack.height;
-      natural = Math.max(natural, measureHeaderWidth(row.header));
+      if (!compact && row.header.querySelector('[data-ui="gallery.videoReview.trackControlsAdd"]'))
+        hasAddControl = true;
+      natural = Math.max(natural, measureHeaderWidth(row.header, compact));
       return { row, parent, position, top: row.ruler ? 0 : top, height: rect.height, offset };
     });
     const scrollbarHeight = Math.max(0, right.offsetHeight - right.clientHeight);
     const scrollbar = Math.max(0, left.offsetWidth - left.clientWidth);
-    const width = Math.min(
-      root.clientWidth * 0.4 || 260,
-      Math.max(labelWidth, Math.ceil(natural + scrollbar))
+    const maxPaneWidth = root.clientWidth * 0.4 || 260;
+    const labelWidth = Math.min(
+      maxPaneWidth,
+      Math.max(normalLabelWidth, Math.ceil(natural + scrollbar))
     );
+    const controlsFloor =
+      !compact && hasAddControl ? Math.min(maxPaneWidth, Math.ceil(157 + scrollbar)) : 0;
+    const width = compact
+      ? Math.min(maxPaneWidth, Math.ceil(natural + scrollbar + 1))
+      : Math.max(labelWidth, controlsFloor);
     // Read all row geometry before changing any row or pane layout.
     fixed.style.height = `${rulerHeight}px`;
     pinned.style.height = `${stack.height}px`;
@@ -251,7 +289,7 @@ function observeReviewPaneLayout(
       left.contains(focused)
     )
       focused.focus({ preventScroll: true });
-    labelWidth = width;
+    if (!compact) normalLabelWidth = labelWidth;
     root.style.setProperty('--review-label-width', `${width}px`);
     const top = Math.max(
       0,
@@ -265,14 +303,17 @@ function observeReviewPaneLayout(
     onClamp({ labels: left.scrollTop, time: right.scrollTop });
   };
   const resize = new ResizeObserver(measure);
+  const observed = new Set<Element>();
   const observe = () => {
-    resize.disconnect();
-    for (const node of [root, right, plane, ...[...rows].map((row) => row.body)])
-      resize.observe(node);
-    root
-      .querySelectorAll('[data-track-label], [data-track-controls]')
-      .forEach((node) => resize.observe(node));
     measure();
+    syncObservedTargets(resize, observed, [
+      root,
+      left,
+      right,
+      plane,
+      ...[...rows].map((row) => row.body),
+      ...root.querySelectorAll('[data-track-label], [data-track-controls]'),
+    ]);
   };
   const mutation = new MutationObserver((records) => {
     const geometryChanged = records.some((record) => {
@@ -297,6 +338,7 @@ function observeReviewPaneLayout(
   return {
     refresh: observe,
     disconnect() {
+      observed.clear();
       resize.disconnect();
       mutation.disconnect();
     },

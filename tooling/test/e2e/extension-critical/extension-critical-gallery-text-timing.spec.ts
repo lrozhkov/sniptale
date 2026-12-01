@@ -51,21 +51,22 @@ for (const { size: viewport } of PRIMARY_BROWSER_VIEWPORTS) {
       const button = (key: Parameters<typeof translate>[0]) =>
         dialog.getByRole('button', { name: label(key), exact: true });
       await button('gallery.videoReview.advancedEditing').click();
-      await button('gallery.videoReview.textTrackOpen').click();
-      await button('gallery.videoReview.textViewCards').click();
+      await dialog.locator('[data-review-header-track="text"] [data-review-track-select]').click();
+      await button('gallery.videoReview.textViewList').click();
       const document = dialog.locator('[data-ui="gallery.videoReview.textDocument"]');
       for (const [time, text] of [
         [5, 'Affected phrase'],
         [9, 'Later phrase'],
       ] as const) {
         await gesture(page, time);
-        await document
-          .getByRole('button', { name: label('gallery.videoReview.textFragmentAdd'), exact: true })
-          .click();
-        await document
+        await document.locator('[data-text-add-trigger]').click();
+        await dialog
+          .locator('[data-ui="gallery.videoReview.textPhraseDrawer"]')
           .getByRole('textbox', { name: label('gallery.videoReview.speechText'), exact: true })
           .fill(text);
-        await page.keyboard.press('Tab');
+        await dialog
+          .getByRole('button', { name: label('gallery.videoReview.textPhraseBack'), exact: true })
+          .click();
         await expect
           .poll(async () => (await persistedReviewContent(page))?.text?.fragments.at(-1)?.text)
           .toBe(text);

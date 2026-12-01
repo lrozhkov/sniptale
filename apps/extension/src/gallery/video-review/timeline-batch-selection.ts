@@ -13,6 +13,7 @@ export function reviewSelectionFromTimelineKey(key: string): ReviewSelection | n
   if (!id) return null;
   if (kind === 'cursor-motion') return { kind: 'cursor-motion', id };
   if (kind === 'edit') return { kind: 'edit', id };
+  if (kind === 'source-style') return { kind: 'source-style', id };
   if (kind === 'focus') return { kind: 'zoom', id };
   if (kind === 'annotation') return { kind: 'annotation-effect', id };
   if (kind === 'text') return { kind: 'text', id };
@@ -63,6 +64,14 @@ export function removeReviewTimelineSelection(
         cursorMotions: (content.cursorMotions ?? []).filter((m) => !cursorIds.has(m.id)),
       }
     : content;
+  const sourceStyleIds = new Set(
+    selections.flatMap((s) => (s.kind === 'source-style' ? [s.id] : []))
+  );
+  if (sourceStyleIds.size)
+    next = {
+      ...next,
+      sourceStyles: (next.sourceStyles ?? []).filter((style) => !sourceStyleIds.has(style.id)),
+    };
   for (const track of [
     'zoom',
     'annotationEffects',

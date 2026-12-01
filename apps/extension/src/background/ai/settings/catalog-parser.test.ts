@@ -1,7 +1,81 @@
 import { describe, expect, it } from 'vitest';
+import { reconcileManagedCatalog } from '../../../composition/persistence/ai-settings/catalog-reconciliation';
+import { supportsAIScenarioModel } from '../../../contracts/settings/model-operation';
 import { parseAICatalogPage } from './catalog-parser';
 
 describe('provider catalog metadata', () => {
+  it('makes dedicated speech and transcription selectable after automatic catalog discovery', () => {
+    const speech = { input_modalities: ['text'], output_modalities: ['speech'] };
+    const page = parseAICatalogPage(
+      {
+        data: [
+          { id: 'synthetic-voice', architecture: speech },
+          {
+            id: 'synthetic-recognition',
+            architecture: {
+              input_modalities: ['audio', 'text'],
+              output_modalities: ['transcription'],
+            },
+          },
+          {
+            id: 'synthetic-chat',
+            architecture: {
+              input_modalities: ['text', 'audio'],
+              output_modalities: ['text', 'audio'],
+            },
+          },
+          {
+            id: 'synthetic-audio-conversion',
+            architecture: { input_modalities: ['audio'], output_modalities: ['speech'] },
+          },
+          {
+            id: 'synthetic-disabled-voice',
+            architecture: speech,
+            capabilities: { operations: { speech: false } },
+          },
+        ],
+      },
+      'openai',
+      1
+    );
+    expect(page.complete).toBe(true);
+    expect(page.models[0]?.facts.capabilities).toMatchObject({
+      operations: { speech: 'supported' },
+      output: { audio: 'supported' },
+    });
+    expect(page.models[1]?.facts.capabilities).toMatchObject({
+      operations: { transcription: 'supported' },
+      output: { text: 'supported' },
+    });
+    expect(page.models[1]?.facts.capabilities.operations.text).toBeUndefined();
+    expect(page.models[2]?.facts.capabilities.operations).toEqual({ text: 'supported' });
+    expect(page.models[3]?.facts.capabilities.operations).toEqual({});
+    expect(page.models[4]?.facts.capabilities.operations.speech).toBe('unsupported');
+
+    let nextId = 0;
+    const { models } = reconcileManagedCatalog({
+      providerId: 'catalog',
+      scope: 'fixture',
+      models: [],
+      observations: page.models,
+      complete: page.complete,
+      now: 1,
+      referencedModelIds: new Set(),
+      createId: () => String(++nextId),
+    });
+    const provider = { connectionType: 'openai-compatible', management: 'automatic' } as const;
+    for (const [scenario, expected] of [
+      ['gallery-speech', 'synthetic-voice'],
+      ['gallery-transcription', 'synthetic-recognition'],
+    ] as const) {
+      expect(
+        models
+          .filter((model) => supportsAIScenarioModel(model, provider, scenario))
+          .map((model) => model.modelCode)
+      ).toEqual([expected]);
+    }
+  });
+
   it('admits declared image reference editing without granting masks or relying on model names', () => {
     const page = parseAICatalogPage(
       {

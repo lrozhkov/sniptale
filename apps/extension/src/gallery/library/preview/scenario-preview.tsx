@@ -1,10 +1,8 @@
 import { ScenarioEditorIcon } from '@sniptale/ui/editor-chrome';
-import { useEffect, useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { ArrowUpRight, X } from 'lucide-react';
 import { translate } from '../../../platform/i18n';
 import { openScenarioEditorPage } from '../../../platform/navigation/extension-pages/index';
-import { listScenarioPreviewSteps } from '../../../composition/persistence/scenario/store/project-steps/project-step-queries';
-import { getScenarioProjectRecord } from '../../../composition/persistence/scenario/store/project-records/index';
 import type {
   ScenarioProjectSummary,
   ScenarioPreviewStep,
@@ -12,6 +10,7 @@ import type {
 import { formatDate } from '../ui';
 import { ScenarioPreviewStepCard } from './scenario-step-card';
 import { ScenarioViewingActions } from './scenario-viewing-actions';
+import { useScenarioPreviewSteps } from './use-scenario-preview-steps';
 
 interface GalleryScenarioPreviewPanelProps {
   project: ScenarioProjectSummary;
@@ -176,56 +175,9 @@ function ScenarioPreviewSidebar(props: {
   );
 }
 
-function useScenarioPreviewDetails(project: ScenarioProjectSummary) {
-  const projectId = project.id;
-  const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
-  const [recentSteps, setRecentSteps] = useState<ScenarioPreviewStep[]>([]);
-  const [stepCount, setStepCount] = useState<number | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    setRecentSteps([]);
-    setStepCount(null);
-    if (project.availability !== 'available') {
-      setStatus('unavailable');
-      return;
-    }
-    setStatus('loading');
-
-    void Promise.all([listScenarioPreviewSteps(projectId), getScenarioProjectRecord(projectId)])
-      .then(([steps, projectRecord]) => {
-        if (!active) {
-          return;
-        }
-
-        if (!projectRecord) {
-          setStatus('unavailable');
-          return;
-        }
-        setStatus('ready');
-        setRecentSteps(steps);
-        setStepCount(projectRecord?.items.filter((item) => item.kind === 'step').length ?? 0);
-      })
-      .catch(() => {
-        if (!active) {
-          return;
-        }
-
-        setRecentSteps([]);
-        setStepCount(null);
-        setStatus('unavailable');
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [projectId, project.availability]);
-
-  return { recentSteps, stepCount, status };
-}
-
 export function GalleryScenarioPreviewPanel(props: GalleryScenarioPreviewPanelProps) {
-  const { recentSteps, stepCount, status } = useScenarioPreviewDetails(props.project);
+  const { recentSteps, status } = useScenarioPreviewSteps(props.project);
+  const stepCount = status === 'ready' ? recentSteps.length : null;
 
   return (
     <div

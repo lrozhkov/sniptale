@@ -10,10 +10,14 @@ const io = vi.hoisted(() => ({
   write: vi.fn(),
   abort: vi.fn(),
   backfill: vi.fn(),
+  recover: vi.fn(),
   pick: vi.fn(),
 }));
 vi.mock('../../../composition/persistence/scenario/library-publication', () => ({
   backfillScenarioLibraryAssets: io.backfill,
+}));
+vi.mock('../../../composition/persistence/asset-publication-recovery', () => ({
+  recoverAssetPublications: io.recover,
 }));
 vi.mock('../../../composition/archive-transfer', () => ({
   createDirectFileSink: io.pick,
@@ -33,11 +37,17 @@ vi.mock('../../../composition/persistence/scenario/resource-sessions', () => ({
 vi.mock('../../sync-transfer/native-residency', () => ({
   needsNativeEditingPreparation: io.needsPreparation,
 }));
-import { exportMediaHubBackup } from './public';
+import {
+  exportMediaHubBackup,
+  exportScenarioProjectPackage,
+  exportVideoProjectPackage,
+  inspectLocalMediaHubBackup,
+} from './public';
 beforeEach(() => {
   vi.clearAllMocks();
   io.active = false;
   io.needsPreparation.mockResolvedValue(false);
+  io.abort.mockResolvedValue(undefined);
   io.pick.mockImplementation(async () => ({ abort: io.abort }));
   io.inventory.mockImplementation(async () => {
     expect(io.active).toBe(true);
@@ -58,6 +68,84 @@ it('protects physical scenario objects from inventory through completion of arch
   expect(io.active).toBe(false);
   expect(io.abort).not.toHaveBeenCalled();
 });
+
+it('reports screenshot omissions in the Library summary and only after a successful write', async () => {
+  const plan = {
+    omittedRootCount: 2,
+    roots: [],
+    manifest: {
+      totals: {
+        bytes: 100,
+        rootsByProfile: { libraryItems: 1, scenarioProjects: 0, videoProjects: 0 },
+      },
+    },
+  };
+  io.inventory.mockResolvedValue(plan);
+  await expect(inspectLocalMediaHubBackup()).resolves.toMatchObject({
+    omittedRootCount: 2,
+    assetCount: 1,
+  });
+  expect(io.recover).not.toHaveBeenCalled();
+  const onOmittedRoots = vi.fn();
+  io.write.mockRejectedValueOnce(new Error('Write refused'));
+  await expect(exportMediaHubBackup({}, { onOmittedRoots })).rejects.toThrow('Write refused');
+  expect(onOmittedRoots).not.toHaveBeenCalled();
+  await exportMediaHubBackup({}, { onOmittedRoots });
+  expect(onOmittedRoots).toHaveBeenCalledExactlyOnceWith(2);
+  expect(io.write.mock.invocationCallOrder.at(-1)).toBeLessThan(
+    onOmittedRoots.mock.invocationCallOrder[0]!
+  );
+});
+
+it('defers borrowed Scenario validation to admitted roots only for Library backup', async () => {
+  io.backfill.mockImplementation(async (options?: { validateBorrowedSources: boolean }) => {
+    if (options?.validateBorrowedSources !== false) throw new Error('Unrelated borrowed source');
+  });
+  io.inventory.mockResolvedValue({
+    roots: [],
+    manifest: { totals: { bytes: 0, rootsByProfile: {} } },
+  });
+  try {
+    await expect(inspectLocalMediaHubBackup()).resolves.toBeDefined();
+    await expect(exportMediaHubBackup({}, { onOmittedRoots: vi.fn() })).resolves.toBeUndefined();
+    expect(
+      io.inventory.mock.calls.every(([, admission]) => admission.allowPartialLibraryBackup)
+    ).toBe(true);
+    await expect(
+      exportMediaHubBackup({}, { requirePreparedNative: true, onOmittedRoots: vi.fn() })
+    ).rejects.toThrow('Unrelated borrowed source');
+    await expect(
+      exportMediaHubBackup({}, { requireSelected: true, onOmittedRoots: vi.fn() })
+    ).rejects.toThrow('Unrelated borrowed source');
+    await expect(
+      exportScenarioProjectPackage('direct-scenario', { onOmittedRoots: vi.fn() })
+    ).rejects.toThrow('Unrelated borrowed source');
+    expect(io.write).toHaveBeenCalledOnce();
+  } finally {
+    io.backfill.mockReset();
+  }
+});
+
+it('keeps connected native backups strict even with a Library omission callback', async () => {
+  await exportMediaHubBackup({}, { requirePreparedNative: true, onOmittedRoots: vi.fn() });
+  expect(io.inventory).toHaveBeenCalledWith(
+    expect.anything(),
+    expect.objectContaining({
+      allowPartialLibraryBackup: false,
+    })
+  );
+});
+it('refuses a direct Montage package when its selected root has retired', async () => {
+  io.inventory.mockImplementationOnce(async (_options, admission) => {
+    if (admission.requireSelected)
+      throw new Error('A selected backup item is missing or excluded.');
+    return {};
+  });
+  await expect(exportVideoProjectPackage('retired')).rejects.toThrow('selected backup item');
+  expect(io.write).not.toHaveBeenCalled();
+  expect(io.abort).toHaveBeenCalledOnce();
+});
+
 it('releases backup protection and aborts the sink on a failed writer', async () => {
   io.write.mockImplementationOnce(async () => {
     expect(io.active).toBe(true);

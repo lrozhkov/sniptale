@@ -5,13 +5,18 @@ import type { ReviewSelection } from '../../features/video/review/types';
 import type { ReviewDocument } from '../../features/video/review/types';
 import type { QuickEditAdvancedState } from '../../features/video/review/advanced/types';
 import type { LoadedReview } from './use-session';
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditSimpleEditPlanConflict,
+} from '../../features/video/review/advanced/effective';
+import { simpleEditConflictMessageKey } from './use-edits';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import {
   resolveReviewTimelineSelection,
   removeReviewTimelineSelection,
 } from './timeline-batch-selection';
-import { canCloneReviewSelection, cloneReviewTimelineSelection } from './timeline-clone';
-import { commitReviewTimelineClonePlan } from './timeline-clone-commit';
+import { canCloneReviewSelection } from './timeline-clone';
+import { tryCloneReviewTimelineSelection } from './timeline-clone-commit';
 import { reviewSelectionExists } from './use-review-selection';
 import {
   ReviewInspectorActionTrayContext,
@@ -70,9 +75,10 @@ export function ReviewTimelineBatchInspector({
             part.keys.some((key) => key.id === item.id && key.anchor === 'manual')
           ))
     );
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, advanced.ui.mode);
   const cloneable =
     complete &&
-    selections.every((item) => canCloneReviewSelection(item, advanced, selections, document.edits));
+    selections.every((item) => canCloneReviewSelection(item, advanced, selections, effectiveEdits));
   const mutableAudio = complete && selections.every((item) => item.kind === 'audio');
   const allMuted =
     mutableAudio &&
@@ -97,27 +103,42 @@ export function ReviewTimelineBatchInspector({
       await commands.run(async () => {
         await commands.flushAdvanced();
         if (operation === 'clone') {
-          const document = commands.session.getSnapshot().document;
-          const plan = cloneReviewTimelineSelection({
-            content: document.advancedContent,
-            edits: document.edits,
+          completed = await tryCloneReviewTimelineSelection(
+            commands,
             selections,
-            duration,
-          });
-          if (!plan) {
-            commands.setMessage(translate('gallery.videoReview.timelineSelectionCloneUnavailable'));
-            return;
-          }
-          await commitReviewTimelineClonePlan(
-            commands.session,
-            document,
-            plan,
-            selections.some((item) => item.kind !== 'edit')
+            advanced.ui.mode,
+            duration
           );
-          completed = true;
           return;
         }
-        if (operation === 'remove')
+        if (operation === 'remove') {
+          const snapshot = commands.session.getSnapshot();
+          const currentDocument = snapshot.document;
+          const activeMode = snapshot.snapshot?.workspace.advanced.ui.mode ?? advanced.ui.mode;
+          const source = snapshot.snapshot?.workspace.source ?? {
+            duration,
+            width: 1,
+            height: 1,
+            mimeType: 'video/webm',
+            size: 1,
+          };
+          const removeOps = selections
+            .filter(
+              (item): item is Extract<ReviewSelection, { kind: 'edit' }> => item.kind === 'edit'
+            )
+            .map((item) => currentDocument.edits.find((edit) => edit.id === item.id))
+            .filter((edit): edit is NonNullable<typeof edit> => !!edit)
+            .map((before) => ({ before, after: null }));
+          const conflict = resolveQuickEditSimpleEditPlanConflict({
+            mode: activeMode,
+            document: currentDocument,
+            source,
+            operations: removeOps,
+          });
+          if (conflict) {
+            commands.setMessage(translate(simpleEditConflictMessageKey(conflict)));
+            return;
+          }
           for (const item of selections) {
             if (item.kind !== 'edit') continue;
             const before = commands.session
@@ -132,6 +153,7 @@ export function ReviewTimelineBatchInspector({
                 after: null,
               });
           }
+        }
         const before = commands.session.getSnapshot().document.advancedContent;
         const after =
           operation === 'remove'
@@ -256,6 +278,7 @@ export function ReviewTimelineBatchInspector({
                   </ReviewButton>
                 ) : null}
                 <ReviewButton
+                  selectionAction="reset"
                   label={translate('gallery.videoReview.timelineSelectionClear')}
                   disabled={disabled}
                   className={`${reviewTextButtonClassName} !w-full justify-start`}

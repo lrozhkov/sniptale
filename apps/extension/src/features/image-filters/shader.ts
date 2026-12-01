@@ -17,6 +17,11 @@ fn canonicalSource(value:vec4f)->vec4f {
   if(value.a<=0){return vec4f(0);}
   return vec4f(round(clamp(value.rgb/value.a,vec3f(0),vec3f(1))*255)/255*value.a,value.a);
 }
+fn canonicalLoadedSource(value:vec4f)->vec4f {
+  if(value.a==1){return vec4f(round(value.rgb*255)/255,value.a);}
+  if(value.a<=0){return vec4f(0);}
+  return vec4f(round(clamp(value.rgb/value.a,vec3f(0),vec3f(1))*255)/255*value.a,value.a);
+}
 fn tap(uv:vec2f)->vec4f {
   if(u.mode.y==1u){
     let point=clamp(uv*u.extent.xy-vec2f(.5),vec2f(0),u.extent.xy-vec2f(1));
@@ -24,19 +29,21 @@ fn tap(uv:vec2f)->vec4f {
     let last=min(first+vec2i(1),vec2i(u.extent.xy)-vec2i(1));
     let phase=fract(point);
     return mix(
-      mix(canonicalSource(textureLoad(pixels,first,0)),
-        canonicalSource(textureLoad(pixels,vec2i(last.x,first.y),0)),phase.x),
-      mix(canonicalSource(textureLoad(pixels,vec2i(first.x,last.y),0)),
-        canonicalSource(textureLoad(pixels,last,0)),phase.x),phase.y);
+      mix(canonicalLoadedSource(textureLoad(pixels,first,0)),
+        canonicalLoadedSource(textureLoad(pixels,vec2i(last.x,first.y),0)),phase.x),
+      mix(canonicalLoadedSource(textureLoad(pixels,vec2i(first.x,last.y),0)),
+        canonicalLoadedSource(textureLoad(pixels,last,0)),phase.x),phase.y);
   }
   let halfTexel=vec2f(.5)/u.extent.xy;
   return textureSampleLevel(pixels,linearSampler,clamp(uv,halfTexel,vec2f(1)-halfTexel),0);
 }
 @fragment fn fragment(@builtin(position) position:vec4f)->@location(0) vec4f {
   let uv=position.xy/u.extent.xy;
+  if(u.mode.x==1u) {
+    let d=vec2f(u.p0.x)/u.extent.zw;
+    return (tap(uv+vec2f(-d.x,-d.y))+tap(uv+vec2f(d.x,-d.y))+tap(uv+vec2f(-d.x,d.y))+tap(uv+d))*.25;
+  }
   let color=tap(uv);
-  var base=textureSampleLevel(original,linearSampler,uv,0);
-  if(u.mode.z==1u){base=canonicalSource(base);}
   if(u.mode.x==0u) {
     var rgb=vec3f(0);
     if(color.a>0) {rgb=color.rgb/color.a;}
@@ -44,15 +51,13 @@ fn tap(uv:vec2f)->vec4f {
     rgb=mix(vec3f(.5),mix(vec3f(luma),rgb,u.p0.z),u.p0.y)*u.p1.xyz*u.p0.x;
     return mix(color,vec4f(clamp(rgb,vec3f(0),vec3f(1))*color.a,color.a),u.p0.w);
   }
-  if(u.mode.x==1u) {
-    let d=vec2f(u.p0.x)/u.extent.zw;
-    return (tap(uv+vec2f(-d.x,-d.y))+tap(uv+vec2f(d.x,-d.y))+tap(uv+vec2f(-d.x,d.y))+tap(uv+d))*.25;
-  }
   if(u.mode.x==2u) {
     let brightness=(max(max(color.r,color.g),color.b)+min(min(color.r,color.g),color.b))*.5;
     return select(vec4f(0),color,brightness>u.p0.x);
   }
   if(u.mode.x==3u) {
+    var base=textureSampleLevel(original,linearSampler,uv,0);
+    if(u.mode.z==1u){base=canonicalSource(base);}
     let rgb=clamp(base.rgb+color.rgb*u.p0.x,vec3f(0),vec3f(1));
     let alpha=max(base.a,max(max(rgb.r,rgb.g),rgb.b));
     return mix(base,vec4f(rgb,alpha),u.p0.y);
@@ -90,5 +95,22 @@ fn tap(uv:vec2f)->vec4f {
     var rgb=vec3f(0);if(color.a>0){rgb=color.rgb/color.a;}
     return mix(color,vec4f(clamp(rgb+vec3f(noise),vec3f(0),vec3f(1))*color.a,color.a),u.p1.y);
   }
+  var base=textureSampleLevel(original,linearSampler,uv,0);
+  if(u.mode.z==1u){base=canonicalSource(base);}
   return mix(base,color,u.p0.x);
+}
+fn tapFloat(uv:vec2f)->vec4f {
+  let halfTexel=vec2f(.5)/u.extent.xy;
+  return textureSampleLevel(pixels,linearSampler,clamp(uv,halfTexel,vec2f(1)-halfTexel),0);
+}
+@fragment fn fragmentKawaseBloom(@builtin(position) position:vec4f)->@location(0) vec4f {
+  let uv=position.xy/u.extent.xy;
+  let d=vec2f(u.p0.x)/u.extent.zw;
+  let raw=(tapFloat(uv+vec2f(-d.x,-d.y))+tapFloat(uv+vec2f(d.x,-d.y))+tapFloat(uv+vec2f(-d.x,d.y))+tapFloat(uv+d))*.25;
+  let color=vec4f(unpack2x16float(pack2x16float(raw.rg)),unpack2x16float(pack2x16float(raw.ba)));
+  var base=textureSampleLevel(original,linearSampler,uv,0);
+  if(u.mode.z==1u){base=canonicalSource(base);}
+  let rgb=clamp(base.rgb+color.rgb*u.p0.y,vec3f(0),vec3f(1));
+  let alpha=max(base.a,max(max(rgb.r,rgb.g),rgb.b));
+  return mix(base,vec4f(rgb,alpha),u.p0.z);
 }`;

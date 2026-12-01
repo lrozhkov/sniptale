@@ -89,6 +89,26 @@ function hasRiffWebpSignature(bytes: Uint8Array): boolean {
   );
 }
 
+/** Reads the VP8L chunk only. Callers admit the container and apply their raster limits. */
+export function readCompactVp8lDimensions(
+  bytes: Uint8Array
+): { width: number; height: number } | null {
+  if (
+    bytes.length >= 25 &&
+    bytes[12] === 0x56 &&
+    bytes[13] === 0x50 &&
+    bytes[14] === 0x38 &&
+    bytes[15] === 0x4c &&
+    bytes[20] === 0x2f
+  ) {
+    return {
+      height: 1 + ((bytes[22]! >> 6) | (bytes[23]! << 2) | ((bytes[24]! & 0x0f) << 10)),
+      width: 1 + bytes[21]! + ((bytes[22]! & 0x3f) << 8),
+    };
+  }
+  return null;
+}
+
 function readWebpDimensions(bytes: Uint8Array): WebSnapshotImageDimensions | null {
   if (!hasRiffWebpSignature(bytes)) return null;
   const chunk = String.fromCharCode(...bytes.slice(12, 16));
@@ -110,13 +130,7 @@ function readWebpDimensions(bytes: Uint8Array): WebSnapshotImageDimensions | nul
       width: readUint16LittleEndian(bytes, 26) & 0x3fff,
     };
   }
-  if (chunk === 'VP8L' && bytes.length >= 25 && bytes[20] === 0x2f) {
-    return {
-      height: 1 + ((bytes[22]! >> 6) | (bytes[23]! << 2) | ((bytes[24]! & 0x0f) << 10)),
-      width: 1 + bytes[21]! + ((bytes[22]! & 0x3f) << 8),
-    };
-  }
-  return null;
+  return chunk === 'VP8L' ? readCompactVp8lDimensions(bytes) : null;
 }
 
 function skipGifSubBlocks(bytes: Uint8Array, start: number): number | null {

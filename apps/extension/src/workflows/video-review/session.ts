@@ -77,6 +77,7 @@ import {
   replayReviewHistory,
   reviewDocumentBaseline,
 } from '../../features/video/review/document';
+import { getAdmittedReviewOperation } from '../../features/video/review/validation';
 
 type BufferCapture = { version: number; snapshot: VideoWorkspaceSnapshot };
 type BufferAttempt = {
@@ -182,8 +183,14 @@ class VideoReviewSession {
     private original: VideoWorkspaceOpening['original']
   ) {
     this.initial = this.consumeCheckpointAcknowledgement(this.initial);
+    const snapshot = structuredClone(this.initial);
+    const { history, source } = this.initial.workspace;
+    for (const [index, operation] of history.entries()) {
+      const admitted = getAdmittedReviewOperation(operation, source.duration);
+      if (admitted) snapshot.workspace.history[index] = admitted;
+    }
     this.state = {
-      snapshot: structuredClone(this.initial),
+      snapshot,
       document: projectReviewWorkspace(this.initial),
       autosaveEnabled: true,
       saving: false,
@@ -807,6 +814,7 @@ class VideoReviewSession {
         const snapshot = this.consumeCheckpointAcknowledgement(
           await this.deps.commitVideoWorkspace({
             ...reviewWriteIdentity(this.state.snapshot),
+            expectedGeneration: this.state.snapshot.workspace.generation,
             operation,
           })
         );
@@ -845,6 +853,7 @@ class VideoReviewSession {
             () =>
               commitReviewWorkspace(this.deps, {
                 ...reviewWriteIdentity(this.state.snapshot),
+                expectedGeneration: this.state.snapshot.workspace.generation,
                 operation,
               }),
             {
@@ -995,6 +1004,7 @@ class VideoReviewSession {
           throw new Error('Review draft is unavailable.');
         return commitReviewWorkspace(this.deps, {
           ...reviewWriteIdentity(this.state.snapshot),
+          expectedGeneration: this.state.snapshot.workspace.generation,
           operation: captured,
           ...(consumeDraft ? { consumeDraftRevision: this.state.snapshot.draft!.revision } : {}),
         });
@@ -1165,6 +1175,7 @@ class VideoReviewSession {
       const snapshot = this.consumeCheckpointAcknowledgement(
         await this.deps.commitVideoWorkspace({
           ...reviewWriteIdentity(this.state.snapshot),
+          expectedGeneration: this.state.snapshot.workspace.generation,
           operation: captured,
         })
       );

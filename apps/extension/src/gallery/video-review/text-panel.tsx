@@ -1,7 +1,13 @@
+import { HistoryCheckbox } from './action-history-list';
 import { TextDocument } from '../../ui/text-document';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Download,
+  EyeOff,
+  ListChecks,
+  LocateFixed,
   Plus,
   SlidersHorizontal,
   Trash2,
@@ -10,6 +16,7 @@ import {
   Pencil,
   Play,
   Scissors,
+  X,
 } from 'lucide-react';
 import { ReviewTextSubtitlesForm } from './text-subtitles-panel';
 import { ReviewTextVoiceForm } from './text-voice-panel';
@@ -25,17 +32,31 @@ import {
   type ReviewTextFilters,
   type useReviewText,
 } from './use-review-text';
-import type { ReviewVoiceTextSnapshot } from '../../features/video/review/text-document';
-import { ReviewTextPhrase } from './speech-phrase';
+import {
+  reviewVoiceTextStatus,
+  type ReviewTextFragment,
+  type ReviewVoiceTextSnapshot,
+} from '../../features/video/review/text-document';
+import {
+  ReviewTextFragmentDrawer,
+  ReviewTextFragmentEditorContent,
+  type FragmentVoiceStatus,
+} from './text-fragment-drawer';
+import { ReviewInspectorDetailDrawer } from './preset-drawer';
+import type { ReviewTextSelection } from './speech-phrase';
+import { useReviewTrackListVisible } from './track-workspace';
+import { formatSpeechTime } from './speech-audition';
 import {
   ReviewButton,
   reviewDeleteButtonClassName,
   reviewSelectFieldClassName,
   reviewTextButtonClassName,
 } from './controls';
-import { translate } from '../../platform/i18n';
+import { formatNumber, translate, useAppLocale } from '../../platform/i18n';
+import './text-panel.css';
 
 const buttonClass = `${reviewTextButtonClassName} !h-auto min-h-8! whitespace-normal text-left`;
+const SPLIT_BREAKPOINT_PX = 524;
 
 const emptyTextFilters: ReviewTextFilters = {
   query: '',
@@ -61,24 +82,36 @@ const textVisibility = [
   { value: 'hidden', messageKey: 'gallery.videoReview.textFragmentHidden' },
 ] as const;
 
-/** The one track document reuses phrase cards and the history search/filter pattern. */
+type DrawerReturnTarget =
+  | { kind: 'row'; id: string }
+  | { kind: 'document-edit'; id: string }
+  | { kind: 'document-phrase'; id: string }
+  | { kind: 'add' };
+
+/** The one track document pairs Document and List views with a single detail editor or drawer. */
 type TextDocumentPanelProps = {
   editor: ReturnType<typeof useReviewText>;
   snapshots: readonly ReviewVoiceTextSnapshot[];
   busy: boolean;
   voice?: ReviewTextVoiceAccess | undefined;
   subtitleMainOffset?: number | null;
-  onPlay?:
-    | ((fragment: import('../../features/video/review/text-document').ReviewTextFragment) => void)
-    | undefined;
+  onPlay?: ((fragment: ReviewTextFragment) => void) | undefined;
   canCut?: ((ids: readonly string[]) => boolean) | undefined;
   onCut?: ((ids: readonly string[]) => void) | undefined;
 };
 
 export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
-  const [view, setView] = useState<'document' | 'cards'>('document');
+  const locale = useAppLocale();
+  const [view, setView] = useState<'document' | 'list'>('document');
+  const [wide, setWide] = useState(false);
+  const [phraseSelection, setPhraseSelection] = useState<{
+    fragmentId: string;
+    start: number;
+    end: number;
+  } | null>(null);
+  const listVisible = useReviewTrackListVisible();
   const voiceMode = useReviewTextFormMode<HTMLElement>();
-  const list = useReviewTextDocumentList(props);
+  const list = useReviewTextDocumentList(props, view);
   const {
     filters,
     setFilters,
@@ -93,173 +126,762 @@ export function ReviewTextDocumentPanel(props: TextDocumentPanelProps) {
     query,
     filtered,
   } = list;
+
+  useLayoutEffect(() => {
+    if (!listVisible) return;
+    const node = voiceMode.root.current;
+    if (!node) return;
+    const measure = () => {
+      const width = node.getBoundingClientRect().width || node.clientWidth;
+      if (width > 0) setWide(width >= SPLIT_BREAKPOINT_PX);
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [listVisible, voiceMode.root]);
+
+  const voiceStatusById = useMemo(() => {
+    const byId = new Map(fragments.map((fragment) => [fragment.id, fragment]));
+    const statuses = new Map<string, FragmentVoiceStatus>();
+    for (const snapshot of props.snapshots) {
+      const state = reviewVoiceTextStatus(byId.get(snapshot.textId), snapshot);
+      const current = statuses.get(snapshot.textId);
+      if (state === 'text-changed' || state === 'timing-changed') {
+        statuses.set(snapshot.textId, 'changed');
+      } else if (state === 'current' && current !== 'changed') {
+        statuses.set(snapshot.textId, 'current');
+      }
+    }
+    return statuses;
+  }, [fragments, props.snapshots]);
+
+  const openedIndex = list.opened
+    ? fragments.findIndex((fragment) => fragment.id === list.opened)
+    : -1;
+  const openedFragment = fragments[openedIndex];
+  const stepList = useMemo(() => {
+    if (!openedFragment) return query.found;
+    return query.found.some((item) => item.id === openedFragment.id) ? query.found : fragments;
+  }, [fragments, openedFragment, query.found]);
+  const stepIndex = openedFragment
+    ? stepList.findIndex((item) => item.id === openedFragment.id)
+    : -1;
+  const stepTo = (target: ReviewTextFragment | undefined, nextIndex: number) => {
+    if (!target) return;
+    props.editor.endTyping();
+    returnPhraseOp.current = null;
+    if (view === 'list' && nextIndex >= limit) {
+      setLimit(Math.ceil((nextIndex + 1) / 50) * 50);
+    }
+    list.step(target.id);
+  };
+  const onPrevious =
+    stepIndex > 0 ? () => stepTo(stepList[stepIndex - 1], stepIndex - 1) : undefined;
+  const onNext =
+    stepIndex >= 0 && stepIndex < stepList.length - 1
+      ? () => stepTo(stepList[stepIndex + 1], stepIndex + 1)
+      : undefined;
+
+  const returnPhraseOp = useRef<{ fragmentId: string; kind: 'voice' | 'rewrite' } | null>(null);
+  const openFragmentOperation = (fragment: ReviewTextFragment, kind: 'voice' | 'rewrite') => {
+    props.editor.endTyping();
+    list.clearFocus();
+    returnPhraseOp.current = { fragmentId: fragment.id, kind };
+    voiceMode.open(
+      [fragment.id],
+      kind === 'voice' ? `fragment:${fragment.id}` : `rewrite:${fragment.id}`,
+      kind,
+      false,
+      fragment.id
+    );
+  };
+
   const form = reviewTextDocumentForm(props, voiceMode);
-  if (form) return form;
+  const { clearReturnKey } = voiceMode;
+  const openedFragmentId = openedFragment?.id ?? null;
+  useEffect(() => {
+    setPhraseSelection((current) =>
+      current && current.fragmentId === openedFragmentId ? current : null
+    );
+  }, [openedFragmentId]);
+  const openedTextSelection =
+    openedFragment && phraseSelection?.fragmentId === openedFragment.id
+      ? { start: phraseSelection.start, end: phraseSelection.end }
+      : undefined;
+  const onOpenedTextSelectionChange = useCallback(
+    (selection: ReviewTextSelection) => {
+      if (!openedFragmentId) return;
+      setPhraseSelection((current) =>
+        current &&
+        current.fragmentId === openedFragmentId &&
+        current.start === selection.start &&
+        current.end === selection.end
+          ? current
+          : { fragmentId: openedFragmentId, start: selection.start, end: selection.end }
+      );
+    },
+    [openedFragmentId]
+  );
+  const onOperationTriggerRef = useCallback(
+    (kind: 'voice' | 'rewrite', node: HTMLButtonElement | null) => {
+      const pending = returnPhraseOp.current;
+      if (
+        form ||
+        !pending ||
+        !node ||
+        pending.kind !== kind ||
+        openedFragmentId !== pending.fragmentId ||
+        !node.isConnected ||
+        node.disabled ||
+        node.closest('[inert],[hidden],[aria-hidden="true"]')
+      ) {
+        return;
+      }
+      node.focus({ preventScroll: true });
+      if (node.ownerDocument.activeElement === node) {
+        returnPhraseOp.current = null;
+        clearReturnKey();
+      }
+    },
+    [clearReturnKey, form, openedFragmentId]
+  );
+  const restoreOperationFocus = useCallback(() => {
+    const resolved = voiceMode.restoreFocus();
+    if (resolved && returnPhraseOp.current) {
+      const expected =
+        returnPhraseOp.current.kind === 'voice'
+          ? `fragment:${returnPhraseOp.current.fragmentId}`
+          : `rewrite:${returnPhraseOp.current.fragmentId}`;
+      if (resolved.dataset['textVoiceTrigger'] === expected) {
+        returnPhraseOp.current = null;
+      }
+    }
+    return resolved;
+  }, [voiceMode]);
+  const sourceFragmentIndex = voiceMode.sourceFragmentId
+    ? fragments.findIndex((fragment) => fragment.id === voiceMode.sourceFragmentId)
+    : -1;
+  const operationParentTitle =
+    sourceFragmentIndex >= 0
+      ? `${translate('gallery.videoReview.textFragment')} ${formatNumber(sourceFragmentIndex + 1, {}, locale)}`
+      : translate('gallery.videoReview.trackTab');
+
+  const countLabel = translate('gallery.videoReview.textFragmentCount')
+    .replace('{found}', String(query.found.length))
+    .replace('{total}', String(fragments.length));
+  const compactCount = filtered
+    ? `${query.found.length.toLocaleString(locale)} / ${fragments.length.toLocaleString(locale)}`
+    : fragments.length.toLocaleString(locale);
+
+  const restoreDrawerFocus = () => {
+    const container = voiceMode.root.current;
+    if (!container) return null;
+    const target = list.returnTarget.current;
+    if (target?.kind === 'row') {
+      const rowOpen = [...container.querySelectorAll<HTMLElement>('[data-text-open]')].find(
+        (node) => node.dataset['textOpen'] === target.id
+      );
+      if (rowOpen) return rowOpen;
+    }
+    if (target?.kind === 'document-phrase') {
+      const phraseNode = [...container.querySelectorAll<HTMLElement>('[data-text-phrase-id]')].find(
+        (node) => node.dataset['textPhraseId'] === target.id
+      );
+      if (phraseNode) return phraseNode;
+    }
+    if (target?.kind === 'document-edit') {
+      const editButton = container.querySelector<HTMLElement>('[data-text-document-edit]');
+      if (editButton && !(editButton instanceof HTMLButtonElement && editButton.disabled)) {
+        return editButton;
+      }
+      const phraseNode = [...container.querySelectorAll<HTMLElement>('[data-text-phrase-id]')].find(
+        (node) => node.dataset['textPhraseId'] === target.id
+      );
+      if (phraseNode) return phraseNode;
+    }
+    if (target?.kind === 'add' && openedFragment) {
+      const rowOpen = [...container.querySelectorAll<HTMLElement>('[data-text-open]')].find(
+        (node) => node.dataset['textOpen'] === openedFragment.id
+      );
+      if (rowOpen) return rowOpen;
+    }
+    if (openedFragment) {
+      if (view === 'document') {
+        const phraseNode = [
+          ...container.querySelectorAll<HTMLElement>('[data-text-phrase-id]'),
+        ].find((node) => node.dataset['textPhraseId'] === openedFragment.id);
+        if (phraseNode) return phraseNode;
+      } else {
+        const rowOpen = [...container.querySelectorAll<HTMLElement>('[data-text-open]')].find(
+          (node) => node.dataset['textOpen'] === openedFragment.id
+        );
+        if (rowOpen) return rowOpen;
+      }
+    }
+    return (
+      container.querySelector<HTMLElement>('[data-text-add-trigger]:not(:disabled)') ??
+      container.querySelector<HTMLElement>(
+        'button:not(:disabled), input:not(:disabled):not([type="checkbox"])'
+      )
+    );
+  };
+
+  const handleAdd = () => {
+    returnPhraseOp.current = null;
+    list.returnTarget.current = { kind: 'add' };
+    setFilters(emptyTextFilters);
+    props.editor.add(false);
+  };
+
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const errorMessage = textDocumentErrorMessage(props.editor.error);
+  const showDocumentBar = view === 'document' && query.eligible.length > 0;
+  const showListBatchBar = view === 'list' && batch;
+  const hasSelectionBar = showDocumentBar || showListBatchBar;
+  const splitSelectionSummary =
+    query.eligible.length >= 2
+      ? translate('gallery.videoReview.speechBatchSelected').replace(
+          '{count}',
+          String(query.eligible.length)
+        ) +
+        (query.hidden > 0
+          ? ` · ${translate('gallery.videoReview.textSelectionHiddenCount').replace(
+              '{count}',
+              String(query.hidden)
+            )}`
+          : '')
+      : '';
+  const prevShowDocumentBar = useRef(showDocumentBar);
+
+  useLayoutEffect(() => {
+    const appeared = !prevShowDocumentBar.current && showDocumentBar;
+    prevShowDocumentBar.current = showDocumentBar;
+    if (!appeared || view !== 'document' || !list.selected.length) return;
+    const body = bodyRef.current;
+    if (!body) return;
+    const activeId = list.selected[list.selected.length - 1];
+    if (!activeId) return;
+    const target = [...body.querySelectorAll<HTMLElement>('[data-text-phrase-id]')].find(
+      (node) => node.dataset['textPhraseId'] === activeId
+    );
+    if (!target) return;
+    const bodyRect = body.getBoundingClientRect();
+    const phraseRect = target.getBoundingClientRect();
+    if (phraseRect.bottom > bodyRect.bottom) {
+      const overflow = Math.ceil(phraseRect.bottom - bodyRect.bottom + 8);
+      const maxShift = Math.max(0, Math.floor(phraseRect.top - bodyRect.top));
+      const delta = Math.min(overflow, maxShift);
+      if (delta > 0) body.scrollTop += delta;
+    }
+  }, [showDocumentBar, view, list.selected]);
+
+  const fragmentEditorProps = openedFragment
+    ? ({
+        fragment: openedFragment,
+        next: fragments[openedIndex + 1],
+        editor: props.editor,
+        busy: props.busy,
+        voice: props.voice,
+        voiceStatus: voiceStatusById.get(openedFragment.id) ?? 'none',
+        errorMessage,
+        focus: list.focusRequest?.id === openedFragment.id,
+        focusRevision: list.focusRequest?.revision,
+        textSelection: openedTextSelection,
+        onTextSelectionChange: onOpenedTextSelectionChange,
+        onOpenOperation: (kind: 'voice' | 'rewrite') => openFragmentOperation(openedFragment, kind),
+        onOperationTriggerRef,
+      } satisfies React.ComponentProps<typeof ReviewTextFragmentEditorContent>)
+    : null;
   return (
     <section
       ref={voiceMode.root}
       data-ui="gallery.videoReview.textDocument"
-      className="min-w-0 space-y-2"
+      data-layout={wide ? 'split' : 'single'}
+      className="review-text-panel isolate"
       onKeyDown={(event) => event.stopPropagation()}
     >
-      <div className="flex min-w-0 items-center gap-1">
-        <ReviewSearchField
-          query={filters.query}
-          label={translate('gallery.videoReview.textFragmentSearch')}
-          onChange={(query) => {
-            setFilters((current) => ({ ...current, query }));
-            setLimit(50);
-          }}
-        />
-        <ContentToolbarButton
-          tone="utility"
-          size="compact"
-          active={showFilters}
-          className="review-history-filter-toggle"
-          aria-description={
-            filtered ? translate('gallery.videoReview.historyFiltersActive') : undefined
-          }
-          aria-expanded={showFilters}
-          aria-label={translate('gallery.videoReview.textFragmentFilters')}
-          onClick={() => setShowFilters((value) => !value)}
-        >
-          <SlidersHorizontal size={16} aria-hidden="true" />
-          {filtered ? <span className="review-history-filter-dot" aria-hidden="true" /> : null}
-        </ContentToolbarButton>
-        <TextDocumentCommands
-          props={props}
-          mode={voiceMode}
-          fragments={fragments}
-          onAdd={() => {
-            setFilters(emptyTextFilters);
-            props.editor.add(false);
-          }}
-        />
-      </div>
-      <div
-        data-ui="text-document.commands"
-        className="sticky top-0 z-10 space-y-1 bg-[rgb(from_var(--sniptale-color-surface-panel)_r_g_b_/_1)] py-1"
-      >
-        <SegmentedRow
-          label={translate('gallery.videoReview.textView')}
-          ariaLabel={translate('gallery.videoReview.textView')}
-          value={view}
-          options={[
-            { value: 'document', label: translate('gallery.videoReview.textViewDocument') },
-            { value: 'cards', label: translate('gallery.videoReview.textViewCards') },
-          ]}
-          onChange={(value: 'document' | 'cards') => {
-            props.editor.endTyping();
-            setView(value);
-          }}
-        />
-        {view === 'document' && <TextDocumentContext props={props} list={list} mode={voiceMode} />}
-      </div>
-      <p className="text-xs text-[var(--sniptale-color-text-muted)]">
-        {translate('gallery.videoReview.textFragmentCount')
-          .replace('{found}', String(query.found.length))
-          .replace('{total}', String(fragments.length))}
-      </p>
-      {showFilters && <TextDocumentFilters filters={filters} onChange={setFilters} />}
-      {view === 'cards' && (
-        <TextDocumentBatchActions
-          batch={batch}
-          setBatch={setBatch}
-          setSelected={setSelected}
-          query={query}
-          busy={props.busy}
-          remove={props.editor.remove}
-          onVoice={props.voice ? (ids) => voiceMode.open(ids, 'batch') : undefined}
-          onRewrite={
-            props.voice ? (ids) => voiceMode.open(ids, 'rewrite:batch', 'rewrite') : undefined
-          }
-          onSubtitles={(ids) => voiceMode.open(ids, 'subtitles:batch', 'subtitles')}
-        />
-      )}
-      {props.editor.error && (
-        <p role="alert" className="text-xs">
-          {textDocumentErrorMessage(props.editor.error)}
-        </p>
-      )}
-      {!query.found.length && (
-        <div className="space-y-1 text-xs">
-          <p>{translate('gallery.videoReview.textFragmentEmpty')}</p>
-          {filtered && (
-            <ReviewButton
-              label={translate('gallery.videoReview.textFragmentResetFilters')}
-              className={buttonClass}
-              onClick={() => setFilters(emptyTextFilters)}
+      <div className="review-text-master">
+        <div className="review-text-chrome">
+          <div className="review-text-search-row">
+            <ReviewSearchField
+              query={filters.query}
+              label={translate('gallery.videoReview.textFragmentSearch')}
+              onChange={(query) => {
+                setFilters((current) => ({ ...current, query }));
+                setLimit(50);
+              }}
+            />
+            <ContentToolbarButton
+              tone="utility"
+              size="compact"
+              active={showFilters}
+              className="review-history-filter-toggle"
+              aria-description={
+                filtered ? translate('gallery.videoReview.historyFiltersActive') : undefined
+              }
+              aria-expanded={showFilters}
+              aria-label={translate('gallery.videoReview.textFragmentFilters')}
+              onClick={() => setShowFilters((value) => !value)}
             >
-              {translate('gallery.videoReview.textFragmentResetFilters')}
+              <SlidersHorizontal size={16} aria-hidden="true" />
+              {filtered ? <span className="review-history-filter-dot" aria-hidden="true" /> : null}
+            </ContentToolbarButton>
+            <TextDocumentCommands
+              props={props}
+              mode={voiceMode}
+              fragments={fragments}
+              onAdd={handleAdd}
+            />
+          </div>
+          <div data-ui="text-document.commands" className="review-text-view-strip">
+            <SegmentedRow
+              columns={2}
+              ariaLabel={translate('gallery.videoReview.textView')}
+              value={view}
+              options={[
+                { value: 'document', label: translate('gallery.videoReview.textViewDocument') },
+                { value: 'list', label: translate('gallery.videoReview.textViewList') },
+              ]}
+              onChange={(value: 'document' | 'list') => {
+                props.editor.endTyping();
+                setView(value);
+              }}
+            />
+            <span
+              className="review-text-count"
+              aria-label={countLabel}
+              title={countLabel}
+              aria-live="polite"
+            >
+              {compactCount}
+            </span>
+            {view === 'list' && (
+              <ContentToolbarButton
+                type="button"
+                tone="utility"
+                size="compact"
+                active={batch}
+                aria-pressed={batch}
+                aria-label={translate('gallery.videoReview.speechBatch')}
+                title={translate('gallery.videoReview.speechBatch')}
+                disabled={props.busy || !fragments.length}
+                onClick={() => setBatch((value) => !value)}
+              >
+                <ListChecks size={16} aria-hidden="true" />
+              </ContentToolbarButton>
+            )}
+          </div>
+        </div>
+
+        <div ref={bodyRef} className="review-text-body">
+          {showFilters && (
+            <TextDocumentFilters
+              filters={filters}
+              filtered={filtered}
+              onChange={setFilters}
+              onReset={() => setFilters(emptyTextFilters)}
+            />
+          )}
+          {errorMessage && !openedFragment && (
+            <p role="alert" className="review-text-form-alert">
+              {errorMessage}
+            </p>
+          )}
+          {!query.found.length && (
+            <div className="review-text-empty">
+              <p>
+                {translate(
+                  fragments.length === 0
+                    ? 'gallery.videoReview.textEmptyTrack'
+                    : 'gallery.videoReview.textFragmentEmpty'
+                )}
+              </p>
+              {filtered ? (
+                <ReviewButton
+                  label={translate('gallery.videoReview.textFragmentResetFilters')}
+                  className={buttonClass}
+                  onClick={() => setFilters(emptyTextFilters)}
+                >
+                  {translate('gallery.videoReview.textFragmentResetFilters')}
+                </ReviewButton>
+              ) : (
+                props.editor.projection.resultDuration > 0 && (
+                  <ReviewButton
+                    label={translate('gallery.videoReview.textFragmentAdd')}
+                    className={buttonClass}
+                    disabled={props.busy}
+                    onClick={handleAdd}
+                  >
+                    <Plus size={14} aria-hidden="true" />
+                    <span>{translate('gallery.videoReview.textFragmentAdd')}</span>
+                  </ReviewButton>
+                )
+              )}
+            </div>
+          )}
+          {view === 'document' && query.found.length > 0 && (
+            <div className="review-text-document-surface">
+              <TextDocument
+                appearance="track"
+                keyboardMode="roving"
+                label={translate('gallery.videoReview.textViewDocument')}
+                phrases={query.found.map((fragment) => ({
+                  id: fragment.id,
+                  text: fragment.text || translate('gallery.videoReview.speechText'),
+                }))}
+                selectedIds={list.selected}
+                onSelection={(ids) => {
+                  setSelected(ids);
+                  if (wide && ids.length === 1 && ids[0]) {
+                    list.syncOpened(ids[0]);
+                  }
+                }}
+                onActivate={(id) => {
+                  const fragment = fragments.find((item) => item.id === id);
+                  if (fragment) props.editor.jump(fragment);
+                }}
+                onEdit={(id) => {
+                  returnPhraseOp.current = null;
+                  list.open(id, { kind: 'document-phrase', id });
+                }}
+              />
+            </div>
+          )}
+          {view === 'list' && query.found.length > 0 && (
+            <div className="review-text-list" data-ui="gallery.videoReview.textList">
+              {query.found.slice(0, limit).map((fragment) => {
+                const index = fragments.findIndex((item) => item.id === fragment.id);
+                const playhead = props.editor.playhead(fragment);
+                return (
+                  <ReviewTextListRow
+                    key={fragment.id}
+                    fragment={fragment}
+                    index={index}
+                    batch={batch}
+                    selected={list.selected.includes(fragment.id)}
+                    active={list.opened === fragment.id}
+                    playing={playhead >= fragment.start && playhead < fragment.end}
+                    voiceStatus={voiceStatusById.get(fragment.id) ?? 'none'}
+                    busy={props.busy}
+                    onOpen={() => {
+                      returnPhraseOp.current = null;
+                      list.open(fragment.id, { kind: 'row', id: fragment.id });
+                    }}
+                    onSelect={() => list.toggleSelected(fragment.id)}
+                    onJump={() => props.editor.jump(fragment)}
+                  />
+                );
+              })}
+            </div>
+          )}
+          {view === 'list' && query.found.length > limit && (
+            <ReviewButton
+              label={translate('gallery.videoReview.textFragmentMore')}
+              className={buttonClass}
+              onClick={() => setLimit((current) => current + 50)}
+            >
+              {translate('gallery.videoReview.textFragmentMore')}
             </ReviewButton>
           )}
         </div>
+
+        {(showDocumentBar || showListBatchBar) && (
+          <footer className="review-text-selection-bar">
+            {showDocumentBar ? (
+              <TextDocumentContext props={props} list={list} mode={voiceMode} wide={wide} />
+            ) : (
+              <TextDocumentBatchActions
+                setSelected={setSelected}
+                query={query}
+                busy={props.busy}
+                remove={props.editor.remove}
+                onVoice={props.voice ? (ids) => voiceMode.open(ids, 'batch') : undefined}
+                onRewrite={
+                  props.voice ? (ids) => voiceMode.open(ids, 'rewrite:batch', 'rewrite') : undefined
+                }
+                onSubtitles={(ids) => voiceMode.open(ids, 'subtitles:batch', 'subtitles')}
+              />
+            )}
+          </footer>
+        )}
+      </div>
+
+      {wide && (
+        <aside className="review-text-detail-pane" data-ui="gallery.videoReview.textSplitDetail">
+          {openedFragment ? (
+            <>
+              <header className="review-text-detail-header">
+                <h3 className="review-text-detail-title">
+                  {translate('gallery.videoReview.textFragment')}{' '}
+                  {formatNumber(openedIndex + 1, {}, locale)}
+                </h3>
+                <div
+                  className="review-detail-nav"
+                  role="group"
+                  aria-label={translate('gallery.videoReview.textTrack')}
+                >
+                  <ContentToolbarButton
+                    type="button"
+                    tone="utility"
+                    size="compact"
+                    className="review-detail-nav-button"
+                    aria-label={translate('gallery.videoReview.focusKeyPrev')}
+                    title={translate('gallery.videoReview.focusKeyPrev')}
+                    disabled={!onPrevious}
+                    onClick={onPrevious}
+                  >
+                    <ChevronLeft size={18} aria-hidden="true" />
+                  </ContentToolbarButton>
+                  <ContentToolbarButton
+                    type="button"
+                    tone="utility"
+                    size="compact"
+                    className="review-detail-nav-button"
+                    aria-label={translate('gallery.videoReview.focusKeyNext')}
+                    title={translate('gallery.videoReview.focusKeyNext')}
+                    disabled={!onNext}
+                    onClick={onNext}
+                  >
+                    <ChevronRight size={18} aria-hidden="true" />
+                  </ContentToolbarButton>
+                  <ContentToolbarButton
+                    type="button"
+                    tone="utility"
+                    size="compact"
+                    aria-label={translate('gallery.videoReview.textPhraseBack')}
+                    title={translate('gallery.videoReview.textPhraseBack')}
+                    onClick={() => {
+                      props.editor.endTyping();
+                      returnPhraseOp.current = null;
+                      const target = restoreDrawerFocus();
+                      list.close();
+                      target?.focus({ preventScroll: true });
+                    }}
+                  >
+                    <X size={16} aria-hidden="true" />
+                  </ContentToolbarButton>
+                </div>
+              </header>
+              <div className="review-text-detail-scroll">
+                {fragmentEditorProps && (
+                  <ReviewTextFragmentEditorContent {...fragmentEditorProps} />
+                )}
+              </div>
+            </>
+          ) : query.eligible.length >= 2 ? (
+            <div className="review-text-detail-empty">
+              {!hasSelectionBar && (
+                <p className="review-text-detail-count" role="status">
+                  {splitSelectionSummary}
+                </p>
+              )}
+              <div
+                className="review-text-detail-empty-actions"
+                role="group"
+                aria-label={splitSelectionSummary}
+              >
+                {props.voice && (
+                  <ReviewButton
+                    data-text-voice-trigger="split:voice"
+                    label={translate('gallery.videoReview.speechGenerateSelected')}
+                    className={buttonClass}
+                    disabled={props.busy}
+                    onClick={() => voiceMode.open(query.eligible, 'split:voice')}
+                  >
+                    <Volume2 size={14} aria-hidden="true" />
+                    <span>{translate('gallery.videoReview.speechGenerateSelected')}</span>
+                  </ReviewButton>
+                )}
+                {props.voice && (
+                  <ReviewButton
+                    data-text-voice-trigger="split:rewrite"
+                    label={translate('gallery.videoReview.textRewriteSelected')}
+                    className={buttonClass}
+                    disabled={props.busy}
+                    onClick={() => voiceMode.open(query.eligible, 'split:rewrite', 'rewrite')}
+                  >
+                    <WandSparkles size={14} aria-hidden="true" />
+                    <span>{translate('gallery.videoReview.textRewriteSelected')}</span>
+                  </ReviewButton>
+                )}
+                <ReviewButton
+                  data-text-voice-trigger="split:subtitles"
+                  label={translate('gallery.videoReview.subtitlesSelected')}
+                  className={buttonClass}
+                  disabled={props.busy}
+                  onClick={() => voiceMode.open(query.eligible, 'split:subtitles', 'subtitles')}
+                >
+                  <Download size={14} aria-hidden="true" />
+                  <span>{translate('gallery.videoReview.subtitlesSelected')}</span>
+                </ReviewButton>
+                <ReviewButton
+                  label={translate('gallery.videoReview.textFragmentDelete')}
+                  className={reviewDeleteButtonClassName}
+                  disabled={props.busy}
+                  onClick={() => props.editor.remove(query.eligible)}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  <span>{translate('gallery.videoReview.textFragmentDelete')}</span>
+                </ReviewButton>
+              </div>
+            </div>
+          ) : null}
+        </aside>
       )}
-      {view === 'document' && (
-        <>
-          <TextDocument
-            label={translate('gallery.videoReview.textViewDocument')}
-            phrases={query.found.map((fragment) => ({
-              id: fragment.id,
-              text: fragment.text || translate('gallery.videoReview.speechText'),
-            }))}
-            selectedIds={list.selected}
-            onSelection={setSelected}
-            onActivate={(id) => {
-              const fragment = fragments.find((item) => item.id === id);
-              if (fragment) props.editor.jump(fragment);
-            }}
-          />
-        </>
-      )}
-      {query.found.map((fragment, foundIndex) => {
-        const index = fragments.findIndex((item) => item.id === fragment.id);
-        return (
-          <ReviewTextPhrase
-            key={fragment.id}
-            documentView={view === 'document'}
-            visible={view === 'cards' && foundIndex < limit}
-            fragment={fragment}
-            next={fragments[index + 1]}
-            index={index}
-            editor={props.editor}
-            expanded={list.opened === fragment.id}
-            selected={list.selected.includes(fragment.id)}
-            batch={batch}
-            focus={props.editor.createdId === fragment.id || list.focus.id === fragment.id}
-            focusRevision={list.focus.revision}
-            busy={props.busy}
-            limit={
-              fragment.timeDomain === 'source'
-                ? props.editor.projection.duration
-                : props.editor.projection.resultDuration
+
+      {listVisible && form ? (
+        <ReviewInspectorDetailDrawer
+          dataUi="gallery.videoReview.textOperationDrawer"
+          parentTitle={operationParentTitle}
+          backLabel={translate('gallery.videoReview.textVoiceBack')}
+          title={translate(
+            voiceMode.kind === 'voice'
+              ? 'gallery.videoReview.speechSynthesis'
+              : voiceMode.kind === 'rewrite'
+                ? 'gallery.videoReview.textRewriteTitle'
+                : 'gallery.videoReview.subtitlesFileTitle'
+          )}
+          onBack={() => {
+            if (voiceMode.kind === 'voice' && props.voice?.context) {
+              props.voice.context.beforeAction(voiceMode.close);
+            } else {
+              voiceMode.close();
             }
-            onToggle={() => list.toggleOpened(fragment.id)}
-            onSelect={() => list.toggleSelected(fragment.id)}
-            onJump={() => props.editor.jump(fragment)}
-            actions={
-              view === 'cards' &&
-              props.voice && (
-                <TextPhraseVoiceActions fragment={fragment} busy={props.busy} mode={voiceMode} />
-              )
-            }
-          />
-        );
-      })}
-      {view === 'cards' && query.found.length > limit && (
-        <ReviewButton
-          label={translate('gallery.videoReview.textFragmentMore')}
-          className={buttonClass}
-          onClick={() => setLimit((current) => current + 50)}
+          }}
+          onRelease={voiceMode.close}
+          restoreFocus={restoreOperationFocus}
+          restoreOnRemoval
         >
-          {translate('gallery.videoReview.textFragmentMore')}
-        </ReviewButton>
-      )}
+          {form}
+        </ReviewInspectorDetailDrawer>
+      ) : listVisible && !wide && fragmentEditorProps ? (
+        <ReviewTextFragmentDrawer
+          {...fragmentEditorProps}
+          index={openedIndex}
+          onPrevious={onPrevious}
+          onNext={onNext}
+          onClose={() => {
+            returnPhraseOp.current = null;
+            list.close();
+          }}
+          restoreFocus={restoreDrawerFocus}
+        />
+      ) : null}
     </section>
   );
 }
 
-/** The existing exclusive form receiver chooses one operation before the document list renders. */
+/** Compact two-line list row with full-width title, trailing chevron, and separate seek/time. */
+function ReviewTextListRow({
+  fragment,
+  index,
+  batch,
+  selected,
+  active,
+  playing,
+  voiceStatus,
+  busy,
+  onOpen,
+  onSelect,
+  onJump,
+}: {
+  fragment: ReviewTextFragment;
+  index: number;
+  batch: boolean;
+  selected: boolean;
+  active: boolean;
+  playing: boolean;
+  voiceStatus: FragmentVoiceStatus;
+  busy: boolean;
+  onOpen(): void;
+  onSelect(): void;
+  onJump(): void;
+}) {
+  const descriptionId = useId();
+  const editDescriptionId = `${descriptionId}-edit`;
+  const jumpDescriptionId = `${descriptionId}-jump`;
+  const interval = `${formatSpeechTime(fragment.start)}–${formatSpeechTime(fragment.end)}`;
+  const jumpDescription = `${index + 1} · ${interval}`;
+  const exactText = fragment.text || translate('gallery.videoReview.speechText');
+  const displayTitle =
+    fragment.text.replace(/\s+/gu, ' ').trim() || translate('gallery.videoReview.speechText');
+  return (
+    <article
+      className="review-text-row"
+      data-ui="gallery.videoReview.textPhrase"
+      data-text-id={fragment.id}
+      data-selected={selected ? 'true' : undefined}
+      data-active={active ? 'true' : undefined}
+    >
+      {batch && (
+        <HistoryCheckbox
+          label={translate('gallery.videoReview.speechSelectPhrase')}
+          checked={selected}
+          onChange={onSelect}
+          className="review-text-row-check"
+        />
+      )}
+      <div className="review-text-row-body">
+        <button
+          type="button"
+          data-text-open={fragment.id}
+          className="review-text-row-open"
+          disabled={busy}
+          title={exactText}
+          aria-describedby={editDescriptionId}
+          onClick={onOpen}
+        >
+          <span className="review-text-row-title-line">
+            {playing && (
+              <span
+                aria-hidden="true"
+                className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--sniptale-color-accent)]"
+              />
+            )}
+            <span className="review-text-row-title">{displayTitle}</span>
+            {!fragment.showInVideo && (
+              <EyeOff size={12} aria-hidden="true" className="review-text-row-badge" />
+            )}
+            {voiceStatus !== 'none' && (
+              <Volume2
+                size={12}
+                aria-hidden="true"
+                className="review-text-row-badge"
+                data-voice-status={voiceStatus}
+              />
+            )}
+          </span>
+          <ChevronRight size={16} aria-hidden="true" className="review-text-row-chevron" />
+        </button>
+        <span id={editDescriptionId} className="sr-only">
+          {translate('gallery.videoReview.textPhraseEdit')}
+        </span>
+        <div className="review-text-row-meta">
+          <button
+            type="button"
+            className="review-text-row-jump"
+            aria-label={translate('gallery.videoReview.speechJump')}
+            aria-describedby={jumpDescriptionId}
+            title={`${translate('gallery.videoReview.speechJump')} · ${jumpDescription}`}
+            onClick={onJump}
+          >
+            <span className="tabular-nums">{index + 1}</span>
+            <span aria-hidden="true">·</span>
+            <span className="tabular-nums">{interval}</span>
+            <LocateFixed size={12} aria-hidden="true" />
+          </button>
+          <span id={jumpDescriptionId} className="sr-only">
+            {jumpDescription}
+          </span>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+/** One track-wide operation is rendered inside the inspector drawer. */
 function reviewTextDocumentForm(
   props: TextDocumentPanelProps,
   mode: ReturnType<typeof useReviewTextFormMode>
@@ -268,6 +890,7 @@ function reviewTextDocumentForm(
   if (mode.kind === 'subtitles')
     return (
       <ReviewTextSubtitlesForm
+        embeddedHeader
         document={props.editor.document}
         ids={mode.ids}
         wholeDocument={mode.wholeDocument}
@@ -279,6 +902,7 @@ function reviewTextDocumentForm(
   if (!props.voice) return null;
   return mode.kind === 'rewrite' ? (
     <ReviewTextRewriteForm
+      embeddedHeader
       access={props.voice}
       ids={mode.ids}
       wholeDocument={mode.wholeDocument}
@@ -287,6 +911,7 @@ function reviewTextDocumentForm(
     />
   ) : (
     <ReviewTextVoiceForm
+      embeddedHeader
       access={props.voice}
       ids={mode.ids}
       recordingMaximum={reviewTextRecordingMaximum(props.editor, mode.ids[0])}
@@ -311,10 +936,19 @@ function textDocumentErrorMessage(error: ReturnType<typeof useReviewText>['error
 /** Filter controls have no selection or audio-job authority. */
 function TextDocumentFilters(props: {
   filters: ReviewTextFilters;
+  filtered: boolean;
   onChange: React.Dispatch<React.SetStateAction<ReviewTextFilters>>;
+  onReset(): void;
 }) {
   return (
-    <div className="space-y-1">
+    <div className="review-text-filters">
+      {props.filtered && (
+        <div className="review-text-filters-header">
+          <button type="button" className="review-text-filters-reset" onClick={props.onReset}>
+            {translate('gallery.videoReview.textFragmentResetFilters')}
+          </button>
+        </div>
+      )}
       <SelectField
         className={reviewSelectFieldClassName}
         label={translate('gallery.videoReview.textFragmentOrigin')}
@@ -358,15 +992,16 @@ function TextDocumentFilters(props: {
   );
 }
 
-/** The document alone owns filtering, batch scope, the single open card and paging. */
-function useReviewTextDocumentList(props: TextDocumentPanelProps) {
+/** The document alone owns filtering, batch scope, the single open detail editor and paging. */
+function useReviewTextDocumentList(props: TextDocumentPanelProps, view: 'document' | 'list') {
   const [filters, setFilters] = useState<ReviewTextFilters>(emptyTextFilters);
   const [showFilters, setShowFilters] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [batch, setBatch] = useState(false);
-  const [focus, setFocus] = useState({ id: '', revision: 0 });
   const [opened, setOpened] = useState<string | null>(null);
+  const [focusRequest, setFocusRequest] = useState<{ id: string; revision: number } | null>(null);
   const [limit, setLimit] = useState(50);
+  const returnTarget = useRef<DrawerReturnTarget | null>(null);
   const consumedCreation = useRef(props.editor.createdId);
   const fragments = props.editor.document.fragments;
   const query = queryReviewText(fragments, props.snapshots, filters, selected);
@@ -381,14 +1016,18 @@ function useReviewTextDocumentList(props: TextDocumentPanelProps) {
     const index = fragments.findIndex((fragment) => fragment.id === id);
     if (index < 0) return;
     consumedCreation.current = id;
+    if (props.editor.selectedId === id) return;
     setOpened(id);
-  }, [props.editor.createdId, fragments]);
+    setFocusRequest((current) => ({ id, revision: (current?.revision ?? 0) + 1 }));
+    if (view === 'document') setSelected([id]);
+  }, [props.editor.createdId, props.editor.selectedId, fragments, view]);
   useEffect(() => {
     const ids = new Set(fragments.map((fragment) => fragment.id));
     setSelected((current) => {
       const kept = current.filter((id) => ids.has(id));
       return kept.length === current.length ? current : kept;
     });
+    setOpened((current) => (current && !ids.has(current) ? null : current));
   }, [fragments]);
   return {
     filters,
@@ -400,12 +1039,34 @@ function useReviewTextDocumentList(props: TextDocumentPanelProps) {
     batch,
     setBatch,
     opened,
-    focus,
-    open: (id: string) => {
+    focusRequest,
+    returnTarget,
+    open: (id: string, target?: DrawerReturnTarget) => {
+      if (target) returnTarget.current = target;
       setOpened(id);
-      setFocus((current) => ({ id, revision: current.revision + 1 }));
+      setFocusRequest((current) => ({ id, revision: (current?.revision ?? 0) + 1 }));
     },
-    toggleOpened: (id: string) => setOpened((current) => (current === id ? null : id)),
+    syncOpened: (id: string) => {
+      setOpened(id);
+      setFocusRequest(null);
+    },
+    clearFocus: () => setFocusRequest(null),
+    step: (id: string) => {
+      setOpened(id);
+      setFocusRequest(null);
+      if (!batch) setSelected([id]);
+      if (returnTarget.current?.kind === 'row') {
+        returnTarget.current = { kind: 'row', id };
+      } else if (returnTarget.current?.kind === 'document-edit') {
+        returnTarget.current = { kind: 'document-edit', id };
+      } else if (returnTarget.current?.kind === 'document-phrase') {
+        returnTarget.current = { kind: 'document-phrase', id };
+      }
+    },
+    close: () => {
+      setOpened(null);
+      setFocusRequest(null);
+    },
     toggleSelected: (id: string) =>
       setSelected((current) =>
         current.includes(id) ? current.filter((value) => value !== id) : [...current, id]
@@ -418,10 +1079,8 @@ function useReviewTextDocumentList(props: TextDocumentPanelProps) {
   };
 }
 
-/** Bulk actions act on the filtered selection; hidden selected IDs remain outside this scope. */
+/** Bulk actions live in the bottom contextual bar so the list above never shifts. */
 function TextDocumentBatchActions(props: {
-  batch: boolean;
-  setBatch: React.Dispatch<React.SetStateAction<boolean>>;
   setSelected: React.Dispatch<React.SetStateAction<string[]>>;
   query: ReturnType<typeof queryReviewText>;
   busy: boolean;
@@ -430,121 +1089,86 @@ function TextDocumentBatchActions(props: {
   onRewrite?: ((ids: readonly string[]) => void) | undefined;
   onSubtitles(ids: readonly string[]): void;
 }) {
+  const { query } = props;
   return (
-    <>
-      {' '}
-      <div className="flex flex-wrap gap-1">
-        <ReviewButton
-          label={translate('gallery.videoReview.speechBatch')}
-          className={buttonClass}
-          aria-pressed={props.batch}
-          onClick={() => props.setBatch((value) => !value)}
-        >
-          {translate('gallery.videoReview.speechBatch')}
-        </ReviewButton>
-        {props.batch && (
-          <>
-            <ReviewButton
-              label={translate('gallery.videoReview.textFragmentSelectFound')}
-              className={buttonClass}
-              onClick={() =>
-                props.setSelected((current) => [
-                  ...new Set([...current, ...props.query.found.map((fragment) => fragment.id)]),
-                ])
-              }
-            >
-              {translate('gallery.videoReview.textFragmentSelectFound')}
-            </ReviewButton>
-            <ReviewButton
-              label={translate('gallery.videoReview.speechDeselectAll')}
-              className={buttonClass}
-              onClick={() => props.setSelected([])}
-            >
-              {translate('gallery.videoReview.speechDeselectAll')}
-            </ReviewButton>
-            <ReviewButton
-              label={translate('gallery.videoReview.textFragmentDelete')}
-              className={`${reviewDeleteButtonClassName} !w-8 !px-0`}
-              disabled={props.busy || !props.query.eligible.length}
-              onClick={() => props.remove(props.query.eligible)}
-            >
-              <Trash2 size={14} />
-            </ReviewButton>
-            {props.onVoice && (
-              <ReviewButton
-                data-text-voice-trigger="batch"
-                label={translate('gallery.videoReview.speechGenerateSelected')}
-                className={buttonClass}
-                disabled={props.busy || !props.query.eligible.length}
-                onClick={() => props.onVoice?.(props.query.eligible)}
-              >
-                {translate('gallery.videoReview.speechGenerateSelected')}
-              </ReviewButton>
-            )}
-            {props.onRewrite && (
-              <ReviewButton
-                data-text-voice-trigger="rewrite:batch"
-                label={translate('gallery.videoReview.textRewriteSelected')}
-                className={buttonClass}
-                disabled={props.busy || !props.query.eligible.length}
-                onClick={() => props.onRewrite?.(props.query.eligible)}
-              >
-                {translate('gallery.videoReview.textRewriteSelected')}
-              </ReviewButton>
-            )}
-            <ReviewButton
-              data-text-voice-trigger="subtitles:batch"
-              label={translate('gallery.videoReview.subtitlesSelected')}
-              className={buttonClass}
-              disabled={props.busy || !props.query.eligible.length}
-              onClick={() => props.onSubtitles(props.query.eligible)}
-            >
-              {translate('gallery.videoReview.subtitlesSelected')}
-            </ReviewButton>
-          </>
-        )}
+    <div className="review-text-bar-stack" data-ui="text-document.batch">
+      <div className="review-text-bar-meta">
+        <span className="review-text-bar-count" role="status">
+          {translate('gallery.videoReview.speechBatchSelected').replace(
+            '{count}',
+            String(query.eligible.length)
+          )}
+          {query.hidden > 0
+            ? ` · ${translate('gallery.videoReview.textSelectionHiddenCount').replace(
+                '{count}',
+                String(query.hidden)
+              )}`
+            : ''}
+        </span>
+        <div className="review-text-bar-meta-actions">
+          <ReviewButton
+            label={translate('gallery.videoReview.textFragmentSelectFound')}
+            className="review-text-bar-link"
+            onClick={() =>
+              props.setSelected((current) => [
+                ...new Set([...current, ...query.found.map((fragment) => fragment.id)]),
+              ])
+            }
+          >
+            {translate('gallery.videoReview.textFragmentSelectFound')}
+          </ReviewButton>
+          <ReviewButton
+            label={translate('gallery.videoReview.speechDeselectAll')}
+            className={`${reviewTextButtonClassName} !w-7 !h-7 !min-h-7 !px-0`}
+            disabled={!query.eligible.length && query.hidden === 0}
+            onClick={() => props.setSelected([])}
+          >
+            <X size={14} aria-hidden="true" />
+          </ReviewButton>
+        </div>
       </div>
-      {props.batch && (
-        <p className="text-xs text-[var(--sniptale-color-text-muted)]">
-          {translate('gallery.videoReview.textFragmentBatchScope')
-            .replace('{selected}', String(props.query.eligible.length))
-            .replace('{hidden}', String(props.query.hidden))}
-        </p>
-      )}
-    </>
-  );
-}
-
-function TextPhraseVoiceActions({
-  fragment,
-  busy,
-  mode,
-}: {
-  fragment: import('../../features/video/review/text-document').ReviewTextFragment;
-  busy: boolean;
-  mode: ReturnType<typeof useReviewTextFormMode>;
-}) {
-  return (
-    <>
-      <ReviewButton
-        data-text-voice-trigger={`fragment:${fragment.id}`}
-        label={translate('gallery.videoReview.speechGenerate')}
-        className={`${reviewTextButtonClassName} !w-8 !px-0`}
-        disabled={busy || !fragment.text.trim()}
-        onClick={() => mode.open([fragment.id], `fragment:${fragment.id}`)}
-      >
-        <Volume2 size={14} />
-      </ReviewButton>
-      <ReviewButton
-        data-text-voice-trigger={`rewrite:${fragment.id}`}
-        label={translate('gallery.videoReview.textRewriteTitle')}
-        className={`${reviewTextButtonClassName} !w-8 !px-0`}
-        disabled={busy}
-        onClick={() => mode.open([fragment.id], `rewrite:${fragment.id}`, 'rewrite')}
-      >
-        <WandSparkles size={14} />
-      </ReviewButton>
-    </>
+      <div className="review-text-bar-actions">
+        {props.onVoice && (
+          <ReviewButton
+            data-text-voice-trigger="batch"
+            label={translate('gallery.videoReview.speechGenerateSelected')}
+            className={`${reviewTextButtonClassName} !w-8 !px-0`}
+            disabled={props.busy || !query.eligible.length}
+            onClick={() => props.onVoice?.(query.eligible)}
+          >
+            <Volume2 size={14} aria-hidden="true" />
+          </ReviewButton>
+        )}
+        {props.onRewrite && (
+          <ReviewButton
+            data-text-voice-trigger="rewrite:batch"
+            label={translate('gallery.videoReview.textRewriteSelected')}
+            className={`${reviewTextButtonClassName} !w-8 !px-0`}
+            disabled={props.busy || !query.eligible.length}
+            onClick={() => props.onRewrite?.(query.eligible)}
+          >
+            <WandSparkles size={14} aria-hidden="true" />
+          </ReviewButton>
+        )}
+        <ReviewButton
+          data-text-voice-trigger="subtitles:batch"
+          label={translate('gallery.videoReview.subtitlesSelected')}
+          className={`${reviewTextButtonClassName} !w-8 !px-0`}
+          disabled={props.busy || !query.eligible.length}
+          onClick={() => props.onSubtitles(query.eligible)}
+        >
+          <Download size={14} aria-hidden="true" />
+        </ReviewButton>
+        <ReviewButton
+          label={translate('gallery.videoReview.textFragmentDelete')}
+          className={`${reviewDeleteButtonClassName} ml-auto !w-8 !px-0`}
+          disabled={props.busy || !query.eligible.length}
+          onClick={() => props.remove(query.eligible)}
+        >
+          <Trash2 size={14} aria-hidden="true" />
+        </ReviewButton>
+      </div>
+    </div>
   );
 }
 
@@ -556,7 +1180,7 @@ function TextDocumentCommands({
 }: {
   props: TextDocumentPanelProps;
   mode: ReturnType<typeof useReviewTextFormMode>;
-  fragments: import('../../features/video/review/text-document').ReviewTextFragment[];
+  fragments: ReviewTextFragment[];
   onAdd(): void;
 }) {
   return (
@@ -596,6 +1220,7 @@ function TextDocumentCommands({
         </ReviewButton>
       )}
       <ReviewButton
+        data-text-add-trigger=""
         label={translate('gallery.videoReview.textFragmentAdd')}
         className={`${reviewTextButtonClassName} !w-8 !px-0`}
         disabled={props.busy || props.editor.projection.resultDuration <= 0}
@@ -607,100 +1232,137 @@ function TextDocumentCommands({
   );
 }
 
-/** One contextual command strip keeps prose free of repeated controls. */
+/** One contextual bottom bar keeps prose free of repeated controls and top jumps. */
 function TextDocumentContext({
   props,
   list,
   mode,
+  wide,
 }: {
   props: TextDocumentPanelProps;
   list: ReturnType<typeof useReviewTextDocumentList>;
   mode: ReturnType<typeof useReviewTextFormMode>;
+  wide: boolean;
 }) {
-  const ids = list.selected.length
-    ? list.query.eligible
-    : list.opened && list.query.found.some((fragment) => fragment.id === list.opened)
-      ? [list.opened]
-      : [];
+  const ids = list.query.eligible;
   const active = list.query.found.find((fragment) => fragment.id === ids[0]);
-  if (!active) return null;
+  const activeIndex = active
+    ? list.fragments.findIndex((fragment) => fragment.id === active.id)
+    : -1;
   const open = (kind: 'voice' | 'rewrite' | 'subtitles') => {
     props.editor.endTyping();
     mode.open(ids, `document:${kind}`, kind);
   };
+  const summary =
+    ids.length === 1 && active && activeIndex >= 0
+      ? `#${activeIndex + 1} · ${formatSpeechTime(active.start)}–${formatSpeechTime(active.end)}`
+      : translate('gallery.videoReview.speechBatchSelected').replace(
+          '{count}',
+          String(ids.length)
+        ) +
+        (list.query.hidden > 0
+          ? ` · ${translate('gallery.videoReview.textSelectionHiddenCount').replace(
+              '{count}',
+              String(list.query.hidden)
+            )}`
+          : '');
   return (
     <div
       data-ui="text-document.actions"
       data-selected-count={ids.length}
-      className="flex flex-wrap items-center gap-1"
+      className="review-text-bar-stack"
     >
-      {ids.length > 1 && (
-        <span role="status" className="text-xs text-[var(--sniptale-color-text-secondary)]">
-          {translate('gallery.videoReview.speechBatchSelected').replace(
-            '{count}',
-            String(ids.length)
-          )}
+      <div className="review-text-bar-meta">
+        <span className="review-text-bar-count" role="status">
+          {summary}
         </span>
-      )}
-      <ReviewButton
-        label={translate('gallery.videoReview.textPhraseEdit')}
-        className={reviewTextButtonClassName}
-        disabled={props.busy || ids.length !== 1}
-        onClick={() => list.open(active.id)}
-      >
-        <Pencil size={14} />
-      </ReviewButton>
-      {props.onPlay && (
         <ReviewButton
-          label={translate('gallery.videoReview.textPlayFromHere')}
-          className={reviewTextButtonClassName}
-          disabled={props.busy}
-          onClick={() => props.onPlay?.(active)}
+          label={translate('gallery.videoReview.speechDeselectAll')}
+          className={`${reviewTextButtonClassName} !w-7 !h-7 !min-h-7 !px-0`}
+          onClick={() => list.setSelected([])}
         >
-          <Play size={14} />
+          <X size={14} aria-hidden="true" />
         </ReviewButton>
-      )}
-      {props.onCut && (
-        <ReviewButton
-          label={translate('gallery.videoReview.textCut')}
-          className={reviewTextButtonClassName}
-          disabled={props.busy || !props.canCut?.(ids)}
-          onClick={() => props.onCut?.(ids)}
-        >
-          <Scissors size={14} />
-        </ReviewButton>
-      )}
-      {props.voice && (
-        <>
+      </div>
+      <div className="review-text-bar-actions">
+        {ids.length === 1 && !wide && (
           <ReviewButton
-            data-text-voice-trigger="document:voice"
-            label={translate('gallery.videoReview.speechGenerateSelected')}
-            className={reviewTextButtonClassName}
-            disabled={props.busy || (ids.length === 1 && !active.text.trim())}
-            onClick={() => open('voice')}
+            data-text-document-edit=""
+            label={translate('gallery.videoReview.textPhraseEdit')}
+            className="review-text-bar-edit"
+            disabled={props.busy || !active}
+            onClick={() => {
+              if (active) list.open(active.id, { kind: 'document-edit', id: active.id });
+            }}
           >
-            <Volume2 size={14} />
+            <Pencil size={14} aria-hidden="true" />
+            <span>{translate('gallery.videoReview.textPhraseEditShort')}</span>
           </ReviewButton>
+        )}
+        {props.onPlay && (
           <ReviewButton
-            data-text-voice-trigger="document:rewrite"
-            label={translate('gallery.videoReview.textRewriteSelected')}
-            className={reviewTextButtonClassName}
+            label={translate('gallery.videoReview.textPlayFromHere')}
+            className={`${reviewTextButtonClassName} !w-8 !px-0`}
+            disabled={props.busy || !active}
+            onClick={() => {
+              if (active) props.onPlay?.(active);
+            }}
+          >
+            <Play size={14} aria-hidden="true" />
+          </ReviewButton>
+        )}
+        {props.onCut && (
+          <ReviewButton
+            label={translate('gallery.videoReview.textCut')}
+            className={`${reviewTextButtonClassName} !w-8 !px-0`}
+            disabled={props.busy || !props.canCut?.(ids)}
+            onClick={() => props.onCut?.(ids)}
+          >
+            <Scissors size={14} aria-hidden="true" />
+          </ReviewButton>
+        )}
+        {props.voice && (
+          <>
+            <ReviewButton
+              data-text-voice-trigger="document:voice"
+              label={translate('gallery.videoReview.speechGenerateSelected')}
+              className={`${reviewTextButtonClassName} !w-8 !px-0`}
+              disabled={props.busy || !active || (ids.length === 1 && !active.text.trim())}
+              onClick={() => open('voice')}
+            >
+              <Volume2 size={14} aria-hidden="true" />
+            </ReviewButton>
+            <ReviewButton
+              data-text-voice-trigger="document:rewrite"
+              label={translate('gallery.videoReview.textRewriteSelected')}
+              className={`${reviewTextButtonClassName} !w-8 !px-0`}
+              disabled={props.busy || !active}
+              onClick={() => open('rewrite')}
+            >
+              <WandSparkles size={14} aria-hidden="true" />
+            </ReviewButton>
+          </>
+        )}
+        <ReviewButton
+          data-text-voice-trigger="document:subtitles"
+          label={translate('gallery.videoReview.subtitlesSelected')}
+          className={`${reviewTextButtonClassName} !w-8 !px-0`}
+          disabled={props.busy || !active}
+          onClick={() => open('subtitles')}
+        >
+          <Download size={14} aria-hidden="true" />
+        </ReviewButton>
+        {ids.length >= 2 && (
+          <ReviewButton
+            label={translate('gallery.videoReview.textFragmentDelete')}
+            className={`${reviewDeleteButtonClassName} ml-auto !w-8 !px-0`}
             disabled={props.busy}
-            onClick={() => open('rewrite')}
+            onClick={() => props.editor.remove(ids)}
           >
-            <WandSparkles size={14} />
+            <Trash2 size={14} aria-hidden="true" />
           </ReviewButton>
-        </>
-      )}
-      <ReviewButton
-        data-text-voice-trigger="document:subtitles"
-        label={translate('gallery.videoReview.subtitlesSelected')}
-        className={reviewTextButtonClassName}
-        disabled={props.busy}
-        onClick={() => open('subtitles')}
-      >
-        <Download size={14} />
-      </ReviewButton>
+        )}
+      </div>
     </div>
   );
 }

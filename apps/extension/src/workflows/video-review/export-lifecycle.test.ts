@@ -16,6 +16,13 @@ import { createCanvasComment } from '../../features/video/review/comments';
 import { anchorReviewVoiceover } from '../../features/video/review/voiceover-edits';
 import { createReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/text-animation';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import {
+  isActivePersistenceMutationTransitionPermit,
+  runWithPersistenceMutationTransition,
+  runWithPersistentDataErasureBarrier,
+  type PersistenceMutationTransitionPermit,
+} from '../../composition/persistence/infrastructure/mutation-barrier';
+import { subscribeToAssetResourceRelease } from '../../composition/persistence/assets/resource-sessions';
 
 const FRAME_SOURCE = readFileSync(
   'apps/extension/public/video-effects/animations/frame.sniptale-animation.json',
@@ -806,3 +813,434 @@ it.each(['success', 'failure'] as const)(
     }
   }
 );
+
+it('snapshots preview bytes from the staged stream and releases OPFS before resolving', async () => {
+  const { args, deps, writer } = fixture();
+  const order: string[] = [];
+  const stagedBytes = new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]);
+  let stagedDeleted = false;
+  const stagedFile = new File([stagedBytes], 'staged.webm', { type: 'video/webm' });
+  vi.spyOn(stagedFile, 'stream').mockImplementation(
+    () =>
+      new ReadableStream<Uint8Array<ArrayBuffer>>({
+        start(controller) {
+          if (stagedDeleted) {
+            controller.error(new DOMException('Deleted', 'NotFoundError'));
+            return;
+          }
+          order.push('stream-read');
+          controller.enqueue(stagedBytes.slice(0, 4));
+          controller.enqueue(stagedBytes.slice(4));
+          controller.close();
+        },
+      })
+  );
+  deps.readAssetFile.mockResolvedValueOnce(stagedFile);
+  writer.abort.mockImplementation(async () => {
+    stagedDeleted = true;
+    order.push('writer-abort');
+  });
+
+  const before = structuredClone(args.snapshot);
+  const preview = await exportReviewedVideo(
+    { ...args, destination: 'preview', selection: { kind: 'range', start: 0.1, end: 2.1 } },
+    deps
+  );
+
+  expect(order).toEqual(['stream-read', 'writer-abort']);
+  expect(writer.abort).toHaveBeenCalledOnce();
+  expect(deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+  expect(preview.release).toBeUndefined();
+  expect(preview.receipt.mediaId).toBeNull();
+  expect(preview.receipt.filename).toMatch(
+    /^Sniptale_video-review_.*_fragment-0\.000-2\.000\.webm$/
+  );
+  expect(preview.file).not.toBe(stagedFile);
+  expect(preview.file.name).toBe(preview.receipt.filename);
+  expect(preview.file.type).toBe('video/webm');
+  expect(new Uint8Array(await preview.file.arrayBuffer())).toEqual(stagedBytes);
+  expect(args.snapshot).toEqual(before);
+});
+
+it('cancels an active preview snapshot stream via AbortSignal and releases OPFS once', async () => {
+  const { args, deps, writer, controller } = fixture();
+  let streamCancelled = false;
+  const stagedFile = new File(['part'], 'staged.webm', { type: 'video/webm' });
+  vi.spyOn(stagedFile, 'stream').mockImplementation(
+    () =>
+      new ReadableStream<Uint8Array<ArrayBuffer>>({
+        pull() {
+          controller.abort(new DOMException('User cancelled', 'AbortError'));
+          return new Promise(() => undefined);
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      })
+  );
+  deps.readAssetFile.mockResolvedValueOnce(stagedFile);
+
+  await expect(
+    exportReviewedVideo(
+      { ...args, destination: 'preview', selection: { kind: 'range', start: 0, end: 2 } },
+      deps
+    )
+  ).rejects.toMatchObject({ name: 'AbortError' });
+
+  expect(streamCancelled).toBe(true);
+  expect(writer.abort).toHaveBeenCalledOnce();
+  expect(deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+});
+
+it('releases OPFS once when preview snapshot reading fails or cleanup rejects', async () => {
+  const first = fixture();
+  const brokenFile = new File(['x'], 'broken.webm', { type: 'video/webm' });
+  vi.spyOn(brokenFile, 'stream').mockImplementation(
+    () =>
+      new ReadableStream<Uint8Array<ArrayBuffer>>({
+        pull(streamController) {
+          streamController.error(new Error('Disk read failed'));
+        },
+      })
+  );
+  first.deps.readAssetFile.mockResolvedValueOnce(brokenFile);
+  await expect(
+    exportReviewedVideo(
+      { ...first.args, destination: 'preview', selection: { kind: 'range', start: 0, end: 2 } },
+      first.deps
+    )
+  ).rejects.toThrow('Disk read failed');
+  expect(first.writer.abort).toHaveBeenCalledOnce();
+
+  const second = fixture();
+  second.writer.abort.mockRejectedValueOnce(new Error('Release failed'));
+  await expect(
+    exportReviewedVideo(
+      { ...second.args, destination: 'preview', selection: { kind: 'range', start: 0, end: 2 } },
+      second.deps
+    )
+  ).rejects.toThrow('Release failed');
+  expect(second.writer.abort).toHaveBeenCalledOnce();
+});
+
+it('rejects preview destination with an absent or unrepresentable fragment before staging bytes', async () => {
+  const { args, deps } = fixture();
+  await expect(exportReviewedVideo({ ...args, destination: 'preview' }, deps)).rejects.toThrow(
+    'nonempty fragment'
+  );
+  await expect(
+    exportReviewedVideo(
+      { ...args, destination: 'preview', selection: { kind: 'range', start: 2, end: 4 } },
+      deps
+    )
+  ).rejects.toThrow('nonempty fragment');
+  await expect(
+    exportReviewedVideo(
+      { ...args, destination: 'preview', selection: { kind: 'range', start: 1, end: 1 } },
+      deps
+    )
+  ).rejects.toThrow('nonempty fragment');
+  expect(deps.assertAssetWriteAdmission).not.toHaveBeenCalled();
+  expect(deps.initDB).not.toHaveBeenCalled();
+  expect(deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+  expect(deps.writeReviewPackets).not.toHaveBeenCalled();
+  expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+  expect(deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+});
+
+it('blocks cancelled queued preview before writer I/O and admits a fresh preview retry', async () => {
+  const stubbedWindow = typeof window === 'undefined';
+  if (stubbedWindow) vi.stubGlobal('window', new EventTarget());
+  const onRelease = vi.fn();
+  const unsubscribe = subscribeToAssetResourceRelease(onRelease);
+  try {
+    const deferred = () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+
+    const erasureEntered = deferred();
+    const releaseErasure = deferred();
+    const order: string[] = [];
+    const erasure = runWithPersistentDataErasureBarrier(async () => {
+      order.push('erasure-held');
+      erasureEntered.resolve();
+      await releaseErasure.promise;
+      order.push('erasure-released');
+    });
+    await erasureEntered.promise;
+
+    const first = fixture();
+    const previewQueued = deferred();
+    const firstAttempt = exportReviewedVideo(
+      {
+        ...first.args,
+        destination: 'preview',
+        selection: { kind: 'range', start: 0, end: 2 },
+      },
+      {
+        ...first.deps,
+        runWithPersistenceMutationTransition: (operation) => {
+          order.push('preview-queued');
+          previewQueued.resolve();
+          return runWithPersistenceMutationTransition((permit) => {
+            order.push('preview-admitted');
+            return operation(permit);
+          });
+        },
+      }
+    );
+    await previewQueued.promise;
+    expect(first.deps.initDB).toHaveBeenCalledOnce();
+    expect(first.deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+
+    first.controller.abort(new DOMException('Local data deleted', 'AbortError'));
+    releaseErasure.resolve();
+    await erasure;
+
+    await expect(firstAttempt).rejects.toMatchObject({ name: 'AbortError' });
+    expect(onRelease).not.toHaveBeenCalled();
+    expect(order).toEqual([
+      'erasure-held',
+      'preview-queued',
+      'erasure-released',
+      'preview-admitted',
+    ]);
+    expect(first.deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+    expect(first.deps.writeReviewPackets).not.toHaveBeenCalled();
+    expect(first.deps.writeReviewFrames).not.toHaveBeenCalled();
+    expect(first.deps.readAssetFile).not.toHaveBeenCalled();
+    expect(first.deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+    expect(first.writer.finalize).not.toHaveBeenCalled();
+    expect(first.writer.abort).not.toHaveBeenCalled();
+
+    const retry = fixture();
+    const retryBytes = new Uint8Array([9, 8, 7, 6]);
+    const retryStaged = new File([retryBytes], 'retry.webm', { type: 'video/webm' });
+    retry.deps.readAssetFile.mockResolvedValueOnce(retryStaged);
+    let borrowedPermit: PersistenceMutationTransitionPermit | undefined;
+    let permitActiveAtWriter = false;
+    let permitActiveAtAbort = false;
+    const createWriter = vi.fn<
+      NonNullable<Parameters<typeof exportReviewedVideo>[1]>['createSeekableAssetObjectWriter']
+    >(async (_input, options) => {
+      borrowedPermit = options?.persistenceTransitionPermit;
+      permitActiveAtWriter = isActivePersistenceMutationTransitionPermit(borrowedPermit);
+      return retry.writer;
+    });
+    retry.writer.abort.mockImplementationOnce(async () => {
+      permitActiveAtAbort = isActivePersistenceMutationTransitionPermit(borrowedPermit);
+    });
+
+    const preview = await exportReviewedVideo(
+      {
+        ...retry.args,
+        destination: 'preview',
+        selection: { kind: 'range', start: 0, end: 2 },
+      },
+      { ...retry.deps, createSeekableAssetObjectWriter: createWriter }
+    );
+
+    expect(onRelease).not.toHaveBeenCalled();
+    expect(createWriter).toHaveBeenCalledOnce();
+    expect(borrowedPermit).toBeDefined();
+    expect(permitActiveAtWriter).toBe(true);
+    expect(permitActiveAtAbort).toBe(true);
+    expect(isActivePersistenceMutationTransitionPermit(borrowedPermit)).toBe(false);
+    expect(retry.deps.initDB).toHaveBeenCalledOnce();
+    expect(retry.deps.writeReviewPackets).toHaveBeenCalledOnce();
+    expect(retry.writer.finalize).toHaveBeenCalledOnce();
+    expect(retry.writer.abort).toHaveBeenCalledOnce();
+    expect(retry.deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+    expect(preview.release).toBeUndefined();
+    expect(preview.receipt.mediaId).toBeNull();
+    expect(new Uint8Array(await preview.file.arrayBuffer())).toEqual(retryBytes);
+  } finally {
+    unsubscribe();
+    if (stubbedWindow) vi.unstubAllGlobals();
+  }
+});
+
+it('stops between asynchronous audio decoder opens when aborted and disposes opened clips', async () => {
+  const { args, deps, controller } = fixture();
+  const advanced = args.snapshot.workspace.advanced;
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  advanced.audio.music = [
+    {
+      id: 'first',
+      assetId: 'project-asset:first',
+      timelineStart: 0,
+      sourceOffset: 0,
+      duration: 1,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+    },
+    {
+      id: 'second',
+      assetId: 'project-asset:second',
+      timelineStart: 1,
+      sourceOffset: 0,
+      duration: 1,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+    },
+  ];
+  const openedClip = {
+    sampleRate: 48000,
+    numberOfChannels: 2,
+    length: 48000,
+    read: async (start: number, end: number) => ({
+      start,
+      planes: [new Float32Array(end - start), new Float32Array(end - start)],
+    }),
+    dispose: vi.fn(),
+  };
+  let resolveOpen!: (clip: typeof openedClip) => void;
+  deps.openAudioSource.mockImplementationOnce(
+    () =>
+      new Promise<typeof openedClip>((resolve) => {
+        resolveOpen = resolve;
+      })
+  );
+
+  const pending = exportReviewedVideo(
+    { ...args, destination: 'preview', selection: { kind: 'range', start: 0, end: 2 } },
+    deps
+  );
+  await vi.waitFor(() => expect(deps.openAudioSource).toHaveBeenCalledOnce());
+  controller.abort(new DOMException('Local data deleted', 'AbortError'));
+  resolveOpen(openedClip);
+
+  await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+  expect(deps.readProjectAsset).toHaveBeenCalledExactlyOnceWith('project-asset:first');
+  expect(openedClip.dispose).toHaveBeenCalledOnce();
+  expect(deps.assertAssetWriteAdmission).not.toHaveBeenCalled();
+  expect(deps.initDB).not.toHaveBeenCalled();
+  expect(deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+});
+
+it('stops after initDB when aborted before preview transition or writer creation', async () => {
+  const stubbedWindow = typeof window === 'undefined';
+  if (stubbedWindow) vi.stubGlobal('window', new EventTarget());
+  const onRelease = vi.fn();
+  const unsubscribe = subscribeToAssetResourceRelease(onRelease);
+  try {
+    const { args, deps, controller } = fixture();
+    let resolveInit!: () => void;
+    deps.initDB.mockImplementationOnce(
+      () =>
+        new Promise<Awaited<ReturnType<typeof deps.initDB>>>((resolve) => {
+          resolveInit = () => resolve(undefined as never);
+        })
+    );
+    const transitionRequested = vi.fn();
+
+    const pending = exportReviewedVideo(
+      { ...args, destination: 'preview', selection: { kind: 'range', start: 0, end: 2 } },
+      {
+        ...deps,
+        runWithPersistenceMutationTransition: (operation) => {
+          transitionRequested();
+          return runWithPersistenceMutationTransition(operation);
+        },
+      }
+    );
+    await vi.waitFor(() => expect(deps.initDB).toHaveBeenCalledOnce());
+    controller.abort(new DOMException('Local data deleted', 'AbortError'));
+    resolveInit();
+
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(onRelease).not.toHaveBeenCalled();
+    expect(transitionRequested).not.toHaveBeenCalled();
+    expect(deps.createSeekableAssetObjectWriter).not.toHaveBeenCalled();
+    expect(deps.writeReviewPackets).not.toHaveBeenCalled();
+    expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+    expect(deps.saveRecordingsBatchSafely).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+    if (stubbedWindow) vi.unstubAllGlobals();
+  }
+});
+
+it('copies video in basic mode while suppressing saved freeze, standalone transition, and cut transition', async () => {
+  const { args, deps } = fixture();
+  args.snapshot.workspace.advanced.ui.mode = 'basic';
+  args.snapshot.workspace.history = [
+    {
+      id: 'op-cut',
+      at: 1,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'cut-join',
+        kind: 'cut',
+        start: 0,
+        end: 2,
+        requestedStart: 0,
+        requestedEnd: 2,
+        transition: { type: 'dissolve', before: 0.3, after: 0.3 },
+      },
+    },
+    {
+      id: 'op-trans',
+      at: 2,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'trans-1',
+        kind: 'transition',
+        start: 2,
+        end: 3,
+        split: 2.5,
+        requestedStart: 2,
+        requestedEnd: 3,
+        effect: { type: 'dissolve' },
+      },
+    },
+    {
+      id: 'op-freeze',
+      at: 3,
+      target: 'edit',
+      before: null,
+      after: {
+        id: 'freeze-1',
+        kind: 'freeze',
+        start: 3,
+        end: 3,
+        requestedStart: 3,
+        requestedEnd: 3,
+        duration: 2,
+        frameTime: 2.96,
+        frameDuration: 0.04,
+      },
+    },
+  ];
+  args.snapshot.workspace.cursor = 3;
+
+  await exportReviewedVideo(args, deps);
+
+  expect(deps.writeReviewFrames).not.toHaveBeenCalled();
+  expect(deps.writeReviewPackets).toHaveBeenCalledOnce();
+  expect(deps.writeReviewPackets).toHaveBeenCalledWith(
+    expect.objectContaining({
+      edits: [
+        {
+          id: 'cut-join',
+          kind: 'cut',
+          start: 0,
+          end: 2,
+          requestedStart: 0,
+          requestedEnd: 2,
+        },
+      ],
+    })
+  );
+});

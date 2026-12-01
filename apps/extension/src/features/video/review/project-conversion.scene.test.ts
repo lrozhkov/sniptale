@@ -13,6 +13,8 @@ import { computeQuickEditSceneLayout, computeQuickEditSceneSize } from './advanc
 import { fitQuickEditSourceCrop } from './advanced/canvas';
 import { planReviewProjectConversion } from './project-conversion';
 import { fixture } from './project-conversion.test-support';
+import { createQuickEditSourceStyle } from './advanced/source-style';
+import { anchorReviewVisualSource } from './visual-anchor';
 
 function styledFixture() {
   const input = fixture();
@@ -396,3 +398,110 @@ it.each(['basic', 'advanced'] as const)(
     expect(input).toEqual(before);
   }
 );
+
+it('refuses Native conversion when sourceStyles are authored without mutating the document', () => {
+  const input = fixture();
+  input.document.advancedContent.sourceStyles = [
+    createQuickEditSourceStyle({
+      id: 'style-1',
+      placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+      appearance: {
+        background: {
+          enabled: true,
+          type: 'solid',
+          color: '#112233ff',
+          layout: { padding: 12, cornerRadius: 8 },
+        },
+      },
+    })!,
+  ];
+  const before = structuredClone(input);
+  const result = planReviewProjectConversion(input);
+  expect(result).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'sourceStyles' }],
+  });
+  expect(input).toEqual(before);
+
+  // Also refuses v39 inheriting sourceStyles and intervals with Enter/Exit transitions.
+  const v39Input = fixture();
+  v39Input.document.advancedContent.sourceStyles = [
+    createQuickEditSourceStyle({
+      id: 'style-inherit-transition',
+      placement: { start: 1, end: 3, visualAnchor: anchorReviewVisualSource({ start: 1, end: 3 }) },
+      inherit: { background: true, windowHeader: true, sourceFilters: true },
+      enter: { type: 'dissolve', duration: 0.4 },
+      exit: { type: 'fade-black', duration: 0.4, color: '#000000ff' },
+    })!,
+  ];
+  const v39Before = structuredClone(v39Input);
+  expect(planReviewProjectConversion(v39Input)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'sourceStyles' }],
+  });
+  expect(v39Input).toEqual(v39Before);
+});
+
+it('refuses Native conversion for Focus keyframes and per-point CursorMotion easing without data loss', () => {
+  const focusInput = fixture();
+  focusInput.document.advancedContent.zoom = {
+    enabled: true,
+    regions: [
+      {
+        id: 'z-keyed',
+        start: 1,
+        end: 4,
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+        enter: { type: 'ease-in-out', duration: 0.3 },
+        exit: { type: 'ease-in-out', duration: 0.3 },
+        keys: [
+          {
+            id: 'k0',
+            at: 0,
+            family: 'zoom',
+            transition: 'linear',
+            transform: { scale: 1.5, centerX: 0.25, centerY: 0.5 },
+          },
+          {
+            id: 'k1',
+            at: 1,
+            family: 'zoom',
+            transform: { scale: 2.5, centerX: 0.75, centerY: 0.5 },
+          },
+        ],
+      },
+    ],
+  };
+  const focusBefore = structuredClone(focusInput);
+  expect(planReviewProjectConversion(focusInput)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'zoom' }],
+  });
+  expect(focusInput).toEqual(focusBefore);
+
+  const cursorInput = fixture();
+  cursorInput.document.advancedContent.cursorMotions = [
+    {
+      id: 'cm-eased',
+      start: 1,
+      end: 4,
+      enabled: true,
+      shape: 'arrow',
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth',
+      points: [
+        { id: 'p0', at: 0, x: 0.2, y: 0.2, easing: 'hold' },
+        { id: 'p1', at: 1, x: 0.8, y: 0.8 },
+      ],
+    },
+  ];
+  const cursorBefore = structuredClone(cursorInput);
+  expect(planReviewProjectConversion(cursorInput)).toEqual({
+    status: 'blocked',
+    issues: [{ kind: 'unmapped-content', field: 'cursorMotions' }],
+  });
+  expect(cursorInput).toEqual(cursorBefore);
+});

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { createQuickEditAdvancedContent } from '../../features/video/review/advanced/defaults';
+import { loadQuickEditAdvancedContentState } from '../../features/video/review/advanced/validation';
 import { createCanvasComment } from '../../features/video/review/comments';
 import type { ReviewDocument, ReviewSelection } from '../../features/video/review/types';
 import {
@@ -11,8 +12,15 @@ import {
   selectedHistoryRemoval,
 } from './use-review-selection';
 import { createQuickEditWebcam } from '../../features/video/review/advanced/webcam';
-import { buildReviewTimeMap } from '../../features/video/review/timeline';
+import { anchorReviewWebcam } from '../../features/video/review/webcam-anchors';
+import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
+import { buildReviewTimeMap, createReviewDisplayMap } from '../../features/video/review/timeline';
+import {
+  anchorReviewVisualDisplay,
+  anchorReviewVisualSource,
+} from '../../features/video/review/visual-anchor';
 import { anchorReviewVoiceover } from '../../features/video/review/voiceover-edits';
+import { cloneReviewTimelineSelection } from './timeline-clone';
 
 const document: ReviewDocument = {
   edits: [{ id: 'e', kind: 'cut', start: 1, end: 2, requestedStart: 1, requestedEnd: 2 }],
@@ -23,6 +31,50 @@ const document: ReviewDocument = {
   canvasComments: [createCanvasComment({ id: 'c', at: 1 })],
   advancedContent: createQuickEditAdvancedContent(),
 };
+
+it('seeks and selects camera geometry by its authored identity inside Cut', () => {
+  const size = { width: 160, height: 90 };
+  const camera = createQuickEditWebcam('project-asset:camera', size, size);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.webcam = anchorReviewWebcam(
+    {
+      ...camera,
+      timeDomain: 'result',
+      positions: [3, 4].map((time) => ({
+        id: `p${time}`,
+        time,
+        placement: camera.placement,
+        transition: { type: 'none', duration: 0 },
+      })),
+      hiddenRanges: [{ id: 'covered', start: 2.5, end: 4.5 }],
+    },
+    buildReviewTimeMap(12, [])
+  )!;
+  const context = {
+    document: {
+      ...document,
+      edits: [
+        { id: 'cut', kind: 'cut' as const, start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+      ],
+    },
+    advanced,
+    duration: 12,
+    sourceTime: 0,
+    resultTime: 0,
+    markers: [],
+  };
+  const position = { kind: 'webcam-position' as const, id: 'p3' };
+  const interval = { kind: 'webcam-hidden' as const, id: 'covered' };
+  expect(reviewSelectionSeekTarget(position, context, { kind: 'inspector-list' })).toEqual({
+    domain: 'source',
+    time: 3,
+  });
+  expect(
+    reviewSelectionSeekTarget(interval, context, { kind: 'timeline-pointer', displayTime: 4 })
+  ).toEqual({ domain: 'source', time: 4 });
+  expect(reviewSelectionInterval([interval], context)).toEqual({ start: 2.5, end: 4.5 });
+});
 
 it('uses one inside/outside rule for interval selections on every lane', () => {
   const advanced = createQuickEditAdvancedState();
@@ -166,6 +218,7 @@ it('keeps freeze/result selection inside inserted time and projects the full mus
     frameDuration: 0.04,
   };
   const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
   const clip = anchorReviewVoiceover(
     {
       id: 'music',
@@ -649,6 +702,7 @@ it('selects the full bounding interval across lanes and gaps without changing au
 
 it('retains freeze extents, speed mapping and cut-only editing intervals', () => {
   const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
   const freeze = {
     id: 'freeze',
     kind: 'freeze' as const,
@@ -702,4 +756,1131 @@ it('retains freeze extents, speed mapping and cut-only editing intervals', () =>
       document,
     })
   ).toEqual({ start: 1, end: 2 });
+});
+
+it('selects and seeks the exact transition interval inside a freeze', () => {
+  const edits: ReviewDocument['edits'] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 3,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    },
+    {
+      id: 'join',
+      kind: 'transition',
+      start: 4,
+      end: 6,
+      split: 5,
+      requestedStart: 4,
+      requestedEnd: 6,
+      effect: { type: 'dissolve' },
+      freezeStart: { freezeId: 'hold', offset: 0.25 },
+    },
+  ];
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const context = {
+    document: { ...document, edits },
+    advanced,
+    duration: 12,
+    markers: [],
+    sourceTime: 4,
+    resultTime: 4.1,
+  };
+  const selected = { kind: 'edit' as const, id: 'join' };
+  expect(reviewSelectionInterval([selected], context)).toEqual({
+    start: 4,
+    end: 4,
+    result: { start: 4.25, end: 6.25 },
+  });
+  expect(reviewSelectionSeekTarget(selected, context)).toEqual({ domain: 'result', time: 4.25 });
+  expect(reviewSelectionSeekTarget(selected, { ...context, resultTime: 5 })).toBeNull();
+});
+
+it('keeps playhead inside a source style and seeks visible time including freeze offsets and cuts', () => {
+  const edits: ReviewDocument['edits'] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 3,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    },
+    {
+      id: 'cut-mid',
+      kind: 'cut',
+      start: 1,
+      end: 2,
+      requestedStart: 1,
+      requestedEnd: 2,
+    },
+  ];
+  const display = createReviewDisplayMap(12, edits);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const freezeStyle = createQuickEditSourceStyle({
+    id: 'style-freeze',
+    placement: anchorReviewVisualDisplay({ start: 4.5, end: 6.5 }, display),
+    appearance: advanced,
+  })!;
+  const hiddenStyle = createQuickEditSourceStyle({
+    id: 'style-hidden',
+    placement: anchorReviewVisualDisplay({ start: 1.1, end: 1.9 }, display),
+    appearance: advanced,
+  })!;
+  advanced.sourceStyles = [freezeStyle, hiddenStyle];
+  const doc = { ...document, edits };
+  const selection: ReviewSelection = { kind: 'source-style', id: 'style-freeze' };
+  const context = {
+    document: doc,
+    advanced,
+    duration: 12,
+    markers: [],
+    sourceTime: 4,
+    resultTime: 3.1,
+  };
+  expect(reviewSelectionExists(selection, doc, advanced)).toBe(true);
+  expect(reviewSelectionExists({ kind: 'source-style', id: 'missing' }, doc, advanced)).toBe(false);
+  expect(reviewSelectionSeekTarget(selection, context)).toEqual({ domain: 'result', time: 3.5 });
+  expect(reviewSelectionSeekTarget(selection, { ...context, resultTime: 4.2 })).toBeNull();
+  expect(reviewSelectionSeekTarget(selection, { ...context, resultTime: 5.5 })).toEqual({
+    domain: 'result',
+    time: 3.5,
+  });
+  expect(reviewSelectionInterval([selection], context)).toEqual({
+    start: 4,
+    end: 4,
+    result: { start: 3.5, end: 5.5 },
+  });
+  expect(reviewSelectionSeekTarget({ kind: 'source-style', id: 'style-hidden' }, context)).toEqual({
+    domain: 'source',
+    time: 1.1,
+  });
+  expect(reviewSelectionSourceTime(selection, doc, advanced, 12, [])).toBe(4);
+  advanced.ui.mode = 'basic';
+  expect(reviewSelectionSourceTime(selection, doc, advanced, 12, [])).toBeNull();
+});
+
+it('seeks the selected outer Style from inside a peer with its own freeze span', () => {
+  const edits: ReviewDocument['edits'] = [
+    {
+      id: 'hold',
+      kind: 'freeze',
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    },
+  ];
+  const display = createReviewDisplayMap(10, edits);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  const outer = createQuickEditSourceStyle({
+    id: 'outer',
+    placement: { start: 2, end: 6, visualAnchor: anchorReviewVisualSource({ start: 2, end: 6 }) },
+    appearance: advanced,
+  })!;
+  const inner = createQuickEditSourceStyle({
+    id: 'inner',
+    placement: anchorReviewVisualDisplay({ start: 4.5, end: 5.5 }, display),
+    appearance: advanced,
+  })!;
+  advanced.sourceStyles = [outer, inner];
+  const doc = { ...document, edits };
+  const baseContext = {
+    document: doc,
+    advanced,
+    duration: 10,
+    markers: [],
+  };
+
+  // Playhead inside inner frozen style [4.5, 5.5): selecting outer must seek to an actual outer-effective time.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'outer' },
+      { ...baseContext, sourceTime: 4, resultTime: 5 }
+    )
+  ).toEqual({ domain: 'result', time: 2 });
+
+  // Playhead inside outer's active result slices (before inner, after inner, and in source footage) stays put.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'outer' },
+      { ...baseContext, sourceTime: 4, resultTime: 4.2 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'outer' },
+      { ...baseContext, sourceTime: 4, resultTime: 5.7 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'outer' },
+      { ...baseContext, sourceTime: 3, resultTime: 3 }
+    )
+  ).toBeNull();
+
+  // Playhead inside inner keeps existing playhead when selecting inner.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'inner' },
+      { ...baseContext, sourceTime: 4, resultTime: 5 }
+    )
+  ).toBeNull();
+});
+
+it('seeks exact presented frame for Focus keys and CursorMotion points and does not seek cut-hidden keys', () => {
+  const edits: ReviewDocument['edits'] = [
+    {
+      id: 'speed-2x',
+      kind: 'speed',
+      start: 0,
+      end: 2,
+      requestedStart: 0,
+      requestedEnd: 2,
+      rate: 2,
+      audio: 'speed',
+    },
+    { id: 'cut-mid', kind: 'cut', start: 2, end: 4, requestedStart: 2, requestedEnd: 4 },
+  ];
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.zoom.regions = [
+    {
+      id: 'z-keyed',
+      start: 0,
+      end: 7,
+      sourceAnchor: { start: 0, end: 10 },
+      visualAnchor: anchorReviewVisualSource({ start: 0, end: 10 }),
+      transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+      enter: { type: 'none', duration: 0 },
+      exit: { type: 'none', duration: 0 },
+      keys: [
+        {
+          id: 'k0',
+          at: 0.1,
+          family: 'zoom',
+          transition: 'linear',
+          transform: { scale: 1.5, centerX: 0.25, centerY: 0.25 },
+        },
+        {
+          id: 'k-cut',
+          at: 0.3,
+          family: 'zoom',
+          transition: 'ease-in-out',
+          transform: { scale: 2.5, centerX: 0.5, centerY: 0.5 },
+        },
+        {
+          id: 'k2',
+          at: 0.7,
+          family: 'zoom',
+          transform: { scale: 3, centerX: 0.75, centerY: 0.75 },
+        },
+      ],
+    },
+  ];
+  advanced.cursorMotions = [
+    {
+      id: 'cm-1',
+      start: 0,
+      end: 10,
+      visualAnchor: anchorReviewVisualSource({ start: 0, end: 10 }),
+      enabled: true,
+      shape: 'arrow',
+      size: 48,
+      color: '#000000',
+      outline: '#ffffff',
+      shadow: true,
+      easing: 'smooth',
+      points: [
+        { id: 'p0', at: 0, x: 0.1, y: 0.1, easing: 'linear' },
+        { id: 'p1', at: 0.3, x: 0.5, y: 0.5, easing: 'hold' },
+        { id: 'p2', at: 0.7, x: 0.8, y: 0.8, easing: 'smooth' },
+        { id: 'p3', at: 1, x: 0.9, y: 0.9 },
+      ],
+    },
+  ];
+  const doc = { ...document, edits };
+  const baseContext = {
+    document: doc,
+    advanced,
+    duration: 20,
+    markers: [],
+    sourceTime: 1,
+    resultTime: 0.5,
+  };
+
+  // Focus key k0 is at resultTime 0.5 (already there -> no seek);
+  // k2 is at resultTime 4 (inside same pill -> seeks to 4).
+  expect(
+    reviewSelectionSeekTarget({ kind: 'zoom', id: 'z-keyed', keyId: 'k0' }, baseContext)
+  ).toBeNull();
+  expect(
+    reviewSelectionSeekTarget({ kind: 'zoom', id: 'z-keyed', keyId: 'k2' }, baseContext)
+  ).toEqual({
+    domain: 'result',
+    time: 4,
+  });
+
+  // Cut-hidden Focus key k-cut remains valid in selection without seeking to a neighbor frame.
+  expect(
+    reviewSelectionExists({ kind: 'zoom', id: 'z-keyed', keyId: 'k-cut' }, doc, advanced)
+  ).toBe(true);
+  expect(
+    reviewSelectionSeekTarget({ kind: 'zoom', id: 'z-keyed', keyId: 'k-cut' }, baseContext)
+  ).toBeNull();
+
+  // CursorMotion point p2 seeks to exact resultTime 4; cut-hidden point p1 does not seek.
+  expect(
+    reviewSelectionSeekTarget({ kind: 'cursor-motion', id: 'cm-1', pointId: 'p2' }, baseContext)
+  ).toEqual({ domain: 'result', time: 4 });
+  expect(
+    reviewSelectionSeekTarget({ kind: 'cursor-motion', id: 'cm-1', pointId: 'p1' }, baseContext)
+  ).toBeNull();
+
+  // Cloning Focus and CursorMotion remaps all key/point IDs uniquely and preserves time and easing.
+  const cloneContent = {
+    ...createQuickEditAdvancedContent(),
+    zoom: advanced.zoom,
+    cursorMotions: advanced.cursorMotions,
+  };
+  expect(loadQuickEditAdvancedContentState(cloneContent)).not.toBeNull();
+  let seq = 0;
+  const cloned = cloneReviewTimelineSelection({
+    content: cloneContent,
+    edits,
+    selections: [
+      { kind: 'zoom', id: 'z-keyed' },
+      { kind: 'cursor-motion', id: 'cm-1' },
+    ],
+    duration: 20,
+    id: () => `clone-${++seq}`,
+  });
+  expect(cloned).not.toBeNull();
+  const clonedZoom = cloned!.content.zoom.regions.find((r) => r.id !== 'z-keyed')!;
+  expect(clonedZoom.keys).toHaveLength(3);
+  expect(clonedZoom.keys!.map((k) => k.id)).not.toEqual(['k0', 'k-cut', 'k2']);
+  expect(new Set(clonedZoom.keys!.map((k) => k.id)).size).toBe(3);
+  expect(clonedZoom.keys!.map((k) => k.at)).toEqual([0.1, 0.3, 0.7]);
+  expect(clonedZoom.keys![0]!.transition).toBe('linear');
+  expect(clonedZoom.keys![1]!.transition).toBe('ease-in-out');
+  const clonedMotion = cloned!.content.cursorMotions!.find((m) => m.id !== 'cm-1')!;
+  expect(clonedMotion.points).toHaveLength(4);
+  expect(clonedMotion.points.map((p) => p.id)).not.toEqual(['p0', 'p1', 'p2', 'p3']);
+  expect(new Set(clonedMotion.points.map((p) => p.id)).size).toBe(4);
+  expect(clonedMotion.points.map((p) => p.at)).toEqual([0, 0.3, 0.7, 1]);
+  expect(clonedMotion.points.map((p) => p.easing)).toEqual(['linear', 'hold', 'smooth', undefined]);
+});
+
+it('resolves anchored annotation text selection seek, source midpoint and clone across a Cut', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  const textAfter = {
+    ...createReviewAnnotationTextClip('text-after', 'After Cut', 6, 8, 0),
+    visualAnchor: anchorReviewVisualSource({ start: 6, end: 8 }),
+  };
+  const textCovered = {
+    ...createReviewAnnotationTextClip('text-covered', 'Covered', 2.5, 3.5, 1),
+    visualAnchor: anchorReviewVisualSource({ start: 2.5, end: 3.5 }),
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [textAfter, textCovered],
+  };
+  const doc: ReviewDocument = {
+    edits: [cut],
+    annotations: [],
+    canvasComments: [],
+    advancedContent: advanced,
+  };
+  // Visible slice of textAfter is result [4, 6] (source [6, 8]).
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'text-after' },
+      { document: doc, advanced, duration: 10, markers: [], sourceTime: 6.5, resultTime: 4.5 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'text-after' },
+      { document: doc, advanced, duration: 10, markers: [], sourceTime: 1, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'result', time: 4 });
+  expect(
+    reviewSelectionSourceTime({ kind: 'annotation-effect', id: 'text-after' }, doc, advanced, 10)
+  ).toBe(7);
+
+  // Wholly covered clip keeps its source midpoint and seeks to its source start.
+  expect(
+    reviewSelectionSourceTime({ kind: 'annotation-effect', id: 'text-covered' }, doc, advanced, 10)
+  ).toBe(3);
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'text-covered' },
+      { document: doc, advanced, duration: 10, markers: [], sourceTime: 1, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'source', time: 2.5 });
+
+  // Cloning preserves visualAnchor and passes full advanced-content validation.
+  const cloned = cloneReviewTimelineSelection({
+    content: {
+      ...createQuickEditAdvancedContent(),
+      annotationEffects: advanced.annotationEffects,
+    },
+    edits: [cut],
+    selections: [{ kind: 'annotation-effect', id: 'text-after' }],
+    duration: 10,
+    id: () => 'text-after-copy',
+  });
+  expect(cloned).not.toBeNull();
+  const copy = cloned!.content.annotationEffects!.textClips!.find(
+    (c) => c.id === 'text-after-copy'
+  );
+  expect(copy?.visualAnchor).toEqual(textAfter.visualAnchor);
+  expect(loadQuickEditAdvancedContentState(cloned!.content)).not.toBeNull();
+});
+
+it('resolves unanchored legacy title selection seek and source midpoint across Cut and Speed', async () => {
+  const { createReviewAnnotationTextClip } =
+    await import('../../features/video/review/annotation-effects/text-animation');
+  const edits: ReviewDocument['edits'] = [
+    { id: 'cut', kind: 'cut', start: 1, end: 3, requestedStart: 1, requestedEnd: 3 },
+    {
+      id: 'speed-2x',
+      kind: 'speed',
+      start: 3,
+      end: 7,
+      requestedStart: 3,
+      requestedEnd: 7,
+      rate: 2,
+      audio: 'speed',
+    },
+  ];
+  // Result timeline: [0,1] keep, [1,3] from source [3,7] at 2x, [3,8] from source [7,12].
+  const legacyVisible = createReviewAnnotationTextClip('legacy-title', 'Legacy', 2, 6, 0);
+  const legacyPastEnd = createReviewAnnotationTextClip('legacy-past', 'Past End', 8, 10, 1);
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [legacyVisible, legacyPastEnd],
+  };
+  const doc: ReviewDocument = { ...document, edits, advancedContent: advanced };
+
+  // Legacy title uses result-time [2, 6): sourceTime=5 is outside when resultTime=1.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'legacy-title' },
+      { document: doc, advanced, duration: 12, markers: [], sourceTime: 5, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'result', time: 2 });
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'legacy-title' },
+      { document: doc, advanced, duration: 12, markers: [], sourceTime: 9, resultTime: 4 }
+    )
+  ).toBeNull();
+  // Result midpoint 4 projects to source 8 after the 2s cut and 2x speed segment.
+  expect(
+    reviewSelectionSourceTime({ kind: 'annotation-effect', id: 'legacy-title' }, doc, advanced, 12)
+  ).toBe(8);
+  expect(
+    reviewSelectionSourceTime({ kind: 'annotation-effect', id: 'legacy-past' }, doc, advanced, 12)
+  ).toBeNull();
+});
+
+it('resolves missing, anchored, result-time and source-time graphic annotation selection across a Cut', () => {
+  const edits: ReviewDocument['edits'] = [
+    { id: 'cut', kind: 'cut', start: 2, end: 5, requestedStart: 2, requestedEnd: 5 },
+  ];
+  const baseInstance = {
+    snapshotId: 'effect:source',
+    enabled: true,
+    order: 0,
+    controls: {},
+    attachment: 'content' as const,
+    transform: { x: 0, y: 0, width: 1, height: 1, rotation: 0 },
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.annotationEffects = {
+    enabled: true,
+    instances: [
+      {
+        ...baseInstance,
+        id: 'graphic-anchored',
+        start: 6,
+        end: 8,
+        visualAnchor: anchorReviewVisualSource({ start: 6, end: 8 }),
+      },
+      {
+        ...baseInstance,
+        id: 'graphic-result',
+        order: 1,
+        start: 3,
+        end: 5,
+        timeDomain: 'result',
+      },
+      {
+        ...baseInstance,
+        id: 'graphic-source',
+        order: 2,
+        start: 6,
+        end: 8,
+      },
+    ],
+  };
+  // Cut [2, 5] shifts source [6, 8] to result [3, 5].
+  const doc: ReviewDocument = { ...document, edits, advancedContent: advanced };
+  const baseContext = { document: doc, advanced, duration: 12, markers: [] };
+
+  // Missing instance returns null for both seek and source-time lookup.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-missing' },
+      { ...baseContext, sourceTime: 1, resultTime: 1 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'annotation-effect', id: 'graphic-missing' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBeNull();
+
+  // Anchored graphic seeks projected result [3, 5) and reports source anchor midpoint 7.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-anchored' },
+      { ...baseContext, sourceTime: 6.5, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'result', time: 3 });
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-anchored' },
+      { ...baseContext, sourceTime: 1, resultTime: 4 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'annotation-effect', id: 'graphic-anchored' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBe(7);
+
+  // Explicit result-time graphic [3, 5) seeks in result time and projects endpoints to source 7.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-result' },
+      { ...baseContext, sourceTime: 4, resultTime: 1 }
+    )
+  ).toEqual({ domain: 'result', time: 3 });
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-result' },
+      { ...baseContext, sourceTime: 7, resultTime: 4 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'annotation-effect', id: 'graphic-result' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBe(7);
+
+  // Source-time graphic [6, 8) seeks in source time and reports raw source midpoint 7.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-source' },
+      { ...baseContext, sourceTime: 4, resultTime: 7 }
+    )
+  ).toEqual({ domain: 'source', time: 6 });
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'annotation-effect', id: 'graphic-source' },
+      { ...baseContext, sourceTime: 7, resultTime: 4 }
+    )
+  ).toBeNull();
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'annotation-effect', id: 'graphic-source' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBe(7);
+});
+
+it('resolves anchored music source midpoint and projected seek target across a Cut', () => {
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  advanced.audio.voiceoverSegments = buildReviewTimeMap(12, [cut]);
+  advanced.audio.music = [
+    {
+      id: 'music-across',
+      assetId: 'asset-across',
+      timelineStart: 4.2,
+      sourceOffset: 0,
+      duration: 2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceAnchor: [{ start: 4.2, end: 6.2, offset: 0, duration: 2 }],
+    },
+    {
+      id: 'music-inside',
+      assetId: 'asset-inside',
+      timelineStart: 2.5,
+      sourceOffset: 0,
+      duration: 1.2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      sourceAnchor: [{ start: 2.5, end: 3.7, offset: 0, duration: 1.2 }],
+    },
+  ];
+  const doc: ReviewDocument = { ...document, edits: [cut], advancedContent: advanced };
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'audio', lane: 'music', id: 'music-across' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBeCloseTo(5.2, 5);
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'audio', lane: 'music', id: 'music-inside' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBeCloseTo(3.1, 5);
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'audio', lane: 'music', id: 'music-across' },
+      { document: doc, advanced, duration: 12, markers: [], sourceTime: 0, resultTime: 0 }
+    )
+  ).toEqual({ domain: 'result', time: 2 });
+});
+
+it('projects a result-clock voiceover clip through the timeline map even when voiceoverSegments exists', () => {
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.audio = true;
+  advanced.audio.voiceoverSegments = buildReviewTimeMap(12, [cut]);
+  advanced.audio.voiceover = [
+    {
+      id: 'voice-result',
+      assetId: 'asset-r',
+      timelineStart: 3,
+      sourceOffset: 0,
+      duration: 2,
+      volume: 1,
+      muted: false,
+      fadeIn: 0,
+      fadeOut: 0,
+      timeDomain: 'result',
+    },
+  ];
+  const doc: ReviewDocument = { ...document, edits: [cut], advancedContent: advanced };
+  // Result [3, 5] after Cut [2, 5] maps to source [6, 8], midpoint 7 (not raw result midpoint 4).
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'audio', lane: 'voiceover', id: 'voice-result' },
+      doc,
+      advanced,
+      12
+    )
+  ).toBeCloseTo(7, 5);
+});
+
+it('resolves anchored telemetry selection intervals and source times for retained and cut presses', async () => {
+  const { resolveReviewInteractions } =
+    await import('../../features/video/review/interaction-timeline');
+  const advanced = createQuickEditAdvancedState();
+  advanced.ui.mode = 'advanced';
+  advanced.ui.tracks.actions = true;
+  advanced.ui.tracks.keyboard = true;
+  const cut = {
+    id: 'cut',
+    kind: 'cut' as const,
+    start: 2,
+    end: 5,
+    requestedStart: 2,
+    requestedEnd: 5,
+  };
+  advanced.interactionTimeline = {
+    presses: [
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 2.4, end: 2.6, offset: 0, rate: 1 }],
+        id: 'k-inside',
+        family: 'keyboard',
+        start: 2.4,
+        end: 2.6,
+        label: 'K',
+        keys: ['K'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+      {
+        timeDomain: 'result',
+        visualAnchor: [{ start: 8.2, end: 9.0, offset: 0, rate: 1 }],
+        id: 'k-after',
+        family: 'keyboard',
+        start: 8.2,
+        end: 9.0,
+        label: 'Cmd+P',
+        keys: ['Meta', 'P'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const markers = resolveReviewInteractions([], advanced.interactionTimeline);
+  const doc: ReviewDocument = { ...document, edits: [cut], advancedContent: advanced };
+  const segments = buildReviewTimeMap(12, [cut]);
+  // Cut-covered item resolves to its source position.
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-inside' } },
+      { document: doc, advanced, duration: 12, markers, sourceTime: 0, resultTime: 0, segments }
+    )
+  ).toEqual({ domain: 'source', time: 2.4 });
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-inside' } },
+      doc,
+      advanced,
+      12,
+      markers
+    )
+  ).toBeCloseTo(2.5, 5);
+  // Retained item after Cut resolves to projected result time 5.2 and source midpoint 8.6.
+  const afterSeek = reviewSelectionSeekTarget(
+    { kind: 'telemetry', ref: { kind: 'action', id: 'k-after' } },
+    { document: doc, advanced, duration: 12, markers, sourceTime: 0, resultTime: 0, segments }
+  );
+  expect(afterSeek?.domain).toBe('result');
+  expect(afterSeek?.time).toBeCloseTo(5.2, 5);
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-after' } },
+      doc,
+      advanced,
+      12,
+      markers
+    )
+  ).toBeCloseTo(8.6, 5);
+
+  // Removing the last Speed/Freeze edit (edits = []) still resolves source coordinates from visualAnchor.
+  const speedRemovedTimeline = {
+    presses: [
+      {
+        timeDomain: 'result' as const,
+        visualAnchor: [{ start: 8, end: 8.4, offset: 0, rate: 2 }],
+        id: 'k-speed-removed',
+        family: 'keyboard' as const,
+        start: 4,
+        end: 4.2,
+        label: 'Cmd+S',
+        keys: ['Meta', 'S'],
+        button: 0,
+        x: 0.5,
+        y: 0.5,
+      },
+    ],
+    overrides: [],
+  };
+  const speedRemovedAdvanced = { ...advanced, interactionTimeline: speedRemovedTimeline };
+  const speedRemovedMarkers = resolveReviewInteractions([], speedRemovedTimeline);
+  const identityDoc: ReviewDocument = {
+    ...document,
+    edits: [],
+    advancedContent: speedRemovedAdvanced,
+  };
+  const identitySegments = buildReviewTimeMap(12, []);
+  expect(
+    reviewSelectionSourceTime(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-speed-removed' } },
+      identityDoc,
+      speedRemovedAdvanced,
+      12,
+      speedRemovedMarkers
+    )
+  ).toBeCloseTo(8.2, 5);
+  expect(
+    reviewSelectionSeekTarget(
+      { kind: 'telemetry', ref: { kind: 'action', id: 'k-speed-removed' } },
+      {
+        document: identityDoc,
+        advanced: speedRemovedAdvanced,
+        duration: 12,
+        markers: speedRemovedMarkers,
+        sourceTime: 0,
+        resultTime: 0,
+        segments: identitySegments,
+      }
+    )
+  ).toEqual({ domain: 'result', time: 8 });
+});
+
+describe('F4 selection seek intent (timeline pointer vs inspector list vs default)', () => {
+  it('seeks to exact timeline pointer before/inside/after Freeze, Speed, and Cut without mutating state', () => {
+    const edits: ReviewDocument['edits'] = [
+      {
+        id: 'cut-mid',
+        kind: 'cut',
+        start: 2,
+        end: 3,
+        requestedStart: 2,
+        requestedEnd: 3,
+      },
+      {
+        id: 'hold',
+        kind: 'freeze',
+        start: 5,
+        end: 5,
+        requestedStart: 5,
+        requestedEnd: 5,
+        duration: 3,
+        frameTime: 4.98,
+        frameDuration: 0.04,
+      },
+      {
+        id: 'speed-after',
+        kind: 'speed',
+        start: 7,
+        end: 11,
+        requestedStart: 7,
+        requestedEnd: 11,
+        rate: 2,
+        audio: 'speed',
+      },
+    ];
+    const display = createReviewDisplayMap(12, edits);
+    const segments = buildReviewTimeMap(12, edits);
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.mode = 'advanced';
+    const freezeStyle = createQuickEditSourceStyle({
+      id: 'style-span',
+      placement: anchorReviewVisualDisplay(
+        { start: display.sourceToDisplay(1), end: display.sourceToDisplay(9) },
+        display
+      ),
+      appearance: advanced,
+    })!;
+    advanced.sourceStyles = [freezeStyle];
+    advanced.webcam = createQuickEditWebcam(
+      'camera',
+      { width: 640, height: 480 },
+      { width: 1280, height: 720 }
+    );
+    advanced.webcam.positions = [
+      {
+        id: 'cam-pos-1',
+        time: 1.5,
+        placement: advanced.webcam.placement,
+        transition: { type: 'none', duration: 0 },
+      },
+      {
+        id: 'cam-pos-2',
+        time: 8,
+        placement: advanced.webcam.placement,
+        transition: { type: 'none', duration: 0 },
+      },
+    ];
+    const doc: ReviewDocument = { ...document, edits };
+    const before = structuredClone({ doc, advanced });
+
+    // Freeze hold occupies display [5, 8) and result [4, 7).
+    const freezeHold = display.parts.find((part) => part.segment.freezeId === 'hold')!;
+    const insideFreezeDisplay = freezeHold.start + 1.5;
+    expect(
+      reviewSelectionSeekTarget(
+        { kind: 'edit', id: 'hold' },
+        {
+          document: doc,
+          advanced,
+          duration: 12,
+          markers: [],
+          sourceTime: 0,
+          resultTime: 0,
+          segments,
+        },
+        { kind: 'timeline-pointer', displayTime: insideFreezeDisplay }
+      )
+    ).toEqual({ domain: 'result', time: display.displayToResult(insideFreezeDisplay) });
+
+    // Inside freeze hold already: timeline-pointer preserves playhead.
+    expect(
+      reviewSelectionSeekTarget(
+        { kind: 'edit', id: 'hold' },
+        {
+          document: doc,
+          advanced,
+          duration: 12,
+          markers: [],
+          sourceTime: 5,
+          resultTime: freezeHold.segment.resultStart + 1,
+          segments,
+        },
+        { kind: 'timeline-pointer', displayTime: insideFreezeDisplay }
+      )
+    ).toBeNull();
+
+    // After Freeze (Speed edit [7, 11] in source): timeline-pointer projects display -> source.
+    const afterFreezeDisplay = display.sourceToDisplay(9);
+    expect(
+      reviewSelectionSeekTarget(
+        { kind: 'edit', id: 'speed-after' },
+        {
+          document: doc,
+          advanced,
+          duration: 12,
+          markers: [],
+          sourceTime: 0,
+          resultTime: 0,
+          segments,
+        },
+        { kind: 'timeline-pointer', displayTime: afterFreezeDisplay }
+      )
+    ).toEqual({ domain: 'source', time: 9 });
+
+    // Before Freeze (style spanning across cut + freeze): timeline-pointer hits exact before-freeze result time.
+    const beforeFreezeDisplay = display.sourceToDisplay(1.5);
+    expect(
+      reviewSelectionSeekTarget(
+        { kind: 'source-style', id: 'style-span' },
+        {
+          document: doc,
+          advanced,
+          duration: 12,
+          markers: [],
+          sourceTime: 0,
+          resultTime: 0,
+          segments,
+        },
+        { kind: 'timeline-pointer', displayTime: beforeFreezeDisplay }
+      )
+    ).toEqual({ domain: 'result', time: display.displayToResult(beforeFreezeDisplay) });
+
+    // Clicking on cut-covered sub-span clamps to nearest retained slice boundary.
+    const cutDisplay = display.sourceToDisplay(2.5);
+    const clamped = reviewSelectionSeekTarget(
+      { kind: 'source-style', id: 'style-span' },
+      {
+        document: doc,
+        advanced,
+        duration: 12,
+        markers: [],
+        sourceTime: 0,
+        resultTime: 0,
+        segments,
+      },
+      { kind: 'timeline-pointer', displayTime: cutDisplay }
+    );
+    expect(clamped?.domain).toBe('result');
+    expect(clamped?.time).toBeCloseTo(2, 5);
+
+    // Webcam position marker always seeks to exact item.time even inside its hold span.
+    expect(
+      reviewSelectionSeekTarget(
+        { kind: 'webcam-position', id: 'cam-pos-1' },
+        {
+          document: doc,
+          advanced,
+          duration: 12,
+          markers: [],
+          sourceTime: 4,
+          resultTime: 4,
+          segments,
+        },
+        { kind: 'timeline-pointer', displayTime: display.sourceToDisplay(1.5) }
+      )
+    ).toEqual({ domain: 'result', time: 1.5 });
+
+    expect({ doc, advanced }).toEqual(before);
+  });
+
+  it('seeks active midpoint on inspector-list with overlapping playhead and cut fallbacks', () => {
+    const edits: ReviewDocument['edits'] = [
+      { id: 'cut-mid', kind: 'cut', start: 3, end: 5, requestedStart: 3, requestedEnd: 5 },
+    ];
+    const segments = buildReviewTimeMap(12, edits);
+    const advanced = createQuickEditAdvancedState();
+    advanced.ui.mode = 'advanced';
+    // Cut [3, 5] collapses contiguous source ranges; use visualAnchor for disjoint slices.
+    advanced.annotationEffects = {
+      enabled: true,
+      instances: [
+        {
+          id: 'hidden-effect',
+          snapshotId: 'snap',
+          enabled: true,
+          order: 0,
+          start: 3.2,
+          end: 4.8,
+          visualAnchor: anchorReviewVisualSource({ start: 3.2, end: 4.8 }),
+          attachment: 'content',
+          controls: {},
+          transform: { x: 0, y: 0, width: 1, height: 1, rotation: 0 },
+        },
+      ],
+    };
+    advanced.zoom.regions = [
+      {
+        id: 'hidden-zoom',
+        start: 3.2,
+        end: 4.8,
+        sourceAnchor: { start: 3.2, end: 4.8 },
+        transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+        enter: { type: 'none', duration: 0 },
+        exit: { type: 'none', duration: 0 },
+        keys: [
+          {
+            id: 'hidden-key',
+            family: 'zoom',
+            at: 0.5,
+            transform: { scale: 2, centerX: 0.5, centerY: 0.5 },
+          },
+        ],
+      },
+    ];
+    advanced.cursorMotions = [
+      {
+        id: 'hidden-motion',
+        start: 3.2,
+        end: 4.8,
+        visualAnchor: anchorReviewVisualSource({ start: 3.2, end: 4.8 }),
+        enabled: true,
+        shape: 'arrow',
+        size: 24,
+        color: '#000000',
+        outline: '#ffffff',
+        shadow: false,
+        easing: 'linear',
+        points: [{ id: 'hidden-pt', at: 0.5, x: 0.5, y: 0.5 }],
+      },
+    ];
+    const doc: ReviewDocument = {
+      ...document,
+      edits,
+      annotations: [
+        { id: 'range-note', text: 'Range', anchor: { kind: 'range', start: 6, end: 10 } },
+        { id: 'point-note', text: 'Point', anchor: { kind: 'point', time: 7 } },
+      ],
+    };
+    const ctx = {
+      document: doc,
+      advanced,
+      duration: 12,
+      markers: [],
+      sourceTime: 6.5,
+      resultTime: 4.5,
+      segments,
+    };
+
+    // Inspector list seeks midpoint EVEN when playhead (6.5) is already inside [6, 10].
+    expect(
+      reviewSelectionSeekTarget({ kind: 'annotation', id: 'range-note' }, ctx, {
+        kind: 'inspector-list',
+      })
+    ).toEqual({ domain: 'source', time: 8 });
+    // Default intent preserves playhead (6.5) inside [6, 10].
+    expect(reviewSelectionSeekTarget({ kind: 'annotation', id: 'range-note' }, ctx)).toBeNull();
+    // Point selection returns exact point time on inspector-list.
+    expect(
+      reviewSelectionSeekTarget({ kind: 'annotation', id: 'point-note' }, ctx, {
+        kind: 'inspector-list',
+      })
+    ).toEqual({ domain: 'source', time: 7 });
+
+    // Wholly cut-covered effect, zoom, and cursor-motion fall back to source anchor range.
+    expect(
+      reviewSelectionSeekTarget({ kind: 'annotation-effect', id: 'hidden-effect' }, ctx, {
+        kind: 'inspector-list',
+      })
+    ).toEqual({ domain: 'source', time: 4 });
+    expect(
+      reviewSelectionSeekTarget({ kind: 'zoom', id: 'hidden-zoom' }, ctx, {
+        kind: 'inspector-list',
+      })
+    ).toEqual({ domain: 'source', time: 4 });
+    expect(
+      reviewSelectionSeekTarget({ kind: 'cursor-motion', id: 'hidden-motion' }, ctx, {
+        kind: 'inspector-list',
+      })
+    ).toEqual({ domain: 'source', time: 4 });
+
+    // Cut-hidden zoom.keyId and cursor-motion.pointId still return null.
+    expect(
+      reviewSelectionSeekTarget({ kind: 'zoom', id: 'hidden-zoom', keyId: 'hidden-key' }, ctx, {
+        kind: 'inspector-list',
+      })
+    ).toBeNull();
+    expect(
+      reviewSelectionSeekTarget(
+        { kind: 'cursor-motion', id: 'hidden-motion', pointId: 'hidden-pt' },
+        ctx,
+        { kind: 'inspector-list' }
+      )
+    ).toBeNull();
+  });
 });

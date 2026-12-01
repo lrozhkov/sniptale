@@ -57,16 +57,44 @@ const resizeKeys: readonly string[] = [
   ' ',
 ];
 
+const BASE_TIMELINE_MIN = 120;
+const PREVIEW_MIN_HEIGHT = 220;
+const TIMELINE_BORDER_HEIGHT = 1;
+const TIMELINE_RULER_HEIGHT = 28;
+const TIMELINE_TRACK_MIN = 24;
+const BASE_MIN: Record<Panel, number> = {
+  inspector: 320,
+  timeline: BASE_TIMELINE_MIN,
+};
+
 /** Mounted-editor preferences; effective bounds never overwrite the user's requested sizes. */
 export function useReviewPanelLayout(enabled: boolean, ready = true) {
   const container = useRef<HTMLDivElement>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [preferences, setPreferences] = useState<Preferences>({ inspector: null, timeline: null });
-  const [frame, setFrame] = useState({ width: 1254, height: 536, timeline: 140 });
+  const [frame, setFrame] = useState({
+    width: 1254,
+    height: 536,
+    timeline: 140,
+    toolbar: 0,
+    scrollbar: 0,
+  });
+  const timelineMax = Math.max(BASE_TIMELINE_MIN, frame.height - PREVIEW_MIN_HEIGHT);
+  const timelineFloor =
+    frame.toolbar > 0
+      ? frame.toolbar +
+        TIMELINE_BORDER_HEIGHT +
+        TIMELINE_RULER_HEIGHT +
+        TIMELINE_TRACK_MIN +
+        frame.scrollbar
+      : BASE_TIMELINE_MIN;
   const bounds = {
     inspector: { min: 320, max: Math.max(320, Math.min(800, frame.width - 512)) },
-    timeline: { min: 120, max: Math.max(120, frame.height - 220) },
+    timeline: {
+      min: Math.min(timelineMax, Math.max(BASE_TIMELINE_MIN, timelineFloor)),
+      max: timelineMax,
+    },
   };
   const clamp = (panel: Panel, value: number) =>
     Math.round(Math.max(bounds[panel].min, Math.min(bounds[panel].max, value)));
@@ -90,8 +118,27 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
     if (!ready) return;
     const node = container.current;
     if (!node) return;
+    let observedToolbar: HTMLElement | null = null;
+    let observedViewport: HTMLElement | null = null;
     const measure = () => {
       const style = getComputedStyle(node);
+      const toolbar =
+        timeline.current?.querySelector<HTMLElement>('[data-ui="gallery.videoReview.toolbar"]') ??
+        null;
+      if (toolbar !== observedToolbar) {
+        if (observedToolbar) observer.unobserve?.(observedToolbar);
+        observedToolbar = toolbar;
+        if (observedToolbar) observer.observe(observedToolbar);
+      }
+      const viewport =
+        timeline.current?.querySelector<HTMLElement>(
+          '[data-ui="gallery.videoReview.timelineViewport"]'
+        ) ?? null;
+      if (viewport !== observedViewport) {
+        if (observedViewport) observer.unobserve?.(observedViewport);
+        observedViewport = viewport;
+        if (observedViewport) observer.observe(observedViewport);
+      }
       const next = {
         width:
           node.clientWidth -
@@ -102,17 +149,25 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
           parseFloat(style.paddingTop || '0') -
           parseFloat(style.paddingBottom || '0'),
         timeline: timeline.current?.getBoundingClientRect().height ?? 140,
+        toolbar: toolbar ? Math.ceil(toolbar.getBoundingClientRect().height) : 0,
+        scrollbar: viewport
+          ? Math.max(0, Math.ceil(viewport.offsetHeight - viewport.clientHeight))
+          : 0,
       };
       setFrame((old) =>
-        old.width === next.width && old.height === next.height && old.timeline === next.timeline
+        old.width === next.width &&
+        old.height === next.height &&
+        old.timeline === next.timeline &&
+        old.toolbar === next.toolbar &&
+        old.scrollbar === next.scrollbar
           ? old
           : next
       );
     };
-    measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
     if (timeline.current) observer.observe(timeline.current);
+    measure();
     const cancel = () => finish(true);
     window.addEventListener('blur', cancel);
     return () => {
@@ -121,14 +176,21 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
       finish(false);
     };
   }, [finish, ready]);
-  const update = (panel: Panel, value: number | null) => {
+  const update = (
+    panel: Panel,
+    value: number | null,
+    floor = current.current.bounds[panel].min
+  ) => {
     if (!current.current.enabled) return;
-    const { min, max } = current.current.bounds[panel];
-    const next = value === null ? null : Math.round(Math.max(min, Math.min(max, value)));
+    const { max } = current.current.bounds[panel];
+    const next = value === null ? null : Math.round(Math.max(floor, Math.min(max, value)));
     setPreferences((old) => (old[panel] === next ? old : { ...old, [panel]: next }));
   };
   const resize = (panel: Panel): PanelResize => {
-    const size = panel === 'inspector' ? inspectorWidth : (timelineHeight ?? frame.timeline);
+    const size =
+      panel === 'inspector'
+        ? inspectorWidth
+        : (timelineHeight ?? clamp('timeline', frame.timeline));
     const reset = () => {
       finish(false);
       update(panel, null);
@@ -143,7 +205,7 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
         event.preventDefault();
         event.stopPropagation();
         finish(true);
-        event.currentTarget.focus();
+        event.currentTarget.focus({ preventScroll: true });
         drag.current = {
           panel,
           pointer: event.pointerId,
@@ -158,10 +220,27 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
         const active = drag.current;
         if (!active || active.pointer !== event.pointerId) return;
         const coordinate = active.panel === 'inspector' ? event.clientX : event.clientY;
-        update(active.panel, active.size + active.coordinate - coordinate);
+        const { min, max } = current.current.bounds[active.panel];
+        const next = Math.round(
+          Math.max(min, Math.min(max, active.size + active.coordinate - coordinate))
+        );
+        if (next === Math.round(active.size)) {
+          setPreferences((old) =>
+            old[active.panel] === active.previous
+              ? old
+              : { ...old, [active.panel]: active.previous }
+          );
+          return;
+        }
+        update(active.panel, next);
       },
       onPointerUp: (event) => {
-        if (drag.current?.pointer === event.pointerId) finish(false);
+        if (drag.current?.pointer !== event.pointerId) return;
+        finish(false);
+        const handle = event.currentTarget;
+        // The separator owns Escape during drag. The editor owns playback after release.
+        if (document.activeElement === handle)
+          handle.closest('dialog')?.focus({ preventScroll: true });
       },
       onPointerCancel: () => finish(true),
       onLostPointerCapture: () => finish(true),
@@ -179,8 +258,12 @@ export function useReviewPanelLayout(enabled: boolean, ready = true) {
         event.preventDefault();
         event.stopPropagation();
         finish(false);
-        const value = panelKeySize(panel, event.key, size, bounds[panel].min, bounds[panel].max);
-        if (value !== undefined) update(panel, value);
+        const min = event.key === 'Home' ? BASE_MIN[panel] : bounds[panel].min;
+        const value = panelKeySize(panel, event.key, size, min, bounds[panel].max);
+        if (value === undefined) return;
+        const directional = event.key.startsWith('Arrow');
+        if (directional && value !== null && clamp(panel, value) === Math.round(size)) return;
+        update(panel, value, min);
       },
     };
   };

@@ -1,9 +1,13 @@
 import { expect, it, vi } from 'vitest';
-import { createReviewRecordingRenderSource } from './recording-render';
+import {
+  createReviewRecordedCursorHistoryCache,
+  createReviewRecordingRenderSource,
+} from './recording-render';
 import { createVideoProjectFromRecording } from '../../features/video/project/factories/creation';
 import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/project/action-feedback/validation';
 import { attachReviewRecordingWindow } from '../../features/video/review/telemetry';
+import { normalizeVideoProjectCursorSkin } from '../../features/video/project/cursor';
 import type { RecordingTelemetryEntry } from '../../composition/persistence/recordings/contracts';
 const source = { width: 160, height: 90, duration: 1000, mimeType: 'video/mp4', size: 100 };
 const project = createVideoProjectFromRecording({
@@ -112,4 +116,68 @@ it('propagates a source read failure and releases the history owner', async () =
   ).rejects.toThrow('source-unavailable');
   owner.dispose();
   expect(reader.dispose).toHaveBeenCalledOnce();
+});
+
+it('caches two distant cursor windows, serializes concurrent reads, and disposes cleanly', async () => {
+  let active = false;
+  const gate = Promise.withResolvers<void>();
+  const reader = {
+    read: vi.fn(
+      async (time: number, _range?: { start: number; end: number }, signal?: AbortSignal) => {
+        if (active) throw new Error('Review recording history read is already active.');
+        signal?.throwIfAborted();
+        active = true;
+        try {
+          if (time === 1) await gate.promise;
+          return {
+            project,
+            telemetry: {
+              ...telemetry,
+              cursorTrack: {
+                captureMode: 'separate' as const,
+                skin: normalizeVideoProjectCursorSkin(undefined),
+                samples: [
+                  {
+                    id: `s-${time}`,
+                    time,
+                    x: time < 10 ? 0.2 : 0.8,
+                    y: 0.5,
+                    visible: true,
+                    recordingPoint: { x: time < 10 ? 0.2 : 0.8, y: 0.5 },
+                    captureSegment: 0,
+                  },
+                ],
+              },
+            },
+          };
+        } finally {
+          active = false;
+        }
+      }
+    ),
+    covers: () => true,
+    dispose: vi.fn(),
+  };
+  const cache = createReviewRecordedCursorHistoryCache(
+    { project, telemetry, sourceDuration: 100 },
+    { createReader: () => reader }
+  );
+  const pendingA = cache.read(1);
+  const pendingB = cache.read(40);
+  gate.resolve();
+  const [a, b] = await Promise.all([pendingA, pendingB]);
+  expect(a?.cursorTrack?.samples[0]?.recordingPoint?.x).toBe(0.2);
+  expect(b?.cursorTrack?.samples[0]?.recordingPoint?.x).toBe(0.8);
+  expect(reader.read).toHaveBeenCalledTimes(2);
+
+  // Subsequent reads inside both cached endpoint windows reuse cached views without re-reading.
+  expect((await cache.read(1.4))?.cursorTrack?.samples[0]?.recordingPoint?.x).toBe(0.2);
+  expect((await cache.read(40.4))?.cursorTrack?.samples[0]?.recordingPoint?.x).toBe(0.8);
+  expect(reader.read).toHaveBeenCalledTimes(2);
+
+  expect(await cache.read(Number.NaN)).toBeNull();
+  await expect(cache.read(80, AbortSignal.abort())).rejects.toThrow();
+  cache.dispose();
+  expect(reader.dispose).toHaveBeenCalledOnce();
+  expect(await cache.read(1)).toBeNull();
 });

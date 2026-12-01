@@ -16,7 +16,10 @@ import {
   type EffectRuntimeWorkerAsset,
 } from '../../../contracts/effect-runtime/types';
 import { assertEffectDecodedRaster } from '../resource-policy';
-import { EFFECT_RUNTIME_WORKER_REQUEST_KEYS } from './request-policy';
+import {
+  EFFECT_RUNTIME_WORKER_REQUEST_KEYS,
+  EFFECT_RUNTIME_WORKER_REQUEST_KEYS_WITH_SCENE_SCALE,
+} from './request-policy';
 
 export interface WorkerRequestEnvelope {
   assetSelectionRef: { assets?: unknown; id: string };
@@ -49,7 +52,12 @@ function assetRef(value: unknown): WorkerRequestEnvelope['assetSelectionRef'] | 
   return { id: value['id'], ...('assets' in value ? { assets: value['assets'] } : {}) };
 }
 export function parseWorkerRequestEnvelope(value: unknown): WorkerRequestEnvelope | null {
-  if (!isRecord(value) || !hasExactKeys(value, EFFECT_RUNTIME_WORKER_REQUEST_KEYS)) return null;
+  if (
+    !isRecord(value) ||
+    (!hasExactKeys(value, EFFECT_RUNTIME_WORKER_REQUEST_KEYS) &&
+      !hasExactKeys(value, EFFECT_RUNTIME_WORKER_REQUEST_KEYS_WITH_SCENE_SCALE))
+  )
+    return null;
   if (!isRecord(value['inputFrames']) || !hasExactKeys(value['inputFrames'], [])) return null;
   const identity = parseEffectRuntimeIdentity(value),
     document = documentRef(value['documentRef']),

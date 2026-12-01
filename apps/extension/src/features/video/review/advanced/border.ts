@@ -1,4 +1,5 @@
 import { sampleSceneBorder, type SceneBorderFrame } from '../../composition/scene-border';
+import { evaluateQuickEditBorderKeyAtPhase, evaluateQuickEditFocusPhase } from './focus-keyframes';
 import { fitQuickEditZoomTransitions } from './zoom';
 import type { QuickEditRect } from './scene';
 import type { QuickEditZoomRegion } from './types';
@@ -24,9 +25,12 @@ export function evaluateQuickEditBordersAtTime(args: {
     .flatMap((region) => {
       const clock = region.borderClock;
       const fitted = fitQuickEditZoomTransitions(region);
+      const border = region.keys?.length
+        ? evaluateQuickEditBorderKeyAtPhase(region, evaluateQuickEditFocusPhase(region, args.time))
+        : region.border!;
       return sampleSceneBorder({
         id: region.id,
-        border: region.border!,
+        border,
         clock: {
           time: clock
             ? clock.offset + (args.time - region.start) * clock.rate

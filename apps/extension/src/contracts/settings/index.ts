@@ -304,6 +304,8 @@ export interface AIProvider {
   revision?: number | undefined;
   credentialRevision?: number | undefined;
   observation?: AIConnectionObservation | undefined;
+  catalogAttemptVersion?: number | undefined;
+  catalogSuccessVersion?: number | undefined;
   catalogUpdatedAt?: number | undefined;
   lastRefreshAttemptAt?: number | undefined;
   refreshGeneration?: string | undefined;

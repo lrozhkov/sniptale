@@ -8,9 +8,12 @@ import { createVideoProjectFromRecording } from './factories/creation';
 import { applyVideoProjectMutationPatch } from './mutation';
 import { parseHydratableVideoProject, isExportReadyVideoProject } from './validation/root';
 import {
+  createSourceInteractionActionLookup,
   parseVideoProjectSourceInteractionDocuments,
   duplicateProjectSourceInteractionDocuments,
+  projectSourceInteractionActions,
   resolveProjectSourceInteractionDocument,
+  sourceInteractionActionVisualAnchor,
   type VideoProjectSourceInteractionDocument,
 } from './source-interaction-documents';
 
@@ -348,3 +351,343 @@ it('requires the result clock when an override retains a detached result press',
   expect(parseHydratableVideoProject({ ...project, version: 55, clips: [] })).toBeNull();
   expect(parseHydratableVideoProject({ ...project, clips: [video] })).toBeNull();
 });
+
+it('refuses Gallery per-point cursor motion easing at the Native source-interaction admission boundary', () => {
+  const { document } = fixture();
+  for (const easing of ['linear', 'smooth', 'hold'] as const) {
+    const withPointEasing = {
+      ...document,
+      cursorMotions: [
+        {
+          ...document.cursorMotions[0]!,
+          points: [
+            { ...document.cursorMotions[0]!.points[0]!, easing },
+            document.cursorMotions[0]!.points[1]!,
+          ],
+        },
+      ],
+    };
+    expect(parseVideoProjectSourceInteractionDocuments([withPointEasing])).toBeNull();
+  }
+  expect(parseVideoProjectSourceInteractionDocuments([document])).toEqual([document]);
+});
+
+it('refuses Gallery v45 visualAnchor on Montage v54-v56 admission while keeping legacy shapes', () => {
+  const { seed, video, document } = fixture();
+  const clip = { ...video, sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 } };
+  const pressWithAnchor = {
+    ...document.timeline.presses[0]!,
+    timeDomain: 'result' as const,
+    visualAnchor: [{ start: 2, end: 3, offset: 0, rate: 1 }],
+  };
+  const overrideWithAnchor = {
+    ref: { kind: 'action' as const, id: 'click-1' },
+    timeDomain: 'result' as const,
+    start: 2,
+    end: 3,
+    enabled: true,
+    visualAnchor: [{ start: 2, end: 3, offset: 0, rate: 1 }],
+  };
+  for (const timeline of [
+    { presses: [pressWithAnchor], overrides: [] },
+    { presses: [], overrides: [overrideWithAnchor] },
+  ]) {
+    const anchoredDoc = { ...document, timeline };
+    expect(parseVideoProjectSourceInteractionDocuments([anchoredDoc])).toBeNull();
+    expect(
+      parseHydratableVideoProject({
+        ...seed,
+        version: 56,
+        clips: [clip],
+        sourceInteractionDocuments: [anchoredDoc],
+      })
+    ).toBeNull();
+    expect(
+      parseHydratableVideoProject({
+        ...seed,
+        version: 54,
+        clips: [video],
+        sourceInteractionDocuments: [anchoredDoc],
+      })
+    ).toBeNull();
+  }
+  // Existing valid v56 result-clock timeline without visualAnchor remains admitted.
+  const validResultDoc = {
+    ...document,
+    timeline: {
+      presses: [{ ...document.timeline.presses[0]!, timeDomain: 'result' as const }],
+      overrides: [],
+    },
+  };
+  expect(
+    parseHydratableVideoProject({
+      ...seed,
+      version: 56,
+      clips: [clip],
+      sourceInteractionDocuments: [validResultDoc],
+    })
+  ).not.toBeNull();
+});
+
+it('admits composed v57 rate extremes [1/256, 256] and rejects out-of-range rates and raw reserved fields', () => {
+  const { document } = fixture();
+  for (const rate of [0.0625 / 16, 16 / 0.0625]) {
+    const valid = {
+      ...document,
+      timeline: {
+        presses: [
+          {
+            ...document.timeline.presses[0]!,
+            timeDomain: 'result' as const,
+            start: 0,
+            end: 300,
+            visualAnchor: [{ start: 0, end: 1, offset: 0, rate }],
+          },
+        ],
+        overrides: [],
+      },
+    };
+    expect(
+      parseVideoProjectSourceInteractionDocuments([valid], { allowVisualAnchors: true })
+    ).not.toBeNull();
+  }
+  for (const badSpan of [
+    { start: 0, end: 1, offset: 0, rate: 256.01 },
+    { start: 0, end: 1, offset: 0, rate: 0.003 },
+    { start: 0, end: 1, offset: 0, rate: 1, sourceTime: 2.0 },
+    { start: 0, end: 1, offset: 0, rate: 1, freezeId: 'f1', sourceTime: 2.0 },
+  ]) {
+    const invalid = {
+      ...document,
+      timeline: {
+        presses: [
+          {
+            ...document.timeline.presses[0]!,
+            timeDomain: 'result' as const,
+            start: 0,
+            end: 500,
+            visualAnchor: [badSpan],
+          },
+        ],
+        overrides: [],
+      },
+    };
+    expect(
+      parseVideoProjectSourceInteractionDocuments([invalid], { allowVisualAnchors: true })
+    ).toBeNull();
+  }
+});
+
+it(
+  'indexes effective clock and visualAnchor lookups by binding and event identity ' +
+    'without repeated presses.find',
+  () => {
+    const { seed, video, document } = fixture();
+    const presses = Array.from({ length: 16 }, (_, i) => ({
+      id: `press-${i}`,
+      family: 'keyboard' as const,
+      timeDomain: 'result' as const,
+      start: i,
+      end: i + 0.5,
+      visualAnchor: [{ start: i, end: i + 0.5, offset: 0, rate: 1 }],
+      label: `K-${i}`,
+      keys: ['K'],
+      button: 0,
+      x: 0.5,
+      y: 0.5,
+    }));
+    let pressIndexReads = 0;
+    const proxiedPresses = new Proxy(presses, {
+      get(target, prop, receiver) {
+        if (typeof prop === 'string' && /^\d+$/u.test(prop)) pressIndexReads += 1;
+        return Reflect.get(target, prop, receiver);
+      },
+    });
+    const overrideAnchor = [{ start: 2, end: 2.5, offset: 0, rate: 1 }];
+    const project = {
+      ...seed,
+      version: 57 as const,
+      sourceInteractionDocuments: [
+        {
+          ...document,
+          timeline: {
+            presses: proxiedPresses,
+            overrides: [
+              {
+                ref: { kind: 'action' as const, id: 'ov-1' },
+                timeDomain: 'result' as const,
+                start: 2,
+                end: 2.5,
+                enabled: true,
+                visualAnchor: overrideAnchor,
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const lookup = createSourceInteractionActionLookup(project);
+    for (const p of presses) {
+      const event = {
+        id: JSON.stringify(['authored-source-input', document.id, p.id]),
+        kind: 'KEY' as const,
+        label: p.label,
+        point: null,
+        data: {},
+        anchor: {
+          kind: 'recording-source' as const,
+          recordingId: 'recording',
+          sourceInstanceId: video.sourceInstanceId!,
+          sourceEventId: p.id,
+          sourceTime: p.start,
+        },
+      };
+      expect(lookup.isResultAction(event)).toBe(true);
+      expect(lookup.visualAnchor(event)).toEqual(p.visualAnchor);
+    }
+    expect(
+      lookup.visualAnchor({
+        id: 'ov-event',
+        kind: 'KEY',
+        label: 'Ov',
+        point: null,
+        data: {},
+        anchor: {
+          kind: 'source',
+          assetId: video.assetId,
+          sourceInstanceId: video.sourceInstanceId!,
+          sourceEventId: 'ov-1',
+          sourceTime: 2,
+        },
+      })
+    ).toEqual(overrideAnchor);
+    expect(
+      lookup.isResultAction({
+        id: 'proj',
+        kind: 'KEY',
+        label: 'P',
+        point: null,
+        data: {},
+        anchor: { kind: 'project', time: 1 },
+      })
+    ).toBe(false);
+    // Single pass over presses to index Map (16 reads), not 16 * 16 = 256+.
+    expect(pressIndexReads).toBe(presses.length);
+  }
+);
+
+it(
+  'keeps disabled v57 overrides inert in indexed and direct visualAnchor lookups ' +
+    'regardless of ref property order',
+  () => {
+    const { seed, video, document } = fixture();
+    const disabledAnchor = [{ start: 2, end: 2.4, offset: 0, rate: 1 }];
+    const activeAnchor = [{ start: 4, end: 4.4, offset: 0, rate: 1 }];
+    const reversedRef = JSON.parse('{"id":"p-disabled","kind":"action"}') as {
+      kind: 'action';
+      id: string;
+    };
+    const project = {
+      ...seed,
+      version: 57 as const,
+      clips: [{ ...video, sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 } }],
+      sourceInteractionDocuments: [
+        {
+          ...document,
+          mouseEnabled: true,
+          timeline: {
+            presses: [
+              {
+                id: 'p-disabled',
+                family: 'keyboard' as const,
+                timeDomain: 'result' as const,
+                start: 2,
+                end: 2.4,
+                visualAnchor: disabledAnchor,
+                label: 'K',
+                keys: ['K'],
+                button: 0 as const,
+                x: 0.5,
+                y: 0.5,
+              },
+              {
+                id: 'p-active',
+                family: 'mouse' as const,
+                timeDomain: 'result' as const,
+                start: 4,
+                end: 4.4,
+                visualAnchor: activeAnchor,
+                label: 'Click',
+                button: 0 as const,
+                x: 0.5,
+                y: 0.5,
+              },
+              {
+                id: 'p-superseded',
+                family: 'mouse' as const,
+                timeDomain: 'result' as const,
+                start: 5,
+                end: 5.4,
+                visualAnchor: [{ start: 5, end: 5.4, offset: 0, rate: 1 }],
+                label: 'Click',
+                button: 0 as const,
+                x: 0.5,
+                y: 0.5,
+              },
+            ],
+            overrides: [
+              {
+                ref: reversedRef,
+                timeDomain: 'result' as const,
+                start: 2,
+                end: 2.4,
+                enabled: false,
+                visualAnchor: disabledAnchor,
+              },
+              {
+                ref: { kind: 'action' as const, id: 'p-superseded' },
+                timeDomain: 'result' as const,
+                start: 5.5,
+                end: 5.9,
+                enabled: true,
+              },
+            ],
+          },
+        },
+      ],
+    };
+
+    const makeEvent = (id: string, sourceTime: number) => ({
+      id: JSON.stringify(['authored-source-input', document.id, id]),
+      kind: 'KEY' as const,
+      label: id,
+      point: null,
+      data: {},
+      anchor: {
+        kind: 'recording-source' as const,
+        recordingId: 'recording',
+        sourceInstanceId: video.sourceInstanceId!,
+        sourceEventId: id,
+        sourceTime,
+      },
+    });
+
+    const disabledEvent = makeEvent('p-disabled', 2);
+    const activeEvent = makeEvent('p-active', 4);
+    const supersededEvent = makeEvent('p-superseded', 5.5);
+
+    const lookup = createSourceInteractionActionLookup(project);
+    expect(lookup.visualAnchor(disabledEvent)).toBeUndefined();
+    expect(sourceInteractionActionVisualAnchor(project, disabledEvent)).toBeUndefined();
+    expect(lookup.isResultAction(disabledEvent)).toBe(true);
+    expect(lookup.visualAnchor(activeEvent)).toEqual(activeAnchor);
+    expect(sourceInteractionActionVisualAnchor(project, activeEvent)).toEqual(activeAnchor);
+    expect(lookup.visualAnchor(supersededEvent)).toBeUndefined();
+
+    const projected = projectSourceInteractionActions(project, []);
+    expect(
+      projected.map((item) => (item.anchor.kind === 'project' ? null : item.anchor.sourceEventId))
+    ).toEqual(['p-active', 'p-superseded']);
+  }
+);

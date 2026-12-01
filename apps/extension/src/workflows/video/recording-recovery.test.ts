@@ -6,6 +6,8 @@ import {
 } from '../../composition/persistence/infrastructure/mutation-barrier';
 const mocks = vi.hoisted(() => ({
   list: vi.fn(),
+  remove: vi.fn(),
+  selection: vi.fn(),
   read: vi.fn(),
   lock: vi.fn(),
   get: vi.fn(),
@@ -17,7 +19,8 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock('../../composition/persistence/recordings/recovery', () => ({
   listRecoverableRecordings: mocks.list,
-  deleteRecoveryRecording: vi.fn(),
+  deleteRecoveryRecording: mocks.remove,
+  readRecoverySelection: mocks.selection,
   readRecoveryRecording: mocks.read,
   withRecoveryRecording: mocks.lock,
 }));
@@ -29,6 +32,8 @@ vi.mock('../../composition/persistence/assets', () => ({
 }));
 import {
   recoverRecording,
+  deleteRecoveryRecording,
+  isRecoveryActionSettled,
   prepareOriginalRecordingDownload,
   listRecoverableRecordings,
 } from './recording-recovery';
@@ -187,4 +192,52 @@ it('does not report a failed canonical availability check as empty recovery', as
   mocks.list.mockResolvedValue([{ ...entry, published: true }]);
   mocks.get.mockRejectedValue(new Error('database unavailable'));
   await expect(listRecoverableRecordings()).rejects.toThrow('database unavailable');
+});
+
+it('checks current interruption eligibility as part of Gallery discard', async () => {
+  const replayed = { ...entry, published: true };
+  const permit = {};
+  const discard = vi.fn();
+  mocks.remove.mockImplementation(async (_id, _incarnation, mayDelete) => {
+    if (await mayDelete(replayed, permit)) discard();
+  });
+  mocks.get.mockImplementation(async (id) => (id === entry.recoveryId ? { id } : undefined));
+  await deleteRecoveryRecording(entry.id, entry.incarnation);
+  expect(discard).not.toHaveBeenCalled();
+  expect(mocks.get).toHaveBeenCalledWith(entry.recoveryId, {
+    allowUnavailableAsset: true,
+    persistenceMutationPermit: permit,
+    throwOnUnreadable: true,
+  });
+
+  mocks.get.mockResolvedValue(undefined);
+  await deleteRecoveryRecording(entry.id, entry.incarnation);
+  expect(discard).toHaveBeenCalledOnce();
+});
+
+it('retains a published source during indeterminate canonical reads and admits confirmed absence', async () => {
+  const current = { ...entry, published: true };
+  const discard = vi.fn();
+  mocks.remove.mockImplementation(async (_id, _incarnation, mayDelete) => {
+    if (await mayDelete(current, {})) discard();
+  });
+  const interrupted = new DOMException('OPFS read interrupted', 'AbortError');
+  mocks.get.mockResolvedValueOnce(undefined).mockRejectedValueOnce(interrupted);
+  await expect(deleteRecoveryRecording(entry.id, entry.incarnation)).rejects.toBe(interrupted);
+  expect(discard).not.toHaveBeenCalled();
+
+  mocks.get.mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+  await deleteRecoveryRecording(entry.id, entry.incarnation);
+  expect(discard).toHaveBeenCalledOnce();
+});
+
+it('reports settlement only for a missing incarnation or a readable published target', async () => {
+  mocks.selection
+    .mockResolvedValueOnce(null)
+    .mockResolvedValueOnce(entry)
+    .mockResolvedValueOnce({ ...entry, published: true });
+  expect(await isRecoveryActionSettled(entry)).toBe(true);
+  expect(await isRecoveryActionSettled(entry)).toBe(false);
+  mocks.get.mockResolvedValueOnce({ id: entry.id });
+  expect(await isRecoveryActionSettled(entry)).toBe(true);
 });

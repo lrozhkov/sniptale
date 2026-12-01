@@ -468,3 +468,41 @@ it('retains one admitted immutable document per cached source and re-admits chan
     read.mockRestore();
   }
 });
+
+it('separates reuse cache keys across different sceneScale values even with identical raster dimensions', async () => {
+  const f = fixture();
+  const resizedPlan = (time: number, sceneScale?: { x: number; y: number }) => ({
+    ...plan(time),
+    renderDimensions: { width: 16, height: 16 },
+    ...(sceneScale ? { sceneScale } : {}),
+  });
+  const first = frame(await f.prepare(resizedPlan(0, { x: 1, y: 1 })));
+  const hit = frame(await f.prepare(resizedPlan(0.005, { x: 1, y: 1 })));
+  expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(1);
+  expect(hit.source).toBe(first.source);
+  expect(f.executor.prepareGpuFrame.mock.calls[0]![0].sceneScale).toEqual({ x: 1, y: 1 });
+
+  const scaled2x = frame(await f.prepare(resizedPlan(0.01, { x: 2, y: 2 })));
+  expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(2);
+  expect(scaled2x.source).not.toBe(first.source);
+  expect(f.executor.prepareGpuFrame.mock.calls[1]![0].sceneScale).toEqual({ x: 2, y: 2 });
+
+  const unequal = frame(await f.prepare(resizedPlan(0.015, { x: 2, y: 0.5 })));
+  expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(3);
+  expect(unequal.source).not.toBe(scaled2x.source);
+  expect(f.executor.prepareGpuFrame.mock.calls[2]![0].sceneScale).toEqual({ x: 2, y: 0.5 });
+
+  await expect(f.prepare(resizedPlan(0.02, { x: 0, y: 1 }))).rejects.toThrow();
+
+  const omitted = frame(await f.prepare(resizedPlan(0.025)));
+  expect(f.executor.prepareGpuFrame).toHaveBeenCalledTimes(5);
+  expect('sceneScale' in f.executor.prepareGpuFrame.mock.calls[4]![0]).toBe(false);
+
+  first.dispose();
+  hit.dispose();
+  scaled2x.dispose();
+  unequal.dispose();
+  omitted.dispose();
+  f.owner.dispose();
+  expect(f.ledger.snapshot().liveDecodedRasterBytes).toBe(0);
+});

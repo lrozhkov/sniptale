@@ -292,3 +292,63 @@ it('keeps paired suppression through voice mute and master zero and releases onl
   expect(getProjectSourceVoiceoverOriginalAudioRanges(project, original)).toEqual(ranges);
   expect(planProjectSourceVoiceoverPlayback(project)).toHaveLength(1);
 });
+
+it('preserves materialized cut-speed phase across post-cut playback, attenuation, and restore', () => {
+  const { project, clip, document } = fixture();
+  document.reference = [
+    { kind: 'keep', rate: 1, sourceStart: 0, sourceEnd: 2, resultStart: 0, resultEnd: 2 },
+    { kind: 'speed', rate: 2, sourceStart: 2, sourceEnd: 3, resultStart: 2, resultEnd: 2.5 },
+    { kind: 'keep', rate: 1, sourceStart: 3, sourceEnd: 10, resultStart: 2.5, resultEnd: 9.5 },
+  ];
+  document.take = {
+    ...document.take,
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 3,
+    sourceAnchor: [
+      { start: 2, end: 3, offset: 0, duration: 0.5 },
+      { start: 3, end: 5.5, offset: 0.5, duration: 2.5 },
+    ],
+  };
+  // Post-cut placement [3, 10] starts at project time 2: consumes 0.5s on [2, 3], plays 2.5s.
+  const postCut = {
+    ...clip,
+    id: 'post-cut',
+    sourceInstanceId: document.binding.sourceInstanceId,
+    startTime: 2,
+    sourceStart: 3,
+    duration: 7,
+    sourceDuration: 7,
+  };
+  project.clips = [postCut];
+  const played = planProjectSourceVoiceoverPlayback(project);
+  expect(played).toHaveLength(1);
+  expect(played[0]!.entry).toMatchObject({
+    timelineStart: 2,
+    sourceOffset: 0.5,
+    duration: 2.5,
+  });
+  expect(getProjectSourceVoiceoverOriginalAudioRanges(project, postCut)).toEqual([
+    { start: 2, end: 4.5, volume: 0.25 },
+  ]);
+
+  // Partial source restore [2.5, 10] at 1x keeps 2x only on uncovered [2, 2.5] (0.25s offset).
+  project.clips = [
+    { ...postCut, startTime: 2, sourceStart: 2.5, duration: 7.5, sourceDuration: 7.5 },
+  ];
+  const partial = planProjectSourceVoiceoverPlayback(project);
+  expect(partial[0]!.entry).toMatchObject({
+    timelineStart: 2,
+    sourceOffset: 0.25,
+    duration: 2.75,
+  });
+
+  // Complete source restore [2, 10] at 1x restores all 3s from sourceOffset 0.
+  project.clips = [{ ...postCut, startTime: 2, sourceStart: 2, duration: 8, sourceDuration: 8 }];
+  const restored = planProjectSourceVoiceoverPlayback(project);
+  expect(restored[0]!.entry).toMatchObject({
+    timelineStart: 2,
+    sourceOffset: 0,
+    duration: 3,
+  });
+});

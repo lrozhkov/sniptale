@@ -2093,3 +2093,450 @@ it('keeps background music continuous during native clock corrections but resets
   await act(async () => root.render(<f.Harness outputTime={5} seekRevision={1} playing={false} />));
   expect(engine.stops).toBeGreaterThan(beforePause);
 });
+
+it('reports mapped-original clock ownership only while active, ready, and preview-eligible', async () => {
+  const schedule = vi.fn<ReviewAudioPreparedClip['schedule']>(() => ({ stop: vi.fn() }));
+  const prepareProcessedClip = vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(
+    async () => ({ schedule, dispose: vi.fn() })
+  );
+  const setOriginalProcessing = vi.fn();
+  const engine = Object.assign(new FakeEngine(), {
+    prepareProcessedClip,
+    setOriginalProcessing,
+    supportsMappedOriginal: vi.fn(async () => true),
+  });
+  engine.readActiveClock = () => ({
+    identity: engine,
+    graphTime: engine.currentTime,
+    outputTime: engine.currentTime - 0.05,
+  });
+  const edits = [
+    { kind: 'cut' as const, id: 'skip', start: 6, end: 10, requestedStart: 6, requestedEnd: 10 },
+  ];
+  const request = transportRequest(1, 5.5);
+  const f = renderRuntime({
+    createEngine: () => engine,
+    playing: false,
+    transportControl: { readPosition: () => request.position },
+    mappedOriginal: true,
+    originalSource: { file: new Blob(), segments: buildReviewTimeMap(20, edits), edits },
+  });
+  await act(async () => root.render(<f.Harness />));
+  expect(f.controls.readAudioClock()).toBeNull();
+  await act(async () => {
+    expect(await f.controls.preparePlayback(request, new AbortController().signal)).toBe(true);
+  });
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBeUndefined();
+  await act(async () => f.controls.startPlayback(request));
+  expect(f.controls.readAudioClock()).toMatchObject({
+    identity: engine,
+    graphTime: 100,
+    outputTime: 99.95,
+    ownsMappedOriginal: true,
+  });
+  await act(async () => root.render(<f.Harness playing mappedOriginal={false} />));
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBeUndefined();
+  expect(setOriginalProcessing).toHaveBeenLastCalledWith(true);
+  await act(async () =>
+    root.render(<f.Harness playing mappedOriginal original={{ muted: true, volume: 1 }} />)
+  );
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBeUndefined();
+  await act(async () => root.render(<f.Harness playing mappedOriginal />));
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBe(true);
+  await act(async () => f.controls.startPlayback(request));
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBeUndefined();
+  act(() => f.controls.stopPlayback());
+});
+
+it('revokes mapped-original clock ownership on native fallback and excludes processed audio', async () => {
+  const alignNativeOriginal = vi.fn(() => true);
+  const setOriginalProcessing = vi.fn();
+  const prepareProcessedClip = vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(
+    async () => ({ schedule: vi.fn(() => ({ stop: vi.fn() })), dispose: vi.fn() })
+  );
+  const engine = Object.assign(new FakeEngine(), {
+    prepareProcessedClip,
+    setOriginalProcessing,
+    supportsMappedOriginal: vi.fn(async () => true),
+  });
+  const edits = [
+    { kind: 'cut' as const, id: 'skip', start: 6, end: 10, requestedStart: 6, requestedEnd: 10 },
+  ];
+  const request = transportRequest(1, 1);
+  const f = renderRuntime({
+    createEngine: () => engine,
+    transportControl: { readPosition: () => request.position, alignNativeOriginal },
+    mappedOriginal: true,
+    originalSource: { file: new Blob(), segments: buildReviewTimeMap(20, edits), edits },
+  });
+  await act(async () => root.render(<f.Harness />));
+  await act(async () => {
+    expect(await f.controls.preparePlayback(request, new AbortController().signal)).toBe(true);
+  });
+  await act(async () => f.controls.startPlayback(request));
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBe(true);
+  const reportError = prepareProcessedClip.mock.calls[0]![4];
+  await act(async () => reportError(new Error('PCM underrun.')));
+  expect(alignNativeOriginal).toHaveBeenCalledOnce();
+  expect(setOriginalProcessing).toHaveBeenLastCalledWith(false);
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBeUndefined();
+  act(() => f.controls.stopPlayback());
+
+  const processedEngine = Object.assign(new FakeEngine(), {
+    prepareProcessedClip: vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(
+      async () => ({ schedule: vi.fn(() => ({ stop: vi.fn() })), dispose: vi.fn() })
+    ),
+    setOriginalProcessing: vi.fn(),
+    supportsMappedOriginal: vi.fn(async () => true),
+  });
+  const processed = renderRuntime({
+    createEngine: () => processedEngine,
+    transportControl: { readPosition: () => request.position },
+    mappedOriginal: true,
+    original: {
+      muted: false,
+      volume: 1,
+      audioProcessing: {
+        version: 1,
+        bypassed: false,
+        effects: [createAudioEffectInstance('eq', 'b1b80118-71a9-4e59-89d2-a95ba0139aa1')],
+      },
+    },
+    originalSource: { file: new Blob(), segments: buildReviewTimeMap(20, edits), edits },
+  });
+  await act(async () => root.render(<processed.Harness />));
+  await act(async () => {
+    expect(await processed.controls.preparePlayback(request, new AbortController().signal)).toBe(
+      true
+    );
+  });
+  await act(async () => processed.controls.startPlayback(request));
+  expect(processed.controls.readAudioClock()?.ownsMappedOriginal).toBeUndefined();
+  act(() => processed.controls.stopPlayback());
+});
+
+it('joins mapped-original audio ownership with controller hold-exit seek avoidance', async () => {
+  let now = 0;
+  let paused = true;
+  const video = { current: document.createElement('video') };
+  const seek = vi.fn((time: number) => {
+    video.current.currentTime = time;
+  });
+  const play = vi.fn(async () => {
+    paused = false;
+  });
+  const engine = Object.assign(new FakeEngine(), {
+    prepareProcessedClip: vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(
+      async () => ({ schedule: vi.fn(() => ({ stop: vi.fn() })), dispose: vi.fn() })
+    ),
+    setOriginalProcessing: vi.fn(),
+    supportsMappedOriginal: vi.fn(async () => true),
+  });
+  engine.readActiveClock = () => ({
+    identity: engine,
+    graphTime: engine.currentTime,
+    outputTime: engine.currentTime - 0.05,
+  });
+  const edits = [
+    {
+      id: 'hold',
+      kind: 'freeze' as const,
+      start: 4,
+      end: 4,
+      requestedStart: 4,
+      requestedEnd: 4,
+      duration: 2,
+      frameTime: 3.98,
+      frameDuration: 0.04,
+    },
+    { id: 'skip', kind: 'cut' as const, start: 8, end: 10, requestedStart: 8, requestedEnd: 10 },
+  ];
+  const segments = buildReviewTimeMap(20, edits);
+  let controller!: ReturnType<typeof createReviewTransportController>;
+  const f = renderRuntime({
+    createEngine: () => engine,
+    video,
+    mappedOriginal: true,
+    originalSource: { file: new Blob(), segments, edits },
+    transportControl: {
+      readPosition: () => controller.readPosition(),
+      readSchedulingPosition: () => controller.readSchedulingPosition(),
+      readTimeMap: () => controller.getTimeMapSnapshot(),
+      alignNativeOriginal: () => controller.alignNativeOriginal(),
+    },
+  });
+  controller = createReviewTransportController(
+    { sourceId: 'source', duration: 20, edits, original: { muted: false, volume: 1 } },
+    {
+      now: () => now,
+      schedule: () => () => {},
+      media: {
+        read: () => ({
+          sourceId: 'source',
+          time: video.current.currentTime,
+          paused,
+          ended: false,
+          seeking: false,
+          readyState: 4,
+          errorCode: null,
+        }),
+        seek,
+        pause: () => {
+          paused = true;
+        },
+        play,
+        configure: () => {},
+        recoveryMode: () => {},
+        reload: () => {},
+      },
+      audio: {
+        readClock: () => f.controls?.readAudioClock() ?? null,
+        prepare: (signal, request) => f.controls.preparePlayback(request, signal),
+        start: (request) => f.controls.startPlayback(request),
+        stop: () => f.controls.stopPlayback(),
+      },
+    }
+  );
+  await act(async () => root.render(<f.Harness />));
+  controller.seekResult(5.9);
+  await act(async () => controller.play());
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBe(true);
+  seek.mockClear();
+  let releasePlay!: () => void;
+  play.mockImplementationOnce(
+    () =>
+      new Promise<void>((resolve) => {
+        releasePlay = resolve;
+      })
+  );
+  now = 105;
+  engine.currentTime = 100.105;
+  act(() => controller.tick());
+  expect(seek).not.toHaveBeenCalled();
+  now = 125;
+  engine.currentTime = 100.125;
+  video.current.currentTime = 4.01;
+  paused = false;
+  await act(async () => {
+    releasePlay();
+    await Promise.resolve();
+  });
+  expect(seek).not.toHaveBeenCalled();
+  expect(controller.readPosition().resultTime).toBeCloseTo(5.975, 8);
+  expect(controller.readSchedulingPosition().source?.sourceTime).toBeCloseTo(4.025, 8);
+  controller.dispose();
+});
+
+it('mutes native audio during alignment and discards stale callbacks after Stop', async () => {
+  let pendingCallbacks: { onAligned(): void; onFailed(): void } | undefined;
+  const alignNativeOriginal = vi.fn((callbacks?: { onAligned(): void; onFailed(): void }) => {
+    pendingCallbacks = callbacks;
+    return 'pending' as const;
+  });
+  const setOriginalProcessing = vi.fn();
+  const prepareProcessedClip = vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(
+    async () => ({ schedule: vi.fn(() => ({ stop: vi.fn() })), dispose: vi.fn() })
+  );
+  const engine = Object.assign(new FakeEngine(), {
+    prepareProcessedClip,
+    setOriginalProcessing,
+    supportsMappedOriginal: vi.fn(async () => true),
+  });
+  const edits = [
+    { kind: 'cut' as const, id: 'skip', start: 6, end: 10, requestedStart: 6, requestedEnd: 10 },
+  ];
+  const request = transportRequest(1, 1);
+  const onFailure = vi.fn();
+  const f = renderRuntime({
+    createEngine: () => engine,
+    transportControl: { readPosition: () => request.position, alignNativeOriginal },
+    mappedOriginal: true,
+    originalSource: { file: new Blob(), segments: buildReviewTimeMap(20, edits), edits },
+    onFailure,
+  });
+  await act(async () => root.render(<f.Harness />));
+  await act(async () => {
+    expect(await f.controls.preparePlayback(request, new AbortController().signal)).toBe(true);
+  });
+  await act(async () => f.controls.startPlayback(request));
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBe(true);
+
+  const reportError = prepareProcessedClip.mock.calls[0]![4];
+  await act(async () => reportError(new Error('PCM underrun.')));
+  expect(alignNativeOriginal).toHaveBeenCalledOnce();
+  expect(f.controls.readAudioClock()?.ownsMappedOriginal).toBeUndefined();
+  // Dry gate must remain muted (setOriginalProcessing(true)) while alignment is pending.
+  expect(setOriginalProcessing).toHaveBeenLastCalledWith(true);
+
+  // Even if synchronizeClock re-runs during pending alignment, dry gate must remain muted.
+  await act(async () => root.render(<f.Harness playing outputTime={1.5} />));
+  expect(setOriginalProcessing).toHaveBeenLastCalledWith(true);
+
+  // Once alignment completes, dry gate reopens.
+  await act(async () => pendingCallbacks!.onAligned());
+  expect(setOriginalProcessing).toHaveBeenLastCalledWith(false);
+  expect(onFailure).not.toHaveBeenCalled();
+
+  // Stopping playback before a late callback must ignore stale onAligned/onFailed.
+  act(() => f.controls.stopPlayback());
+  setOriginalProcessing.mockClear();
+  await act(async () => {
+    pendingCallbacks!.onAligned();
+    pendingCallbacks!.onFailed();
+  });
+  expect(setOriginalProcessing).not.toHaveBeenCalled();
+  expect(onFailure).not.toHaveBeenCalled();
+});
+
+it.each(['steady', 'unavailable', 'late', 'late-before-fallback'] as const)(
+  'keeps native audio muted until transport alignment completes with a %s clock',
+  async (clock) => {
+    let now = 0;
+    let paused = true;
+    let seeking = false;
+    let readyState = 4;
+    const video = { current: document.createElement('video') };
+    const seek = vi.fn((time: number) => {
+      video.current.currentTime = time;
+      seeking = true;
+      readyState = 1;
+    });
+    const play = vi.fn(async () => {
+      paused = false;
+    });
+    let dryMuted = false;
+    let clockAvailable = true;
+    const setOriginalProcessing = vi.fn((active: boolean) => {
+      dryMuted = active;
+    });
+    const prepareProcessedClip = vi.fn<NonNullable<ReviewAudioEngine['prepareProcessedClip']>>(
+      async () => ({ schedule: vi.fn(() => ({ stop: vi.fn() })), dispose: vi.fn() })
+    );
+    const engine: ReviewAudioEngine & { currentTime: number } = Object.assign(new FakeEngine(), {
+      prepareProcessedClip,
+      setOriginalProcessing,
+      supportsMappedOriginal: vi.fn(async () => true),
+    });
+    engine.readActiveClock = () =>
+      clockAvailable
+        ? {
+            identity: engine,
+            graphTime: engine.currentTime,
+            outputTime: engine.currentTime - 0.05,
+            nativeDryMuted: dryMuted,
+          }
+        : null;
+    const edits = [
+      { id: 'skip', kind: 'cut' as const, start: 6, end: 8, requestedStart: 6, requestedEnd: 8 },
+    ];
+    const segments = buildReviewTimeMap(20, edits);
+    let controller!: ReturnType<typeof createReviewTransportController>;
+    const startAudio = vi.fn((request: ReviewTransportAudioRequest) =>
+      f.controls.startPlayback(request)
+    );
+    const f = renderRuntime({
+      createEngine: () => engine,
+      video,
+      mappedOriginal: true,
+      originalSource: { file: new Blob(), segments, edits },
+      transportControl: {
+        readPosition: () => controller.readPosition(),
+        readSchedulingPosition: () => controller.readSchedulingPosition(),
+        readTimeMap: () => controller.getTimeMapSnapshot(),
+        alignNativeOriginal: (callbacks) => controller.alignNativeOriginal(callbacks),
+      },
+    });
+    controller = createReviewTransportController(
+      { sourceId: 'source', duration: 20, edits, original: { muted: false, volume: 1 } },
+      {
+        now: () => now,
+        schedule: () => () => {},
+        media: {
+          read: () => ({
+            sourceId: 'source',
+            time: video.current.currentTime,
+            paused,
+            ended: false,
+            seeking,
+            readyState,
+            errorCode: null,
+          }),
+          seek,
+          pause: () => {
+            paused = true;
+          },
+          play,
+          configure: () => {},
+          recoveryMode: () => {},
+          reload: () => {},
+        },
+        audio: {
+          readClock: () => f.controls?.readAudioClock() ?? null,
+          prepare: (signal, request) => f.controls.preparePlayback(request, signal),
+          start: startAudio,
+          stop: () => f.controls.stopPlayback(),
+        },
+      }
+    );
+    await act(async () => root.render(<f.Harness />));
+    await act(async () => controller.play());
+    const surfaceOwner = {};
+    const pos = controller.readPosition();
+    controller.setDecodedSurfaceOwnership(surfaceOwner, {
+      owner: surfaceOwner,
+      sourceIdentity: 'source',
+      epoch: pos.epoch,
+      mapRevision: pos.mapRevision,
+    });
+    now = 1000;
+    engine.currentTime = 101;
+    act(() => controller.tick());
+    expect(paused).toBe(true);
+    expect(dryMuted).toBe(true);
+
+    let releasePlay!: () => void;
+    play.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releasePlay = resolve;
+        })
+    );
+    const reportError = prepareProcessedClip.mock.calls[0]![4];
+    if (clock !== 'late-before-fallback')
+      await act(async () => reportError(new Error('PCM underrun.')));
+    expect(controller.isNativeVisualGated()).toBe(true);
+    expect(dryMuted).toBe(true);
+    const startsBeforeAlignment = startAudio.mock.calls.length;
+    if (clock === 'unavailable') {
+      clockAvailable = false;
+      now = 1040;
+      act(() => controller.tick());
+      clockAvailable = true;
+      engine.currentTime = 101.08;
+      now = 1080;
+    } else if (clock === 'late' || clock === 'late-before-fallback') {
+      now = 1200;
+    }
+    if (clock !== 'steady') act(() => controller.tick());
+    expect(dryMuted).toBe(true);
+    expect(startAudio).toHaveBeenCalledTimes(startsBeforeAlignment);
+
+    paused = false;
+    await act(async () => {
+      releasePlay();
+      await Promise.resolve();
+    });
+    // Still seeking -> dry gate stays muted.
+    expect(dryMuted).toBe(true);
+    expect(controller.isNativeVisualGated()).toBe(true);
+
+    seeking = false;
+    readyState = 4;
+    video.current.currentTime = controller.readSchedulingPosition().source!.mediaTime;
+    act(() => controller.observeMedia('seeked'));
+    expect(controller.isNativeVisualGated()).toBe(false);
+    expect(dryMuted).toBe(false);
+    expect(startAudio).toHaveBeenCalledTimes(startsBeforeAlignment + (clock === 'steady' ? 0 : 1));
+    controller.dispose();
+  }
+);

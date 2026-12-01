@@ -24,12 +24,15 @@ import {
 import {
   exportReviewedVideo,
   QuickEditExportUnavailable,
+  type ReviewExportReceipt,
 } from '../../workflows/video-review/export-lifecycle';
 import {
   type QuickEditExportPlan,
   type QuickEditExportReason,
+  resolveQuickEditEffectiveEdits,
   resolveQuickEditEffectiveFeatures,
 } from '../../features/video/review/advanced/effective';
+import { hasUsableRecordedCursorTrack } from '../../features/video/review/advanced/cursor-appearance';
 import { downloadGalleryBlob } from '../shared/download';
 import type { LoadedReview } from './use-session';
 import { createReviewExportDiagnostics } from '../../workflows/video-review/export-diagnostics';
@@ -41,6 +44,19 @@ type ReviewExportBlocker = {
 };
 
 type ExportResult = Awaited<ReturnType<typeof exportReviewedVideo>>;
+
+export type ReviewSelectionPreviewResult = {
+  file: File;
+  receipt: ReviewExportReceipt;
+  /** Admitted output size for initial modal layout; decoded intrinsic size takes precedence. */
+  outputDimensions?: { width: number; height: number };
+};
+
+export type ReviewSelectionPreviewOptions = {
+  signal: AbortSignal;
+  onProgress?(percent: number): void;
+  onTimeEstimate?(estimate: VideoProjectExportTimeEstimate | null): void;
+};
 
 /** Export starts only after debounced editor content reaches the shared session. */
 export function prepareReviewExporter(
@@ -59,10 +75,40 @@ export function prepareReviewExporter(
       await exporter.start(destination, selection);
     });
   };
+  const renderSelectionPreview = async (
+    selection: ReviewFragmentSelection,
+    options: ReviewSelectionPreviewOptions
+  ): Promise<ReviewSelectionPreviewResult> => {
+    let output: ReviewSelectionPreviewResult | undefined;
+    let caught: unknown;
+    let hasError = false;
+    await run(async () => {
+      pause();
+      await flushPending();
+      if (options.signal.aborted) {
+        caught = options.signal.reason ?? new DOMException('Preview aborted.', 'AbortError');
+        hasError = true;
+        return;
+      }
+      try {
+        output = await exporter.renderSelectionPreview(selection, options);
+      } catch (error) {
+        caught = error;
+        hasError = true;
+      }
+    });
+    if (hasError) throw caught;
+    if (!output) {
+      options.signal.throwIfAborted();
+      throw new Error('Preview was not admitted.');
+    }
+    return output;
+  };
   return {
     ...exporter,
     start,
     downloadSelection: (selection) => start('download', selection),
+    renderSelectionPreview,
     download: async () => {
       await run(async () => {
         pause();
@@ -123,7 +169,7 @@ function useReviewSourceIndex(file: File) {
 
 type EnhancementFailure = { mode: VideoExportDetailMode; code: ExportEnhancementErrorCode };
 
-async function readEnhancementFailure(error: unknown): Promise<EnhancementFailure | null> {
+export async function readEnhancementFailure(error: unknown): Promise<EnhancementFailure | null> {
   const seen = new Set<Error>();
   let current = error;
   while (current instanceof Error && seen.size < 8 && !seen.has(current)) {
@@ -143,7 +189,7 @@ async function readEnhancementFailure(error: unknown): Promise<EnhancementFailur
   return null;
 }
 
-function enhancementFailureDetail(code: ExportEnhancementErrorCode): string {
+export function enhancementFailureDetail(code: ExportEnhancementErrorCode): string {
   switch (code) {
     case 'unavailable':
       return translate('videoEditor.exportDialog.detailEnhancementUnavailable');
@@ -280,6 +326,7 @@ export function useReviewExport(resource: LoadedReview) {
   const context = reviewExportContext(resource, renderSettings);
   const [blocked, setBlocked] = useState<ReviewExportBlocker | null>(null);
   const [result, setResult] = useState<ExportResult | null>(null);
+  const [previewActive, setPreviewActive] = useState(false);
   const { active, publishing, mounted, cancel } = useReviewExportLifetime(
     resource.file,
     setResult,
@@ -294,8 +341,26 @@ export function useReviewExport(resource: LoadedReview) {
     index,
     renderSettings,
     context,
-    enabled: !checkingCodecs && phase === 'idle' && choices.rendering,
+    enabled: !checkingCodecs && phase === 'idle' && !previewActive && choices.rendering,
   });
+  const exportCurrentSnapshot = (
+    options: Omit<
+      Parameters<typeof exportReviewedVideo>[0],
+      'renderSettings' | 'snapshot' | 'pendingOriginal'
+    >
+  ) => {
+    const { snapshot } = resource.session.getSnapshot();
+    const pendingOriginal =
+      resource.original && snapshot.workspace.revision === resource.snapshot.workspace.revision
+        ? resource.original
+        : undefined;
+    return exportReviewedVideo({
+      ...options,
+      renderSettings,
+      snapshot,
+      ...(pendingOriginal ? { pendingOriginal } : {}),
+    });
+  };
   const start = async (
     destination: 'gallery' | 'download' = 'gallery',
     selection?: ReviewFragmentSelection
@@ -319,16 +384,8 @@ export function useReviewExport(resource: LoadedReview) {
     publishing.current = false;
     changePhase('exporting');
     try {
-      const { snapshot } = resource.session.getSnapshot();
-      const pendingOriginal =
-        resource.original && snapshot.workspace.revision === resource.snapshot.workspace.revision
-          ? resource.original
-          : undefined;
-      const value = await exportReviewedVideo({
+      const value = await exportCurrentSnapshot({
         diagnostics,
-        renderSettings,
-        snapshot,
-        ...(pendingOriginal ? { pendingOriginal } : {}),
         index,
         signal: controller.signal,
         destination,
@@ -378,12 +435,69 @@ export function useReviewExport(resource: LoadedReview) {
       if (mounted.current) changePhase('idle');
     }
   };
+  const renderSelectionPreview = async (
+    selection: ReviewFragmentSelection,
+    options: ReviewSelectionPreviewOptions
+  ): Promise<ReviewSelectionPreviewResult> => {
+    options.signal.throwIfAborted();
+    if (active.current || !index || checkingCodecs)
+      throw new Error('Review renderer is currently unavailable.');
+    sizeEstimate.cancel();
+    const currentPlan = plan(selection);
+    if (currentPlan.kind === 'unavailable')
+      throw new QuickEditExportUnavailable(currentPlan.reasons);
+    const controller = new AbortController();
+    const onAbort = () => controller.abort(options.signal.reason);
+    options.signal.addEventListener('abort', onAbort, { once: true });
+    const diagnostics = createReviewExportDiagnostics({
+      destination: 'preview',
+      signal: controller.signal,
+    });
+    active.current = controller;
+    if (mounted.current) setPreviewActive(true);
+    try {
+      const value = await exportCurrentSnapshot({
+        diagnostics,
+        index,
+        signal: controller.signal,
+        destination: 'preview',
+        selection,
+        onProgress: (fraction) => {
+          if (active.current === controller && !controller.signal.aborted)
+            options.onProgress?.(Math.round(fraction * 100));
+        },
+        onTimeEstimate: (estimate) => {
+          if (active.current === controller && !controller.signal.aborted)
+            options.onTimeEstimate?.(estimate);
+        },
+      });
+      if (!mounted.current || controller.signal.aborted) {
+        await value.release?.();
+        throw controller.signal.reason ?? new DOMException('Preview aborted.', 'AbortError');
+      }
+      return {
+        file: value.file,
+        receipt: value.receipt,
+        ...('outputDimensions' in value && value.outputDimensions
+          ? { outputDimensions: value.outputDimensions }
+          : {}),
+      };
+    } catch (error) {
+      diagnostics.reportFailure(error);
+      throw error;
+    } finally {
+      options.signal.removeEventListener('abort', onAbort);
+      if (active.current === controller) active.current = null;
+      if (mounted.current) setPreviewActive(false);
+    }
+  };
   return {
     index,
     hasBookends,
     presentationDuration,
     indexing,
     phase,
+    previewActive,
     progress,
     timeEstimate,
     ...feedback.view,
@@ -402,6 +516,7 @@ export function useReviewExport(resource: LoadedReview) {
       if (!active.current) setBlocked(clearMissingAssetBlocker);
     },
     downloadSelection: (selection: ReviewFragmentSelection) => start('download', selection),
+    renderSelectionPreview,
     cancel,
     download: async () => {
       if (active.current) return;
@@ -485,6 +600,7 @@ function reviewExportInputPlan(
   renderSettings: ReviewRenderSettings,
   selection?: ReviewFragmentSelection
 ): QuickEditExportPlan {
+  const effectiveEdits = resolveQuickEditEffectiveEdits(document.edits, ui.mode);
   const fragment =
     selection && index
       ? createReviewFragment({
@@ -492,11 +608,11 @@ function reviewExportInputPlan(
           duration: index.duration,
           boundaries: index.boundaries,
           snapToKeyframes: ui.mode !== 'advanced',
-          edits: document.edits,
+          edits: effectiveEdits,
         })
       : null;
   const advanced = { ui: ui, ...document.advancedContent };
-  const fullMap = buildReviewTimeMap(duration, document.edits);
+  const fullMap = buildReviewTimeMap(duration, effectiveEdits);
   const actionPlan = buildReviewActionAudioPlan({
     markers: projectReviewTelemetry(
       telemetry ?? { actionEvents: [], signals: [], cursorTrack: null },
@@ -523,9 +639,10 @@ function reviewExportInputPlan(
     );
   return configuredReviewExportPlan({
     includeBookends: !selection,
+    recordedCursorAvailable: hasUsableRecordedCursorTrack(telemetry),
     index,
     renderSettings,
-    document: fragment ? { ...document, edits: fragment.edits } : document,
+    document: { ...document, edits: [...(fragment ? fragment.edits : effectiveEdits)] },
     advanced,
     actionAudioPresent,
     ...(index ? { videoCopyBoundaries: index.boundaries } : {}),
@@ -565,8 +682,12 @@ async function downloadReviewExport(args: {
       return;
     }
     const state = resource.session.getSnapshot();
+    const effectiveEdits = resolveQuickEditEffectiveEdits(
+      state.document.edits,
+      state.snapshot.workspace.advanced.ui.mode
+    );
     const applied =
-      plan.video === 'render' || plan.audio === 'process' || state.document.edits.length > 0;
+      plan.video === 'render' || plan.audio === 'process' || effectiveEdits.length > 0;
     if (!applied) {
       downloadGalleryBlob(resource.file, resource.filename);
       args.onCopy();

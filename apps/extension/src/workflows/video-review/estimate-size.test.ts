@@ -247,3 +247,23 @@ it.each([false, true])(
     await estimateReviewExportSize(args);
   }
 );
+
+it('samples an HD output across the timeline and shares its windows with the frame renderer', async () => {
+  const args = sourceFixture();
+  args.index.width = 1920;
+  args.index.height = 1080;
+  args.index.duration = 12;
+  args.index.boundaries = [0, 12];
+  mocks.measure.mockImplementation(async (input: Parameters<typeof measureVideoExportSize>[0]) => {
+    expect(input.windows).toHaveLength(3);
+    expect(input.windows.map(({ start, end }) => (start + end) / 2)).toEqual([2, 6, 10]);
+    expect(input.windows.reduce((seconds, { start, end }) => seconds + end - start, 0)).toBeCloseTo(
+      0.5
+    );
+    await input.render(async () => undefined);
+  });
+  await estimateReviewExportSize(args);
+  expect(mocks.write.mock.calls[0]![0].frameProbe.windows).toBe(
+    mocks.measure.mock.calls[0]![0].windows
+  );
+});

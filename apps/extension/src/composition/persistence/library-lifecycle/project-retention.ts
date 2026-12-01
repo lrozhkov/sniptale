@@ -1,11 +1,7 @@
-import { materializeVideoWorkspaceProject } from '../review-workspaces/project-metadata';
 import { parseImageWorkspaceEntry } from '../image-workspaces/parser';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { promoteReferencedMediaLifecycles } from './promotion';
-import { createScenarioProjectStore } from '../scenario/storage';
-import { createVideoWorkspaceStore } from '../review-workspaces/storage';
-import { promoteReviewSourceLifecycles } from '../review-workspaces/new-reference-admission';
-import { parseVideoWorkspace } from '../review-workspaces/parser';
+import { createScenarioProjectStore, materializeScenarioPage } from '../scenario/storage';
 import { promoteProjectSourceLifecycles } from '../projects/new-reference-admission';
 import { promoteScenarioSourceLifecycles } from '../scenario/library-publication';
 import {
@@ -15,133 +11,243 @@ import {
   IMAGE_WORKSPACES_STORE,
   VIDEO_PROJECTS_STORE,
   VIDEO_WORKSPACES_STORE,
-  VIDEO_WORKSPACE_HISTORY_STORE,
   MEDIA_LIBRARY_STORE,
   PROJECT_ASSETS_STORE,
   SCENARIO_ASSETS_STORE,
   STORE_NAME,
+  RETENTION_CLASS_INDEX,
+  type IndexedDbWriteTransaction,
 } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
-import { isRecord, visitIndexedDbStoreRows } from '../infrastructure/indexed-db/read-primitives';
+import { isRecord } from '../infrastructure/indexed-db/read-primitives';
+import { abortIndexedDbMutation } from '../infrastructure/indexed-db/transaction';
 import { parseVideoProjectEntry } from '../projects/read-guards';
 import { parseScenarioProjectEntry } from '../scenario/read-guards';
 import { promoteLibraryLifecycle } from './contracts';
+import {
+  repairProjectSourcePage,
+  type ProjectSourceProgress,
+  type RetentionConsumer,
+} from './project-source-retention-candidates';
+import { repairSelectedReviewWorkspaces } from './quick-edit-retention-repair';
 
-/** Repairs retained project sources and admits legacy metadata without changing content history. */
-export async function repairTemporaryProjectLifecycles(now = Date.now()): Promise<number> {
-  return runWithIndexedDbMutation(async (db) => {
-    const tx = db.transaction(
-      [
-        IMAGE_WORKSPACES_STORE,
-        VIDEO_PROJECTS_STORE,
-        VIDEO_WORKSPACES_STORE,
-        VIDEO_WORKSPACE_HISTORY_STORE,
-        SCENARIO_PROJECTS_STORE,
-        SCENARIO_PROJECT_HISTORY_STORE,
-        SCENARIO_PROJECT_UNITS_STORE,
-        MEDIA_LIBRARY_STORE,
-        PROJECT_ASSETS_STORE,
-        SCENARIO_ASSETS_STORE,
-        STORE_NAME,
-      ],
-      'readwrite'
-    );
-    let repaired = 0;
-    try {
-      for (const [storeName, parse] of [
-        [VIDEO_PROJECTS_STORE, parseVideoProjectEntry],
-        [SCENARIO_PROJECTS_STORE, parseScenarioProjectEntry],
-      ] as const) {
-        const store =
-          storeName === SCENARIO_PROJECTS_STORE
-            ? createScenarioProjectStore(tx)
-            : tx.objectStore(storeName);
-        const promoteEntry = async (raw: unknown) => {
-          const entry = parse(raw);
-          if (!isRecord(raw) || entry?.lifecycle?.storageClass !== 'temporary') return true;
-          await store.put({
-            ...raw,
-            lifecycle: promoteLibraryLifecycle(entry.lifecycle, now),
-          });
-          repaired += 1;
-          return true;
-        };
-        if (storeName === VIDEO_PROJECTS_STORE)
-          await visitIndexedDbStoreRows(tx.objectStore(VIDEO_PROJECTS_STORE), promoteEntry);
-        else for (const raw of await store.getAll()) await promoteEntry(raw);
-      }
-      const stores = {
-        mediaLibraryStore: tx.objectStore(MEDIA_LIBRARY_STORE),
-        projectAssetStore: tx.objectStore(PROJECT_ASSETS_STORE),
-        recordingStore: tx.objectStore(STORE_NAME),
-        scenarioAssetStore: tx.objectStore(SCENARIO_ASSETS_STORE),
-        scenarioProjectStore: createScenarioProjectStore(tx),
-      };
-      await visitIndexedDbStoreRows(tx.objectStore(VIDEO_PROJECTS_STORE), async (raw) => {
-        const entry = parseVideoProjectEntry(raw);
-        if (entry) await promoteProjectSourceLifecycles(entry.project, stores, now, entry.history);
-        return true;
-      });
-      for (const raw of await stores.scenarioProjectStore.getAll()) {
-        const entry = parseScenarioProjectEntry(raw);
-        if (entry) await promoteScenarioSourceLifecycles(tx, entry, now);
-      }
-      for (const raw of await tx.objectStore(IMAGE_WORKSPACES_STORE).getAll()) {
-        const workspace = parseImageWorkspaceEntry(raw);
-        if (!workspace) continue;
-        const sourceMediaId = workspace.sourceMediaId ?? workspace.aggregateId;
-        const media = parseMediaLibraryEntry(await stores.mediaLibraryStore.get(sourceMediaId));
-        if (media?.lifecycle?.storageClass === 'temporary') repaired += 1;
-        await promoteReferencedMediaLifecycles({
-          mediaIds: new Set([sourceMediaId]),
-          mediaStore: stores.mediaLibraryStore,
-          recordingStore: stores.recordingStore,
-          now,
-          preserveOriginalVisibility: workspace.sourceMediaId === undefined,
-        });
-      }
-      const workspaces = createVideoWorkspaceStore(tx);
-      for (const raw of await workspaces.getAll()) {
-        const workspace = parseVideoWorkspace(raw);
-        if (!workspace) continue;
-        const media = parseMediaLibraryEntry(
-          await stores.mediaLibraryStore.get(workspace.sourceMediaId ?? workspace.aggregateId)
-        );
-        await promoteReferencedMediaLifecycles({
-          mediaIds: new Set([workspace.sourceMediaId ?? workspace.aggregateId]),
-          mediaStore: stores.mediaLibraryStore,
-          recordingStore: stores.recordingStore,
-          now,
-          preserveOriginalVisibility: workspace.sourceMediaId === undefined,
-        });
-        if (media && !workspace.project) {
-          await workspaces.put({
-            ...materializeVideoWorkspaceProject(workspace, media.filename),
-            revision: workspace.revision + 1,
-            updatedAt: Math.max(now, workspace.updatedAt),
-          });
-          repaired += 1;
-        } else if (media?.lifecycle?.storageClass === 'temporary') repaired += 1;
-        await promoteReviewSourceLifecycles(
-          workspace,
-          {
-            assets: stores.projectAssetStore,
-            media: stores.mediaLibraryStore,
-            recordings: stores.recordingStore,
-          },
-          { assets: new Map(), libraryAudioClaims: [] }
-        );
-      }
-      await tx.done;
-      return repaired;
-    } catch (error) {
-      try {
-        tx.abort();
-      } catch {
-        // The transaction may already have aborted.
-      }
-      await tx.done.catch(() => undefined);
-      throw error;
+const REPAIR_PAGE_SIZE = 128;
+
+interface RepairOwner {
+  root: string;
+  stores: readonly string[];
+  consumer?: RetentionConsumer;
+  repair(
+    tx: IndexedDbWriteTransaction,
+    rows: unknown[],
+    now: number,
+    primaryKey?: IDBValidKey
+  ): number | Promise<number>;
+}
+
+async function repairMontages(
+  tx: IndexedDbWriteTransaction,
+  rows: unknown[],
+  now: number
+): Promise<number> {
+  const videoProjects = tx.objectStore(VIDEO_PROJECTS_STORE);
+  const stores = {
+    mediaLibraryStore: tx.objectStore(MEDIA_LIBRARY_STORE),
+    projectAssetStore: tx.objectStore(PROJECT_ASSETS_STORE),
+    recordingStore: tx.objectStore(STORE_NAME),
+    scenarioAssetStore: tx.objectStore(SCENARIO_ASSETS_STORE),
+  };
+  let repaired = 0;
+  for (const raw of rows) {
+    const entry = parseVideoProjectEntry(raw);
+    if (!entry || !isRecord(raw)) continue;
+    if (entry.lifecycle?.storageClass === 'temporary') {
+      await videoProjects.put({ ...raw, lifecycle: promoteLibraryLifecycle(entry.lifecycle, now) });
+      repaired++;
     }
+    await promoteProjectSourceLifecycles(entry.project, stores, now, entry.history);
+  }
+  return repaired;
+}
+
+async function repairScenarios(
+  tx: IndexedDbWriteTransaction,
+  rows: unknown[],
+  now: number
+): Promise<number> {
+  const scenarioProjects = createScenarioProjectStore(tx);
+  let repaired = 0;
+  for (const head of rows) {
+    if (!isRecord(head) || typeof head['id'] !== 'string') continue;
+    const [raw] = await materializeScenarioPage(tx, [head], IDBKeyRange.only(head['id']));
+    const entry = parseScenarioProjectEntry(raw);
+    if (!entry || !isRecord(raw)) continue;
+    if (entry.lifecycle?.storageClass === 'temporary') {
+      await scenarioProjects.put({
+        ...raw,
+        lifecycle: promoteLibraryLifecycle(entry.lifecycle, now),
+      });
+      repaired++;
+    }
+    await promoteScenarioSourceLifecycles(tx, entry, now);
+  }
+  return repaired;
+}
+
+async function repairImageWorkspaces(
+  tx: IndexedDbWriteTransaction,
+  rows: unknown[],
+  now: number
+): Promise<number> {
+  const mediaStore = tx.objectStore(MEDIA_LIBRARY_STORE);
+  const recordingStore = tx.objectStore(STORE_NAME);
+  let repaired = 0;
+  for (const raw of rows) {
+    const workspace = parseImageWorkspaceEntry(raw);
+    if (!workspace) continue;
+    const sourceMediaId = workspace.sourceMediaId ?? workspace.aggregateId;
+    const media = parseMediaLibraryEntry(await mediaStore.get(sourceMediaId));
+    if (media?.lifecycle?.storageClass === 'temporary') repaired++;
+    await promoteReferencedMediaLifecycles({
+      mediaIds: new Set([sourceMediaId]),
+      mediaStore,
+      recordingStore,
+      now,
+      preserveOriginalVisibility: workspace.sourceMediaId === undefined,
+    });
+  }
+  return repaired;
+}
+
+function sourceOwners(
+  consumer: RetentionConsumer,
+  stores: readonly string[],
+  repair: RepairOwner['repair']
+): RepairOwner[] {
+  return [STORE_NAME, MEDIA_LIBRARY_STORE].map((root) => ({
+    root,
+    stores: [consumer, ...stores],
+    consumer,
+    repair,
+  }));
+}
+
+const scenarioStores = [
+  SCENARIO_PROJECT_HISTORY_STORE,
+  SCENARIO_PROJECT_UNITS_STORE,
+  SCENARIO_ASSETS_STORE,
+];
+
+const owners: readonly RepairOwner[] = [
+  {
+    root: VIDEO_PROJECTS_STORE,
+    stores: [PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
+    repair: repairMontages,
+  },
+  ...sourceOwners(
+    VIDEO_PROJECTS_STORE,
+    [PROJECT_ASSETS_STORE, SCENARIO_ASSETS_STORE],
+    repairMontages
+  ),
+  {
+    root: SCENARIO_PROJECTS_STORE,
+    stores: scenarioStores,
+    repair: repairScenarios,
+  },
+  ...sourceOwners(SCENARIO_PROJECTS_STORE, scenarioStores, repairScenarios),
+  ...sourceOwners(IMAGE_WORKSPACES_STORE, [], repairImageWorkspaces),
+];
+
+/** Repair retained sources in fresh native pages. Failure leaves already committed pages intact. */
+export async function repairTemporaryProjectLifecycles(
+  now?: number,
+  signal?: AbortSignal
+): Promise<number> {
+  if (signal?.aborted) return 0;
+  return runWithIndexedDbMutation(async (db) => {
+    let repaired = 0;
+    let includeOpaque = true;
+    let opaqueAfter: IDBValidKey | undefined;
+    let reviewSourcesFound = false;
+    const reviewCandidates = new Set<string>();
+    const reviewOwners = sourceOwners(
+      VIDEO_WORKSPACES_STORE,
+      [PROJECT_ASSETS_STORE],
+      (_tx, _rows, _now, key) => {
+        if (typeof key === 'string') reviewCandidates.add(key);
+        return 0;
+      }
+    );
+    for (const owner of [...owners, ...reviewOwners]) {
+      let after: IDBValidKey | undefined;
+      let progress: ProjectSourceProgress | undefined;
+      do {
+        if (signal?.aborted) return repaired;
+        const tx = db.transaction(
+          [...new Set([owner.root, ...owner.stores, MEDIA_LIBRARY_STORE, STORE_NAME])],
+          'readwrite'
+        );
+        try {
+          const reader = tx.objectStore(owner.root).index(RETENTION_CLASS_INDEX);
+          const query = IDBKeyRange.bound(
+            after === undefined ? ['temporary'] : ['temporary', after],
+            ['temporary', []],
+            true
+          );
+          const [rows, keys]: [unknown[], IDBValidKey[]] = await Promise.all([
+            reader.getAll(query, REPAIR_PAGE_SIZE),
+            reader.getAllKeys(query, REPAIR_PAGE_SIZE),
+          ]);
+          const last = keys.at(-1);
+          if (rows.length !== keys.length) throw new Error('Retention page lost its keys.');
+          if (last !== undefined && !signal?.aborted) {
+            if (owner.consumer === VIDEO_WORKSPACES_STORE) reviewSourcesFound = true;
+            const repairTime = now ?? Date.now();
+            if (
+              owner.consumer &&
+              (owner.root === MEDIA_LIBRARY_STORE || owner.root === STORE_NAME)
+            ) {
+              const result = await repairProjectSourcePage(
+                tx,
+                {
+                  source: owner.root,
+                  consumer: owner.consumer,
+                  rows,
+                  after,
+                  progress,
+                  includeOpaque,
+                  opaqueAfter,
+                  limit: REPAIR_PAGE_SIZE,
+                },
+                async (project, key) => owner.repair(tx, [project], repairTime, key)
+              );
+              repaired += result.repaired;
+              progress = result.progress;
+              includeOpaque = !result.opaqueComplete;
+              opaqueAfter = result.progress?.opaqueAfter;
+            } else {
+              repaired += await owner.repair(tx, rows, repairTime);
+            }
+          } else progress = undefined;
+          await tx.done;
+          after = progress
+            ? progress.sourceAfter
+            : rows.length === REPAIR_PAGE_SIZE
+              ? last
+              : undefined;
+        } catch (error) {
+          return abortIndexedDbMutation(tx, error);
+        }
+      } while (after !== undefined || progress !== undefined);
+    }
+    return (
+      repaired +
+      (await repairSelectedReviewWorkspaces(db, reviewCandidates, {
+        limit: REPAIR_PAGE_SIZE,
+        now,
+        signal,
+        includeOpaque: reviewSourcesFound,
+      }))
+    );
   });
 }

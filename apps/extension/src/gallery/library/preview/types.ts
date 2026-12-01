@@ -32,6 +32,7 @@ export interface PreviewPanelProps {
   navigation?: PreviewNavigationProps;
   onClose: () => void;
   onInspectorToggle: () => void;
+  onRetryPreview?: (() => void) | undefined;
   onFilenameChange: (value: string) => void;
   onTagDraftChange: (value: string) => void;
   onRemoveTag: (tag: string) => void;

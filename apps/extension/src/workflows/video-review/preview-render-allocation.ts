@@ -4,6 +4,7 @@ import { reviewSpatialOverlayBounds } from './spatial-overlay-bounds';
 import { calculateSpatialRenderAllocations } from './spatial-render-allocation';
 import { hasSceneBackgroundMotion } from '../../features/video/project/scene/background-motion';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
+import { resolveReviewPreviewSceneAtTime } from './preview-source-style';
 import { quickEditRegionNeedsSpatialRenderer } from '../../features/video/review/advanced/spatial';
 import {
   computeQuickEditSceneLayout,
@@ -60,6 +61,8 @@ export interface PreviewRenderAllocationInput {
   assets: {
     headerBitmap: Size | null;
     backgroundBitmap: Size | null;
+    extraHeaderBitmaps?: readonly Size[];
+    extraBackgroundBitmaps?: readonly Size[];
     watermark: null | {
       cache: Size;
       preparation: { kind: 'text' } | { kind: 'image'; source: Size };
@@ -76,6 +79,7 @@ export interface PreviewRenderAllocationInput {
   scene: {
     sourceFilter?: { raster: Size; scratchCount: number; preparedRaster?: Size };
     transitionRaster: Size | null;
+    transitionInputRaster?: Size;
     splitRaster?: Size | null;
     windowRaster: Size | null;
     exportWindowRaster?: Size | null;
@@ -231,8 +235,14 @@ function spotlight(value: PreviewRenderAllocationInput['scene']['spotlight']): {
 function preparation(input: PreviewRenderAllocationInput, front: Allocation[]) {
   const { assets } = input;
   const sources = annotationSources(assets.annotationSourceBytes);
-  const background = bitmap('background-bitmap', assets.backgroundBitmap);
-  const header = bitmap('header-bitmap', assets.headerBitmap);
+  const background = [
+    ...bitmap('background-bitmap', assets.backgroundBitmap),
+    ...(assets.extraBackgroundBitmaps?.flatMap((size) => bitmap('background-bitmap', size)) ?? []),
+  ];
+  const header = [
+    ...bitmap('header-bitmap', assets.headerBitmap),
+    ...(assets.extraHeaderBitmaps?.flatMap((size) => bitmap('header-bitmap', size)) ?? []),
+  ];
   const previous = optionalCanvas('previous-watermark-cache', assets.previousWatermarkCache);
   const retainedCamera = input.admission.camera.retained
     ? [capture('camera-retained', input.admission.camera.retained)]
@@ -305,7 +315,10 @@ export function calculatePreviewRenderAllocation(input: PreviewRenderAllocationI
   ];
   const assets = [
     ...bitmap('header-bitmap', input.assets.headerBitmap),
+    ...(input.assets.extraHeaderBitmaps?.flatMap((size) => bitmap('header-bitmap', size)) ?? []),
     ...bitmap('background-bitmap', input.assets.backgroundBitmap),
+    ...(input.assets.extraBackgroundBitmaps?.flatMap((size) => bitmap('background-bitmap', size)) ??
+      []),
     ...optionalCanvas('watermark-cache', input.assets.watermark?.cache ?? null),
     ...annotationSources(input.assets.annotationSourceBytes),
   ];
@@ -321,6 +334,7 @@ export function calculatePreviewRenderAllocation(input: PreviewRenderAllocationI
     ...admitted,
     ...assets,
     ...optionalCanvas('preview-transition-source', input.scene.transitionRaster),
+    ...optionalCanvas('preview-transition-input', input.scene.transitionInputRaster ?? null),
     ...calculateSpatialRenderAllocations(input.scene.spatial),
     ...(input.scene.annotationBitmaps?.flatMap((size) =>
       bitmap('annotation-output-bitmap', size)
@@ -419,6 +433,8 @@ export interface PreviewPreparationAllocationInput {
   retainedTransition?: readonly [Capture, Capture] | null;
   backgroundBitmap: Size | null;
   headerBitmap: Size | null;
+  extraBackgroundBitmaps?: readonly Size[];
+  extraHeaderBitmaps?: readonly Size[];
   measurement: boolean;
   watermark: PreviewRenderAllocationInput['assets']['watermark'];
   annotationSourceBytes?: number;
@@ -436,7 +452,9 @@ export function calculatePreviewPreparationAllocation(input: PreviewPreparationA
     ...(input.retainedTransition?.map((value, index) => capture(`transition-${index}`, value)) ??
       []),
     ...bitmap('background-bitmap', input.backgroundBitmap),
+    ...(input.extraBackgroundBitmaps?.flatMap((size) => bitmap('background-bitmap', size)) ?? []),
     ...bitmap('header-bitmap', input.headerBitmap),
+    ...(input.extraHeaderBitmaps?.flatMap((size) => bitmap('header-bitmap', size)) ?? []),
     ...(input.measurement ? [canvas('watermark-measurement', { width: 1, height: 1 })] : []),
     ...annotationSources(input.annotationSourceBytes),
   ];
@@ -513,7 +531,8 @@ function commentGradientUpperBound(
 }
 
 function runtimeSceneGeometry(input: PreviewRuntimeAllocationInput) {
-  const { scene, dimensions } = input;
+  const { dimensions } = input;
+  const scene = resolveReviewPreviewSceneAtTime(input.scene, input.resultTime);
   const backing = dimensions.backing;
   const camera =
     input.cameraTransform ??
@@ -707,7 +726,9 @@ export function resolvePreviewRenderAllocation(
         : {}),
       transitionRaster: transition ? input.sourceBacking : null,
       windowRaster:
-        input.assets.headerBitmap || layout.sourceCrop
+        scene.windowHeader ||
+        (!input.scene.sourceStyles?.length && input.assets.headerBitmap) ||
+        layout.sourceCrop
           ? reviewWindowRasterBacking({
               windowRect: layout.windowRect,
               sourceWidth: scene.source.width * (layout.sourceCrop?.width ?? 1),

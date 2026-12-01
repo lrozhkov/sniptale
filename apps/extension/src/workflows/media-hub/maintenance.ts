@@ -4,32 +4,64 @@ import { publishMediaHubLibraryChanged } from '../../features/media-hub/events';
 import { createLogger } from '@sniptale/platform/observability/logger';
 import { runStorageStartupPhase } from '../../composition/persistence/infrastructure/startup-diagnostics';
 import { tryAssetResourceCleanup } from '../../composition/persistence/assets/resource-sessions';
+import {
+  readGalleryMaintenanceWake,
+  writeGalleryMaintenanceWake,
+} from '../../composition/persistence/library-lifecycle/gallery-maintenance-wake';
+import { tryRunLibraryMaintenance } from './maintenance-admission';
 
 const maintenanceLog = createMaintenanceLog();
 const logger = createLogger({ namespace: 'LibraryAssetMaintenance' });
-/** Cancellable housekeeping runs after rendering; never join it from capture or snapshot reads. */
+const GALLERY_MAINTENANCE_INTERVAL_MS = 5 * 60_000;
+
+type GalleryMaintenanceOutcome =
+  | { kind: 'busy' }
+  | { kind: 'cooldown' | 'settled'; waitMs: number }
+  | { kind: 'resource-blocked'; waitMs: number; blockedClaim: string };
+
+/** Run after rendering. Report Gallery admission and optional resource-gate deferral. */
 export async function maintainLibraryAssets(
   signal: AbortSignal,
-  onTrashCleanupFailure?: () => void
-): Promise<void> {
-  const locks = typeof navigator === 'undefined' ? undefined : navigator.locks;
-  if (!locks) {
-    if (typeof chrome === 'undefined') await runLibraryMaintenance(signal, onTrashCleanupFailure);
-    return;
-  }
-  await locks.request(
-    'sniptale:library-maintenance',
-    { mode: 'exclusive', ifAvailable: true },
-    async (lock) => {
-      if (lock) await runLibraryMaintenance(signal, onTrashCleanupFailure);
+  onTrashCleanupFailure?: () => void,
+  resumeBlockedClaim?: string
+): Promise<GalleryMaintenanceOutcome> {
+  let outcome: GalleryMaintenanceOutcome = { kind: 'busy' };
+  await tryRunLibraryMaintenance('gallery', async () => {
+    if (signal.aborted) return;
+    const previous = await readGalleryMaintenanceWake();
+    if (signal.aborted) return;
+    const now = Date.now();
+    const waitMs = (previous?.nextAt ?? now) - now;
+    if (
+      waitMs > 0 &&
+      waitMs <= GALLERY_MAINTENANCE_INTERVAL_MS &&
+      !(resumeBlockedClaim && previous?.blockedClaim === resumeBlockedClaim)
+    ) {
+      outcome = { kind: 'cooldown', waitMs };
+      return;
     }
-  );
+    // Reserve before starting, since the page may close without a final write.
+    await writeGalleryMaintenanceWake({ nextAt: now + GALLERY_MAINTENANCE_INTERVAL_MS });
+    if (signal.aborted) return;
+    const resourceBlocked = await runLibraryMaintenance(signal, onTrashCleanupFailure);
+    if (signal.aborted) return;
+    const nextAt = Date.now() + GALLERY_MAINTENANCE_INTERVAL_MS;
+    if (resourceBlocked) {
+      const blockedClaim = crypto.randomUUID();
+      await writeGalleryMaintenanceWake({ nextAt, blockedClaim });
+      outcome = { kind: 'resource-blocked', waitMs: GALLERY_MAINTENANCE_INTERVAL_MS, blockedClaim };
+    } else {
+      await writeGalleryMaintenanceWake({ nextAt });
+      outcome = { kind: 'settled', waitMs: GALLERY_MAINTENANCE_INTERVAL_MS };
+    }
+  });
+  return outcome;
 }
 
 async function runLibraryMaintenance(
   signal: AbortSignal,
   onTrashCleanupFailure?: () => void
-): Promise<void> {
+): Promise<boolean> {
   const steps: Array<[MaintenanceLogOperation, () => Promise<void>]> = [
     [
       'usage-index',
@@ -92,14 +124,7 @@ async function runLibraryMaintenance(
           }
           throw error;
         });
-        if (result.movedCount > 0) {
-          void maintenanceLog.append({
-            operation: 'drafts',
-            code: 'moved-to-trash',
-            counts: { moved: result.movedCount, retained: result.retainedCount },
-          });
-          publishMediaHubLibraryChanged('cleanup', result.movedIds);
-        }
+        if (result.movedCount > 0) publishMediaHubLibraryChanged('cleanup', result.movedIds);
       },
     ],
     [
@@ -125,8 +150,7 @@ async function runLibraryMaintenance(
       async () => {
         const { recoverPendingAssetPublications } =
           await import('../../composition/persistence/asset-publication-recovery');
-        if (!signal.aborted && (await recoverPendingAssetPublications()) > 0)
-          publishMediaHubLibraryChanged('sync', []);
+        if (!signal.aborted) await recoverPendingAssetPublications(signal);
       },
     ],
     [
@@ -142,18 +166,26 @@ async function runLibraryMaintenance(
       },
     ],
   ];
+  let resourceBlocked = false;
   for (const [operation, step] of steps) {
     await new Promise<void>((resolve) => setTimeout(resolve, 16));
-    if (signal.aborted) return;
-    if (operation !== 'publication-recovery' && !(await tryAssetResourceCleanup(async () => true)))
+    if (signal.aborted) return false;
+    if (
+      operation !== 'publication-recovery' &&
+      !(await tryAssetResourceCleanup(async () => true))
+    ) {
+      resourceBlocked = true;
       continue;
+    }
     const started = performance.now();
     void maintenanceLog.append({ operation, code: 'started' });
     try {
-      await step();
+      let ran = true;
+      if (operation === 'drafts') ran = await tryRunLibraryMaintenance('drafts', step);
+      else await step();
       void maintenanceLog.append({
         operation,
-        code: signal.aborted ? 'cancelled' : 'completed',
+        code: signal.aborted ? 'cancelled' : ran ? 'completed' : 'busy',
         durationMs: Math.round(performance.now() - started),
       });
     } catch {
@@ -163,7 +195,8 @@ async function runLibraryMaintenance(
         durationMs: Math.round(performance.now() - started),
       });
       if (!signal.aborted) logger.debug('Library maintenance deferred');
-      if (operation === 'drafts') return;
+      if (operation === 'drafts') break;
     }
   }
+  return resourceBlocked && !signal.aborted;
 }

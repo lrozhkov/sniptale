@@ -306,6 +306,77 @@ it('retains a Gallery gesture phase across split windows without repeating its s
   expect(candidate).toEqual(before);
 });
 
+it(
+  'splits result-clock feedback runs at physical cut boundaries when requested ' +
+    'while preserving v56 default continuity',
+  () => {
+    const { project, identity } = fixture();
+    const base = project.clips.find((clip) => clip.type === 'VIDEO')!;
+    if (base.type !== 'VIDEO') throw new Error('Expected video clip');
+    const preCut = {
+      ...base,
+      id: 'pre-cut',
+      startTime: 0,
+      duration: 1.5,
+      sourceStart: 0,
+      sourceDuration: 1.5,
+      sourceInteractionTiming: { time: 0, sourceTime: 0, rate: 1 },
+    };
+    const freezeClip = {
+      ...base,
+      id: 'freeze-after-cut',
+      startTime: 1.5,
+      duration: 2.0,
+      sourceStart: 1.98,
+      sourceDuration: 0.04,
+      playbackWindow: { offset: 0, extent: 2.0, holdAt: 0 },
+      sourceInteractionTiming: { time: 1.5, sourceTime: 1.98, rate: 1 },
+    };
+    const postFreeze = {
+      ...base,
+      id: 'post-freeze',
+      startTime: 3.5,
+      duration: 1.5,
+      sourceStart: 2.0,
+      sourceDuration: 1.5,
+      sourceInteractionTiming: { time: 3.5, sourceTime: 2.0, rate: 1 },
+    };
+    project.clips = [preCut, freezeClip, postFreeze];
+    // Default (unanchored v56): continuous interaction clock merges all three clips.
+    expect(
+      getVideoProjectFeedbackRuns(project, identity, 'result').map((run) =>
+        run.clips.map((clip) => clip.id)
+      )
+    ).toEqual([['pre-cut', 'freeze-after-cut', 'post-freeze']]);
+    // Anchored v57 (respectCutBoundaries: true): splits across the [1.5, 1.98] cut, keeps Freeze -> normal joined.
+    expect(
+      getVideoProjectFeedbackRuns(project, identity, 'result', { respectCutBoundaries: true }).map(
+        (run) => run.clips.map((clip) => clip.id)
+      )
+    ).toEqual([['pre-cut'], ['freeze-after-cut', 'post-freeze']]);
+
+    // Without a cut (pre-cut ends at 2.0 inside Freeze [1.98, 2.02]), Freeze stays continuous with pre-cut.
+    project.clips = [
+      { ...preCut, duration: 2.0, sourceDuration: 2.0 },
+      {
+        ...freezeClip,
+        startTime: 2.0,
+        sourceInteractionTiming: { time: 2.0, sourceTime: 1.98, rate: 1 },
+      },
+      {
+        ...postFreeze,
+        startTime: 4.0,
+        sourceInteractionTiming: { time: 4.0, sourceTime: 2.0, rate: 1 },
+      },
+    ];
+    expect(
+      getVideoProjectFeedbackRuns(project, identity, 'result', { respectCutBoundaries: true }).map(
+        (run) => run.clips.map((clip) => clip.id)
+      )
+    ).toEqual([['pre-cut', 'freeze-after-cut', 'post-freeze']]);
+  }
+);
+
 it('admits bounded lens edge width without injecting it into legacy click styles', () => {
   const legacy = { id: 'edge', ...REVIEW_CLICK_DEFAULT, effect: 'magnify' };
   expect(parseReviewClickAnimations([legacy])?.[0]).not.toHaveProperty('lensEdgeWidth');

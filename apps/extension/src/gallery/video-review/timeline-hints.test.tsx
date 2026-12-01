@@ -83,3 +83,830 @@ it('updates open hints, dismisses gestures and restores native descriptions', as
     vi.unstubAllGlobals();
   }
 });
+
+it('shows formatted shortcut hints on hover and keyboard focus without altering accessible labels', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <dialog open>
+          <section data-ui="gallery.videoReview.timeline">
+            <ReviewTimelineHints />
+            <button aria-label="Cut" title="Cut" aria-keyshortcuts="1">
+              Cut
+            </button>
+            <button aria-label="Duplicate" title="Duplicate" aria-keyshortcuts="Control+D">
+              Duplicate
+            </button>
+          </section>
+        </dialog>
+      )
+    );
+    const [cut, duplicate] = host.querySelectorAll('button');
+    act(() => cut!.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Cut (1)');
+    expect(cut!.getAttribute('aria-label')).toBe('Cut');
+    await act(async () => {
+      cut!.setAttribute('aria-keyshortcuts', '2');
+    });
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Cut (2)');
+    act(() => cut!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(cut!.getAttribute('title')).toBe('Cut');
+
+    act(() => duplicate!.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Ctrl+D)');
+    expect(duplicate!.getAttribute('aria-label')).toBe('Duplicate');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('suppresses non-text lane item hints while keeping headers, toolbar, and text hints', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const textHint = reviewTimelineHint('Subtitle', 1, 3, 'Caption line');
+  const zoomHint = reviewTimelineHint('Zoom', 1, 3, '1.5×');
+  try {
+    act(() =>
+      root.render(
+        <dialog open>
+          <section data-ui="gallery.videoReview.timeline">
+            <ReviewTimelineHints />
+            <div data-ui="gallery.videoReview.toolbar">
+              <button
+                data-test="toolbar-btn"
+                data-caption-hidden=""
+                aria-label="Zoom"
+                title="Zoom"
+                aria-keyshortcuts="1"
+              >
+                <span data-review-toolbar-label aria-hidden="true">
+                  Zoom
+                </span>
+              </button>
+            </div>
+            <div data-ui="gallery.videoReview.timePlane" title="Space occupied">
+              <div data-review-track="zoom">
+                <div data-ui="gallery.videoReview.trackHeader">
+                  <button data-test="header-btn" aria-label="Hide Focus" data-review-hint="Hide">
+                    Hide
+                  </button>
+                </div>
+                <div data-review-track-content>
+                  <div data-test="zoom-empty" />
+                  <div
+                    data-test="zoom-item"
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Zoom 0:01 – 0:03"
+                    aria-describedby="zoom-extra"
+                    title="Zoom · 1.5×"
+                    data-review-hint={zoomHint}
+                  >
+                    <span data-test="zoom-child">Zoom</span>
+                  </div>
+                </div>
+              </div>
+              <div data-review-track="source">
+                <div data-review-track-content>
+                  <div data-test="source-group" title="Source group">
+                    <div
+                      data-test="source-native"
+                      role="button"
+                      tabIndex={0}
+                      title="Cut · 0:01 – 0:02"
+                    >
+                      <span data-test="source-child-a">Cut</span>
+                      <span data-test="source-child-b">0:01</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div data-review-track="text">
+                <div data-review-track-content>
+                  <div
+                    data-test="text-item"
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Caption line · 0:01–0:03"
+                    data-review-hint={textHint}
+                  >
+                    <span data-test="text-child">Caption line</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </dialog>
+      )
+    );
+
+    const byTest = (name: string) => host.querySelector<HTMLElement>(`[data-test="${name}"]`)!;
+    const toolbarBtn = byTest('toolbar-btn');
+    const headerBtn = byTest('header-btn');
+    const zoomEmpty = byTest('zoom-empty');
+    const zoomItem = byTest('zoom-item');
+    const zoomChild = byTest('zoom-child');
+    const sourceGroup = byTest('source-group');
+    const sourceNative = byTest('source-native');
+    const sourceChildA = byTest('source-child-a');
+    const sourceChildB = byTest('source-child-b');
+    const textItem = byTest('text-item');
+    const textChild = byTest('text-child');
+
+    // Toolbar tooltip opens, then moving onto a suppressed lane item clears it immediately.
+    act(() => toolbarBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Zoom (1)');
+
+    act(() =>
+      toolbarBtn.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: zoomChild })
+      )
+    );
+    act(() => zoomChild.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    expect(zoomItem.getAttribute('aria-label')).toBe('Zoom 0:01 – 0:03');
+    expect(zoomItem.getAttribute('aria-describedby')).toBe('zoom-extra');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+
+    // Clicking, dragging, and repeating gestures on the clip keeps native title suppressed.
+    act(() => zoomChild.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    act(() => zoomItem.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    act(() => zoomChild.dispatchEvent(new MouseEvent('pointerup', { bubbles: true })));
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+
+    // Dynamic title updates during drag stay suppressed and restore the latest title on leave.
+    act(() => zoomItem.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    await act(async () => {
+      zoomItem.setAttribute('title', 'Zoom · 2.0×');
+    });
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+
+    // Leaving the suppressed lane item restores native title without mutating ARIA attributes.
+    act(() =>
+      zoomChild.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: zoomEmpty })
+      )
+    );
+    expect(zoomItem.getAttribute('title')).toBe('Zoom · 2.0×');
+    expect(zoomItem.getAttribute('aria-label')).toBe('Zoom 0:01 – 0:03');
+    expect(zoomItem.getAttribute('aria-describedby')).toBe('zoom-extra');
+
+    // Keyboard focus on a suppressed lane item also shows no tooltip and restores title on blur.
+    act(() => zoomItem.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    expect(zoomItem.getAttribute('aria-describedby')).toBe('zoom-extra');
+    act(() =>
+      zoomItem.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+    );
+    expect(zoomItem.getAttribute('title')).toBe('Zoom · 2.0×');
+
+    // Native-title-only items suppress own and ancestor titles across child transitions and gestures,
+    // preserving an accessible label only on nameable controls and never on generic containers.
+    act(() => sourceChildA.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    expect(sourceNative.hasAttribute('title')).toBe(false);
+    expect(sourceNative.getAttribute('aria-label')).toBe('Cut · 0:01 – 0:02');
+    expect(sourceGroup.hasAttribute('title')).toBe(false);
+    expect(sourceGroup.hasAttribute('aria-label')).toBe(false);
+    act(() => sourceChildA.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    act(() =>
+      sourceChildA.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: sourceChildB })
+      )
+    );
+    act(() => sourceChildB.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => sourceChildB.dispatchEvent(new MouseEvent('pointerup', { bubbles: true })));
+    expect(sourceNative.hasAttribute('title')).toBe(false);
+    expect(sourceNative.getAttribute('aria-label')).toBe('Cut · 0:01 – 0:02');
+    expect(sourceGroup.hasAttribute('title')).toBe(false);
+    expect(sourceGroup.hasAttribute('aria-label')).toBe(false);
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    act(() =>
+      sourceChildB.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: null })
+      )
+    );
+    expect(sourceNative.getAttribute('title')).toBe('Cut · 0:01 – 0:02');
+    expect(sourceNative.hasAttribute('aria-label')).toBe(false);
+    expect(sourceGroup.getAttribute('title')).toBe('Source group');
+    expect(sourceGroup.hasAttribute('aria-label')).toBe(false);
+
+    // Keyboard focus on a native-title-only control keeps its label without naming generic ancestors.
+    act(() => sourceNative.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(sourceNative.hasAttribute('title')).toBe(false);
+    expect(sourceNative.getAttribute('aria-label')).toBe('Cut · 0:01 – 0:02');
+    expect(sourceGroup.hasAttribute('title')).toBe(false);
+    expect(sourceGroup.hasAttribute('aria-label')).toBe(false);
+    act(() =>
+      sourceNative.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+    );
+    expect(sourceNative.getAttribute('title')).toBe('Cut · 0:01 – 0:02');
+    expect(sourceNative.hasAttribute('aria-label')).toBe(false);
+    expect(sourceGroup.getAttribute('title')).toBe('Source group');
+    expect(sourceGroup.hasAttribute('aria-label')).toBe(false);
+
+    // Track header hints remain active.
+    act(() => headerBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Hide');
+    act(() =>
+      headerBtn.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    );
+    act(() => vi.advanceTimersByTime(150));
+
+    // Text/subtitle track items keep hover and focus hints.
+    act(() => textChild.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(textHint);
+    act(() =>
+      textChild.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    );
+    act(() => vi.advanceTimersByTime(150));
+    act(() => textItem.dispatchEvent(new FocusEvent('focusin', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(textHint);
+    act(() =>
+      textItem.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }))
+    );
+    act(() => vi.advanceTimersByTime(150));
+
+    // Placement/error feedback on the timePlane ancestor remains active over empty lane space.
+    act(() => zoomEmpty.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Space occupied');
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('keeps non-text hints hidden during Escape, scroll, and resize while active', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const shadowHost = document.createElement('div');
+  document.body.append(shadowHost);
+  const shadow = shadowHost.attachShadow({ mode: 'open' });
+  const shadowMount = document.createElement('div');
+  shadow.append(shadowMount);
+  const shadowRoot = createRoot(shadowMount);
+  const textHint = reviewTimelineHint('Subtitle', 1, 3, 'Caption line');
+  const originalMatches = Element.prototype.matches;
+  try {
+    act(() =>
+      root.render(
+        <dialog open>
+          <section data-ui="gallery.videoReview.timeline">
+            <ReviewTimelineHints />
+            <div data-ui="gallery.videoReview.toolbar">
+              <button
+                data-test="toolbar-btn"
+                data-caption-hidden=""
+                aria-label="Zoom"
+                title="Zoom"
+                aria-keyshortcuts="1"
+              >
+                <span data-review-toolbar-label aria-hidden="true">
+                  Zoom
+                </span>
+              </button>
+            </div>
+            <div data-ui="gallery.videoReview.timePlane">
+              <div data-review-track="zoom">
+                <div data-review-track-content>
+                  <div
+                    data-test="zoom-item"
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Zoom 0:01 – 0:03"
+                    aria-describedby="zoom-extra"
+                    title="Zoom · 1.5×"
+                  >
+                    <span data-test="zoom-child">Zoom</span>
+                  </div>
+                </div>
+              </div>
+              <div data-review-track="source">
+                <div data-review-track-content>
+                  <div data-test="source-group" title="Source group">
+                    <div
+                      data-test="source-native"
+                      role="button"
+                      tabIndex={0}
+                      title="Cut · 0:01 – 0:02"
+                    >
+                      <span>Cut</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div data-review-track="text">
+                <div data-review-track-content>
+                  <div
+                    data-test="text-item"
+                    role="button"
+                    tabIndex={0}
+                    aria-label="Caption line · 0:01–0:03"
+                    title="Caption native"
+                    data-review-hint={textHint}
+                  >
+                    <span data-test="text-child">Caption line</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </dialog>
+      )
+    );
+
+    const byTest = (name: string) => host.querySelector<HTMLElement>(`[data-test="${name}"]`)!;
+    const toolbarBtn = byTest('toolbar-btn');
+    const zoomItem = byTest('zoom-item');
+    const zoomChild = byTest('zoom-child');
+    const sourceGroup = byTest('source-group');
+    const sourceNative = byTest('source-native');
+    const textItem = byTest('text-item');
+    const textChild = byTest('text-child');
+
+    let zoomHovered = false;
+    vi.spyOn(zoomItem, 'matches').mockImplementation((selector) => {
+      if (selector === ':hover') return zoomHovered;
+      return originalMatches.call(zoomItem, selector);
+    });
+
+    // Stationary Escape, scroll, and resize keep hovered Focus clip suppressed and preserve dynamic title tracking.
+    zoomHovered = true;
+    act(() => zoomChild.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    act(() =>
+      zoomItem.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    act(() => document.dispatchEvent(new Event('scroll')));
+    act(() => window.dispatchEvent(new Event('resize')));
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    await act(async () => {
+      zoomItem.setAttribute('title', 'Zoom · 2.0×');
+    });
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+
+    // Leaving restores the latest title without mutating ARIA attributes.
+    zoomHovered = false;
+    act(() =>
+      zoomChild.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    );
+    expect(zoomItem.getAttribute('title')).toBe('Zoom · 2.0×');
+    expect(zoomItem.getAttribute('aria-label')).toBe('Zoom 0:01 – 0:03');
+    expect(zoomItem.getAttribute('aria-describedby')).toBe('zoom-extra');
+
+    // Focused non-text lane item keeps suppression and temporary aria-label across Escape, scroll, and resize.
+    act(() => {
+      sourceNative.focus();
+      sourceNative.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(sourceNative.hasAttribute('title')).toBe(false);
+    expect(sourceNative.getAttribute('aria-label')).toBe('Cut · 0:01 – 0:02');
+    expect(sourceGroup.hasAttribute('title')).toBe(false);
+    act(() =>
+      sourceNative.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    act(() => document.dispatchEvent(new Event('scroll')));
+    act(() => window.dispatchEvent(new Event('resize')));
+    expect(sourceNative.hasAttribute('title')).toBe(false);
+    expect(sourceNative.getAttribute('aria-label')).toBe('Cut · 0:01 – 0:02');
+    expect(sourceGroup.hasAttribute('title')).toBe(false);
+    act(() => {
+      sourceNative.blur();
+      sourceNative.dispatchEvent(
+        new FocusEvent('focusout', { bubbles: true, relatedTarget: null })
+      );
+    });
+    expect(sourceNative.getAttribute('title')).toBe('Cut · 0:01 – 0:02');
+    expect(sourceNative.hasAttribute('aria-label')).toBe(false);
+    expect(sourceGroup.getAttribute('title')).toBe('Source group');
+
+    // Scroll/Escape clears suppression when the target is no longer hovered or focused.
+    zoomHovered = false;
+    act(() => zoomChild.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    act(() => document.dispatchEvent(new Event('scroll')));
+    expect(zoomItem.getAttribute('title')).toBe('Zoom · 2.0×');
+
+    // ShadowRoot focus keeps suppression across Escape, scroll, and resize until blur.
+    act(() =>
+      shadowRoot.render(
+        <section data-ui="gallery.videoReview.timeline">
+          <ReviewTimelineHints />
+          <div data-review-track="zoom">
+            <div data-review-track-content>
+              <div data-test="shadow-zoom" role="button" tabIndex={0} title="Shadow Zoom">
+                Shadow Zoom
+              </div>
+            </div>
+          </div>
+        </section>
+      )
+    );
+    const shadowZoom = shadow.querySelector<HTMLElement>('[data-test="shadow-zoom"]')!;
+    act(() => {
+      shadowZoom.focus();
+      shadowZoom.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(shadow.activeElement).toBe(shadowZoom);
+    expect(shadowZoom.hasAttribute('title')).toBe(false);
+    expect(shadowZoom.getAttribute('aria-label')).toBe('Shadow Zoom');
+    act(() =>
+      shadowZoom.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    act(() => document.dispatchEvent(new Event('scroll')));
+    act(() => window.dispatchEvent(new Event('resize')));
+    expect(shadowZoom.hasAttribute('title')).toBe(false);
+    expect(shadowZoom.getAttribute('aria-label')).toBe('Shadow Zoom');
+    act(() => {
+      shadowZoom.blur();
+      shadowZoom.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    });
+    expect(shadowZoom.getAttribute('title')).toBe('Shadow Zoom');
+    expect(shadowZoom.hasAttribute('aria-label')).toBe(false);
+
+    // Normal toolbar and text lane tooltips still dismiss on Escape, scroll, and resize.
+    act(() => toolbarBtn.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Zoom (1)');
+    act(() =>
+      toolbarBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    );
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(toolbarBtn.getAttribute('title')).toBe('Zoom');
+
+    act(() => textChild.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(textHint);
+    act(() => document.dispatchEvent(new Event('scroll')));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(textItem.getAttribute('title')).toBe('Caption native');
+
+    act(() => textChild.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(textHint);
+    act(() => window.dispatchEvent(new Event('resize')));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(textItem.getAttribute('title')).toBe('Caption native');
+
+    // Disconnecting a hovered suppressed target clears suppression on transient dismissal.
+    zoomHovered = true;
+    act(() => zoomChild.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    expect(zoomItem.hasAttribute('title')).toBe(false);
+    zoomItem.remove();
+    act(() => window.dispatchEvent(new Event('resize')));
+    expect(zoomItem.getAttribute('title')).toBe('Zoom · 2.0×');
+
+    // Unmounting clears active suppression and restores native title and accessibility state.
+    act(() => {
+      shadowZoom.focus();
+      shadowZoom.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(shadowZoom.hasAttribute('title')).toBe(false);
+    act(() => shadowRoot.render(null));
+    expect(shadowZoom.getAttribute('title')).toBe('Shadow Zoom');
+    expect(shadowZoom.hasAttribute('aria-label')).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+    act(() => shadowRoot.unmount());
+    shadowHost.remove();
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('hides redundant toolbar hints and keeps hints for compact, clipped, and status controls', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('PointerEvent', MouseEvent);
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    act(() =>
+      root.render(
+        <dialog open>
+          <section data-ui="gallery.videoReview.timeline">
+            <ReviewTimelineHints />
+            <div data-ui="gallery.videoReview.toolbar">
+              <button
+                data-test="visible-cut"
+                aria-label="Cut mode"
+                title="Cut from the playhead (C)."
+                aria-keyshortcuts="1"
+              >
+                <span data-review-toolbar-label aria-hidden="true">
+                  Cut
+                </span>
+              </button>
+              <button data-test="responsive-notes" aria-label="Notes" title="Notes">
+                <span data-review-toolbar-label aria-hidden="true">
+                  Notes
+                </span>
+              </button>
+              <button
+                data-test="clipped-freeze"
+                aria-label="Freeze frame"
+                title="Freeze frame"
+                aria-keyshortcuts="4"
+                style={{ overflowX: 'hidden' }}
+              >
+                <span>Freeze frame</span>
+              </button>
+              <button data-test="icon-play" aria-label="Play" title="Play">
+                <svg aria-hidden="true" />
+              </button>
+              <div className="review-timeline-selection-actions">
+                <button
+                  data-test="selection-duplicate"
+                  aria-label="Duplicate"
+                  title="Duplicate"
+                  aria-keyshortcuts="Control+D"
+                >
+                  <span style={{ fontSize: '0px' }}>Duplicate</span>
+                </button>
+              </div>
+              <button
+                data-test="disabled-reason"
+                aria-disabled="true"
+                aria-label="Volume"
+                title="This range is already occupied on this track."
+              >
+                <span data-review-toolbar-label aria-hidden="true">
+                  Volume
+                </span>
+              </button>
+              <button
+                data-test="disabled-redundant"
+                aria-disabled="true"
+                aria-label="Add point here"
+                title="Add point here"
+              >
+                <span data-review-toolbar-label aria-hidden="true">
+                  Add point here
+                </span>
+              </button>
+              <button
+                data-test="suppressed-advanced"
+                data-suppressed-advanced="true"
+                aria-label="Advanced editing"
+                title="Some advanced edits are hidden in basic mode."
+              >
+                <span data-review-toolbar-label aria-hidden="true">
+                  Advanced editing
+                </span>
+              </button>
+              <button data-test="speed-select" aria-haspopup="listbox" aria-label="Interval speed">
+                2×
+              </button>
+              <span data-test="toolbar-alert" role="alert" title="Catalog failed to load">
+                Catalog failed
+              </span>
+            </div>
+          </section>
+        </dialog>
+      )
+    );
+
+    const byTest = (name: string) => host.querySelector<HTMLElement>(`[data-test="${name}"]`)!;
+    const cut = byTest('visible-cut');
+    const notes = byTest('responsive-notes');
+    const freeze = byTest('clipped-freeze');
+    const play = byTest('icon-play');
+    const duplicate = byTest('selection-duplicate');
+    const disabledReason = byTest('disabled-reason');
+    const disabledRedundant = byTest('disabled-redundant');
+    const suppressedAdvanced = byTest('suppressed-advanced');
+    const speedSelect = byTest('speed-select');
+    const toolbarAlert = byTest('toolbar-alert');
+
+    // Full visible label with shortcut badge suppresses both tooltip and native title on hover, click, and focus.
+    act(() => cut.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(cut.hasAttribute('title')).toBe(false);
+    expect(cut.getAttribute('aria-label')).toBe('Cut mode');
+    expect(cut.getAttribute('aria-keyshortcuts')).toBe('1');
+    act(() => cut.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })));
+    act(() => window.dispatchEvent(new MouseEvent('pointerup')));
+    expect(cut.hasAttribute('title')).toBe(false);
+    act(() =>
+      cut.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    );
+    expect(cut.getAttribute('title')).toBe('Cut from the playhead (C).');
+
+    act(() => {
+      cut.focus();
+      cut.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(cut.hasAttribute('title')).toBe(false);
+    act(() => {
+      cut.blur();
+      cut.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    });
+    expect(cut.getAttribute('title')).toBe('Cut from the playhead (C).');
+
+    // Same physical button across compaction <-> expansion updates suppression dynamically.
+    act(() => notes.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(notes.hasAttribute('title')).toBe(false);
+    await act(async () => {
+      notes.setAttribute('data-caption-hidden', '');
+    });
+    expect(notes.getAttribute('title')).toBe('Notes');
+    act(() => notes.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Notes');
+    await act(async () => {
+      notes.removeAttribute('data-caption-hidden');
+    });
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+
+    // Keyboard focus follows same-button compaction in both directions without re-entry.
+    act(() => {
+      notes.focus();
+      notes.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+    });
+    expect(notes.hasAttribute('title')).toBe(false);
+    await act(async () => {
+      notes.setAttribute('data-caption-hidden', '');
+    });
+    expect(notes.hasAttribute('title')).toBe(false);
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Notes');
+    await act(async () => {
+      notes.removeAttribute('data-caption-hidden');
+    });
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(notes.hasAttribute('title')).toBe(false);
+    expect(notes.getAttribute('aria-label')).toBe('Notes');
+    act(() => {
+      notes.blur();
+      notes.dispatchEvent(new FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+    });
+    expect(notes.getAttribute('title')).toBe('Notes');
+
+    // A live compacted hint adopts a new disabled reason, then re-suppresses once redundant again.
+    notes.setAttribute('data-caption-hidden', '');
+    act(() => notes.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Notes');
+    await act(async () => {
+      notes.setAttribute('title', 'This range is already occupied on this track.');
+      notes.setAttribute('aria-disabled', 'true');
+    });
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'This range is already occupied on this track.'
+    );
+    expect(notes.hasAttribute('title')).toBe(false);
+    await act(async () => {
+      notes.setAttribute('title', 'Notes');
+      notes.removeAttribute('aria-disabled');
+      notes.removeAttribute('data-caption-hidden');
+    });
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(notes.getAttribute('title')).toBe('Notes');
+    expect(notes.getAttribute('aria-label')).toBe('Notes');
+
+    // Clipped label keeps hint discoverable and suppresses once unclipped.
+    let freezeScrollWidth = 120;
+    Object.defineProperty(freeze, 'clientWidth', { configurable: true, get: () => 60 });
+    Object.defineProperty(freeze, 'scrollWidth', {
+      configurable: true,
+      get: () => freezeScrollWidth,
+    });
+    act(() => freeze.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Freeze frame (4)');
+    act(() =>
+      freeze.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    );
+    act(() => vi.advanceTimersByTime(150));
+
+    freezeScrollWidth = 60;
+    act(() => freeze.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(freeze.hasAttribute('title')).toBe(false);
+    act(() =>
+      freeze.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    );
+
+    // Icon-only transport and selection-action buttons keep hints and shortcut formatting.
+    act(() => play.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Play');
+    act(() =>
+      play.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    );
+    act(() => vi.advanceTimersByTime(150));
+
+    act(() => duplicate.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Duplicate (Ctrl+D)');
+    act(() =>
+      duplicate.dispatchEvent(new MouseEvent('pointerout', { bubbles: true, relatedTarget: null }))
+    );
+    act(() => vi.advanceTimersByTime(150));
+
+    // Distinct disabled placement reason, suppressed-advanced status, listbox field name, and alerts stay discoverable.
+    act(() => disabledReason.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'This range is already occupied on this track.'
+    );
+    act(() =>
+      disabledReason.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: null })
+      )
+    );
+    act(() => vi.advanceTimersByTime(150));
+
+    act(() => disabledRedundant.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(600));
+    expect(host.querySelector('[role="tooltip"]')).toBeNull();
+    expect(disabledRedundant.hasAttribute('title')).toBe(false);
+    act(() =>
+      disabledRedundant.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: null })
+      )
+    );
+
+    act(() => suppressedAdvanced.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'Some advanced edits are hidden in basic mode.'
+    );
+    act(() =>
+      suppressedAdvanced.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: null })
+      )
+    );
+    act(() => vi.advanceTimersByTime(150));
+
+    act(() => speedSelect.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Interval speed');
+    act(() =>
+      speedSelect.dispatchEvent(
+        new MouseEvent('pointerout', { bubbles: true, relatedTarget: null })
+      )
+    );
+    act(() => vi.advanceTimersByTime(150));
+
+    act(() => toolbarAlert.dispatchEvent(new MouseEvent('pointerover', { bubbles: true })));
+    act(() => vi.advanceTimersByTime(500));
+    expect(host.querySelector('[role="tooltip"]')?.textContent).toBe('Catalog failed to load');
+  } finally {
+    vi.restoreAllMocks();
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

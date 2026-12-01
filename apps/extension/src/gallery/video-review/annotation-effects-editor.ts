@@ -28,6 +28,7 @@ import type { createVideoReviewSession } from '../../workflows/video-review/sess
 import type { ReviewBeforeAction } from './note-transitions';
 import type { ReviewAnnotationGeometry } from './annotation-effects-geometry';
 import type { ReviewCommandContext, ReviewCommandPort } from './command-context';
+import type { ReviewContentCapture, ReviewContentHistoryTransition } from './use-advanced-content';
 
 /** A transient move updates only stage consumers; the session still owns commit and Undo. */
 export interface ReviewAnnotationMovement {
@@ -118,7 +119,13 @@ export function useReviewAnnotationEffects(
     setLane(
       update: (lane: ReviewAnnotationEffects | undefined) => ReviewAnnotationEffects | undefined,
       discrete?: boolean
-    ): void;
+    ): ReviewContentCapture | void;
+    readContentCapture?: () => ReviewContentCapture;
+    readPendingContentCaptures?: () => readonly ReviewContentCapture[];
+    readContentBaseline?: () => string;
+    subscribeContentHistoryTransitions?: (
+      listener: (transition: ReviewContentHistoryTransition) => void
+    ) => () => void;
     flush(): Promise<void>;
     allowed(): boolean;
     beforeAction?: ReviewBeforeAction | undefined;
@@ -227,8 +234,16 @@ export function useReviewAnnotationEffects(
     mounted.current && latest.current.session === owner.session && !controller.signal.aborted;
   const currentLane = () => args.session.getSnapshot().document.advancedContent.annotationEffects;
   const valid = (lane: ReviewAnnotationEffects) => {
-    const parsed = parseReviewAnnotationEffects(lane);
-    const workspace = args.session.getSnapshot().snapshot.workspace;
+    const snapshot = args.session.getSnapshot();
+    const workspace = snapshot.snapshot.workspace;
+    const hasAnchoredText = lane.textClips?.some((clip) => clip.visualAnchor) ?? false;
+    const needsSegments =
+      hasAnchoredText ||
+      lane.instances.some((item) => !item.visualAnchor && item.timeDomain === 'result');
+    const segments = needsSegments
+      ? buildReviewTimeMap(workspace.source.duration, snapshot.document.edits)
+      : undefined;
+    const parsed = parseReviewAnnotationEffects(lane, hasAnchoredText ? segments : undefined);
     const needed = new Set(parsed?.instances.map((item) => item.snapshotId));
     const documents = new Map(
       (workspace.effectSnapshots ?? [])
@@ -238,19 +253,14 @@ export function useReviewAnnotationEffects(
           readReviewAnnotationEffectDocument(snapshot.source, snapshot.sha256),
         ])
     );
+    const resultEnd = segments?.at(-1)?.resultEnd;
     return (
       parsed &&
       parsed.instances.every((item) => {
         const document = documents.get(item.snapshotId);
         return (
           (item.visualAnchor ||
-            item.end <=
-              (item.timeDomain === 'result'
-                ? buildReviewTimeMap(
-                    workspace.source.duration,
-                    args.session.getSnapshot().document.edits
-                  ).at(-1)!.resultEnd
-                : workspace.source.duration)) &&
+            item.end <= (item.timeDomain === 'result' ? resultEnd! : workspace.source.duration)) &&
           document &&
           reviewAnnotationEffectMatchesDocument(item, document)
         );
@@ -363,7 +373,8 @@ export function useReviewAnnotationEffects(
     update: (
       lane: ReviewAnnotationEffects | undefined
     ) => ReviewAnnotationEffects | undefined | false,
-    onStaged?: () => void
+    onStaged?: () => void,
+    onAdmitted?: (capture: ReviewContentCapture) => void
   ): Promise<boolean> => {
     const owner = args;
     const stage = async () => {
@@ -377,14 +388,24 @@ export function useReviewAnnotationEffects(
       const current = owner.readLane();
       const lane = update(current);
       if (lane === false) return false;
-      if (lane === current) return true;
+      if (
+        lane === current ||
+        (lane !== undefined &&
+          current !== undefined &&
+          JSON.stringify(lane) === JSON.stringify(current))
+      ) {
+        const existing = owner.readContentCapture?.();
+        if (existing) onAdmitted?.(existing);
+        return true;
+      }
       if (lane && !valid(lane)) {
         setFailure('invalid');
         return false;
       }
       owner.pause();
       setFailure(null);
-      owner.setLane(() => lane, true);
+      const capture = owner.setLane(() => lane, true) ?? owner.readContentCapture?.();
+      if (capture) onAdmitted?.(capture);
       fieldPublication.current.staged += 1;
       onStaged?.();
       return publishFields();
@@ -509,7 +530,10 @@ export function useReviewAnnotationEffects(
   };
   const applyGesturePatch = (gesture: Gesture, patch: GesturePatch) => {
     const item = gesture.kind === 'placement' ? gesture.before : gesture.after;
-    if ('text' in item) return { ...item, ...structuredClone(patch) };
+    if ('text' in item) {
+      const { timeDomain: _timeDomain, ...textPatch } = structuredClone(patch);
+      return { ...item, ...textPatch };
+    }
     if (gesture.kind === 'placement') return applyPatch(item, patch);
     return applyPatch(
       item,
@@ -582,14 +606,29 @@ export function useReviewAnnotationEffects(
     addText,
     changeText: (
       id: string,
-      edit: (clip: ReviewAnnotationTextClip) => ReviewAnnotationTextClip
+      edit: (clip: ReviewAnnotationTextClip) => ReviewAnnotationTextClip,
+      onAdmitted?: (capture: ReviewContentCapture) => void
     ) => {
       if (draft.current) return;
-      void stageField((lane) => {
-        const clip = lane?.textClips?.find((item) => item.id === id);
-        return lane && clip ? replaceClip(lane, edit(clip)) : lane;
-      });
+      void stageField(
+        (lane) => {
+          const clip = lane?.textClips?.find((item) => item.id === id);
+          if (!lane || !clip) return lane;
+          const next = edit(clip);
+          return next === clip ? lane : replaceClip(lane, next);
+        },
+        undefined,
+        onAdmitted
+      );
     },
+    ...(args.readContentCapture ? { readContentCapture: args.readContentCapture } : {}),
+    ...(args.readPendingContentCaptures
+      ? { readPendingContentCaptures: args.readPendingContentCaptures }
+      : {}),
+    ...(args.readContentBaseline ? { readContentBaseline: args.readContentBaseline } : {}),
+    ...(args.subscribeContentHistoryTransitions
+      ? { subscribeContentHistoryTransitions: args.subscribeContentHistoryTransitions }
+      : {}),
     change,
     enabled: (enabled: boolean) => {
       if (draft.current || completion.current) return;

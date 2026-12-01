@@ -3,12 +3,12 @@ import {
   SYNC_PENDING_SCOPE_DUE_INDEX,
   SYNC_QUEUE_SCOPE_STATUS_INDEX,
 } from './sync-queue-index-migration';
-import { ROW_REFERENCE_INDEX } from './row-index-contract';
+import { DRAFT_EXPIRY_INDEX, ROW_REFERENCE_INDEX } from './row-index-contract';
 
 // This is the first stable beta persistence generation. Alpha databases use a different name and
 // are intentionally excluded from the supported migration graph.
 export const DB_NAME = 'sniptale-db';
-export const DB_VERSION = 72;
+export const DB_VERSION = 90;
 export const LEGACY_ALPHA_DB_NAMES = ['sniptale-video-db'] as const;
 export const ALPHA_RESET_JOURNAL_KEY = 'sniptale.persistence.alpha-reset.v1';
 export const DATABASE_RESET_JOURNAL_KEY = 'sniptale.persistence.database-reset.v1';
@@ -37,6 +37,12 @@ export const PROJECT_EXPORTS_STORE = 'project_exports';
 export const SCENARIO_EXPORTS_STORE = 'scenario_exports';
 export const SCENARIO_STEP_EDITOR_DOCUMENTS_STORE = 'scenario_step_editor_documents';
 export const MEDIA_LIBRARY_STORE = 'media_library';
+export const MEDIA_RECORDING_SOURCE_INDEX = 'recordingSource';
+export const MEDIA_PROJECT_ASSET_SOURCE_INDEX = 'projectAssetSource';
+export const MEDIA_SOURCE_INDEX_KEY_PATHS = {
+  [MEDIA_RECORDING_SOURCE_INDEX]: ['source.kind', 'source.recordingId'],
+  [MEDIA_PROJECT_ASSET_SOURCE_INDEX]: ['source.kind', 'source.projectAssetId'],
+} as const;
 export const THUMBNAILS_STORE = 'thumbnails';
 export const IMAGE_WORKSPACES_STORE = 'image_workspaces';
 export const IMAGE_WORKSPACE_IDENTITIES_STORE = 'image_workspace_identities';
@@ -124,17 +130,31 @@ export const EXPECTED_STORES = [
   SCHEMA_CONTRACTS_STORE,
 ] as const;
 
+export const REVIEW_WORKSPACE_FORMAT_INDEX = 'formatVersion';
+export const RETENTION_CLASS_INDEX = 'retentionStorageClass';
+export const RETENTION_CLASS_KEY_PATH = ['lifecycle.storageClass', 'id'];
+export const RETENTION_CLASS_STORES = [
+  VIDEO_PROJECTS_STORE,
+  MEDIA_LIBRARY_STORE,
+  STORE_NAME,
+] as const;
+
 export const EXPECTED_INDEXES = {
-  [STORE_NAME]: ['createdAt', ROW_REFERENCE_INDEX],
+  [STORE_NAME]: ['createdAt', ROW_REFERENCE_INDEX, RETENTION_CLASS_INDEX],
   [RECORDING_TELEMETRY_STORE]: ['updatedAt'],
   [RECORDING_RECOVERY_SESSIONS_STORE]: ['createdAt', 'recoveryId'],
   [RECORDING_RECOVERY_BLOCKS_STORE]: ['id'],
   [DIAGNOSTICS_META_STORE]: [],
   [DIAGNOSTICS_EVENTS_STORE]: ['recordingId'],
-  [VIDEO_PROJECTS_STORE]: ['updatedAt', 'usageReferenceKeys', ROW_REFERENCE_INDEX],
+  [VIDEO_PROJECTS_STORE]: [
+    'updatedAt',
+    'usageReferenceKeys',
+    ROW_REFERENCE_INDEX,
+    RETENTION_CLASS_INDEX,
+  ],
   [VIDEO_PROJECT_REVISIONS_STORE]: [],
   [SCENARIO_PROJECT_REVISIONS_STORE]: [],
-  [SCENARIO_PROJECTS_STORE]: ['updatedAt'],
+  [SCENARIO_PROJECTS_STORE]: ['updatedAt', RETENTION_CLASS_INDEX],
   [SCENARIO_PROJECT_HISTORY_STORE]: ['projectId'],
   [SCENARIO_PROJECT_UNITS_STORE]: ['projectId'],
   [PROJECT_ASSETS_STORE]: ['createdAt', 'originMediaId', ROW_REFERENCE_INDEX],
@@ -149,11 +169,24 @@ export const EXPECTED_INDEXES = {
   [PROJECT_EXPORTS_STORE]: ['projectId', 'createdAt', ROW_REFERENCE_INDEX],
   [SCENARIO_EXPORTS_STORE]: ['projectId', 'createdAt', ROW_REFERENCE_INDEX],
   [SCENARIO_STEP_EDITOR_DOCUMENTS_STORE]: ['projectId', 'updatedAt', ROW_REFERENCE_INDEX],
-  [MEDIA_LIBRARY_STORE]: ['createdAt', 'kind', ROW_REFERENCE_INDEX],
+  [MEDIA_LIBRARY_STORE]: [
+    'createdAt',
+    'kind',
+    ROW_REFERENCE_INDEX,
+    MEDIA_RECORDING_SOURCE_INDEX,
+    MEDIA_PROJECT_ASSET_SOURCE_INDEX,
+    DRAFT_EXPIRY_INDEX,
+    RETENTION_CLASS_INDEX,
+  ],
   [THUMBNAILS_STORE]: [],
   [IMAGE_WORKSPACES_STORE]: ['updatedAt', ROW_REFERENCE_INDEX],
   [IMAGE_WORKSPACE_IDENTITIES_STORE]: [],
-  [VIDEO_WORKSPACES_STORE]: ['updatedAt', 'usageReferenceKeys', ROW_REFERENCE_INDEX],
+  [VIDEO_WORKSPACES_STORE]: [
+    'updatedAt',
+    'usageReferenceKeys',
+    ROW_REFERENCE_INDEX,
+    REVIEW_WORKSPACE_FORMAT_INDEX,
+  ],
   [VIDEO_REVIEW_IDENTITIES_STORE]: [],
   [VIDEO_WORKSPACE_HISTORY_STORE]: ['aggregateId', ROW_REFERENCE_INDEX],
   [VIDEO_WORKSPACE_DRAFTS_STORE]: ['updatedAt'],

@@ -36,6 +36,8 @@ export class EffectRuntimeSandboxSessionManager {
   private speculativeTimeout = false;
   private frameReuseContext = {};
   private session: EffectRuntimeSandboxSession | null = null;
+  private sessionLoaded = false;
+  private sessionHealthy = false;
 
   constructor(
     private readonly ownerDocument: Document,
@@ -51,6 +53,22 @@ export class EffectRuntimeSandboxSessionManager {
     return this.disposed ? undefined : this.frameReuseContext;
   }
 
+  /** Reuse requires a loaded current session with no active/waiting work and no failure since readiness. */
+  isReusableIdle(): boolean {
+    return (
+      !this.disposed &&
+      !this.startupUnavailable &&
+      !this.speculativeTimeout &&
+      this.sessionHealthy &&
+      this.session !== null &&
+      this.sessionLoaded &&
+      this.session.controlPort !== null &&
+      this.requestCount === 0 &&
+      this.waitingRequests.length === 0 &&
+      this.active.size === 0
+    );
+  }
+
   /** Startup refusal lasts until the owning executor is replaced. */
   preload(): void {
     if (this.disposed || this.startupUnavailable) return;
@@ -64,6 +82,8 @@ export class EffectRuntimeSandboxSessionManager {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.sessionLoaded = false;
+    this.sessionHealthy = false;
     this.refuseWaitingRequests();
     this.clearSession();
     for (const pending of this.active) {
@@ -99,6 +119,7 @@ export class EffectRuntimeSandboxSessionManager {
       signal
     );
     if (this.configuration.compositionBackend === 'gpu-scene-plan' && result.kind === 'frame') {
+      this.sessionHealthy = false;
       this.frameReuseContext = {};
       result.bitmap.close();
       return createEffectRuntimeFailure(command, 'outputRejected');
@@ -139,12 +160,15 @@ export class EffectRuntimeSandboxSessionManager {
             const result = await operation();
             if (
               result.kind === 'error' &&
-              result.code !== 'stale' &&
-              result.code !== 'queueDepthExceeded'
-            )
-              this.frameReuseContext = {};
+              (result.code === 'cacheMiss' || result.rendererReset !== true)
+            ) {
+              if (result.code !== 'stale') this.sessionHealthy = false;
+              if (result.code !== 'stale' && result.code !== 'queueDepthExceeded')
+                this.frameReuseContext = {};
+            }
             resolve(result);
           } catch (error) {
+            this.sessionHealthy = false;
             this.frameReuseContext = {};
             reject(error);
           } finally {
@@ -218,16 +242,27 @@ export class EffectRuntimeSandboxSessionManager {
       this.configuration.loadTimeoutMs
     );
     this.session = created;
-    void created.load.catch((error: unknown) => {
-      // Retirement/cancellation of a previous session is not a startup refusal.
-      if (this.session !== created || this.disposed) return;
-      this.speculativeTimeout =
-        this.requestCount === 0 &&
-        error instanceof Error &&
-        error.message === 'EFFECT_RUNTIME_SANDBOX_LOAD_TIMEOUT';
-      this.startupUnavailable = true;
-      this.clearSession(created);
-    });
+    this.sessionLoaded = false;
+    this.sessionHealthy = false;
+    void created.load.then(
+      () => {
+        if (this.session !== created || this.disposed) return;
+        this.sessionLoaded = true;
+        this.sessionHealthy = true;
+      },
+      (error: unknown) => {
+        // Retirement/cancellation of a previous session is not a startup refusal.
+        if (this.session !== created || this.disposed) return;
+        this.sessionLoaded = false;
+        this.sessionHealthy = false;
+        this.speculativeTimeout =
+          this.requestCount === 0 &&
+          error instanceof Error &&
+          error.message === 'EFFECT_RUNTIME_SANDBOX_LOAD_TIMEOUT';
+        this.startupUnavailable = true;
+        this.clearSession(created);
+      }
+    );
     (this.ownerDocument.body ?? this.ownerDocument.documentElement).append(iframe);
     return created;
   }
@@ -240,6 +275,8 @@ export class EffectRuntimeSandboxSessionManager {
   private clearSession(expected: EffectRuntimeSandboxSession | null = this.session): void {
     if (!expected || this.session !== expected) return;
     this.session = null;
+    this.sessionLoaded = false;
+    this.sessionHealthy = false;
     this.frameReuseContext = {};
     this.refuseWaitingRequests();
     this.clearAcknowledgements();

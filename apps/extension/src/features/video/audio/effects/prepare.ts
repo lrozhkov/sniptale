@@ -19,6 +19,8 @@ interface RenderOptions {
   checkCancelled(): void;
   /** Scheduling differs by runtime. This callback does not change sample clocks or DSP values. */
   cooperate(): Promise<void>;
+  /** Preview Worklet opt-in: skip prefix rendering when rate is 1 and both kernels are identity. */
+  allowDirectIdentity?: boolean;
 }
 
 /** Owns placement state and the supplied canonical reader, but not its decoder. */
@@ -62,6 +64,11 @@ function createRenderer(
 ): AudioProcessingRenderer {
   const { source, durationFrames } = options,
     channels = source.channels;
+  const directIdentity =
+    options.allowDirectIdentity === true &&
+    options.rate === 1 &&
+    sourceKernel.identity === true &&
+    placementKernel.identity === true;
   const capacity = AUDIO_PCM_MAX_READ_FRAMES + AUDIO_DSP_QUANTUM;
   const sourceRing = Array.from({ length: channels }, () => new Float32Array(capacity)),
     outputRing = sourceRing.map(() => new Float32Array(capacity));
@@ -178,6 +185,20 @@ function createRenderer(
       to = Math.min(durationFrames, end);
     if (to <= from) return output;
     try {
+      if (directIdentity) {
+        const stop = Math.min(to, source.lengthFrames);
+        if (stop <= from) return output;
+        const planes = await source.read(from, stop);
+        check();
+        if (planes.length !== channels || planes.some((plane) => plane.length !== stop - from))
+          throw new Error('Audio source returned an invalid PCM window.');
+        for (const plane of planes)
+          for (const sample of plane)
+            if (!Number.isFinite(sample))
+              throw new Error('Audio processing produced an invalid sample.');
+        for (let c = 0; c < channels; c++) output[c]!.set(planes[c]!, from - start);
+        return output;
+      }
       if (from < Math.max(0, outputEnd - capacity)) reset();
       await ensureOutput(to);
       check();

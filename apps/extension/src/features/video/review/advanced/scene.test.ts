@@ -689,3 +689,143 @@ it('shares inset geometry while retaining Gallery background-enabled and disable
     ).toEqual(insetMediaCanvas(output, 0));
   }
 });
+
+describe('focus keyframes in scene evaluation', () => {
+  it('evaluates multi-key zoom with independent enter/exit envelopes and linked u=1 to u=0 endpoints', async () => {
+    const { updateQuickEditZoomRegion } = await import('./zoom');
+    const a: QuickEditZoomRegion = {
+      ...region({
+        id: 'a',
+        start: 0,
+        end: 4,
+        enter: { type: 'linear', duration: 1 },
+        exit: { type: 'none', duration: 0 },
+      }),
+      linkTo: 'b',
+      linkEasing: 'linear',
+      followCursor: false,
+      keys: [
+        {
+          id: 'a0',
+          at: 0,
+          family: 'zoom',
+          transition: 'linear',
+          transform: { scale: 2, centerX: 0.25, centerY: 0.5 },
+        },
+        {
+          id: 'a1',
+          at: 1,
+          family: 'zoom',
+          transform: { scale: 3, centerX: 0.75, centerY: 0.5 },
+        },
+      ],
+    };
+    const b: QuickEditZoomRegion = {
+      ...region({
+        id: 'b',
+        start: 6,
+        end: 10,
+        enter: { type: 'none', duration: 0 },
+        exit: { type: 'none', duration: 0 },
+      }),
+      keys: [
+        {
+          id: 'b0',
+          at: 0,
+          family: 'zoom',
+          transition: 'linear',
+          transform: { scale: 1.5, centerX: 0.5, centerY: 0.5 },
+        },
+        {
+          id: 'b1',
+          at: 1,
+          family: 'zoom',
+          transform: { scale: 2.5, centerX: 0.5, centerY: 0.5 },
+        },
+      ],
+    };
+
+    // At t=0.5: phase u=0.125 -> target scale=2.125; enter progress=0.5 -> scale=1 + 0.5*(2.125-1)=1.5625.
+    expect(evaluateQuickEditCameraAtTime([a, b], 0.5).scale).toBeCloseTo(1.5625, 10);
+    // At t=2: phase u=0.5 -> full hold at scale=2.5.
+    expect(evaluateQuickEditCameraAtTime([a, b], 2).scale).toBeCloseTo(2.5, 10);
+    // Link gap [4, 6) interpolates from a(u=1)=scale 3 to b(u=0)=scale 1.5 -> midpoint t=5 has scale=2.25.
+    expect(evaluateQuickEditCameraAtTime([a, b], 4).scale).toBeCloseTo(3, 10);
+    expect(evaluateQuickEditCameraAtTime([a, b], 5).scale).toBeCloseTo(2.25, 10);
+    expect(evaluateQuickEditCameraAtTime([a, b], 6).scale).toBeCloseTo(1.5, 10);
+
+    // Toggling global followCursor preserves manual per-key coordinates intact.
+    const toggledOn = updateQuickEditZoomRegion([a, b], 'a', { followCursor: true });
+    expect(toggledOn[0]?.followCursor).toBe(true);
+    expect(toggledOn[0]?.keys).toEqual(a.keys);
+    const toggledOff = updateQuickEditZoomRegion(toggledOn, 'a', { followCursor: false });
+    expect(toggledOff[0]?.followCursor).toBe(false);
+    expect(toggledOff[0]?.keys).toEqual(a.keys);
+  });
+
+  it('evaluates 3D keyframes and spatial renderer admission while preserving legacy 3D A/B spatialMotion', async () => {
+    const { quickEditRegionNeedsSpatialRenderer } = await import('./spatial');
+    const keyframed3d: QuickEditZoomRegion = {
+      ...region({
+        id: 'd3',
+        start: 0,
+        end: 4,
+        enter: { type: 'none', duration: 0 },
+        exit: { type: 'none', duration: 0 },
+      }),
+      effect: '3d',
+      keys: [
+        {
+          id: 'k0',
+          at: 0,
+          family: '3d',
+          transition: 'linear',
+          perspective: {
+            ...DEFAULT_QUICK_EDIT_PERSPECTIVE,
+            enabled: true,
+            rotateX: 10,
+            strength: 0.4,
+          },
+          depthOfField: { ...DEFAULT_QUICK_EDIT_DEPTH, enabled: true, mode: 'area', strength: 0.2 },
+        },
+        {
+          id: 'k1',
+          at: 1,
+          family: '3d',
+          perspective: {
+            ...DEFAULT_QUICK_EDIT_PERSPECTIVE,
+            enabled: true,
+            rotateX: 30,
+            strength: 0.8,
+          },
+          depthOfField: { ...DEFAULT_QUICK_EDIT_DEPTH, enabled: true, mode: 'area', strength: 0.8 },
+        },
+      ],
+    };
+    expect(quickEditRegionNeedsSpatialRenderer(keyframed3d)).toBe(true);
+    const mid = evaluateQuickEditCameraAtTime([keyframed3d], 2);
+    expect(mid.spatial?.perspective).toBeCloseTo(0.6, 10);
+    expect(mid.spatial?.focus[0]?.settings.strength).toBeCloseTo(0.5, 10);
+
+    // Absent keys preserve legacy 3D A/B spatialMotion bit-for-bit.
+    const legacy3d: QuickEditZoomRegion = {
+      ...region({
+        id: 'legacy-3d',
+        start: 0,
+        end: 4,
+        enter: { type: 'none', duration: 0 },
+        exit: { type: 'none', duration: 0 },
+      }),
+      effect: '3d',
+      perspective: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateX: 10, strength: 0.4 },
+      spatialMotion: {
+        enabled: true,
+        easing: 'linear',
+        end: { ...DEFAULT_QUICK_EDIT_PERSPECTIVE, enabled: true, rotateX: 30, strength: 0.8 },
+      },
+    };
+    const legacyMid = evaluateQuickEditCameraAtTime([legacy3d], 2);
+    expect(legacyMid.spatial?.perspective).toBeCloseTo(0.6, 10);
+    expect(legacyMid.spatial?.rotation).toEqual(mid.spatial?.rotation);
+  });
+});

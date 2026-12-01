@@ -6,6 +6,9 @@ import { measureVideoExportSize } from '../video/export-size';
 import { resolveReviewOutputProfile } from './render-settings';
 import { writeReviewFrames } from './render-export';
 
+// Bound advisory composition and encoding work while retaining three regions and inter frames.
+const REVIEW_ESTIMATE_PIXEL_FRAMES = 36_000_000;
+
 /** Samples the export composition through its existing renderer; no writer or publication is used. */
 export async function estimateReviewExportSize(
   args: Omit<Parameters<typeof writeReviewFrames>[0], 'writer' | 'frameProbe' | 'onProgress'>
@@ -29,7 +32,10 @@ export async function estimateReviewExportSize(
       throw new Error('Presentation cannot be represented on the output frame lattice');
     duration = sequence.plan.totalDurationUs / 1_000_000;
   }
-  const windows = videoExportSampleWindows(duration, profile.fps);
+  const frameBudget = Math.floor(REVIEW_ESTIMATE_PIXEL_FRAMES / (profile.width * profile.height));
+  const count = Math.max(3, Math.min(9, Math.floor(frameBudget / 6)));
+  const framesPerWindow = Math.max(4, Math.min(15, Math.floor(frameBudget / count)));
+  const windows = videoExportSampleWindows(duration, profile.fps, { count, framesPerWindow });
   // Bookend metadata has no audio-presence field; budget configured video sound conservatively.
   const bookendAudio =
     args.includeBookends !== false &&
@@ -57,6 +63,7 @@ export async function estimateReviewExportSize(
           },
         },
         frameProbe: {
+          windows,
           async add(sample) {
             const frame = sample.toVideoFrame();
             try {

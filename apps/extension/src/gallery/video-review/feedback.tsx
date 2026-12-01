@@ -53,8 +53,7 @@ export function ReviewFeedback({
       data-ui="gallery.videoReview.feedback"
       role="alert"
       aria-atomic="true"
-      className="absolute inset-x-0 top-0 z-30 flex max-h-full
-        items-start gap-3 overflow-y-auto border-b
+      className="pointer-events-auto flex shrink-0 items-start gap-3 border-b
         border-[var(--sniptale-color-border-soft)] bg-[var(--sniptale-color-surface-panel-glass)] p-3
         text-sm text-[var(--sniptale-color-text-primary)] shadow-[var(--sniptale-shadow-sm)]
         backdrop-blur-[var(--sniptale-glass-blur)]"

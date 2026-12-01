@@ -1,5 +1,7 @@
 import { installSyncQueueSummaryStoreIndexes } from '../sync-queue-index-migration';
 import {
+  DRAFT_EXPIRY_INDEX,
+  DRAFT_EXPIRY_KEY_PATH,
   REFERENCE_INDEX_STORES,
   ROW_REFERENCE_INDEX,
   ROW_REFERENCE_FIELD,
@@ -23,6 +25,11 @@ import {
   VIDEO_WORKSPACE_HISTORY_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
   MEDIA_LIBRARY_STORE,
+  MEDIA_SOURCE_INDEX_KEY_PATHS,
+  RETENTION_CLASS_INDEX,
+  REVIEW_WORKSPACE_FORMAT_INDEX,
+  RETENTION_CLASS_KEY_PATH,
+  RETENTION_CLASS_STORES,
   NATIVE_TRANSFER_CHUNKS_STORE,
   NATIVE_TRANSFER_SESSIONS_STORE,
   PROJECT_ASSETS_STORE,
@@ -72,15 +79,21 @@ function createStore(
   name: string,
   keyPath: string | string[],
   indexes: readonly string[] = []
-): void {
+) {
   const store = db.createObjectStore(name, { keyPath });
   installSyncQueueSummaryStoreIndexes(name, store);
+  if (
+    name === SCENARIO_PROJECTS_STORE ||
+    RETENTION_CLASS_STORES.some((indexed) => indexed === name)
+  )
+    store.createIndex(RETENTION_CLASS_INDEX, RETENTION_CLASS_KEY_PATH);
   if (REFERENCE_INDEX_STORES.some((indexed) => indexed === name))
     store.createIndex(ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true });
   for (const index of indexes) {
     if (index === 'usageReferenceKeys') store.createIndex(index, index, { multiEntry: true });
     else store.createIndex(index, index);
   }
+  return store;
 }
 
 export function handleDatabaseUpgrade(
@@ -178,11 +191,18 @@ function createBetaBaseline(db: UpgradeDatabase): void {
   createStore(db, PROJECT_EXPORTS_STORE, 'id', ['projectId', 'createdAt']);
   createStore(db, SCENARIO_EXPORTS_STORE, 'id', ['projectId', 'createdAt']);
   createStore(db, SCENARIO_STEP_EDITOR_DOCUMENTS_STORE, 'stepId', ['projectId', 'updatedAt']);
-  createStore(db, MEDIA_LIBRARY_STORE, 'id', ['createdAt', 'kind']);
+  const mediaLibrary = createStore(db, MEDIA_LIBRARY_STORE, 'id', ['createdAt', 'kind']);
+  for (const [name, keyPath] of Object.entries(MEDIA_SOURCE_INDEX_KEY_PATHS))
+    mediaLibrary.createIndex(name, [...keyPath]);
+  mediaLibrary.createIndex(DRAFT_EXPIRY_INDEX, DRAFT_EXPIRY_KEY_PATH);
   createStore(db, THUMBNAILS_STORE, 'assetId');
   createStore(db, IMAGE_WORKSPACES_STORE, 'aggregateId', ['updatedAt']);
   createStore(db, IMAGE_WORKSPACE_IDENTITIES_STORE, 'aggregateId');
-  createStore(db, VIDEO_WORKSPACES_STORE, 'aggregateId', ['updatedAt', 'usageReferenceKeys']);
+  createStore(db, VIDEO_WORKSPACES_STORE, 'aggregateId', [
+    'updatedAt',
+    'usageReferenceKeys',
+    REVIEW_WORKSPACE_FORMAT_INDEX,
+  ]);
   createStore(db, VIDEO_REVIEW_IDENTITIES_STORE, 'key');
   createStore(db, VIDEO_WORKSPACE_HISTORY_STORE, ['aggregateId', 'ordinal'], ['aggregateId']);
   createStore(db, VIDEO_WORKSPACE_DRAFTS_STORE, 'aggregateId', ['updatedAt']);

@@ -3,7 +3,10 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useReviewMusicImport, reviewMusicPlacement } from './music-import';
-import { createQuickEditAdvancedState } from '../../features/video/review/advanced/defaults';
+import {
+  createQuickEditAdvancedContent,
+  createQuickEditAdvancedState,
+} from '../../features/video/review/advanced/defaults';
 import { createReviewTimeMap } from '../../features/video/review/timeline';
 import { importedAudioClip } from '../../workflows/video-review/audio-import';
 import type { QuickEditAdvancedContent } from '../../features/video/review/advanced/types';
@@ -199,6 +202,7 @@ it('captures insertion intent and commits one bounded normal music clip durably'
   };
   persisted = content;
   await open();
+  expect(api.drawer!.lane).toBe('music');
   state.time = 8;
   await act(async () => api.drawer!.onSelect('song'));
   expect(commit).toHaveBeenCalledTimes(1);
@@ -368,6 +372,7 @@ it('captures voiceover lane and source clock independently of music result place
   })) as typeof state.session.getSnapshot;
   await render();
   act(() => api.open(host, 'voiceover'));
+  expect(api.drawer!.lane).toBe('voiceover');
   state.time = 9;
   await act(async () => api.drawer!.onSelect('voice'));
   expect(content.audio.music).toHaveLength(0);
@@ -379,6 +384,7 @@ it('captures voiceover lane and source clock independently of music result place
     ).getSegments()
   );
   expect(content.audio.voiceover[0]).toMatchObject({ timelineStart: 1, timeDomain: 'result' });
+  expect(content.audio.voiceover[0]!.sourceAnchor).toBeUndefined();
   expect(selected).toHaveBeenCalledWith(
     content.audio.voiceover[0]!.id,
     'voiceover',
@@ -420,6 +426,51 @@ it('bounds an imported voiceover to the captured source selection', async () => 
   expect(content.audio.voiceover).toHaveLength(1);
   expect(content.audio.voiceover[0]).toMatchObject({ timelineStart: 3, duration: 2 });
   expect(content.audio.voiceover[0]!.timeDomain).toBe('result');
+  expect(content.audio.voiceover[0]!.sourceAnchor).toBeUndefined();
   expect(commit).toHaveBeenCalledOnce();
   expect(io.publish).toHaveBeenCalledOnce();
+});
+
+it('keeps ordinary imports in result time and checks collisions against fill-projected anchored music', async () => {
+  await open('music');
+  await act(async () => api.drawer!.onSelect('song'));
+  expect(content.audio.music).toHaveLength(1);
+  expect(content.audio.music[0]).toMatchObject({
+    timelineStart: 2,
+    duration: 8,
+    timeDomain: 'result',
+  });
+  expect(content.audio.music[0]!.sourceAnchor).toBeUndefined();
+  expect(content.audio.voiceoverSegments).toBeUndefined();
+
+  // Anchored music [3, 7] fills across a 2s Freeze at source 4 -> audible [3, 9] in result time.
+  const freeze = {
+    id: 'hold-1',
+    kind: 'freeze' as const,
+    start: 4,
+    end: 4,
+    requestedStart: 4,
+    requestedEnd: 4,
+    duration: 2,
+    frameTime: 4,
+    frameDuration: 0.04,
+  };
+  content = createQuickEditAdvancedContent();
+  content.audio.music = [
+    {
+      ...importedAudioClip('existing', 4, 3, 10),
+      sourceAnchor: [{ start: 3, end: 7, offset: 0, duration: 4 }],
+    },
+  ];
+  persisted = content;
+  state.time = 6;
+  state.session.getSnapshot = (() => ({
+    snapshot: { workspace: { aggregateId: 'review' } },
+    document: { advancedContent: content, edits: [freeze] },
+  })) as typeof state.session.getSnapshot;
+  await open('music');
+  await act(async () => {
+    await expect(api.drawer!.onSelect('song')).rejects.toThrow('musicNoSpace');
+  });
+  expect(content.audio.music).toHaveLength(1);
 });

@@ -14,9 +14,11 @@ import {
   PreviewActions,
   PreviewMetadataCards,
   PreviewPromotionAction,
+  PreviewReadFailure,
   PreviewTagEditor,
 } from './sidebar-sections';
 import type { PreviewPanelProps } from './types';
+import { PreviewInspectorControls } from './inspector-controls';
 import { createImageProjectItem } from '../test-support/items';
 import { createQuickEditProjectGalleryItem } from '../items/adapters';
 import { openGalleryPage } from '../../../platform/navigation/extension-pages';
@@ -76,6 +78,62 @@ function createProps(onPromote?: () => Promise<void>): PreviewPanelProps {
 afterEach(() => {
   document.body.innerHTML = '';
   vi.restoreAllMocks();
+});
+
+it('describes a missing or unreadable source in the inspector and focuses it before retry', () => {
+  const inspector = document.createElement('aside');
+  inspector.dataset['ui'] = 'gallery.preview.inspector';
+  inspector.tabIndex = -1;
+  document.body.appendChild(inspector);
+  const root = createRoot(inspector);
+  const onRetryPreview = vi.fn();
+  const onDelete = vi.fn();
+  act(() =>
+    root.render(
+      <PreviewReadFailure
+        previewLoadStatus="missing"
+        onRetryPreview={onRetryPreview}
+        onDelete={onDelete}
+      />
+    )
+  );
+  expect(inspector.textContent).toContain('gallery.preview.mediaMissing');
+  act(() => inspector.querySelector('button')?.click());
+  expect(onRetryPreview).toHaveBeenCalledOnce();
+  expect(document.activeElement).toBe(inspector);
+  act(() => root.render(<PreviewReadFailure previewLoadStatus="error" onDelete={onDelete} />));
+  expect(inspector.textContent).toContain('gallery.preview.mediaUnavailable');
+  const deleteButton = inspector.querySelector('button');
+  expect(deleteButton?.textContent).toContain('common.actions.delete');
+  act(() => deleteButton?.click());
+  expect(onDelete).toHaveBeenCalledWith({ anchor: deleteButton, keyboard: true });
+  act(() => root.render(<PreviewReadFailure previewLoadStatus="ready" onDelete={onDelete} />));
+  expect(inspector.textContent).toBe('');
+  act(() => root.unmount());
+});
+
+it('uses the warning control to open a collapsed inspector for a failed preview', () => {
+  const container = document.createElement('div');
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  const onInspectorToggle = vi.fn();
+  act(() =>
+    root.render(
+      <PreviewInspectorControls
+        {...createProps()}
+        inspectorCollapsed
+        previewLoadStatus="missing"
+        onInspectorToggle={onInspectorToggle}
+      />
+    )
+  );
+  act(() =>
+    container
+      .querySelector<HTMLButtonElement>('button[aria-label="gallery.preview.showReadFailure"]')
+      ?.click()
+  );
+  expect(onInspectorToggle).toHaveBeenCalledOnce();
+  act(() => root.unmount());
 });
 
 it('applies the exact tag selected from the filtered suggestion list', async () => {

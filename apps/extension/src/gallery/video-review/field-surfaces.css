@@ -35,6 +35,54 @@
   padding-inline: 8px;
 }
 
+.review-action-info {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+
+.review-action-info-row {
+  display: grid;
+  grid-template-columns:
+    minmax(
+      0,
+      min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%))
+    )
+    minmax(
+      0,
+      min(
+        var(--sniptale-parameter-value-width),
+        calc(
+          100% -
+            min(var(--sniptale-parameter-label-width), var(--sniptale-parameter-label-share, 45%)) -
+            8px
+        )
+      )
+    );
+  column-gap: 8px;
+  align-items: baseline;
+  min-height: 28px;
+  padding: 5px 8px;
+  min-width: 0;
+  font: var(--sniptale-font-weight-interface) 13px / 18px var(--sniptale-font-sans);
+}
+
+.review-action-info-row > dt {
+  min-width: 0;
+  color: var(--sniptale-color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.review-action-info-row > dd {
+  min-width: 0;
+  margin: 0;
+  color: var(--sniptale-color-text-primary);
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
 @layer utilities {
   .sniptale-compact-workspace
     [data-ui='gallery.videoReview.inspector']
@@ -71,4 +119,130 @@
     min-height: var(--review-field-control-height) !important;
     padding-block: 0 !important;
   }
+
+  .sniptale-compact-workspace
+    [data-ui='gallery.videoReview.inspector']
+    :is(
+      [data-ui='gallery.videoReview.textVoice'],
+      [data-ui='gallery.videoReview.textRewrite'],
+      [data-ui='gallery.videoReview.textSubtitles'],
+      [data-ui='gallery.videoReview.captionScene'],
+      [data-ui='gallery.videoReview.textPhrase']
+    )
+    .sniptale-parameter-row.sniptale-boolean-parameter {
+    grid-template-columns: minmax(0, 1fr) max-content !important;
+    column-gap: 8px;
+    align-items: center;
+  }
+
+  .sniptale-compact-workspace
+    [data-ui='gallery.videoReview.inspector']
+    :is(
+      [data-ui='gallery.videoReview.annotationInspector'],
+      [data-ui='gallery.videoReview.annotationTextInspector']
+    )
+    .sniptale-parameter-row.sniptale-status-parameter {
+    grid-template-columns: minmax(0, 1fr) max-content !important;
+    column-gap: 8px;
+    align-items: center;
+  }
+}
+
+[data-ui='gallery.videoReview.inspector']
+  :is(
+    [data-ui='gallery.videoReview.textVoice'],
+    [data-ui='gallery.videoReview.textRewrite'],
+    [data-ui='gallery.videoReview.textSubtitles'],
+    [data-ui='gallery.videoReview.captionScene'],
+    [data-ui='gallery.videoReview.textPhrase']
+  )
+  .sniptale-parameter-row.sniptale-boolean-parameter
+  > .sniptale-parameter-name
+  > span:first-child,
+[data-ui='gallery.videoReview.inspector']
+  :is(
+    [data-ui='gallery.videoReview.annotationInspector'],
+    [data-ui='gallery.videoReview.annotationTextInspector']
+  )
+  .sniptale-parameter-row.sniptale-status-parameter
+  > .sniptale-parameter-name
+  > span:first-child,
+[data-ui='gallery.videoReview.exportSettings']
+  [data-ui='video.exportDetailEnhancement']
+  .sniptale-parameter-row[data-layout='inline']
+  > .sniptale-parameter-name
+  > span:first-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.review-caption-dependent {
+  min-inline-size: 0;
+}
+
+.review-caption-dependent .sniptale-parameter-row > .sniptale-parameter-name {
+  padding-inline-start: 8px;
+}
+
+.review-annotation-dependent {
+  display: grid;
+  gap: 4px;
+  min-inline-size: 0;
+}
+
+.review-annotation-dependent .sniptale-parameter-row > .sniptale-parameter-name {
+  padding-inline-start: 8px;
+}
+
+.review-caption-disabled-hint {
+  margin: 0;
+  padding-inline: 8px;
+  color: var(--sniptale-color-text-secondary);
+  font-size: 12px;
+  line-height: 16px;
+  overflow-wrap: anywhere;
+}
+
+.review-webcam-shift-preview {
+  position: relative;
+  width: calc(100% - 16px);
+  margin-inline: auto;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #101014;
+}
+
+.review-webcam-crop-preview[data-in-pane] {
+  position: relative;
+  display: block;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.review-webcam-shift-source {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  background: var(--sniptale-color-surface-muted);
+}
+
+.review-webcam-shift-source:not(:disabled) {
+  cursor: grab;
+}
+
+.review-webcam-shift-source[data-dragging] {
+  cursor: grabbing;
+}
+
+.review-webcam-shift-source:focus-visible {
+  outline: 1px solid var(--sniptale-color-accent);
+  outline-offset: -1px;
+}
+
+.review-webcam-crop-preview[data-in-pane] > button:focus-visible {
+  outline: 1px solid var(--sniptale-color-accent);
+  outline-offset: -1px;
 }

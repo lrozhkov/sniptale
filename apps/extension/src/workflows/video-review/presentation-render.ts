@@ -184,6 +184,10 @@ class PresentationRenderer {
     this.main = this.adopt(
       await createReviewPresentationMain({
         ...this.args.main,
+        skipCameraSchedule: ({ timestampUs }) => {
+          const type = this.joinAt(timestampUs)?.join.type;
+          return type === 'dissolve' || type === 'gl';
+        },
         renderer: this.args.renderer ?? 'gpu',
         signal,
       })
@@ -299,9 +303,15 @@ class PresentationRenderer {
     return null;
   }
 
-  private async renderContent(candidate: PresentationCandidate): Promise<RenderCanvasLease> {
+  private async renderContent(
+    candidate: PresentationCandidate,
+    cameraEndpoint?: true
+  ): Promise<RenderCanvasLease> {
     if (candidate.segment === 'main')
-      return this.main!.render(candidate, { heldMainLocalTime: this.holdTime });
+      return this.main!.render(candidate, {
+        heldMainLocalTime: this.holdTime,
+        ...(cameraEndpoint ? { cameraEndpoint } : {}),
+      });
     if (candidate.mapping.kind === 'main') throw new Error('Invalid bookend mapping');
     const frame = await this.media[candidate.segment]!.frame(candidate.mapping);
     let output: RenderCanvasLease | undefined;
@@ -367,7 +377,7 @@ class PresentationRenderer {
       [Symbol.iterator]()
       .next();
     if (candidate.done) throw new Error('Missing presentation transition endpoint');
-    return this.renderContent(candidate.value);
+    return this.renderContent(candidate.value, true);
   }
 
   private async gl(

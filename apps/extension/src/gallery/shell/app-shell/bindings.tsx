@@ -106,6 +106,21 @@ function buildGalleryPreviewHandlers(
   return {
     onPreviewPresented: (presentation: GalleryPreviewPresentation) =>
       controller.actions.preview.acknowledgePresented?.(presentation),
+    onPreviewRetry: (itemId: string, requestRevision: number | undefined) =>
+      controller.actions.preview.setPreview((previous) => {
+        if (
+          previous.item?.id !== itemId ||
+          previous.requestRevision !== requestRevision ||
+          (previous.loadStatus !== 'missing' && previous.loadStatus !== 'error')
+        )
+          return previous;
+        return {
+          ...previous,
+          url: null,
+          loadStatus: 'loading',
+          requestRevision: (requestRevision ?? 0) + 1,
+        };
+      }),
     onPreviewClose: () => {
       if (isReadOnlyTrashPreview(controller)) {
         openPreview(controller, null, { inspectorCollapsed: false });
@@ -180,8 +195,9 @@ function buildGalleryPreviewHandlers(
     onPreviewPromote: async (item: GalleryItem) => {
       if (isReadOnlyTrashPreview(controller) || item.lifecycle?.trashedAt !== undefined) return;
       if (isGalleryMediaItem(item) && item.savedIndependently === false) {
-        await setMediaOriginalClaim(getOriginalClaimWitness(item), true);
-        await controller.actions.storage.refresh();
+        const witness = getOriginalClaimWitness(item);
+        await setMediaOriginalClaim(witness, true);
+        await controller.actions.storage.refresh([witness.id]);
         return;
       }
       const target = resolvePromotionTarget(item);
@@ -191,12 +207,19 @@ function buildGalleryPreviewHandlers(
         type: MessageType.PROMOTE_AGGREGATE_TO_LIBRARY,
       });
       if (!response.success) throw new Error(response.error ?? 'Could not save to the library.');
+      if (target.kind === 'video-project' && response.promotedMediaIds !== undefined) {
+        await controller.actions.storage.refresh(response.promotedMediaIds, {
+          promotedVideoProjectId: target.id,
+        });
+        return;
+      }
       await controller.actions.storage.refresh();
     },
     onPreviewRemoveFromOriginals: async (item: GalleryItem) => {
       if (isReadOnlyTrashPreview(controller) || !isGalleryMediaItem(item)) return;
-      await setMediaOriginalClaim(getOriginalClaimWitness(item), false);
-      await controller.actions.storage.refresh();
+      const witness = getOriginalClaimWitness(item);
+      await setMediaOriginalClaim(witness, false);
+      await controller.actions.storage.refresh([witness.id]);
     },
     onPreviewOpen: (item: GalleryItem, options?: { inspectorCollapsed?: boolean }) =>
       controller.state.filters.trashMode

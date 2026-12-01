@@ -588,3 +588,39 @@ it.each([0.7, 0.9])(
     expect(preview.mock.lastCall?.[0]).not.toHaveProperty('endpoint');
   }
 );
+
+it('uses the transferred base and position split framing for the existing camera crop control', () => {
+  const { project, clip } = createProps();
+  clip.cameraSplit = 'left';
+  clip.cameraSplitFraming = { ratio: '1/4', screenPan: { x: 0.5, y: 0 } };
+  clip.cameraPositions = [
+    {
+      id: 'top-position',
+      sourceTime: 2,
+      cameraSplit: 'top',
+      cameraSplitFraming: { ratio: '1/3', screenPan: { x: 0, y: -1 } },
+      transform: clip.transform,
+      fitMode: clip.fitMode,
+      transition: { kind: 'instant', duration: 0 },
+    },
+  ];
+  const preview = vi.spyOn(cameraPreview, 'CameraCropPreview');
+  const render = (currentTime: number) =>
+    act(() =>
+      root.render(
+        <CameraAppearanceControls
+          project={project}
+          clip={clip}
+          currentTime={currentTime}
+          disabled={false}
+          onEdit={vi.fn()}
+        />
+      )
+    );
+  render(0);
+  expect(preview.mock.lastCall?.[0].width).toBeCloseTo(project.width * 0.245);
+  expect(preview.mock.lastCall?.[0].height).toBe(project.height);
+  render(3);
+  expect(preview.mock.lastCall?.[0].width).toBe(project.width);
+  expect(preview.mock.lastCall?.[0].height).toBeCloseTo((project.height * 0.98) / 3);
+});

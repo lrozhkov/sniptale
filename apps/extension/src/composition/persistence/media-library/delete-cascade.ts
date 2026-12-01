@@ -88,6 +88,7 @@ import {
   scenarioChildUsesMedia,
   scenarioChildIsUnrelated,
   videoEntryIsUnrelated,
+  videoProjectIsUnrelatedForMediaDeletion,
   videoSourceUsesMedia,
   isVideoPrimaryMediaSource,
   reviewWorkspaceUsesMedia,
@@ -122,7 +123,8 @@ export async function deleteMediaAssetWithProjectCascade(
   mediaId: string,
   expectedUsage: readonly MediaAssetProjectUsage[],
   lifecyclePermit?: DurableAssetLifecyclePermit,
-  projectRetainedOnly = false
+  projectRetainedOnly = false,
+  options: { confirmedLibraryDeletion?: boolean } = {}
 ): Promise<void> {
   const physicalDelete = buildPhysicalDeleteOperation([]);
   const scenarioIds = expectedUsage
@@ -138,7 +140,8 @@ export async function deleteMediaAssetWithProjectCascade(
           expectedUsage,
           physicalDelete,
           undefined,
-          projectRetainedOnly
+          projectRetainedOnly,
+          !projectRetainedOnly && options.confirmedLibraryDeletion === true
         );
       if (projectRetainedOnly) await tryAssetResourceCleanup(commit);
       else await commit();
@@ -206,7 +209,8 @@ function requireVerifiedGraphEntries<T>(
 async function loadCascadeGraph(
   tx: CascadeTransaction,
   mediaId: string,
-  expectedSource?: MediaDependencyTarget
+  expectedSource: MediaDependencyTarget | undefined,
+  confirmedLibraryDeletion: boolean
 ) {
   const raw: unknown = await tx.objectStore(MEDIA_LIBRARY_STORE).get(mediaId);
   const media = raw === undefined && expectedSource ? expectedSource : parseMediaLibraryEntry(raw);
@@ -228,11 +232,14 @@ async function loadCascadeGraph(
   const rawScenario = await Promise.all(
     [...scenarioIds].map((id) => createScenarioProjectStore(tx).get(id))
   );
+  const videoIsUnrelated = confirmedLibraryDeletion
+    ? videoProjectIsUnrelatedForMediaDeletion
+    : videoEntryIsUnrelated;
   const videos = requireVerifiedGraphEntries(
     rawVideo,
     parseVideoProjectEntry,
     'video-project',
-    (value) => videoEntryIsUnrelated(value, target, scenarioChildIds)
+    (value) => videoIsUnrelated(value, target, scenarioChildIds)
   );
   const scenarios = requireVerifiedGraphEntries(
     rawScenario,
@@ -364,7 +371,8 @@ async function commitCascadeTransaction(
   expectedUsage: readonly MediaAssetProjectUsage[],
   physicalDelete: PhysicalDelete,
   expectedSource?: MediaDependencyTarget,
-  projectRetainedOnly = false
+  projectRetainedOnly = false,
+  confirmedLibraryDeletion = false
 ): Promise<void> {
   const tx = createStrictRecordingTransaction(db, [
     SYNC_CAPTURE_STORE,
@@ -410,7 +418,7 @@ async function commitCascadeTransaction(
       await tx.done;
       return;
     }
-    const graph = await loadCascadeGraph(tx, mediaId, expectedSource);
+    const graph = await loadCascadeGraph(tx, mediaId, expectedSource, confirmedLibraryDeletion);
     const captureProfile = await readEnabledCaptureProfile(tx);
     const currentMedia = parseMediaLibraryEntry(
       await tx.objectStore(MEDIA_LIBRARY_STORE).get(mediaId)

@@ -1,5 +1,9 @@
-import { sourceImageFilterPlaneSize } from '../../features/image-filters/contract';
-import { cursorMotionArtwork } from '../../features/video/project/cursor-motion/paint';
+import {
+  hasSourceImageFilters,
+  sourceImageFilterPlaneSize,
+} from '../../features/image-filters/contract';
+import { projectCursorArtwork } from '../../features/video/project/cursor-motion/paint';
+import { resolveReviewCursorFrame } from '../../features/video/review/advanced/cursor-appearance';
 import { resolveGpuPreviewGroupRasters } from '../../features/video/composition/canvas/gpu-preview-plan';
 import { preparedSourceGpuLayers } from '../../features/video/composition/export-enhancement/prepared-source';
 import type { ReviewExportSamplingFrame } from './export-source-sampling';
@@ -30,6 +34,7 @@ import {
   type ReviewPresentedGeometry,
 } from './gpu-preview-geometry';
 const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+const videoTopTextureEdge = { 0: 'top', 90: 'left', 180: 'bottom', 270: 'right' } as const;
 
 /** Admit a retained base only when drift is the sole time-dependent paint operation. */
 export function reviewGpuStaticBackgroundDrift(background: PreviewScene['background']) {
@@ -50,6 +55,8 @@ export async function buildReviewGpuScene(args: {
   geometry: ReviewPresentedGeometry;
   sourceTime: number;
   orientation?: GpuPreviewLayer['orientation'];
+  sourceFilterReuseToken?: object | undefined;
+  sourceFilterReuseMode?: NonNullable<GpuPreviewLayer['imageFilters']>['reuseMode'];
   dimensions: PreviewSceneDimensions;
   playback?: boolean;
   base: ReviewPresentedGeometry['layout'];
@@ -62,6 +69,7 @@ export async function buildReviewGpuScene(args: {
     backgroundRevision: number;
     retainedDrift: boolean;
     backgroundSettings: PreviewScene['background'];
+    backgroundImage?: ImageBitmap | null;
     decorationRevision: object;
   }>;
   painter: ReturnType<typeof createReviewBackgroundPainter>;
@@ -117,15 +125,19 @@ export async function buildReviewGpuScene(args: {
           0,
           1,
         ];
+  const sameArtworkBackground =
+    artwork.backgroundSettings === currentScene.background &&
+    (artwork.backgroundImage === undefined || artwork.backgroundImage === image);
   const drift =
-    artwork.retainedDrift && artwork.backgroundSettings === currentScene.background
+    artwork.retainedDrift && sameArtworkBackground
       ? reviewGpuStaticBackgroundDrift(currentScene.background)
       : null;
   const animatedEndpoint =
     currentScene.background.enabled &&
     hasSceneBackgroundMotion(currentScene.background.motion) &&
     currentGeometry.resultTime !== resultTime;
-  const needsEndpointPaint = !drift && (animatedEndpoint || artwork.retainedDrift);
+  const needsEndpointPaint =
+    !sameArtworkBackground || (!drift && (animatedEndpoint || artwork.retainedDrift));
   const endpointBackground = needsEndpointPaint
     ? primitives.raster('preview-gpu-transition-background', dimensions.backing, (context) => {
         const bgScale =
@@ -163,13 +175,20 @@ export async function buildReviewGpuScene(args: {
       ? {}
       : { cache: { key: 'background', revision: artwork.backgroundRevision } }),
   };
-  const cursor = cursorMotionArtwork(
-    currentScene.cursorMotions,
+  const resolvedCursor = resolveReviewCursorFrame({
+    cursorMotions: currentScene.cursorMotions,
+    cursorAppearance: currentScene.cursorAppearance,
+    recordedFacts: currentScene.recordedCursor,
     sourceTime,
-    base.videoRect,
-    currentScene.source.height,
-    currentGeometry.resultTime
-  );
+    resultTime: currentGeometry.resultTime,
+  });
+  const cursor = projectCursorArtwork(resolvedCursor, base.videoRect, currentScene.source.height);
+  const visibleVideo = base.visibleVideoRect ?? base.videoRect;
+  const clampVideoTop =
+    header &&
+    base.videoRect.y === visibleVideo.y &&
+    currentScene.sourceFilters &&
+    hasSourceImageFilters(currentScene.sourceFilters);
   const originalLayers: GpuPreviewLayer[] = [
     ...(artwork.decoration
       ? [
@@ -189,7 +208,7 @@ export async function buildReviewGpuScene(args: {
               x: base.windowRect.x,
               y: base.windowRect.y,
               width: base.windowRect.width,
-              height: (base.visibleVideoRect ?? base.videoRect).y - base.windowRect.y,
+              height: visibleVideo.y - base.windowRect.y,
             },
             inverse: identity,
             clampSourceEdges: ['bottom'] as const,
@@ -204,14 +223,26 @@ export async function buildReviewGpuScene(args: {
         ? {
             imageFilters: {
               stack: currentScene.sourceFilters,
-              projectTime: args.resultTime,
+              projectTime: currentGeometry.resultTime,
               logical: sourceImageFilterPlaneSize(currentScene.source, orientation?.rotation),
+              ...(args.sourceFilterReuseToken
+                ? {
+                    reuseToken: args.sourceFilterReuseToken,
+                    ...(args.sourceFilterReuseMode
+                      ? { reuseMode: args.sourceFilterReuseMode }
+                      : {}),
+                  }
+                : {}),
             },
           }
         : {}),
       rect: base.videoRect,
       inverse: identity,
       ...(orientation ? { orientation } : {}),
+      // The adjacent header owns the other side of this filtered texture edge.
+      ...(clampVideoTop
+        ? { clampSourceEdges: [videoTopTextureEdge[orientation?.rotation ?? 0]] }
+        : {}),
       clip: { rect: base.windowRect, radius },
     },
   ];
@@ -257,16 +288,10 @@ export async function buildReviewGpuScene(args: {
     );
     const plane = reviewGpuSourcePlane(pose.layout, currentScene.background);
     const planeLayers = originalLayers.map((layer) => {
-      if (cursor && layer.source === cursor.canvas)
+      if (cursor && resolvedCursor && layer.source === cursor.canvas)
         return {
           ...layer,
-          rect: cursorMotionArtwork(
-            currentScene.cursorMotions,
-            sourceTime,
-            plane.video,
-            currentScene.source.height,
-            currentGeometry.resultTime
-          )!.rect,
+          rect: projectCursorArtwork(resolvedCursor, plane.video, currentScene.source.height)!.rect,
           clip: { rect: plane.clip, radius: radius * plane.clipScale },
         };
       if (layer.source === artwork.decoration)
@@ -347,7 +372,7 @@ export async function buildReviewGpuScene(args: {
             id,
             layer.rect,
             currentScene.sourceFilters,
-            args.resultTime
+            currentGeometry.resultTime
           );
           if (!prepared) return [layer];
           density = Math.max(density, prepared.density);

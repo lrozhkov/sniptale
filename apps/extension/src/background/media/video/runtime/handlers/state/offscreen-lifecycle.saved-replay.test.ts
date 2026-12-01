@@ -124,6 +124,7 @@ vi.mock('../../../../../offscreen-document/service', async (importOriginal) => (
 }));
 
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
+import type { VideoPostRecordResult } from '@sniptale/runtime-contracts/video/types/types';
 import { reserveMediaErasureExclusion } from '../../../../../mutation-exclusion/media-activity';
 import {
   createUnhandledRouteResult,
@@ -285,6 +286,7 @@ it('releases saved-recording processing after a stale notification is ignored', 
   const staleResponse = createSendResponse();
   const validResponse = createSendResponse();
   getVideoRecordingIdMock.mockReturnValueOnce('current-rec').mockReturnValue('rec-after-stale');
+  removeVideoRecordingCompletionOutboxMock.mockResolvedValueOnce(false);
 
   handleVideoSavedToIdb({ primaryRecordingId: 'old-rec', recordingId: 'old-rec' }, staleResponse);
   await flushAsyncRoute();
@@ -305,6 +307,7 @@ it('denies saved-recording completion when an expired lease cannot restore autho
   const response = createSendResponse();
   getVideoRecordingIdMock.mockReturnValue(null);
   restoreCurrentRecordingFromLeaseMock.mockResolvedValue(false);
+  removeVideoRecordingCompletionOutboxMock.mockResolvedValueOnce(false);
 
   handleVideoSavedToIdb(
     { primaryRecordingId: 'expired-rec', recordingId: 'expired-rec' },
@@ -316,6 +319,100 @@ it('denies saved-recording completion when an expired lease cannot restore autho
   expect(persistPendingVideoPostRecordResultMock).not.toHaveBeenCalled();
   expect(clearActiveVideoRecordingLeaseMock).not.toHaveBeenCalled();
   expect(response).toHaveBeenCalledWith({ success: true, result: 'superseded' });
+});
+
+it('unblocks the new recording when offscreen replays an exact stale completion', async () => {
+  const previous = {
+    primaryRecordingId: 'old-primary',
+    recordingId: 'old-recording',
+    projectId: 'old-project',
+  };
+  let outbox: VideoPostRecordResult | null = previous;
+  getVideoRecordingIdMock.mockReturnValue('new-recording');
+  removeVideoRecordingCompletionOutboxMock.mockImplementation(async (expected) => {
+    if (
+      !outbox ||
+      expected.recordingId !== outbox.recordingId ||
+      expected.primaryRecordingId !== outbox.primaryRecordingId ||
+      expected.projectId !== outbox.projectId
+    )
+      return false;
+    outbox = null;
+    return true;
+  });
+  const acknowledgement = new Promise((resolve) => handleVideoSavedToIdb(previous, resolve));
+  await expect(acknowledgement).resolves.toEqual({ success: true, result: 'discarded' });
+  expect(outbox).toBeNull();
+  expect(removeVideoRecordingCompletionOutboxMock).toHaveBeenCalledExactlyOnceWith(previous);
+  expect(persistPendingVideoPostRecordResultMock).not.toHaveBeenCalled();
+  expect(releaseVideoCaptureSurfaceMock).not.toHaveBeenCalled();
+  expect(clearActiveVideoRecordingLeaseMock).not.toHaveBeenCalled();
+  expect(finishVideoRecordingStopMock).not.toHaveBeenCalled();
+  expect(getVideoRecordingIdMock()).toBe('new-recording');
+});
+
+it('does not retire a stale event that conflicts with a receipt for the same recording', async () => {
+  const response = createSendResponse();
+  getVideoRecordingIdMock.mockReturnValue('new-recording');
+  readStoredVideoPostRecordResultMock.mockResolvedValue({
+    status: 'staged',
+    result: { recordingId: 'old', primaryRecordingId: 'old', projectId: 'different' },
+  });
+  handleVideoSavedToIdb({ recordingId: 'old', primaryRecordingId: 'old' }, response);
+  await flushAsyncRoute();
+  expect(response).toHaveBeenCalledWith({ success: true, result: 'superseded' });
+  expect(removeVideoRecordingCompletionOutboxMock).not.toHaveBeenCalled();
+});
+
+it('retries retirement after the outbox transaction fails without finishing a recording', async () => {
+  const previous = { recordingId: 'old', primaryRecordingId: 'old' };
+  const failure = createSendResponse();
+  const retry = createSendResponse();
+  getVideoRecordingIdMock.mockReturnValue('new-recording');
+  removeVideoRecordingCompletionOutboxMock.mockRejectedValueOnce(new Error('IDB unavailable'));
+
+  handleVideoSavedToIdb(previous, failure);
+  await flushAsyncRoute();
+  expect(failure).toHaveBeenCalledWith({ success: false, error: 'Internal error' });
+  handleVideoSavedToIdb(previous, retry);
+  await flushAsyncRoute();
+  expect(retry).toHaveBeenCalledWith({ success: true, result: 'discarded' });
+  expect(removeVideoRecordingCompletionOutboxMock.mock.calls).toEqual([
+    [{ ...previous, projectId: null }],
+    [{ ...previous, projectId: null }],
+  ]);
+  expect(persistPendingVideoPostRecordResultMock).not.toHaveBeenCalled();
+  expect(releaseVideoCaptureSurfaceMock).not.toHaveBeenCalled();
+  expect(finishVideoRecordingStopMock).not.toHaveBeenCalled();
+});
+
+it('preserves a changed completion tuple when an older stale notification resumes', async () => {
+  const previous = { recordingId: 'old', primaryRecordingId: 'old', projectId: null };
+  const enriched = { ...previous, projectId: 'completed-project' };
+  let outbox: VideoPostRecordResult | null = previous;
+  const response = createSendResponse();
+  const resume = createDeferred();
+  getVideoRecordingIdMock.mockReturnValue('new-recording');
+  restoreCurrentRecordingFromLeaseMock.mockImplementationOnce(async () => {
+    await resume.promise;
+    return false;
+  });
+  removeVideoRecordingCompletionOutboxMock.mockImplementation(async (expected) => {
+    if (!outbox || expected.projectId !== outbox.projectId) return false;
+    outbox = null;
+    return true;
+  });
+
+  handleVideoSavedToIdb({ recordingId: 'old', primaryRecordingId: 'old' }, response);
+  await vi.waitFor(() => expect(restoreCurrentRecordingFromLeaseMock).toHaveBeenCalledOnce());
+  outbox = enriched;
+  resume.resolve();
+  await flushAsyncRoute();
+
+  expect(removeVideoRecordingCompletionOutboxMock).toHaveBeenCalledExactlyOnceWith(previous);
+  expect(response).toHaveBeenCalledWith({ success: true, result: 'superseded' });
+  expect(outbox).toEqual(enriched);
+  expect(finishVideoRecordingStopMock).not.toHaveBeenCalled();
 });
 
 it('uses an exact staged record as restart-safe cleanup retry authority', async () => {

@@ -682,8 +682,8 @@
       "correspondingSourceUrl": "https://registry.npmjs.org/mediabunny/-/mediabunny-1.61.6.tgz",
       "modifiedSource": {
         "archive": {
-          "file": "sniptale-dependency-source-0.5.2.zip",
-          "url": "https://github.com/lrozhkov/sniptale/releases/download/v0.5.2/sniptale-dependency-source-0.5.2.zip"
+          "file": "sniptale-dependency-source-0.5.3.zip",
+          "url": "https://github.com/lrozhkov/sniptale/releases/download/v0.5.3/sniptale-dependency-source-0.5.3.zip"
         },
         "upstreamIntegrity": "sha512-VHEZ53/7jGl4dQ+uOdndsZufFYwEUFWv9UXgvrGun3OapyzoqI9iaPOD7z3xxY/nAttLZBNwswgJzMtGJAquOQ==",
         "files": [
@@ -705,7 +705,7 @@
           },
           {
             "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/README.md",
-            "sha256": "5905b057e08cc26b073407918e587bcc5f0c0dd91b086912cf768503dedf4af2"
+            "sha256": "4029c62b72cbc09167fec9c15bb7cc8a207e737c81627a787eb021209d8900d0"
           }
         ]
       },

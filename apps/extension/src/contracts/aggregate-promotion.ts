@@ -1,7 +1,15 @@
+import type { RuntimeMessageResponse } from '@sniptale/runtime-contracts/messaging/contracts/response';
+
 export interface EditableAggregateRef {
   id: string;
   kind: 'image' | 'scenario' | 'video-project';
 }
+
+/** A committed stored Montage can refresh its exact media rows. */
+export type AggregatePromotionResponse = RuntimeMessageResponse<{
+  result?: 'promoted';
+  promotedMediaIds?: readonly string[];
+}>;
 
 export const AGGREGATE_EDITOR_PRESENCE_PORT = 'aggregate-editor-presence';
 

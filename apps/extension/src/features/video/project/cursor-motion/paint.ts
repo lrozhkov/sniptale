@@ -57,6 +57,35 @@ export function appleCursorDataUrl(
   return 'toDataURL' in raster.canvas ? raster.canvas.toDataURL('image/png') : '';
 }
 
+/** Projects an already-evaluated normalized cursor candidate onto a target video rect. */
+export function projectCursorArtwork(
+  evaluated: {
+    x: number;
+    y: number;
+    style: Pick<CursorMotion, 'shape' | 'size' | 'color' | 'outline' | 'shadow'>;
+  } | null,
+  video: { x: number; y: number; width: number; height: number },
+  sourceHeight: number
+) {
+  if (!evaluated) return null;
+  const raster = appleCursorRaster({
+    shape: evaluated.style.shape,
+    color: evaluated.style.color,
+    outline: evaluated.style.outline,
+    shadow: evaluated.style.shadow,
+  });
+  const size = (evaluated.style.size * video.height) / sourceHeight;
+  return {
+    ...raster,
+    rect: {
+      x: video.x + evaluated.x * video.width - (raster.hotspot[0]! / 256) * size,
+      y: video.y + evaluated.y * video.height - (raster.hotspot[1]! / 256) * size,
+      width: size,
+      height: size,
+    },
+  };
+}
+
 export function cursorMotionArtwork(
   motions: readonly CursorMotion[] | undefined,
   time: number,
@@ -67,20 +96,19 @@ export function cursorMotionArtwork(
   const evaluated = evaluateCursorMotion(motions, time, resultTime);
   if (!evaluated) return null;
   const { motion, x, y } = evaluated;
-  const raster = appleCursorRaster({
-    shape: motion.shape,
-    color: motion.color,
-    outline: motion.outline,
-    shadow: motion.shadow,
-  });
-  const size = (motion.size * video.height) / sourceHeight;
-  return {
-    ...raster,
-    rect: {
-      x: video.x + x * video.width - (raster.hotspot[0]! / 256) * size,
-      y: video.y + y * video.height - (raster.hotspot[1]! / 256) * size,
-      width: size,
-      height: size,
+  return projectCursorArtwork(
+    {
+      x,
+      y,
+      style: {
+        shape: motion.shape,
+        size: motion.size,
+        color: motion.color,
+        outline: motion.outline,
+        shadow: motion.shadow,
+      },
     },
-  };
+    video,
+    sourceHeight
+  );
 }

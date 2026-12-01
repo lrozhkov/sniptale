@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   listStoredImageWorkspaces: vi.fn(),
   listMediaLibrary: vi.fn(),
   listScenarioAssets: vi.fn(),
-  listScenarioExports: vi.fn(),
+  listScenarioExportsByProject: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   listStoredScenarioStepEditorDocuments: vi.fn(),
   listVideoProjectEntries: vi.fn(),
@@ -35,7 +35,7 @@ vi.mock('../projects', async (importOriginal) => ({
 vi.mock('../scenario/projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../scenario/projects')>()),
   listScenarioAssets: mocks.listScenarioAssets,
-  listScenarioExports: mocks.listScenarioExports,
+  listScenarioExportsByProject: mocks.listScenarioExportsByProject,
   listScenarioProjectEntries: mocks.listScenarioProjectEntries,
 }));
 vi.mock('../scenario/editor-documents', async (importOriginal) => ({
@@ -47,7 +47,7 @@ vi.mock('../infrastructure/indexed-db/mutation', async (importOriginal) => ({
   runWithIndexedDbMutation: mocks.runMutation,
 }));
 
-import { getLibraryStorageUsage } from './usage';
+import { getLibraryStorageUsage, getLibraryTrashStorageBytes } from './usage';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -58,7 +58,7 @@ beforeEach(() => {
   mocks.listStoredScenarioStepEditorDocuments.mockResolvedValue([]);
   mocks.listScenarioProjectEntries.mockResolvedValue([]);
   mocks.listScenarioAssets.mockResolvedValue([]);
-  mocks.listScenarioExports.mockResolvedValue([]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(new Map());
   mocks.listVideoProjectEntries.mockResolvedValue([]);
 });
 
@@ -278,7 +278,9 @@ it('accounts for temporary aggregate graphs, thumbnails, and presentation owners
   mocks.listVideoProjectEntries.mockResolvedValue([videoProject]);
   mocks.listScenarioProjectEntries.mockResolvedValue([scenarioProject]);
   mocks.listScenarioAssets.mockResolvedValue([{ assetId: 'scenario-asset' }]);
-  mocks.listScenarioExports.mockResolvedValue([{ id: 'export-1', size: 13 }]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(
+    new Map([['scenario-1', [{ id: 'export-1', size: 13 }]]])
+  );
   mocks.listStoredScenarioStepEditorDocuments.mockResolvedValue([stepDocument]);
   mocks.getMediaThumbnail.mockImplementation(async (id: string) => {
     const sizes: Record<string, number> = {
@@ -445,7 +447,9 @@ it('charges scenario and video retained graphs to their own trashed roots', asyn
   mocks.listScenarioProjectEntries.mockResolvedValue([scenario]);
   mocks.listVideoProjectEntries.mockResolvedValue([video]);
   mocks.listScenarioAssets.mockResolvedValue([{ assetId: 'scenario-asset' }]);
-  mocks.listScenarioExports.mockResolvedValue([{ id: 'export-1', size: 13 }]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(
+    new Map([['scenario-1', [{ id: 'export-1', size: 13 }]]])
+  );
   mocks.listStoredScenarioStepEditorDocuments.mockResolvedValue([stepDocument]);
   mocks.getMediaThumbnail.mockImplementation(async (id: string) => {
     const sizes: Record<string, number> = {
@@ -544,13 +548,20 @@ it.each([
         lifecycle: { storageClass: 'temporary', ...(parentTrashed ? { trashedAt: 0 } : {}) },
       },
     ]);
-    mocks.listScenarioExports.mockResolvedValue([
-      {
-        id: 'export',
-        size: 13,
-        ...(exportTrashed ? { trashState: { updatedAt: 1, trashedAt: 0 } } : {}),
-      },
-    ]);
+    mocks.listScenarioExportsByProject.mockResolvedValue(
+      new Map([
+        [
+          'scenario',
+          [
+            {
+              id: 'export',
+              size: 13,
+              ...(exportTrashed ? { trashState: { updatedAt: 1, trashedAt: 0 } } : {}),
+            },
+          ],
+        ],
+      ])
+    );
     mocks.getMediaThumbnail.mockImplementation(async (id: string) =>
       id === 'scenario-export:export' ? { blob: new Blob([new Uint8Array(7)]) } : undefined
     );
@@ -563,6 +574,21 @@ it.each([
       totalBytes: projectBytes + 20,
       trashBytes: (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0),
     });
+
+    mocks.listScenarioAssets.mockClear();
+    mocks.listStoredScenarioStepEditorDocuments.mockClear();
+    mocks.getMediaThumbnail.mockClear();
+    await expect(getLibraryTrashStorageBytes()).resolves.toBe(
+      (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0)
+    );
+    expect(mocks.listScenarioAssets).toHaveBeenCalledTimes(parentTrashed ? 1 : 0);
+    expect(mocks.listStoredScenarioStepEditorDocuments).toHaveBeenCalledTimes(
+      parentTrashed ? 1 : 0
+    );
+    expect(mocks.getMediaThumbnail.mock.calls.flat()).toEqual([
+      ...(parentTrashed ? ['scenario:scenario'] : []),
+      ...(exportTrashed ? ['scenario-export:export'] : []),
+    ]);
   }
 );
 
@@ -586,10 +612,18 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
       source: { kind: 'screenshot' },
       lifecycle: { storageClass: 'library', trashedAt: 0 },
     },
-    { id: 'active', size: assetBytes, source: { kind: 'stored-asset', assetId: 'shared' } },
+    {
+      id: 'active',
+      size: assetBytes,
+      hasThumbnail: true,
+      source: { kind: 'stored-asset', assetId: 'shared' },
+    },
   ]);
   mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([workspace]);
-  mocks.getMediaThumbnail.mockResolvedValue({ blob: new Blob([new Uint8Array(11)]) });
+  mocks.listStoredImageWorkspaces.mockResolvedValue([workspace]);
+  mocks.getMediaThumbnail.mockImplementation(async (id: string) =>
+    id === 'image' ? { blob: new Blob([new Uint8Array(11)]) } : undefined
+  );
   mocks.runMutation.mockImplementation(async (effect) =>
     effect({
       getAll: vi.fn(async (store: string) =>
@@ -605,6 +639,11 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
     totalBytes: retained,
     trashBytes: retained,
   });
+  mocks.getMediaThumbnail.mockClear();
+  mocks.recoverAndListStoredImageWorkspaces.mockClear();
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(retained);
+  expect(mocks.getMediaThumbnail).toHaveBeenCalledExactlyOnceWith('image');
+  expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
 });
 
 it('does not start obsolete storage reads when cancelled before admission', async () => {
@@ -625,4 +664,29 @@ it('stops accounting after cancellation during the initial read', async () => {
   await expect(getLibraryStorageUsage({ signal: controller.signal })).rejects.toMatchObject({
     name: 'AbortError',
   });
+});
+
+it('counts Scenario exports for multiple parents through one catalogue read', async () => {
+  const project = { title: 'Scenario' };
+  const projectBytes = new TextEncoder().encode(JSON.stringify(project)).byteLength;
+  mocks.listMediaLibrary.mockResolvedValue([]);
+  mocks.listScenarioProjectEntries.mockResolvedValue([
+    { id: 'draft', project, lifecycle: { storageClass: 'temporary' } },
+    { id: 'saved', project, lifecycle: { storageClass: 'library' } },
+  ]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(
+    new Map([
+      ['draft', [{ id: 'draft-export', size: 8 }]],
+      ['saved', [{ id: 'saved-export', size: 13, trashState: { updatedAt: 2, trashedAt: 2 } }]],
+    ])
+  );
+  mocks.runMutation.mockImplementation(async (effect) => effect({ getAll: vi.fn(async () => []) }));
+
+  await expect(getLibraryStorageUsage()).resolves.toEqual({
+    draftsBytes: projectBytes + 8,
+    libraryBytes: projectBytes + 13,
+    totalBytes: 2 * projectBytes + 21,
+    trashBytes: 13,
+  });
+  expect(mocks.listScenarioExportsByProject).toHaveBeenCalledExactlyOnceWith(['draft', 'saved']);
 });

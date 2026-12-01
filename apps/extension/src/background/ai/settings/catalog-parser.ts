@@ -37,8 +37,9 @@ function support(value: unknown): AISupport {
   return value === true ? 'supported' : value === false ? 'unsupported' : 'unknown';
 }
 const MODALITIES: readonly AIModality[] = ['text', 'image', 'audio', 'video', 'file'];
-function modalityFacts(value: unknown): Partial<Record<AIModality, AISupport>> {
-  const list = strings(value);
+function modalityFacts(
+  list: readonly string[] | undefined
+): Partial<Record<AIModality, AISupport>> {
   return list
     ? Object.fromEntries(
         MODALITIES.map((item) => [item, list.includes(item) ? 'supported' : 'unsupported'])
@@ -49,7 +50,8 @@ function modalityFacts(value: unknown): Partial<Record<AIModality, AISupport>> {
 function operationFacts(
   item: Record<string, unknown>,
   input: AIModelCapabilities['input'],
-  output: AIModelCapabilities['output']
+  output: AIModelCapabilities['output'],
+  outputModalities: readonly string[] | undefined
 ): AIModelCapabilities['operations'] {
   const operations: AIModelCapabilities['operations'] = {};
   const kind = item['type'];
@@ -62,6 +64,10 @@ function operationFacts(
   if (kind === 'chat' || kind === 'text' || kind === 'completion') operations.text = 'supported';
   if (kind === 'stt' || kind === 'transcription') operations.transcription = 'supported';
   if (kind === 'tts' || kind === 'speech') operations.speech = 'supported';
+  if (input.text === 'supported' && outputModalities?.includes('speech'))
+    operations.speech = 'supported';
+  if (input.audio === 'supported' && outputModalities?.includes('transcription'))
+    operations.transcription = 'supported';
   if (kind === 'image-generation') operations['image-generation'] = 'supported';
   if (kind === 'image-editing') operations['image-editing'] = 'supported';
   if (kind === 'background-removal') operations['background-removal'] = 'supported';
@@ -116,16 +122,20 @@ function capabilities(
   const architecture = record(item['architecture']) ? item['architecture'] : {};
   const modalities = record(item['modalities']) ? item['modalities'] : {};
   const input = modalityFacts(
-    architecture['input_modalities'] ?? item['input_modalities'] ?? modalities['input']
+    strings(architecture['input_modalities'] ?? item['input_modalities'] ?? modalities['input'])
   );
-  const output = modalityFacts(
+  const outputModalities = strings(
     architecture['output_modalities'] ?? item['output_modalities'] ?? modalities['output']
   );
+  const output = modalityFacts(outputModalities);
   const raw = record(item['capabilities']) ? item['capabilities'] : {};
   const list = strings(item['capabilities']);
   if (typeof raw['vision'] === 'boolean') input.image ??= support(raw['vision']);
   if (list?.includes('vision')) input.image ??= 'supported';
-  const operations = operationFacts(item, input, output);
+  const operations = operationFacts(item, input, output, outputModalities);
+  // Report the canonical media types without using transcription output as evidence for chat.
+  if (outputModalities?.includes('speech')) output.audio = 'supported';
+  if (outputModalities?.includes('transcription')) output.text = 'supported';
   if (protocol === 'anthropic' && item['type'] === 'model') operations.text = 'supported';
   if (protocol === 'cohere' && strings(item['endpoints'])?.includes('chat'))
     operations.text = 'supported';

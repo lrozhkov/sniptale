@@ -3,28 +3,26 @@ import {
   replaceNativeReviewWorkspace,
 } from '../support/native-review-workspace';
 import { reviewAdvancedContentBaseline } from '../../../../apps/extension/src/features/video/review/document';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { translate } from '../support/catalog-fixture';
 import { parseVideoWorkspace } from '../../../../apps/extension/src/composition/persistence/review-workspaces/parser';
 import { startHostServer } from '../support/host-server';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
 
-async function readWorkspace(page: Page): Promise<unknown> {
-  return readNativeReviewWorkspaceValue(page, 'recording:beta-v1-recording');
-}
-
 for (const locale of ['en', 'ru'] as const) {
   test(`saved review failure preserves data and exposes diagnostics (${locale})`, async ({
     page,
   }, info) => {
+    await page.setViewportSize(
+      locale === 'ru' ? { width: 1280, height: 560 } : { width: 1920, height: 900 }
+    );
     const server = await startHostServer();
-    const errors: string[] = [];
+    const failures: unknown[] = [];
     page.on('console', async (message) => {
-      if (message.type() === 'error')
-        errors.push(
-          JSON.stringify(await Promise.all(message.args().map((arg) => arg.jsonValue())))
-        );
+      if (message.type() !== 'error') return;
+      const [, event, details] = await Promise.all(message.args().map((arg) => arg.jsonValue()));
+      if (event === 'video-review-open-failed') failures.push(details);
     });
     const label = (key: Parameters<typeof translate>[0]) => translate(key, locale);
     try {
@@ -45,61 +43,76 @@ for (const locale of ['en', 'ru'] as const) {
         duration: 12.01,
       });
       await page.reload();
-      const open = async () => {
-        await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
-        await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-      };
-      await open();
-      await expect(page.locator('dialog video').first()).toBeVisible();
-      await page
-        .locator('dialog')
-        .getByRole('button', { name: label('common.actions.close'), exact: true })
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      const video = dialog.locator('video').first();
+      await expect(video).toBeVisible();
+      await dialog
+        .getByRole('button', { name: label('gallery.videoReview.speedMode'), exact: true })
         .click();
-      const raw = await readWorkspace(page);
-      const workspace = parseVideoWorkspace(raw);
-      expect(workspace).not.toBeNull();
-      const content = reviewAdvancedContentBaseline(workspace!.advanced);
+      const readProjectId = () => new URL(page.url()).searchParams.get('mediaId');
+      await expect.poll(readProjectId).toMatch(/^recording:quick-project:/);
+      const projectId = readProjectId()!;
+      const editUrl = page.url();
+      const readWorkspace = () => readNativeReviewWorkspaceValue(page, projectId);
+      await expect
+        .poll(async () => parseVideoWorkspace(await readWorkspace())?.history.length ?? 0)
+        .toBeGreaterThan(0);
+      const saved = parseVideoWorkspace(await readWorkspace());
+      if (!saved) throw new Error('Saved Gallery project could not be read');
+      const close = dialog.getByRole('button', {
+        name: label('common.actions.close'),
+        exact: true,
+      });
+      await close.click();
+      await page.goto(editUrl);
+      await expect(video).toBeVisible();
+      await close.click();
+
+      const content = reviewAdvancedContentBaseline(saved.advanced);
       const corrupt = {
-        ...workspace!,
+        ...saved,
         cursor: 0,
         history: [
           { id: 'no-op', at: 1, target: 'advancedContent', before: content, after: content },
         ],
       };
-      await replaceNativeReviewWorkspace(page, workspace!.aggregateId, corrupt);
-      await page.reload();
-      await open();
-      await expect(page.getByRole('alert')).toContainText(
-        label('gallery.videoReview.workspaceLoadFailed')
-      );
-      await expect(page.getByRole('alert')).toContainText(
-        label('gallery.videoReview.workspaceLoadFailed')
-      );
-      const retry = page.getByRole('button', {
+      await replaceNativeReviewWorkspace(page, projectId, corrupt);
+      await page.goto(editUrl);
+      const alert = dialog.getByRole('alert');
+      const failureText = label('gallery.videoReview.workspaceLoadFailed');
+      await expect(alert).toContainText(failureText);
+      const retry = dialog.getByRole('button', {
         name: label('gallery.videoReview.retry'),
         exact: true,
       });
       await expect(retry).toBeInViewport();
       await retry.click();
-      await expect(page.getByRole('alert')).toContainText(
-        label('gallery.videoReview.workspaceLoadFailed')
-      );
-      expect(await readWorkspace(page)).toEqual(corrupt);
-      await expect
-        .poll(() =>
-          errors.some(
-            (entry) =>
-              entry.includes('video-review-open-failed') &&
-              entry.includes('history-replay') &&
-              entry.includes('no-change') &&
-              entry.includes('operationIndex')
-          )
-        )
-        .toBe(true);
+      await expect(alert).toContainText(failureText);
+      const failure = {
+        stage: 'workspace',
+        reason: 'invalid',
+        validation: {
+          check: 'history-replay',
+          reason: 'no-change',
+          operationIndex: 0,
+          target: 'advancedContent',
+          cursor: 0,
+          historyLength: 1,
+        },
+      };
+      await expect.poll(() => failures).toEqual([failure, failure]);
+      expect(await readWorkspace()).toEqual(corrupt);
       await page.screenshot({
         path: info.outputPath('saved-review-load-failure.png'),
         fullPage: false,
       });
+      await replaceNativeReviewWorkspace(page, projectId, saved);
+      await retry.click();
+      await expect(video).toBeVisible();
+      await expect(alert).toBeHidden();
+      expect(parseVideoWorkspace(await readWorkspace())).toEqual(saved);
     } finally {
       await new Promise<void>((resolve, reject) =>
         server.server.close((error) => (error ? reject(error) : resolve()))

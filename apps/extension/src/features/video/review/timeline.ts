@@ -1,5 +1,5 @@
 import type { ReviewAnchor, ReviewEdit } from './types';
-import type { ReviewTimeSegment } from './time-segment';
+import type { CoveredReviewFreeze, ReviewTimeSegment } from './time-segment';
 
 export type { ReviewTimeSegment } from './time-segment';
 
@@ -19,14 +19,16 @@ interface ReviewTimeMap {
 /** Copy needs verified boundaries only where authored edits change visible source material. */
 export function reviewVisibleEditBoundaries(edits: readonly ReviewEdit[]): number[] {
   const cuts = edits.filter((edit) => edit.kind === 'cut');
-  return edits.flatMap((edit) =>
-    [edit.start, edit.end].filter(
-      (time) => edit.kind === 'cut' || !cuts.some((cut) => cut.start < time && time < cut.end)
-    )
-  );
+  return edits
+    .filter((edit) => edit.kind !== 'transition')
+    .flatMap((edit) =>
+      [edit.start, edit.end].filter(
+        (time) => edit.kind === 'cut' || !cuts.some((cut) => cut.start < time && time < cut.end)
+      )
+    );
 }
 
-/** Edits on one lane cannot overlap each other; cuts and speed retain independent lanes. */
+/** Cut and speed own disjoint source ranges. Transition placement can also occupy inserted time. */
 function validateReviewEditIntervals(duration: number, edits: readonly ReviewEdit[]): void {
   for (const edit of edits) {
     if (edit.kind !== 'freeze') continue;
@@ -46,7 +48,7 @@ function validateReviewEditIntervals(duration: number, edits: readonly ReviewEdi
     )
       throw new Error('Review freeze interval is invalid.');
   }
-  for (const kind of ['cut', 'speed'] as const) {
+  for (const kind of ['cut', 'speed', 'transition'] as const) {
     let previousEnd = 0;
     for (const edit of edits
       .filter((item) => item.kind === kind)
@@ -54,7 +56,7 @@ function validateReviewEditIntervals(duration: number, edits: readonly ReviewEdi
       if (
         !Number.isFinite(edit.start) ||
         !Number.isFinite(edit.end) ||
-        edit.start < previousEnd ||
+        (kind !== 'transition' && edit.start < previousEnd) ||
         edit.start < 0 ||
         edit.start >= edit.end ||
         edit.end > duration
@@ -81,20 +83,40 @@ export function buildReviewTimeMap(
   duration: number,
   edits: readonly ReviewEdit[]
 ): ReviewTimeSegment[] {
-  return buildReviewSegments(duration, edits, false);
+  return buildReviewSegments(duration, edits, false, false);
+}
+
+const cameraTimeMaps = new WeakMap<
+  readonly ReviewEdit[],
+  { duration: number; segments: readonly ReviewTimeSegment[] }
+>();
+
+/** The camera needs covered hold identities. Its derived clock never changes stored audio. */
+export function buildReviewCameraTimeMap(duration: number, edits: readonly ReviewEdit[]) {
+  const cached = cameraTimeMaps.get(edits);
+  if (cached?.duration === duration) return cached.segments;
+  const segments = buildReviewSegments(duration, edits, false, true);
+  cameraTimeMaps.set(edits, { duration, segments });
+  return segments as readonly ReviewTimeSegment[];
 }
 
 function buildReviewSegments(
   duration: number,
   edits: readonly ReviewEdit[],
-  retainHiddenFreezes: boolean
+  retainHiddenFreezes: boolean,
+  retainCoveredFreezes: boolean
 ): ReviewTimeSegment[] {
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('Review duration is invalid.');
   validateReviewEditIntervals(duration, edits);
   const segments: ReviewTimeSegment[] = [];
   let sourceEnd = 0;
   let resultEnd = 0;
-  const append = (end: number, kind: ReviewTimeSegment['kind'], rate: number) => {
+  const append = (
+    end: number,
+    kind: ReviewTimeSegment['kind'],
+    rate: number,
+    coveredFreezes: CoveredReviewFreeze[]
+  ) => {
     if (end <= sourceEnd) return;
     const next = resultEnd + (kind === 'cut' ? 0 : (end - sourceEnd) / rate);
     segments.push({
@@ -104,20 +126,31 @@ function buildReviewSegments(
       resultEnd: next,
       kind,
       rate,
+      ...(coveredFreezes.length ? { coveredFreezes } : {}),
     });
     sourceEnd = end;
     resultEnd = next;
   };
   const boundaries = [
-    ...new Set([0, duration, ...edits.flatMap((edit) => [edit.start, edit.end])]),
+    ...new Set([
+      0,
+      duration,
+      ...edits
+        .filter((edit) => edit.kind !== 'transition')
+        .flatMap((edit) => [edit.start, edit.end]),
+    ]),
   ].sort((a, b) => a - b);
   const holds = (at: number) => {
     const hidden = edits.some((edit) => edit.kind === 'cut' && edit.start < at && at < edit.end);
-    if (hidden && !retainHiddenFreezes) return;
+    const covered: CoveredReviewFreeze[] = [];
     for (const edit of edits
       .filter((edit) => edit.kind === 'freeze' && edit.start === at)
       .sort((a, b) => a.id.localeCompare(b.id))) {
       if (edit.kind !== 'freeze') continue;
+      if (hidden && !retainHiddenFreezes) {
+        if (retainCoveredFreezes) covered.push({ id: edit.id, duration: edit.duration });
+        continue;
+      }
       segments.push({
         sourceStart: at,
         sourceEnd: at,
@@ -131,13 +164,14 @@ function buildReviewSegments(
       });
       if (!hidden) resultEnd += edit.duration;
     }
+    return covered;
   };
   for (let index = 1; index < boundaries.length; index += 1) {
     const start = boundaries[index - 1]!;
-    holds(start);
+    const covered = holds(start);
     const end = boundaries[index]!;
     const interval = effectiveReviewInterval(start, end, edits);
-    append(end, interval.kind, interval.rate);
+    append(end, interval.kind, interval.rate, covered);
   }
   holds(duration);
   return segments;
@@ -226,7 +260,7 @@ export function createReviewDisplayMap(duration: number, edits: readonly ReviewE
   const freezeWidths = new Map(
     edits.flatMap((edit) => (edit.kind === 'freeze' ? [[edit.id, edit.duration] as const] : []))
   );
-  const parts = buildReviewSegments(duration, edits, true).map((segment) => {
+  const parts = buildReviewSegments(duration, edits, true, false).map((segment) => {
     const start = cursor;
     cursor +=
       segment.kind === 'freeze'

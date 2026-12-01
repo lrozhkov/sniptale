@@ -20,7 +20,8 @@ type UpgradeObjectStore = {
   clear(): unknown;
   delete(key: IDBValidKey): unknown;
   get?(key: IDBValidKey): Promise<unknown>;
-  getAll(): unknown;
+  getAll(query?: IDBKeyRange, count?: number): unknown;
+  getAllKeys?(query?: IDBKeyRange, count?: number): Promise<IDBValidKey[]>;
   put(value: unknown): unknown;
 };
 

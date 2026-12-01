@@ -4,7 +4,7 @@ import { PresentationMediaFields } from '../../ui/presentation-media-fields';
 import { PresentationFadeFields } from '../../ui/presentation-fade-fields';
 import { FolderOpen, Library, LogIn, LogOut, Play, RotateCcw } from 'lucide-react';
 import { backgroundActionClassName } from '../../composition/background-resources/picker';
-import { useCallback, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import {
   parseQuickEditPresentationSettings,
   presentationEdgeControl,
@@ -16,6 +16,7 @@ import { translate, useAppLocale } from '../../platform/i18n';
 import { ReviewButton, ReviewDetails, reviewSelectFieldClassName } from './controls';
 import { PresentationJoinFields } from '../../ui/presentation-join-fields';
 import { ReviewPresentationMediaPreview } from './presentation-media-preview';
+import { ReviewInspectorSectionNavigation } from './inspector-section-navigation';
 
 type Settings = QuickEditPresentationSettings;
 type SlotName = 'intro' | 'outro';
@@ -44,9 +45,24 @@ export interface ReviewPresentationInspectorProps {
   onReset(): void;
 }
 
-/** Controlled fields use the same transactional gestures as the other scene inspectors. */
+const isSlotName = (value: string): value is SlotName => value === 'intro' || value === 'outro';
+
+/**
+ * Controlled fields use the same transactional gestures as the other scene inspectors.
+ * The Beginning/Ending selection is presentation-only state; switching never writes settings.
+ */
 export function ReviewPresentationInspector(props: ReviewPresentationInspectorProps) {
   useAppLocale();
+  const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const [activeSlot, setActiveSlot] = useState<SlotName>('intro');
+  const selectSlot = (next: string) => {
+    if (!isSlotName(next) || next === activeSlot) return;
+    // A field that still owns focus commits through its own blur gesture before it unmounts.
+    const focused = panel.current?.ownerDocument.activeElement;
+    if (focused instanceof HTMLElement && panel.current?.contains(focused)) focused.blur();
+    setActiveSlot(next);
+  };
   return (
     <fieldset
       disabled={props.pending}
@@ -59,10 +75,26 @@ export function ReviewPresentationInspector(props: ReviewPresentationInspectorPr
           {props.error}
         </p>
       )}
-      <div className="review-inspector-columns">
-        {(['intro', 'outro'] as const).map((slot) => (
-          <Bookend key={slot} {...props} slot={slot} />
-        ))}
+      <ReviewInspectorSectionNavigation
+        id={id}
+        value={activeSlot}
+        items={[
+          { id: 'intro', label: label('presentationIntro'), icon: LogIn },
+          { id: 'outro', label: label('presentationOutro'), icon: LogOut },
+        ]}
+        onChange={selectSlot}
+        label={label('presentation')}
+        variant="segmented"
+      />
+      <div
+        ref={panel}
+        key={activeSlot}
+        role="tabpanel"
+        id={`${id}-${activeSlot}`}
+        aria-labelledby={`${id}-${activeSlot}-tab`}
+        className="review-inspector-section-body"
+      >
+        <Bookend {...props} slot={activeSlot} />
       </div>
     </fieldset>
   );
@@ -83,90 +115,83 @@ function Bookend(props: ReviewPresentationInspectorProps & { slot: SlotName }) {
   const patch = (next: PresentationEdgeControl): Settings => ({ ...props.settings, [key]: next });
   const adapted = { ...props, slotModes: { ...props.slotModes, [props.slot]: slot.mode } };
   return (
-    <section aria-label={heading}>
-      <ReviewDetails
-        label={heading}
-        preferenceId={`presentation.${props.slot}`}
-        icon={props.slot === 'intro' ? LogIn : LogOut}
-        initiallyOpen
-      >
-        <SegmentedRow
-          columns={3}
-          ariaLabel={heading}
-          value={control.mode}
-          options={[
-            { value: 'none', label: label('presentationNoEffect') },
-            {
-              value: 'fade',
-              label: label(props.slot === 'intro' ? 'presentationFadeIn' : 'presentationFadeOut'),
-            },
-            { value: 'media', label: label('presentationBookend') },
-          ]}
-          onChange={(mode: PresentationEdgeControl['mode']) =>
-            props.onChange(patch({ ...control, mode }))
-          }
-        />
-        {control.mode === 'fade' && (
-          <FadeFields {...props} control={control} patch={patch} media={false} />
-        )}
-        {control.mode === 'media' && (
-          <>
-            <div className="grid grid-cols-2 gap-2 px-2">
-              <button
-                type="button"
-                className={backgroundActionClassName}
-                onClick={() => props.onChoose(props.slot, 'media', 'computer')}
-              >
-                <FolderOpen size={14} aria-hidden="true" />
-                {label('presentationComputer')}
-              </button>
-              <button
-                type="button"
-                className={backgroundActionClassName}
-                onClick={() => props.onChoose(props.slot, 'media', 'library')}
-              >
-                <Library size={14} aria-hidden="true" />
-                {label('presentationLibrary')}
-              </button>
-            </div>
-            {media && slot.mode !== 'none' && props.output && (
-              <ReviewPresentationMediaPreview
-                pending={props.pending}
-                slot={slot}
-                output={props.output}
-                onAudio={onAudio}
+    <section aria-label={heading} className="min-w-0 space-y-2">
+      <SegmentedRow
+        columns={3}
+        ariaLabel={heading}
+        value={control.mode}
+        options={[
+          { value: 'none', label: label('presentationNoEffect') },
+          {
+            value: 'fade',
+            label: label(props.slot === 'intro' ? 'presentationFadeIn' : 'presentationFadeOut'),
+          },
+          { value: 'media', label: label('presentationBookend') },
+        ]}
+        onChange={(mode: PresentationEdgeControl['mode']) =>
+          props.onChange(patch({ ...control, mode }))
+        }
+      />
+      {control.mode === 'fade' && (
+        <FadeFields {...props} control={control} patch={patch} media={false} />
+      )}
+      {control.mode === 'media' && (
+        <>
+          <div className="grid grid-cols-2 gap-2 px-2">
+            <button
+              type="button"
+              className={backgroundActionClassName}
+              onClick={() => props.onChoose(props.slot, 'media', 'computer')}
+            >
+              <FolderOpen size={14} aria-hidden="true" />
+              {label('presentationComputer')}
+            </button>
+            <button
+              type="button"
+              className={backgroundActionClassName}
+              onClick={() => props.onChoose(props.slot, 'media', 'library')}
+            >
+              <Library size={14} aria-hidden="true" />
+              {label('presentationLibrary')}
+            </button>
+          </div>
+          {media && slot.mode !== 'none' && props.output && (
+            <ReviewPresentationMediaPreview
+              pending={props.pending}
+              slot={slot}
+              output={props.output}
+              onAudio={onAudio}
+            />
+          )}
+          {media && (
+            <>
+              <BookendFields
+                {...adapted}
+                hasAudio={audio?.assetId === assetId && audio?.available === true}
               />
-            )}
-            {media && (
-              <>
-                <BookendFields
-                  {...adapted}
-                  hasAudio={audio?.assetId === assetId && audio?.available === true}
-                />
-                <JoinFields {...adapted} />
-                <ReviewDetails
-                  label={label('presentationAdvanced')}
-                  preferenceId={`presentation.${props.slot}.advanced`}
-                >
-                  <FadeFields {...props} control={control} patch={patch} media />
-                </ReviewDetails>
-              </>
-            )}
-          </>
-        )}
-        {control.mode !== 'none' && (
-          <ReviewButton
-            label={label(
-              props.slot === 'intro' ? 'presentationResetIntro' : 'presentationResetOutro'
-            )}
-            className="review-inspector-parameter-command"
-            onClick={() => props.onChange(patch({ ...control, mode: 'none' }))}
-          >
-            <RotateCcw size={14} aria-hidden="true" />
-            <span>{label('presentationReset')}</span>
-          </ReviewButton>
-        )}
-      </ReviewDetails>
+              <JoinFields {...adapted} />
+              <ReviewDetails
+                label={label('presentationAdvanced')}
+                preferenceId={`presentation.${props.slot}.advanced`}
+              >
+                <FadeFields {...props} control={control} patch={patch} media />
+              </ReviewDetails>
+            </>
+          )}
+        </>
+      )}
+      {control.mode !== 'none' && (
+        <ReviewButton
+          label={label(
+            props.slot === 'intro' ? 'presentationResetIntro' : 'presentationResetOutro'
+          )}
+          className="review-inspector-parameter-command"
+          onClick={() => props.onChange(patch({ ...control, mode: 'none' }))}
+        >
+          <RotateCcw size={14} aria-hidden="true" />
+          <span>{label('presentationReset')}</span>
+        </ReviewButton>
+      )}
     </section>
   );
 }

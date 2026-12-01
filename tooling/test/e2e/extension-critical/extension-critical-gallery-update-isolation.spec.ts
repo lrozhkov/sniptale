@@ -5,11 +5,7 @@ import { PRIMARY_BROWSER_VIEWPORTS } from '../support/browser-viewport';
 import { translate } from '../support/catalog-fixture';
 import { enableGpuPreviewProof } from '../support/gpu-preview-proof';
 import { startHostServer } from '../support/host-server';
-import {
-  addReviewFocus,
-  expectTimelineSelection,
-  seedReviewVideo,
-} from '../support/quick-editor-media-fixture';
+import { addReviewFocus, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { captureQuickPreviewPerformanceEnvironment } from '../support/quick-preview-performance-probe';
 import { previewPlaybackControls } from '../support/quick-preview-playback-proof';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
@@ -177,6 +173,26 @@ async function selectSection(page: Page, tab: Locator, keyboard = false) {
   return { started, paintOpportunity: await nextPaintOpportunity(page) };
 }
 
+async function expectSelectedFocusItem(item: Locator) {
+  await expect(item).toHaveAttribute('aria-pressed', 'true');
+  await expect(item).toHaveClass(/review-timeline-item-selected/);
+  await expect(item).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(item).toHaveCSS('border-top-width', '1px');
+  await expect
+    .poll(() =>
+      item.evaluate((node) => {
+        const style = getComputedStyle(node);
+        const swatch = document.createElement('span');
+        swatch.style.color = 'var(--sniptale-color-field-focus)';
+        node.append(swatch);
+        const focusBorder = getComputedStyle(swatch).color;
+        swatch.remove();
+        return style.borderTopColor === focusBorder;
+      })
+    )
+    .toBe(true);
+}
+
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
   test(`gallery isolates inspector and selection from pending preview (${viewport.name})`, async ({
     page,
@@ -190,11 +206,20 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const timings: { action: string; started: number; paintOpportunity: number }[] = [];
     const ui = previewPlaybackControls(page);
     const inspector = ui.review.locator('[data-ui="gallery.videoReview.inspector"]');
-    const sections = inspector.locator(
-      '[data-ui="gallery.videoReview.inspectorSectionNavigation"]'
-    );
+    const sections = inspector
+      .locator('[data-ui="gallery.videoReview.inspectorSectionNavigation"]')
+      .first();
     const section = (id: string) =>
       sections.locator(`[data-inspector-tab-motion="${id}"] [role="tab"]`);
+    const styleInspector = inspector.locator(
+      '[data-ui="gallery.videoReview.sourceStyleInspector"]'
+    );
+    const styleTab = (
+      key:
+        | 'gallery.videoReview.background'
+        | 'gallery.videoReview.styleHeader'
+        | 'videoEditor.sidebar.sourceFiltersEnabled'
+    ) => styleInspector.getByRole('tab', { name: translate(key, 'en'), exact: true });
     try {
       await applyHarnessBootstrap(page, {
         preserveMediaLibrary: true,
@@ -223,15 +248,27 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await section('list').click();
       await section('canvas').click();
       await expect(section('canvas')).toHaveAttribute('aria-selected', 'true');
-      for (const id of ['source-filters', 'window-header', 'background']) {
-        timings.push({ action: `section:${id}`, ...(await selectSection(page, section(id))) });
-        await expect(section(id)).toHaveAttribute('aria-selected', 'true');
+      timings.push({ action: 'section:style', ...(await selectSection(page, section('style'))) });
+      await expect(section('style')).toHaveAttribute('aria-selected', 'true');
+      await expect(styleInspector).toBeVisible();
+      for (const [id, key] of [
+        ['filter', 'videoEditor.sidebar.sourceFiltersEnabled'],
+        ['header', 'gallery.videoReview.styleHeader'],
+        ['background', 'gallery.videoReview.background'],
+      ] as const) {
+        timings.push({ action: `style:${id}`, ...(await selectSection(page, styleTab(key))) });
+        await expect(styleTab(key)).toHaveAttribute('aria-selected', 'true');
+        await expect(styleInspector.locator(`[data-style-tab="${id}"]`)).toBeVisible();
       }
       timings.push({
-        action: 'section:ArrowLeft',
-        ...(await selectSection(page, section('background'), true)),
+        action: 'style:ArrowLeft',
+        ...(await selectSection(page, styleTab('gallery.videoReview.background'), true)),
       });
-      await expect(section('window-header')).toHaveAttribute('aria-selected', 'true');
+      await expect(styleTab('videoEditor.sidebar.sourceFiltersEnabled')).toHaveAttribute(
+        'aria-selected',
+        'true'
+      );
+      await expect(styleInspector.locator('[data-style-tab="filter"]')).toBeVisible();
       await addReviewFocus(page, 'en');
       await ui.seek(4);
       await addReviewFocus(page, 'en');
@@ -291,7 +328,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       for (const index of [0, 1]) {
         const started = await page.evaluate(() => performance.now());
         await items.nth(index).click();
-        await expectTimelineSelection(items.nth(index));
+        await expectSelectedFocusItem(items.nth(index));
         const scale = numericControl(inspector, translate('gallery.videoReview.zoomScale', 'en'));
         await scale.scrollIntoViewIfNeeded();
         await expect(scale).toBeInViewport();

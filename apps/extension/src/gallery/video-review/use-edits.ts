@@ -1,23 +1,55 @@
-import type { CompositionJoinSettings } from '../../features/video/project/scene/composition-join';
+import {
+  createReviewTransition,
+  reviewTransitionEffect,
+  validReviewTransitionSplit,
+  sameReviewTransitionPlacement,
+} from '../../features/video/review/transition-edit';
+
+import {
+  resolveQuickEditEffectiveEdits,
+  resolveQuickEditSimpleEditConflict,
+  type QuickEditSimpleEditConflict,
+} from '../../features/video/review/advanced/effective';
 import { reviewEditInsertionRange } from './range-placement';
 import { reviewCommandInsertion, type ReviewCommandContext } from './command-context';
 import { useRef, useState } from 'react';
-import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
+import type {
+  ReviewAnchor,
+  ReviewTransitionPlacement,
+  ReviewEdit,
+  ReviewTransitionSettings,
+} from '../../features/video/review/types';
 import {
   createReviewCut,
   createReviewSpeed,
   placeReviewEditMove,
 } from '../../features/video/review/cuts';
 
+type RangeEditKind = 'cut' | 'speed' | 'transition';
+
+/** Maps Simple-mode edit conflict reasons to their localized status message key. */
+export function simpleEditConflictMessageKey(conflict: QuickEditSimpleEditConflict) {
+  switch (conflict) {
+    case 'hidden-freeze':
+      return 'gallery.videoReview.simpleConflictHiddenFreeze' as const;
+    case 'hidden-cut-transition':
+      return 'gallery.videoReview.simpleConflictHiddenCutTransition' as const;
+    case 'hidden-advanced-item':
+      return 'gallery.videoReview.simpleConflictHiddenAdvancedItem' as const;
+  }
+}
+
 type Speed = Extract<ReviewEdit, { kind: 'speed' }>;
 /** Each completed gesture or property change writes one reversible history operation. */
 export function useReviewEdits(props: {
+  mode?: 'basic' | 'advanced';
   duration: number;
   selection?: ReviewAnchor;
   boundaries?: readonly number[];
   snapToKeyframes?: boolean;
   edits: readonly ReviewEdit[];
   onInvalid?(): void;
+  onConflict?(conflict: QuickEditSimpleEditConflict): void;
   pause(): void;
   seek(value: number): void;
   setSelection(value: ReviewAnchor): void;
@@ -30,6 +62,8 @@ export function useReviewEdits(props: {
   selectedObject?: boolean;
   onSelectedEditIdChange?(id: string | null, context?: ReviewCommandContext): void;
 }) {
+  const workspaceMode = props.mode ?? 'advanced';
+  const effectiveEdits = resolveQuickEditEffectiveEdits(props.edits, workspaceMode);
   const pending = useRef(false);
   const [mode, setMode] = useState<'cut' | 'speed' | null>(null);
   const [localSelectedEditId, setLocalSelectedEditId] = useState<string | null>(null);
@@ -41,8 +75,14 @@ export function useReviewEdits(props: {
   };
   const [rate, setRate] = useState<Speed['rate']>(2);
   const [audio, setAudio] = useState<Speed['audio']>('speed');
-  const selected = props.edits.find((edit) => edit.id === selectedEditId) ?? null;
-  const toggle = async (kind: 'cut' | 'speed' = 'cut', context?: ReviewCommandContext) => {
+  const selected = effectiveEdits.find((edit) => edit.id === selectedEditId) ?? null;
+  const reportConflict = (conflict: QuickEditSimpleEditConflict) => {
+    if (props.onConflict) props.onConflict(conflict);
+    else props.onInvalid?.();
+  };
+  const toggle = async (kind: RangeEditKind = 'cut', context?: ReviewCommandContext) => {
+    const activeMode = context?.advanced.ui.mode ?? workspaceMode;
+    if (kind === 'transition' && activeMode !== 'advanced') return false;
     if (!context) props.pause();
     const insertion = context ? reviewCommandInsertion(context, 'source') : null;
     if (context && !insertion) return false;
@@ -51,22 +91,54 @@ export function useReviewEdits(props: {
       : insertion
         ? { kind: 'point' as const, time: insertion.time }
         : props.selection;
+    const selectionStart = selection?.kind === 'point' ? selection.time : (selection?.start ?? 0);
     const range = reviewEditInsertionRange(
       kind,
-      selection?.kind === 'point' ? selection.time : (selection?.start ?? 0),
+      kind === 'transition' && insertion ? insertion.time : selectionStart,
       insertion?.duration ?? props.duration,
-      context?.document.edits ?? props.edits,
+      resolveQuickEditEffectiveEdits(context?.document.edits ?? props.edits, activeMode),
       selection?.kind === 'range' ? selection : null
     );
     if (range) return commitRange(range, null, kind, context);
     props.onInvalid?.();
   };
   const candidate = (
-    kind: 'cut' | 'speed',
+    kind: RangeEditKind,
     selection: ReviewAnchor,
     before: ReviewEdit | null = null,
-    context?: ReviewCommandContext
+    context?: ReviewCommandContext,
+    placement?: ReviewTransitionPlacement
   ) => {
+    const activeMode = context?.advanced.ui.mode ?? workspaceMode;
+    if (kind === 'transition' && activeMode !== 'advanced') return null;
+    const contextEdits = resolveQuickEditEffectiveEdits(
+      context?.document.edits ?? props.edits,
+      activeMode
+    );
+    if (kind === 'transition') {
+      const previous = before?.kind === 'transition' ? before : undefined;
+      const moved =
+        !placement &&
+        previous &&
+        selection.kind === 'range' &&
+        Math.abs(selection.start - previous.start) > 1e-9 &&
+        Math.abs(selection.end - previous.end) > 1e-9;
+      const offset = moved ? selection.start - previous.start : 0;
+      return createReviewTransition({
+        id: previous?.id ?? 'pending-edit',
+        selection: moved
+          ? {
+              kind: 'range',
+              start: selection.start,
+              end: selection.start + (previous.end - previous.start),
+            }
+          : selection,
+        duration: context?.scope.sourceDuration ?? props.duration,
+        edits: contextEdits.filter((edit) => edit.id !== before?.id),
+        ...(previous ? { split: previous.split + offset, effect: previous.effect } : {}),
+        ...(placement ? placement : {}),
+      });
+    }
     const movedRange =
       before &&
       selection.kind === 'range' &&
@@ -77,7 +149,7 @@ export function useReviewEdits(props: {
             requestedStart: selection.start,
             boundaries: props.boundaries ?? [],
             duration: context?.scope.sourceDuration ?? props.duration,
-            edits: context?.document.edits ?? props.edits,
+            edits: contextEdits,
           })
         : null;
     const range = {
@@ -86,7 +158,7 @@ export function useReviewEdits(props: {
       boundaries: props.boundaries ?? [],
       snapToKeyframes: props.snapToKeyframes !== false,
       duration: context?.scope.sourceDuration ?? props.duration,
-      edits: (context?.document.edits ?? props.edits).filter((edit) => edit.id !== before?.id),
+      edits: contextEdits.filter((edit) => edit.id !== before?.id),
     };
     return kind === 'speed'
       ? createReviewSpeed({
@@ -99,28 +171,59 @@ export function useReviewEdits(props: {
   const commitRange = async (
     selection: ReviewAnchor,
     before: ReviewEdit | null = null,
-    requestedKind?: 'cut' | 'speed',
-    context?: ReviewCommandContext
+    requestedKind?: RangeEditKind,
+    context?: ReviewCommandContext,
+    placement?: ReviewTransitionPlacement
   ) => {
-    const kind = before?.kind ?? requestedKind ?? mode;
+    const activeMode = context?.advanced.ui.mode ?? workspaceMode;
+    const rawEdits = context?.document.edits ?? props.edits;
+    const rawBefore = before ? (rawEdits.find((edit) => edit.id === before.id) ?? before) : null;
+    const kind = rawBefore?.kind ?? requestedKind ?? mode;
     if (!kind || kind === 'freeze' || pending.current) return false;
-    const planned = candidate(kind, selection, before, context);
+    if (kind === 'transition' && activeMode !== 'advanced') return false;
+    const split = rawBefore?.kind === 'transition' && selection.kind === 'point';
+    const planned = split
+      ? validReviewTransitionSplit(rawBefore.start, selection.time, rawBefore.end)
+        ? { ...rawBefore, split: selection.time }
+        : null
+      : candidate(kind, selection, rawBefore, context, placement);
     const after = planned && {
       ...planned,
-      id: before?.id ?? crypto.randomUUID(),
-      ...(before?.kind === 'cut' && before.transition ? { transition: before.transition } : {}),
+      id: rawBefore?.id ?? crypto.randomUUID(),
+      ...(rawBefore?.kind === 'cut' && rawBefore.transition
+        ? { transition: rawBefore.transition }
+        : {}),
     };
     if (!after) {
       props.onInvalid?.();
       return false;
     }
-    if (before && after.start === before.start && after.end === before.end) return true;
+    const conflict = resolveQuickEditSimpleEditConflict({
+      mode: activeMode,
+      edits: rawEdits,
+      before: rawBefore,
+      after,
+    });
+    if (conflict) {
+      reportConflict(conflict);
+      return false;
+    }
+    if (
+      rawBefore &&
+      after.start === rawBefore.start &&
+      after.end === rawBefore.end &&
+      (!split || rawBefore.split === selection.time) &&
+      (rawBefore.kind !== 'transition' ||
+        after.kind !== 'transition' ||
+        sameReviewTransitionPlacement(rawBefore, after))
+    )
+      return true;
     if (!context) props.pause();
     pending.current = true;
     try {
-      if (await props.commit(before, after, context)) {
-        if (!before) setMode(null);
-        if (!before) {
+      if (await props.commit(rawBefore, after, context)) {
+        if (!rawBefore) setMode(null);
+        if (!rawBefore) {
           setSelectedEditId(after.id, context);
           props.setSelection({ kind: 'point', time: after.start });
           props.seek(after.start);
@@ -134,7 +237,13 @@ export function useReviewEdits(props: {
   };
 
   const changeFreezeDuration = (edit: ReviewEdit, duration: number) => {
-    if (edit.kind !== 'freeze' || !Number.isFinite(duration) || duration < 0.04 || duration > 600)
+    if (
+      workspaceMode !== 'advanced' ||
+      edit.kind !== 'freeze' ||
+      !Number.isFinite(duration) ||
+      duration < 0.04 ||
+      duration > 600
+    )
       return;
     props.pause();
     return props.commit(edit, { ...edit, duration });
@@ -156,6 +265,7 @@ export function useReviewEdits(props: {
     selected,
     moveFreeze: (edit: ReviewEdit, time: number) => {
       if (
+        workspaceMode !== 'advanced' ||
         edit.kind !== 'freeze' ||
         !Number.isFinite(time) ||
         time < 0 ||
@@ -176,7 +286,23 @@ export function useReviewEdits(props: {
     changeFreezeDuration,
     changeSelectedFreezeDuration: (duration: number) =>
       selected ? changeFreezeDuration(selected, duration) : undefined,
-    changeSelectedTransition: (transition: CompositionJoinSettings | null) => {
+    changeSelectedTransition: (transition: ReviewTransitionSettings | null) => {
+      if (workspaceMode !== 'advanced') return undefined;
+      if (selected?.kind === 'transition') {
+        if (!transition) return undefined;
+        const before = selected.split - selected.start;
+        const split =
+          Math.abs(transition.before - before) < 1e-9
+            ? selected.split
+            : selected.start + transition.before;
+        if (!validReviewTransitionSplit(selected.start, split, selected.end)) return undefined;
+        props.pause();
+        return props.commit(selected, {
+          ...selected,
+          split,
+          effect: reviewTransitionEffect(transition),
+        });
+      }
       if (selected?.kind !== 'cut') return undefined;
       props.pause();
       const cut = { ...selected };
@@ -184,12 +310,14 @@ export function useReviewEdits(props: {
       return props.commit(selected, transition ? { ...cut, transition } : cut);
     },
     commitRange,
-    apply: (kind: 'cut' | 'speed', selection: ReviewAnchor) => commitRange(selection, null, kind),
-    canApply: (kind: 'cut' | 'speed', selection: ReviewAnchor) => !!candidate(kind, selection),
+    apply: (kind: RangeEditKind, selection: ReviewAnchor) => commitRange(selection, null, kind),
+    canApply: (kind: RangeEditKind, selection: ReviewAnchor) => !!candidate(kind, selection),
     setCutting: (value: boolean) => {
       setMode(value ? 'cut' : null);
     },
     select: (edit: ReviewEdit, context?: ReviewCommandContext) => {
+      if (workspaceMode !== 'advanced' && (edit.kind === 'freeze' || edit.kind === 'transition'))
+        return;
       if (!context) props.pause();
       setSelectedEditId(edit.id, context);
       props.setSelection(
@@ -200,7 +328,19 @@ export function useReviewEdits(props: {
     },
     toggle,
     remove: () => {
-      if (selected) return props.commit(selected, null);
+      if (!selected) return;
+      const rawSelected = props.edits.find((edit) => edit.id === selected.id) ?? selected;
+      const conflict = resolveQuickEditSimpleEditConflict({
+        mode: workspaceMode,
+        edits: props.edits,
+        before: rawSelected,
+        after: null,
+      });
+      if (conflict) {
+        reportConflict(conflict);
+        return Promise.resolve(false);
+      }
+      return props.commit(rawSelected, null);
     },
   };
 }

@@ -94,7 +94,10 @@ it('retains shared ready claims after partial publication and restart until clea
   await expect(beginReadyClaimPublication(f.root, journal(), false)).rejects.toThrow(
     'injected alias failure'
   );
-  expect((await readTargetReadyClaims(f.root, f.ready, ['shared-image'])).valid).toBe(false);
+  expect(await readTargetReadyClaims(f.root, f.ready, ['shared-image'])).toMatchObject({
+    valid: false,
+    invalidReason: 'opfs-incomplete-ready-index',
+  });
   fault.mockRestore();
   // No disposable process state participates in restart recovery.
   await prepareReadyClaimIndex(f.root, f.ready);
@@ -116,6 +119,17 @@ it('retains shared ready claims after partial publication and restart until clea
   unlink.mockRestore();
   await removeReadyJournalClaims(f.root, 'prepared');
   expect((await readTargetReadyClaims(f.root, f.ready, ['shared-image'])).assetIds.size).toBe(0);
+});
+
+it('identifies a ready journal that does not match its selected claim', async () => {
+  const f = await fixture();
+  await prepareReadyClaimIndex(f.root, f.ready);
+  await publish(f.root, f.ready, journal());
+  await write(f.ready, 'prepared', JSON.stringify(journal('other')));
+  expect(await readTargetReadyClaims(f.root, f.ready, ['shared-image'])).toMatchObject({
+    valid: false,
+    invalidReason: 'opfs-inconsistent-ready-claim',
+  });
 });
 
 it('refuses malformed legacy journals before completeness or destructive admission', async () => {

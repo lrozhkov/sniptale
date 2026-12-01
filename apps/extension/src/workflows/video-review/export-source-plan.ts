@@ -279,7 +279,8 @@ export function classifyReviewExportMagnification(args: {
   if (
     effective.zoomRegions.length ||
     args.advanced.clickAnimations?.some((c) => c.effect !== 'off') ||
-    effective.annotationEffects
+    effective.annotationEffects ||
+    effective.sourceStyles?.length
   )
     return 'unknown';
   try {

@@ -61,8 +61,8 @@ it.each([
   expect(mocks.promoteStoredItem).toHaveBeenCalledWith(target);
 });
 
-it('asks the sole exact editor to flush and promote', async () => {
-  const aggregate = { id: 'image-1', kind: 'image' as const };
+it('asks the sole exact editor to flush and promote without claiming exact stored media', async () => {
+  const aggregate = { id: 'video-1', kind: 'video-project' as const };
   const port = createPort((message, emit) => {
     const request = message as { requestId: string };
     queueMicrotask(() =>
@@ -73,7 +73,7 @@ it('asks the sole exact editor to flush and promote', async () => {
     { aggregate, documentId: 'document-1', port, senderUrl: 'editor-url' },
   ]);
 
-  await coordinateAggregatePromotion(aggregate);
+  await expect(coordinateAggregatePromotion(aggregate)).resolves.toBeUndefined();
 
   expect(port.postMessage).toHaveBeenCalledWith(
     expect.objectContaining({ aggregate, requestId: expect.any(String), type: 'promote' })

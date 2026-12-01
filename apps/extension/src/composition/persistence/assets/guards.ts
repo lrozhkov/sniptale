@@ -85,6 +85,18 @@ function isNullableString(value: unknown): value is string | null {
   return value === null || isString(value);
 }
 
+/** Immutable OPFS objects use a single filename component as their ID. */
+export function isAssetObjectName(name: string): boolean {
+  return (
+    name.length > 0 &&
+    name.isWellFormed() &&
+    !/[/\\]/u.test(name) &&
+    !name.includes(String.fromCharCode(0)) &&
+    name !== '.' &&
+    name !== '..'
+  );
+}
+
 export function parseAssetRef(value: unknown): AssetRef | null {
   if (!isRecord(value) || !isRecord(value['location'])) return null;
   const location = value['location'];

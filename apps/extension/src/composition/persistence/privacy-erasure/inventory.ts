@@ -40,6 +40,7 @@ export const LOCAL_EXTENSION_PAGE_STORAGE_KEYS = [
   'sniptale:trace:namespaces',
   'sniptale.gallery.filters',
   'sniptale.gallery.facet-disclosures',
+  'sniptale.gallery.caption-conflict-dismissed',
   'sniptale.context-menu.pending-layout',
 ] as const;
 

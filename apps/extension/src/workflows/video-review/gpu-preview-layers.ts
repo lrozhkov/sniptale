@@ -1,4 +1,4 @@
-import type { SceneSpotlightMaterialSource } from '../../features/video/composition/draw/spotlight-material';
+import type { SceneSpotlightGpuMaterialSource } from '../../features/video/composition/draw/spotlight-material';
 import { getCanvasPointsBounds } from '@sniptale/runtime-contracts/canvas-interactions';
 import { projectedOpening } from '../../features/video/composition/draw/spotlight';
 import type { VideoCompositionFrameSource } from '../../features/video/composition/draw/media-source';
@@ -49,13 +49,10 @@ import {
 } from '../../features/video/composition/draw/pointer-feedback';
 import { drawReviewKeys } from './render-key-animation';
 import { type createReviewAnnotationRenderer } from './annotation-renderer';
-import { drawReviewAnnotationText, reviewViewportAnnotationLayers } from './draw-annotation-text';
+import { drawReviewAnnotationText, reviewAnnotationLayers } from './draw-annotation-text';
 import type { ReviewAnnotationTextClip } from '../../features/video/review/annotation-effects/types';
-import {
-  reviewGpuAnnotationLayer,
-  reviewGpuAnnotationGroup,
-  reviewGpuAnnotationDensity,
-} from './gpu-preview-annotations';
+import type { ReviewTimeSegment } from '../../features/video/review/time-segment';
+import { reviewGpuAnnotationLayer, reviewGpuAnnotationDensity } from './gpu-preview-annotations';
 import { reviewSplitScreenAt, reviewSplitCameraStyle } from './camera-split-screen';
 import type { createWatermarkRenderer } from '../../features/video/composition/canvas/watermark';
 import type { PreviewScene, PreviewSceneDimensions } from './preview-scene';
@@ -64,6 +61,9 @@ import type { ReviewPresentedGeometry } from './gpu-preview-geometry';
 type Rect = { x: number; y: number; width: number; height: number };
 type Size = { width: number; height: number };
 const identity: QuickEditHomography = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+
+/** Ledger and texture cache role for the camera silhouette. */
+export const reviewGpuCameraMaskRole = 'preview-gpu-camera-mask';
 
 /** Existing camera capture authority lends pixels until GPU completion. */
 export interface ReviewGpuCamera {
@@ -82,7 +82,7 @@ export function createReviewGpuPrimitives(
     size: Size,
     paint: (context: CanvasRenderingContext2D) => void
   ) => RetainedRasterMaterialLease<HTMLCanvasElement>,
-  acquireSpotlight?: SceneSpotlightMaterialSource
+  acquireSpotlight?: SceneSpotlightGpuMaterialSource
 ) {
   const leases: { release(): void }[] = [];
   const raster = (role: string, size: Size, draw: (context: CanvasRenderingContext2D) => void) => {
@@ -163,6 +163,39 @@ function clipCroppedContent(
   context.beginPath();
   context.rect(visible.x, visible.y, visible.width, visible.height);
   context.clip();
+}
+
+function gpuAnnotationStack<T extends { instance: { order: number } }>(
+  layers: ReturnType<typeof reviewAnnotationLayers<T>>,
+  primitives: ReviewGpuPrimitives,
+  time: number,
+  plane: Size,
+  backing: Size,
+  textTarget: Size & { x?: number; y?: number },
+  logicalTarget: Rect,
+  packageLayer: (frame: T) => GpuPreviewLayer,
+  segments?: readonly ReviewTimeSegment[]
+) {
+  const stack: GpuPreviewLayer[] = [];
+  const textRun: ReviewAnnotationTextClip[] = [];
+  const flushText = () => {
+    if (!textRun.length) return;
+    const raster = primitives.raster('preview-gpu-annotation-text', backing, (context) => {
+      for (const clip of textRun)
+        drawReviewAnnotationText(context, clip, time, plane, textTarget, segments);
+    });
+    stack.push(texture(raster, logicalTarget));
+    textRun.length = 0;
+  };
+  for (const layer of layers) {
+    if (layer.kind === 'text') textRun.push(layer.clip);
+    else {
+      flushText();
+      stack.push(packageLayer(layer.frame));
+    }
+  }
+  flushText();
+  return stack;
 }
 
 /** Draw sharp authored content in the original plane; GPU alone applies camera projection. */
@@ -366,7 +399,18 @@ export async function reviewGpuContentLayers(args: {
       overflowLayers.add(layer);
     }
     flushClicks();
-    if (content.length) {
+    const lane = scene.annotationEffects?.lane;
+    const annotationSegments = scene.annotationEffects?.segments;
+    const nativeText = lane?.enabled ? (lane.textClips ?? []) : [];
+    const annotationTextTime = args.annotationTextTime ?? geometry.resultTime;
+    const contentAnnotations = reviewAnnotationLayers(
+      content,
+      nativeText,
+      annotationTextTime,
+      'content',
+      annotationSegments
+    );
+    if (contentAnnotations.length) {
       const mask = primitives.material(
         'preview-gpu-annotation-mask',
         JSON.stringify([dimensions.canonical, clip, base.sourceCrop, base.visibleVideoRect]),
@@ -391,16 +435,23 @@ export async function reviewGpuContentLayers(args: {
           ? { cache: { key: 'gallery-annotation-coverage', revision: mask.revision } }
           : {}),
       };
-      // Scene coverage applies to each draw, so overlapping edge pixels retain Canvas clip semantics.
-      contentLayers.push(
-        reviewGpuAnnotationGroup(
-          content.map((entry) => ({ ...entry, source: entry.source })),
-          base.videoRect,
-          dimensions.canonical,
-          geometry.inverse,
-          operationClip
-        )
-      );
+      // Scene coverage applies before projection, as in the Canvas content overlay.
+      const layers = gpuAnnotationStack(
+        contentAnnotations,
+        primitives,
+        annotationTextTime,
+        scene.source,
+        dimensions.canonical,
+        base.videoRect,
+        full,
+        (frame) => reviewGpuAnnotationLayer(frame, base.videoRect, frame.source),
+        annotationSegments
+      ).map((layer) => ({ ...layer, operationClip }));
+      contentLayers.push({
+        source: group(layers, { canonical: dimensions.canonical, backing: dimensions.canonical }),
+        rect: full,
+        inverse: geometry.inverse,
+      });
     }
     if (contentComments.length) {
       const raster = primitives.raster('preview-gpu-content', dimensions.canonical, (context) => {
@@ -434,41 +485,26 @@ export async function reviewGpuContentLayers(args: {
       });
       viewportLayers.push(texture(raster, full));
     }
-    const lane = scene.annotationEffects?.lane;
-    const annotationTextTime = args.annotationTextTime ?? geometry.resultTime;
-    const viewportAnnotations = reviewViewportAnnotationLayers(
+    const viewportAnnotations = reviewAnnotationLayers(
       viewport,
-      lane?.enabled && args.includeAnnotationText !== false ? (lane.textClips ?? []) : [],
-      annotationTextTime
+      args.includeAnnotationText !== false ? nativeText : [],
+      annotationTextTime,
+      'viewport',
+      annotationSegments
     );
-    const textRun: ReviewAnnotationTextClip[] = [];
-    const flushText = () => {
-      if (!textRun.length) return;
-      const raster = primitives.raster(
-        'preview-gpu-annotation-text',
+    viewportLayers.push(
+      ...gpuAnnotationStack(
+        viewportAnnotations,
+        primitives,
+        annotationTextTime,
+        dimensions.canonical,
         dimensions.backing,
-        (context) => {
-          for (const clip of textRun)
-            drawReviewAnnotationText(
-              context,
-              clip,
-              annotationTextTime,
-              dimensions.canonical,
-              dimensions.backing
-            );
-        }
-      );
-      viewportLayers.push(texture(raster, full));
-      textRun.length = 0;
-    };
-    for (const layer of viewportAnnotations) {
-      if (layer.kind === 'text') textRun.push(layer.clip);
-      else {
-        flushText();
-        viewportLayers.push(reviewGpuAnnotationLayer(layer.frame, full, layer.frame.source));
-      }
-    }
-    flushText();
+        dimensions.backing,
+        full,
+        (frame) => reviewGpuAnnotationLayer(frame, full, frame.source),
+        annotationSegments
+      )
+    );
     const sourceClip = args.sourceClip;
     return {
       contentLayers: sourceClip
@@ -534,11 +570,19 @@ function webcamLayers(
     );
     layers.push(texture(artwork, full));
   }
-  const mask = primitives.raster('preview-gpu-camera-mask', output, (context) => {
-    context.fillStyle = '#ffffff';
-    traceCameraShape(context, rect, appearance);
-    context.fill();
-  });
+  const mask = primitives.material(
+    reviewGpuCameraMaskRole,
+    JSON.stringify([rect, appearance.shape, appearance.roundness]),
+    output,
+    (context) => {
+      context.fillStyle = '#ffffff';
+      traceCameraShape(context, rect, appearance);
+      context.fill();
+    }
+  );
+  const maskCache = mask.revision
+    ? { cache: { key: reviewGpuCameraMaskRole, revision: mask.revision } }
+    : {};
   const inverse: QuickEditHomography = webcam.mirrored
     ? [-1, 0, rect.x * 2 + rect.width, 0, 1, 0, 0, 0, 1]
     : identity;
@@ -550,9 +594,12 @@ function webcamLayers(
   };
   if (webcam.mirrored) {
     // Mirroring affects video coordinates; the silhouette stays in the destination plane.
-    const masked = group([video, { ...texture(mask, full), blend: 'mask' }], dimensions);
+    const masked = group(
+      [video, { ...texture(mask.source, full), ...maskCache, blend: 'mask' }],
+      dimensions
+    );
     layers.push({ source: masked, rect: full, inverse: identity });
-  } else layers.push({ ...video, alphaMask: { source: mask, rect: full } });
+  } else layers.push({ ...video, alphaMask: { source: mask.source, rect: full, ...maskCache } });
   return layers;
 }
 
@@ -618,7 +665,14 @@ export function reviewGpuFinishLayers(args: {
       dimensions.backing,
       (context) => {
         for (const clip of finalText)
-          drawReviewAnnotationText(context, clip, args.resultTime, output, dimensions.backing);
+          drawReviewAnnotationText(
+            context,
+            clip,
+            args.resultTime,
+            output,
+            dimensions.backing,
+            scene.annotationEffects?.segments
+          );
       }
     );
     layers.push(texture(raster, full));
@@ -768,26 +822,35 @@ export function applyReviewGpuSpotlightFrames(args: {
   if (masked.length) {
     const masks = primitives.spotlight(output, masked);
     primitives.retain({ release: masks.dispose });
-    if (masks.radius > 0) {
-      const source = group(layers.slice(), dimensions);
-      const blur = group(
-        [
-          { source, rect: full, inverse: identity, blur: masks.radius },
-          {
-            ...texture(masks.blur, full),
-            ...(masks.cache ? { cache: masks.cache.blur } : {}),
-            blend: 'mask',
-          },
-        ],
-        dimensions
-      );
-      layers.push({ source: blur, rect: full, inverse: identity });
-    }
-    if (masked.some((frame) => frame.dim > 0))
+    if ('kind' in masks) {
       layers.push({
-        ...texture(masks.dim, full),
+        source: masks.dim,
+        rect: full,
+        inverse: identity,
         ...(masks.cache ? { cache: masks.cache.dim } : {}),
       });
+    } else {
+      if (masks.radius > 0) {
+        const source = group(layers.slice(), dimensions);
+        const blur = group(
+          [
+            { source, rect: full, inverse: identity, blur: masks.radius },
+            {
+              ...texture(masks.blur, full),
+              ...(masks.cache ? { cache: masks.cache.blur } : {}),
+              blend: 'mask',
+            },
+          ],
+          dimensions
+        );
+        layers.push({ source: blur, rect: full, inverse: identity });
+      }
+      if (masked.some((frame) => frame.dim > 0))
+        layers.push({
+          ...texture(masks.dim, full),
+          ...(masks.cache ? { cache: masks.cache.dim } : {}),
+        });
+    }
   }
   return group(layers, dimensions);
 }
