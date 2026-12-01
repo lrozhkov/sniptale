@@ -140,7 +140,11 @@ type ReviewStageProps = {
       }
     | undefined;
   outerFadePlan?: PresentationSequencePlan | undefined;
-  watermark?: Omit<Parameters<typeof ReviewWatermarkOverlay>[0], 'output'> | undefined;
+  watermark?:
+    | (Omit<Parameters<typeof ReviewWatermarkOverlay>[0], 'output'> & {
+        pending?: boolean | undefined;
+      })
+    | undefined;
   keyCues?: readonly import('../../features/video/review/key-animation').ReviewKeyCue[] | undefined;
   clickCues?: readonly ReviewClickCue[] | undefined;
   webcam?: ReviewWebcamStageBinding | undefined;
@@ -607,7 +611,7 @@ export function ReviewStage(props: ReviewStageProps) {
               ) : null}
               {props.watermark && (
                 <ReviewWatermarkOverlay
-                  {...props.watermark}
+                  {...reviewWatermarkOverlayProps(props.watermark)}
                   output={watermarkOutput}
                   manual={manual ? presentation.watermarkManual : undefined}
                 />
@@ -1132,6 +1136,11 @@ function ReviewStageComments(props: {
       onMove={props.comments.onMove}
     />
   );
+}
+
+function reviewWatermarkOverlayProps(watermark: NonNullable<ReviewStageProps['watermark']>) {
+  const { pending: _pending, ...overlay } = watermark;
+  return overlay;
 }
 
 function reviewBackgroundPlaneProps(props: ReviewStageProps) {

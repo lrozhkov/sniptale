@@ -77,6 +77,7 @@ vi.mock('./watermark-overlay', () => ({
       data-width={props.output.width}
       data-height={props.output.height}
       data-editable={String(props.editable)}
+      data-has-pending={String('pending' in props)}
     />
   ),
 }));
@@ -1143,7 +1144,7 @@ it('keeps the native video node mounted while switching all scene pixels to mana
   expect(waiting.parentElement!.style.opacity).toBe('');
   presentation.ready = true;
   const managed = renderStage(props).video;
-  expect(presentation.input.mock.lastCall?.[0].backgroundPending).toBe(true);
+  expect(presentation.input.mock.lastCall?.[0].assetsPending).toBe(true);
   expect(managed).toBe(original);
   expect(managed.parentElement!.style.opacity).toBe('0');
   expect(host.querySelector('[data-ui="blackout-proof"]')).toBeNull();
@@ -1155,6 +1156,47 @@ it('keeps the native video node mounted while switching all scene pixels to mana
   expect(renderStage(props).video).toBe(original);
   expect(original.parentElement!.style.opacity).toBe('');
   expect(host.querySelector('[data-ui="blackout-proof"]')).not.toBeNull();
+});
+
+it('shares the manual preview wait for background and watermark publication', () => {
+  const watermark = {
+    settings: {
+      ...createQuickEditWatermark(''),
+      mode: 'image' as const,
+      image: {
+        assetId: 'project-asset:watermark-png',
+        width: 64,
+        height: 64,
+        size: 0.2,
+        opacity: 1,
+      },
+    },
+    editable: false,
+    onPreview: vi.fn(),
+    onChange: vi.fn(),
+    onError: vi.fn(),
+  };
+  renderStage({
+    scene: { background: disabled, camera: identity },
+    backgroundPending: false,
+    watermark: { ...watermark, pending: true },
+  });
+  expect(presentation.input.mock.lastCall?.[0].assetsPending).toBe(true);
+  expect(
+    host.querySelector<HTMLElement>('[data-ui="watermark-proof"]')?.dataset['hasPending']
+  ).toBe('false');
+  renderStage({
+    scene: { background: disabled, camera: identity },
+    backgroundPending: false,
+    watermark: { ...watermark, pending: false },
+  });
+  expect(presentation.input.mock.lastCall?.[0].assetsPending).toBe(false);
+  renderStage({
+    scene: { background: disabled, camera: identity },
+    backgroundPending: true,
+    watermark: { ...watermark, pending: false },
+  });
+  expect(presentation.input.mock.lastCall?.[0].assetsPending).toBe(true);
 });
 
 it('preserves paused exposure and marks pointer gestures for selected-quality rendering', async () => {

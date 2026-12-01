@@ -51,7 +51,9 @@ type PresentationProps = {
   source: ReviewSource;
   scene?: ReviewStageScene;
   outerFadePlan?: PreviewInput['scene']['outerFadePlan'];
-  watermark?: { settings?: PreviewInput['scene']['watermark'] } | undefined;
+  watermark?:
+    | { settings?: PreviewInput['scene']['watermark']; pending?: boolean | undefined }
+    | undefined;
   webcam?: PreviewInput['webcam'];
   comments?: {
     items: readonly CanvasComment[];
@@ -193,7 +195,7 @@ export function useStagePresentation(
       : {}),
     ...(props.readAsset ? { readAsset: props.readAsset } : {}),
     sourceFrameRate: props.preview?.sourceFrameRate,
-    backgroundPending: props.backgroundPending,
+    assetsPending: Boolean(props.backgroundPending || props.watermark?.pending),
     scene: stagePresentationScene(props),
     canonical: watermarkOutput,
     css: size,

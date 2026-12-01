@@ -39,7 +39,8 @@ export interface PresentationInput {
   /** Originating session resources are read within the existing prepare transaction. */
   readAsset?: (reference: string, signal: AbortSignal) => Promise<Blob | null>;
   sourceFrameRate?: number | undefined;
-  backgroundPending?: boolean | undefined;
+  /** Attached scene assets (background or watermark) are still publishing. */
+  assetsPending?: boolean | undefined;
   scene: Scene;
   canonical: Size;
   css: Size;
@@ -177,7 +178,7 @@ export function resolvePresentationDescription(
     input.cut?.edits.filter(
       (edit) => edit.kind === 'transition' || (edit.kind === 'cut' && edit.transition)
     ),
-    input.backgroundPending,
+    Boolean(input.assetsPending),
     input.playing,
     input.deferFrames,
     interacting,

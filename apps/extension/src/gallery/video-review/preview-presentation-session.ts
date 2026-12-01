@@ -587,7 +587,7 @@ class ManualPresentationSession {
     if (position && (!position.source || position.resultTime === null))
       throw new PendingPresentation();
     if (this.contextLost) throw new Error('Preview context lost');
-    if (this.latest().input.backgroundPending) throw new PendingPresentation();
+    if (this.latest().input.assetsPending) throw new PendingPresentation();
     const rendererPreference = request.scene.renderer ?? 'gpu';
     if (this.rendererPreference !== rendererPreference) {
       // The presentation scheduler drains the previous render before preparing this scene.
@@ -680,7 +680,7 @@ class ManualPresentationSession {
       input.webcam !== undefined ||
       previous.scene.webcam?.enabled ||
       next.scene.webcam?.enabled ||
-      input.backgroundPending ||
+      input.assetsPending ||
       this.rendererPreference !== 'gpu' ||
       (previous.renderer ?? 'gpu') !== 'gpu' ||
       (next.renderer ?? 'gpu') !== 'gpu' ||

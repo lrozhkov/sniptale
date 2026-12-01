@@ -20,6 +20,7 @@ import { REVIEW_KEY_DEFAULT } from '../../features/video/project/action-feedback
 import { REVIEW_CLICK_DEFAULT } from '../../features/video/review/advanced/click-animation';
 import { createNeutralPresentationSettings } from '../../features/video/review/advanced/presentation';
 import { planReviewPresentationSequence } from '../../features/video/review/presentation-sequence';
+import { createQuickEditWatermark } from '../../features/video/project/scene/watermark';
 import { ReviewStagePresentationFeedback } from './stage-presentation';
 
 const io = vi.hoisted(() => ({
@@ -887,7 +888,7 @@ it('waits for attached background publication and resumes the same paused frame 
   const front = props.host.current!.firstElementChild;
   props = {
     ...props,
-    backgroundPending: true,
+    assetsPending: true,
     scene: {
       ...props.scene,
       background: {
@@ -904,12 +905,115 @@ it('waits for attached background publication and resumes the same paused frame 
   expect(io.prepare).toHaveBeenCalledOnce();
   expect(result.status.phase).toBe('pending');
   expect(props.host.current!.firstElementChild).toBe(front);
-  props = { ...props, backgroundPending: false };
+  props = { ...props, assetsPending: false };
   await render();
   await step(100);
   expect(io.prepare).toHaveBeenCalledTimes(2);
   expect(result.status.phase).toBe('ready');
   expect(props.video.current!.currentTime).toBe(1.234567);
+});
+
+it('keeps the paused frame until the watermark image is published and then renders it', async () => {
+  showReadout = true;
+  const phases: string[] = [];
+  let published = false;
+  const defaultPrepare = io.prepare.getMockImplementation()!;
+  io.prepare.mockImplementation((scene, dimensions, signal) => {
+    if (scene.watermark?.mode === 'image' && !published) {
+      return Promise.reject(new Error('asset-missing'));
+    }
+    return defaultPrepare(scene, dimensions, signal);
+  });
+  props = {
+    ...props,
+    onStatistics: (status) => phases.push(status.phase),
+  };
+  await render();
+  await step(0);
+  const front = props.host.current!.firstElementChild;
+  expect(result.status.phase).toBe('ready');
+
+  props = {
+    ...props,
+    assetsPending: true,
+    scene: {
+      ...props.scene,
+      watermark: {
+        ...createQuickEditWatermark(''),
+        mode: 'image',
+        image: {
+          assetId: 'project-asset:watermark-png',
+          width: 64,
+          height: 64,
+          size: 0.2,
+          opacity: 1,
+        },
+      },
+    },
+  };
+  await render();
+  await step(50);
+  expect(io.prepare).toHaveBeenCalledOnce();
+  expect(result.status.phase).toBe('pending');
+  expect(props.host.current!.firstElementChild).toBe(front);
+  expect(phases).not.toContain('failed');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).toBeNull();
+
+  published = true;
+  props = { ...props, assetsPending: false };
+  await render();
+  await step(100);
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(result.status.phase).toBe('ready');
+  expect(phases).not.toContain('failed');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).toBeNull();
+  expect(props.video.current!.currentTime).toBe(1.234567);
+});
+
+it('surfaces terminal watermark asset unavailability when not pending and recovers on explicit retry', async () => {
+  showReadout = true;
+  let available = false;
+  const defaultPrepare = io.prepare.getMockImplementation()!;
+  io.prepare.mockImplementation((scene, dimensions, signal) => {
+    if (scene.watermark?.mode === 'image' && !available) {
+      return Promise.reject(new Error('asset-missing'));
+    }
+    return defaultPrepare(scene, dimensions, signal);
+  });
+  await render();
+  await step(0);
+  expect(result.status.phase).toBe('ready');
+
+  props = {
+    ...props,
+    assetsPending: false,
+    scene: {
+      ...props.scene,
+      watermark: {
+        ...createQuickEditWatermark(''),
+        mode: 'image',
+        image: {
+          assetId: 'project-asset:missing-watermark',
+          width: 64,
+          height: 64,
+          size: 0.2,
+          opacity: 1,
+        },
+      },
+    },
+  };
+  await render();
+  await step(50);
+  expect(io.prepare).toHaveBeenCalledTimes(2);
+  expect(result.status.phase).toBe('failed');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).not.toBeNull();
+
+  available = true;
+  act(() => result.retry());
+  await step(100);
+  expect(io.prepare).toHaveBeenCalledTimes(3);
+  expect(result.status.phase).toBe('ready');
+  expect(host.querySelector('[data-ui="gallery.videoReview.previewFailure"]')).toBeNull();
 });
 
 it('does not publish again when persistence only reorders scene properties', async () => {
