@@ -83,6 +83,17 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     ],
   },
   {
+    owner: 'gallery-trash-purge-admission',
+    productionFile: 'apps/extension/src/workflows/media-hub/trash.ts',
+    allowCrossOwner: true,
+    reason: 'Trash cleanup rechecks lifecycle after restore and source identity after replacement.',
+    testFiles: [
+      'apps/extension/src/workflows/media-hub/trash.test.ts',
+      'apps/extension/src/composition/persistence/library-lifecycle/trash.test.ts',
+      'apps/extension/src/composition/persistence/media-library/delete-cascade.test.ts',
+    ],
+  },
+  {
     owner: 'native-database-migrations',
     productionFile:
       'apps/extension/src/composition/persistence/infrastructure/indexed-db/database-migrations.ts',

@@ -47,6 +47,9 @@ import {
   MEDIA_SOURCE_INDEX_KEY_PATHS,
   RETENTION_CLASS_INDEX,
   REVIEW_WORKSPACE_FORMAT_INDEX,
+  TRASHED_AT_INDEX,
+  TRASHED_AT_INDEX_KEY_PATHS,
+  TRASHED_AT_STORES,
   RETENTION_CLASS_KEY_PATH,
   RETENTION_CLASS_STORES,
   PROJECT_ASSETS_STORE,
@@ -1603,6 +1606,49 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
     ],
     diagnostic: 'Mixed timeline batch history stores are unavailable.',
   }),
+  {
+    fromDatabaseVersion: 92,
+    toDatabaseVersion: 93,
+    domainVersions: [
+      { domainId: 'mediaLibrary', from: 64, to: 65 },
+      { domainId: 'videoProjects', from: 20, to: 21 },
+    ],
+    stores: TRASHED_AT_STORES,
+    risk: 'additive',
+    backupCoverage: 'none',
+    async estimateAdditionalBytes(source) {
+      if (!source) throw new Error('Trash index migration requires a source database.');
+      let bytes = 64 * 1024;
+      for (const name of TRASHED_AT_STORES) {
+        let store;
+        try {
+          store = source.transaction(name, 'readonly').store;
+        } catch (error) {
+          // Older beta sources predate some workspace stores created in earlier steps.
+          if (error instanceof DOMException && error.name === 'NotFoundError') continue;
+          throw error;
+        }
+        const count = await store.count?.();
+        if (count === undefined || !Number.isSafeInteger(count) || count < 0)
+          throw new Error('Trash index store count is invalid.');
+        bytes += count * 2048;
+      }
+      if (!Number.isSafeInteger(bytes)) throw new Error('Trash index size is invalid.');
+      return bytes;
+    },
+    migrate(_db, transaction) {
+      for (const name of TRASHED_AT_STORES) {
+        const store = transaction.objectStore(name);
+        if (!store.createIndex) throw new Error('Trash index creation is unavailable.');
+        if (!store.indexNames?.contains(TRASHED_AT_INDEX))
+          store.createIndex(TRASHED_AT_INDEX, TRASHED_AT_INDEX_KEY_PATHS[name]);
+      }
+      return undefined;
+    },
+    validate(db) {
+      return requireMigrationStores(db, TRASHED_AT_STORES, 'Trash index stores are unavailable.');
+    },
+  },
 ];
 
 function projectPrototypeAnimationPreferences(value: unknown) {

@@ -9,14 +9,19 @@ import { MediaLibraryDeleteError } from '../../composition/persistence/media-lib
 
 const mocks = vi.hoisted(() => ({
   media: vi.fn(),
+  fullMedia: vi.fn(),
   prepare: vi.fn(),
   move: vi.fn(),
   restore: vi.fn(),
   quickEdits: vi.fn(),
+  fullQuickEdits: vi.fn(),
+  images: vi.fn(),
+  fullImages: vi.fn(),
   deleteImageProject: vi.fn(),
   deleteQuickEdit: vi.fn(),
   renameQuickEdit: vi.fn(),
   videos: vi.fn(),
+  fullVideos: vi.fn(),
   scenarios: vi.fn(),
   scenarioHeads: vi.fn(),
   readScenario: vi.fn(),
@@ -44,10 +49,14 @@ vi.mock('../sync-transfer/editing-admission', () => ({
   runWithNativePublicationResources: mocks.prepare,
 }));
 vi.mock('../../composition/persistence/review-workspaces/summaries', () => ({
-  listVideoWorkspaceSummaries: mocks.quickEdits,
+  listVideoWorkspaceSummaries: mocks.fullQuickEdits,
+  listTrashedVideoWorkspaceSummaries: mocks.quickEdits,
 }));
 vi.mock('../../composition/persistence/image-workspaces/read', () => ({
-  listImageWorkspaceProjectSummaries: vi.fn().mockResolvedValue([]),
+  listImageWorkspaceProjectSummaries: mocks.fullImages,
+}));
+vi.mock('../../composition/persistence/image-workspaces/trash-queries', () => ({
+  listTrashedImageWorkspaceProjects: mocks.images,
 }));
 vi.mock('../../composition/persistence/image-aggregates', () => ({
   deleteImageWorkspaceProject: mocks.deleteImageProject,
@@ -64,7 +73,8 @@ vi.mock('../../composition/persistence/library-lifecycle/trash', () => ({
   StaleTrashItemError: class extends Error {},
 }));
 vi.mock('../../composition/persistence/media-library/index', () => ({
-  listMediaLibrary: mocks.media,
+  listMediaLibrary: mocks.fullMedia,
+  listTrashedMediaLibrary: mocks.media,
   deleteMediaLibraryAsset: mocks.purgeMedia,
 }));
 vi.mock('../../composition/persistence/media-library/index.library.ts', async (importOriginal) => ({
@@ -76,7 +86,8 @@ vi.mock('../../composition/persistence/media-library/index.library.ts', async (i
   listCollectableProjectOriginalIds: mocks.collectableOriginals,
 }));
 vi.mock('../../composition/persistence/projects', () => ({
-  listVideoProjectEntries: mocks.videos,
+  listVideoProjectEntries: mocks.fullVideos,
+  listTrashedVideoProjectEntries: mocks.videos,
 }));
 vi.mock('../../composition/persistence/scenario/projects', () => ({
   listScenarioProjectEntries: mocks.scenarios,
@@ -117,6 +128,7 @@ beforeEach(() => {
   mocks.media.mockResolvedValue([]);
   mocks.collectableOriginals.mockResolvedValue([]);
   mocks.quickEdits.mockResolvedValue([]);
+  mocks.images.mockResolvedValue([]);
   mocks.deleteQuickEdit.mockResolvedValue('source');
   mocks.videos.mockResolvedValue([]);
   mocks.scenarios.mockResolvedValue([]);
@@ -985,4 +997,109 @@ it('retains the revisioned Quick Edit writer behind publication admission', asyn
   expect(mocks.renameQuickEdit).not.toHaveBeenCalled();
   await renameQuickEditProject('review', 3, 'New name');
   expect(mocks.renameQuickEdit).toHaveBeenCalledExactlyOnceWith('review', 3, 'New name');
+});
+
+it('routes auto-cleanup through indexed Trash readers with exact cutoff and signal without full scans', async () => {
+  const abort = new AbortController();
+  const now = 10 * 86_400_000;
+  const cutoff = now - 7 * 86_400_000;
+  mocks.media.mockResolvedValueOnce([
+    { id: 'media-zero', originalSaveId: 'save-0', lifecycle: { trashedAt: 0 } },
+    { id: 'media-cutoff', lifecycle: { trashedAt: cutoff } },
+  ]);
+  mocks.videos.mockResolvedValueOnce([{ id: 'video-cutoff', lifecycle: { trashedAt: cutoff } }]);
+  mocks.quickEdits.mockResolvedValueOnce([
+    { aggregateId: 'qe-zero', revision: 2, lifecycle: { trashedAt: 0 } },
+  ]);
+  mocks.images.mockResolvedValueOnce([
+    {
+      aggregateId: 'img-cutoff',
+      revision: 3,
+      lifecycle: { updatedAt: 55, trashedAt: cutoff },
+    },
+  ]);
+  mocks.deleteImageProject.mockResolvedValueOnce('img-source');
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 7 },
+      now,
+      abort.signal
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.fullMedia).not.toHaveBeenCalled();
+  expect(mocks.fullVideos).not.toHaveBeenCalled();
+  expect(mocks.fullQuickEdits).not.toHaveBeenCalled();
+  expect(mocks.fullImages).not.toHaveBeenCalled();
+  expect(mocks.scenarios).not.toHaveBeenCalled();
+
+  expect(mocks.media).toHaveBeenCalledExactlyOnceWith({
+    includeProjectRetained: true,
+    includeThumbnailPresence: false,
+    maxTrashedAt: cutoff,
+    signal: abort.signal,
+  });
+  expect(mocks.videos).toHaveBeenCalledExactlyOnceWith({
+    maxTrashedAt: cutoff,
+    signal: abort.signal,
+  });
+  expect(mocks.quickEdits).toHaveBeenCalledExactlyOnceWith({
+    maxTrashedAt: cutoff,
+    signal: abort.signal,
+  });
+  expect(mocks.images).toHaveBeenCalledExactlyOnceWith({
+    maxTrashedAt: cutoff,
+    signal: abort.signal,
+  });
+
+  expect(mocks.deleteVideo).toHaveBeenCalledExactlyOnceWith('video-cutoff', {
+    preserveExports: true,
+    releaseUnclaimedOriginal: true,
+  });
+  expect(mocks.deleteQuickEdit).toHaveBeenCalledExactlyOnceWith('qe-zero', 2);
+  expect(mocks.deleteImageProject).toHaveBeenCalledExactlyOnceWith('img-cutoff', 3, 55);
+  expect(mocks.deleteMedia.mock.calls).toEqual([
+    [
+      ['media-zero'],
+      undefined,
+      {
+        automaticTrashAdmission: { trashedAt: 0, originalSaveId: 'save-0' },
+        onCommittedDelete: expect.any(Function),
+      },
+    ],
+    [
+      ['media-cutoff'],
+      undefined,
+      {
+        automaticTrashAdmission: { trashedAt: cutoff, originalSaveId: undefined },
+        onCommittedDelete: expect.any(Function),
+      },
+    ],
+  ]);
+});
+
+it('handles cancellation during initial indexed Trash reads cleanly while propagating real read errors', async () => {
+  const abort = new AbortController();
+  mocks.media.mockImplementationOnce(async () => {
+    abort.abort();
+    throw new DOMException('Aborted', 'AbortError');
+  });
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000,
+      abort.signal
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+  expect(mocks.guard).not.toHaveBeenCalled();
+
+  mocks.videos.mockRejectedValueOnce(new Error('IndexedDB trashedAt read failed'));
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).rejects.toThrow('IndexedDB trashedAt read failed');
 });

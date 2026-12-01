@@ -11,8 +11,8 @@ import {
   type StoredImageWorkspaceEntry,
 } from '../image-workspaces';
 import { readStoredImageWorkspace } from '../image-workspaces/read';
-import { getMediaThumbnail, listMediaLibrary } from '../media-library';
-import { listVideoProjectEntries } from '../projects';
+import { getMediaThumbnail, listMediaLibrary, listTrashedMediaLibrary } from '../media-library';
+import { listTrashedVideoProjectEntries, listVideoProjectEntries } from '../projects';
 import {
   listCommittedScenarioTrashHeads,
   listScenarioAssets,
@@ -71,6 +71,15 @@ async function measureLibraryStorageUsage(
     options.signal?.throwIfAborted();
     turnStarted = performance.now();
   };
+  const mediaRead = trashOnly
+    ? listTrashedMediaLibrary({
+        includeProjectRetained: true,
+        ...(options.signal ? { signal: options.signal } : {}),
+      })
+    : listMediaLibrary({ includeProjectRetained: true });
+  const videoProjectRead = trashOnly
+    ? listTrashedVideoProjectEntries(options.signal ? { signal: options.signal } : {})
+    : listVideoProjectEntries();
   const scenarioRead = trashOnly
     ? listCommittedScenarioTrashHeads().then((heads) => ({ kind: 'heads' as const, heads }))
     : listScenarioProjectEntries().then((entries) => ({ kind: 'entries' as const, entries }));
@@ -82,8 +91,8 @@ async function measureLibraryStorageUsage(
     fullPresentations,
     assetAuthority,
   ] = await Promise.all([
-    listMediaLibrary({ includeProjectRetained: true }),
-    listVideoProjectEntries(),
+    mediaRead,
+    videoProjectRead,
     scenarioRead,
     trashOnly
       ? Promise.resolve<StoredImageWorkspaceEntry[] | null>(null)

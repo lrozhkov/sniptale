@@ -8,6 +8,7 @@ import {
   STORE_NAME,
   PROJECT_ASSETS_STORE,
   PROJECT_EXPORTS_STORE,
+  TRASHED_AT_INDEX,
 } from '../infrastructure/indexed-db/core';
 import { parseMediaLibraryEntry } from '../media-library/read-guards';
 import { parseRecordingEntry } from '../recordings/index.guards';
@@ -177,6 +178,46 @@ export async function listVideoWorkspaceSummaries(): Promise<VideoWorkspaceSumma
   });
 }
 
+/** Read only trashed Quick Edit project summaries via the sparse project.lifecycle.trashedAt index. */
+export async function listTrashedVideoWorkspaceSummaries(
+  options: { maxTrashedAt?: number; signal?: AbortSignal } = {}
+): Promise<VideoWorkspaceSummary[]> {
+  options.signal?.throwIfAborted();
+  const range = getTrashIndexRange(options.maxTrashedAt);
+  if (!range) return [];
+  const db = await initDB();
+  options.signal?.throwIfAborted();
+  const tx = db.transaction(
+    [
+      VIDEO_WORKSPACES_STORE,
+      MEDIA_LIBRARY_STORE,
+      STORE_NAME,
+      PROJECT_ASSETS_STORE,
+      PROJECT_EXPORTS_STORE,
+    ],
+    'readonly'
+  );
+  const summaries = await readUntilIndexedDbTransactionEnds(tx, async () => {
+    const heads = await tx
+      .objectStore(VIDEO_WORKSPACES_STORE)
+      .index(TRASHED_AT_INDEX)
+      .getAll(range);
+    options.signal?.throwIfAborted();
+    const summarized = await Promise.all(heads.map((head) => summarizeHead(tx, head)));
+    return summarized.filter((summary): summary is VideoWorkspaceSummary => {
+      const trashedAt = summary?.lifecycle.trashedAt;
+      return (
+        summary !== null &&
+        summary.unavailableReason !== 'invalid-workspace' &&
+        trashedAt !== undefined &&
+        (options.maxTrashedAt === undefined || trashedAt <= options.maxTrashedAt)
+      );
+    });
+  });
+  options.signal?.throwIfAborted();
+  return summaries;
+}
+
 /** Finds saved, active projects whose main source is the original selected in Gallery. */
 export async function listVideoProjectsForEditing(
   mediaId: string
@@ -216,3 +257,4 @@ export async function listVideoProjectsForEditing(
     .sort((first, second) => second.updatedAt - first.updatedAt);
 }
 import { readUntilIndexedDbTransactionEnds } from '../infrastructure/indexed-db/transaction';
+import { getTrashIndexRange } from '../infrastructure/indexed-db/read-primitives';

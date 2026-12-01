@@ -1,6 +1,7 @@
 import { imageAppV54Fixture } from './fixtures/image-app-v54';
 import { imageAppV55Fixture } from './fixtures/image-app-v55';
 import { betaV59Fixture } from './fixtures/beta-v59';
+import { betaV92Fixture } from './fixtures/beta-v92';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { SUPPORTED_BETA_DATABASE_FIXTURES } from './fixtures';
@@ -272,6 +273,54 @@ it('admits mixed timeline batch history with a metadata-only upgrade from databa
     domainVersions: [{ domainId: 'mediaLibrary', from: 63, to: 64 }],
     toDatabaseVersion: 92,
   });
+});
+
+it('admits sparse trashedAt indexes across canonical Trash root stores from database 92', async () => {
+  const source = betaV92Fixture;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 93);
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: {
+      ...source.indexes,
+      media_library: [...source.indexes.media_library, 'trashedAt'],
+      video_projects: [...source.indexes.video_projects, 'trashedAt'],
+      image_workspaces: [...source.indexes.image_workspaces, 'trashedAt'],
+      video_workspaces: [...source.indexes.video_workspaces, 'trashedAt'],
+    },
+    domainVersions: {
+      ...source.domainVersions,
+      mediaLibrary: 65,
+      videoProjects: 21,
+    },
+  });
+  expect(buildDatabaseMigrationPlan(93, 92)).toBeNull();
+  const migration = DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 92)!;
+  expect(migration).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['media_library', 'video_projects', 'image_workspaces', 'video_workspaces'],
+    domainVersions: [
+      { domainId: 'mediaLibrary', from: 64, to: 65 },
+      { domainId: 'videoProjects', from: 20, to: 21 },
+    ],
+    toDatabaseVersion: 93,
+  });
+  await expect(
+    migration.estimateAdditionalBytes({
+      transaction() {
+        throw new DOMException('Missing old workspace store', 'NotFoundError');
+      },
+    })
+  ).resolves.toBe(64 * 1024);
+  await expect(
+    migration.estimateAdditionalBytes({
+      transaction() {
+        throw new DOMException('Storage unavailable', 'InvalidStateError');
+      },
+    })
+  ).rejects.toMatchObject({ name: 'InvalidStateError' });
 });
 
 it('pins the complete released beta fixture to the database and domain registries', () => {
@@ -602,7 +651,7 @@ it('adds empty capture and native revision stores without rewriting version 39 r
   expect(
     PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'videoProjects')
   ).toMatchObject({
-    schemaVersion: 20,
+    schemaVersion: 21,
     stores: expect.arrayContaining([
       { storeName: 'video_project_revisions', dataClass: 'durable-authority' },
     ]),

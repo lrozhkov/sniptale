@@ -1,5 +1,5 @@
 import './fake-indexed-db.test-support';
-import { IDBFactory, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
+import { IDBFactory, IDBIndex, IDBKeyRange, IDBObjectStore } from 'fake-indexeddb';
 import { openDB, type IDBPDatabase } from 'idb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -8,6 +8,7 @@ import {
   DB_NAME,
   DB_VERSION,
   EXPECTED_STORES,
+  IMAGE_WORKSPACES_STORE,
   MEDIA_LIBRARY_STORE,
   MEDIA_PROJECT_ASSET_SOURCE_INDEX,
   MEDIA_RECORDING_SOURCE_INDEX,
@@ -15,6 +16,9 @@ import {
   RETENTION_CLASS_INDEX,
   REVIEW_WORKSPACE_FORMAT_INDEX,
   RETENTION_CLASS_STORES,
+  THUMBNAILS_STORE,
+  TRASHED_AT_INDEX,
+  TRASHED_AT_STORES,
   PROJECT_ASSETS_STORE,
   AGGREGATE_PRESENTATIONS_STORE,
   VIDEO_PROJECTS_STORE,
@@ -54,6 +58,8 @@ import {
 } from './schema-contracts.ts';
 import { executeDatabaseUpgrade, handleDatabaseUpgrade } from './upgrade/core.ts';
 import { MemoryDirectoryHandle } from '../../assets/opfs-store.test-support';
+import { createPersistedEditorDocumentFixture } from '../../document-assets/test-support';
+import { createEditorDocumentFixture } from '../../../../editor/document/page-session/document.test-support';
 import {
   createMediaLibraryEntry,
   createVideoProjectEntryWithMediaClip,
@@ -61,6 +67,7 @@ import {
 
 const SOURCE_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
 const DRAFT_INDEX_BYTES_WITH_ONE_MEDIA_ROW = 66 * 1024;
+const TRASH_INDEX_BYTES_WITH_TWO_SEEDED_ROWS = 68 * 1024;
 
 const SEEDED_STORES = [
   STORE_NAME,
@@ -226,7 +233,8 @@ async function seedDatabaseVersion(
     | 88
     | 89
     | 90
-    | 91,
+    | 91
+    | 92,
   domainVersions: Readonly<Record<string, number>>,
   advancedSchemaVersion: 36 | 37 | 38 | 39 | 40 | 41 | 42 | 43 | 44 | 45 | 46
 ): Promise<void> {
@@ -234,6 +242,9 @@ async function seedDatabaseVersion(
     upgrade(database, oldVersion, newVersion, transaction) {
       handleDatabaseUpgrade(database, oldVersion, newVersion, transaction);
       const media = transaction.objectStore(MEDIA_LIBRARY_STORE);
+      if (version < 93)
+        for (const name of TRASHED_AT_STORES)
+          transaction.objectStore(name).deleteIndex(TRASHED_AT_INDEX);
       if (version < 88)
         transaction.objectStore(VIDEO_WORKSPACES_STORE).deleteIndex(REVIEW_WORKSPACE_FORMAT_INDEX);
       if (version < 87)
@@ -302,7 +313,7 @@ async function loadFreshAdmission() {
 }
 
 interface AdmissionFenceCase {
-  sourceVersion: 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 90 | 91;
+  sourceVersion: 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 90 | 91 | 92;
   sourceDomainVersions: Readonly<Record<string, number>>;
   sourceMediaLibraryVersion: number;
   abortedTargetVersion: number;
@@ -331,7 +342,10 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
     databaseVersion: config.sourceVersion,
     requiredBytes:
       config.requiredBytesToCurrent +
-      (config.sourceVersion === 90 || config.sourceVersion === 91 ? 0 : 582 * 1024),
+      TRASH_INDEX_BYTES_WITH_TWO_SEEDED_ROWS +
+      (config.sourceVersion === 90 || config.sourceVersion === 91 || config.sourceVersion === 92
+        ? 0
+        : 582 * 1024),
     status: 'insufficient-space',
     targetDatabaseVersion: DB_VERSION,
   });
@@ -393,7 +407,7 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
   expect(afterRetry.storeNames).toEqual([...EXPECTED_STORES].sort());
   expect(afterRetry.contracts).toEqual(expect.arrayContaining([...CURRENT_SCHEMA_CONTRACTS]));
   expect(afterRetry.contracts).toHaveLength(CURRENT_SCHEMA_CONTRACTS.length);
-  expect(afterRetry.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 64 });
+  expect(afterRetry.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 65 });
   expect(afterRetry.serialized).toBe(before.serialized);
   expect(afterRetry.stores).toEqual(before.stores);
 
@@ -405,7 +419,7 @@ async function runAdmissionFenceLifecycle(config: AdmissionFenceCase): Promise<v
 }
 
 async function expectOlderReaderRefusesDatabase(
-  readerVersion: 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 88 | 89 | 90 | 91,
+  readerVersion: 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | 80 | 81 | 82 | 83 | 88 | 89 | 90 | 91 | 92,
   actualVersion: number,
   expectedMediaLibraryVersion: number,
   beforeSerialized: string
@@ -517,7 +531,7 @@ describe('source style DB 72 to 73 admission fence', () => {
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v73 fixture metadata to additive mediaLibrary 47', () => {
@@ -554,8 +568,8 @@ describe('focus keyframe DB 73 to 74 admission fence', () => {
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v74 fixture metadata to additive mediaLibrary 48', () => {
@@ -593,9 +607,9 @@ describe('gallery style inheritance and transition DB 74 to 75 admission fence',
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v75 fixture metadata to additive mediaLibrary 49', () => {
@@ -634,10 +648,10 @@ describe('Gallery 3D composition DB 75 to 76 admission fence', () => {
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v76 fixture metadata to additive mediaLibrary 50', () => {
@@ -677,11 +691,11 @@ describe('Gallery zoom key motion blur DB 76 to 77 admission fence', () => {
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v77 fixture metadata to additive mediaLibrary 51', () => {
@@ -722,12 +736,12 @@ describe('Gallery cursor appearance DB 77 to 78 admission fence', () => {
     upgraded.close();
     openedDatabases.delete(upgraded);
 
-    await expectOlderReaderRefusesDatabase(77, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(77, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v78 fixture metadata to additive mediaLibrary 52', () => {
@@ -751,13 +765,13 @@ describe('Gallery annotation text anchor DB 78 to 79 admission fence', () => {
     });
     const before = await readDatabaseSnapshot();
     expect(before.version).toBe(DB_VERSION);
-    await expectOlderReaderRefusesDatabase(78, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(77, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(78, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(77, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v79 fixture metadata to additive mediaLibrary 53', () => {
@@ -781,14 +795,14 @@ describe('Gallery audio anchor DB 79 to 80 admission fence', () => {
     });
     const before = await readDatabaseSnapshot();
     expect(before.version).toBe(DB_VERSION);
-    await expectOlderReaderRefusesDatabase(79, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(78, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(77, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(79, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(78, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(77, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v80 fixture metadata to additive mediaLibrary 54', () => {
@@ -814,10 +828,13 @@ describe('Gallery interaction anchor DB 80 to 81 admission fence', () => {
     expect(snapshot.storeNames).toEqual([...EXPECTED_STORES].sort());
     expect(snapshot.contracts).toEqual(expect.arrayContaining([...CURRENT_SCHEMA_CONTRACTS]));
     expect(snapshot.contracts).toHaveLength(CURRENT_SCHEMA_CONTRACTS.length);
-    expect(snapshot.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 64 });
+    expect(snapshot.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 65 });
     expect([...db.transaction(MEDIA_LIBRARY_STORE).store.indexNames]).toEqual(
       expect.arrayContaining(Object.keys(MEDIA_SOURCE_INDEX_KEY_PATHS))
     );
+    for (const storeName of TRASHED_AT_STORES) {
+      expect(db.transaction(storeName).store.indexNames.contains(TRASHED_AT_INDEX)).toBe(true);
+    }
   });
 
   it('refuses a DB 80 database missing the mediaLibrary schema contract before mutation', async () => {
@@ -864,15 +881,15 @@ describe('Gallery interaction anchor DB 80 to 81 admission fence', () => {
     });
     const before = await readDatabaseSnapshot();
     expect(before.version).toBe(DB_VERSION);
-    await expectOlderReaderRefusesDatabase(80, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(79, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(78, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(77, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 64, before.serialized);
-    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 64, before.serialized);
+    await expectOlderReaderRefusesDatabase(80, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(79, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(78, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(77, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(76, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(75, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(74, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(73, DB_VERSION, 65, before.serialized);
+    await expectOlderReaderRefusesDatabase(72, DB_VERSION, 65, before.serialized);
   });
 
   it('pins beta v81 fixture metadata to additive mediaLibrary 55', () => {
@@ -896,7 +913,7 @@ it('admits version 83 storage across the video reference rebuild and refuses the
     advancedSchemaVersion: 44,
   });
   const upgraded = await readDatabaseSnapshot();
-  await expectOlderReaderRefusesDatabase(83, DB_VERSION, 64, upgraded.serialized);
+  await expectOlderReaderRefusesDatabase(83, DB_VERSION, 65, upgraded.serialized);
 });
 
 it('preserves the version 85 rows if retention index creation fails after two stores', async () => {
@@ -1164,7 +1181,7 @@ describe('Indexed media source admission', () => {
       advancedSchemaVersion: 44,
     });
     const upgraded = await readDatabaseSnapshot();
-    await expectOlderReaderRefusesDatabase(82, DB_VERSION, 64, upgraded.serialized);
+    await expectOlderReaderRefusesDatabase(82, DB_VERSION, 65, upgraded.serialized);
   });
 
   it('retains DB 81 across quota refusal and an aborted index build, then fences earlier readers', async () => {
@@ -1179,7 +1196,7 @@ describe('Indexed media source admission', () => {
       advancedSchemaVersion: 44,
     });
     const upgraded = await readDatabaseSnapshot();
-    await expectOlderReaderRefusesDatabase(81, DB_VERSION, 64, upgraded.serialized);
+    await expectOlderReaderRefusesDatabase(81, DB_VERSION, 65, upgraded.serialized);
   });
 
   it('indexes legacy media aliases and keeps source kind and identity exact', async () => {
@@ -1342,9 +1359,9 @@ it('admits an existing database 89 with its Gallery workspace history intact', a
   const upgraded = await readDatabaseSnapshot();
   expect(upgraded.version).toBe(DB_VERSION);
   expect(upgraded.stores).toEqual(before.stores);
-  expect(upgraded.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 64 });
-  await expectOlderReaderRefusesDatabase(89, DB_VERSION, 64, upgraded.serialized);
-  expect(upgraded.contracts).toContainEqual({ domainId: 'videoProjects', schemaVersion: 20 });
+  expect(upgraded.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 65 });
+  await expectOlderReaderRefusesDatabase(89, DB_VERSION, 65, upgraded.serialized);
+  expect(upgraded.contracts).toContainEqual({ domainId: 'videoProjects', schemaVersion: 21 });
 });
 
 it('retains DB90 across refused and interrupted Source batch admission, then fences the old writer', async () => {
@@ -1359,7 +1376,7 @@ it('retains DB90 across refused and interrupted Source batch admission, then fen
     advancedSchemaVersion: 46,
   });
   const upgraded = await readDatabaseSnapshot();
-  await expectOlderReaderRefusesDatabase(90, DB_VERSION, 64, upgraded.serialized);
+  await expectOlderReaderRefusesDatabase(90, DB_VERSION, 65, upgraded.serialized);
 });
 
 it('recovers DB91 from failed mixed history admission and fences the old writer on upgrade', async () => {
@@ -1374,5 +1391,452 @@ it('recovers DB91 from failed mixed history admission and fences the old writer 
     advancedSchemaVersion: 46,
   });
   const upgraded = await readDatabaseSnapshot();
-  await expectOlderReaderRefusesDatabase(91, DB_VERSION, 64, upgraded.serialized);
+  await expectOlderReaderRefusesDatabase(91, DB_VERSION, 65, upgraded.serialized);
+});
+
+describe('Trash root index DB 92 to 93 admission', () => {
+  it('retains DB92 across quota refusal and aborted upgrade, then upgrades and fences DB92 readers', async () => {
+    await runAdmissionFenceLifecycle({
+      sourceVersion: 92,
+      sourceDomainVersions: betaV92Fixture.domainVersions,
+      sourceMediaLibraryVersion: 64,
+      abortedTargetVersion: 93,
+      abortedMediaLibraryVersion: 65,
+      requiredBytesToCurrent: 0,
+      advancedSchemaVersion: 46,
+    });
+    const upgraded = await readDatabaseSnapshot();
+    expect(upgraded.contracts).toContainEqual({ domainId: 'mediaLibrary', schemaVersion: 65 });
+    expect(upgraded.contracts).toContainEqual({ domainId: 'videoProjects', schemaVersion: 21 });
+    await expectOlderReaderRefusesDatabase(92, DB_VERSION, 65, upgraded.serialized);
+  });
+
+  it('rolls back index creation, preserves unreadable rows, and succeeds on retry', async () => {
+    await seedDatabaseVersion(92, betaV92Fixture.domainVersions, 46);
+    const legacy = await openDB(DB_NAME, 92);
+    const unreadableMedia = { id: 'corrupt-media', lifecycle: { trashedAt: 10 }, broken: true };
+    const missingLifecycleImage = { aggregateId: 'legacy-inline-image', updatedAt: 100 };
+    const trashedImage = {
+      aggregateId: 'trashed-image-project',
+      lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: 20, trashedAt: 0 },
+      updatedAt: 20,
+    };
+    await legacy.put(MEDIA_LIBRARY_STORE, unreadableMedia);
+    await legacy.put(IMAGE_WORKSPACES_STORE, missingLifecycleImage);
+    await legacy.put(IMAGE_WORKSPACES_STORE, trashedImage);
+    legacy.close();
+
+    const before = await readDatabaseSnapshot();
+    const core = await loadFreshCore();
+    const nativeCreateIndex = IDBObjectStore.prototype.createIndex;
+    const started: string[] = [];
+    const interruption = vi
+      .spyOn(IDBObjectStore.prototype, 'createIndex')
+      .mockImplementation(function (
+        this: IDBObjectStore,
+        ...args: Parameters<IDBObjectStore['createIndex']>
+      ) {
+        if (args[0] === TRASHED_AT_INDEX) {
+          started.push(this.name);
+          if (this.name === VIDEO_WORKSPACES_STORE) {
+            throw new DOMException('Trash index space unavailable', 'QuotaExceededError');
+          }
+        }
+        return nativeCreateIndex.apply(this, args);
+      });
+    try {
+      await expect(core.initDB()).rejects.toThrow();
+    } finally {
+      interruption.mockRestore();
+    }
+
+    expect(started).toEqual([...TRASHED_AT_STORES]);
+    expect(await readDatabaseSnapshot()).toEqual(before);
+
+    const rolledBack = await openDB(DB_NAME);
+    try {
+      expect(rolledBack.version).toBe(92);
+      const tx = rolledBack.transaction([...TRASHED_AT_STORES]);
+      for (const name of TRASHED_AT_STORES) {
+        expect(tx.objectStore(name).indexNames.contains(TRASHED_AT_INDEX)).toBe(false);
+      }
+      expect(await tx.objectStore(MEDIA_LIBRARY_STORE).get(unreadableMedia.id)).toEqual(
+        unreadableMedia
+      );
+      expect(
+        await tx.objectStore(IMAGE_WORKSPACES_STORE).get(missingLifecycleImage.aggregateId)
+      ).toEqual(missingLifecycleImage);
+      expect(await tx.objectStore(IMAGE_WORKSPACES_STORE).get(trashedImage.aggregateId)).toEqual(
+        trashedImage
+      );
+      await tx.done;
+    } finally {
+      rolledBack.close();
+    }
+
+    const ready = await core.initDB();
+    openedDatabases.add(ready);
+    const tx = ready.transaction([...TRASHED_AT_STORES]);
+    for (const name of TRASHED_AT_STORES) {
+      expect(tx.objectStore(name).indexNames.contains(TRASHED_AT_INDEX)).toBe(true);
+    }
+    expect(await tx.objectStore(MEDIA_LIBRARY_STORE).get(unreadableMedia.id)).toEqual(
+      unreadableMedia
+    );
+    expect(
+      await tx.objectStore(IMAGE_WORKSPACES_STORE).get(missingLifecycleImage.aggregateId)
+    ).toEqual(missingLifecycleImage);
+    expect(await tx.objectStore(IMAGE_WORKSPACES_STORE).get(trashedImage.aggregateId)).toEqual(
+      trashedImage
+    );
+    await tx.done;
+    expect((await readDatabaseSnapshot()).serialized).toBe(before.serialized);
+  });
+
+  it('reads sparse Trash rows and updates the index on restore and recreation', async () => {
+    await seedDatabaseVersion(92, betaV92Fixture.domainVersions, 46);
+    const cutoff = 500;
+    const baseMedia = createMediaLibraryEntry({
+      id: 'media-active',
+      lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: 10 },
+      source: { kind: 'screenshot' },
+    });
+    const mediaZeroHidden = {
+      ...baseMedia,
+      id: 'media-zero-hidden',
+      savedIndependently: false,
+      lifecycle: { storageClass: 'temporary' as const, savedAt: null, updatedAt: 10, trashedAt: 0 },
+    };
+    const mediaCutoff = {
+      ...baseMedia,
+      id: 'media-cutoff',
+      lifecycle: {
+        storageClass: 'library' as const,
+        savedAt: 10,
+        updatedAt: 10,
+        trashedAt: cutoff,
+      },
+    };
+    const mediaAfterCutoff = {
+      ...baseMedia,
+      id: 'media-after',
+      lifecycle: {
+        storageClass: 'library' as const,
+        savedAt: 10,
+        updatedAt: 10,
+        trashedAt: cutoff + 1,
+      },
+    };
+    const mediaMissingLifecycle = { ...baseMedia, id: 'media-no-lifecycle', lifecycle: undefined };
+    const mediaCorruptLifecycle = {
+      ...baseMedia,
+      id: 'media-corrupt-lifecycle',
+      lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: 10, trashedAt: 'bad-ts' },
+    };
+    const mediaCorruptRow = {
+      id: 'media-corrupt-row',
+      lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: 10, trashedAt: 50 },
+    };
+
+    const baseProject = createVideoProjectEntryWithMediaClip({
+      baseRecordingId: 'style-source-rec',
+      source: { kind: 'recording', recordingId: 'style-source-rec' },
+    });
+    const projectActive = {
+      ...baseProject,
+      id: 'project-active',
+      project: { ...baseProject.project, id: 'project-active' },
+      lifecycle: { storageClass: 'library' as const, savedAt: 10, updatedAt: 10 },
+    };
+    const projectZero = {
+      ...baseProject,
+      id: 'project-zero',
+      project: { ...baseProject.project, id: 'project-zero' },
+      lifecycle: { storageClass: 'library' as const, savedAt: 10, updatedAt: 10, trashedAt: 0 },
+    };
+    const projectCutoff = {
+      ...baseProject,
+      id: 'project-cutoff',
+      project: { ...baseProject.project, id: 'project-cutoff' },
+      lifecycle: {
+        storageClass: 'library' as const,
+        savedAt: 10,
+        updatedAt: 10,
+        trashedAt: cutoff,
+      },
+    };
+    const projectAfter = {
+      ...baseProject,
+      id: 'project-after',
+      project: { ...baseProject.project, id: 'project-after' },
+      lifecycle: {
+        storageClass: 'library' as const,
+        savedAt: 10,
+        updatedAt: 10,
+        trashedAt: cutoff + 1,
+      },
+    };
+    const projectCorruptRow = {
+      id: 'project-corrupt-row',
+      lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: 10, trashedAt: 10 },
+    };
+
+    const seededQuickEdit = createSeededRecords(46)[VIDEO_WORKSPACES_STORE][0]!;
+    const quickEditZero = {
+      ...seededQuickEdit,
+      aggregateId: 'qe-zero',
+      project: {
+        name: 'QE Zero',
+        lifecycle: { savedAt: 10, storageClass: 'library', updatedAt: 10, trashedAt: 0 },
+      },
+    };
+    const quickEditCutoff = {
+      ...seededQuickEdit,
+      aggregateId: 'qe-cutoff',
+      project: {
+        name: 'QE Cutoff',
+        lifecycle: { savedAt: 10, storageClass: 'library', updatedAt: 10, trashedAt: cutoff },
+      },
+    };
+    const quickEditAfter = {
+      ...seededQuickEdit,
+      aggregateId: 'qe-after',
+      project: {
+        name: 'QE After',
+        lifecycle: { savedAt: 10, storageClass: 'library', updatedAt: 10, trashedAt: cutoff + 1 },
+      },
+    };
+    const quickEditCorruptCursor = {
+      ...quickEditZero,
+      aggregateId: 'qe-corrupt-cursor',
+      cursor: Number.MAX_SAFE_INTEGER,
+    };
+    const quickEditCorruptLifecycle = {
+      ...seededQuickEdit,
+      aggregateId: 'qe-corrupt',
+      project: {
+        name: 123,
+        lifecycle: { savedAt: 10, storageClass: 'library', updatedAt: 10, trashedAt: 10 },
+      },
+    };
+
+    const imageDocument = createPersistedEditorDocumentFixture(createEditorDocumentFixture());
+    const createImageProject = (aggregateId: string, trashedAt?: number) => ({
+      aggregateId,
+      sourceMediaId: baseMedia.id,
+      document: imageDocument,
+      revision: 1,
+      sourceUrl: null,
+      sourceTitle: null,
+      createdAt: 1,
+      updatedAt: 10,
+      lifecycle: {
+        storageClass: 'library',
+        savedAt: 10,
+        updatedAt: 10,
+        ...(trashedAt === undefined ? {} : { trashedAt }),
+      },
+    });
+    const imageActive = createImageProject('img-active');
+    const imageZero = createImageProject('img-zero', 0);
+    const imageCutoff = createImageProject('img-cutoff', cutoff);
+    const imageAfter = createImageProject('img-after', cutoff + 1);
+    const imageCorrupt = { ...createImageProject('img-corrupt', 10), document: { version: 999 } };
+
+    const legacy = await openDB(DB_NAME, 92);
+    const seedTx = legacy.transaction(
+      [
+        MEDIA_LIBRARY_STORE,
+        THUMBNAILS_STORE,
+        VIDEO_PROJECTS_STORE,
+        VIDEO_WORKSPACES_STORE,
+        IMAGE_WORKSPACES_STORE,
+      ],
+      'readwrite'
+    );
+    await Promise.all([
+      ...[
+        baseMedia,
+        mediaZeroHidden,
+        mediaCutoff,
+        mediaAfterCutoff,
+        mediaMissingLifecycle,
+        mediaCorruptLifecycle,
+        mediaCorruptRow,
+      ].map((row) => seedTx.objectStore(MEDIA_LIBRARY_STORE).put(row)),
+      seedTx.objectStore(THUMBNAILS_STORE).put({
+        assetId: mediaZeroHidden.id,
+        blob: new Blob(['hidden-thumb']),
+        createdAt: 10,
+      }),
+      seedTx.objectStore(THUMBNAILS_STORE).put({
+        assetId: baseMedia.id,
+        blob: new Blob(['active-thumb']),
+        createdAt: 10,
+      }),
+      ...[projectActive, projectZero, projectCutoff, projectAfter, projectCorruptRow].map((row) =>
+        seedTx.objectStore(VIDEO_PROJECTS_STORE).put(row)
+      ),
+      ...[
+        quickEditZero,
+        quickEditCutoff,
+        quickEditAfter,
+        quickEditCorruptLifecycle,
+        quickEditCorruptCursor,
+      ].map((row) => seedTx.objectStore(VIDEO_WORKSPACES_STORE).put(row)),
+      ...[imageActive, imageZero, imageCutoff, imageAfter, imageCorrupt].map((row) =>
+        seedTx.objectStore(IMAGE_WORKSPACES_STORE).put(row)
+      ),
+    ]);
+    await seedTx.done;
+    legacy.close();
+
+    const core = await loadFreshCore();
+    const db = await core.initDB();
+    openedDatabases.add(db);
+
+    const { listTrashedMediaLibrary } = await import('../../media-library');
+    const { listTrashedVideoProjectEntries } = await import('../../projects');
+    const { listTrashedVideoWorkspaceSummaries, listVideoWorkspaceSummaries } =
+      await import('../../review-workspaces/summaries');
+    const { listTrashedImageWorkspaceProjects } =
+      await import('../../image-workspaces/trash-queries');
+
+    const fullReads = vi.spyOn(IDBObjectStore.prototype, 'getAll');
+    const indexedReads = vi.spyOn(IDBIndex.prototype, 'getAll');
+    try {
+      await Promise.all([
+        listTrashedMediaLibrary({ maxTrashedAt: cutoff, includeProjectRetained: true }),
+        listTrashedVideoProjectEntries({ maxTrashedAt: cutoff }),
+        listTrashedVideoWorkspaceSummaries({ maxTrashedAt: cutoff }),
+        listTrashedImageWorkspaceProjects({ maxTrashedAt: cutoff }),
+      ]);
+      expect(fullReads).not.toHaveBeenCalled();
+      const indexedStores = indexedReads.mock.contexts.flatMap((context) =>
+        context instanceof IDBIndex && context.name === TRASHED_AT_INDEX
+          ? [context.objectStore.name]
+          : []
+      );
+      expect(indexedStores.sort()).toEqual([...TRASHED_AT_STORES].sort());
+    } finally {
+      indexedReads.mockRestore();
+      fullReads.mockRestore();
+    }
+
+    const thumbGetAllKeys = vi.spyOn(IDBObjectStore.prototype, 'getAllKeys');
+    try {
+      const expiredMedia = await listTrashedMediaLibrary({
+        includeProjectRetained: true,
+        maxTrashedAt: cutoff,
+      });
+      expect(expiredMedia.map((item) => [item.id, item.hasThumbnail])).toEqual([
+        [mediaZeroHidden.id, true],
+        [mediaCutoff.id, false],
+      ]);
+      expect(thumbGetAllKeys).not.toHaveBeenCalled();
+
+      const allTrashedMedia = await listTrashedMediaLibrary({ includeProjectRetained: true });
+      expect(allTrashedMedia.map((item) => item.id)).toEqual([
+        mediaZeroHidden.id,
+        mediaCutoff.id,
+        mediaAfterCutoff.id,
+      ]);
+      expect(
+        await listTrashedMediaLibrary({ includeProjectRetained: true, maxTrashedAt: -1 })
+      ).toEqual([]);
+    } finally {
+      thumbGetAllKeys.mockRestore();
+    }
+
+    const expiredVideos = await listTrashedVideoProjectEntries({ maxTrashedAt: cutoff });
+    expect(expiredVideos.map((item) => item.id)).toEqual([projectZero.id, projectCutoff.id]);
+    expect((await listTrashedVideoProjectEntries()).map((item) => item.id)).toEqual([
+      projectZero.id,
+      projectCutoff.id,
+      projectAfter.id,
+    ]);
+    expect(await listTrashedVideoProjectEntries({ maxTrashedAt: -1 })).toEqual([]);
+
+    expect(await listVideoWorkspaceSummaries()).toContainEqual(
+      expect.objectContaining({
+        aggregateId: quickEditCorruptCursor.aggregateId,
+        unavailableReason: 'invalid-workspace',
+      })
+    );
+    const expiredQuickEdits = await listTrashedVideoWorkspaceSummaries({ maxTrashedAt: cutoff });
+    expect(expiredQuickEdits.map((item) => item.aggregateId)).toEqual([
+      quickEditZero.aggregateId,
+      quickEditCutoff.aggregateId,
+    ]);
+    expect((await listTrashedVideoWorkspaceSummaries()).map((item) => item.aggregateId)).toEqual([
+      quickEditZero.aggregateId,
+      quickEditCutoff.aggregateId,
+      quickEditAfter.aggregateId,
+    ]);
+    expect(await listTrashedVideoWorkspaceSummaries({ maxTrashedAt: -1 })).toEqual([]);
+
+    const controller = new AbortController();
+    const expiredImages = await listTrashedImageWorkspaceProjects({
+      maxTrashedAt: cutoff,
+      signal: controller.signal,
+    });
+    expect(expiredImages.map((item) => item.aggregateId)).toEqual([
+      imageZero.aggregateId,
+      imageCutoff.aggregateId,
+    ]);
+    expect(
+      (await listTrashedImageWorkspaceProjects({ maxTrashedAt: cutoff + 1 })).map(
+        (item) => item.aggregateId
+      )
+    ).toEqual([imageZero.aggregateId, imageCutoff.aggregateId, imageAfter.aggregateId]);
+    expect(await listTrashedImageWorkspaceProjects({ maxTrashedAt: -1 })).toEqual([]);
+    controller.abort();
+    await expect(
+      listTrashedImageWorkspaceProjects({ maxTrashedAt: cutoff, signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    // Active rows remain untouched byte-for-byte after upgrade and reads.
+    await expect(db.get(MEDIA_LIBRARY_STORE, baseMedia.id)).resolves.toEqual(baseMedia);
+    await expect(db.get(VIDEO_PROJECTS_STORE, projectActive.id)).resolves.toEqual(projectActive);
+    await expect(db.get(IMAGE_WORKSPACES_STORE, imageActive.aggregateId)).resolves.toEqual(
+      imageActive
+    );
+
+    // Atomic index updates on restore (remove trashedAt) and recreate (delete + re-add with new trashedAt).
+    await db.put(MEDIA_LIBRARY_STORE, {
+      ...mediaCutoff,
+      lifecycle: { storageClass: 'library', savedAt: 10, updatedAt: cutoff + 10 },
+    });
+    expect(
+      (await listTrashedMediaLibrary({ includeProjectRetained: true, maxTrashedAt: cutoff })).map(
+        (item) => item.id
+      )
+    ).toEqual([mediaZeroHidden.id]);
+
+    const recreateTx = db.transaction(MEDIA_LIBRARY_STORE, 'readwrite');
+    await recreateTx.store.delete(mediaZeroHidden.id);
+    await recreateTx.store.add({
+      ...mediaZeroHidden,
+      lifecycle: {
+        storageClass: 'temporary',
+        savedAt: null,
+        updatedAt: cutoff + 20,
+        trashedAt: cutoff + 20,
+      },
+    });
+    await recreateTx.done;
+
+    expect(
+      await listTrashedMediaLibrary({ includeProjectRetained: true, maxTrashedAt: cutoff })
+    ).toEqual([]);
+    expect(
+      (await listTrashedMediaLibrary({ includeProjectRetained: true })).map((item) => [
+        item.id,
+        item.lifecycle?.trashedAt,
+      ])
+    ).toEqual([
+      [mediaAfterCutoff.id, cutoff + 1],
+      [mediaZeroHidden.id, cutoff + 20],
+    ]);
+  });
 });

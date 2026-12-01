@@ -28,6 +28,8 @@ import {
   MEDIA_SOURCE_INDEX_KEY_PATHS,
   RETENTION_CLASS_INDEX,
   REVIEW_WORKSPACE_FORMAT_INDEX,
+  TRASHED_AT_INDEX,
+  TRASHED_AT_INDEX_KEY_PATHS,
   RETENTION_CLASS_KEY_PATH,
   RETENTION_CLASS_STORES,
   NATIVE_TRANSFER_CHUNKS_STORE,
@@ -89,6 +91,12 @@ function createStore(
     store.createIndex(RETENTION_CLASS_INDEX, RETENTION_CLASS_KEY_PATH);
   if (REFERENCE_INDEX_STORES.some((indexed) => indexed === name))
     store.createIndex(ROW_REFERENCE_INDEX, ROW_REFERENCE_FIELD, { multiEntry: true });
+  if (Object.hasOwn(TRASHED_AT_INDEX_KEY_PATHS, name)) {
+    store.createIndex(
+      TRASHED_AT_INDEX,
+      TRASHED_AT_INDEX_KEY_PATHS[name as keyof typeof TRASHED_AT_INDEX_KEY_PATHS]
+    );
+  }
   for (const index of indexes) {
     if (index === 'usageReferenceKeys') store.createIndex(index, index, { multiEntry: true });
     else store.createIndex(index, index);

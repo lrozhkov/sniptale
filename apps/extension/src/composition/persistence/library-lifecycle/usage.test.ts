@@ -9,10 +9,12 @@ const mocks = vi.hoisted(() => ({
   recoverAndListStoredImageWorkspaces: vi.fn(),
   listStoredImageWorkspaces: vi.fn(),
   listMediaLibrary: vi.fn(),
+  listTrashedMediaLibrary: vi.fn(),
   listScenarioAssets: vi.fn(),
   listScenarioExportsByProject: vi.fn(),
   listScenarioProjectEntries: vi.fn(),
   listStoredScenarioStepEditorDocuments: vi.fn(),
+  listTrashedVideoProjectEntries: vi.fn(),
   listVideoProjectEntries: vi.fn(),
   readCommittedScenarioProjectEntry: vi.fn(),
   readStoredImageWorkspace: vi.fn(),
@@ -37,9 +39,11 @@ vi.mock('../media-library', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../media-library')>()),
   getMediaThumbnail: mocks.getMediaThumbnail,
   listMediaLibrary: mocks.listMediaLibrary,
+  listTrashedMediaLibrary: mocks.listTrashedMediaLibrary,
 }));
 vi.mock('../projects', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../projects')>()),
+  listTrashedVideoProjectEntries: mocks.listTrashedVideoProjectEntries,
   listVideoProjectEntries: mocks.listVideoProjectEntries,
 }));
 vi.mock('../scenario/projects', async (importOriginal) => ({
@@ -78,6 +82,8 @@ beforeEach(() => {
   mocks.listScenarioProjectEntries.mockResolvedValue([]);
   mocks.listScenarioAssets.mockResolvedValue([]);
   mocks.listScenarioExportsByProject.mockResolvedValue(new Map());
+  mocks.listTrashedMediaLibrary.mockResolvedValue([]);
+  mocks.listTrashedVideoProjectEntries.mockResolvedValue([]);
   mocks.listVideoProjectEntries.mockResolvedValue([]);
   mocks.readCommittedScenarioProjectEntry.mockResolvedValue(undefined);
   mocks.readStoredImageWorkspace.mockResolvedValue(undefined);
@@ -674,6 +680,8 @@ it.each([
       trashBytes: (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0),
     });
 
+    mocks.listMediaLibrary.mockClear();
+    mocks.listVideoProjectEntries.mockClear();
     mocks.listScenarioProjectEntries.mockClear();
     mocks.listCommittedScenarioTrashHeads.mockClear();
     mocks.listScenarioExportsByProject.mockClear();
@@ -689,6 +697,12 @@ it.each([
     await expect(getLibraryTrashStorageBytes()).resolves.toBe(
       (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0)
     );
+    expect(mocks.listMediaLibrary).not.toHaveBeenCalled();
+    expect(mocks.listVideoProjectEntries).not.toHaveBeenCalled();
+    expect(mocks.listTrashedMediaLibrary).toHaveBeenCalledExactlyOnceWith({
+      includeProjectRetained: true,
+    });
+    expect(mocks.listTrashedVideoProjectEntries).toHaveBeenCalledExactlyOnceWith({});
     expect(mocks.listScenarioProjectEntries).not.toHaveBeenCalled();
     expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
     expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
@@ -732,14 +746,15 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
       ],
     },
   };
+  const trashedImage = {
+    id: 'image',
+    size: imageBytes,
+    hasThumbnail: true,
+    source: { kind: 'screenshot' },
+    lifecycle: { storageClass: 'library', trashedAt: 0 },
+  };
   mocks.listMediaLibrary.mockResolvedValue([
-    {
-      id: 'image',
-      size: imageBytes,
-      hasThumbnail: true,
-      source: { kind: 'screenshot' },
-      lifecycle: { storageClass: 'library', trashedAt: 0 },
-    },
+    trashedImage,
     {
       id: 'active',
       size: assetBytes,
@@ -747,6 +762,7 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
       source: { kind: 'stored-asset', assetId: 'shared' },
     },
   ]);
+  mocks.listTrashedMediaLibrary.mockResolvedValue([trashedImage]);
   mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([workspace]);
   mocks.listStoredImageWorkspaces.mockResolvedValue([workspace]);
   mocks.readStoredImageWorkspace.mockImplementation(async (id: string) =>
@@ -767,6 +783,8 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
     totalBytes: retained,
     trashBytes: retained,
   });
+  mocks.listMediaLibrary.mockClear();
+  mocks.listVideoProjectEntries.mockClear();
   mocks.getMediaThumbnail.mockClear();
   mocks.listStoredImageWorkspaces.mockClear();
   mocks.listAggregatePresentations.mockClear();
@@ -777,6 +795,12 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
   const targeted = createTargetedAssetDb({ refs: [createRef('shared', assetBytes)] });
   mocks.initDB.mockResolvedValueOnce(targeted.db);
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(retained);
+  expect(mocks.listMediaLibrary).not.toHaveBeenCalled();
+  expect(mocks.listVideoProjectEntries).not.toHaveBeenCalled();
+  expect(mocks.listTrashedMediaLibrary).toHaveBeenCalledExactlyOnceWith({
+    includeProjectRetained: true,
+  });
+  expect(mocks.listTrashedVideoProjectEntries).toHaveBeenCalledExactlyOnceWith({});
   expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
   expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
   expect(mocks.readStoredImageWorkspace).toHaveBeenCalledExactlyOnceWith('image', {
@@ -942,6 +966,12 @@ it('skips full graph reads for active unrelated Scenario roots when measuring Tr
     jsonBytes(trashedProject) + 17 + jsonBytes(stepDocument) + 3 + 13 + 7 + 4 + 5;
 
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
+  expect(mocks.listMediaLibrary).not.toHaveBeenCalled();
+  expect(mocks.listVideoProjectEntries).not.toHaveBeenCalled();
+  expect(mocks.listTrashedMediaLibrary).toHaveBeenCalledExactlyOnceWith({
+    includeProjectRetained: true,
+  });
+  expect(mocks.listTrashedVideoProjectEntries).toHaveBeenCalledExactlyOnceWith({});
   expect(mocks.runMutation).not.toHaveBeenCalled();
   expect(targeted.refGet).toHaveBeenCalledExactlyOnceWith('shared-asset');
   expect(mocks.listScenarioProjectEntries).not.toHaveBeenCalled();
@@ -1129,7 +1159,7 @@ it('measures exact Trash bytes across all owner kinds and roots via targeted ded
     document: { assets: [{ assetId: 'asset-step' }, { assetId: 'asset-shared' }] },
     stepId: 'step-1',
   };
-  mocks.listMediaLibrary.mockResolvedValue([
+  const activeMedia = [
     {
       id: 'active-recording',
       size: 999,
@@ -1148,6 +1178,8 @@ it('measures exact Trash bytes across all owner kinds and roots via targeted ded
       source: { kind: 'stored-asset', assetId: 'asset-active-only' },
       lifecycle: { storageClass: 'library' },
     },
+  ];
+  const trashedMedia = [
     {
       id: 'trashed-recording-1',
       size: 999,
@@ -1196,7 +1228,9 @@ it('measures exact Trash bytes across all owner kinds and roots via targeted ded
       source: { kind: 'screenshot' },
       lifecycle: { storageClass: 'library', trashedAt: 8 },
     },
-  ]);
+  ];
+  mocks.listMediaLibrary.mockResolvedValue([...activeMedia, ...trashedMedia]);
+  mocks.listTrashedMediaLibrary.mockResolvedValue(trashedMedia);
   mocks.listStoredImageWorkspaces.mockResolvedValue([workspace]);
   mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([workspace]);
   mocks.readStoredImageWorkspace.mockImplementation(async (id: string) =>
@@ -1274,6 +1308,12 @@ it('measures exact Trash bytes across all owner kinds and roots via targeted ded
     41;
 
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
+  expect(mocks.listMediaLibrary).not.toHaveBeenCalled();
+  expect(mocks.listVideoProjectEntries).not.toHaveBeenCalled();
+  expect(mocks.listTrashedMediaLibrary).toHaveBeenCalledExactlyOnceWith({
+    includeProjectRetained: true,
+  });
+  expect(mocks.listTrashedVideoProjectEntries).toHaveBeenCalledExactlyOnceWith({});
   expect(mocks.runMutation).not.toHaveBeenCalled();
   expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
   expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
@@ -1315,7 +1355,7 @@ it('measures exact Trash bytes across all owner kinds and roots via targeted ded
 });
 
 it('treats missing and malformed owner or ref records as zero without dropping valid Trash links', async () => {
-  mocks.listMediaLibrary.mockResolvedValue([
+  mocks.listTrashedMediaLibrary.mockResolvedValue([
     {
       id: 'missing-owner',
       size: 999,
@@ -1371,7 +1411,7 @@ it('treats missing and malformed owner or ref records as zero without dropping v
 });
 
 it('preserves the no-read fast path when Trash has no physical asset links', async () => {
-  mocks.listMediaLibrary.mockResolvedValue([
+  mocks.listTrashedMediaLibrary.mockResolvedValue([
     {
       id: 'active-recording',
       size: 999,
@@ -1398,7 +1438,7 @@ it('preserves the no-read fast path when Trash has no physical asset links', asy
 
 it('bounds concurrent owner and ref lookups inside a single readonly transaction', async () => {
   const count = 24;
-  mocks.listMediaLibrary.mockResolvedValue(
+  mocks.listTrashedMediaLibrary.mockResolvedValue(
     Array.from({ length: count }, (_, index) => ({
       id: `trashed-rec-${index}`,
       size: 999,
@@ -1435,7 +1475,7 @@ it('bounds concurrent owner and ref lookups inside a single readonly transaction
 });
 
 it('rejects Trash measurement on real IndexedDB lookup errors and succeeds on retry', async () => {
-  mocks.listMediaLibrary.mockResolvedValue([
+  mocks.listTrashedMediaLibrary.mockResolvedValue([
     {
       id: 'trashed-rec',
       size: 999,
@@ -1472,7 +1512,7 @@ it('rejects Trash measurement on real IndexedDB lookup errors and succeeds on re
 
 it('stops targeted Trash asset lookups on AbortSignal cancellation without partial results', async () => {
   const initAbort = new AbortController();
-  mocks.listMediaLibrary.mockResolvedValue([
+  mocks.listTrashedMediaLibrary.mockResolvedValue([
     {
       id: 'trashed-stored',
       size: 999,
@@ -1491,7 +1531,7 @@ it('stops targeted Trash asset lookups on AbortSignal cancellation without parti
   expect(initDb.transaction).not.toHaveBeenCalled();
 
   const ownerAbort = new AbortController();
-  mocks.listMediaLibrary.mockResolvedValue(
+  mocks.listTrashedMediaLibrary.mockResolvedValue(
     Array.from({ length: 20 }, (_, index) => ({
       id: `trashed-rec-${index}`,
       size: 999,
@@ -1514,7 +1554,7 @@ it('stops targeted Trash asset lookups on AbortSignal cancellation without parti
   expect(ownerAbortDb.refGet).not.toHaveBeenCalled();
 
   const refAbort = new AbortController();
-  mocks.listMediaLibrary.mockResolvedValue(
+  mocks.listTrashedMediaLibrary.mockResolvedValue(
     Array.from({ length: 20 }, (_, index) => ({
       id: `trashed-stored-${index}`,
       size: 999,
@@ -1605,21 +1645,22 @@ it('reads exact workspace and presentation keys across Trash root kinds', async 
     allPresentations.map((entry) => [`${entry.aggregateKind}:${entry.aggregateId}`, entry])
   );
 
-  mocks.listMediaLibrary.mockResolvedValue([
-    {
-      id: 'active-image',
-      size: 500,
-      source: { kind: 'screenshot' },
-      lifecycle: { storageClass: 'library' },
-    },
-    {
-      id: 'legacy-image',
-      size: 19,
-      source: { kind: 'screenshot' },
-      lifecycle: { storageClass: 'library', trashedAt: 1 },
-    },
-  ]);
+  const activeImage = {
+    id: 'active-image',
+    size: 500,
+    source: { kind: 'screenshot' },
+    lifecycle: { storageClass: 'library' },
+  };
+  const legacyImage = {
+    id: 'legacy-image',
+    size: 19,
+    source: { kind: 'screenshot' },
+    lifecycle: { storageClass: 'library', trashedAt: 1 },
+  };
+  mocks.listMediaLibrary.mockResolvedValue([activeImage, legacyImage]);
+  mocks.listTrashedMediaLibrary.mockResolvedValue([legacyImage]);
   mocks.listVideoProjectEntries.mockResolvedValue([activeVideo, trashedVideo]);
+  mocks.listTrashedVideoProjectEntries.mockResolvedValue([trashedVideo]);
   mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
     {
       id: 'active-scenario',
@@ -1676,6 +1717,12 @@ it('reads exact workspace and presentation keys across Trash root kinds', async 
     23;
 
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
+  expect(mocks.listMediaLibrary).not.toHaveBeenCalled();
+  expect(mocks.listVideoProjectEntries).not.toHaveBeenCalled();
+  expect(mocks.listTrashedMediaLibrary).toHaveBeenCalledExactlyOnceWith({
+    includeProjectRetained: true,
+  });
+  expect(mocks.listTrashedVideoProjectEntries).toHaveBeenCalledExactlyOnceWith({});
   expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
   expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
   expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
@@ -1756,7 +1803,7 @@ it('distinguishes identical raw IDs across image, video-project, and scenario pr
     ],
   ]);
 
-  mocks.listMediaLibrary.mockResolvedValue([
+  mocks.listTrashedMediaLibrary.mockResolvedValue([
     {
       id: 'shared-id',
       size: 10,
@@ -1770,7 +1817,7 @@ it('distinguishes identical raw IDs across image, video-project, and scenario pr
       lifecycle: { storageClass: 'library', trashedAt: 4 },
     },
   ]);
-  mocks.listVideoProjectEntries.mockResolvedValue([sharedVideo]);
+  mocks.listTrashedVideoProjectEntries.mockResolvedValue([sharedVideo]);
   mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
     {
       id: 'shared-id',
@@ -1822,7 +1869,7 @@ it('distinguishes identical raw IDs across image, video-project, and scenario pr
 it('skips unavailable workspaces and presentations while counting valid Trash bytes', async () => {
   const validWorkspace = { aggregateId: 'valid-image', document: { assets: [] } };
   const videoProject = { title: 'V' };
-  mocks.listMediaLibrary.mockResolvedValue([
+  mocks.listTrashedMediaLibrary.mockResolvedValue([
     {
       id: 'missing-ws',
       size: 5,
@@ -1842,7 +1889,7 @@ it('skips unavailable workspaces and presentations while counting valid Trash by
       lifecycle: { storageClass: 'library', trashedAt: 3 },
     },
   ]);
-  mocks.listVideoProjectEntries.mockResolvedValue([
+  mocks.listTrashedVideoProjectEntries.mockResolvedValue([
     {
       id: 'missing-pres',
       project: videoProject,
@@ -1892,7 +1939,7 @@ it('skips unavailable workspaces and presentations while counting valid Trash by
 
 it('bounds concurrent targeted image workspace and presentation reads', async () => {
   const count = 18;
-  mocks.listMediaLibrary.mockResolvedValue(
+  mocks.listTrashedMediaLibrary.mockResolvedValue(
     Array.from({ length: count }, (_, index) => ({
       id: `img-${index}`,
       size: 0,
@@ -1941,7 +1988,7 @@ it('bounds concurrent targeted image workspace and presentation reads', async ()
 
 it('rejects Trash measurement on targeted workspace or presentation read errors and succeeds on retry', async () => {
   const workspace = { aggregateId: 'img-1', document: { assets: [] } };
-  mocks.listMediaLibrary.mockResolvedValue([
+  mocks.listTrashedMediaLibrary.mockResolvedValue([
     {
       id: 'img-1',
       size: 7,
@@ -1972,7 +2019,7 @@ it('rejects Trash measurement on targeted workspace or presentation read errors 
 
 it('stops targeted image workspace and presentation batches on AbortSignal cancellation', async () => {
   const count = 18;
-  mocks.listMediaLibrary.mockResolvedValue(
+  mocks.listTrashedMediaLibrary.mockResolvedValue(
     Array.from({ length: count }, (_, index) => ({
       id: `img-${index}`,
       size: 0,
@@ -1990,6 +2037,15 @@ it('stops targeted image workspace and presentation batches on AbortSignal cance
   await expect(getLibraryTrashStorageBytes({ signal: wsAbort.signal })).rejects.toMatchObject({
     name: 'AbortError',
   });
+  expect(mocks.listTrashedMediaLibrary).toHaveBeenCalledWith({
+    includeProjectRetained: true,
+    signal: wsAbort.signal,
+  });
+  expect(mocks.listTrashedVideoProjectEntries).toHaveBeenCalledWith({
+    signal: wsAbort.signal,
+  });
+  expect(mocks.listMediaLibrary).not.toHaveBeenCalled();
+  expect(mocks.listVideoProjectEntries).not.toHaveBeenCalled();
   expect(mocks.readStoredImageWorkspace.mock.calls.length).toBeLessThan(count);
   expect(mocks.readStoredImageWorkspace).toHaveBeenCalledWith('img-0', {
     reportInvalid: false,

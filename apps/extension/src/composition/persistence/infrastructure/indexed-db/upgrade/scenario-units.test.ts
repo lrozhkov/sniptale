@@ -126,6 +126,10 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
     ['retentionStorageClass', ['lifecycle.storageClass', 'id']],
     ['formatVersion', 'formatVersion'],
+    ['trashedAt', 'lifecycle.trashedAt'],
+    ['trashedAt', 'lifecycle.trashedAt'],
+    ['trashedAt', 'lifecycle.trashedAt'],
+    ['trashedAt', 'project.lifecycle.trashedAt'],
   ]);
   await vi.waitFor(() => expect(getAll).toHaveBeenCalledExactlyOnceWith(undefined, 128));
   expect(tx.objectStore.mock.calls).toEqual([
@@ -146,6 +150,10 @@ it('adds empty scenario units and DB48 reference indexes before publishing curre
     ['media_library'],
     ['recordings'],
     ['scenario_projects'],
+    ['video_workspaces'],
+    ['media_library'],
+    ['video_projects'],
+    ['image_workspaces'],
     ['video_workspaces'],
     ['schema_contracts'],
     ...REFERENCE_INDEX_STORES.slice(1).map((name) => [name]),

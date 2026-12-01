@@ -6,8 +6,8 @@ import {
 } from '../../composition/persistence/infrastructure/indexed-db/core';
 import { parseScenarioExportEntry } from '../../composition/persistence/scenario/read-guards';
 import type { SyncNativeEditingRoot } from '../../contracts/messaging/contracts/runtime-message/sync-connection.types';
-import { listVideoWorkspaceSummaries } from '../../composition/persistence/review-workspaces/summaries';
-import { listImageWorkspaceProjectSummaries } from '../../composition/persistence/image-workspaces/read';
+import { listTrashedVideoWorkspaceSummaries } from '../../composition/persistence/review-workspaces/summaries';
+import { listTrashedImageWorkspaceProjects } from '../../composition/persistence/image-workspaces/trash-queries';
 import { deleteImageWorkspaceProject } from '../../composition/persistence/image-aggregates';
 import {
   deleteVideoWorkspaceProject,
@@ -26,13 +26,13 @@ import {
   StaleTrashItemError,
 } from '../../composition/persistence/library-lifecycle/trash';
 import type { MediaTrashAdmission } from '../../composition/persistence/media-library/contracts';
-import { listMediaLibrary } from '../../composition/persistence/media-library';
+import { listTrashedMediaLibrary } from '../../composition/persistence/media-library';
 import {
   MediaAssetDeletionBlockedError,
   PrimaryMediaAssetDeleteError,
   StaleMediaAssetDeletePreviewError,
 } from '../../composition/persistence/media-library/deletion-errors';
-import { listVideoProjectEntries } from '../../composition/persistence/projects';
+import { listTrashedVideoProjectEntries } from '../../composition/persistence/projects';
 import {
   listCommittedScenarioTrashHeads,
   readCommittedScenarioProjectEntry,
@@ -299,14 +299,23 @@ export async function cleanupLibraryTrash(
 ): Promise<{ failedCount: number }> {
   if (signal?.aborted || !policy.trashCleanupEnabled) return { failedCount: 0 };
   const cutoff = now - (policy.trashRetentionDays ?? 30) * 86_400_000;
-  const [media, videos, scenarioHeads, quickEdits, images] = await Promise.all([
-    listMediaLibrary({ includeProjectRetained: true }),
-    listVideoProjectEntries(),
+  const options = { maxTrashedAt: cutoff, ...(signal ? { signal } : {}) };
+  const inventories = await Promise.all([
+    listTrashedMediaLibrary({
+      ...options,
+      includeProjectRetained: true,
+      includeThumbnailPresence: false,
+    }),
+    listTrashedVideoProjectEntries(options),
     listCommittedScenarioTrashHeads(),
-    listVideoWorkspaceSummaries(),
-    listImageWorkspaceProjectSummaries(),
-  ]);
-  if (signal?.aborted) return { failedCount: 0 };
+    listTrashedVideoWorkspaceSummaries(options),
+    listTrashedImageWorkspaceProjects(options),
+  ]).catch((error: unknown) => {
+    if (signal?.aborted) return null;
+    throw error;
+  });
+  if (!inventories || signal?.aborted) return { failedCount: 0 };
+  const [media, videos, scenarioHeads, quickEdits, images] = inventories;
   const scenarioTrash = await collectScenarioTrashCandidates(scenarioHeads, cutoff, signal);
   const candidates = scenarioTrash.candidates;
   let failedCount = scenarioTrash.failedCount;

@@ -49,3 +49,9 @@ export async function visitIndexedDbStoreRows(
     range = IDBKeyRange.lowerBound(lastKey, true);
   }
 }
+
+/** Limit Trash reads to finite timestamps. IndexedDB orders strings and arrays after numbers. */
+export function getTrashIndexRange(maxTrashedAt = Number.MAX_VALUE): IDBKeyRange | null {
+  if (Number.isNaN(maxTrashedAt) || maxTrashedAt < 0) return null;
+  return IDBKeyRange.bound(0, Math.min(maxTrashedAt, Number.MAX_VALUE));
+}

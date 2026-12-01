@@ -14,12 +14,16 @@ import {
   VIDEO_WORKSPACE_HISTORY_STORE,
   VIDEO_WORKSPACE_DRAFTS_STORE,
 } from '../infrastructure/indexed-db/core.stores';
-import { abortIndexedDbMutation } from '../infrastructure/indexed-db/transaction';
+import {
+  abortIndexedDbMutation,
+  readUntilIndexedDbTransactionEnds,
+} from '../infrastructure/indexed-db/transaction';
 import {
   initDB,
   ASSET_REFS_STORE,
   MEDIA_LIBRARY_STORE,
   THUMBNAILS_STORE,
+  TRASHED_AT_INDEX,
 } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
 import { getProjectAsset, getProjectExport } from '../projects/index';
@@ -32,7 +36,7 @@ import type {
   MediaThumbnailEntry,
   MediaTrashAdmission,
 } from './contracts';
-import { parseDbEntries } from '../infrastructure/indexed-db/read-primitives';
+import { getTrashIndexRange, parseDbEntries } from '../infrastructure/indexed-db/read-primitives';
 import {
   isCollectableProjectOriginal,
   parseMediaLibraryEntry,
@@ -95,6 +99,54 @@ export async function listMediaLibrary(
   options: { includeProjectRetained?: boolean } = {}
 ): Promise<MediaLibraryItem[]> {
   return (await readMediaLibraryCatalog(options)).mediaItems;
+}
+
+/** Read only trashed media entries via the sparse lifecycle.trashedAt index without scanning all thumbnails. */
+export async function listTrashedMediaLibrary(
+  options: {
+    includeProjectRetained?: boolean;
+    includeThumbnailPresence?: boolean;
+    maxTrashedAt?: number;
+    signal?: AbortSignal;
+  } = {}
+): Promise<MediaLibraryItem[]> {
+  options.signal?.throwIfAborted();
+  const range = getTrashIndexRange(options.maxTrashedAt);
+  if (!range) return [];
+  const db = await initDB();
+  options.signal?.throwIfAborted();
+  const checkThumbnails = options.includeThumbnailPresence !== false;
+  const tx = db.transaction(
+    checkThumbnails ? [MEDIA_LIBRARY_STORE, THUMBNAILS_STORE] : [MEDIA_LIBRARY_STORE],
+    'readonly'
+  );
+  const items = await readUntilIndexedDbTransactionEnds(tx, async () => {
+    const rawEntries: unknown[] = await tx
+      .objectStore(MEDIA_LIBRARY_STORE)
+      .index(TRASHED_AT_INDEX)
+      .getAll(range);
+    options.signal?.throwIfAborted();
+    const entries = parseDbEntries(rawEntries, parseMediaLibraryEntry).filter((entry) => {
+      const trashedAt = entry.lifecycle?.trashedAt;
+      if (trashedAt === undefined) return false;
+      if (options.maxTrashedAt !== undefined && trashedAt > options.maxTrashedAt) return false;
+      return options.includeProjectRetained || entry.savedIndependently !== false;
+    });
+    const thumbnailKeys =
+      checkThumbnails && entries.length > 0
+        ? await Promise.all(
+            entries.map((entry) => tx.objectStore(THUMBNAILS_STORE).getKey(entry.id))
+          )
+        : [];
+    return entries
+      .map(({ blob: _blob, ...entry }, index) => ({
+        ...entry,
+        hasThumbnail: checkThumbnails && thumbnailKeys[index] !== undefined,
+      }))
+      .sort((a, b) => b.createdAt - a.createdAt);
+  });
+  options.signal?.throwIfAborted();
+  return items;
 }
 
 /** Read media cards and all thumbnail keys, including keys owned by scenario exports. */
