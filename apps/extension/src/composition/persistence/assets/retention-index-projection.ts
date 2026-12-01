@@ -290,6 +290,14 @@ function appendScenarioOriginKeys(store: string, raw: unknown, keys: Set<string>
   }
 }
 
+export function deferredPhysicalDeleteReferenceKey(assetId: string): string {
+  return `deferred-physical-delete:${assetId}`;
+}
+
+export function pendingPhysicalDeleteReferenceKey(assetId: string): string {
+  return `pending-physical-delete:${assetId}`;
+}
+
 /** Reference envelopes tolerate unrelated render errors but never unknown source locators. */
 export function projectRowReferenceKeys(store: string, raw: unknown): string[] {
   raw = stripRowReferenceMetadata(raw);
@@ -313,6 +321,24 @@ export function projectRowReferenceKeys(store: string, raw: unknown): string[] {
   if (store === 'asset_owners') {
     const owner = parseAssetOwner(raw);
     if (owner) keys.add(rowReferenceKey('asset', owner.assetId));
+  }
+  if (store === 'asset_operations') {
+    const operation = parsePhysicalDeleteAssetOperation(raw);
+    if (operation?.status === 'deferred') {
+      for (const assetId of operation.assetIds) {
+        keys.add(deferredPhysicalDeleteReferenceKey(assetId));
+      }
+    } else if (operation?.status === 'pending') {
+      for (const assetId of operation.assetIds) {
+        keys.add(pendingPhysicalDeleteReferenceKey(assetId));
+      }
+      for (const source of operation.privateSources ?? []) {
+        keys.add(pendingPhysicalDeleteReferenceKey(source.expectedAssetId));
+      }
+      for (const definition of operation.vectorDefinitions ?? []) {
+        keys.add(pendingPhysicalDeleteReferenceKey(definition.expectedAssetId));
+      }
+    }
   }
   appendProjectDependencyKeys(store, raw, keys);
   appendPrivateOriginKeys(store, raw, keys);

@@ -44,6 +44,7 @@ vi.mock('../infrastructure/indexed-db/core', async (importOriginal) => ({
 }));
 
 import {
+  cancelAssetPublication,
   createAssetPublicationJournal,
   publishReadyJournalWithRetry,
   SupersededAssetPublicationError,
@@ -332,7 +333,8 @@ it('journals superseded source cancellation before dropping ready protection', a
   );
   expect(cancelCompleteMock).toHaveBeenCalledWith(
     expect.objectContaining({ assetIds: [ref.assetId] }),
-    expect.any(Object)
+    expect.any(Object),
+    { verifyObjectTypeBeforeDelete: true }
   );
 });
 it('defers ambiguous legacy source replacement and continues recovery', async () => {
@@ -487,3 +489,19 @@ it.each(['standalone', 'selected'] as const)(
     expect(erase).toHaveBeenCalledOnce();
   }
 );
+
+it('routes cancelAssetPublication through a caller-supplied physical-delete handler when provided', async () => {
+  const journal = createJournal();
+  const customComplete = vi.fn(async () => undefined);
+  await cancelAssetPublication(journal, undefined, { completePhysicalDelete: customComplete });
+  expect(cancelPutMock).toHaveBeenCalledWith(
+    'asset_operations',
+    expect.objectContaining({ assetIds: [ref.assetId], status: 'pending' })
+  );
+  expect(deleteReadyJournalMock).toHaveBeenCalledWith(journal.journalId);
+  expect(customComplete).toHaveBeenCalledWith(
+    expect.objectContaining({ assetIds: [ref.assetId], status: 'pending' }),
+    expect.any(Object)
+  );
+  expect(cancelCompleteMock).not.toHaveBeenCalled();
+});

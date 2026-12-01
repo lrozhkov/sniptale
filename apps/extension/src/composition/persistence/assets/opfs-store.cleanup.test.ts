@@ -385,3 +385,30 @@ it('preserves bytes and writing evidence when native retention authority is unre
   await expect(f.writing.getFileHandle('asset-0')).resolves.toBeDefined();
   expect(await (await (await f.objects.getFileHandle('asset-0')).getFile()).text()).toBe('body');
 });
+
+it('preserves a wrong-kind empty directory during quiescent writing cleanup', async () => {
+  const f = await fixture(0, 0);
+  await writeFile(f.writing, 'wrong-kind-dir', '{}');
+  await f.objects.getDirectoryHandle('wrong-kind-dir', { create: true });
+  const originalGetFileHandle = f.objects.getFileHandle.bind(f.objects);
+  vi.spyOn(f.objects, 'getFileHandle').mockImplementation(async (name, options) => {
+    const existing = (
+      f.objects as unknown as { entriesByName: Map<string, { kind: string }> }
+    ).entriesByName.get(name);
+    if (existing?.kind === 'directory') {
+      throw new DOMException('Type mismatch', 'TypeMismatchError');
+    }
+    return originalGetFileHandle(name, options);
+  });
+  const removeSpy = vi.spyOn(f.objects, 'removeEntry');
+
+  await expect(
+    runWithDurableAssetLifecycleLock((permit) =>
+      collectQuiescentWritingObjects(f.options, async () => false, permit)
+    )
+  ).rejects.toMatchObject({ name: 'TypeMismatchError' });
+
+  expect(removeSpy).not.toHaveBeenCalledWith('wrong-kind-dir', expect.anything());
+  await expect(f.objects.getDirectoryHandle('wrong-kind-dir')).resolves.toBeDefined();
+  await expect(f.writing.getFileHandle('wrong-kind-dir')).resolves.toBeDefined();
+});

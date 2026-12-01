@@ -148,6 +148,7 @@ function createDatabase() {
     transaction: vi.fn((storeName: string) => ({
       store: { openCursor: vi.fn(async () => null) },
       objectStore: vi.fn(() => ({
+        index: vi.fn(() => ({ getAll: vi.fn(async () => []) })),
         indexNames: EXPECTED_INDEXES[storeName as keyof typeof EXPECTED_INDEXES] ?? [],
         openCursor: vi.fn(async () => null),
       })),

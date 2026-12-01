@@ -1,4 +1,7 @@
-import { createRetentionDatabaseFixture } from '../assets/retention-authority.test-support';
+import {
+  createRetentionDatabaseFixture,
+  createTargetAssetDatabaseFixture,
+} from '../assets/retention-authority.test-support';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { createPagePackageManifestFixture as createWebSnapshotManifest } from '../../../features/web-snapshot/manifest.test-support';
 
@@ -23,7 +26,11 @@ vi.mock('../infrastructure/indexed-db/mutation', () => ({
   runWithIndexedDbMutation: mocks.runMutation,
 }));
 
-import { auditDurableAssets, collectOrphanAssetObjects } from './audit';
+import {
+  auditDurableAssets,
+  collectOrphanAssetObjects,
+  collectOrphanAssetObjectsDuringIdle,
+} from './audit';
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -558,4 +565,312 @@ it('preserves old objects named only by unresolved compensation records', async 
   );
   await collectOrphanAssetObjects();
   expect(mocks.deleteObject).not.toHaveBeenCalled();
+});
+
+it('skips deferred physical-delete objects via bounded ROW_REFERENCE_INDEX lookup', async () => {
+  const { initDB } = await import('../infrastructure/indexed-db/core');
+  const { ROW_REFERENCE_INDEX } = await import('../infrastructure/indexed-db/row-index-contract');
+  const { projectRowReferenceKeys } = await import('../assets/retention-index-projection');
+
+  const measureIdleLookup = async (deferredCount: number) => {
+    const deferredOps = Array.from({ length: deferredCount }, (_, index) => ({
+      assetIds: [`refused-orphan-${index}`],
+      createdAt: 1,
+      kind: 'physical-delete',
+      operationId: `deferred-orphan-op-${index}`,
+      refusal: { reason: 'access-denied', recordedAt: 2 },
+      status: 'deferred',
+      updatedAt: 2,
+    }));
+    const indexKeys = new Map<string, string>();
+    for (const op of deferredOps) {
+      for (const refKey of projectRowReferenceKeys('asset_operations', op)) {
+        indexKeys.set(refKey, op.operationId);
+      }
+    }
+    const getAllFromIndex = vi.fn(async () => {
+      throw new Error('Full status=deferred scan is forbidden');
+    });
+    const getKey = vi.fn(async (query: string) => indexKeys.get(query));
+    const transaction = vi.fn((names: string[], mode: string) => {
+      expect(names).toEqual(['asset_operations']);
+      expect(mode).toBe('readonly');
+      return {
+        done: Promise.resolve(),
+        abort: vi.fn(),
+        objectStore: (storeName: string) => {
+          expect(storeName).toBe('asset_operations');
+          return {
+            index: (indexName: string) => {
+              expect(indexName).toBe(ROW_REFERENCE_INDEX);
+              return { getKey };
+            },
+          };
+        },
+      };
+    });
+    const core = await import('../infrastructure/indexed-db/core');
+    vi.spyOn(core, 'initDB').mockResolvedValueOnce({
+      getAllKeys: vi.fn(async () => []),
+      getAllFromIndex,
+      getKeyFromIndex: vi.fn(async (store: string, index: string, query: unknown) =>
+        store === 'asset_operations' && index === 'status' && query === 'deferred'
+          ? deferredOps[0]?.operationId
+          : undefined
+      ),
+      transaction,
+    } as unknown as Awaited<ReturnType<typeof initDB>>);
+    mocks.objects.mockResolvedValue(['refused-orphan-0']);
+    mocks.writing.mockResolvedValue([]);
+    mocks.journals.mockResolvedValue([]);
+    mocks.objectLock.mockClear();
+    mocks.deleteObject.mockClear();
+
+    await collectOrphanAssetObjectsDuringIdle(new AbortController().signal);
+
+    expect(getAllFromIndex).not.toHaveBeenCalled();
+    expect(mocks.objectLock).not.toHaveBeenCalled();
+    expect(mocks.deleteObject).not.toHaveBeenCalled();
+    return {
+      indexLookups: getKey.mock.calls.length,
+      transactions: transaction.mock.calls.length,
+    };
+  };
+
+  const withOneDeferred = await measureIdleLookup(1);
+  const withSixtyFourDeferred = await measureIdleLookup(64);
+  expect(withOneDeferred).toEqual({ indexLookups: 1, transactions: 1 });
+  expect(withSixtyFourDeferred).toEqual(withOneDeferred);
+});
+
+it('does not let more than 32 deferred objects hide the next healthy orphan during idle discovery', async () => {
+  const { initDB } = await import('../infrastructure/indexed-db/core');
+  const { ROW_REFERENCE_INDEX } = await import('../infrastructure/indexed-db/row-index-contract');
+  const { projectRowReferenceKeys } = await import('../assets/retention-index-projection');
+
+  const deferredIds = Array.from(
+    { length: 40 },
+    (_, index) => `deferred-${String(index).padStart(2, '0')}`
+  );
+  const deferredOps = deferredIds.map((assetId, index) => ({
+    assetIds: [assetId],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: `deferred-op-${index}`,
+    refusal: { reason: 'access-denied', recordedAt: 2 },
+    status: 'deferred',
+    updatedAt: 2,
+  }));
+  const indexKeys = new Map<string, string>();
+  for (const op of deferredOps) {
+    for (const refKey of projectRowReferenceKeys('asset_operations', op)) {
+      indexKeys.set(refKey, op.operationId);
+    }
+  }
+  const core = await import('../infrastructure/indexed-db/core');
+  vi.spyOn(core, 'initDB').mockResolvedValueOnce({
+    getAllKeys: vi.fn(async () => []),
+    getKeyFromIndex: vi.fn(async (store: string, index: string, query: unknown) =>
+      store === 'asset_operations' && index === 'status' && query === 'deferred'
+        ? deferredOps[0]?.operationId
+        : undefined
+    ),
+    transaction: vi.fn(() => ({
+      done: Promise.resolve(),
+      abort: vi.fn(),
+      objectStore: () => ({
+        index: (indexName: string) => {
+          expect(indexName).toBe(ROW_REFERENCE_INDEX);
+          return { getKey: async (query: string) => indexKeys.get(query) };
+        },
+      }),
+    })),
+  } as unknown as Awaited<ReturnType<typeof initDB>>);
+  mocks.objects.mockResolvedValue([...deferredIds, 'healthy-orphan-after-40']);
+  mocks.writing.mockResolvedValue([]);
+  mocks.journals.mockResolvedValue([]);
+  const lockedIds: string[] = [];
+  mocks.objectLock.mockImplementation(async (assetId: string, effect: () => Promise<void>) => {
+    lockedIds.push(assetId);
+    await effect();
+  });
+  mocks.runMutation.mockImplementation(async (effect) =>
+    effect({
+      getKeyFromIndex: vi.fn(async (store: string, index: string, query: unknown) =>
+        store === 'asset_operations' && index === 'status' && query === 'deferred'
+          ? deferredOps[0]?.operationId
+          : undefined
+      ),
+      put: vi.fn(async () => undefined),
+      delete: vi.fn(async () => undefined),
+      transaction: vi.fn((names: string[], mode: string) => {
+        if (mode === 'readonly' && names.length === 1 && names[0] === 'asset_operations') {
+          return {
+            done: Promise.resolve(),
+            abort: vi.fn(),
+            objectStore: () => ({
+              index: () => ({ getKey: async (query: string) => indexKeys.get(query) }),
+            }),
+          };
+        }
+        return createRetentionDatabaseFixture(async () => []).transaction(names);
+      }),
+    })
+  );
+
+  await collectOrphanAssetObjectsDuringIdle(new AbortController().signal).catch(() => undefined);
+
+  expect(lockedIds).toEqual(['healthy-orphan-after-40']);
+});
+
+it('skips deferred physical-delete objects during collectOrphanAssetObjects', async () => {
+  const deferredOp = {
+    assetIds: ['deferred-orphan'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'deferred-op',
+    refusal: { reason: 'access-denied', recordedAt: 2 },
+    status: 'deferred',
+    updatedAt: 2,
+  };
+  mocks.objects.mockResolvedValue(['deferred-orphan', 'healthy-orphan']);
+  mocks.writing.mockResolvedValue([]);
+  mocks.journals.mockResolvedValue([]);
+  mocks.runMutation.mockImplementation(async (effect) =>
+    effect(
+      createRetentionDatabaseFixture(async (store: string) =>
+        store === 'asset_operations' ? [deferredOp] : []
+      )
+    )
+  );
+
+  await collectOrphanAssetObjects();
+
+  expect(mocks.objectLock).toHaveBeenCalledTimes(1);
+  expect(mocks.objectLock).toHaveBeenCalledWith('healthy-orphan', expect.any(Function));
+  expect(mocks.deleteObject).toHaveBeenCalledExactlyOnceWith('healthy-orphan');
+});
+
+it('skips pending physical-delete objects during idle discovery and deletes healthy neighbor', async () => {
+  const { initDB } = await import('../infrastructure/indexed-db/core');
+  const { ROW_REFERENCE_INDEX } = await import('../infrastructure/indexed-db/row-index-contract');
+  const { projectRowReferenceKeys } = await import('../assets/retention-index-projection');
+
+  const indexedPendingOp = {
+    assetIds: ['transient-indexed'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'pending-indexed-op',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const legacyPendingOp = {
+    assetIds: ['transient-legacy'],
+    createdAt: 1,
+    kind: 'physical-delete',
+    operationId: 'pending-legacy-op',
+    status: 'pending',
+    updatedAt: 1,
+  };
+  const pendingRows = [indexedPendingOp, legacyPendingOp];
+  // Simulate preexisting legacy row: only indexedPendingOp has ROW_REFERENCE_INDEX keys.
+  const indexKeys = new Map<string, string>();
+  for (const refKey of projectRowReferenceKeys('asset_operations', indexedPendingOp)) {
+    indexKeys.set(refKey, indexedPendingOp.operationId);
+  }
+  const makeReadonlyTx = () => ({
+    done: Promise.resolve(),
+    abort: vi.fn(),
+    objectStore: () => ({
+      index: (indexName: string) =>
+        indexName === ROW_REFERENCE_INDEX
+          ? { getKey: async (query: string) => indexKeys.get(query) }
+          : {
+              getAll: async (query: string) => (query === 'pending' ? pendingRows : []),
+              getKey: async (query: string) =>
+                query === 'pending' ? indexedPendingOp.operationId : undefined,
+            },
+    }),
+  });
+  const core = await import('../infrastructure/indexed-db/core');
+  vi.spyOn(core, 'initDB').mockResolvedValueOnce({
+    getAllKeys: vi.fn(async () => []),
+    getKeyFromIndex: vi.fn(async (store: string, index: string, query: unknown) =>
+      store === 'asset_operations' && index === 'status' && query === 'pending'
+        ? indexedPendingOp.operationId
+        : undefined
+    ),
+    transaction: vi.fn(makeReadonlyTx),
+  } as unknown as Awaited<ReturnType<typeof initDB>>);
+
+  mocks.objects.mockResolvedValue(['transient-indexed', 'transient-legacy', 'healthy-neighbor']);
+  mocks.writing.mockResolvedValue([]);
+  mocks.journals.mockResolvedValue([]);
+  const lockedIds: string[] = [];
+  mocks.objectLock.mockImplementation(async (assetId: string, effect: () => Promise<void>) => {
+    lockedIds.push(assetId);
+    await effect();
+  });
+  const createdOps: Array<{ operationId: string; assetIds: string[]; status: string }> = [];
+  const deletedOpIds: string[] = [];
+  const { createHarness } = await import('../assets/opfs-store.test-support');
+  const { prepareAssetReadyClaimIndex } = await import('../assets/opfs-store');
+  const opfs = createHarness();
+  await prepareAssetReadyClaimIndex(undefined, opfs.options);
+  const root = await opfs.root.getDirectoryHandle('sniptale-assets', { create: true });
+  const objectsDir = await root.getDirectoryHandle('objects', { create: true });
+  for (const id of ['transient-indexed', 'transient-legacy', 'healthy-neighbor']) {
+    const file = await objectsDir.getFileHandle(id, { create: true });
+    const stream = await file.createWritable();
+    await stream.write(`bytes-${id}`);
+    await stream.close();
+  }
+  const originalStorage = Object.getOwnPropertyDescriptor(navigator, 'storage');
+  Object.defineProperty(navigator, 'storage', {
+    configurable: true,
+    value: { getDirectory: async () => opfs.root },
+  });
+  mocks.runMutation.mockImplementation(async (effect) =>
+    effect({
+      getKeyFromIndex: vi.fn(async (store: string, index: string, query: unknown) =>
+        store === 'asset_operations' && index === 'status' && query === 'pending'
+          ? indexedPendingOp.operationId
+          : undefined
+      ),
+      put: vi.fn(async (_store: string, value: unknown) => {
+        createdOps.push(value as { operationId: string; assetIds: string[]; status: string });
+      }),
+      delete: vi.fn(async (_store: string, id: string) => {
+        deletedOpIds.push(id);
+      }),
+      transaction: vi.fn((names: string[], mode: string) => {
+        if (mode === 'readonly' && names.length === 1 && names[0] === 'asset_operations') {
+          return makeReadonlyTx();
+        }
+        return createTargetAssetDatabaseFixture(async () => []).transaction(names, 'readonly');
+      }),
+    })
+  );
+
+  try {
+    await collectOrphanAssetObjectsDuringIdle(new AbortController().signal);
+  } finally {
+    if (originalStorage) Object.defineProperty(navigator, 'storage', originalStorage);
+    else Reflect.deleteProperty(navigator, 'storage');
+  }
+
+  expect(lockedIds).toEqual(['healthy-neighbor']);
+  expect(createdOps).toEqual([
+    expect.objectContaining({
+      kind: 'physical-delete',
+      status: 'pending',
+      assetIds: ['healthy-neighbor'],
+    }),
+  ]);
+  expect(deletedOpIds).toEqual([createdOps[0]?.operationId]);
+  await expect(objectsDir.getFileHandle('healthy-neighbor')).rejects.toMatchObject({
+    name: 'NotFoundError',
+  });
+  await expect(objectsDir.getFileHandle('transient-indexed')).resolves.toBeDefined();
+  await expect(objectsDir.getFileHandle('transient-legacy')).resolves.toBeDefined();
 });

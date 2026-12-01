@@ -56,6 +56,7 @@ vi.mock('../assets/opfs-store', async (original) => ({
   discardPreparedAsset: async (id: string) => {
     vectorTestState.bytes.delete(id);
   },
+  confirmAssetObjectFilePresent: async (id: string) => vectorTestState.bytes.has(id),
   deleteAssetObject: async (id: string) => {
     vectorTestState.bytes.delete(id);
   },

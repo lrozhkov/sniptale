@@ -67,6 +67,7 @@ vi.mock('../../composition/persistence/assets/opfs-store', async (original) => (
     if (!file || file.size !== ref.size) throw new Error('Missing fixture object');
     return new File([file], filename, { type: ref.mimeType });
   },
+  confirmAssetObjectFilePresent: async (id: string) => harness.objects.has(id),
   deleteAssetObject: async (id: string) => {
     harness.objects.delete(id);
   },
