@@ -440,6 +440,14 @@ it('separates authored v69 Image and Quick Edit work from their original bytes a
       lifecycle: image.lifecycle,
     });
     expect(await upgraded.get('image_workspaces', image.id)).toBeUndefined();
+    await expect(
+      upgraded.getAllKeysFromIndex(
+        'image_workspaces',
+        'retentionReferenceKeys',
+        IDBKeyRange.bound('media:', 'media;', false, true)
+      )
+    ).resolves.toEqual([projectId]);
+
     const source = await upgraded.get('media_library', image.id);
     expect(source).toMatchObject({ imageContentState: 'original', workspaceRevision: 0 });
     expect(await source.blob.text()).toBe('original pixels');

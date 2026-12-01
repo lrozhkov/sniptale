@@ -224,27 +224,57 @@ export interface ImageWorkspaceProjectSummary {
   height: number;
 }
 
-export async function listImageWorkspaceProjectSummaries(): Promise<
-  ImageWorkspaceProjectSummary[]
-> {
-  return (await readStoredImageWorkspaces()).flatMap((workspace) => {
+const IMAGE_PROJECT_SOURCE_PREFIX_START = 'media:';
+const IMAGE_PROJECT_SOURCE_PREFIX_END = 'media;';
+
+function compareImageWorkspaceSummaryOrder(
+  left: ImageWorkspaceProjectSummary,
+  right: ImageWorkspaceProjectSummary
+): number {
+  return (
+    right.updatedAt - left.updatedAt ||
+    (left.aggregateId < right.aggregateId ? -1 : left.aggregateId > right.aggregateId ? 1 : 0)
+  );
+}
+
+/** Read only independent Image project roots via the native media-reference index prefix. */
+export async function listImageWorkspaceProjectSummaries(options?: {
+  signal?: AbortSignal;
+}): Promise<ImageWorkspaceProjectSummary[]> {
+  options?.signal?.throwIfAborted();
+  const db = await initDB();
+  options?.signal?.throwIfAborted();
+  const rows: unknown[] = await db.getAllFromIndex(
+    IMAGE_WORKSPACES_STORE,
+    ROW_REFERENCE_INDEX,
+    IDBKeyRange.bound(
+      IMAGE_PROJECT_SOURCE_PREFIX_START,
+      IMAGE_PROJECT_SOURCE_PREFIX_END,
+      false,
+      true
+    )
+  );
+  options?.signal?.throwIfAborted();
+  const summaries: ImageWorkspaceProjectSummary[] = [];
+  for (const raw of rows) {
+    const workspace = parseImageWorkspaceEntry(raw);
+    if (!workspace) continue;
     const { aggregateId, sourceMediaId, lifecycle, createdAt, updatedAt, revision, document } =
       workspace;
-    if (sourceMediaId === undefined || lifecycle === undefined) return [];
-    return [
-      {
-        aggregateId,
-        sourceMediaId,
-        name: document.displayName?.trim() || null,
-        lifecycle,
-        createdAt,
-        updatedAt,
-        revision,
-        width: document.canvasWidth,
-        height: document.canvasHeight,
-      },
-    ];
-  });
+    if (sourceMediaId === undefined || lifecycle === undefined) continue;
+    summaries.push({
+      aggregateId,
+      sourceMediaId,
+      name: document.displayName?.trim() || null,
+      lifecycle,
+      createdAt,
+      updatedAt,
+      revision,
+      width: document.canvasWidth,
+      height: document.canvasHeight,
+    });
+  }
+  return summaries.sort(compareImageWorkspaceSummaryOrder);
 }
 
 /** Read only projects bound to the selected original, with no hydration or publication. */

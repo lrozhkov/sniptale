@@ -11,6 +11,7 @@ const {
   listCommittedScenarioCatalogueMock,
   loadSettingsMock,
   listAggregatePresentationsMock,
+  listImageWorkspaceProjectSummariesMock,
   backfillScenarioLibraryAssetsMock,
   cleanupDraftsMock,
   repairTemporaryProjectLifecyclesMock,
@@ -24,6 +25,7 @@ const {
   listCommittedScenarioCatalogueMock: vi.fn(),
   loadSettingsMock: vi.fn(),
   listAggregatePresentationsMock: vi.fn().mockResolvedValue([]),
+  listImageWorkspaceProjectSummariesMock: vi.fn().mockResolvedValue([]),
   backfillScenarioLibraryAssetsMock: vi.fn().mockResolvedValue(0),
   cleanupDraftsMock: vi.fn().mockResolvedValue({ deletedCount: 0, deletedIds: [] }),
   repairTemporaryProjectLifecyclesMock: vi.fn().mockResolvedValue(0),
@@ -39,7 +41,7 @@ vi.mock('../../composition/persistence/review-workspaces/summaries', () => ({
 }));
 
 vi.mock('../../composition/persistence/image-workspaces/read', () => ({
-  listImageWorkspaceProjectSummaries: vi.fn().mockResolvedValue([]),
+  listImageWorkspaceProjectSummaries: listImageWorkspaceProjectSummariesMock,
 }));
 
 vi.mock('../../composition/persistence/library-lifecycle/project-retention', () => ({
@@ -246,6 +248,43 @@ describe('loadGalleryLibrarySnapshot', () => {
     const retried = loadGalleryLibrarySnapshot({ includeRemote: false });
     await expect(failed).rejects.toBe(failure);
     await expect(retried).resolves.toHaveProperty('nextItems');
+  });
+
+  it('forwards the snapshot signal to the Image project catalogue and settles the queue on abort', async () => {
+    vi.clearAllMocks();
+    const emptyMedia = { mediaItems: [] as [], thumbnailIds: new Set<string>() };
+    readMediaLibraryCatalogMock.mockResolvedValue(emptyMedia);
+    listVideoProjectsMock.mockResolvedValue([]);
+    listCommittedScenarioCatalogueMock.mockResolvedValue([]);
+    readRemoteCardsMock.mockResolvedValue([]);
+    createGalleryItemsMock.mockReturnValue([]);
+    loadSettingsMock.mockResolvedValue(null);
+    getStorageEstimateInfoMock.mockResolvedValue(null);
+
+    const controller = new AbortController();
+    const abortError = new DOMException('Aborted', 'AbortError');
+    listImageWorkspaceProjectSummariesMock.mockImplementationOnce(
+      async (options?: { signal?: AbortSignal }) => {
+        expect(options?.signal).toBe(controller.signal);
+        controller.abort(abortError);
+        throw controller.signal.reason;
+      }
+    );
+
+    const cancelled = loadGalleryLibrarySnapshot({
+      includeRemote: false,
+      signal: controller.signal,
+    });
+    const next = loadGalleryLibrarySnapshot({ includeRemote: false });
+
+    await expect(cancelled).rejects.toBe(abortError);
+    await expect(next).resolves.toMatchObject({ nextItems: [] });
+    expect(listImageWorkspaceProjectSummariesMock).toHaveBeenCalledTimes(2);
+    expect(listImageWorkspaceProjectSummariesMock).toHaveBeenNthCalledWith(1, {
+      signal: controller.signal,
+    });
+    expect(listImageWorkspaceProjectSummariesMock).toHaveBeenNthCalledWith(2, undefined);
+    expect(createGalleryItemsMock).toHaveBeenCalledTimes(1);
   });
 
   it('computes separate expiration dates for ordinary and recording drafts', async () => {

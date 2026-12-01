@@ -92,7 +92,9 @@ async function readGalleryLibrarySnapshot(options: GalleryLibrarySnapshotOptions
     runStorageStartupPhase('gallery-scenario-list', listCommittedScenarioCatalogue),
     runStorageStartupPhase('gallery-video-project-list', listVideoProjects),
     runStorageStartupPhase('gallery-presentations', listAggregatePresentations),
-    runStorageStartupPhase('gallery-image-project-list', listImageWorkspaceProjectSummaries),
+    runStorageStartupPhase('gallery-image-project-list', () =>
+      listImageWorkspaceProjectSummaries(options.signal ? { signal: options.signal } : undefined)
+    ),
     runStorageStartupPhase('gallery-quick-edit-project-list', listVideoWorkspaceSummaries),
     options.includeRemote === false
       ? { items: [], unavailable: false }

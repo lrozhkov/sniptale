@@ -242,6 +242,7 @@ it('filters invalid rows and sorts valid workspaces by latest mutation', async (
     expect.objectContaining({ ...newer, document: createEditorDocumentFixture() }),
     expect.objectContaining({ ...older, document: createEditorDocumentFixture() }),
   ]);
+  expect(mocks.getAll).toHaveBeenCalledExactlyOnceWith('image_workspaces');
 });
 
 it('replays a cold-runtime publication before the first workspace read', async () => {
