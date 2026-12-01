@@ -384,8 +384,13 @@ describe('editor drawing metadata authority', () => {
         expect(corner.y).toBeCloseTo(corners[index]!.y, 0);
       });
     } else {
-      expect(readEditorDrawingObject(replacement!)).toMatchObject({
-        bounds: { width: naturalWidth * 1.5 },
+      const text = replacement!;
+      const targetWidth = naturalWidth * 1.5;
+      expect(text.sniptaleDrawingTextMaxWidth).toBeCloseTo(targetWidth, 4);
+      // The fallback font can add ink overhang outside the logical wrap width.
+      expect(text.width).toBeGreaterThanOrEqual(targetWidth);
+      expect(readEditorDrawingObject(text)).toMatchObject({
+        bounds: { width: text.width },
         fontSize: 24,
       });
     }

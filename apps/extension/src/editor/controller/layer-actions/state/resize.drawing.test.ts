@@ -34,10 +34,12 @@ it('persists text-box resize without scaling font size', () => {
   );
 
   const drawing = readEditorDrawingObject(object);
-  expect(drawing).toMatchObject({ bounds: { width: 180 }, fontSize: 24, kind: 'text' });
-  const reconstructed =
-    drawing?.kind === 'text' ? createEditorDrawingFabricObject(drawing, 1) : object;
-  expect(reconstructed.width).toBeCloseTo(180, 4);
+  expect(object.sniptaleDrawingTextMaxWidth).toBe(180);
+  expect(object.width).toBeGreaterThanOrEqual(180);
+  if (drawing?.kind !== 'text') throw new Error('Expected drawing text metadata');
+  expect(drawing).toMatchObject({ bounds: { width: object.width }, fontSize: 24 });
+  const reconstructed = createEditorDrawingFabricObject(drawing, 1);
+  expect(reconstructed.width).toBeCloseTo(object.width, 4);
 });
 
 it('persists representative vector layer resize into shared metadata', () => {
