@@ -1,9 +1,8 @@
-import { numericControl, openNumericControl } from '../support/inspector-numeric';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { translate } from '../support/catalog-fixture';
 import { startHostServer } from '../support/host-server';
-import { chooseInspectorValue } from '../support/inspector-utilities';
+import { numericControl, openNumericControl } from '../support/inspector-numeric';
 import { addReviewFocus, seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 import {
@@ -85,6 +84,7 @@ for (const { width, height, theme } of [
       await expect(row.getByRole('tab')).toHaveCount(4);
       const sampleSelection = async (byKey: boolean) => {
         const target = byKey ? first : last;
+        await target.scrollIntoViewIfNeeded();
         await row.evaluate(
           (node, eventName) => {
             const capture = () =>
@@ -156,6 +156,47 @@ for (const { width, height, theme } of [
   });
 }
 
+async function captureInspectorComposition(root: Locator, path: string, page: Page) {
+  await expect(root).toBeVisible();
+  const inventory = await root.evaluate(async (node) => {
+    let scrollOwner: Element | null = node;
+    while (scrollOwner && !['auto', 'scroll'].includes(getComputedStyle(scrollOwner).overflowY)) {
+      scrollOwner = scrollOwner.parentElement;
+    }
+    if (!scrollOwner) throw new Error('Inspector panel has no scroll owner');
+    scrollOwner.scrollTop = 0;
+    await document.fonts.ready;
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+    );
+    const ownerBounds = scrollOwner.getBoundingClientRect();
+    const panelBounds = node.getBoundingClientRect();
+    const left = Math.max(ownerBounds.left, panelBounds.left);
+    const right = Math.min(ownerBounds.right, panelBounds.right);
+    const rows = [...node.querySelectorAll('.sniptale-parameter-row')].flatMap((row) => {
+      const bounds = row.getBoundingClientRect();
+      return bounds.width === 0
+        ? []
+        : [{ text: row.textContent?.trim(), left: bounds.left, right: bounds.right }];
+    });
+    return {
+      clientWidth: scrollOwner.clientWidth,
+      scrollWidth: scrollOwner.scrollWidth,
+      left,
+      right,
+      rows,
+    };
+  });
+  await writeFile(path + '.json', JSON.stringify(inventory, null, 2));
+  expect(inventory.scrollWidth).toBeLessThanOrEqual(inventory.clientWidth + 1);
+  expect(inventory.rows.length).toBeGreaterThan(0);
+  for (const row of inventory.rows) {
+    expect(row.left, row.text).toBeGreaterThanOrEqual(inventory.left - 1);
+    expect(row.right, row.text).toBeLessThanOrEqual(inventory.right + 1);
+  }
+  await page.screenshot({ path: path + '.png', fullPage: false });
+}
+
 for (const theme of ['light', 'dark'] as const) {
   for (const viewport of [
     { width: 1280, height: 560 },
@@ -168,7 +209,10 @@ for (const theme of ['light', 'dark'] as const) {
         await applyHarnessBootstrap(page, {
           preserveMediaLibrary: true,
           storage: { 'sniptale-locale-preference': 'ru', 'sniptale-theme-preference': theme },
-          runtimeResponses: { AI_SETTINGS_QUERY: speechModelResponse },
+          runtimeResponses: {
+            AI_SETTINGS_QUERY: { ...speechModelResponse, scenarioSelection: null },
+            AI_SETTINGS_MUTATION: { success: true },
+          },
         });
         await page.goto(host.origin + GALLERY_HARNESS_PATH + '?theme=' + theme);
         await page.locator('[data-ui="gallery.page.root"]').waitFor();
@@ -181,410 +225,161 @@ for (const theme of ['light', 'dark'] as const) {
         await installSpeechPortFixture(page);
         await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
         await page.locator('[data-ui="gallery.videoReview.enter"]').click();
-        const dialog = page.locator('dialog');
-        await dialog
-          .getByRole('button', { name: label('gallery.videoReview.advancedEditing'), exact: true })
-          .click();
-        page.setDefaultTimeout(15000);
-        const inspectorPanel = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
-        const inspectorScroll = inspectorPanel.locator('.review-inspector-scroll');
-        const contentWidth = () =>
-          inspectorScroll.evaluate((node) => {
-            const style = getComputedStyle(node);
-            return (
-              node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
-            );
-          });
-        const capture = async (name: string, widen = true) => {
-          if (viewport.width === 1920 && widen) {
-            const current = await contentWidth();
-            const handle = (await dialog
-              .locator('[data-ui="gallery.videoReview.resizeInspector"]')
-              .boundingBox())!;
-            await page.mouse.move(handle.x + handle.width / 2, handle.y + 12);
-            await page.mouse.down();
-            await page.mouse.move(handle.x + handle.width / 2 + current - 600, handle.y + 12);
-            await page.mouse.up();
-            await expect.poll(contentWidth).toBe(600);
-          }
-          await inspectorScroll.evaluate((node) => {
-            node.scrollTop = 0;
-          });
-          await expect.poll(() => inspectorScroll.evaluate((node) => node.scrollTop)).toBe(0);
-          await page.evaluate(async () => {
-            await document.fonts.ready;
-            await new Promise<void>((resolve) => {
-              requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+        const button = (key: Parameters<typeof label>[0]) =>
+          dialog.getByRole('button', { name: label(key), exact: true });
+        await button('gallery.videoReview.advancedEditing').click();
+
+        const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
+        const capture = (name: string, root: Locator) =>
+          captureInspectorComposition(root, info.outputPath(name), page);
+        const drawer = inspector.locator('[data-ui="gallery.videoReview.presetDrawer"]');
+        const canvasName = label('gallery.videoReview.canvas');
+        await inspector.getByRole('tab', { name: canvasName, exact: true }).click();
+        const canvas = inspector.getByRole('tabpanel', { name: canvasName, exact: true });
+        await capture('canvas', canvas);
+        if (viewport.width === 1920) {
+          const contentWidth = () =>
+            canvas.evaluate((node) => {
+              const style = getComputedStyle(node);
+              return (
+                node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+              );
             });
-          });
-          const inventory = await inspectorScroll.evaluate((node) => {
-            const bounds = (element: Element) => {
-              const { x, y, width, height } = element.getBoundingClientRect();
-              return { x, y, width, height };
-            };
-            return {
-              scrollTop: node.scrollTop,
-              viewport: bounds(node),
-              roots: [
-                ...node.querySelectorAll<HTMLElement>(
-                  '[data-ui="gallery.videoReview.inspectorSections"]'
-                ),
-              ]
-                .filter(
-                  (root) =>
-                    !root.parentElement?.closest(
-                      '[data-ui="gallery.videoReview.inspectorSections"]'
-                    )
-                )
-                .map((root) => ({
-                  presentation: root.dataset.presentation,
-                  bounds: bounds(root),
-                  columns: getComputedStyle(root).gridTemplateColumns,
-                  nested: !!root.parentElement?.closest('.review-inspector-section-body'),
-                  groups: [
-                    ...root.querySelectorAll(':scope > .review-inspector-section-column'),
-                  ].map((column) => ({
-                    bounds: bounds(column),
-                    sections: [...column.children].map((section) => ({
-                      id: section.getAttribute('data-section'),
-                      bounds: bounds(section),
-                    })),
-                  })),
-                })),
-            };
-          });
-          await writeFile(info.outputPath(name + '.json'), JSON.stringify(inventory, null, 2));
-          for (const root of inventory.roots) {
-            const sections = root.groups.flatMap((group) => group.sections);
-            if (
-              root.presentation === 'all' &&
-              sections.length === 2 &&
-              sections.at(-1)?.id === 'actions'
-            )
-              expect(
-                root.groups,
-                'one parameter and commands must share the full width'
-              ).toHaveLength(1);
-            if (viewport.width === 1920 && widen && !root.nested && sections.length >= 3)
-              expect(
-                root.groups,
-                'multiple parameter groups retain two semantic columns'
-              ).toHaveLength(2);
-          }
-          await page.screenshot({ path: info.outputPath(name + '.png'), fullPage: false });
-        };
-        const sourceVideo = dialog.locator('video').first();
-        await sourceVideo.evaluate((video) => {
-          video.currentTime = 1;
-        });
-        await expect
-          .poll(() =>
-            sourceVideo.evaluate(
-              (video) =>
-                video.readyState >= 2 && !video.seeking && Math.abs(video.currentTime - 1) < 0.02
-            )
-          )
-          .toBe(true);
-        await dialog
-          .getByRole('button', {
-            name: label('gallery.videoReview.scene'),
-            exact: true,
-          })
-          .click();
-        await capture('scene');
-        for (const mode of ['cutMode', 'speedMode'] as const) {
-          await dialog
-            .getByRole('button', { name: label(`gallery.videoReview.${mode}`), exact: true })
-            .click();
-          const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
-          const source = (await plane
-            .locator('[data-ui="gallery.videoReview.sourceLane"]')
+          const delta = 600 - (await contentWidth());
+          const handle = (await inspector
+            .locator('[data-ui="gallery.videoReview.resizeInspector"]')
             .boundingBox())!;
-          const duration = Number(await plane.getAttribute('aria-valuemax'));
-          await page.mouse.move(source.x + (source.width * 2) / duration, source.y + 12);
+          await page.mouse.move(handle.x + 2, handle.y + 12);
           await page.mouse.down();
-          await page.mouse.move(source.x + (source.width * 4) / duration, source.y + 12, {
-            steps: 8,
-          });
+          await page.mouse.move(handle.x + 2 - delta, handle.y + 12);
           await page.mouse.up();
-          const fields = dialog.locator('[data-ui="gallery.videoReview.editRangeFields"]');
-          await expect(fields).toBeVisible();
-          await fields.scrollIntoViewIfNeeded();
-          const pitch = await fields
-            .locator('.sniptale-parameter-row')
-            .evaluateAll(
-              (nodes) => nodes[1]!.getBoundingClientRect().y - nodes[0]!.getBoundingClientRect().y
-            );
-          expect.soft(Math.abs(pitch - 44)).toBeLessThanOrEqual(1);
-          await capture(mode);
-          await dialog
-            .getByRole('button', { name: label('gallery.videoReview.undo'), exact: true })
-            .click();
-          await expect(fields).toHaveCount(0);
+          await expect.poll(contentWidth).toBe(600);
+          await capture('canvas-wide', canvas);
         }
+
+        for (const mode of ['cutMode', 'speedMode'] as const) {
+          await button(`gallery.videoReview.${mode}`).click();
+          const edit = dialog.locator('[data-ui="gallery.videoReview.editBlock"]');
+          await expect(edit).toHaveCount(1);
+          await edit.click();
+          const panel = inspector.getByRole('tabpanel', {
+            name: label(
+              mode === 'cutMode'
+                ? 'gallery.videoReview.cutTransition'
+                : 'gallery.videoReview.speedMode'
+            ),
+            exact: true,
+          });
+          if (mode === 'cutMode') {
+            const trigger = panel.getByRole('button', {
+              name: label('gallery.videoReview.cutTransition'),
+              exact: true,
+            });
+            await trigger.click();
+            const preset = label('gallery.videoReview.cutDissolve');
+            await drawer.getByRole('button', { name: preset, exact: true }).dblclick();
+            await expect(drawer).toHaveCount(0);
+            await expect(trigger).toContainText(preset);
+          }
+          await capture(mode, panel);
+          if (mode === 'cutMode') await button('gallery.videoReview.undo').click();
+          await button('gallery.videoReview.undo').click();
+          await expect(edit).toHaveCount(0);
+        }
+
         await dialog
           .locator('[data-review-header-track="annotationEffects"] [data-review-track-select]')
           .click();
-        await dialog
-          .getByRole('button', {
-            name: label('gallery.videoReview.annotationEffectsAdd'),
-            exact: true,
-          })
-          .click();
-        await dialog
-          .getByRole('button', {
-            name: label('gallery.videoReview.annotationEffectsChoose'),
-            exact: true,
-          })
-          .click();
-        await page.getByRole('option', { name: 'Главная мысль', exact: true }).click();
-        const annotationLane = dialog.locator(
-          '[data-ui="gallery.videoReview.annotationEffectsLane"]'
-        );
-        const annotationBox = (await annotationLane.boundingBox())!;
-        const timelineDuration = Number(
-          await dialog
-            .locator('[data-ui="gallery.videoReview.timePlane"]')
-            .getAttribute('aria-valuemax')
-        );
-        await page.mouse.move(
-          annotationBox.x + annotationBox.width / timelineDuration,
-          annotationBox.y + 12
-        );
-        await page.mouse.down();
-        await page.mouse.move(
-          annotationBox.x + (annotationBox.width * 5) / timelineDuration,
-          annotationBox.y + 12,
-          { steps: 8 }
-        );
-        await page.mouse.up();
-        const annotation = dialog.locator('[data-ui="gallery.videoReview.annotationInspector"]');
-        await expect(annotation).toBeVisible();
-        await expect(annotation.locator('.sniptale-parameter-row').first()).toHaveText(
-          label('gallery.videoReview.annotationName') + 'Главная мысль'
-        );
-        await capture('annotation');
-        await expect(
-          annotation.locator('.sniptale-parameter-value > span[title]').first()
-        ).toHaveCSS('text-align', 'right', { timeout: 500 });
-        await dialog
-          .getByRole('button', { name: label('gallery.videoReview.undo'), exact: true })
-          .click();
+        await button('gallery.videoReview.annotationEffectsAdd').click();
+        await drawer.getByRole('button', { name: 'Главная мысль', exact: true }).dblclick();
+        const annotation = inspector.locator('[data-ui="gallery.videoReview.annotationInspector"]');
+        await capture('annotation', annotation);
+        await button('gallery.videoReview.undo').click();
         await expect(annotation).toHaveCount(0);
+
         for (const lane of ['voiceover', 'music'] as const) {
-          const header = dialog.locator('[data-ui="gallery.videoReview.trackHeader"]').filter({
-            hasText: label(
-              lane === 'voiceover'
-                ? 'gallery.videoReview.audioVoiceover'
-                : 'gallery.videoReview.audioMusic'
-            ),
-          });
-          await header
-            .getByRole('button', {
-              name: label(
-                lane === 'voiceover'
-                  ? 'gallery.videoReview.audioImport'
-                  : 'gallery.videoReview.musicLibrary'
-              ),
-              exact: true,
-            })
+          await dialog
+            .locator(`[data-review-header-track="${lane}"] [data-review-track-select]`)
             .click();
-          const drawer = page.locator('[data-ui="music.library.drawer"]');
-          await drawer.locator('input[type="file"]').setInputFiles({
+          await button(
+            lane === 'voiceover'
+              ? 'gallery.videoReview.audioImport'
+              : 'gallery.videoReview.musicLibrary'
+          ).click();
+          const audioDrawer = drawer.locator('[data-ui="music.library.drawer"]');
+          await expect(audioDrawer).toBeVisible();
+          await audioDrawer.locator('input[type="file"]').setInputFiles({
             name: 'Длинное пользовательское название звуковой дорожки для проверки границ.wav',
             mimeType: 'audio/wav',
             buffer: syntheticSpeechWav(lane === 'voiceover' ? 3 : 6),
           });
-          await expect(drawer).toHaveCount(0);
+          await expect(audioDrawer).toHaveCount(0);
           await dialog.locator(`[data-audio-lane="${lane}"] [data-audio-id]`).last().click();
-          const inspector = dialog.locator('[data-ui="gallery.videoReview.audioInspector"]');
-          await expect(inspector).toBeVisible();
-          await page.evaluate(() => document.fonts.ready);
-          await capture(lane);
-          const summary = inspector.locator('[data-ui="gallery.videoReview.interval"]');
-          await expect(summary).toHaveCount(1);
-          expect
-            .soft(await summary.locator('xpath=ancestor::section[@data-section]').count())
-            .toBe(0);
-          expect
-            .soft(
-              await inspector
-                .locator('[aria-label="' + label('gallery.videoReview.audioClipMute') + '"]')
-                .count()
-            )
-            .toBe(0);
-          expect
-            .soft(
-              await inspector
-                .locator('section[data-section]')
-                .evaluateAll((nodes) => nodes.map((node) => node.getAttribute('data-section')))
-            )
-            .toEqual(
-              lane === 'voiceover'
-                ? ['audio', 'animation', 'recognition', 'actions']
-                : ['audio', 'animation', 'actions']
-            );
+          const audio = inspector.locator('[data-ui="gallery.videoReview.audioInspector"]');
+          await capture(lane, audio);
+          await expect(inspector.getByRole('heading', { level: 2 })).toHaveAttribute(
+            'title',
+            new RegExp(label('gallery.videoReview.resultInterval'))
+          );
         }
-        const musicInspector = dialog.locator('[data-ui="gallery.videoReview.audioInspector"]');
-        const level = numericControl(musicInspector, label('gallery.videoReview.audioClipVolume'));
-        await (
-          await openNumericControl(musicInspector, label('gallery.videoReview.audioClipVolume'))
-        ).fill('75');
+
+        const music = inspector.locator('[data-ui="gallery.videoReview.audioInspector"]');
+        const volume = label('gallery.videoReview.audioClipVolume');
+        const level = numericControl(music, volume);
+        await (await openNumericControl(music, volume)).fill('75');
         await level.press('Enter');
         await expect
           .poll(async () => (await persistedReviewContent(page))?.audio.music[0]?.volume)
           .toBe(0.75);
-        await (
-          await openNumericControl(musicInspector, label('gallery.videoReview.audioClipVolume'))
-        ).fill('150');
+        await (await openNumericControl(music, volume)).fill('150');
         await level.press('Escape');
         await expect(level).toHaveValue('75');
-        const miniMute = page
+        const muteTrack = dialog
           .locator('[data-review-header-track="music"]')
           .getByRole('button', { name: label('gallery.videoReview.audioEnabled'), exact: true });
-        await miniMute.click();
-        await expect(miniMute).toHaveAttribute('aria-pressed', 'false');
+        await muteTrack.click();
+        await expect(muteTrack).toHaveAttribute('aria-pressed', 'false');
         await expect
           .poll(async () => (await persistedReviewContent(page))?.audio.music[0]?.muted)
           .toBe(true);
-        await miniMute.press('Enter');
-        await expect(miniMute).toHaveAttribute('aria-pressed', 'true');
-        await expect(miniMute).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+        await muteTrack.press('Enter');
+        await expect(muteTrack).toHaveAttribute('aria-pressed', 'true');
+        await expect
+          .poll(async () => (await persistedReviewContent(page))?.audio.music[0]?.muted)
+          .toBe(false);
+
         await dialog.locator('[data-audio-lane="voiceover"] [data-audio-id]').last().click();
-        const speech = dialog.locator('[data-ui="gallery.videoReview.speechPanel"]');
-        await speech
-          .getByRole('button', { name: label('gallery.videoReview.recognitionStart'), exact: true })
-          .click();
-        await speech
+        const speech = inspector.locator('[data-ui="gallery.videoReview.speechPanel"]');
+        const recognition = label('gallery.videoReview.recognitionTitle');
+        await speech.getByRole('tab', { name: recognition, exact: true }).click();
+        const recognitionPanel = speech.getByRole('tabpanel', { name: recognition, exact: true });
+        const recognize = recognitionPanel.getByRole('button', {
+          name: label('gallery.videoReview.recognitionStart'),
+          exact: true,
+        });
+        await expect(recognize).toBeEnabled();
+        await recognize.click();
+        await recognitionPanel
           .getByRole('button', {
             name: label('gallery.videoReview.speechConsentContinue'),
             exact: true,
           })
           .click();
-        await expect(speech.locator('[data-ui="gallery.videoReview.textPhrase"]')).toHaveCount(3);
-        const deletion = speech.getByRole('button', {
-          name: label('gallery.videoReview.audioClipDelete'),
-          exact: true,
-        });
-        await deletion.scrollIntoViewIfNeeded();
-        await capture('recognition-actions');
-        await deletion.hover();
-        await expect(deletion).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-        if (viewport.width === 1280 && theme === 'light') {
-          const presentation = dialog.locator(
-            '[data-ui="gallery.videoReview.inspectorPresentation"]'
-          );
-          await presentation.click();
-          const categories = speech.locator('[data-ui="gallery.videoReview.inspectorCategories"]');
-          const rail = categories.locator('nav');
-          await expect(rail.getByRole('button')).toHaveCount(4);
-          await rail
-            .getByRole('button', {
-              name: label('gallery.videoReview.recognitionTitle'),
-              exact: true,
-            })
-            .click();
-          await expect(
-            speech.locator('[data-ui="gallery.videoReview.recognitionResult"]')
-          ).toBeVisible();
-          await rail.getByRole('button').last().click();
-          await expect(deletion).toBeInViewport();
-          await capture('audio-categories');
-          await presentation.click();
-          await expect(speech.locator('section[data-section]').last()).toHaveAttribute(
-            'data-section',
-            'actions'
-          );
-        }
-        await addReviewFocus(page);
-        const focusType = dialog.locator('[data-ui="gallery.videoReview.focusType"]');
-        await expect(focusType).toBeVisible();
-        await capture('focus');
-        const priorNavigation = await persistedReviewContent(page);
-        await dialog
-          .getByRole('button', { name: label('gallery.videoReview.spatialToolTilt'), exact: true })
-          .click();
-        const spatial = dialog.locator('[data-ui="gallery.videoReview.spatialTools"]');
-        const context = spatial.locator('.review-spatial-context');
-        const reset = dialog.locator(
-          '[data-ui="gallery.videoReview.zoomInspector"] .review-spatial-reset'
-        );
-        expect
-          .soft((await reset.boundingBox())!.y)
-          .toBeGreaterThanOrEqual(
-            (await context.boundingBox())!.y + (await context.boundingBox())!.height
-          );
-        await context.getByRole('button', { name: 'X', exact: true }).click();
-        expect(await persistedReviewContent(page)).toEqual(priorNavigation);
-        await dialog
-          .getByRole('button', {
-            name: label('gallery.videoReview.spatialToolPosition'),
-            exact: true,
-          })
-          .click();
-        const heights = await focusType
-          .getByRole('button')
-          .evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().height));
-        for (const height of heights) expect.soft(height).toBe(32);
-        for (const key of [
-          'gallery.videoReview.focusSpotlight',
-          'gallery.videoReview.focusBorder',
-          'gallery.videoReview.zoomRegionLabel',
-        ] as const) {
-          await chooseInspectorValue(
-            page,
-            focusType,
-            label('gallery.videoReview.focusType'),
-            label(key)
-          );
-          if (key !== 'gallery.videoReview.zoomRegionLabel')
-            await expect(
-              dialog.locator('[data-ui="gallery.videoReview.zoomPreview"] h5').first()
-            ).toHaveCSS('padding-left', '8px', { timeout: 500 });
-          await capture(key.split('.').at(-1)!);
-        }
-        if (viewport.width === 1920 && theme === 'light') {
-          const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
-          const scroll = inspector.locator('.review-inspector-scroll');
-          const resize = dialog.locator('[data-ui="gallery.videoReview.resizeInspector"]');
-          const contentWidth = () =>
-            scroll.evaluate((node) => {
-              const style = getComputedStyle(node);
-              return (
-                node.clientWidth -
-                Number.parseFloat(style.paddingLeft) -
-                Number.parseFloat(style.paddingRight)
-              );
-            });
-          for (const width of [523, 524, 525]) {
-            const current = await contentWidth();
-            const handle = (await resize.boundingBox())!;
-            await page.mouse.move(handle.x + handle.width / 2, handle.y + 12);
-            await page.mouse.down();
-            await page.mouse.move(handle.x + handle.width / 2 - (width - current), handle.y + 12);
-            await page.mouse.up();
-            await expect.poll(contentWidth).toBe(width);
-            await expect(
-              inspector.locator('[data-ui="gallery.videoReview.inspectorSections"]').first()
-            ).toHaveCSS('display', width < 524 ? 'block' : 'grid');
-            expect(
-              await scroll.evaluate((node) => node.scrollWidth - node.clientWidth)
-            ).toBeLessThanOrEqual(1);
-            await capture('inspector-' + width, false);
-          }
-        }
+        await expect(
+          recognitionPanel.locator('[data-ui="gallery.videoReview.textPhrase"]')
+        ).toHaveCount(3);
+        await capture('recognition', recognitionPanel);
+
+        await addReviewFocus(page, 'ru');
+        const zoom = inspector.locator('[data-ui="gallery.videoReview.zoomInspector"]');
+        await capture('focus', zoom);
         await dialog.locator('[data-ui="gallery.videoReview.previewSettings"]').click();
-        await capture('preview');
-        const raster = dialog.locator(
-          '[aria-label="' + label('gallery.videoReview.previewActualRaster') + '"]'
-        );
-        expect
-          .soft(
-            await raster
-              .locator('xpath=ancestor::*[contains(@class,"sniptale-parameter-value")]')
-              .count()
-          )
-          .toBe(1);
+        const preview = inspector.locator('[data-ui="gallery.videoReview.previewInspector"]');
+        const raster = preview.getByLabel(label('gallery.videoReview.previewActualRaster'));
+        await expect(raster).toHaveText(/^[1-9]\d* × [1-9]\d*$/u);
+        await expect(raster).toHaveCSS('text-align', 'right');
+        await capture('preview', preview);
       } finally {
         host.server.closeAllConnections();
         await new Promise<void>((resolve) => host.server.close(() => resolve()));

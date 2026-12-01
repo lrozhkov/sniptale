@@ -268,31 +268,41 @@ for (const variant of variants) {
         fullPage: false,
       });
       if (variant.width === 1920) {
-        // Exercise the complete native seam pipeline with both retained source edges trimmed.
-        await button('gallery.videoReview.cutMode').click();
-        const source = review.locator('[data-ui="gallery.videoReview.sourceLane"]');
-        for (const [from, to, start, end] of [
-          [0.01, 0.07, '0', '1.0001'],
-          [0.91, 0.98, '11.0001', '12.01'],
-        ] as const) {
-          const box = (await source.boundingBox())!;
-          await page.mouse.move(box.x + box.width * from, box.y + box.height / 2);
+        // Use the current ruler selection and add actions for the two trimmed source edges.
+        const plane = review.locator('[data-ui="gallery.videoReview.timePlane"]');
+        const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+        const cuts = review.locator('[data-ui="gallery.videoReview.editBlock"]');
+        const sourceDuration = Number(await plane.getAttribute('aria-valuemax'));
+        const edges = [
+          [0, 1],
+          [11, sourceDuration],
+        ] as const;
+        for (const [index, [start, end]] of edges.entries()) {
+          await ruler.scrollIntoViewIfNeeded();
+          const rulerBox = (await ruler.boundingBox())!;
+          const x = (time: number) =>
+            rulerBox.x + Math.min(rulerBox.width - 1, (rulerBox.width * time) / sourceDuration);
+          const y = rulerBox.y + 15;
+          await page.mouse.move(x(start), y);
           await page.mouse.down();
-          await page.mouse.move(box.x + box.width * to, box.y + box.height / 2, { steps: 5 });
+          await page.mouse.move(x(end), y, { steps: 8 });
           await page.mouse.up();
-          const cut = review.getByRole('button', { name: /^Cut ·/ }).last();
-          await cut.click();
-          for (const [key, value] of [
-            ['rangeStart', start],
-            ['rangeEnd', end],
-          ] as const) {
-            const input = inspector.getByRole('textbox', {
-              name: label(`gallery.videoReview.${key}`),
-              exact: true,
-            });
-            await input.fill(value);
-            await input.press('Enter');
-          }
+          const edge = index === 0 ? 'start' : 'end';
+          const boundary = index === 0 ? 0 : sourceDuration;
+          const rangeHandle = plane.locator(`[data-playback-range-edge="${edge}"]`);
+          await rangeHandle.press(index === 0 ? 'Home' : 'End');
+          await expect(rangeHandle).toHaveAttribute('aria-valuenow', String(boundary));
+          await button('gallery.videoReview.cutMode').click();
+          await expect(cuts).toHaveCount(index + 1);
+          const cut = cuts.and(review.locator(`[data-review-snap-${edge}="${boundary}"]`));
+          await expect(cut).toHaveCount(1);
+          const innerEdge = index === 0 ? 'end' : 'start';
+          const actualInner = Number(await cut.getAttribute(`data-review-snap-${innerEdge}`));
+          const expectedInner = index === 0 ? end : start;
+          expect(Math.abs(actualInner - expectedInner)).toBeLessThan(0.03);
+          await review
+            .locator('[data-review-header-track="source"] [data-review-track-select]')
+            .click();
         }
         await showScene();
       }
