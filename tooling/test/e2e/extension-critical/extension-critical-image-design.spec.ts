@@ -611,6 +611,26 @@ for (const theme of ['light', 'dark'] as const) {
       }
     });
 
+    test(`image layer spacing survives stylesheet bundling ${theme} ${viewport.name}`, async ({
+      page,
+      extensionId,
+    }, info) => {
+      await page.setViewportSize(viewport.size);
+      await openImage(page, extensionId, 'ru', theme);
+      const list = ui(page, 'editor.layers.list-viewport');
+      const firstStylesheet = page.locator('head > :is(style, link[rel="stylesheet"])').first();
+      expect(await firstStylesheet.textContent()).toMatch(
+        /^\s*@layer\s+theme,\s*base,\s*components,\s*utilities;\s*$/u
+      );
+      await expect(list).toHaveCSS('padding-inline-start', '12px');
+      await expect(list).toHaveCSS('padding-inline-end', '12px');
+      const layer = list.getByRole('button', { name: 'Image design proof.png', exact: true });
+      await expect(layer).toBeInViewport({ ratio: 1 });
+      await layer.focus();
+      await expect(layer).toBeFocused();
+      await screenshot(page, info, 'layer-spacing');
+    });
+
     test(`image layer miniature commands ${theme} ${viewport.name}`, async ({
       page,
       extensionId,
