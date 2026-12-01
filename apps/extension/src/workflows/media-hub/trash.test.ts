@@ -171,6 +171,7 @@ it('purges only expired trash by admission time and retains referenced media', a
   );
   expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(['expired'], undefined, {
     automaticTrashAdmission: { trashedAt: 1, originalSaveId },
+    onCommittedDelete: expect.any(Function),
   });
   expect(mocks.guard).toHaveBeenCalledWith(
     { kind: 'media', id: 'expired' },
@@ -413,13 +414,66 @@ it('announces a committed removal once and continues after physical cleanup fail
       2 * 86_400_000
     )
   ).resolves.toEqual({ failedCount: 1 });
-  expect(mocks.publish.mock.calls).toEqual([
-    ['delete', ['committed-opfs-fail']],
-    ['delete', ['unrelated']],
-  ]);
+  expect(mocks.publish.mock.calls).toEqual([['delete', ['committed-opfs-fail', 'unrelated']]]);
   expect(mocks.log.mock.calls).toEqual([
     [{ operation: 'trash', code: 'expired', counts: { deleted: 1 } }],
     [{ operation: 'trash', code: 'failed', counts: { failed: 1 } }],
+  ]);
+});
+
+it('publishes accumulated committed removals once when automatic cleanup is aborted mid-pass', async () => {
+  const { deleteMediaLibraryAssetsBatchSafely } =
+    await vi.importActual<typeof import('./store')>('./store');
+  const abort = new AbortController();
+  mocks.media.mockResolvedValue([
+    { id: 'media-1', lifecycle: { trashedAt: 1 } },
+    { id: 'media-2', lifecycle: { trashedAt: 1 } },
+  ]);
+  mocks.deleteMedia.mockImplementationOnce(deleteMediaLibraryAssetsBatchSafely);
+  mocks.purgeMedia.mockResolvedValueOnce(true);
+  mocks.usage.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+    abort.abort();
+    return [];
+  });
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000,
+      abort.signal
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+  expect(mocks.purgeMedia).toHaveBeenCalledExactlyOnceWith('media-1', {
+    automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined },
+  });
+  expect(mocks.publish.mock.calls).toEqual([['delete', ['media-1']]]);
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'trash', code: 'expired', counts: { deleted: 1 } }],
+  ]);
+});
+
+it('publishes bounded intermediate batches during long automatic media cleanup passes', async () => {
+  const { deleteMediaLibraryAssetsBatchSafely } =
+    await vi.importActual<typeof import('./store')>('./store');
+  const ids = Array.from({ length: 35 }, (_, index) => `media-${index + 1}`);
+  mocks.media.mockResolvedValue(ids.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
+  for (const [index] of ids.entries()) {
+    mocks.deleteMedia.mockImplementationOnce(deleteMediaLibraryAssetsBatchSafely);
+    mocks.purgeMedia.mockImplementationOnce(async () => {
+      if (index === 32) expect(mocks.publish.mock.calls).toEqual([['delete', ids.slice(0, 32)]]);
+      return true;
+    });
+  }
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+  expect(mocks.publish.mock.calls).toEqual([
+    ['delete', ids.slice(0, 32)],
+    ['delete', ids.slice(32)],
   ]);
 });
 

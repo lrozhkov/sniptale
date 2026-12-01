@@ -201,7 +201,10 @@ export async function setMediaOriginalClaim(
 export async function deleteMediaLibraryAssetsBatchSafely(
   assetIds: string[],
   expectedUsageById?: ReadonlyMap<string, readonly MediaAssetProjectUsage[]>,
-  options?: { automaticTrashAdmission?: MediaTrashAdmission }
+  options?: {
+    automaticTrashAdmission?: MediaTrashAdmission;
+    onCommittedDelete?: ((assetIds: string[]) => void) | undefined;
+  }
 ): Promise<void> {
   const committedIds: string[] = [];
   try {
@@ -230,7 +233,11 @@ export async function deleteMediaLibraryAssetsBatchSafely(
   } finally {
     // A later item can fail after earlier commits, or physical cleanup can fail after IDB commit.
     if (committedIds.length > 0) {
-      publishMediaHubLibraryChanged('delete', committedIds);
+      if (options?.onCommittedDelete) {
+        options.onCommittedDelete(committedIds);
+      } else {
+        publishMediaHubLibraryChanged('delete', committedIds);
+      }
     }
   }
 }

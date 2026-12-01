@@ -54,6 +54,7 @@ import { tryCollectProjectOriginal } from './project-original-cleanup';
 import { publishMediaHubLibraryChanged } from '../../features/media-hub/events';
 
 const maintenanceLog = createMaintenanceLog();
+const TRASH_CLEANUP_PUBLISH_BATCH_SIZE = 32;
 
 /** A deletion preview is bound to the exact trash admission seen by the user. */
 interface TrashDeletionTarget {
@@ -119,10 +120,17 @@ export async function permanentlyDeleteTrashItem(
 
 async function deleteTrashedLibraryItem(
   entry: TrashDeletionTarget,
-  expectedUsage?: readonly MediaAssetProjectUsage[]
+  expectedUsage?: readonly MediaAssetProjectUsage[],
+  onCommittedDelete?: (ids: readonly string[]) => void
 ): Promise<void> {
   await runWithTrashedStoredItem(entry.target, entry.trashedAt, async () => {
-    await deleteLibraryTarget(entry.target, expectedUsage, true, entry.automaticMediaAdmission);
+    await deleteLibraryTarget(
+      entry.target,
+      expectedUsage,
+      true,
+      entry.automaticMediaAdmission,
+      onCommittedDelete
+    );
   });
   if (entry.target.kind !== 'media') {
     publishMediaHubLibraryChanged('delete', [entry.target.id]);
@@ -134,12 +142,14 @@ async function deleteLibraryTarget(
   target: LibraryTrashTarget,
   expectedUsage?: readonly MediaAssetProjectUsage[],
   releaseUnclaimedOriginal = true,
-  automaticTrashAdmission?: MediaTrashAdmission
+  automaticTrashAdmission?: MediaTrashAdmission,
+  onCommittedDelete?: (ids: readonly string[]) => void
 ): Promise<void> {
   if (target.kind === 'media') {
     if (automaticTrashAdmission !== undefined) {
       await deleteMediaLibraryAssetsBatchSafely([target.id], undefined, {
         automaticTrashAdmission,
+        onCommittedDelete,
       });
     } else {
       await deleteMediaLibraryAssetsBatchSafely(
@@ -278,29 +288,43 @@ export async function cleanupLibraryTrash(
   const retainedByCode = new Map<MaintenanceLogCode, number>();
   const retain = (code: MaintenanceLogCode) =>
     retainedByCode.set(code, (retainedByCode.get(code) ?? 0) + 1);
-  for (const entry of candidates) {
-    if (signal) await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    if (signal?.aborted) break;
-    try {
-      // Unattended cleanup cannot detach media from projects, including trashed projects.
-      if (
-        entry.target.kind === 'media' &&
-        (await listMediaAssetProjectUsage(entry.target.id)).length > 0
-      ) {
-        retain('in-use');
-        continue;
-      }
+  const committedDeleteIds = new Set<string>();
+  const flushCommittedDeletes = () => {
+    if (committedDeleteIds.size === 0) return;
+    publishMediaHubLibraryChanged('delete', [...committedDeleteIds]);
+    committedDeleteIds.clear();
+  };
+  const recordCommittedDeletes = (ids: readonly string[]) => {
+    for (const id of ids) committedDeleteIds.add(id);
+  };
+  try {
+    for (const entry of candidates) {
+      if (signal) await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (signal?.aborted) break;
-      await deleteTrashedLibraryItem(entry);
-      deleted += 1;
-    } catch (error) {
-      const code = trashRetentionCode(error);
-      if (code) {
-        retain(code);
-      } else {
-        failedCount += 1;
+      try {
+        // Unattended cleanup cannot detach media from projects, including trashed projects.
+        if (
+          entry.target.kind === 'media' &&
+          (await listMediaAssetProjectUsage(entry.target.id)).length > 0
+        ) {
+          retain('in-use');
+          continue;
+        }
+        if (signal?.aborted) break;
+        await deleteTrashedLibraryItem(entry, undefined, recordCommittedDeletes);
+        deleted += 1;
+      } catch (error) {
+        const code = trashRetentionCode(error);
+        if (code) {
+          retain(code);
+        } else {
+          failedCount += 1;
+        }
       }
+      if (committedDeleteIds.size >= TRASH_CLEANUP_PUBLISH_BATCH_SIZE) flushCommittedDeletes();
     }
+  } finally {
+    flushCommittedDeletes();
   }
   for (const [code, retained] of retainedByCode)
     void maintenanceLog.append({ operation: 'trash', code, counts: { retained } });

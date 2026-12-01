@@ -482,6 +482,51 @@ describe('media-hub-store metadata mutation flows', () => {
     ).rejects.toBeInstanceOf(PrimaryMediaAssetDeleteError);
     expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).not.toHaveBeenCalled();
   });
+
+  it('forwards committed IDs to an explicit delete collector without publishing immediately', async () => {
+    const { deleteMediaLibraryAssetsBatchSafely } = await importMediaHubStoreModule();
+    const { MediaLibraryDeleteError } =
+      await import('../../composition/persistence/media-library/index.library.ts');
+    const collected: string[][] = [];
+    const onCommittedDelete = (ids: string[]) => collected.push(ids);
+
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock.mockResolvedValueOnce(true);
+    await deleteMediaLibraryAssetsBatchSafely(['asset-1'], undefined, {
+      automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined },
+      onCommittedDelete,
+    });
+    expect(mediaHubStoreMocks.deleteMediaLibraryAssetMock).toHaveBeenCalledWith('asset-1', {
+      automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined },
+    });
+
+    const postCommitError = new MediaLibraryDeleteError(
+      'asset-2',
+      'linked-source-cleanup',
+      new Error('OPFS unavailable'),
+      true
+    );
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock.mockRejectedValueOnce(postCommitError);
+    await expect(
+      deleteMediaLibraryAssetsBatchSafely(['asset-2'], undefined, { onCommittedDelete })
+    ).rejects.toBe(postCommitError);
+
+    const preCommitError = new MediaLibraryDeleteError(
+      'asset-3',
+      'linked-source-cleanup',
+      new Error('blocked'),
+      false
+    );
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock.mockRejectedValueOnce(preCommitError);
+    await expect(
+      deleteMediaLibraryAssetsBatchSafely(['asset-3'], undefined, { onCommittedDelete })
+    ).rejects.toBe(preCommitError);
+
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock.mockResolvedValueOnce(false);
+    await deleteMediaLibraryAssetsBatchSafely(['asset-4'], undefined, { onCommittedDelete });
+
+    expect(collected).toEqual([['asset-1'], ['asset-2']]);
+    expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).not.toHaveBeenCalled();
+  });
 });
 
 describe('media-hub-store cleanup and filtering flows', () => {
