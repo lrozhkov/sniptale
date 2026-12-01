@@ -1,7 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_LOCAL_STORAGE_POLICY } from '../../composition/persistence/library-lifecycle/policy';
 import { StaleTrashItemError } from '../../composition/persistence/library-lifecycle/trash';
-import { MediaAssetDeletionBlockedError } from '../../composition/persistence/media-library/deletion-errors';
+import {
+  MediaAssetDeletionBlockedError,
+  PrimaryMediaAssetDeleteError,
+} from '../../composition/persistence/media-library/deletion-errors';
 import { MediaLibraryDeleteError } from '../../composition/persistence/media-library/index.library.ts';
 
 const mocks = vi.hoisted(() => ({
@@ -19,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   deleteExport: vi.fn(),
   deleteThumbnail: vi.fn(),
   usage: vi.fn(),
+  usageBatch: vi.fn(),
   guard: vi.fn(),
   lifecycleGuard: vi.fn(),
   deleteMedia: vi.fn(),
@@ -82,6 +86,7 @@ vi.mock('../../composition/persistence/scenario/store/public', () => ({
 }));
 vi.mock('../../composition/persistence/media-library/usage', () => ({
   listMediaAssetProjectUsage: mocks.usage,
+  listMediaAssetProjectUsageBatch: mocks.usageBatch,
 }));
 vi.mock('./store', () => ({ deleteMediaLibraryAssetsBatchSafely: mocks.deleteMedia }));
 vi.mock('./video-projects', () => ({ purgePersistedVideoProject: mocks.deleteVideo }));
@@ -114,6 +119,9 @@ beforeEach(() => {
   mocks.deleteScenario.mockResolvedValue([]);
   mocks.exports.mockResolvedValue(new Map());
   mocks.usage.mockResolvedValue([]);
+  mocks.usageBatch.mockImplementation(
+    async (ids: readonly string[]) => new Map(ids.map((id) => [id, []]))
+  );
   mocks.guard.mockImplementation(async (_target, _timestamp, action: () => Promise<void>) =>
     action()
   );
@@ -162,13 +170,18 @@ it('purges only expired trash by admission time and retains referenced media', a
     { id: 'live', lifecycle: { updatedAt: 1 } },
     { id: 'referenced', lifecycle: { trashedAt: 1 } },
   ]);
-  mocks.usage.mockImplementation(async (id: string) =>
-    id === 'referenced' ? [{ id: 'project' }] : []
+  mocks.usageBatch.mockResolvedValueOnce(
+    new Map([
+      ['expired', []],
+      ['referenced', [{ id: 'project' }]],
+    ])
   );
   await cleanupLibraryTrash(
     { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 7 },
     10 * 86_400_000
   );
+  expect(mocks.usageBatch).toHaveBeenCalledExactlyOnceWith(['expired', 'referenced']);
+  expect(mocks.usage).not.toHaveBeenCalled();
   expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(['expired'], undefined, {
     automaticTrashAdmission: { trashedAt: 1, originalSaveId },
     onCommittedDelete: expect.any(Function),
@@ -178,6 +191,189 @@ it('purges only expired trash by admission time and retains referenced media', a
     1,
     expect.any(Function)
   );
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'trash', code: 'in-use', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'expired', counts: { deleted: 1 } }],
+  ]);
+});
+
+it('shares a preliminary project-usage snapshot across expired media', async () => {
+  const ids = ['first', 'second', 'third'];
+  mocks.media.mockResolvedValue(ids.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
+  mocks.usageBatch.mockResolvedValueOnce(new Map(ids.map((id) => [id, []])));
+
+  await cleanupLibraryTrash(
+    { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+    2 * 86_400_000
+  );
+
+  expect(mocks.usageBatch).toHaveBeenCalledExactlyOnceWith(ids);
+  expect(mocks.usage).not.toHaveBeenCalled();
+  expect(mocks.deleteMedia).toHaveBeenCalledTimes(ids.length);
+});
+
+it('reads bounded media usage batches after deleting expired projects and before the next batch', async () => {
+  const ids = Array.from({ length: 35 }, (_, index) => `media-${index + 1}`);
+  mocks.scenarios.mockResolvedValue([{ id: 'expired-project', lifecycle: { trashedAt: 1 } }]);
+  mocks.media.mockResolvedValue(ids.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
+  let deleteCountAtSecondBatch = -1;
+  mocks.usageBatch.mockImplementation(async (batchIds: readonly string[]) => {
+    if (mocks.usageBatch.mock.calls.length === 2) {
+      deleteCountAtSecondBatch = mocks.deleteMedia.mock.calls.length;
+    }
+    return new Map(batchIds.map((id) => [id, []]));
+  });
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.deleteScenario).toHaveBeenCalledBefore(mocks.usageBatch);
+  expect(mocks.usageBatch.mock.calls).toEqual([[ids.slice(0, 32)], [ids.slice(32)]]);
+  expect(deleteCountAtSecondBatch).toBe(32);
+  expect(mocks.usage).not.toHaveBeenCalled();
+  expect(mocks.deleteMedia).toHaveBeenCalledTimes(35);
+});
+
+it('falls back to per-id usage checks only for a failed batch and isolates failing local IDs', async () => {
+  const firstBatchIds = [
+    'good-1',
+    'bad-id',
+    'in-use-id',
+    ...Array.from({ length: 29 }, (_, index) => `good-${index + 2}`),
+  ];
+  const secondBatchIds = ['next-1', 'next-2'];
+  const allIds = [...firstBatchIds, ...secondBatchIds];
+  mocks.media.mockResolvedValue(allIds.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
+  mocks.usageBatch
+    .mockRejectedValueOnce(new Error('batch transaction aborted'))
+    .mockResolvedValueOnce(new Map(secondBatchIds.map((id) => [id, []])));
+  mocks.usage.mockImplementation(async (id: string) => {
+    if (id === 'bad-id') throw new Error('corrupt index');
+    if (id === 'in-use-id') return [{ id: 'project' }];
+    return [];
+  });
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 1 });
+
+  expect(mocks.usageBatch.mock.calls).toEqual([[firstBatchIds], [secondBatchIds]]);
+  expect(mocks.usage.mock.calls).toEqual(firstBatchIds.map((id) => [id]));
+  const deletedMediaIds = mocks.deleteMedia.mock.calls.map(([batch]) => batch[0]);
+  expect(deletedMediaIds).not.toContain('bad-id');
+  expect(deletedMediaIds).not.toContain('in-use-id');
+  expect(deletedMediaIds).toHaveLength(allIds.length - 2);
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'trash', code: 'in-use', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'expired', counts: { deleted: allIds.length - 2 } }],
+    [{ operation: 'trash', code: 'failed', counts: { failed: 1 } }],
+  ]);
+});
+
+it('treats an incomplete prefetched usage map as untrustworthy and falls back per ID', async () => {
+  mocks.media.mockResolvedValue([
+    { id: 'present', lifecycle: { trashedAt: 1 } },
+    { id: 'missing', lifecycle: { trashedAt: 1 } },
+  ]);
+  mocks.usageBatch.mockResolvedValueOnce(new Map([['present', []]]));
+  mocks.usage.mockImplementation(async (id: string) =>
+    id === 'missing' ? [{ id: 'project' }] : []
+  );
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.usageBatch).toHaveBeenCalledExactlyOnceWith(['present', 'missing']);
+  expect(mocks.usage.mock.calls).toEqual([['present'], ['missing']]);
+  expect(mocks.deleteMedia).toHaveBeenCalledExactlyOnceWith(['present'], undefined, {
+    automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined },
+    onCommittedDelete: expect.any(Function),
+  });
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'trash', code: 'in-use', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'expired', counts: { deleted: 1 } }],
+  ]);
+});
+
+it('stops between bounded usage batches on cancellation without opening fallback checks', async () => {
+  const { deleteMediaLibraryAssetsBatchSafely } =
+    await vi.importActual<typeof import('./store')>('./store');
+  const ids = Array.from({ length: 34 }, (_, index) => `media-${index + 1}`);
+  const abort = new AbortController();
+  mocks.media.mockResolvedValue(ids.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
+  mocks.usageBatch
+    .mockResolvedValueOnce(new Map(ids.slice(0, 32).map((id) => [id, []])))
+    .mockImplementationOnce(async () => {
+      abort.abort();
+      throw new Error('aborted during second batch');
+    });
+  for (let index = 0; index < 32; index += 1) {
+    mocks.deleteMedia.mockImplementationOnce(deleteMediaLibraryAssetsBatchSafely);
+    mocks.purgeMedia.mockResolvedValueOnce(true);
+  }
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000,
+      abort.signal
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.usageBatch.mock.calls).toEqual([[ids.slice(0, 32)], [ids.slice(32)]]);
+  expect(mocks.usage).not.toHaveBeenCalled();
+  expect(mocks.purgeMedia).toHaveBeenCalledTimes(32);
+  expect(mocks.publish.mock.calls).toEqual([['delete', ids.slice(0, 32)]]);
+});
+
+it('retains media linked after preliminary batch prefetch through owner revalidation', async () => {
+  const { deleteMediaLibraryAssetsBatchSafely } =
+    await vi.importActual<typeof import('./store')>('./store');
+  const ids = ['late-linked', 'independent'];
+  mocks.media.mockResolvedValue(ids.map((id) => ({ id, lifecycle: { trashedAt: 1 } })));
+  mocks.usageBatch.mockResolvedValueOnce(new Map(ids.map((id) => [id, []])));
+  mocks.deleteMedia
+    .mockImplementationOnce(deleteMediaLibraryAssetsBatchSafely)
+    .mockImplementationOnce(deleteMediaLibraryAssetsBatchSafely);
+  mocks.purgeMedia
+    .mockRejectedValueOnce(
+      new MediaLibraryDeleteError(
+        'late-linked',
+        'linked-source-cleanup',
+        new PrimaryMediaAssetDeleteError()
+      )
+    )
+    .mockResolvedValueOnce(true);
+
+  await expect(
+    cleanupLibraryTrash(
+      { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 1 },
+      2 * 86_400_000
+    )
+  ).resolves.toEqual({ failedCount: 0 });
+
+  expect(mocks.usageBatch).toHaveBeenCalledExactlyOnceWith(ids);
+  expect(mocks.usage).not.toHaveBeenCalled();
+  expect(mocks.purgeMedia.mock.calls).toEqual([
+    ['late-linked', { automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined } }],
+    ['independent', { automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined } }],
+  ]);
+  expect(mocks.publish.mock.calls).toEqual([['delete', ['independent']]]);
+  expect(mocks.log.mock.calls).toEqual([
+    [{ operation: 'trash', code: 'in-use', counts: { retained: 1 } }],
+    [{ operation: 'trash', code: 'expired', counts: { deleted: 1 } }],
+  ]);
 });
 
 it('publishes row events only for committed media-only lifecycle commands', async () => {
@@ -315,15 +511,16 @@ it('cleans only expired independent export markers while leaving active sibling 
 it('cancels automatic deletion after a pending usage check resolves', async () => {
   const abort = new AbortController();
   mocks.media.mockResolvedValue([{ id: 'expired', lifecycle: { trashedAt: 1 } }]);
-  mocks.usage.mockImplementationOnce(async () => {
+  mocks.usageBatch.mockImplementationOnce(async () => {
     abort.abort();
-    return [];
+    return new Map([['expired', []]]);
   });
   await cleanupLibraryTrash(
     { ...DEFAULT_LOCAL_STORAGE_POLICY, trashCleanupEnabled: true, trashRetentionDays: 7 },
     10 * 86_400_000,
     abort.signal
   );
+  expect(mocks.usage).not.toHaveBeenCalled();
   expect(mocks.guard).not.toHaveBeenCalled();
   expect(mocks.deleteMedia).not.toHaveBeenCalled();
 });
@@ -430,10 +627,9 @@ it('publishes accumulated committed removals once when automatic cleanup is abor
     { id: 'media-2', lifecycle: { trashedAt: 1 } },
   ]);
   mocks.deleteMedia.mockImplementationOnce(deleteMediaLibraryAssetsBatchSafely);
-  mocks.purgeMedia.mockResolvedValueOnce(true);
-  mocks.usage.mockResolvedValueOnce([]).mockImplementationOnce(async () => {
+  mocks.purgeMedia.mockImplementationOnce(async () => {
     abort.abort();
-    return [];
+    return true;
   });
 
   await expect(
@@ -443,6 +639,8 @@ it('publishes accumulated committed removals once when automatic cleanup is abor
       abort.signal
     )
   ).resolves.toEqual({ failedCount: 0 });
+  expect(mocks.usageBatch).toHaveBeenCalledExactlyOnceWith(['media-1', 'media-2']);
+  expect(mocks.usage).not.toHaveBeenCalled();
   expect(mocks.purgeMedia).toHaveBeenCalledExactlyOnceWith('media-1', {
     automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined },
   });

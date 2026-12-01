@@ -46,6 +46,7 @@ import {
 import { deleteScenarioProjectRecord } from '../../composition/persistence/scenario/store/public';
 import {
   listMediaAssetProjectUsage,
+  listMediaAssetProjectUsageBatch,
   type MediaAssetProjectUsage,
 } from '../../composition/persistence/media-library/usage';
 import { deleteMediaLibraryAssetsBatchSafely } from './store';
@@ -55,6 +56,7 @@ import { publishMediaHubLibraryChanged } from '../../features/media-hub/events';
 
 const maintenanceLog = createMaintenanceLog();
 const TRASH_CLEANUP_PUBLISH_BATCH_SIZE = 32;
+const TRASH_CLEANUP_USAGE_BATCH_SIZE = 32;
 
 /** A deletion preview is bound to the exact trash admission seen by the user. */
 interface TrashDeletionTarget {
@@ -226,6 +228,12 @@ function trashRetentionCode(error: unknown): MaintenanceLogCode | undefined {
     return blockedMediaRetentionCodes[cause.reason];
 }
 
+async function readTrashCandidateUsage(ids: readonly string[]) {
+  // A failed snapshot has no admissible results. Retry its IDs individually.
+  const usage = await listMediaAssetProjectUsageBatch(ids).catch(() => undefined);
+  return usage && ids.every((id) => usage.has(id)) ? usage : undefined;
+}
+
 /** Explicit Gallery maintenance; never run from a persistence read API. */
 export async function cleanupLibraryTrash(
   policy: LocalStoragePolicy,
@@ -273,6 +281,7 @@ export async function cleanupLibraryTrash(
       item.lifecycle.trashedAt
     )
   );
+  const firstMediaIndex = candidates.length;
   for (const item of media) {
     const trashedAt = item.lifecycle?.trashedAt;
     if (trashedAt !== undefined && trashedAt <= cutoff) {
@@ -297,20 +306,29 @@ export async function cleanupLibraryTrash(
   const recordCommittedDeletes = (ids: readonly string[]) => {
     for (const id of ids) committedDeleteIds.add(id);
   };
+  let usageById: ReadonlyMap<string, readonly MediaAssetProjectUsage[]> | undefined;
   try {
-    for (const entry of candidates) {
+    for (const [index, entry] of candidates.entries()) {
       if (signal) await new Promise<void>((resolve) => setTimeout(resolve, 0));
       if (signal?.aborted) break;
       try {
-        // Unattended cleanup cannot detach media from projects, including trashed projects.
-        if (
-          entry.target.kind === 'media' &&
-          (await listMediaAssetProjectUsage(entry.target.id)).length > 0
-        ) {
-          retain('in-use');
-          continue;
+        if (entry.target.kind === 'media') {
+          if ((index - firstMediaIndex) % TRASH_CLEANUP_USAGE_BATCH_SIZE === 0) {
+            const ids = candidates
+              .slice(index, index + TRASH_CLEANUP_USAGE_BATCH_SIZE)
+              .map(({ target }) => target.id);
+            usageById = await readTrashCandidateUsage(ids);
+          }
+          if (signal?.aborted) break;
+          const usage =
+            usageById?.get(entry.target.id) ?? (await listMediaAssetProjectUsage(entry.target.id));
+          if (signal?.aborted) break;
+          // The deletion owner rechecks candidates with no known consumer.
+          if (usage.length > 0) {
+            retain('in-use');
+            continue;
+          }
         }
-        if (signal?.aborted) break;
         await deleteTrashedLibraryItem(entry, undefined, recordCommittedDeletes);
         deleted += 1;
       } catch (error) {
