@@ -252,6 +252,28 @@ it('admits Source batch history with a metadata-only upgrade from database 90', 
   });
 });
 
+it('admits mixed timeline batch history with a metadata-only upgrade from database 91', () => {
+  const source = SUPPORTED_BETA_DATABASE_FIXTURES.find(
+    (fixture) => fixture.databaseVersion === 91
+  )!;
+  const target = SUPPORTED_BETA_DATABASE_FIXTURES.find((fixture) => fixture.databaseVersion === 92);
+  expect(target).toMatchObject({
+    records: source.records,
+    opfsObjects: source.opfsObjects,
+    stores: source.stores,
+    indexes: source.indexes,
+    domainVersions: { ...source.domainVersions, mediaLibrary: 64 },
+  });
+  expect(buildDatabaseMigrationPlan(92, 91)).toBeNull();
+  expect(DATABASE_MIGRATIONS.find((step) => step.fromDatabaseVersion === 91)).toMatchObject({
+    backupCoverage: 'none',
+    risk: 'additive',
+    stores: ['video_workspaces', 'video_workspace_history', 'video_workspace_drafts'],
+    domainVersions: [{ domainId: 'mediaLibrary', from: 63, to: 64 }],
+    toDatabaseVersion: 92,
+  });
+});
+
 it('pins the complete released beta fixture to the database and domain registries', () => {
   const fixtureVersions = SUPPORTED_BETA_DATABASE_FIXTURES.map(
     ({ databaseVersion }) => databaseVersion

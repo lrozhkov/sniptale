@@ -1748,3 +1748,74 @@ it('admits editBatch workspaces, enforces schema v43-v46 fences, and keeps legac
     expect(rejected.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
   }
 });
+
+it('admits timelineDeleteBatch workspaces at active/redo cursors and enforces schema v43-v46 fences', () => {
+  const cut = {
+    id: 'cut-m1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const baseAdvanced = createQuickEditAdvancedState();
+  const baseContent = reviewAdvancedContentBaseline(baseAdvanced);
+  const project = {
+    name: 'Mixed batch project',
+    lifecycle: { storageClass: 'library' as const, savedAt: 1, updatedAt: 2 },
+  };
+  const addCut = { id: 'op1', at: 1, target: 'edit', before: null, after: cut };
+  const afterContent = { ...baseContent, zoom: { ...baseContent.zoom, enabled: true } };
+  const mixedDelete = {
+    id: 'op2',
+    at: 2,
+    target: 'timelineDeleteBatch',
+    edits: [{ before: cut, after: null }],
+    before: baseContent,
+    after: afterContent,
+  };
+
+  for (const cursor of [1, 2]) {
+    const inspected = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: baseAdvanced,
+      history: [addCut, mixedDelete],
+      cursor,
+    });
+    expect(inspected.failure).toBeNull();
+    expect(inspected.document?.edits.map((edit) => edit.id)).toEqual(
+      cursor === 2 ? [] : ['cut-m1']
+    );
+    expect(inspected.document?.advancedContent.zoom.enabled).toBe(cursor === 2);
+  }
+
+  const fencedCases = [
+    { version: 42, flags: { preserveVisualAnchors: true, preserveAnnotationTextAnchors: true } },
+    { version: 43, flags: { preserveVoiceoverAnchors: true, preserveAudioAnchors: true } },
+    { version: 44, flags: { preserveVisualAnchors: true, preserveInteractionAnchors: true } },
+    { version: 45, flags: { preserveVisualAnchors: true, preserveWebcamAnchors: true } },
+  ] as const;
+  for (const { version, flags } of fencedCases) {
+    const rejected = inspectVideoWorkspace({
+      ...workspace(),
+      formatVersion: 3,
+      project,
+      advanced: { ...baseAdvanced, schemaVersion: version },
+      history: [
+        addCut,
+        {
+          ...mixedDelete,
+          id: `mixed-v${version}`,
+          before: { ...baseContent, schemaVersion: version },
+          after: { ...afterContent, schemaVersion: version },
+          ...flags,
+        },
+      ],
+      cursor: 2,
+    });
+    expect(rejected.workspace).toBeNull();
+    expect(rejected.failure).toMatchObject({ check: 'advanced-state', reason: 'invalid' });
+  }
+});

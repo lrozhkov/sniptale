@@ -272,3 +272,59 @@ it('rejects publication rebase across uncommitted editBatch', async () => {
   expect(session.getSnapshot().document.edits).toEqual([]);
   expect(deps.commitVideoWorkspace).toHaveBeenCalledOnce();
 });
+
+it('rejects publication rebase across uncommitted timelineDeleteBatch', async () => {
+  const { session, deps } = createRecognitionFixture(2);
+  const { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS, createReviewTimelineDeleteOperation } =
+    await import('../../features/video/review/document');
+  const cut = {
+    id: 'cut-mixed-r',
+    kind: 'cut' as const,
+    start: 0.2,
+    end: 0.4,
+    requestedStart: 0.2,
+    requestedEnd: 0.4,
+  };
+  await session.commit({ id: 'seed-cut', at: 1, target: 'edit', before: null, after: cut });
+  await session.saveBuffered();
+
+  const changes = publication(session);
+  const receipt = session.createSpeechPublicationReceipt();
+  const commit = deps.commitVideoWorkspace.getMockImplementation()!;
+  deps.commitVideoWorkspace.mockImplementationOnce(async (request) => {
+    await commit(request);
+    throw new Error('lost acknowledgement');
+  });
+  await expect(session.publishSpeechTranscripts(changes, receipt)).rejects.toThrow();
+
+  const currentDoc = session.getSnapshot().document;
+  const admittedCut = currentDoc.edits[0]!;
+  const projected = applyReviewOperation(
+    currentDoc,
+    {
+      id: 'proj',
+      at: 2,
+      target: 'edit',
+      before: admittedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    session.getSnapshot().snapshot.workspace.source
+  );
+  const mixed = createReviewTimelineDeleteOperation({
+    id: 'own-mixed-del',
+    at: 2,
+    edits: [admittedCut],
+    before: projected.advancedContent,
+    after: {
+      ...projected.advancedContent,
+      zoom: { ...projected.advancedContent.zoom, enabled: true },
+    },
+  })!;
+  await session.commit(mixed);
+
+  await expect(session.publishSpeechTranscripts(changes, receipt)).rejects.toThrow('conflicts');
+  expect(session.getSnapshot().dirty).toBe(true);
+  expect(session.getSnapshot().document.edits).toEqual([]);
+  expect(deps.commitVideoWorkspace).toHaveBeenCalledOnce();
+});

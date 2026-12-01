@@ -174,7 +174,9 @@ function validEffectSnapshotClosure(
   const content = [
     advanced,
     ...history.flatMap((operation) =>
-      operation.target === 'advancedContent' ? [operation.before, operation.after] : []
+      operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch'
+        ? [operation.before, operation.after]
+        : []
     ),
   ];
   return content.every((state) =>
@@ -239,8 +241,13 @@ function parseWorkspace(
   if (!admitted) return null;
   const isEditOperation = (
     operation: ReviewOperation
-  ): operation is Extract<ReviewOperation, { target: 'edit' | 'editBatch' }> =>
-    operation.target === 'edit' || operation.target === 'editBatch';
+  ): operation is Extract<
+    ReviewOperation,
+    { target: 'edit' | 'editBatch' | 'timelineDeleteBatch' }
+  > =>
+    operation.target === 'edit' ||
+    operation.target === 'editBatch' ||
+    operation.target === 'timelineDeleteBatch';
   if (
     admitted.history.some(
       (operation) => isEditOperation(operation) && operation.preserveAnnotationTextAnchors === true
@@ -455,7 +462,9 @@ export function prepareCanonicalVideoWorkspaceAppend(
     !validEffectSnapshotClosure(
       candidate.effectSnapshots ?? [],
       candidate.advanced,
-      operation.target === 'advancedContent' ? [operation] : [],
+      operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch'
+        ? [operation]
+        : [],
       previous.source.duration
     )
   )

@@ -820,3 +820,57 @@ it('parses editBatch delete operations, enforces bounds and flags, and accounts 
   expect(parseReviewOperation({ ...valid, preserveVisualAnchors: undefined }, 12)).toBeNull();
   expect(parseReviewOperation({ ...valid, preserveAudioAnchors: true }, 12)).toBeNull();
 });
+
+it('parses timelineDeleteBatch operations, enforces bounds and flags, and accounts for encoded bytes', async () => {
+  const { createQuickEditAdvancedContent } = await import('./advanced/defaults');
+  const cut = {
+    id: 'cut-1',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const before = createQuickEditAdvancedContent();
+  const after = { ...before, zoom: { ...before.zoom, enabled: true } };
+  const valid = {
+    id: 'mixed-1',
+    at: 10,
+    target: 'timelineDeleteBatch',
+    edits: [{ before: cut, after: null }],
+    before,
+    after,
+    preserveFocusAnchors: true,
+    preserveVisualAnchors: true,
+    preserveAnnotationTextAnchors: true,
+  };
+  const admitted = parseReviewOperation({ ...valid, unrelated: 'drop-me' }, 12);
+  expect(admitted).toEqual(valid);
+  expect(admitted && getAdmittedReviewOperation(admitted, 12)).toBe(admitted);
+  expect(admitted && getAdmittedReviewOperation(admitted, 10)).toBeNull();
+  expect(admitted && reviewOperationEncodedBytes(admitted)).toBe(
+    new TextEncoder().encode(JSON.stringify(valid)).byteLength
+  );
+
+  // Rejects empty edits, duplicate edit id, non-null edit after, extra edit step key, invalid flags or content.
+  expect(parseReviewOperation({ ...valid, edits: [] }, 12)).toBeNull();
+  expect(
+    parseReviewOperation(
+      {
+        ...valid,
+        edits: [
+          { before: cut, after: null },
+          { before: cut, after: null },
+        ],
+      },
+      12
+    )
+  ).toBeNull();
+  expect(parseReviewOperation({ ...valid, edits: [{ before: cut, after: cut }] }, 12)).toBeNull();
+  expect(
+    parseReviewOperation({ ...valid, edits: [{ before: cut, after: null, extra: true }] }, 12)
+  ).toBeNull();
+  expect(parseReviewOperation({ ...valid, preserveVisualAnchors: undefined }, 12)).toBeNull();
+  expect(parseReviewOperation({ ...valid, before: null }, 12)).toBeNull();
+  expect(parseReviewOperation({ ...valid, after: null }, 12)).toBeNull();
+});

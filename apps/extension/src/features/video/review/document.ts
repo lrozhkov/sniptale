@@ -264,6 +264,32 @@ function admitWebcamProjection(
     throw new ReviewHistoryError('webcam-invalid');
 }
 
+function admitAdvancedContentProjection(
+  advancedContent: QuickEditAdvancedContent,
+  source: ReviewSource,
+  edits: ReviewDocument['edits']
+) {
+  if (
+    advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
+    !reviewAnnotationTextWorkFitsSegments(
+      advancedContent.annotationEffects.textClips,
+      buildReviewTimeMap(source.duration, edits)
+    )
+  ) {
+    throw new ReviewHistoryError('text-invalid');
+  }
+  if (
+    advancedContent.interactionTimeline &&
+    !reviewInteractionWorkFitsSegments(
+      advancedContent.interactionTimeline,
+      buildReviewTimeMap(source.duration, edits)
+    )
+  ) {
+    throw new ReviewHistoryError('interaction-invalid');
+  }
+  admitWebcamProjection(advancedContent, source, edits);
+}
+
 /** Builds one canonical delete operation: single edit stays `edit`, 2+ unique edits become `editBatch`. */
 export function createReviewEditDeleteOperation(args: {
   id: string;
@@ -292,6 +318,32 @@ export function createReviewEditDeleteOperation(args: {
     at: args.at,
     target: 'editBatch',
     operations: unique.map((before) => ({ before, after: null })),
+  };
+}
+
+/** Builds one atomic mixed delete operation: 1+ distinct source edits followed by an advanced change. */
+export function createReviewTimelineDeleteOperation(args: {
+  id: string;
+  at: number;
+  edits: readonly ReviewEdit[];
+  before: QuickEditAdvancedContent;
+  after: QuickEditAdvancedContent;
+}): Extract<ReviewOperation, { target: 'timelineDeleteBatch' }> | null {
+  const unique: ReviewEdit[] = [];
+  const seen = new Set<string>();
+  for (const edit of args.edits) {
+    if (seen.has(edit.id)) continue;
+    seen.add(edit.id);
+    unique.push(edit);
+  }
+  if (unique.length === 0 || equalAdvancedContentValue(args.before, args.after)) return null;
+  return {
+    id: args.id,
+    at: args.at,
+    target: 'timelineDeleteBatch',
+    edits: unique.map((before) => ({ before, after: null })),
+    before: args.before,
+    after: args.after,
   };
 }
 
@@ -354,25 +406,7 @@ export function applyReviewOperation(
       operation.before,
       operation.after
     );
-    if (
-      advancedContent.annotationEffects?.textClips?.some((clip) => clip.visualAnchor) &&
-      !reviewAnnotationTextWorkFitsSegments(
-        advancedContent.annotationEffects.textClips,
-        buildReviewTimeMap(source.duration, document.edits)
-      )
-    ) {
-      throw new ReviewHistoryError('text-invalid');
-    }
-    if (
-      advancedContent.interactionTimeline &&
-      !reviewInteractionWorkFitsSegments(
-        advancedContent.interactionTimeline,
-        buildReviewTimeMap(source.duration, document.edits)
-      )
-    ) {
-      throw new ReviewHistoryError('interaction-invalid');
-    }
-    admitWebcamProjection(advancedContent, source, document.edits);
+    admitAdvancedContentProjection(advancedContent, source, document.edits);
     return {
       ...document,
       advancedContent,
@@ -388,6 +422,26 @@ export function applyReviewOperation(
       current = applyReviewEditStep(current, step.before, step.after, operation, source);
     }
     return current;
+  }
+  if (operation.target === 'timelineDeleteBatch') {
+    if (operation.edits.length < 1) throw new ReviewHistoryError('identity-invalid');
+    const seen = new Set<string>();
+    let current = document;
+    for (const step of operation.edits) {
+      if (seen.has(step.before.id)) throw new ReviewHistoryError('identity-invalid');
+      seen.add(step.before.id);
+      current = applyReviewEditStep(current, step.before, step.after, operation, source);
+    }
+    const advancedContent = replaceAdvancedContent(
+      current.advancedContent,
+      operation.before,
+      operation.after
+    );
+    admitAdvancedContentProjection(advancedContent, source, current.edits);
+    return {
+      ...current,
+      advancedContent,
+    };
   }
   return applyReviewEditStep(document, operation.before, operation.after, operation, source);
 }

@@ -141,13 +141,17 @@ export function assertPortableReviewAssetRefs(workspace: unknown): void {
   const history = workspace['history'];
   if (!Array.isArray(history)) return;
   for (const operation of history) {
-    if (!isRecord(operation) || operation['target'] !== 'advancedContent') continue;
+    if (
+      !isRecord(operation) ||
+      (operation['target'] !== 'advancedContent' && operation['target'] !== 'timelineDeleteBatch')
+    )
+      continue;
     assertPortableContentRefs(operation['before']);
     assertPortableContentRefs(operation['after']);
   }
 }
 
-/** Walks every history `advancedContent` operation payload once per transform. */
+/** Walks every history content-bearing operation payload once per transform. */
 function mapHistoryContent(
   value: unknown,
   transform: (audio: Record<string, unknown>) => Record<string, unknown>
@@ -155,7 +159,11 @@ function mapHistoryContent(
   if (!isRecord(value) || !Array.isArray(value['history']) || !value['history'].length)
     return value;
   const history = (value['history'] as unknown[]).map((operation) => {
-    if (!isRecord(operation) || operation['target'] !== 'advancedContent') return operation;
+    if (
+      !isRecord(operation) ||
+      (operation['target'] !== 'advancedContent' && operation['target'] !== 'timelineDeleteBatch')
+    )
+      return operation;
     const mapPayload = (payload: unknown) => {
       return isRecord(payload) ? transform(payload) : payload;
     };
@@ -434,7 +442,8 @@ export function collectReviewAssetReferences(
   if (workspace.baseline) collectContentReferences(workspace.baseline.advancedContent, references);
   if (advanced.recoveryV1) collectRecoveryReferences(advanced.recoveryV1, references);
   for (const operation of workspace.history ?? []) {
-    if (operation.target !== 'advancedContent') continue;
+    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+      continue;
     collectContentReferences(operation.before, references);
     collectContentReferences(operation.after, references);
   }
@@ -688,11 +697,14 @@ export function remapReviewAssetReferences(
 ): VideoWorkspaceSnapshot {
   const remappedSnapshot = remapSnapshot(snapshot, assetIdMap);
   const history = (snapshot.workspace.history ?? []).map((operation) => {
-    if (operation.target !== 'advancedContent') return operation;
+    if (operation.target !== 'advancedContent' && operation.target !== 'timelineDeleteBatch')
+      return operation;
     const before = remapContentReferences(operation.before, assetIdMap);
     const after = remapContentReferences(operation.after, assetIdMap);
     if (before === operation.before && after === operation.after) return operation;
-    return { ...operation, target: 'advancedContent' as const, before, after };
+    return operation.target === 'advancedContent'
+      ? { ...operation, target: 'advancedContent' as const, before, after }
+      : { ...operation, target: 'timelineDeleteBatch' as const, before, after };
   });
   if (
     remappedSnapshot === snapshot &&
@@ -812,7 +824,7 @@ function retainedReviewContentMatches(
     retained(workspace.advanced) ||
     workspace.history.some(
       (operation) =>
-        operation.target === 'advancedContent' &&
+        (operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch') &&
         (retained(operation.before) || retained(operation.after))
     )
   );

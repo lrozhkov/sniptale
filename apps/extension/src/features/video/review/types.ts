@@ -166,6 +166,13 @@ export type ReviewOperation = { id: string; at: number } & (
       after?: never;
       operations: readonly ReviewEditBatchDeleteStep[];
     } & ReviewEditPolicyFlags)
+  | ({
+      /** Atomic mixed deletion of 1+ distinct source edits followed by an advancedContent change. */
+      target: 'timelineDeleteBatch';
+      edits: readonly ReviewEditBatchDeleteStep[];
+      before: import('./advanced/types').QuickEditAdvancedContent;
+      after: import('./advanced/types').QuickEditAdvancedContent;
+    } & ReviewEditPolicyFlags)
   | {
       target: 'canvasComment';
       before: CanvasComment | null;

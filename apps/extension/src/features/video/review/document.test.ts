@@ -3440,3 +3440,124 @@ it('replays editBatch atomically with one undo/redo and rolls back on mid-batch 
   expect(() => applyReviewOperation(beforeBatch, failingBatch, source)).toThrow(ReviewHistoryError);
   expect(beforeBatch).toEqual(snapshotBeforeFailure);
 });
+
+it('replays mixed Cut+text and Speed+focus with atomic undo/redo and rollback', async () => {
+  const { createReviewAnnotationTextClip } = await import('./annotation-effects/text-animation');
+  const { createReviewTimelineDeleteOperation } = await import('./document');
+  const cut = {
+    id: 'cut-m',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const speed = {
+    id: 'speed-m',
+    kind: 'speed' as const,
+    start: 4,
+    end: 6,
+    requestedStart: 4,
+    requestedEnd: 6,
+    rate: 2 as const,
+    audio: 'speed' as const,
+  };
+  const clipRemoved = createReviewAnnotationTextClip('text-del', 'Delete me', 3, 5, 0);
+  const clipKept = createReviewAnnotationTextClip('text-keep', 'Keep me', 7, 9, 1);
+  const zoomRemoved = createQuickEditZoomRegion({ id: 'z-del', at: 4.5, duration: 1 });
+  const zoomKept = createQuickEditZoomRegion({ id: 'z-keep', at: 8, duration: 1 });
+  const base = createQuickEditAdvancedContent();
+  base.zoom.enabled = true;
+  base.zoom.regions = [zoomRemoved, zoomKept];
+  base.annotationEffects = {
+    enabled: true,
+    instances: [],
+    textClips: [clipRemoved, clipKept],
+  };
+  const flags = {
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+    preserveResultText: true as const,
+  };
+  const seedOps: ReviewOperation[] = [
+    { id: 'add-cut', at: 1, target: 'edit', before: null, after: cut, ...flags },
+    { id: 'add-speed', at: 2, target: 'edit', before: null, after: speed, ...flags },
+  ];
+  const beforeMixed = replayReviewHistory(seedOps, 2, source, base);
+
+  // 1. Cut + text annotation mixed delete: project Cut removal first, then remove selected textClip.
+  const projectedCut = applyReviewOperation(
+    beforeMixed,
+    { id: 'proj-cut', at: 3, target: 'edit', before: cut, after: null, ...flags },
+    source
+  );
+  const afterCutText = {
+    ...projectedCut.advancedContent,
+    annotationEffects: {
+      ...projectedCut.advancedContent.annotationEffects!,
+      textClips: projectedCut.advancedContent.annotationEffects!.textClips!.filter(
+        (clip) => clip.id !== 'text-del'
+      ),
+    },
+  };
+  const cutTextOp: ReviewOperation = {
+    ...createReviewTimelineDeleteOperation({
+      id: 'mixed-cut-text',
+      at: 3,
+      edits: [cut],
+      before: projectedCut.advancedContent,
+      after: afterCutText,
+    })!,
+    ...flags,
+  };
+  const afterMixed1 = replayReviewHistory([...seedOps, cutTextOp], 3, source, base);
+  expect(afterMixed1.edits).toEqual([speed]);
+  expect(afterMixed1.advancedContent.annotationEffects?.textClips?.map((c) => c.id)).toEqual([
+    'text-keep',
+  ]);
+  expect(afterMixed1.advancedContent.zoom.regions.map((r) => r.id)).toEqual(['z-del', 'z-keep']);
+  expect(replayReviewHistory([...seedOps, cutTextOp], 2, source, base)).toEqual(beforeMixed);
+  expect(replayReviewHistory([...seedOps, cutTextOp], 3, source, base)).toEqual(afterMixed1);
+
+  // 2. Speed + focus mixed delete: project Speed removal first, then remove selected zoom region.
+  const projectedSpeed = applyReviewOperation(
+    afterMixed1,
+    { id: 'proj-speed', at: 4, target: 'edit', before: speed, after: null, ...flags },
+    source
+  );
+  const afterSpeedZoom = {
+    ...projectedSpeed.advancedContent,
+    zoom: {
+      ...projectedSpeed.advancedContent.zoom,
+      regions: projectedSpeed.advancedContent.zoom.regions.filter((r) => r.id !== 'z-del'),
+    },
+  };
+  const speedZoomOp: ReviewOperation = {
+    ...createReviewTimelineDeleteOperation({
+      id: 'mixed-speed-zoom',
+      at: 4,
+      edits: [speed],
+      before: projectedSpeed.advancedContent,
+      after: afterSpeedZoom,
+    })!,
+    ...flags,
+  };
+  const history = [...seedOps, cutTextOp, speedZoomOp];
+  const afterMixed2 = replayReviewHistory(history, 4, source, base);
+  expect(afterMixed2.edits).toEqual([]);
+  expect(afterMixed2.advancedContent.zoom.regions.map((r) => r.id)).toEqual(['z-keep']);
+  expect(afterMixed2.advancedContent.annotationEffects?.textClips?.map((c) => c.id)).toEqual([
+    'text-keep',
+  ]);
+  expect(replayReviewHistory(history, 3, source, base)).toEqual(afterMixed1);
+  expect(replayReviewHistory(history, 4, source, base)).toEqual(afterMixed2);
+
+  // 3. Atomic rollback on before-mismatch in advancedContent after edit deletion.
+  const snapshotBefore = structuredClone(beforeMixed);
+  const badMixed: ReviewOperation = {
+    ...cutTextOp,
+    id: 'bad-mixed',
+    before: base,
+  };
+  expect(() => applyReviewOperation(beforeMixed, badMixed, source)).toThrow(ReviewHistoryError);
+  expect(beforeMixed).toEqual(snapshotBefore);
+});

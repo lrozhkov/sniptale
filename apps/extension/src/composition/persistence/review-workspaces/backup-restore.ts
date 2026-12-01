@@ -163,7 +163,7 @@ export function remapVideoReviewRecordingSource(
           }
         : {}),
       history: workspace.history.map((operation) =>
-        operation.target === 'advancedContent'
+        operation.target === 'advancedContent' || operation.target === 'timelineDeleteBatch'
           ? { ...operation, before: content(operation.before), after: content(operation.after) }
           : operation
       ),

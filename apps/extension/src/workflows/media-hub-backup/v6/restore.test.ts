@@ -1070,3 +1070,129 @@ it('refuses inline Style favicons before archive staging', async () => {
   expect(mocks.createJournal).not.toHaveBeenCalled();
   expect(publisher.publish).not.toHaveBeenCalled();
 });
+
+it('restores a ZIP backup carrying timelineDeleteBatch in its undone redo suffix', async () => {
+  const { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS, createReviewTimelineDeleteOperation } =
+    await import('../../../features/video/review/document');
+  const style = styleReviewMetadata();
+  const cut = {
+    id: 'zip-cut',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const addCut = {
+    id: 'zip-add-cut',
+    at: 1,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  const baseline = reviewDocumentBaseline(style.videoReview.workspace);
+  const docWithCut = replayReviewHistory([addCut], 1, style.videoReview.workspace.source, baseline);
+  const projected = applyReviewOperation(
+    docWithCut,
+    { ...addCut, id: 'proj', before: cut, after: null },
+    style.videoReview.workspace.source
+  );
+  const mixedDelete = {
+    ...createReviewTimelineDeleteOperation({
+      id: 'zip-mixed-del',
+      at: 2,
+      edits: [cut],
+      before: projected.advancedContent,
+      after: {
+        ...projected.advancedContent,
+        sourceStyles: [],
+      },
+    })!,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  const history = [addCut, mixedDelete];
+  const metadata = {
+    ...style,
+    videoReview: {
+      ...style.videoReview,
+      workspace: { ...style.videoReview.workspace, cursor: 1, history },
+    },
+  };
+  assertMetadataJson(metadata);
+  const videoObject = {
+    ...object,
+    filename: 'one.webm',
+    mimeType: 'video/webm',
+    path: 'Recordings/one.webm',
+  };
+  const output = createArchiveMemorySink();
+  await exportMediaHubBackupV6({
+    plan: buildMediaHubBackupExportPlanV6({
+      layout: 'library-folders-v4',
+      roots: [
+        {
+          descriptor,
+          load: async () => ({
+            metadata,
+            objects: [{ ref: videoObject, blob: new Blob(['media'], { type: 'video/webm' }) }],
+          }),
+          summary: {
+            draftCount: 0,
+            recordingCount: 0,
+            sourceMetadataCount: 0,
+            telemetryCount: 0,
+            thumbnailCount: 0,
+            webSnapshotCount: 0,
+          },
+        },
+      ],
+      privacy: {
+        includeSourceMetadata: false,
+        includeTelemetry: false,
+        includeWebSnapshots: false,
+      },
+    }),
+    sink: output.sink,
+  });
+  const file = output.blob();
+  mocks.verify.mockResolvedValue({
+    inspection: await inspectMediaHubBackupV6(file),
+    session: currentSession,
+  });
+  const workspaces = { put: vi.fn<(value: VideoWorkspace) => Promise<void>>() };
+  const drafts = { put: vi.fn(), delete: vi.fn() };
+  const publisher: ArchiveRootPublisher = {
+    profile: 'media:library-item',
+    publish: vi.fn(async ({ envelope }) => {
+      const { videoReview } = parsePortableMediaMetadata(envelope.metadata);
+      if (!videoReview) throw new Error('Video review missing from the inspected ZIP.');
+      const review = prepareVideoReviewRestore({
+        review: videoReview,
+        sourceAggregateId: descriptor.rootId,
+        targetAggregateId: 'restored-mixed',
+        sourceAssetId: 'local-asset',
+      });
+      await putVideoReviewRestore({ review, workspaces, drafts });
+      currentSession = {
+        ...currentSession,
+        committedRoots: ['media:library-item:one'],
+        currentRoot: null,
+      };
+      return { conflicted: false, imported: true, retainedAssetIds: ['local-asset'] };
+    }),
+  };
+  await expect(
+    restoreMediaHubBackupV6({ file, operationId: 'restore-mixed', publishers: [publisher] })
+  ).resolves.toMatchObject({ status: 'completed' });
+  const restored = workspaces.put.mock.calls[0]![0];
+  expect(restored.cursor).toBe(1);
+  expect(restored.history.map((op) => op.target)).toEqual(['edit', 'timelineDeleteBatch']);
+  const restoredBaseline = reviewDocumentBaseline(restored);
+  expect(replayReviewHistory(restored.history, 1, restored.source, restoredBaseline).edits).toEqual(
+    [cut]
+  );
+  const redone = replayReviewHistory(restored.history, 2, restored.source, restoredBaseline);
+  expect(redone.edits).toEqual([]);
+  expect(redone.advancedContent.sourceStyles).toEqual([]);
+});

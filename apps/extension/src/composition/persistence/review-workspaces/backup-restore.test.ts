@@ -860,3 +860,119 @@ it('restores attached native text and phases through portable redo history', asy
     ).advancedContent.annotationEffects
   ).toEqual(annotationEffects);
 });
+
+it('retains, remaps, and strips asset references inside timelineDeleteBatch including redo suffix', async () => {
+  const { stripReviewAssetReference } = await import('./strip-asset');
+  const {
+    assertPortableReviewAssetRefs,
+    collectReviewAssetReferences,
+    encodePortableReviewAssetRefs,
+  } = await import('./asset-refs');
+  const { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS, createReviewTimelineDeleteOperation } =
+    await import('../../../features/video/review/document');
+  const cut = {
+    id: 'cut-br',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const musicClip = {
+    id: 'music-br',
+    assetId: 'project-asset:music-old',
+    timelineStart: 3,
+    sourceOffset: 0,
+    duration: 1,
+    volume: 1,
+    muted: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+  const base = reviewAdvancedContentBaseline(workspace.advanced);
+  const withMusic = {
+    ...base,
+    audio: { ...base.audio, music: [musicClip] },
+  };
+  const addMusic = {
+    id: 'op-music',
+    at: 1,
+    target: 'advancedContent' as const,
+    before: base,
+    after: withMusic,
+  };
+  const addCut = {
+    id: 'op-cut',
+    at: 2,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  const docBefore = replayReviewHistory([addMusic, addCut], 2, workspace.source, base);
+  const projected = applyReviewOperation(
+    docBefore,
+    { ...addCut, id: 'proj', before: cut, after: null },
+    workspace.source
+  );
+  const mixedOp = {
+    ...createReviewTimelineDeleteOperation({
+      id: 'op-mixed',
+      at: 3,
+      edits: [cut],
+      before: projected.advancedContent,
+      after: {
+        ...projected.advancedContent,
+        audio: { ...projected.advancedContent.audio, music: [] },
+      },
+    })!,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  const input: VideoWorkspace = {
+    ...workspace,
+    history: [addMusic, addCut, mixedOp],
+    cursor: 2,
+  };
+
+  expect(collectReviewAssetReferences(input)).toContain('project-asset:music-old');
+  const portable = await readVideoReviewForBackup({
+    aggregateId: input.aggregateId,
+    sourceAssetId: input.sourceAssetId,
+    db: snapshotDatabase(workspaceStorageHead(input, []), undefined, workspaceStorageRows(input)),
+  });
+  expect(portable).toBeDefined();
+  const encoded = encodePortableReviewAssetRefs(portable!);
+  expect(() => assertPortableReviewAssetRefs(encoded.workspace)).not.toThrow();
+
+  const restored = prepareVideoReviewRestore({
+    review: portable!,
+    sourceAggregateId: input.aggregateId,
+    targetAggregateId: 'recording:restored',
+    sourceAssetId: 'restored-source',
+    assetIdMap: new Map([['music-old', 'music-new']]),
+  });
+  expect(collectReviewAssetReferences(restored.workspace)).toEqual(
+    new Set(['project-asset:music-new'])
+  );
+  expect(restored.workspace.cursor).toBe(2);
+  const redone = replayReviewHistory(
+    restored.workspace.history,
+    3,
+    restored.workspace.source,
+    reviewAdvancedContentBaseline(restored.workspace.advanced)
+  );
+  expect(redone.edits).toEqual([]);
+  expect(redone.advancedContent.audio.music).toEqual([]);
+
+  // Stripping the only removed asset downgrades timelineDeleteBatch to edit so replay stays valid.
+  const stripped = stripReviewAssetReference(restored.workspace, 'project-asset:music-new', 10);
+  expect(collectReviewAssetReferences(stripped).size).toBe(0);
+  expect(stripped.history.map((op) => op.target)).toEqual(['edit', 'edit']);
+  const strippedRedone = replayReviewHistory(
+    stripped.history,
+    stripped.history.length,
+    stripped.source,
+    reviewAdvancedContentBaseline(stripped.advanced)
+  );
+  expect(strippedRedone.edits).toEqual([]);
+});

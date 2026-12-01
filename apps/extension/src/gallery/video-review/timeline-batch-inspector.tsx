@@ -9,7 +9,12 @@ import {
   resolveQuickEditEffectiveEdits,
   resolveQuickEditSimpleEditPlanConflict,
 } from '../../features/video/review/advanced/effective';
-import { createReviewEditDeleteOperation } from '../../features/video/review/document';
+import {
+  applyReviewOperation,
+  CANONICAL_REVIEW_EDIT_FLAGS,
+  createReviewEditDeleteOperation,
+  createReviewTimelineDeleteOperation,
+} from '../../features/video/review/document';
 import { simpleEditConflictMessageKey } from './use-edits';
 import { ReviewTimelineMultiSelectionContext } from './selection-actions';
 import {
@@ -140,29 +145,37 @@ export function ReviewTimelineBatchInspector({
             commands.setMessage(translate(simpleEditConflictMessageKey(conflict)));
             return;
           }
+          const editOperation = createReviewEditDeleteOperation({
+            id: crypto.randomUUID(),
+            at: Date.now(),
+            edits: selectedEdits,
+          });
           if (selections.every((item) => item.kind === 'edit')) {
-            const editOperation = createReviewEditDeleteOperation({
-              id: crypto.randomUUID(),
-              at: Date.now(),
-              edits: selectedEdits,
-            });
             if (editOperation) await commands.session.commit(editOperation);
             completed = true;
             return;
           }
-          for (const item of selections) {
-            if (item.kind !== 'edit') continue;
-            const before = commands.session
-              .getSnapshot()
-              .document.edits.find((edit) => edit.id === item.id);
-            if (before)
-              await commands.session.commit({
-                id: crypto.randomUUID(),
-                at: Date.now(),
-                target: 'edit',
-                before,
-                after: null,
-              });
+          if (editOperation) {
+            const projected = applyReviewOperation(
+              currentDocument,
+              { ...editOperation, ...CANONICAL_REVIEW_EDIT_FLAGS },
+              source
+            );
+            const before = projected.advancedContent;
+            const after = removeReviewTimelineSelection(before, selections, duration);
+            const mixedOperation =
+              after !== before
+                ? createReviewTimelineDeleteOperation({
+                    id: editOperation.id,
+                    at: editOperation.at,
+                    edits: selectedEdits,
+                    before,
+                    after,
+                  })
+                : null;
+            await commands.session.commit(mixedOperation ?? editOperation);
+            completed = true;
+            return;
           }
         }
         const before = commands.session.getSnapshot().document.advancedContent;

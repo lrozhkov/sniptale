@@ -798,6 +798,19 @@ export function reviewEditHistoryTitle(operation: ReviewOperation, locale: AppLo
     }
     return [...labels].join(' · ');
   }
+  if (operation.target === 'timelineDeleteBatch') {
+    const labels = new Set<string>();
+    for (const step of operation.edits) {
+      labels.add(actionCaption('Removed', translate(editLabels[step.before.kind], locale), locale));
+    }
+    const contentTitle = advancedHistoryTitle(operation.before, operation.after, locale);
+    if (contentTitle) {
+      for (const part of contentTitle.split(' · ')) {
+        if (part) labels.add(part);
+      }
+    }
+    return [...labels].join(' · ') || translate('gallery.videoReview.editHistoryTitle', locale);
+  }
   const edit = operation.target === 'edit' ? (operation.after ?? operation.before) : null;
   const subject = translate(
     edit

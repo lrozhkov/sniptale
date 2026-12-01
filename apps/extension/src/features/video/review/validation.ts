@@ -528,6 +528,37 @@ function parseReviewOperationValue(value: unknown, duration: number): ReviewOper
       ...flags,
     };
   }
+  if (value['target'] === 'timelineDeleteBatch') {
+    const rawEdits = value['edits'];
+    if (!Array.isArray(rawEdits) || rawEdits.length < 1) return null;
+    const flags = parseReviewEditPolicyFlags(value);
+    if (!flags) return null;
+    const edits: ReviewEditBatchDeleteStep[] = [];
+    const seenIds = new Set<string>();
+    for (const step of rawEdits) {
+      if (
+        !isRecord(step) ||
+        Object.keys(step).some((key) => key !== 'before' && key !== 'after') ||
+        step['after'] !== null
+      )
+        return null;
+      const before = parseEdit(step['before'], duration);
+      if (!before || seenIds.has(before.id)) return null;
+      seenIds.add(before.id);
+      edits.push({ before, after: null });
+    }
+    const before = loadQuickEditAdvancedContentState(value['before']);
+    const after = loadQuickEditAdvancedContentState(value['after']);
+    if (!before || !after) return null;
+    return {
+      ...metadata,
+      target: 'timelineDeleteBatch',
+      edits,
+      before,
+      after,
+      ...flags,
+    };
+  }
   if (value['target'] === 'canvasComment') {
     const before = value['before'] === null ? null : parseCanvasComment(value['before'], duration);
     const after = value['after'] === null ? null : parseCanvasComment(value['after'], duration);

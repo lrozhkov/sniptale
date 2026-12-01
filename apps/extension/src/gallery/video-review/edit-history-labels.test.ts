@@ -570,3 +570,31 @@ it('formats homogeneous and mixed editBatch removal titles in EN and RU', () => 
   expect(reviewEditHistoryTitle(mixedBatch, 'ru')).not.toBe('Speed removed · Cut removed');
   expect(reviewEditHistoryTitle(mixedBatch, 'ru').split(' · ')).toHaveLength(2);
 });
+
+it('formats timelineDeleteBatch mixed removal titles in EN and RU', () => {
+  const cut: ReviewEdit = {
+    id: 'cut-a',
+    kind: 'cut',
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const before = createQuickEditAdvancedContent();
+  before.zoom.regions = [createQuickEditZoomRegion({ id: 'focus', at: 4, duration: 2 })];
+  const after = structuredClone(before);
+  after.zoom.regions = [];
+  const mixed: ReviewOperation = {
+    id: 'mixed-delete',
+    at: 3,
+    target: 'timelineDeleteBatch',
+    edits: [{ before: cut, after: null }],
+    before,
+    after,
+  };
+  expect(reviewEditHistoryTitle(mixed, 'en')).toBe('Cut removed · Focus region (0:04.000) removed');
+  expect(reviewEditHistoryTitle(mixed, 'ru')).not.toBe(
+    'Cut removed · Focus region (0:04.000) removed'
+  );
+  expect(reviewEditHistoryTitle(mixed, 'ru').split(' · ')).toHaveLength(2);
+});

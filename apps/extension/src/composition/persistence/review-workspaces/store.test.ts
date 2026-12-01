@@ -3436,6 +3436,174 @@ it('allows clean editBatch retry after conflict and blocks duplicate operation i
   ]);
 });
 
+it('commits and rolls over mixed deletion with atomic undo/redo and stale writer refusal', async () => {
+  const {
+    applyReviewOperation,
+    CANONICAL_REVIEW_EDIT_FLAGS,
+    createReviewTimelineDeleteOperation,
+    replayReviewHistory,
+  } = await import('../../../features/video/review/document');
+  const opened = await openVideoWorkspace(id, source);
+  const base = reviewAdvancedContentBaseline(opened.workspace.advanced);
+  const clip = createReviewAnnotationTextClip('t-mixed', 'Remove', 4, 6, 0);
+  const withClip = {
+    ...base,
+    annotationEffects: { enabled: true, instances: [], textClips: [clip] },
+  };
+  const s1 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: opened.workspace.revision,
+    expectedSourceAssetId: opened.workspace.sourceAssetId,
+    expectedGeneration: opened.workspace.generation,
+    operation: { id: 'm-clip', at: 1, target: 'advancedContent', before: base, after: withClip },
+  });
+  const cut = {
+    id: 'cut-m-store',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const s2 = await commitVideoWorkspace({
+    aggregateId: id,
+    expectedRevision: s1.workspace.revision,
+    expectedSourceAssetId: s1.workspace.sourceAssetId,
+    expectedGeneration: s1.workspace.generation,
+    operation: { id: 'm-cut', at: 2, target: 'edit', before: null, after: cut },
+  });
+  const currentDoc = replayReviewHistory(
+    s2.workspace.history,
+    s2.workspace.cursor,
+    s2.workspace.source,
+    reviewAdvancedContentBaseline(s2.workspace.advanced)
+  );
+  const admittedCut = currentDoc.edits[0]!;
+  const projected = applyReviewOperation(
+    currentDoc,
+    {
+      id: 'proj-cut',
+      at: 3,
+      target: 'edit',
+      before: admittedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+      preserveResultText: true as const,
+    },
+    s2.workspace.source
+  );
+  const mixedOp = createReviewTimelineDeleteOperation({
+    id: 'm-delete',
+    at: 3,
+    edits: [admittedCut],
+    before: projected.advancedContent,
+    after: {
+      ...projected.advancedContent,
+      annotationEffects: { ...projected.advancedContent.annotationEffects!, textClips: [] },
+    },
+  })!;
+
+  // 1. Concurrent writer wins -> stale timelineDeleteBatch fails with conflict.
+  const [winner, loser] = await Promise.allSettled([
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s2.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: s2.workspace.generation,
+      operation: mixedOp,
+    }),
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: s2.workspace.revision,
+      expectedSourceAssetId: s2.workspace.sourceAssetId,
+      expectedGeneration: s2.workspace.generation,
+      operation: { ...mixedOp, id: 'm-delete-race' },
+    }),
+  ]);
+  expect(winner.status).toBe('fulfilled');
+  expect(loser.status).toBe('rejected');
+  if (loser.status === 'rejected') expect(loser.reason).toMatchObject({ code: 'conflict' });
+  if (winner.status !== 'fulfilled') throw winner.reason;
+
+  const committed = winner.value;
+  expect(committed.workspace.history.at(-1)).toMatchObject({
+    id: 'm-delete',
+    target: 'timelineDeleteBatch',
+    preserveResultText: true,
+  });
+
+  // 2. Single Undo restores both Cut and text clip; single Redo removes both; survives reopen.
+  const undone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: committed.workspace.revision,
+    expectedSourceAssetId: committed.workspace.sourceAssetId,
+    direction: 'undo',
+  });
+  const docUndone = replayReviewHistory(
+    undone.workspace.history,
+    undone.workspace.cursor,
+    undone.workspace.source,
+    reviewAdvancedContentBaseline(undone.workspace.advanced)
+  );
+  expect(docUndone.edits.map((e) => e.id)).toEqual(['cut-m-store']);
+  expect(docUndone.advancedContent.annotationEffects?.textClips?.map((c) => c.id)).toEqual([
+    't-mixed',
+  ]);
+  const redone = await moveVideoWorkspaceHistory({
+    aggregateId: id,
+    expectedRevision: undone.workspace.revision,
+    expectedSourceAssetId: undone.workspace.sourceAssetId,
+    direction: 'redo',
+  });
+  const reopened = await openVideoWorkspace(id, source);
+  const docReopened = replayReviewHistory(
+    reopened.workspace.history,
+    reopened.workspace.cursor,
+    reopened.workspace.source,
+    reviewAdvancedContentBaseline(reopened.workspace.advanced)
+  );
+  expect(docReopened.edits).toEqual([]);
+  expect(docReopened.advancedContent.annotationEffects?.textClips ?? []).toEqual([]);
+
+  let retained = redone;
+  for (let index = 0; index < 50; index++) {
+    retained = await commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: retained.workspace.revision,
+      expectedSourceAssetId: retained.workspace.sourceAssetId,
+      operation: {
+        ...operation,
+        id: `after-mixed-${index}`,
+        after: { ...annotation, id: `mixed-note-${index}` },
+      },
+    });
+  }
+  const rolledOver = (await readVideoWorkspace(id))!;
+  expect(rolledOver.workspace.history.map(({ id }) => id)).toEqual(
+    Array.from({ length: 50 }, (_, index) => `after-mixed-${index}`)
+  );
+  expect(rolledOver.workspace.baseline?.edits).toEqual([]);
+  expect(rolledOver.workspace.baseline?.advancedContent.annotationEffects?.textClips ?? []).toEqual(
+    []
+  );
+  expect(inspectVideoWorkspace(rolledOver.workspace).document?.annotations).toHaveLength(50);
+
+  // 3. Stale writer against recreated workspace with same aggregateId is rejected by generation CAS.
+  await deleteVideoWorkspaceProject(id, rolledOver.workspace.revision);
+  const recreated = await openVideoWorkspace(id, source);
+  expect(recreated.workspace.generation).not.toBe(opened.workspace.generation);
+  await expect(
+    commitVideoWorkspace({
+      aggregateId: id,
+      expectedRevision: recreated.workspace.revision,
+      expectedSourceAssetId: opened.workspace.sourceAssetId,
+      expectedGeneration: opened.workspace.generation,
+      operation: { ...mixedOp, id: 'm-stale-recreated' },
+    })
+  ).rejects.toMatchObject({ code: 'conflict' });
+  expect((await readVideoWorkspace(id))?.workspace.history).toEqual([]);
+});
+
 // Exercise rollover and refusal with a small budget; actual defaults have browser capacity proof.
 vi.mock('../../../features/editor-history/policy', async (load) => ({
   ...(await load<typeof import('../../../features/editor-history/policy')>()),

@@ -170,7 +170,12 @@ export function useReviewAdvanced(session: Session, beforeEdit?: () => void) {
     endTyping: contentState.endTyping,
     retry: async () => {
       if (controls.failed) await controls.retry();
-      else await Promise.all([flush(), contentState.flush()]);
+      else {
+        await controls.drain();
+        await Promise.all([flush(), contentState.flush()]);
+      }
+      const current = session.getSnapshot();
+      if (current.error === 'storage' && current.dirty) await session.saveBuffered();
     },
     ...reviewAdvancedUiCommands(stage, () => currentRef.current, contentState.commands),
     setTrackVisibility: (track: Exclude<QuickEditTrack, 'source'> | 'audio', enabled: boolean) =>

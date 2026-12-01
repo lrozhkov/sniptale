@@ -173,7 +173,11 @@ export function rebaseReviewPublicationBuffer(
   adoptPublicationFields(project(local).advancedContent, before, current, fields);
   let rebased = canonical;
   for (const operation of pending.history.slice(old.history.length)) {
-    if (operation.target === 'edit' || operation.target === 'editBatch')
+    if (
+      operation.target === 'edit' ||
+      operation.target === 'editBatch' ||
+      operation.target === 'timelineDeleteBatch'
+    )
       throw new Error('Review publication conflicts with local timing.');
     const adopted =
       operation.target === 'advancedContent'

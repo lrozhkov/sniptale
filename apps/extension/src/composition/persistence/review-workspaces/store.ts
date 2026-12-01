@@ -776,7 +776,9 @@ function prepareCommittedOperation(
   const parsed = parseReviewOperation(args.operation, workspace.source.duration);
   if (!parsed) throw new VideoWorkspaceError('invalid');
   const operation =
-    parsed.target === 'edit' || parsed.target === 'editBatch'
+    parsed.target === 'edit' ||
+    parsed.target === 'editBatch' ||
+    parsed.target === 'timelineDeleteBatch'
       ? {
           ...parsed,
           ...CANONICAL_REVIEW_EDIT_FLAGS,
@@ -880,7 +882,9 @@ export async function commitVideoWorkspaceWithProjection(args: CommitVideoWorksp
         document: selected,
       };
     },
-    isRecord(args.operation) && args.operation['target'] === 'advancedContent',
+    isRecord(args.operation) &&
+      (args.operation['target'] === 'advancedContent' ||
+        args.operation['target'] === 'timelineDeleteBatch'),
     effectSnapshots
   );
 }

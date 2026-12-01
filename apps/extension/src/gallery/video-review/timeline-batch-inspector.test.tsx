@@ -10,6 +10,7 @@ import {
   createQuickEditAdvancedState,
   createQuickEditAdvancedContent,
 } from '../../features/video/review/advanced/defaults';
+import { reviewAdvancedContentBaseline } from '../../features/video/review/document';
 import { createQuickEditAudioClip } from '../../features/video/review/advanced/audio';
 import { createQuickEditZoomRegion } from '../../features/video/review/advanced/zoom';
 import type { ReviewEdit, ReviewSelection } from '../../features/video/review/types';
@@ -802,7 +803,7 @@ it('groups Source timeline deletes and preserves mixed selection and refusal beh
     frameDuration: 0.04,
   };
   const documentState = {
-    advancedContent: structuredClone(advanced),
+    advancedContent: structuredClone(reviewAdvancedContentBaseline(advanced)),
     edits: [speedEdit, cutEdit, freezeEdit] as ReviewEdit[],
     annotations: [],
     canvasComments: [],
@@ -815,6 +816,12 @@ it('groups Source timeline deletes and preserves mixed selection and refusal beh
         operation.operations.map((step: { before: { id: string } }) => step.before.id)
       );
       documentState.edits = documentState.edits.filter((edit) => !removed.has(edit.id));
+    } else if (operation.target === 'timelineDeleteBatch') {
+      const removed = new Set(
+        operation.edits.map((step: { before: { id: string } }) => step.before.id)
+      );
+      documentState.edits = documentState.edits.filter((edit) => !removed.has(edit.id));
+      documentState.advancedContent = operation.after;
     } else if (operation.target === 'edit' && operation.after === null) {
       documentState.edits = documentState.edits.filter((edit) => edit.id !== operation.before.id);
     } else if (operation.target === 'advancedContent') {
@@ -887,18 +894,40 @@ it('groups Source timeline deletes and preserves mixed selection and refusal beh
     expect(documentState.edits).toEqual([freezeEdit]);
     expect(group.clear).toHaveBeenCalledTimes(1);
 
-    // 3. Mixed timeline selection (edit + zoom) preserves existing separate branch.
+    // 3. Mixed timeline selection (edit + zoom) commits one atomic timelineDeleteBatch operation.
     commit.mockClear();
     group.clear.mockClear();
     documentState.edits = [speedEdit, cutEdit, freezeEdit];
-    documentState.advancedContent = structuredClone(advanced);
+    documentState.advancedContent = structuredClone(reviewAdvancedContentBaseline(advanced));
     group.keys = ['edit:cut-1', 'focus:z1'];
     render();
     await clickDelete();
-    expect(commit.mock.calls.map(([op]) => op.target)).toEqual(['edit', 'advancedContent']);
+    expect(commit.mock.calls.map(([op]) => op.target)).toEqual(['timelineDeleteBatch']);
+    expect(commit.mock.calls[0]?.[0]).toMatchObject({
+      target: 'timelineDeleteBatch',
+      edits: [{ before: cutEdit, after: null }],
+    });
     expect(documentState.edits.map((edit) => edit.id)).toEqual(['speed-1', 'freeze-1']);
     expect(documentState.advancedContent.zoom.regions).toEqual([]);
     expect(group.clear).toHaveBeenCalledTimes(1);
+
+    // 4. Refusal on mixed commit preserves edits, advanced content, and selection.
+    failCommit = true;
+    commit.mockClear();
+    group.clear.mockClear();
+    documentState.edits = [speedEdit, cutEdit, freezeEdit];
+    documentState.advancedContent = structuredClone(reviewAdvancedContentBaseline(advanced));
+    group.keys = ['edit:speed-1', 'focus:z1'];
+    render();
+    await clickDelete();
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit.mock.calls[0]?.[0]).toMatchObject({
+      target: 'timelineDeleteBatch',
+      edits: [{ before: speedEdit, after: null }],
+    });
+    expect(documentState.edits.map((edit) => edit.id)).toEqual(['speed-1', 'cut-1', 'freeze-1']);
+    expect(documentState.advancedContent.zoom.regions.map((region) => region.id)).toEqual(['z1']);
+    expect(group.clear).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
     host.remove();

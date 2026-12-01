@@ -786,3 +786,71 @@ it('preserves keyboard, mouse and override placement across Cut, Undo/Redo and r
     end: 3.6,
   });
 });
+
+it('keeps local edit timing policy for timelineDeleteBatch with exact undo/redo and reopen', async () => {
+  const { applyReviewOperation, CANONICAL_REVIEW_EDIT_FLAGS, createReviewTimelineDeleteOperation } =
+    await import('../../features/video/review/document');
+  const { createQuickEditZoomRegion } = await import('../../features/video/review/advanced/zoom');
+  const cut: ReviewEdit = {
+    id: 'mixed-cut',
+    kind: 'cut',
+    start: 2,
+    end: 4,
+    requestedStart: 2,
+    requestedEnd: 4,
+  };
+  let snapshot = commit(initial(), {
+    id: 'add-zoom',
+    at: 1,
+    target: 'advancedContent',
+    before: document(initial()).advancedContent,
+    after: {
+      ...document(initial()).advancedContent,
+      zoom: {
+        enabled: true,
+        regions: [
+          createQuickEditZoomRegion({ id: 'z-del', at: 5, duration: 1 }),
+          createQuickEditZoomRegion({ id: 'z-keep', at: 8, duration: 1 }),
+        ],
+      },
+    },
+  });
+  snapshot = commit(snapshot, { id: 'add-cut', at: 2, target: 'edit', before: null, after: cut });
+  const beforeMixedDoc = document(snapshot);
+  const admittedCut = beforeMixedDoc.edits[0]!;
+  const projected = applyReviewOperation(
+    beforeMixedDoc,
+    {
+      id: 'proj-cut',
+      at: 3,
+      target: 'edit',
+      before: admittedCut,
+      after: null,
+      ...CANONICAL_REVIEW_EDIT_FLAGS,
+    },
+    snapshot.workspace.source
+  );
+  const mixedOp = createReviewTimelineDeleteOperation({
+    id: 'mixed-del',
+    at: 3,
+    edits: [admittedCut],
+    before: projected.advancedContent,
+    after: {
+      ...projected.advancedContent,
+      zoom: {
+        ...projected.advancedContent.zoom,
+        regions: projected.advancedContent.zoom.regions.filter((r) => r.id !== 'z-del'),
+      },
+    },
+  })!;
+  const afterMixed = commit(snapshot, mixedOp);
+  expect(afterMixed.workspace.history.at(-1)).not.toHaveProperty('preserveResultText');
+  expect(document(afterMixed).edits).toEqual([]);
+  expect(document(afterMixed).advancedContent.zoom.regions.map((r) => r.id)).toEqual(['z-keep']);
+  const undone = applyLocalReviewChange(afterMixed, { kind: 'history', direction: 'undo' });
+  expect(document(undone)).toEqual(beforeMixedDoc);
+  const redone = applyLocalReviewChange(undone, { kind: 'history', direction: 'redo' });
+  expect(document(redone)).toEqual(document(afterMixed));
+  const reopened = parseVideoWorkspace(JSON.parse(JSON.stringify(afterMixed.workspace)));
+  expect(reopened).toEqual(afterMixed.workspace);
+});

@@ -474,3 +474,88 @@ it('omits only disposable review presentation from the resident editing projecti
   expect(root.assets).toHaveLength(2);
   expect(refFor).not.toHaveBeenCalledWith('thumbnail');
 });
+
+it('prepares portable sync review containing timelineDeleteBatch in redo suffix with remapped assets', async () => {
+  const {
+    applyReviewOperation,
+    CANONICAL_REVIEW_EDIT_FLAGS,
+    createReviewTimelineDeleteOperation,
+    replayReviewHistory,
+    reviewAdvancedContentBaseline,
+  } = await import('../../features/video/review/document');
+  const cut = {
+    id: 'sync-cut',
+    kind: 'cut' as const,
+    start: 1,
+    end: 2,
+    requestedStart: 1,
+    requestedEnd: 2,
+  };
+  const baseAdvanced = {
+    ...reviewWorkspace.advanced,
+    webcam: createQuickEditWebcam(
+      'project-asset:camera',
+      reviewWorkspace.source,
+      reviewWorkspace.source
+    ),
+    audio: {
+      ...reviewWorkspace.advanced.audio,
+      music: [
+        {
+          id: 'music',
+          assetId: 'project-asset:music',
+          timelineStart: 0,
+          sourceOffset: 0,
+          duration: 1,
+          volume: 1,
+          muted: true,
+          fadeIn: 0,
+          fadeOut: 0,
+        },
+      ],
+    },
+  };
+  const baseContent = reviewAdvancedContentBaseline(baseAdvanced);
+  const addCut = {
+    id: 'sync-add-cut',
+    at: 1,
+    target: 'edit' as const,
+    before: null,
+    after: cut,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  const docWithCut = replayReviewHistory([addCut], 1, reviewWorkspace.source, baseContent);
+  const projected = applyReviewOperation(
+    docWithCut,
+    { ...addCut, id: 'proj', before: cut, after: null },
+    reviewWorkspace.source
+  );
+  const mixed = {
+    ...createReviewTimelineDeleteOperation({
+      id: 'sync-mixed-del',
+      at: 2,
+      edits: [cut],
+      before: projected.advancedContent,
+      after: {
+        ...projected.advancedContent,
+        audio: { ...projected.advancedContent.audio, music: [] },
+      },
+    })!,
+    ...CANONICAL_REVIEW_EDIT_FLAGS,
+  };
+  const f = fixture(false, { cursor: 1, history: [addCut, mixed] });
+  const root = await preparePortableVideoReviewRoot({ ...f, expectedLocalGeneration: 0 });
+  expect(root.review.workspace.cursor).toBe(1);
+  expect(root.review.workspace.history.map((op) => op.target)).toEqual([
+    'edit',
+    'timelineDeleteBatch',
+  ]);
+  const redone = replayReviewHistory(
+    root.review.workspace.history,
+    2,
+    root.review.workspace.source,
+    reviewAdvancedContentBaseline(root.review.workspace.advanced)
+  );
+  expect(redone.edits).toEqual([]);
+  expect(redone.advancedContent.audio.music).toEqual([]);
+});
