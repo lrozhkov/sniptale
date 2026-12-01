@@ -451,12 +451,40 @@ for (const variant of [
       await expect.poll(async () => (await readBorderStart()) ?? before).toBeGreaterThan(before);
       await blocks.first().click();
       await expect(link).toHaveAttribute('data-connected', 'true');
+      await expect(link).toHaveAttribute('aria-pressed', 'false');
+      await expect(link).toHaveAttribute(
+        'aria-label',
+        label('gallery.videoReview.zoomLinkSettings')
+      );
+      const beforeLinkReopen = await readNativeReviewWorkspace(page, aggregateId);
+      if (!beforeLinkReopen) throw new Error('The saved Gallery workspace is unavailable');
+      const linkInspector = dialog.locator('[data-ui="gallery.videoReview.zoomLinkInspector"]');
       await link.click();
+      await expect(linkInspector).toBeVisible();
+      await expect(link).toHaveAttribute('data-connected', 'true');
+      await expect(link).toHaveAttribute('aria-pressed', 'true');
+      for (const key of ['Enter', 'Space'] as const) {
+        await blocks.first().click();
+        await expect(linkInspector).toHaveCount(0);
+        await link.press(key);
+        await expect(linkInspector).toBeVisible();
+        await expect(link).toHaveAttribute('data-connected', 'true');
+        await expect(link).toHaveAttribute('aria-pressed', 'true');
+      }
+      await dialog.locator('[data-ui="gallery.videoReview.inspectorActionMenuTrigger"]').click();
+      await dialog
+        .getByRole('menuitem', { name: label('gallery.videoReview.zoomLinkRemove'), exact: true })
+        .click();
+      await expect(linkInspector).toHaveCount(0);
+      await blocks.first().click();
       await expect(link).toHaveAttribute('data-connected', 'false');
+      const readCursor = async () => (await readNativeReviewWorkspace(page, aggregateId))?.cursor;
+      await expect.poll(readCursor).toBe(beforeLinkReopen.cursor + 1);
+      await button('gallery.videoReview.undo').click();
+      await blocks.first().click();
+      await expect(link).toHaveAttribute('data-connected', 'true');
       await link.click();
-      await expect(
-        dialog.locator('[data-ui="gallery.videoReview.zoomLinkInspector"]')
-      ).toBeVisible();
+      await expect(linkInspector).toBeVisible();
       await expect(link).toHaveAttribute('aria-pressed', 'true');
       await page.screenshot({ path: info.outputPath('compact-track-height.png'), fullPage: false });
       const selectRange = async (start: number, end: number) => {

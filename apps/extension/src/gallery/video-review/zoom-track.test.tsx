@@ -254,7 +254,7 @@ it('exposes a connect affordance on an eligible gap and creates the link', async
   expect(onSelectLink).toHaveBeenCalledWith('a');
 });
 
-it('keeps a connected gap visible and removes its transition on repeated click', async () => {
+it('keeps a connected gap visible and reopens its transition settings without unlinking', async () => {
   const onLink = vi.fn((_id: string, _target: string | null) => undefined);
   const onSelectLink = vi.fn((_id: string) => undefined);
   const linked: QuickEditZoomRegion = { ...zoom('a', 0, 2), linkTo: 'b' };
@@ -262,14 +262,32 @@ it('keeps a connected gap visible and removes its transition on repeated click',
     onLink,
     onSelectLink,
     selectedId: 'a',
-    linkSelectedId: 'a',
+    linkSelectedId: null,
   });
   const gap = host.querySelector<HTMLButtonElement>('[data-ui="gallery.videoReview.zoomLink"]')!;
+  expect(gap.tagName).toBe('BUTTON');
+  expect(gap.type).toBe('button');
+  expect(gap.getAttribute('data-connected')).toBe('true');
+  expect(gap.dataset['localSpaceActivation']).toBe('true');
+  expect(gap.getAttribute('aria-pressed')).toBe('false');
+  expect(gap.getAttribute('aria-label')).toBe('gallery.videoReview.zoomLinkSettings');
+  expect(gap.title).toBe('gallery.videoReview.zoomLinkSettings');
+  await act(async () => gap.click());
+  expect(onSelectLink).toHaveBeenCalledExactlyOnceWith('a');
+  expect(onLink).not.toHaveBeenCalled();
+
+  renderTrack([linked, zoom('b', 4, 6)], vi.fn(), 6, {
+    onLink,
+    onSelectLink,
+    selectedId: 'a',
+    linkSelectedId: 'a',
+  });
   expect(gap.getAttribute('data-connected')).toBe('true');
   expect(gap.getAttribute('aria-pressed')).toBe('true');
   await act(async () => gap.click());
-  expect(onSelectLink).not.toHaveBeenCalled();
-  expect(onLink).toHaveBeenCalledWith('a', null);
+  expect(onSelectLink).toHaveBeenCalledTimes(2);
+  expect(onSelectLink).toHaveBeenLastCalledWith('a');
+  expect(onLink).not.toHaveBeenCalled();
 });
 
 it('hides the affordance for dormant, touching, or disabled pairs', () => {

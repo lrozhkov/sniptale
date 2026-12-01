@@ -19,7 +19,7 @@ import { ReviewTimelineLabel } from './timeline-label';
 import { reviewTimelineItemTone, reviewTimelineResizeHandleClassName } from './controls';
 import { ScanEye, RectangleHorizontal, Search, Box, ZoomIn } from 'lucide-react';
 import { useMemo, useRef, useState } from 'react';
-import { Link2, Unlink2, Focus, Eye, EyeOff } from 'lucide-react';
+import { Link2, Focus, Eye, EyeOff } from 'lucide-react';
 import { translate, formatNumber, useAppLocale } from '../../platform/i18n';
 import type { ReviewAnchor, ReviewEdit } from '../../features/video/review/types';
 import type { QuickEditZoomRegion } from '../../features/video/review/advanced/types';
@@ -495,7 +495,7 @@ function ReviewZoomGapLink(props: {
   if (!(right - left > 0)) return null;
   const connected = region.linkTo === next.id;
   const label = translate(
-    connected ? 'gallery.videoReview.zoomLinkRemove' : 'gallery.videoReview.zoomConnect'
+    connected ? 'gallery.videoReview.zoomLinkSettings' : 'gallery.videoReview.zoomConnect'
   );
   const metrics = reviewTrackMetrics(props.compact);
   const top = props.row * metrics.step + metrics.inset;
@@ -516,11 +516,12 @@ function ReviewZoomGapLink(props: {
         <button
           type="button"
           data-ui="gallery.videoReview.zoomLink"
+          data-local-space-activation={connected ? 'true' : undefined}
           data-review-action-key={`zoom-link:${region.id}`}
           title={label}
           data-connected={connected ? 'true' : 'false'}
           aria-label={label}
-          aria-pressed={connected}
+          aria-pressed={connected && props.linkSelectedId === region.id}
           className={[
             'absolute z-[6] flex items-center justify-center rounded border',
             'bg-[var(--sniptale-color-surface-panel)] focus-visible:outline-none focus-visible:ring-1',
@@ -536,15 +537,15 @@ function ReviewZoomGapLink(props: {
           }}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => {
-            props.onLink?.(region.id, connected ? null : next.id);
-            if (!connected) props.onSelectLink?.(region.id);
+            if (connected) {
+              props.onSelectLink?.(region.id);
+              return;
+            }
+            props.onLink?.(region.id, next.id);
+            props.onSelectLink?.(region.id);
           }}
         >
-          {connected ? (
-            <Unlink2 size={13} aria-hidden="true" />
-          ) : (
-            <Link2 size={13} aria-hidden="true" />
-          )}
+          <Link2 size={13} aria-hidden="true" />
         </button>
       ) : null}
     </>
