@@ -32,6 +32,23 @@ beforeEach(() => {
   mocks.initDB.mockResolvedValue({ get: mocks.get, getAll: mocks.getAll });
 });
 
+it('does not start a point read after cancellation while admitting the database', async () => {
+  const controller = new AbortController();
+  const admission = Promise.withResolvers<{ get: typeof mocks.get }>();
+  mocks.initDB.mockReturnValueOnce(admission.promise);
+
+  const read = getAggregatePresentation(
+    { id: 'image-1', kind: 'image' },
+    { signal: controller.signal }
+  );
+  expect(mocks.initDB).toHaveBeenCalledOnce();
+  controller.abort();
+  admission.resolve({ get: mocks.get });
+
+  await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+  expect(mocks.get).not.toHaveBeenCalled();
+});
+
 it('diagnoses a present invalid preview row while default readers can fall back', async () => {
   const id = { id: 'image-1', kind: 'image' as const };
   const thumbnailBlob = new Blob(['thumbnail']);

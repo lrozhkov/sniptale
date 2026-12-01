@@ -1,6 +1,7 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
+  getAggregatePresentation: vi.fn(),
   getMediaThumbnail: vi.fn(),
   initDB: vi.fn(),
   listAggregatePresentations: vi.fn(),
@@ -14,17 +15,23 @@ const mocks = vi.hoisted(() => ({
   listStoredScenarioStepEditorDocuments: vi.fn(),
   listVideoProjectEntries: vi.fn(),
   readCommittedScenarioProjectEntry: vi.fn(),
+  readStoredImageWorkspace: vi.fn(),
   runMutation: vi.fn(),
 }));
 
 vi.mock('../aggregate-presentations', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../aggregate-presentations')>()),
+  getAggregatePresentation: mocks.getAggregatePresentation,
   listAggregatePresentations: mocks.listAggregatePresentations,
 }));
 vi.mock('../image-workspaces', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../image-workspaces')>()),
   recoverAndListStoredImageWorkspaces: mocks.recoverAndListStoredImageWorkspaces,
   listStoredImageWorkspaces: mocks.listStoredImageWorkspaces,
+}));
+vi.mock('../image-workspaces/read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../image-workspaces/read')>()),
+  readStoredImageWorkspace: mocks.readStoredImageWorkspace,
 }));
 vi.mock('../media-library', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../media-library')>()),
@@ -61,6 +68,7 @@ import { getLibraryStorageUsage, getLibraryTrashStorageBytes } from './usage';
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.initDB.mockImplementation(async () => createTargetedAssetDb({}).db);
+  mocks.getAggregatePresentation.mockResolvedValue(undefined);
   mocks.listAggregatePresentations.mockResolvedValue([]);
   mocks.listCommittedScenarioTrashHeads.mockResolvedValue([]);
   mocks.getMediaThumbnail.mockResolvedValue(undefined);
@@ -72,6 +80,7 @@ beforeEach(() => {
   mocks.listScenarioExportsByProject.mockResolvedValue(new Map());
   mocks.listVideoProjectEntries.mockResolvedValue([]);
   mocks.readCommittedScenarioProjectEntry.mockResolvedValue(undefined);
+  mocks.readStoredImageWorkspace.mockResolvedValue(undefined);
 });
 
 it.each([
@@ -672,16 +681,33 @@ it.each([
     mocks.listScenarioAssets.mockClear();
     mocks.listStoredScenarioStepEditorDocuments.mockClear();
     mocks.getMediaThumbnail.mockClear();
+    mocks.listStoredImageWorkspaces.mockClear();
+    mocks.recoverAndListStoredImageWorkspaces.mockClear();
+    mocks.listAggregatePresentations.mockClear();
+    mocks.readStoredImageWorkspace.mockClear();
+    mocks.getAggregatePresentation.mockClear();
     await expect(getLibraryTrashStorageBytes()).resolves.toBe(
       (parentTrashed ? projectBytes : 0) + (exportTrashed ? 20 : 0)
     );
     expect(mocks.listScenarioProjectEntries).not.toHaveBeenCalled();
+    expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
+    expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
+    expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
+    expect(mocks.readStoredImageWorkspace).not.toHaveBeenCalled();
     expect(mocks.listCommittedScenarioTrashHeads).toHaveBeenCalledOnce();
     expect(mocks.listScenarioExportsByProject).toHaveBeenCalledExactlyOnceWith(['scenario']);
     if (parentTrashed || exportTrashed) {
       expect(mocks.readCommittedScenarioProjectEntry).toHaveBeenCalledExactlyOnceWith('scenario');
     } else {
       expect(mocks.readCommittedScenarioProjectEntry).not.toHaveBeenCalled();
+    }
+    if (parentTrashed) {
+      expect(mocks.getAggregatePresentation).toHaveBeenCalledExactlyOnceWith({
+        kind: 'scenario',
+        id: 'scenario',
+      });
+    } else {
+      expect(mocks.getAggregatePresentation).not.toHaveBeenCalled();
     }
     expect(mocks.listScenarioAssets).toHaveBeenCalledTimes(parentTrashed ? 1 : 0);
     expect(mocks.listStoredScenarioStepEditorDocuments).toHaveBeenCalledTimes(
@@ -723,6 +749,9 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
   ]);
   mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([workspace]);
   mocks.listStoredImageWorkspaces.mockResolvedValue([workspace]);
+  mocks.readStoredImageWorkspace.mockImplementation(async (id: string) =>
+    id === 'image' ? workspace : undefined
+  );
   mocks.getMediaThumbnail.mockImplementation(async (id: string) =>
     id === 'image' ? { blob: new Blob([new Uint8Array(11)]) } : undefined
   );
@@ -739,11 +768,24 @@ it('includes a 1.5 MB image and 2 MB retained resource once alongside workspace 
     trashBytes: retained,
   });
   mocks.getMediaThumbnail.mockClear();
+  mocks.listStoredImageWorkspaces.mockClear();
+  mocks.listAggregatePresentations.mockClear();
   mocks.recoverAndListStoredImageWorkspaces.mockClear();
+  mocks.readStoredImageWorkspace.mockClear();
+  mocks.getAggregatePresentation.mockClear();
   getAll.mockClear();
   const targeted = createTargetedAssetDb({ refs: [createRef('shared', assetBytes)] });
   mocks.initDB.mockResolvedValueOnce(targeted.db);
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(retained);
+  expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
+  expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
+  expect(mocks.readStoredImageWorkspace).toHaveBeenCalledExactlyOnceWith('image', {
+    reportInvalid: false,
+  });
+  expect(mocks.getAggregatePresentation).toHaveBeenCalledExactlyOnceWith({
+    kind: 'image',
+    id: 'image',
+  });
   expect(getAll).not.toHaveBeenCalled();
   expect(targeted.ownerGet).not.toHaveBeenCalled();
   expect(targeted.refGet).toHaveBeenCalledExactlyOnceWith('shared');
@@ -860,26 +902,38 @@ it('skips full graph reads for active unrelated Scenario roots when measuring Tr
     };
     return sizes[id] === undefined ? undefined : { blob: new Blob([new Uint8Array(sizes[id])]) };
   });
-  mocks.listAggregatePresentations.mockResolvedValue([
-    {
-      aggregateId: 'active-unrelated',
-      aggregateKind: 'scenario',
-      previewBlob: new Blob(['ignored']),
-      thumbnailBlob: new Blob(['ignored']),
-    },
-    {
-      aggregateId: 'active-parent',
-      aggregateKind: 'scenario',
-      previewBlob: new Blob(['ignored']),
-      thumbnailBlob: new Blob(['ignored']),
-    },
-    {
-      aggregateId: 'trashed-parent',
-      aggregateKind: 'scenario',
-      previewBlob: new Blob(['prev']),
-      thumbnailBlob: new Blob(['thumb']),
-    },
+  const presentationsByKey = new Map([
+    [
+      'scenario:active-unrelated',
+      {
+        aggregateId: 'active-unrelated',
+        aggregateKind: 'scenario',
+        previewBlob: new Blob(['ignored']),
+        thumbnailBlob: new Blob(['ignored']),
+      },
+    ],
+    [
+      'scenario:active-parent',
+      {
+        aggregateId: 'active-parent',
+        aggregateKind: 'scenario',
+        previewBlob: new Blob(['ignored']),
+        thumbnailBlob: new Blob(['ignored']),
+      },
+    ],
+    [
+      'scenario:trashed-parent',
+      {
+        aggregateId: 'trashed-parent',
+        aggregateKind: 'scenario',
+        previewBlob: new Blob(['prev']),
+        thumbnailBlob: new Blob(['thumb']),
+      },
+    ],
   ]);
+  mocks.getAggregatePresentation.mockImplementation(async (ref: { kind: string; id: string }) =>
+    presentationsByKey.get(`${ref.kind}:${ref.id}`)
+  );
   const targeted = createTargetedAssetDb({ refs: [createRef('shared-asset', 17)] });
   mocks.initDB.mockResolvedValueOnce(targeted.db);
 
@@ -891,6 +945,13 @@ it('skips full graph reads for active unrelated Scenario roots when measuring Tr
   expect(mocks.runMutation).not.toHaveBeenCalled();
   expect(targeted.refGet).toHaveBeenCalledExactlyOnceWith('shared-asset');
   expect(mocks.listScenarioProjectEntries).not.toHaveBeenCalled();
+  expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
+  expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
+  expect(mocks.readStoredImageWorkspace).not.toHaveBeenCalled();
+  expect(mocks.getAggregatePresentation).toHaveBeenCalledExactlyOnceWith({
+    kind: 'scenario',
+    id: 'trashed-parent',
+  });
   expect(mocks.listCommittedScenarioTrashHeads).toHaveBeenCalledOnce();
   expect(mocks.listScenarioExportsByProject).toHaveBeenCalledExactlyOnceWith([
     'active-unrelated',
@@ -926,6 +987,8 @@ it('excludes trashed exports when their parent Scenario is missing or corrupted'
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(0);
   expect(mocks.readCommittedScenarioProjectEntry).toHaveBeenCalledExactlyOnceWith('missing-parent');
   expect(mocks.getMediaThumbnail).not.toHaveBeenCalled();
+  expect(mocks.getAggregatePresentation).not.toHaveBeenCalled();
+  expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
 });
 
 it('reflects a Trash marker cleared before the targeted Scenario read', async () => {
@@ -951,6 +1014,8 @@ it('reflects a Trash marker cleared before the targeted Scenario read', async ()
   expect(mocks.listScenarioAssets).not.toHaveBeenCalled();
   expect(mocks.listStoredScenarioStepEditorDocuments).not.toHaveBeenCalled();
   expect(mocks.getMediaThumbnail).not.toHaveBeenCalled();
+  expect(mocks.getAggregatePresentation).not.toHaveBeenCalled();
+  expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
 });
 
 it('rejects Trash measurement when a targeted Scenario read fails', async () => {
@@ -1134,6 +1199,9 @@ it('measures exact Trash bytes across all owner kinds and roots via targeted ded
   ]);
   mocks.listStoredImageWorkspaces.mockResolvedValue([workspace]);
   mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([workspace]);
+  mocks.readStoredImageWorkspace.mockImplementation(async (id: string) =>
+    id === 'trashed-screenshot' ? workspace : undefined
+  );
   mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
     {
       id: 'scenario-trashed',
@@ -1207,6 +1275,9 @@ it('measures exact Trash bytes across all owner kinds and roots via targeted ded
 
   await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
   expect(mocks.runMutation).not.toHaveBeenCalled();
+  expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
+  expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
+  expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
   expect(targeted.db.getAll).not.toHaveBeenCalled();
   expect(targeted.ownerGetAll).not.toHaveBeenCalled();
   expect(targeted.refGetAll).not.toHaveBeenCalled();
@@ -1463,4 +1534,489 @@ it('stops targeted Trash asset lookups on AbortSignal cancellation without parti
     name: 'AbortError',
   });
   expect(refAbortDb.refGet.mock.calls.length).toBeLessThan(20);
+});
+
+it('reads exact workspace and presentation keys across Trash root kinds', async () => {
+  const activeWorkspace = {
+    aggregateId: 'active-image',
+    document: { assets: [{ assetId: 'asset-active', role: 'source' }] },
+  };
+  const legacyWorkspace = {
+    aggregateId: 'legacy-image',
+    document: { assets: [{ assetId: 'asset-image', role: 'source' }] },
+  };
+  const activeVideo = {
+    id: 'active-video',
+    lifecycle: { storageClass: 'library' as const },
+    project: { title: 'Active Montage' },
+  };
+  const trashedVideo = {
+    id: 'trashed-video',
+    lifecycle: { storageClass: 'temporary' as const, trashedAt: 2 },
+    project: { title: 'Trashed Montage' },
+  };
+  const activeScenario = {
+    id: 'active-scenario',
+    lifecycle: { storageClass: 'library' as const },
+    project: { title: 'Active Scenario' },
+  };
+  const trashedScenario = {
+    id: 'trashed-scenario',
+    lifecycle: { storageClass: 'temporary' as const, trashedAt: 3 },
+    project: { title: 'Trashed Scenario' },
+  };
+  const allPresentations = [
+    {
+      aggregateId: 'active-image',
+      aggregateKind: 'image' as const,
+      previewBlob: new Blob([new Uint8Array(200)]),
+      thumbnailBlob: new Blob([new Uint8Array(100)]),
+    },
+    {
+      aggregateId: 'legacy-image',
+      aggregateKind: 'image' as const,
+      previewBlob: new Blob([new Uint8Array(7)]),
+      thumbnailBlob: new Blob([new Uint8Array(5)]),
+    },
+    {
+      aggregateId: 'active-video',
+      aggregateKind: 'video-project' as const,
+      thumbnailBlob: new Blob([new Uint8Array(100)]),
+    },
+    {
+      aggregateId: 'trashed-video',
+      aggregateKind: 'video-project' as const,
+      previewBlob: new Blob([new Uint8Array(17)]),
+      thumbnailBlob: new Blob([new Uint8Array(11)]),
+    },
+    {
+      aggregateId: 'active-scenario',
+      aggregateKind: 'scenario' as const,
+      previewBlob: new Blob([new Uint8Array(200)]),
+      thumbnailBlob: new Blob([new Uint8Array(100)]),
+    },
+    {
+      aggregateId: 'trashed-scenario',
+      aggregateKind: 'scenario' as const,
+      thumbnailBlob: new Blob([new Uint8Array(23)]),
+    },
+  ];
+  const presentationsByKey = new Map(
+    allPresentations.map((entry) => [`${entry.aggregateKind}:${entry.aggregateId}`, entry])
+  );
+
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'active-image',
+      size: 500,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library' },
+    },
+    {
+      id: 'legacy-image',
+      size: 19,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+  ]);
+  mocks.listVideoProjectEntries.mockResolvedValue([activeVideo, trashedVideo]);
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+    {
+      id: 'active-scenario',
+      updatedAt: 2,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'library' },
+    },
+    {
+      id: 'trashed-scenario',
+      updatedAt: 1,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'temporary', trashedAt: 3 },
+    },
+  ]);
+  mocks.listScenarioProjectEntries.mockResolvedValue([activeScenario, trashedScenario]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(
+    new Map([
+      ['active-scenario', [{ id: 'exp-1', size: 13, trashState: { updatedAt: 1, trashedAt: 1 } }]],
+      ['trashed-scenario', []],
+    ])
+  );
+  mocks.readCommittedScenarioProjectEntry.mockImplementation(async (id: string) =>
+    id === 'active-scenario'
+      ? activeScenario
+      : id === 'trashed-scenario'
+        ? trashedScenario
+        : undefined
+  );
+  mocks.readStoredImageWorkspace.mockImplementation(async (id: string) =>
+    id === 'legacy-image' ? legacyWorkspace : id === 'active-image' ? activeWorkspace : undefined
+  );
+  mocks.getAggregatePresentation.mockImplementation(async (ref: { kind: string; id: string }) =>
+    presentationsByKey.get(`${ref.kind}:${ref.id}`)
+  );
+  mocks.recoverAndListStoredImageWorkspaces.mockResolvedValue([activeWorkspace, legacyWorkspace]);
+  mocks.listAggregatePresentations.mockResolvedValue(allPresentations);
+
+  const refs = [createRef('asset-active', 999), createRef('asset-image', 29)];
+  const targeted = createTargetedAssetDb({ refs });
+  mocks.initDB.mockResolvedValueOnce(targeted.db);
+
+  const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  const expectedTrashBytes =
+    19 +
+    jsonBytes(legacyWorkspace) +
+    29 +
+    jsonBytes(trashedVideo.project) +
+    jsonBytes(trashedScenario.project) +
+    13 +
+    5 +
+    7 +
+    11 +
+    17 +
+    23;
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
+  expect(mocks.listStoredImageWorkspaces).not.toHaveBeenCalled();
+  expect(mocks.recoverAndListStoredImageWorkspaces).not.toHaveBeenCalled();
+  expect(mocks.listAggregatePresentations).not.toHaveBeenCalled();
+  expect(mocks.readStoredImageWorkspace.mock.calls).toEqual([
+    ['legacy-image', { reportInvalid: false }],
+  ]);
+  expect(mocks.getAggregatePresentation.mock.calls.map(([ref]) => ref)).toEqual([
+    { kind: 'image', id: 'legacy-image' },
+    { kind: 'video-project', id: 'trashed-video' },
+    { kind: 'scenario', id: 'trashed-scenario' },
+  ]);
+
+  mocks.runMutation.mockImplementationOnce(async (effect) =>
+    effect({
+      getAll: vi.fn(async (storeName: string) => (storeName === 'asset_refs' ? refs : [])),
+    })
+  );
+  const fullUsage = await getLibraryStorageUsage();
+  expect(fullUsage.trashBytes).toBe(expectedTrashBytes);
+});
+
+it('distinguishes identical raw IDs across image, video-project, and scenario presentation kinds', async () => {
+  const sharedVideo = {
+    id: 'shared-id',
+    lifecycle: { storageClass: 'library' as const, trashedAt: 2 },
+    project: { title: 'V' },
+  };
+  const sharedScenario = {
+    id: 'shared-id',
+    lifecycle: { storageClass: 'library' as const, trashedAt: 3 },
+    project: { title: 'S' },
+  };
+  const activeMixedScenario = {
+    id: 'mixed-id',
+    lifecycle: { storageClass: 'library' as const },
+    project: { title: 'Active S' },
+  };
+  const presentationsByKey = new Map([
+    [
+      'image:shared-id',
+      {
+        aggregateId: 'shared-id',
+        aggregateKind: 'image',
+        thumbnailBlob: new Blob([new Uint8Array(3)]),
+      },
+    ],
+    [
+      'video-project:shared-id',
+      {
+        aggregateId: 'shared-id',
+        aggregateKind: 'video-project',
+        thumbnailBlob: new Blob([new Uint8Array(5)]),
+      },
+    ],
+    [
+      'scenario:shared-id',
+      {
+        aggregateId: 'shared-id',
+        aggregateKind: 'scenario',
+        thumbnailBlob: new Blob([new Uint8Array(7)]),
+      },
+    ],
+    [
+      'image:mixed-id',
+      {
+        aggregateId: 'mixed-id',
+        aggregateKind: 'image',
+        thumbnailBlob: new Blob([new Uint8Array(11)]),
+      },
+    ],
+    [
+      'scenario:mixed-id',
+      {
+        aggregateId: 'mixed-id',
+        aggregateKind: 'scenario',
+        thumbnailBlob: new Blob([new Uint8Array(100)]),
+      },
+    ],
+  ]);
+
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'shared-id',
+      size: 10,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+    {
+      id: 'mixed-id',
+      size: 4,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 4 },
+    },
+  ]);
+  mocks.listVideoProjectEntries.mockResolvedValue([sharedVideo]);
+  mocks.listCommittedScenarioTrashHeads.mockResolvedValue([
+    {
+      id: 'shared-id',
+      updatedAt: 2,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'library', trashedAt: 3 },
+    },
+    {
+      id: 'mixed-id',
+      updatedAt: 1,
+      workspaceRevision: 1,
+      lifecycle: { storageClass: 'library' },
+    },
+  ]);
+  mocks.listScenarioExportsByProject.mockResolvedValue(
+    new Map([
+      ['shared-id', []],
+      ['mixed-id', [{ id: 'exp-mixed', size: 6, trashState: { updatedAt: 1, trashedAt: 1 } }]],
+    ])
+  );
+  mocks.readCommittedScenarioProjectEntry.mockImplementation(async (id: string) =>
+    id === 'shared-id' ? sharedScenario : id === 'mixed-id' ? activeMixedScenario : undefined
+  );
+  mocks.getAggregatePresentation.mockImplementation(async (ref: { kind: string; id: string }) =>
+    presentationsByKey.get(`${ref.kind}:${ref.id}`)
+  );
+
+  const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  const expectedTrashBytes =
+    10 +
+    4 +
+    jsonBytes(sharedVideo.project) +
+    jsonBytes(sharedScenario.project) +
+    6 +
+    3 +
+    5 +
+    7 +
+    11;
+
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(expectedTrashBytes);
+  expect(mocks.getAggregatePresentation.mock.calls.map(([ref]) => ref)).toEqual([
+    { kind: 'image', id: 'shared-id' },
+    { kind: 'image', id: 'mixed-id' },
+    { kind: 'video-project', id: 'shared-id' },
+    { kind: 'scenario', id: 'shared-id' },
+  ]);
+});
+
+it('skips unavailable workspaces and presentations while counting valid Trash bytes', async () => {
+  const validWorkspace = { aggregateId: 'valid-image', document: { assets: [] } };
+  const videoProject = { title: 'V' };
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'missing-ws',
+      size: 5,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+    {
+      id: 'mismatched-ws',
+      size: 5,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 2 },
+    },
+    {
+      id: 'valid-image',
+      size: 5,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 3 },
+    },
+  ]);
+  mocks.listVideoProjectEntries.mockResolvedValue([
+    {
+      id: 'missing-pres',
+      project: videoProject,
+      lifecycle: { storageClass: 'library', trashedAt: 4 },
+    },
+    {
+      id: 'mismatched-pres',
+      project: videoProject,
+      lifecycle: { storageClass: 'library', trashedAt: 5 },
+    },
+  ]);
+  mocks.readStoredImageWorkspace.mockImplementation(async (id: string) => {
+    if (id === 'mismatched-ws') return { aggregateId: 'other-id', document: { assets: [] } };
+    if (id === 'valid-image') return validWorkspace;
+    return undefined;
+  });
+  mocks.getAggregatePresentation.mockImplementation(async (ref: { kind: string; id: string }) => {
+    if (ref.kind === 'image' && ref.id === 'mismatched-ws') {
+      return {
+        aggregateId: 'other-id',
+        aggregateKind: 'image',
+        thumbnailBlob: new Blob([new Uint8Array(50)]),
+      };
+    }
+    if (ref.kind === 'image' && ref.id === 'valid-image') {
+      return {
+        aggregateId: 'valid-image',
+        aggregateKind: 'image',
+        thumbnailBlob: new Blob([new Uint8Array(9)]),
+      };
+    }
+    if (ref.kind === 'video-project' && ref.id === 'mismatched-pres') {
+      return {
+        aggregateId: 'mismatched-pres',
+        aggregateKind: 'image',
+        thumbnailBlob: new Blob([new Uint8Array(60)]),
+      };
+    }
+    return undefined;
+  });
+
+  const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(
+    15 + jsonBytes(validWorkspace) + 2 * jsonBytes(videoProject) + 9
+  );
+});
+
+it('bounds concurrent targeted image workspace and presentation reads', async () => {
+  const count = 18;
+  mocks.listMediaLibrary.mockResolvedValue(
+    Array.from({ length: count }, (_, index) => ({
+      id: `img-${index}`,
+      size: 0,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: index + 1 },
+    }))
+  );
+  let wsInFlight = 0;
+  let wsMaxInFlight = 0;
+  let presInFlight = 0;
+  let presMaxInFlight = 0;
+  const workspaces = Array.from({ length: count }, (_, index) => ({
+    aggregateId: `img-${index}`,
+    document: { assets: [] },
+  }));
+  const workspacesById = new Map(workspaces.map((ws) => [ws.aggregateId, ws]));
+  mocks.readStoredImageWorkspace.mockImplementation(async (id: string) => {
+    wsInFlight += 1;
+    wsMaxInFlight = Math.max(wsMaxInFlight, wsInFlight);
+    await Promise.resolve();
+    wsInFlight -= 1;
+    return workspacesById.get(id);
+  });
+  mocks.getAggregatePresentation.mockImplementation(async (ref: { kind: string; id: string }) => {
+    presInFlight += 1;
+    presMaxInFlight = Math.max(presMaxInFlight, presInFlight);
+    await Promise.resolve();
+    presInFlight -= 1;
+    return {
+      aggregateId: ref.id,
+      aggregateKind: ref.kind,
+      thumbnailBlob: new Blob([new Uint8Array(10)]),
+    };
+  });
+
+  const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  const expected = workspaces.reduce((sum, ws) => sum + jsonBytes(ws) + 10, 0);
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(expected);
+  expect(mocks.readStoredImageWorkspace).toHaveBeenCalledTimes(count);
+  expect(mocks.getAggregatePresentation).toHaveBeenCalledTimes(count);
+  expect(wsMaxInFlight).toBeGreaterThan(1);
+  expect(wsMaxInFlight).toBeLessThanOrEqual(8);
+  expect(presMaxInFlight).toBeGreaterThan(1);
+  expect(presMaxInFlight).toBeLessThanOrEqual(8);
+});
+
+it('rejects Trash measurement on targeted workspace or presentation read errors and succeeds on retry', async () => {
+  const workspace = { aggregateId: 'img-1', document: { assets: [] } };
+  mocks.listMediaLibrary.mockResolvedValue([
+    {
+      id: 'img-1',
+      size: 7,
+      source: { kind: 'screenshot' },
+      lifecycle: { storageClass: 'library', trashedAt: 1 },
+    },
+  ]);
+
+  mocks.readStoredImageWorkspace.mockRejectedValueOnce(new Error('Workspace read failed'));
+  await expect(getLibraryTrashStorageBytes()).rejects.toThrow('Workspace read failed');
+  expect(mocks.getAggregatePresentation).not.toHaveBeenCalled();
+  expect(mocks.initDB).not.toHaveBeenCalled();
+
+  mocks.readStoredImageWorkspace.mockResolvedValueOnce(undefined);
+  mocks.getAggregatePresentation.mockRejectedValueOnce(new Error('Presentation read failed'));
+  await expect(getLibraryTrashStorageBytes()).rejects.toThrow('Presentation read failed');
+  expect(mocks.initDB).not.toHaveBeenCalled();
+
+  mocks.readStoredImageWorkspace.mockResolvedValueOnce(workspace);
+  mocks.getAggregatePresentation.mockResolvedValueOnce({
+    aggregateId: 'img-1',
+    aggregateKind: 'image',
+    thumbnailBlob: new Blob([new Uint8Array(5)]),
+  });
+  const jsonBytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
+  await expect(getLibraryTrashStorageBytes()).resolves.toBe(7 + jsonBytes(workspace) + 5);
+});
+
+it('stops targeted image workspace and presentation batches on AbortSignal cancellation', async () => {
+  const count = 18;
+  mocks.listMediaLibrary.mockResolvedValue(
+    Array.from({ length: count }, (_, index) => ({
+      id: `img-${index}`,
+      size: 0,
+      source: { kind: 'stored-asset', assetId: 'asset-1' },
+      lifecycle: { storageClass: 'library', trashedAt: index + 1 },
+    }))
+  );
+
+  const wsAbort = new AbortController();
+  mocks.readStoredImageWorkspace.mockImplementation(async (id: string) => {
+    wsAbort.abort();
+    await Promise.resolve();
+    return { aggregateId: id, document: { assets: [] } };
+  });
+  await expect(getLibraryTrashStorageBytes({ signal: wsAbort.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(mocks.readStoredImageWorkspace.mock.calls.length).toBeLessThan(count);
+  expect(mocks.readStoredImageWorkspace).toHaveBeenCalledWith('img-0', {
+    reportInvalid: false,
+    signal: wsAbort.signal,
+  });
+  expect(mocks.getAggregatePresentation).not.toHaveBeenCalled();
+  expect(mocks.initDB).not.toHaveBeenCalled();
+
+  mocks.readStoredImageWorkspace.mockClear();
+  mocks.readStoredImageWorkspace.mockResolvedValue(undefined);
+  const presAbort = new AbortController();
+  mocks.getAggregatePresentation.mockImplementation(async (ref: { kind: string; id: string }) => {
+    presAbort.abort();
+    await Promise.resolve();
+    return {
+      aggregateId: ref.id,
+      aggregateKind: ref.kind,
+      thumbnailBlob: new Blob([new Uint8Array(5)]),
+    };
+  });
+  await expect(getLibraryTrashStorageBytes({ signal: presAbort.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+  expect(mocks.getAggregatePresentation.mock.calls.length).toBeLessThan(count);
+  expect(mocks.getAggregatePresentation).toHaveBeenCalledWith(
+    { kind: 'image', id: 'img-0' },
+    { signal: presAbort.signal }
+  );
+  expect(mocks.initDB).not.toHaveBeenCalled();
 });

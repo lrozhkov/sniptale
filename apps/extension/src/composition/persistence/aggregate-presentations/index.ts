@@ -24,13 +24,16 @@ export * from './contracts';
 
 export async function getAggregatePresentation(
   ref: AggregateRef,
-  options?: { throwOnUnreadable?: boolean }
+  options?: { throwOnUnreadable?: boolean; signal?: AbortSignal }
 ): Promise<AggregatePresentationEntry | undefined> {
+  options?.signal?.throwIfAborted();
   const db = await initDB();
+  options?.signal?.throwIfAborted();
   const raw: unknown = await db.get(
     AGGREGATE_PRESENTATIONS_STORE,
     createAggregatePresentationKey(ref)
   );
+  options?.signal?.throwIfAborted();
   const entry = parseAggregatePresentationEntry(raw);
   if (options?.throwOnUnreadable && !entry && raw !== undefined)
     throw new Error('Aggregate preview metadata is invalid.');

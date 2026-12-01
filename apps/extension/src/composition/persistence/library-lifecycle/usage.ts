@@ -1,9 +1,16 @@
 import { imageWorkspaceAssetBindings } from '../image-workspaces/assets';
-import { listAggregatePresentations } from '../aggregate-presentations';
+import {
+  getAggregatePresentation,
+  listAggregatePresentations,
+  type AggregatePresentationEntry,
+  type AggregateRef,
+} from '../aggregate-presentations';
 import {
   listStoredImageWorkspaces,
   recoverAndListStoredImageWorkspaces,
+  type StoredImageWorkspaceEntry,
 } from '../image-workspaces';
+import { readStoredImageWorkspace } from '../image-workspaces/read';
 import { getMediaThumbnail, listMediaLibrary } from '../media-library';
 import { listVideoProjectEntries } from '../projects';
 import {
@@ -71,17 +78,21 @@ async function measureLibraryStorageUsage(
     allMedia,
     allVideoProjects,
     scenarioSource,
-    imageWorkspaces,
-    presentations,
+    fullImageWorkspaces,
+    fullPresentations,
     assetAuthority,
   ] = await Promise.all([
     listMediaLibrary({ includeProjectRetained: true }),
     listVideoProjectEntries(),
     scenarioRead,
-    options.recoverImageWorkspaces === false
-      ? listStoredImageWorkspaces()
-      : recoverAndListStoredImageWorkspaces(),
-    listAggregatePresentations(),
+    trashOnly
+      ? Promise.resolve<StoredImageWorkspaceEntry[] | null>(null)
+      : options.recoverImageWorkspaces === false
+        ? listStoredImageWorkspaces()
+        : recoverAndListStoredImageWorkspaces(),
+    trashOnly
+      ? Promise.resolve<AggregatePresentationEntry[] | null>(null)
+      : listAggregatePresentations(),
     trashOnly ? Promise.resolve(null) : loadAssetUsageAuthority(),
   ]);
   options.signal?.throwIfAborted();
@@ -150,6 +161,9 @@ async function measureLibraryStorageUsage(
       if (thumbnail) addBytes(thumbnail.blob.size, storageClass, trashed);
     }
   }
+  const imageWorkspaces =
+    fullImageWorkspaces ??
+    (await loadTargetedImageWorkspaces([...mediaById.keys()], options.signal));
   for (const workspace of imageWorkspaces) {
     await yieldIfNeeded();
     const parent = mediaById.get(workspace.aggregateId);
@@ -191,7 +205,8 @@ async function measureLibraryStorageUsage(
         )
       : scenarioSource.entries;
   const scenarioById = new Map(scenarioProjects.map((entry) => [entry.id, entry]));
-  for (const entry of include(scenarioProjects)) {
+  const includedScenarioProjects = include(scenarioProjects);
+  for (const entry of includedScenarioProjects) {
     await yieldIfNeeded();
     const storageClass = entry.lifecycle?.storageClass ?? 'library';
     const trashed = entry.lifecycle?.trashedAt !== undefined;
@@ -229,6 +244,16 @@ async function measureLibraryStorageUsage(
       if (exportThumbnail) addBytes(exportThumbnail.blob.size, storageClass, exportTrashed);
     }
   }
+  const presentations =
+    fullPresentations ??
+    (await loadTargetedAggregatePresentations(
+      collectTrashPresentationRefs({
+        mediaIds: mediaById.keys(),
+        videoIds: videoById.keys(),
+        scenarioIds: new Set(includedScenarioProjects.map((entry) => entry.id)),
+      }),
+      options.signal
+    ));
   for (const presentation of presentations) {
     await yieldIfNeeded();
     const root = resolvePresentationRoot(presentation, {
@@ -255,6 +280,7 @@ async function measureLibraryStorageUsage(
 }
 
 const MAX_CONCURRENT_TRASH_ASSET_READS = 16;
+const MAX_CONCURRENT_TRASH_DERIVED_READS = 8;
 
 type AssetOwnerLookupKey = [ownerKind: string, ownerId: string, role: string];
 
@@ -299,26 +325,28 @@ async function measureTargetedPhysicalAssetBytes(
     const transaction = db.transaction([ASSET_OWNERS_STORE, ASSET_REFS_STORE], 'readonly');
     const bytes = await readUntilIndexedDbTransactionEnds(transaction, async () => {
       const ownerStore = transaction.objectStore(ASSET_OWNERS_STORE);
-      await visitAssetReadBatches(
+      await visitReadBatches(
         uniqueOwnerKeys,
         (key) => ownerStore.get(key),
         (value) => {
           const owner = parseAssetOwner(value);
           if (owner) resolvedAssetIds.add(owner.assetId);
         },
-        signal
+        signal,
+        MAX_CONCURRENT_TRASH_ASSET_READS
       );
 
       let totalBytes = 0;
       const refStore = transaction.objectStore(ASSET_REFS_STORE);
-      await visitAssetReadBatches(
+      await visitReadBatches(
         [...resolvedAssetIds],
         (assetId) => refStore.get(assetId),
         (value) => {
           const ref = parseAssetRef(value);
           if (ref) totalBytes += ref.size;
         },
-        signal
+        signal,
+        MAX_CONCURRENT_TRASH_ASSET_READS
       );
       return totalBytes;
     });
@@ -327,18 +355,84 @@ async function measureTargetedPhysicalAssetBytes(
   });
 }
 
-async function visitAssetReadBatches<Key>(
-  keys: readonly Key[],
-  read: (key: Key) => Promise<unknown>,
-  visit: (value: unknown) => void,
+async function loadTargetedImageWorkspaces(
+  aggregateIds: readonly string[],
   signal?: AbortSignal
+): Promise<StoredImageWorkspaceEntry[]> {
+  signal?.throwIfAborted();
+  if (aggregateIds.length === 0) return [];
+  const workspaces: StoredImageWorkspaceEntry[] = [];
+  await visitReadBatches(
+    aggregateIds,
+    (aggregateId) =>
+      readStoredImageWorkspace(aggregateId, {
+        reportInvalid: false,
+        ...(signal ? { signal } : {}),
+      }),
+    (workspace, aggregateId) => {
+      if (workspace && workspace.aggregateId === aggregateId) {
+        workspaces.push(workspace);
+      }
+    },
+    signal,
+    MAX_CONCURRENT_TRASH_DERIVED_READS
+  );
+  return workspaces;
+}
+
+function collectTrashPresentationRefs(roots: {
+  mediaIds: Iterable<string>;
+  videoIds: Iterable<string>;
+  scenarioIds: Iterable<string>;
+}): AggregateRef[] {
+  const refs: AggregateRef[] = [];
+  for (const id of roots.mediaIds) refs.push({ kind: 'image', id });
+  for (const id of roots.videoIds) refs.push({ kind: 'video-project', id });
+  for (const id of roots.scenarioIds) refs.push({ kind: 'scenario', id });
+  return refs;
+}
+
+async function loadTargetedAggregatePresentations(
+  refs: readonly AggregateRef[],
+  signal?: AbortSignal
+): Promise<AggregatePresentationEntry[]> {
+  signal?.throwIfAborted();
+  if (refs.length === 0) return [];
+  const presentations: AggregatePresentationEntry[] = [];
+  await visitReadBatches(
+    refs,
+    (ref) => (signal ? getAggregatePresentation(ref, { signal }) : getAggregatePresentation(ref)),
+    (presentation, ref) => {
+      if (
+        presentation &&
+        presentation.aggregateKind === ref.kind &&
+        presentation.aggregateId === ref.id
+      ) {
+        presentations.push(presentation);
+      }
+    },
+    signal,
+    MAX_CONCURRENT_TRASH_DERIVED_READS
+  );
+  return presentations;
+}
+
+async function visitReadBatches<Key, Value>(
+  keys: readonly Key[],
+  read: (key: Key) => Promise<Value>,
+  visit: (value: Value, key: Key) => void,
+  signal: AbortSignal | undefined,
+  batchSize: number
 ): Promise<void> {
-  const size = MAX_CONCURRENT_TRASH_ASSET_READS;
-  for (let offset = 0; offset < keys.length; offset += size) {
+  for (let offset = 0; offset < keys.length; offset += batchSize) {
     signal?.throwIfAborted();
-    const rows = await Promise.all(keys.slice(offset, offset + size).map(read));
+    const batch = keys.slice(offset, offset + batchSize);
+    const rows = await Promise.all(batch.map(read));
     signal?.throwIfAborted();
-    rows.forEach(visit);
+    rows.forEach((row, index) => {
+      const key = batch[index];
+      if (key !== undefined) visit(row, key);
+    });
   }
 }
 

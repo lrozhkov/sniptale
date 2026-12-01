@@ -65,12 +65,16 @@ async function hydrateWorkspace(
 }
 
 export async function readStoredImageWorkspace(
-  aggregateId: string
+  aggregateId: string,
+  options?: { reportInvalid?: boolean; signal?: AbortSignal }
 ): Promise<StoredImageWorkspaceEntry | undefined> {
+  options?.signal?.throwIfAborted();
   const db = await initDB();
+  options?.signal?.throwIfAborted();
   const raw: unknown = await db.get(IMAGE_WORKSPACES_STORE, aggregateId);
+  options?.signal?.throwIfAborted();
   const entry = parseImageWorkspaceEntry(raw);
-  if (!entry && raw !== undefined) {
+  if (options?.reportInvalid !== false && !entry && raw !== undefined) {
     logger.warn('Ignoring invalid image workspace entry', { aggregateId });
   }
   return entry ?? undefined;
