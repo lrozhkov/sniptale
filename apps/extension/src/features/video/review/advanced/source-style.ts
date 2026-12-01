@@ -4,12 +4,16 @@ import { parseReviewVisualAnchor, type ReviewVisualPlacement } from '../visual-a
 import { parseQuickEditSourceStyleTransition } from './source-style-transitions';
 import type {
   QuickEditBackgroundSettings,
+  QuickEditSourceAppearance,
   QuickEditSourceStyle,
+  QuickEditSourceStyleSlice,
   QuickEditSourceStyleFamily,
   QuickEditSourceStyleInherit,
   QuickEditSourceStyleTransition,
   QuickEditWindowHeader,
 } from './types';
+
+export type { QuickEditSourceAppearance, QuickEditSourceStyleSlice } from './types';
 
 /**
  * Boundary tolerance matching `visual-anchor.ts` phase validation so adjacent edges
@@ -22,27 +26,6 @@ export const MAX_QUICK_EDIT_SOURCE_STYLES = 512;
 
 /** Timeline coordinate ceiling matching persisted quick-editor validation. */
 const MAX_SOURCE_STYLE_TIME = 86_400;
-
-/** Effective base or override appearance for the three source-style families. */
-export interface QuickEditSourceAppearance {
-  readonly background: QuickEditBackgroundSettings;
-  readonly windowHeader?: QuickEditWindowHeader | undefined;
-  readonly sourceFilters?: SourceImageFilterStack | undefined;
-}
-
-/** Visible half-open result-time slice projected from an authored source style. */
-export interface QuickEditSourceStyleSlice {
-  readonly id: string;
-  readonly styleId: string;
-  readonly style: QuickEditSourceStyle;
-  readonly appearance: QuickEditSourceAppearance;
-  readonly start: number;
-  readonly end: number;
-  readonly sourceStart: number;
-  readonly sourceEnd: number;
-  readonly freezeId?: string;
-  readonly continuity: boolean;
-}
 
 type VisualSpan = NonNullable<ReviewVisualPlacement['visualAnchor']>[number];
 type AppearanceSource = QuickEditSourceAppearance;

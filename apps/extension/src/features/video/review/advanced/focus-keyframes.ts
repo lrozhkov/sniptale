@@ -26,75 +26,37 @@ import { projectReviewVisualRange } from '../timeline-placement';
 import { projectReviewVisualAnchor, reviewVisualAnchorDuration } from '../visual-anchor';
 import type { ReviewTimeSegment } from '../time-segment';
 import { quickEditFocusType } from './focus-layout';
-import type { QuickEditCameraTransform, QuickEditZoomRegion } from './types';
+import type {
+  QuickEditBorderFocusKey,
+  QuickEditBorderKeyPayload,
+  QuickEditCameraTransform,
+  QuickEditFocusKey,
+  QuickEditFocusKeyEasing,
+  QuickEditLensFocusKey,
+  QuickEditLensKeyPayload,
+  QuickEditSpatialFocusKey,
+  QuickEditSpotlightFocusKey,
+  QuickEditSpotlightKeyPayload,
+  QuickEditZoomFocusKey,
+  QuickEditZoomRegion,
+} from './types';
+export type {
+  QuickEditBorderFocusKey,
+  QuickEditBorderKeyPayload,
+  QuickEditFocusKey,
+  QuickEditFocusKeyEasing,
+  QuickEditLensFocusKey,
+  QuickEditLensKeyPayload,
+  QuickEditSpatialFocusKey,
+  QuickEditSpotlightFocusKey,
+  QuickEditSpotlightKeyPayload,
+  QuickEditZoomFocusKey,
+} from './types';
 
 export const MAX_QUICK_EDIT_FOCUS_KEYS = 256;
 export const MIN_FOCUS_KEY_GAP = 0.001;
 
 type QuickEditFocusFamily = 'zoom' | 'spotlight' | 'lens' | 'border' | '3d';
-export type QuickEditFocusKeyEasing = 'linear' | 'ease-in-out' | 'hold';
-
-interface QuickEditFocusKeyBase {
-  id: string;
-  /** Normalized authored phase in [0, 1], strictly ascending across keys. */
-  at: number;
-  /** Outgoing curve to the next key; forbidden/omitted on the terminal key. */
-  transition?: QuickEditFocusKeyEasing;
-}
-
-export type QuickEditSpotlightKeyPayload = Pick<
-  QuickEditSpotlight,
-  'area' | 'strength' | 'blur' | 'roundness'
-> & {
-  effect: 'dim' | 'blur';
-};
-
-export type QuickEditLensKeyPayload = Pick<
-  QuickEditSpotlight,
-  'area' | 'magnification' | 'lensOptics' | 'lensShape' | 'lensEdgeWidth' | 'roundness'
->;
-
-export type QuickEditBorderKeyPayload = Pick<
-  QuickEditBorder,
-  'area' | 'color' | 'width' | 'roundness' | 'style'
->;
-
-export interface QuickEditZoomFocusKey extends QuickEditFocusKeyBase {
-  family: 'zoom';
-  transform: QuickEditCameraTransform;
-  /** Optional outgoing camera exposure to the next key; forbidden/omitted on the terminal key. */
-  motionBlur?: MotionBlurSetting;
-}
-
-export interface QuickEditSpotlightFocusKey extends QuickEditFocusKeyBase {
-  family: 'spotlight';
-  spotlight: QuickEditSpotlightKeyPayload;
-}
-
-export interface QuickEditLensFocusKey extends QuickEditFocusKeyBase {
-  family: 'lens';
-  spotlight: QuickEditLensKeyPayload;
-}
-
-export interface QuickEditBorderFocusKey extends QuickEditFocusKeyBase {
-  family: 'border';
-  border: QuickEditBorderKeyPayload;
-}
-
-export interface QuickEditSpatialFocusKey extends QuickEditFocusKeyBase {
-  family: '3d';
-  perspective: CameraPerspective;
-  depthOfField?: CameraDepthOfField;
-  cursorComposition?: CursorCompositionSettings;
-}
-
-export type QuickEditFocusKey =
-  | QuickEditZoomFocusKey
-  | QuickEditSpotlightFocusKey
-  | QuickEditLensFocusKey
-  | QuickEditBorderFocusKey
-  | QuickEditSpatialFocusKey;
-
 const identity = (value: unknown): value is string =>
   typeof value === 'string' && value.length > 0 && value.length <= 256 && value.trim() === value;
 
@@ -252,7 +214,7 @@ export function parseQuickEditFocusKeys(
     const transition = raw['transition'];
     const isTerminal = index === value.length - 1;
     if (transition !== undefined && (isTerminal || !isKeyEasing(transition))) return null;
-    const base: QuickEditFocusKeyBase = {
+    const base = {
       id: raw['id'],
       at: raw['at'],
       ...(transition !== undefined ? { transition } : {}),

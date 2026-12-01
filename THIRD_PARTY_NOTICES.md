@@ -876,13 +876,13 @@ The font files remain under OFL-1.1. The rest of Sniptale is not relicensed by t
 - License text SHA-256: `3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04`
 - Repository/source: https://github.com/Vanilagy/mediabunny.git
 - MPL-2.0 corresponding source: https://registry.npmjs.org/mediabunny/-/mediabunny-1.61.6.tgz
-- Modified source archive: [sniptale-dependency-source-0.5.2.zip](https://github.com/lrozhkov/sniptale/releases/download/v0.5.2/sniptale-dependency-source-0.5.2.zip)
+- Modified source archive: [sniptale-dependency-source-0.5.3.zip](https://github.com/lrozhkov/sniptale/releases/download/v0.5.3/sniptale-dependency-source-0.5.3.zip)
 - Files inside that source archive (combine with upstream source above):
   - `LICENSES/dependencies/mediabunny-1.61.6-modified/patch-payload.json.gz` (SHA-256: 48b03a105e7e78cc1554f77e13edcdd53af7fbf558c014982c59a4442146aed4)
   - `LICENSES/dependencies/mediabunny-1.61.6-modified/patch-manifest.json` (SHA-256: ac5a954e5ea148e5a9efd33914e55e3c4cbd7a22f6177aeaac241e46f9733a02)
   - `LICENSES/dependencies/mediabunny-1.61.6-modified/source.patch` (SHA-256: e58d26e5b06cb842932a7fe64b2d74fb79d1eaa7b0f2c609539a4694c3201dbd)
   - `LICENSES/dependencies/mediabunny-1.61.6-modified/LICENSE` (SHA-256: 3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04)
-  - `LICENSES/dependencies/mediabunny-1.61.6-modified/README.md` (SHA-256: 5905b057e08cc26b073407918e587bcc5f0c0dd91b086912cf768503dedf4af2)
+  - `LICENSES/dependencies/mediabunny-1.61.6-modified/README.md` (SHA-256: 4029c62b72cbc09167fec9c15bb7cc8a207e737c81627a787eb021209d8900d0)
 - Original package integrity: sha512-VHEZ53/7jGl4dQ+uOdndsZufFYwEUFWv9UXgvrGun3OapyzoqI9iaPOD7z3xxY/nAttLZBNwswgJzMtGJAquOQ==
 
 ### `ms` 2.1.3

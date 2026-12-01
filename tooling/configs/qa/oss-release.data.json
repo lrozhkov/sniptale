@@ -288,7 +288,7 @@
     },
     {
       "archivePath": "LICENSES/dependencies/mediabunny-1.61.6-modified/README.md",
-      "sha256": "5905b057e08cc26b073407918e587bcc5f0c0dd91b086912cf768503dedf4af2",
+      "sha256": "4029c62b72cbc09167fec9c15bb7cc8a207e737c81627a787eb021209d8900d0",
       "source": "LICENSES/dependencies/mediabunny-1.61.6-modified/README.md"
     },
     {
@@ -466,12 +466,12 @@
     },
     {
       "archivePath": "THIRD_PARTY_DEPENDENCIES.json",
-      "sha256": "3e1a958702c8851745b3b07e7f056ddbc1ac01fad58dad5bd395547afcb3a0f0",
+      "sha256": "9b5d9c4af20cb9987129bd1f702fa9a5967fb8d210cd8c513802d43cdfcb61d8",
       "source": "THIRD_PARTY_DEPENDENCIES.json"
     },
     {
       "archivePath": "THIRD_PARTY_NOTICES.md",
-      "sha256": "fc351f5f6f644d23b7aadb5ff5615f1e4713054a4425f674b9af5fbb3a3a34a1",
+      "sha256": "9b03a0a6c0af6fac8741d4c2e8c0c4ad5c11276fa27f6dce87f9b93d487e1afb",
       "source": "THIRD_PARTY_NOTICES.md"
     },
     {

@@ -4,8 +4,7 @@ import {
   fitCompositionJoinPortions,
   parseCompositionJoinSettings,
 } from '../../project/scene/composition-join';
-import type { QuickEditSourceStyleSlice } from './source-style';
-import type { QuickEditSourceStyleTransition } from './types';
+import type { QuickEditSourceStyleSlice, QuickEditSourceStyleTransition } from './types';
 
 /** Canonical upper bound in result-time seconds for one source-style edge transition. */
 export const MAX_QUICK_EDIT_SOURCE_STYLE_TRANSITION_DURATION = 60;

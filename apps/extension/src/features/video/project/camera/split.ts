@@ -1,7 +1,6 @@
 import type { VideoProjectTransform } from '../types/layout';
-import type { VideoProjectVideoClip } from '../types/model';
 import { getCameraLayoutTime } from '../timeline/rate';
-import { cameraTransitionPhaseProgress } from './transition-phase';
+import { cameraTransitionPhaseProgress, type CameraTransitionPhase } from './transition-phase';
 
 import { isBoundedNumber, isRecord } from '../validation/primitives';
 
@@ -144,6 +143,13 @@ function interpolateCameraPanel(from: CameraPanel, to: CameraPanel, weight: numb
 
 type SceneSize = { width: number; height: number };
 
+interface CameraSplitPose {
+  cameraSplit?: CameraSplitSide | null;
+  cameraScreenBehavior?: CameraScreenBehavior | undefined;
+  cameraSplitFraming?: CameraSplitFraming | undefined;
+  transform: VideoProjectTransform;
+}
+
 /** Geometry and source timing needed to project a camera split. */
 interface CameraSplitPresentationInput {
   startTime: number;
@@ -162,15 +168,11 @@ interface CameraSplitPresentationInput {
       NonNullable<Parameters<typeof getCameraLayoutTime>[0]['cameraTiming']>['layoutClock']
     >;
   };
-  cameraPositions?: readonly {
+  cameraPositions?: readonly (CameraSplitPose & {
     sourceTime: number;
-    cameraSplit?: CameraSplitSide | null;
-    cameraScreenBehavior?: CameraScreenBehavior | undefined;
-    cameraSplitFraming?: CameraSplitFraming | undefined;
-    transform: VideoProjectTransform;
     transition: { kind: 'instant' | 'smooth' | 'shrink'; duration: number };
-    phase?: NonNullable<VideoProjectVideoClip['cameraPositions']>[number]['phase'];
-  }[];
+    phase?: CameraTransitionPhase & { from?: CameraSplitPose };
+  })[];
 }
 
 /** Evaluate the screen and camera panes from authored destinations, including docked returns. */

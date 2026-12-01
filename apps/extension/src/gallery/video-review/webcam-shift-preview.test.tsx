@@ -1,7 +1,7 @@
+// @vitest-environment jsdom
 import { createQuickEditSourceStyle } from '../../features/video/review/advanced/source-style';
 import { anchorReviewVisualSource } from '../../features/video/review/visual-anchor';
 import { buildReviewTimeMap } from '../../features/video/review/timeline';
-// @vitest-environment jsdom
 import { act, useLayoutEffect, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';

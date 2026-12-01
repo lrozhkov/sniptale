@@ -614,6 +614,9 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await seek(page, plane, 0.5);
       await button('gallery.videoReview.cursorMotionAdd').click();
       await backToPointList(inspector);
+      await inspector
+        .getByRole('tab', { name: translate('gallery.videoReview.cursorMotionPathTitle', locale) })
+        .click();
       const motionRows = inspector.locator('[data-motion-point-row]');
       await expect(motionRows).toHaveCount(0);
       await seek(page, plane, 1.15);
@@ -641,7 +644,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       const cursorTitle = translate('gallery.videoReview.cursorMotionTrack', locale);
       const startTitle = translate('gallery.videoReview.focusKeyStart', locale);
       const endTitle = translate('gallery.videoReview.focusKeyEnd', locale);
-      await expect(title).toHaveText(new RegExp(`^${cursorTitle}\\s*·\\s*${startTitle}$`, 'u'));
+      await expect(title).toHaveText(`${cursorTitle} · ${startTitle}`);
       const previous = button('gallery.videoReview.focusKeyPrev', drawer);
       const next = button('gallery.videoReview.focusKeyNext', drawer);
       await expect(previous).toBeDisabled();
@@ -657,7 +660,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await expect(motionRows.nth(1)).toHaveAttribute('aria-pressed', 'true');
       await next.press('Enter');
       await expect(motionRows.last()).toHaveAttribute('aria-pressed', 'true');
-      await expect(title).toHaveText(new RegExp(`^${cursorTitle}\\s*·\\s*${endTitle}$`, 'u'));
+      await expect(title).toHaveText(`${cursorTitle} · ${endTitle}`);
       expect((await header.boundingBox())!.height).toBe(headerHeight);
       await expect(next).toBeDisabled();
       await expect(drawer.locator('header button').first()).toBeFocused();
@@ -1584,9 +1587,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
       await endMarker.click();
       const parent = translate('gallery.videoReview.zoomRegionLabel', locale);
       const point = translate('gallery.videoReview.focusKeyEnd', locale);
-      await expect(drawer.getByRole('heading', { level: 2 })).toHaveText(
-        new RegExp(`^${parent}\\s*·\\s*${point}$`, 'u')
-      );
+      await expect(drawer.getByRole('heading', { level: 2 })).toHaveText(`${parent} · ${point}`);
       const phaseHeading = (key: Parameters<typeof translate>[0]) =>
         `${translate('videoEditor.sidebar.inspectorGroupAnimation', locale)} · ${translate(key, locale)}`;
       const deleteKey = drawer.locator('[data-ui="gallery.videoReview.focusInspectorDeleteKey"]');

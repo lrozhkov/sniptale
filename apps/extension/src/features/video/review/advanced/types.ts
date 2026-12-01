@@ -14,12 +14,21 @@ export type {
   SpatialQuaternion,
 } from '../../project/motion/spatial';
 import type { CameraTransition } from '../../project/motion/transitions';
-import type { MotionBlurPhases } from '../../project/motion/blur';
+import type { MotionBlurPhases, MotionBlurSetting } from '../../project/motion/blur';
 import type { Gradient, Paint } from '@sniptale/foundation/paint';
 import type { ReviewTimeSegment, QuickEditVoiceoverAnchor } from '../time-segment';
 export type { QuickEditVoiceoverAnchor } from '../time-segment';
-import type { QuickEditWebcam } from './webcam';
 import type { ReviewSpeechTranscript } from '../speech-transcript';
+import type { SourceImageFilterStack } from '../../../image-filters/contract';
+import type { CameraAppearance, CameraCrop } from '../../project/camera/appearance';
+import type { CameraShadowDirection } from '../../project/camera/shadow-direction';
+import type {
+  CameraScreenBehavior,
+  CameraSplitFraming,
+  CameraSplitSide,
+} from '../../project/camera/split';
+import type { CameraHiddenRange } from '../../project/camera/visibility';
+import type { QuickEditBorder, QuickEditSpotlight } from '../../project/scene/focus-appearance';
 
 export const QUICK_EDIT_ADVANCED_SCHEMA_VERSION = 47;
 
@@ -164,10 +173,73 @@ export interface QuickEditZoomRegion extends ReviewVisualPlacement {
   /** Camera copies yield to existing intervals and remain editable during a conflict. */
   overlapPolicy?: 'suppress';
   /** Optional ordered per-keyframe animation values in normalized authored phase [0, 1]. */
-  keys?: import('./focus-keyframes').QuickEditFocusKey[];
+  keys?: QuickEditFocusKey[];
   /** Kept but not applied: its interval could not be proven in result time. */
   dormant?: boolean;
 }
+
+export type QuickEditFocusKeyEasing = 'linear' | 'ease-in-out' | 'hold';
+
+interface QuickEditFocusKeyBase {
+  id: string;
+  /** Normalized authored phase in [0, 1], strictly ascending across keys. */
+  at: number;
+  /** Outgoing curve to the next key; forbidden/omitted on the terminal key. */
+  transition?: QuickEditFocusKeyEasing;
+}
+
+export type QuickEditSpotlightKeyPayload = Pick<
+  QuickEditSpotlight,
+  'area' | 'strength' | 'blur' | 'roundness'
+> & {
+  effect: 'dim' | 'blur';
+};
+
+export type QuickEditLensKeyPayload = Pick<
+  QuickEditSpotlight,
+  'area' | 'magnification' | 'lensOptics' | 'lensShape' | 'lensEdgeWidth' | 'roundness'
+>;
+
+export type QuickEditBorderKeyPayload = Pick<
+  QuickEditBorder,
+  'area' | 'color' | 'width' | 'roundness' | 'style'
+>;
+
+export interface QuickEditZoomFocusKey extends QuickEditFocusKeyBase {
+  family: 'zoom';
+  transform: QuickEditCameraTransform;
+  /** Optional outgoing camera exposure to the next key; forbidden/omitted on the terminal key. */
+  motionBlur?: MotionBlurSetting;
+}
+
+export interface QuickEditSpotlightFocusKey extends QuickEditFocusKeyBase {
+  family: 'spotlight';
+  spotlight: QuickEditSpotlightKeyPayload;
+}
+
+export interface QuickEditLensFocusKey extends QuickEditFocusKeyBase {
+  family: 'lens';
+  spotlight: QuickEditLensKeyPayload;
+}
+
+export interface QuickEditBorderFocusKey extends QuickEditFocusKeyBase {
+  family: 'border';
+  border: QuickEditBorderKeyPayload;
+}
+
+export interface QuickEditSpatialFocusKey extends QuickEditFocusKeyBase {
+  family: '3d';
+  perspective: QuickEditPerspective;
+  depthOfField?: QuickEditDepthOfField;
+  cursorComposition?: CursorCompositionSettings;
+}
+
+export type QuickEditFocusKey =
+  | QuickEditZoomFocusKey
+  | QuickEditSpotlightFocusKey
+  | QuickEditLensFocusKey
+  | QuickEditBorderFocusKey
+  | QuickEditSpatialFocusKey;
 
 export interface QuickEditZoomState {
   enabled: boolean;
@@ -283,6 +355,77 @@ export interface QuickEditAudioState {
   original: QuickEditOriginalAudio;
   voiceover: QuickEditAudioClip[];
   music: QuickEditAudioClip[];
+}
+
+/** Normalized against the complete output scene, independently of Focus transforms. */
+export interface QuickEditWebcamPlacement {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type QuickEditWebcamCrop = CameraCrop;
+
+export type ReviewWebcamPointAnchor =
+  | { sourceTime: number }
+  | { sourceTime: number; freezeId: string; offset: number };
+
+export interface QuickEditWebcamPosition {
+  id: string;
+  /** Authored time. A point anchor locates it on the retained timeline. */
+  time: number;
+  pointAnchor?: ReviewWebcamPointAnchor;
+  transitionAnchor?: NonNullable<ReviewVisualPlacement['visualAnchor']>;
+  /** Phase duration at authoring, including any part beyond the final retained frame. */
+  transitionPhaseDuration?: number;
+  placement: QuickEditWebcamPlacement;
+  split?: CameraSplitSide | null;
+  screenBehavior?: CameraScreenBehavior;
+  splitFraming?: CameraSplitFraming;
+  crop?: QuickEditWebcamCrop;
+  transition: { type: 'none' | 'ease-in-out' | 'shrink'; duration: number };
+}
+
+/** Authored camera content. Disabled content still retains its immutable source. */
+export interface QuickEditWebcam {
+  /** Placement and visibility clock; camera pixels always retain source time. */
+  timeDomain?: 'result';
+  assetId: string;
+  enabled: boolean;
+  /** Positive values delay the camera: cameraTime = mainSourceTime - offsetSeconds. */
+  offsetSeconds: number;
+  mirrored: boolean;
+  appearance: CameraAppearance;
+  shadow?: { intensity: number; color: string };
+  shadowDirection?: CameraShadowDirection;
+  placement: QuickEditWebcamPlacement;
+  split?: CameraSplitSide | undefined;
+  screenBehavior?: CameraScreenBehavior;
+  splitFraming?: CameraSplitFraming;
+  positions: QuickEditWebcamPosition[];
+  hiddenRanges: (CameraHiddenRange & ReviewVisualPlacement)[];
+}
+
+/** Effective base or override appearance for the three source-style families. */
+export interface QuickEditSourceAppearance {
+  readonly background: QuickEditBackgroundSettings;
+  readonly windowHeader?: QuickEditWindowHeader | undefined;
+  readonly sourceFilters?: SourceImageFilterStack | undefined;
+}
+
+/** Visible half-open result-time slice projected from an authored source style. */
+export interface QuickEditSourceStyleSlice {
+  readonly id: string;
+  readonly styleId: string;
+  readonly style: QuickEditSourceStyle;
+  readonly appearance: QuickEditSourceAppearance;
+  readonly start: number;
+  readonly end: number;
+  readonly sourceStart: number;
+  readonly sourceEnd: number;
+  readonly freezeId?: string;
+  readonly continuity: boolean;
 }
 
 /** Advanced quick-editor state persisted beside the edit history in the same workspace record. */

@@ -1,13 +1,9 @@
-import {
-  isCameraShadowDirection,
-  type CameraShadowDirection,
-} from '../../project/camera/shadow-direction';
+import { isCameraShadowDirection } from '../../project/camera/shadow-direction';
 import {
   getOrderedCameraHiddenRanges,
   isCameraHiddenRange,
   isCameraHiddenAt,
   MAX_CAMERA_HIDDEN_RANGES,
-  type CameraHiddenRange,
 } from '../../project/camera/visibility';
 import { parseQuickEditShadow } from './shadow-validation';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
@@ -17,7 +13,6 @@ import {
   isCameraAppearance,
   isCameraCrop,
   interpolateCameraCrop,
-  type CameraCrop,
   type CameraAppearance,
 } from '../../project/camera/appearance';
 import { isBoundedNumber } from '../../project/validation/primitives';
@@ -25,73 +20,31 @@ import {
   cameraTransitionPhaseProgress,
   type CameraTransitionPhase,
 } from '../../project/camera/transition-phase';
-import {
-  isCanonicalReviewVisualAnchor,
-  parseReviewVisualAnchor,
-  type ReviewVisualPlacement,
-} from '../visual-anchor';
+import { isCanonicalReviewVisualAnchor, parseReviewVisualAnchor } from '../visual-anchor';
 import {
   cameraSplitPanels,
   FULL_CAMERA_PANEL,
   interpolateCameraScreen,
   isCameraScreenBehavior,
   isCameraSplitFraming,
-  type CameraSplitFraming,
-  type CameraScreenBehavior,
   type CameraScreenPanel,
   isCameraSplitSide,
-  type CameraSplitSide,
 } from '../../project/camera/split';
 
-/** Normalized against the complete output scene, independently of Focus transforms. */
-export interface QuickEditWebcamPlacement {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
-export type QuickEditWebcamCrop = CameraCrop;
-
-export type ReviewWebcamPointAnchor =
-  | { sourceTime: number }
-  | { sourceTime: number; freezeId: string; offset: number };
-
-export interface QuickEditWebcamPosition {
-  id: string;
-  /** Authored time. A point anchor locates it on the retained timeline. */
-  time: number;
-  pointAnchor?: ReviewWebcamPointAnchor;
-  transitionAnchor?: NonNullable<ReviewVisualPlacement['visualAnchor']>;
-  /** Phase duration at authoring, including any part beyond the final retained frame. */
-  transitionPhaseDuration?: number;
-  placement: QuickEditWebcamPlacement;
-  split?: CameraSplitSide | null;
-  screenBehavior?: CameraScreenBehavior;
-  splitFraming?: CameraSplitFraming;
-  crop?: QuickEditWebcamCrop;
-  transition: { type: 'none' | 'ease-in-out' | 'shrink'; duration: number };
-}
-
-/** Authored camera content. Disabled content still retains its immutable source. */
-export interface QuickEditWebcam {
-  /** Placement and visibility clock; camera pixels always retain source time. */
-  timeDomain?: 'result';
-  assetId: string;
-  enabled: boolean;
-  /** Positive values delay the camera: cameraTime = mainSourceTime - offsetSeconds. */
-  offsetSeconds: number;
-  mirrored: boolean;
-  appearance: CameraAppearance;
-  shadow?: { intensity: number; color: string };
-  shadowDirection?: CameraShadowDirection;
-  placement: QuickEditWebcamPlacement;
-  split?: CameraSplitSide | undefined;
-  screenBehavior?: CameraScreenBehavior;
-  splitFraming?: CameraSplitFraming;
-  positions: QuickEditWebcamPosition[];
-  hiddenRanges: (CameraHiddenRange & ReviewVisualPlacement)[];
-}
+import type {
+  QuickEditWebcam,
+  QuickEditWebcamCrop,
+  QuickEditWebcamPlacement,
+  QuickEditWebcamPosition,
+  ReviewWebcamPointAnchor,
+} from './types';
+export type {
+  QuickEditWebcam,
+  QuickEditWebcamCrop,
+  QuickEditWebcamPlacement,
+  QuickEditWebcamPosition,
+  ReviewWebcamPointAnchor,
+} from './types';
 
 const MAX_TIME = 86_400;
 const MAX_ITEMS = 512;

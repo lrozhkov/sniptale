@@ -84,15 +84,17 @@ it.each([
   expect(hasPendingPostRecordResult('rec-1')).toBe(true);
 });
 
-it.each(['discarded'] as const)(
-  'retires a pending result after the background explicitly reports %s',
-  async (result) => {
-    sendRuntimeMessageMock.mockResolvedValueOnce({ success: true, result });
+it('stops replay after the background discards the exact stale completion', async () => {
+  sendRuntimeMessageMock.mockImplementationOnce(async () => {
+    readCompletionOutboxMock.mockResolvedValue(null);
+    return { success: true, result: 'discarded' };
+  });
 
-    await expect(stageAndPublishPostRecordResult(RESULT, MESSAGING)).resolves.toBeUndefined();
-    expect(hasPendingPostRecordResult('rec-1')).toBe(false);
-  }
-);
+  await expect(reconcileRecordingCompletionOutbox(MESSAGING)).resolves.toBe(true);
+  expect(hasPendingPostRecordResult('rec-1')).toBe(false);
+  await expect(reconcileRecordingCompletionOutbox(MESSAGING)).resolves.toBe(false);
+  expect(sendRuntimeMessageMock).toHaveBeenCalledOnce();
+});
 
 it('retains the durable result when the background reports it as superseded', async () => {
   sendRuntimeMessageMock.mockResolvedValueOnce({ success: true, result: 'superseded' });

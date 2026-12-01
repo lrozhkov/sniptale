@@ -1,5 +1,5 @@
-import { DEFAULT_CAMERA_SPLIT_FRAMING } from '../../features/video/project/camera/split';
 // @vitest-environment jsdom
+import { DEFAULT_CAMERA_SPLIT_FRAMING } from '../../features/video/project/camera/split';
 import { act, startTransition, Suspense, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';

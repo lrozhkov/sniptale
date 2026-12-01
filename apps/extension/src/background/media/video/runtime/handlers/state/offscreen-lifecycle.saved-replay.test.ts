@@ -18,7 +18,6 @@ const {
   commitPendingVideoPostRecordResultMock,
   persistPendingVideoPostRecordResultMock,
   readStoredVideoPostRecordResultMock,
-  readVideoRecordingCompletionOutboxMock,
   removeVideoRecordingCompletionOutboxMock,
 } = vi.hoisted(() => ({
   clearActiveVideoRecordingLeaseMock: vi.fn(),
@@ -38,7 +37,6 @@ const {
   commitPendingVideoPostRecordResultMock: vi.fn(),
   persistPendingVideoPostRecordResultMock: vi.fn(),
   readStoredVideoPostRecordResultMock: vi.fn(),
-  readVideoRecordingCompletionOutboxMock: vi.fn(),
   removeVideoRecordingCompletionOutboxMock: vi.fn(),
 }));
 
@@ -48,7 +46,6 @@ vi.mock(
     ...(await importOriginal<
       typeof import('../../../../../../composition/persistence/recordings/completion-outbox')
     >()),
-    readVideoRecordingCompletionOutbox: readVideoRecordingCompletionOutboxMock,
     removeVideoRecordingCompletionOutbox: removeVideoRecordingCompletionOutboxMock,
   })
 );
@@ -128,7 +125,6 @@ vi.mock('../../../../../offscreen-document/service', async (importOriginal) => (
 
 import { VideoMessageType } from '@sniptale/runtime-contracts/video/messages';
 import type { VideoPostRecordResult } from '@sniptale/runtime-contracts/video/types/types';
-import { reconcileRecordingCompletionOutbox } from '../../../../../../offscreen/recording/post-record-publication';
 import { reserveMediaErasureExclusion } from '../../../../../mutation-exclusion/media-activity';
 import {
   createUnhandledRouteResult,
@@ -333,7 +329,6 @@ it('unblocks the new recording when offscreen replays an exact stale completion'
   };
   let outbox: VideoPostRecordResult | null = previous;
   getVideoRecordingIdMock.mockReturnValue('new-recording');
-  readVideoRecordingCompletionOutboxMock.mockImplementation(async () => outbox);
   removeVideoRecordingCompletionOutboxMock.mockImplementation(async (expected) => {
     if (
       !outbox ||
@@ -345,13 +340,8 @@ it('unblocks the new recording when offscreen replays an exact stale completion'
     outbox = null;
     return true;
   });
-  sendRuntimeMessageMock.mockImplementation(
-    (message) => new Promise((resolve) => handleVideoSavedToIdb(message, resolve))
-  );
-
-  await expect(
-    reconcileRecordingCompletionOutbox({ sendRuntimeMessage: sendRuntimeMessageMock })
-  ).resolves.toBe(true);
+  const acknowledgement = new Promise((resolve) => handleVideoSavedToIdb(previous, resolve));
+  await expect(acknowledgement).resolves.toEqual({ success: true, result: 'discarded' });
   expect(outbox).toBeNull();
   expect(removeVideoRecordingCompletionOutboxMock).toHaveBeenCalledExactlyOnceWith(previous);
   expect(persistPendingVideoPostRecordResultMock).not.toHaveBeenCalled();
@@ -359,10 +349,6 @@ it('unblocks the new recording when offscreen replays an exact stale completion'
   expect(clearActiveVideoRecordingLeaseMock).not.toHaveBeenCalled();
   expect(finishVideoRecordingStopMock).not.toHaveBeenCalled();
   expect(getVideoRecordingIdMock()).toBe('new-recording');
-
-  await expect(
-    reconcileRecordingCompletionOutbox({ sendRuntimeMessage: sendRuntimeMessageMock })
-  ).resolves.toBe(false);
 });
 
 it('does not retire a stale event that conflicts with a receipt for the same recording', async () => {
