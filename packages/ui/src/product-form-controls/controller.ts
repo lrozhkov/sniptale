@@ -4,6 +4,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type Dispatch,
   type MutableRefObject,
   type SetStateAction,
@@ -77,6 +78,10 @@ function useSelectedOption<T extends ProductSelectControllerOption>(
   return { selectedIndex, selectedOption };
 }
 
+function isPortalPositioned(portalStyle: CSSProperties) {
+  return portalStyle.top !== undefined && portalStyle.left !== undefined;
+}
+
 function focusActiveOption(optionRefs: Array<HTMLButtonElement | null>, activeIndex: number) {
   if (activeIndex >= 0) {
     optionRefs[activeIndex]?.focus();
@@ -132,13 +137,14 @@ function createHandleSelect<T extends ProductSelectControllerOption>(args: {
 function useActiveOptionFocus(
   activeIndex: number,
   isOpen: boolean,
+  isPositioned: boolean,
   optionRefs: MutableRefObject<Array<HTMLButtonElement | null>>
 ) {
   useEffect(() => {
-    if (isOpen) {
+    if (isOpen && isPositioned) {
       focusActiveOption(optionRefs.current, activeIndex);
     }
-  }, [activeIndex, isOpen, optionRefs]);
+  }, [activeIndex, isOpen, isPositioned, optionRefs]);
 }
 
 function useProductSelectMovement(
@@ -248,8 +254,9 @@ export function useProductSelectController<T extends ProductSelectControllerOpti
     setIsOpen,
   });
   const { moveToAdjacent, moveToBoundary } = useProductSelectMovement(args.options, setActiveIndex);
+  const isPortalReady = isPortalPositioned(overlayState.portalStyle);
 
-  useActiveOptionFocus(activeIndex, isOpen, overlayState.optionRefs);
+  useActiveOptionFocus(activeIndex, isOpen, isPortalReady, overlayState.optionRefs);
   const handlers = createControllerHandlers<T>({
     closeMenu,
     isOpen,

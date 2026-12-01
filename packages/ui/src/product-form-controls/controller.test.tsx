@@ -9,7 +9,7 @@ const useGlassSelectOverlayMock = vi.hoisted(() => vi.fn());
 vi.mock('../glass-select/overlay-state', () => ({
   useGlassSelectOverlay: (options: unknown) => {
     useGlassSelectOverlayMock(options);
-    return { menuPosition: 'bottom' as const, portalStyle: {} };
+    return { menuPosition: 'bottom' as const, portalStyle: { top: 0, left: 0 } };
   },
 }));
 

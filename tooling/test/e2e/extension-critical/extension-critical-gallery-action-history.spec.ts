@@ -11,6 +11,75 @@ import {
 } from '../support/quick-editor-media-fixture';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 
+for (const variant of [
+  { width: 1280, height: 560, locale: 'ru', opening: 'keyboard' },
+  { width: 1920, height: 900, locale: 'en', opening: 'pointer' },
+] as const) {
+  test(`action history focuses a newly positioned list (${variant.opening})`, async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: variant.width, height: variant.height });
+    const host = await startHostServer();
+    try {
+      await applyHarnessBootstrap(page, {
+        preserveMediaLibrary: true,
+        storage: { 'sniptale-locale-preference': variant.locale },
+      });
+      await page.goto(`${host.origin}${GALLERY_HARNESS_PATH}`);
+      await page.locator('[data-ui="gallery.page.root"]').waitFor();
+      await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
+      await seedHistory(page);
+      await page.reload();
+      await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+      await page.locator('[data-ui="gallery.videoReview.enter"]').click();
+
+      const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
+      await dialog
+        .getByRole('button', {
+          name: translate('gallery.videoReview.advancedEditing', variant.locale),
+          exact: true,
+        })
+        .click();
+      const plane = dialog.locator('[data-ui="gallery.videoReview.timePlane"]');
+      const ruler = plane.locator('[data-ui="gallery.videoReview.ruler"]');
+      const rulerWidth = (await ruler.boundingBox())!.width;
+      await ruler.click({ position: { x: rulerWidth / 4, y: 12 } });
+      const playhead = async () => Number(await plane.getAttribute('aria-valuenow'));
+      await expect.poll(playhead).toBeCloseTo(3, 1);
+
+      const cluster = dialog.locator(
+        '[data-history-family="mouse"] [data-ui="gallery.videoReview.historyCluster"] button'
+      );
+      await cluster.scrollIntoViewIfNeeded();
+      await expect(cluster).toHaveAttribute('aria-pressed', 'false');
+      await page.mouse.move(0, 0);
+      if (variant.opening === 'keyboard') await cluster.press('ArrowDown');
+      else await cluster.click();
+
+      const menu = dialog.getByRole('listbox');
+      const firstOption = menu.getByRole('option').first();
+      await expect(firstOption).toBeVisible();
+      await expect(firstOption).toBeFocused();
+      await page.screenshot({ path: info.outputPath('history-list-focus.png'), fullPage: false });
+      await page.keyboard.press('Enter');
+      await expect(menu).toBeHidden();
+      await expect(cluster).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(playhead).toBeCloseTo(1, 1);
+      await expect(cluster).toBeFocused();
+
+      await cluster.press('ArrowDown');
+      await expect(firstOption).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+      await expect(cluster).toBeFocused();
+      await expect(dialog).toBeVisible();
+    } finally {
+      host.server.closeAllConnections();
+      await new Promise<void>((resolve) => host.server.close(() => resolve()));
+    }
+  });
+}
+
 for (const viewport of [
   { width: 1280, height: 560 },
   { width: 1920, height: 900 },
