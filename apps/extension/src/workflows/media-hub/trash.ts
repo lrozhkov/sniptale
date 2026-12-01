@@ -25,6 +25,7 @@ import {
   runWithStoredItemLifecycle,
   StaleTrashItemError,
 } from '../../composition/persistence/library-lifecycle/trash';
+import type { MediaTrashAdmission } from '../../composition/persistence/media-library/contracts';
 import { listMediaLibrary } from '../../composition/persistence/media-library';
 import {
   MediaAssetDeletionBlockedError,
@@ -40,6 +41,7 @@ import {
 import {
   deleteMediaThumbnail,
   listCollectableProjectOriginalIds,
+  MediaLibraryDeleteError,
 } from '../../composition/persistence/media-library/index.library.ts';
 import { deleteScenarioProjectRecord } from '../../composition/persistence/scenario/store/public';
 import {
@@ -57,6 +59,7 @@ const maintenanceLog = createMaintenanceLog();
 interface TrashDeletionTarget {
   target: LibraryTrashTarget;
   trashedAt: number;
+  automaticMediaAdmission?: MediaTrashAdmission;
 }
 
 async function withTrashPublicationResources(
@@ -119,22 +122,31 @@ async function deleteTrashedLibraryItem(
   expectedUsage?: readonly MediaAssetProjectUsage[]
 ): Promise<void> {
   await runWithTrashedStoredItem(entry.target, entry.trashedAt, async () => {
-    await deleteLibraryTarget(entry.target, expectedUsage);
+    await deleteLibraryTarget(entry.target, expectedUsage, true, entry.automaticMediaAdmission);
   });
-  publishMediaHubLibraryChanged('delete', [entry.target.id]);
+  if (entry.target.kind !== 'media') {
+    publishMediaHubLibraryChanged('delete', [entry.target.id]);
+  }
 }
 
 /** Release only the confirmed root through its existing aggregate/resource owner. */
 async function deleteLibraryTarget(
   target: LibraryTrashTarget,
   expectedUsage?: readonly MediaAssetProjectUsage[],
-  releaseUnclaimedOriginal = true
+  releaseUnclaimedOriginal = true,
+  automaticTrashAdmission?: MediaTrashAdmission
 ): Promise<void> {
   if (target.kind === 'media') {
-    await deleteMediaLibraryAssetsBatchSafely(
-      [target.id],
-      expectedUsage ? new Map([[target.id, expectedUsage]]) : undefined
-    );
+    if (automaticTrashAdmission !== undefined) {
+      await deleteMediaLibraryAssetsBatchSafely([target.id], undefined, {
+        automaticTrashAdmission,
+      });
+    } else {
+      await deleteMediaLibraryAssetsBatchSafely(
+        [target.id],
+        expectedUsage ? new Map([[target.id, expectedUsage]]) : undefined
+      );
+    }
   } else if (target.kind === 'quick-edit-project') {
     const sourceId = await deleteVideoWorkspaceProject(target.id, target.expectedRevision);
     if (releaseUnclaimedOriginal) await tryCollectProjectOriginal(sourceId);
@@ -181,7 +193,9 @@ export async function permanentlyDeleteLibraryItem(
   await runWithStoredItemLifecycle(entry.target, entry.lifecycle, () =>
     deleteLibraryTarget(entry.target, expectedUsage ?? [], entry.releaseUnclaimedOriginal)
   );
-  publishMediaHubLibraryChanged('delete', [entry.target.id]);
+  if (entry.target.kind !== 'media') {
+    publishMediaHubLibraryChanged('delete', [entry.target.id]);
+  }
 }
 
 const blockedMediaRetentionCodes = {
@@ -194,11 +208,12 @@ const blockedMediaRetentionCodes = {
 } as const satisfies Record<MediaAssetDeletionBlockedError['reason'], MaintenanceLogCode>;
 
 function trashRetentionCode(error: unknown): MaintenanceLogCode | undefined {
-  if (error instanceof StaleTrashItemError || error instanceof StaleMediaAssetDeletePreviewError)
+  const cause = error instanceof MediaLibraryDeleteError ? error.cause : error;
+  if (cause instanceof StaleTrashItemError || cause instanceof StaleMediaAssetDeletePreviewError)
     return 'conflict';
-  if (error instanceof PrimaryMediaAssetDeleteError) return 'in-use';
-  if (error instanceof MediaAssetDeletionBlockedError)
-    return blockedMediaRetentionCodes[error.reason];
+  if (cause instanceof PrimaryMediaAssetDeleteError) return 'in-use';
+  if (cause instanceof MediaAssetDeletionBlockedError)
+    return blockedMediaRetentionCodes[cause.reason];
 }
 
 /** Explicit Gallery maintenance; never run from a persistence read API. */
@@ -248,10 +263,18 @@ export async function cleanupLibraryTrash(
       item.lifecycle.trashedAt
     )
   );
-  media.forEach((item) => append({ kind: 'media', id: item.id }, item.lifecycle?.trashedAt));
+  for (const item of media) {
+    const trashedAt = item.lifecycle?.trashedAt;
+    if (trashedAt !== undefined && trashedAt <= cutoff) {
+      candidates.push({
+        target: { kind: 'media', id: item.id },
+        trashedAt,
+        automaticMediaAdmission: { trashedAt, originalSaveId: item.originalSaveId },
+      });
+    }
+  }
   let failedCount = 0;
   let deleted = 0;
-  let unclassifiedFailures = 0;
   const retainedByCode = new Map<MaintenanceLogCode, number>();
   const retain = (code: MaintenanceLogCode) =>
     retainedByCode.set(code, (retainedByCode.get(code) ?? 0) + 1);
@@ -271,21 +294,23 @@ export async function cleanupLibraryTrash(
       await deleteTrashedLibraryItem(entry);
       deleted += 1;
     } catch (error) {
-      if (!(error instanceof StaleTrashItemError)) failedCount += 1;
       const code = trashRetentionCode(error);
-      if (code) retain(code);
-      else unclassifiedFailures += 1;
+      if (code) {
+        retain(code);
+      } else {
+        failedCount += 1;
+      }
     }
   }
   for (const [code, retained] of retainedByCode)
     void maintenanceLog.append({ operation: 'trash', code, counts: { retained } });
   if (deleted)
     void maintenanceLog.append({ operation: 'trash', code: 'expired', counts: { deleted } });
-  if (unclassifiedFailures)
+  if (failedCount)
     void maintenanceLog.append({
       operation: 'trash',
       code: 'failed',
-      counts: { failed: unclassifiedFailures },
+      counts: { failed: failedCount },
     });
   return { failedCount };
 }

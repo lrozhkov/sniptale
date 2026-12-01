@@ -143,7 +143,9 @@ function mockDeleteMediaLibraryAssetEntries() {
 
 function expectDeleteMediaLibraryAssetCleanup() {
   for (const id of ['recording', 'export', 'asset', 'screenshot']) {
-    expect(dbMocks.deleteCascadeMock).toHaveBeenCalledWith(id, [], expect.any(Object));
+    expect(dbMocks.deleteCascadeMock).toHaveBeenCalledWith(id, [], expect.any(Object), false, {
+      onCommitted: expect.any(Function),
+    });
   }
   expect(dbMocks.objectStoreDeleteMock).not.toHaveBeenCalled();
 }
@@ -306,6 +308,52 @@ it('refuses permanent deletion while an image workspace publication still owns p
   expect(dbMocks.objectStoreDeleteMock).not.toHaveBeenCalled();
 });
 
+it('reports logical deletion on the exact commit boundary and preserves a late refusal', async () => {
+  const entry = createMediaEntry({
+    lifecycle: { storageClass: 'library', savedAt: 100, updatedAt: 200, trashedAt: 200 },
+  });
+  const physicalRefusal = new Error('OPFS unavailable');
+  dbMocks.getMock.mockResolvedValue(entry);
+  dbMocks.deleteCascadeMock.mockImplementationOnce(
+    async (_id, _usage, _permit, _retained, options) => {
+      options.onCommitted();
+      throw physicalRefusal;
+    }
+  );
+
+  await expect(
+    deleteMediaLibraryAsset(entry.id, {
+      automaticTrashAdmission: { trashedAt: 200, originalSaveId: undefined },
+    })
+  ).rejects.toMatchObject({
+    assetId: entry.id,
+    cause: physicalRefusal,
+    logicalDeleteCommitted: true,
+  });
+  expect(dbMocks.deleteCascadeMock).toHaveBeenCalledExactlyOnceWith(
+    entry.id,
+    [],
+    expect.any(Object),
+    false,
+    {
+      automaticTrashAdmission: { trashedAt: 200, originalSaveId: undefined },
+      onCommitted: expect.any(Function),
+    }
+  );
+
+  dbMocks.getMock.mockResolvedValue(undefined);
+  await expect(deleteMediaLibraryAsset(entry.id)).resolves.toBe(false);
+  await expect(
+    deleteMediaLibraryAsset(entry.id, {
+      automaticTrashAdmission: { trashedAt: 200, originalSaveId: undefined },
+    })
+  ).rejects.toMatchObject({
+    logicalDeleteCommitted: false,
+    cause: expect.objectContaining({ name: 'StaleMediaAssetDeletePreviewError' }),
+  });
+  expect(dbMocks.deleteCascadeMock).toHaveBeenCalledOnce();
+});
+
 it.each<MediaLibraryEntry['source']>([
   { kind: 'screenshot' },
   { kind: 'project-export', exportId: 'exp-1', projectId: 'project-1' },
@@ -322,7 +370,7 @@ it.each<MediaLibraryEntry['source']>([
     usage,
     expect.any(Object),
     false,
-    { confirmedLibraryDeletion: true }
+    { confirmedLibraryDeletion: true, onCommitted: expect.any(Function) }
   );
 });
 
@@ -349,7 +397,8 @@ it('collects an unclaimed project original and retains a manual save or another 
     original.id,
     [],
     expect.any(Object),
-    true
+    true,
+    { onCommitted: expect.any(Function) }
   );
 });
 
@@ -380,7 +429,8 @@ it('retains the last project original until its first publication journal clears
     original.id,
     [],
     expect.any(Object),
-    true
+    true,
+    { onCommitted: expect.any(Function) }
   );
 });
 
@@ -420,7 +470,9 @@ it('passes the exact current source to claim lookup and excludes unrelated publi
     expect.objectContaining({ id: entry.id, source: entry.source }),
     expect.any(Object)
   );
-  expect(dbMocks.deleteCascadeMock).toHaveBeenCalledWith(entry.id, [], expect.any(Object));
+  expect(dbMocks.deleteCascadeMock).toHaveBeenCalledWith(entry.id, [], expect.any(Object), false, {
+    onCommitted: expect.any(Function),
+  });
   expect(dbMocks.listReadyJournalsMock).not.toHaveBeenCalled();
 });
 

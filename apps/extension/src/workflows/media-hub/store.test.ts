@@ -125,6 +125,7 @@ function resetMediaHubStoreMocks() {
     groups: [],
     potentialBytes: 0,
   });
+  mediaHubStoreMocks.deleteMediaLibraryAssetMock.mockResolvedValue(true);
   mediaHubStoreMocks.saveRecordingsBatchMock.mockResolvedValue([]);
   mediaHubStoreMocks.saveRecordingsBatchWithCompletionMock.mockResolvedValue([]);
 }
@@ -372,6 +373,114 @@ describe('media-hub-store metadata mutation flows', () => {
       'delete',
       ['asset-2', 'asset-3']
     );
+  });
+
+  it('publishes only committed IDs when a batch stops on a refusal', async () => {
+    const { deleteMediaLibraryAssetsBatchSafely } = await importMediaHubStoreModule();
+    const { MediaLibraryDeleteError } =
+      await import('../../composition/persistence/media-library/index.library.ts');
+    const preCommitError = new MediaLibraryDeleteError(
+      'asset-1',
+      'linked-source-cleanup',
+      new Error('blocked')
+    );
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock.mockRejectedValueOnce(preCommitError);
+
+    await expect(deleteMediaLibraryAssetsBatchSafely(['asset-1'])).rejects.toBe(preCommitError);
+    expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).not.toHaveBeenCalled();
+
+    const secondError = new MediaLibraryDeleteError(
+      'asset-2',
+      'linked-source-cleanup',
+      new Error('blocked')
+    );
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(secondError);
+
+    await expect(
+      deleteMediaLibraryAssetsBatchSafely(['asset-1', 'asset-2', 'asset-3'])
+    ).rejects.toBe(secondError);
+    expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).toHaveBeenCalledExactlyOnceWith(
+      'delete',
+      ['asset-1']
+    );
+  });
+
+  it('does not publish deletion for an asset that was already absent', async () => {
+    const { deleteMediaLibraryAssetsBatchSafely } = await importMediaHubStoreModule();
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock.mockResolvedValueOnce(false);
+
+    await deleteMediaLibraryAssetsBatchSafely(['missing']);
+
+    expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).not.toHaveBeenCalled();
+  });
+
+  it('publishes delete for a logically committed ID while preserving the original physical cleanup error', async () => {
+    const { deleteMediaLibraryAssetsBatchSafely } = await importMediaHubStoreModule();
+    const { MediaLibraryDeleteError } =
+      await import('../../composition/persistence/media-library/index.library.ts');
+    const opfsCause = new Error('OPFS unavailable');
+    const postCommitError = new MediaLibraryDeleteError(
+      'asset-1',
+      'linked-source-cleanup',
+      opfsCause,
+      true
+    );
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock.mockRejectedValueOnce(postCommitError);
+
+    await expect(deleteMediaLibraryAssetsBatchSafely(['asset-1'])).rejects.toBe(postCommitError);
+    expect(postCommitError.cause).toBe(opfsCause);
+    expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).toHaveBeenCalledExactlyOnceWith(
+      'delete',
+      ['asset-1']
+    );
+
+    mediaHubStoreMocks.publishMediaHubLibraryChangedMock.mockClear();
+    const batchPostCommitError = new MediaLibraryDeleteError(
+      'asset-2',
+      'linked-source-cleanup',
+      opfsCause,
+      true
+    );
+    mediaHubStoreMocks.deleteMediaLibraryAssetMock
+      .mockResolvedValueOnce(true)
+      .mockRejectedValueOnce(batchPostCommitError);
+
+    await expect(
+      deleteMediaLibraryAssetsBatchSafely(['asset-1', 'asset-2', 'asset-3'])
+    ).rejects.toBe(batchPostCommitError);
+    expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).toHaveBeenCalledExactlyOnceWith(
+      'delete',
+      ['asset-1', 'asset-2']
+    );
+  });
+
+  it('forwards explicit unattended Trash cleanup context and skips delete events on primary refusal', async () => {
+    const { deleteMediaLibraryAssetsBatchSafely } = await importMediaHubStoreModule();
+    const { PrimaryMediaAssetDeleteError } =
+      await import('../../composition/persistence/media-library/deletion-errors');
+
+    await deleteMediaLibraryAssetsBatchSafely(['asset-1'], undefined, {
+      automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined },
+    });
+    await deleteMediaLibraryAssetsBatchSafely(['asset-2'], new Map([['asset-2', []]]));
+
+    expect(mediaHubStoreMocks.deleteMediaLibraryAssetMock).toHaveBeenNthCalledWith(1, 'asset-1', {
+      automaticTrashAdmission: { trashedAt: 1, originalSaveId: undefined },
+    });
+    expect(mediaHubStoreMocks.deleteMediaLibraryAssetMock).toHaveBeenNthCalledWith(2, 'asset-2', {
+      expectedUsage: [],
+    });
+
+    mediaHubStoreMocks.publishMediaHubLibraryChangedMock.mockClear();
+    await expect(
+      deleteMediaLibraryAssetsBatchSafely(
+        ['primary-1'],
+        new Map([['primary-1', [{ id: 'p1', kind: 'video', name: 'Project', primary: true }]]])
+      )
+    ).rejects.toBeInstanceOf(PrimaryMediaAssetDeleteError);
+    expect(mediaHubStoreMocks.publishMediaHubLibraryChangedMock).not.toHaveBeenCalled();
   });
 });
 

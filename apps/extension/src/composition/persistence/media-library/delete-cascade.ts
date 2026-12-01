@@ -6,7 +6,8 @@ import {
   type PersistenceMutationTransitionPermit,
   type DurableAssetLifecyclePermit,
 } from '../infrastructure/mutation-barrier';
-import { readDeletionDependencyRows } from './deletion-index';
+import { createDeletionDependencyReader } from './deletion-index';
+import type { MediaTrashAdmission } from './contracts';
 import {
   captureDeletionInTransaction,
   captureVideoProjectInTransaction,
@@ -84,10 +85,13 @@ import {
   releaseUnpublishedProjectAssets,
 } from './delete-cascade.sources';
 import {
+  mediaProjectAssetKeyAlias,
+  withProjectAssetKeyAlias,
   reviewReferencesForMedia,
   scenarioChildUsesMedia,
   scenarioChildIsUnrelated,
   videoEntryIsUnrelated,
+  videoProjectIsUnrelatedForAutomaticTrashCleanup,
   videoProjectIsUnrelatedForMediaDeletion,
   videoSourceUsesMedia,
   isVideoPrimaryMediaSource,
@@ -100,6 +104,10 @@ type PhysicalDelete = ReturnType<typeof buildPhysicalDeleteOperation>;
 type CascadeDatabase = Awaited<
   ReturnType<typeof import('../infrastructure/indexed-db/core').initDB>
 >;
+type CascadeAdmission =
+  | { kind: 'strict' }
+  | { kind: 'confirmed-library-deletion' }
+  | { kind: 'automatic-trash-cleanup'; candidate: MediaTrashAdmission };
 
 function usageKey(usage: Pick<MediaAssetProjectUsage, 'id' | 'kind'>): string {
   return `${usage.kind}:${usage.id}`;
@@ -124,29 +132,46 @@ export async function deleteMediaAssetWithProjectCascade(
   expectedUsage: readonly MediaAssetProjectUsage[],
   lifecyclePermit?: DurableAssetLifecyclePermit,
   projectRetainedOnly = false,
-  options: { confirmedLibraryDeletion?: boolean } = {}
+  options: {
+    confirmedLibraryDeletion?: boolean;
+    automaticTrashAdmission?: MediaTrashAdmission;
+    onCommitted?: () => void;
+  } = {}
 ): Promise<void> {
   const physicalDelete = buildPhysicalDeleteOperation([]);
   const scenarioIds = expectedUsage
     .filter((usage) => usage.kind === 'scenario')
     .map((usage) => usage.id)
     .sort();
+  let admission: CascadeAdmission = { kind: 'strict' };
+  if (!projectRetainedOnly && options.confirmedLibraryDeletion) {
+    admission = { kind: 'confirmed-library-deletion' };
+  } else if (
+    !projectRetainedOnly &&
+    options.automaticTrashAdmission !== undefined &&
+    expectedUsage.length === 0
+  ) {
+    admission = { kind: 'automatic-trash-cleanup', candidate: options.automaticTrashAdmission };
+  }
+  let committed = false;
   await withScenarioLocks(scenarioIds, () =>
     runWithIndexedDbMutation(async (db) => {
-      const commit = () =>
-        commitCascadeTransaction(
+      const commit = async () => {
+        committed = await commitCascadeTransaction(
           db,
           mediaId,
           expectedUsage,
           physicalDelete,
           undefined,
           projectRetainedOnly,
-          !projectRetainedOnly && options.confirmedLibraryDeletion === true
+          admission
         );
+      };
       if (projectRetainedOnly) await tryAssetResourceCleanup(commit);
       else await commit();
     })
   );
+  if (committed) options.onCommitted?.();
   if (physicalDelete.assetIds.length > 0)
     await completePhysicalDeleteOperation(physicalDelete, lifecyclePermit);
 }
@@ -210,15 +235,24 @@ async function loadCascadeGraph(
   tx: CascadeTransaction,
   mediaId: string,
   expectedSource: MediaDependencyTarget | undefined,
-  confirmedLibraryDeletion: boolean
+  admission: CascadeAdmission
 ) {
   const raw: unknown = await tx.objectStore(MEDIA_LIBRARY_STORE).get(mediaId);
-  const media = raw === undefined && expectedSource ? expectedSource : parseMediaLibraryEntry(raw);
+  const current = parseMediaLibraryEntry(raw);
+  if (
+    admission.kind === 'automatic-trash-cleanup' &&
+    (current?.lifecycle?.trashedAt !== admission.candidate.trashedAt ||
+      current.originalSaveId !== admission.candidate.originalSaveId)
+  )
+    throw new StaleMediaAssetDeletePreviewError();
+  const media = raw === undefined ? expectedSource : current;
   if (!media) throw new StaleMediaAssetDeletePreviewError();
   if (media.id !== mediaId) throw new MediaAssetDeletionBlockedError('source-unavailable');
   if (expectedSource && !sameMediaSource(media.source, expectedSource.source))
     throw new MediaAssetDeletionBlockedError('source-unavailable');
-  const matches = await readDeletionDependencyRows(tx, media);
+  const projectAssetAlias =
+    admission.kind === 'automatic-trash-cleanup' ? mediaProjectAssetKeyAlias(media) : undefined;
+  const matches = await createDeletionDependencyReader(tx)(media, projectAssetAlias);
   const { target, videos: rawVideo, children: rawChildren, reviews: rawReview } = matches;
   const children = requireVerifiedGraphEntries(
     rawChildren,
@@ -232,15 +266,30 @@ async function loadCascadeGraph(
   const rawScenario = await Promise.all(
     [...scenarioIds].map((id) => createScenarioProjectStore(tx).get(id))
   );
-  const videoIsUnrelated = confirmedLibraryDeletion
-    ? videoProjectIsUnrelatedForMediaDeletion
-    : videoEntryIsUnrelated;
+  const videoIsUnrelated =
+    admission.kind === 'confirmed-library-deletion'
+      ? videoProjectIsUnrelatedForMediaDeletion
+      : admission.kind === 'automatic-trash-cleanup'
+        ? videoProjectIsUnrelatedForAutomaticTrashCleanup
+        : videoEntryIsUnrelated;
+  const videoTarget = projectAssetAlias ? withProjectAssetKeyAlias(target) : target;
   const videos = requireVerifiedGraphEntries(
     rawVideo,
     parseVideoProjectEntry,
     'video-project',
-    (value) => videoIsUnrelated(value, target, scenarioChildIds)
+    (value) => videoIsUnrelated(value, videoTarget, scenarioChildIds)
   );
+  if (
+    projectAssetAlias &&
+    videos.some(
+      ({ project, history }) =>
+        videoHistoryUsesMedia(history?.sources ?? [], videoTarget, scenarioChildIds) ||
+        project.assets.some((asset) =>
+          videoSourceUsesMedia(asset.source, videoTarget, scenarioChildIds)
+        )
+    )
+  )
+    throw new StaleMediaAssetDeletePreviewError();
   const scenarios = requireVerifiedGraphEntries(
     rawScenario,
     parseScenarioProjectEntry,
@@ -372,8 +421,8 @@ async function commitCascadeTransaction(
   physicalDelete: PhysicalDelete,
   expectedSource?: MediaDependencyTarget,
   projectRetainedOnly = false,
-  confirmedLibraryDeletion = false
-): Promise<void> {
+  admission: CascadeAdmission = { kind: 'strict' }
+): Promise<boolean> {
   const tx = createStrictRecordingTransaction(db, [
     SYNC_CAPTURE_STORE,
     SYNC_OUTBOX_STORE,
@@ -416,9 +465,9 @@ async function commitCascadeTransaction(
         (await hasSyncedOriginal(tx, mediaId)))
     ) {
       await tx.done;
-      return;
+      return false;
     }
-    const graph = await loadCascadeGraph(tx, mediaId, expectedSource, confirmedLibraryDeletion);
+    const graph = await loadCascadeGraph(tx, mediaId, expectedSource, admission);
     const captureProfile = await readEnabledCaptureProfile(tx);
     const currentMedia = parseMediaLibraryEntry(
       await tx.objectStore(MEDIA_LIBRARY_STORE).get(mediaId)
@@ -470,6 +519,7 @@ async function commitCascadeTransaction(
       await captureDeletionInTransaction(tx, 'media', mediaId, 'local-edit', imageNativeRevision);
     }
     await tx.done;
+    return true;
   } catch (error) {
     try {
       tx.abort();

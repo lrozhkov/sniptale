@@ -26,7 +26,12 @@ import { getProjectAsset, getProjectExport } from '../projects/index';
 import { readAssetFile, parseAssetRef } from '../assets';
 import { getRecording } from '../recordings/index';
 import { getWebSnapshotPackageFile } from '../web-snapshots';
-import type { MediaLibraryEntry, MediaLibraryItem, MediaThumbnailEntry } from './contracts';
+import type {
+  MediaLibraryEntry,
+  MediaLibraryItem,
+  MediaThumbnailEntry,
+  MediaTrashAdmission,
+} from './contracts';
 import { parseDbEntries } from '../infrastructure/indexed-db/read-primitives';
 import {
   isCollectableProjectOriginal,
@@ -42,7 +47,10 @@ import {
 import type { MediaAssetProjectUsage } from './usage';
 import { deleteMediaAssetWithProjectCascade } from './delete-cascade';
 import { mediaHasPendingPublication } from './delete-cascade.sources';
-import { MediaAssetDeletionBlockedError } from './deletion-errors';
+import {
+  MediaAssetDeletionBlockedError,
+  StaleMediaAssetDeletePreviewError,
+} from './deletion-errors';
 import { readAssetReadyPublicationClaims } from '../assets/opfs-store';
 import {
   runWithDurableAssetLifecycleLock,
@@ -75,9 +83,10 @@ export class MediaLibraryDeleteError extends Error {
   constructor(
     public readonly assetId: string,
     public readonly stage: MediaLibraryDeleteFailureStage,
-    cause: unknown
+    cause: unknown,
+    public readonly logicalDeleteCommitted = false
   ) {
-    super(`Failed to delete media library asset ${assetId} during ${stage}.`, { cause });
+    super(`Failed to delete media library asset during ${stage}.`, { cause });
     this.name = 'MediaLibraryDeleteError';
   }
 }
@@ -316,9 +325,17 @@ export async function setMediaLibraryOriginalClaim(
 
 export async function deleteMediaLibraryAsset(
   assetId: string,
-  options: { expectedUsage?: readonly MediaAssetProjectUsage[]; projectRetainedOnly?: boolean } = {}
-): Promise<void> {
+  options: {
+    expectedUsage?: readonly MediaAssetProjectUsage[];
+    projectRetainedOnly?: boolean;
+    automaticTrashAdmission?: MediaTrashAdmission;
+  } = {}
+): Promise<boolean> {
   const db = await initDB();
+  let logicalDeleteCommitted = false;
+  const onCommitted = () => {
+    logicalDeleteCommitted = true;
+  };
   try {
     await runWithPersistenceMutationTransition(() =>
       runWithDurableAssetLifecycleLock(async (permit) => {
@@ -333,23 +350,44 @@ export async function deleteMediaLibraryAsset(
           claims.journals.some((journal) => mediaHasPendingPublication(journal, target))
         )
           throw new MediaAssetDeletionBlockedError('pending-publication');
+        if (
+          options.automaticTrashAdmission !== undefined &&
+          (entry?.lifecycle?.trashedAt !== options.automaticTrashAdmission.trashedAt ||
+            entry.originalSaveId !== options.automaticTrashAdmission.originalSaveId)
+        )
+          throw new StaleMediaAssetDeletePreviewError();
         if (!entry) return;
         const consumers = await listMediaAssetProjectUsage(assetId);
         if (options.projectRetainedOnly && consumers.length > 0) return;
-        if (consumers.length > 0 && !options.expectedUsage)
+        if (consumers.length > 0 && !options.expectedUsage) {
+          if (options.automaticTrashAdmission !== undefined)
+            throw new StaleMediaAssetDeletePreviewError();
           throw new Error('The media asset is still used by projects.');
+        }
         if (options.projectRetainedOnly) {
-          await deleteMediaAssetWithProjectCascade(assetId, [], permit, true);
+          await deleteMediaAssetWithProjectCascade(assetId, [], permit, true, { onCommitted });
         } else if (options.expectedUsage) {
           await deleteMediaAssetWithProjectCascade(assetId, options.expectedUsage, permit, false, {
             confirmedLibraryDeletion: true,
+            onCommitted,
+          });
+        } else if (options.automaticTrashAdmission !== undefined) {
+          await deleteMediaAssetWithProjectCascade(assetId, [], permit, false, {
+            automaticTrashAdmission: options.automaticTrashAdmission,
+            onCommitted,
           });
         } else {
-          await deleteMediaAssetWithProjectCascade(assetId, [], permit);
+          await deleteMediaAssetWithProjectCascade(assetId, [], permit, false, { onCommitted });
         }
       })
     );
   } catch (error) {
-    throw new MediaLibraryDeleteError(assetId, 'linked-source-cleanup', error);
+    throw new MediaLibraryDeleteError(
+      assetId,
+      'linked-source-cleanup',
+      error,
+      logicalDeleteCommitted
+    );
   }
+  return logicalDeleteCommitted;
 }

@@ -7,6 +7,7 @@ import {
   saveScreenshotMediaAsset,
   updateMediaLibraryEntry,
 } from '../../composition/persistence/media-library/index';
+import { MediaLibraryDeleteError } from '../../composition/persistence/media-library/index.library.ts';
 import {
   deleteRecording,
   saveRecording,
@@ -24,6 +25,7 @@ import { saveRecordingTelemetry } from '../../composition/persistence/recordings
 import type {
   MediaLibraryEntry,
   MediaLibraryItem,
+  MediaTrashAdmission,
   SaveScreenshotMediaAssetInput,
   SaveWebSnapshotMediaAssetInput,
 } from '../../composition/persistence/media-library/contracts';
@@ -198,8 +200,10 @@ export async function setMediaOriginalClaim(
 
 export async function deleteMediaLibraryAssetsBatchSafely(
   assetIds: string[],
-  expectedUsageById?: ReadonlyMap<string, readonly MediaAssetProjectUsage[]>
+  expectedUsageById?: ReadonlyMap<string, readonly MediaAssetProjectUsage[]>,
+  options?: { automaticTrashAdmission?: MediaTrashAdmission }
 ): Promise<void> {
+  const committedIds: string[] = [];
   try {
     await withMediaHubWriteGuard(translate('shared.mediaHub.deleteMediaBatchAction'), async () => {
       if (assetIds.some((id) => expectedUsageById?.get(id)?.some((usage) => usage.primary))) {
@@ -207,15 +211,27 @@ export async function deleteMediaLibraryAssetsBatchSafely(
       }
       for (const assetId of assetIds) {
         const expectedUsage = expectedUsageById?.get(assetId);
-        await deleteMediaLibraryAsset(
-          assetId,
-          expectedUsage === undefined ? {} : { expectedUsage }
-        );
+        const deleteOptions =
+          expectedUsage !== undefined
+            ? { expectedUsage }
+            : options?.automaticTrashAdmission !== undefined
+              ? { automaticTrashAdmission: options.automaticTrashAdmission }
+              : {};
+        try {
+          if (await deleteMediaLibraryAsset(assetId, deleteOptions)) committedIds.push(assetId);
+        } catch (error) {
+          if (error instanceof MediaLibraryDeleteError && error.logicalDeleteCommitted) {
+            committedIds.push(assetId);
+          }
+          throw error;
+        }
       }
     });
   } finally {
-    // A later item can fail after earlier commits. Always invalidate the visible list.
-    publishMediaHubLibraryChanged('delete', assetIds);
+    // A later item can fail after earlier commits, or physical cleanup can fail after IDB commit.
+    if (committedIds.length > 0) {
+      publishMediaHubLibraryChanged('delete', committedIds);
+    }
   }
 }
 

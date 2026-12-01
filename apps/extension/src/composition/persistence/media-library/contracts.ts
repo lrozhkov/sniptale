@@ -71,6 +71,12 @@ export interface MediaThumbnailEntry {
   height: number;
 }
 
+/** The Trash timestamp and source incarnation observed before automatic purge. */
+export interface MediaTrashAdmission {
+  trashedAt: number;
+  originalSaveId: string | undefined;
+}
+
 export interface MediaLibraryItem extends Omit<MediaLibraryEntry, 'blob'> {
   hasThumbnail: boolean;
 }
