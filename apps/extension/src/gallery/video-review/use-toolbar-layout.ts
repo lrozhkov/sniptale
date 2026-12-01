@@ -2,7 +2,10 @@ import { useLayoutEffect, useRef } from 'react';
 
 type ReviewToolbarLayoutOptions = {
   onViewportFoldedChange?: ((folded: boolean) => void) | undefined;
+  onInlineClockHiddenChange?: ((hidden: boolean) => void) | undefined;
 };
+
+type ToolbarTransportMode = 'full' | 'compact' | 'minimal';
 
 const OCCUPIED_ITEM_SELECTOR = [
   'button',
@@ -61,17 +64,20 @@ function getActiveElement(node: Node): Element | null {
   return root instanceof Document || root instanceof ShadowRoot ? root.activeElement : null;
 }
 
-/** Keeps transport centered by compacting destinations, folding viewport controls, then using two rows. */
+/** Keeps transport centered, compacting it before relaxing centering or breaking rows. */
 export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
   const ref = useRef<HTMLDivElement>(null);
   const onViewportFoldedChangeRef = useRef(options?.onViewportFoldedChange);
   onViewportFoldedChangeRef.current = options?.onViewportFoldedChange;
+  const onInlineClockHiddenChangeRef = useRef(options?.onInlineClockHiddenChange);
+  onInlineClockHiddenChangeRef.current = options?.onInlineClockHiddenChange;
 
   useLayoutEffect(() => {
     const toolbar = ref.current;
     if (!toolbar) return;
     let mounted = true;
     let lastReportedFolded: boolean | undefined;
+    let lastReportedInlineClockHidden: boolean | undefined;
 
     const getRegions = () =>
       Array.from(
@@ -155,6 +161,11 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
       else delete toolbar.dataset['viewportFolded'];
     };
 
+    const setTransportMode = (mode: ToolbarTransportMode) => {
+      if (mode === 'full') delete toolbar.dataset['transport'];
+      else toolbar.dataset['transport'] = mode;
+    };
+
     const measure = () => {
       if (!mounted) return;
       // Preserve representation while the viewport popover is open; re-evaluate after dismissal.
@@ -163,9 +174,13 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
       const previousFolded = toolbar.dataset['viewportFolded'] === 'true';
       const inlineViewport = toolbar.querySelector<HTMLElement>('[data-toolbar-viewport]');
       const viewportTrigger = toolbar.querySelector<HTMLElement>('[data-toolbar-viewport-trigger]');
+      const playToggle = toolbar.querySelector<HTMLElement>('[data-play-toggle]');
       const activeBefore = getActiveElement(toolbar);
       const focusedInline = !!(activeBefore && inlineViewport?.contains(activeBefore));
       const focusedTrigger = !!(activeBefore && viewportTrigger?.contains(activeBefore));
+      const focusedTransportNav = !!(
+        activeBefore instanceof Element && activeBefore.closest('[data-transport-nav]')
+      );
 
       syncLabelGhosts();
 
@@ -173,6 +188,8 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
       const priorities = [...new Set(buttons.map(effectivePriority))].sort((a, b) => a - b);
       const canFoldViewport = !!toolbar.querySelector('[data-toolbar-viewport-trigger]');
       const hasTrackTools = !!toolbar.querySelector('[data-review-track-tool]');
+      const hasTransportNav = !!toolbar.querySelector('[data-transport-nav]');
+      const hasTransportClock = !!toolbar.querySelector('[data-transport-clock]');
 
       const resetCaptions = () => {
         buttons.forEach((button) => delete button.dataset['captionHidden']);
@@ -217,19 +234,38 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
         return fitWithFold(true, true);
       };
 
-      // Stage 1: balanced (centered transport).
+      // Stage 1: balanced (centered full transport).
       toolbar.dataset['layout'] = 'balanced';
+      setTransportMode('full');
       let fitted = fitLayout();
 
-      // Stage 2: two-row (centered transport on row 1, leading + trailing on row 2).
-      if (!fitted) {
-        toolbar.dataset['layout'] = 'two-row';
+      // Move the clock out of the row before hiding the endpoint commands.
+      if (!fitted && hasTransportClock) {
+        setTransportMode('compact');
+        fitted = fitLayout();
+      }
+      if (!fitted && hasTransportNav) {
+        setTransportMode('minimal');
         fitted = fitLayout();
       }
 
-      // Stage 3: stacked narrow fallback when two-row still overflows.
+      // Relax exact centering only if the balanced row still cannot fit.
+      if (!fitted) {
+        toolbar.dataset['layout'] = 'single-row';
+        fitted = fitLayout();
+      }
+
+      // Stage 3: two-row (centered full transport on row 1, leading + trailing on row 2).
+      if (!fitted) {
+        toolbar.dataset['layout'] = 'two-row';
+        setTransportMode('full');
+        fitted = fitLayout();
+      }
+
+      // Stage 4: stacked narrow fallback when two-row still overflows.
       if (!fitted) {
         toolbar.dataset['layout'] = 'stacked';
+        setTransportMode('full');
         setViewportFolded(false);
         delete toolbar.dataset['compactTools'];
         updateAutosaveDivider();
@@ -240,6 +276,16 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
       ).length;
       toolbar.dataset['labels'] =
         hidden === 0 ? 'shown' : hidden === buttons.length ? 'hidden' : 'partial';
+
+      const finalTransport = toolbar.dataset['transport'];
+      if (
+        focusedTransportNav &&
+        finalTransport === 'minimal' &&
+        playToggle &&
+        !playToggle.hasAttribute('disabled')
+      ) {
+        playToggle.focus({ preventScroll: true });
+      }
 
       const finalFolded = toolbar.dataset['viewportFolded'] === 'true';
       if (finalFolded !== previousFolded) {
@@ -264,6 +310,11 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
       if (finalFolded !== lastReportedFolded) {
         lastReportedFolded = finalFolded;
         onViewportFoldedChangeRef.current?.(finalFolded);
+      }
+      const finalInlineClockHidden = finalTransport !== undefined && hasTransportClock;
+      if (finalInlineClockHidden !== lastReportedInlineClockHidden) {
+        lastReportedInlineClockHidden = finalInlineClockHidden;
+        onInlineClockHiddenChangeRef.current?.(finalInlineClockHidden);
       }
     };
 
@@ -303,12 +354,24 @@ export function useReviewToolbarLayout(options?: ReviewToolbarLayoutOptions) {
             !target ||
             target.closest(
               [
-                'svg,[data-toolbar-transport],.review-timeline-selection-actions',
+                'svg,.review-timeline-selection-actions',
                 '[data-ui="gallery.videoReview.noteHistoryTools"]',
               ].join(',')
             )
           )
             return false;
+          if (target.closest('[data-toolbar-transport]')) {
+            if (change.type === 'characterData')
+              return !!target.closest(
+                '[data-ui="gallery.videoReview.loopSummary"],.review-result-duration'
+              );
+            return [...change.addedNodes, ...change.removedNodes].some(
+              (node) =>
+                node instanceof Element &&
+                (node.matches(OCCUPIED_ITEM_SELECTOR) ||
+                  !!node.querySelector(OCCUPIED_ITEM_SELECTOR))
+            );
+          }
           if (change.type === 'characterData')
             return !!target.closest('[data-review-toolbar-label]');
           return [...change.addedNodes, ...change.removedNodes].some(

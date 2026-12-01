@@ -391,6 +391,29 @@
     display: none;
   }
 
+  /* Relax exact centering if the compact balanced row still cannot fit. */
+  .review-timeline-toolbar[data-layout='single-row'] {
+    grid-template-columns: minmax(0, auto) minmax(0, 1fr) minmax(0, auto);
+  }
+  .review-timeline-toolbar[data-layout='single-row'] [data-toolbar-side='leading'] {
+    justify-content: flex-start;
+  }
+  .review-timeline-toolbar[data-layout='single-row'] [data-toolbar-transport] {
+    gap: 4px;
+  }
+  .review-timeline-toolbar[data-transport='compact'] [data-toolbar-transport] {
+    gap: 2px;
+  }
+  .review-timeline-toolbar[data-transport='compact'] button[data-transport-nav] {
+    width: var(--review-toolbar-size) !important;
+    padding-inline: 0 !important;
+  }
+  .review-timeline-toolbar[data-transport='minimal'] [data-transport-nav],
+  .review-timeline-toolbar[data-transport='compact'] [data-transport-clock],
+  .review-timeline-toolbar[data-transport='minimal'] [data-transport-clock] {
+    display: none;
+  }
+
   /* Two-row layout: transport centered on row 1, leading + trailing anchored on row 2. */
   [data-ui='gallery.videoReview.timeline']:has(> .review-timeline-toolbar[data-layout='two-row']) {
     --review-stacked-timeline-floor: 200px;

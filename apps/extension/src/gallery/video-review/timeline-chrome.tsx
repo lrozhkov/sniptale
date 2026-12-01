@@ -298,14 +298,23 @@ export function ReviewToolbar(props: {
 }) {
   const [viewportFolded, setViewportFolded] = useState(false);
   const [viewportMenuOpen, setViewportMenuOpen] = useState(false);
+  const [inlineClockHidden, setInlineClockHidden] = useState(false);
   const handleViewportFoldedChange = useCallback((folded: boolean) => {
     setViewportFolded(folded);
     if (!folded) setViewportMenuOpen(false);
   }, []);
   const toolbar = useReviewToolbarLayout({
     onViewportFoldedChange: handleViewportFoldedChange,
+    onInlineClockHiddenChange: setInlineClockHidden,
   });
   const menuOpen = viewportFolded && viewportMenuOpen;
+  const playLabel = translate(
+    props.playing ? 'gallery.videoReview.pause' : 'gallery.videoReview.play'
+  );
+  const playHint =
+    inlineClockHidden && !props.playing && !props.playbackRange
+      ? `${playLabel}\n${playbackTime(props.time)} / ${playbackTime(props.duration)}`
+      : playLabel;
   return (
     <div
       ref={toolbar}
@@ -320,6 +329,7 @@ export function ReviewToolbar(props: {
       <div data-toolbar-transport className="flex shrink-0 items-center justify-center gap-1.5">
         <ReviewButton
           label={translate('gallery.videoReview.timelineStart')}
+          data-transport-nav="start"
           className={plain}
           disabled={Math.abs(props.time - props.navigation.start) < 0.0001}
           onClick={() => props.onNavigate(props.navigation.start)}
@@ -327,9 +337,8 @@ export function ReviewToolbar(props: {
           <SkipBack size={16} aria-hidden="true" />
         </ReviewButton>
         <ReviewButton
-          label={translate(
-            props.playing ? 'gallery.videoReview.pause' : 'gallery.videoReview.play'
-          )}
+          label={playLabel}
+          title={playHint}
           data-play-toggle=""
           data-playing={props.playing ? 'true' : 'false'}
           onClick={props.onPlay}
@@ -344,13 +353,17 @@ export function ReviewToolbar(props: {
         </ReviewButton>
         <ReviewButton
           label={translate('gallery.videoReview.timelineEnd')}
+          data-transport-nav="end"
           className={plain}
           disabled={Math.abs(props.time - props.navigation.end) < 0.0001}
           onClick={() => props.onNavigate(props.navigation.end)}
         >
           <SkipForward size={16} aria-hidden="true" />
         </ReviewButton>
-        <div className="flex h-8 min-w-0 items-center justify-center text-center">
+        <div
+          data-transport-clock={props.playbackRange ? undefined : ''}
+          className="flex h-8 min-w-0 items-center justify-center text-center"
+        >
           {props.playbackRange ? (
             <ReviewLoopSummary
               range={props.playbackRange}

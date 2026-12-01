@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { useReviewToolbarLayout } from './use-toolbar-layout';
 
-it('remeasures changed transport width but ignores clock text with unchanged geometry', async () => {
+it('remeasures structural range changes without a resize and ignores live clock text', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let frame: FrameRequestCallback | undefined;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -50,7 +50,7 @@ it('remeasures changed transport width but ignores clock text with unchanged geo
   const emitResize = () => {
     const entries: ResizeObserverEntry[] = [];
     for (const [target, before] of observed) {
-      const next = target.hasAttribute('data-toolbar-transport') ? (interval ? 260 : 150) : 500;
+      const next = target.hasAttribute('data-toolbar-transport') ? 150 : 500;
       if (next === before) continue;
       observed.set(target, next);
       entries.push({ target, contentRect: new DOMRect(0, 0, next, 32) } as ResizeObserverEntry);
@@ -76,17 +76,13 @@ it('remeasures changed transport width but ignores clock text with unchanged geo
     expect(frame).toBeUndefined();
     interval = true;
     await act(async () => root.render(<Toolbar />));
-    act(() => {
-      emitResize();
-      flushFrame();
-    });
-    expect(host.firstElementChild?.getAttribute('data-layout')).toBe('two-row');
+    expect(frame).toBeDefined();
+    act(flushFrame);
+    expect(host.firstElementChild?.getAttribute('data-layout')).toBe('single-row');
     interval = false;
     await act(async () => root.render(<Toolbar />));
-    act(() => {
-      emitResize();
-      flushFrame();
-    });
+    expect(frame).toBeDefined();
+    act(flushFrame);
     expect(host.firstElementChild?.getAttribute('data-layout')).toBe('balanced');
   } finally {
     await act(async () => root.unmount());
@@ -875,6 +871,169 @@ it('preserves caption compaction order and fold handoff with flex min-w-0 viewpo
     expect(toolbar.dataset['layout']).toBe('two-row');
     resize(700);
     expect(toolbar.dataset['layout']).toBe('stacked');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    width.mockRestore();
+    content.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('uses single-row compact transport before two-row, preserves focus, and recovers cleanly', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  let resizeCallback: ResizeObserverCallback | undefined;
+  let observedToolbar: Element | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe(target: Element) {
+        if (target.hasAttribute('data-test-toolbar')) observedToolbar = target;
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  let available = 1600;
+  const clockHiddenCalls: boolean[] = [];
+  const width = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(() => available);
+  const content = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      const toolbar = this.closest<HTMLElement>('[data-test-toolbar]') ?? this;
+      const layout = toolbar.dataset['layout'];
+      const transport = toolbar.dataset['transport'];
+      const folded = toolbar.dataset['viewportFolded'] === 'true';
+      const hiddenCount = toolbar.querySelectorAll('[data-caption-hidden]').length;
+      if (layout === 'two-row') return folded ? 680 : 800;
+      const sideBase = (folded ? 760 : 920) - hiddenCount * 40;
+      if (layout === 'balanced') {
+        return sideBase + (transport === 'minimal' ? 200 : transport === 'compact' ? 260 : 560);
+      }
+      const transportCost = transport === 'minimal' ? 40 : 280;
+      return sideBase + transportCost;
+    });
+
+  function Toolbar() {
+    const ref = useReviewToolbarLayout({
+      onInlineClockHiddenChange: (hidden) => clockHiddenCalls.push(hidden),
+    });
+    return (
+      <div ref={ref} data-test-toolbar="">
+        <div data-toolbar-side="leading">
+          <button type="button" data-review-track-tool="" data-toolbar-priority={6}>
+            <span data-review-toolbar-label>Cut</span>
+          </button>
+        </div>
+        <div data-toolbar-transport="">
+          <button type="button" data-transport-nav="start">
+            Start
+          </button>
+          <button type="button" data-play-toggle="">
+            Play
+          </button>
+          <button type="button" data-transport-nav="end">
+            End
+          </button>
+          <div data-transport-clock="">
+            <span>0:01.80 / 0:12.01</span>
+          </div>
+        </div>
+        <div data-toolbar-side="trailing">
+          <div data-toolbar-viewport="">
+            <input type="range" aria-label="Zoom" />
+          </div>
+          <div data-toolbar-viewport-trigger="">
+            <button type="button">Timeline zoom</button>
+          </div>
+          <div data-toolbar-utilities="">
+            <button type="button" data-toolbar-priority={3}>
+              <span data-review-toolbar-label>Notes</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const resize = (next: number) => {
+    available = next;
+    act(() => {
+      if (resizeCallback && observedToolbar) {
+        resizeCallback(
+          [
+            {
+              target: observedToolbar,
+              contentRect: new DOMRect(0, 0, next, 40),
+            } as ResizeObserverEntry,
+          ],
+          { observe() {}, unobserve() {}, disconnect() {} }
+        );
+      }
+    });
+  };
+
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<Toolbar />));
+    const toolbar = host.querySelector<HTMLElement>('[data-test-toolbar]')!;
+    const start = toolbar.querySelector<HTMLButtonElement>('[data-transport-nav="start"]')!;
+    const play = toolbar.querySelector<HTMLButtonElement>('[data-play-toggle]')!;
+
+    // Wide: balanced centered full transport.
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['transport']).toBeUndefined();
+    expect(clockHiddenCalls).toEqual([false]);
+
+    // Hide the inline clock and keep visible navigation focused.
+    start.focus();
+    expect(document.activeElement).toBe(start);
+    resize(1020);
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['transport']).toBe('compact');
+    expect(document.activeElement).toBe(start);
+    expect(clockHiddenCalls).toEqual([false, true]);
+
+    // Remove the endpoint buttons only when their narrower representation still cannot fit.
+    resize(920);
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['transport']).toBe('minimal');
+    expect(document.activeElement).toBe(play);
+    expect(clockHiddenCalls).toEqual([false, true]);
+
+    // Relax exact centering only once a compact balanced row no longer fits.
+    resize(780);
+    expect(toolbar.dataset['layout']).toBe('single-row');
+    expect(toolbar.dataset['transport']).toBe('minimal');
+    expect(clockHiddenCalls).toEqual([false, true]);
+
+    // True overflow falls back to two-row with full transport, then stacked.
+    resize(700);
+    expect(toolbar.dataset['layout']).toBe('two-row');
+    expect(toolbar.dataset['transport']).toBeUndefined();
+    expect(clockHiddenCalls).toEqual([false, true, false]);
+
+    resize(600);
+    expect(toolbar.dataset['layout']).toBe('stacked');
+    expect(toolbar.dataset['transport']).toBeUndefined();
+
+    // Clean recovery when width returns.
+    resize(1600);
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['transport']).toBeUndefined();
+    expect(clockHiddenCalls).toEqual([false, true, false]);
   } finally {
     await act(async () => root.unmount());
     host.remove();

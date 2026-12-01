@@ -549,3 +549,193 @@ it('updates the clock from presented frames without a root render and rejects st
     vi.unstubAllGlobals();
   }
 });
+
+it('exposes paused elapsed/total in Play hint only when inline clock hides and ignores ticks', async () => {
+  const { ReviewPlaybackPresentationClockContext } = await import('./playback-presentation-clock');
+  const { createReviewPlaybackPresentationClock } =
+    await import('./playback-presentation-clock.test-support');
+  const { ReviewTimelineHints } = await import('./timeline-hints');
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.useFakeTimers();
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    callback(0);
+    return 0;
+  });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
+  let resizeCallback: ResizeObserverCallback | undefined;
+  let observedToolbar: Element | undefined;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: ResizeObserverCallback) {
+        resizeCallback = callback;
+      }
+      observe(target: Element) {
+        if (target.matches('[data-ui="gallery.videoReview.toolbar"]')) observedToolbar = target;
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+  );
+  let available = 1400;
+  const width = vi
+    .spyOn(HTMLElement.prototype, 'clientWidth', 'get')
+    .mockImplementation(() => available);
+  const content = vi
+    .spyOn(HTMLElement.prototype, 'scrollWidth', 'get')
+    .mockImplementation(function (this: HTMLElement) {
+      const toolbar = this.closest<HTMLElement>('[data-ui="gallery.videoReview.toolbar"]') ?? this;
+      const layout = toolbar.dataset['layout'];
+      const transport = toolbar.dataset['transport'];
+      if (layout === 'balanced') return transport ? 850 : 1200;
+      if (layout === 'single-row') {
+        if (transport === 'minimal') return 820;
+        return 1080;
+      }
+      return 700;
+    });
+  let playing = false;
+  let renders = 0;
+  const clock = createReviewPlaybackPresentationClock(() => playing);
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const root = createRoot(host);
+
+  function View(props: {
+    time: number;
+    playing: boolean;
+    playbackRange?: { start: number; end: number } | null;
+    resultDuration?: number;
+  }) {
+    renders += 1;
+    return (
+      <div data-ui="gallery.videoReview.timeline">
+        <ReviewTimelineHints />
+        <ReviewToolbar
+          time={props.time}
+          duration={12.01}
+          playing={props.playing}
+          playbackRange={props.playbackRange}
+          {...(props.resultDuration !== undefined ? { resultDuration: props.resultDuration } : {})}
+          onClearPlaybackRange={vi.fn()}
+          onPlay={vi.fn()}
+          onNavigate={vi.fn()}
+          onZoom={vi.fn()}
+          zoom={1}
+          navigation={{ start: 0, end: 12.01 }}
+        />
+      </div>
+    );
+  }
+
+  const renderView = (props: Parameters<typeof View>[0]) =>
+    act(() =>
+      root.render(
+        <ReviewPlaybackPresentationClockContext.Provider value={clock}>
+          <View {...props} />
+        </ReviewPlaybackPresentationClockContext.Provider>
+      )
+    );
+
+  const resize = (next: number) => {
+    available = next;
+    act(() => {
+      if (resizeCallback && observedToolbar) {
+        resizeCallback(
+          [
+            {
+              target: observedToolbar,
+              contentRect: new DOMRect(0, 0, next, 40),
+            } as ResizeObserverEntry,
+          ],
+          { observe() {}, unobserve() {}, disconnect() {} }
+        );
+      }
+    });
+  };
+
+  try {
+    // Wide mode: inline clock visible, Play hint has only the action label.
+    renderView({ time: 1.8, playing: false, resultDuration: 9.5 });
+    const toolbar = host.querySelector<HTMLElement>('[data-ui="gallery.videoReview.toolbar"]')!;
+    const play = toolbar.querySelector<HTMLButtonElement>('[data-play-toggle]')!;
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['transport']).toBeUndefined();
+    expect(play.getAttribute('aria-label')).toBe('gallery.videoReview.play');
+    expect(play.getAttribute('title')).toBe('gallery.videoReview.play');
+    expect(toolbar.querySelector('[data-transport-clock] .review-playback-clock')).not.toBeNull();
+    expect(toolbar.querySelector('.review-result-duration')).not.toBeNull();
+
+    // Minimal compact transport: paused Play hint exposes elapsed/total on focus.
+    resize(860);
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['transport']).toBe('compact');
+    expect(play.getAttribute('aria-label')).toBe('gallery.videoReview.play');
+    expect(play.getAttribute('title')).toBe('gallery.videoReview.play\n0:01.80 / 0:12.01');
+    expect(toolbar.querySelector('.review-result-duration')).not.toBeNull();
+
+    act(() => {
+      play.focus();
+      play.dispatchEvent(new FocusEvent('focusin', { bubbles: true }));
+      vi.advanceTimersByTime(500);
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'gallery.videoReview.play\n0:01.80 / 0:12.01'
+    );
+
+    // Playback starts: time hint disappears and playback ticks do not rerender or update tooltip.
+    playing = true;
+    renderView({ time: 1.8, playing: true, resultDuration: 9.5 });
+    await act(async () => Promise.resolve());
+    expect(play.getAttribute('aria-label')).toBe('gallery.videoReview.pause');
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'gallery.videoReview.pause'
+    );
+    const rendersWhilePlaying = renders;
+    clock.publish(3.25);
+    clock.publish(5.6);
+    expect(renders).toBe(rendersWhilePlaying);
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['transport']).toBe('compact');
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'gallery.videoReview.pause'
+    );
+
+    // Pause again: Play hint resumes with updated paused timestamp.
+    playing = false;
+    renderView({ time: 5.6, playing: false, resultDuration: 9.5 });
+    await act(async () => Promise.resolve());
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'gallery.videoReview.play\n0:05.60 / 0:12.01'
+    );
+
+    // Active playback range preserves range summary + clear without adding a Play time hint.
+    renderView({ time: 5.6, playing: false, playbackRange: { start: 1, end: 2 } });
+    await act(async () => Promise.resolve());
+    expect(toolbar.querySelector('[data-ui="gallery.videoReview.loopSummary"]')).not.toBeNull();
+    expect(
+      toolbar.querySelector('[aria-label="gallery.videoReview.clearPlaybackRange"]')
+    ).not.toBeNull();
+    expect(toolbar.querySelector('[data-transport-clock]')).toBeNull();
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'gallery.videoReview.play'
+    );
+
+    // Width recovery restores full transport and removes time hint.
+    renderView({ time: 5.6, playing: false, resultDuration: 9.5 });
+    resize(1400);
+    await act(async () => Promise.resolve());
+    expect(toolbar.dataset['layout']).toBe('balanced');
+    expect(toolbar.dataset['transport']).toBeUndefined();
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      'gallery.videoReview.play'
+    );
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+    width.mockRestore();
+    content.mockRestore();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
