@@ -392,7 +392,25 @@ export async function buildMediaHubBackupExportPlanFromLibraryV6(
     },
     roots: [...media, ...effects, ...scenarioProjects, ...videoProjects],
   });
-  return { ...plan, omittedRootCount };
+  const explicitRootKeys =
+    options.scope === 'selected'
+      ? new Set([
+          ...(options.selected?.mediaAssetIds ?? []).map((id) =>
+            `media:library-item:${id}`.toLocaleLowerCase('en-US')
+          ),
+          ...(options.selected?.scenarioProjectIds ?? []).map((id) =>
+            `scenario-project:${id}`.toLocaleLowerCase('en-US')
+          ),
+          ...(options.selected?.videoProjectIds ?? []).map((id) =>
+            `video-project:${id}`.toLocaleLowerCase('en-US')
+          ),
+        ])
+      : undefined;
+  return {
+    ...plan,
+    ...(explicitRootKeys ? { explicitRootKeys } : {}),
+    omittedRootCount,
+  };
 }
 
 async function coveredProjectMedia(

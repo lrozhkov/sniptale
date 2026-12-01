@@ -5,9 +5,17 @@ import {
 } from '../storage';
 import type { GuideProject } from '@sniptale/runtime-contracts/scenario/types/guide';
 import { parseDbEntries } from '../../infrastructure/indexed-db/read-primitives';
-import { parseScenarioProjectEntry, parseScenarioProjectSummary } from '../read-guards';
-import type { ScenarioProjectSummary } from '../../../../features/scenario/contracts/types/project';
+import {
+  parseScenarioCatalogueHead,
+  parseScenarioProjectEntry,
+  parseScenarioProjectSummary,
+} from '../read-guards';
+import type {
+  ScenarioCatalogueSummary,
+  ScenarioProjectSummary,
+} from '../../../../features/scenario/contracts/types/project';
 import { initDB } from '../../infrastructure/indexed-db/core';
+import { SCENARIO_PROJECTS_STORE } from '../../infrastructure/indexed-db/core.stores';
 import type {
   ScenarioProjectEntry,
   ScenarioProjectSnapshot,
@@ -79,6 +87,14 @@ export async function readCommittedScenarioCurrentDocument(
 ): Promise<Pick<ScenarioProjectEntry, 'project' | 'lifecycle' | 'workspaceRevision'> | undefined> {
   const db = await initDB();
   return parseScenarioProjectEntry(await getScenarioStoredCurrentDocument(db, id)) ?? undefined;
+}
+
+/** Lists the committed Scenario heads for the Gallery catalogue. */
+export async function listCommittedScenarioCatalogue(): Promise<ScenarioCatalogueSummary[]> {
+  const db = await initDB();
+  return parseDbEntries(await db.getAll(SCENARIO_PROJECTS_STORE), parseScenarioCatalogueHead)
+    .filter((project) => project.purpose !== 'step-template')
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export interface ScenarioProjectListOptions {

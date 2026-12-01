@@ -10,7 +10,7 @@ import type {
   GallerySelectionController,
   GallerySurfaceController,
 } from './controller-types';
-import { isGalleryMediaItem, type GalleryItem } from '../items';
+import { isGalleryMediaItem, isGalleryScenarioItem, type GalleryItem } from '../items';
 import { isImageKind } from '../ui';
 import { createSecureRandomUuid } from '@sniptale/platform/security/secure-random-id';
 import { useRef } from 'react';
@@ -155,8 +155,14 @@ function buildGalleryAppActionsResult(args: {
           args.readPreviewState
         )(target, withBusy),
       openInEditor: (item) => {
+        if (isGalleryScenarioItem(item)) {
+          void withBusy(async () => {
+            await openInEditor(item);
+          });
+          return;
+        }
         if (!isGalleryMediaItem(item) || !isImageKind(item.kind)) {
-          openInEditor(item);
+          void openInEditor(item);
           return;
         }
         if (

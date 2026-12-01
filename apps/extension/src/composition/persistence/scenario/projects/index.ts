@@ -2,6 +2,7 @@ export {
   deleteScenarioProject,
   getScenarioProject,
   getScenarioProjectEntry,
+  listCommittedScenarioCatalogue,
   listScenarioProjectEntries,
   listScenarioProjects,
   readCommittedScenarioCurrentDocument,

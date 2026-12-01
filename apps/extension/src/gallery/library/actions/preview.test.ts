@@ -3,7 +3,12 @@ import { createRemoteRootGalleryItem } from '../items/adapters';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createClosePreviewAction, createSaveMetadataAction, resetPreviewChanges } from './preview';
+import {
+  createClosePreviewAction,
+  createSaveMetadataAction,
+  openInEditor,
+  resetPreviewChanges,
+} from './preview';
 import {
   createNavigatePreviewAction,
   createPreviewNavigationCoordinator,
@@ -43,6 +48,33 @@ vi.mock('../../../composition/persistence/scenario/store/public', async (importO
   >()),
   updateScenarioProjectRecordMetadata: updateScenarioProjectRecordMetadataMock,
 }));
+
+const scenarioViewing = vi.hoisted(() => ({ read: vi.fn(), open: vi.fn() }));
+vi.mock('../../../composition/persistence/scenario/projects/viewing', async (original) => ({
+  ...(await original<
+    typeof import('../../../composition/persistence/scenario/projects/viewing')
+  >()),
+  readScenarioViewingSnapshot: scenarioViewing.read,
+}));
+vi.mock('../../../platform/navigation/extension-pages/index', async (original) => ({
+  ...(await original<typeof import('../../../platform/navigation/extension-pages/index')>()),
+  openScenarioEditorPage: scenarioViewing.open,
+}));
+
+it('opens the latest active revision of an unresolved Scenario', async () => {
+  const saved = createScenarioItem();
+  const item = {
+    ...saved,
+    project: { ...saved.project, availability: 'pending' as const, workspaceRevision: 7 },
+  };
+  scenarioViewing.read.mockResolvedValueOnce(null).mockResolvedValueOnce({ revision: 8 });
+
+  await expect(openInEditor(item)).rejects.toThrow();
+  expect(scenarioViewing.open).not.toHaveBeenCalled();
+  await openInEditor(item);
+  expect(scenarioViewing.read).toHaveBeenCalledWith(item.entityId);
+  expect(scenarioViewing.open).toHaveBeenCalledExactlyOnceWith(item.entityId);
+});
 
 beforeEach(() => {
   vi.clearAllMocks();

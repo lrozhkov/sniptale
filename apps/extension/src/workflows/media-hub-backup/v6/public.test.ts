@@ -12,6 +12,10 @@ const io = vi.hoisted(() => ({
   backfill: vi.fn(),
   recover: vi.fn(),
   pick: vi.fn(),
+  warn: vi.fn(),
+}));
+vi.mock('@sniptale/platform/observability/logger', () => ({
+  createLogger: () => ({ warn: io.warn }),
 }));
 vi.mock('../../../composition/persistence/scenario/library-publication', () => ({
   backfillScenarioLibraryAssets: io.backfill,
@@ -43,6 +47,13 @@ import {
   exportVideoProjectPackage,
   inspectLocalMediaHubBackup,
 } from './public';
+import {
+  installPersistenceLockManagerForTests,
+  isActivePersistenceMutationTransitionPermit,
+  isPersistenceMutationTransitionHeld,
+  runWithPersistentDataErasureBarrier,
+} from '../../../composition/persistence/infrastructure/mutation-barrier';
+import { BackupSnapshotCleanupError } from './shared-object-export';
 beforeEach(() => {
   vi.clearAllMocks();
   io.active = false;
@@ -81,10 +92,20 @@ it('reports screenshot omissions in the Library summary and only after a success
     },
   };
   io.inventory.mockResolvedValue(plan);
+  const missingRoot = { rootKind: 'media', rootId: 'missing-screenshot' };
+  io.needsPreparation.mockResolvedValueOnce(true);
+  io.inventory.mockImplementationOnce(async (_options, admission) => {
+    await expect(admission.prepareRoot(missingRoot)).rejects.toThrow(
+      'Native backup resources are unavailable.'
+    );
+    return plan;
+  });
   await expect(inspectLocalMediaHubBackup()).resolves.toMatchObject({
     omittedRootCount: 2,
     assetCount: 1,
   });
+  expect(io.needsPreparation).toHaveBeenCalledExactlyOnceWith(missingRoot, 'backup');
+  expect(io.prepare).not.toHaveBeenCalled();
   expect(io.recover).not.toHaveBeenCalled();
   const onOmittedRoots = vi.fn();
   io.write.mockRejectedValueOnce(new Error('Write refused'));
@@ -272,4 +293,187 @@ it('honors cancellation during readonly readiness without a second preparation o
   expect(io.prepare).not.toHaveBeenCalled();
   expect(io.write).not.toHaveBeenCalled();
   expect(io.abort).toHaveBeenCalledOnce();
+});
+
+it('counts early and late omissions in Library backups and keeps strict exports fail-fast', async () => {
+  io.inventory.mockResolvedValue({
+    omittedRootCount: 1,
+    roots: [],
+    manifest: { totals: { bytes: 10, rootsByProfile: {} } },
+  });
+  io.write.mockImplementationOnce(async (args: { onOmittedRoots?: (count: number) => void }) => {
+    expect(args).toMatchObject({ allowPartialLibraryBackup: true });
+    args.onOmittedRoots?.(2);
+  });
+  const onOmittedRoots = vi.fn();
+  await exportMediaHubBackup({}, { onOmittedRoots });
+  expect(onOmittedRoots).toHaveBeenCalledExactlyOnceWith(3);
+
+  io.write.mockClear();
+  io.write.mockResolvedValue(undefined);
+  await exportMediaHubBackup({}, { requirePreparedNative: true, onOmittedRoots });
+  await exportMediaHubBackup({}, { requireSelected: true, onOmittedRoots });
+  await exportScenarioProjectPackage('scenario-1', { onOmittedRoots });
+  await exportVideoProjectPackage('video-1', { onOmittedRoots });
+  await exportMediaHubBackup({});
+  for (const [callArgs] of io.write.mock.calls) {
+    expect(callArgs.allowPartialLibraryBackup).toBeUndefined();
+  }
+});
+
+it('holds one persistence transition from inventory through partial archive export', async () => {
+  const observed: string[] = [];
+  let capturedPermit: unknown;
+  io.pick.mockImplementationOnce(async () => {
+    observed.push(`pick:${isPersistenceMutationTransitionHeld()}`);
+    return { abort: io.abort };
+  });
+  io.inventory.mockImplementationOnce(async () => {
+    observed.push(`inventory:${isPersistenceMutationTransitionHeld()}`);
+    return {
+      omittedRootCount: 0,
+      roots: [],
+      manifest: { totals: { bytes: 0, rootsByProfile: {} } },
+    };
+  });
+  io.write.mockImplementationOnce(async (args: { persistenceTransitionPermit?: unknown }) => {
+    capturedPermit = args.persistenceTransitionPermit;
+    observed.push(
+      `write:${isPersistenceMutationTransitionHeld()}:${isActivePersistenceMutationTransitionPermit(capturedPermit)}`
+    );
+  });
+
+  await exportMediaHubBackup({}, { onOmittedRoots: vi.fn() });
+
+  expect(observed).toEqual(['pick:false', 'inventory:true', 'write:true:true']);
+  expect(isPersistenceMutationTransitionHeld()).toBe(false);
+  expect(isActivePersistenceMutationTransitionPermit(capturedPermit)).toBe(false);
+
+  // Strict exports do not acquire the partial-backup transition admission in public.ts.
+  io.write.mockClear();
+  io.inventory.mockImplementationOnce(async () => {
+    expect(isPersistenceMutationTransitionHeld()).toBe(false);
+    return {
+      omittedRootCount: 0,
+      roots: [],
+      manifest: { totals: { bytes: 0, rootsByProfile: {} } },
+    };
+  });
+  io.write.mockImplementationOnce(async (args: { persistenceTransitionPermit?: unknown }) => {
+    expect(isPersistenceMutationTransitionHeld()).toBe(false);
+    expect(args.persistenceTransitionPermit).toBeUndefined();
+  });
+  await exportMediaHubBackup({}, { requireSelected: true, onOmittedRoots: vi.fn() });
+});
+
+it('keeps local partial admission readonly under active permit without worker IPC', async () => {
+  const missingRoot = { rootKind: 'media', rootId: 'missing-local' };
+  const healthyRoot = { rootKind: 'media', rootId: 'healthy-local' };
+  io.prepare.mockImplementation(async () => {
+    await runWithPersistentDataErasureBarrier(async () => undefined);
+  });
+  io.needsPreparation.mockImplementation(
+    async (root: { rootId: string }) => root.rootId === 'missing-local'
+  );
+  io.inventory.mockImplementationOnce(async (_options, admission) => {
+    expect(isPersistenceMutationTransitionHeld()).toBe(true);
+    let omittedRootCount = 0;
+    try {
+      await admission.prepareRoot(missingRoot);
+    } catch {
+      omittedRootCount += 1;
+    }
+    await admission.prepareRoot(healthyRoot);
+    return {
+      omittedRootCount,
+      roots: [healthyRoot],
+      manifest: { totals: { bytes: 1, rootsByProfile: {} } },
+    };
+  });
+  io.write.mockImplementationOnce(
+    async (args: { persistenceTransitionPermit?: unknown; plan: { roots: unknown[] } }) => {
+      expect(isActivePersistenceMutationTransitionPermit(args.persistenceTransitionPermit)).toBe(
+        true
+      );
+      expect(args.plan.roots).toEqual([healthyRoot]);
+    }
+  );
+  const onOmittedRoots = vi.fn();
+  try {
+    const outcome = await Promise.race([
+      exportMediaHubBackup({}, { onOmittedRoots }).then(() => 'completed' as const),
+      new Promise<'deadlock'>((resolve) => setTimeout(() => resolve('deadlock'), 150)),
+    ]);
+    expect(outcome).toBe('completed');
+    expect(io.prepare).not.toHaveBeenCalled();
+    expect(io.needsPreparation).toHaveBeenCalledTimes(2);
+    expect(io.needsPreparation).toHaveBeenNthCalledWith(1, missingRoot, 'backup');
+    expect(io.needsPreparation).toHaveBeenNthCalledWith(2, healthyRoot, 'backup');
+    expect(onOmittedRoots).toHaveBeenCalledExactlyOnceWith(1);
+    expect(io.abort).not.toHaveBeenCalled();
+    expect(isPersistenceMutationTransitionHeld()).toBe(false);
+  } finally {
+    installPersistenceLockManagerForTests(null);
+  }
+});
+
+it('completes partial backup with count and warning on post-close cleanup fault', async () => {
+  io.inventory.mockResolvedValueOnce({
+    omittedRootCount: 1,
+    roots: [],
+    manifest: { totals: { bytes: 10, rootsByProfile: {} } },
+  });
+  io.write.mockImplementationOnce(async (args: { onOmittedRoots?: (count: number) => void }) => {
+    args.onOmittedRoots?.(2);
+    throw new BackupSnapshotCleanupError([new Error('secret-file-id.png OPFS remove failed')]);
+  });
+  const onOmittedRoots = vi.fn();
+  await expect(exportMediaHubBackup({}, { onOmittedRoots })).resolves.toBeUndefined();
+  expect(io.abort).not.toHaveBeenCalled();
+  expect(onOmittedRoots).toHaveBeenCalledExactlyOnceWith(3);
+  expect(io.warn).toHaveBeenCalledExactlyOnceWith('backup-snapshot-cleanup-deferred', {
+    failureCount: 1,
+  });
+  expect(isPersistenceMutationTransitionHeld()).toBe(false);
+
+  // Destination/cancellation errors and strict exports still reject and abort the sink.
+  io.warn.mockClear();
+  const primaryError = new AggregateError(
+    [new Error('Disk full'), new Error('OPFS remove failed')],
+    'Media backup export cleanup failed.',
+    { cause: new Error('Disk full') }
+  );
+  io.inventory.mockResolvedValueOnce({
+    omittedRootCount: 0,
+    roots: [],
+    manifest: { totals: { bytes: 10, rootsByProfile: {} } },
+  });
+  io.write.mockRejectedValueOnce(primaryError);
+  await expect(exportMediaHubBackup({}, { onOmittedRoots: vi.fn() })).rejects.toBe(primaryError);
+  expect(io.abort).toHaveBeenCalledOnce();
+  expect(io.warn).not.toHaveBeenCalled();
+
+  io.abort.mockClear();
+  const cancelError = new DOMException('Cancelled.', 'AbortError');
+  io.inventory.mockResolvedValueOnce({
+    omittedRootCount: 0,
+    roots: [],
+    manifest: { totals: { bytes: 10, rootsByProfile: {} } },
+  });
+  io.write.mockRejectedValueOnce(cancelError);
+  await expect(exportMediaHubBackup({}, { onOmittedRoots: vi.fn() })).rejects.toBe(cancelError);
+  expect(io.abort).toHaveBeenCalledOnce();
+  expect(io.warn).not.toHaveBeenCalled();
+
+  io.abort.mockClear();
+  io.inventory.mockResolvedValueOnce({
+    omittedRootCount: 0,
+    roots: [],
+    manifest: { totals: { bytes: 10, rootsByProfile: {} } },
+  });
+  io.write.mockRejectedValueOnce(new BackupSnapshotCleanupError([new Error('Strict cleanup')]));
+  await expect(
+    exportMediaHubBackup({}, { requireSelected: true, onOmittedRoots: vi.fn() })
+  ).rejects.toBeInstanceOf(BackupSnapshotCleanupError);
+  expect(io.warn).not.toHaveBeenCalled();
 });

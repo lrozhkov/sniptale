@@ -4,7 +4,12 @@ import { createElement } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createController, createMediaItem, runBusyAction } from './test-support/index';
+import {
+  createController,
+  createMediaItem,
+  createScenarioItem,
+  runBusyAction,
+} from './test-support/index';
 import { useGalleryAppActions } from './useGalleryAppActions';
 
 const actionMocks = vi.hoisted(() => ({
@@ -213,6 +218,31 @@ describe('useGalleryAppActions', () => {
     expect(actionMocks.openInEditorMock).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'asset-3' })
     );
+  });
+
+  it('keeps the Scenario open request inside the Gallery action until admission settles', async () => {
+    vi.clearAllMocks();
+    prepareActionFactoryMocks();
+    const runner = vi.fn(runBusyAction);
+    actionMocks.createBusyActionRunnerMock.mockReturnValue(runner);
+    const item = createScenarioItem();
+    const { controller } = createController({ previewItem: item });
+    const admission = Promise.withResolvers<void>();
+    actionMocks.openInEditorMock.mockReturnValueOnce(admission.promise);
+    const actions = renderActions(controller);
+
+    actions.preview.openInEditor(item);
+
+    expect(runner).toHaveBeenCalledOnce();
+    expect(actionMocks.openInEditorMock).toHaveBeenCalledExactlyOnceWith(item);
+    const complete = vi.fn();
+    const action = runner.mock.results[0]?.value;
+    void action?.then(complete);
+    await Promise.resolve();
+    expect(complete).not.toHaveBeenCalled();
+    admission.resolve();
+    await action;
+    expect(complete).toHaveBeenCalledOnce();
   });
 
   it('opens the selected original project picker and refuses a stale selection', () => {

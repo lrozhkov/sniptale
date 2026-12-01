@@ -4,7 +4,7 @@ import type { VideoWorkspaceSummary } from '../../../composition/persistence/rev
 import type { ImageWorkspaceProjectSummary } from '../../../composition/persistence/image-workspaces/read';
 import type { MediaLibraryItem } from '../../../composition/persistence/media-library/contracts';
 import type { VideoProjectListItem } from '../../../features/media-hub/video-project-list-items';
-import type { ScenarioProjectSummary } from '../../../features/scenario/contracts/types/project';
+import type { ScenarioCatalogueSummary } from '../../../features/scenario/contracts/types/project';
 import type { ScenarioExportEntry } from '@sniptale/runtime-contracts/scenario/types/session';
 import type {
   GalleryItem,
@@ -20,13 +20,13 @@ import type { AggregatePresentationEntry } from '../../../composition/persistenc
 import { serializeAggregateRef } from '../../../composition/persistence/aggregate-presentations';
 
 function resolveLifecycle(
-  lifecycle: ScenarioProjectSummary['lifecycle'] | VideoProjectListItem['lifecycle'],
+  lifecycle: ScenarioCatalogueSummary['lifecycle'] | VideoProjectListItem['lifecycle'],
   updatedAt: number
 ): LibraryLifecycle {
   return lifecycle ?? { savedAt: updatedAt, storageClass: 'library' as const, updatedAt };
 }
 
-export function createScenarioGalleryItem(project: ScenarioProjectSummary): GalleryScenarioItem {
+export function createScenarioGalleryItem(project: ScenarioCatalogueSummary): GalleryScenarioItem {
   return {
     createdAt: project.createdAt,
     entityId: project.id,
@@ -52,7 +52,7 @@ export function createScenarioGalleryItem(project: ScenarioProjectSummary): Gall
 }
 
 export function createScenarioExportGalleryItem(
-  project: ScenarioProjectSummary,
+  project: ScenarioCatalogueSummary,
   exportEntry: ScenarioExportEntry
 ): GalleryScenarioExportItem {
   return {
@@ -152,7 +152,7 @@ export function createGalleryItems(args: {
   quickEditProjects?: VideoWorkspaceSummary[];
   presentations?: AggregatePresentationEntry[];
   scenarioExportsByProjectId: Map<string, ScenarioExportEntry[]>;
-  scenarioProjects: ScenarioProjectSummary[];
+  scenarioProjects: ScenarioCatalogueSummary[];
   thumbnailIds: Set<string>;
   videoProjects: VideoProjectListItem[];
 }): GalleryItem[] {

@@ -46,6 +46,7 @@ import {
   deleteScenarioProject,
   getScenarioProject,
   getScenarioProjectEntry,
+  listCommittedScenarioCatalogue,
   listScenarioProjects,
   readCommittedScenarioCurrentDocument,
   readCommittedScenarioProjectEntry,
@@ -260,6 +261,39 @@ it('returns raw scenario project entries for restore ownership checks', async ()
   await expect(getScenarioProjectEntry('project-raw')).resolves.toEqual(committed);
   expect(recoverStandaloneAssetPublications).toHaveBeenCalledOnce();
   expect(dbGetMock).toHaveBeenCalledWith('scenario_projects', 'project-raw');
+});
+
+it('lists card metadata with pending documents using only committed heads', async () => {
+  const valid = createProjectRecord('guide', 'Guide', 10, 20);
+  dbGetAllMock.mockResolvedValueOnce([
+    {
+      ...valid,
+      historyFormatVersion: 3,
+      project: { ...valid.project, items: [{ unitId: 'guide:unknown', revision: 1 }] },
+    },
+    {
+      ...valid,
+      workspaceRevision: -1,
+      updatedAt: 30,
+      id: 'invalid',
+      project: { ...valid.project, id: 'invalid' },
+    },
+    {
+      ...valid,
+      id: 'template',
+      project: { ...valid.project, id: 'template', purpose: 'step-template' },
+    },
+    { id: 'broken' },
+  ]);
+  const { recoverStandaloneAssetPublications } = await import('../../assets');
+
+  const result = await listCommittedScenarioCatalogue();
+  expect(result).toMatchObject([
+    { id: 'invalid', availability: 'invalid' },
+    { id: 'guide', name: 'Guide', availability: 'pending', workspaceRevision: 1 },
+  ]);
+  expect(dbGetAllMock).toHaveBeenCalledExactlyOnceWith('scenario_projects');
+  expect(recoverStandaloneAssetPublications).not.toHaveBeenCalled();
 });
 
 it('reads the committed current document without recovering publications', async () => {

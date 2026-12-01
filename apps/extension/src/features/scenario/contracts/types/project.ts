@@ -22,6 +22,11 @@ export interface ScenarioProjectSummary {
   availability: 'available' | 'unsupported' | 'invalid';
 }
 
+/** Library metadata that can precede committed document validation. */
+export type ScenarioCatalogueSummary = Omit<ScenarioProjectSummary, 'availability'> & {
+  availability: ScenarioProjectSummary['availability'] | 'pending';
+};
+
 export interface ScenarioRecentStep {
   id: string;
   metadata?: {

@@ -2,7 +2,11 @@ import { ProductActionButton } from '@sniptale/ui/product-modal/actions';
 import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import { canOpenGalleryProject, usesGalleryImagePresentation } from '../items/types';
-import { getGalleryProjectSummary } from '../ui/project-presentation';
+import {
+  getGalleryProjectSummary,
+  useGalleryProjectOpenAvailability,
+} from '../ui/project-presentation';
+import { isGalleryScenarioPending } from '../items/scenario-document';
 import { translate } from '../../../platform/i18n';
 import { getControlIconButtonClassName } from '@sniptale/ui/control-language';
 import {
@@ -234,7 +238,7 @@ export function PreviewMetadataCards({ item }: Pick<PreviewPanelProps, 'item'>) 
         value={getGalleryItemKindLabel(item.kind)}
       />
       {isGalleryScenarioItem(item) &&
-      item.project.availability === 'available' &&
+      (item.project.availability === 'available' || isGalleryScenarioPending(item)) &&
       item.lifecycle?.trashedAt === undefined ? null : getGalleryProjectSummary(item) ? (
         <div className={previewMetadataCardClassName}>
           <dt>{translate('gallery.preview.projectMedia')}</dt>
@@ -562,13 +566,17 @@ function getPreviewPrimaryActionLabel(item: PreviewPanelProps['item']) {
     }
     if (isImageKind(item.kind)) return 'gallery.preview.openInEditor';
   }
-  return canOpenGalleryProject(item) ? 'gallery.preview.openInEditor' : null;
+  return canOpenGalleryProject(item) ||
+    (isGalleryScenarioPending(item) && item.lifecycle?.trashedAt === undefined)
+    ? 'gallery.preview.openInEditor'
+    : null;
 }
 
 function PreviewPrimaryActions(
   props: PreviewPanelProps & { onReview?: (projectId?: string) => void }
 ) {
   const { item, onEdit, onReview } = props;
+  const available = useGalleryProjectOpenAvailability(item);
   const primaryLabel = getPreviewPrimaryActionLabel(item);
   const imageId =
     isGalleryMediaItem(item) && isImageKind(item.kind) ? (item.entityId ?? item.id) : null;
@@ -598,6 +606,7 @@ function PreviewPrimaryActions(
               tone="secondary"
               type="button"
               onClick={onEdit}
+              disabled={isGalleryScenarioPending(item) && !available}
               className={previewActionButtonClassName}
             >
               <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />

@@ -4,14 +4,19 @@ import {
   ensureScenarioHtmlArtifactAvailable,
 } from '../../../workflows/sync-transfer/editing-admission';
 import { renameQuickEditProject } from '../../../workflows/media-hub/trash';
-import { canOpenGalleryProject, usesGalleryImagePresentation } from '../items/types';
+import {
+  canOpenGalleryProject,
+  usesGalleryImagePresentation,
+  type GalleryScenarioItem,
+} from '../items/types';
+import { isGalleryScenarioPending } from '../items/scenario-document';
+import { openGalleryScenarioRevision } from './scenario-open';
 import { browserTabs } from '@sniptale/platform/browser/tabs';
 import { getMediaAssetBlob } from '../../../composition/persistence/media-library/index.library.ts';
 import type { MediaLibraryEntry } from '../../../composition/persistence/media-library/contracts';
 import { buildEditorUrl } from '../../../platform/navigation/extension-pages/editor';
 import {
   openGalleryPage,
-  openScenarioEditorPage,
   openVideoEditorPage,
   openWebSnapshotViewerPage,
 } from '../../../platform/navigation/extension-pages/index';
@@ -29,6 +34,7 @@ import { isImageKind } from '../ui';
 import {
   copyImageBlob,
   createMissingBlobError,
+  createGalleryUserFacingActionError,
   downloadBlob,
   type GalleryBusyAction,
 } from './shared';
@@ -80,8 +86,9 @@ export function openInEditor(item: GalleryItem) {
   }
 
   if (isGalleryScenarioItem(item)) {
-    if (!canOpenGalleryProject(item)) return;
-    void openScenarioEditorPage(item.entityId);
+    if (item.lifecycle?.trashedAt !== undefined) return;
+    if (canOpenGalleryProject(item) || isGalleryScenarioPending(item))
+      return openCommittedScenarioInEditor(item);
     return;
   }
 
@@ -92,6 +99,11 @@ export function openInEditor(item: GalleryItem) {
   }
 
   if (isGalleryMediaItem(item)) openMediaInEditor(item);
+}
+
+async function openCommittedScenarioInEditor(item: GalleryScenarioItem) {
+  if (!(await openGalleryScenarioRevision(item.entityId, undefined)))
+    throw createGalleryUserFacingActionError(translate('gallery.preview.projectUnavailable'));
 }
 
 /** Media routes create recording projects or open the matching asset editor. */
