@@ -103,6 +103,7 @@ describe('raster mounted session authority', () => {
       Object.assign(target.identity, candidate.metadata);
       return true;
     });
+    session.updateSettings({ brushSize: 1 });
     const stroke = async (x: number) => {
       session.setTool('brush');
       expect(session.beginGesture({ x, y: 0.5 })).toBe(true);
@@ -127,6 +128,16 @@ describe('raster mounted session authority', () => {
       'decode',
       'encode',
     ]);
+    session.dispose();
+  });
+  it('does not encode a stroke that leaves accepted pixels unchanged', async () => {
+    const { session, adapter, compute } = setup();
+    session.setTool('brush');
+    session.updateSettings({ color: '#ffffff' });
+    expect(session.beginGesture({ x: 0.5, y: 0.5 })).toBe(true);
+    await session.endGesture({ x: 0.5, y: 0.5 });
+    expect(vi.mocked(compute.run).mock.calls.map(([command]) => command.kind)).toEqual(['decode']);
+    expect(adapter.publish).not.toHaveBeenCalled();
     session.dispose();
   });
   it('releases the decoded plane when leaving raster editing on the same target', async () => {

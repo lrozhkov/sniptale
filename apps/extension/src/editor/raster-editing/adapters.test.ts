@@ -137,6 +137,32 @@ it('reuses the published filter pixels when a native layer is prepared again', a
   expect(object._filteredEl).toBe(published);
 });
 
+it('projects committed brush pixels without loading or serializing the bitmap as another PNG', async () => {
+  const { adapter, object, commitNative } = setup();
+  const target = adapter.resolve()!;
+  const { width, height } = target.geometry;
+  const load = vi.spyOn(FabricImage, 'fromURL');
+  const encode = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL');
+  const color = new Uint8ClampedArray(width * height * 4);
+  color.set([10, 20, 30, 255]);
+  expect(
+    await adapter.publish(
+      target,
+      { metadata: target.metadata, visibleFullDataUrl: source },
+      undefined,
+      undefined,
+      { width, height, color, visibility: null, key: null }
+    )
+  ).toBe(true);
+  const rendered = object.getElement() as HTMLCanvasElement;
+  expect([...rendered.getContext('2d')!.getImageData(0, 0, 1, 1).data]).toEqual([10, 20, 30, 255]);
+  expect(object.getSrc()).toBe(source);
+  expect(object.getSrc(true)).toBe(source);
+  expect(load).not.toHaveBeenCalled();
+  expect(encode).not.toHaveBeenCalled();
+  expect(commitNative).toHaveBeenCalledOnce();
+});
+
 it('previews a native adjustment from the accepted bitmap without decoding its data URL', async () => {
   const { adapter, object } = setup();
   const original = object.getElement() as HTMLCanvasElement;

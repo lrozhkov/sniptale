@@ -32,6 +32,8 @@ import {
   createEditorRasterMetadata,
   RasterImageResourceLimitError,
 } from './image-state';
+import { prepareRasterPixelSource, setRasterPixelSource } from './pixel-projection';
+import type { RasterPixelData } from './pixels';
 
 export type RasterTarget = {
   identity: FabricObject;
@@ -467,7 +469,8 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
       target: RasterTarget,
       candidate: RasterPublication,
       signal?: AbortSignal,
-      observeReplacement?: BackgroundRasterCandidate['observeReplacement']
+      observeReplacement?: BackgroundRasterCandidate['observeReplacement'],
+      pixels?: RasterPixelData
     ): Promise<boolean> {
       if (!isCurrent(target)) return false;
       if (target.kind === 'background') {
@@ -478,11 +481,10 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
           { ...(signal ? { signal } : {}) }
         );
       }
-      const prepared = await prepareRasterSource(
-        candidate,
-        target.identity.sniptaleEffects ?? [],
-        signal
-      );
+      const effects = target.identity.sniptaleEffects ?? [];
+      const prepared = pixels
+        ? await prepareRasterPixelSource(pixels, effects, signal)
+        : await prepareRasterSource(candidate, effects, signal);
       try {
         if (!isCurrent(target) || signal?.aborted || !isEditorRasterObject(target.identity))
           return false;
@@ -495,6 +497,8 @@ export function createRasterTargetAdapter(options: RasterTargetAdapterOptions) {
         image.filters = [];
         delete image._filteredEl;
         image.setElement(original, { width: crop.width, height: crop.height });
+        // The worker has already encoded the accepted source. Reuse it for serialization.
+        if (pixels) setRasterPixelSource(image, candidate.visibleFullDataUrl);
         image.filters = prepared.filters;
         if (filtered) {
           const effects = prepared.sniptaleEffects ?? [];

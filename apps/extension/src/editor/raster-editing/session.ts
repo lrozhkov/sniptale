@@ -13,6 +13,7 @@ import {
 import type { PixelBounds, SelectionMask, SourcePoint } from './contracts';
 import { rasterCropBounds } from './coordinates';
 import { fitRasterCropRatio, transformRasterCrop, type RasterCropAction } from './crop';
+import { hasRasterPixelChange } from './pixel-history';
 import { composeRasterPixels, composeRasterRegion, type RasterPixelData } from './pixels';
 import {
   combineSelection,
@@ -337,7 +338,8 @@ export function createRasterSession(options: {
         expected,
         value.candidate,
         signal,
-        observePublicationReplacement(expected, revision, value.candidate, receipt)
+        observePublicationReplacement(expected, revision, value.candidate, receipt),
+        strokePlanes
       );
     } catch (error) {
       if (!disposed && generation === revision && target === expected) {
@@ -703,7 +705,10 @@ export function createRasterSession(options: {
     try {
       if (draft.stroke && draft.pixels && abort) {
         const preview = draft.stroke.finish();
-        if (!preview.strokeBounds) {
+        if (
+          !preview.strokeBounds ||
+          !hasRasterPixelChange(draft.pixels, preview.planes, preview.strokeBounds)
+        ) {
           presentation.clear();
           presentation.selection(draft.target, selected);
           emit({ busy: false });
