@@ -1,7 +1,7 @@
 import {
   DEFAULT_WINDOW_HEADER,
   isWindowHeaderFavicon,
-  type WindowHeader,
+  type WindowHeaderPresentation,
 } from '@sniptale/runtime-contracts/window-header';
 import type {
   BrowserFrameState,
@@ -160,7 +160,7 @@ export function normalizeEditorFrameSettings(
 /** Project image settings projected into the shared, renderer-neutral header contract. */
 export function resolveEditorWindowHeader(
   frame: Partial<BrowserFrameState> | null | undefined
-): WindowHeader {
+): WindowHeaderPresentation {
   const faviconEnabled = frame?.faviconEnabled ?? false;
   const faviconDataUrl = frame?.faviconDataUrl;
   return {
@@ -170,6 +170,9 @@ export function resolveEditorWindowHeader(
     title: (frame?.title ?? '').slice(0, 512).replace(/[\uD800-\uDFFF]/gu, ''),
     url: (frame?.url ?? '').slice(0, 2048).replace(/[\uD800-\uDFFF]/gu, ''),
     faviconEnabled,
+    ...(frame?.scaleMode === 'auto' || frame?.scaleMode === 'original'
+      ? { scaleMode: frame.scaleMode }
+      : {}),
     ...(faviconEnabled && (frame?.faviconSource === 'site' || frame?.faviconSource === 'file')
       ? { faviconSource: frame.faviconSource }
       : {}),

@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import type { BrowserFrameState } from '../../../features/editor/document/types';
 import { translate } from '../../../platform/i18n';
 import { toast } from '@sniptale/ui/product-feedback/toast-service';
@@ -13,19 +14,63 @@ import {
 } from './workspace-color-action';
 import type { SidebarActionArgs } from './types';
 
-function createBrowserFrameSyncAction(
+function useBrowserFrameSyncAction(
   args: SidebarActionArgs,
   controller: ReturnType<typeof useEditorController>
 ) {
+  const pending = useRef<{
+    sessionId: string | null;
+    sourceLayerId: string | undefined;
+    browserFrame: BrowserFrameState;
+    updates: Partial<BrowserFrameState>;
+    completion: ReturnType<typeof Promise.withResolvers<void>>;
+  } | null>(null);
   return async (updates: Partial<BrowserFrameState>) => {
-    const { enabled, ...draft } = updates;
-    if (enabled === false) {
+    if (updates.enabled === false) {
+      pending.current = null;
       await controller.removeBrowserFrame();
       return;
     }
-    const next = { ...useEditorStore.getState().browserFrame, ...draft };
-    if (enabled === true || next.enabled) await controller.applyBrowserFrame(next);
-    else args.setBrowserFrame(next);
+    const { sessionId, layers, browserFrame } = useEditorStore.getState();
+    const sourceLayerId = layers.find((layer) => layer.type === 'source-image')?.id;
+    const previous = pending.current;
+    // The controller can supersede an in-flight render. Carry its edits into the replacement.
+    const batch =
+      previous?.sessionId === sessionId &&
+      previous.sourceLayerId === sourceLayerId &&
+      previous.browserFrame === browserFrame
+        ? previous
+        : {
+            sessionId,
+            sourceLayerId,
+            browserFrame,
+            updates: {},
+            completion: Promise.withResolvers<void>(),
+          };
+    const requested = { ...batch.updates, ...updates };
+    batch.updates = requested;
+    pending.current = batch;
+    const { enabled, ...draft } = requested;
+    const next = { ...browserFrame, ...draft };
+    const apply = async () => {
+      if (enabled === true || next.enabled) await controller.applyBrowserFrame(next);
+      else args.setBrowserFrame(next);
+    };
+    const finish = () => {
+      if (batch.updates !== requested) return false;
+      if (pending.current === batch) pending.current = null;
+      return true;
+    };
+    // Effects started by an earlier edit must wait for the merged header to publish.
+    void apply().then(
+      () => {
+        if (finish()) batch.completion.resolve();
+      },
+      (error: unknown) => {
+        if (finish()) batch.completion.reject(error);
+      }
+    );
+    return batch.completion.promise;
   };
 }
 
@@ -39,7 +84,7 @@ export function useEditorInspectorSidebarActions(args: SidebarActionArgs, hasIma
     controller,
     selectionSettingsEnabled,
   });
-  const syncBrowserFrame = createBrowserFrameSyncAction(args, controller);
+  const syncBrowserFrame = useBrowserFrameSyncAction(args, controller);
 
   const patchStep = (patch: Parameters<typeof args.updateStepSettings>[0]) => {
     if (args.selection.selectedObjectType === 'step') {

@@ -316,9 +316,18 @@ afterEach(async () => {
 
 it('publishes document, history, cursor, redo and every byte owner in one native transaction', async () => {
   const checkpoint = history();
+  const firstDocument = document('First');
+  firstDocument.browserFrame = {
+    canvasMode: 'resize',
+    contentMode: 'push-down',
+    faviconDataUrl: null,
+    scaleMode: 'original',
+    title: 'Page',
+    url: 'https://example.test',
+  };
   const saved = await commitImageWorkspace({
     aggregateId: 'image',
-    document: document('First'),
+    document: firstDocument,
     history: checkpoint,
     expectedRevision: 0,
     requireExistingRoot: true,
@@ -329,7 +338,7 @@ it('publishes document, history, cursor, redo and every byte owner in one native
   expect(stored?.history?.version).toBe(2);
   expect(io.write.mock.calls.filter(([blob]) => blob.type === 'application/json')).toHaveLength(1);
   const opened = await readImageWorkspace('image');
-  expect(opened?.document).toEqual(document('First'));
+  expect(opened?.document).toEqual(firstDocument);
   expect(opened?.history).toEqual(checkpoint);
   const owners: unknown[] = await database().getAll('asset_owners');
   expect(owners).toHaveLength(imageWorkspaceAssetBindings(stored!).length);

@@ -7,6 +7,84 @@ import {
 } from '@sniptale/runtime-contracts/window-header';
 
 describe('window artwork', () => {
+  it.each([18, 48, 280, 479, 480, 1920])(
+    'renders the original template at %s px without invalid bounds',
+    (width) => {
+      for (const kind of ['browser', 'application'] as const) {
+        const svg = composeWindowHeaderSvg(
+          {
+            ...DEFAULT_WINDOW_HEADER,
+            kind,
+            scaleMode: 'original',
+            title: 'Title',
+            url: 'example.test',
+          },
+          { width, height: 60 }
+        );
+        const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+        const height = kind === 'browser' ? 86 : 32;
+        expect(doc.querySelector('parsererror')).toBeNull();
+        expect(doc.documentElement.getAttribute('viewBox')).toBe(`0 0 ${width} ${height}`);
+        expect(doc.documentElement.getAttribute('height')).toBe(String(height));
+        expect(svg).not.toMatch(/(?:width|height)="-/u);
+      }
+    }
+  );
+  it.each([
+    ['windows', 'path[d="M-5 0H5"]', 'right', 152],
+    ['macos', 'circle[fill="#ff5f57"]', 'left', 76],
+    ['linux', 'circle[fill="#deddda"]', 'right', 238],
+  ] as const)(
+    'leaves room for %s controls on a narrow browser header',
+    (style, control, side, edge) => {
+      const svg = composeWindowHeaderSvg(
+        {
+          ...DEFAULT_WINDOW_HEADER,
+          style,
+          scaleMode: 'original',
+          title: 'A long browser tab title',
+        },
+        { width: 280, height: 180 }
+      );
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+      const title = doc.querySelector('svg svg');
+      expect(doc.querySelector(control)).not.toBeNull();
+      expect(title?.textContent).toBe('A long browser tab title');
+      const left = Number(title?.getAttribute('x'));
+      if (side === 'left') expect(left).toBeGreaterThan(edge);
+      else expect(left + Number(title?.getAttribute('width'))).toBeLessThan(edge);
+    }
+  );
+  it.each(['windows', 'macos', 'linux'] as const)(
+    'keeps a readable title as %s controls gain room',
+    (style) => {
+      for (const width of [
+        71, 72, 82, 116, 145, 146, 151, 152, 168, 179, 180, 181, 185, 186, 237, 238, 259, 260,
+      ]) {
+        for (const kind of ['browser', 'application'] as const) {
+          const svg = composeWindowHeaderSvg(
+            {
+              ...DEFAULT_WINDOW_HEADER,
+              kind,
+              style,
+              scaleMode: 'original',
+              title: 'Document title',
+            },
+            { width, height: 180 }
+          );
+          const doc = new DOMParser().parseFromString(svg, 'image/svg+xml');
+          const title = doc.querySelector('svg svg');
+          expect(title?.textContent, `${kind} at ${width}px`).toBe('Document title');
+          const minimumWidth =
+            kind === 'browser' ? Math.min(72, width - 38) : Math.min(80, width - 16);
+          expect(
+            Number(title?.getAttribute('width')),
+            `${kind} at ${width}px`
+          ).toBeGreaterThanOrEqual(minimumWidth);
+        }
+      }
+    }
+  );
   it('embeds fonts and escapes project text without remote resources', () => {
     const svg = composeWindowHeaderSvg(
       { ...DEFAULT_WINDOW_HEADER, title: '<script>"&', url: 'https://example.test/?x=<script>' },

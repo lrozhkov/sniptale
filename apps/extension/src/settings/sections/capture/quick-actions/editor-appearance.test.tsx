@@ -223,6 +223,22 @@ async function uploadIcon(file: File) {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
 }
+it('saves the chosen original scale while editing other header fields', async () => {
+  await click('settings.quickActions.appearanceHeader');
+  expect(
+    container.querySelector<HTMLSelectElement>('[aria-label="windowHeader.scale"]')?.value
+  ).toBe('auto');
+  await field('windowHeader.scale', 'original');
+  await click('windowHeader.application');
+  await click('windowHeader.dark');
+  await click('common.actions.save');
+  const saved = mocks.persist.mock.calls[0]?.[0] as QuickAction[];
+  expect(saved[0]?.appearance?.header).toMatchObject({
+    kind: 'application',
+    theme: 'dark',
+    scaleMode: 'original',
+  });
+});
 it('edits explicit header sources and a local icon without losing the accepted draft', async () => {
   await click('settings.quickActions.appearanceHeader');
   await field('settings.quickActions.appearanceTitleSource', 'static');

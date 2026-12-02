@@ -1,6 +1,9 @@
 import type { QuickActionAppearance } from '../../contracts/quick-action-appearance';
 import { FULL_PAGE_QUALITY_ABSOLUTE_LIMITS as limits } from '../../contracts/full-page-capture';
-import { windowHeaderGeometry, type WindowHeader } from '@sniptale/runtime-contracts/window-header';
+import {
+  windowHeaderGeometry,
+  type WindowHeaderPresentation,
+} from '@sniptale/runtime-contracts/window-header';
 
 export interface QuickActionAppearanceMetadata {
   title?: string;
@@ -11,7 +14,7 @@ export interface QuickActionAppearanceMetadata {
 export function resolveQuickActionHeader(
   appearance: QuickActionAppearance,
   metadata: QuickActionAppearanceMetadata
-): WindowHeader | null {
+): WindowHeaderPresentation | null {
   if (!appearance.header) return null;
   const { faviconDataUrl: _icon, faviconSource: _source, ...header } = appearance.header;
   return {

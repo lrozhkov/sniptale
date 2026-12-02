@@ -197,8 +197,10 @@ function parseBrowserFrame(
   if (value === undefined) return undefined;
   if (!isRecord(value)) return null;
   const favicon = value['favicon'] === null ? null : parsePointer(value['favicon']);
+  const scaleMode = value['scaleMode'];
   if (
     (favicon === null && value['favicon'] !== null) ||
+    (scaleMode !== undefined && scaleMode !== 'auto' && scaleMode !== 'original') ||
     !isString(value['title']) ||
     !isString(value['url']) ||
     !(value['canvasMode'] === 'resize' || value['canvasMode'] === 'keep-size') ||
@@ -227,6 +229,7 @@ function parseBrowserFrame(
     ...(value['enabled'] === undefined ? {} : { enabled: value['enabled'] }),
     ...(value['appearance'] === undefined ? {} : { appearance: value['appearance'] }),
     ...(value['kind'] === undefined ? {} : { kind: value['kind'] }),
+    ...(scaleMode === undefined ? {} : { scaleMode }),
     ...(value['style'] === undefined ? {} : { style: value['style'] }),
     ...(value['theme'] === undefined ? {} : { theme: value['theme'] }),
     ...(value['faviconEnabled'] === undefined ? {} : { faviconEnabled: value['faviconEnabled'] }),

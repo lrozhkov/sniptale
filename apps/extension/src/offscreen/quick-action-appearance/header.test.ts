@@ -50,6 +50,21 @@ it('renders local artwork and does not acquire a favicon without explicit enable
   expect(draw).toHaveBeenCalledOnce();
   expect(revoke).toHaveBeenCalledWith('blob:header');
 });
+it.each([
+  ['auto', { width: 280, height: 180 }, 18],
+  ['original', { width: 280, height: 180 }, 86],
+  ['original', { width: 1800, height: 1440 }, 86],
+] as const)('rasterizes %s at the expected height for %j', async (scaleMode, source, height) => {
+  vi.mocked(HTMLCanvasElement.prototype.toDataURL).mockImplementation(function (
+    this: HTMLCanvasElement
+  ) {
+    expect({ width: this.width, height: this.height }).toEqual({ width: source.width, height });
+    return raster;
+  });
+  await expect(
+    renderQuickActionHeader({ header: { ...DEFAULT_WINDOW_HEADER, scaleMode }, source })
+  ).resolves.toEqual({ dataUrl: raster });
+});
 it('omits unavailable favicon and still completes the configured header', async () => {
   mocks.favicon.mockRejectedValue(new Error('unavailable'));
   await expect(

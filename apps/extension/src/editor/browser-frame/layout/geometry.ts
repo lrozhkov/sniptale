@@ -80,11 +80,15 @@ function resolveInitialCanvasSize(
 ) {
   const { frame, preserveCanvasSize } = input;
   const reserveCanvasHeader = hasBrowserFrame && input.browserFrame.canvasMode === 'resize';
+  const minimumHeight =
+    hasBrowserFrame && input.browserFrame.scaleMode === 'original'
+      ? frame.paddingTop + headerHeight + MIN_CANVAS_SIZE + frame.paddingBottom
+      : MIN_CANVAS_SIZE;
 
   return {
     height:
       preserveCanvasSize && input.canvas
-        ? roundSize(input.canvas.height)
+        ? roundSize(Math.max(input.canvas.height, minimumHeight))
         : roundSize(
             frame.paddingTop +
               source.height +

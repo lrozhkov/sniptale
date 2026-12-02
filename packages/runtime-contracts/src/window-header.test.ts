@@ -1,6 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_WINDOW_HEADER, parseWindowHeader, windowHeaderGeometry } from './window-header';
 
+it.each([
+  ['browser', 'windows', 86],
+  ['application', 'windows', 32],
+  ['application', 'macos', 28],
+  ['application', 'linux', 46],
+] as const)('uses the original height for %s on %s', (kind, style, height) => {
+  for (const source of [
+    { width: 120, height: 75 },
+    { width: 3840, height: 2160 },
+  ]) {
+    expect(windowHeaderGeometry({ kind, style, scaleMode: 'original' }, source)).toEqual({
+      width: source.width,
+      layoutWidth: source.width,
+      height,
+      scale: 1,
+    });
+  }
+});
+
 describe('window header project contract', () => {
   it('admits each appearance and rejects remote favicon references', () => {
     for (const kind of ['browser', 'application'])
