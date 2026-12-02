@@ -147,12 +147,14 @@ export function TourTextPresentation({
     <div className="tour-text-field">
       {inherit && (
         <ToggleField
+          presentation="segments"
           disabled={disabled}
           label={t('scenario.editor.tourUseCentralStyle')}
-          value={value === null}
-          onChange={() =>
+          value={value !== null}
+          choiceLabels={[t('scenario.editor.fromTour'), t('scenario.editor.customStyle')]}
+          onChange={(custom) =>
             onChange(
-              value ? null : { ...effective, surface: effective.surface ?? TOUR_HINT_SURFACE }
+              custom ? { ...effective, surface: effective.surface ?? TOUR_HINT_SURFACE } : null
             )
           }
         />

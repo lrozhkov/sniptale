@@ -5,7 +5,11 @@ import { expect, type Locator, type Page, type TestInfo } from '@playwright/test
 import { createTranslator } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
-import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
+import {
+  stateOption,
+  openVisualHarness,
+  createPageIssueCollector,
+} from './scenario-editor-visual.helpers';
 
 /** Five seconds of real PCM exercise decoding without microphone permissions or mocked play(). */
 function narrationWav(seconds = 5) {
@@ -193,12 +197,8 @@ for (const [locale, theme, viewport] of [
       .click();
     await importTourMusic(panel, t('scenario.editor.tourMusic'));
     await expect(panel.locator('.tour-audio-binding')).toContainText('Music.wav');
-    await expect(
-      panel.getByRole('switch', { name: t('scenario.editor.tourMusicLoop'), exact: true })
-    ).toBeChecked();
-    await expect(
-      panel.getByRole('switch', { name: t('scenario.editor.tourMusicDucking'), exact: true })
-    ).toBeChecked();
+    await expect(stateOption(panel, t('scenario.editor.tourMusicLoop'), true)).toBeChecked();
+    await expect(stateOption(panel, t('scenario.editor.tourMusicDucking'), true)).toBeChecked();
     await expect(numericControl(panel, t('scenario.editor.tourMusicLevel'))).toHaveValue('25');
     await panel
       .getByRole('button', { name: t('scenario.editor.tourMusicRemove'), exact: true })

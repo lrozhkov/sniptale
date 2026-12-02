@@ -83,6 +83,7 @@ This index lists current active documents and their authority.
 - [Properties](design/properties.md)
 - [Responsive](design/responsive.md)
 - [Runtime](design/runtime.md)
+- [Scenario editor](design/scenario-editor.md)
 - [Selection](design/selection.md)
 - [Selection filters](design/selection-filters.md)
 - [Specialized](design/specialized.md)

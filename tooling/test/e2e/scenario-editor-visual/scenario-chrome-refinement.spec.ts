@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { createTranslator } from '../support/catalog-fixture';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { stateOption, openVisualHarness } from './scenario-editor-visual.helpers';
 
 for (const { locale, theme, viewport } of [
   { locale: 'ru', theme: 'light', viewport: { width: 1280, height: 800 } },
@@ -73,16 +73,27 @@ for (const { locale, theme, viewport } of [
     const style = right.getByRole('tab', { name: t('scenario.editor.appearance'), exact: true });
     await style.click();
     await expectAdaptiveHeading();
-    const fill = right.getByRole('switch', {
-      name: t('scenario.editor.tourMarkerFill'),
-      exact: true,
-    });
-    const localStyle = right.getByRole('switch', {
+    const markerStyle = right.getByRole('radiogroup', {
       name: t('scenario.editor.tourMarkerInherit'),
       exact: true,
     });
-    await localStyle.click();
-    await fill.click();
+    await expect
+      .poll(() =>
+        markerStyle.getByRole('radio').evaluateAll((buttons) =>
+          buttons.map((button) => {
+            const text = document.createRange();
+            text.selectNodeContents(button);
+            return text.getClientRects().length;
+          })
+        )
+      )
+      .toEqual([1, 1]);
+    await stateOption(
+      right,
+      t('scenario.editor.tourMarkerInherit'),
+      t('scenario.editor.customStyle')
+    ).click();
+    await stateOption(right, t('scenario.editor.tourMarkerFill'), true).click();
     const color = right.locator('[data-ui="shared.ui.color-selector.picker-trigger"]').first();
     await color.click();
     const picker = page.locator('[data-ui="shared.ui.color-selector.picker"]');

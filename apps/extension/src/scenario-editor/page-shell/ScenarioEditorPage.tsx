@@ -7,6 +7,7 @@ import { TourHtmlExport } from './tour/export';
 import { ContentToolbarButton } from '@sniptale/ui/content-toolbar';
 import { BookOpen, MousePointerClick } from 'lucide-react';
 import { TourWorkspace } from './tour/workspace';
+import type { TourSelection } from './tour/selection';
 import type {
   GuideImageImportPlacement,
   GuideImageImportSource,
@@ -59,8 +60,9 @@ function ScenarioEditorPage() {
   const locale = useAppLocale();
   const t = useMemo(() => createTranslator(locale), [locale]);
   const state = useGuidePageState();
-  const panels = useGuidePanels();
   const [representation, setRepresentation] = useState<'guide' | 'tour'>('guide');
+  const panels = useGuidePanels(representation);
+  const [tourSelection, setTourSelection] = useState<{ projectId: string; value: TourSelection }>();
   const imageEditor = useGuideImageEditorMode(state.images);
   const { project, status, editingLocked: disabled } = state;
   const reader = useGuideReaderMode(state.sealEdit);
@@ -185,6 +187,10 @@ function ScenarioEditorPage() {
             applyNarration: state.applyNarration,
           }}
           initialSlideId={imageEditor.returnSlideId}
+          selectionMemory={{
+            selection: tourSelection?.projectId === project.id ? tourSelection.value : null,
+            remember: (value) => setTourSelection({ projectId: project.id, value }),
+          }}
           onEditImage={(slideId) => {
             state.sealEdit();
             imageEditor.openTour(slideId);
@@ -377,6 +383,9 @@ function ScenarioHeader({
       appearanceActive={panels.rightOpen && panels.rightScope === 'document'}
       onPreview={reader.open}
       previewRef={reader.trigger}
+      previewLabel={t(
+        tourMode ? 'scenario.editor.exportTourHtml' : 'scenario.editor.guideReaderOpen'
+      )}
       previewDisabled={disabled || (tourMode && !project?.tour?.slides.length)}
       showSnap={!tourMode}
       representationControls={

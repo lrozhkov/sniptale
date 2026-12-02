@@ -1,3 +1,4 @@
+import { stateOption } from './scenario-editor-visual.helpers';
 import { readFile } from 'node:fs/promises';
 import { expect, type Page, type TestInfo, type Locator } from '@playwright/test';
 import {
@@ -177,7 +178,7 @@ export async function verifyGuideComposition(page: Page): Promise<void> {
   await step.getByRole('textbox', { name: 'Note text', exact: true }).fill('Remember this');
   await step.getByRole('textbox', { name: 'Step title', exact: true }).focus();
   await page.getByRole('button', { name: 'Show all settings', exact: true }).click();
-  await page.getByRole('switch', { name: 'Show step number', exact: true }).uncheck();
+  await stateOption(page, 'Step number', false).click();
   await expect(step.locator('header > span:not(.guide-voice-field)')).toHaveCount(0);
   await step.locator('.guide-block').first().hover();
   await documentCommand(page, step.locator('.guide-block').first(), 'Duplicate block', 'block');

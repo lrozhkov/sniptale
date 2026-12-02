@@ -5,6 +5,7 @@ import { verifyGuideAppearance } from './scenario-editor-visual.appearance-steps
 import { test } from '../support/extension-fixture';
 import { assertVisualAcceptance } from './scenario-editor-visual.assertions';
 import {
+  stateOption,
   createPageIssueCollector,
   openVisualHarness,
   SCENARIO_VISUAL_THEMES,
@@ -1203,7 +1204,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
     await expect(inspector.locator('h2')).toHaveText('Compare two images');
     await inspector.getByRole('button', { name: 'Показать все настройки', exact: true }).click();
     await expect(inspector.getByRole('button', { name: 'Макет шага', exact: true })).toBeVisible();
-    await inspector.getByRole('switch', { name: 'Начать новый отсчёт', exact: true }).click();
+    await stateOption(inspector, 'Новый отсчёт', true).click();
     const start = inspector.getByRole('textbox', { name: 'Начать с', exact: true });
     await start.fill('12');
     await start.press('Enter');

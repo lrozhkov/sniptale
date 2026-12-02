@@ -32,6 +32,7 @@ type GuidePageHeaderProps = {
   onReload: () => Promise<void>;
   onPreview: () => void;
   previewRef: Ref<HTMLButtonElement>;
+  previewLabel?: string;
   previewDisabled: boolean;
   disabled: boolean;
   feedback?: ReactNode;
@@ -65,6 +66,7 @@ export function GuidePageHeader({
   onReload,
   onPreview,
   previewRef,
+  previewLabel,
   previewDisabled,
   disabled,
   feedback,
@@ -78,6 +80,7 @@ export function GuidePageHeader({
   t,
 }: GuidePageHeaderProps) {
   const headerRef = useHeaderFit();
+  const outputLabel = previewLabel ?? t('scenario.editor.guideReaderOpen');
   return (
     <>
       <header className="guide-page-header" ref={headerRef}>
@@ -142,12 +145,12 @@ export function GuidePageHeader({
                 className="guide-labeled-action"
                 data-header-collapse="1"
                 ref={previewRef}
-                title={t('scenario.editor.guideReaderOpen')}
+                title={outputLabel}
                 disabled={previewDisabled}
                 onClick={onPreview}
               >
                 <Download size={16} aria-hidden="true" />
-                <span data-command-caption>{t('scenario.editor.guideReaderOpen')}</span>
+                <span data-command-caption>{outputLabel}</span>
               </ContentToolbarButton>
               <GuideHistoryAutosave
                 disabled={disabled}

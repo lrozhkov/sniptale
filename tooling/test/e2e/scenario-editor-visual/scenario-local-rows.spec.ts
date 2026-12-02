@@ -1,3 +1,4 @@
+import { stateOption } from './scenario-editor-visual.helpers';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
@@ -52,10 +53,7 @@ for (const theme of ['light', 'dark'] as const) {
     }
     await second.focus();
     await expect(second).toHaveAttribute('data-selected', 'true');
-    await page
-      .locator('.guide-block-inspector')
-      .getByRole('switch', { name: 'Start a new row', exact: true })
-      .check();
+    await stateOption(page.locator('.guide-block-inspector'), 'New row', true).click();
     await expect(step.locator('.guide-block-row')).toHaveCount(2);
     const b = await second.boundingBox();
     const a = await first.boundingBox();

@@ -31,13 +31,12 @@ export function TourPlaybackSettings({
         ] as const
       ).map(([key, label]) => (
         <ToggleField
+          presentation="segments"
           key={key}
           disabled={disabled}
           value={tour.playback[key]}
           label={label}
-          onChange={() =>
-            onChange({ ...tour, playback: { ...tour.playback, [key]: !tour.playback[key] } })
-          }
+          onChange={(next) => onChange({ ...tour, playback: { ...tour.playback, [key]: next } })}
         />
       ))}
       <TourInspectorNumericRow
@@ -111,13 +110,14 @@ export function TourTimingSettings({
           />
           {(hasNarration ?? Boolean(slide.narration)) && (
             <ToggleField
+              presentation="segments"
               disabled={disabled}
               value={timing.truncateNarration}
               label={t('scenario.editor.tourTruncateNarration')}
-              onChange={() =>
+              onChange={(truncateNarration) =>
                 onChange({
                   ...slide,
-                  timing: { ...timing, truncateNarration: !timing.truncateNarration },
+                  timing: { ...timing, truncateNarration },
                 })
               }
             />

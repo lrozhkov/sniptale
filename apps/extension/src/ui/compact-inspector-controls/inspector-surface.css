@@ -366,7 +366,7 @@
     [data-ui='shared.ui.compact-inspector.numeric-row'][data-appearance='plain'].sniptale-parameter-row,
   .sniptale-compact-workspace
     .sniptale-inspector-fields
-    .sniptale-parameter-row.sniptale-status-parameter {
+    .sniptale-parameter-row:is(.sniptale-status-parameter, .sniptale-state-choice-parameter) {
     --sniptale-parameter-context-space: 0px;
     min-height: var(--sniptale-parameter-control-height) !important;
     padding-block: 0;
@@ -1389,4 +1389,43 @@ input.sniptale-range[data-out-of-scale='true']::-moz-range-thumb {
 }
 .sniptale-padding-number > [data-ui='shared.ui.compact-inspector.numeric-value-field'] {
   width: 100%;
+}
+
+.sniptale-compact-workspace .sniptale-parameter-row.sniptale-state-choice-parameter {
+  padding-block: 0;
+  min-height: var(--sniptale-parameter-control-height);
+}
+
+.sniptale-state-choice {
+  display: grid;
+  min-width: 0;
+  font: var(--sniptale-font-weight-interface, 400) 13px/18px var(--sniptale-font-interface);
+}
+
+.sniptale-state-choice > [role='switch'] {
+  justify-self: end;
+}
+
+.sniptale-state-choice-segments {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  min-width: 0;
+}
+
+.sniptale-state-choice-segments > button[data-segment-face] {
+  min-width: 0;
+  min-height: 32px;
+  padding-inline: 6px;
+  font: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.sniptale-state-choice-segments > button:enabled {
+  cursor: pointer;
+}
+
+.sniptale-state-choice-segments > button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }

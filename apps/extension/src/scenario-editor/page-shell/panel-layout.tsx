@@ -4,6 +4,7 @@ import { WORKSPACE_INSPECTOR_MIN_WIDTH } from '../../ui/workspace-panel-dimensio
 
 type PanelSide = 'left' | 'right';
 type GuideLeftSection = 'structure' | 'resources';
+type Representation = 'guide' | 'tour';
 const minimumEditorWidth = 1280;
 const layoutWidth = () => Math.max(minimumEditorWidth, window.innerWidth);
 const limits = {
@@ -12,12 +13,15 @@ const limits = {
 };
 
 /** Owns disposable panel visibility and dimensions; resizing never edits the guide. */
-export function useGuidePanels() {
+export function useGuidePanels(representation: Representation = 'guide') {
   const [presentation, setPresentation] = useState<'sections' | 'all'>('sections');
   const [rightScope, setRightScope] = useState<'selection' | 'document'>('selection');
   const [viewport, setViewport] = useState(layoutWidth);
   const [leftOpen, setLeftOpen] = useState(true);
-  const [leftSection, setLeftSection] = useState<GuideLeftSection>('structure');
+  const [leftSections, setLeftSections] = useState<Record<Representation, GuideLeftSection>>({
+    guide: 'structure',
+    tour: 'structure',
+  });
   const [rightOpen, setRightOpen] = useState(true);
   const [requested, setWidths] = useState(() => ({
     left: limits.left.initial,
@@ -75,9 +79,9 @@ export function useGuidePanels() {
       setRightScope(scope);
       setRightOpen(true);
     },
-    leftSection,
+    leftSection: leftSections[representation],
     openLeft: (section: GuideLeftSection) => {
-      setLeftSection(section);
+      setLeftSections((current) => ({ ...current, [representation]: section }));
       setLeftOpen(true);
     },
     toggleLeft: () => setLeftOpen((open) => !open),

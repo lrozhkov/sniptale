@@ -122,18 +122,19 @@ export function GuideStyleFields({
             title={t('scenario.editor.appearanceAccentElements')}
             value={guideDocumentStyle(style)['--guide-accent']!}
             disabled={disabled}
-
             allowAlpha={false}
             allowTransparent={false}
             onChange={(accentColor) => onChange({ accentColor })}
+            labelAccessory={
+              <ContentToolbarButton
+                title={t('scenario.editor.appearanceAccentReset')}
+                disabled={disabled || style.accentColor === null}
+                onClick={() => onChange({ accentColor: null })}
+              >
+                <RotateCcw size={15} aria-hidden="true" />
+              </ContentToolbarButton>
+            }
           />
-          <ContentToolbarButton
-            title={t('scenario.editor.appearanceAccentReset')}
-            disabled={disabled || style.accentColor === null}
-            onClick={() => onChange({ accentColor: null })}
-          >
-            <RotateCcw size={15} aria-hidden="true" />
-          </ContentToolbarButton>
         </div>
       </GuideInspectorGroup>
       <GuideInspectorGroup

@@ -134,7 +134,7 @@ it('creates image and navigation slides without changing guide content, and open
   act(() => panelState.openRight('document'));
   expect(host.querySelector('[aria-label="Stage aspect ratio"]')).not.toBeNull();
   await click('End of tour');
-  expect(host.textContent).toContain('Show end screen');
+  expect(host.textContent).toContain('End screen');
   expect(current.items).toEqual(project.items);
 });
 it('duplicates, reorders by keyboard and repairs incoming links only after explicit removal', async () => {

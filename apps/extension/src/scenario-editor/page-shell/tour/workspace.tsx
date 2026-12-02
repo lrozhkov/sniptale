@@ -38,7 +38,13 @@ const tourInspectorClassName =
 /** Tour editing uses the page's existing buffer, resource drawer and panel frame. */
 export function TourWorkspace(props: TourWorkspaceProps) {
   const { project, panels, disabled, importDisabled = disabled, t, onChange, onImport } = props;
-  const state = useTourSelection(project, disabled, onChange, props.initialSlideId);
+  const state = useTourSelection(
+    project,
+    disabled,
+    onChange,
+    props.initialSlideId,
+    props.selectionMemory
+  );
   const view = useTourViewMode(state.selection, state.slide);
   const [paintPreview, setPaintPreview] = useState<TourPaintPreview | null>(null);
   const [generating, setGenerating] = useState(false);
@@ -102,6 +108,7 @@ export function TourWorkspace(props: TourWorkspaceProps) {
       <GuideResourceDrawer
         t={t}
         disabled={importDisabled}
+        slides={project.tour?.slides}
         selectedStepId={null}
         onImport={onImport}
       >

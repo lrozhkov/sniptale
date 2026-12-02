@@ -8,6 +8,7 @@ import {
   getTourAnnotations,
 } from '@sniptale/runtime-contracts/scenario/types/tour';
 import { hideAllToasts } from '@sniptale/ui/product-feedback/toast-service';
+import { changeState } from '../test-support/guide-controls';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -410,10 +411,10 @@ it('edits navigation and end screen in independent scopes', async () => {
   await click('Delete');
   selected = { kind: 'end' };
   draw();
-  await click('Show end screen');
+  await changeState(host, 'End screen');
   await fill('Step title', 'Finished');
   await fill('Text', 'Thank you');
-  await click('Restart');
+  await changeState(host, 'Restart button');
   expect(project.tour!.endScreen.title).toBe('Finished');
   expect(project.tour!.endScreen.description).toBe('Thank you');
 });
@@ -476,7 +477,7 @@ it.each(['image', 'navigation'] as const)(
 it('adds only a valid end CTA and removes terminal actions with explicit confirmation', async () => {
   selected = { kind: 'end' };
   draw();
-  await click('Link button');
+  await changeState(host, 'Link button');
   await fill('Button label', 'Read more');
   await fill('Open link', 'javascript:alert(1)');
   expect(project.tour!.endScreen.button).toBeNull();
@@ -491,7 +492,7 @@ it('adds only a valid end CTA and removes terminal actions with explicit confirm
   if (nav.kind !== 'navigation') throw new Error('Missing nav');
   nav.buttons = [{ id: 'end-link', label: 'Finish', action: { kind: 'end' } }];
   draw();
-  await click('Show end screen');
+  await changeState(host, 'End screen');
   expect(project.tour!.endScreen.enabled).toBe(true);
   await click('Remove actions and disable');
   expect(project.tour!.endScreen.enabled).toBe(false);
@@ -561,7 +562,7 @@ it('edits camera entrance percentage and timing without cropping image source', 
   expect(current().camera.mode).toBe('off');
   scope = 'document';
   draw();
-  await click('Auto Zoom to hotspot');
+  await changeState(host, 'Auto-zoom');
   expect(project.tour!.playback.autoZoom).toBe(false);
 });
 
@@ -788,7 +789,7 @@ it('groups selected action points and highlights when sections are enabled', asy
 
 it('keeps marker and auto-zoom rectangle independent and bounds the rectangle', async () => {
   await click('Hotspot');
-  await click('Auto-zoom area');
+  await changeState(host, 'Auto-zoom area');
   const rectangle = structuredClone(getTourHotspots(current())[0]!.targetRect);
   await fill('X', '30');
   await fill('Y', '40');
@@ -815,7 +816,7 @@ it('keeps marker and auto-zoom rectangle independent and bounds the rectangle', 
   await act(async () => width.dispatchEvent(new FocusEvent('focusout', { bubbles: true })));
   expect(getTourHotspots(current())[0]!.targetRect?.width).toBeCloseTo(0.2);
   expect(getTourHotspots(current())[0]!.point).toEqual(point);
-  await click('Auto-zoom area');
+  await changeState(host, 'Auto-zoom area');
   expect(getTourHotspots(current())[0]!.targetRect).toBeNull();
   expect(getTourHotspots(current())[0]!.point).toEqual(point);
 });
@@ -833,13 +834,13 @@ it('edits marker defaults and independent local size without changing pulse or s
   await click('Hotspot');
   const point = structuredClone(getTourHotspots(current())[0]!.point);
   const pulse = getTourHotspots(current())[0]!.visual;
-  await click('Use tour marker style');
+  await changeState(host, 'Marker style');
   await fill('Marker size', '50');
   expect(getTourHotspots(current())[0]!.markerAppearance?.size).toBe(50);
   expect(project.tour!.style.markerAppearance?.size).toBe(40);
   expect(getTourHotspots(current())[0]!.point).toEqual(point);
   expect(getTourHotspots(current())[0]!.visual).toEqual(pulse);
-  await click('Use tour marker style');
+  await changeState(host, 'Marker style');
   expect(getTourHotspots(current())[0]!.markerAppearance).toBeNull();
 });
 

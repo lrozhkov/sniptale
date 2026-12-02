@@ -86,18 +86,18 @@ export function TourMusicSettings({
             onChange={(value) => change({ ...music, volume: value / 100 })}
           />
           <ToggleField
+            presentation="segments"
             disabled={disabled}
             value={music.loop}
             label={t('scenario.editor.tourMusicLoop')}
-            onChange={() => change({ ...music, loop: !music.loop })}
+            onChange={(loop) => change({ ...music, loop })}
           />
           <ToggleField
+            presentation="segments"
             disabled={disabled}
             value={music.ducking.enabled}
             label={t('scenario.editor.tourMusicDucking')}
-            onChange={() =>
-              change({ ...music, ducking: { ...music.ducking, enabled: !music.ducking.enabled } })
-            }
+            onChange={(enabled) => change({ ...music, ducking: { ...music.ducking, enabled } })}
           />
           {music.ducking.enabled && (
             <TourInspectorNumericRow

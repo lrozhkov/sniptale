@@ -19,7 +19,7 @@ Russian and English are the reference UI languages. Their current lengths do not
 | Hint and error | Wrap and grow | Do not truncate required recovery instructions |
 | Optional hint | Omit a hint that repeats fully visible text | Expose clipped text on hover and keyboard focus |
 
-Do not abbreviate translated UI strings by character count. Use actual available width after padding, icons, state marks, and trailing actions. Keep existing inner padding and icon/text gaps when ellipsis appears. It replaces text, not padding. Use a single ellipsis at the logical end for ordinary names and values.
+Do not abbreviate translated UI strings by character count. Use explicitly translated short variants where the control defines them. Keep the complete accessible label and measure the translated pair. Use actual available width after padding, icons, state marks, and trailing actions. Keep existing inner padding and icon/text gaps when ellipsis appears. It replaces text, not padding. Use a single ellipsis at the logical end for ordinary names and values.
 
 Middle ellipsis is for identifying paths/filenames, not translated command phrases. Preserve grapheme clusters. Do not cut a surrogate pair, combining mark, or joined emoji sequence. Do not split a word into vertical letter columns to preserve an arbitrary row height.
 

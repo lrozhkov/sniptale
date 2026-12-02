@@ -1,6 +1,10 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
+import {
+  stateOption,
+  openVisualHarness,
+  createPageIssueCollector,
+} from './scenario-editor-visual.helpers';
 
 for (const [theme, locale] of [
   ['light', 'en'],
@@ -236,8 +240,12 @@ for (const [theme, locale] of [
         exact: true,
       })
       .click();
-    const inherit = inspector.getByRole('switch').first();
-    if (await inherit.isChecked()) await inherit.click();
+    const custom = stateOption(
+      inspector,
+      locale === 'en' ? 'HTML settings' : 'Параметры HTML',
+      locale === 'en' ? 'Custom' : 'Свои'
+    );
+    if (!(await custom.isChecked())) await custom.click();
     const select = inspector.locator('[aria-haspopup="listbox"]').first();
     for (const mode of ['sections', 'all'] as const) {
       await select.click();

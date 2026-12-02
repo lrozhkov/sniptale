@@ -24,10 +24,12 @@ export function TourHighlightAnimationFields({
     <>
       {!central && (
         <ToggleField
+          presentation="segments"
           disabled={disabled}
           label={t('scenario.editor.tourUseTourAnimation')}
-          value={inherited}
-          onChange={() => onChange(inherited ? value : null)}
+          value={!inherited}
+          choiceLabels={[t('scenario.editor.fromTour'), t('scenario.editor.customAnimation')]}
+          onChange={(custom) => onChange(custom ? value : null)}
         />
       )}
       {(['enter', 'exit'] as const).map((phase) => (

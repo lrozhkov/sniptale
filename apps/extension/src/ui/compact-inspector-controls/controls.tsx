@@ -8,15 +8,75 @@ import { cx } from './shared';
 import { InspectorParameterRow, useInspectorLayout } from './layout';
 import { ProductGlassSwitch } from '@sniptale/ui/product-glass-controls';
 import { translate } from '../../platform/i18n';
+import { StateChoiceField, type StateChoiceLabels } from './state-choice';
 
 /** Immediate boolean parameters retain the shared name/value construction. */
-export function ToggleField(props: {
+type ToggleFieldProps = {
   label: string;
   value: boolean;
   disabled?: boolean | undefined;
   showStatus?: boolean;
   onChange(value: boolean): void;
-}) {
+};
+
+export function ToggleField(
+  props: ToggleFieldProps & {
+    presentation?: 'segments' | 'switch';
+    choiceLabels?: StateChoiceLabels | undefined;
+    hideLabel?: boolean | undefined;
+    description?: string | undefined;
+  }
+) {
+  if (props.presentation !== 'segments') return <SwitchField {...props} />;
+
+  function compactState({
+    labelledBy,
+    describedBy,
+  }: {
+    labelledBy?: string;
+    describedBy?: string;
+  }) {
+    return (
+      <ProductGlassSwitch
+        role="switch"
+        aria-label={labelledBy ? undefined : props.label}
+        aria-labelledby={labelledBy}
+        aria-describedby={describedBy}
+        aria-checked={props.value}
+        on={props.value}
+        disabled={props.disabled}
+        onClick={() => props.onChange(!props.value)}
+      />
+    );
+  }
+  return (
+    <StateChoiceField
+      label={props.label}
+      value={props.value}
+      disabled={props.disabled}
+      hideLabel={props.hideLabel}
+      description={props.description}
+      onChange={props.onChange}
+      labels={
+        props.choiceLabels ?? [
+          translate('shared.ui.stateChoice.off'),
+          translate('shared.ui.stateChoice.on'),
+        ]
+      }
+      shortLabels={
+        props.choiceLabels
+          ? undefined
+          : [
+              translate('shared.ui.stateChoice.shortOff'),
+              translate('shared.ui.stateChoice.shortOn'),
+            ]
+      }
+      compact={props.choiceLabels ? undefined : compactState}
+    />
+  );
+}
+
+function SwitchField(props: ToggleFieldProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const control = (
     <ProductGlassSwitch
@@ -117,8 +177,12 @@ function getNodeTitle(value: React.ReactNode): string | undefined {
 export function ColorField({
   className,
   layout = 'inline',
+  labelAccessory,
   ...props
-}: CompactColorSelectorProps & { layout?: 'inline' | 'stacked' }) {
+}: CompactColorSelectorProps & {
+  layout?: 'inline' | 'stacked';
+  labelAccessory?: React.ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const inspector = useInspectorLayout();
   const handleOpenChange = (nextOpen: boolean) => {
@@ -130,6 +194,7 @@ export function ColorField({
     return (
       <InspectorParameterRow
         label={props.label}
+        labelAccessory={labelAccessory}
         stacked={layout === 'stacked'}
         dataUi="shared.ui.compact-inspector.color-field"
         className={className}
@@ -162,6 +227,7 @@ export function ColorField({
     >
       <span className={cx('min-w-0', FIELD_LABEL_CLASS_NAME)} title={props.label}>
         {props.label}
+        {labelAccessory}
       </span>
       <CompactColorSelector
         {...props}
@@ -174,6 +240,7 @@ export function ColorField({
 
 export function SelectField<T extends string>(props: {
   label: string;
+  hideLabel?: boolean;
   placeholder?: string | undefined;
   value: T | '';
   options: readonly CompactSelectOption<T>[];
@@ -201,6 +268,7 @@ export function SelectField<T extends string>(props: {
     return (
       <InspectorParameterRow
         label={props.label}
+        hideLabel={props.hideLabel}
         dataUi="shared.ui.compact-inspector.select-field"
         className={props.className}
       >

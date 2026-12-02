@@ -250,6 +250,7 @@ export function GuideBlockPlacement<T extends GuideBlock>({
         }}
       />
       <ToggleField
+        presentation="segments"
         label={t('scenario.editor.guideRowStart')}
         value={block.rowStart ?? false}
         disabled={disabled}

@@ -57,12 +57,20 @@ for (const theme of ['light', 'dark'] as const) {
       }
       const accent = panel.locator('.guide-style-accent');
       check((await accent.boundingBox())!.height).toBeLessThanOrEqual(40);
-      const resetEdge = await accent.evaluate(
-        (node) =>
-          node.getBoundingClientRect().right -
-          node.querySelector(':scope > button')!.getBoundingClientRect().right
-      );
-      check(Math.abs(resetEdge)).toBeLessThanOrEqual(1);
+      await expect(
+        accent.getByRole('button', {
+          name: translate('scenario.editor.appearanceAccentReset', locale),
+          exact: true,
+        })
+      ).toBeVisible();
+      const columns = await accent.evaluate((node) => {
+        const color = node.querySelector('.sniptale-parameter-value')!;
+        const labelEnd = node
+          .querySelector('[data-parameter-label-accessory]')!
+          .getBoundingClientRect().right;
+        return { labelEnd, valueStart: color.getBoundingClientRect().left };
+      });
+      check(columns.labelEnd).toBeLessThan(columns.valueStart);
       const colorTrigger = accent.locator('[data-ui="shared.ui.color-selector.trigger"]');
       await check(colorTrigger).toHaveCSS('border-top-width', '1px');
       await check(colorTrigger).toHaveCSS('border-radius', '4px');

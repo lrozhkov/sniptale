@@ -188,6 +188,7 @@ function PrintSettingsControls({
       />
       {settings.pagination === 'flow' && (
         <ToggleField
+          presentation="segments"
           label={t('scenario.editor.guidePrintKeepSteps')}
           value={settings.keepStepsTogether ?? false}
           disabled={pending}

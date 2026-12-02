@@ -9,6 +9,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
+import { findStateChoice, stateOption } from './test-support/guide-controls';
 import { act } from 'react';
 import { CommandPressScope } from '@sniptale/ui/control-language/press';
 import { InspectorLayout } from '../../ui/compact-inspector-controls/layout';
@@ -184,12 +185,11 @@ it('keeps step grouping disposable and retains it when reopening print', async (
         <GuidePrint project={s.project} images={{ asset: 'blob:image' }} t={t} onClose={onClose} />
       )
     );
-    const toggle = () =>
-      s.host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Keep steps together"]')!;
+    const toggle = () => stateOption(s.host, 'Step grouping', true);
     await act(async () => toggle().click());
     expect(s.host.querySelector('main')?.dataset['keepSteps']).toBe('true');
     await act(async () => button(s.host, 'Each step on a new page').click());
-    expect(toggle()).toBeNull();
+    expect(findStateChoice(s.host, 'Step grouping')).toBeUndefined();
     await act(async () => button(s.host, 'Back to export').click());
     expect(onClose).toHaveBeenCalledWith(
       expect.objectContaining({ keepStepsTogether: true, pagination: 'step' })
@@ -232,7 +232,7 @@ it('retains caption alignment in the print projection', async () => {
   }
 });
 
-it('keeps labeled print parameters disposable and activates the trailing switch through its name', async () => {
+it('keeps labeled print parameters disposable and activates the selected segment', async () => {
   const s = setup();
   const close = vi.fn();
   const original = structuredClone(s.project.print);
@@ -252,15 +252,15 @@ it('keeps labeled print parameters disposable and activates the trailing switch 
       )
     );
     const name = [...s.host.querySelectorAll<HTMLElement>('.sniptale-parameter-name')].find(
-      (node) => node.textContent === 'Keep steps together'
+      (node) => node.textContent === 'Step grouping'
     )!;
     expect(name).toBeDefined();
-    const toggle = s.host.querySelector<HTMLButtonElement>(
-      '[role="switch"][aria-label="Keep steps together"]'
-    )!;
-    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    const enabled = stateOption(s.host, 'Step grouping', true);
+    expect(enabled.getAttribute('aria-checked')).toBe('false');
     await act(async () => name.click());
-    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    expect(enabled.getAttribute('aria-checked')).toBe('false');
+    await act(async () => enabled.click());
+    expect(enabled.getAttribute('aria-checked')).toBe('true');
     await act(async () => button(s.host, 'Landscape').click());
     expect(s.host.querySelector('style')?.textContent).toContain('landscape');
     await act(async () => button(s.host, t('scenario.editor.guidePrintBack')).click());

@@ -76,7 +76,11 @@ vi.mock('../../ui/page-bootstrap', () => ({ renderPageShell: io.mount }));
 import { GUIDE_AUTOSAVE_IDLE_MS } from './runtime/autosave';
 import { ScenarioEditorPage } from './ScenarioEditorPage';
 import type { GuideLibraryBrowser } from './library-browser';
-import { clickGuideControl, openGuideInsertionMenu } from './test-support/guide-controls';
+import {
+  clickGuideControl,
+  openGuideInsertionMenu,
+  stateOption,
+} from './test-support/guide-controls';
 
 let root: Root;
 let container: HTMLDivElement;
@@ -520,7 +524,7 @@ it('supports optional numbering and editable sections with structural undo', asy
   const stepField = container.querySelector<HTMLTextAreaElement>('.guide-step-title')!;
   await act(async () => stepField.focus());
   await click('Numbering');
-  const number = container.querySelector('[role="switch"][aria-label="Show step number"]');
+  const number = stateOption(container, 'Step number', false);
   if (!(number instanceof HTMLButtonElement)) throw new Error('Missing number control');
   await act(async () => number.click());
   expect(container.querySelector('article#first header > span:not(.guide-voice-field)')).toBeNull();

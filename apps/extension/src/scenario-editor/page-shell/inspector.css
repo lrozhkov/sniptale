@@ -223,7 +223,7 @@
 }
 .guide-inspector-heading-section {
   flex: 0 0 auto;
-  max-width: 60%;
+  max-width: calc(100% - 52px);
   color: var(--sniptale-color-text-primary-strong);
 }
 .guide-inspector-heading-section:empty {
@@ -272,7 +272,7 @@
 .guide-inspector-panel .guide-inspector-group-body button {
   max-width: 100%;
 }
-.guide-inspector-panel .guide-style-accent > button {
+.guide-inspector-panel .guide-style-accent [data-parameter-label-accessory] button {
   width: 24px;
   min-width: 24px;
   height: 24px;
@@ -354,18 +354,6 @@
   background: var(--sniptale-color-accent);
   border-color: var(--sniptale-color-accent);
 }
-.guide-inspector-panel .guide-style-accent {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 24px;
-  align-items: center;
-  gap: 8px;
-}
-.guide-inspector-panel .guide-style-accent > button {
-  align-self: center;
-  margin-bottom: 0;
-  height: 24px;
-}
-
 /* Auxiliary header actions share the close button's square target. */
 .guide-inspector-panel [data-ui='shared.categorized-inspector.section-heading'] button,
 .guide-inspector-panel .guide-inspector-group-heading > button {

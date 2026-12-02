@@ -1,7 +1,11 @@
 import { expect } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { createTranslator } from '../support/catalog-fixture';
-import { openVisualHarness, SCENARIO_VISUAL_THEMES } from './scenario-editor-visual.helpers';
+import {
+  stateOption,
+  openVisualHarness,
+  SCENARIO_VISUAL_THEMES,
+} from './scenario-editor-visual.helpers';
 
 for (const theme of SCENARIO_VISUAL_THEMES) {
   test(`inspector dynamics and inner geometry in ${theme}`, async ({ page, hostOrigin }, info) => {
@@ -34,7 +38,7 @@ for (const theme of SCENARIO_VISUAL_THEMES) {
       .getByRole('button', { name: 'Appearance', exact: true })
       .click();
     await panel.getByRole('navigation').getByRole('tab', { name: 'Playback', exact: true }).click();
-    const toggle = panel.getByRole('switch').first();
+    const toggle = stateOption(panel, 'Autoplay', true);
     if ((await toggle.getAttribute('aria-checked')) !== 'true') await toggle.click();
     await expect
       .configure({ soft: true })

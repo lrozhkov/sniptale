@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { createTranslator } from '../support/catalog-fixture';
 import { test } from '../support/extension-fixture';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { stateOption, openVisualHarness } from './scenario-editor-visual.helpers';
 
 const largeReview = process.env['SNIPTALE_UI_REVIEW_LARGE'] === '1';
 const contexts = [
@@ -382,11 +382,8 @@ for (const { locale, theme, size } of contexts) {
       .click();
     const panel = page.locator('#guide-inspector-panel');
     const html = panel.getByRole('region', { name: t('scenario.editor.htmlImages'), exact: true });
-    const optimize = html.getByRole('switch', {
-      name: t('scenario.editor.htmlOptimize'),
-      exact: true,
-    });
-    if (!(await optimize.isChecked())) await optimize.check();
+    const optimize = stateOption(html, t('scenario.editor.htmlOptimize'), true);
+    if (!(await optimize.isChecked())) await optimize.click();
     await selectOption(page, html, t('scenario.editor.htmlMaxEdge'), '4096 px');
     await selectOption(
       page,
@@ -669,9 +666,7 @@ for (const { locale, theme, size } of contexts) {
     await expect(remove).toBeInViewport();
     await capture(page, panel, info, 'navigation-narration-terminal-delete');
     await library.getByRole('button', { name: t('scenario.editor.tourEnd'), exact: true }).click();
-    await panel
-      .getByRole('switch', { name: t('scenario.editor.tourEndButton'), exact: true })
-      .check();
+    await stateOption(panel, t('scenario.editor.tourEndButton'), true).click();
     await expect(
       urlRow.getByText(t('scenario.editor.tourActionUrl'), { exact: true })
     ).toBeVisible();

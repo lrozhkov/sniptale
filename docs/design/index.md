@@ -25,6 +25,8 @@ Use [Font families](fonts.md) for replacement and installation, [Field accessori
 | Timeline, trim, canvas, scrub, native handoffs | [Specialized](specialized.md) | [Specialized](../../tooling/design-reference/examples/specialized/index.html) |
 | Adjacent controls and real screen patterns | [Compositions](compositions.md) | [Compositions](../../tooling/design-reference/examples/compositions/index.html) |
 
+See the [Scenario editor design](scenario-editor.md) for guide, tour, and output workflows.
+
 ## Authority and boundaries
 
 - The interface supports work: keep it compact, quiet, readable, and predictable.

@@ -1,10 +1,25 @@
 import { expect, type Locator } from '@playwright/test';
-import { test } from '../support/extension-fixture';
+import { test as extensionTest } from '../support/extension-fixture';
+import { startHostServer } from '../support/host-server';
 import { applyHarnessBootstrap, GALLERY_HARNESS_PATH } from '../extension-critical.helpers';
 import { seedReviewVideo } from '../support/quick-editor-media-fixture';
 import { createTranslator } from '../support/catalog-fixture';
 import { chooseInspectorValue } from '../support/inspector-utilities';
 import { openVisualHarness } from './scenario-editor-visual.helpers';
+
+const test = extensionTest.extend<{ parityOrigin: string }>({
+  parityOrigin: async ({}, use) => {
+    // Both locale variants seed the same recording and image workspace identities.
+    const { origin, server } = await startHostServer();
+    try {
+      await use(origin);
+    } finally {
+      const closed = server[Symbol.asyncDispose]();
+      server.closeAllConnections();
+      await closed;
+    }
+  },
+});
 
 function pickerGeometry(picker: Locator) {
   return picker.evaluate((node) => {
@@ -119,7 +134,7 @@ for (const { locale, theme, size } of [
 ] as const) {
   test(`scenario controls match the Gallery source track in ${locale} ${theme}`, async ({
     page,
-    hostOrigin,
+    parityOrigin,
   }, info) => {
     const t = createTranslator(locale);
     await page.setViewportSize(size);
@@ -127,11 +142,15 @@ for (const { locale, theme, size } of [
       preserveMediaLibrary: true,
       storage: { 'sniptale-locale-preference': locale, 'sniptale-theme-preference': theme },
     });
-    await page.goto(`${hostOrigin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
+    await page.goto(`${parityOrigin}${GALLERY_HARNESS_PATH}?theme=${theme}`);
     await page.locator('[data-ui="gallery.page.root"]').waitFor();
     await seedReviewVideo(page, 'review-vp8-opus.webm', { width: 160, height: 90, duration: 12 });
     await page.reload();
-    await page.getByRole('button', { name: 'beta-v1.webm', exact: true }).first().click();
+    await page
+      .locator('[data-gallery-keyboard-id="recording:beta-v1-recording"]')
+      .getByRole('button', { name: 'beta-v1.webm', exact: true })
+      .first()
+      .click();
     const enter = page.locator('[data-ui="gallery.videoReview.enter"]');
     const dialog = page.locator('[data-ui="gallery.videoReview.dialog"]');
     await expect(dialog.or(enter)).toBeVisible();
@@ -140,6 +159,7 @@ for (const { locale, theme, size } of [
       name: t('gallery.videoReview.advancedEditing'),
       exact: true,
     });
+    await expect(advanced).toBeVisible();
     await advanced.click();
     const inspector = dialog.locator('[data-ui="gallery.videoReview.inspector"]');
     const galleryTabs = inspector.getByRole('tablist', {
@@ -206,7 +226,9 @@ for (const { locale, theme, size } of [
     expect(galleryColor).toMatchObject({ inset: '12px', footerInset: '12px' });
     await page.screenshot({ path: info.outputPath('gallery-color-picker.png') });
 
-    await openVisualHarness(page, hostOrigin, theme, locale, size, 'compare', { tourFixture: '1' });
+    await openVisualHarness(page, parityOrigin, theme, locale, size, 'compare', {
+      tourFixture: '1',
+    });
     const panel = page.locator('#guide-inspector-panel');
     const scenarioTabs = panel.getByRole('tablist');
     await scenarioTabs
@@ -273,7 +295,7 @@ for (const { locale, theme, size } of [
     await page.keyboard.press('Escape');
 
     await page
-      .getByRole('button', { name: t('scenario.editor.guideReaderOpen'), exact: true })
+      .getByRole('button', { name: t('scenario.editor.exportTourHtml'), exact: true })
       .click();
     const exportPanel = page.locator('.guide-export-inspector');
     const exportImages = exportPanel

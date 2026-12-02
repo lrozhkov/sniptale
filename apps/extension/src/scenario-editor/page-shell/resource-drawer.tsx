@@ -22,6 +22,7 @@ import {
 import type { Translate } from '../../platform/i18n';
 
 type ResourceDrawerProps = { children: ReactNode; t: Translate };
+type ResourceDestination = { id: string; title: string };
 type ResourceTarget =
   | NonNullable<ComponentProps<typeof GuideImageResources>['target']>
   | { kind: 'steps' };
@@ -31,9 +32,9 @@ const ResourceRequest = createContext<((target: ResourceTarget) => void) | null>
 export function GuideResourceDrawer({
   children,
   t,
+  slides,
   ...props
-}: ResourceDrawerProps &
-  Pick<
+}: ResourceDrawerProps & { slides?: readonly ResourceDestination[] | undefined } & Pick<
     ComponentProps<typeof GuideImageResources>,
     'onImport' | 'onAddTextStep' | 'disabled' | 'selectedStepId' | 'steps'
   >) {
@@ -85,7 +86,12 @@ export function GuideResourceDrawer({
               dragging ? 'guide-resource-dragging' : '',
             ].join(' ')}
           >
-            <GuideResourceDialog t={t} onClose={close} toolbarRef={setToolbarTarget}>
+            <GuideResourceDialog
+              t={t}
+              title={resourceDestinationTitle(target, props.steps, slides, t)}
+              onClose={close}
+              toolbarRef={setToolbarTarget}
+            >
               <GuideImageResources
                 {...props}
                 toolbarTarget={toolbarTarget}
@@ -105,6 +111,33 @@ export function GuideResourceDrawer({
         )}
     </ResourceRequest.Provider>
   );
+}
+
+function resourceDestinationTitle(
+  target: ResourceTarget,
+  steps: readonly ResourceDestination[] | undefined,
+  slides: readonly ResourceDestination[] | undefined,
+  t: Translate
+): string | undefined {
+  if ('stepId' in target) {
+    const name = steps?.find((step) => step.id === target.stepId)?.title.trim();
+    return name
+      ? t('scenario.editor.resourceForStep').replace('{name}', name)
+      : t('scenario.editor.resourceStep');
+  }
+  if ('slideId' in target) {
+    const name = slides?.find((slide) => slide.id === target.slideId)?.title.trim();
+    if (target.kind === 'tour-background')
+      return name
+        ? t('scenario.editor.resourceForSlideBackground').replace('{name}', name)
+        : t('scenario.editor.resourceSlideBackground');
+    return name
+      ? t('scenario.editor.resourceForSlide').replace('{name}', name)
+      : t('scenario.editor.resourceSlide');
+  }
+  if (target.kind === 'tour-stage-background') return t('scenario.editor.resourceTourBackground');
+  if (target.kind === 'tour-slides') return t('scenario.editor.tourAddImageSlide');
+  return undefined;
 }
 
 export function useGuideResourceRequest() {
@@ -154,7 +187,7 @@ export function GuideResourceDialog({
   ...props
 }: ResourceDrawerProps & {
   onClose: () => void;
-  title?: string;
+  title?: string | undefined;
   id?: string;
   toolbarRef?: (node: HTMLDivElement | null) => void;
 }) {
@@ -230,7 +263,9 @@ export function GuideResourceDialog({
         >
           <div className="guide-resource-drawer-title">
             <Image size={16} aria-hidden="true" />
-            <strong>{title ?? props.t('scenario.editor.guideOpenImageLibrary')}</strong>
+            <strong title={title}>
+              {title ?? props.t('scenario.editor.guideOpenImageLibrary')}
+            </strong>
           </div>
         </WorkspacePanelHeader>
         {toolbarRef && <div className="guide-resource-header-actions" ref={toolbarRef} />}

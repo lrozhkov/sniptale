@@ -100,15 +100,15 @@ export function TourHotspotSettings({
           {value.visual.kind === 'point' && (
             <>
               <ToggleField
+                presentation="segments"
                 disabled={disabled}
-                value={!value.markerAppearance}
+                value={Boolean(value.markerAppearance)}
                 label={t('scenario.editor.tourMarkerInherit')}
-                onChange={() =>
+                choiceLabels={[t('scenario.editor.fromTour'), t('scenario.editor.customStyle')]}
+                onChange={(custom) =>
                   onChange({
                     ...value,
-                    markerAppearance: value.markerAppearance
-                      ? null
-                      : resolveTourMarkerAppearance(tour.style),
+                    markerAppearance: custom ? resolveTourMarkerAppearance(tour.style) : null,
                   })
                 }
               />
@@ -221,10 +221,11 @@ function TourHotspotVisualSettings({
       />
       {visual.kind === 'point' ? (
         <ToggleField
+          presentation="segments"
           disabled={disabled}
           label={t('scenario.editor.tourPulse')}
           value={visual.pulse}
-          onChange={() => onChange({ ...value, visual: { ...visual, pulse: !visual.pulse } })}
+          onChange={(pulse) => onChange({ ...value, visual: { ...visual, pulse } })}
         />
       ) : (
         <>
@@ -317,20 +318,23 @@ function TourTargetArea({
     >
       <div title={t('scenario.editor.tourTargetAreaHint')}>
         <ToggleField
+          presentation="segments"
           disabled={disabled}
           label={t('scenario.editor.tourTargetArea')}
+          hideLabel
+          description={t('scenario.editor.tourTargetAreaHint')}
           value={value.targetRect !== null}
-          onChange={() =>
+          onChange={(enabled) =>
             onChange({
               ...value,
-              targetRect: value.targetRect
-                ? null
-                : {
+              targetRect: enabled
+                ? {
                     x: Math.min(value.point.x, 0.8),
                     y: Math.min(value.point.y, 0.8),
                     width: 0.2,
                     height: 0.2,
-                  },
+                  }
+                : null,
             })
           }
         />
@@ -464,6 +468,7 @@ export function TourMarkerFields({
   return (
     <div className="tour-text-field">
       <ToggleField
+        presentation="segments"
         label={t('scenario.editor.tourMarkerFill')}
         value={value.color !== null}
         disabled={disabled}

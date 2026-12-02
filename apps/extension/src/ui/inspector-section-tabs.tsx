@@ -76,6 +76,7 @@ export function InspectorSectionTabs({
   label,
   variant,
   onActiveLabelClippedChange,
+  requireFullTrackLabels = false,
 }: {
   Button: ComponentType<ButtonHTMLAttributes<HTMLButtonElement> & { label: string }>;
   dataUi?: string;
@@ -85,6 +86,7 @@ export function InspectorSectionTabs({
   onChange(value: string): void;
   label: string;
   variant?: ReviewInspectorSectionNavigationVariant | undefined;
+  requireFullTrackLabels?: boolean;
   onActiveLabelClippedChange?: ((clipped: boolean) => void) | undefined;
 }) {
   const inheritedVariant = useContext(ReviewInspectorSectionNavigationVariantContext);
@@ -198,11 +200,10 @@ export function InspectorSectionTabs({
         const textWidth = canvas ? canvas.measureText(text).width : text.length * 7;
         return Math.ceil(textWidth) + tabChrome;
       });
-      const minReadableWidth = 68;
-      const minRequired = naturalWidths.reduce(
-        (sum, width) => sum + Math.min(width, minReadableWidth),
-        0
-      );
+      const totalNatural = naturalWidths.reduce((sum, width) => sum + width, 0);
+      const minRequired = requireFullTrackLabels
+        ? totalNatural
+        : naturalWidths.reduce((sum, width) => sum + Math.min(width, 68), 0);
       if (innerWidth < minRequired) {
         slots.forEach((slot) => slot.style.removeProperty('--review-tab-width'));
         commitTrackFit(
@@ -211,11 +212,14 @@ export function InspectorSectionTabs({
         );
         return;
       }
-      const totalNatural = naturalWidths.reduce((sum, width) => sum + width, 0);
       if (totalNatural <= innerWidth) {
-        if (count === 2 && availableWidth < 400) {
+        const equalWidth = innerWidth / count;
+        if (
+          count === 2 &&
+          availableWidth < 400 &&
+          (!requireFullTrackLabels || naturalWidths.every((width) => width <= equalWidth))
+        ) {
           slots.forEach((slot) => slot.style.removeProperty('--review-tab-width'));
-          const equalWidth = innerWidth / count;
           commitTrackFit(
             'labels-equal',
             naturalWidths.map((natural) => natural > equalWidth)
@@ -287,6 +291,7 @@ export function InspectorSectionTabs({
     isTrack,
     isSegmented,
     trackWorkspaceVisible,
+    requireFullTrackLabels,
     labelsKey,
     itemsKey,
   ]);

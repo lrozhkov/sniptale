@@ -113,7 +113,7 @@ test('tour HTML export prepares the sandboxed preview inside the shared workspac
   const panel = page.locator('#guide-inspector-panel');
   await panel.getByRole('navigation').getByRole('tab', { name: 'Actions', exact: true }).click();
   await panel.getByRole('button', { name: 'Hotspot', exact: true }).click();
-  await page.getByRole('button', { name: 'Export', exact: true }).click();
+  await page.getByRole('button', { name: 'Export HTML', exact: true }).click();
   const workspace = page.locator('main.guide-export-workspace.tour-export');
   await expect(workspace).toBeVisible();
   await expect(workspace.locator('.guide-page-header')).toHaveCount(0);
@@ -122,6 +122,14 @@ test('tour HTML export prepares the sandboxed preview inside the shared workspac
   await expect(stage.locator('iframe')).toHaveCount(0);
   await expect(inspector.getByRole('button', { name: 'Replay animation' })).toBeDisabled();
   const disclosure = inspector.locator('.guide-inspector-disclosure').first();
+  for (const name of ['HTML preview', 'HTML images']) {
+    const control = page
+      .getByRole('button', { name, exact: true })
+      .and(page.locator('[aria-haspopup="listbox"]'));
+    const row = inspector.locator('.sniptale-parameter-row').filter({ has: control });
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText(name, { exact: true })).toHaveCount(0);
+  }
   await disclosure.hover();
   await expect(disclosure).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
   await page.screenshot({ path: testInfo.outputPath('tour-export-disclosure-hover.png') });
@@ -143,7 +151,7 @@ test('tour HTML export prepares the sandboxed preview inside the shared workspac
   });
   await page.keyboard.press('Escape');
   await expect(workspace).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Export', exact: true })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Export HTML', exact: true })).toBeFocused();
   issues.assertClean();
 });
 
@@ -589,8 +597,10 @@ for (const variant of [
       'compare',
       { tourFixture: '1' }
     );
-    const exportName = ru ? 'Экспорт' : 'Export';
+    const guideExportName = ru ? 'Экспорт' : 'Export';
+    const tourExportName = ru ? 'Экспорт HTML' : 'Export HTML';
     for (const mode of ['guide', 'tour'] as const) {
+      const exportName = mode === 'guide' ? guideExportName : tourExportName;
       if (mode === 'tour')
         await page
           .getByRole('button', { name: ru ? 'Интерактивный тур' : 'Interactive tour', exact: true })
@@ -641,7 +651,7 @@ for (const variant of [
     }
     if (variant.width === 1280) {
       await page.setViewportSize({ width: 1100, height: 560 });
-      await page.getByRole('button', { name: exportName, exact: true }).click();
+      await page.getByRole('button', { name: tourExportName, exact: true }).click();
       const viewport = page.locator('.guide-editor-viewport');
       expect(
         await viewport.evaluate((node) => node.scrollWidth - node.clientWidth)

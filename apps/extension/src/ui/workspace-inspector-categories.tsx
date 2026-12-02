@@ -140,6 +140,7 @@ function WorkspaceInspectorTabPanel<SectionId extends string>({
             items={sections}
             value={current.id}
             variant="track"
+            requireFullTrackLabels
             label={ariaLabel}
             onActiveLabelClippedChange={breadcrumb ? setActiveLabelClipped : undefined}
             onChange={(value) => {

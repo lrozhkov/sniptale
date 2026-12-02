@@ -1031,7 +1031,7 @@ for (const [locale, theme] of [
       }
       if (key === 'tourHotspot') {
         await category(t('scenario.editor.appearance')).click();
-        const markerInheritance = panel.getByRole('switch', {
+        const markerInheritance = panel.getByRole('radiogroup', {
           name: t('scenario.editor.tourMarkerInherit'),
           exact: true,
         });
@@ -1039,13 +1039,17 @@ for (const [locale, theme] of [
           name: t('scenario.editor.tourMarkerSize'),
           exact: true,
         });
-        await expect(markerInheritance).toBeChecked();
+        await expect(
+          markerInheritance.getByRole('radio', { name: t('scenario.editor.fromTour') })
+        ).toBeChecked();
         await expect(markerSize).toHaveCount(0);
-        await markerInheritance.uncheck();
+        await markerInheritance
+          .getByRole('radio', { name: t('scenario.editor.customStyle') })
+          .click();
         await markerSize.fill('48');
         await markerSize.press('Enter');
         await expect(markerSize).toHaveValue('48');
-        await markerInheritance.check();
+        await markerInheritance.getByRole('radio', { name: t('scenario.editor.fromTour') }).click();
         await expect(markerSize).toHaveCount(0);
         await category(t('scenario.editor.tourNarration')).click();
         await expect(panel).not.toContainText('review-voice-speech.wav');

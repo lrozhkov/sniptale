@@ -489,16 +489,16 @@ function ImageHtmlSettings({
     <GuideInspectorGroup id="htmlImages" icon={Images} title={t('scenario.editor.htmlImages')}>
       <div className="guide-html-switch">
         <ToggleField
+          presentation="segments"
           label={t('scenario.editor.htmlInherit')}
           disabled={disabled}
-          value={!block.htmlExport}
-          onChange={() =>
+          value={Boolean(block.htmlExport)}
+          choiceLabels={[t('scenario.editor.fromDocument'), t('scenario.editor.customSettings')]}
+          onChange={(custom) =>
             onChange(
               {
                 ...block,
-                htmlExport: block.htmlExport
-                  ? undefined
-                  : { ...(htmlDefaults ?? DEFAULT_HTML_IMAGES) },
+                htmlExport: custom ? { ...(htmlDefaults ?? DEFAULT_HTML_IMAGES) } : undefined,
               },
               null
             )

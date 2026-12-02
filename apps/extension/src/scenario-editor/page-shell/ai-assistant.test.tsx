@@ -379,7 +379,7 @@ it('previews presentation changes with inspector labels and explains layout widt
   await open();
   await act(async () => button('Get suggestions').click());
   expect(document.body.textContent).toContain('Step layout: Comparison');
-  expect(document.body.textContent).toContain('Show step number: Disabled');
+  expect(document.body.textContent).toContain('Step number: Disabled');
   expect(document.body.textContent).toContain('Font: Serif');
   expect(document.body.textContent).toContain('Layouts change block widths');
   expect(document.body.textContent).not.toContain('styleOverrides');

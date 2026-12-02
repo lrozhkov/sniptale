@@ -6,7 +6,11 @@ import { expect, type Locator, type Page, type TestInfo } from '@playwright/test
 import { test } from '../support/extension-fixture';
 import { expectFittedFrame } from './scenario-tour-frame.helpers';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
-import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
+import {
+  stateOption,
+  openVisualHarness,
+  createPageIssueCollector,
+} from './scenario-editor-visual.helpers';
 
 async function closeLivePreview(page: Page, label: string) {
   const preview = page.locator('dialog.tour-preview-dialog[data-preview="true"]');
@@ -74,7 +78,7 @@ for (const theme of ['light', 'dark'] as const) {
       });
     }
     await closeLivePreview(page, 'Return to editing');
-    await page.getByRole('button', { name: 'Export', exact: true }).click();
+    await page.getByRole('button', { name: 'Export HTML', exact: true }).click();
     await page
       .locator('.guide-export-stage')
       .getByRole('button', { name: 'Prepare and preview', exact: true })
@@ -190,9 +194,7 @@ for (const [locale, theme] of [
     await category('tourObjects').click();
     await panel.locator('[data-inspector-object]').first().click();
     await category('tourTargetArea').click();
-    await panel
-      .getByRole('switch', { name: t('scenario.editor.tourTargetArea'), exact: true })
-      .check();
+    await stateOption(panel, t('scenario.editor.tourTargetArea'), true).click();
     for (const [name, value] of [
       ['X', '0'],
       ['Y', '0'],
@@ -619,11 +621,11 @@ for (const [locale, theme, viewport] of [
       .getByRole('textbox', { name: t('scenario.editor.textLabel'), exact: true })
       .fill('Marker spacing proof');
     await category(t('scenario.editor.appearance')).click();
-    const inherit = panel.getByRole('switch', {
+    const inherit = panel.getByRole('radiogroup', {
       name: t('scenario.editor.tourMarkerInherit'),
       exact: true,
     });
-    await expect(inherit).toBeChecked();
+    await expect(inherit.getByRole('radio', { name: t('scenario.editor.fromTour') })).toBeChecked();
     const marker = page.locator('.tour-stage-host .tour-hotspot').first();
     const markerSize = panel.getByRole('textbox', {
       name: t('scenario.editor.tourMarkerSize'),
@@ -632,31 +634,30 @@ for (const [locale, theme, viewport] of [
     await expect(marker).toHaveCSS('width', '20px');
     await expect(markerSize).toHaveCount(0);
     await category(t('scenario.editor.tourTextAppearance')).click();
-    const central = panel.getByRole('switch', {
-      name: t('scenario.editor.tourUseCentralStyle'),
-      exact: true,
-    });
-    await central.uncheck();
+    const central = stateOption(
+      panel,
+      t('scenario.editor.tourUseCentralStyle'),
+      t('scenario.editor.customStyle')
+    );
+    await central.getByRole('radio', { name: t('scenario.editor.customStyle') }).click();
     await expect(
       panel.getByRole('textbox', { name: t('scenario.editor.tourCalloutGap'), exact: true })
     ).toHaveValue('60');
     await numeric(t('scenario.editor.tourCalloutGap'), '80');
-    await central.check();
+    await central.getByRole('radio', { name: t('scenario.editor.fromTour') }).click();
     await category(t('scenario.editor.appearance')).click();
-    await inherit.uncheck();
+    await inherit.getByRole('radio', { name: t('scenario.editor.customStyle') }).click();
     await expect(markerSize).toHaveValue('20');
     await color(t('scenario.editor.tourMarkerColor'), '#111827');
     await numeric(t('scenario.editor.tourMarkerSize'), '48');
     await attachFrameScreenshot(page, info, `local-marker-fields-${locale}`);
     await expect(marker).toHaveCSS('width', '48px');
-    await inherit.check();
+    await inherit.getByRole('radio', { name: t('scenario.editor.fromTour') }).click();
     await expect(marker).toHaveCSS('width', '20px');
     await expect
       .poll(() => marker.evaluate((node) => getComputedStyle(node, '::before').borderTopColor))
       .toBe('rgb(22, 163, 74)');
-    await panel
-      .getByRole('switch', { name: t('scenario.editor.tourPulse'), exact: true })
-      .uncheck();
+    await stateOption(panel, t('scenario.editor.tourPulse'), false).click();
     await expect(marker).toHaveAttribute('data-pulse', 'false');
     const markerPaint = (node: Element) => ({
       color: getComputedStyle(node, '::after').backgroundColor,
@@ -680,7 +681,7 @@ for (const [locale, theme, viewport] of [
       .getByRole('button', { name: t('scenario.editor.tourHotspot'), exact: true })
       .click();
     await category(t('scenario.editor.appearance')).click();
-    await expect(inherit).toBeChecked();
+    await expect(inherit.getByRole('radio', { name: t('scenario.editor.fromTour') })).toBeChecked();
     await expect(markerSize).toHaveCount(0);
     await expect(page.locator('.tour-stage-host .tour-hotspot').last()).toHaveCSS('width', '20px');
     await numeric('X', '95');
@@ -892,9 +893,7 @@ for (const [locale, theme, viewport] of [
       .getByRole('navigation')
       .getByRole('tab', { name: t('scenario.editor.tourPlayback'), exact: true })
       .click();
-    await panel
-      .getByRole('switch', { name: t('scenario.editor.tourAutoZoom'), exact: true })
-      .uncheck();
+    await stateOption(panel, t('scenario.editor.tourAutoZoom'), false).click();
     await panel
       .getByRole('navigation')
       .getByRole('tab', { name: t('scenario.editor.appearance'), exact: true })

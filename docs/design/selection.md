@@ -6,12 +6,12 @@
 
 | Intent | Control | Example |
 | --- | --- | --- |
-| Enable an independent function without separate confirmation | Toggle switch | Autosave, FPS, immediate inspector effect |
+| Set an immediate on/off property | Two radio segments in a full row, compact switch in a list or toolbar | Inspector autoplay, toolbar autosave |
 | Select independent items, conditions, or operation contents | Checkbox | Export contents, filters, next recording sources |
 | Choose exactly one value in a named group | Radio | Effect mode |
 | Execute work once | [Command](buttons.md) | Record, export, apply |
 
-Checkboxes can represent single items. Immediate filtering remains selection. Immediate true/false parameters use switches, never enabled/disabled dropdowns. Live previews preserve form Save/Cancel contracts.
+Checkboxes can represent single items. Immediate filtering remains selection. Use two horizontal radio segments for an immediate boolean in a full parameter row. Name the property with a noun or noun phrase. Put the state in the value. Show full localized options first, then a complete translated short pair when the full pair exceeds the available space. Keep the full accessible names in either presentation. Use a compact switch for dense rows and when even the short pair does not fit. Give source choices domain values such as From tour and Custom. Live previews preserve form Save/Cancel contracts.
 
 Switches support immediate project edits with Undo or persistent defaults. Source-inclusion checkboxes describe upcoming operations, not current operation. Recording microphone commands/switches expose their current action/state. Persistent processing settings with live tests use switches without Save.
 
@@ -24,7 +24,8 @@ Keep accepted configuration, pending application, rejected constraints, and unsu
 | Object, filter, or condition selection list | Control before the item label |
 | Parameter editor | Secondary name left, control in the trailing value column |
 | Deferred form parameter | Trailing checkbox, existing confirmation retained |
-| Immediate boolean parameter | Trailing switch |
+| Immediate boolean parameter in a full row | Trailing two-option radio segments |
+| Immediate boolean parameter in a list, toolbar, or narrow row | Compact switch |
 
 Use Checkbox layout=parameter for deferred parameter rows. Do not make the name bold or primary when checked. The control communicates the value. Align the circle with the first text line when a label wraps. Do not center it against a multiline description. Associate the visible label with its control. Preserve native checkbox activation and switch keyboard access.
 

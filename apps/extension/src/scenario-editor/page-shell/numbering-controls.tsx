@@ -36,12 +36,14 @@ export function GuideNumberingControls({
       >
         {item.kind === 'step' && (
           <ToggleField
+            presentation="segments"
             label={t('scenario.editor.guideShowNumber')}
             value={item.showNumber}
             onChange={(showNumber) => onChange({ ...item, showNumber }, null)}
           />
         )}
         <ToggleField
+          presentation="segments"
           label={t('scenario.editor.guideRestartNumbering')}
           value={restartAt !== undefined}
           onChange={(enabled) => restart(enabled ? 1 : undefined)}

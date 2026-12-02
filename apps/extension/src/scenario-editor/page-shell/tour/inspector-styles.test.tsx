@@ -7,6 +7,7 @@ import {
   getTourHotspots,
   getTourAnnotations,
 } from '@sniptale/runtime-contracts/scenario/types/tour';
+import { changeState, findStateChoice } from '../test-support/guide-controls';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -218,12 +219,12 @@ it('separates document defaults from slide settings and exposes every category',
   presentation = 'sections';
   scope = 'document';
   draw();
-  expect(host.querySelector('[aria-label="Auto Zoom to hotspot"]')).toBeNull();
+  expect(findStateChoice(host, 'Auto-zoom') ?? null).toBeNull();
   await click('Text action');
   await fill('Explanation width', '300');
   expect(project.tour!.style.textAppearance.surface?.width).toBe(300);
   await click('Playback');
-  expect(host.querySelector('[aria-label="Auto Zoom to hotspot"]')).not.toBeNull();
+  expect(findStateChoice(host, 'Auto-zoom') ?? null).not.toBeNull();
   await click('Transitions');
   expect(host.querySelector('section[aria-label="Transitions"]')).not.toBeNull();
   scope = 'selection';
@@ -302,7 +303,7 @@ it('remembers document disclosure groups independently after leaving document se
 it('detaches and restores text styles independently from central categories', async () => {
   await click('Hotspot');
   expect(getTourHotspots(current())[0]!.appearance).toBeNull();
-  await click('Use tour style');
+  await changeState(host, 'Style source');
   const local = structuredClone(getTourHotspots(current())[0]!.appearance);
   scope = 'document';
   presentation = 'sections';
@@ -319,7 +320,7 @@ it('detaches and restores text styles independently from central categories', as
   scope = 'selection';
   presentation = 'all';
   draw();
-  await click('Use tour style');
+  await changeState(host, 'Style source');
   expect(getTourHotspots(current())[0]!.appearance).toBeNull();
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Explanation width"]')?.value).toBe(
     '420'
@@ -439,7 +440,7 @@ it('hides obsolete hint radius while retaining authored radius through global an
   presentation = 'all';
   draw();
   await click('Text action');
-  await click('Use tour style');
+  await changeState(host, 'Style source');
   expect(getTourAnnotations(current())[0]!.appearance?.surface?.radius).toBe(20);
   await fill('Explanation width', '300');
   expect(getTourAnnotations(current())[0]!.appearance?.surface).toMatchObject({
@@ -504,14 +505,14 @@ it('inherits callout distance, allows local override, and never offers it for sl
     calloutGap: 45,
   };
   await click('Hotspot');
-  await click('Use tour style');
+  await changeState(host, 'Style source');
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Callout distance"]')?.value).toBe(
     '45'
   );
   await fill('Callout distance', '120');
   expect(getTourHotspots(current())[0]!.appearance?.calloutGap).toBe(120);
   expect(project.tour!.style.hotspotAppearance.calloutGap).toBe(45);
-  await click('Use tour style');
+  await changeState(host, 'Style source');
   expect(getTourHotspots(current())[0]!.appearance).toBeNull();
   scope = 'document';
   presentation = 'sections';
@@ -530,7 +531,7 @@ it('commits global and local marker colors while preserving independent snapshot
   presentation = 'sections';
   draw();
   await click('Hotspot');
-  await click('Marker fill');
+  await changeState(host, 'Marker fill');
   await color('Marker color', '#123456');
   await color('Pulse color', '#abcdef');
   await fill('Callout distance', '60');
@@ -544,7 +545,7 @@ it('commits global and local marker colors while preserving independent snapshot
   presentation = 'all';
   draw();
   await click('Hotspot');
-  await click('Use tour marker style');
+  await changeState(host, 'Marker style');
   await color('Marker color', '#2563eb');
   await color('Pulse color', '#f97316');
   expect(getTourHotspots(current())[0]!.markerAppearance).toEqual({
@@ -552,7 +553,7 @@ it('commits global and local marker colors while preserving independent snapshot
     pulseColor: '#f97316',
     size: 30,
   });
-  await click('Marker fill');
+  await changeState(host, 'Marker fill');
   expect(host.querySelector('[aria-label="Marker color"]')).toBeNull();
   await click('Use interaction accent');
   expect(getTourHotspots(current())[0]!.markerAppearance).toEqual({
@@ -743,9 +744,9 @@ it('preserves playback and transition edits while their optional explanations st
   scope = 'document';
   draw();
   const before = structuredClone(project.tour!.playback);
-  await click('Start automatically');
-  await click('Loop tour');
-  await click('Auto Zoom to hotspot');
+  await changeState(host, 'Autoplay');
+  await changeState(host, 'Tour loop');
+  await changeState(host, 'Auto-zoom');
   await fill('Minimum', '5');
   expect(project.tour!.playback).toEqual({
     autoplay: !before.autoplay,

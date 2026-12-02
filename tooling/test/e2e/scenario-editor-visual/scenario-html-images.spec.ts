@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { test } from '../support/extension-fixture';
 import { chooseInspectorValue } from '../support/inspector-utilities';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
-import { openVisualHarness } from './scenario-editor-visual.helpers';
+import { stateOption, openVisualHarness } from './scenario-editor-visual.helpers';
 import { insertGuideBlock } from './scenario-editor-visual.state-steps';
 
 test('exports framed pixels with guide defaults, independent overrides and local inheritance reset', async ({
@@ -39,17 +39,14 @@ test('exports framed pixels with guide defaults, independent overrides and local
     .click();
   const defaults = page.locator('.guide-default-appearance .guide-html-fields');
   await chooseInspectorValue(page, defaults, 'Saved content', 'Visible frame');
-  await expect(defaults.getByRole('switch', { name: 'Click to view', exact: true })).toBeDisabled();
-  await expect(
-    defaults.getByRole('switch', { name: 'Click to view', exact: true })
-  ).not.toBeChecked();
+  await expect(stateOption(defaults, 'Click viewer', true)).toBeDisabled();
+  await expect(stateOption(defaults, 'Click viewer', true)).not.toBeChecked();
   await page.locator('[data-block-id="after"] img').click();
   const inspector = page.locator('.guide-image-inspector');
   await inspector.getByRole('tab', { name: 'HTML images', exact: true }).click();
-  const inherit = inspector.getByRole('switch', { name: 'Guide defaults', exact: true });
-  await inherit.uncheck();
+  await stateOption(inspector, 'HTML settings', 'Custom').click();
   await chooseInspectorValue(page, inspector, 'Saved content', 'Full image');
-  await expect(inspector.getByRole('switch', { name: 'Click to view', exact: true })).toBeChecked();
+  await expect(stateOption(inspector, 'Click viewer', true)).toBeChecked();
   await testInfo.attach('html-overrides', {
     body: await page.screenshot(),
     contentType: 'image/png',
@@ -66,7 +63,7 @@ test('exports framed pixels with guide defaults, independent overrides and local
   await page.getByRole('button', { name: 'Back to editing', exact: true }).click();
   await page.locator('[data-block-id="after"] img').click();
   await inspector.getByRole('tab', { name: 'HTML images', exact: true }).click();
-  await inherit.check();
+  await stateOption(inspector, 'HTML settings', 'From guide').click();
   const savedContent = inspector.getByRole('group', { name: 'Saved content', exact: true });
   if (await savedContent.count()) {
     await expect(savedContent.getByRole('button', { name: 'Visible frame' })).toHaveAttribute(
@@ -78,9 +75,7 @@ test('exports framed pixels with guide defaults, independent overrides and local
       inspector.getByRole('button', { name: 'Saved content', exact: true })
     ).toContainText('Visible frame');
   }
-  await expect(
-    inspector.getByRole('switch', { name: 'Click to view', exact: true })
-  ).toBeDisabled();
+  await expect(stateOption(inspector, 'Click viewer', true)).toBeDisabled();
   const file = testInfo.outputPath('cropped.html');
   await writeFile(file, html);
   await page.context().setOffline(true);
@@ -170,7 +165,7 @@ for (const theme of ['light', 'dark'] as const) {
       .getByRole('button', { name: 'Оформление', exact: true })
       .click();
     const fields = page.locator('.guide-default-appearance .guide-html-fields');
-    await fields.getByRole('switch', { name: 'Оптимизировать размер', exact: true }).check();
+    await stateOption(fields, 'Оптимизация изображений', true).click();
     await fields.getByRole('button', { name: 'Качество WebP', exact: true }).click();
     await page.keyboard.press('Escape');
     await expect(

@@ -6,7 +6,11 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../support/extension-fixture';
 import { SCENARIO_EDITOR_VISUAL_HARNESS_PATH } from '../extension-critical.helpers';
 import { createTranslator } from '../support/catalog-fixture';
-import { openVisualHarness, createPageIssueCollector } from './scenario-editor-visual.helpers';
+import {
+  stateOption,
+  openVisualHarness,
+  createPageIssueCollector,
+} from './scenario-editor-visual.helpers';
 
 function pcmAudio(seconds: number) {
   const size = 16000 * seconds;
@@ -669,9 +673,11 @@ for (const [locale, theme, size] of [
     });
     await hold.fill('120.3');
     await hold.press('Tab');
-    await panel
-      .getByRole('switch', { name: t('scenario.editor.tourUseCentralStyle'), exact: true })
-      .click();
+    await stateOption(
+      panel,
+      t('scenario.editor.tourUseCentralStyle'),
+      t('scenario.editor.customStyle')
+    ).click();
     await placementSegments.getByRole('button', { name: left, exact: true }).click();
     await page.screenshot({ path: info.outputPath('finite-choices-wide.png'), fullPage: false });
     await divider.focus();

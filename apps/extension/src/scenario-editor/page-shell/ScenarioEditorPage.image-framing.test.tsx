@@ -284,7 +284,7 @@ it('selects text and note settings from focus, preserves edits and returns to st
   const text = container.querySelector<HTMLTextAreaElement>('[data-block-id="text"] textarea')!;
   await act(async () => text.focus());
   expect(inspector.querySelector('[aria-label="Block width"]')).not.toBeNull();
-  expect(inspector.textContent).not.toContain('Restart numbering');
+  expect(inspector.textContent).not.toContain('Numbering reset');
   await click('Half width', inspector);
   expect(container.querySelector('[data-block-id="text"]')?.getAttribute('data-width')).toBe('50');
   await click('Undo');
@@ -588,7 +588,7 @@ it('opens standalone tour export and returns to the selected slide', async () =>
   io.load.mockResolvedValue(project);
   await render();
   await click('Interactive tour');
-  await click('Export');
+  await click('Export HTML');
   expect(container.querySelector('.tour-export')).not.toBeNull();
   expect(container.textContent).toContain('Prepare and preview');
   await act(async () =>

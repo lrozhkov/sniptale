@@ -9,6 +9,7 @@ vi.mock('../../platform/i18n/catalog-transport', () => ({
 }));
 beforeAll(prepareScenarioTranslations);
 
+import { changeState, stateOption } from './test-support/guide-controls';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeAll, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -329,7 +330,7 @@ it('offers image block placement and preserves image metadata', async () => {
   await render();
   await click('Half width');
   expect(change.mock.calls.at(-1)).toEqual([{ ...block, width: 'half' }, null]);
-  await click('Start a new row');
+  await changeState(host, 'New row');
   expect(change.mock.calls.at(-1)).toEqual([{ ...block, rowStart: true }, null]);
 });
 
@@ -440,7 +441,7 @@ it('retains independent HTML preferences through frame mode and restores inherit
     htmlExport: { ...DEFAULT_HTML_IMAGES, content: 'frame' },
   };
   await render('blob:image', false, image);
-  const viewer = host.querySelector<HTMLButtonElement>('[aria-label="Click to view"]')!;
+  const viewer = stateOption(host, 'Click viewer', true);
   expect(viewer.disabled).toBe(true);
   expect(viewer.getAttribute('aria-checked')).toBe('false');
   await click('Saved content');
@@ -449,7 +450,7 @@ it('retains independent HTML preferences through frame mode and restores inherit
   )!;
   await act(async () => full.click());
   expect(change).toHaveBeenLastCalledWith({ ...image, htmlExport: DEFAULT_HTML_IMAGES }, null);
-  await click('Guide defaults');
+  await changeState(host, 'HTML settings');
   expect(change).toHaveBeenLastCalledWith({ ...image, htmlExport: undefined }, null);
   expect(image.htmlExport?.viewer).toBe(true);
 });
