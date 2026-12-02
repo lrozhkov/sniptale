@@ -9,6 +9,11 @@ import {
 import type { DatabaseMigrationSource, UpgradeTransaction } from './upgrade/types';
 
 const BACKFILL_PAGE_SIZE = 128;
+const activeBackfills = new WeakMap<UpgradeTransaction, Promise<void>>();
+
+export function readPendingDraftExpiryBackfill(transaction: UpgradeTransaction) {
+  return activeBackfills.get(transaction);
+}
 
 async function populateDraftExpiryIndex(transaction: UpgradeTransaction): Promise<void> {
   const earlier =
@@ -41,7 +46,9 @@ export function installDraftExpiryIndex(transaction: UpgradeTransaction): undefi
   if (!store.createIndex) throw new Error('Draft expiry index creation is unavailable.');
   if (!store.indexNames?.contains(DRAFT_EXPIRY_INDEX))
     store.createIndex(DRAFT_EXPIRY_INDEX, DRAFT_EXPIRY_KEY_PATH);
-  void populateDraftExpiryIndex(transaction).catch(() => {
+  const pending = populateDraftExpiryIndex(transaction);
+  activeBackfills.set(transaction, pending);
+  void pending.catch(() => {
     try {
       transaction.abort();
     } catch {

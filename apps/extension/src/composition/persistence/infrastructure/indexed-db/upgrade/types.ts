@@ -50,6 +50,7 @@ export interface DatabaseMigrationSource {
   ): {
     store: {
       openCursor(): Promise<DatabaseMigrationCursor | null>;
+      getAllKeys?(query?: IDBKeyRange, count?: number): Promise<IDBValidKey[]>;
       count?(query?: IDBValidKey | IDBKeyRange): Promise<number>;
       index?(name: string): {
         count?(query?: IDBValidKey | IDBKeyRange): Promise<number>;

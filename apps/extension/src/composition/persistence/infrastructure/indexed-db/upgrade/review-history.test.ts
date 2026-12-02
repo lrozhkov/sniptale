@@ -35,6 +35,7 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
   const indexes = vi.fn();
   const puts = vi.fn();
   const getAll = vi.fn().mockResolvedValue([]);
+  const getAllKeys = vi.fn().mockResolvedValue([]);
   const openCursor = vi.fn().mockResolvedValue(null);
   const openCatalogueCursor = vi.fn().mockResolvedValue(null);
   const tx = {
@@ -45,6 +46,7 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
       clear: vi.fn(),
       delete: vi.fn(),
       getAll,
+      getAllKeys,
       openCursor,
       index: vi.fn((name: string) => ({
         getAll: vi.fn().mockResolvedValue([]),
@@ -146,7 +148,11 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
     ['trashedAt', 'project.lifecycle.trashedAt'],
   ]);
   await readPendingImageCatalogueMigration(tx);
-  await vi.waitFor(() => expect(getAll).toHaveBeenCalledExactlyOnceWith(undefined, 128));
+  await vi.waitFor(() => expect(getAllKeys).toHaveBeenCalledExactlyOnceWith(undefined, 128));
+  expect(getAll.mock.calls).toEqual([
+    [undefined, 128],
+    [undefined, 128],
+  ]);
   expect(tx.objectStore.mock.calls).toEqual([
     [SYNC_OUTBOX_STORE],
     ...REFERENCE_INDEX_STORES.map((name) => [name]),
@@ -179,6 +185,7 @@ it('adds empty history stores and DB48 reference indexes before publishing curre
     ['media_library'],
     ['image_workspaces'],
     [IMAGE_WORKSPACE_SUMMARIES_STORE],
+    ['media_library'],
   ]);
   expect(openCatalogueCursor).toHaveBeenCalledWith(
     IDBKeyRange.bound('media:', 'media;', false, true)

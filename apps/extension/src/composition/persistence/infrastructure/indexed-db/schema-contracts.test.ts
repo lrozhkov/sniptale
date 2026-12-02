@@ -30,6 +30,7 @@ vi.mock('idb', () => ({
       store: {
         openCursor: async () => null,
         count: async () => 0,
+        getAllKeys: async () => [],
         index: () => ({ count: async () => 0 }),
       },
     }),
@@ -47,7 +48,8 @@ function createNativeUpgradeTransaction(put = vi.fn(), createIndex = vi.fn()) {
       put,
       clear: vi.fn(),
       delete: vi.fn(),
-      getAll: vi.fn(),
+      getAll: vi.fn(() => []),
+      getAllKeys: async () => [],
     })),
   };
 }

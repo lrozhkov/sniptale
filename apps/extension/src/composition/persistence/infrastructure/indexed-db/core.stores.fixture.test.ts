@@ -131,6 +131,7 @@ it('keeps every released migration aligned with its immutable source and target 
         clear: mutateRows,
         delete: mutateRows,
         getAll: vi.fn(() => []),
+        getAllKeys: async () => [],
         put: mutateRows,
       }),
     };
@@ -151,6 +152,7 @@ it('keeps every released migration aligned with its immutable source and target 
           store: {
             openCursor: async () => null,
             count: async () => 0,
+            getAllKeys: async () => [],
             index: () => ({ count: async () => 0 }),
           },
         }),
@@ -358,7 +360,7 @@ it('admits derived image workspace summary store without rewriting version 93 ro
     expect(
       PERSISTENCE_DOMAIN_REGISTRY.find((domain) => domain.domainId === 'mediaLibrary')
     ).toMatchObject({
-      schemaVersion: 66,
+      schemaVersion: 67,
       stores: expect.arrayContaining([
         { storeName: 'image_workspace_summaries', dataClass: 'derived-rebuildable' },
       ]),

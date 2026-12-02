@@ -574,8 +574,11 @@ export const FOCUSED_COVERAGE_DB_OWNER_MAPPINGS = [
     owner: 'shared-db-media-library-provenance',
     productionFile: 'apps/extension/src/composition/persistence/media-library/index.library.ts',
     reason:
-      'Focused tests cover provenance, original visibility and synchronized source retention.',
+      'Focused tests cover provenance, original discovery, native backfill and stale deletion.',
     testFiles: [
+      'apps/extension/src/composition/persistence/infrastructure/indexed-db/source-style-admission.test.ts',
+      'apps/extension/src/composition/persistence/image-aggregates/mutations.history.integration.test.ts',
+      'apps/extension/src/composition/persistence/media-library/delete-cascade.test.ts',
       'apps/extension/src/composition/persistence/media-library/index.library.mutations.test.ts',
       'apps/extension/src/composition/persistence/media-library/index.library.provenance.test.ts',
       'apps/extension/src/composition/persistence/media-library/index.library.tags.test.ts',

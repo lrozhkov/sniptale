@@ -25,6 +25,7 @@ import { betaV91Fixture } from './beta-v91';
 import { betaV92Fixture } from './beta-v92';
 import { betaV93Fixture } from './beta-v93';
 import { betaV94Fixture } from './beta-v94';
+import { betaV95Fixture } from './beta-v95';
 import { betaV67Fixture } from './beta-v67';
 import { betaV66Fixture } from './beta-v66';
 import { betaV64Fixture } from './beta-v64';
@@ -202,4 +203,5 @@ export const SUPPORTED_BETA_DATABASE_FIXTURES: readonly BetaDatabaseFixtureContr
   betaV92Fixture,
   betaV93Fixture,
   betaV94Fixture,
+  betaV95Fixture,
 ];

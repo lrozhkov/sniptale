@@ -1,5 +1,9 @@
 import { requireMigrationStores } from './migration-validation';
 import {
+  estimateProjectOriginalIndexBytes,
+  installProjectOriginalKeys,
+} from './project-original-index-migration';
+import {
   estimateImageCatalogueBytes,
   installImageCatalogueMigration,
 } from './image-catalogue-migration';
@@ -1670,6 +1674,25 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigrationDescriptor[] = [
         db,
         [IMAGE_WORKSPACES_STORE, IMAGE_WORKSPACE_SUMMARIES_STORE],
         'Image workspace summary store is unavailable.'
+      );
+    },
+  },
+  {
+    fromDatabaseVersion: 94,
+    toDatabaseVersion: 95,
+    domainVersions: [{ domainId: 'mediaLibrary', from: 66, to: 67 }],
+    stores: [MEDIA_LIBRARY_STORE],
+    risk: 'additive',
+    backupCoverage: 'none',
+    estimateAdditionalBytes: estimateProjectOriginalIndexBytes,
+    migrate(_db, transaction) {
+      return installProjectOriginalKeys(transaction);
+    },
+    validate(db) {
+      return requireMigrationStores(
+        db,
+        [MEDIA_LIBRARY_STORE],
+        'Media original index is unavailable.'
       );
     },
   },

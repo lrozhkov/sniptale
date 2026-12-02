@@ -10,7 +10,7 @@ import { isRecordingEventsHead } from '../recordings/recording-events/guards';
 import { RECORDING_EVENTS_SNAPSHOT_ROLE } from '../recordings/recording-events/contracts';
 import { isRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { collectSyncCaptureClaims } from '../sync-capture/claims';
-import { parseMediaLibraryEntry } from '../media-library/read-guards';
+import { isCollectableProjectOriginal, parseMediaLibraryEntry } from '../media-library/read-guards';
 import {
   parseProjectAssetEntry,
   parseProjectExportEntry,
@@ -36,6 +36,7 @@ import {
   QUARANTINED_WEB_SNAPSHOT_REFERENCES,
   UNKNOWN_ASSET_REFERENCES,
   UNKNOWN_HISTORY_REFERENCES,
+  COLLECTABLE_PROJECT_ORIGINAL,
   UNKNOWN_MEDIA_REFERENCES,
 } from '../infrastructure/indexed-db/row-index-contract';
 import {
@@ -54,6 +55,7 @@ interface RetentionRowProjection {
   rollbackAssetIds: string[];
   syncAssetIds: string[];
   publishedProjectAssetIds: string[];
+  collectableProjectOriginal?: boolean;
 }
 
 function bodyOwners(
@@ -184,6 +186,7 @@ function projectLibraryClaims(raw: unknown, result: RetentionRowProjection): voi
     result.valid = false;
     return;
   }
+  result.collectableProjectOriginal = isCollectableProjectOriginal(entry);
   if (entry.source.kind === 'stored-asset')
     result.owners.push({
       ownerKind: 'media-library',
@@ -342,6 +345,7 @@ export function projectRowReferenceKeys(store: string, raw: unknown): string[] {
   raw = stripRowReferenceMetadata(raw);
   const projection = projectRetentionRow(store, raw);
   const keys = new Set<string>();
+  if (projection.collectableProjectOriginal) keys.add(COLLECTABLE_PROJECT_ORIGINAL);
   if (!projection.valid) {
     keys.add(UNKNOWN_ASSET_REFERENCES);
     if (store === 'web_snapshots') keys.add(QUARANTINED_WEB_SNAPSHOT_REFERENCES);

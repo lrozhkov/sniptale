@@ -26,6 +26,10 @@ import {
   TRASHED_AT_INDEX,
 } from '../infrastructure/indexed-db/core';
 import { runWithIndexedDbMutation } from '../infrastructure/indexed-db/mutation';
+import {
+  COLLECTABLE_PROJECT_ORIGINAL,
+  ROW_REFERENCE_INDEX,
+} from '../infrastructure/indexed-db/row-index-contract';
 import { getProjectAsset, getProjectExport } from '../projects/index';
 import { readAssetFile, parseAssetRef } from '../assets';
 import { getRecording } from '../recordings/index';
@@ -174,27 +178,15 @@ export async function readMediaLibraryCatalog(
 
 /** Discover recovery candidates without loading thumbnails or project documents. */
 export async function listCollectableProjectOriginalIds(signal: AbortSignal): Promise<string[]> {
+  if (signal.aborted) return [];
   const db = await initDB();
-  const pageSize = 64;
-  const ids: string[] = [];
-  let range: IDBKeyRange | undefined;
-  while (!signal.aborted) {
-    const tx = db.transaction(MEDIA_LIBRARY_STORE, 'readonly');
-    const [rows, keys]: [unknown[], IDBValidKey[]] = await Promise.all([
-      tx.store.getAll(range, pageSize),
-      tx.store.getAllKeys(range, pageSize),
-    ]);
-    await tx.done;
-    for (const row of rows) {
-      const entry = parseMediaLibraryEntry(row);
-      if (entry && isCollectableProjectOriginal(entry)) ids.push(entry.id);
-    }
-    const lastKey = keys.at(-1);
-    if (keys.length < pageSize || lastKey === undefined) break;
-    // Later pages and removals can interleave with ordinary library mutations.
-    range = IDBKeyRange.lowerBound(lastKey, true);
-  }
-  return ids;
+  if (signal.aborted) return [];
+  const keys = await db.getAllKeysFromIndex(
+    MEDIA_LIBRARY_STORE,
+    ROW_REFERENCE_INDEX,
+    COLLECTABLE_PROJECT_ORIGINAL
+  );
+  return signal.aborted ? [] : keys.filter((key): key is string => typeof key === 'string');
 }
 
 export async function getMediaLibraryEntry(
