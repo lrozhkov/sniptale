@@ -11,6 +11,7 @@ interface EditorRasterRuntimeOptions {
   adapter: RasterTargetAdapter;
   createCompute?: () => RasterComputeClient;
   onModeChange?: (active: boolean) => void;
+  onActivityChange?: (editing: boolean, busy: boolean) => void;
   initialColor?: string;
   getMainTool?: () => string;
   isPanning?: () => boolean;
@@ -30,6 +31,10 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
     ...(options.initialColor ? { initialColor: options.initialColor } : {}),
   });
   reportError = session.reportError;
+  const unsubscribeActivity = session.subscribe(() => {
+    const { editing, busy } = session.getSnapshot();
+    options.onActivityChange?.(editing, busy);
+  });
   const interaction = mountRasterInteraction({
     canvas,
     session,
@@ -127,7 +132,9 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
       refreshSequence++;
       for (const remove of removers) remove();
       interaction.dispose();
+      unsubscribeActivity();
       session.dispose();
+      options.onActivityChange?.(false, false);
       overlay.dispose();
       if (runtimes.get(canvas) === runtime) runtimes.delete(canvas);
     },

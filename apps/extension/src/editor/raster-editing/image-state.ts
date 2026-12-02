@@ -45,16 +45,23 @@ async function imageBlob(source: string, signal?: AbortSignal): Promise<Blob> {
   return response.blob();
 }
 
-async function imageDataUrl(blob: Blob, signal?: AbortSignal): Promise<string> {
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+function encodeRasterBase64(bytes: Uint8Array, signal?: AbortSignal): string {
+  const native = bytes as Uint8Array & { toBase64?: () => string };
+  if (native.toBase64) return native.toBase64();
   const chunks: string[] = [];
   // Each complete block contains a multiple of three bytes, so padding occurs only at the end.
   for (let offset = 0; offset < bytes.length; offset += 49_152) {
     signal?.throwIfAborted();
     chunks.push(btoa(String.fromCharCode(...bytes.subarray(offset, offset + 49_152))));
   }
+  return chunks.join('');
+}
+
+async function imageDataUrl(blob: Blob, signal?: AbortSignal): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
   signal?.throwIfAborted();
-  const source = `data:image/png;base64,${chunks.join('')}`;
+  const source = `data:image/png;base64,${encodeRasterBase64(bytes, signal)}`;
+  signal?.throwIfAborted();
   if (!isImageDataUrl(source)) throw new RasterImageResourceLimitError();
   return source;
 }

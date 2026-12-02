@@ -882,6 +882,7 @@ export function createRasterSession(options: {
       historyRestore = null;
       cancel();
       selected = null;
+      pixels = null;
       presentation.clear();
       emit({ editing: false, tool: null });
       options.onModeChange?.(false);
@@ -1086,6 +1087,7 @@ export function createRasterSession(options: {
     dispose() {
       if (disposed) return;
       cancelWork();
+      pixels = null;
       disposed = true;
       compute.dispose();
       listeners.clear();

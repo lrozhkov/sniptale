@@ -46,6 +46,7 @@ async function updateImagePresentation(
   const interactionRevision = state.interactionRevision;
   const isCurrent = () =>
     !signal.aborted &&
+    !state.rasterEditingActive &&
     !state.interactionActive &&
     state.interactionRevision === interactionRevision &&
     isCurrentPresentation(state, context, contextGeneration, revision, editRevision);
@@ -125,6 +126,7 @@ export function scheduleImagePresentation(
   state.presentationPending = true;
   if (
     state.hydration ||
+    state.rasterEditingActive ||
     state.interactionActive ||
     state.hasUnsavedChanges ||
     state.pendingDocument ||
@@ -135,7 +137,12 @@ export function scheduleImagePresentation(
   state.presentationTimer = window.setTimeout(
     () => {
       state.presentationTimer = 0;
-      if (state.contextGeneration !== contextGeneration || state.interactionActive) return;
+      if (
+        state.contextGeneration !== contextGeneration ||
+        state.interactionActive ||
+        state.rasterEditingActive
+      )
+        return;
       void startImagePresentation(context, revision, editRevision, state);
     },
     Math.min(60_000, EDITOR_PRESENTATION_DEBOUNCE_MS * 2 ** state.presentationRetryAttempt)

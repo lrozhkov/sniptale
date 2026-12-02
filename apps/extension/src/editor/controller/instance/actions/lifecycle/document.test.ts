@@ -75,6 +75,7 @@ function createAutosaveService(
     scheduleAutosave: vi.fn(),
     setInteractionActive: vi.fn(),
     setPendingCompletionActive: vi.fn(),
+    setRasterActivity: vi.fn(),
     saveNow: vi.fn(async () => undefined),
     setEnabled: vi.fn(),
     updateContext: vi.fn(),

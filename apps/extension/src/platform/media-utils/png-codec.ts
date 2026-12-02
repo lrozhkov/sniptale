@@ -191,8 +191,18 @@ export function filterPngRow(
   previous: Uint8Array,
   channels: number
 ): Uint8Array<ArrayBuffer> {
-  const filter = chooseRowFilter(row, previous, channels);
   const output = new Uint8Array(row.length);
+  writeFilteredPngRow(row, previous, channels, output);
+  return output;
+}
+
+function writeFilteredPngRow(
+  row: Uint8Array,
+  previous: Uint8Array,
+  channels: number,
+  output: Uint8Array
+): void {
+  const filter = chooseRowFilter(row, previous, channels);
   output[0] = filter;
   for (let index = 1; index < row.length; index += 1) {
     output[index] =
@@ -204,7 +214,6 @@ export function filterPngRow(
         index > channels ? previous[index - channels]! : 0
       );
   }
-  return output;
 }
 
 /** Preserves all original chunks except the replaced IHDR and contiguous IDAT sequence. */
@@ -297,7 +306,11 @@ export async function encodePngRgba({
     throw new Error('PNG RGBA byte count mismatch.');
   const channels = await rgbaOutputChannels(rgba, width, signal);
   const stride = width * 4;
-  let previous = new Uint8Array(width * channels + 1);
+  const rowLength = width * channels + 1;
+  // Batch stream writes without buffering the complete uncompressed image.
+  const rowsPerChunk = Math.max(1, Math.floor((128 * 1024) / rowLength));
+  let previous = new Uint8Array(rowLength);
+  let row = new Uint8Array(rowLength);
   let y = 0;
   let lastYield = performance.now();
   const rows = new ReadableStream<BufferSource>({
@@ -307,17 +320,28 @@ export async function encodePngRgba({
         controller.close();
         return;
       }
-      const row = new Uint8Array(width * channels + 1);
-      if (channels === 4) row.set(rgba.subarray(y * stride, (y + 1) * stride), 1);
-      else {
-        for (let x = 0; x < width; x += 1) {
-          const source = y * stride + x * 4;
-          row.set(rgba.subarray(source, source + 3), 1 + x * 3);
+      const count = Math.min(rowsPerChunk, height - y);
+      const chunk = new Uint8Array(count * rowLength);
+      for (let i = 0; i < count; i++, y++) {
+        const start = y * stride;
+        if (channels === 4) row.set(rgba.subarray(start, start + stride), 1);
+        else {
+          for (let source = start, offset = 1; source < start + stride; source += 4) {
+            row[offset++] = rgba[source]!;
+            row[offset++] = rgba[source + 1]!;
+            row[offset++] = rgba[source + 2]!;
+          }
         }
+        const outputStart = i * rowLength;
+        writeFilteredPngRow(
+          row,
+          previous,
+          channels,
+          chunk.subarray(outputStart, outputStart + rowLength)
+        );
+        [row, previous] = [previous, row];
       }
-      controller.enqueue(filterPngRow(row, previous, channels));
-      previous = row;
-      y += 1;
+      controller.enqueue(chunk);
     },
   });
   const reader = rows

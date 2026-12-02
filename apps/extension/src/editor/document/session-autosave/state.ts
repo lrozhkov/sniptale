@@ -85,6 +85,8 @@ export type EditorSessionAutosaveState = {
   presentationTimer: number;
   interactionActive: boolean;
   pendingCompletionActive: boolean;
+  rasterEditingActive: boolean;
+  rasterBusy: boolean;
   interactionRevision: number;
   interactionWaiters: Array<() => void>;
   presentationPending: boolean;
@@ -119,6 +121,8 @@ export function createAutosaveState(
     presentationTimer: 0,
     interactionActive: false,
     pendingCompletionActive: false,
+    rasterEditingActive: false,
+    rasterBusy: false,
     interactionRevision: 0,
     interactionWaiters: [],
     presentationPending: false,
@@ -161,12 +165,14 @@ function acquireCheckpointEdit(edit: AutosaveCheckpointEdit): void {
   });
 }
 
-export function beginAutosaveCheckpointEdit(state: EditorSessionAutosaveState): void {
-  if (!state.activeContext) return;
+export function beginAutosaveCheckpointEdit(
+  state: EditorSessionAutosaveState
+): AutosaveCheckpointEdit | null {
+  if (!state.activeContext) return null;
   const current = state.checkpointEdit;
   if (current) {
     current.ended = false;
-    return;
+    return current;
   }
   const edit: AutosaveCheckpointEdit = {
     acquired: acquireSyncCheckpointEdit(),
@@ -181,12 +187,16 @@ export function beginAutosaveCheckpointEdit(state: EditorSessionAutosaveState): 
     edit.failed = true;
   });
   state.checkpointEdit = edit;
+  return edit;
 }
 
 export function checkpointEditForAutosave(
   state: EditorSessionAutosaveState
 ): AutosaveCheckpointEdit | null {
-  if (state.interactionActive && !state.checkpointEdit) beginAutosaveCheckpointEdit(state);
+  if (!state.checkpointEdit && (state.interactionActive || state.rasterEditingActive)) {
+    const newEdit = beginAutosaveCheckpointEdit(state);
+    if (newEdit && !state.interactionActive) newEdit.ended = true;
+  }
   const edit = state.checkpointEdit;
   if (edit?.failed && state.lastWriteError) acquireCheckpointEdit(edit);
   return edit;
@@ -216,7 +226,8 @@ export function settleAutosaveCheckpointEdit(
     return;
   }
   if (state.checkpointEdit !== edit || !edit.ended || state.interactionActive) return;
-  if (state.hasUnsavedChanges && (state.enabled || edit.committed)) return;
+  const bufferedRasterOnly = state.rasterEditingActive && state.pendingCommit === null;
+  if (!bufferedRasterOnly && state.hasUnsavedChanges && (state.enabled || edit.committed)) return;
   state.checkpointEdit = null;
   edit.retired = true;
   releaseCheckpointEdit(edit);

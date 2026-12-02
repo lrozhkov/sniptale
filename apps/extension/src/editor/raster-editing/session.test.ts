@@ -129,6 +129,23 @@ describe('raster mounted session authority', () => {
     ]);
     session.dispose();
   });
+  it('releases the decoded plane when leaving raster editing on the same target', async () => {
+    const { session, compute } = setup();
+    session.setTool('brush');
+    expect(session.beginGesture({ x: 0.5, y: 0.5 })).toBe(true);
+    await session.endGesture({ x: 0.5, y: 0.5 });
+    session.exitEditing();
+    session.setTool('brush');
+    expect(session.beginGesture({ x: 2.5, y: 0.5 })).toBe(true);
+    await session.endGesture({ x: 2.5, y: 0.5 });
+    expect(vi.mocked(compute.run).mock.calls.map(([command]) => command.kind)).toEqual([
+      'decode',
+      'encode',
+      'decode',
+      'encode',
+    ]);
+    session.dispose();
+  });
   it('publishes a stable small snapshot and preserves settings across same-id replacement', () => {
     const { session, replace } = setup();
     expect(session.getSnapshot()).toBe(session.getSnapshot());

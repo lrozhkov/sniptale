@@ -49,7 +49,7 @@ it('scopes the mounted owner to its Canvas and disposes all old resources on rem
   await other.dispose();
 });
 
-async function backgroundRuntimeFixture() {
+async function backgroundRuntimeFixture(onActivityChange = vi.fn()) {
   const { FabricImage } = await import('fabric');
   const { createRasterTargetAdapter } = await import('./adapters');
   const { createEditorRasterMetadata } = await import('./image-state');
@@ -191,7 +191,12 @@ async function backgroundRuntimeFixture() {
     cancel: vi.fn(),
     dispose: vi.fn(),
   };
-  const runtime = mountEditorRasterRuntime({ canvas, adapter, createCompute: () => compute });
+  const runtime = mountEditorRasterRuntime({
+    canvas,
+    adapter,
+    createCompute: () => compute,
+    onActivityChange,
+  });
   return {
     runtime,
     canvas,
@@ -211,6 +216,27 @@ async function backgroundRuntimeFixture() {
     },
   };
 }
+
+it('holds raster activity across publication and releases it on mode exit and teardown', async () => {
+  const activity = vi.fn();
+  const fixture = await backgroundRuntimeFixture(activity);
+  try {
+    fixture.runtime.setTool('brush');
+    expect(activity).toHaveBeenLastCalledWith(true, false);
+    expect(fixture.runtime.beginGesture({ x: 1, y: 1 })).toBe(true);
+    expect(activity).toHaveBeenLastCalledWith(true, true);
+    await fixture.runtime.endGesture({ x: 2, y: 2 });
+    expect(fixture.history).toHaveBeenCalledOnce();
+    expect(activity).toHaveBeenLastCalledWith(true, false);
+    fixture.runtime.exitEditing();
+    expect(activity).toHaveBeenLastCalledWith(false, false);
+    fixture.runtime.setTool('brush');
+    expect(activity).toHaveBeenLastCalledWith(true, false);
+  } finally {
+    await fixture.dispose();
+  }
+  expect(activity).toHaveBeenLastCalledWith(false, false);
+});
 
 it('keeps pixel selection and tool through its own background publication events', async () => {
   const fixture = await backgroundRuntimeFixture();

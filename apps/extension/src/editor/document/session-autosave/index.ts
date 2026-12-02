@@ -64,7 +64,11 @@ export interface EditorSessionAutosaveService {
   setInteractionActive: (active: boolean) => void;
   /** Keeps accepted input protected until its deferred document capture completes. */
   setPendingCompletionActive: (active: boolean) => void;
-  flushAutosave: (getDocument: () => EditorDocument) => Promise<void>;
+  setRasterActivity: (editing: boolean, busy: boolean) => void;
+  flushAutosave: (
+    getDocument: () => EditorDocument,
+    options?: { background?: boolean }
+  ) => Promise<void>;
   /** Prepare a transient native receipt and a guard for an awaited normal-exit intent. */
   prepareCheckpointExit?: (getDocument: () => EditorDocument) => Promise<EditorCheckpointExit>;
   persistSnapshot: (getDocument: () => EditorDocument) => Promise<void>;
@@ -91,7 +95,7 @@ function createEditorSessionAutosaveActions(
 ): EditorSessionAutosaveService {
   let inputActive = false;
   const syncInteraction = () => {
-    const active = inputActive || state.pendingCompletionActive;
+    const active = inputActive || state.pendingCompletionActive || state.rasterBusy;
     if (state.interactionActive === active) return;
     state.interactionRevision += 1;
     state.interactionActive = active;
@@ -158,7 +162,37 @@ function createEditorSessionAutosaveActions(
       state.pendingCompletionActive = active;
       syncInteraction();
     },
-    flushAutosave: (getDocument) => flushPendingAutosave(state, getDocument),
+    setRasterActivity: (editing, busy) => {
+      const changed = state.rasterEditingActive !== editing;
+      state.rasterEditingActive = editing;
+      state.rasterBusy = editing && busy;
+      if (changed) {
+        state.interactionRevision += 1;
+        if (editing) {
+          cancelPendingAutosaveRequest(state);
+          interruptImagePresentation(state);
+        }
+      }
+      syncInteraction();
+      if (changed && editing) settleAutosaveCheckpointEdit(state);
+      if (changed && !editing) {
+        if (state.pendingDocument && state.enabled && !state.hydration) {
+          beginAutosaveCheckpointEdit(state);
+          if (!state.interactionActive) endAutosaveCheckpointEdit(state);
+        }
+        schedulePendingAutosaveWrite(state);
+        const context = state.activeContext;
+        if (context && state.presentationPending) {
+          scheduleImagePresentation(
+            context,
+            context.durableRevision,
+            state.autosaveRevision,
+            state
+          );
+        }
+      }
+    },
+    flushAutosave: (getDocument, options) => flushPendingAutosave(state, getDocument, options),
     prepareCheckpointExit: (getDocument) => prepareEditorCheckpointExit(state, getDocument),
     persistSnapshot: (getDocument) => persistAutosaveSnapshot(state, getDocument),
     saveNow: (getDocument) => saveEditorSessionSnapshot(state, getDocument),
@@ -189,6 +223,8 @@ function createEditorSessionAutosaveActions(
     dispose: () => {
       inputActive = false;
       state.pendingCompletionActive = false;
+      state.rasterEditingActive = false;
+      state.rasterBusy = false;
       disposeAutosaveState(state);
     },
   };

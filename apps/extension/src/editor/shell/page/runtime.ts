@@ -377,7 +377,7 @@ export function flushEditorAutosaveIfNeeded(
   }
 
   void services.autosaveService
-    .flushAutosave(() => services.controller.exportDocument())
+    .flushAutosave(() => services.controller.exportDocument(), { background: true })
     .catch(() => undefined);
 }
 

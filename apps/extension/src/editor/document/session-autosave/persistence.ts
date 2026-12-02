@@ -48,6 +48,7 @@ export function captureEditorSaveSnapshot(
   getDocument: () => EditorDocument
 ): EditorSaveSnapshot {
   if (!state.activeContext || state.hydration) throw new Error('Editor document is still loading.');
+  if (state.rasterBusy) throw new Error('Editor raster operation is still in progress.');
   const snapshot = captureDocumentForSave(state, getDocument);
   const { contextGeneration, hydrationGeneration, autosaveRevision, interactionRevision } = state;
   return {
@@ -95,17 +96,15 @@ function adoptWorkspaceAcknowledgement(
 async function persistEditorSessionDocument(
   args: EditorAutosaveCapture & {
     state: EditorSessionAutosaveState;
-  }
+  },
+  background = false
 ): Promise<void> {
   const edit = checkpointEditForAutosave(args.state);
-  let writing = false;
+  if (edit) edit.writes++;
   try {
     if (edit) await edit.acquired;
     if (!isCurrentCapture(args.state, args) || edit?.retired) return;
-    if (edit) {
-      edit.writes++;
-      writing = true;
-    }
+    if (background && retainCaptureDuringRasterEditing(args)) return;
     let result: CommitImageWorkspaceResult | undefined;
     const unfinished = args.state.pendingCommit;
     if (unfinished && isCurrentCapture(args.state, unfinished.capture)) {
@@ -125,6 +124,7 @@ async function persistEditorSessionDocument(
     } else if (unfinished) args.state.pendingCommit = null;
     if (!result) {
       if (!isCurrentCapture(args.state, args)) return;
+      if (background && retainCaptureDuringRasterEditing(args)) return;
       const { state: _state, ...capture } = args;
       const publication = {
         capture,
@@ -189,9 +189,23 @@ async function persistEditorSessionDocument(
     setEditorSaveState('error');
     throw error;
   } finally {
-    if (edit && writing) edit.writes--;
+    if (edit) edit.writes--;
     settleAutosaveCheckpointEdit(args.state, edit);
   }
+}
+
+/** Park a capture that had started waiting for a write, but had not reached publication. */
+function retainCaptureDuringRasterEditing(
+  capture: EditorAutosaveCapture & { state: EditorSessionAutosaveState }
+): boolean {
+  const { state, document, revision, history } = capture;
+  if (!state.rasterEditingActive) return false;
+  if (revision === state.autosaveRevision && !state.pendingDocument) {
+    state.pendingDocument = document;
+    state.pendingHistoryCapture = history ? () => history : undefined;
+    setEditorSaveState('idle');
+  }
+  return true;
 }
 
 function isCurrentCapture(
@@ -218,7 +232,13 @@ function getAutosaveCoordinator(state: EditorSessionAutosaveState) {
       return () => window.clearTimeout(timer);
     },
     capture: () => {
-      if (!state.activeContext || !state.pendingDocument || !state.enabled || state.hydration)
+      if (
+        !state.activeContext ||
+        !state.pendingDocument ||
+        !state.enabled ||
+        state.hydration ||
+        state.rasterEditingActive
+      )
         return null;
       const history = state.pendingHistoryCapture?.();
       if (history === null) return null;
@@ -238,7 +258,7 @@ function getAutosaveCoordinator(state: EditorSessionAutosaveState) {
       if (!capture || !isCurrentCapture(state, capture)) return;
       setEditorSaveState('saving');
       try {
-        await persistEditorSessionDocument({ ...capture, state });
+        await persistEditorSessionDocument({ ...capture, state }, true);
       } catch (error) {
         if (!isCurrentCapture(state, capture)) return;
         if (capture.revision === state.autosaveRevision) {
@@ -265,14 +285,16 @@ export function queuePendingAutosave(
   if (!state.enabled) return;
 
   state.pendingDocument = document;
-  state.pendingHistoryCapture = state.prepareHistory?.(document, 'background');
+  state.pendingHistoryCapture = undefined;
   setEditorSaveErrorMessage(null);
   setEditorSaveState('idle');
   schedulePendingAutosaveWrite(state);
 }
 
 export function schedulePendingAutosaveWrite(state: EditorSessionAutosaveState): void {
-  if (!state.pendingDocument || !state.enabled || state.hydration) return;
+  if (!state.pendingDocument || !state.enabled || state.hydration || state.rasterEditingActive)
+    return;
+  state.pendingHistoryCapture ??= state.prepareHistory?.(state.pendingDocument, 'background');
   getAutosaveCoordinator(state).request('document', EDITOR_AUTOSAVE_POLICY);
 }
 
@@ -328,7 +350,8 @@ async function flushAutosaveBarrier(
 
 export async function flushPendingAutosave(
   state: EditorSessionAutosaveState,
-  getDocument: () => EditorDocument
+  getDocument: () => EditorDocument,
+  { background = false }: { background?: boolean } = {}
 ): Promise<void> {
   if (!state.activeContext || !state.enabled || state.hydration) {
     return;
@@ -340,11 +363,12 @@ export async function flushPendingAutosave(
   };
   const previousError = state.lastWriteError;
   do {
+    if (background && state.rasterEditingActive) return;
     if (state.interactionActive) {
       await new Promise<void>((resolve) => state.interactionWaiters.push(resolve));
     }
     requireAutosaveGeneration(state, generation);
-    if (!state.enabled || state.hydration) return;
+    if (!state.enabled || state.hydration || (background && state.rasterEditingActive)) return;
     if (state.lastWriteError instanceof StaleImageWorkspaceError) throw state.lastWriteError;
     if (state.lastWriteError && state.lastWriteError !== previousError) throw state.lastWriteError;
     if (!state.pendingDocument) {
@@ -352,12 +376,17 @@ export async function flushPendingAutosave(
       // deciding whether a newer dirty document still needs to be captured.
       await getAutosaveCoordinator(state).runOrdered(async () => undefined);
       requireAutosaveGeneration(state, generation);
-      if (!state.enabled || state.hydration) return;
+      if (!state.enabled || state.hydration || (background && state.rasterEditingActive)) return;
       if (state.lastWriteError && state.lastWriteError !== previousError)
         throw state.lastWriteError;
       if (!state.hasUnsavedChanges && !state.interactionActive) return;
       if (state.interactionActive) continue;
       if (!state.pendingDocument) queuePendingAutosave(state, getDocument());
+    }
+    if (state.rasterEditingActive) {
+      await saveEditorSessionSnapshot(state, getDocument);
+      requireAutosaveGeneration(state, generation);
+      continue;
     }
     if (!(await flushAutosaveBarrier(state, generation, previousError))) continue;
     requireAutosaveGeneration(state, generation);
@@ -389,6 +418,16 @@ export async function saveEditorSessionSnapshot(
   if (!state.activeContext) return;
   if (hydration ? state.hydration !== hydration || !hydration.isCurrent() : state.hydration)
     throw new Error('Editor document is still loading.');
+  if (state.rasterBusy) {
+    const generation = {
+      contextGeneration: state.contextGeneration,
+      hydrationGeneration: state.hydrationGeneration,
+    };
+    while (state.rasterBusy) {
+      await new Promise<void>((resolve) => state.interactionWaiters.push(resolve));
+      requireAutosaveGeneration(state, generation);
+    }
+  }
 
   const { document, history } = captureDocumentForSave(state, getDocument);
   cancelPendingAutosaveRequest(state);

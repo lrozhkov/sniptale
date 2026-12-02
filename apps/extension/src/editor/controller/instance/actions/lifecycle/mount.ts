@@ -136,6 +136,8 @@ export function mountEditorController(
       initialColor: useEditorStore.getState().toolSettings.pencil.color,
       getMainTool: () => controller.activeTool,
       isPanning: () => controller.isSpacePressed || controller.panSession !== null,
+      onActivityChange: (editing, busy) =>
+        controller.autosaveService?.setRasterActivity(editing, busy),
       onModeChange: (active) => {
         if (!active) return;
         controller.activeTool = 'select';
