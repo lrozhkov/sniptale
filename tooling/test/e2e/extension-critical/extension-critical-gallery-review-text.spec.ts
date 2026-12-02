@@ -868,6 +868,46 @@ test('subtitle document keeps a multiline phrase selectable through blank lines'
       .toMatch(/Final line {2}$/);
     await expect(phrase.first()).toHaveAttribute('aria-pressed', 'true');
     await expect(phrase.last()).toHaveAttribute('aria-pressed', 'false');
+
+    await phrase.first().press('Enter');
+    await field.fill(
+      Array.from(
+        { length: 63 },
+        (_, index) => `Fragment ${String(index + 1).padStart(2, '0')}`
+      ).join(' ')
+    );
+    await button('gallery.videoReview.textPhraseBack').click();
+    await phrase.last().press('Enter');
+    const wrappedText =
+      'Final marker anchor-64 with a long title in the inspector\nSecond line of the source text';
+    await field.fill(wrappedText);
+    await button('gallery.videoReview.textPhraseBack').click();
+    const wrapped = phrase.last();
+    await wrapped.scrollIntoViewIfNeeded();
+    const wrappedPoints = await wrapped.evaluate((element) => {
+      const text = element.lastChild!;
+      function point(start: number, end: number) {
+        const range = document.createRange();
+        range.setStart(text, start);
+        range.setEnd(text, end);
+        const box = range.getBoundingClientRect();
+        return { x: box.x + 1, right: box.right - 1, y: box.y + box.height / 2 };
+      }
+      const secondLine = text.textContent!.indexOf('\n') + 1;
+      return { start: point(0, 5), end: point(secondLine, secondLine + 8) };
+    });
+    await page.mouse.move(wrappedPoints.start.x, wrappedPoints.start.y);
+    await page.mouse.down();
+    await page.mouse.move(wrappedPoints.end.right, wrappedPoints.end.y, { steps: 12 });
+    await page.mouse.up();
+    await expect
+      .poll(() => page.evaluate(() => window.getSelection()?.toString()))
+      .toMatch(/Final marker anchor-64.*\nSecond/u);
+    await expect(wrapped).toHaveAttribute('aria-pressed', 'true');
+    await page.screenshot({
+      path: info.outputPath('document-wrap-selection.png'),
+      fullPage: false,
+    });
   } finally {
     await new Promise<void>((resolve) => host.server.close(() => resolve()));
   }
