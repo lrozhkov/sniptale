@@ -98,6 +98,7 @@ export async function bakeEditorControllerLayerEffects(
   image.setElement(baked, { width: crop.width, height: crop.height });
   applyEditorRasterEffects(image, []);
   for (const field of EDITOR_RASTER_BINARY_FIELDS) Reflect.deleteProperty(image, field);
+  delete image.sniptaleRasterTiles;
   Object.assign(image, metadata);
   if (isSourceObject(image)) {
     const source = syncSourceStateFromObject(controller.source, image);

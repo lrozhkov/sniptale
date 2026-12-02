@@ -221,7 +221,7 @@ export function createRasterPreview(canvas: Canvas, options: RasterPreviewOption
     abort?.abort();
     abort = new AbortController();
     const signal = abort.signal;
-    void adapter.preparePreview(target, bitmap.toDataURL('image/png'), signal).then(
+    void adapter.preparePreview(target, bitmap, signal).then(
       (value) => {
         if (!value) return;
         if (

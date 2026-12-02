@@ -1,4 +1,6 @@
 import { FabricImage, Group, type FabricObject } from 'fabric';
+import { decodeEditorRasterPixels } from '../../../../apps/extension/src/editor/raster-editing/image-state';
+import { composeRasterRegion } from '../../../../apps/extension/src/editor/raster-editing/pixels';
 import type { RasterSessionSnapshot } from '../../../../apps/extension/src/editor/raster-editing/session';
 import type { EditorDocument } from '../../../../apps/extension/src/features/editor/document/types';
 import { useEffect, useRef } from 'react';
@@ -38,6 +40,12 @@ declare global {
       exportDocument: () => EditorDocument;
       loadDocument: (document: EditorDocument) => Promise<void>;
       getRasterSnapshot: () => RasterSessionSnapshot | null;
+      readRasterPixel: (
+        x: number,
+        y: number,
+        kind?: 'source' | 'visibility' | 'crop',
+        id?: string
+      ) => Promise<number[]>;
       getSceneProjection: () => {
         viewport: number[];
         width: number;
@@ -173,6 +181,30 @@ function HarnessEditorDebugBridge() {
       getRasterSnapshot: () => {
         const snapshot = controller.getRasterRuntime()?.getSnapshot();
         return snapshot ? structuredClone(snapshot) : null;
+      },
+      readRasterPixel: async (x, y, kind = 'source', id) => {
+        const runtime = controller.getRasterRuntime();
+        const targetId =
+          id ??
+          runtime?.getSnapshot().targetId ??
+          getCanvasObjects(controller).find((object) => object.sniptaleType === 'source-image')
+            ?.sniptaleId;
+        const target = targetId ? runtime?.adapter.resolveById(targetId) : null;
+        if (!target) throw new Error('Raster test target is unavailable');
+        const pixels = await decodeEditorRasterPixels(target.metadata);
+        if (kind === 'visibility') {
+          const value = pixels.visibility?.[y * pixels.width + x] ?? 255;
+          return [value, value, value, 255];
+        }
+        const crop = target.metadata.sniptaleRasterState.crop;
+        return [
+          ...composeRasterRegion(pixels, {
+            x: x + (kind === 'crop' ? crop.x : 0),
+            y: y + (kind === 'crop' ? crop.y : 0),
+            width: 1,
+            height: 1,
+          }),
+        ];
       },
       getSceneProjection: () => {
         const canvas = controller.canvas;

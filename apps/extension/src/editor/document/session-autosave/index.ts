@@ -49,7 +49,7 @@ export interface EditorSessionAutosaveService {
     context: ActiveEditorSessionContext,
     publication?: ImageAggregateCopyResult
   ) => void;
-  captureSnapshot: (getDocument: () => EditorDocument) => EditorSaveSnapshot;
+  captureSnapshot: (getDocument: () => EditorDocument) => Promise<EditorSaveSnapshot>;
   updateContext: (patch: Partial<Omit<ActiveEditorSessionContext, 'aggregateId'>>) => void;
   /** Adopt prepared resources only after a successful load under the hydration gate. */
   adoptPreparedDocument: (entry: PreparedEditorSessionDocument) => void;
@@ -234,7 +234,10 @@ function createEditorSessionAutosaveActions(
  * Creates a page-owned autosave service with isolated session state and timer lifecycle.
  */
 export function createEditorSessionAutosaveService(
-  options: { prepareHistory?: EditorHistoryCaptureSource } = {}
+  options: {
+    prepareHistory?: EditorHistoryCaptureSource;
+    beforeExplicitCapture?: () => Promise<void>;
+  } = {}
 ): EditorSessionAutosaveService {
   return createEditorSessionAutosaveActions(createAutosaveState(options));
 }

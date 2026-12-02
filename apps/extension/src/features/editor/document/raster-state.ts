@@ -1,4 +1,5 @@
 import { isValidEditorRasterEffectStack } from './effects';
+import { parseEditorRasterTiles, type EditorRasterTiles } from './raster-tiles';
 
 /** Binary resources retained by an editable raster object. */
 export const EDITOR_RASTER_BINARY_FIELDS = [
@@ -23,6 +24,7 @@ export interface EditorRasterMetadata {
   sniptaleRasterColorData?: string;
   sniptaleRasterVisibilityData?: string;
   sniptaleRasterKeyData?: string;
+  sniptaleRasterTiles?: EditorRasterTiles;
 }
 
 type ResourceValidator = (value: unknown, kind: 'image' | 'mask') => value is string;
@@ -39,7 +41,9 @@ function isPixel(value: unknown, minimum: number): value is number {
 export function hasEditorRasterMetadata(value: unknown): boolean {
   return (
     isRecord(value) &&
-    ('sniptaleRasterState' in value || EDITOR_RASTER_BINARY_FIELDS.some((field) => field in value))
+    ('sniptaleRasterState' in value ||
+      'sniptaleRasterTiles' in value ||
+      EDITOR_RASTER_BINARY_FIELDS.some((field) => field in value))
   );
 }
 
@@ -80,6 +84,11 @@ export function parseEditorRasterMetadata(
     const resource = value[field];
     if (!isResource(resource, field === 'sniptaleRasterColorData' ? 'image' : 'mask')) return null;
     result[field] = resource;
+  }
+  if ('sniptaleRasterTiles' in value) {
+    const tiles = parseEditorRasterTiles(value['sniptaleRasterTiles'], { width, height });
+    if (!tiles) return null;
+    result.sniptaleRasterTiles = tiles;
   }
   return result;
 }

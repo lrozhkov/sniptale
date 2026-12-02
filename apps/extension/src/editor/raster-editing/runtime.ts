@@ -1,10 +1,11 @@
 import type { Canvas } from 'fabric';
-import type { RasterTargetAdapter } from './adapters';
-import type { RasterComputeClient } from './compute';
+import type { RasterTarget, RasterTargetAdapter } from './adapters';
+import { RasterComputeError, type RasterComputeClient } from './compute';
 import { createRasterComputeWorkerClient } from './compute-worker-client';
 import { mountRasterInteraction } from './interaction';
 import { createRasterOverlay } from './overlay';
 import { createRasterSession } from './session';
+import type { RasterPixelData } from './pixels';
 
 interface EditorRasterRuntimeOptions {
   canvas: Canvas;
@@ -23,26 +24,80 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
   let reportError: ((error: unknown) => void) | undefined;
   const { canvas, adapter } = options,
     overlay = createRasterOverlay(canvas, { adapter, onError: (error) => reportError?.(error) });
+  let disposed = false;
+  let boundaryCompute: RasterComputeClient | undefined;
+  let pendingBoundary: Promise<void> | undefined;
+  const idleWaiters = new Set<() => void>();
+  function materialize(target: RasterTarget, pixels: RasterPixelData | null) {
+    if (!target.metadata.sniptaleRasterTiles || !adapter.isCurrent(target, true))
+      return Promise.resolve();
+    const operation = (pendingBoundary ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(async () => {
+        if (disposed || !adapter.isCurrent(target, true)) return;
+        const compute = (boundaryCompute ??=
+          options.createCompute?.() ?? createRasterComputeWorkerClient());
+        const decoded = pixels
+          ? { kind: 'decoded' as const, pixels }
+          : await compute.run({ kind: 'decode', metadata: target.metadata });
+        if (disposed || !adapter.isCurrent(target, true)) return;
+        if (decoded.kind !== 'decoded') throw new RasterComputeError('compute-failed');
+        const result = await compute.run({
+          kind: 'encode',
+          metadata: target.metadata,
+          before: decoded.pixels,
+          after: decoded.pixels,
+        });
+        if (disposed || !adapter.isCurrent(target, true)) return;
+        if (result.kind !== 'encoded' || !(await adapter.rebasePixels(target, result.candidate)))
+          throw new RasterComputeError('compute-failed');
+      });
+    const queued = operation.finally(() => {
+      if (pendingBoundary !== queued) return;
+      pendingBoundary = undefined;
+      publishActivity();
+    });
+    pendingBoundary = queued;
+    publishActivity();
+    return queued;
+  }
   const session = createRasterSession({
     adapter,
     compute: options.createCompute?.() ?? createRasterComputeWorkerClient(),
     presentation: overlay,
+    onPixelDraftExit: (target, pixels) => {
+      void materialize(target, pixels).catch((error: unknown) => {
+        if (!disposed) reportError?.(error);
+      });
+    },
     ...(options.onModeChange ? { onModeChange: options.onModeChange } : {}),
     ...(options.initialColor ? { initialColor: options.initialColor } : {}),
   });
   reportError = session.reportError;
-  const unsubscribeActivity = session.subscribe(() => {
+  function releaseIdleWaiters() {
+    for (const resolve of idleWaiters) resolve();
+    idleWaiters.clear();
+  }
+  function waitUntilIdle() {
+    return new Promise<void>((resolve) => idleWaiters.add(resolve));
+  }
+  function publishActivity() {
+    if (disposed) return;
     const { editing, busy } = session.getSnapshot();
-    options.onActivityChange?.(editing, busy);
-  });
+    if (!busy) releaseIdleWaiters();
+    options.onActivityChange?.(
+      editing || pendingBoundary !== undefined,
+      busy || pendingBoundary !== undefined
+    );
+  }
+  const unsubscribeActivity = session.subscribe(publishActivity);
   const interaction = mountRasterInteraction({
     canvas,
     session,
     ...(options.getMainTool ? { getMainTool: options.getMainTool } : {}),
     ...(options.isPanning ? { isPanning: options.isPanning } : {}),
   });
-  let disposed = false,
-    refreshSequence = 0;
+  let refreshSequence = 0;
   function refresh() {
     session.refresh();
     const sequence = ++refreshSequence;
@@ -82,9 +137,36 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
       if (!session.retainOwnReplacementEvent('added', [target])) refresh();
     }),
   ];
+  let preparingSave: Promise<void> | undefined;
+  async function prepareRasterSave() {
+    while (!disposed) {
+      if (pendingBoundary) await pendingBoundary.catch(() => undefined);
+      else if (session.getSnapshot().busy) await waitUntilIdle();
+      else break;
+    }
+    if (disposed || !adapter.resolvePixelDrafts().length) return;
+    const suspension = session.suspendForHistory();
+    try {
+      for (const { id } of adapter.resolvePixelDrafts()) {
+        const target = adapter.resolveById(id);
+        if (target) await materialize(target, null);
+      }
+      if (!disposed && adapter.resolvePixelDrafts().length)
+        throw new RasterComputeError('cancelled');
+    } finally {
+      suspension?.complete();
+      if (!disposed) session.refresh();
+    }
+  }
   const runtime = {
     ...session,
     adapter,
+    prepareRasterSave() {
+      preparingSave ??= prepareRasterSave().finally(() => {
+        preparingSave = undefined;
+      });
+      return preparingSave;
+    },
     /** Keep the editing target through the queued document transition and its rollback. */
     async preserveEditingForHistory(operation: () => Promise<void>) {
       const restore = session.suspendForHistory();
@@ -121,19 +203,26 @@ export function mountEditorRasterRuntime(options: EditorRasterRuntimeOptions) {
       }
     },
     finishEditing() {
-      session.exitEditing();
-      canvas.discardActiveObject();
-      canvas.requestRenderAll();
+      const finish = () => {
+        if (disposed || !session.getSnapshot().editing) return;
+        session.exitEditing();
+        canvas.discardActiveObject();
+        canvas.requestRenderAll();
+      };
+      if (session.getSnapshot().busy) void waitUntilIdle().then(finish);
+      else finish();
     },
     refresh,
     dispose() {
       if (disposed) return;
       disposed = true;
+      releaseIdleWaiters();
       refreshSequence++;
       for (const remove of removers) remove();
       interaction.dispose();
       unsubscribeActivity();
       session.dispose();
+      boundaryCompute?.dispose();
       options.onActivityChange?.(false, false);
       overlay.dispose();
       if (runtimes.get(canvas) === runtime) runtimes.delete(canvas);

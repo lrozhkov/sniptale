@@ -75,6 +75,15 @@ it('resolves exact native target, content permission, retained state and stale r
   expect(adapter.isCurrent(updated)).toBe(false);
 });
 
+it('retains the visible source of a materialized layer for a subsequent pixel edit', () => {
+  const { adapter, object } = setup();
+  const visible = 'data:image/png;base64,ZWZnaA==';
+  object.sniptaleRasterColorData = visible;
+  vi.mocked(object.getSrc).mockReturnValue(visible);
+  expect(adapter.resolve()?.pixelSource).toBe(visible);
+  expect(adapter.resolve()?.metadata.sniptaleRasterOriginalData).toBe(source);
+});
+
 it('allows content without clearing native position locks and commits once', () => {
   const { adapter, object, commitNative } = setup();
   object.sniptaleLocked = true;
@@ -491,9 +500,8 @@ it('copies full-source corrections before cropping and masks only unselected fra
   object.sniptaleEffects = [{ id: 'brightness', enabled: true, amount: 0.2 }];
   const { adapter, canvas, commitNative } = setup(object);
   const target = adapter.resolve()!;
-  let loads = 0;
-  vi.spyOn(FabricImage, 'fromURL').mockImplementation(async (source) => {
-    const size = ++loads === 1 ? { width: 16, height: 12 } : { width: 4, height: 3 };
+  const loadFragment = vi.spyOn(FabricImage, 'fromURL').mockImplementation(async (source) => {
+    const size = { width: 4, height: 3 };
     const pixels = await decodeEditorRasterPixels(
       createEditorRasterMetadata(source, size.width, size.height)
     );
@@ -518,5 +526,6 @@ it('copies full-source corrections before cropping and masks only unselected fra
   expect([...output.getContext('2d')!.getImageData(0, 0, 1, 1).data]).toEqual([91, 101, 111, 255]);
   expect([...output.getContext('2d')!.getImageData(2, 1, 1, 1).data]).toEqual([0, 0, 0, 0]);
   expect(object.sniptaleRasterOriginalData).toBe(full);
+  expect(loadFragment).toHaveBeenCalledOnce();
   expect(commitNative).toHaveBeenCalledOnce();
 });

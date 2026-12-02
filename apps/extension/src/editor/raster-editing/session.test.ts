@@ -9,6 +9,7 @@ import {
   type RasterComputeValue,
   RasterComputeError,
 } from './compute';
+import { applyRasterTiles } from './pixel-history';
 import { createEditorRasterMetadata } from './image-state';
 import type { RasterPixelData } from './pixels';
 import { createRasterSession, type RasterPresentation } from './session';
@@ -19,7 +20,7 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function setup(geometry: Partial<RasterSourceGeometry> = {}) {
+function setup(geometry: Partial<RasterSourceGeometry> = {}, usePixelHistory = false) {
   const bitmap = getEnv().document.createElement('canvas');
   bitmap.width = 4;
   bitmap.height = 1;
@@ -41,6 +42,7 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}) {
     kind: 'image',
     label: 'image',
     revision: 'one',
+    ...(usePixelHistory ? { pixelSource: metadata.sniptaleRasterOriginalData } : {}),
   };
   const source: RasterPixelData = {
     width: 4,
@@ -60,7 +62,16 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}) {
     resolveById: () => target,
     isCurrent: (expected) => expected === target,
     hydrateTarget: async () => {},
-    publish: vi.fn(async () => true),
+    resolvePixelDrafts: () => [],
+    rebasePixels: async () => false,
+    publish: vi.fn(async (expected, candidate) => {
+      if (usePixelHistory) {
+        delete expected.identity.sniptaleRasterTiles;
+        Object.assign(expected.identity, candidate.metadata);
+        target = { ...target, metadata: candidate.metadata };
+      }
+      return true;
+    }),
     copy: vi.fn(async () => true),
     allowContentEditing: vi.fn(() => true),
     flip: vi.fn(async () => true),
@@ -97,6 +108,29 @@ function setup(geometry: Partial<RasterSourceGeometry> = {}) {
   };
 }
 describe('raster mounted session authority', () => {
+  it('publishes successive brush strokes as retained tiles without calling the encoder', async () => {
+    const { session, adapter, compute, source } = setup({}, true);
+    session.setTool('brush');
+    session.updateSettings({ brushSize: 1 });
+    for (const x of [0.5, 2.5]) {
+      expect(session.beginGesture({ x, y: 0.5 })).toBe(true);
+      await session.endGesture({ x, y: 0.5 });
+    }
+    expect(vi.mocked(compute.run).mock.calls.map(([command]) => command.kind)).toEqual(['decode']);
+    const [first, second] = vi
+      .mocked(adapter.publish)
+      .mock.calls.map(([, candidate]) => candidate.metadata.sniptaleRasterTiles!);
+    if (!first || !second) throw new Error('Raster history is missing retained tiles');
+    expect(first.tiles).toHaveLength(1);
+    expect(second.tiles).toHaveLength(1);
+    expect([...applyRasterTiles(source, first).color]).toEqual([
+      0, 0, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255,
+    ]);
+    expect([...applyRasterTiles(source, second).color]).toEqual([
+      0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255,
+    ]);
+    session.dispose();
+  });
   it('reuses committed brush planes and decodes again after replacing the target', async () => {
     const { session, adapter, compute, replace } = setup();
     vi.mocked(adapter.publish).mockImplementation(async (target, candidate) => {

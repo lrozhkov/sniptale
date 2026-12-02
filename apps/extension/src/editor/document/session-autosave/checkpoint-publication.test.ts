@@ -463,3 +463,32 @@ it('keeps an accepted image save successful after advisory wake rejection', asyn
   expect(release).toHaveBeenCalledOnce();
   autosave.dispose();
 });
+
+it.each(['save', 'copy'] as const)(
+  'materializes the raster before capturing explicit %s',
+  async (kind) => {
+    const { createEditorSessionAutosaveService } = await import('./');
+    const materialized = deferred<void>();
+    let current = createDocument('retained tiles');
+    const beforeExplicitCapture = vi.fn(async () => {
+      await materialized.promise;
+      current = createDocument('materialized pixels');
+    });
+    const autosave = createEditorSessionAutosaveService({ beforeExplicitCapture });
+    activate(autosave);
+    const read = vi.fn(() => current);
+    const pending = kind === 'save' ? autosave.saveNow(read) : autosave.captureSnapshot(read);
+    expect(beforeExplicitCapture).toHaveBeenCalledOnce();
+    expect(read).not.toHaveBeenCalled();
+    expect(commitWorkspaceMock).not.toHaveBeenCalled();
+    materialized.resolve();
+    const result = await pending;
+    expect(read).toHaveReturnedWith(current);
+    if (kind === 'save')
+      expect(commitWorkspaceMock).toHaveBeenCalledWith(
+        expect.objectContaining({ document: current })
+      );
+    else expect(result).toMatchObject({ document: current });
+    autosave.dispose();
+  }
+);

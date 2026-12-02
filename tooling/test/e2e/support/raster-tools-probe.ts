@@ -178,27 +178,8 @@ export async function rasterParameter(page: Page, name: string) {
 }
 
 export async function rasterSourcePixel(page: Page, x: number, y: number) {
-  return page.evaluate(
-    async ({ x, y }) => {
-      const bridge = window.__sniptaleEditorHarness!;
-      const id = bridge.getRasterSnapshot()?.targetId;
-      const object = bridge
-        .getCanvasObjects()
-        .find((value) =>
-          id ? value['sniptaleId'] === id : value['sniptaleType'] === 'source-image'
-        );
-      const src = object?.['src'];
-      if (typeof src !== 'string') throw new Error('Native source URL missing');
-      const bitmap = await createImageBitmap(await (await fetch(src)).blob());
-      try {
-        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
-        const context = canvas.getContext('2d')!;
-        context.drawImage(bitmap, 0, 0);
-        return [...context.getImageData(x, y, 1, 1).data];
-      } finally {
-        bitmap.close();
-      }
-    },
-    { x, y }
-  );
+  return page.evaluate(({ x, y }) => window.__sniptaleEditorHarness!.readRasterPixel(x, y), {
+    x,
+    y,
+  });
 }

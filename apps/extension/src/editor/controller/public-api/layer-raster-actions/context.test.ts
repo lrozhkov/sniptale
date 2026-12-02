@@ -297,6 +297,7 @@ function correctionRuntime() {
   const current = vi.fn(() => true);
   return {
     current,
+    getSnapshot: () => ({ editing: false }),
     target,
     candidate,
     transient,
@@ -339,7 +340,8 @@ it('prepares exact-id background preview without publishing accepted state or hi
   expect(runtime.adapter.prepareBackgroundCorrection).toHaveBeenCalledWith(
     runtime.target,
     [...accepted!, { id: 'brightness', amount: 0.4, enabled: true }],
-    expect.any(AbortSignal)
+    expect.any(AbortSignal),
+    true
   );
   expect(runtime.showPreparedPreview).toHaveBeenCalledWith('background', runtime.transient);
   expect(runtime.publishCorrection).not.toHaveBeenCalled();

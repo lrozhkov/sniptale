@@ -1,6 +1,7 @@
-import { FabricImage, FabricObject, type Canvas } from 'fabric';
+import { FabricImage, FabricObject, Group, type Canvas } from 'fabric';
 import { isPlainRecord } from '@sniptale/runtime-contracts/validation/primitives';
 import { sameHistoryArray } from '@sniptale/foundation/history/equal';
+import { restoreRasterPixelProjection } from '../../../raster-editing/pixel-projection';
 import { getSourceObject } from '../layers';
 import { serializeEditorCanvasObject } from '../serialization';
 import {
@@ -22,9 +23,11 @@ function sameJsonValue(left: unknown, right: unknown): boolean {
 
 async function prepareRestoredObject<T extends FabricObject>(
   object: T,
-  reserve: (image: FabricImage) => void
+  reserve: (image: FabricImage) => void,
+  previousObjects: ReadonlyMap<string, FabricObject>
 ): Promise<T> {
   try {
+    await restoreRasterPixelProjection(object, previousObjects);
     await prepareStoredRasterEffects(object, reserve);
     return object;
   } catch (error) {
@@ -33,9 +36,18 @@ async function prepareRestoredObject<T extends FabricObject>(
   }
 }
 
+function indexPreviousObjects(objects: FabricObject[], indexed = new Map<string, FabricObject>()) {
+  for (const object of objects) {
+    if (object.sniptaleId) indexed.set(object.sniptaleId, object);
+    if (object instanceof Group) indexPreviousObjects(object.getObjects(), indexed);
+  }
+  return indexed;
+}
+
 async function hydrateCanvas(canvas: Canvas, json: string, source?: FabricImage): Promise<void> {
   const renderOnAddRemove = canvas.renderOnAddRemove;
   const reserve = createRasterEffectProjectionBudget();
+  const previousObjects = indexPreviousObjects(canvas.getObjects());
   try {
     if (source) await prepareStoredRasterEffects(source, reserve);
     // Fabric awaits the reviver before it clears and replaces the live objects.
@@ -43,7 +55,8 @@ async function hydrateCanvas(canvas: Canvas, json: string, source?: FabricImage)
       if (source && (error !== undefined || object === undefined)) {
         throw error ?? new Error('Editor object restoration failed.');
       }
-      if (object instanceof FabricObject) return prepareRestoredObject(object, reserve);
+      if (object instanceof FabricObject)
+        return prepareRestoredObject(object, reserve, previousObjects);
     });
   } finally {
     canvas.renderOnAddRemove = renderOnAddRemove;

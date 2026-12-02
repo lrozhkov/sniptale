@@ -67,6 +67,7 @@ export type EditorSessionAutosaveState = {
     commit: () => Promise<CommitImageWorkspaceResult>;
   } | null;
   prepareHistory: EditorHistoryCaptureSource | null;
+  beforeExplicitCapture: (() => Promise<void>) | null;
   pendingHistoryCapture: EditorHistoryCapture | undefined;
   historyAssetsByValue: ReadonlyMap<string, AssetRef>;
   lastCheckpointReceipt: SyncCheckpointReceipt | null;
@@ -100,11 +101,15 @@ export type EditorSessionAutosaveState = {
 };
 
 export function createAutosaveState(
-  options: { prepareHistory?: EditorHistoryCaptureSource } = {}
+  options: {
+    prepareHistory?: EditorHistoryCaptureSource;
+    beforeExplicitCapture?: () => Promise<void>;
+  } = {}
 ): EditorSessionAutosaveState {
   return {
     pendingCommit: null,
     prepareHistory: options.prepareHistory ?? null,
+    beforeExplicitCapture: options.beforeExplicitCapture ?? null,
     pendingHistoryCapture: undefined,
     historyAssetsByValue: new Map(),
     lastCheckpointReceipt: null,

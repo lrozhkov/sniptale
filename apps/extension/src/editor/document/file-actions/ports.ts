@@ -22,6 +22,7 @@ export interface EditorDocumentInsertImagePort {
 
 export interface EditorDocumentExportPort {
   exportDocument(): EditorDocument;
+  getRasterRuntime?(): { prepareRasterSave(): Promise<void> } | null;
 }
 
 export interface EditorRenderedImagePort extends EditorDocumentExportPort {

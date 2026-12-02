@@ -172,6 +172,9 @@ export function createEditorPageServices(
       createSimplifyComputeClient({ send: (request) => transport.sendRuntimeMessage(request) }),
   });
   const autosaveService = createEditorSessionAutosaveService({
+    beforeExplicitCapture: async () => {
+      await controller.getRasterRuntime()?.prepareRasterSave();
+    },
     prepareHistory: (document, mode) => {
       if (mode === 'explicit') flushDeferredEditorHistory(controller.history);
       const history = controller.history;

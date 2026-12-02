@@ -1,4 +1,5 @@
 import type { EditorRasterState } from '../../features/editor/document/raster-state';
+import type { EditorRasterTiles } from '../../features/editor/document/raster-tiles';
 import 'fabric';
 import type { EditorFrameSettings, EditorObjectType } from '../../features/editor/document/types';
 import type { BlurSettings } from '../../features/highlighter/contracts';
@@ -15,6 +16,7 @@ import type {
 declare module 'fabric' {
   interface FabricObject {
     sniptaleRasterState?: EditorRasterState;
+    sniptaleRasterTiles?: EditorRasterTiles;
     sniptaleRasterOriginalData?: string;
     sniptaleRasterColorData?: string;
     sniptaleRasterVisibilityData?: string;

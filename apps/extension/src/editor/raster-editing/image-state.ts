@@ -4,6 +4,7 @@ import {
   type EditorRasterMetadata,
   type EditorRasterState,
 } from '../../features/editor/document/raster-state';
+import { applyRasterTiles } from './pixel-history';
 import { decodePngRgba, encodePngRgba } from '../../platform/media-utils/png-codec';
 import {
   assertRasterSize,
@@ -212,7 +213,8 @@ export async function decodeEditorRasterPixels(
     ? await maskPixels(state.sniptaleRasterKeyData, size, signal)
     : null;
   signal?.throwIfAborted();
-  return { width: size.width, height: size.height, color, visibility, key };
+  const pixels = { width: size.width, height: size.height, color, visibility, key };
+  return state.sniptaleRasterTiles ? applyRasterTiles(pixels, state.sniptaleRasterTiles) : pixels;
 }
 
 function hasKey(key: Uint8ClampedArray | null): boolean {
@@ -250,11 +252,11 @@ export async function encodeEditorRasterPixels(
   checkPlaneSize(state, after);
   signal?.throwIfAborted();
   const color =
-    after.color === before.color
+    !state.sniptaleRasterTiles && after.color === before.color
       ? state.sniptaleRasterColorData
       : await encodeColorPlane(after, signal);
   let visibility = state.sniptaleRasterVisibilityData;
-  if (after.visibility !== before.visibility) {
+  if (state.sniptaleRasterTiles || after.visibility !== before.visibility) {
     visibility = undefined;
     if (after.visibility && !after.visibility.every((value) => value === 255)) {
       const rgba = new Uint8ClampedArray(after.width * after.height * 4);
@@ -266,7 +268,7 @@ export async function encodeEditorRasterPixels(
     }
   }
   let key = state.sniptaleRasterKeyData;
-  if (after.key !== before.key)
+  if (state.sniptaleRasterTiles || after.key !== before.key)
     key = hasKey(after.key) && after.key ? await encodeBytes(after, after.key, signal) : undefined;
   const next: EditorRasterMetadata = {
     sniptaleRasterState: state.sniptaleRasterState,

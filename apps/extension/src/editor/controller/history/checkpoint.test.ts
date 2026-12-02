@@ -373,3 +373,49 @@ it('keeps every captured raster graph admissible through cursor, replacement, ov
     expect(restored!.getSnapshots()).toHaveLength(history.getSnapshots().length);
   }
 });
+
+it('pools shared raster tiles and reconstructs Undo and Redo across a checkpoint restart', () => {
+  const base = createMockDocument();
+  const original = base.sourceImageData;
+  const doc = (...tiles: string[]) => ({
+    ...base,
+    version: 3 as const,
+    canvasJson: JSON.stringify({
+      objects: [
+        {
+          type: 'image',
+          sniptaleId: 'layer',
+          src: original,
+          sniptaleRasterOriginalData: original,
+          sniptaleRasterState: {
+            version: 1,
+            width: 33,
+            height: 1,
+            crop: { x: 0, y: 0, width: 33, height: 1 },
+          },
+          sniptaleRasterTiles: { version: 1, tiles },
+        },
+      ],
+    }),
+  });
+  const firstTile = JSON.stringify({ x: 0, y: 0, visibility: btoa('a'.repeat(32)) });
+  const secondTile = JSON.stringify({ x: 32, y: 0, color: btoa('rgba') });
+  const first = doc(firstTile);
+  const second = doc(firstTile, secondTile);
+  const history = createEditorSnapshotHistory(base);
+  for (const document of [first, second])
+    pushEditorSnapshotHistory({ history, muted: false, exportDocument: () => document });
+  expect(undoEditorSnapshot(history)).toEqual(first);
+  const checkpoint = captureEditorHistoryCheckpoint(history)!;
+  expect(checkpoint.values.filter(({ value }) => value === firstTile)).toHaveLength(1);
+  expect(
+    restoreEditorHistoryCheckpoint({
+      ...checkpoint,
+      values: checkpoint.values.filter(({ value }) => value !== secondTile),
+    })
+  ).toBeNull();
+  const reopened = restoreEditorHistoryCheckpoint(checkpoint)!;
+  expect(readCurrentEditorSnapshot(reopened)).toEqual(first);
+  expect(redoEditorSnapshot(reopened)).toEqual(second);
+  expect(undoEditorSnapshot(reopened)).toEqual(first);
+});

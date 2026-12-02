@@ -8,6 +8,11 @@ import {
 } from '../../../features/editor/document/raster-state';
 import type { EditorRasterEffect } from '../../../features/editor/document/effects';
 import type { EditorFrameSettings } from '../../../features/editor/document/types';
+import { decodeEditorRasterPixels } from '../../raster-editing/image-state';
+import {
+  cropRasterPixelProjection,
+  prepareRasterPixelSource,
+} from '../../raster-editing/pixel-projection';
 import { createBackgroundLayer } from './objects';
 import type { BackgroundCanvasSize } from './geometry';
 import { findBackgroundLayer } from './identity';
@@ -27,6 +32,8 @@ export type BackgroundRasterCandidate = {
   metadata: EditorRasterMetadata;
   effects: readonly EditorRasterEffect[];
   derivedImageData: string;
+  bitmap?: HTMLCanvasElement;
+  rebaseHistory?: () => void;
   flipX: boolean;
   flipY: boolean;
 };
@@ -82,6 +89,23 @@ export type PreparedBackgroundLayer = {
   dispose: () => void;
 };
 
+async function restoreBackgroundBitmap(previous: FabricObject, frame: EditorFrameSettings) {
+  if (
+    !previous.sniptaleRasterTiles ||
+    frame.backgroundMode !== 'image' ||
+    previous.sniptaleBackgroundImageData !== frame.backgroundImageData ||
+    !previous.sniptaleRasterState
+  )
+    return undefined;
+  const pixels = await decodeEditorRasterPixels(previous);
+  const image = await prepareRasterPixelSource(pixels, previous.sniptaleEffects ?? []);
+  try {
+    return cropRasterPixelProjection(image, previous.sniptaleRasterState.crop);
+  } finally {
+    image.dispose();
+  }
+}
+
 /** Prepare the raster before changing the visible scene; the caller owns cancellation and commit. */
 export async function prepareEditorBackgroundLayer(
   options: SyncBackgroundOptions
@@ -126,7 +150,11 @@ export async function prepareEditorBackgroundLayer(
   )
     return { apply: isCurrent, dispose: () => undefined };
 
-  const next = await createBackgroundLayer(canvasSize, frame, options.preview === true);
+  const bitmap =
+    candidate?.bitmap ??
+    (!candidate && previous ? await restoreBackgroundBitmap(previous, frame) : undefined);
+  if (!isCurrent()) return empty;
+  const next = await createBackgroundLayer(canvasSize, frame, options.preview === true, bitmap);
   if (!isCurrent()) {
     next?.dispose();
     return empty;
@@ -149,6 +177,7 @@ export async function prepareEditorBackgroundLayer(
         previousCrop.height === state.crop.height;
       if (previous) preserveBackgroundImageAppearance(next, previous, sameCrop);
       for (const field of EDITOR_RASTER_BINARY_FIELDS) Reflect.deleteProperty(next, field);
+      delete next.sniptaleRasterTiles;
       Object.assign(next, candidate.metadata);
       next.sniptaleEffects = candidate.effects.map((effect) => ({ ...effect }));
       next.set({ flipX: candidate.flipX, flipY: candidate.flipY });

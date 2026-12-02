@@ -43,12 +43,13 @@ function captureDocumentForSave(
 }
 
 /** Captures Save As without publishing to the source; the token protects later UI adoption. */
-export function captureEditorSaveSnapshot(
+export async function captureEditorSaveSnapshot(
   state: EditorSessionAutosaveState,
   getDocument: () => EditorDocument
-): EditorSaveSnapshot {
+): Promise<EditorSaveSnapshot> {
   if (!state.activeContext || state.hydration) throw new Error('Editor document is still loading.');
-  if (state.rasterBusy) throw new Error('Editor raster operation is still in progress.');
+  if (state.rasterBusy || state.beforeExplicitCapture) await prepareExplicitCapture(state);
+  if (!state.activeContext || state.hydration) throw new Error('Editor document is still loading.');
   const snapshot = captureDocumentForSave(state, getDocument);
   const { contextGeneration, hydrationGeneration, autosaveRevision, interactionRevision } = state;
   return {
@@ -407,28 +408,38 @@ export async function persistAutosaveSnapshot(
     return;
   }
 
-  await saveEditorSessionSnapshot(state, getDocument);
+  await saveEditorSessionSnapshot(state, getDocument, undefined, false);
+}
+
+async function prepareExplicitCapture(state: EditorSessionAutosaveState, materialize = true) {
+  const generation = {
+    contextGeneration: state.contextGeneration,
+    hydrationGeneration: state.hydrationGeneration,
+  };
+  while (state.rasterBusy) {
+    await new Promise<void>((resolve) => state.interactionWaiters.push(resolve));
+    requireAutosaveGeneration(state, generation);
+  }
+  if (materialize) await state.beforeExplicitCapture?.();
+  requireAutosaveGeneration(state, generation);
 }
 
 export async function saveEditorSessionSnapshot(
   state: EditorSessionAutosaveState,
   getDocument: () => EditorDocument,
-  hydration?: { isCurrent: () => boolean }
+  hydration?: { isCurrent: () => boolean },
+  materialize = hydration === undefined
 ): Promise<void> {
   if (!state.activeContext) return;
   if (hydration ? state.hydration !== hydration || !hydration.isCurrent() : state.hydration)
     throw new Error('Editor document is still loading.');
-  if (state.rasterBusy) {
-    const generation = {
-      contextGeneration: state.contextGeneration,
-      hydrationGeneration: state.hydrationGeneration,
-    };
-    while (state.rasterBusy) {
-      await new Promise<void>((resolve) => state.interactionWaiters.push(resolve));
-      requireAutosaveGeneration(state, generation);
-    }
-  }
-
+  if (state.rasterBusy || (materialize && state.beforeExplicitCapture))
+    await prepareExplicitCapture(state, materialize);
+  if (
+    !state.activeContext ||
+    (hydration ? state.hydration !== hydration || !hydration.isCurrent() : state.hydration)
+  )
+    throw new Error('Editor document changed while waiting to save.');
   const { document, history } = captureDocumentForSave(state, getDocument);
   cancelPendingAutosaveRequest(state);
   state.pendingDocument = null;

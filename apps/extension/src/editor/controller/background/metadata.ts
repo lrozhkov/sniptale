@@ -59,7 +59,11 @@ export function preserveBackgroundLayerState(
   next: FabricObject,
   previous: FabricObject | undefined
 ): void {
-  for (const field of [...EDITOR_RASTER_BINARY_FIELDS, 'sniptaleRasterState']) {
+  for (const field of [
+    ...EDITOR_RASTER_BINARY_FIELDS,
+    'sniptaleRasterState',
+    'sniptaleRasterTiles',
+  ]) {
     Reflect.deleteProperty(next, field);
   }
   Reflect.deleteProperty(next, 'sniptaleEffects');
@@ -101,6 +105,7 @@ export function convertBackgroundDuplicateToAnnotation(object: FabricObject): vo
   if (object.sniptaleEffects?.some(isSharedSourceFilter)) {
     Reflect.deleteProperty(object, 'sniptaleEffects');
     Reflect.deleteProperty(object, 'sniptaleRasterState');
+    Reflect.deleteProperty(object, 'sniptaleRasterTiles');
     for (const field of EDITOR_RASTER_BINARY_FIELDS) Reflect.deleteProperty(object, field);
   }
   Reflect.deleteProperty(object, 'sniptaleBackgroundMode');

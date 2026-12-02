@@ -62,7 +62,7 @@ function createAutosaveService(
     flushAutosave: vi.fn(async () => undefined),
     getDurableRevision: vi.fn(() => 0),
     getSourceGeneration: vi.fn(() => null),
-    captureSnapshot: vi.fn((read) => ({ document: read(), isCurrent: () => true })),
+    captureSnapshot: vi.fn(async (read) => ({ document: read(), isCurrent: () => true })),
     getLastWriteError: vi.fn(() => null),
     hasUnsavedChanges: vi.fn(() => false),
     isEnabled: vi.fn(() => true),

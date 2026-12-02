@@ -8,12 +8,22 @@ import {
 } from 'fabric';
 
 import { convertBackgroundDuplicateToAnnotation } from '../../../background';
-import { createObjectLabel, CUSTOM_JSON_PROPS, isSourceObject } from '../../../../document/model';
+import {
+  createObjectLabel,
+  CUSTOM_JSON_PROPS,
+  isBackgroundObject,
+  isSourceObject,
+} from '../../../../document/model';
 import { parseScenarioBlurMetadata } from '../../../../document/scenario-blur-metadata';
 import {
   createRasterEffectProjectionBudget,
+  isEditorRasterObject,
   prepareStoredRasterEffects,
 } from '../../../layer-effects/raster-effects';
+import {
+  restoreRasterPixelProjection,
+  setRasterPixelSource,
+} from '../../../../raster-editing/pixel-projection';
 import { getMutableEditorSelection } from './active-selection';
 import { bindClonedVectorResources, collectSelectionVectorDefinitions } from './vector-resources';
 import {
@@ -62,9 +72,23 @@ async function cloneEditorSelectionObject(args: {
   frameOrdering: number;
   reserve: (image: FabricImage) => void;
 }): Promise<FabricObject> {
-  const clone = await args.object.clone([...CUSTOM_JSON_PROPS]);
-  if (args.object.group || args.object.parent)
+  const rasterizedBackground =
+    isBackgroundObject(args.object) &&
+    (args.object.sniptaleRasterTiles || (args.object.sniptaleBackgroundBlurAmount ?? 0) > 0);
+  const clone = rasterizedBackground
+    ? args.object.cloneAsImage({})
+    : await args.object.clone([...CUSTOM_JSON_PROPS]);
+  if (rasterizedBackground && isEditorRasterObject(clone)) {
+    setRasterPixelSource(clone, clone.getSrc());
+    // The duplicate is an independent annotation of the accepted background projection.
+    const { left, top } = args.object.getBoundingRect();
+    clone.set({ originX: 'left', originY: 'top', left, top });
+    clone.sniptaleType = 'image';
+    clone.sniptaleRole = 'annotation';
+    clone.sniptaleContentLocked = false;
+  } else if (args.object.group || args.object.parent) {
     util.applyTransformToObject(clone, args.object.calcTransformMatrix());
+  }
   clone.set({
     left: (clone.left ?? 0) + 24,
     top: (clone.top ?? 0) + 24,
@@ -103,6 +127,7 @@ async function cloneEditorSelectionObject(args: {
     args.nextLabelIndex(clone.sniptaleType ?? 'image')
   );
   try {
+    await restoreRasterPixelProjection(clone, new Map());
     await prepareStoredRasterEffects(clone, args.reserve);
     args.prepareObject(clone);
     return clone;

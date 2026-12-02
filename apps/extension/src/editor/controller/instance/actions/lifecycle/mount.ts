@@ -115,6 +115,19 @@ export function mountEditorController(
         controller.syncRuntimeState();
         canvas.requestRenderAll();
       },
+      rebaseNative: () => {
+        const history = controller.history;
+        flushDeferredEditorHistory(history);
+        const document = controller.exportDocument();
+        if (history)
+          replaceCurrentEditorSnapshotHistory({
+            history,
+            expectedRevision: history.getRevision(),
+            exportDocument: () => document,
+          });
+        controller.autosaveService?.scheduleAutosave(document);
+        controller.syncRuntimeState();
+      },
       publishBackground: (candidate, options) =>
         controller.applyFrameSettings(
           {

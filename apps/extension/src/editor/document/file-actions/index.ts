@@ -206,6 +206,7 @@ async function loadEditorSessionDocument(
 export async function exportEditorSession(
   controller: ExportEditorSessionController
 ): Promise<void> {
+  await controller.getRasterRuntime?.()?.prepareRasterSave();
   const sessionDocument = controller.exportDocument();
   const blob = new Blob([JSON.stringify(sessionDocument, null, 2)], { type: 'application/json' });
   try {

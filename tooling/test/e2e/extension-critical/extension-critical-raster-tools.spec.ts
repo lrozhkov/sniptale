@@ -127,13 +127,22 @@ test('raster brush reuses its worker and source pixels across committed strokes'
     encodeMs,
     counts,
   });
-  expect(counts).toEqual({ decode: '1', encode: '3', workers: '1' });
+  expect(counts).toEqual({ decode: '1', workers: '1' });
   await expect.poll(() => rasterSourcePixel(page, 580, 390)).not.toEqual(original);
   const previous = await rasterSourcePixel(page, 580, 350);
   await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
   await expect.poll(() => rasterHistory(page)).toBe(baseline + 2);
   await expect.poll(() => rasterSourcePixel(page, 580, 390)).toEqual(original);
   await expect.poll(() => rasterSourcePixel(page, 580, 350)).toEqual(previous);
+  const encodeCount = () =>
+    page.locator('#raster-stroke-counters').evaluate((node) => node.dataset.encode);
+  expect(await encodeCount()).toBeUndefined();
+  await rasterControl(page, 'exit').click();
+  await expect.poll(encodeCount).toBe('1');
+  await expect
+    .poll(async () => (await rasterDocument(page)).canvasJson)
+    .not.toContain('sniptaleRasterTiles');
+  expect(await rasterHistory(page)).toBe(baseline + 2);
 });
 
 for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
@@ -191,7 +200,7 @@ for (const viewport of PRIMARY_BROWSER_VIEWPORTS) {
     const document = await rasterDocument(page);
     expect(document.version).toBe(3);
     expect(document.canvasJson).toContain('sniptaleRasterOriginalData');
-    expect(document.canvasJson).toContain('sniptaleRasterVisibilityData');
+    expect(document.canvasJson).toContain('sniptaleRasterTiles');
     await page.locator('[data-ui="editor.floating.tool-rail.history.undo"]').click();
     await expect.poll(() => rasterHistory(page)).toBe(baseline);
     await expect

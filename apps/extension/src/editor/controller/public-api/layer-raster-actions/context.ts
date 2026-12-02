@@ -89,7 +89,8 @@ export function createControllerLayerCorrectionContext(
             const candidate = await runtime.adapter.prepareBackgroundCorrection(
               target,
               effects,
-              signal
+              signal,
+              preview || runtime.getSnapshot().editing
             );
             if (!isCurrent() || !runtime.adapter.isCurrent(target)) return;
             if (!preview) {

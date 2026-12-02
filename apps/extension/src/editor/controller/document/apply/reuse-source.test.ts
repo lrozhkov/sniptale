@@ -58,7 +58,7 @@ it.each([
   const load = vi.spyOn(canvas, 'loadFromJSON').mockResolvedValue(canvas);
   try {
     await loadEditorCanvasWithSourceReuse(canvas, input, preserve);
-    expect(load).toHaveBeenCalledExactlyOnceWith(input);
+    expect(load).toHaveBeenCalledExactlyOnceWith(input, expect.any(Function));
   } finally {
     load.mockRestore();
     canvas.destroy();

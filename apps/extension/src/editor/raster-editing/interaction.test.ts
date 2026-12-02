@@ -60,6 +60,8 @@ function interactionFixture(
     resolveById: () => target,
     hydrateTarget: async () => {},
     isCurrent: () => true,
+    resolvePixelDrafts: () => [],
+    rebasePixels: async () => false,
     publish: vi.fn(async () => true),
     copy: vi.fn(async () => true),
     flip: vi.fn(async () => true),
